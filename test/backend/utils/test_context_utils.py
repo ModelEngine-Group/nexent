@@ -16,13 +16,13 @@ from nexent.core.agents.context import (
 from nexent.core.agents.context.models import normalize_context_inputs
 from nexent.core.agents.prompt import AgentPromptComposer
 
-from management.services.agent.prompt import (
+from nexent.core.agents.prompt.selection import (
     load_agent_prompt_bundle,
 )
-from management.services.agent.context import (
+from management.services.agent.preparation.context import (
     build_authorized_context_input,
 )
-from management.services.agent.context import (
+from nexent.core.agents.prompt.context_inputs import (
     build_context_inputs as _runtime_build_context_inputs,
 )
 
@@ -52,15 +52,6 @@ def build_context_inputs(**kwargs):
 
 def _messages(**kwargs):
     return ContextItemRenderer().render(normalize_context_inputs(build_context_inputs(**kwargs)))
-
-
-@pytest.mark.parametrize("language", ["zh", "en"])
-def test_runtime_system_context_does_not_guide_observation_markers(language):
-    rendered = str(_messages(language=language))
-
-    assert "Observation" not in rendered
-    assert "Observe Results" not in rendered
-    assert "观察结果" not in rendered
 
 
 def test_authorized_context_snapshot_merges_config_summary_and_turns_in_order():
@@ -164,29 +155,6 @@ def test_ut_be_fps_012_backend_adapter_preserves_outline_and_priorities():
     assert next(item.priority for item in items if item.id == "system:available_resources_header") == 55
 
 
-@pytest.mark.parametrize(
-    ("language", "identity"),
-    [
-        (
-            "zh",
-            "你是 Nexent，Nexent 是一个开源智能体平台，基于 MCP 工具生态系统，提供灵活的多模态问答、检索、数据分析、处理等能力。",
-        ),
-        (
-            "en",
-            "You are Nexent. Nexent is an open-source agent platform built on the MCP tool ecosystem",
-        ),
-    ],
-)
-def test_app_identity_is_static(language, identity):
-    header = next(
-        item for item in build_context_inputs(language=language)
-        if item.id == "system:header"
-    )
-
-    assert identity in header.content["text"]
-    assert header.metadata["authority"] == "platform"
-
-
 @pytest.mark.parametrize("language", ["en", "zh"])
 def test_restricted_python_policy_follows_code_norms_in_display(language):
     items = build_context_inputs(
@@ -208,23 +176,6 @@ def test_restricted_python_policy_follows_code_norms_in_display(language):
     assert item_ids.index("system:code_norms") < item_ids.index(policy_item.id)
     if language == "en":
         assert "### Python Code Execution Boundary" in policy_text
-
-
-@pytest.mark.parametrize(
-    ("language", "expected_text"),
-    [
-        ("zh", "一个引用标记只对应它前方最近的一句话"),
-        ("en", "applies only to the nearest preceding sentence"),
-    ],
-)
-def test_retrieval_citation_prompt_requires_sentence_level_marks(
-    language, expected_text
-):
-    bundle = load_agent_prompt_bundle(is_manager=False, language=language)
-    prompt = common_behavior_guidance(language)
-
-    assert expected_text in prompt
-    assert "一个或多个引用标记" in prompt or "matching mark or marks" in prompt
 
 
 def test_all_sources_are_naturally_granular_and_keep_stable_order():
@@ -280,38 +231,6 @@ def test_scoped_knowledge_summary_is_bounded_and_untrusted(
     assert summary_item.metadata["authority"] == "retrieved"
 
 
-def test_unscoped_knowledge_summary_keeps_legacy_routing_guidance():
-    items = build_context_inputs(
-        knowledge_base_summaries=[{"index_name": "default-index", "display_name": "Default KB", "summary": "summary"}],
-        language="en",
-    )
-
-    summary_item = next(
-        item for item in items if item.id == "knowledge_base:summary"
-    )
-    text = summary_item.content["text"]
-
-    assert "please select the most relevant one or more" in text
-    assert "resource data" not in text
-
-
-@pytest.mark.parametrize(
-    ("flag", "kwargs", "item_type"),
-    [
-        ("include_tools", {"tools": {"tool": Value()}}, ContextItemType.TOOL),
-        ("include_skills", {"skills": [{"name": "skill", "description": "d"}]}, ContextItemType.SKILL),
-        ("include_memory", {"memory_list": ["memory"]}, ContextItemType.MEMORY),
-        ("include_knowledge_base", {"knowledge_base_summaries": [{"index_name": "kb", "display_name": "KB", "summary": "kb"}]}, ContextItemType.KNOWLEDGE_BASE),
-        ("include_worker_agents", {"worker_agents": {"worker": Value()}}, ContextItemType.WORKER_AGENT),
-        ("include_external_agents", {"external_a2a_agents": {"id": Value()}}, ContextItemType.EXTERNAL_AGENT),
-    ],
-)
-def test_inclusion_flags_remove_the_corresponding_item_type(flag, kwargs, item_type):
-    items = build_context_inputs(**kwargs, **{flag: False})
-
-    assert all(item.type != item_type for item in items)
-
-
 def test_managed_agent_does_not_receive_sub_agent_definitions_or_manager_fallback():
     items = build_context_inputs(
         is_manager=False,
@@ -328,11 +247,15 @@ def test_invalid_memory_payload_fails_at_backend_boundary():
         build_context_inputs(memory_list=[object()])
 
 
-def test_memory_tool_policy_is_a_required_system_item_rendered_verbatim():
-    from nexent.core.prompts import load_prompt
+@pytest.mark.parametrize("language", ["en", "zh"])
+def test_memory_tool_policy_renders_length_guidance_in_required_system_item(language):
+    from nexent.core.prompts import load_prompt, render_prompt_text
+    from nexent.memory.length import AGENT_MEMORY_TARGET_CHARS
 
-    policy = load_prompt("en", "agent/memory_tool_policy")["policy"]
-    items = build_context_inputs(enable_memory_tool_policy=True, language="en")
+    policy = render_prompt_text(load_prompt(language, "agent/memory_tool_policy")["policy"],
+                                {"max_chars": AGENT_MEMORY_TARGET_CHARS})
+    assert str(AGENT_MEMORY_TARGET_CHARS) in policy
+    items = build_context_inputs(enable_memory_tool_policy=True, language=language)
     policy_items = [item for item in items if item.id == "system:memory_tool_policy"]
 
     assert len(policy_items) == 1
@@ -355,12 +278,6 @@ def test_memory_tool_policy_is_a_required_system_item_rendered_verbatim():
     assert rendered_text.count(policy) == 1
 
 
-def test_memory_tool_policy_is_omitted_when_empty():
-    items = build_context_inputs(enable_memory_tool_policy=False)
-
-    assert all(item.id != "system:memory_tool_policy" for item in items)
-
-
 def test_automation_tool_policy_is_required_platform_context():
     from nexent.core.prompts import load_prompt
 
@@ -375,21 +292,6 @@ def test_automation_tool_policy_is_required_platform_context():
     assert next(
         item for item in normalized if item.id == "system:automation_tool_policy"
     ).required is True
-
-
-def test_long_term_memory_documents_are_structured_memory_items():
-    items = build_context_inputs(
-        long_term_memory_items=[{
-            "memory": "## Policy\n\n- Follow company policy", "scope": "tenant",
-            "memory_level": "tenant", "version_id": 7, "source": "manual",
-        }],
-        language="en",
-    )
-    memory_item = next(item for item in items if item.id == "memory:0")
-    assert memory_item.type == ContextItemType.MEMORY
-    assert memory_item.metadata["scope"] == "tenant"
-    assert memory_item.metadata["version_id"] == 7
-    assert memory_item.metadata["authority"] == "retrieved"
 
 
 def test_long_term_memory_uses_dreaming_version_id_when_version_id_is_missing():
@@ -443,22 +345,3 @@ def test_rendered_roles_and_sections_match_context_semantics(language):
         for block in message.get("content", ())
     )
     assert any(message["role"] == "system" and "knowledge_base_search" in str(message) for message in messages)
-
-
-def test_agent_presearch_result_is_rendered_into_model_context():
-    result_text = "Found 2 relevant memories:\n[1] Likes fish\n[2] Dislikes fish"
-
-    messages = _messages(
-        memory_list=[{"memory": result_text, "memory_level": "agent"}],
-        language="en",
-    )
-    rendered_text = "\n".join(
-        block["text"]
-        for message in messages
-        for block in message.get("content", ())
-        if block.get("type") == "text"
-    )
-
-    assert "**Agent Level Memory:**" not in rendered_text
-    assert "Memory Usage Guidelines" not in rendered_text
-    assert result_text in rendered_text

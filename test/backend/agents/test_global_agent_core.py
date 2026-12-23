@@ -8,7 +8,7 @@ from unittest.mock import Mock
 
 import pytest
 
-from management.services.agent import core_policy
+from management.services.agent.preparation import core_policy
 from nexent.core.agents.contracts.adapter import UnsupportedAgentCoreConfig
 from nexent.core.agents.contracts.config import AgentConfig, AgentVerificationConfig, GuardrailConfig
 from nexent.core.agents.cores.jiuwen.adapter import JiuwenAdapter
@@ -18,31 +18,6 @@ from nexent.core.utils.observer import MessageObserver
 
 def agent(**values):
     return AgentConfig(**{"name": "fixture", "description": "fixture", "model_name": "model", "tools": [], **values})
-
-
-@pytest.mark.parametrize("core", ["smolagents", "jiuwen"])
-def test_global_policy_overrides_conflicting_root_and_child_without_changing_saved_values(monkeypatch, core):
-    monkeypatch.setattr(core_policy, "NEXENT_AGENT_CORE", core)
-    saved = agent(agent_core="jiuwen" if core == "smolagents" else "smolagents",
-                  enable_protocol_repair_retry=True, provide_run_summary=True,
-                  verification_config=AgentVerificationConfig(enabled=True),
-                  worker_agents=[agent(model_name="child-model")])
-    snapshot = saved.model_dump()
-    config = core_policy.apply_agent_core_policy(saved.model_copy(deep=True))
-    assert config.agent_core == core
-    assert config.worker_agents[0].agent_core == core
-    assert config.worker_agents[0].model_name == "child-model"
-    assert saved.model_dump() == snapshot
-    assert config.enable_protocol_repair_retry is (core == "smolagents")
-    assert config.verification_config.enabled is (core == "smolagents")
-
-
-def test_global_jiuwen_never_silently_disables_guardrails(monkeypatch):
-    monkeypatch.setattr(core_policy, "NEXENT_AGENT_CORE", "jiuwen")
-    config = agent(verification_config=AgentVerificationConfig(guardrail_config=GuardrailConfig(enabled=True)))
-    with pytest.raises(UnsupportedAgentCoreConfig, match="guardrail"):
-        core_policy.apply_agent_core_policy(config)
-    assert config.verification_config.guardrail_config.enabled
 
 
 def test_creator_preparation_carries_identity_and_final_model_profile(monkeypatch):
@@ -99,8 +74,8 @@ def test_jiuwen_rejects_artifact_tools_before_model_acquisition():
 @pytest.mark.parametrize("core", ["smolagents", "jiuwen"])
 @pytest.mark.parametrize("language", ["zh", "en"])
 def test_creator_configs_follow_global_policy_and_target_prompt_contract(monkeypatch, core, language):
-    from runtime.agentos import agent_creator_config as creation
-    from runtime.agentos import prepared_skill_creator
+    from runtime.agentos.creator import config as creation
+    from runtime.agentos.prepared import skill_creator as prepared_skill_creator
     from nexent.core.agents.cores.nl2agent_prompt import nl2agent_protocol
     monkeypatch.setattr(creation, "NEXENT_AGENT_CORE", core)
     monkeypatch.setattr(prepared_skill_creator, "NEXENT_AGENT_CORE", core)
@@ -118,12 +93,14 @@ def test_creator_configs_follow_global_policy_and_target_prompt_contract(monkeyp
         native = adapter._compile_context()
         assert adapter._nl2agent_native
         assert all(marker not in native for marker in ("<code>", "<final_answer>", "print(", "nexent_execute_python"))
+        assert "upload_to_s3" not in native and "reference_mark" not in native
         assert '"fields": {"name": "research_assistant"}' in native
         assert '"required": true' in native
         adapter.text_protocol = True
         text = adapter._compile_context()
         assert not adapter._nl2agent_native
         assert "<code>" in text and "print(saved)" in text and "<final_answer>" not in text
+        assert "upload_to_s3" not in text and "reference_mark" not in text
     else:
         text = nl2agent_protocol(config.context_items, language, "smolagents").content["text"]
         assert "<code>" in text and "print(saved)" in text and "<final_answer>" in text

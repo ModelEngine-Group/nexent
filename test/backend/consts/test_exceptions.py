@@ -7,7 +7,7 @@ Tests the AppException class and helper functions.
 """
 import pytest
 from contracts.errors.codes import ErrorCode
-from contracts.errors.exceptions import AppException, TenantResourceLimitError, raise_error, tenant_resource_limit_error_payload
+from contracts.errors.exceptions import AppException, TenantResourceLimitError, tenant_resource_limit_error_payload
 
 
 class TestAppException:
@@ -102,31 +102,6 @@ class TestAppException:
         assert str(exc) == "Test error"
 
 
-class TestRaiseError:
-    """Test class for raise_error helper function."""
-
-    def test_raise_error_raises_app_exception(self):
-        """Test that raise_error raises AppException."""
-        with pytest.raises(AppException):
-            raise_error(ErrorCode.DIFY_AUTH_ERROR)
-
-    def test_raise_error_with_custom_message(self):
-        """Test raise_error with custom message."""
-        custom_msg = "Custom error"
-        try:
-            raise_error(ErrorCode.DIFY_AUTH_ERROR, custom_msg)
-        except AppException as e:
-            assert e.message == custom_msg
-
-    def test_raise_error_with_details(self):
-        """Test raise_error with details."""
-        details = {"info": "test"}
-        try:
-            raise_error(ErrorCode.DIFY_CONFIG_INVALID, "Error", details)
-        except AppException as e:
-            assert e.details == details
-
-
 class TestPersonalKbQuotaErrorCodes:
     """Test personal KB quota errors use the unified AppException contract."""
 
@@ -210,12 +185,6 @@ class TestTenantResourceLimitError:
 
 class TestLegacyExceptions:
     """Test class for legacy exception classes."""
-
-    def test_agent_run_exception_exists(self):
-        """Test AgentRunException can be instantiated."""
-        from contracts.errors.exceptions import AgentRunException
-        exc = AgentRunException("Agent run failed")
-        assert str(exc) == "Agent run failed"
 
     def test_limit_exceeded_error_exists(self):
         """Test LimitExceededError can be instantiated."""

@@ -1,13 +1,13 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Serve Agent grants in unit tests without the RBAC cache or the grant table.
 
-The real resolver of ``infrastructure.agent_debug_access`` stays in play: the
+The real resolver of ``permission.authorization.agent_debug`` stays in play: the
 creator rule, the full-scope rule, built-in Agents, the asset rule and
-``permissions.grants.resolve_access`` all run unchanged. Only the storage reads
+``permission.authorization.grants.resolve_access`` all run unchanged. Only the storage reads
 behind them are replaced by an in-memory table.
 """
 
-from infrastructure import agent_debug_access
+from permission.authorization import agent_debug as agent_debug_access
 from test.common.grant_table import InMemoryGrants
 
 

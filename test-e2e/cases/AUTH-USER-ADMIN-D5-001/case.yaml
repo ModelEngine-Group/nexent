@@ -1,0 +1,60 @@
+schema_version: '1.0'
+stage: D5
+module: AUTH-IDENTITY
+case:
+  case_id: AUTH-USER-ADMIN-D5-001
+  feature_id: AUTH-USER-ADMIN
+  business_rule_ids:
+  - AUTH-USER-ADMIN-RULE-04
+  title: Permission schema deployment and repeat safety
+  type: DEPLOYMENT
+  priority: P1
+  status: active
+  automation: automated
+  objective: Prove that the permission upgrade is safe to apply and replay on a populated
+    schema.
+  preconditions:
+  - A disposable PostgreSQL database may be created and dropped by the test fixture.
+  test_data:
+    profile: Synthetic tenants, users, ACLs and resources in isolated PostgreSQL.
+  steps:
+  - order: 1
+    action: Apply the permission and username migrations to populated PostgreSQL fixtures.
+    expected: Existing accounts default to unrestricted, permissions are preserved
+      and eligible grants and usernames are backfilled with audit metadata.
+      Existing group paths are preserved.
+  - order: 2
+    action: Replay the migrations after enabling the password flag for an existing
+      user.
+    expected: The flag stays enabled, existing usernames and audit metadata stay
+      intact, and grants do not duplicate.
+  expected_results:
+  - Existing accounts default to unrestricted, permissions are preserved and eligible
+    grants and usernames are backfilled with audit metadata. Existing group paths
+    are preserved.
+  - The flag stays enabled, existing usernames and audit metadata stay intact,
+    and grants do not duplicate.
+  forbidden_side_effects:
+  - Do not overwrite legacy permission records or grant access to missing and foreign
+    groups.
+  risk_type: DEPLOYMENT
+  risk: Privilege changes or unavailable accounts during schema upgrade.
+  condition:
+  - Populated schema with legacy representations and an existing group hierarchy.
+  metrics:
+  - Preserved assignments, converted grants, and replay state.
+  thresholds:
+  - No extra grants; every expected grant is present exactly once.
+  recovery_expectations:
+  - The database fixture is dropped after verification, including on failure.
+  acceptance:
+  - id: AC-01
+    description: Additive schema backfill and replay preserve authorization.
+    steps:
+    - 1
+    - 2
+    expected_results:
+    - 1
+    - 2
+    forbidden_side_effects:
+    - 1

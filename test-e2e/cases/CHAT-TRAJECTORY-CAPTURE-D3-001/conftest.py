@@ -21,8 +21,8 @@ import httpx
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from infrastructure.trace.trajectory_processor import LocalTrajectoryProcessor
-from infrastructure.trace.trajectory_store import TrajectoryFileStore
+from nexent.monitor.trajectory.processor import LocalTrajectoryProcessor
+from nexent.monitor.trajectory.store import TrajectoryFileStore
 from nexent.core.agents.contracts.config import AgentConfig, ModelConfig
 from nexent.core.agents.contracts.run import AgentRunInfo
 from nexent.core.agents.orchestration.entry import agent_run_thread
@@ -44,15 +44,12 @@ from nexent.monitor import (
 from nexent.monitor.local_content import local_capture_configured
 from nexent.monitor.monitoring import MonitoringConfig, MonitoringManager
 from opentelemetry import metrics, trace
-from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import (
-    ExportTraceServiceRequest,
-)
 from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 from opentelemetry.sdk.trace.sampling import ALWAYS_OFF, ALWAYS_ON
-from ops.api import trajectory as api
+from ops.api.trajectory import routes as api
 from ops.services.trajectory.primitives import ReferenceStore
-from ops.services.trajectory.service import TrajectoryService
+from ops.services.trajectory.inspection import TrajectoryService
 
 
 @contextmanager
@@ -120,36 +117,6 @@ def provider_http():
     return scripted_provider
 
 
-@pytest.fixture
-def telemetry_receiver():
-    state = SimpleNamespace(status=200, requests=[])
-
-    class Handler(BaseHTTPRequestHandler):
-        def log_message(self, *args):
-            pass
-
-        def do_POST(self):
-            body = self.rfile.read(int(self.headers['Content-Length']))
-            message = ExportTraceServiceRequest()
-            message.ParseFromString(body)
-            state.requests.append((self.path, message))
-            self.send_response(state.status)
-            self.send_header('Content-Length', '0')
-            self.end_headers()
-
-    server = ThreadingHTTPServer(('127.0.0.1', 0), Handler)
-    thread = threading.Thread(target=server.serve_forever, name='capture-telemetry')
-    thread.start()
-    state.endpoint = f'http://127.0.0.1:{server.server_port}'
-    try:
-        yield state
-    finally:
-        server.shutdown()
-        server.server_close()
-        thread.join(timeout=3)
-        assert not thread.is_alive()
-
-
 class Catalog:
     """Only the PG identity boundary is controlled; capture and reads are real."""
 
@@ -174,6 +141,9 @@ class Catalog:
         return [self.resolve(tenants, '123', target_user_id=target_user_id)]
 
     def builtin_agent_ids(self, tenants, ids):
+        return set()
+
+    def agent_deleted(self, tenants, ids):
         return set()
 
     def agent_names(self, tenants, ids):

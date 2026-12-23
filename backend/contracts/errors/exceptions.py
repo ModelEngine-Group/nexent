@@ -26,7 +26,6 @@ from typing import Dict, List, Optional
 from contracts.errors.codes import (
     ERROR_CODE_HTTP_STATUS,
     ErrorCode,
-    RuntimeMetadataValidationCode,
 )
 from contracts.errors.messages import ErrorMessage
 
@@ -90,11 +89,6 @@ class AppException(Exception):
         return ERROR_CODE_HTTP_STATUS.get(self.error_code, 500)
 
 
-def raise_error(error_code: ErrorCode, message: str = None, details: dict = None):
-    """Raise an AppException with the given error code."""
-    raise AppException(error_code, message, details)
-
-
 # ==================== Legacy Framework: Simple Exception Classes ====================
 # These are simple exceptions that work with the old calling pattern.
 # The exception handler automatically maps class names to ErrorCode.
@@ -108,26 +102,8 @@ def raise_error(error_code: ErrorCode, message: str = None, details: dict = None
 # Exception handler will infer ErrorCode from class name.
 
 
-class AgentRunException(Exception):
-    """Exception raised when agent run fails."""
-
-    pass
-
-
-class RuntimeServiceUnavailableError(Exception):
-    """Raised when northbound cannot connect to the runtime service."""
-
-    pass
-
-
 class NorthboundStopInProgressError(Exception):
     """The targeted run still occupies its conversation after the Northbound wait."""
-
-
-class RuntimeServiceTimeoutError(Exception):
-    """Raised when a request to the runtime service times out."""
-
-    pass
 
 
 class AgentBackgroundError(Exception):
@@ -137,16 +113,6 @@ class AgentBackgroundError(Exception):
         super().__init__(code)
         self.code = code
         self.status_code = status_code
-
-
-class RuntimeUpstreamError(Exception):
-    """Preserve an explicit error response returned by the runtime service."""
-
-    def __init__(self, status_code: int, content: bytes, headers: dict[str, str]):
-        super().__init__(f"Runtime service returned HTTP {status_code}")
-        self.status_code = status_code
-        self.content = content
-        self.headers = headers
 
 
 class LimitExceededError(Exception):
@@ -179,12 +145,6 @@ class ForbiddenError(Exception):
 
 class SignatureValidationError(Exception):
     """Raised when X-Signature header is missing or does not match the expected HMAC value."""
-
-    pass
-
-
-class MemoryPreparationException(Exception):
-    """Raised when memory preprocessing or retrieval fails prior to agent run."""
 
     pass
 
@@ -238,7 +198,7 @@ class IncorrectInviteCodeException(Exception):
 
 
 class OfficeConversionException(Exception):
-    """Raised when Office-to-PDF conversion via data-process service fails."""
+    """Raised when Management Office-to-PDF conversion fails."""
 
     pass
 
@@ -273,15 +233,6 @@ class ValidationError(Exception):
     pass
 
 
-class RuntimeMetadataValidationError(ValueError):
-    """Describe a runtime metadata validation failure without retaining values."""
-
-    def __init__(self, code: RuntimeMetadataValidationCode, message: str):
-        self.code = code
-        self.message = message
-        super().__init__(message)
-
-
 class RuntimeMetadataVersionConflict(ValueError):
     """Raised when a runtime metadata optimistic-lock check fails."""
 
@@ -297,6 +248,13 @@ class WorkbenchError(ValidationError, ValueError):
         self.code = code
         self.status_code = status_code
         super().__init__(code)
+
+
+class FirstTurnPendingError(AppException):
+    """Conversation configuration is owned by an unconfirmed first turn."""
+
+    def __init__(self):
+        super().__init__(ErrorCode.CHAT_FIRST_TURN_PENDING)
 
 
 class WorkbenchConfigVersionConflict(ValueError):
@@ -379,32 +337,8 @@ class AgentNotFoundError(NotFoundException, ValueError):
     pass
 
 
-class MEConnectionException(Exception):
-    """Raised when ME connection fails."""
-
-    pass
-
-
-class VoiceServiceException(Exception):
-    """Raised when voice service fails."""
-
-    pass
-
-
 class VoiceConfigException(Exception):
     """Raised when voice configuration is invalid or missing."""
-
-    pass
-
-
-class STTConnectionException(Exception):
-    """Raised when STT service connection fails."""
-
-    pass
-
-
-class TTSConnectionException(Exception):
-    """Raised when TTS service connection fails."""
 
     pass
 
@@ -597,21 +531,42 @@ class AgentRunConcurrencyExceededError(RuntimeError):
     """Raised when an agent has reached its admitted run limit."""
 
 
+THREAD_POOL_CAPACITY_FULL = "THREAD_POOL_CAPACITY_FULL"
+THREAD_POOL_QUEUE_TIMEOUT = "THREAD_POOL_QUEUE_TIMEOUT"
+AGENT_QUEUE_TIMEOUT_MESSAGE = "Thread pool queue wait timed out."
+AGENT_THREAD_POOL_CAPACITY_MESSAGE = "The thread pool is at capacity."
+AGENT_THREAD_POOL_TERMINATION_MESSAGES = {
+    THREAD_POOL_CAPACITY_FULL: (
+        "The agent task was terminated because the thread pool was full. Please try again shortly."
+    ),
+    THREAD_POOL_QUEUE_TIMEOUT: (
+        "The agent task was terminated because its thread pool queue wait timed out. Please try again shortly."
+    ),
+}
+LEGACY_THREAD_POOL_ERROR_CODES = {
+    "RUNTIME_CAPACITY_FULL": THREAD_POOL_CAPACITY_FULL,
+    "RUNTIME_QUEUE_TIMEOUT": THREAD_POOL_QUEUE_TIMEOUT,
+}
+
+
 class RuntimeCapacityExceededError(RuntimeError):
     """Raised when Runtime agent worker and queue capacity is full."""
 
     retry_after_seconds = 1
+    code = THREAD_POOL_CAPACITY_FULL
+
+    def __init__(self, message: str = AGENT_THREAD_POOL_CAPACITY_MESSAGE):
+        super().__init__(message)
 
 
 class RuntimeCoordinationUnavailableError(RuntimeError):
     """The authoritative execution state could not be read or written."""
 
 
-class RuntimeUserMessagePersistenceError(RuntimeError):
-    """An admitted Runtime turn could not persist the user message."""
-
-
 def __getattr__(name):
+    if name in {"VoiceServiceException", "STTConnectionException", "TTSConnectionException"}:
+        from nexent.core.models import voice_errors
+        return getattr(voice_errors, name)
     if name in {"ModelOutletConflictError", "ModelOutletValidationError"}:
         from nexent.core.model_service.profiles import configuration_errors
         return getattr(configuration_errors, name)
@@ -637,10 +592,12 @@ class ManagementReadBusyError(RuntimeError):
 class RuntimeQueueTimeoutError(RuntimeError):
     """Raised when an accepted Runtime agent request expires in the queue."""
 
+    code = THREAD_POOL_QUEUE_TIMEOUT
+
     def __init__(self, timeout_seconds: float):
         self.timeout_seconds = timeout_seconds
         self.retry_after_seconds = max(1, int(timeout_seconds + 0.999))
-        super().__init__("Agent runtime queue wait timed out")
+        super().__init__(AGENT_QUEUE_TIMEOUT_MESSAGE)
 
 
 class AgentToolImportError(ValueError):
@@ -702,10 +659,6 @@ class HistorySummaryPersistenceError(ValueError):
     """Raised when a history-summary candidate violates persistence rules."""
 
 
-class StorageObjectConflictError(ValueError):
-    """Raised when an object identity is already bound to different accounting data."""
-
-
 class ReviewConflictError(Exception):
     """The submitted review state or revision is no longer current."""
 
@@ -730,6 +683,14 @@ class SnapshotCompilationError(Exception):
 
 class AccountConflictError(Exception):
     """An account email or stable identity conflicts with an existing record."""
+
+
+class UsernameConflictError(AccountConflictError):
+    """A login name belongs to another active account."""
+
+
+class InvalidUsernameError(ValidationError):
+    """A login name has an unsupported format."""
 
 
 def sampling_configuration_error_payload(exception: Optional[BaseException]) -> Optional[dict]:

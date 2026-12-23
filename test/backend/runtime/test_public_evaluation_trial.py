@@ -6,8 +6,8 @@ from unittest.mock import AsyncMock, call
 from uuid import UUID
 
 import pytest
-from contracts.agent import WorkbenchSessionConfig
-from contracts.agentos import (
+from contracts.agent.requests import WorkbenchSessionConfig
+from agentos.protocol import (
     EvaluationAgentResult,
     ManagementOperation,
     PreparedConversationScope,
@@ -19,30 +19,31 @@ from contracts.errors.codes import ErrorCode
 from contracts.errors.exceptions import (
     AgentNotFoundError,
     AppException,
-    RuntimeServiceUnavailableError,
     SnapshotCompilationError,
     ValidationError,
     WorkbenchError,
 )
-from contracts.evaluation import AgentEvaluationTrialRunRequest
+from agentos.errors import RuntimeServiceUnavailableError
+from contracts.evaluation.requests import AgentEvaluationTrialRunRequest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from gateway.identity.downstream import IDENTITY_HEADER, sign_identity
-from gateway.identity.middleware import GatewayIdentityMiddleware
-from management.api.agent import evaluation_trial_ingress
+from permission.identity.downstream import IDENTITY_HEADER, sign_identity
+from permission.identity.middleware import GatewayIdentityMiddleware
+from management.api.agent.ingress import evaluation_trial as evaluation_trial_ingress
 from management.services.evaluation import runs
 from nexent.core.concurrency import LanePolicy, ThreadManager, run_blocking
-from runtime.agentos import evaluation_trial_preparation as preparation
-from runtime.agentos import evaluation_trial_scoring as scoring
-from runtime.agentos import persisted_agent_preparation as persisted
-from runtime.api import evaluation_trial
+from runtime.agentos.evaluation import trial_preparation as preparation
+from runtime.agentos.evaluation import trial_scoring as scoring
+from runtime.agentos.prepared import persisted_agent as persisted
+from runtime.api.agent import evaluation as evaluation_trial
 from sqlalchemy import create_engine
 from sqlalchemy import text as sql_text
 from sqlalchemy.orm import Session
 
-from infrastructure.agentos_identity import ServicePrincipal, sign_call
+from agentos.identity import ServicePrincipal
+from permission.identity.agentos import sign_call
 from infrastructure.rdb import trial_evaluators
-from infrastructure.workbench_plan import create_workbench_plan
+from permission.authorization.workbench_plan import create_workbench_plan
 
 PATH = "/api/agent-evaluations/trial-run"
 ACTOR = ServicePrincipal("actor", "tenant")
@@ -299,7 +300,7 @@ async def test_trial_without_an_agent_grant_is_forbidden(mocker):
 
 
 def test_persisted_trial_rejects_child_cycles_before_loading_tools(mocker):
-    mocker.patch.object(persisted, "read_tenant_context_policy", return_value=None)
+    mocker.patch.object(persisted, "read_preparation_catalog", return_value=([], {}, {}))
     mocker.patch.object(persisted, "get_config_snapshot", return_value={})
     agent = mocker.patch.object(persisted, "search_agent_info_by_agent_id", return_value={})
     relations = mocker.patch.object(persisted, "read_child_agent_relations", side_effect=[
@@ -318,14 +319,13 @@ def test_persisted_trial_rejects_child_cycles_before_loading_tools(mocker):
 
 @pytest.mark.parametrize("language", ["en", "zh"])
 def test_persisted_agent_keeps_execution_protocol_out_of_shared_prompt(mocker, language):
-    mocker.patch.object(persisted, "read_tenant_context_policy", return_value=None)
+    mocker.patch.object(persisted, "read_preparation_catalog", return_value=([], {}, {}))
     mocker.patch.object(persisted, "get_config_snapshot", return_value={
         "RUNTIME_PARALLEL_EXECUTOR_TIMEOUT_SECONDS": 30,
     })
     mocker.patch.object(persisted, "read_child_agent_relations", return_value=[])
     mocker.patch.object(persisted, "read_external_agent_bindings", return_value={})
     mocker.patch.object(persisted, "_resolve_input_budget", return_value=(4096, None, None))
-    mocker.patch.object(persisted, "get_bound_model", return_value={})
     business_prompt = "Use the caller's units. The documented token is <code>value</code>."
     info = {"name": "persisted_prompt", "description": "Fixture", "prompt": business_prompt}
 

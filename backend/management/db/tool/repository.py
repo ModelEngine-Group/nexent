@@ -8,18 +8,30 @@ from sqlalchemy import cast, or_, select
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Session
 
-from contracts.tool import ToolSourceEnum
+from contracts.agent.tool import ToolSourceEnum
 from contracts.constants.constants import BUILTIN_LABEL_MAP
 from infrastructure.rdb.orm import as_dict, filter_property
 from infrastructure.rdb.agent_tool_records import merge_tool_definition
-from infrastructure.local_tool_catalog import apply_local_tool_descriptions as apply_local_tool_descriptions
 from infrastructure.rdb.client import get_db_session
 from contracts.constants.constants import ASSET_OWNER_TENANT_ID
 from management.db.models import ToolInfo, ToolInstance
-from management.services.tool.catalog import get_local_tools_description_zh
+from tools.local.catalog import get_local_tools_description_zh
 
 
 logger = logging.getLogger(__name__)
+
+
+def _normalize_instance_knowledge_params(session, values):
+    params = values.get("params") or {}
+    if "index_names" not in params:
+        return
+    definition = session.get(ToolInfo, values["tool_id"])
+    if definition is None or definition.source != "local":
+        return
+    from infrastructure.knowledge_tool_parameters import knowledge_tool_name, storage_knowledge_params
+
+    canonical = knowledge_tool_name(definition.name, definition.class_name)
+    values["params"] = storage_knowledge_params(canonical, params)
 
 
 def create_tool(tool_info, version_no: int = 0):
@@ -39,6 +51,7 @@ def create_tool(tool_info, version_no: int = 0):
 
     with get_db_session() as session:
         # Create a new ToolInstance
+        _normalize_instance_knowledge_params(session, tool_info_dict)
         new_tool_instance = ToolInstance(**filter_property(tool_info_dict, ToolInstance))
         session.add(new_tool_instance)
 
@@ -49,6 +62,7 @@ def create_or_update_tool_by_tool_info(
     user_id: str,
     version_no: int = 0,
     allow_system: bool = False,
+    *, db_session=None, is_skill_dependency_only: bool | None = None,
 ):
     """
     Create or update a ToolInstance in the database.
@@ -69,12 +83,15 @@ def create_or_update_tool_by_tool_info(
         raise ValueError("System Agent is managed by the platform")
 
     tool_info_dict = tool_info.__dict__ | {"tenant_id": tenant_id, "user_id": user_id, "version_no": version_no}
+    if is_skill_dependency_only is not None:
+        tool_info_dict["is_skill_dependency_only"] = is_skill_dependency_only
 
     # Filter out null values from params to avoid saving nulls to database
     if "params" in tool_info_dict and tool_info_dict["params"] is not None:
         tool_info_dict["params"] = {k: v for k, v in tool_info_dict["params"].items() if v is not None}
 
-    with get_db_session() as session:
+    with get_db_session(db_session) if db_session is not None else get_db_session() as session:
+        _normalize_instance_knowledge_params(session, tool_info_dict)
         # Query if there is an existing ToolInstance
         # Note: Do not filter by user_id to avoid creating duplicate instances
         # for the same agent_id and tool_id when different users save
@@ -89,7 +106,7 @@ def create_or_update_tool_by_tool_info(
         if not allow_system and version_no == 0 and tool_info_dict.get("enabled", True) and (
             tool_instance is None or not tool_instance.enabled
         ):
-            from management.services.configuration.resource_denylist import require_tool_allowed
+            from permission.authorization.tool_access import require_tool_allowed
 
             tool_name = session.scalar(select(ToolInfo.name).where(
                 ToolInfo.tool_id == tool_info.tool_id,
@@ -180,6 +197,22 @@ def query_tools_by_ids(tool_id_list: List[int]):
             session.query(ToolInfo)
             .filter(ToolInfo.tool_id.in_(tool_id_list))
             .filter(ToolInfo.delete_flag != "Y")
+            .all()
+        )
+        return [as_dict(tool) for tool in tools]
+
+
+def query_tools_by_source_and_usage(tenant_id: str, source: str, usage: str):
+    """Query active tenant tools of a given source and usage (MCP service name)."""
+    with get_db_session() as session:
+        tools = (
+            session.query(ToolInfo)
+            .filter(
+                ToolInfo.delete_flag != "Y",
+                ToolInfo.author == tenant_id,
+                ToolInfo.source == source,
+                ToolInfo.usage == usage,
+            )
             .all()
         )
         return [as_dict(tool) for tool in tools]

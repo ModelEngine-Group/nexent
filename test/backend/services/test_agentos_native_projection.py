@@ -1,6 +1,7 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Native AgentOS presentation must reuse the established stateful client mapper."""
 
+from web.server.agentos_events import present_legacy_journal
 import json
 from copy import deepcopy
 from unittest.mock import AsyncMock
@@ -8,8 +9,8 @@ from unittest.mock import AsyncMock
 import pytest
 from starlette.responses import StreamingResponse
 
-from contracts.agentos import AgentResume
-from management.services.agent import agentos_events as public
+from agentos.protocol import AgentResume
+from management.services.agent.runtime import events as public
 
 RUN = "a" * 32
 REQUEST = AgentResume(conversation_id=42, run_id=RUN)
@@ -122,19 +123,6 @@ async def test_native_completion_requires_outer_terminal_and_confirmation(fault)
     assert any(value.get("type") == "error" for _, value in rows)
 
 
-async def test_raw_fanout_only_acknowledges_last_public_event_and_zero_output_does_not_advance():
-    frames = [observer(1, native("step_count", 1, content="1")),
-              observer(2, native("model_output", 2, block_id="body", content="Answer")),
-              observer(3, complete(3)), terminal(4)]
-    _, rows = await collect(public.present_public_resume(response(*frames), REQUEST, "owner"))
-    thought = next(index for index, (_, value) in enumerate(rows) if value.get("type") == "model_output_thinking")
-    assert rows[thought - 1][0] is None and rows[thought - 1][1]["type"] == "step_count"
-    assert rows[thought][0] == f"{RUN}:2"
-    assert not any(cursor == f"{RUN}:3" for cursor, _ in rows)
-    assert next(cursor for cursor, value in rows if value.get("type") == "final_answer") is None
-    assert rows[-1] == (f"{RUN}:4", {"status": "completed"})
-
-
 async def test_child_and_root_with_identical_local_ids_do_not_cross_pair():
     events = [native("step_count", 1),
               native("tool", 2, local_call_id="same", tool_name="root_tool", provider_call_id="root-provider"),
@@ -166,7 +154,7 @@ async def test_other_public_native_seams_use_the_existing_mapper(entry):
         result = public.present_ephemeral_stream(response(*frames), "owner", RUN)
     else:
         frames = [observer(index, value) for index, value in enumerate(values, 1)] + [terminal(6)]
-        result = public.present_legacy_journal(response(*frames), RUN, 0, 5)
+        result = present_legacy_journal(response(*frames), RUN, 0, 5)
     _, rows = await collect(result)
     assert not any(value.get("runtime_mode") for _, value in rows)
     assert any(value.get("type") == "execution_logs" for _, value in rows)

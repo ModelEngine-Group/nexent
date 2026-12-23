@@ -17,26 +17,6 @@ BASELINE = json.loads(
     )
 )
 
-@pytest.mark.parametrize(
-    "source_name",
-    sorted(
-        name for name in BASELINE
-        if not name.startswith(("en/memory/", "zh/memory/"))
-    ),
-)
-def test_ut_be_fps_001_loader_preserves_sdk_asset_mapping(source_name):
-    """UT-BE-FPS-001: existing Backend callers receive the original mapping."""
-    relative = Path(source_name)
-    language = relative.parts[0]
-    path = relative.relative_to(language).as_posix()
-    expected = yaml.safe_load(
-        (ROOT / "sdk" / "nexent" / "core" / "prompts" / relative).read_text(
-            encoding="utf-8"
-        )
-    )
-    assert load_prompt(language, path) == expected
-
-
 def test_ut_be_fps_001_backend_prompt_files_are_migrated():
     """UT-BE-FPS-001: prompt YAML has one packaged owner."""
     assert not list((ROOT / "backend" / "prompts").rglob("*.yaml"))
@@ -44,7 +24,7 @@ def test_ut_be_fps_001_backend_prompt_files_are_migrated():
 
 def test_ut_be_fps_002_memory_services_load_sdk_prompt_resources():
     """UT-BE-FPS-002: direct memory consumers retain their original messages."""
-    from management.services.memory.extraction import FaMemoryExtractor
+    from runtime.agentos.memory.extraction import FaMemoryExtractor
     from management.services.memory.dreaming.summarizer import _load_prompt
 
     extractor = FaMemoryExtractor(
@@ -59,7 +39,7 @@ def test_ut_be_fps_002_memory_services_load_sdk_prompt_resources():
 
 def test_ut_be_fps_002_memory_resource_failure_is_not_silenced(mocker):
     """UT-BE-FPS-002: missing SDK resources fail before model invocation."""
-    from management.services.memory.extraction import FaMemoryExtractor
+    from runtime.agentos.memory.extraction import FaMemoryExtractor
     from management.services.memory.dreaming.summarizer import _load_prompt
 
     extractor = FaMemoryExtractor(
@@ -85,3 +65,35 @@ def test_ut_be_fps_003_sdk_package_data_covers_yaml_resources():
     assert "en/*/*.yaml" in patterns
     assert "zh/cores/*/*.yaml" in patterns
     assert "en/cores/*/*.yaml" in patterns
+
+
+@pytest.mark.parametrize("language", ["en", "zh"])
+def test_memory_prompts_render_substitutions_and_output_structure(language):
+    from nexent.core.agents.prompt.memory import compose_memory_prompt
+
+    extraction = load_prompt(language, "memory/fa_extraction")
+    messages = compose_memory_prompt("memory_extraction", {
+        "user_query": "line one\nline two", "final_answer": "answer",
+        "turn_time": "2026-03-14T20:00:00+08:00",
+    }, template_override=extraction)
+    assert "<memory-item>" in messages.system and "</memory-item>" in messages.system
+    assert "line one\nline two" in messages.user and "answer" in messages.user
+    assert "2026-03-14T20:00:00+08:00" in messages.user
+    assert "2026-03-15" in messages.system and "10:00" in messages.system
+    unanchored = compose_memory_prompt("memory_extraction", {
+        "user_query": "tomorrow", "final_answer": "answer",
+    }, template_override=extraction)
+    assert "unknown" in unanchored.user
+    assert unanchored.system == messages.system
+    tool_policy = load_prompt(language, "agent/memory_tool_policy")["policy"]
+    assert "YYYY-MM-DD" in tool_policy and "store_memory" in tool_policy
+
+    dreaming = compose_memory_prompt("memory_dreaming", {
+        "task_mode": "single", "max_chars": 4321, "attempt": 1,
+        "validation_feedback": "none", "source": "Source evidence",
+    }, template_override=load_prompt(language, "memory/dreaming_user"))
+    assert "<summary>\n## " in dreaming.user and "</summary>" in dreaming.user
+    assert "4321" in dreaming.user and "Source evidence" in dreaming.user
+
+    assert "2025-03-01" not in dreaming.system
+    assert "2026-12-02" not in dreaming.system

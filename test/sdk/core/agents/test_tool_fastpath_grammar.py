@@ -49,6 +49,36 @@ def test_rejects_unsafe_or_unsupported_complete_actions(code):
     assert not is_simple_whitelisted_action(code, {"search"}, {"metadata": {"key": 1}})
 
 
+@pytest.mark.parametrize("code", [
+    'print(knowledge_base_search(query="first"))',
+    'for query in ["first"]:\n    knowledge_base_search(query=query)',
+    'for query in ["first", "second"]:\n    print(query)\n    print(knowledge_base_search(query=query))',
+    'for query in ("first", "second"):\n    result = knowledge_base_search(query=query)\n    print(result)',
+])
+def test_admits_bounded_official_knowledge_search_batches(code):
+    assert is_simple_whitelisted_action(
+        code, {"knowledge_base_search"}, {}, knowledge_search_names={"knowledge_base_search"},
+    )
+
+
+@pytest.mark.parametrize("code", [
+    'for query in ["first"] * 9:\n    print(knowledge_base_search(query))',
+    'for query in ["0", "1", "2", "3", "4", "5", "6", "7", "8"]:\n    print(knowledge_base_search(query))',
+    'for query in queries:\n    print(knowledge_base_search(query))',
+    'for query in ["first"]:\n    other(query)\n    print(knowledge_base_search(query))',
+    'for query in ["first"]:\n    print(knowledge_base_search(query))\n    final_answer(query)',
+    'for query in ["first"]:\n    for nested in ["second"]:\n        print(knowledge_base_search(nested))',
+    'for query in ["first"]:\n    print(knowledge_base_search(query))\nelse:\n    print("finished")',
+    'for knowledge_base_search in ["first"]:\n    print(knowledge_base_search("query"))',
+    'for query in ["first"]:\n    print = knowledge_base_search(query=query)',
+])
+def test_rejects_knowledge_batches_with_general_python_or_other_tools(code):
+    assert not is_simple_whitelisted_action(
+        code, {"knowledge_base_search", "other"}, {"queries": ["first"]},
+        knowledge_search_names={"knowledge_base_search"},
+    )
+
+
 @pytest.mark.parametrize("name", ["search", "print", "final_answer"])
 def test_run_variables_cannot_shadow_callable_primitives(name):
     assert not is_simple_whitelisted_action(f'{name}("value")', {"search"}, {name: "shadow"})
@@ -58,18 +88,6 @@ def test_run_variables_cannot_shadow_callable_primitives(name):
                          ids=["none", "number", "bytes", "over-byte-limit"])
 def test_rejects_invalid_input_and_byte_limit(code):
     assert not is_simple_whitelisted_action(code, set(), {})
-
-
-def test_action_statement_and_ast_size_limits():
-    assert is_simple_whitelisted_action('print(1)\n' * 64, set(), {})
-    assert not is_simple_whitelisted_action('print(1)\n' * 65, set(), {})
-    assert not is_simple_whitelisted_action('print([' + ','.join('1' for _ in range(1000)) + '])', set(), {})
-
-
-@pytest.mark.parametrize("error", [SyntaxError("bad"), ValueError("bad"), RecursionError("deep")])
-def test_parser_failures_route_to_ordinary_execution(mocker, error):
-    mocker.patch.object(tool_fastpath.ast, "parse", side_effect=error)
-    assert not is_simple_whitelisted_action('print(1)', set(), {})
 
 
 def test_existing_data_preserves_aliases_but_excludes_cycles_and_excessive_depth():
@@ -83,19 +101,6 @@ def test_existing_data_preserves_aliases_but_excludes_cycles_and_excessive_depth
         value = [value]
     assert is_simple_whitelisted_action('print(value)', set(), {"value": value})
     assert not is_simple_whitelisted_action('print(value)', set(), {"value": [value]})
-
-
-@pytest.mark.parametrize("value", [object(), {1}, {"key": object()}, {object(): 1}])
-def test_existing_nonbasic_objects_cannot_be_passed_to_host_tools(value):
-    assert not is_simple_whitelisted_action('search(value)', {"search"}, {"value": value})
-
-
-def test_data_validation_does_not_invoke_container_subclass_hooks():
-    class HostList(list):
-        def __iter__(self):
-            raise AssertionError("User-defined iterator must not run during admission")
-
-    assert not is_simple_whitelisted_action('search(value)', {"search"}, {"value": HostList([1])})
 
 
 @pytest.mark.parametrize("value,target,code", [

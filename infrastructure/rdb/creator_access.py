@@ -5,8 +5,8 @@ from contextlib import nullcontext
 
 from sqlalchemy import func, select
 
-from contracts.clarification import ClarificationResponse
-from contracts.conversation import ConversationTarget
+from contracts.agent.clarification import ClarificationResponse
+from contracts.conversation.messages import ConversationTarget
 
 from infrastructure.rdb.account_access import get_user_role_by_tenant
 from infrastructure.rdb.account_record import RolePermission
@@ -17,7 +17,7 @@ from infrastructure.rdb.nl2agent_drafts import _owned_editable_draft
 from infrastructure.rdb.orm import as_dict
 from infrastructure.rdb.skill_execution_records import SkillInfo
 from infrastructure.skill_access import resolve_skill_grants
-from permissions.grants import GrantAction
+from permission.authorization.grants import GrantAction
 
 
 def may_create_resource(user_id: str, tenant_id: str, kind: str) -> bool:

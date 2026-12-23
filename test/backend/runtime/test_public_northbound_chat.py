@@ -7,10 +7,11 @@ from uuid import UUID
 import pytest
 from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
+from sqlalchemy.exc import SQLAlchemyError
 from starlette.responses import JSONResponse, StreamingResponse
 
-from backend.http.server.exception_handlers import register_exception_handlers
-from contracts.agentos import (
+from web.server.exception_handlers import register_exception_handlers
+from agentos.protocol import (
     AgentActiveRun,
     AgentResume,
     AgentRunReference,
@@ -18,17 +19,17 @@ from contracts.agentos import (
     CompatibilityStop,
 )
 from contracts.constants import environment
-from contracts.errors.exceptions import (
-    LimitExceededError, NorthboundStopInProgressError, RuntimeServiceTimeoutError, RuntimeServiceUnavailableError, RuntimeUpstreamError,
-)
-from contracts.northbound_chat import NorthboundChatAudit, NorthboundChatPreparation, NorthboundChatRequest
-from gateway.identity.downstream import IDENTITY_HEADER, sign_identity
-from gateway.identity.middleware import GatewayIdentityMiddleware
-from infrastructure.agentos_identity import ServicePrincipal
+from contracts.errors.exceptions import LimitExceededError, NorthboundStopInProgressError
+from agentos.errors import RuntimeServiceTimeoutError, RuntimeServiceUnavailableError, RuntimeUpstreamError
+from agentos.northbound.chat import NorthboundChatAudit, NorthboundChatPreparation, NorthboundChatRequest
+from permission.identity.downstream import IDENTITY_HEADER, sign_identity
+from permission.identity.middleware import GatewayIdentityMiddleware
+from agentos.identity import ServicePrincipal
 from infrastructure.rdb import conversation_message_write
-from infrastructure.system_configuration.catalog import DEFAULT_CATALOG
-from runtime.agentos import northbound_ingress
-from runtime.api import northbound_chat
+from contracts.system.settings_catalog import DEFAULT_CATALOG
+from nexent.core.concurrency.errors import ThreadCapacityExceeded, ThreadQueueTimedOut
+from runtime.agentos.northbound import ingress as northbound_ingress
+from runtime.api.northbound import chat as northbound_chat
 
 ACTOR = ServicePrincipal("actor", "tenant")
 RUN_ID = "a" * 32
@@ -255,6 +256,55 @@ def test_runtime_gateway_maps_northbound_failures(client, mocker, failure, statu
         assert response.json() == {"detail": "Conversation service is unavailable"}
 
 
+def test_northbound_run_returns_thread_pool_capacity_error(client, mocker):
+    path = "/nb/v1/chat/run"
+    mocker.patch.object(northbound_chat, "run_northbound_chat",
+                        side_effect=ThreadCapacityExceeded("agent-run", 16, 8))
+
+    response = client.post(path, json={"agent_name": "agent", "query": "hello"}, headers=headers("POST", path))
+
+    assert response.status_code == 429
+    assert response.headers["retry-after"] == "1"
+    assert response.json() == {
+        "code": "THREAD_POOL_CAPACITY_FULL", "message": "The thread pool is at capacity.", "retryable": True,
+    }
+
+
+@pytest.mark.parametrize(("phase", "failure", "status"), [
+    ("lookup", ThreadQueueTimedOut("control-io", 2.5), 429),
+    ("reconcile", ThreadQueueTimedOut("control-io", 2.5), 429),
+    ("lookup", SQLAlchemyError("database unavailable"), 502),
+    ("reconcile", SQLAlchemyError("database unavailable"), 502),
+])
+def test_northbound_stop_distinguishes_queue_timeout_from_admission_store_failure(client, mocker, phase, failure, status):
+    pending = SimpleNamespace(reference=REFERENCE)
+    lookup = mocker.patch.object(northbound_ingress, "run_blocking", return_value=pending)
+    reconcile = mocker.patch.object(northbound_ingress, "reconcile_turn")
+    (lookup if phase == "lookup" else reconcile).side_effect = failure
+    mocker.patch.object(northbound_ingress, "find_active", return_value=AgentActiveRun(run_id=None))
+    stop = mocker.patch.object(northbound_ingress, "stop_run")
+    record = mocker.patch.object(northbound_ingress, "_record")
+    path = "/nb/v1/chat/stop/42"
+
+    response = client.get(path, headers=headers("GET", path))
+
+    assert response.status_code == status
+    if status == 429:
+        assert response.headers["retry-after"] == "3"
+        assert response.json() == {
+            "code": "THREAD_POOL_QUEUE_TIMEOUT", "message": "Thread pool queue wait timed out.", "retryable": True,
+        }
+    else:
+        assert response.json() == {"detail": "Conversation admission state is unavailable"}
+    if phase == "lookup":
+        stop.assert_not_awaited()
+        reconcile.assert_not_awaited()
+    else:
+        stop.assert_awaited_once_with(AgentStop(conversation_id=42, run_id=RUN_ID, prevent_start=True), ACTOR)
+        reconcile.assert_awaited_once_with(pending)
+    record.assert_not_awaited()
+
+
 def test_invalid_replay_receives_bad_request_before_management(client):
     path = "/nb/v1/chat/run"
     response = client.post(path, json={"agent_name": "agent", "query": "", "replay_cursor": f"{RUN_ID}:2"},
@@ -374,7 +424,7 @@ async def test_stop_does_not_reconcile_replacement_generation(mocker):
 
 
 def test_northbound_client_idempotency_keys_are_scoped_to_the_caller():
-    from runtime.agentos.northbound_preparation import _reservation_key
+    from runtime.agentos.northbound.preparation import _reservation_key
 
     payload = NorthboundChatPreparation(
         chat=NorthboundChatRequest(agent_name="agent", query="hello"), idempotency_key="submitted",
@@ -389,7 +439,7 @@ def test_northbound_client_idempotency_keys_are_scoped_to_the_caller():
 @pytest.mark.parametrize("accepted", [True, False])
 async def test_local_audit_releases_redis_reservation_and_counts_only_accepted_usage(mocker, accepted):
     import asyncio
-    from runtime.agentos import northbound_preparation
+    from runtime.agentos.northbound import preparation as northbound_preparation
 
     release = AsyncMock()
     state = SimpleNamespace(enabled=True, release_idempotency_async=release)

@@ -20,6 +20,7 @@ import type { Agent } from "@/types/agentConfig";
 import { isDictationConfigured } from "@/lib/dictationConfig";
 import { compositeAttachmentAdapter } from "../../../../newchat/adapter/attachment-adapter";
 import { ServerDictationAdapter } from "../../../../newchat/adapter/server-dictation-adapter";
+import { getRuntimePlanStore } from "@/lib/planStore";
 import { remoteChatModelAdapter } from "../../../../newchat/adapter/remote-chat-model-adapter";
 import type { ChatMode } from "../../../../newchat/assistant-ui/composer";
 import { AgentDebugComparePanel } from "./compare-panel";
@@ -73,6 +74,7 @@ const AgentDebugChat: FC<AgentDebugChatProps> = ({
   sourcesPanelCloseEpoch,
 }) => {
   const { modelConfig } = useConfig();
+  const { supportsPlanning } = useDeployment();
   const [selectedModelId, setSelectedModelId] = useState<string | undefined>(
     agent.model_ids?.[0]?.toString()
   );
@@ -98,11 +100,15 @@ const AgentDebugChat: FC<AgentDebugChatProps> = ({
     runtime.thread.composer.setRunConfig({
       custom: {
         agentId,
-        enablePlan: chatMode === "planning",
+        enablePlan: supportsPlanning,
+        planStore: getRuntimePlanStore(
+          runtime,
+          runtime.threads.getState().mainThreadId
+        ),
         modelId: effectiveModelId,
       },
     });
-  }, [agentId, runtime, chatMode, effectiveModelId]);
+  }, [agentId, runtime, supportsPlanning, effectiveModelId]);
 
   return (
     <AssistantRuntimeProvider runtime={runtime}>
@@ -134,9 +140,9 @@ const AgentDebugPanel: FC<AgentDebugPanelProps> = ({
   const { t } = useTranslation("common");
   const agentId = useAgentStore((state) => state.agentId);
   const editedAgent = useAgentStore((state) => state.editedAgent);
-  const [chatMode, setChatMode] = useState<ChatMode>("execution");
-  const { agentCore } = useDeployment();
-  const effectiveChatMode = agentCore === "jiuwen" ? "execution" : chatMode;
+  const [, setChatMode] = useState<ChatMode>("execution");
+  const { supportsPlanning } = useDeployment();
+  const effectiveChatMode = supportsPlanning ? "planning" : "execution";
   const [clearEpoch, setClearEpoch] = useState(0);
   const [compareClearEpoch, setCompareClearEpoch] = useState(0);
   const [sourcesPanelCloseEpoch, setSourcesPanelCloseEpoch] = useState(0);

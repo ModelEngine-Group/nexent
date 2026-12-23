@@ -3,8 +3,8 @@
 
 import pytest
 
-import permissions.rbac as rbac
-from contracts.agent import AgentInfoRequest
+import permission.authorization.rbac as rbac
+from contracts.agent.requests import AgentInfoRequest
 from contracts.constants.constants import (
     ASSET_OWNER_ROLE,
     ASSET_OWNER_TENANT_ID,
@@ -14,8 +14,8 @@ from contracts.constants.constants import (
     PERMISSION_READ,
 )
 from contracts.errors.exceptions import AgentNotFoundError, ForbiddenError, WorkbenchError
-from infrastructure import agent_debug_access as access
-from permissions.grants import GrantAction, GrantRecord, GrantScope, ResourceType
+from permission.authorization import agent_debug as access
+from permission.authorization.grants import GrantAction, GrantRecord, GrantScope, ResourceType
 from test.common.agent_grants import AgentGrants
 
 TENANT = "a"

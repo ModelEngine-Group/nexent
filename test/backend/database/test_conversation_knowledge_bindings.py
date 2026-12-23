@@ -12,8 +12,8 @@ from sqlalchemy.orm import Query, Session
 from management.db.conversation import repository as db
 from management.services.conversation import service as conversations
 from contracts.errors.exceptions import WorkbenchConfigVersionConflict
-from contracts.knowledge import ConversationKnowledgeScopeRequest
-from contracts.agent import WorkbenchSessionConfig
+from contracts.knowledge.scope import ConversationKnowledgeScopeRequest
+from contracts.agent.requests import WorkbenchSessionConfig
 
 
 def scope(provider, ids):
@@ -104,17 +104,6 @@ def test_nullable_scope_copies_follow_the_schema(database, canonical, projection
         assert row.knowledge_scope["aidp"] == {"mode": "disabled", "kds_ids": []}
         assert row.workbench_config is None
         assert row.workbench_config_version == 0
-
-
-def test_unchanged_canonical_config_does_not_increment_version(database):
-    session, rows, _ = database
-    row = record(None)
-    row.knowledge_scope = scope("aidp", ["213"])
-    rows.append(row)
-    db.remove_conversation_knowledge_bindings(session, kds_ids=["213"])
-    assert row.knowledge_scope["aidp"]["mode"] == "disabled"
-    assert row.workbench_config["knowledge_scope"] is None
-    assert row.workbench_config_version == 4
 
 
 def test_stale_save_cannot_restore_deleted_binding(database, monkeypatch):

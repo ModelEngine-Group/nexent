@@ -10,7 +10,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 
 from contracts.errors.exceptions import TenantResourceLimitError, tenant_resource_limit_error_payload
 
-from management.services.permission.identity.cas import (
+from management.services.identity.cas import (
     CAS_SERVER_URL,
     CasAuthenticationError,
     build_login_url,
@@ -20,7 +20,7 @@ from management.services.permission.identity.cas import (
     renew_with_ticket,
     revoke_from_logout_request,
 )
-from management.services.monitor.audit import record_security_event
+from web.server.security_audit import record_security_event
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/user/cas", tags=["cas"])

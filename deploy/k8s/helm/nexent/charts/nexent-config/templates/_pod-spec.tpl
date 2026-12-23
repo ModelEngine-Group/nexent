@@ -13,7 +13,7 @@
 {{- $mountSshKeys := dig "deploymentComponents" "application" true $global -}}
 serviceAccountName: {{ .Values.serviceAccount.name }}
 containers:
-  - name: nexent-config
+  - name: nexent-management
     image: "{{ .Values.images.backend.repository }}:{{ .Values.images.backend.tag }}"
     imagePullPolicy: {{ .Values.images.backend.pullPolicy }}
     ports:
@@ -23,7 +23,7 @@ containers:
       - /opt/nexent/scripts/start-backend.sh
       - python
       - -m
-      - backend.http.config_service
+      - management.launcher
     envFrom:
       - configMapRef:
           name: nexent-config

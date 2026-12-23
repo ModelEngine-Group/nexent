@@ -9,18 +9,20 @@ import { useDraggable, useDroppable } from "@dnd-kit/core";
 import {
   ArrowUpDown,
   Edit,
-  Folder,
-  FolderPlus,
+  GitBranchPlus,
   GripVertical,
   Trash2,
   Users,
 } from "lucide-react";
 import type { Group } from "@/services/groupService";
+import { renderGroupNodeIcon } from "./groupNodeIcon";
 
 interface GroupTreeNodeTitleProps {
   group: Group;
   selected: boolean;
   canManage: boolean;
+  /** Whether the group has child groups; picks the organization/team glyph. */
+  hasChildren: boolean;
   /**
    * Edit mode. Checkboxes, the drag handle and drop targets only exist while
    * this is on, so browsing the tree can never move or select a group by
@@ -60,9 +62,9 @@ function HighlightedName({ name, keyword }: { name: string; keyword: string }) {
 }
 
 /**
- * Tree node title: folder icon + name + direct member count; hover/selection
- * reveals the four management actions as icon buttons (the icon-button plus
- * tooltip pattern used by the user table).
+ * Tree node title: organization/team icon + name + deduplicated subtree
+ * member count; hover/selection reveals the four management actions as icon
+ * buttons (the icon-button plus tooltip pattern used by the user table).
  *
  * Drag and drop are edit-mode only, and even then the drag listeners live on a
  * dedicated grip handle rather than the whole row: pressing anywhere else on
@@ -73,6 +75,7 @@ export default function GroupTreeNodeTitle({
   group,
   selected,
   canManage,
+  hasChildren,
   editMode,
   keyword,
   dragActiveId,
@@ -102,6 +105,16 @@ export default function GroupTreeNodeTitle({
 
   const dropHighlighted =
     dragEnabled && isOver && dragActiveId !== group.group_id;
+  // The note rides on the name's hover tooltip so scanning the tree surfaces
+  // it without opening the detail pane. Without a note the name stays bare
+  // (no tooltip), keeping the browsing behavior unchanged. pre-wrap keeps
+  // line breaks the author typed into the description textarea.
+  const description = group.group_description?.trim();
+  const name = (
+    <span className="flex-1 truncate">
+      <HighlightedName name={group.group_name} keyword={keyword} />
+    </span>
+  );
   const action = (
     label: string,
     icon: React.ReactNode,
@@ -152,22 +165,31 @@ export default function GroupTreeNodeTitle({
           </span>
         </Tooltip>
       )}
-      <Folder
-        className="h-4 w-4 shrink-0"
-        style={{ color: token.colorTextTertiary }}
-      />
-      <span className="flex-1 truncate">
-        <HighlightedName name={group.group_name} keyword={keyword} />
-      </span>
-      <span
-        className={`flex shrink-0 items-center gap-1 text-xs ${
-          selected ? "hidden" : "group-hover:hidden"
-        }`}
-        style={{ color: token.colorTextTertiary }}
-      >
-        <Users className="h-3 w-3" />
-        {group.user_count ?? 0}
-      </span>
+      {renderGroupNodeIcon(group, hasChildren, {
+        color: selected ? token.colorPrimary : token.colorTextTertiary,
+      })}
+      {description ? (
+        <Tooltip
+          title={<span className="whitespace-pre-wrap">{description}</span>}
+        >
+          {name}
+        </Tooltip>
+      ) : (
+        name
+      )}
+      <Tooltip title={t("tenantResources.groups.subtreeUserCountTooltip")}>
+        <span
+          className={`flex shrink-0 items-center gap-1 text-xs ${
+            selected ? "hidden" : "group-hover:hidden"
+          }`}
+          style={{ color: token.colorTextTertiary }}
+        >
+          <Users className="h-3 w-3" />
+          {/* Same scope as the member table: the whole subtree, deduplicated.
+              Older backends without the roll-up fall back to the direct count. */}
+          {group.subtree_user_count ?? group.user_count ?? 0}
+        </span>
+      </Tooltip>
       {canManage && (
         <span
           className={`shrink-0 items-center gap-0.5 ${
@@ -176,7 +198,9 @@ export default function GroupTreeNodeTitle({
         >
           {action(
             t("tenantResources.groups.createChild"),
-            <FolderPlus className="h-4 w-4" />,
+            // Growing a new branch under this node matches the organization
+            // glyphs; a folder-plus would read as a file-tree action.
+            <GitBranchPlus className="h-4 w-4" />,
             () => onCreateChild(group)
           )}
           {action(t("common.edit"), <Edit className="h-4 w-4" />, () =>

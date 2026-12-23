@@ -2,8 +2,8 @@
 
 Inspect these source files before adapting the example:
 
-- `backend/memory_provider_plugins/mem0/plugin.yaml`
-- `backend/memory_provider_plugins/mem0/provider.py`
+- `backend/plugins/memory/mem0/plugin.yaml`
+- `backend/plugins/memory/mem0/provider.py`
 - `test/backend/memory_provider_plugins/test_mem0_provider.py`
 
 ## Configuration
@@ -39,7 +39,7 @@ Run:
 ```bash
 source backend/.venv/bin/activate
 pytest test/backend/memory_provider_plugins/test_mem0_provider.py -v \
-  --cov=backend.memory_provider_plugins.mem0.provider --cov-report=term-missing
+  --cov=backend.plugins.memory.mem0.provider --cov-report=term-missing
 ```
 
 The test must pass without Mem0 environment variables or internet access.

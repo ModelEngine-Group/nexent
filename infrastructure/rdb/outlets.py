@@ -123,7 +123,7 @@ def create_resolved_model_record(
         model_id = _execute(
             session, insert(ModelRecord).values(values).returning(ModelRecord.model_id)
         ).scalar_one()
-        from permissions.model_grants import save_model_grant
+        from permission.authorization.model_grants import save_model_grant
 
         save_model_grant(session, tenant_id=tenant_id, model_id=model_id, actor_id=user_id, grant=grant)
         return model_id
@@ -362,7 +362,7 @@ def update_resolved_model_record(
         if revision is None:
             raise ModelOutletConflictError()
         if grant is not None:
-            from permissions.model_grants import save_model_grant
+            from permission.authorization.model_grants import save_model_grant
 
             save_model_grant(session, tenant_id=tenant_id, model_id=profile.outlet_id, actor_id=user_id, grant=grant)
         return revision
@@ -501,7 +501,7 @@ def repair_legacy_model_record(model_id, tenant_id, user_id, expected_revision, 
             ModelRecord.tenant_id == tenant_id, ModelRecord.profile_schema_version.is_(None),
             ModelRecord.config_revision == expected_revision).values(values))
         if grant is not None:
-            from permissions.model_grants import save_model_grant
+            from permission.authorization.model_grants import save_model_grant
 
             save_model_grant(session, tenant_id=tenant_id, model_id=model_id, actor_id=user_id, grant=grant)
         return {"model_id": model_id, "config_revision": expected_revision + 1}

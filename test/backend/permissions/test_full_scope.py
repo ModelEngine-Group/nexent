@@ -3,10 +3,10 @@
 
 import pytest
 
-import permissions.rbac as rbac
+import permission.authorization.rbac as rbac
 from contracts.constants.constants import CAN_EDIT_ALL_USER_ROLES
-from permissions.full_scope import has_full_scope
-from permissions.grants import ResourceType
+from permission.authorization.full_scope import has_full_scope
+from permission.authorization.grants import ResourceType
 
 # A built-in role that does not edit every resource of its tenant.
 ORDINARY = "OPS"

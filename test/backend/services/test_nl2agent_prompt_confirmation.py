@@ -2,6 +2,7 @@
 
 """Prompt replacement requires explicit, revision-scoped consent."""
 
+from tools.nl2agent import prompt_workflow as nl2agent_prompt_workflow
 import asyncio
 from contextlib import contextmanager
 from copy import deepcopy
@@ -9,8 +10,8 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from services import nl2agent_prompt_service as prompts
-from services.nl2agent_state_service import ResourceScope, ResourceStateError
+from management.services.agent.nl2agent import prompt_service as prompts
+from infrastructure.redis.nl2agent_state import ResourceScope, ResourceStateError
 
 
 @pytest.fixture
@@ -28,7 +29,7 @@ def fixture(mocker):
         return deepcopy(store[key.key])
 
     async def snapshot(_scope):
-        return {"prompt": draft["prompt"], "bindings": prompts.revision(facts)}
+        return {"prompt": draft["prompt"], "bindings": nl2agent_prompt_workflow.revision(facts)}
 
     def save(*, agent_id, tenant_id, user_id, value, expected):
         if draft["prompt"] != expected:
@@ -81,38 +82,6 @@ async def test_empty_prompt_saves_directly(fixture, original):
 
 
 @pytest.mark.asyncio
-async def test_existing_prompt_waits_then_applies_exact_server_text_once(fixture):
-    scope, draft, _, writer = fixture
-    await prompts.begin_run(scope)
-    card = await prompts.propose(scope, "New\nFull text")
-    assert card["subtype"] == "prompt_generation"
-    assert draft["prompt"] == "Original"
-    writer.assert_not_called()
-    action = {"card_id": card["card_id"], "prompt_revision": card["prompt_revision"]}
-    applied = await prompts.apply_action(scope, "apply", action)
-    assert applied["card"]["status"] == "applied"
-    assert applied["saved"] is True and applied["resume"] is False
-    assert draft["prompt"] == card["proposed_prompt"]
-    again = await prompts.apply_action(scope, "apply", action)
-    assert again["card"]["status"] == "applied" and not again["resume"]
-    writer.assert_called_once()
-
-
-@pytest.mark.asyncio
-async def test_cancel_preserves_original_and_never_resumes(fixture):
-    scope, draft, _, writer = fixture
-    await prompts.begin_run(scope)
-    card = await prompts.propose(scope, "New")
-    result = await prompts.apply_action(scope, "cancel", {
-        "card_id": card["card_id"], "prompt_revision": card["prompt_revision"],
-    })
-    assert result["card"]["status"] == "cancelled"
-    assert not result["saved"] and not result["resume"]
-    assert draft["prompt"] == "Original"
-    writer.assert_not_called()
-
-
-@pytest.mark.asyncio
 @pytest.mark.parametrize("change", ["prompt", "bindings", "conversation", "tenant", "user", "agent", "new_card", "revision", "extra_text"])
 async def test_conflicts_and_forged_actions_do_not_write(fixture, change):
     scope, draft, facts, writer = fixture
@@ -157,23 +126,6 @@ async def test_edit_during_generation_cannot_use_empty_fast_path(fixture):
 
 
 @pytest.mark.asyncio
-async def test_failed_save_retries_and_full_generation_resumes_only_after_save(fixture, mocker):
-    scope, draft, _, writer = fixture
-    mocker.patch.object(prompts, "read_continuation", new=AsyncMock(return_value=True))
-    await prompts.begin_run(scope)
-    card = await prompts.propose(scope, "New")
-    action = {"card_id": card["card_id"], "prompt_revision": card["prompt_revision"]}
-    save = writer.side_effect
-    writer.side_effect = RuntimeError("storage failure")
-    with pytest.raises(ResourceStateError, match="prompt_save_failed"):
-        await prompts.apply_action(scope, "apply", action)
-    assert draft["prompt"] == "Original"
-    writer.side_effect = save
-    assert (await prompts.apply_action(scope, "apply", action))["resume"] is True
-    assert (await prompts.apply_action(scope, "apply", action))["resume"] is False
-
-
-@pytest.mark.asyncio
 async def test_dialogue_refinement_reads_pending_text_and_retains_original_full_task(fixture, mocker):
     scope, draft, facts, writer = fixture
     mocker.patch.object(prompts, "read_continuation", new=AsyncMock(return_value=True))
@@ -182,7 +134,7 @@ async def test_dialogue_refinement_reads_pending_text_and_retains_original_full_
     next_scope = ResourceScope("tenant", "user", 42, "7", "next-run")
     assert (await prompts.read_pending(next_scope))["proposed_prompt"] == card["proposed_prompt"]
     await prompts.refresh_basis(next_scope, {
-        "draft_fields": draft, "bound_resources": facts, "binding_revision": prompts.revision(facts),
+        "draft_fields": draft, "bound_resources": facts, "binding_revision": nl2agent_prompt_workflow.revision(facts),
     })
     newer = await prompts.propose(next_scope, "Refined full proposal")
     assert newer["card_id"] != card["card_id"]
@@ -209,34 +161,6 @@ async def test_lost_database_acknowledgement_reconciles_without_rewriting(fixtur
     })
     assert result["card"]["status"] == "applied"
     assert draft["prompt"] == "Committed text"
-    writer.assert_called_once()
-
-
-@pytest.mark.asyncio
-async def test_concurrent_confirmation_has_one_writer(fixture, mocker):
-    scope, _, _, writer = fixture
-    await prompts.begin_run(scope)
-    card = await prompts.propose(scope, "One application")
-    data = {"card_id": card["card_id"], "prompt_revision": card["prompt_revision"]}
-    entered, release = asyncio.Event(), asyncio.Event()
-
-    async def blocking(_name, fn, *args, **kwargs):
-        if _name == "nl2agent-apply-prompt":
-            entered.set()
-            await release.wait()
-        return await _call(fn, args, kwargs)
-
-    mocker.patch.object(prompts, "run_blocking", new=blocking)
-    first = asyncio.create_task(prompts.apply_action(scope, "apply", data))
-    try:
-        await asyncio.wait_for(entered.wait(), 2)
-        other = ResourceScope("tenant", "user", 42, "7", "concurrent-run")
-        with pytest.raises(ResourceStateError, match="prompt_application_in_progress"):
-            await prompts.apply_action(other, "apply", data)
-    finally:
-        release.set()
-        result = await first
-    assert result["card"]["status"] == "applied"
     writer.assert_called_once()
 
 

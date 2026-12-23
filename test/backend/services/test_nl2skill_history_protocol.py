@@ -7,7 +7,7 @@ import json
 
 import pytest
 
-from management.services.skill.stream_parser import SkillStreamParser
+from nexent.core.agents.output.skill_stream_parser import SkillStreamParser
 
 
 def native(kind, content, **metadata):

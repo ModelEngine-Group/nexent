@@ -17,7 +17,7 @@ def test_uninstall_checks_identity_permission_and_references(mocker, repository_
     session = MagicMock()
     skill = SimpleNamespace(created_by="owner", source="repository", skill_name="copy")
     session.scalar.side_effect = [None if condition == "missing" else skill, 7 if condition == "referenced" else None]
-    mocker.patch("management.db.repository_transactions.repository_unit_of_work", return_value=nullcontext(session))
+    mocker.patch("management.db.repository.transactions.repository_unit_of_work", return_value=nullcontext(session))
     check_access = mocker.patch.object(installs, "_can_edit_skill", return_value=condition != "readonly")
     service = mocker.patch("management.services.skill.service.SkillService")
     errors = {"missing": LookupError, "readonly": ForbiddenError, "referenced": ValueError}

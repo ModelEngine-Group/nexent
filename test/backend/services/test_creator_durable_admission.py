@@ -10,17 +10,36 @@ from uuid import UUID
 import pytest
 from redis.exceptions import RedisError
 
-from contracts.agent import NL2AgentRunRequest, NL2SkillRunRequest
+from contracts.agent.requests import NL2AgentRunRequest, NL2SkillRunRequest
 from contracts.errors.exceptions import (
     AgentRunAlreadyActiveError, AgentRunConcurrencyExceededError, RuntimeCapacityExceededError,
     RuntimeCoordinationUnavailableError, RuntimeQueueTimeoutError,
 )
-from infrastructure import agent_stream_channels
+from web.server import stream_channels as agent_stream_channels
 from infrastructure.rdb.agent_execution import ActiveExecutionError, RunIdentity
-from management.services.agent import admission, control
-from management.services.conversation import creator_execution as execution
-from management.services.conversation import creator_runtime as runtime
-from nexent.core.concurrency.errors import ThreadManagerDraining
+from management.services.agent.creator import admission
+from management.services.agent.runtime import ownership as control
+from management.services.conversation.creator import execution as execution
+from management.services.conversation.creator import runtime as runtime
+from nexent.core.concurrency.errors import ThreadManagerDraining, ThreadQueueTimedOut
+
+
+@pytest.mark.asyncio
+async def test_management_creator_reservation_preserves_queue_timeout(mocker):
+    failure = ThreadQueueTimedOut("control-io", 2.5)
+    coordination = mocker.patch.object(admission, "_run_coordination", side_effect=failure)
+    worker = Mock()
+    run_id = "a" * 32
+
+    with pytest.raises(RuntimeQueueTimeoutError) as error:
+        await admission.reserve_agent_scope("nl2agent_main", 42, "actor", "tenant", worker, run_id=run_id)
+
+    assert error.value.__cause__ is failure
+    assert (error.value.code, error.value.timeout_seconds, error.value.retry_after_seconds) == (
+        "THREAD_POOL_QUEUE_TIMEOUT", 2.5, 3,
+    )
+    coordination.assert_awaited_once_with(admission._reserve, RunIdentity("tenant", "actor", 42, run_id), "nl2agent_main")
+    assert worker.mock_calls == []
 
 
 @pytest.fixture
@@ -393,7 +412,7 @@ async def test_handler_cancellation_after_handoff_does_not_cancel_producer(creat
 @pytest.mark.parametrize("kind", ["agent", "skill"])
 async def test_creator_route_exposes_retryable_coordination_failure(monkeypatch, kind):
     if kind == "agent":
-        from management.api.agent import creator as route
+        from management.api.agent.creator import routes as route
 
         endpoint = route.nl2agent_run_api
         args = {"http_request": None}
@@ -413,11 +432,11 @@ async def test_creator_route_exposes_retryable_coordination_failure(monkeypatch,
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(("error", "retry_after"), [
-    (RuntimeCapacityExceededError(), "1"),
-    (RuntimeQueueTimeoutError(2.5), "3"),
+@pytest.mark.parametrize(("error", "code", "message", "retry_after"), [
+    (RuntimeCapacityExceededError(), "THREAD_POOL_CAPACITY_FULL", "The thread pool is at capacity.", "1"),
+    (RuntimeQueueTimeoutError(2.5), "THREAD_POOL_QUEUE_TIMEOUT", "Thread pool queue wait timed out.", "3"),
 ])
-async def test_skill_creator_capacity_response_keeps_body_and_retry_after(monkeypatch, error, retry_after):
+async def test_skill_creator_capacity_response_keeps_body_and_retry_after(monkeypatch, error, code, message, retry_after):
     from management.api.skill import creation as route
 
     monkeypatch.setattr(route, "get_current_user_info", Mock(return_value=("owner", "tenant", "en")))
@@ -425,4 +444,4 @@ async def test_skill_creator_capacity_response_keeps_body_and_retry_after(monkey
     response = await route.nl2skill_run_api(request_for("skill"), authorization="test", resume=False)
     assert response.status_code == 429
     assert response.headers["Retry-After"] == retry_after
-    assert json.loads(response.body) == {"message": {"code": "RUNTIME_CAPACITY_EXCEEDED", "retryable": True}}
+    assert json.loads(response.body) == {"message": {"code": code, "message": message, "retryable": True}}

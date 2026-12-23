@@ -6,7 +6,7 @@ import time
 
 from sqlalchemy import select
 
-from contracts.turn_metrics import AppliedCompaction, PENDING_TURN_METRICS, TURN_METRICS, TurnMetricsResponse
+from contracts.conversation.metrics import AppliedCompaction, PENDING_TURN_METRICS, TURN_METRICS, TurnMetricsResponse
 from infrastructure.rdb.client import get_db_session
 from infrastructure.rdb.conversation_projection_receipt import ConversationProjectionReceipt
 from infrastructure.rdb.conversation_record import ConversationMessage, ConversationMessageUnit

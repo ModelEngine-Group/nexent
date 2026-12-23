@@ -9,12 +9,12 @@ from unittest.mock import MagicMock
 
 import pytest
 
-import permissions.rbac as rbac
+import permission.authorization.rbac as rbac
 from contracts.errors.exceptions import ResourceBindingError
-from infrastructure.monitoring.contracts import LOCAL_MCP_NAME
+from contracts.monitoring.events import LOCAL_MCP_NAME
 from management.services.mcp import access as entry_checks
 from management.services.mcp import service as mcp_service
-from permissions.grants import GrantAction
+from permission.authorization.grants import GrantAction
 from test.common.mcp_grants import McpGrants
 
 TENANT = "a"

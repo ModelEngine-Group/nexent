@@ -29,15 +29,15 @@ from sqlalchemy import create_engine, insert, select
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.schema import CreateSchema, DropSchema
 
-from backend.http.server.exception_handlers import register_exception_handlers
+from web.server.exception_handlers import register_exception_handlers
 from contracts.constants import environment
 from contracts.constants.constants import TENANT_ID
 from ext_components.aidp.apps import aidp_mgmt_app
 from ext_components.aidp.database import aidp_permission_db
 from ext_components.aidp.database.db_models import AidpKbPermission
 from ext_components.aidp.services import aidp_permission_service as perms
-from gateway.identity.downstream import IDENTITY_HEADER, sign_identity
-from gateway.identity.middleware import GatewayIdentityMiddleware
+from permission.identity.downstream import IDENTITY_HEADER, sign_identity
+from permission.identity.middleware import GatewayIdentityMiddleware
 from infrastructure.rdb.account_record import RolePermission, TenantGroupInfo, TenantGroupUser, UserAccount, UserTenant
 from infrastructure.rdb.base import SCHEMA, TableBase
 from infrastructure.rdb.client import db_client, get_db_session
@@ -45,8 +45,8 @@ from infrastructure.rdb.resource_grants import ResourceGrant
 from infrastructure.rdb.tag_records import ResourceTagAssignment, TagBucket, TagDefinition, TagValue
 from management.api.permission import grants as grant_routes
 from management.db.models import ConversationRecord, DocumentTagProjection, ToolInfo, ToolInstance, UserOAuthAccount
-from permissions import grant_storage, rbac
-from permissions.grants import ResourceType
+from permission.authorization import grant_storage, rbac
+from permission.authorization.grants import ResourceType
 
 pytestmark = [pytest.mark.case_id("KB-GRANT-D3-004"), pytest.mark.stage("D3")]
 

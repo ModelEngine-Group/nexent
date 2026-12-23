@@ -8,7 +8,7 @@ from contracts.constants.constants import OWNERSHIP_ALL, OWNERSHIP_CREATED, OWNE
 from contracts.constants.constants import CAN_EDIT_ALL_USER_ROLES, PERMISSION_EDIT
 from infrastructure.rdb.orm import as_dict, filter_property
 from infrastructure.rdb.client import get_db_session
-from management.db.repository_transactions import current_repository_session, lock_repository_source
+from management.db.repository.transactions import current_repository_session, lock_repository_source
 from management.db.models import AgentInfo, AgentRepository, AgentVersion
 from management.db.identity.group import query_group_ids_by_user
 
@@ -64,19 +64,16 @@ def insert_agent_repository_record(
 
 def get_agent_repository_by_id(
     repository_id: int,
-    publisher_tenant_id: str,
+    publisher_tenant_id: Optional[str] = None,
 ) -> Optional[dict]:
-    """Fetch a repository listing scoped to the publisher tenant."""
+    """Fetch a repository listing, optionally scoped to its publisher tenant."""
     with get_db_session() as session:
-        record = (
-            session.query(AgentRepository)
-            .filter(
-                AgentRepository.agent_repository_id == repository_id,
-                AgentRepository.publisher_tenant_id == publisher_tenant_id,
-                AgentRepository.delete_flag != "Y",
-            )
-            .first()
+        query = session.query(AgentRepository).filter(
+            AgentRepository.agent_repository_id == repository_id,
+            AgentRepository.delete_flag != "Y",
+            or_(publisher_tenant_id is None, AgentRepository.publisher_tenant_id == publisher_tenant_id),
         )
+        record = query.first()
         if record is not None and current_repository_session() is not None:
             lock_repository_source(session, "agent", publisher_tenant_id, record.agent_id)
             session.refresh(record)
@@ -166,7 +163,7 @@ def upsert_agent_repository_record(
 
 
 def list_agent_repository_summaries(
-    publisher_tenant_id: str,
+    publisher_tenant_id: Optional[str] = None,
     *,
     status: Optional[str] = None,
     agent_id: Optional[int] = None,
@@ -175,6 +172,7 @@ def list_agent_repository_summaries(
     with get_db_session() as session:
         query = session.query(
             AgentRepository.agent_repository_id,
+            AgentRepository.publisher_tenant_id,
             AgentRepository.agent_id,
             AgentRepository.version_no,
             AgentRepository.author,
@@ -195,7 +193,7 @@ def list_agent_repository_summaries(
             AgentRepository.create_time,
         ).filter(
             AgentRepository.delete_flag != "Y",
-            AgentRepository.publisher_tenant_id == publisher_tenant_id,
+            or_(publisher_tenant_id is None, AgentRepository.publisher_tenant_id == publisher_tenant_id),
         )
         if status:
             query = query.filter(AgentRepository.status == status)
@@ -205,6 +203,7 @@ def list_agent_repository_summaries(
         return [
             {
                 "agent_repository_id": row.agent_repository_id,
+                "publisher_tenant_id": getattr(row, "publisher_tenant_id", None),
                 "agent_id": row.agent_id,
                 "version_no": row.version_no,
                 "author": row.author,

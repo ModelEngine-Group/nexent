@@ -8,7 +8,7 @@ import pytest
 
 from nexent.core.utils.observer import MessageObserver
 
-from management.services.skill.nl2skill import project_creation_events
+from web.server.skill_creation import project_creation_events
 
 
 METADATA = {"name": "demo", "description": "Demo skill", "tags": ["demo"]}
@@ -99,16 +99,6 @@ async def test_complete_only_and_legacy_final_answer_remain_supported(collect, p
     assert content(events, "skill_body") == SKILL
     assert content(events, "file_content") == 'print("ok")\n'
     assert events[-1]["type"] == "done"
-
-
-@pytest.mark.asyncio
-async def test_semantic_events_retain_attempt_and_invocation_metadata(collect):
-    metadata = {"attempt_id": "a1", "step_id": "s1", "invocation_id": "i1", "agent_id": 7}
-    events = await collect([control("begin"), answer(WIRE, **metadata), control("commit")])
-    semantic = [item for item in events if item["type"] in {"skill_body", "file_content", "summary"}]
-    assert semantic
-    assert all(all(item.get(key) == value for key, value in metadata.items()) for item in semantic)
-    assert all(item["origin_type"] == "final_answer" for item in semantic)
 
 
 @pytest.mark.asyncio

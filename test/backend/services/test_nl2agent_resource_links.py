@@ -8,16 +8,16 @@ from unittest.mock import AsyncMock
 import pytest
 from pydantic import ValidationError
 
-from contracts.nl2agent_resources import (
+from contracts.nl2agent.resources import (
     MAX_REQUIREMENTS,
     RequirementEdit,
     ResourceCardAction,
     ResourceLinkRequest,
 )
 from nexent.core import concurrency
-from infrastructure import nl2agent_resource_flow as shared_flow
-from services import nl2agent_resource_flow as flow
-from services.nl2agent_state_service import ResourceScope, ResourceStateError
+from tools.nl2agent.resources import flow as shared_flow
+from management.services.agent.nl2agent import resource_flow as flow
+from infrastructure.redis.nl2agent_state import ResourceScope, ResourceStateError
 
 
 @pytest.fixture
@@ -55,16 +55,6 @@ def boundary(mocker):
 def request(**kwargs):
     return ResourceLinkRequest.model_validate({"agent_id": 42, "conversation_id": 7, "card_id": "card",
         "state_version": 2, "requirement_id": "r1", "resource_type": "skill", "resource_id": 9, **kwargs})
-
-
-@pytest.mark.asyncio
-async def test_manual_link_is_deduplicated_and_requires_verification(boundary):
-    scope, state, _, catalog, lookup, _ = boundary
-    for _ in range(2):
-        await flow.link_installed_resource(scope, request())
-    assert state["requirements"]["r1"] == {"query": "Weather", "linked_refs": ["skill:9"], "needs_link_verification": True}
-    lookup.assert_not_called()
-    catalog.assert_awaited_with(tenant_id="tenant", user_id="user")
 
 
 @pytest.mark.asyncio

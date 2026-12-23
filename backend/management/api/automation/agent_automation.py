@@ -7,10 +7,10 @@ from fastapi import APIRouter, Header, HTTPException, Query
 
 from contracts.errors.exceptions import UnauthorizedError
 from contracts.errors.exceptions import AgentAutomationError
-from backend.http.server.automation import automation_http_error as _map_error, public_automation_run as _public_run
+from web.server.automation import automation_http_error as _map_error, public_automation_run as _public_run
 from management.services.automation.service import agent_automation_facade
-from contracts.automation import AutomationProposalConfirmRequest, AutomationProposalCreateRequest, AutomationProposalPatchRequest, AutomationResponse, AutomationTaskPatchRequest
-from management.services.permission.identity.session import get_current_user_id
+from contracts.agent.automation import AutomationProposalConfirmRequest, AutomationProposalCreateRequest, AutomationProposalPatchRequest, AutomationResponse, AutomationTaskPatchRequest
+from permission.authentication.session import get_current_user_id
 
 logger = logging.getLogger("agent_automation_app")
 
@@ -184,6 +184,16 @@ async def list_runs(
         user_id, tenant_id = _get_current_user(authorization)
         result = agent_automation_facade.list_runs(task_id, tenant_id, user_id, page, page_size)
         return AutomationResponse(data={**result, "items": [_public_run(run) for run in result["items"]]})
+    except AgentAutomationError as exc:
+        raise _map_error(exc)
+
+
+@router.get("/runs/{run_id}/result", response_model=AutomationResponse)
+def get_run_result(run_id: int, authorization: Optional[str] = Header(None)):
+    try:
+        user_id, tenant_id = _get_current_user(authorization)
+        result = agent_automation_facade.get_run_result(run_id, tenant_id, user_id)
+        return AutomationResponse(data=result)
     except AgentAutomationError as exc:
         raise _map_error(exc)
 

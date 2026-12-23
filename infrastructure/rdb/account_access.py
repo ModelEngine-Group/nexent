@@ -3,16 +3,10 @@
 
 from typing import List
 
-from contracts.roles import roles_from_record
 from infrastructure.rdb.account_record import RolePermission, TenantGroupInfo, TenantGroupUser, UserTenant
 from infrastructure.rdb.client import get_db_session
 from infrastructure.rdb.orm import as_dict
-
-
-def get_all_role_permissions() -> list[dict]:
-    """Read the built-in permission declarations shared by Management and Runtime."""
-    with get_db_session() as session:
-        return [as_dict(row) for row in session.query(RolePermission).all()]
+from contracts.access.roles import roles_from_record
 
 
 def query_group_ids_by_user_in_tenant(user_id: str, tenant_id: str, *, session_factory=get_db_session) -> List[int]:

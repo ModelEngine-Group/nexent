@@ -4,7 +4,16 @@ import { useQuery } from "@tanstack/react-query";
 
 import aidpKnowledgeService from "@/ext_components/aidp/shared/services/aidpKnowledgeService";
 import { useAidpQueryScope } from "@/ext_components/aidp/shared/hooks/useAidpQueryScope";
+import type { AidpFolderTreeResponse } from "@/ext_components/aidp/shared/types/management";
 import log from "@/lib/logger";
+import type { FileTablePage } from "../components/AidpKnowledgeFilesPanel.types";
+
+const asTablePage = (page: AidpFolderTreeResponse): FileTablePage => ({
+  folders: page.folders,
+  files: page.files.value,
+  total: page.files.total,
+  totalReliable: true,
+});
 
 /**
  * One folder level. AIDP paginates the files server-side and returns the
@@ -17,6 +26,7 @@ export const useAidpFolderTree = (
   page: number,
   pageSize: number,
   keyword: string,
+  enabled: boolean,
   pollingPaused = false
 ) => {
   const scope = useAidpQueryScope();
@@ -50,7 +60,8 @@ export const useAidpFolderTree = (
         throw error;
       }
     },
-    enabled: scope.enabled && !!id,
+    enabled: scope.enabled && !!id && enabled,
+    select: asTablePage,
     refetchOnMount: "always",
     refetchOnWindowFocus: false,
     refetchInterval: pollingPaused ? false : 30_000,

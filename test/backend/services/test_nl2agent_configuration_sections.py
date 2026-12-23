@@ -9,11 +9,12 @@ import pytest
 from pydantic import ValidationError
 
 from contracts.errors.exceptions import AgentDraftEditError
-from contracts.nl2agent_configuration import PATCH_MODELS
-from contracts.tag import AuthenticatedCaller
-from infrastructure.nl2agent_configuration_fields import _guardrail_changes
-from permissions.grants import GrantAction
-from services import nl2agent_configuration as service
+from contracts.nl2agent.configuration import PATCH_MODELS
+from contracts.system.tag import AuthenticatedCaller
+from tools.nl2agent.configuration_fields import _guardrail_changes
+from infrastructure.rdb.serialization import convert_list_to_string
+from management.services.agent.nl2agent import configuration as service
+from permission.authorization.grants import GrantAction
 
 
 @pytest.fixture

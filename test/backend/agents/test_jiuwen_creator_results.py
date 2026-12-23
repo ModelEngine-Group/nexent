@@ -13,7 +13,7 @@ import pytest
 
 from nexent.core.agents.contracts.config import AgentConfig
 from nexent.core.agents.cores.jiuwen.adapter import JiuwenAdapter
-from runtime.agentos.prepared_agent_creator import _Nl2AgentBoundaryObserver
+from runtime.agentos.prepared.agent_creator import _Nl2AgentBoundaryObserver
 
 
 @pytest.fixture(autouse=True)
@@ -37,7 +37,7 @@ def setup_adapter(mode="python_workflow"):
 
 
 def publish_card(observer):
-    from infrastructure.nl2agent_tool_config import NL2AGENT_RECEIPT_KEY, NL2A_WRAPPER_NAME
+    from tools.nl2agent.tool_config import NL2AGENT_RECEIPT_KEY, NL2A_WRAPPER_NAME
 
     observer.on_mcp_tool_result(NL2A_WRAPPER_NAME, {NL2AGENT_RECEIPT_KEY: {
         "event_id": "card-event", "run_id": "run", "conversation_id": "9",
@@ -61,14 +61,6 @@ def test_workflow_text_carriers_cannot_publish_a_trusted_card(carrier):
     adapter._resource_result(carrier(CARD))
     cards = [event for event in drain(observer) if event["type"] == "nl2a"]
     assert cards == []
-    assert not observer.boundary_reached and not stop.is_set()
-
-
-def test_native_mcp_draft_state_is_published_without_ending_the_turn():
-    adapter, observer, stop = setup_adapter()
-    adapter._resource_result({"result": STATE})
-    states = [event for event in drain(observer) if event["type"] == "nl2a_state"]
-    assert states == []
     assert not observer.boundary_reached and not stop.is_set()
 
 
@@ -121,7 +113,7 @@ async def test_card_blocks_next_model_prepare_and_tool_dispatch():
 async def test_creator_stream_preserves_terminal_after_first_card_and_drains_worker(
     monkeypatch, terminal_status, end_reason,
 ):
-    from runtime.agentos import ephemeral
+    from runtime.agentos.lifecycle import ephemeral
 
     adapter, _observer, _stop = setup_adapter()
     card = {"type": "nl2a", "content": "card"}

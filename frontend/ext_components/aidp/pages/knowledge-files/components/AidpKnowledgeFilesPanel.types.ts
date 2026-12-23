@@ -1,9 +1,15 @@
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
-import type { AidpDocumentItem, AidpFolderFileItem, AidpKbDetail } from "@/ext_components/aidp/shared/types/management";
+import type {
+  AidpDocumentItem,
+  AidpFolderFileItem,
+  AidpFolderItem,
+  AidpKbDetail,
+} from "@/ext_components/aidp/shared/types/management";
 
 export interface AidpKnowledgeFilesPanelProps {
   knowledgeBase: AidpKbDetail;
+  withFolders: boolean;
   canEdit: boolean;
   isAvailable: boolean;
   /** Open one file in the routed file-detail page. */
@@ -14,6 +20,15 @@ export interface AidpKnowledgeFilesPanelProps {
   initialPath?: string;
   pollingPaused?: boolean;
   onFilesChanged?: () => void;
+}
+
+/** Both AIDP list APIs present the same page to the table. */
+export interface FileTablePage {
+  folders: AidpFolderItem[];
+  files: AidpFolderFileItem[];
+  total: number;
+  totalReliable: boolean;
+  hasMore?: boolean;
 }
 
 export type FolderTableRow = {
@@ -94,7 +109,11 @@ export const localizedFailureReason = (
 
 export const toDocumentItem = (file: AidpFolderFileItem): AidpDocumentItem => ({
   file_uuid: file.file_uuid || "",
-  file_ino_no: "",
+  file_ino_no: typeof file.file_ino_no === "string" ? file.file_ino_no : "",
+  original_file_name:
+    typeof file.original_file_name === "string"
+      ? file.original_file_name
+      : undefined,
   file_name: file.file_name || "",
   file_type: file.file_type,
   file_size: file.file_size,

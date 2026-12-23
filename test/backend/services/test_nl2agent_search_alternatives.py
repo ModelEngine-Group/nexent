@@ -5,10 +5,11 @@ from unittest.mock import AsyncMock
 import pytest
 from pydantic import ValidationError
 
-from contracts.nl2agent_resources import RequirementDiscoveryInput, RequirementEdit, ResourceCardAction, VerificationCheck
-from infrastructure import nl2agent_resource_flow as shared_flow
-from services import nl2agent_resource_flow as flow
-from services.nl2agent_state_service import ResourceScope, ResourceStateError
+from contracts.nl2agent.resources import RequirementDiscoveryInput, RequirementEdit, ResourceCardAction, VerificationCheck
+from tools.nl2agent.resources import flow as shared_flow
+from tools.nl2agent.resources.recommendation import _recommended_resource
+from management.services.agent.nl2agent import resource_flow as flow
+from infrastructure.redis.nl2agent_state import ResourceScope, ResourceStateError
 
 
 def resource(index, name, description):
@@ -112,7 +113,7 @@ def test_legacy_inflight_batches_remain_compatible():
 
 
 def test_coverage_and_binding_defaults_preserve_all_positive_candidates():
-    from management.services.agent.nl2agent_tools import ResourceCandidate
+    from contracts.nl2agent.resource_tools import ResourceCandidate
 
     catalog = [{**resource(index, name, "Search public web information"), "config": []}
                for index, name in enumerate(["exa_search", "linkup_search", "tavily_search", "deepseek_search"])]
@@ -124,7 +125,7 @@ def test_coverage_and_binding_defaults_preserve_all_positive_candidates():
     assert coverage["coverage_status"] == "covered"
     assert [item["candidate_ref"] for item in coverage["covered_resources"]] == accepted
     # Use the real card-resource projection; recommendation flags do not filter candidates.
-    output = [flow.legacy._recommended_resource(
+    output = [_recommended_resource(
         actual=actual, supplied=ResourceCandidate(
             candidate_ref=item["candidate_ref"], resource_type="tool", source="LOCAL_TOOL",
             name=item["name"], description=item["description"], requirement_ids=["r"], score=0.8),
@@ -211,7 +212,7 @@ async def test_all_alternatives_survive_pages_and_binding_defaults(mocker, mode)
 
 @pytest.mark.parametrize("language", ["zh", "en"])
 def test_model_prompt_demands_independent_assessments(language):
-    from runtime.agentos.agent_creator_config import build_nl2agent_system_prompt
+    from runtime.agentos.creator.config import build_nl2agent_system_prompt
 
     prompt = build_nl2agent_system_prompt(language)
     assert '"assessments"' in prompt and '"satisfies"' in prompt and '"reason"' in prompt

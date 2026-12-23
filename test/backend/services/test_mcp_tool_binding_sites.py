@@ -11,13 +11,13 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from contracts.agent import ExportAndImportAgentInfo, ToolConfig
-from contracts.authentication import AuthenticatedIdentity
+from contracts.agent.requests import ExportAndImportAgentInfo, ToolConfig
+from contracts.access.authentication import AuthenticatedIdentity
 from contracts.errors.exceptions import ResourceBindingError
-from contracts.tool import ToolInstanceInfoRequest
-from management.services.agent import service as agent_service
+from contracts.agent.tool import ToolInstanceInfoRequest
+from management.services.agent import configuration as agent_service
 from management.services.agent import transfer
-from management.services.configuration import resource_denylist as denylist
+from permission.authorization import tool_access as denylist
 from management.services.mcp import access as entry_checks
 from management.services.mcp import service as mcp_service
 from management.services.tool import configuration
@@ -63,6 +63,8 @@ def visible(mocker):
 class TestAgentSave:
     @pytest.fixture
     def save(self, mocker):
+        mocker.patch("management.services.skill.shared_tool.apply_bulk_shared_bindings", return_value=(set(), set()))
+        mocker.patch.object(agent_service, "require_agent_draft_edit", return_value={})
         mocker.patch.object(agent_service, "is_system_agent", return_value=False)
         mocker.patch.object(agent_service, "_validate_agent_relationships", return_value=None)
         mocker.patch.object(agent_service, "_normalize_agent_output_reserve")
@@ -156,6 +158,7 @@ class TestAgentSave:
 class TestToolUpdate:
     @pytest.fixture
     def update(self, mocker):
+        mocker.patch("management.services.skill.shared_tool.save_scoped_tool", return_value=None)
         mocker.patch.object(configuration, "require_agent_draft_edit")
         mocker.patch.object(configuration, "query_all_tools", return_value=[tool(1), LOCAL_TOOL])
         # Parameter constraints are read from the catalog before the write.
@@ -207,6 +210,9 @@ class TestToolPalette:
 
     @pytest.fixture
     def palette(self, mocker):
+        mocker.patch("management.services.skill.shared_tool.shared_catalog_tool_ids", return_value=set())
+        mocker.patch.object(configuration, "attach_display_text")
+        mocker.patch.object(configuration, "attach_editable_flags")
         mocker.patch.object(
             denylist, "load_tool_denylist", return_value=denylist.ToolDenylist(frozenset(), frozenset())
         )

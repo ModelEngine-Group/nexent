@@ -1,12 +1,24 @@
 clarification: |-
-  Call the native ask_user function once with a JSON questions array. Send it alone and wait for the response. Do not use Python, code tags, or nexent_execute_python for this terminal interaction.
+  Use ask_user's native JSON arguments. Do not emit Python or code tags for this interaction.
   Example arguments: {"questions":[{"id":"topic","type":"text","required":true,"title":"Please provide the essential missing information"}]}.
 clarification_text_repair: |-
   Remove options and allow_other from every question with type text. Use single_choice or multiple_choice with at least two options when offering choices. Resubmit only the clarification using the current execution protocol, then wait for the user.
 native: |-
-  Return the user-facing final answer as ordinary Markdown, without final_answer protocol tags. Call nexent_execute_python with a complete Python code string to create files. Code in ordinary prose or code tags is not executed in native mode.
+  Finish by returning the user-facing answer directly.
+native_python: |-
+  Call nexent_execute_python with a complete Python code string when Python execution is needed. Code in ordinary prose or Markdown examples is not executed.
+file_delivery: |-
+  When a generated file needs a download link in the reply, upload the actual file once with {{upload_tool}} and use the returned link. Verify success before claiming creation or upload.
+file_download: |-
+  Use {{download_tool}} only for an actual authorized uploaded or generated file reference. Creating a new file does not require a download. Never download skills or retry denied or missing files with guessed paths.
+skill_read: |-
+  Select a relevant authorized local skill and call {{tool_name}} to read its SKILL.md before using it. Do not guess skill names or fetch skills as external files.
+skill_config: |-
+  When the skill requires configuration, read it with {{tool_name}}.
+skill_script: |-
+  Use {{tool_name}} only for scripts explicitly listed by the skill. Never invent names or paths.
 text: |-
-  This outlet uses the controlled text execution protocol, not native function calls. Only complete <code>...</code> blocks request Python execution with the listed authorized tools. For each action step emit one complete, non-nested <code>...</code> block with only Python inside. Never put code tags inside a code block, repeat opening tags, or wrap executable tags in Markdown fences. Ordinary prose and fenced Python examples are not executable. After execution, use the returned observation to continue or answer. Do not combine an executable block with a final_answer envelope. When finished, answer in ordinary text without code tags or a final_answer envelope.
+  This outlet uses the controlled text execution protocol, not native function calls. Only complete <code>...</code> blocks request Python execution with the listed authorized tools. For each action step emit one complete, non-nested <code>...</code> block with only Python inside. Never put code tags inside a code block, repeat opening tags, or wrap executable tags in Markdown fences. Ordinary prose and fenced Python examples are not executable. Keep the executable block in its own action response. After execution, use the returned observation to continue or answer. When finished, return the user-facing answer directly as ordinary Markdown.
 parallel: |-
   For independent tools or delegations, emit their individual native tool calls in the same response. Separate steps that consume a previous result or change the same file, object, or remote resource. Run direct Python in its own step.
 automation_proposal_native: |-
@@ -21,6 +33,8 @@ automation_proposal_text: |-
 parallel_executor:
   description: Execute independent authorized resources concurrently. Execute dependent actions separately.
   tasks: Each task is an object with the authorized tool_name, an arguments object, and an optional result_key. Either supply a result key for every task or omit all result keys.
+parallel_skill_kubernetes: |-
+  One {{tool_name}} call may share a response with independent Runtime reads such as Skill metadata and configuration. Keep other scripts and workspace access separate.
 parallel_skill: |-
   Independent {{tool_name}} calls may also share a response. Each script sees the shared run workspace. Give concurrent writers different output paths, and use separate steps for calls that write the same path or depend on a previous output.
 read_only: |-

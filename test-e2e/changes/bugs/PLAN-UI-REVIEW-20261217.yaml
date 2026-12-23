@@ -1,0 +1,51 @@
+schema_version: '1.0'
+change:
+  change_id: PLAN-UI-REVIEW-20261217
+  change_type: bugfix
+  title: Bind Workbench plan state and preserve session cancellation
+  description: Use one runtime/thread store for stream, history and panel; clear cancelled
+    feedback and retain the local cancelled presentation across reload.
+  affected_features:
+    existing:
+    - F-059
+    - V5-PW-CHAT-03
+    modified: []
+    added: []
+    retired: []
+  affected_cases:
+    existing:
+    - AGT-025
+    - PW-CHAT-03
+    modified: []
+    added: []
+    retired: []
+  feature_contract_changed: false
+  no_case_change_reason: Existing contracts already require model-led confirmation,
+    readable plan interaction and shared host behavior. Unit assertions are strengthened
+    without duplicating formal Cases; original runtime/browser preparation blockers
+    remain.
+  traditional_ut:
+    decision: strengthen
+    behaviors:
+    - Share runtime/thread plan state across Workbench config, history and panel.
+    - Clear cancelled feedback, retain cancellation after remount, isolate new plans,
+      and tolerate unavailable browser storage without sending a run.
+    test_selectors:
+    - frontend/tests/workbench/WorkbenchPageLifecycle.test.tsx
+    - frontend/tests/workbench/PlanningScope.test.ts
+    - frontend/tests/workbench/PlanningStreams.test.ts
+    - frontend/tests/workbench/ConversationResume.test.tsx
+    - frontend/tests/component/planningSubmission.test.tsx
+    reason: Strengthen frontend regressions and align merged history mocks; no Python
+      product change. Preserve separate Backend/SDK UT and formal Case blockers.
+  notes: No backend cancellation or approval state is added. Confirmation remains
+    prompt/model-led and history forms are not parsed for approval.
+  bug_id: PLAN-UI-REVIEW-20261217
+  observed_behavior: Workbench uses global fallback while panel reads scoped store;
+    cancelled drafts and forms reappear after remount.
+  expected_behavior: Workbench stores are consistent and isolated. Cancel clears drafts
+    and retains session-only presentation without a run; new plans remain unaffected.
+  escaped_stage: unknown
+  coverage_gap:
+    type: no_gap
+    description: Existing progress and cancellation journeys retain their preparation blockers; strengthen missing page store injection and session remount unit assertions without duplicating formal D1.

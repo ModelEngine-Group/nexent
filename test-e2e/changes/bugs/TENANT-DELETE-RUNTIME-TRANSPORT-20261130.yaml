@@ -73,8 +73,8 @@ change:
     were previously undefined. The document repository nexent-doc is not present in this
     checkout, so no lightweight design.md could be searched or created; the bug record
     carries the capability boundary instead. Search scope: backend/management/api/
-    identity/tenant.py, backend/management/services/permission/identity/tenants.py,
-    backend/management/services/model/commands.py, infrastructure/agentos_client.py,
+    identity/tenant.py, backend/management/services/identity/tenants.py,
+    backend/management/services/model/commands.py, web/agentos_client.py,
     test/backend/app/test_tenant_app.py, test/backend/services/test_tenant_service.py,
     test-e2e REL-05/API-160/REL-002 assets and the TENANT-CLEANUP-QUOTA-RESOURCE-20261126
     change record. API-024/API-025 were inspected and are unaffected: they prove cascade

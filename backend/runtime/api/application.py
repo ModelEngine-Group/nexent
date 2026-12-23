@@ -5,32 +5,31 @@ import logging
 import time
 from contextlib import asynccontextmanager
 
-from backend.http.server.app_factory import create_app
-from backend.http.server.thread_capacity import operator_thread_capacity
-from runtime.agentos.automation_completion import recover_pending_manual_projections
-from runtime.agentos.memory import create_memory_store_router
+from web.server.app_factory import create_app
+from web.server.thread_capacity import operator_thread_capacity
+from runtime.agentos.automation.completion import recover_pending_manual_projections
+from runtime.agentos.memory.router import create_memory_store_router
 from runtime.agentos.middleware import AgentOSMiddleware
-from runtime.api.agent_stop import router as agent_stop_router
-from runtime.api.agent_automation import router as agent_automation_router
-from runtime.api.conversation_run import router as conversation_run_router
-from runtime.api.creator_ingress import router as creator_ingress_router
-from runtime.api.evaluation_trial import router as evaluation_trial_router
-from runtime.api.northbound_a2a import router as northbound_a2a_router
-from runtime.api.northbound_chat import router as northbound_chat_router
-from runtime.agentos.model import create_model_router
-from runtime.agentos.model_administration import create_model_administration_router
-from runtime.agentos.prepared_run import create_prepared_run_router
-from runtime.agentos.resume import create_run_lifecycle_router
-from runtime.model.service import ModelService
-from runtime.agentos.conversation_projection import recover_pending_turns
-from runtime.agentos.first_conversation import recover_first_turns
-from runtime.agentos.memory_completion import recover_memory_jobs
-from runtime.recovery import recover_streaming_runs, watch_executions
-from infrastructure.rdb.model_records import fail_detecting_models_on_startup, get_model_by_model_id
-from infrastructure.model_adapter import get_adapter_from_config
-from runtime.agentos.debug import stop_agentos_debug as stop_agentos_debug
-from runtime.agentos.ephemeral import create_ephemeral_run_router
-from runtime.agentos.evaluation import create_evaluation_router
+from runtime.api.agent.stop import router as agent_stop_router
+from runtime.api.agent.automation import router as agent_automation_router
+from runtime.api.agent.conversation import router as conversation_run_router
+from runtime.api.agent.creator import router as creator_ingress_router
+from runtime.api.agent.evaluation import router as evaluation_trial_router
+from runtime.api.northbound.a2a import router as northbound_a2a_router
+from runtime.api.northbound.chat import router as northbound_chat_router
+from runtime.agentos.routers.model import create_model_router
+from runtime.agentos.prepared.run import create_prepared_run_router
+from runtime.agentos.lifecycle.commands import create_run_lifecycle_router
+from runtime.model.embedding_http import embedding_http_lifespan
+from runtime.model.inference import ModelService
+from runtime.agentos.conversation.projection import recover_pending_turns
+from runtime.agentos.conversation.first_turn import recover_first_turns
+from runtime.agentos.memory.completion import recover_memory_jobs
+from runtime.execution.recovery import recover_streaming_runs, watch_executions
+from nexent.core.model_service.adapters.factory import get_adapter_from_config
+from runtime.agentos.lifecycle.ephemeral import create_ephemeral_run_router
+from runtime.agentos.evaluation.router import create_evaluation_router
+from runtime.agentos.stop_monitor import prepared_run_stops
 from runtime.api.voice.streaming import voice_runtime_router as voice_router
 from contracts.constants.environment import (
     NEXENT_AGENT_CORE, NEXENT_RECOVERY_MODE, RUNTIME_THREAD_SHUTDOWN_GRACE_SECONDS,
@@ -49,10 +48,21 @@ from nexent.core.concurrency import (
     clear_default_thread_manager,
     set_default_thread_manager,
 )
-from runtime.trajectory import configure_runtime_trajectory
-from runtime.thread_management import runtime_thread_manager, shutdown_agent_stream_tasks
-from runtime.identity import uses_distributed_runtime
-from runtime.sandbox_runtime import configure_runtime_coordination
+from runtime.execution.trajectory import configure_runtime_trajectory
+from runtime.agentos.routers.knowledge import create_knowledge_router
+from runtime.agentos.routers.automation import create_automation_router
+from runtime.agentos.routers.tools import create_tool_router
+from runtime.knowledge_base.ingestion.dispatch import knowledge_lifespan
+from runtime.execution.threads import (
+    runtime_thread_manager,
+    shutdown_agent_stream_tasks,
+)
+
+from infrastructure.rdb.model_invocation import read_invocation_model
+from infrastructure.rdb.model_metadata import read_model_metadata
+from runtime.execution.identity import uses_distributed_runtime
+from runtime.sandbox.ownership import configure_runtime_coordination
+from infrastructure.redis.agent_events import journal_follower
 from infrastructure.redis.run_state import runtime_state_service
 
 logger = logging.getLogger("runtime_app")
@@ -77,7 +87,7 @@ async def _warm_agent_core(core: str) -> None:
 
 
 async def recover_runtime_state():
-    from runtime.workspace_cleanup import cleanup_orphaned_agent_workspaces
+    from runtime.execution.workspace_cleanup import cleanup_orphaned_agent_workspaces
 
     await runtime_thread_manager.run(
         "control-io",
@@ -92,6 +102,13 @@ async def recover_runtime_state():
 
 @asynccontextmanager
 async def runtime_lifespan(_app):
+    # Keep shared HTTP connections available until all Runtime producers drain.
+    async with embedding_http_lifespan(), _runtime_services(_app):
+        yield
+
+
+@asynccontextmanager
+async def _runtime_services(_app):
     if runtime_thread_manager.state is ManagerState.CREATED:
         runtime_thread_manager.start()
     set_default_thread_manager(runtime_thread_manager)
@@ -116,16 +133,11 @@ async def runtime_lifespan(_app):
                 runtime_thread_manager,
                 ManagedThreadSpec(
                     task_name="trajectory-file-writer",
-                    owner="infrastructure.trace.trajectory_runtime",
+                    owner="runtime.execution.trajectory_capture",
                     close_hook=local_trajectory_processor.request_stop,
                 ),
             )
         if NEXENT_RECOVERY_MODE == "startup":
-            await runtime_thread_manager.run(
-                "control-io",
-                ManagedTaskSpec(task_name="recover-model-connectivity", owner="runtime"),
-                fail_detecting_models_on_startup,
-            )
             if not uses_distributed_runtime():
                 await recover_runtime_state()
         await runtime_thread_manager.run(
@@ -142,7 +154,8 @@ async def runtime_lifespan(_app):
         automation_recovery = asyncio.create_task(recover_pending_manual_projections(), name="manual-automation-recovery")
         reconciler = asyncio.create_task(watch_executions(runtime_thread_manager))
         try:
-            yield
+            async with knowledge_lifespan(_app):
+                yield
         finally:
             recovery.cancel()
             first_recovery.cancel()
@@ -186,9 +199,15 @@ async def runtime_lifespan(_app):
                         await stop_system_configuration()
                     finally:
                         try:
-                            await runtime_thread_manager.shutdown(timeout=max(0, shutdown_deadline - time.monotonic()))
+                            try:
+                                await prepared_run_stops.close()
+                            finally:
+                                await journal_follower.close()
                         finally:
-                            clear_default_thread_manager(runtime_thread_manager)
+                            try:
+                                await runtime_thread_manager.shutdown(timeout=max(0, shutdown_deadline - time.monotonic()))
+                            finally:
+                                clear_default_thread_manager(runtime_thread_manager)
 
 
 local_trajectory_processor = configure_runtime_trajectory()
@@ -217,9 +236,11 @@ async def runtime_capacity_for_operator():
 app.add_middleware(ExceptionHandlerMiddleware)
 app.add_middleware(AgentOSMiddleware)
 
-app.include_router(create_model_router(ModelService(get_model_by_model_id, get_adapter_from_config)))
+app.include_router(create_model_router(ModelService(read_invocation_model, get_adapter_from_config, list_records=read_model_metadata)))
+app.include_router(create_automation_router())
+app.include_router(create_tool_router())
 app.include_router(create_memory_store_router())
-app.include_router(create_model_administration_router())
+app.include_router(create_knowledge_router())
 app.include_router(create_evaluation_router())
 app.include_router(create_run_lifecycle_router())
 app.include_router(agent_stop_router)

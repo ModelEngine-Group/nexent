@@ -2,14 +2,14 @@
 """Serve resource grants in unit tests without the RBAC cache or the grant table.
 
 The resolver of the resource type under test stays in play: its creator rule,
-its full-scope rule and ``permissions.grants.resolve_access`` all run
+its full-scope rule and ``permission.authorization.grants.resolve_access`` all run
 unchanged. Only the storage reads behind them are replaced by an in-memory
 table.
 """
 
 from contextlib import nullcontext
 
-from permissions.grants import GrantAction, GrantRecord, GrantScope
+from permission.authorization.grants import GrantAction, GrantRecord, GrantScope
 
 
 class InMemoryGrants:

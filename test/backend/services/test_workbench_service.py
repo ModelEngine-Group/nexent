@@ -1,18 +1,19 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Unit tests for request-scoped Workbench root resolution."""
 
+from permission.authorization import workbench_plan
 from copy import deepcopy
 from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
-import permissions.rbac as rbac
+import permission.authorization.rbac as rbac
 from contracts.errors.exceptions import ValidationError, WorkbenchConfigVersionConflict
-from contracts.agent import SystemAgentRef, WorkbenchSessionConfig
+from contracts.agent.requests import SystemAgentRef, WorkbenchSessionConfig
 from contracts.constants.constants import ASSET_OWNER_TENANT_ID
 from management.services.agent import workbench as workbench_service
 from management.services.skill import permission as skill_policy
-from permissions.grants import GrantAction
+from permission.authorization.grants import GrantAction
 from test.common.agent_grants import AgentGrants
 from test.common.skill_grants import SkillGrants
 from nexent.core.agents.contracts.config import AgentConfig
@@ -142,7 +143,7 @@ def test_empty_runtime_mounts_keep_published_agent_defaults(
         },
     )
     _, tree = workbench_service.resolve_workbench_config(_config(3), tenant_id="tenant")
-    snapshot = workbench_service.runtime_skill_snapshot(tree)
+    snapshot = workbench_plan.runtime_skill_snapshot(tree)
     assert [skill["name"] for skill in snapshot] == ["docx"]
     assert snapshot[0]["config_values"] == {"enabled": True}
 
@@ -587,7 +588,7 @@ def test_single_agent_uses_tenant_model_on_workbench_root(mocker):
         },
     )
 
-    get_model = mocker.patch("management.db.model.repository.get_model_by_model_id", return_value={"model_id": 13})
+    get_model = mocker.patch("infrastructure.rdb.model_records.get_model_by_model_id", return_value={"model_id": 13})
     mocker.patch("management.services.model.resolver.is_model_available", return_value=True)
     canonical, plan = workbench_service.resolve_workbench_config(
         WorkbenchSessionConfig(

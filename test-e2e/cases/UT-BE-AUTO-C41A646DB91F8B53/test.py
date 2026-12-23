@@ -35,9 +35,9 @@ from ext_components.aidp.services.aidp_permission_service import (
     _resolve_permission,
     require_permission,
 )
-from permissions import grant_storage, rbac
-from permissions.full_scope import has_full_scope
-from permissions.grants import GrantAction, GrantRecord, GrantScope, ResourceType
+from permission.authorization import grant_storage, rbac
+from permission.authorization.full_scope import has_full_scope
+from permission.authorization.grants import GrantAction, GrantRecord, GrantScope, ResourceType
 
 TENANT = 'tenant-1'
 KB_ID = 'kb-1'

@@ -6,16 +6,16 @@ from typing import Any, Dict, List, Optional
 from sqlalchemy import and_, desc, func, insert, select, update
 
 from contracts.constants.constants import DEFAULT_EXPECTED_CHUNK_SIZE, DEFAULT_MAXIMUM_CHUNK_SIZE
-from contracts.model import filter_extra_params
+from contracts.model.requests import filter_extra_params
 from infrastructure.rdb.orm import as_dict
 from infrastructure.rdb.client import db_client, get_db_session
 from infrastructure.rdb.model_record import ModelRecord
 from infrastructure.rdb.audit_fields import add_creation_tracking, add_update_tracking
-from permissions import grant_storage
-from permissions.grants import ResourceType
-from permissions.model_grants import save_model_grant
+from permission.authorization import grant_storage
+from permission.authorization.grants import ResourceType
+from permission.authorization.model_grants import save_model_grant
 
-logger = logging.getLogger("management.db.model.repository")
+logger = logging.getLogger("infrastructure.rdb.model_records")
 
 
 def create_resolved_model_record(*args, **kwargs):

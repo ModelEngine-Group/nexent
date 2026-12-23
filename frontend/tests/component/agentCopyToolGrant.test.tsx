@@ -28,6 +28,9 @@ vi.mock("react-i18next", () => ({
     },
   }),
 }));
+vi.mock("@/components/providers/AuthorizationProvider", () => ({
+  useAuthorizationContext: () => ({ canAccessRoute: () => true }),
+}));
 vi.mock("@/hooks/useConfirmModal", () => ({
   useConfirmModal: () => ({
     confirm: ({ onOk }: { onOk: () => void }) => onOk(),
@@ -93,7 +96,7 @@ function copyAgent(
       permission: "EDIT",
       tools: [GRANTED, UNGRANTED],
     }),
-    "/tool/list": toolList,
+    "/tool/list?schema_version=2": toolList,
     "/agent/check_name": () => [
       { name_conflict: false, display_name_conflict: false },
     ],

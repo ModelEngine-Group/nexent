@@ -16,79 +16,50 @@ Nexent's backend is built with FastAPI and Python, providing a robust and scalab
 
 ```
 backend/
-├── apps/                         # API application layer (curated selection)
-│   ├── app_factory.py           # FastAPI application factory (unified app creation and exception handling)
-│   ├── agent_app.py             # Agent management APIs
-│   ├── runtime_app.py           # Runtime agent execution APIs (/agent/run SSE)
-│   ├── conversation_management_app.py  # Conversation management APIs
-│   ├── conversation_share_app.py       # Conversation sharing APIs
-│   ├── vectordatabase_app.py    # Knowledge base retrieval APIs
-│   ├── model_managment_app.py   # Model management APIs (capacity suggestions / concurrency governance)
-│   ├── voice_app.py             # Voice APIs (STT/TTS WebSocket)
-│   ├── file_management_app.py   # File management APIs (upload / preview / signed URLs)
-│   ├── remote_mcp_app.py        # MCP service and API→MCP conversion APIs (/mcp)
-│   ├── mcp_management_app.py    # MCP tool management APIs (/mcp-tools)
-│   ├── a2a_client_app.py        # A2A client APIs (external agent discovery/management)
-│   ├── a2a_server_app.py        # A2A server APIs (publish local agents as A2A)
-│   ├── northbound_app.py / northbound_base_app.py / northbound_knowledge_app.py  # Northbound open APIs (/nb/v1, /nb/a2a)
-│   ├── skill_app.py             # Skill management and NL2Skill APIs
-│   ├── agent_repository_app.py / skill_repository_app.py  # Agent/skill marketplace repository APIs
-│   ├── agent_evaluation_app.py / evaluation_set_app.py / evaluator_app.py  # Evaluation APIs
-│   ├── agent_automation_app.py  # Agent automation scheduled task APIs
-│   ├── memory_record_app.py / memory_config_app.py / memory_dreaming_app.py / memory_long_term_app.py  # Memory management APIs
-│   ├── api_key_app.py           # API key management APIs
-│   ├── notification_app.py      # In-app notification APIs
-│   ├── cas_app.py / oauth_app.py  # SSO login APIs
-│   └── ...                      # Remaining modules (user/tenant/group/quota/monitoring/external retrieval sources, etc.)
-├── services/                     # Business service layer
-│   ├── agent_automation/        # Agent automation (intent analysis / scheduling engine / tool adapters)
-│   ├── providers/               # Model provider adapters (dashscope/modelengine/silicon/tokenpony)
-│   ├── agent_service.py         # Agent business logic
-│   ├── memory_context_service.py  # Memory context construction (normalization / score fusion / time decay / MMR)
-│   ├── memory_index_service.py  # Memory vector indexing (Elasticsearch per-tenant indexes)
-│   ├── a2a_client_service.py / a2a_server_service.py  # A2A discovery and publishing
-│   ├── northbound_service.py    # Northbound API business logic
-│   ├── nl2skill_service.py      # NL2Skill streaming generation
-│   ├── vectordatabase_service.py  # Search engine service
-│   ├── model_health_service.py  # Model health checks
-│   ├── prompt_service.py        # Prompt service
-│   └── tenant_service.py        # Tenant service (plus 50+ services for model/memory/evaluation/skills, etc.)
-├── database/                     # Data access layer
-│   ├── client.py / db_models.py # Database connections and ORM models
-│   ├── agent_db.py / agent_version_db.py  # Agent and version data
-│   ├── conversation_db.py       # Conversation data operations
-│   ├── a2a_agent_db.py          # A2A agent registration data
-│   ├── memory_record_db.py and other memory-related modules  # Memory data operations
-│   └── ...
-├── agents/                       # Agent core logic
-│   ├── agent_run_manager.py     # Agent execution manager
-│   ├── create_agent_info.py     # Agent information creation (memory/tool mounting)
-│   ├── nl2agent_agent.py        # NL2Agent temporary agent
-│   ├── nl2skill_agent.py        # NL2Skill temporary agent
-│   ├── preprocess_manager.py    # Preprocessing manager
-│   └── default_agents/          # Default agent configurations
-├── data_process/                 # Data processing module (Ray/Celery; app.py / ray_config.py / tasks.py / worker.py / utils.py)
-├── permissions/                  # Permissions (RBAC/DAC/tenant isolation)
-├── middleware/                   # Middleware (exception_handler.py)
-├── tool_collection/              # Tool collection (LangChain compute tools / local MCP and NL2Agent tools)
-├── adapters/                     # External SDK adapters (Jiuwen SDK, etc.)
-├── ext_components/               # External integration components (AIDP knowledge base, etc.)
-├── assets/                       # Static resources (stopwords, test audio, etc.)
-├── utils/                        # Utility classes
-│   ├── auth_utils.py / config_utils.py / monitoring.py
-│   ├── nacos_client.py          # Nacos A2A queries
-│   ├── a2a_http_client.py       # A2A HTTP client
-│   └── ...
-├── consts/                       # Constants definition (const.py is the single source of environment variables / model.py)
-├── prompts/                      # Prompt templates
-├── http/
-│   ├── gateway_service.py
-│   ├── config_service.py
-│   ├── runtime_service.py
-│   ├── data_process_service.py
-│   └── mcp_service.py
-└── pyproject.toml                # Python dependencies (managed with uv; install with uv sync)
+├── contracts/
+├── ext_components/
+├── gateway/
+│   ├── exposure/
+│   ├── proxy/
+│   ├── security/
+│   └── utils/
+├── management/
+│   ├── api/
+│   ├── db/
+│   └── services/
+│       ├── agent/nl2agent/
+│       ├── evaluation/
+│       ├── model/          # configs/model_catalog.json
+│       └── ...
+├── mcp/
+├── agentos/
+├── ops/
+├── permission/
+│   └── identity/
+├── plugins/memory/
+├── runtime/
+└── tools/
+    ├── langchain/
+    └── mcp/
+
+deploy/common/bootstrap/
+├── account.py
+└── import_env_system_config.py
+
+infrastructure/
+├── file_processing/assets/
+├── model_catalog_loader.py
+├── voice/assets/
+└── ...
+
+web/
+├── client.py
+├── logging.py
+├── rotating_file_handler.py
+└── server/
 ```
+
+Management groups API, service and database modules by domain. The development clock is API-only. Northbound routes use existing domain repositories. Schema definitions and model registration live in the database layer.
 
 ## Architecture Responsibilities
 
@@ -208,7 +179,6 @@ sequenceDiagram
 - **nexent-runtime**: Runtime service (port 5014)
 - **nexent-mcp**: MCP service (SSE port 5011, management API port 5015)
 - **nexent-northbound**: Northbound open API service (port 5013)
-- **nexent-data-process**: Data processing service (port 5012)
 - **nexent-postgresql**: Database (port 5434)
 - **nexent-elasticsearch**: Search engine (port 9210)
 - **nexent-minio**: Object storage (port 9010)
@@ -230,11 +200,11 @@ uv sync --extra data-process --extra test
 Run these commands from the repository root.
 ```bash
 export PYTHONPATH="$PWD/backend"
-python -m backend.http.gateway_service
-python -m backend.http.data_process_service   # Data processing service
-python -m backend.http.config_service         # Config service
-python -m backend.http.runtime_service        # Runtime service
-python -m backend.http.mcp_service            # MCP service
+python -m gateway.launcher
+python -m ops.launcher
+python -m management.launcher         # Config service
+python -m runtime.launcher        # Runtime service
+python -m backend.mcp.launcher            # MCP service
 ```
 
 ## Performance and Scalability

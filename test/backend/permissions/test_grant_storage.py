@@ -11,8 +11,8 @@ from contracts.errors.exceptions import ValidationError
 from infrastructure.rdb.account_record import TenantGroupInfo, TenantGroupUser
 from infrastructure.rdb.base import SCHEMA
 from infrastructure.rdb.resource_grants import ResourceGrant
-from permissions import grant_storage as storage
-from permissions.grants import GrantAction, GrantRecord, GrantScope, ResourceType
+from permission.authorization import grant_storage as storage
+from permission.authorization.grants import GrantAction, GrantRecord, GrantScope, ResourceType
 
 RESOURCE = {"tenant_id": "tenant", "resource_type": ResourceType.KB, "resource_id": "handbook"}
 

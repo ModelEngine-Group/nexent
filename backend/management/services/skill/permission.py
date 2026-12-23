@@ -20,8 +20,8 @@ from infrastructure.skill_access import (
     skill_grant_items,
     skill_request_carries_grant,
 )
-from permissions.full_scope import has_full_scope
-from permissions.grants import GrantAction, ResourceType
+from permission.authorization.full_scope import has_full_scope
+from permission.authorization.grants import GrantAction, ResourceType
 
 SKILL_UPDATE_FORBIDDEN_MESSAGE = "Not authorized to update this skill"
 _SKILL_ACCESS_UPDATE_FORBIDDEN_MESSAGE = "Not authorized to update skill access"

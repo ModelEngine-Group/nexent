@@ -20,7 +20,8 @@ case:
   status: active
   automation: automated
   objective: Preserve ordered runtime facts and explicit terminal semantics through
-    streaming, persistence and display.
+    streaming, persistence and display, using the actual assistant-unit persistence
+    projector rather than hand-serialized history.
   preconditions:
   - Installed Jiuwen and existing local controlled model/resource services; isolated
     PostgreSQL for persistence; frontend fixture server for D4.

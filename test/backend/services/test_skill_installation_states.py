@@ -8,7 +8,7 @@ import pytest
 from sqlalchemy.dialects import postgresql
 
 from management.services.repository import skill_installations as installations
-from permissions.grants import GrantAction
+from permission.authorization.grants import GrantAction
 
 
 @pytest.mark.parametrize(

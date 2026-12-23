@@ -113,7 +113,7 @@ export default function AgentImportWizard({
   agentDisplayName,
   agentDescription,
 }: AgentImportWizardProps) {
-  const { t } = useTranslation("common");
+  const { t } = useTranslation(["common", "agentImport"]);
   const { message } = App.useApp();
   const queryClient = useQueryClient();
 
@@ -451,7 +451,7 @@ export default function AgentImportWizard({
       const result = await regenerateAgentNameBatch(payload);
 
       if (!result.success || !Array.isArray(result.data)) {
-        message.error(result.message || t("market.install.error.nameRegenerationFailed", "Failed to regenerate name"));
+        message.error(result.message || t("agentImport:error.nameRegenerationFailed", "Failed to regenerate name"));
         return;
       }
 
@@ -486,13 +486,13 @@ export default function AgentImportWizard({
       const allResolved = checkResults.every((hasConflict) => !hasConflict);
 
       if (allResolved) {
-        message.success(t("market.install.success.nameRegeneratedAndResolved", "Agent names regenerated successfully and all conflicts resolved"));
+        message.success(t("agentImport:success.nameRegeneratedAndResolved", "Agent names regenerated successfully and all conflicts resolved"));
       } else {
-        message.success(t("market.install.success.nameRegenerated", "Agent name regenerated successfully"));
+        message.success(t("agentImport:success.nameRegenerated", "Agent name regenerated successfully"));
       }
     } catch (error) {
       log.error("Failed to regenerate agent names:", error);
-      message.error(t("market.install.error.nameRegenerationFailed", "Failed to regenerate name"));
+      message.error(t("agentImport:error.nameRegenerationFailed", "Failed to regenerate name"));
     } finally {
       setRegeneratingAll(false);
     }
@@ -511,7 +511,7 @@ export default function AgentImportWizard({
       }
     } catch (error) {
       log.error("Failed to load LLM models:", error);
-      message.error(t("market.install.error.loadModels", "Failed to load models"));
+      message.error(t("agentImport:error.loadModels", "Failed to load models"));
     } finally {
       setLoadingModels(false);
     }
@@ -550,22 +550,22 @@ export default function AgentImportWizard({
     Object.entries(agentInfoMap).forEach(([agentKey, rawInfo]) => {
       const info = rawInfo as any;
       const agentDisplayName =
-        info.display_name || info.name || `${t("market.install.agent.defaultName", "Agent")} ${agentKey}`;
+        info.display_name || info.name || `${t("agentImport:agent.defaultName", "Agent")} ${agentKey}`;
       const isMainAgent = agentKey === mainAgentId;
 
       // Check basic fields for this agent
       const basicFields: Array<{ key: string; label: string }> = [
         {
           key: "description",
-          label: t("market.detail.description", "Description"),
+          label: t("agentImport:detail.description", "Description"),
         },
         {
           key: "business_description",
-          label: t("market.detail.businessDescription", "Business Description"),
+          label: t("agentImport:detail.businessDescription", "Business Description"),
         },
         {
           key: "prompt",
-          label: t("market.detail.prompt", "Prompt"),
+          label: t("agentImport:detail.prompt", "Prompt"),
         },
       ];
 
@@ -639,7 +639,7 @@ export default function AgentImportWizard({
     const missingMap: Record<string, { name: string; source?: string; usage?: string; agents: Set<string> }> = {};
 
     Object.entries(initialData.agent_info).forEach(([agentKey, agentInfo]) => {
-      const agentDisplayName = (agentInfo as any)?.display_name || (agentInfo as any)?.name || `${t("market.install.agent.defaultName", "Agent")} ${agentKey}`;
+      const agentDisplayName = (agentInfo as any)?.display_name || (agentInfo as any)?.name || `${t("agentImport:agent.defaultName", "Agent")} ${agentKey}`;
       if (Array.isArray((agentInfo as any)?.tools)) {
         (agentInfo as any).tools.forEach((tool: any) => {
           // Skip MCP tools as they will be handled in the MCP server installation step
@@ -714,7 +714,7 @@ export default function AgentImportWizard({
       setMcpServers(serversToInstall);
     } catch (error) {
       log.error("Failed to check MCP servers:", error);
-      message.error(t("market.install.error.checkMcp", "Failed to check MCP servers"));
+      message.error(t("agentImport:error.checkMcp", "Failed to check MCP servers"));
     } finally {
       setLoadingMcpServers(false);
     }
@@ -733,7 +733,7 @@ export default function AgentImportWizard({
     const urlToUse = mcp.editedUrl || mcp.mcp_url;
 
     if (!urlToUse || urlToUse.trim() === "") {
-      message.error(t("market.install.error.mcpUrlRequired", "MCP URL is required"));
+      message.error(t("agentImport:error.mcpUrlRequired", "MCP URL is required"));
       return;
     }
 
@@ -746,7 +746,7 @@ export default function AgentImportWizard({
         // After creating MCP server, refresh tool list and agent availability
         await refreshToolsAndAgents();
 
-        message.success(t("market.install.success.mcpInstalled", "MCP server installed successfully"));
+        message.success(t("agentImport:success.mcpInstalled", "MCP server installed successfully"));
         // Mark as installed - update state directly without re-fetching
         setMcpServers(prev => {
           const updated = [...prev];
@@ -755,11 +755,11 @@ export default function AgentImportWizard({
           return updated;
         });
       } else {
-        message.error(result.message || t("market.install.error.mcpInstall", "Failed to install MCP server"));
+        message.error(result.message || t("agentImport:error.mcpInstall", "Failed to install MCP server"));
       }
     } catch (error) {
       log.error("Failed to install MCP server:", error);
-      message.error(t("market.install.error.mcpInstall", "Failed to install MCP server"));
+      message.error(t("agentImport:error.mcpInstall", "Failed to install MCP server"));
     } finally {
       setInstallingMcp(prev => ({ ...prev, [key]: false }));
     }
@@ -774,7 +774,7 @@ export default function AgentImportWizard({
       // Step 1: Model selection validation
       if (modelSelectionMode === "unified") {
         if (!selectedModelId || !selectedModelName) {
-          message.error(t("market.install.error.modelRequired", "Please select a model"));
+          message.error(t("agentImport:error.modelRequired", "Please select a model"));
           return;
         }
       } else {
@@ -786,7 +786,7 @@ export default function AgentImportWizard({
             return !model || !model.modelId || !model.modelName;
           });
           if (missingModels.length > 0) {
-            message.error(t("market.install.error.allModelsRequired", "Please select models for all agents"));
+            message.error(t("agentImport:error.allModelsRequired", "Please select models for all agents"));
             return;
           }
         }
@@ -795,7 +795,7 @@ export default function AgentImportWizard({
       // Step 2: Config fields validation
       const emptyFields = configFields.filter(field => !configValues[field.valueKey]?.trim());
       if (emptyFields.length > 0) {
-        message.error(t("market.install.error.configRequired", "Please fill in all required fields"));
+        message.error(t("agentImport:error.configRequired", "Please fill in all required fields"));
         return;
       }
     }
@@ -814,14 +814,14 @@ export default function AgentImportWizard({
     // Check for unresolved agent name conflicts
     const unresolvedConflicts = Object.values(agentNameConflicts).filter(conflict => conflict.hasConflict);
     if (unresolvedConflicts.length > 0) {
-      issues.push(t("market.install.warning.nameConflict", "Unresolved name conflicts exist"));
+      issues.push(t("agentImport:warning.nameConflict", "Unresolved name conflicts exist"));
     }
 
     // Check for uninstalled MCP servers
     const uninstalledMcpServers = mcpServers.filter(mcp => !mcp.isInstalled);
     if (uninstalledMcpServers.length > 0) {
       const serverNames = uninstalledMcpServers.map(mcp => mcp.mcp_server_name);
-      issues.push(`${t("market.install.warning.mcpNotInstalled", "Uninstalled MCP services exist")} : ${serverNames.join("、")}`);
+      issues.push(`${t("agentImport:warning.mcpNotInstalled", "Uninstalled MCP services exist")} : ${serverNames.join("、")}`);
     }
 
     // If there are issues, show confirmation dialog
@@ -833,7 +833,7 @@ export default function AgentImportWizard({
           <div className="flex items-center gap-2 ml-3">
             <AlertTriangle className="text-yellow-600" size={18} />
             <span className="text-base font-semibold text-gray-900 dark:text-gray-100">
-              {t("market.install.warning.title", "Agent May Be Unusable")}
+              {t("agentImport:warning.title", "Agent May Be Unusable")}
             </span>
           </div>
         ),
@@ -845,7 +845,7 @@ export default function AgentImportWizard({
               {/* Warning header - similar to rename step */}
               <div className="bg-yellow-50 dark:bg-yellow-900/20 border border-yellow-200 dark:border-yellow-800 rounded-lg p-4 space-y-3 w-full">
               <p className="text-sm font-semibold text-yellow-800 dark:text-yellow-200">
-                {t("market.install.warning.description", "The following issues may make the agent unusable:")}
+                {t("agentImport:warning.description", "The following issues may make the agent unusable:")}
               </p>
               <div className="space-y-2">
                 <ul className="list-disc list-inside text-sm text-gray-700 dark:text-gray-300 space-y-1">
@@ -858,13 +858,13 @@ export default function AgentImportWizard({
 
               {/* Question */}
               <p className="text-sm text-gray-700 dark:text-gray-300 mt-2 ml-1">
-                {t("market.install.warning.question", "Do you want to continue with the installation anyway?")}
+                {t("agentImport:warning.question", "Do you want to continue with the installation anyway?")}
               </p>
             </div>
           </div>
         ),
-        okText: t("market.install.warning.continue", "Continue Anyway"),
-        cancelText: t("market.install.warning.goBack", "Go Back to Configure"),
+        okText: t("agentImport:warning.continue", "Continue Anyway"),
+        cancelText: t("agentImport:warning.goBack", "Go Back to Configure"),
         cancelButtonProps: {
           type: "primary",
         },
@@ -900,7 +900,7 @@ export default function AgentImportWizard({
     if (result.success) {
       const importedAgentId = Number(result.data?.agent_id);
       if (!Number.isInteger(importedAgentId) || importedAgentId <= 0) {
-        message.error(t("market.install.error.installFailed", "Failed to install agent"));
+        message.error(t("agentImport:error.installFailed", "Failed to install agent"));
         return;
       }
       queryClient.invalidateQueries({ queryKey: ["agents"] });
@@ -923,7 +923,7 @@ export default function AgentImportWizard({
             getResourceNotVisibleMessage(result.error, t) ||
               getTenantResourceLimitMessage(result.error, t) ||
               result.message ||
-              t("market.install.error.installFailed", "Failed to install agent")
+              t("agentImport:error.installFailed", "Failed to install agent")
           );
           return;
         }
@@ -937,7 +937,7 @@ export default function AgentImportWizard({
         const skillStepIndex = steps.findIndex(step => step.key === "skills");
         setCurrentStep(skillStepIndex >= 0 ? skillStepIndex : steps.length);
         message.warning(t(
-          "market.install.skillDuplicate.changed",
+          "agentImport:skillDuplicate.changed",
           "Skill names have changed. Please confirm the conflict resolutions again."
         ));
       } else {
@@ -945,7 +945,7 @@ export default function AgentImportWizard({
           getResourceNotVisibleMessage(result.error, t) ||
             getTenantResourceLimitMessage(result.error, t) ||
             result.message ||
-            t("market.install.error.installFailed", "Failed to install agent")
+            t("agentImport:error.installFailed", "Failed to install agent")
         );
       }
     }
@@ -955,7 +955,7 @@ export default function AgentImportWizard({
     const importData = prepareImportData();
 
     if (!importData) {
-      message.error(t("market.install.error.invalidData", "Invalid agent data"));
+      message.error(t("agentImport:error.invalidData", "Invalid agent data"));
       return;
     }
 
@@ -975,7 +975,7 @@ export default function AgentImportWizard({
       await doImport(importData, skillResolutions);
     } catch (error) {
       log.error("Failed to install agent:", error);
-      message.error(t("market.install.error.installFailed", "Failed to install agent"));
+      message.error(t("agentImport:error.installFailed", "Failed to install agent"));
     } finally {
       setIsImporting(false);
     }
@@ -1114,27 +1114,27 @@ export default function AgentImportWizard({
   const steps = [
     hasMissingTools && {
       key: "tools",
-      title: t("market.install.step.missingTools", "Missing Tools"),
+      title: t("agentImport:step.missingTools", "Missing Tools"),
     },
     hasAnyAgentsWithConflicts && {
       key: "rename",
-      title: t("market.install.step.rename", "Rename Agent"),
+      title: t("agentImport:step.rename", "Rename Agent"),
     },
     {
       key: "model",
-      title: t("market.install.step.model", "Select Model"),
+      title: t("agentImport:step.model", "Select Model"),
     },
     configFields.length > 0 && {
       key: "config",
-      title: t("market.install.step.config", "Configure Fields"),
+      title: t("agentImport:step.config", "Configure Fields"),
     },
     mcpServers.length > 0 && {
       key: "mcp",
-      title: t("market.install.step.mcp", "MCP Servers"),
+      title: t("agentImport:step.mcp", "MCP Servers"),
     },
     skillConflicts.length > 0 && {
       key: "skills",
-      title: t("market.install.step.skills", "Resolve Skills"),
+      title: t("agentImport:step.skills", "Resolve Skills"),
     },
   ].filter(Boolean) as Array<{ key: string; title: string }>;
 
@@ -1189,7 +1189,7 @@ export default function AgentImportWizard({
         <div className="flex items-center justify-center py-12">
           <Spin size="large" />
           <span className="ml-4 text-gray-600 dark:text-gray-400">
-            {t("market.install.checkingName", "Checking agent name...")}
+            {t("agentImport:checkingName", "Checking agent name...")}
           </span>
         </div>
       );
@@ -1242,7 +1242,7 @@ export default function AgentImportWizard({
                 <CircleCheck className="text-green-600 dark:text-green-400 text-lg" size={16} />
                 <p className="text-sm font-semibold text-green-800 dark:text-green-200">
                   {t(
-                    "market.install.rename.success",
+                    "agentImport:rename.success",
                     "All agent name conflicts have been resolved. You can proceed to the next step."
                   )}
                 </p>
@@ -1256,7 +1256,7 @@ export default function AgentImportWizard({
                     <CircleCheck className="text-green-600 dark:text-green-400 text-sm" size={16} />
                     <p className="text-xs text-green-700 dark:text-green-300">
                       {t(
-                        "market.install.rename.partialSuccess",
+                        "agentImport:rename.partialSuccess",
                         "Some agents have been successfully renamed."
                       )}
                     </p>
@@ -1265,19 +1265,19 @@ export default function AgentImportWizard({
               )}
               <p className="text-sm font-semibold text-yellow-800 dark:text-yellow-200">
                 {t(
-                  "market.install.rename.warning",
+                  "agentImport:rename.warning",
                   "The agent name or display name conflicts with existing agents. Please rename to proceed."
                 )}
               </p>
               <p className="text-xs text-yellow-800 dark:text-yellow-200">
                 {t(
-                  "market.install.rename.oneClickDesc",
+                  "agentImport:rename.oneClickDesc",
                   "You can manually edit the names, or click one-click rename to let the selected model regenerate names for all conflicted agents."
                 )}
               </p>
               <p className="text-xs text-yellow-800 dark:text-yellow-200">
                 {t(
-                  "market.install.rename.note",
+                  "agentImport:rename.note",
                   "Note: If you proceed without renaming, the agent will be created but marked as unavailable due to name conflicts. You can rename it later in the agent list."
                 )}
               </p>
@@ -1287,7 +1287,7 @@ export default function AgentImportWizard({
                 loading={regeneratingAll}
                 disabled={regeneratingAll}
               >
-                {t("market.install.rename.oneClick", "One-click Rename")}
+                {t("agentImport:rename.oneClick", "One-click Rename")}
               </Button>
             </div>
           )}
@@ -1298,7 +1298,7 @@ export default function AgentImportWizard({
               const agentDisplayName =
                 agentInfo?.display_name ||
                 agentInfo?.name ||
-                `${t("market.install.agent.defaultName", "Agent")} ${agentKey}`;
+                `${t("agentImport:agent.defaultName", "Agent")} ${agentKey}`;
               const isMainAgent = agentKey === String(initialData?.agent_id);
               const originalName = agentInfo?.name || "";
               const originalDisplayName = agentInfo?.display_name || "";
@@ -1312,7 +1312,7 @@ export default function AgentImportWizard({
                     <h4 className="text-base font-semibold text-gray-900 dark:text-gray-100">
                       {isMainAgent && (
                         <span className="text-purple-600 dark:text-purple-400 mr-2">
-                          {t("market.install.agent.main", "Main")}
+                          {t("agentImport:agent.main", "Main")}
                         </span>
                       )}
                       {agentDisplayName}
@@ -1325,7 +1325,7 @@ export default function AgentImportWizard({
                         <CircleCheck className="text-green-600 dark:text-green-400 text-sm" size={16} />
                         <p className="text-xs text-green-700 dark:text-green-300">
                           {t(
-                            "market.install.rename.agentResolved",
+                            "agentImport:rename.agentResolved",
                             "This agent's name conflict has been resolved."
                           )}
                         </p>
@@ -1337,7 +1337,7 @@ export default function AgentImportWizard({
                       <div className="bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded p-2 mb-3">
                         <p className="text-xs text-red-700 dark:text-red-300 mb-1">
                           {t(
-                            "market.install.rename.conflictAgents",
+                            "agentImport:rename.conflictAgents",
                             "Conflicting agents:"
                           )}
                         </p>
@@ -1358,7 +1358,7 @@ export default function AgentImportWizard({
 
                   <div>
                     <label className="text-sm font-medium text-gray-700 dark:text-gray-300 mb-2 block">
-                      {t("market.install.rename.name", "Agent Name")}
+                      {t("agentImport:rename.name", "Agent Name")}
                     </label>
                     <Input
                       value={conflict.renamedName}
@@ -1404,7 +1404,7 @@ export default function AgentImportWizard({
 
                   <div>
                     <label className="text-sm font-medium text-gray-700 dark:text-gray-300 mb-2 block">
-                      {t("market.install.rename.displayName", "Display Name")}
+                      {t("agentImport:rename.displayName", "Display Name")}
                     </label>
                     <Input
                       value={conflict.renamedDisplayName}
@@ -1460,13 +1460,13 @@ export default function AgentImportWizard({
           <div className="bg-yellow-50 dark:bg-yellow-900/20 border border-yellow-200 dark:border-yellow-800 rounded-lg p-4 space-y-2">
             <p className="text-sm font-semibold text-yellow-800 dark:text-yellow-200">
               {t(
-                "market.install.tools.missingDescTitle",
+                "agentImport:tools.missingDescTitle",
                 "The imported agent uses tools that do not exist in this system"
               )}
             </p>
             <p className="text-xs text-yellow-800 dark:text-yellow-200">
               {t(
-                "market.install.tools.missingDescBody",
+                "agentImport:tools.missingDescBody",
                 "Please review the missing tools below and install or configure them first. If you continue without fixing them, the agent may not work correctly or some capabilities may be unavailable."
               )}
             </p>
@@ -1476,7 +1476,7 @@ export default function AgentImportWizard({
             <div className="flex items-center justify-center py-8">
               <Spin />
               <span className="ml-3 text-gray-600 dark:text-gray-300">
-                {t("market.install.tools.loading", "Loading tools...")}
+                {t("agentImport:tools.loading", "Loading tools...")}
               </span>
             </div>
           ) : (
@@ -1495,25 +1495,25 @@ export default function AgentImportWizard({
                     </div>
                     {tool.source && (
                       <Tag color="gold" className="text-xs">
-                        {t("market.install.tools.source", "Source")}:{" "}
+                        {t("agentImport:tools.source", "Source")}:{" "}
                         {tool.source}
                       </Tag>
                     )}
                   </div>
                   {tool.usage && (
                     <p className="text-xs text-gray-700 dark:text-gray-300 mb-2">
-                      {t("market.install.tools.usage", "Usage")}: {tool.usage}
+                      {t("agentImport:tools.usage", "Usage")}: {tool.usage}
                     </p>
                   )}
                   {tool.agents && tool.agents.length > 0 && (
                     <p className="text-xs text-gray-600 dark:text-gray-400">
-                      {t("market.install.tools.usedBy", "Used by")}:{" "}
+                      {t("agentImport:tools.usedBy", "Used by")}:{" "}
                       {tool.agents.join(", ")}
                     </p>
                   )}
                   <p className="text-xs text-amber-700 dark:text-amber-200 mt-2">
                     {t(
-                      "market.install.tools.missingHint",
+                      "agentImport:tools.missingHint",
                       "If you continue without installing or configuring this tool, the agent may lose part of its capabilities or fail when calling this tool."
                     )}
                   </p>
@@ -1546,7 +1546,7 @@ export default function AgentImportWizard({
             {/* Model selection mode toggle */}
             <div>
               <label className="text-sm font-medium text-gray-700 dark:text-gray-300 mb-2 block">
-                {t("market.install.model.mode", "Model Selection Mode")}
+                {t("agentImport:model.mode", "Model Selection Mode")}
               </label>
               <Radio.Group
                 value={modelSelectionMode}
@@ -1564,10 +1564,10 @@ export default function AgentImportWizard({
                 className="w-full"
               >
                 <Radio value="unified">
-                  {t("market.install.model.mode.unified", "Unified: Use one model for all agents")}
+                  {t("agentImport:model.mode.unified", "Unified: Use one model for all agents")}
                 </Radio>
                 <Radio value="individual">
-                  {t("market.install.model.mode.individual", "Individual: Select model for each agent")}
+                  {t("agentImport:model.mode.individual", "Individual: Select model for each agent")}
                 </Radio>
               </Radio.Group>
             </div>
@@ -1576,12 +1576,12 @@ export default function AgentImportWizard({
               // Unified mode: single model selection for all agents
               <div>
                 <p className="text-sm text-gray-600 dark:text-gray-400 mb-4">
-                  {t("market.install.model.description.unified", "Select a model from your configured models. This model will be applied to all agents (main agent and sub-agents).")}
+                  {t("agentImport:model.description.unified", "Select a model from your configured models. This model will be applied to all agents (main agent and sub-agents).")}
                 </p>
 
                 <div className="flex items-center gap-3">
                   <label className="text-sm font-medium text-gray-700 dark:text-gray-300 whitespace-nowrap">
-                    {t("market.install.model.label", "Model")}
+                    {t("agentImport:model.label", "Model")}
                     <span className="text-red-500 ml-1">*</span>
                   </label>
                   <div className="flex-1">
@@ -1597,7 +1597,7 @@ export default function AgentImportWizard({
                         }}
                         size="large"
                         style={{ width: "100%" }}
-                        placeholder={t("market.install.model.placeholder", "Select a model")}
+                        placeholder={t("agentImport:model.placeholder", "Select a model")}
                       >
                         {llmModels.map((model) => (
                           <Select.Option key={model.id} value={model.displayName}>
@@ -1611,7 +1611,7 @@ export default function AgentImportWizard({
 
                 {llmModels.length === 0 && !loadingModels && (
                   <div className="text-sm text-red-600 mt-2">
-                    {t("market.install.model.noModels", "No available models. Please configure models first.")}
+                    {t("agentImport:model.noModels", "No available models. Please configure models first.")}
                   </div>
                 )}
               </div>
@@ -1619,7 +1619,7 @@ export default function AgentImportWizard({
               // Individual mode: model selection for each agent
               <div>
                 <p className="text-sm text-gray-600 dark:text-gray-400 mb-4">
-                  {t("market.install.model.description.individual", "Select a model for each agent (main agent and sub-agents).")}
+                  {t("agentImport:model.description.individual", "Select a model for each agent (main agent and sub-agents).")}
                 </p>
 
                 {initialData?.agent_info && (() => {
@@ -1635,7 +1635,7 @@ export default function AgentImportWizard({
                   return (
                     <div className="space-y-4">
                       {sortedEntries.map(([agentKey, agentInfo]: [string, any]) => {
-                        const agentDisplayName = agentInfo.display_name || agentInfo.name || `${t("market.install.agent.defaultName", "Agent")} ${agentKey}`;
+                        const agentDisplayName = agentInfo.display_name || agentInfo.name || `${t("agentImport:agent.defaultName", "Agent")} ${agentKey}`;
                         const isMainAgent = agentKey === mainAgentKey;
                         const currentSelection = selectedModelsByAgent[agentKey] || { modelId: null, modelName: "" };
 
@@ -1654,13 +1654,13 @@ export default function AgentImportWizard({
                               </label>
                               {isMainAgent && (
                                 <Tag color="blue" className="text-xs">
-                                  {t("market.install.agent.main", "Main")}
+                                  {t("agentImport:agent.main", "Main")}
                                 </Tag>
                               )}
                             </div>
                             <div className="flex items-center gap-3">
                               <label className="text-sm text-gray-600 dark:text-gray-400 whitespace-nowrap">
-                                {t("market.install.model.label", "Model")}
+                                {t("agentImport:model.label", "Model")}
                                 <span className="text-red-500 ml-1">*</span>
                               </label>
                               <div className="flex-1">
@@ -1678,7 +1678,7 @@ export default function AgentImportWizard({
                                     }}
                                     size="large"
                                     style={{ width: "100%" }}
-                                    placeholder={t("market.install.model.placeholder", "Select a model")}
+                                    placeholder={t("agentImport:model.placeholder", "Select a model")}
                                   >
                                     {llmModels.map((model) => (
                                       <Select.Option key={model.id} value={model.displayName}>
@@ -1698,7 +1698,7 @@ export default function AgentImportWizard({
 
                 {llmModels.length === 0 && !loadingModels && (
                   <div className="text-sm text-red-600 mt-2">
-                    {t("market.install.model.noModels", "No available models. Please configure models first.")}
+                    {t("agentImport:model.noModels", "No available models. Please configure models first.")}
                   </div>
                 )}
               </div>
@@ -1752,7 +1752,7 @@ export default function AgentImportWizard({
       return (
         <div className="space-y-4">
           <p className="text-sm text-gray-600 dark:text-gray-400 mb-4">
-            {t("market.install.config.description", "Please configure the following required fields for this agent and its sub-agents.")}
+            {t("agentImport:config.description", "Please configure the following required fields for this agent and its sub-agents.")}
           </p>
 
           {Object.keys(groupedFields).length > 0 ? (
@@ -1775,7 +1775,7 @@ export default function AgentImportWizard({
                     <h4 className="text-base font-semibold text-gray-900 dark:text-gray-100">
                       {agentKey === String(initialData?.agent_id) && (
                         <span className="text-purple-600 dark:text-purple-400 mr-2">
-                          {t("market.install.agent.main", "Main")}
+                          {t("agentImport:agent.main", "Main")}
                         </span>
                       )}
                       {agentGroup.agentDisplayName}
@@ -1787,7 +1787,7 @@ export default function AgentImportWizard({
                     <>
                       <div className="flex items-center gap-2 mb-2">
                         <span className="text-sm font-medium text-gray-700 dark:text-gray-300">
-                          {t("market.install.config.basicFields", "Basic Configuration")}
+                          {t("agentImport:config.basicFields", "Basic Configuration")}
                         </span>
                       </div>
                       <div className="space-y-3 ml-4">
@@ -1807,7 +1807,7 @@ export default function AgentImportWizard({
                                       [field.valueKey]: e.target.value,
                                     }));
                                   }}
-                                  placeholder={t("market.install.config.placeholderWithParam", { param: paramLabel })}
+                                  placeholder={t("agentImport:config.placeholderWithParam", { param: paramLabel })}
                                   size="middle"
                                   style={{ flex: 1 }}
                                   className={needsConfig(field.currentValue) ? "bg-gray-50 dark:bg-gray-800" : ""}
@@ -1860,7 +1860,7 @@ export default function AgentImportWizard({
                                       [field.valueKey]: e.target.value,
                                     }));
                                   }}
-                                  placeholder={t("market.install.config.placeholderWithParam", { param: paramLabel })}
+                                  placeholder={t("agentImport:config.placeholderWithParam", { param: paramLabel })}
                                   size="middle"
                                   style={{ flex: 1 }}
                                   className={needsConfig(field.currentValue) ? "bg-gray-50 dark:bg-gray-800" : ""}
@@ -1885,7 +1885,7 @@ export default function AgentImportWizard({
             </div>
           ) : (
             <p className="text-sm text-gray-500 text-center py-4">
-              {t("market.install.config.noFields", "No configuration fields required.")}
+              {t("agentImport:config.noFields", "No configuration fields required.")}
             </p>
           )}
         </div>
@@ -1894,7 +1894,7 @@ export default function AgentImportWizard({
       return (
         <div className="space-y-4">
           <p className="text-sm text-gray-600 dark:text-gray-400 mb-4">
-            {t("market.install.mcp.description", "This agent requires the following MCP servers. Please install or configure them.")}
+            {t("agentImport:mcp.description", "This agent requires the following MCP servers. Please install or configure them.")}
           </p>
 
           {loadingMcpServers ? (
@@ -1919,7 +1919,7 @@ export default function AgentImportWizard({
                           color="success"
                           className="inline-flex items-center gap-1 text-xs"
                         >
-                          {t("market.install.mcp.installed", "Installed")}
+                          {t("agentImport:mcp.installed", "Installed")}
                         </Tag>
                       ) : (
                         <Tag
@@ -1927,7 +1927,7 @@ export default function AgentImportWizard({
                           color="default"
                           className="inline-flex items-center gap-1 text-xs"
                         >
-                          {t("market.install.mcp.notInstalled", "Not Installed")}
+                          {t("mcpTools.status.notInstalled")}
                         </Tag>
                       )}
                     </div>
@@ -1942,7 +1942,7 @@ export default function AgentImportWizard({
                         disabled={!mcp.editedUrl || mcp.editedUrl.trim() === ""}
                         className="flex-shrink-0"
                       >
-                        {t("market.install.mcp.install", "Install")}
+                        {t("agentImport:mcp.install", "Install")}
                       </Button>
                     )}
                   </div>
@@ -1957,7 +1957,7 @@ export default function AgentImportWizard({
                           value={mcp.editedUrl || ""}
                           onChange={(e) => handleMcpUrlChange(index, e.target.value)}
                           placeholder={mcp.isUrlEditable
-                            ? t("market.install.mcp.urlPlaceholder", "Enter MCP server URL")
+                            ? t("agentImport:mcp.urlPlaceholder", "Enter MCP server URL")
                             : mcp.mcp_url
                           }
                           size="middle"
@@ -1974,7 +1974,7 @@ export default function AgentImportWizard({
                     {/* Show hint if URL needs configuration */}
                     {mcp.isUrlEditable && needsConfig(mcp.mcp_url) && (() => {
                       const hint = extractPromptHint(mcp.mcp_url);
-                      const hintText = hint || t("market.install.mcp.defaultConfigHint", "Please enter the MCP server URL");
+                      const hintText = hint || t("agentImport:mcp.defaultConfigHint", "Please enter the MCP server URL");
                       return (
                         <div className="ml-0 text-xs text-gray-500 dark:text-gray-400 max-w-md">
                           <span className="text-gray-600 dark:text-gray-400 inline-flex flex-wrap items-center gap-1">
@@ -1995,7 +1995,7 @@ export default function AgentImportWizard({
         <div className="space-y-4">
           <p className="text-sm text-gray-600 dark:text-gray-400">
             {t(
-              "market.install.skillDuplicate.message",
+              "agentImport:skillDuplicate.message",
               "Choose how to handle each skill that already exists in your workspace."
             )}
           </p>
@@ -2019,9 +2019,9 @@ export default function AgentImportWizard({
                 >
                   <Space direction="vertical" size={8}>
                     <Radio value="rename">
-                      {t("market.install.skillDuplicate.rename", "Install as a new skill")}
+                      {t("agentImport:skillDuplicate.rename", "Install as a new skill")}
                       <span className="ml-2 text-sm text-gray-700 dark:text-gray-300">
-                        {t("market.install.skillDuplicate.renameTarget", {
+                        {t("agentImport:skillDuplicate.renameTarget", {
                           name: conflict.suggested_new_name,
                           defaultValue: `New name: ${conflict.suggested_new_name}`,
                         })}
@@ -2029,7 +2029,7 @@ export default function AgentImportWizard({
                     </Radio>
                     <Radio value="use_existing">
                       {t(
-                        "market.install.skillDuplicate.useExisting",
+                        "agentImport:skillDuplicate.useExisting",
                         "Use the existing local skill"
                       )}
                     </Radio>
@@ -2040,7 +2040,7 @@ export default function AgentImportWizard({
           </div>
           <p className="text-xs text-gray-500 dark:text-gray-400">
             {t(
-              "market.install.skillDuplicate.hint",
+              "agentImport:skillDuplicate.hint",
               "The imported agent will be linked to the selected skill."
             )}
           </p>
@@ -2058,7 +2058,7 @@ export default function AgentImportWizard({
       title={
         <div className="flex items-center gap-2">
           <Download size={20} />
-          <span>{title || t("market.install.title", "Install Agent")}</span>
+          <span>{title || t("agentImport:title", "Install Agent")}</span>
         </div>
       }
       open={visible}
@@ -2073,7 +2073,7 @@ export default function AgentImportWizard({
           <Space>
             {currentStep > 0 && (
               <Button onClick={handlePrevious}>
-                {t("market.install.button.previous", "Previous")}
+                {t("agentImport:button.previous", "Previous")}
               </Button>
             )}
             {!isLastStep && (
@@ -2082,7 +2082,7 @@ export default function AgentImportWizard({
                 onClick={handleNext}
                 disabled={!canProceed()}
               >
-                {t("market.install.button.next", "Next")}
+                {t("agentImport:button.next", "Next")}
               </Button>
             )}
             {isLastStep && (
@@ -2094,8 +2094,8 @@ export default function AgentImportWizard({
                 icon={<Download size={16} />}
               >
                 {isImporting
-                  ? t("market.install.button.installing", "Installing...")
-                  : t("market.install.button.install", "Install")}
+                  ? t("agentImport:button.installing", "Installing...")
+                  : t("agentImport:button.install", "Install")}
               </Button>
             )}
           </Space>
@@ -2115,7 +2115,7 @@ export default function AgentImportWizard({
           <div className="mb-4 flex items-center gap-2 text-sm text-gray-600 dark:text-gray-400">
             <Spin size="small" />
             <span>
-              {t("market.install.checkingSkills", "Checking skill names...")}
+              {t("agentImport:checkingSkills", "Checking skill names...")}
             </span>
           </div>
         )}

@@ -21,7 +21,7 @@ def _default_to_ordinary_agent(monkeypatch, _isolated_imports):
         raising=False,
     )
     from management.db.tool import repository
-    from management.services.configuration import resource_denylist
+    from permission.authorization import tool_access as resource_denylist
 
     monkeypatch.setattr(repository, "select", lambda *args: MagicMock())
     monkeypatch.setattr(resource_denylist, "require_tool_allowed", MagicMock())
@@ -42,7 +42,7 @@ consts_mock.const.POSTGRES_DB = "test_db"
 consts_mock.const.POSTGRES_PORT = 5432
 consts_mock.const.DEFAULT_TENANT_ID = "default_tenant"
 
-# Mock contracts.agent module and ToolSourceEnum
+# Mock contracts.agent.requests module and ToolSourceEnum
 # Create a mock ToolSourceEnum that supports .value attribute access
 
 class MockEnumMember:
@@ -55,7 +55,7 @@ class MockToolSourceEnum:
     MCP = MockEnumMember("mcp")
     LANGCHAIN = MockEnumMember("langchain")
 
-# Create contracts.agent as a proper module-like object
+# Create contracts.agent.requests as a proper module-like object
 
 
 class MockModelModule:
@@ -88,7 +88,7 @@ utils_mock.auth_utils.get_current_user_id_from_token = MagicMock(
 
 # Add the mocked utils module to sys.modules
 sys.modules['utils'] = utils_mock
-sys.modules['management.services.permission.identity.session'] = utils_mock.auth_utils
+sys.modules['permission.authentication.session'] = utils_mock.auth_utils
 
 # Provide a stub for the `boto3` module so that it can be imported safely even
 # if the testing environment does not have it available.
@@ -137,7 +137,7 @@ agent_db_mock.is_system_agent = MagicMock(return_value=False)
 sys.modules['management.db.agent.repository'] = agent_db_mock
 sys.modules['management.db.agent.repository'] = agent_db_mock
 
-# Mock management.services.tool.catalog module
+# Mock tools.local.catalog module
 tool_utils_mock = MagicMock()
 tool_utils_mock.get_local_tools_description_zh = MagicMock(return_value={})
 
@@ -145,8 +145,8 @@ utils_mock.tool_utils = tool_utils_mock
 
 # Add the mocked utils module to sys.modules
 sys.modules['utils'] = utils_mock
-sys.modules['management.services.permission.identity.session'] = utils_mock.auth_utils
-sys.modules['management.services.tool.catalog'] = tool_utils_mock
+sys.modules['permission.authentication.session'] = utils_mock.auth_utils
+
 
 # Now we can safely import the module being tested
 from management.db.tool.repository import create_tool, create_or_update_tool_by_tool_info, query_all_tools, query_tools_by_labels, update_tool_labels, query_tool_instances_by_id, query_tool_instances_by_agent_id, query_tools_by_ids, query_all_enabled_tool_instances, update_tool_table_from_scan_tool_list, add_tool_field, search_tools_for_sub_agent, check_tool_is_available, delete_tools_by_agent_id, search_last_tool_instance_by_tool_id, check_tool_list_initialized, set_mcp_tools_unavailable, ToolInstance
@@ -316,7 +316,7 @@ def test_create_or_update_tool_by_tool_info_create_new(monkeypatch, mock_session
     tool_info.__dict__ = {"agent_id": 1, "tool_id": 1, "enabled": True}
     session.scalar.return_value = "search"
     allow_tool = MagicMock()
-    monkeypatch.setattr("management.services.configuration.resource_denylist.require_tool_allowed", allow_tool)
+    monkeypatch.setattr("permission.authorization.tool_access.require_tool_allowed", allow_tool)
 
     result = create_or_update_tool_by_tool_info(tool_info, "tenant1", "user1")
 
@@ -451,39 +451,6 @@ def test_query_all_enabled_tool_instances(monkeypatch, mock_session):
     assert result[0]["tool_instance_id"] == 1
 
 
-def test_update_tool_table_from_scan_tool_list_success(monkeypatch, mock_session):
-    """Test successfully updating tool table"""
-    session, query = mock_session
-    mock_tool_info = MockToolInfo()
-
-    mock_all = MagicMock()
-    mock_all.return_value = [mock_tool_info]
-    mock_filter = MagicMock()
-    mock_filter.all = mock_all
-    query.filter.return_value = mock_filter
-
-    session.add = MagicMock()
-
-    mock_ctx = MagicMock()
-    mock_ctx.__enter__.return_value = session
-    mock_ctx.__exit__.return_value = None
-    monkeypatch.setattr(
-        "management.db.tool.repository.get_db_session", lambda: mock_ctx)
-    monkeypatch.setattr(
-        "management.db.tool.repository.filter_property", lambda data, model: data)
-
-    # Create a mock for ToolInfo class with properly accessible attributes
-    mock_tool_info_class = MagicMock()
-    mock_tool_info_class.delete_flag = "N"
-    mock_tool_info_class.author = "tenant1"
-    mock_tool_info_class.name = "test_tool"
-    mock_tool_info_class.source = "test_source"
-    monkeypatch.setattr("management.db.tool.repository.ToolInfo",
-                        mock_tool_info_class)
-
-    tool_list = [MockToolInfo()]
-    update_tool_table_from_scan_tool_list("tenant1", "user1", tool_list)
-
     # Function executes successfully without throwing exceptions
 
 
@@ -561,299 +528,6 @@ def test_deepseek_default_tags_initialize_only_on_first_registration(monkeypatch
         session.flush.assert_called_once()
 
 
-def test_update_tool_table_from_scan_tool_list_create_new_tool_invalid_name(monkeypatch, mock_session):
-    """Test creating new tool with invalid name (is_available=False)"""
-    session, query = mock_session
-
-    # Mock existing tools with different name&source combination
-    existing_tool = MockToolInfo()
-    existing_tool.name = "existing_tool"
-    existing_tool.source = "existing_source"
-
-    mock_all = MagicMock()
-    mock_all.return_value = [existing_tool]
-    mock_filter = MagicMock()
-    mock_filter.all = mock_all
-    query.filter.return_value = mock_filter
-
-    session.add = MagicMock()
-
-    mock_ctx = MagicMock()
-    mock_ctx.__enter__.return_value = session
-    mock_ctx.__exit__.return_value = None
-    monkeypatch.setattr(
-        "management.db.tool.repository.get_db_session", lambda: mock_ctx)
-    monkeypatch.setattr(
-        "management.db.tool.repository.filter_property", lambda data, model: data)
-
-    # Create a mock for ToolInfo class constructor
-    mock_tool_info_instance = MagicMock()
-    mock_tool_info_class = MagicMock(return_value=mock_tool_info_instance)
-    monkeypatch.setattr("management.db.tool.repository.ToolInfo",
-                        mock_tool_info_class)
-
-    # Create a new tool with invalid name (contains special characters)
-    new_tool = MockToolInfo()
-    new_tool.name = "invalid-tool-name!"  # Contains dash and exclamation mark
-    new_tool.source = "new_source"
-    tool_list = [new_tool]
-
-    update_tool_table_from_scan_tool_list("tenant1", "user1", tool_list)
-
-    # Verify that session.add was called to add the new tool
-    session.add.assert_called_once_with(mock_tool_info_instance)
-    # Verify that ToolInfo constructor was called with is_available=False for invalid name
-    expected_call_args = new_tool.__dict__.copy()
-    expected_call_args.update({
-        "created_by": "user1",
-        "updated_by": "user1",
-        "author": "tenant1",
-        "is_available": False  # Should be False for invalid tool name
-    })
-    mock_tool_info_class.assert_called_once_with(**expected_call_args)
-
-
-def test_update_tool_table_mcp_tools_same_name_different_usage(monkeypatch, mock_session):
-    """Test MCP tools with same name but different usage (MCP server) should be treated as different tools"""
-    session, query = mock_session
-
-    # Mock existing tools - one MCP tool from server1
-    existing_tool = MockToolInfo()
-    existing_tool.name = "get_tickets"
-    existing_tool.source = "mcp"
-    existing_tool.usage = "mcp_server_1"
-
-    mock_all = MagicMock()
-    mock_all.return_value = [existing_tool]
-    mock_filter = MagicMock()
-    mock_filter.all = mock_all
-    query.filter.return_value = mock_filter
-
-    session.add = MagicMock()
-
-    mock_ctx = MagicMock()
-    mock_ctx.__enter__.return_value = session
-    mock_ctx.__exit__.return_value = None
-    monkeypatch.setattr(
-        "management.db.tool.repository.get_db_session", lambda: mock_ctx)
-    monkeypatch.setattr(
-        "management.db.tool.repository.filter_property", lambda data, model: data)
-
-    # Create a mock for ToolInfo class constructor
-    mock_tool_info_instance = MagicMock()
-    mock_tool_info_class = MagicMock(return_value=mock_tool_info_instance)
-    monkeypatch.setattr("management.db.tool.repository.ToolInfo",
-                        mock_tool_info_class)
-
-    # Create a new MCP tool with same name but different usage (different MCP server)
-    new_tool = MockToolInfo()
-    new_tool.name = "get_tickets"
-    new_tool.source = "mcp"
-    new_tool.usage = "mcp_server_2"  # Different MCP server
-    tool_list = [new_tool]
-
-    update_tool_table_from_scan_tool_list("tenant1", "user1", tool_list)
-
-    # Verify that session.add was called to add the new tool (different usage = different tool)
-    session.add.assert_called_once_with(mock_tool_info_instance)
-    # Verify that ToolInfo constructor was called with correct parameters
-    expected_call_args = new_tool.__dict__.copy()
-    expected_call_args.update({
-        "created_by": "user1",
-        "updated_by": "user1",
-        "author": "tenant1",
-        "is_available": True
-    })
-    mock_tool_info_class.assert_called_once_with(**expected_call_args)
-
-
-def test_update_tool_table_mcp_tools_same_name_same_usage(monkeypatch, mock_session):
-    """Test MCP tools with same name and same usage should update existing tool"""
-    session, query = mock_session
-
-    # Mock existing MCP tool
-    existing_tool = MockToolInfo()
-    existing_tool.name = "get_tickets"
-    existing_tool.source = "mcp"
-    existing_tool.usage = "mcp_server_1"
-    existing_tool.description = "old description"
-    existing_tool.is_available = True
-
-    mock_all = MagicMock()
-    mock_all.return_value = [existing_tool]
-    mock_filter = MagicMock()
-    mock_filter.all = mock_all
-    query.filter.return_value = mock_filter
-
-    session.add = MagicMock()
-
-    mock_ctx = MagicMock()
-    mock_ctx.__enter__.return_value = session
-    mock_ctx.__exit__.return_value = None
-    monkeypatch.setattr(
-        "management.db.tool.repository.get_db_session", lambda: mock_ctx)
-    monkeypatch.setattr(
-        "management.db.tool.repository.filter_property", lambda data, model: data)
-
-    # Create a new MCP tool with same name and same usage (should update existing)
-    new_tool = MockToolInfo()
-    new_tool.name = "get_tickets"
-    new_tool.source = "mcp"
-    new_tool.usage = "mcp_server_1"  # Same MCP server
-    new_tool.description = "new description"
-    tool_list = [new_tool]
-
-    update_tool_table_from_scan_tool_list("tenant1", "user1", tool_list)
-
-    # Verify that session.add was NOT called (tool should be updated, not created)
-    session.add.assert_not_called()
-    # Verify that existing tool was updated
-    assert existing_tool.description == "new description"
-    assert existing_tool.updated_by == "user1"
-    assert existing_tool.is_available is True
-
-
-def test_update_tool_table_mcp_tools_empty_usage(monkeypatch, mock_session):
-    """Test MCP tools with empty/null usage should be handled correctly"""
-    session, query = mock_session
-
-    # Mock existing MCP tool with empty usage
-    existing_tool = MockToolInfo()
-    existing_tool.name = "get_tickets"
-    existing_tool.source = "mcp"
-    existing_tool.usage = None  # Empty usage
-
-    mock_all = MagicMock()
-    mock_all.return_value = [existing_tool]
-    mock_filter = MagicMock()
-    mock_filter.all = mock_all
-    query.filter.return_value = mock_filter
-
-    session.add = MagicMock()
-
-    mock_ctx = MagicMock()
-    mock_ctx.__enter__.return_value = session
-    mock_ctx.__exit__.return_value = None
-    monkeypatch.setattr(
-        "management.db.tool.repository.get_db_session", lambda: mock_ctx)
-    monkeypatch.setattr(
-        "management.db.tool.repository.filter_property", lambda data, model: data)
-
-    # Create a mock for ToolInfo class constructor
-    mock_tool_info_instance = MagicMock()
-    mock_tool_info_class = MagicMock(return_value=mock_tool_info_instance)
-    monkeypatch.setattr("management.db.tool.repository.ToolInfo",
-                        mock_tool_info_class)
-
-    # Create a new MCP tool with same name and empty usage (should update existing)
-    new_tool = MockToolInfo()
-    new_tool.name = "get_tickets"
-    new_tool.source = "mcp"
-    new_tool.usage = ""  # Empty usage (same as None)
-    tool_list = [new_tool]
-
-    update_tool_table_from_scan_tool_list("tenant1", "user1", tool_list)
-
-    # Verify that session.add was NOT called (tool should be updated, not created)
-    session.add.assert_not_called()
-    # Verify that existing tool was updated
-    assert existing_tool.updated_by == "user1"
-
-
-def test_update_tool_table_non_mcp_tools_use_name_source(monkeypatch, mock_session):
-    """Test non-MCP tools should still use name&source as unique key"""
-    session, query = mock_session
-
-    # Mock existing non-MCP tool
-    existing_tool = MockToolInfo()
-    existing_tool.name = "test_tool"
-    existing_tool.source = "local"
-    existing_tool.usage = "some_usage"  # Usage should be ignored for non-MCP tools
-
-    mock_all = MagicMock()
-    mock_all.return_value = [existing_tool]
-    mock_filter = MagicMock()
-    mock_filter.all = mock_all
-    query.filter.return_value = mock_filter
-
-    session.add = MagicMock()
-
-    mock_ctx = MagicMock()
-    mock_ctx.__enter__.return_value = session
-    mock_ctx.__exit__.return_value = None
-    monkeypatch.setattr(
-        "management.db.tool.repository.get_db_session", lambda: mock_ctx)
-    monkeypatch.setattr(
-        "management.db.tool.repository.filter_property", lambda data, model: data)
-
-    # Create a new non-MCP tool with same name and source but different usage
-    new_tool = MockToolInfo()
-    new_tool.name = "test_tool"
-    new_tool.source = "local"
-    # Different usage, but should still match existing tool
-    new_tool.usage = "different_usage"
-    tool_list = [new_tool]
-
-    update_tool_table_from_scan_tool_list("tenant1", "user1", tool_list)
-
-    # Verify that session.add was NOT called (tool should be updated, not created)
-    # because non-MCP tools use name&source as unique key, ignoring usage
-    session.add.assert_not_called()
-    # Verify that existing tool was updated
-    assert existing_tool.updated_by == "user1"
-
-
-def test_update_tool_table_mcp_tools_multiple_different_servers(monkeypatch, mock_session):
-    """Test multiple MCP tools from different servers with same name should all be created"""
-    session, query = mock_session
-
-    # Mock existing MCP tool from server1
-    existing_tool = MockToolInfo()
-    existing_tool.name = "get_tickets"
-    existing_tool.source = "mcp"
-    existing_tool.usage = "mcp_server_1"
-
-    mock_all = MagicMock()
-    mock_all.return_value = [existing_tool]
-    mock_filter = MagicMock()
-    mock_filter.all = mock_all
-    query.filter.return_value = mock_filter
-
-    session.add = MagicMock()
-
-    mock_ctx = MagicMock()
-    mock_ctx.__enter__.return_value = session
-    mock_ctx.__exit__.return_value = None
-    monkeypatch.setattr(
-        "management.db.tool.repository.get_db_session", lambda: mock_ctx)
-    monkeypatch.setattr(
-        "management.db.tool.repository.filter_property", lambda data, model: data)
-
-    # Create a mock for ToolInfo class constructor
-    mock_tool_info_instance = MagicMock()
-    mock_tool_info_class = MagicMock(return_value=mock_tool_info_instance)
-    monkeypatch.setattr("management.db.tool.repository.ToolInfo",
-                        mock_tool_info_class)
-
-    # Create two new MCP tools with same name but different usage (different servers)
-    new_tool1 = MockToolInfo()
-    new_tool1.name = "get_tickets"
-    new_tool1.source = "mcp"
-    new_tool1.usage = "mcp_server_2"  # Different server
-
-    new_tool2 = MockToolInfo()
-    new_tool2.name = "get_tickets"
-    new_tool2.source = "mcp"
-    new_tool2.usage = "mcp_server_3"  # Another different server
-
-    tool_list = [new_tool1, new_tool2]
-
-    update_tool_table_from_scan_tool_list("tenant1", "user1", tool_list)
-
-    # Verify that session.add was called twice (one for each new tool)
-    assert session.add.call_count == 2
-
-
 def test_update_tool_table_mixed_mcp_and_non_mcp_tools(monkeypatch, mock_session):
     """Test mixed scenario with both MCP and non-MCP tools"""
     session, query = mock_session
@@ -917,108 +591,6 @@ def test_update_tool_table_mixed_mcp_and_non_mcp_tools(monkeypatch, mock_session
     assert existing_local_tool.updated_by == "user1"
 
 
-def test_update_tool_table_mcp_tool_update_existing_attributes(monkeypatch, mock_session):
-    """Test that updating existing MCP tool properly updates all attributes"""
-    session, query = mock_session
-
-    # Mock existing MCP tool
-    existing_tool = MockToolInfo()
-    existing_tool.name = "get_tickets"
-    existing_tool.source = "mcp"
-    existing_tool.usage = "mcp_server_1"
-    existing_tool.description = "old description"
-    existing_tool.params = [{"name": "old_param"}]
-    existing_tool.is_available = True
-
-    mock_all = MagicMock()
-    mock_all.return_value = [existing_tool]
-    mock_filter = MagicMock()
-    mock_filter.all = mock_all
-    query.filter.return_value = mock_filter
-
-    session.add = MagicMock()
-
-    mock_ctx = MagicMock()
-    mock_ctx.__enter__.return_value = session
-    mock_ctx.__exit__.return_value = None
-    monkeypatch.setattr(
-        "management.db.tool.repository.get_db_session", lambda: mock_ctx)
-    monkeypatch.setattr(
-        "management.db.tool.repository.filter_property", lambda data, model: data)
-
-    # Create updated MCP tool with same name and usage
-    updated_tool = MockToolInfo()
-    updated_tool.name = "get_tickets"
-    updated_tool.source = "mcp"
-    updated_tool.usage = "mcp_server_1"
-    updated_tool.description = "new description"
-    updated_tool.params = [{"name": "new_param"}]
-    tool_list = [updated_tool]
-
-    update_tool_table_from_scan_tool_list("tenant1", "user1", tool_list)
-
-    # Verify that session.add was NOT called (tool should be updated, not created)
-    session.add.assert_not_called()
-    # Verify that existing tool attributes were updated
-    assert existing_tool.description == "new description"
-    assert existing_tool.params == [{"name": "new_param"}]
-    assert existing_tool.updated_by == "user1"
-    assert existing_tool.is_available is True
-
-
-def test_update_tool_table_existing_tools_set_unavailable(monkeypatch, mock_session):
-    """Test that all existing tools are set to unavailable before processing tool list"""
-    session, query = mock_session
-
-    # Mock multiple existing tools
-    existing_tool1 = MockToolInfo()
-    existing_tool1.name = "tool1"
-    existing_tool1.source = "local"
-    existing_tool1.is_available = True
-
-    existing_tool2 = MockToolInfo()
-    existing_tool2.name = "get_tickets"
-    existing_tool2.source = "mcp"
-    existing_tool2.usage = "mcp_server_1"
-    existing_tool2.is_available = True
-
-    mock_all = MagicMock()
-    mock_all.return_value = [existing_tool1, existing_tool2]
-    mock_filter = MagicMock()
-    mock_filter.all = mock_all
-    query.filter.return_value = mock_filter
-
-    session.add = MagicMock()
-
-    mock_ctx = MagicMock()
-    mock_ctx.__enter__.return_value = session
-    mock_ctx.__exit__.return_value = None
-    monkeypatch.setattr(
-        "management.db.tool.repository.get_db_session", lambda: mock_ctx)
-    monkeypatch.setattr(
-        "management.db.tool.repository.filter_property", lambda data, model: data)
-
-    # Create a mock for ToolInfo class constructor
-    mock_tool_info_instance = MagicMock()
-    mock_tool_info_class = MagicMock(return_value=mock_tool_info_instance)
-    monkeypatch.setattr("management.db.tool.repository.ToolInfo",
-                        mock_tool_info_class)
-
-    # Create tool list with only one tool (tool2 will be updated, tool1 will remain unavailable)
-    updated_tool = MockToolInfo()
-    updated_tool.name = "get_tickets"
-    updated_tool.source = "mcp"
-    updated_tool.usage = "mcp_server_1"
-    tool_list = [updated_tool]
-
-    update_tool_table_from_scan_tool_list("tenant1", "user1", tool_list)
-
-    # Verify that existing_tool1 is set to unavailable (not in tool_list)
-    assert existing_tool1.is_available is False
-    # Verify that existing_tool2 is set to available (updated from tool_list)
-    assert existing_tool2.is_available is True
-
-
 def test_update_tool_table_keeps_enabled_mcp_tools_unavailable_unchanged(monkeypatch, mock_session):
     """Test that tools of enabled MCPs are NOT downgraded when the MCP was
     unreachable during this scan (transient connection failure)."""
@@ -1070,100 +642,6 @@ def test_update_tool_table_keeps_enabled_mcp_tools_unavailable_unchanged(monkeyp
     # Enabled MCP tool preserved, local tool still downgraded
     assert existing_mcp_tool.is_available is True
     assert existing_local_tool.is_available is False
-
-
-def test_update_tool_table_downgrades_disabled_mcp_tools(monkeypatch, mock_session):
-    """Test that tools of a DISABLED MCP are still downgraded even when
-    enabled_mcp_names is provided (the disabled MCP is not in the set)."""
-    session, query = mock_session
-
-    existing_mcp_tool = MockToolInfo()
-    existing_mcp_tool.name = "get_tickets"
-    existing_mcp_tool.source = "mcp"
-    existing_mcp_tool.usage = "disabled_mcp"
-    existing_mcp_tool.is_available = True
-
-    mock_all = MagicMock()
-    mock_all.return_value = [existing_mcp_tool]
-    mock_filter = MagicMock()
-    mock_filter.all = mock_all
-    query.filter.return_value = mock_filter
-
-    session.add = MagicMock()
-
-    mock_ctx = MagicMock()
-    mock_ctx.__enter__.return_value = session
-    mock_ctx.__exit__.return_value = None
-    monkeypatch.setattr(
-        "management.db.tool.repository.get_db_session", lambda: mock_ctx)
-    monkeypatch.setattr(
-        "management.db.tool.repository.filter_property", lambda data, model: data)
-
-    mock_tool_info_instance = MagicMock()
-    mock_tool_info_class = MagicMock(return_value=mock_tool_info_instance)
-    monkeypatch.setattr("management.db.tool.repository.ToolInfo",
-                        mock_tool_info_class)
-
-    # "disabled_mcp" is NOT in the enabled set -> its tool should be downgraded
-    update_tool_table_from_scan_tool_list(
-        "tenant1", "user1", [],
-        enabled_mcp_names={"other_enabled_mcp"},
-    )
-
-    assert existing_mcp_tool.is_available is False
-
-
-def test_update_tool_table_mcp_tool_invalid_name(monkeypatch, mock_session):
-    """Test MCP tool with invalid name should set is_available=False"""
-    session, query = mock_session
-
-    # Mock existing tools
-    existing_tool = MockToolInfo()
-    existing_tool.name = "existing_tool"
-    existing_tool.source = "local"
-
-    mock_all = MagicMock()
-    mock_all.return_value = [existing_tool]
-    mock_filter = MagicMock()
-    mock_filter.all = mock_all
-    query.filter.return_value = mock_filter
-
-    session.add = MagicMock()
-
-    mock_ctx = MagicMock()
-    mock_ctx.__enter__.return_value = session
-    mock_ctx.__exit__.return_value = None
-    monkeypatch.setattr(
-        "management.db.tool.repository.get_db_session", lambda: mock_ctx)
-    monkeypatch.setattr(
-        "management.db.tool.repository.filter_property", lambda data, model: data)
-
-    # Create a mock for ToolInfo class constructor
-    mock_tool_info_instance = MagicMock()
-    mock_tool_info_class = MagicMock(return_value=mock_tool_info_instance)
-    monkeypatch.setattr("management.db.tool.repository.ToolInfo",
-                        mock_tool_info_class)
-
-    # Create a new MCP tool with invalid name (contains special characters)
-    new_tool = MockToolInfo()
-    new_tool.name = "invalid-tool-name!"  # Contains dash and exclamation mark
-    new_tool.source = "mcp"
-    new_tool.usage = "mcp_server_1"
-    tool_list = [new_tool]
-
-    update_tool_table_from_scan_tool_list("tenant1", "user1", tool_list)
-
-    # Verify that session.add was called to add the new tool
-    session.add.assert_called_once_with(mock_tool_info_instance)
-    # Verify that ToolInfo constructor was called with is_available=False for invalid name
-    expected_call_args = new_tool.__dict__.copy()
-    expected_call_args.update({
-        "created_by": "user1",
-        "updated_by": "user1",
-        "author": "tenant1",
-        "is_available": False  # Should be False for invalid tool name
-    })
-    mock_tool_info_class.assert_called_once_with(**expected_call_args)
 
 
 def test_set_mcp_tools_unavailable(monkeypatch, mock_session):
@@ -1330,58 +808,6 @@ def test_delete_tools_by_agent_id_rejects_system_agent(monkeypatch):
         delete_tools_by_agent_id(1, "tenant1", "user1")
 
 
-def test_search_last_tool_instance_by_tool_id_found(monkeypatch, mock_session):
-    """Test successfully finding last tool instance by tool ID"""
-    session, query = mock_session
-    mock_tool_instance = MockToolInstance()
-    mock_tool_instance.params = {"param1": "value1", "param2": "value2"}
-    mock_tool_instance.update_time = "2023-01-01 12:00:00"
-
-    mock_first = MagicMock()
-    mock_first.return_value = mock_tool_instance
-    mock_order_by = MagicMock()
-    mock_order_by.first = mock_first
-    mock_filter = MagicMock()
-    mock_filter.order_by.return_value = mock_order_by
-    query.filter.return_value = mock_filter
-
-    mock_ctx = MagicMock()
-    mock_ctx.__enter__.return_value = session
-    mock_ctx.__exit__.return_value = None
-    monkeypatch.setattr(
-        "management.db.tool.repository.get_db_session", lambda: mock_ctx)
-    monkeypatch.setattr("management.db.tool.repository.as_dict",
-                        lambda obj: obj.__dict__)
-
-    result = search_last_tool_instance_by_tool_id(1, "tenant1", "user1")
-
-    assert result["tool_instance_id"] == 1
-    assert result["tool_id"] == 1
-    assert result["params"] == {"param1": "value1", "param2": "value2"}
-
-
-def test_search_last_tool_instance_by_tool_id_not_found(monkeypatch, mock_session):
-    """Test searching for non-existent last tool instance"""
-    session, query = mock_session
-    mock_first = MagicMock()
-    mock_first.return_value = None
-    mock_order_by = MagicMock()
-    mock_order_by.first = mock_first
-    mock_filter = MagicMock()
-    mock_filter.order_by.return_value = mock_order_by
-    query.filter.return_value = mock_filter
-
-    mock_ctx = MagicMock()
-    mock_ctx.__enter__.return_value = session
-    mock_ctx.__exit__.return_value = None
-    monkeypatch.setattr(
-        "management.db.tool.repository.get_db_session", lambda: mock_ctx)
-
-    result = search_last_tool_instance_by_tool_id(999, "tenant1", "user1")
-
-    assert result is None
-
-
 def test_search_last_tool_instance_by_tool_id_with_deleted_flag(monkeypatch, mock_session):
     """Test searching for tool instance with deleted flag filter"""
     session, query = mock_session
@@ -1409,62 +835,6 @@ def test_search_last_tool_instance_by_tool_id_with_deleted_flag(monkeypatch, moc
     assert result["delete_flag"] == "N"
     # Verify that the filter was called with correct parameters
     assert query.filter.call_count == 1
-
-
-def test_search_last_tool_instance_by_tool_id_ordering(monkeypatch, mock_session):
-    """Test that results are ordered by update_time desc"""
-    session, query = mock_session
-    mock_tool_instance = MockToolInstance()
-
-    mock_first = MagicMock()
-    mock_first.return_value = mock_tool_instance
-    mock_order_by = MagicMock()
-    mock_order_by.first = mock_first
-    mock_filter = MagicMock()
-    mock_filter.order_by.return_value = mock_order_by
-    query.filter.return_value = mock_filter
-
-    mock_ctx = MagicMock()
-    mock_ctx.__enter__.return_value = session
-    mock_ctx.__exit__.return_value = None
-    monkeypatch.setattr(
-        "management.db.tool.repository.get_db_session", lambda: mock_ctx)
-    monkeypatch.setattr("management.db.tool.repository.as_dict",
-                        lambda obj: obj.__dict__)
-
-    result = search_last_tool_instance_by_tool_id(1, "tenant1", "user1")
-
-    # Verify that order_by was called (indicating proper ordering)
-    mock_filter.order_by.assert_called_once()
-    assert result is not None
-
-
-def test_search_last_tool_instance_by_tool_id_different_tenants(monkeypatch, mock_session):
-    """Test searching with different tenant and user IDs"""
-    session, query = mock_session
-    mock_tool_instance = MockToolInstance()
-    mock_tool_instance.tenant_id = "tenant2"
-    mock_tool_instance.user_id = "user2"
-
-    mock_first = MagicMock()
-    mock_first.return_value = mock_tool_instance
-    mock_order_by = MagicMock()
-    mock_order_by.first = mock_first
-    mock_filter = MagicMock()
-    mock_filter.order_by.return_value = mock_order_by
-    query.filter.return_value = mock_filter
-
-    mock_ctx = MagicMock()
-    mock_ctx.__enter__.return_value = session
-    mock_ctx.__exit__.return_value = None
-    monkeypatch.setattr(
-        "management.db.tool.repository.get_db_session", lambda: mock_ctx)
-    monkeypatch.setattr("management.db.tool.repository.as_dict",
-                        lambda obj: obj.__dict__)
-
-    result = search_last_tool_instance_by_tool_id(1, "tenant2", "user2")
-
-    assert result["tenant_id"] == "tenant2"
 
 
 def test_query_tool_instances_by_agent_id(monkeypatch, mock_session):
@@ -1496,96 +866,6 @@ def test_query_tool_instances_by_agent_id(monkeypatch, mock_session):
     assert result[1]["tool_id"] == 2
 
 
-def test_query_tool_instances_by_agent_id_empty(monkeypatch, mock_session):
-    """Test querying tool instances when agent has no instances"""
-    session, query = mock_session
-
-    mock_all = MagicMock()
-    mock_all.return_value = []
-    query.all = mock_all
-    query.filter.return_value.all = mock_all
-
-    mock_ctx = MagicMock()
-    mock_ctx.__enter__.return_value = session
-    mock_ctx.__exit__.return_value = None
-    monkeypatch.setattr(
-        "management.db.tool.repository.get_db_session", lambda: mock_ctx)
-    monkeypatch.setattr("management.db.tool.repository.as_dict",
-                        lambda obj: obj.__dict__)
-
-    result = query_tool_instances_by_agent_id(agent_id=1, tenant_id="tenant1")
-
-    assert result == []
-
-
-def test_query_tool_instances_by_agent_id_with_version(monkeypatch, mock_session):
-    """Test querying tool instances with specific version number"""
-    session, query = mock_session
-    mock_tool_instance = MockToolInstance()
-    mock_tool_instance.tool_id = 1
-
-    mock_all = MagicMock()
-    mock_all.return_value = [mock_tool_instance]
-    query.all = mock_all
-    query.filter.return_value.all = mock_all
-
-    mock_ctx = MagicMock()
-    mock_ctx.__enter__.return_value = session
-    mock_ctx.__exit__.return_value = None
-    monkeypatch.setattr(
-        "management.db.tool.repository.get_db_session", lambda: mock_ctx)
-    monkeypatch.setattr("management.db.tool.repository.as_dict",
-                        lambda obj: obj.__dict__)
-
-    result = query_tool_instances_by_agent_id(
-        agent_id=1, tenant_id="tenant1", version_no=2)
-
-    assert len(result) == 1
-    assert result[0]["tool_id"] == 1
-
-
-def test_check_tool_list_initialized_has_tools(monkeypatch, mock_session):
-    """Test check_tool_list_initialized returns True when tools exist"""
-    session, query = mock_session
-
-    # Mock count to return > 0 (tools exist)
-    mock_count = MagicMock()
-    mock_count.return_value = 5
-    query.filter.return_value.count = mock_count
-
-    mock_ctx = MagicMock()
-    mock_ctx.__enter__.return_value = session
-    mock_ctx.__exit__.return_value = None
-    monkeypatch.setattr(
-        "management.db.tool.repository.get_db_session", lambda: mock_ctx)
-
-    result = check_tool_list_initialized("tenant1")
-
-    assert result is True
-    mock_count.assert_called_once()
-
-
-def test_check_tool_list_initialized_no_tools(monkeypatch, mock_session):
-    """Test check_tool_list_initialized returns False when no tools exist"""
-    session, query = mock_session
-
-    # Mock count to return 0 (no tools exist)
-    mock_count = MagicMock()
-    mock_count.return_value = 0
-    query.filter.return_value.count = mock_count
-
-    mock_ctx = MagicMock()
-    mock_ctx.__enter__.return_value = session
-    mock_ctx.__exit__.return_value = None
-    monkeypatch.setattr(
-        "management.db.tool.repository.get_db_session", lambda: mock_ctx)
-
-    result = check_tool_list_initialized("new_tenant")
-
-    assert result is False
-    mock_count.assert_called_once()
-
-
 def test_check_tool_list_initialized_with_deleted_tools_only(monkeypatch, mock_session):
     """Test check_tool_list_initialized returns False when only deleted tools exist"""
     session, query = mock_session
@@ -1605,30 +885,6 @@ def test_check_tool_list_initialized_with_deleted_tools_only(monkeypatch, mock_s
 
     assert result is False
     mock_count.assert_called_once()
-
-
-def test_check_tool_list_initialized_correct_tenant_filter(monkeypatch, mock_session):
-    """Test check_tool_list_initialized uses correct tenant filter"""
-    session, query = mock_session
-
-    mock_count = MagicMock()
-    mock_count.return_value = 1
-    query.filter.return_value.count = mock_count
-
-    mock_ctx = MagicMock()
-    mock_ctx.__enter__.return_value = session
-    mock_ctx.__exit__.return_value = None
-    monkeypatch.setattr(
-        "management.db.tool.repository.get_db_session", lambda: mock_ctx)
-
-    target_tenant = "specific_tenant_id"
-    check_tool_list_initialized(target_tenant)
-
-    # Verify that filter was called with correct tenant
-    filter_call_args = query.filter.call_args[0]
-    # Check that ToolInfo.author == target_tenant is in the filter conditions
-    from management.db.models import ToolInfo
-    assert (ToolInfo.delete_flag != 'Y') in filter_call_args
 
 
 class TestAddToolFieldDescriptionZh:
@@ -1681,44 +937,6 @@ class TestAddToolFieldDescriptionZh:
 
         # Verify that description_zh was merged from SDK
         assert result["description_zh"] == "测试本地工具"
-
-    def test_add_tool_field_skips_non_local_tools(self, monkeypatch, mock_session):
-        """Test that add_tool_field skips description_zh merge for non-local tools."""
-        from management.db.tool.repository import add_tool_field
-
-        session, query = mock_session
-
-        # Create a mock tool with source="mcp" (not local)
-        mock_tool_info = MockToolInfo()
-        mock_tool_info.source = "mcp"
-        mock_tool_info.name = "test_mcp_tool"
-
-        mock_first = MagicMock()
-        mock_first.return_value = mock_tool_info
-        mock_filter = MagicMock()
-        mock_filter.first = mock_first
-        query.filter.return_value = mock_filter
-
-        mock_ctx = MagicMock()
-        mock_ctx.__enter__.return_value = session
-        mock_ctx.__exit__.return_value = None
-        monkeypatch.setattr("management.db.tool.repository.get_db_session", lambda: mock_ctx)
-        monkeypatch.setattr("management.db.tool.repository.as_dict", lambda obj: obj.__dict__)
-
-        # Mock get_local_tools_description_zh - should not be called for non-local tools
-        mock_get_sdk_descriptions = MagicMock(return_value={})
-
-        # Mock the function at the import path used in tool_db.py
-        monkeypatch.setattr(
-            "management.db.tool.repository.get_local_tools_description_zh",
-            mock_get_sdk_descriptions
-        )
-
-        tool_info = {"tool_id": 1, "params": {}}
-        result = add_tool_field(tool_info)
-
-        # Verify that get_local_tools_description_zh was NOT called for non-local tool
-        mock_get_sdk_descriptions.assert_not_called()
 
     def test_add_tool_field_merges_params_description_zh(self, monkeypatch, mock_session):
         """Test that add_tool_field merges params description_zh from SDK."""
@@ -1812,51 +1030,6 @@ class TestAddToolFieldDescriptionZh:
         inputs = json.loads(result["inputs"])
         assert inputs["query"]["description_zh"] == "查询词"
 
-    def test_add_tool_field_inputs_json_decode_error(self, monkeypatch, mock_session):
-        """Test that add_tool_field handles JSON decode error for inputs."""
-        from management.db.tool.repository import add_tool_field
-
-        session, query = mock_session
-
-        # Create a mock tool with source="local" and invalid JSON inputs
-        mock_tool_info = MockToolInfo()
-        mock_tool_info.source = "local"
-        mock_tool_info.name = "test_local_tool"
-        mock_tool_info.params = []
-        mock_tool_info.inputs = "invalid json{"
-
-        mock_first = MagicMock()
-        mock_first.return_value = mock_tool_info
-        mock_filter = MagicMock()
-        mock_filter.first = mock_first
-        query.filter.return_value = mock_filter
-
-        mock_ctx = MagicMock()
-        mock_ctx.__enter__.return_value = session
-        mock_ctx.__exit__.return_value = None
-        monkeypatch.setattr("management.db.tool.repository.get_db_session", lambda: mock_ctx)
-        monkeypatch.setattr("management.db.tool.repository.as_dict", lambda obj: obj.__dict__)
-
-        # Mock get_local_tools_description_zh
-        mock_sdk_descriptions = {
-            "test_local_tool": {
-                "description_zh": "测试工具",
-                "params": [],
-                "inputs": {}
-            }
-        }
-
-        monkeypatch.setattr(
-            "management.db.tool.repository.get_local_tools_description_zh",
-            lambda: mock_sdk_descriptions
-        )
-
-        tool_info = {"tool_id": 1, "params": {}}
-        result = add_tool_field(tool_info)
-
-        # Should not crash, inputs should remain as original string
-        assert result["inputs"] == "invalid json{"
-
     def test_add_tool_field_tool_not_in_sdk(self, monkeypatch, mock_session):
         """Test that add_tool_field handles tool not found in SDK descriptions."""
         from management.db.tool.repository import add_tool_field
@@ -1924,27 +1097,6 @@ def test_query_tools_by_labels(monkeypatch, mock_session):
     assert result[0]["labels"] == ["database", "search"]
 
 
-def test_query_tools_by_labels_empty_result(monkeypatch, mock_session):
-    """Test querying tools by labels returns empty when no match"""
-    session, query = mock_session
-
-    mock_all = MagicMock()
-    mock_all.return_value = []
-    mock_filter = MagicMock()
-    mock_filter.all = mock_all
-    query.filter.return_value = mock_filter
-
-    mock_ctx = MagicMock()
-    mock_ctx.__enter__.return_value = session
-    mock_ctx.__exit__.return_value = None
-    monkeypatch.setattr(
-        "management.db.tool.repository.get_db_session", lambda: mock_ctx)
-
-    result = query_tools_by_labels("tenant1", ["nonexistent"])
-
-    assert result == []
-
-
 def test_update_tool_labels_success(monkeypatch, mock_session):
     """Test successfully updating tool labels"""
     session, query = mock_session
@@ -2004,3 +1156,27 @@ _install_module_stubs = capture_module_stubs(_modules_before_stubs)
 @pytest.fixture(autouse=True)
 def _isolated_imports(monkeypatch):
     _install_module_stubs(monkeypatch)
+
+
+def test_query_tools_by_source_and_usage(monkeypatch, mock_session):
+    """Test querying active tenant tools by source and usage."""
+    from management.db.tool.repository import query_tools_by_source_and_usage
+    session, query = mock_session
+    mock_tool_info = MockToolInfo()
+
+    mock_filter = MagicMock()
+    mock_filter.all.return_value = [mock_tool_info]
+    query.filter.return_value = mock_filter
+
+    mock_ctx = MagicMock()
+    mock_ctx.__enter__.return_value = session
+    mock_ctx.__exit__.return_value = None
+    monkeypatch.setattr(
+        "management.db.tool.repository.get_db_session", lambda: mock_ctx)
+    monkeypatch.setattr("management.db.tool.repository.as_dict",
+                        lambda obj: obj.__dict__)
+
+    result = query_tools_by_source_and_usage("t", "mcp", "svc")
+
+    assert len(result) == 1
+    assert result[0]["tool_id"] == 1

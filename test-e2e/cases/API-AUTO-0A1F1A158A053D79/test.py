@@ -19,8 +19,8 @@ from shared.http import assert_status, client
 from shared.factories.ownership import register_owned_http
 from shared.asset_registry import mark_asset_state
 from infrastructure.rdb.client import get_db_session
-from permissions import grant_storage
-from permissions.grants import ResourceType
+from permission.authorization import grant_storage
+from permission.authorization.grants import ResourceType
 
 CASE_ID = 'API-AUTO-0A1F1A158A053D79'
 

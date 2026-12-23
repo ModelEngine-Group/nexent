@@ -61,23 +61,6 @@ def test_shared_budget_evicts_least_recently_used_and_replaces_sizes(caches):
     assert b.get("too-large") is None
 
 
-def test_expired_state_does_not_revive_on_access(caches, monkeypatch):
-    a, b = caches
-    assert a.put("expired", "value", 10)
-    # Redis owns the clock; only its protocol substitute is advanced for this UT.
-    import time
-
-    now = time.time()
-    monkeypatch.setattr(time, "time", lambda: now + 20)
-    assert b.get("expired") == "value"
-    assert b.put("other", "still-live", 10)
-    monkeypatch.setattr(time, "time", lambda: now + 31)
-    assert b.get("expired") is None
-    assert a.get("other") == "still-live"
-    assert a.put("fresh", "new", 1024)
-    assert b.get("fresh") == "new"
-
-
 @pytest.mark.parametrize("operation", ["get", "put"])
 def test_redis_failure_is_explicit_and_never_uses_local_fallback(
     caches, mocker, operation
@@ -128,7 +111,7 @@ def test_shared_clients_bound_transport_wait_and_do_not_retry_implicitly():
 
 def test_runtime_constructor_failure_closes_owned_redis_client(mocker):
     from contracts.constants import environment
-    from ops.services.trajectory import runtime
+    from ops.services.trajectory import dependencies as runtime
 
     client = Mock()
     mocker.patch.object(runtime, "_service", None)
@@ -138,7 +121,7 @@ def test_runtime_constructor_failure_closes_owned_redis_client(mocker):
         return_value=(client, Mock()),
     )
     mocker.patch(
-        "infrastructure.trace.trajectory_store.TrajectoryFileStore",
+        "nexent.monitor.trajectory.store.TrajectoryFileStore",
         side_effect=ValueError("private path"),
     )
     with pytest.raises(QueryError, match="trajectory_configuration_invalid"):

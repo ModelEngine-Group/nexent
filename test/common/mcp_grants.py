@@ -2,7 +2,7 @@
 """Serve MCP service grants in unit tests without the RBAC cache or the grant table.
 
 The real resolver of ``infrastructure.mcp_access`` stays in play: the creator
-rule, the full-scope rule and ``permissions.grants.resolve_access`` all run
+rule, the full-scope rule and ``permission.authorization.grants.resolve_access`` all run
 unchanged. Only the storage reads behind them are replaced by an in-memory
 table.
 """

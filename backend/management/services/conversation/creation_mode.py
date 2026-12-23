@@ -2,7 +2,7 @@
 
 """Persist a creation-mode choice without invoking an Agent or changing its mode."""
 
-from contracts.clarification import ClarificationResponse
+from contracts.agent.clarification import ClarificationResponse
 from contracts.errors.exceptions import ConversationNotFoundError, ValidationError
 from management.db.conversation.creation_mode import read_creation_response, save_creation_response
 from management.db.conversation.repository import get_conversation

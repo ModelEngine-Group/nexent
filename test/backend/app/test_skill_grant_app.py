@@ -12,13 +12,13 @@ import httpx
 import pytest
 from fastapi import FastAPI
 
-import permissions.rbac as rbac
-from backend.http.server.exception_handlers import register_exception_handlers
+import permission.authorization.rbac as rbac
+from web.server.exception_handlers import register_exception_handlers
 from contracts.errors.exceptions import ForbiddenError, SkillException, ValidationError
-from contracts.resource_grant import ResourceGrantRequest
+from contracts.access.resource_grant import ResourceGrantRequest
 from management.api.skill import skill as module
 from management.services.skill import permission as skill_policy
-from permissions.grants import GrantAction
+from permission.authorization.grants import GrantAction
 from test.common.skill_grants import SkillGrants
 
 TENANT = "a"
@@ -71,6 +71,7 @@ def service(mocker, client):
     mocker.patch.object(module, "resource_read_tenant", return_value=None)
     service = mocker.patch.object(module, "SkillService").return_value
     service.get_skill.return_value = dict(SKILL)
+    service.get_skill_visibility_metadata.return_value = dict(SKILL)
     service.get_skill_by_id.return_value = dict(SKILL)
     service.get_skill_file_tree.return_value = [{"name": "SKILL.md", "type": "file"}]
     service.get_skill_file_content.return_value = "# Shared"
@@ -313,7 +314,7 @@ class TestUpdateRoutes:
         # The parsed grant model is handed on as it came in; the service converts it.
         service.update_skill.assert_called_once_with(
             "shared",
-            {"description": "New", "grant": ResourceGrantRequest.model_validate(GRANT), "files": []},
+            {"description": "New", "grant": ResourceGrantRequest.model_validate(GRANT)},
             tenant_id=TENANT,
             user_id="reader",
         )
@@ -331,7 +332,6 @@ class TestUpdateRoutes:
                 "grant": ResourceGrantRequest.model_validate(GRANT),
                 "group_ids": [9],
                 "ingroup_permission": "EDIT",
-                "files": [],
             },
             tenant_id=TENANT,
             user_id="reader",
@@ -350,7 +350,7 @@ class TestUpdateRoutes:
 
         assert response.status_code == 200
         update = service.update_skill if path.endswith("shared") else service.update_skill_by_id
-        assert update.call_args.args[1] == {"description": "New", "files": []}
+        assert update.call_args.args[1] == {"description": "New"}
 
     @pytest.mark.parametrize("path", ["/skills/shared", "/skills/7"])
     @pytest.mark.parametrize(

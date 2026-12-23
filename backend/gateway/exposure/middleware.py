@@ -3,10 +3,10 @@
 
 from starlette.responses import JSONResponse
 
-from gateway.access_log import request_context, request_log_context
+from gateway.utils.access_log import request_context, request_log_context
 from gateway.exposure.registry import valid_path
-from gateway.identity.policy import is_agent_card_request
-from gateway.identity.protocol import DELEGATION_PATH
+from permission.identity.policy import is_agent_card_request
+from permission.identity.protocol import DELEGATION_PATH
 from gateway.proxy.browser_auth import AUTH_PATHS
 
 

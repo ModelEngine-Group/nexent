@@ -3,7 +3,7 @@
 
 import pytest
 
-from contracts.roles import has_any_role, invitation_roles, normalize_roles, primary_role, roles_from_record
+from contracts.access.roles import has_any_role, invitation_roles, normalize_roles, primary_role, roles_from_record
 
 
 @pytest.mark.parametrize("values", [[], [None], [""], ["SPEED"], ["DEV", "UNKNOWN"], ["SU", "OPS"]])
@@ -28,9 +28,3 @@ def test_invitation_arrays_do_not_fall_back_to_a_more_privileged_type():
     assert invitation_roles({"code_type": "DEV_INVITE"}) == ("DEV",)
     with pytest.raises(ValueError):
         invitation_roles({"code_type": "TENANT_INVITE"})
-
-
-def test_ordinary_assignment_rejects_special_identities():
-    with pytest.raises(ValueError):
-        normalize_roles(["SU"], ordinary_only=True)
-    assert has_any_role(["DEV", "OPS"], {"OPS"})

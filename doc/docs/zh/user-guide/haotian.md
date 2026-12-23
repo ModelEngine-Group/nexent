@@ -19,7 +19,7 @@ Nexent 支持通过 `haotian_search` 工具检索昊天（Haotian）外部知识
 | **list_url** | 昊天知识集/知识库列表 URL |
 | **retrieve_url** | 昊天检索 API URL |
 | **authorization** | Authorization 请求头（如 `Bearer xxx`，以密码框显示） |
-| **dataset_ids** | 点击选择框，从同步的列表中勾选要检索的知识库（可多选） |
+| **index_names** | 点击选择框，从同步的列表中勾选要检索的知识库（可多选） |
 | **top_k** | 返回结果最大数量，默认 3（1–100） |
 | **reranking_enable** | 是否启用检索接口内置重排，默认关闭；开启后可配置重排策略与模型 |
 | **keyword_weight / vector_weight** | 关键词与向量相似度权重，默认 0.1 / 0.3（0–1） |
@@ -34,6 +34,7 @@ Nexent 支持通过 `haotian_search` 工具检索昊天（Haotian）外部知识
 智能体运行时，LLM 只需提供：
 
 - **query**：搜索查询词
+- **index_names**（可选）：从当前可用范围内选择知识库 ID。省略或传空数组时使用有效默认范围。
 
 ## 注意事项
 

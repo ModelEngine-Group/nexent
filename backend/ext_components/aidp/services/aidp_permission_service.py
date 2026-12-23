@@ -8,9 +8,9 @@ three inputs:
 1. ``aidp_kb_permission_t`` registers the knowledge bases Nexent manages and
    records the creator (``owner_user_id``) of each one.
 2. ``resource_grant_t`` stores the ``aidp_kb`` grants and is the only source of
-   group access. It is read through ``permissions.grant_storage``.
+   group access. It is read through ``permission.authorization.grant_storage``.
 3. The caller's role only decides whether the caller has full scope, through
-   :func:`permissions.full_scope.has_full_scope`.
+   :func:`permission.authorization.full_scope.has_full_scope`.
 
 The creator and callers with full scope resolve to ``EDIT``. Every other caller
 gets ``EDIT`` from an ``edit`` grant, ``READ_ONLY`` from a ``view`` grant and no
@@ -30,9 +30,9 @@ from typing import Any, Iterable, Sequence
 
 from infrastructure.rdb import account_access
 from infrastructure.rdb.client import get_db_session
-from permissions import grant_storage
-from permissions.full_scope import has_full_scope
-from permissions.grants import GrantAction, GrantRecord, GrantScope, ResourceType, resolve_access
+from permission.authorization import grant_storage
+from permission.authorization.full_scope import has_full_scope
+from permission.authorization.grants import GrantAction, GrantRecord, GrantScope, ResourceType, resolve_access
 from ext_components.aidp.consts.aidp_exceptions import (
     AidpGroupValidationError,
     AidpKbConflictError,

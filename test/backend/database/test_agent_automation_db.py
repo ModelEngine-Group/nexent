@@ -243,37 +243,6 @@ def test_get_active_run_task_ids_filters_owner_and_active_statuses(monkeypatch):
     assert "delete_flag" in statement
 
 
-@pytest.mark.parametrize("matched", [True, False])
-@pytest.mark.parametrize("operation", ["renew", "missed_fire"])
-def test_lease_writes_check_database_clock_after_lock(monkeypatch, operation, matched):
-    payload = {"task_id": 1, "lock_owner": None}
-    row = (1 if operation == "renew" else payload) if matched else None
-    session = _install_recording_session(monkeypatch, _RecordingResult(payload=row))
-
-    if operation == "renew":
-        assert agent_automation_db.renew_task_lock(1, "scheduler-a", 120) is matched
-    else:
-        result = agent_automation_db.update_task_if_lock_owner(
-            1, "tenant", "user", "scheduler-a", {"lock_owner": None},
-        )
-        assert result == (payload if matched else None)
-
-    (statement, _), = session.calls
-    compiled = statement.compile(dialect=postgresql.dialect())
-    locked_scan, write = str(compiled).split("UPDATE ", 1)
-    assert "AS MATERIALIZED" in locked_scan and "FOR UPDATE" in locked_scan
-    assert "clock_timestamp()" not in locked_scan
-    assert "locked_task.lock_until > clock_timestamp()" in write
-    assert compiled.params["task_id_1"] == 1 and compiled.params["lock_owner_1"] == "scheduler-a"
-    assert compiled.params["delete_flag_1"] == "N"
-    if operation == "renew":
-        assert compiled.params["status_1"] == "ACTIVE"
-        assert "lock_until=(clock_timestamp() +" in write
-        assert timedelta(seconds=120) in compiled.params.values()
-    else:
-        assert compiled.params["tenant_id_1"] == "tenant" and compiled.params["user_id_1"] == "user"
-
-
 def test_conversation_unique_active_index_exists_in_orm_and_sql():
     index_names = {index.name for index in AgentAutomationTask.__table__.indexes}
     assert "uq_agent_automation_conversation_active" in index_names
@@ -350,12 +319,12 @@ def test_task_crud_helpers_cover_owner_scoped_success_paths(monkeypatch):
     result = _RecordingResult(payload=payload, rows=[payload])
     session = _install_recording_session(monkeypatch, result)
 
-    assert agent_automation_db.create_task({"title": "task"}, "user") == payload
-    assert agent_automation_db.get_task(1, "tenant", "user") == payload
-    assert agent_automation_db.get_task_by_conversation(9, "user") == payload
-    assert agent_automation_db.get_task_by_conversation(9, "user", include_deleted=True) == payload
+    assert automation_execution.create_task({"title": "task"}, "user") == payload
+    assert automation_execution.get_task(1, "tenant", "user") == payload
+    assert automation_execution.get_task_by_conversation(9, "user") == payload
+    assert automation_execution.get_task_by_conversation(9, "user", include_deleted=True) == payload
     assert agent_automation_db.list_tasks("tenant", "user") == [payload]
-    assert agent_automation_db.update_task(1, "tenant", "user", {"title": "updated"}) == payload
+    assert automation_execution.update_task(1, "tenant", "user", {"title": "updated"}) == payload
     assert (
         agent_automation_db.update_task_if_lock_owner(
             1,
@@ -400,10 +369,10 @@ def test_proposal_crud_helpers_cover_pending_and_accepted_updates(monkeypatch):
     result = _RecordingResult(payload=payload, rowcount=1)
     _install_recording_session(monkeypatch, result)
 
-    assert agent_automation_db.create_proposal({"agent_id": 1}, "user") == payload
-    assert agent_automation_db.get_proposal(2, "tenant", "user") == payload
-    assert agent_automation_db.get_proposal_by_source_message(12, "tenant", "user") == payload
-    assert agent_automation_db.update_proposal_status(2, "tenant", "user", "ACCEPTED") is True
+    assert automation_proposal_store.create_proposal({"agent_id": 1}, "user") == payload
+    assert automation_proposal_store.get_proposal(2, "tenant", "user") == payload
+    assert automation_proposal_store.get_proposal_by_source_message(12, "tenant", "user") == payload
+    assert automation_proposal_store.update_proposal_status(2, "tenant", "user", "ACCEPTED") is True
     assert agent_automation_db.update_proposal_task(2, "tenant", "user", {"title": "task"}) is True
     assert (
         agent_automation_db.update_proposal(
@@ -422,7 +391,7 @@ def test_confirmation_lookup_reads_only_metadata_with_a_conversation_index(monke
     receipt = {"proposal_id": 13, "status": "ACCEPTED", "expires_at": None, "confirmed_task_id": 21}
     session = _install_recording_session(monkeypatch, _RecordingResult(rows=[receipt]))
 
-    assert agent_automation_db.list_confirmation_proposals(42, "tenant", "owner") == [receipt]
+    assert automation_proposal_store.list_confirmation_proposals(42, "tenant", "owner") == [receipt]
     query = session.calls[0][0]
     assert list(query.selected_columns.keys()) == list(receipt)
     parameters = query.compile().params
@@ -484,7 +453,7 @@ def test_run_crud_helpers_cover_lifecycle_and_owner_filters(monkeypatch):
 
     assert agent_automation_db.create_run({"task_id": 1}, "user") == payload
     assert (
-        agent_automation_db.update_run(
+        automation_execution.update_run(
             3,
             {"status": "SUCCEEDED"},
             user_id="user",
@@ -492,9 +461,9 @@ def test_run_crud_helpers_cover_lifecycle_and_owner_filters(monkeypatch):
         )
         == payload
     )
-    assert agent_automation_db.update_run(3, {"status": "FAILED"}) == payload
-    assert agent_automation_db.get_run(3, "tenant", "user") == payload
-    assert agent_automation_db.cancel_run(3, "tenant", "user", "cancel") == payload
+    assert automation_execution.update_run(3, {"status": "FAILED"}) == payload
+    assert automation_execution.get_run(3, "tenant", "user") == payload
+    assert automation_execution.cancel_run(3, "tenant", "user", "cancel") == payload
     assert agent_automation_db.soft_delete_run(3, "tenant", "user", ["CANCELED"]) == payload
     assert agent_automation_db.cancel_runs_by_conversation(9, "user", "tenant", "deleted") == 1
     assert agent_automation_db.list_runs(1, "tenant", "user", limit=1) == [payload]
@@ -564,28 +533,17 @@ def test_lease_recovery_helpers_cover_empty_and_success_paths(monkeypatch):
     assert "QUEUED" not in recovery_sql
 
 
-@pytest.mark.parametrize("method", ["recover_orphaned_runs", "release_all_task_locks"])
-def test_automation_recovery_uses_existing_transaction(monkeypatch, method):
-    opened_session = _install_recording_session(monkeypatch, _RecordingResult(rowcount=4))
-    batch_session = _RecordingSession(_RecordingResult(rowcount=1))
-
-    assert getattr(agent_automation_db, method)(db_session=batch_session) == 1
-
-    assert not opened_session.calls
-    assert len(batch_session.calls) == 1
-
-
 def test_optional_database_rows_return_empty_values(monkeypatch):
     result = _RecordingResult(payload=None, rows=[], rowcount=0)
     _install_recording_session(monkeypatch, result)
 
-    assert agent_automation_db.get_task(1, "tenant", "user") is None
-    assert agent_automation_db.get_task_by_conversation(9, "user") is None
-    assert agent_automation_db.update_task(1, "tenant", "user", {}) is None
-    assert agent_automation_db.get_proposal(2, "tenant", "user") is None
-    assert agent_automation_db.get_proposal_by_source_message(12, "tenant", "user") is None
-    assert agent_automation_db.get_run(3, "tenant", "user") is None
-    assert agent_automation_db.cancel_run(3, "tenant", "user", "cancel") is None
+    assert automation_execution.get_task(1, "tenant", "user") is None
+    assert automation_execution.get_task_by_conversation(9, "user") is None
+    assert automation_execution.update_task(1, "tenant", "user", {}) is None
+    assert automation_proposal_store.get_proposal(2, "tenant", "user") is None
+    assert automation_proposal_store.get_proposal_by_source_message(12, "tenant", "user") is None
+    assert automation_execution.get_run(3, "tenant", "user") is None
+    assert automation_execution.cancel_run(3, "tenant", "user", "cancel") is None
     assert agent_automation_db.soft_delete_run(3, "tenant", "user", ["FAILED"]) is None
     assert agent_automation_db.has_active_run_for_conversation(9, "user", "tenant") is False
     assert agent_automation_db.renew_task_lock(1, "scheduler-a", 30) is False

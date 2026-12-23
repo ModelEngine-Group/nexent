@@ -5,6 +5,7 @@ import { hasRole } from "@/lib/roles";
 
 import React, { useMemo, useState, useEffect, useCallback } from "react";
 import { useTranslation } from "react-i18next";
+import { useQueryClient } from "@tanstack/react-query";
 import {
   Table,
   message,
@@ -27,10 +28,16 @@ import {
   QUOTA_USAGE_CHANGED_EVENT,
 } from "@/lib/quotaEvents";
 import { MarkdownRenderer } from "@/components/common/markdownRenderer";
+import {
+  KNOWLEDGE_DELETIONS_QUERY_KEY,
+  KnowledgeDeletionProgress,
+} from "@/components/knowledge-base/KnowledgeDeletionProgress";
 import { useKnowledgeList } from "@/hooks/knowledge/useKnowledgeList";
 import { useGroupList } from "@/hooks/group/useGroupList";
 import { useAuthorizationContext } from "@/components/providers/AuthorizationProvider";
 import { useConfirmModal } from "@/hooks/useConfirmModal";
+import { useTablePageSize } from "@/hooks/useTablePageSize";
+import { PAGE_SIZE_OPTIONS, PAGE_SIZE_SELECT_PROPS } from "@/lib/pagination";
 import knowledgeBaseService from "@/services/knowledgeBaseService";
 import quotaService from "@/services/quotaService";
 import { type KnowledgeBase } from "@/types/knowledgeBase";
@@ -71,11 +78,15 @@ export default function KnowledgeList({
 }) {
   const { confirm } = useConfirmModal();
   const { t } = useTranslation("common");
+  const queryClient = useQueryClient();
   const [kbView, setKbView] = useState<"shared" | "personal">("shared");
   const { data, isLoading, refetch } = useKnowledgeList(tenantId);
   const knowledgeBases = data || [];
   const [keyword, setKeyword] = useState("");
   const [groupFilters, setGroupFilters] = useState<number[]>([]);
+  // Client-side pagination of the filtered rows.
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useTablePageSize("resource-manage.knowledge");
   const [previewingKnowledgeId, setPreviewingKnowledgeId] = useState<
     string | null
   >(null);
@@ -200,11 +211,21 @@ export default function KnowledgeList({
   };
 
   const handleDelete = async (knowledgeId: string) => {
+    const key = `knowledge-delete-${knowledgeId}`;
+    const pending = t("knowledgeBase.message.deletePending");
     try {
-      await knowledgeBaseService.deleteKnowledgeBase(knowledgeId);
-      message.success(t("tenantResources.knowledgeBase.deleted"));
+      const status = await knowledgeBaseService.deleteKnowledgeBase(knowledgeId, () => {
+        message.loading({ key, content: pending, duration: 0 });
+        void queryClient.invalidateQueries({ queryKey: KNOWLEDGE_DELETIONS_QUERY_KEY });
+      });
+      if (status) {
+        message.info({ key, content: status === "blocked" ? t("knowledgeBase.deletion.blocked") : pending });
+        return;
+      }
+      message.success({ key, content: t("tenantResources.knowledgeBase.deleted") });
       handleRefetch();
     } catch (error: any) {
+      message.destroy(key);
       message.error(
         formatKnowledgeBaseDeleteError(
           error,
@@ -273,7 +294,9 @@ export default function KnowledgeList({
       setEditingQuotaKb(null);
       fetchQuotaUsage();
     } catch (err: any) {
-      message.error(err.message || "Failed to update quota");
+      message.error(
+        err.message || t("tenantResources.personalCapacity.quotaUpdateFailed")
+      );
     } finally {
       setSavingQuota(false);
     }
@@ -717,12 +740,27 @@ export default function KnowledgeList({
             )}
           </div>
 
+          <KnowledgeDeletionProgress onCompleted={handleRefetch} />
           <Table
             columns={columns}
             dataSource={filteredKnowledgeBases}
             loading={isLoading}
             rowKey="id"
-            pagination={{ pageSize: 10 }}
+            pagination={{
+              current: page,
+              pageSize,
+              showSizeChanger: PAGE_SIZE_SELECT_PROPS,
+              pageSizeOptions: PAGE_SIZE_OPTIONS,
+              onChange: (nextPage, nextPageSize) => {
+                // A new page size restarts from page 1.
+                if (nextPageSize !== pageSize) {
+                  setPageSize(nextPageSize);
+                  setPage(1);
+                } else {
+                  setPage(nextPage);
+                }
+              },
+            }}
             className="flex-1 [&_.ant-table]:h-full"
             scroll={{ y: "calc(100vh - 560px)" }}
           />

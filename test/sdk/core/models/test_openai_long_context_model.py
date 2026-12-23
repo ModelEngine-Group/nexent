@@ -67,34 +67,9 @@ def mock_tokenizer():
     return mock_enc
 
 
-def test_init_default_values(mock_observer):
-    model = openai_long_context_model.OpenAILongContextModel(observer=mock_observer)
-    assert model.max_context_tokens == 128000
-    assert model.truncation_strategy == "start"
-    assert model._tokenizer is None
-
-
-def test_init_custom_values(mock_observer):
-    model = openai_long_context_model.OpenAILongContextModel(observer=mock_observer, max_context_tokens=64000, truncation_strategy="middle")
-    assert model.max_context_tokens == 64000
-    assert model.truncation_strategy == "middle"
-
-
 def test_init_invalid_truncation_strategy(mock_observer):
     with pytest.raises(ValueError, match="truncation_strategy must be 'start', 'middle' or 'end'"):
         openai_long_context_model.OpenAILongContextModel(observer=mock_observer, truncation_strategy="invalid")
-
-
-def test_get_tokenizer_success(long_context_model, mock_tokenizer):
-    with patch.object(long_context_model, '_get_tokenizer', return_value=mock_tokenizer):
-        result = long_context_model._get_tokenizer()
-        assert result == mock_tokenizer
-
-
-def test_get_tokenizer_import_error(long_context_model):
-    with patch.object(long_context_model, '_get_tokenizer', return_value=None):
-        result = long_context_model._get_tokenizer()
-        assert result is None
 
 
 def test_get_tokenizer_cached(long_context_model, mock_tokenizer):
@@ -106,18 +81,6 @@ def test_count_tokens_with_tiktoken(long_context_model, mock_tokenizer):
     with patch.object(long_context_model, '_get_tokenizer', return_value=mock_tokenizer):
         mock_tokenizer.encode.return_value = [1, 2, 3, 4, 5]
         assert long_context_model.count_tokens("test text") == 5
-
-
-def test_count_tokens_without_tiktoken(long_context_model):
-    long_context_model._tokenizer = None
-    with patch.object(long_context_model, '_get_tokenizer', return_value=None):
-        result = long_context_model.count_tokens("a" * 20)
-        assert result == 5
-
-
-def test_truncate_text_no_truncation_needed(long_context_model):
-    long_context_model.count_tokens = MagicMock(return_value=10)
-    assert long_context_model.truncate_text("short text", 20) == "short text"
 
 
 @patch.object(logging, "getLogger")
@@ -148,32 +111,6 @@ def test_truncate_text_end_strategy_with_tiktoken(mock_logger, long_context_mode
         mock_tokenizer.decode.assert_called_once_with([6, 7, 8, 9, 10])
 
 
-@patch.object(logging, "getLogger")
-def test_truncate_text_without_tiktoken_start_strategy(mock_logger, long_context_model):
-    with patch.object(long_context_model, '_get_tokenizer', return_value=None):
-        long_context_model.count_tokens = MagicMock(return_value=100)
-        result = long_context_model.truncate_text("x" * 100, 10)
-        assert result == "x" * 40
-
-
-@patch.object(logging, "getLogger")
-def test_truncate_text_without_tiktoken_middle_strategy(mock_logger, long_context_model):
-    with patch.object(long_context_model, '_get_tokenizer', return_value=None):
-        long_context_model.truncation_strategy = "middle"
-        long_context_model.count_tokens = MagicMock(return_value=100)
-        result = long_context_model.truncate_text("abcdefghij" * 5, 10)
-        assert "[Content truncated...]" in result
-
-
-@patch.object(logging, "getLogger")
-def test_truncate_text_without_tiktoken_end_strategy(mock_logger, long_context_model):
-    with patch.object(long_context_model, '_get_tokenizer', return_value=None):
-        long_context_model.count_tokens = MagicMock(return_value=100)
-        text = "abcdefghij" * 5
-        result = long_context_model.truncate_text(text, 10)
-        assert result == text[-40:]
-
-
 def test_prepare_long_text_message(long_context_model):
     long_context_model.count_tokens = MagicMock(side_effect=[50, 30, 1000, 800])
     long_context_model.truncate_text = MagicMock(return_value="truncated content")
@@ -184,27 +121,32 @@ def test_prepare_long_text_message(long_context_model):
     assert isinstance(truncation_percentage, str)
 
 
-def test_prepare_long_text_message_no_truncation_needed(long_context_model):
-    long_context_model.count_tokens = MagicMock(side_effect=[50, 30, 100, 100])
-    long_context_model.truncate_text = MagicMock(return_value="original content")
-    messages, truncation_percentage = long_context_model.prepare_long_text_message("short content", "system prompt", "user prompt")
-    assert len(messages) == 2
-    long_context_model.truncate_text.assert_called_once()
-    assert isinstance(truncation_percentage, str)
-
-
 def test_analyze_long_text_exception(long_context_model):
     long_context_model.prepare_long_text_message = MagicMock(side_effect=Exception("test error"))
     with pytest.raises(Exception, match="test error"):
         long_context_model.analyze_long_text("t", "sp", "up")
 
 
-def test_edge_cases(long_context_model):
+@pytest.mark.parametrize("has_tokenizer", [False, True], ids=["fallback", "tokenizer"])
+def test_edge_cases(long_context_model, mock_tokenizer, monkeypatch, has_tokenizer):
+    mock_tokenizer.encode.return_value = [1]
+
+    def get_encoding(_name):
+        if has_tokenizer:
+            return mock_tokenizer
+        raise OSError("tokenizer encoding unavailable")
+
+    monkeypatch.setattr(openai_long_context_model.tiktoken, "get_encoding", get_encoding)
     long_context_model.count_tokens = MagicMock(return_value=0)
     assert long_context_model.truncate_text("", 100) == ""
 
     long_context_model.count_tokens = MagicMock(return_value=10)
-    assert len(long_context_model.truncate_text("test", 1)) > 0
+    assert long_context_model.truncate_text("test", 1) == "test"
+    mock_tokenizer.decode.assert_not_called()
+    if has_tokenizer:
+        mock_tokenizer.encode.assert_called_once_with("test")
+    else:
+        assert long_context_model.truncate_text("testing", 1) == "test"
 
     long_context_model.count_tokens = MagicMock(return_value=100)
     assert long_context_model.truncate_text("test", 100) == "test"

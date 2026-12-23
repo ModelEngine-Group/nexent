@@ -5,9 +5,9 @@ from unittest.mock import Mock
 import pytest
 from pydantic import ValidationError
 
-from contracts.resource_grant import ModelGrantRequest
-from permissions import grant_storage, model_grants
-from permissions.grants import GrantAction, GrantScope, ResourceType
+from contracts.access.resource_grant import ModelGrantRequest
+from permission.authorization import grant_storage, model_grants
+from permission.authorization.grants import GrantAction, GrantScope, ResourceType
 
 
 @pytest.mark.parametrize("grant, scope, items", [

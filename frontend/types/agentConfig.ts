@@ -168,6 +168,17 @@ export interface ModelParamsOverrideEntry {
   extra_params?: Record<string, unknown> | null;
 }
 
+export type CollaboratorCandidate = Pick<
+  Agent,
+  | "id"
+  | "name"
+  | "display_name"
+  | "description"
+  | "tags"
+  | "current_version_no"
+  | "version_name"
+>;
+
 export interface Agent {
   id: string;
   name: string;
@@ -260,6 +271,8 @@ export interface Agent {
 }
 
 export interface Tool {
+  config_source?: "tool";
+  is_skill_dependency_only?: boolean;
   updated_by_cas_username?: string | null;
   id: string;
   name: string;
@@ -282,6 +295,12 @@ export interface Tool {
   inputs?: string;
   category?: string;
   labels?: string[];
+  /** Captured MCP protocol title (annotations.title / title); display-only. */
+  protocol_title?: string | null;
+  /** Source-merged human-facing display text per locale; null fields fall back. */
+  display_text?: ToolDisplayTextPack;
+  /** Whether the current user may edit this tool's display text (service permission). */
+  display_text_editable?: boolean;
   /**
    * Knowledge base display names associated with this tool.
    * This is populated when the tool (e.g., knowledge_base_search) has knowledge bases configured.
@@ -295,7 +314,30 @@ export interface Tool {
   unavailable_reasons?: string[];
 }
 
+/** Resolved human-facing display text for one locale (source-merged single value). */
+export interface ToolDisplayTextEntry {
+  display_name?: string | null;
+  display_description?: string | null;
+}
+
+/** Display text pack keyed by locale; absent locales/fields fall back to raw tool text. */
+export interface ToolDisplayTextPack {
+  zh?: ToolDisplayTextEntry;
+  en?: ToolDisplayTextEntry;
+}
+
+export type ToolDisplayLocale = "zh" | "en";
+
+/** Request payload for editing one locale of an MCP tool's display text. */
+export interface ToolDisplayTextUpdateRequest {
+  tool_id: number;
+  locale: ToolDisplayLocale;
+  display_name?: string | null;
+  display_description?: string | null;
+}
+
 export interface ToolParam {
+  configured?: boolean;
   name: string;
   type: "string" | "number" | "boolean" | "array" | "object" | "Optional";
   required: boolean;
@@ -319,6 +361,8 @@ export interface ToolParamConstraints {
 }
 
 export interface AidpKnowledgeBaseItem {
+  bind_lib_type?: string | null;
+  bind_lib_id?: number | string | null;
   kds_id: string;
   kds_name: string;
   description?: string;
@@ -334,7 +378,11 @@ export interface AidpKnowledgeBaseItem {
   created_by?: string;
   /** Lifecycle status; non-ACTIVE rows are still rendered but flagged. */
   resource_status?:
-    "ACTIVE" | "CREATING" | "DELETE_PENDING" | "ORPHANED" | "UNAVAILABLE";
+    | "ACTIVE"
+    | "CREATING"
+    | "DELETE_PENDING"
+    | "ORPHANED"
+    | "UNAVAILABLE";
   /** ISO-8601 creation timestamp from AIDP (normalized from ``create_time``). */
   created_at?: string;
   /** ISO-8601 last-modified timestamp from AIDP (normalized from ``update_time``). */
@@ -359,7 +407,13 @@ export interface AidpKnowledgeBaseListResponse {
 }
 
 export interface SkillParam {
+  constraints?: ToolParamConstraints;
+  bindingToolId?: number;
+  bindingToolName?: string;
   name: string;
+  configured?: boolean;
+  sensitive?: boolean;
+  changed?: boolean;
   type: "string" | "number" | "boolean" | "array" | "object" | "Optional";
   required: boolean;
   value?: any;
@@ -367,6 +421,8 @@ export interface SkillParam {
   description_zh?: string;
   depends_on?: string;
 }
+
+export type SharedSkillConfigEdits = Record<number, Record<string, unknown>>;
 
 // ========== Data Interfaces ==========
 
@@ -392,7 +448,10 @@ export interface ToolSubGroup {
 
 // Skill interface for skill management
 export interface Skill {
+  tool_id?: number;
+  tool_name?: string;
   blocked_by_denylist?: boolean;
+  config_source?: "tool";
   skill_id: number;
   tenant_id?: string;
   name: string;
@@ -672,6 +731,12 @@ export interface McpTool {
   name: string;
   description: string;
   parameters?: any;
+  /** Tool registry id; absent when the scanned tool is not yet persisted. */
+  tool_id?: number | null;
+  /** Source-merged human-facing display text per locale. */
+  display_text?: ToolDisplayTextPack;
+  /** Whether the current user may edit this tool's display text. */
+  display_text_editable?: boolean;
 }
 
 // MCP container interface definition

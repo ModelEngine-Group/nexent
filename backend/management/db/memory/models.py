@@ -1,6 +1,6 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
-from management.db.base import SCHEMA, TableBase
+from infrastructure.rdb.base import SCHEMA, TableBase
 from sqlalchemy import (
     TIMESTAMP,
     BigInteger,
@@ -15,7 +15,7 @@ from sqlalchemy import (
     Text,
     UniqueConstraint,
 )
-from sqlalchemy.dialects.postgresql import ARRAY
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.sql import func
 
 from infrastructure.rdb.memory_provider_models import (
@@ -73,6 +73,10 @@ class MemoryDreamingAudit(TableBase):
     current_phase = Column(String(30))
     started_at = Column(TIMESTAMP(timezone=False), nullable=False, server_default=func.now())
     finished_at = Column(TIMESTAMP(timezone=False))
+    evidence_through = Column(
+        TIMESTAMP(timezone=False),
+        comment="Exclusive input boundary of a completed Dreaming run.",
+    )
     light_count = Column(Integer, nullable=False, default=0)
     rem_count = Column(Integer, nullable=False, default=0)
     promoted_count = Column(Integer, nullable=False, default=0)
@@ -82,6 +86,9 @@ class MemoryDreamingAudit(TableBase):
     error = Column(Text)
     lock_owner = Column(String(100), nullable=True)
     lock_until = Column(TIMESTAMP(timezone=False), nullable=True)
+    available_at = Column(TIMESTAMP(timezone=False))
+    retry_count = Column(Integer, nullable=False, server_default="0")
+    draft = Column(JSONB(none_as_null=True))
 
 
 class MemoryDreamingDecision(TableBase):

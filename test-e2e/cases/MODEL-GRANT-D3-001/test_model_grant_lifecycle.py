@@ -16,9 +16,9 @@ from infrastructure.rdb.model_records import create_model_record, delete_model_r
 from infrastructure.rdb.resource_grants import ResourceGrant
 from management.services.model.grants import selectable_models
 from management.services.model.management import list_llm_models_for_tenant, list_models_for_tenant
-from permissions import grant_storage
-from permissions.grants import GrantAction, GrantRecord, GrantScope, ResourceType
-from permissions.models import CurrentUser
+from permission.authorization import grant_storage
+from permission.authorization.grants import GrantAction, GrantRecord, GrantScope, ResourceType
+from permission.authorization.models import CurrentUser
 
 pytestmark = [pytest.mark.case_id("MODEL-GRANT-D3-001"), pytest.mark.stage("D3")]
 

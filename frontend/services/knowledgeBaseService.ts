@@ -1,6 +1,10 @@
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
-import type { KnowledgeBaseDeletionPreview } from "@/types/knowledgeBase";
+import type {
+  DocumentDeletionStatus,
+  KnowledgeBaseDeletionProgress,
+  KnowledgeBaseDeletionPreview,
+} from "@/types/knowledgeBase";
 import type { GrantPayload } from "@/types/resourceGrant";
 // Unified encapsulation of knowledge base related API calls
 
@@ -22,6 +26,7 @@ import {
   KnowledgeBaseCreateParams,
   KnowledgeBasesWithDataMateStatus,
   KnowledgeBaseListQuery,
+  KnowledgeBaseStatistics,
   DataMateSyncError,
 } from "@/types/knowledgeBase";
 import type {
@@ -52,6 +57,46 @@ const resolveIsMultimodal = (indexInfo: any, stats: any): boolean =>
   normalizeIsMultimodal(indexInfo.is_multimodal ?? stats.is_multimodal);
 
 // Knowledge base service class
+export type SavedKnowledgeBinding = { agentId: number; toolId: number };
+
+type SavedKnowledgeOption = { id: string; name: string; doc_count?: number; chunk_count?: number };
+
+export async function savedKnowledgeOptions(
+  binding: SavedKnowledgeBinding,
+  provider: "dify_search" | "idata_search",
+  kind: "spaces" | "datasets",
+  serverUrl: string,
+  userId?: string,
+  knowledgeSpaceId?: string
+): Promise<SavedKnowledgeOption[]> {
+  const response = await fetchWithErrorHandling(API_ENDPOINTS.tool.knowledgeOptions, {
+    method: "POST",
+    headers: getAuthHeaders(),
+    body: JSON.stringify({
+      agent_id: binding.agentId,
+      tool_id: binding.toolId,
+      provider,
+      kind,
+      server_url: serverUrl,
+      provider_user: userId,
+      knowledge_space_id: knowledgeSpaceId,
+    }),
+  });
+  const result = await response.json();
+  if (!Array.isArray(result)) throw new Error("Knowledge provider unavailable");
+  return result;
+}
+
+function asDatasetOptions(items: SavedKnowledgeOption[]) {
+  return {
+    indices_info: items.map(({ id, name, doc_count, chunk_count }) => ({
+      name: id,
+      display_name: name,
+      stats: { base_info: { doc_count, chunk_count } },
+    })),
+  };
+}
+
 class KnowledgeBaseService {
   async previewBoundAgents(
     indexName: string,
@@ -107,11 +152,10 @@ class KnowledgeBaseService {
     // Call backend proxy endpoint to avoid CORS issues
     const url = new URL(API_ENDPOINTS.dify.datasets, window.location.origin);
     url.searchParams.set("dify_api_base", difyApiBase);
-    url.searchParams.set("api_key", apiKey);
 
     const response = await fetch(url.toString(), {
       method: "GET",
-      headers: getAuthHeaders(),
+      headers: { ...getAuthHeaders(), "X-Provider-API-Key": apiKey },
     });
 
     const result = await response.json();
@@ -138,10 +182,13 @@ class KnowledgeBaseService {
   // Get Dify knowledge bases as KnowledgeBase array
   async getDifyKnowledgeBases(
     difyApiBase: string,
-    apiKey: string
+    apiKey: string,
+    saved?: SavedKnowledgeBinding
   ): Promise<KnowledgeBase[]> {
     try {
-      const syncResult = await this.syncDifyKnowledgeBases(difyApiBase, apiKey);
+      const syncResult = saved && !apiKey
+        ? asDatasetOptions(await savedKnowledgeOptions(saved, "dify_search", "datasets", difyApiBase))
+        : await this.syncDifyKnowledgeBases(difyApiBase, apiKey);
 
       if (!syncResult.indices_info || syncResult.indices_info.length === 0) {
         return [];
@@ -197,11 +244,10 @@ class KnowledgeBaseService {
         globalThis.location.origin
       );
       url.searchParams.set("ragflow_api_base", ragflowApiBase);
-      url.searchParams.set("api_key", apiKey);
 
       const response = await fetch(url.toString(), {
         method: "GET",
-        headers: getAuthHeaders(),
+        headers: { ...getAuthHeaders(), "X-Provider-API-Key": apiKey },
       });
 
       const result = await response.json();
@@ -261,12 +307,11 @@ class KnowledgeBaseService {
         window.location.origin
       );
       url.searchParams.set("idata_api_base", idataApiBase);
-      url.searchParams.set("api_key", apiKey);
       url.searchParams.set("user_id", userId);
 
       const response = await fetch(url.toString(), {
         method: "GET",
-        headers: getAuthHeaders(),
+        headers: { ...getAuthHeaders(), "X-Provider-API-Key": apiKey },
       });
 
       const result = await response.json();
@@ -305,13 +350,12 @@ class KnowledgeBaseService {
     try {
       const url = new URL(API_ENDPOINTS.idata.datasets, window.location.origin);
       url.searchParams.set("idata_api_base", idataApiBase);
-      url.searchParams.set("api_key", apiKey);
       url.searchParams.set("user_id", userId);
       url.searchParams.set("knowledge_space_id", knowledgeSpaceId);
 
       const response = await fetch(url.toString(), {
         method: "GET",
-        headers: getAuthHeaders(),
+        headers: { ...getAuthHeaders(), "X-Provider-API-Key": apiKey },
       });
 
       const result = await response.json();
@@ -344,15 +388,15 @@ class KnowledgeBaseService {
     idataApiBase: string,
     apiKey: string,
     userId: string,
-    knowledgeSpaceId: string
+    knowledgeSpaceId: string,
+    saved?: SavedKnowledgeBinding
   ): Promise<KnowledgeBase[]> {
     try {
-      const syncResult = await this.syncIdataKnowledgeBases(
-        idataApiBase,
-        apiKey,
-        userId,
-        knowledgeSpaceId
-      );
+      const syncResult = saved && !apiKey
+        ? asDatasetOptions(await savedKnowledgeOptions(
+            saved, "idata_search", "datasets", idataApiBase, userId, knowledgeSpaceId
+          ))
+        : await this.syncIdataKnowledgeBases(idataApiBase, apiKey, userId, knowledgeSpaceId);
 
       if (!syncResult.indices_info || syncResult.indices_info.length === 0) {
         return [];
@@ -727,6 +771,10 @@ class KnowledgeBaseService {
     // fields) onto the ``KnowledgeBase`` shape shared across all tool types.
     return items.map((item) => ({
       id: String(item.kds_id),
+      ontologyDomainId:
+        item.bind_lib_type === "ontology" && item.bind_lib_id
+          ? String(item.bind_lib_id)
+          : undefined,
       name: item.kds_name || String(item.kds_id),
       display_name: item.kds_name || String(item.kds_id),
       description: item.description || null,
@@ -832,7 +880,7 @@ class KnowledgeBaseService {
     tenantId: string | null = null,
     datamateUrl: string | null = null,
     query?: KnowledgeBaseListQuery,
-    options?: { strict?: boolean }
+    options?: { strict?: boolean; deferStatistics?: boolean }
   ): Promise<KnowledgeBasesWithDataMateStatus> {
     try {
       const knowledgeBases: KnowledgeBase[] = [];
@@ -854,9 +902,14 @@ class KnowledgeBaseService {
         } else {
           // Build URL with tenant_id parameter for filtering
           const url = new URL(
-            `${API_ENDPOINTS.knowledgeBase.indices}?include_stats=true`,
+            API_ENDPOINTS.knowledgeBase.indices,
             window.location.origin
           );
+          if (options?.deferStatistics) {
+            url.searchParams.set("include_details", "true");
+          } else {
+            url.searchParams.set("include_stats", "true");
+          }
           if (tenantId) {
             url.searchParams.set("tenant_id", tenantId);
           }
@@ -946,19 +999,15 @@ class KnowledgeBaseService {
                     : null,
                 documentCount: stats.doc_count || 0,
                 chunkCount: stats.chunk_count || 0,
-                createdAt: stats.creation_date || null,
+                createdAt: stats.creation_date || indexInfo.create_time || null,
                 // Use update_time from database for sorting, fallback to ES update_date
                 updatedAt:
                   indexInfo.update_time ||
                   stats.update_date ||
                   stats.creation_date ||
                   null,
-                is_multimodal: resolveIsMultimodal(indexInfo, stats),
-                // Use embedding_model_name (display_name) from backend, fallback to ES stats
-                embeddingModel:
-                  indexInfo.embedding_model_name ||
-                  stats.embedding_model ||
-                  "unknown",
+                is_multimodal: normalizeIsMultimodal(indexInfo.is_multimodal),
+                embeddingModel: indexInfo.embedding_model_name || "unknown",
                 embeddingModelId: indexInfo.embedding_model_id ?? null,
                 summaryFrequency: indexInfo.summary_frequency || null,
                 lastSummaryTime: indexInfo.last_summary_time || null,
@@ -978,6 +1027,7 @@ class KnowledgeBaseService {
                 source: "nexent",
                 tenant_id: indexInfo.tenant_id,
                 preserve_source_file: indexInfo.preserve_source_file ?? true,
+                statisticsState: options?.deferStatistics ? "pending" as const : undefined,
               };
             });
             knowledgeBases.push(...esKnowledgeBases);
@@ -1067,6 +1117,40 @@ class KnowledgeBaseService {
       log.error("Failed to get knowledge base list:", error);
       throw error;
     }
+  }
+
+  async getPageStatistics(
+    knowledgeIds: number[],
+    signal?: AbortSignal
+  ): Promise<Map<number, KnowledgeBaseStatistics>> {
+    const response = await fetchWithErrorHandling(
+      `${API_ENDPOINTS.knowledgeBase.indices}/catalog/statistics`,
+      {
+        method: "POST",
+        headers: { ...getAuthHeaders(), "Content-Type": "application/json" },
+        body: JSON.stringify({ knowledge_ids: knowledgeIds }),
+        signal,
+      }
+    );
+    const { items } = await response.json();
+    return new Map(items.map((item: {
+      knowledge_id: number;
+      stats?: { base_info?: {
+        doc_count: number; chunk_count: number; creation_date: number;
+        store_size: string; process_source: string;
+      } };
+    }) => {
+      const stats = item.stats?.base_info;
+      const value: KnowledgeBaseStatistics = stats ? {
+        statisticsState: undefined,
+        documentCount: stats.doc_count,
+        chunkCount: stats.chunk_count,
+        createdAt: stats.creation_date,
+        store_size: stats.store_size,
+        process_source: stats.process_source,
+      } : { statisticsState: "unavailable" };
+      return [item.knowledge_id, value];
+    }));
   }
 
   /**
@@ -1260,8 +1344,21 @@ class KnowledgeBaseService {
     }
   }
 
+  async getActiveDeletions(signal?: AbortSignal): Promise<KnowledgeBaseDeletionProgress[]> {
+    const response = await fetchWithErrorHandling(API_ENDPOINTS.knowledgeBase.activeDeletions, {
+      headers: getAuthHeaders(),
+      cache: "no-store",
+      signal,
+    });
+    const { deletions } = await response.json();
+    return Array.isArray(deletions) ? deletions : [];
+  }
+
   // Delete a knowledge base
-  async deleteKnowledgeBase(id: string): Promise<void> {
+  async deleteKnowledgeBase(
+    id: string,
+    onPending?: () => void
+  ): Promise<"pending" | "blocked" | void> {
     try {
       // Use REST-style DELETE request to delete index
       const response = await fetchWithErrorHandling(
@@ -1273,7 +1370,33 @@ class KnowledgeBaseService {
       );
 
       const result = await response.json();
-      if (result.status !== "success") {
+      if (response.status === 202 && result.status === "pending" &&
+          Number.isSafeInteger(result.knowledge_id) && result.knowledge_id > 0) {
+        onPending?.();
+        const endpoint = API_ENDPOINTS.knowledgeBase.deletionStatus(id, result.knowledge_id);
+        const deadline = Date.now() + 120_000;
+        while (Date.now() + 2_000 < deadline) {
+          await new Promise<void>((resolve) => setTimeout(resolve, 2_000));
+          try {
+            const statusResponse = await fetch(endpoint, {
+              headers: getAuthHeaders(),
+              cache: "no-store",
+              signal: AbortSignal.timeout(Math.min(5_000, Math.max(1, deadline - Date.now()))),
+            });
+            const status = await statusResponse.json();
+            if (statusResponse.status === 200 && status.status === "success") {
+              emitQuotaUsageChanged();
+              return;
+            }
+            if (statusResponse.ok && status.status === "blocked") return "blocked";
+            if (statusResponse.status === 401 || statusResponse.status === 403) break;
+          } catch (error) {
+            log.warn("Knowledge base deletion confirmation unavailable", error);
+          }
+        }
+        return "pending";
+      }
+      if (response.status !== 200 || result.status !== "success") {
         throw new ApiError(
           result.code ?? "request_failed",
           result.message || "Failed to delete knowledge base",
@@ -1499,7 +1622,7 @@ class KnowledgeBaseService {
     docId: string,
     kbId: string,
     fileId?: string
-  ): Promise<void> {
+  ): Promise<DocumentDeletionStatus> {
     try {
       // Use REST-style DELETE request to delete document, requires knowledge base ID and document path
       const query = new URLSearchParams({ path_or_url: docId });
@@ -1513,10 +1636,14 @@ class KnowledgeBaseService {
       );
 
       const result = await response.json();
+      if (result.status === "pending" && result.deletion_pending === true) {
+        return "pending";
+      }
       if (result.status !== "success") {
         throw new Error(result.message || "Failed to delete document");
       }
       emitQuotaUsageChanged();
+      return "success";
     } catch (error) {
       log.error("Failed to delete document:", error);
       throw error;

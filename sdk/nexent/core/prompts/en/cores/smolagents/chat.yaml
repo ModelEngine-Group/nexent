@@ -1,9 +1,6 @@
 system_sections:
   outline_execution: '## Execution Protocol'
   outline_constraints: '## Constraints and Environment'
-  planning_guidance: |-
-    ### Task Planning
-    If the task is expected to take more than three steps, call create_plan before the first action. Provide at least three steps with stable ids, short titles, and details; simple tasks can proceed directly.
   execution_flow: |-
     ### Think and Act
     To solve tasks, you must plan forward through a series of steps in a loop of 'Think:' and 'Code:' sequences.

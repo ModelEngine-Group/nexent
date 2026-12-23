@@ -4,9 +4,9 @@
 from collections.abc import Mapping, Sequence
 
 from contracts.constants.constants import PERMISSION_EDIT, PERMISSION_PRIVATE, PERMISSION_READ
-from permissions import grant_storage
-from permissions.full_scope import has_full_scope
-from permissions.grants import GrantAction, GrantScope, ResourceType, resolve_access
+from permission.authorization import grant_storage
+from permission.authorization.full_scope import has_full_scope
+from permission.authorization.grants import GrantAction, GrantScope, ResourceType, resolve_access
 
 from infrastructure.rdb.client import get_db_session
 

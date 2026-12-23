@@ -21,13 +21,13 @@ from sqlalchemy import create_engine, insert, select
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.schema import CreateSchema, DropSchema
 
-from backend.http.server.exception_handlers import register_exception_handlers
+from web.server.exception_handlers import register_exception_handlers
 from contracts.constants import environment
 from contracts.constants.constants import ASSET_OWNER_ROLE, ASSET_OWNER_TENANT_ID, TENANT_ID
 from contracts.errors.exceptions import AgentNotFoundError, WorkbenchError
-from gateway.identity.downstream import IDENTITY_HEADER, sign_identity
-from gateway.identity.middleware import GatewayIdentityMiddleware
-from infrastructure.agent_debug_access import require_agent_runnable
+from permission.identity.downstream import IDENTITY_HEADER, sign_identity
+from permission.identity.middleware import GatewayIdentityMiddleware
+from permission.authorization.agent_debug import require_agent_runnable
 from infrastructure.rdb.account_access import get_user_role_by_tenant
 from infrastructure.rdb.account_record import RolePermission, TenantGroupInfo, TenantGroupUser, UserAccount, UserTenant
 from infrastructure.rdb.agent_record import AgentInfo, AgentRelation, AgentVersion
@@ -35,17 +35,18 @@ from infrastructure.rdb.agent_snapshot_records import search_agent_info_by_agent
 from infrastructure.rdb.base import SCHEMA, TableBase
 from infrastructure.rdb.client import db_client, get_db_session
 from infrastructure.rdb.resource_grants import ResourceGrant
-from management.api.agent import agent as agent_routes
+from management.api.agent import configuration as agent_routes
 from management.api.permission import grants as grant_routes
-from management.db.a2a.models import A2AExternalAgent, A2AExternalAgentRelation, A2AServerAgent
+from infrastructure.rdb.a2a_execution_records import A2AExternalAgent, A2AExternalAgentRelation, A2AServerAgent
 from management.db.agent.models import AgentRepository
-from management.db.automation.models import AgentAutomationProposal, AgentAutomationRun, AgentAutomationTask
-from management.db.conversation.models import ConversationRecord
+from infrastructure.rdb.automation_proposal import AgentAutomationProposal
+from infrastructure.rdb.automation_ownership import AgentAutomationRun, AgentAutomationTask
+from infrastructure.rdb.conversation_record import ConversationRecord
 from management.db.identity.models import UserOAuthAccount
-from management.db.knowledge_base.models import KnowledgeRecord
-from management.db.model.models import ModelRecord
-from management.db.skill.models import SkillInfo, SkillInstance, SkillToolRelation
-from management.db.tag.models import (
+from infrastructure.rdb.knowledge_search_records import KnowledgeRecord
+from infrastructure.rdb.model_record import ModelRecord
+from infrastructure.rdb.skill_execution_records import SkillInfo, SkillInstance, SkillToolRelation
+from infrastructure.rdb.tag_records import (
     DocumentTagProjection,
     ResourceTagAssignment,
     TagBucket,
@@ -53,9 +54,9 @@ from management.db.tag.models import (
     TagDefinition,
     TagValue,
 )
-from management.db.tool.models import ToolInfo, ToolInstance
-from permissions import grant_storage, rbac
-from permissions.grants import ResourceType
+from infrastructure.rdb.mcp_execution_records import ToolInfo, ToolInstance
+from permission.authorization import grant_storage, rbac
+from permission.authorization.grants import ResourceType
 
 pytestmark = [pytest.mark.case_id("AGENT-GRANT-D3-001"), pytest.mark.stage("D3")]
 

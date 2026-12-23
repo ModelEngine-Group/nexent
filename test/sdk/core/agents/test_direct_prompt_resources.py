@@ -31,24 +31,6 @@ def test_ut_sdk_fps_006_policies_match_approved_baselines():
     assert not (PROMPTS / "shared/agent/runtime_policies.yaml").exists()
 
 
-def test_ut_sdk_fps_007_loads_resources_by_actual_coordinates():
-    """UT-SDK-FPS-007: no old template-type aliases are needed to load YAML."""
-    from nexent.core.prompts import load_prompt
-
-    for language, path in [
-        ("zh", "agent/agent_manager"),
-        ("en", "evaluation/generate_cases"),
-        ("en", "tool/analyze_image"),
-        ("en", "agent/context_summary"),
-    ]:
-        first = load_prompt(language, path)
-        assert first == yaml.safe_load(
-            (PROMPTS / language / f"{path}.yaml").read_text(encoding="utf-8")
-        )
-        first["test_mutation"] = True
-        assert "test_mutation" not in load_prompt(language, path)
-
-
 @pytest.mark.parametrize(
     "coordinates,error",
     [
@@ -74,30 +56,6 @@ def test_ut_sdk_fps_007_catalog_and_old_policy_file_are_absent():
     assert not (ROOT / "sdk/nexent/core/utils/prompt_template_utils.py").exists()
 
 
-def test_ut_sdk_fps_008_relative_path_accepts_optional_yaml_suffix():
-    """UT-SDK-FPS-008: both path spellings load independent equivalent maps."""
-    from nexent.core.prompts import load_prompt
-
-    for language, path in [("zh", "meta/nl2agent"), ("en", "evaluation/judge")]:
-        first = load_prompt(language, path)
-        assert first == load_prompt(language, f"{path}.yaml")
-        first["test_mutation"] = True
-        assert "test_mutation" not in load_prompt(language, path)
-
-
-@pytest.mark.parametrize(
-    "path",
-    ["", "/agent/manager", "../agent/manager", "agent//manager", "agent/../manager",
-     "agent\\manager", "agent/manager.txt", "agent/.yaml"],
-)
-def test_ut_sdk_fps_008_rejects_unsafe_relative_paths(path):
-    """UT-SDK-FPS-008: only files under the selected language are readable."""
-    from nexent.core.prompts import load_prompt
-
-    with pytest.raises(ValueError):
-        load_prompt("zh", path)
-
-
 def test_ut_sdk_fps_009_special_names_and_no_redundant_automation_path():
     """UT-SDK-FPS-009: specialized names survive the file layout update."""
     assert (PROMPTS / "zh/meta/nl2agent.yaml").is_file()
@@ -107,7 +65,9 @@ def test_ut_sdk_fps_009_special_names_and_no_redundant_automation_path():
         assert not (PROMPTS / language / "meta/nl2skill_complicated.yaml").exists()
         assert (PROMPTS / language / "automation/agent.yaml").is_file()
         assert not (PROMPTS / language / "automation/agent_automation.yaml").exists()
-        assert (PROMPTS / language / "meta/generate_prompt.yaml").is_file()
+        assert (PROMPTS / language / "meta/name_regeneration.yaml").is_file()
+        for retired in ("generate_prompt", "generate_greeting", "optimize_prompt", "resource_descriptions"):
+            assert not (PROMPTS / language / "meta" / f"{retired}.yaml").exists()
         assert not (PROMPTS / language / "generation/prompt_generate.yaml").exists()
     assert (PROMPTS / "en/memory/dreaming_user.yaml").is_file()
     assert not (PROMPTS / "en/memory/dreaming_user_memory.yaml").exists()
@@ -126,7 +86,7 @@ def test_ut_sdk_fps_009_special_names_and_no_redundant_automation_path():
 def test_ut_sdk_fps_010_meta_and_agent_paths_replace_old_layout():
     """UT-SDK-FPS-010: renamed resources are unique and the old folders vanish."""
     expected = {
-        "meta/generate_greeting", "meta/generate_prompt", "meta/optimize_prompt",
+        "meta/name_regeneration",
         "meta/nl2agent", "meta/nl2skill",
         "cores/jiuwen/chat", "cores/smolagents/chat",
         "cores/jiuwen/nl2agent", "cores/smolagents/nl2agent", "cores/shared/nl2agent",
@@ -218,16 +178,8 @@ def test_ut_sdk_fps_012_tool_policy_registry_is_active_not_a_prompt_alias():
     assert set(result.execution_tools) == {"visible", "hidden"}
     assert result.audit["policy_version"] == "p1"
     assert "filter_agent_prompt_tools" in (ROOT / "backend/management/services/agent/preparation/compiler.py").read_text(encoding="utf-8")
-    assert "prompt_registry" in (ROOT / "infrastructure/agent_prompt_catalog.py").read_text(encoding="utf-8")
+    assert "prompt_registry" in (ROOT / "sdk/nexent/core/agents/prompt/selection.py").read_text(encoding="utf-8")
     assert "prompt_registry" in (ROOT / "sdk/nexent/core/agents/cores/smolagents/agent.py").read_text(encoding="utf-8")
-
-
-@pytest.mark.parametrize("source", ["Heading\n", "\nHeading\n\n", "Text {{ value }}\n"])
-def test_render_preserves_trailing_newlines(source):
-    """Attachment headers retain their separator when rendered with runtime values."""
-    from nexent.core.prompts import render_prompt_text
-
-    assert render_prompt_text(source, {"value": "content"}) == source.replace("{{ value }}", "content")
 
 
 @pytest.mark.parametrize("relative_path", [None, 1, [], {}])

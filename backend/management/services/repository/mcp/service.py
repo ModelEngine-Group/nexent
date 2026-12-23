@@ -14,6 +14,7 @@ from contracts.constants.constants import (
     STATUS_SHARED,
     VALID_MARKET_STATUSES,
 )
+from contracts.constants.environment import ENABLE_CROSS_TENANT_RESOURCE_REPOSITORY
 from contracts.errors.exceptions import (
     MCPConnectionError,
     McpNameConflictError,
@@ -21,10 +22,10 @@ from contracts.errors.exceptions import (
     McpValidationError,
     UnauthorizedError,
 )
-from contracts.roles import has_any_role, roles_from_record
-from management.db.repository_transactions import repository_transaction
+from contracts.access.roles import has_any_role, roles_from_record
+from management.db.repository.transactions import repository_transaction
 from management.db.identity.group import query_group_ids_by_user
-from management.db.identity.user_tenant import get_user_tenant_by_user_id
+from infrastructure.rdb.membership import get_user_tenant_by_user_id
 from management.db.mcp import remote as remote_mcp_db
 from management.db.mcp.market import (
     check_mcp_market_name_exists,
@@ -50,8 +51,8 @@ from management.services.notification.service import (
     create_repository_review_notification,
     deactivate_notifications,
 )
-from management.services.permission.identity.display import enrich_cas_usernames
-from management.utils.serialization import (
+from management.services.identity.display import enrich_cas_usernames
+from infrastructure.rdb.serialization import (
     convert_list_to_string,
     convert_string_to_list,
 )
@@ -124,7 +125,20 @@ def _resolve_author_display_name(user_id: str | None) -> str | None:
     return _resolve_user_email(user_id)
 
 
-def _to_community_card(row: Dict[str, Any]) -> Dict[str, Any]:
+def _get_shared_container_config(row: Dict[str, Any]) -> Dict[str, Any] | None:
+    """Return container config only when the publisher shared that field."""
+    shared_fields = row.get("shared_fields")
+    if not isinstance(shared_fields, dict) or not shared_fields.get("containerConfigJson"):
+        return None
+    config_json = row.get("config_json")
+    return config_json if isinstance(config_json, dict) else None
+
+
+def _to_community_card(
+    row: Dict[str, Any],
+    *,
+    can_take_down: bool | None = None,
+) -> Dict[str, Any]:
     published_at = row.get("published_at") or None
     if isinstance(published_at, datetime):
         published_at = published_at.isoformat()
@@ -136,6 +150,7 @@ def _to_community_card(row: Dict[str, Any]) -> Dict[str, Any]:
         STATUS_REJECTED: "rejected",
     }
     shared_fields = row.get("shared_fields") if isinstance(row.get("shared_fields"), dict) else {}
+    shared_container_config = _get_shared_container_config(row)
     # Only expose connection credentials that the publisher explicitly shared.
     source_authorization_token = None
     source_custom_headers = None
@@ -153,7 +168,7 @@ def _to_community_card(row: Dict[str, Any]) -> Dict[str, Any]:
             # Callers can then avoid treating unavailable source data as an
             # explicit publisher choice to share no fields.
             shared_fields = None
-    return {
+    card = {
         "communityId": row.get("market_id"),
         "publishedAt": published_at,
         "marketId": row.get("market_id"),
@@ -172,7 +187,7 @@ def _to_community_card(row: Dict[str, Any]) -> Dict[str, Any]:
         "source": "community",
         "transportType": row.get("transport_type"),
         "serverUrl": row.get("mcp_server"),
-        "configJson": row.get("config_json") if isinstance(row.get("config_json"), dict) else None,
+        "configJson": shared_container_config,
         "registryJson": row.get("registry_json") if isinstance(row.get("registry_json"), dict) else None,
         "tags": row.get("tags") or [],
         "reviewStatus": status_map.get(raw_status, raw_status),
@@ -183,11 +198,49 @@ def _to_community_card(row: Dict[str, Any]) -> Dict[str, Any]:
         "groupIds": row.get("group_ids"),
         "ingroupPermission": row.get("ingroup_permission"),
     }
+    if can_take_down is not None:
+        card["canTakeDown"] = can_take_down
+    return card
 
 
 def _get_user_role(user_id: str) -> str:
     user_tenant = get_user_tenant_by_user_id(user_id) or {}
     return roles_from_record(user_tenant)
+
+
+def _has_mcp_listing_manage_permission(
+    *,
+    user_role: str,
+    record: Dict[str, Any],
+    user_id: str,
+    tenant_id: str,
+) -> bool:
+    """Return whether the caller may manage/take down a market listing."""
+    if has_any_role(user_role, SUPER_ADMIN_ROLES):
+        return True
+    if not has_any_role(user_role, {"ADMIN", "DEV"}):
+        return False
+    if record.get("tenant_id") != tenant_id:
+        return False
+    if has_any_role(user_role, {"ADMIN"}):
+        return True
+    return record.get("user_id") == user_id
+
+
+def _ensure_mcp_listing_manage_permission(
+    *,
+    user_role: str,
+    record: Dict[str, Any],
+    user_id: str,
+    tenant_id: str,
+) -> None:
+    if not _has_mcp_listing_manage_permission(
+        user_role=user_role,
+        record=record,
+        user_id=user_id,
+        tenant_id=tenant_id,
+    ):
+        raise UnauthorizedError("Not authorized to take down this marketplace listing")
 
 
 def _validate_market_status_transition(
@@ -267,7 +320,7 @@ async def list_community_mcp_services(
             logger.warning(f"Failed to query user group ids: user_id={user_id}, err={e}")
 
     list_kwargs = dict(
-        tenant_id=tenant_id,
+        tenant_id=(None if ENABLE_CROSS_TENANT_RESOURCE_REPOSITORY else tenant_id),
         search=search,
         tag=tag,
         transport_type=transport_type,
@@ -283,17 +336,33 @@ async def list_community_mcp_services(
     if deployment_type is not None:
         list_kwargs["deployment_type"] = deployment_type
     db_result = get_mcp_market_records(**list_kwargs)
-    enrich_cas_usernames(db_result.get("items", []), {"author_cas_username": "user_id"})
+    market_items = db_result.get("items", [])
+    enrich_cas_usernames(market_items, {"author_cas_username": "user_id"})
     return {
         "count": db_result.get("count", 0),
         "total": db_result.get("total"),
         "page": db_result.get("page"),
         "nextCursor": db_result.get("nextCursor"),
-        "items": [_to_community_card(item) for item in db_result.get("items", [])],
+        "items": [
+            _to_community_card(
+                item,
+                can_take_down=_has_mcp_listing_manage_permission(
+                    user_role=user_role,
+                    record=item,
+                    user_id=user_id,
+                    tenant_id=tenant_id,
+                ),
+            )
+            for item in market_items
+        ],
     }
 
 
 def list_community_mcp_tag_stats(tenant_id: str) -> List[Dict[str, Any]]:
+    if ENABLE_CROSS_TENANT_RESOURCE_REPOSITORY:
+        from management.db.mcp.market import get_mcp_market_tag_stats
+
+        return get_mcp_market_tag_stats()
     return get_mcp_market_tag_stats_by_tenant(tenant_id=tenant_id)
 
 
@@ -398,7 +467,7 @@ async def publish_community_mcp_service(
 
     Stores a frozen review application without creating a marketplace record.
     """
-    from management.db.repository_transactions import current_repository_session, lock_repository_source
+    from management.db.repository.transactions import current_repository_session, lock_repository_source
     lock_repository_source(current_repository_session(), "mcp", tenant_id, mcp_id)
     source_record = require_mcp_edit(mcp_id=mcp_id, tenant_id=tenant_id, user_id=user_id)
 
@@ -644,8 +713,12 @@ async def delete_community_mcp_service(
     if not current:
         raise McpNotFoundError("Market MCP record not found")
 
-    if current.get("tenant_id") != tenant_id or current.get("user_id") != user_id:
-        raise UnauthorizedError("You can only delete your own MCP listings")
+    _ensure_mcp_listing_manage_permission(
+        user_role=_get_user_role(user_id),
+        record=current,
+        user_id=user_id,
+        tenant_id=tenant_id,
+    )
 
     delete_mcp_market_record_by_id(market_id=market_id, user_id=user_id)
     clear_mcp_record_market_id(
@@ -721,3 +794,8 @@ async def reject_community_mcp_service(
         new_status=STATUS_REJECTED,
         content=content,
     )
+
+
+def record_market_download(market_id: int, user_id: str, tenant_id: str, *, audit):
+    increment_mcp_market_download_count(market_id)
+    audit("mcp_market_download", user_id=user_id, tenant_id=tenant_id, details={"market_id": market_id})

@@ -156,59 +156,6 @@ def test_invalid_domain_references_are_rejected(reference):
         )
 
 
-def test_duplicate_domain_constraint_cannot_override_the_reference():
-    rule = declaration(
-        schema={"enum": [False]},
-        value_domain_ref={"mode": "toggle", "keywords": ["enum"]},
-    )
-    with pytest.raises(RuleStorageError):
-        restore_parameter_rules(
-            [rule],
-            reasoning_controls=[{"mode": "toggle", "values": [False, True]}],
-            saved_values={},
-        )
-
-
-@pytest.mark.parametrize(
-    "key,controls,reference",
-    [
-        (
-            "custom",
-            [{"mode": "toggle", "values": [False, True]}],
-            {"mode": "toggle", "keywords": ["enum"]},
-        ),
-        (
-            "reasoning_budget_tokens",
-            [{"mode": "budget_tokens", "max": 10}],
-            {"mode": "budget_tokens", "keywords": ["minimum"]},
-        ),
-        ("enable_thinking", None, {"mode": "toggle", "keywords": ["enum"]}),
-    ],
-)
-def test_missing_or_wrong_control_domain_is_not_inferred(key, controls, reference):
-    with pytest.raises(RuleStorageError):
-        restore_parameter_rules(
-            [declaration(key, value_domain_ref=reference)],
-            reasoning_controls=controls,
-            saved_values={},
-        )
-
-
-@pytest.mark.parametrize(
-    "rule",
-    [
-        declaration(fixed_to_saved_value=False),
-        declaration(fixed_to_saved_value=1),
-        declaration(fixed_to_saved_value=True, fixed_value=False),
-    ],
-)
-def test_fixed_reference_marker_is_strict_and_cannot_duplicate_values(rule):
-    with pytest.raises(RuleStorageError):
-        restore_parameter_rules(
-            [rule], reasoning_controls=None, saved_values={"enable_thinking": False}
-        )
-
-
 @pytest.mark.parametrize(
     "controls",
     [

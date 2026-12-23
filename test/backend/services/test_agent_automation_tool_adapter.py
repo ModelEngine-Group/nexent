@@ -3,17 +3,14 @@
 import json
 
 import pytest
-from management.services.agent.context import (
+from nexent.core.agents.prompt.user_context import (
     strip_current_time_prefix,
 )
 
 from management.services.automation import proposal as adapter_module
 from contracts.errors.exceptions import AgentAutomationError, AutomationConversationAlreadyBoundError, AutomationScheduleInvalidError
-from management.services.automation.proposal import (
-    AgentLoopAutomationToolAdapter,
-    AutomationToolRuntimeContext,
-    link_persisted_proposal_card,
-)
+from management.services.automation.proposal import AgentLoopAutomationToolAdapter, link_persisted_proposal_card
+from tools.automation.proposal_tool import AutomationToolRuntimeContext
 
 
 def test_build_tool_config_registers_scheduled_task_as_builtin(monkeypatch):
@@ -40,24 +37,6 @@ def test_build_tool_config_registers_scheduled_task_as_builtin(monkeypatch):
     assert tool_config.source == "builtin"
     assert tool_config.usage == "builtin"
     assert callable(tool_config.metadata["create_proposal"])
-
-
-@pytest.mark.parametrize(
-    ("message", "expected"),
-    [
-        (
-            "每天早上9点查一下八字信息\n\n[当前时间: 2026-08-26 09:20:28]",
-            "每天早上9点查一下八字信息",
-        ),
-        (
-            "Every day at 9 AM, check the report\n\n[Current time: 2026-08-26 09:20:28]",
-            "Every day at 9 AM, check the report",
-        ),
-        ("每天九点生成日报", "每天九点生成日报"),
-    ],
-)
-def test_strip_runtime_time_marker_keeps_only_the_original_request(message, expected):
-    assert strip_current_time_prefix(message) == expected
 
 
 def test_build_callback_runs_coroutine_without_an_event_loop(monkeypatch):

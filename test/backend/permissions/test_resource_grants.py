@@ -19,8 +19,8 @@ from infrastructure.rdb.resource_grants import ResourceGrant
 from management.api.permission import grants as grant_api
 from management.services.knowledge_base import permission as knowledge_permission
 from management.services.permission import resource_grants
-from permissions.grants import GrantAction, GrantRecord, GrantScope, ResourceType
-from permissions.models import CurrentUser
+from permission.authorization.grants import GrantAction, GrantRecord, GrantScope, ResourceType
+from permission.authorization.models import CurrentUser
 
 TENANT = "tenant"
 KB_ID = "kb-1"

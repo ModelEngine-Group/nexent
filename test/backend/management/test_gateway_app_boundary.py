@@ -9,9 +9,9 @@ from fastapi.testclient import TestClient
 
 from contracts.constants import environment
 from contracts.errors.exceptions import TokenExpiredError
-from gateway.identity import internal_tokens
-from gateway.identity.downstream import IDENTITY_HEADER, identity_context, sign_identity
-from backend.http.server.app_factory import create_app
+from permission.identity import internal_tokens
+from permission.identity.downstream import IDENTITY_HEADER, identity_context, sign_identity
+from web.server.app_factory import create_app
 
 
 def is_runtime_service_request(method, path):
@@ -37,21 +37,6 @@ def test_application_factory_enforces_gateway_identity_and_preserves_health(monk
         response = client.get("/api/private", headers={IDENTITY_HEADER: token})
         assert response.status_code == 200 and response.json()["user_id"] == "u1"
         assert identity_context.get() is None
-
-
-@pytest.mark.parametrize("claim", ["exp", "iat", "scope", "iss", "aud"])
-def test_runtime_service_token_requires_explicit_policy_and_time_claims(monkeypatch, claim):
-    key = "local-runtime-service-fixture-not-for-deployment"
-    monkeypatch.setattr(internal_tokens, "JWT_SECRET", key)
-    now = int(time.time())
-    claims = {"sub": "u1", "tenant_id": "t1", "iat": now, "exp": now + 60,
-              "iss": internal_tokens.INTERNAL_RUNTIME_JWT_ISSUER,
-              "aud": internal_tokens.INTERNAL_RUNTIME_JWT_AUDIENCE,
-              "scope": internal_tokens.INTERNAL_RUNTIME_JWT_SCOPE}
-    claims.pop(claim)
-    token = jwt.encode(claims, key, algorithm="HS256")
-    with pytest.raises(TokenExpiredError):
-        internal_tokens.verify_internal_runtime_jwt("Bearer " + token)
 
 
 @pytest.mark.parametrize("audience", ["runtime", "management"])

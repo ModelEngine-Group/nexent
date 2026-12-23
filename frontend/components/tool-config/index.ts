@@ -1,3 +1,5 @@
+// Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 // Tool configuration related types and interfaces
 
 import { KnowledgeBase } from "@/types/knowledgeBase";
@@ -80,7 +82,9 @@ export function getKnowledgeBaseSourcesForSkill(skillName: string): string[] {
  * Get the tool type for a given skill name.
  * Returns the corresponding ToolKbType, or "knowledge_base_search" as default.
  */
-export function getToolTypeForSkill(skillName: string): ToolKbType {
+export function getToolTypeForSkill(skillName: string, toolName?: string): ToolKbType {
+  const linked = Object.values(SKILL_TO_TOOL_MAP).find((name) => name === toolName);
+  if (linked) return linked;
   return SKILL_TO_TOOL_MAP[skillName] || "knowledge_base_search";
 }
 
@@ -102,8 +106,8 @@ export function skillRequiresKbSelection(params: { name: string }[]): boolean {
  * Determine the parameter name used to store knowledge base IDs for a given skill.
  * Returns "index_names" for Nexent/DataMate, "kds_list" for AIDP, "dataset_ids" for Dify/iData.
  */
-export function getKbParamNameForSkill(skillName: string): string {
-  const toolType = getToolTypeForSkill(skillName);
+export function getKbParamNameForSkill(skillName: string, toolName?: string): string {
+  const toolType = getToolTypeForSkill(skillName, toolName);
   if (toolType === "aidp_search") {
     return "kds_list";
   }

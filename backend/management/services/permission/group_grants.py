@@ -13,8 +13,8 @@ from infrastructure.rdb.knowledge_search_records import KnowledgeRecord
 from infrastructure.rdb.mcp_execution_records import McpRecord
 from infrastructure.rdb.model_record import ModelRecord
 from infrastructure.rdb.skill_execution_records import SkillInfo
-from permissions.grant_storage import list_by_group
-from permissions.grants import ResourceType
+from permission.authorization.grant_storage import list_by_group
+from permission.authorization.grants import ResourceType
 
 
 _RESOURCE_NAMES = {

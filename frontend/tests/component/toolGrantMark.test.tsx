@@ -65,7 +65,7 @@ describe("tool list response", () => {
     const result = await fetchTools();
 
     expect(request).toHaveBeenCalledWith(
-      expect.stringMatching(/\/tool\/list$/),
+      expect.stringMatching(/\/tool\/list\?schema_version=2$/),
       expect.anything()
     );
     const marks = result.data?.map(

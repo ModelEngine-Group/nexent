@@ -27,6 +27,8 @@ import {
   type SkillListItem,
 } from "@/services/skillService";
 import log from "@/lib/logger";
+import { PAGE_SIZE_OPTIONS, PAGE_SIZE_SELECT_PROPS } from "@/lib/pagination";
+import { useTablePageSize } from "@/hooks/useTablePageSize";
 import { InstallOfficialSkillsModal } from "@/components/skill/InstallOfficialSkillsModal";
 
 function pathToKey(path: (string | number)[]): string {
@@ -562,6 +564,9 @@ export default function SkillList({
   const [installModalOpen, setInstallModalOpen] = useState(false);
   const [keyword, setKeyword] = useState("");
   const [sourceFilters, setSourceFilters] = useState<string[]>([]);
+  // Client-side pagination of the filtered rows.
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useTablePageSize("resource-manage.skills");
 
   const snapshotRef = useRef<Record<string, unknown>>({});
   const metaRef = useRef<Map<string, string>>(new Map());
@@ -796,7 +801,21 @@ export default function SkillList({
         rowKey={(row) => String(row.skill_id)}
         loading={isLoading}
         size="small"
-        pagination={{ pageSize: 10 }}
+        pagination={{
+          current: page,
+          pageSize,
+          showSizeChanger: PAGE_SIZE_SELECT_PROPS,
+          pageSizeOptions: PAGE_SIZE_OPTIONS,
+          onChange: (nextPage, nextPageSize) => {
+            // A new page size restarts from page 1.
+            if (nextPageSize !== pageSize) {
+              setPageSize(nextPageSize);
+              setPage(1);
+            } else {
+              setPage(nextPage);
+            }
+          },
+        }}
         locale={{ emptyText: t("tenantResources.skills.empty") }}
         scroll={{ y: "calc(100vh - 500px)" }}
         className="flex-1 [&_.ant-table]:h-full"

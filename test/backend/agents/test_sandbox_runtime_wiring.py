@@ -14,10 +14,10 @@ import pytest
 from fastapi import HTTPException
 
 from contracts.constants import environment
-from runtime import sandbox_runtime as wiring
-from runtime import sandbox_services as services
-from runtime.sandbox_coordination import SandboxRunBusy
-from runtime.sandbox_journal import SandboxCoordinationUnknown, SandboxRunJournal
+from runtime.sandbox import ownership as wiring
+from runtime.sandbox import dependencies as services
+from runtime.sandbox.coordination import SandboxRunBusy
+from runtime.sandbox.journal import SandboxCoordinationUnknown, SandboxRunJournal
 
 from nexent.core.agents.sandbox_contracts import SandboxOwner, SystemSandboxProfile
 
@@ -121,7 +121,7 @@ def startup(monkeypatch, configured):
     monkeypatch.setattr(environment, 'NEXENT_RECOVERY_MODE', 'startup')
     recovery = Mock()
     recovery.recover.return_value = {'restart_confirmed': True}
-    recovery_module = importlib.import_module('runtime.sandbox_recovery')
+    recovery_module = importlib.import_module('runtime.sandbox.recovery')
     monkeypatch.setattr(recovery_module, 'SandboxRuntimeRecovery', Mock(return_value=recovery))
     app = SimpleNamespace(state=SimpleNamespace())
     monkeypatch.setitem(sys.modules, 'runtime.api.application', SimpleNamespace(app=app))
@@ -147,7 +147,7 @@ def test_maintenance_startup_only_reconciles_sandbox_resources(startup, monkeypa
     monkeypatch.setattr(environment, 'NEXENT_RECOVERY_MODE', 'maintenance')
     wiring.configure_runtime_coordination(manager, app.state)
     recovery.recover.assert_called_once_with(startup=True)
-    constructor = importlib.import_module('runtime.sandbox_recovery').SandboxRuntimeRecovery
+    constructor = importlib.import_module('runtime.sandbox.recovery').SandboxRuntimeRecovery
     assert constructor.call_args.args[3] is None
     assert constructor.call_args.kwargs['fail_execution'] is None
     assert app.state.sandbox_restart_cutoff is None

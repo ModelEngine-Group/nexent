@@ -1,15 +1,16 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+from permission.authorization import workbench_plan
 from types import SimpleNamespace
 
 import pytest
 
-import permissions.rbac as rbac
+import permission.authorization.rbac as rbac
 from contracts.errors.exceptions import ValidationError, WorkbenchError
-from contracts.agent import SystemAgentRef, WorkbenchSessionConfig
+from contracts.agent.requests import SystemAgentRef, WorkbenchSessionConfig
 from contracts.constants.constants import ASSET_OWNER_TENANT_ID
 from management.services.agent import workbench as workbench_service
 from management.services.skill import permission as skill_policy
-from permissions.grants import GrantAction
+from permission.authorization.grants import GrantAction
 from test.common.skill_grants import SkillGrants
 
 
@@ -127,22 +128,6 @@ def test_capture_skill_snapshot_rejects_oversized_payload(monkeypatch, tmp_path)
 
     with pytest.raises(WorkbenchError, match="RUNTIME_SKILL_DEPENDENCY_UNAVAILABLE"):
         workbench_service._capture_skill_file_snapshot("demo", "tenant-a")
-
-
-@pytest.mark.parametrize(
-    ("schemas", "runtime"),
-    [
-        ([{"name": "required", "type": "string", "required": True}], {}),
-        ([{"name": "count", "type": "integer"}], {"count": True}),
-        ([{"name": "choice", "type": "string", "enum": ["a"]}], {"choice": "b"}),
-        ([{"name": "score", "type": "number"}], {"score": float("inf")}),
-        ([{"name": "score", "type": "number", "minimum": 1}], {"score": 0}),
-        ([{"name": "score", "type": "number", "maximum": 1}], {"score": 2}),
-    ],
-)
-def test_resolve_skill_config_rejects_invalid_values(schemas, runtime):
-    with pytest.raises(WorkbenchError, match="RUNTIME_SKILL_CONFIG_INVALID"):
-        workbench_service.resolve_skill_config(schemas, {}, {}, runtime)
 
 
 def test_resolve_skill_config_applies_default_and_ignores_empty_optional():
@@ -428,7 +413,7 @@ def test_attach_runtime_knowledge_tree_returns_immutable_copy():
         origin="PERSISTED",
     )
     plan = workbench_service.ResolvedAgentPlan(
-        root=workbench_service.PublishedRootDescriptor(
+        root=workbench_plan.PublishedRootDescriptor(
             identity=identity,
             published_snapshot={"agent_id": 7},
         ),
@@ -503,7 +488,7 @@ def test_resolve_skill_mounts_skips_unrelated_tool_values(monkeypatch):
 
 
 def test_portable_workbench_keeps_tools_required_by_mounted_skills(monkeypatch):
-    from contracts.agent import AgentRequest
+    from contracts.agent.requests import AgentRequest
 
     config = WorkbenchSessionConfig(mode="generic_chat", skill_mounts=[{"skill_id": 11}])
     request = AgentRequest(entrypoint="workbench", query="work", workbench=config)

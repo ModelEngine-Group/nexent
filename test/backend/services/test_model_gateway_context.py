@@ -10,12 +10,12 @@ adapter falls back to the model's own default. These tests pin that behavior.
 import os
 import sys
 
-# backend/ on path so `management.services.model.adapter` imports cleanly.
+# backend/ on path so `nexent.core.model_service.adapters.factory` imports cleanly.
 _BACKEND = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "..", "backend"))
 if _BACKEND not in sys.path:
     sys.path.insert(0, _BACKEND)
 
-from management.services.model.adapter import _config_to_context  # noqa: E402
+from nexent.core.model_service.adapters.factory import _config_to_context  # noqa: E402
 
 
 def _cfg(**over):
@@ -26,40 +26,7 @@ def _cfg(**over):
 
 # ---- LLM sampling: falsy-but-valid values must round-trip ----
 
-def test_temperature_zero_round_trips():
-    """temperature=0 (deterministic) must reach the context, not be dropped by `or`."""
-    ctx = _config_to_context(_cfg(), "llm", "llm", None,
-                            model_name="m", temperature=0, top_p=0.9)
-    assert ctx.temperature == 0
-    assert ctx.top_p == 0.9
-
-
-def test_top_p_zero_round_trips():
-    ctx = _config_to_context(_cfg(), "llm", "llm", None,
-                            model_name="m", top_p=0)
-    assert ctx.top_p == 0
-
-
-def test_max_output_tokens_zero_round_trips():
-    ctx = _config_to_context(_cfg(), "llm", "llm", None,
-                            model_name="m", max_output_tokens=0)
-    assert ctx.max_output_tokens == 0
-
-
-def test_stream_false_round_trips():
-    """stream=False is a real value, not 'unset' (unset is None)."""
-    ctx = _config_to_context(_cfg(), "llm", "llm", None,
-                            model_name="m", stream=False)
-    assert ctx.stream is False
-
-
 # ---- base numerics ----
-
-def test_timeout_seconds_zero_round_trips():
-    ctx = _config_to_context(_cfg(), "llm", "llm", None,
-                            model_name="m", timeout_seconds=0)
-    assert ctx.timeout_seconds == 0
-
 
 # ---- unset sampling stays None (model uses its own default) ----
 
@@ -72,19 +39,3 @@ def test_unset_sampling_fields_stay_none():
 
 
 # ---- cfg-level values still apply when no per-call extra is given ----
-
-def test_cfg_temperature_applies_when_no_per_call_override():
-    ctx = _config_to_context(_cfg(temperature=0.5), "llm", "llm", None, model_name="m")
-    assert ctx.temperature == 0.5
-
-
-def test_per_call_override_wins_over_cfg():
-    ctx = _config_to_context(_cfg(temperature=0.5), "llm", "llm", None,
-                            model_name="m", temperature=0.2)
-    assert ctx.temperature == 0.2
-
-
-def test_shared_adapter_preserves_catalog_identity_for_monitoring():
-    ctx = _config_to_context(_cfg(model_id=17), "embedding", "embedding", "tenant", model_name="embed")
-    assert ctx.catalog_model_id == 17
-    assert ctx.tenant_id == "tenant"

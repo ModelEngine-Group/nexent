@@ -1,15 +1,15 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
+from permission.authorization.grants import GrantAction
 from contextlib import contextmanager
 
 import pytest
 from sqlalchemy import create_engine, text
 from sqlalchemy.orm import Session
 
-from infrastructure.agent_debug_access import resolve_agent_grants
+from permission.authorization.agent_debug import resolve_agent_grants
 from management.db.agent import repository, version
-from management.db.agent.models import AgentInfo
-from permissions.grants import GrantAction
+from infrastructure.rdb.agent_record import AgentInfo
 from test.common.agent_grants import AgentGrants
 
 

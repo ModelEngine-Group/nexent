@@ -7,13 +7,13 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
-from management.api.tag import tag_management as tag_management_app
-from contracts.tag import AgentTagAssignmentBatchRequest
+from management.api.tag import management as tag_management_app
+from contracts.system.tag import AgentTagAssignmentBatchRequest
 from management.db.agent.repository import query_agent_info_by_ids
 from management.db.tag.repository import TagManagementDB
 from management.services.tag.library import TagManagementService
 from management.services.tag.resources import AuthenticatedCaller
-from permissions.grants import GrantAction
+from permission.authorization.grants import GrantAction
 from test.common.agent_grants import AgentGrants
 
 

@@ -534,7 +534,7 @@ class TestRefreshToken:
 
     @pytest.mark.parametrize(("conflict", "status"), [(False, 401), (True, 409)])
     def test_refresh_maps_domain_rejections_and_forwards_request_id(self, conflict, status):
-        from management.services.permission.identity.local_session import RefreshConflict
+        from management.services.identity.local_session import RefreshConflict
 
         detail = "Session refresh was already processed" if conflict else "Invalid or expired access token"
         error = RefreshConflict(detail) if conflict else UnauthorizedError(detail)
@@ -578,7 +578,7 @@ class TestLogout:
         assert client.post("/user/logout").status_code == 200
 
     def test_invalid_jwt_cannot_revoke_arbitrary_cas_sid(self):
-        with patch("management.api.identity.user_management.get_current_user_id", side_effect=UnauthorizedError("invalid")), patch("management.api.identity.user_management.revoke_cas_session_by_session_id") as revoke:
+        with patch("management.api.identity.user_management.get_current_user_id", side_effect=UnauthorizedError("invalid")), patch("management.services.identity.local_session.revoke_cas_session_by_session_id") as revoke:
             assert client.post("/user/logout", headers={"Authorization":"Bearer forged"}).status_code == 200
             revoke.assert_not_called()
 
@@ -587,8 +587,8 @@ class TestLogout:
         with (
             patch(f"{base}.get_current_user_id", return_value=("user", "tenant")),
             patch(f"{base}.extract_session_id_from_authorization", return_value="local:session"),
-            patch(f"{base}.revoke_local_session") as revoke_local,
-            patch(f"{base}.revoke_cas_session_by_session_id") as revoke_cas,
+            patch("management.services.identity.local_session.revoke_local_session") as revoke_local,
+            patch("management.services.identity.local_session.revoke_cas_session_by_session_id") as revoke_cas,
             patch(f"{base}.build_logout_url") as cas_url,
         ):
             response = client.post("/user/logout", headers={"Authorization": "Bearer valid"})
@@ -600,7 +600,7 @@ class TestLogout:
         cas_url.assert_not_called()
 
     def test_valid_cas_logout_revokes_session_and_returns_url(self):
-        with patch("management.api.identity.user_management.get_current_user_id",return_value=("u","t")), patch("management.api.identity.user_management.extract_session_id_from_authorization",return_value="sid"), patch("management.api.identity.user_management.build_logout_url",return_value="https://cas.example.com/logout"), patch("management.api.identity.user_management.revoke_cas_session_by_session_id") as revoke:
+        with patch("management.api.identity.user_management.get_current_user_id",return_value=("u","t")), patch("management.api.identity.user_management.extract_session_id_from_authorization",return_value="sid"), patch("management.api.identity.user_management.build_logout_url",return_value="https://cas.example.com/logout"), patch("management.services.identity.local_session.revoke_cas_session_by_session_id") as revoke:
             response=client.post("/user/logout",headers={"Authorization":"Bearer valid"})
             assert response.status_code==200
             assert response.json()["data"]["cas_logout_url"]=="https://cas.example.com/logout"

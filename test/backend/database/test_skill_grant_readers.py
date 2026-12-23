@@ -11,14 +11,14 @@ from contextlib import nullcontext
 import pytest
 from sqlalchemy.dialects import postgresql
 
-import permissions.rbac as rbac
+import permission.authorization.rbac as rbac
 from contracts.errors.exceptions import ResourceBindingError, WorkbenchError
 from infrastructure.rdb import creator_access
 from infrastructure.rdb import nl2agent_binding_records as catalog_records
 from infrastructure.rdb.skill_execution_records import SkillInfo
 from management.services.agent import workbench
 from management.services.skill import access as binding
-from permissions.grants import GrantAction
+from permission.authorization.grants import GrantAction
 from test.common.skill_grants import SkillGrants
 
 TENANT = "a"

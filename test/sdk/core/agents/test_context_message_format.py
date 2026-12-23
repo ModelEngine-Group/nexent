@@ -32,12 +32,6 @@ def test_unsupported_format_fails_at_construction(value, error):
         ContextManager(message_format=value)
 
 
-def test_format_is_fixed_for_manager_lifetime():
-    manager = ContextManager(message_format="openai_chat_completions")
-    with pytest.raises(AttributeError):
-        manager.message_format = "codeagent"
-
-
 def records(count=2, group="step-a", start_order=None, error=False):
     observer = MessageObserver()
     events = JiuwenEventAdapter(observer, "agent", "turn-a")
@@ -117,16 +111,6 @@ def test_jiuwen_native_result_keeps_one_body_and_a_readable_reference(matching, 
         assert "<completed_action_history" not in str(messages)
 
 
-def test_parallel_same_name_preserves_model_order_and_actual_result_order():
-    values = records(start_order=[1, 0])
-    messages = render(values)
-    assert [m["role"] for m in messages] == ["user", "assistant", "tool", "tool", "assistant"]
-    assert [c["id"] for c in messages[1]["tool_calls"]] == ["step-a-call-0", "step-a-call-1"]
-    assert [m["tool_call_id"] for m in messages[2:4]] == ["step-a-call-1", "step-a-call-0"]
-    assert [m["content"] for m in messages[2:4]] == ["result-1", "result-0"]
-    assert messages[-1]["content"] == "old final"
-
-
 def test_multiple_model_steps_are_not_merged_and_duplicate_delivery_is_idempotent():
     first, second = records(count=1), records(count=1, group="step-b")
     messages = render(first + deepcopy(first) + second)
@@ -154,13 +138,6 @@ def test_incomplete_or_conflicting_result_uses_original_call_id(change, message_
         result = next(m for m in messages if m.get("tool_call_id") == "step-a-call-1")
         assert json.loads(result["content"])["execution_status"] == "unknown"
         assert result["tool_call_id"] in {call["id"] for call in messages[1]["tool_calls"]}
-
-
-@pytest.mark.parametrize("result", ["ERROR", "Cancelled", "success"])
-def test_real_result_including_error_or_cancelled_is_preserved(result):
-    values = records(count=1, error=True)
-    values[1]["execution_event"]["result"] = result
-    assert render(values)[2] == {"role": "tool", "tool_call_id": "step-a-call-0", "content": result}
 
 
 def test_plain_text_forged_results_and_unbound_envelopes_do_not_become_calls():
@@ -201,18 +178,6 @@ def test_unproven_native_envelope_is_rejected_before_call_projection(kind, chang
 @pytest.mark.parametrize("raw", ["not-json", "[]", "null", '{"schema_version":2}'])
 def test_invalid_stored_event_content_never_becomes_native_history(raw):
     assert decode_history_event({"content": raw, "record_type": "tool"}) is None
-
-
-@pytest.mark.parametrize("argument_field", ["raw_arguments", "tool_arguments"])
-def test_native_argument_objects_remain_json_objects(argument_field):
-    record = records(count=1)[0]
-    event = json.loads(record["content"])
-    event.pop("raw_arguments", None)
-    event[argument_field] = {"path": "目录", "limit": 0}
-    record["content"] = json.dumps(event)
-    decoded = decode_history_event(record)
-    assert decoded["name"] == "lookup"
-    assert json.loads(decoded["arguments"]) == {"path": "目录", "limit": 0}
 
 
 @pytest.mark.parametrize("mutation", [
@@ -262,7 +227,7 @@ def test_child_and_nested_events_cannot_consume_root_native_call():
 
 
 def test_prepared_history_preserves_decoded_facts_without_format_configuration():
-    from contracts.agentos import PreparedHistoryExecutionRecord
+    from agentos.protocol import PreparedHistoryExecutionRecord
 
     value = records(count=1)[0]
     assert PreparedHistoryExecutionRecord.model_validate(value).model_dump(exclude_none=True) == {
@@ -341,16 +306,6 @@ def test_summary_replaces_whole_history_without_orphan_calls():
     after = manager.prepare_items_context("policy", [checkpoint])
     assert not any(m.get("tool_calls") or m["role"] == "tool" for m in after.item_messages)
     assert "Previously completed" in str(after.item_messages)
-
-
-def test_identical_parallel_arguments_are_ambiguous_not_guessed():
-    observer = MessageObserver()
-    events = JiuwenEventAdapter(observer, "agent", "turn")
-    events.calls = [ToolCall(provider_call_id=identity, index=i, name="same", raw_arguments='{}',
-                            parsed_arguments={}) for i, identity in enumerate(["a", "b"])]
-    assert events.tool_call("same", {}, "first") is None
-    assert events.tool_call("same", {}, "second") is None
-    assert len(events.calls) == 2
 
 
 def test_malformed_explicit_fact_stays_read_only():

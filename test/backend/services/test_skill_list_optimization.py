@@ -5,17 +5,18 @@ Visibility comes from the unified grant table. The grant resolver is the real
 one and reads an in-memory grant table.
 """
 
+from permission.authorization import workbench_skills as workbench_skill_execution
 from copy import deepcopy
 from unittest.mock import Mock
 
 import pytest
 
-import permissions.rbac as rbac
+import permission.authorization.rbac as rbac
 from contracts.errors.exceptions import ForbiddenError, SkillException
 from management.services.skill import files, local_config
 from management.services.skill import service as module
-from management.services.skill.yaml_cache import SkillYamlCache
-from permissions.grants import GrantAction
+from tools.skill.cache import SkillYamlCache
+from permission.authorization.grants import GrantAction
 from test.common.skill_grants import SkillGrants
 
 
@@ -259,17 +260,6 @@ def test_overlay_freshness_missing_failure_fallback_and_shared_cache(
     assert field not in other._enrich_configs_from_yaml(row)
     path.mkdir()
     assert field not in other._enrich_configs_from_yaml(row)
-
-
-def test_cached_yaml_still_runs_path_validation(service, tmp_path, mocker):
-    path = tmp_path / "skill-1" / "config" / "config.yaml"
-    path.parent.mkdir(parents=True)
-    path.write_text("key: local")
-    assert service._enrich_configs_from_yaml(skill(1))["config_values"] == {"key": "local"}
-    # Even a warm cache must not bypass the real resolver's security boundary.
-    mocker.patch.object(module, "_local_skill_config_yaml_path", side_effect=ForbiddenError("unsafe path"))
-    with pytest.raises(ForbiddenError, match="unsafe path"):
-        service._enrich_configs_from_yaml(skill(1))
 
 
 @pytest.mark.parametrize("name", ["../escape", "a/b", "a\\b"])

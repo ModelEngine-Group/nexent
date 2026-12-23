@@ -1,12 +1,15 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
+from management.db.conversation.repository import get_conversation_list_page
+from management.db.conversation import repository as conversation_repository
 import asyncio
 import json
 import logging
 
-from contracts.conversation import MessageSource
+from contracts.conversation.messages import MessageSource
+from agentos.knowledge.protocol import validate_knowledge_source_reference
 
-from management.services.agent.context import (
+from nexent.core.agents.prompt.user_context import (
     strip_current_time_prefix,
 )
 from datetime import datetime
@@ -17,32 +20,68 @@ from nexent.monitor import get_monitoring_manager, set_monitoring_context, set_m
 from contracts.constants.constants import LANGUAGE
 from contracts.constants.constants import MODEL_CONFIG_MAPPING
 from contracts.constants.constants import MESSAGE_ROLE, DEFAULT_EN_TITLE, DEFAULT_ZH_TITLE
-from contracts.agent import AgentRequest
-from contracts.conversation import (
+from contracts.agent.requests import AgentRequest
+from contracts.conversation.messages import (
     MESSAGE_ANNOTATIONS_UNIT_TYPE,
     MessageRequest,
     MessageUnit,
+    encode_history_cursor,
     normalize_message_annotations,
     parse_message_annotation_unit,
 )
 from contracts.errors.exceptions import AppException, ConversationNotFoundError, ValidationError
 from contracts.constants.constants import CHAT_MODE_VALUES
-from management.db.conversation.repository import branch_conversation, create_conversation, create_conversation_message, create_message_unit, create_source_image, create_source_search, delete_conversation, delete_conversations_batch, get_conversation, get_conversation_history, get_historical_context, get_latest_assistant_message_id, get_latest_user_message_id, get_message_id_by_index, get_source_images_by_conversation, get_source_images_by_message, get_source_searches_by_conversation, get_source_searches_by_message, persist_assistant_run_batch as persist_assistant_run_batch_db, rename_conversation, save_history_summary, update_conversation_agent_id, update_conversation_chat_mode, update_conversation_knowledge_scope, replace_conversation_workbench_config, replace_conversation_workbench_and_metadata, update_conversation_message_content, update_conversation_message_status, update_message_minio_files, update_message_opinion, update_message_unit_content, update_message_unit_status
+from management.db.conversation.repository import (
+    branch_conversation,
+    create_conversation,
+    create_conversation_message,
+    create_message_unit,
+    create_source_image,
+    create_source_search,
+    delete_conversation,
+    delete_conversations_batch,
+    get_conversation,
+    get_conversation_history,
+    get_historical_context,
+    get_latest_assistant_message_id,
+    get_latest_user_message_id,
+    get_message_id_by_index,
+    get_source_images_by_conversation,
+    get_source_images_by_message,
+    get_source_searches_by_conversation,
+    get_source_searches_by_message,
+    rename_conversation,
+    save_history_summary,
+    update_conversation_agent_id,
+    update_conversation_chat_mode,
+    update_conversation_knowledge_scope,
+    replace_conversation_workbench_config,
+    replace_conversation_workbench_and_metadata,
+    update_conversation_message_content,
+    update_conversation_message_status,
+    update_message_minio_files,
+    update_message_opinion,
+    update_message_unit_content,
+    update_message_unit_status,
+)
+from infrastructure.rdb.conversation_projection import (
+    persist_assistant_run_batch as persist_assistant_run_batch_db,
+)
 # Public read facade consumed by Agent subscriptions; these are intentional re-exports.
 from management.db.conversation.repository import (  # noqa: F401
     get_last_unit_for_message,
     get_latest_assistant_message,
 )
-from management.db.model.repository import get_model_by_model_id
-from contracts.agentos import ChatOptions
-from management.clients.model import invoke_chat_prompt
+from infrastructure.rdb.model_records import get_model_by_model_id
+from agentos.protocol import ChatOptions
+from management.services.model.runtime_api import invoke_chat_prompt
 from management.db.conversation.repository import append_conversation_user_message, resolve_conversation_retry_user
-from management.services.model.adapter import get_llm_adapter_from_config
 from management.services.configuration.tenant.settings import tenant_config_manager
 from nexent.core.agents.prompt.auxiliary import compose_auxiliary_prompt
-from management.services.model.text import remove_think_blocks
-from management.services.conversation.runtime_output import is_runtime_event, project_runtime_history
-from management.services.conversation.nexent_output import normalize_nexent_history
+from nexent.core.models.response_text import remove_think_blocks
+from nexent.core.agents.output.native_events import is_runtime_event
+from management.services.conversation.history_projection import normalize_nexent_history, project_runtime_history
+from infrastructure.workbench_credentials import public_workbench_config
 
 logger = logging.getLogger("conversation_management_service")
 monitoring_manager = get_monitoring_manager()
@@ -439,6 +478,7 @@ def branch_conversation_service(
     user_id: str,
     source_message_id: Optional[int] = None,
     answer_index: Optional[int] = None,
+    first_user_message_id: Optional[int] = None,
 ) -> Dict[str, Any]:
     """
     Branch a conversation into a new one up to and including the given turn
@@ -464,6 +504,8 @@ def branch_conversation_service(
             target["source_message_id"] = source_message_id
         if answer_index is not None:
             target["answer_index"] = answer_index
+        if first_user_message_id is not None:
+            target["first_user_message_id"] = first_user_message_id
         conversation_data = branch_conversation(
             conversation_id, turn_index, user_id=user_id, **target
         )
@@ -488,7 +530,7 @@ def update_conversation_workbench_config_service(
 ) -> Dict[str, Any]:
     """Validate and atomically replace a conversation Workbench declaration."""
 
-    from contracts.agent import WorkbenchSessionConfig
+    from contracts.agent.requests import WorkbenchSessionConfig
 
     normalized = WorkbenchSessionConfig.model_validate(config).model_dump(mode="json")
     return replace_conversation_workbench_config(
@@ -510,7 +552,7 @@ def update_conversation_workbench_and_metadata_service(
 ) -> Dict[str, Any]:
     """Validate Workbench config and commit it with runtime metadata atomically."""
 
-    from contracts.agent import WorkbenchSessionConfig
+    from contracts.agent.requests import WorkbenchSessionConfig
 
     normalized = WorkbenchSessionConfig.model_validate(config).model_dump(mode="json")
     return replace_conversation_workbench_and_metadata(
@@ -589,7 +631,7 @@ def _resolve_knowledge_scope_for_update(
     **kwargs,
 ):
     """Load the scope resolver lazily to avoid service import cycles."""
-    from contracts.knowledge import ConversationKnowledgeScopeRequest
+    from contracts.knowledge.scope import ConversationKnowledgeScopeRequest
     from management.services.knowledge_base.scope import resolve_knowledge_scope
 
     return resolve_knowledge_scope(
@@ -620,7 +662,7 @@ def update_conversation_knowledge_scope_service(
         from management.services.agent.workbench import assert_workbench_version
 
         assert_workbench_version(conversation, expected_workbench_config_version)
-        next_config = {**canonical, "knowledge_scope": knowledge_scope}
+        next_config = {**public_workbench_config(canonical), "knowledge_scope": knowledge_scope}
         updated = update_conversation_workbench_config_service(
             conversation_id=conversation_id,
             config=next_config,
@@ -840,7 +882,16 @@ def _build_streaming_message(message_records: List[Dict[str, Any]]) -> Optional[
     return None
 
 
-def get_conversation_history_service(conversation_id: int, user_id: str) -> List[Dict[str, Any]]:
+def get_conversation_history_service(
+    conversation_id: int,
+    user_id: str,
+    *,
+    turn_limit: int | None = None,
+    before_turn: int | None = None,
+    after_turn: int | None = None,
+    assistant_message_id: int | None = None,
+    around_message_id: int | None = None,
+) -> List[Dict[str, Any]]:
     """
     Get complete history of specified conversation
 
@@ -853,7 +904,16 @@ def get_conversation_history_service(conversation_id: int, user_id: str) -> List
     """
     try:
         # Get original conversation history data
-        history_data = get_conversation_history(conversation_id, user_id)
+        scope = {}
+        if turn_limit is not None:
+            scope.update(turn_limit=turn_limit, before_turn=before_turn)
+        if after_turn is not None:
+            scope["after_turn"] = after_turn
+        if assistant_message_id is not None:
+            scope["assistant_message_id"] = assistant_message_id
+        if around_message_id is not None:
+            scope["around_message_id"] = around_message_id
+        history_data = get_conversation_history(conversation_id, user_id, **scope)
 
         if not history_data:
             logging.debug(
@@ -886,6 +946,7 @@ def get_conversation_history_service(conversation_id: int, user_id: str) -> List
                            "tool_sign": record["tool_sign"], "score_details": {}}
 
             search_item["score_details"].update(record.get("aidp_source_reference") or {})
+            search_item.update(validate_knowledge_source_reference(record.get("knowledge_reference")) or {})
             if record.get("aidp_metadata") is not None:
                 search_item["score_details"]["metadata"] = record["aidp_metadata"]
 
@@ -961,7 +1022,7 @@ def get_conversation_history_service(conversation_id: int, user_id: str) -> List
                 config = history_data.get("workbench_config")
                 if (history_data.get("agent_system_key") == "nl2skill_main"
                         or isinstance(config, dict) and config.get("mode") == "skill_create"):
-                    from management.services.skill.stream_parser import project_skill_history_units
+                    from management.services.conversation.skill_history import project_skill_history_units
 
                     message_units = project_skill_history_units(message_units)
                 message_content, message_units, invalid_runtime_answer = project_runtime_history(
@@ -1121,10 +1182,23 @@ def get_conversation_history_service(conversation_id: int, user_id: str) -> List
             'message': messages
         }
 
+        if history_data.get("first_turn_pending"):
+            formatted_history["first_turn_pending"] = True
+
         # Add streaming_message if there's an in-progress assistant message
         streaming_message = _build_streaming_message(history_data['message_records'])
         if streaming_message:
             formatted_history['streaming_message'] = streaming_message
+        if around_message_id is not None or (turn_limit is not None and after_turn is None):
+            next_turn = history_data.get("next_before_turn")
+            formatted_history["next_cursor"] = (
+                encode_history_cursor(conversation_id, next_turn) if next_turn is not None else None
+            )
+        if around_message_id is not None or after_turn is not None:
+            next_turn = history_data.get("next_after_turn")
+            formatted_history["newer_cursor"] = (
+                encode_history_cursor(conversation_id, next_turn) if next_turn is not None else None
+            )
 
         return [formatted_history]
 
@@ -1209,6 +1283,7 @@ def get_sources_service(conversation_id: Optional[int], message_id: Optional[int
 
                 search_item["score_details"] = {}
                 search_item["score_details"].update(record.get("aidp_source_reference") or {})
+                search_item.update(validate_knowledge_source_reference(record.get("knowledge_reference")) or {})
                 if record.get("aidp_metadata") is not None:
                     search_item["score_details"]["metadata"] = record["aidp_metadata"]
                 if record["score_accuracy"] is not None:
@@ -1367,3 +1442,24 @@ def save_skill_files_to_conversation(
             conversation_id,
         )
         return False
+
+
+def list_conversation_questions(conversation_id, user_id, limit, before):
+    return conversation_repository.list_conversation_questions(conversation_id, user_id, limit, before)
+
+
+def get_conversation_question_preview(conversation_id, user_id, message_id):
+    return conversation_repository.get_conversation_question_preview(conversation_id, user_id, message_id)
+
+
+def conversation_history_page(user_id, today_start_ms, week_start_ms, limit, offset, conversation_type, cursor):
+    """Keep absent filters out of the legacy offset query and preserve the keyset cursor."""
+    return get_conversation_list_page(
+        user_id=user_id,
+        today_start_ms=today_start_ms,
+        week_start_ms=week_start_ms,
+        limit=limit,
+        offset=offset,
+        **({"conversation_type": conversation_type} if conversation_type is not None else {}),
+        **({"cursor": cursor} if cursor is not None else {}),
+    )

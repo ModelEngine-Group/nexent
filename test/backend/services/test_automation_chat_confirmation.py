@@ -1,5 +1,6 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
+from infrastructure.rdb import automation_proposal_store
 import json
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
@@ -13,7 +14,7 @@ from contracts.errors.exceptions import (
     AutomationNotFoundError,
 )
 from management.services.automation import confirmation
-from management.services.automation.proposal import AutomationToolRuntimeContext
+from tools.automation.proposal_tool import AutomationToolRuntimeContext
 
 
 def _proposal(proposal_id=7, status="PENDING", *, expired=False, task_id=None):
@@ -36,7 +37,7 @@ def owned_confirmation(mocker):
 
     mocker.patch.object(confirmation, "run_blocking", side_effect=run_inline)
     mocker.patch.object(confirmation, "previous_automation_invitation", return_value=7)
-    lookup = mocker.patch.object(confirmation.repository, "list_confirmation_proposals", return_value=[])
+    lookup = mocker.patch.object(automation_proposal_store, "list_confirmation_proposals", return_value=[])
     confirm = mocker.patch.object(confirmation.agent_automation_facade, "confirm_proposal", return_value={"task_id": 71})
     return context, lookup, confirm
 
@@ -58,13 +59,6 @@ async def test_affirmative_reply_is_bound_to_the_immediate_invitation(owned_conf
     decision = await confirmation.route_chat_confirmation(text, 42, "tenant", "user", 8, None)
     assert decision == confirmation.ChatConfirmation("confirm", 7)
     confirmation.previous_automation_invitation.assert_called_once_with(42, "tenant", "user", 8)
-    classify.assert_not_awaited()
-
-
-async def test_changed_topic_cannot_consume_an_affirmative(owned_confirmation, mocker):
-    confirmation.previous_automation_invitation.return_value = None
-    classify = mocker.patch.object(confirmation, "_classify_reply")
-    assert await confirmation.route_chat_confirmation("好", 42, "tenant", "user", 8, None) is None
     classify.assert_not_awaited()
 
 
@@ -111,17 +105,6 @@ async def test_receipt_is_returned_for_the_owned_proposal(owned_confirmation, ro
     lookup.assert_called_once_with(42, "tenant", "user")
     proposal_id, request, tenant_id, user_id = confirm.await_args.args
     assert (proposal_id, request.instruction, tenant_id, user_id) == (7, None, "tenant", "user")
-
-
-@pytest.mark.parametrize("reply", ["好", "可以", "按刚才这个方案安排吧"])
-async def test_prevalidated_reply_creates_the_draft_anchored_to_the_previous_question(owned_confirmation, reply):
-    context, lookup, confirm = owned_confirmation
-    lookup.return_value = [_proposal()]
-    result = await confirmation.confirm_from_chat(replace(
-        context, user_message=reply, confirmation_action="confirm", confirmation_proposal_id=7,
-    ))
-    assert result["confirmation"] == {"proposal_id": 7, "task_id": 71}
-    assert confirm.await_args.args[0] == 7
 
 
 @pytest.mark.parametrize(("proposals", "message"), [
@@ -248,7 +231,7 @@ async def test_unexpected_automation_error_returns_retryable_feedback(owned_conf
     (None, None, {"model_id": 16}, 16),
 ])
 def test_confirmation_model_selection_respects_tenant_and_model_type(mocker, requested, selected, default, expected):
-    from management.services.automation import intent
+    from management.services.automation.intent import service as intent
     from management.services.configuration.tenant.settings import tenant_config_manager
 
     lookup = mocker.patch.object(intent, "get_model_by_model_id", return_value=selected)

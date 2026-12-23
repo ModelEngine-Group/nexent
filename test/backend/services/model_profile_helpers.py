@@ -2,8 +2,8 @@
 
 """Synthetic standard model rows shared by focused model-storage regressions."""
 
-from configs.model_catalog_loader import resolve_reasoning_capability
-from management.services.model.outlet_migration import build_legacy_outlet_snapshot
+from contracts.model.catalog import resolve_reasoning_capability
+from management.services.model.outlet.migration import build_legacy_outlet_snapshot
 from nexent.core.model_service.profiles.outlet_storage import encode_resolved_model_profile
 from nexent.core.model_service.registry import model_service_references
 
@@ -28,7 +28,7 @@ def canonical_record(record):
 
 
 def stub_resolved_model_catalog(mocker, *rows):
-    from infrastructure import agent_snapshot_models as model_bindings
+    from tools.snapshot import models as model_bindings
     from runtime.model import parameters
 
     catalog = {(row["model_id"], row["tenant_id"]): row for row in rows}

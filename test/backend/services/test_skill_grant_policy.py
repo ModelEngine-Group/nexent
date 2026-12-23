@@ -10,13 +10,13 @@ from unittest.mock import Mock
 
 import pytest
 
-import permissions.rbac as rbac
+import permission.authorization.rbac as rbac
 from contracts.errors.exceptions import ForbiddenError, SkillException, ValidationError
 from management.services.skill import files, local_config
 from management.services.skill import permission as policy
 from management.services.skill import service as module
-from management.services.skill.yaml_cache import SkillYamlCache
-from permissions.grants import GrantAction
+from tools.skill.cache import SkillYamlCache
+from permission.authorization.grants import GrantAction
 from test.common.skill_grants import SkillGrants
 
 TENANT = "a"
@@ -394,6 +394,8 @@ class TestUpdateBoundary:
             user_id="editor",
             update=True,
             rewrite_name=False,
+            bundle_name=None,
+            existing_official_config=None,
         )
 
 

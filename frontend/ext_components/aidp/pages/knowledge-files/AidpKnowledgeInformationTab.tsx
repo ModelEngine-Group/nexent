@@ -2,6 +2,7 @@
 
 "use client";
 
+import { useDeployment } from "@/components/providers/deploymentProvider";
 import React, { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useConfirmModal } from "@/ext_components/aidp/shared/hooks/useConfirmModal";
@@ -134,6 +135,7 @@ const AidpKnowledgeInformationTab: React.FC<
   onEditPermissions,
   onRefreshDetail,
 }) => {
+  const { aidpPocMode } = useDeployment();
   const { t } = useTranslation();
   const { message } = App.useApp();
   const confirm = useConfirmModal();
@@ -195,7 +197,7 @@ const AidpKnowledgeInformationTab: React.FC<
       queryKey: ["aidp-models", "summary-llm", "KnowledgeBase"],
       queryFn: () => aidpKnowledgeService.listModels("", "KnowledgeBase"),
       staleTime: 5 * 60 * 1000,
-      enabled: canEdit || Boolean(detail.summary_model),
+      enabled: aidpPocMode && (canEdit || Boolean(detail.summary_model)),
     }
   );
   const summaryModelOptions = useMemo(() => {
@@ -572,6 +574,7 @@ const AidpKnowledgeInformationTab: React.FC<
           summaryModelLabel={summaryModelLabel}
           formatDateTime={formatDetailDateTime}
           onEditPermissions={onEditPermissions}
+          showPocSettings={aidpPocMode}
           onEditGuardrail={openGuardrail}
           onEditSetting={setSettingModal}
           onDisableGraph={disableGraph}

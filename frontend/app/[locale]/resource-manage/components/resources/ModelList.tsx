@@ -25,6 +25,12 @@ import { modelService } from "@/services/modelService";
 import { type ModelOption, type ModelType } from "@/types/modelConfig";
 import { MODEL_TYPES } from "@/const/modelConfig";
 import { useConfirmModal } from "@/hooks/useConfirmModal";
+import { useTablePageSize } from "@/hooks/useTablePageSize";
+import {
+  DEFAULT_PAGE_SIZE,
+  PAGE_SIZE_OPTIONS,
+  PAGE_SIZE_SELECT_PROPS,
+} from "@/lib/pagination";
 import { ModelAddDialog } from "../../../models/components/model/ModelAddDialog";
 import { ModelEditDialog } from "../../../models/components/model/ModelEditDialog";
 import ModelCapacityCoverageWidget from "./ModelCapacityCoverageWidget";
@@ -42,7 +48,7 @@ export default function ModelList({
   const { bareModelIds } = useCapacityCoverage();
 
   const [page, setPage] = useState(1);
-  const [pageSize, setPageSize] = useState(10);
+  const [pageSize, setPageSize] = useTablePageSize("resource-manage.models");
 
   const {
     models = [],
@@ -149,10 +155,14 @@ export default function ModelList({
     _sorter: SorterResult<ModelOption> | SorterResult<ModelOption>[]
   ) => {
     const newPage = pagination.current || 1;
-    const newPageSize = pagination.pageSize || 10;
-    setPage(newPage);
+    const newPageSize = pagination.pageSize || DEFAULT_PAGE_SIZE;
     if (newPageSize !== pageSize) {
+      // A new page size restarts from page 1 so the table never parks on a
+      // page that no longer exists.
       setPageSize(newPageSize);
+      setPage(1);
+    } else {
+      setPage(newPage);
     }
   };
 
@@ -399,6 +409,8 @@ export default function ModelList({
           current: page,
           pageSize: pageSize,
           total: total,
+          showSizeChanger: PAGE_SIZE_SELECT_PROPS,
+          pageSizeOptions: PAGE_SIZE_OPTIONS,
         }}
         onChange={handlePageChange}
         scroll={{ y: "calc(100vh - 580px)" }}

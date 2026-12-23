@@ -77,3 +77,56 @@ it.each(["ordinary", "resume", "nl2agent", "nl2skill"] as const)(
     );
   }
 );
+
+it.each([
+  { entrypoint: "workbench" as const },
+  { entrypoint: "workbench" as const, is_resume: true },
+  { runtime_mode: "nl2agent" as const },
+  { runtime_mode: "nl2agent" as const, is_resume: true },
+  { runtime_mode: "nl2skill" as const },
+])(
+  "disables planning for unsupported entry %j despite inherited true",
+  async (entry) => {
+    const fetch = vi
+      .fn()
+      .mockResolvedValue(
+        new Response("data: {}\n\n", {
+          status: 200,
+          headers: { "Content-Type": "text/event-stream" },
+        })
+      );
+    vi.stubGlobal("fetch", fetch);
+    await conversationService.runAgent({
+      query: "Ordinary",
+      history: [],
+      conversation_id: 42,
+      enable_plan: true,
+      ...entry,
+    });
+    expect(JSON.parse(fetch.mock.calls[0][1].body).enable_plan).toBe(false);
+  }
+);
+
+it.each([true, false, undefined])(
+  "preserves ordinary Agent explicit/default planning %j",
+  async (enable_plan) => {
+    const fetch = vi
+      .fn()
+      .mockResolvedValue(
+        new Response("data: {}\n\n", {
+          status: 200,
+          headers: { "Content-Type": "text/event-stream" },
+        })
+      );
+    vi.stubGlobal("fetch", fetch);
+    await conversationService.runAgent({
+      query: "Ordinary",
+      history: [],
+      conversation_id: 42,
+      enable_plan,
+    });
+    expect(JSON.parse(fetch.mock.calls[0][1].body).enable_plan).toBe(
+      enable_plan === true
+    );
+  }
+);

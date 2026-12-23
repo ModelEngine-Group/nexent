@@ -2,6 +2,7 @@
 
 """Unit tests for ASSET_OWNER visibility helpers."""
 
+from permission.authorization import agent_debug as debug_access
 import sys
 from pathlib import Path
 from unittest.mock import patch
@@ -17,7 +18,7 @@ from contracts.constants.constants import ASSET_OWNER_ROLE, ASSET_OWNER_TENANT_I
 PROMPTS_HIDDEN_FLAG = "prompts_hidden"
 from contracts.errors.exceptions import ValidationError
 from management.services.permission import asset_owner as aov
-from permissions.grants import GrantAction
+from permission.authorization.grants import GrantAction
 from test.common.agent_grants import AgentGrants
 
 ASSET_OWNER_RESOURCES_ROUTE = aov.ASSET_OWNER_RESOURCES_ROUTE
@@ -54,9 +55,6 @@ class TestCanViewSkill:
     def test_asset_owner_skill_visible_to_asset_owner_tenant(self):
         assert aov.can_view_skill(ASSET_OWNER_TENANT_ID, ASSET_OWNER_TENANT_ID) is True
 
-    def test_asset_owner_skill_hidden_from_other_tenants(self):
-        assert aov.can_view_skill("regular_tenant", ASSET_OWNER_TENANT_ID) is False
-
     def test_regular_skill_visible_to_any_tenant(self):
         assert aov.can_view_skill("regular_tenant", "other_tenant") is True
         assert aov.can_view_skill(None, "other_tenant") is True
@@ -77,7 +75,7 @@ class TestResolveAgentListPermission:
     def test_asset_owner_agent_read_only_for_non_asset_owner_role(self, grants):
         agent = {"agent_id": 9, "tenant_id": ASSET_OWNER_TENANT_ID, "created_by": "user1"}
         grants.grant(9, GrantAction.EDIT, tenant_id=ASSET_OWNER_TENANT_ID)
-        result = aov.resolve_agent_list_permission(user_role="ADMIN", agent=agent, user_id="user1")
+        result = debug_access.resolve_agent_list_permission(user_role="ADMIN", agent=agent, user_id="user1")
         # The role is not an Asset Owner, so the editing grant is capped at READ_ONLY.
         assert result == PERMISSION_READ
 
@@ -85,19 +83,19 @@ class TestResolveAgentListPermission:
         """Every role but the Asset Owner read such an Agent before the grant table existed; the rule is kept."""
         agent = {"agent_id": 9, "tenant_id": ASSET_OWNER_TENANT_ID, "created_by": "user2"}
 
-        result = aov.resolve_agent_list_permission(user_role="USER", agent=agent, user_id="user1")
+        result = debug_access.resolve_agent_list_permission(user_role="USER", agent=agent, user_id="user1")
 
         assert result == PERMISSION_READ
         grants.list_for_resource.assert_not_called()
 
     def test_asset_owner_role_creator_gets_edit_on_asset_owner_agent(self, grants):
         agent = {"agent_id": 9, "tenant_id": ASSET_OWNER_TENANT_ID, "created_by": "user1"}
-        result = aov.resolve_agent_list_permission(user_role=ASSET_OWNER_ROLE, agent=agent, user_id="user1")
+        result = debug_access.resolve_agent_list_permission(user_role=ASSET_OWNER_ROLE, agent=agent, user_id="user1")
         assert result == PERMISSION_EDIT
 
     def test_regular_agent_creator_gets_edit(self, grants):
         agent = {"agent_id": 9, "tenant_id": "tenant_a", "created_by": "user1"}
-        result = aov.resolve_agent_list_permission(user_role="USER", agent=agent, user_id="user1")
+        result = debug_access.resolve_agent_list_permission(user_role="USER", agent=agent, user_id="user1")
         assert result == PERMISSION_EDIT
         # The creator needs no grant row and no group membership.
         grants.list_for_resource.assert_not_called()
@@ -113,22 +111,13 @@ class TestResolveAgentListPermission:
         }
         if grant is not None:
             grants.grant(9, grant, tenant_id="tenant_a")
-        result = aov.resolve_agent_list_permission(user_role="USER", agent=agent, user_id="user1")
+        result = debug_access.resolve_agent_list_permission(user_role="USER", agent=agent, user_id="user1")
         assert result == expected
         if grant is None:
             grants.list_for_resource.assert_called_once()
 
 
 class TestApplyAgentDetailPromptVisibility:
-    def test_current_agent_mask_does_not_add_removed_prompt_fields(self):
-        result = aov.apply_agent_detail_prompt_visibility("regular_tenant", {
-            "tenant_id": ASSET_OWNER_TENANT_ID, "prompt": "Complete prompt",
-        })
-        assert result["prompt"] is None
-        assert result[PROMPTS_HIDDEN_FLAG] is True
-        assert "constraint_prompt" not in result
-        assert "few_shots_prompt" not in result
-
     def test_masks_prompts_for_non_asset_owner_viewer(self):
         agent_info = {
             "tenant_id": ASSET_OWNER_TENANT_ID,

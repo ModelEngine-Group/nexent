@@ -8,9 +8,9 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import sessionmaker
 
 from contracts.constants.constants import DEFAULT_ZH_TITLE
-from infrastructure.agentos_identity import ServicePrincipal
+from agentos.identity import ServicePrincipal
 from infrastructure.rdb import conversation_state
-from runtime.agentos import conversation_title
+from runtime.agentos.conversation import title as conversation_title
 
 
 ACTOR = ServicePrincipal("owner", "tenant")

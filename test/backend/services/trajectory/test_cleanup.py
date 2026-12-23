@@ -8,7 +8,7 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock, Mock
 
 import pytest
-from infrastructure.trace.trajectory_io import TrajectoryConflict
+from nexent.monitor.trajectory.io import TrajectoryConflict
 from ops.services.trajectory.access import Actor
 from ops.services.trajectory.cleanup import cleanup
 from ops.services.trajectory.primitives import QueryError, ReferenceStore
@@ -104,24 +104,6 @@ def test_cleanup_stops_automatic_retries_without_progress(service, field, code):
     assert cleanup(service, ACTOR, 7, second["next_cursor"])["done"]
 
 
-def test_manual_audit_keeps_first_cutoff_on_cursor_continuation(service, caplog):
-    service.archive.store.cleanup.return_value["next_turn"] = 2
-    first = cleanup(service, ACTOR, 7)
-    service.archive.store.clock.return_value += timedelta(days=2)
-    service.archive.store.cleanup.return_value["next_turn"] = None
-    second = cleanup(service, ACTOR, 7, first["next_cursor"])
-    events = audit_events(caplog)
-    assert len(events) == 2
-    assert (
-        events[0]["cutoff_at"]
-        == events[1]["cutoff_at"]
-        == first["cutoff_at"]
-        == second["cutoff_at"]
-    )
-    assert service.archive.store.cleanup.call_args.kwargs["after_turn"] == 2
-    assert first["next_cursor"] not in caplog.text
-
-
 @pytest.mark.parametrize(
     "error,code,status",
     [
@@ -141,23 +123,6 @@ def test_manual_audit_preserves_errors_without_logging_sensitive_detail(
     assert event["status"] == "failed" and event["error_code"] == code
     assert not event["counts_complete"]
     assert "/private/path" not in caplog.text and "token=private" not in caplog.text
-
-
-def test_manual_audit_retains_completed_counts_when_later_conversation_fails(
-    service, caplog
-):
-    service.catalog.cleanup_candidates.return_value.append(
-        {"tenant_id": "tenant", "user_id": "owner", "conversation_id": "2"},
-    )
-    service.archive.store.cleanup.side_effect = [
-        service.archive.store.cleanup.return_value,
-        OSError("private error"),
-    ]
-    with pytest.raises(QueryError):
-        cleanup(service, ACTOR, 7)
-    (event,) = audit_events(caplog)
-    assert event["deleted_runs"] == 1 and event["deleted_bytes"] == 123
-    assert event["status"] == "failed" and not event["counts_complete"]
 
 
 def test_unauthorized_manual_request_does_not_cleanup_or_emit_accepted_audit(

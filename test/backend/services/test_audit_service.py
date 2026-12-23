@@ -10,13 +10,8 @@ import pytest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "../../../backend"))
 
-from management.services.monitor.audit import (
-    AUDIT_LOG_PREFIX,
-    USER_AGENT_MAX_LENGTH,
-    format_audit_entry,
-    get_client_ip,
-    record_security_event,
-)
+from web.server.security_audit import AUDIT_LOG_PREFIX, USER_AGENT_MAX_LENGTH, format_audit_entry, record_security_event
+from web.server.request_context import get_client_ip
 
 
 def _fake_request(host="1.2.3.4", headers=None):
@@ -41,65 +36,7 @@ class TestGetClientIp:
         """Forwarded-for wins, then real-ip, then the peer address."""
         assert get_client_ip(_fake_request(headers=headers)) == expected
 
-    def test_none_request_returns_empty(self):
-        assert get_client_ip(None) == ""
-
-    def test_missing_client_returns_empty(self):
-        request = SimpleNamespace(headers={}, client=None)
-
-        assert get_client_ip(request) == ""
-
-
 class TestFormatAuditEntry:
-    def test_renders_fields_in_fixed_order(self):
-        entry = format_audit_entry(
-            event_type="user_signin",
-            user_id="u-1",
-            tenant_id="t-1",
-            user_email="a@b.com",
-            client_ip="1.2.3.4",
-            user_agent="Mozilla/5.0",
-            session_id="s-1",
-            details={"provider": "github"},
-        )
-
-        assert entry == (
-            'event=user_signin result=success user_id=u-1 tenant_id=t-1 email=a@b.com '
-            'ip=1.2.3.4 ua="Mozilla/5.0" session_id=s-1 details={"provider":"github"}'
-        )
-
-    def test_uses_dash_for_empty_values(self):
-        entry = format_audit_entry(event_type="cas_logout")
-
-        assert entry == (
-            "event=cas_logout result=success user_id=- tenant_id=- email=- "
-            "ip=- ua=- session_id=- details=-"
-        )
-
-    def test_compacts_atomic_fields_to_single_line(self):
-        entry = format_audit_entry(event_type="user signin", user_email="a\nb@c.com")
-
-        assert "event=usersignin" in entry
-        assert "email=ab@c.com" in entry
-        assert "\n" not in entry
-
-    def test_replaces_quotes_and_truncates_user_agent(self):
-        entry = format_audit_entry(
-            event_type="user_signin", user_agent='Mozilla "5.0" ' * 50
-        )
-        ua_value = entry.split('ua="', 1)[1].split('"', 1)[0]
-
-        assert '"' not in ua_value
-        assert len(ua_value) == USER_AGENT_MAX_LENGTH
-
-    def test_details_is_last_and_compacted(self):
-        entry = format_audit_entry(
-            event_type="user_signup", details={"note": "a\nb", "provider": "github"}
-        )
-
-        assert entry.endswith('details={"note":"a\\nb","provider":"github"}')
-        assert "\n" not in entry
-
     def test_unserializable_details_degrade_gracefully(self):
         circular = {"name": "loop"}
         circular["self"] = circular

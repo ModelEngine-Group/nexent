@@ -52,6 +52,7 @@ docker_compose_command=fake_compose
     prepare_core_service_deployment() { return 0; }
     stop_legacy_workbench_writers() { return 0; }
     publish_shared_workbench() { return 0; }
+    retire_renamed_management_service() { return 0; }
     retire_legacy_northbound_container() { return 0; }
 '''
     harness += '\n' + function.group(0) + '\nFAIL_COMPOSE="$5"\ndeploy_core_services\n'
@@ -145,7 +146,7 @@ deployment_render_helm_values "$3"
         assert len(spec['containers']) == 1
         container = spec['containers'][0]
         assert container['image'] == 'example.invalid/custom/ops:ops-check'
-        assert container['command'] == ['/opt/nexent/scripts/start-ops.sh', 'python', '-m', 'backend.http.ops_service']
+        assert container['command'] == ['/opt/nexent/scripts/start-ops.sh', 'python', '-m', 'ops.launcher']
         assert not container.get('envFrom')
         assert container['volumeMounts'] == [{'name': 'ops-logs', 'mountPath': '/mnt/nexent-data/logs'}]
         assert next(env for env in container['env'] if env['name'] == 'POD_NAME')['valueFrom']['fieldRef']['fieldPath'] == 'metadata.name'

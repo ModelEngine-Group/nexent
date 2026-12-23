@@ -8,7 +8,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from management.api.agent.agent import agent_config_router
+from management.api.agent.configuration import agent_config_router
 from contracts.errors.exceptions import AgentNotFoundError
 
 
@@ -31,11 +31,11 @@ def client():
 )
 def test_discovery_classifies_errors_without_disclosure(mocker, client, lookup, error, status):
     mocker.patch(
-        "management.api.agent.agent.get_current_user_id", return_value=("user-b", "tenant-b")
+        "management.api.agent.configuration.get_current_user_id", return_value=("user-b", "tenant-b")
     )
     if lookup == "detail":
         service = mocker.patch(
-            "management.api.agent.agent.get_agent_info_impl",
+            "management.api.agent.configuration.get_agent_info_impl",
             new_callable=AsyncMock,
             side_effect=error,
         )
@@ -44,7 +44,7 @@ def test_discovery_classifies_errors_without_disclosure(mocker, client, lookup, 
         )
         service.assert_awaited_once_with(42, "tenant-b", 0, "user-b", inventory_read=False)
     else:
-        service = mocker.patch("management.api.agent.agent.get_agent_by_name_impl", side_effect=error)
+        service = mocker.patch("management.api.agent.configuration.get_agent_by_name_impl", side_effect=error)
         response = client.get("/agent/by-name/missing")
         service.assert_called_once_with("missing", "tenant-b")
 

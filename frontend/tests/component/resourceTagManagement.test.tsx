@@ -154,6 +154,87 @@ vi.mock("@/services/tagManagementService", () => ({
   tagManagementApi: { getAssignments: vi.fn(), replaceAssignments: vi.fn() },
 }));
 
+// The backend generates "custom_" + uuid4().hex for UI-created definitions; this
+// real-shaped key contains both "2" and "e".
+const autoKeyedDefinition = {
+  definition_id: 21,
+  definition_key: "custom_06fc09d297c848b09c328ce8e3043733",
+  definition_name: "XTag",
+  selection_mode: "multi_select",
+  status: "active",
+  values: [
+    { value_id: 31, display_value: "Alpha", status: "active" },
+    { value_id: 32, display_value: "Beta", status: "active" },
+  ],
+} as TagDefinition;
+
+function renderPanelWith(definitions: TagDefinition[]) {
+  vi.mocked(tagManagementApi.getAssignments).mockResolvedValueOnce({
+    resource_type: "knowledge_document",
+    resource_id: "uploads/file.txt",
+    assignment_count: 0,
+    assignment_capacity: 100,
+    assignments: [],
+  });
+  return render(
+    <App>
+      <ResourceTagAssignmentModal
+        open
+        onClose={vi.fn()}
+        resourceType="knowledge_document"
+        resourceId="uploads/file.txt"
+        provider="local"
+        knowledgeBaseId="kb-index"
+        definitions={definitions}
+        canEdit
+        onSaved={vi.fn()}
+        panelHeading={{ title: "Document tags", description: "Tags" }}
+      />
+    </App>
+  );
+}
+
+it("does not surface a definition whose only assignment-search hit is its hex key", async () => {
+  vi.clearAllMocks();
+  const user = userEvent.setup();
+  renderPanelWith([autoKeyedDefinition]);
+  await screen.findByRole("button", { name: "XTag" });
+
+  const search = screen.getByRole("textbox", {
+    name: "tagManagement.groupedFilter.search",
+  });
+  // "2" occurs only inside the auto-generated hex key, which no tag UI renders.
+  await user.type(search, "2");
+
+  await waitFor(() =>
+    expect(
+      screen.queryByRole("button", { name: "XTag" })
+    ).not.toBeInTheDocument()
+  );
+});
+
+it("narrows the value list instead of matching an auto-generated key", async () => {
+  vi.clearAllMocks();
+  const user = userEvent.setup();
+  renderPanelWith([autoKeyedDefinition]);
+  await screen.findByRole("button", { name: "XTag" });
+
+  const search = screen.getByRole("textbox", {
+    name: "tagManagement.groupedFilter.search",
+  });
+  // "e" occurs inside the hex key and inside "Beta", but neither in the name
+  // nor in "Alpha": the row survives through Beta while the key hit must not
+  // keep the non-matching Alpha option visible.
+  await user.type(search, "e");
+
+  expect(
+    await screen.findByRole("checkbox", { name: "Beta" })
+  ).toBeInTheDocument();
+  expect(
+    screen.queryByRole("checkbox", { name: "Alpha" })
+  ).not.toBeInTheDocument();
+});
+
 it("confirms a draft tag selection locally before a resource exists", async () => {
   vi.clearAllMocks();
   const user = userEvent.setup();

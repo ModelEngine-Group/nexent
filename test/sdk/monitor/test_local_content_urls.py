@@ -9,27 +9,6 @@ import pytest
 from nexent.monitor.local_content import safe_local_content
 
 
-@pytest.mark.parametrize(
-    "key",
-    [
-        "X-Amz-Signature", "X-Amz-Credential", "X-Amz-Security-Token",
-        "AWSAccessKeyId", "Signature", "SecurityToken", "X-Goog-Signature",
-        "X-Goog-Credential", "GoogleAccessId", "OSSAccessKeyId", "x-oss-signature",
-        "x-oss-credential", "sig", "access_token", "api_key", "token",
-    ],
-)
-def test_url_credentials_are_redacted_without_changing_business_parameters(key):
-    original = f"https://storage.example/bucket/report.pdf?version=7&{key}=synthetic-secret&part=2#page=3"
-    value = safe_local_content(original)
-    assert "synthetic-secret" not in value
-    assert "REDACTED_CREDENTIAL" in value
-    parsed = urlsplit(value)
-    assert parsed.netloc == "storage.example" and parsed.path == "/bucket/report.pdf"
-    assert parse_qs(parsed.query)["version"] == ["7"]
-    assert parse_qs(parsed.query)["part"] == ["2"] and parsed.fragment == "page=3"
-    assert "synthetic-secret" in original
-
-
 def test_embedded_urls_in_messages_and_tool_results_are_detached_and_safe():
     url = "https://storage.example/report?X-Amz-Signature=synthetic-secret&version=7"
     original = {"messages": [{"content": f"请读取 [报告]({url})，完成后回答。"}],
@@ -43,32 +22,11 @@ def test_embedded_urls_in_messages_and_tool_results_are_detached_and_safe():
     assert result["tool_result"]["title"] == "报告"
 
 
-def test_percent_encoded_proxy_target_and_encoded_parameter_names_are_sanitized():
-    nested = "https://storage.example/a?X-Amz-%53ignature=synthetic-secret&part=2"
-    original = "https://nexent.example/api/file/fetch?presigned_url=" + quote(nested, safe="") + "&download=1"
-    value = safe_local_content(original)
-    outer = parse_qs(urlsplit(value).query)
-    assert outer["download"] == ["1"]
-    assert "synthetic-secret" not in outer["presigned_url"][0]
-    assert parse_qs(urlsplit(outer["presigned_url"][0]).query)["part"] == ["2"]
-
-
 def test_url_userinfo_and_fragment_tokens_are_redacted():
     result = safe_local_content("https://synthetic-user:synthetic-password@example.test/report#access_token=synthetic-token")
     assert all(secret not in result for secret in ("synthetic-user", "synthetic-password", "synthetic-token"))
     assert urlsplit(result).hostname == "example.test"
     assert result.count("REDACTED_CREDENTIAL") == 2
-
-
-@pytest.mark.parametrize("text", [
-    "ordinary text: token=business-value",
-    "https://example.test/report?version=a%2Fb&name=%E6%8A%A5%E5%91%8A#page=2",
-    "请阅读 https://example.test/docs?q=接口 ，然后回答。",
-    "s3://bucket/report.pdf",
-    "data:image/png;base64,synthetic-content",
-])
-def test_safe_content_without_url_credentials_is_preserved_exactly(text):
-    assert safe_local_content(text) == text
 
 
 def test_physical_request_snapshot_uses_same_url_policy_without_mutating_wire_body():

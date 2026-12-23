@@ -26,12 +26,12 @@ from sqlalchemy import create_engine, insert, select
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.schema import CreateSchema, DropSchema
 
-from backend.http.server.exception_handlers import register_exception_handlers
+from web.server.exception_handlers import register_exception_handlers
 from contracts.constants import environment
 from contracts.constants.constants import TENANT_ID
-from gateway.identity.downstream import IDENTITY_HEADER, sign_identity
-from gateway.identity.middleware import GatewayIdentityMiddleware
-from infrastructure.monitoring.contracts import LOCAL_MCP_NAME
+from permission.identity.downstream import IDENTITY_HEADER, sign_identity
+from permission.identity.middleware import GatewayIdentityMiddleware
+from contracts.monitoring.events import LOCAL_MCP_NAME
 from infrastructure.rdb.account_record import RolePermission, TenantGroupInfo, TenantGroupUser, UserAccount, UserTenant
 from infrastructure.rdb.agent_record import AgentInfo
 from infrastructure.rdb.base import SCHEMA, TableBase
@@ -43,22 +43,22 @@ from infrastructure.rdb.resource_grants import ResourceGrant
 from infrastructure.rdb.skill_execution_records import SkillInfo
 from infrastructure.rdb.tenant_config_record import TenantConfig
 from infrastructure.system_configuration import runtime as configuration
-from infrastructure.system_configuration.catalog import DEFAULT_CATALOG
+from contracts.system.settings_catalog import DEFAULT_CATALOG
 from infrastructure.system_configuration.models import SystemConfiguration
 from infrastructure.system_configuration.runtime import SystemConfigurationRuntime
-from management.api.agent import agent as agent_routes
+from management.api.agent import configuration as agent_routes
 from management.api.mcp import remote_mcp as mcp_routes
 from management.api.permission import grants as grant_routes
-from management.api.tool import tool_config as tool_routes
-from management.db.tag.models import ResourceTagAssignment, TagBucket, TagBucketResourceType, TagDefinition, TagValue
-from management.db.tool.models import ToolInfo, ToolInstance
+from management.api.tool import configuration as tool_routes
+from infrastructure.rdb.tag_records import ResourceTagAssignment, TagBucket, TagBucketResourceType, TagDefinition, TagValue
+from infrastructure.rdb.mcp_execution_records import ToolInfo, ToolInstance
 from management.services.mcp import health as mcp_health
 from management.services.mcp import registration as mcp_registration
 from management.services.mcp import service as mcp_service
 from management.services.mcp import tools as mcp_tools
 from management.services.tool import discovery as tool_discovery
-from permissions import grant_storage, rbac
-from permissions.grants import ResourceType
+from permission.authorization import grant_storage, rbac
+from permission.authorization.grants import ResourceType
 
 pytestmark = [pytest.mark.case_id("MCP-GRANT-D3-001"), pytest.mark.stage("D3")]
 

@@ -9,7 +9,7 @@ from contracts.errors.exceptions import AgentNotFoundError, McpNotFoundError, Sk
 from ext_components.aidp.consts.aidp_exceptions import AidpKbNotFoundError, AidpKbPermissionDeniedError
 from management.services.knowledge_base.permission import list_knowledge_grants
 from management.services.permission.group_grants import list_group_resource_grants
-from management.services.permission.identity.session import authenticate
+from permission.authentication.session import authenticate
 from management.services.permission.resource_grants import (
     list_agent_grants,
     list_aidp_knowledge_grants,
@@ -17,10 +17,10 @@ from management.services.permission.resource_grants import (
     list_model_grants,
     list_skill_grants,
 )
-from permissions.models import CurrentUser
-from permissions.grants import ResourceType, get_grant_config
-from permissions.tenant_scope import resolve_tenant_scope
-from permissions.rbac import has_permission
+from permission.authorization.models import CurrentUser
+from permission.authorization.grants import ResourceType, get_grant_config
+from permission.authorization.tenant_scope import resolve_tenant_scope
+from permission.authorization.rbac import has_permission
 
 router = APIRouter(prefix="/grant", tags=["resource grants"], dependencies=[Depends(authenticate)])
 

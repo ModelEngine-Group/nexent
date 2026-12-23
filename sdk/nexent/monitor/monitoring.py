@@ -39,7 +39,6 @@ import functools
 import inspect
 import json
 import logging
-import os
 import threading
 import time
 from collections import deque
@@ -49,6 +48,7 @@ from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, Iterator, List, Optional, TypeVar, cast
 
 from ..core.model_errors import model_error_diagnostics
+from .agent_core import recorded_core
 from .agent_version import agent_version_attributes
 from .first_token import stream_token_basis, valid_ttft
 from .local_content import local_capture_configured, local_capture_enabled
@@ -446,6 +446,7 @@ class MonitoringConfig:
         default_factory=lambda: list(DEFAULT_EXCLUDED_SPAN_NAMES)
     )
     capture_local_traces: bool = False
+    export_trajectory_content: bool = False
 
     def __post_init__(self):
         """Validate configuration and adjust based on OpenTelemetry availability."""
@@ -458,6 +459,7 @@ class MonitoringConfig:
         self.enable_telemetry = _as_bool(self.enable_telemetry)
         self.export_traces = _as_bool(self.export_traces, True)
         self.capture_local_traces = _as_bool(self.capture_local_traces, False)
+        self.export_trajectory_content = _as_bool(self.export_trajectory_content, False)
         if self.enable_telemetry and local_capture_configured(self) and self.local_span_processor is None:
             raise ValueError("Local monitoring requires an injected span processor")
         self.export_metrics = _as_bool(self.export_metrics, True) and self.provider != "local_file"
@@ -535,6 +537,16 @@ class MonitoringConfig:
         )
 
 
+def _agent_failure_message(span):
+    """Use only controlled diagnostics when a worker reports a business failure."""
+    attrs = getattr(span, "attributes", None) or {}
+    if (attrs.get("nexent.business_status") == "failed"
+            and attrs.get(OPENINFERENCE_SPAN_KIND) == OPENINFERENCE_SPAN_KIND_AGENT):
+        return (attrs.get("nexent.preparation.failure_reason")
+                or attrs.get("nexent.agent.failure_reason") or "Agent failed")
+    return None
+
+
 class MonitoringManager:
     """Singleton monitoring manager for the entire SDK."""
 
@@ -552,6 +564,7 @@ class MonitoringManager:
 
         self._config: Optional[MonitoringConfig] = None
         self._tracer_provider: Optional[Any] = None
+        self._remote_span_processor = None
         self._sampler: Optional[Any] = None
         self._meter_provider: Optional[Any] = None
         self._tracer: Optional[Any] = None
@@ -581,20 +594,39 @@ class MonitoringManager:
             f"protocol={config.otlp_protocol}"
         )
 
+        self._remote_span_processor = None
         if config.enable_telemetry:
             self._init_telemetry_otlp()
+            self._configure_trajectory_export(config)
 
     def configure_local_capture(self, config: MonitoringConfig) -> None:
         """Install local capture at startup on the same provider used by remote export."""
         if not self.is_enabled or self._sampler is None:
             self.configure(config)
             return
-        if local_capture_configured(self._config):
-            if self._config.local_span_processor is not config.local_span_processor:
-                raise ValueError("Local monitoring is already configured with a different span processor")
-        else:
+        attached = local_capture_configured(self._config)
+        if attached and self._config.local_span_processor is not config.local_span_processor:
+            raise ValueError("Local monitoring is already configured with a different span processor")
+        self._configure_trajectory_export(config)
+        if not attached:
             self._add_local_span_processor(config.local_span_processor)
         self._config = config
+
+    def _configure_trajectory_export(self, config: MonitoringConfig) -> None:
+        remote = self._remote_span_processor
+        if remote is None or not config.capture_local_traces:
+            return
+        enabled = (
+            config.export_trajectory_content and config.enable_telemetry
+            and config.export_traces and config.provider != "local_file"
+        )
+        if remote.exclude_trajectory_spans:
+            if not enabled:
+                raise ValueError("Changing an active trajectory export requires restarting monitoring")
+            return
+        if enabled:
+            config.local_span_processor.set_trajectory_export(config)
+            remote.exclude_trajectory_spans = True
 
     def _add_local_span_processor(self, processor) -> None:
         self._sampler.delegate = processor.wrap_sampler(self._sampler.delegate)
@@ -656,11 +688,13 @@ class MonitoringManager:
                     schedule_delay_millis=1000,  # 1 second
                     max_export_batch_size=512
                 )
-                self._tracer_provider.add_span_processor(MonitoringSpanProcessor(
+                remote = MonitoringSpanProcessor(
                     span_processor,
                     excluded_elasticsearch_operations=self._config.excluded_elasticsearch_operations,
                     excluded_span_names=self._config.excluded_span_names,
-                ))
+                )
+                self._tracer_provider.add_span_processor(remote)
+                self._remote_span_processor = remote
 
             metric_readers = []
             if self._config.export_metrics:
@@ -906,6 +940,9 @@ class MonitoringManager:
             plain_attrs.update(attributes)
 
         if span_kind == OPENINFERENCE_SPAN_KIND_AGENT:
+            core = recorded_core((agent_metadata.extra_metadata or {}).get("core_type"))
+            if core is not None:
+                plain_attrs["nexent.core_type"] = core
             plain_attrs.update(agent_version_attributes(
                 agent_metadata.agent_version_no, agent_metadata.agent_version_name,
             ))
@@ -968,11 +1005,14 @@ class MonitoringManager:
                             self.add_span_event(f"{operation_name}.started")
                             try:
                                 yield span
-                                self.add_span_event(f"{operation_name}.completed")
+                                if reason := _agent_failure_message(span):
+                                    self.add_span_event(f"{operation_name}.error", {"error.message": reason})
+                                else:
+                                    self.add_span_event(f"{operation_name}.completed")
                             except Exception as error:
                                 self.add_span_event(f"{operation_name}.error", {
                                     "error.type": type(error).__name__,
-                                    "error.message": str(error),
+                                    "error.message": _agent_failure_message(span) or str(error),
                                 })
                                 raise
                 finally:
@@ -1057,16 +1097,23 @@ class MonitoringManager:
             attributes=span_attrs,
             start_time=start_time,
             **({"end_on_exit": False} if run_timing is not None else {}),
+            **({"record_exception": False, "set_status_on_exception": False}
+               if span_kind == OPENINFERENCE_SPAN_KIND_AGENT else {}),
         ) as span:
             try:
                 yield span
             except Exception as e:
-                span.set_status(Status(StatusCode.ERROR, str(e)))
+                reason = _agent_failure_message(span) or str(e)
+                span.set_status(Status(StatusCode.ERROR, reason))
                 span.set_attribute("error.type", type(e).__name__)
-                span.set_attribute("error.message", str(e))
+                span.set_attribute("error.message", reason)
                 raise
             else:
-                span.set_status(Status(StatusCode.OK))
+                if reason := _agent_failure_message(span):
+                    span.set_status(Status(StatusCode.ERROR, reason))
+                    span.set_attribute("error.message", reason)
+                else:
+                    span.set_status(Status(StatusCode.OK))
             finally:
                 if run_timing is not None:
                     result = run_timing.finish()
@@ -1366,7 +1413,7 @@ class MonitoringManager:
             "keys": keys,
         }
 
-    def _trace_payload_attributes(self, prefix: str, value: Any) -> Dict[str, Any]:
+    def _trace_payload_attributes(self, prefix: str, value: Any, *, include_local: bool = True) -> Dict[str, Any]:
         summary = self._trace_payload_summary(value)
         attrs: Dict[str, Any] = {
             f"{prefix}.type": summary["type"],
@@ -1382,7 +1429,7 @@ class MonitoringManager:
                 summary["keys"],
                 ensure_ascii=False,
             )
-        if local_capture_configured(self._config):
+        if include_local and local_capture_configured(self._config):
             slot = "output" if prefix.endswith("output") else "input" if prefix.endswith("input") else None
             if slot:
                 from .local_content import safe_local_content
@@ -1392,6 +1439,22 @@ class MonitoringManager:
                 except (ValueError, TypeError, RecursionError):
                     attrs["nexent.trajectory.gap"] = True
                     attrs[f"nexent.availability.{slot}"] = "serialization_failed"
+        return attrs
+
+    def tool_preview_attributes(self, field: str, value: Any) -> Dict[str, Any]:
+        """Build bounded public attributes independently of private trajectory bodies."""
+        from .local_content import local_content_value
+
+        config = self._config
+        if not config or not config.export_traces or config.provider == "local_file":
+            return {}
+        prefix = f"agent.tool.{field}"
+        safe = local_content_value(value, redact_json_strings=True)
+        attrs = self._trace_payload_attributes(prefix, safe, include_local=False)
+        preview = attrs.get(f"{prefix}.preview", "")
+        attrs[prefix] = attrs[f"{field}.value"] = preview
+        if field == "input":
+            attrs["tool.parameters"] = preview
         return attrs
 
     def _trace_payload_preview(self, value: Any) -> str:
@@ -1573,6 +1636,7 @@ class MonitoringManager:
         agent_name: str,
         tool_input: Optional[Dict] = None,
         safe_diagnostics: bool = False,
+        safe_error_message: Optional[Callable[[Exception], str]] = None,
         **attributes: Any
     ) -> Iterator[Optional[Any]]:
         """
@@ -1583,6 +1647,8 @@ class MonitoringManager:
             tool_name: Name of the tool being called
             agent_name: Name of the agent making the call
             tool_input: Input parameters for the tool (will be JSON serialized)
+            safe_diagnostics: Suppress raw exception messages and stack traces.
+            safe_error_message: Optional trusted formatter for safe diagnostics.
             **attributes: Additional attributes to add to the span
         """
         if not self.is_enabled or not OPENTELEMETRY_AVAILABLE or not self._tracer:
@@ -1645,6 +1711,11 @@ class MonitoringManager:
                     raise
                 success = False
                 detail = type(e).__name__ if safe_diagnostics else str(e)
+                if safe_diagnostics and safe_error_message is not None and isinstance(e, Exception):
+                    try:
+                        detail = safe_error_message(e) or detail
+                    except Exception:
+                        logger.debug("Tool failure diagnostic unavailable")
                 span.set_status(Status(StatusCode.ERROR, detail))
                 span.set_attribute("error.type", type(e).__name__)
                 span.set_attribute("error.message", detail)

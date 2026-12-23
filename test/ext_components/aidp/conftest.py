@@ -154,7 +154,7 @@ def aidp_grant_db(monkeypatch, tmp_path):
     from infrastructure.rdb.account_record import TenantGroupInfo, TenantGroupUser, UserAccount, UserTenant
     from infrastructure.rdb.base import SCHEMA
     from infrastructure.rdb.resource_grants import ResourceGrant
-    from permissions import grant_storage, rbac
+    from permission.authorization import grant_storage, rbac
 
     engine = create_engine(
         f"sqlite:///{tmp_path / 'aidp-grant.db'}",

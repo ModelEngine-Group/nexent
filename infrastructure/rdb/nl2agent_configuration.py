@@ -7,8 +7,8 @@ from functools import partial
 from contracts.constants.constants import ASSET_OWNER_TENANT_ID
 from sqlalchemy import func, select
 
-from infrastructure.agent_debug_access import read_agent_grant_items, replace_agent_grant
-from infrastructure.nl2agent_configuration_fields import (
+from permission.authorization.agent_debug import read_agent_grant_items, replace_agent_grant
+from tools.nl2agent.configuration_fields import (
     ConfigurationError,
     prepare_direct_patch,
     permission_grant_items,

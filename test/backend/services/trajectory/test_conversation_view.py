@@ -5,7 +5,7 @@ from uuid import uuid4
 
 import pytest
 import test_collection as collection_fixtures
-from contracts.trajectory import RecordsQuery
+from contracts.system.trajectory import RecordsQuery
 from ops.services.trajectory.access import Actor
 from ops.services.trajectory.collection import records
 from ops.services.trajectory.primitives import QueryError
@@ -13,6 +13,21 @@ from ops.services.trajectory.primitives import QueryError
 service = collection_fixtures.service
 
 ACTOR = Actor("admin", "t", "OPS")
+
+
+@pytest.mark.parametrize("view", ["execution", "conversation"])
+def test_multiselect_uses_any_model_and_any_status_without_double_counting(service, view):
+    meta = service.archive.manifest.return_value
+    meta["runs"][0]["business_status"] = "failed"
+    selected = {"status": ["success", "cancelled"], "model": ["model", "missing"]}
+    result = records(service, ACTOR, selected, view=view)
+    assert result["total"] == (1 if view == "conversation" else 2)
+    assert result["summary"]["ttft"]["sample_count"] == (3 if view == "conversation" else 2)
+    if view == "conversation":
+        assert result["items"][0]["matching_execution_count"] == 3
+        assert result["items"][0]["duration_ms"] == 30
+        assert records(service, ACTOR, {"status": ["error", "cancelled"]}, view=view)["total"] == 0
+    assert records(service, ACTOR, {"model": ["mod", "other"]}, view=view)["total"] == 0
 
 
 def test_latest_cancelled_round_is_not_grouped_with_failed_rounds(service):

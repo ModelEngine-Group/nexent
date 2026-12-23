@@ -2,7 +2,7 @@
 
 import pytest
 
-from permissions.grants import (
+from permission.authorization.grants import (
     GrantAction,
     GrantRecord,
     GrantScope,

@@ -11,8 +11,8 @@ from infrastructure.rdb.orm import as_dict, filter_property
 from infrastructure.rdb.client import get_db_session
 from infrastructure.mcp_access import mcp_grant_summary, replace_mcp_grant, share_mcp_with_tenant
 from management.db.models import McpRecord
-from permissions import grant_storage
-from permissions.grants import ResourceType
+from permission.authorization import grant_storage
+from permission.authorization.grants import ResourceType
 
 logger = logging.getLogger("remote_mcp_db")
 

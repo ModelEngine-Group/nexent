@@ -32,6 +32,8 @@ from nexent.core.model_service.profiles.resolved_profile import ResolvedModelPro
 from nexent.core.model_service.resource_conversion import ResourceConverterRegistry
 from nexent.core.model_service.service import ModelServiceError
 from nexent.core.prompts import load_prompt
+from nexent.monitor.phase_capture import runtime_detail
+from nexent.monitor.tool_arguments import MAX_MISSING_FIELDS, TOOL_ARGUMENT_REJECTION_SPAN, rejection_phase
 
 
 logger = logging.getLogger(__name__)
@@ -56,7 +58,8 @@ class JiuwenServiceModel(Model):
     def __init__(self, service, profile, scope, *, prefix=(), run_id=None, deadline=None,
                  on_step=None, on_event=None, validate_input=None, prepare_messages=None,
                  on_error=None, on_recovery=None, delegation=None, artifact_output=False, clarification=None,
-                 verification_pending=None, full_generation_pending=None, prompt_language="en"):
+                 verification_pending=None, full_generation_pending=None, prompt_language="en",
+                 protocol_instruction=None):
         # Model's public invoke/stream seam is used without its provider-client constructor.
         self.service = service
         self.profile = ResolvedModelProfile.model_validate(profile.model_dump())
@@ -73,7 +76,8 @@ class JiuwenServiceModel(Model):
         self.prompt_language = prompt_language
         self.protocol_instruction = ""
         if self.text_protocol:
-            self.protocol_instruction = load_prompt(prompt_language, "cores/jiuwen/chat")["text"]
+            self.protocol_instruction = (load_prompt(prompt_language, "cores/jiuwen/chat")["text"]
+                                         if protocol_instruction is None else protocol_instruction)
         self.converter = ResourceConverterRegistry().resolve(self.profile.bindings.native_converter)
         self.prepare_messages = prepare_messages
         self._agent_context = None
@@ -103,6 +107,7 @@ class JiuwenServiceModel(Model):
             raise ModelServiceError(ModelError(category="MODEL_RUN_DEADLINE", scope="transport",
                 retryable=False, safe_message="Model deadline exceeded", request_id=self.run_id or "jiuwen"))
 
+    @runtime_detail("model.request.prepare")
     def _request(self, messages, tools, streaming, kwargs):
         self._check_cancelled()
         if self._delegation_failure is not None:
@@ -157,7 +162,12 @@ class JiuwenServiceModel(Model):
             "run_id=%s request_id=%s tool=%r call_index=%s rule=%s schema_path=%r missing_fields=%r",
             reason, self.run_id, request.request_id, call.name, call.index, rule, schema_path, missing_fields,
         )
-        self._fail(request, "INVALID_TOOL_ARGUMENTS", reason=reason)
+        # The provider response is complete. Record this rejection separately from the HTTP attempt.
+        with rejection_phase(
+            request.request_id, reason, call.name, missing_fields,
+            span_name=TOOL_ARGUMENT_REJECTION_SPAN, call_index=call.index,
+        ):
+            self._fail(request, "INVALID_TOOL_ARGUMENTS", reason=reason)
 
     def _completion(self, message, request, definitions):
         self._check_cancelled()
@@ -194,7 +204,8 @@ class JiuwenServiceModel(Model):
                 }.get(error.validator, "arguments_schema_mismatch")
                 missing = ()
                 if error.validator == "required" and isinstance(error.instance, dict):
-                    missing = tuple(key for key in error.validator_value if key not in error.instance)[:5]
+                    missing = tuple(key for key in error.validator_value if key not in error.instance)
+                    missing = missing[:MAX_MISSING_FIELDS]
                 self._reject_arguments(
                     request, call, reason, rule=error.validator,
                     schema_path=tuple(error.absolute_schema_path)[:12], missing_fields=missing,

@@ -6,8 +6,8 @@ from collections import deque
 from contracts.constants.constants import ASSET_OWNER_TENANT_ID
 from sqlalchemy import func, select, text
 
-from infrastructure.agent_debug_access import resolve_agent_grants
-from infrastructure.nl2agent_configuration_fields import ConfigurationError
+from permission.authorization.agent_debug import resolve_agent_grants
+from tools.nl2agent.configuration_fields import ConfigurationError
 from infrastructure.rdb.agent_record import AgentInfo, AgentRelation
 from infrastructure.rdb.orm import as_dict
 
@@ -97,10 +97,11 @@ def save_creator_collaborators(session, tenant_id, user_id, agent_id, role, patc
     removals = set(patch.get("remove", []))
     if (not additions and not removals) or len(additions) != len(patch.get("add", [])) or additions.keys() & removals:
         raise ConfigurationError("invalid_collaborators")
-    visible = {row.agent_id: row.current_version_no
-               for row in _visible_candidates(session, tenant_id, user_id, agent_id, role)}
-    if not additions.keys() <= visible.keys():
-        raise ConfigurationError("invalid_collaborators")
+    if additions:
+        visible = {row.agent_id: row.current_version_no
+                   for row in _visible_candidates(session, tenant_id, user_id, agent_id, role)}
+        if not additions.keys() <= visible.keys():
+            raise ConfigurationError("invalid_collaborators")
 
     rows = _relations(session, tenant_id, agent_id)
     current = {row.selected_agent_id: row.selected_agent_version_no for row in rows}

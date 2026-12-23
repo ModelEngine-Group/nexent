@@ -157,6 +157,7 @@ export interface CommunityMcpCard {
   pendingVersion?: string;
   groupIds?: string;
   ingroupPermission?: "EDIT" | "READ_ONLY" | "PRIVATE";
+  canTakeDown?: boolean;
   sharedFields?: Record<string, boolean>;
   authorizationToken?: string;
   customHeaders?: Record<string, string>;

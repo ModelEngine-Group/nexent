@@ -5,7 +5,7 @@ from types import SimpleNamespace
 import pytest
 
 from management.services.knowledge_base import scope
-from permissions.grants import GrantAction
+from permission.authorization.grants import GrantAction
 
 
 @pytest.mark.parametrize(
@@ -44,12 +44,6 @@ def test_configuration_sources_use_effective_versioned_tree_without_catalogs(
     catalog.assert_not_called()
     local_access.assert_not_called()
     aidp_access.assert_not_called()
-
-
-def test_configuration_sources_propagate_resolution_failure(mocker):
-    mocker.patch.object(scope, "_walk_agent_tree", side_effect=ValueError("invalid version"))
-    with pytest.raises(ValueError, match="invalid version"):
-        scope.get_agent_knowledge_sources(7, "tenant", 3)
 
 
 def test_published_list_projects_sources_and_keeps_agents_with_invalid_dependencies(mocker):

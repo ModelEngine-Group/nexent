@@ -2,22 +2,41 @@
 
 from typing import Any, Dict, List, Optional
 
-from contracts.agent import AgentRepositorySnapshot
-from contracts.authentication import AuthenticatedIdentity
+from contracts.agent.requests import AgentRepositorySnapshot
+from contracts.access.authentication import AuthenticatedIdentity
 from contracts.constants.constants import LANGUAGE, STATUS_SHARED, SYSTEM_TENANT_ID
+from contracts.constants.environment import ENABLE_CROSS_TENANT_RESOURCE_REPOSITORY
 from contracts.errors.exceptions import UnauthorizedError
-from contracts.knowledge import KnowledgeBaseResolution
-from contracts.skill import SkillResolution
+from contracts.knowledge.scope import KnowledgeBaseResolution
+from contracts.agent.skill import SkillResolution
 from management.db.agent.repository import delete_agent_by_id
 from management.db.agent.catalog import get_agent_repository_by_id, increment_agent_repository_downloads, list_agent_repository_summaries, soft_delete_agent_repository_record
-from management.services.agent.service import (
-    import_agent_impl,
-    import_agent_with_skills_impl,
-)
+from management.services.agent.transfer import import_agent_impl, import_agent_with_skills_impl
 from management.services.repository.agent.common import (
     logger,
 )
 from management.services.repository.precheck import build_repository_import_precheck
+
+
+def _get_importable_agent_repository(
+    agent_repository_id: int,
+    tenant_id: str,
+) -> Dict[str, Any]:
+    """Load a repository listing only when it is visible and shared."""
+    record = get_agent_repository_by_id(
+        agent_repository_id,
+        None if ENABLE_CROSS_TENANT_RESOURCE_REPOSITORY else tenant_id,
+    )
+    if not record and not ENABLE_CROSS_TENANT_RESOURCE_REPOSITORY:
+        record = get_agent_repository_by_id(
+            agent_repository_id,
+            SYSTEM_TENANT_ID,
+        )
+    if not record:
+        raise ValueError("Repository listing not found")
+    if record.get("status") != STATUS_SHARED:
+        raise ValueError("Repository listing is not available for import")
+    return record
 
 
 def check_repository_import_precheck_impl(
@@ -27,19 +46,7 @@ def check_repository_import_precheck_impl(
     language: str = LANGUAGE["ZH"],
 ) -> Dict[str, Any]:
     """Check whether the current tenant can import a shared repository listing."""
-    record = get_agent_repository_by_id(
-        agent_repository_id,
-        tenant_id,
-    )
-    if not record:
-        record = get_agent_repository_by_id(
-            agent_repository_id,
-            SYSTEM_TENANT_ID,
-        )
-    if not record:
-        raise ValueError("Repository listing not found")
-    if record.get("status") != STATUS_SHARED:
-        raise ValueError("Repository listing is not available for import")
+    record = _get_importable_agent_repository(agent_repository_id, tenant_id)
 
     if record.get("publisher_tenant_id") == SYSTEM_TENANT_ID:
         # Re-read the mounted bundle so the precheck sees the same Skill,
@@ -100,20 +107,10 @@ async def import_agent_from_repository_impl(
     *,
     language: str = LANGUAGE["ZH"],
 ) -> Dict[int, int] | Dict[str, int]:
-    """Import an agent tree using the identity resolved by the HTTP boundary."""
+    """Import an agent tree from a marketplace repository listing into the current tenant."""
     if not user_id:
         raise UnauthorizedError("Authenticated user is required for repository import")
-    record = get_agent_repository_by_id(
-        agent_repository_id,
-        tenant_id,
-    )
-    if not record:
-        record = get_agent_repository_by_id(
-            agent_repository_id,
-            SYSTEM_TENANT_ID,
-        )
-    if not record:
-        raise ValueError("Repository listing not found")
+    record = _get_importable_agent_repository(agent_repository_id, tenant_id)
 
     # Official listings are templates backed by a mounted bundle. Their
     # knowledge bases, skills and MCP servers must be prepared in the target

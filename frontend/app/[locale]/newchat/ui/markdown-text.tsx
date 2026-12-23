@@ -2,6 +2,7 @@
 
 "use client";
 
+import { knowledgeImageRequest } from "@/lib/knowledgeReference";
 import { getAidpImageMarkerKey, getSourceLabel } from "@/lib/source";
 
 import "@assistant-ui/react-markdown/styles/dot.css";
@@ -13,8 +14,8 @@ import {
   unstable_memoizeMarkdownComponents as memoizeMarkdownComponents,
   useIsMarkdownCodeBlock,
 } from "@assistant-ui/react-markdown";
-import { useAuiState } from "@assistant-ui/react";
-import { type FC, memo, useEffect, useMemo, useState } from "react";
+import { type CompleteAttachment, useAuiState } from "@assistant-ui/react";
+import { createContext, type FC, memo, useContext, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { CheckIcon, CopyIcon } from "lucide-react";
 import { defaultUrlTransform, type UrlTransform } from "react-markdown";
@@ -45,6 +46,11 @@ import {
 } from "./message-sources";
 import { getCitationKey, getCitationLabel } from "./sources-panel";
 import { searchImagesRegistry } from "../adapter/remote-chat-model-adapter";
+import { resolveArtifactDownload } from "../utils/artifact-download";
+
+export const MessageFilesContext = createContext<
+  readonly CompleteAttachment[] | undefined
+>(undefined);
 
 const markdownUrlTransform: UrlTransform = (url) => {
   // React Markdown rejects non-web protocols by default. s3:// is Nexent's
@@ -357,14 +363,18 @@ const VerifiedMarkdownImage: FC<React.ComponentProps<"img">> = ({
         : undefined);
     if (!image) return null;
     return (
-      <figure className="my-4 overflow-hidden rounded-xl border bg-muted/20">
+      <span
+        role="figure"
+        className="my-4 block overflow-hidden rounded-xl border bg-muted/20"
+      >
         <AuthenticatedImage
           src={image.url}
+          knowledgeReference={knowledgeImageRequest(image)}
           alt={alt || image.title}
           className="max-h-[32rem] w-full cursor-zoom-in object-contain"
           preview
         />
-      </figure>
+      </span>
     );
   }
 
@@ -381,7 +391,10 @@ const VerifiedMarkdownImage: FC<React.ComponentProps<"img">> = ({
     (imageSrc && isLocalStorageObjectUrl(imageSrc) ? imageSrc : undefined);
   if (verifiedImageUrl) {
     return (
-      <figure className="my-4 overflow-hidden rounded-xl border bg-muted/20">
+      <span
+        role="figure"
+        className="my-4 block overflow-hidden rounded-xl border bg-muted/20"
+      >
         <AuthenticatedImage
           src={verifiedImageUrl}
           alt={alt || trustedImage?.title}
@@ -389,7 +402,7 @@ const VerifiedMarkdownImage: FC<React.ComponentProps<"img">> = ({
           preview
           proxy={Boolean(trustedImage)}
         />
-      </figure>
+      </span>
     );
   }
 
@@ -405,7 +418,12 @@ const PermanentFileLink: FC<React.ComponentProps<"a">> = ({
   className,
   ...props
 }) => {
-  const resolvedHref = getLocalFileDownloadUrl(href) || href;
+  const files = useContext(MessageFilesContext);
+  const label = typeof props.children === "string" ? props.children.trim() : undefined;
+  const resolvedHref =
+    resolveArtifactDownload(href, label, files) ||
+    getLocalFileDownloadUrl(href) ||
+    href;
   return (
     <a
       href={resolvedHref}

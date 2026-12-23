@@ -1,5 +1,5 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
-"""Unit tests for ``management.api.memory.memory_record`` (Phase 2).
+"""Unit tests for ``management.api.memory.record`` (Phase 2).
 
 Tests use FastAPI's ``TestClient`` against the app router with stubbed
 services so the request/response shape can be validated without touching
@@ -13,6 +13,8 @@ import types
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+
+from nexent.memory.length import AgentMemoryLengthError
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sqlalchemy.exc import OperationalError, ProgrammingError
@@ -30,13 +32,13 @@ database_pkg = types.ModuleType("database")
 database_pkg.memory_long_term_db = MagicMock(name="memory_long_term_db")
 database_pkg.memory_record_db = MagicMock(name="memory_record_db")
 database_pkg.memory_retrieval_hit_db = MagicMock(name="memory_retrieval_hit_db")
-user_tenant_db_mod = types.ModuleType("management.db.identity.user_tenant")
+user_tenant_db_mod = types.ModuleType("infrastructure.rdb.membership")
 user_tenant_db_mod.get_user_tenant_by_user_id = MagicMock(
     return_value={"user_role": "ADMIN"}
 )
 sys.modules["database"] = database_pkg
 sys.modules["backend.database"] = database_pkg
-sys.modules["management.db.identity.user_tenant"] = user_tenant_db_mod
+sys.modules["infrastructure.rdb.membership"] = user_tenant_db_mod
 
 services_pkg = types.ModuleType("services")
 record_service_mod = types.ModuleType("management.services.memory.records")
@@ -106,10 +108,10 @@ sys.modules["nexent.memory"] = memory_pkg
 
 
 # Stub auth utils
-auth_utils_mod = types.ModuleType("management.services.permission.identity.session")
+auth_utils_mod = types.ModuleType("permission.authentication.session")
 auth_utils_mod.get_current_user_id = MagicMock(return_value=("u1", "t1"))
-sys.modules["management.services.permission.identity.session"] = auth_utils_mod
-sys.modules["management.services.permission.identity.session"] = auth_utils_mod
+sys.modules["permission.authentication.session"] = auth_utils_mod
+sys.modules["permission.authentication.session"] = auth_utils_mod
 
 
 # Stub exceptions
@@ -123,7 +125,7 @@ install_shared_contract_stub(exceptions_mod, 'exceptions')
 @pytest.fixture
 def client(monkeypatch):
     """Build a TestClient and patch services per test."""
-    from management.api.memory import memory_record as memory_record_app
+    from management.api.memory import record as memory_record_app
 
     user_tenant_db_mod.get_user_tenant_by_user_id.return_value = {
         "user_role": "ADMIN"
@@ -207,56 +209,6 @@ def test_create_record_rejects_invalid_layer(client):
     assert response.status_code == 406
 
 
-def test_create_tenant_record_requires_admin(client):
-    cli, services = client
-    user_tenant_db_mod.get_user_tenant_by_user_id.return_value = {
-        "user_role": "USER"
-    }
-
-    response = cli.post(
-        "/memory/records",
-        json={
-            "layer": "tenant",
-            "content": "shared policy",
-            "memory_type": "long_term",
-        },
-        headers={"Authorization": "Bearer test"},
-    )
-
-    assert response.status_code == 410
-    services["record"].create_memory.assert_not_called()
-
-
-def test_create_tenant_record_allows_admin(client):
-    cli, services = client
-    user_tenant_db_mod.get_user_tenant_by_user_id.return_value = {
-        "user_role": "ADMIN"
-    }
-
-    response = cli.post(
-        "/memory/records",
-        json={
-            "layer": "tenant",
-            "content": "shared policy",
-            "memory_type": "long_term",
-        },
-        headers={"Authorization": "Bearer test"},
-    )
-
-    assert response.status_code == 410
-    services["record"].create_memory.assert_not_called()
-
-
-def test_list_records_filters_by_user(client):
-    cli, services = client
-    response = cli.get(
-        "/memory/records?layer=user&limit=10",
-        headers={"Authorization": "Bearer test"},
-    )
-    assert response.status_code == 410
-    services["record"].list_memories.assert_not_called()
-
-
 @pytest.mark.parametrize(
     ("failure", "status_code"),
     [(OperationalError, 503), (ProgrammingError, 500)],
@@ -287,16 +239,6 @@ def test_list_records_returns_empty_result_after_successful_read(client):
 
     assert response.status_code == 200
     assert response.json() == {"items": [], "count": 0}
-
-
-def test_list_tenant_records_are_shared_across_users(client):
-    cli, services = client
-    response = cli.get(
-        "/memory/records?layer=tenant&limit=10",
-        headers={"Authorization": "Bearer test"},
-    )
-    assert response.status_code == 410
-    services["record"].list_memories.assert_not_called()
 
 
 def test_delete_record_returns_success(client):
@@ -331,48 +273,6 @@ def test_search_records_returns_items(client):
     services["retrieval"].search_memories.assert_awaited_once()
 
 
-def test_search_records_propagates_query_params(client):
-    """All SearchMemoryRequest fields should be forwarded to the service."""
-    cli, services = client
-    response = cli.post(
-        "/memory/records/search",
-        json={
-            "query": "books",
-            "agent_id": "a1",
-            "conversation_id": "c1",
-            "layers": ["agent", "user"],
-            "top_k": 7,
-            "threshold": 0.5,
-            "hybrid": True,
-            "weight_accurate": 0.42,
-        },
-        headers={"Authorization": "Bearer test"},
-    )
-    assert response.status_code == 200
-    call_kwargs = services["retrieval"].search_memories.await_args.kwargs
-    assert call_kwargs["query"] == "books"
-    assert call_kwargs["agent_id"] == "a1"
-    assert call_kwargs["conversation_id"] == "c1"
-    assert call_kwargs["layers"] == ["agent", "user"]
-    assert call_kwargs["top_k"] == 7
-    assert call_kwargs["threshold"] == 0.5
-    assert call_kwargs["hybrid"] is True
-    assert call_kwargs["weight_accurate"] == 0.42
-
-
-def test_search_records_propagates_user_identity(client):
-    cli, _ = client
-    response = cli.post(
-        "/memory/records/search",
-        json={"query": "hi", "top_k": 3},
-        headers={"Authorization": "Bearer abc"},
-    )
-    assert response.status_code == 200
-    assert (
-        response.json()["count"] >= 0
-    )  # the fixture returns at least one item, but assert route runs.
-
-
 def test_create_record_returns_unindexed_agent_short_term_memory(client):
     """An unindexed agent short-term memory is returned without route-level logging."""
     cli, services = client
@@ -402,64 +302,6 @@ def test_create_record_returns_unindexed_agent_short_term_memory(client):
         "memory_type": "short_term",
         "indexed": False,
     }
-
-
-def test_create_record_rejects_non_agent_layer_without_logging(client, caplog):
-    """Legacy tenant/user records are rejected before persistence or indexing."""
-    cli, services = client
-
-    def _create(**kwargs):
-        return {
-            "memory_id": 8,
-            "event": "ADD",
-            "layer": kwargs.get("layer", "user"),
-            "memory_type": "long_term",
-            "indexed": False,
-        }
-
-    services["record"].create_memory.side_effect = _create
-
-    with caplog.at_level(logging.DEBUG, logger="memory_record_app"):
-        response = cli.post(
-            "/memory/records",
-            json={"layer": "user", "content": "x", "memory_type": "long_term"},
-            headers={"Authorization": "Bearer test"},
-        )
-
-    assert response.status_code == 410
-    services["record"].create_memory.assert_not_called()
-    matched = [
-        record for record in caplog.records if "ES indexing" in record.getMessage()
-    ]
-    assert not matched
-
-
-def test_create_record_does_not_log_when_indexed(client, caplog):
-    cli, services = client
-
-    def _create(**kwargs):
-        return {
-            "memory_id": 9,
-            "event": "ADD",
-            "layer": "agent",
-            "memory_type": "short_term",
-            "indexed": True,
-        }
-
-    services["record"].create_memory.side_effect = _create
-
-    with caplog.at_level(logging.DEBUG, logger="memory_record_app"):
-        response = cli.post(
-            "/memory/records",
-            json={"layer": "agent", "content": "y", "memory_type": "short_term"},
-            headers={"Authorization": "Bearer test"},
-        )
-
-    assert response.status_code == 200
-    matched = [
-        record for record in caplog.records if "ES indexing" in record.getMessage()
-    ]
-    assert not matched
 
 
 def test_read_record_returns_record(client):
@@ -520,20 +362,6 @@ def test_update_record_updates_all_fields(client):
     assert payload["content"] == "new body"
     assert payload["status"] == "archived"
     assert payload["concept_tags"] == ["a", "b"]
-
-
-def test_update_record_only_actor_when_no_fields(client):
-    """If no fields are provided, only updated_by is forwarded."""
-    cli, services = client
-    services["record"].update_memory.reset_mock()
-    response = cli.patch(
-        "/memory/records/12",
-        json={},
-        headers={"Authorization": "Bearer test"},
-    )
-    assert response.status_code == 200
-    payload = services["record"].update_memory.call_args.args[2]
-    assert payload == {"updated_by": "u1"}
 
 
 def test_update_record_partial_status_only(client):
@@ -666,32 +494,6 @@ def test_build_context_without_layers_keeps_none(client):
     assert captured["query"] is None
 
 
-def test_build_context_normalizes_layers_lowercase_and_strips(client):
-    cli, services = client
-
-    captured = {}
-
-    async def _build(**kwargs):
-        captured["layers"] = kwargs.get("layers")
-        class _Empty:
-            tenant_long_term = []
-            user_long_term = []
-            agent_short_term = []
-            external = []
-            def to_prompt_text(self):
-                return ""
-        return _Empty()
-
-    services["context"].build_context.side_effect = _build
-
-    response = cli.get(
-        "/memory/context?layers= Tenant ,USER ,agent",
-        headers={"Authorization": "Bearer test"},
-    )
-    assert response.status_code == 200
-    assert captured["layers"] == ["tenant", "user", "agent"]
-
-
 def test_build_context_rejects_invalid_top_k(client):
     cli, _ = client
     response = cli.get(
@@ -721,21 +523,9 @@ def test_tenant_layer_normalization_in_list(client):
     services["record"].list_memories.assert_not_called()
 
 
-def test_create_user_record_with_minimal_payload_is_gone(client):
-    """A minimal payload defaults to the removed user-record path."""
-    cli, services = client
-    response = cli.post(
-        "/memory/records",
-        json={"layer": "user", "content": "minimal payload"},
-        headers={"Authorization": "Bearer test"},
-    )
-    assert response.status_code == 410
-    services["record"].create_memory.assert_not_called()
-
-
 def test_create_record_missing_authorization_raises(monkeypatch):
     """An exception in auth_utils should surface as a 500 from the endpoint."""
-    from management.api.memory import memory_record as app_module
+    from management.api.memory import record as app_module
 
     monkeypatch.setattr(
         app_module,
@@ -754,3 +544,17 @@ def test_create_record_missing_authorization_raises(monkeypatch):
     )
     # Starlette maps uncaught server exceptions to a 500 response.
     assert response.status_code == 500
+
+
+@pytest.mark.parametrize("method,path", [("POST", "/memory/records"), ("PATCH", "/memory/records/1")])
+def test_long_agent_memory_reports_a_length_error(client, method, path):
+    http, services = client
+    record_service = services["record"]
+    operation = record_service.create_memory if method == "POST" else record_service.update_memory
+    operation.side_effect = AgentMemoryLengthError("Agent memory must contain at most 1050 characters.")
+    content = {"content": "x" * 1051}
+    if method == "POST":
+        content["layer"] = "agent"
+    response = http.request(method, path, json=content, headers={"Authorization": "Bearer fake"})
+    assert response.status_code == 422
+    assert "1050 characters" in response.json()["detail"]

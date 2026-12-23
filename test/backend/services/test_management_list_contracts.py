@@ -6,9 +6,9 @@ from datetime import datetime, timedelta
 
 import pytest
 
-from contracts.agent import AgentUnavailableReason as Reason
-from management.services.agent import management, read, versions
-from permissions.grants import GrantAction
+from contracts.agent.requests import AgentUnavailableReason as Reason
+from management.services.agent import catalog as management, read, versions
+from permission.authorization.grants import GrantAction
 from test.common.agent_grants import AgentGrants
 
 
@@ -151,6 +151,70 @@ def test_published_list_preserves_fallback_and_grant_based_visibility(mocker, so
     sources[2].assert_called_once_with({aid: 3 if aid == 1 else 1 for aid in expected_ids}, "a")
     sources[3].assert_called_once_with(expected_ids, "a")
     sources[4].assert_called_once()
+
+
+def test_collaborator_candidates_keep_eligible_child_agents_and_skip_knowledge(mocker, sources):
+    agents, _, full_snapshots, _, _, _ = sources
+    agents[0]["is_main_agent"] = False
+    agents[2]["model_ids"] = [2]
+    mocker.patch.object(versions, "get_user_tenant_by_user_id", return_value={"user_role": "USER"})
+    draft_candidates = mocker.patch.object(
+        versions, "query_published_discovery_candidates", return_value=deepcopy(agents),
+    )
+    knowledge = mocker.patch.object(versions, "_published_knowledge_sources")
+    snapshots = mocker.patch.object(
+        versions,
+        "query_published_discovery_snapshots",
+        side_effect=lambda selected, tenant, **kwargs: {
+            row["agent_id"]: deepcopy(row) for row in agents if row["agent_id"] in selected
+        },
+    )
+    assert versions._list_collaborator_candidates_sync(["a"], "reader") == [{
+        "agent_id": 1, "name": "duplicate", "display_name": "Duplicate", "description": "description",
+        "current_version_no": 3, "version_name": "Release three", "tags": [],
+    }]
+    snapshots.assert_called_once_with({1: 3, 2: 1, 3: 1}, "a", include_search_fields=True)
+    draft_candidates.assert_called_once_with("a")
+    full_snapshots.assert_not_called()
+    knowledge.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_collaborator_candidates_use_managed_read(mocker):
+    candidates = [{"agent_id": 7, "tags": ["team"]}]
+    managed_read = mocker.patch("management.utils.managed_read.run_management_read", return_value=candidates)
+
+    assert await versions.list_collaborator_candidates(["a", "b"], "reader") == candidates
+    managed_read.assert_awaited_once_with(
+        "agent-collaborator-candidates", versions._list_collaborator_candidates_sync, ["a", "b"], "reader",
+    )
+
+
+def test_collaborator_candidates_skip_tags_when_none_are_available(mocker):
+    entry = {"unavailable_reasons": [Reason.MODEL_DELETED]}
+    mocker.patch.object(versions, "_collect_published_agents", return_value=([entry], {}, {}))
+    project_tags = mocker.patch.object(versions, "project_authorized_resource_tags")
+
+    assert versions._list_collaborator_candidates_sync(["a"], "reader") == []
+    project_tags.assert_not_called()
+
+
+def test_collaborator_candidates_preserve_version_when_tags_fail(mocker):
+    raw = agent(7, name=None, description=None, version_name="Release one")
+    entry = {"raw_agent": raw, "unavailable_reasons": []}
+    mocker.patch.object(versions, "_collect_published_agents", return_value=([entry], {}, {}))
+    project_tags = mocker.patch.object(
+        versions, "project_authorized_resource_tags", side_effect=RuntimeError("tags unavailable"),
+    )
+
+    expected = {
+        "agent_id": 7, "name": "Agent 7", "display_name": "Agent 7", "description": "",
+        "current_version_no": 1, "version_name": "Release one",
+    }
+    assert versions._list_collaborator_candidates_sync(["a"], "reader") == [{**expected, "tags": []}]
+    project_tags.assert_called_once_with(
+        [expected], resource_type="agent", id_field="agent_id", default_tenant_id="a",
+    )
 
 
 def test_list_errors_remain_visible_and_preserve_service_mapping(mocker, sources):

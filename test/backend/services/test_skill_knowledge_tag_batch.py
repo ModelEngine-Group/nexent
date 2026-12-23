@@ -6,16 +6,16 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-import permissions.rbac as rbac
-from management.api.tag import tag_management as tag_management_app
+import permission.authorization.rbac as rbac
+from management.api.tag import management as tag_management_app
 from management.db.skill.repository import get_skills_for_tag_read
 from management.db.knowledge_base.repository import get_knowledge_records_for_tag_read
 from management.db.tag.repository import TagManagementDB
 from management.services.knowledge_base import permission
 from management.services.tag.library import TagManagementService
 from management.services.tag.resources import AuthenticatedCaller
-from permissions import dac
-from permissions.grants import GrantAction, GrantRecord, GrantScope
+from permission.authorization import dac
+from permission.authorization.grants import GrantAction, GrantRecord, GrantScope
 from test.common.skill_grants import SkillGrants
 
 

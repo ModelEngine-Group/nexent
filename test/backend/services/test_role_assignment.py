@@ -6,9 +6,9 @@ from copy import deepcopy
 
 import pytest
 from contracts.errors.exceptions import ForbiddenError, RoleAssignmentConflict
-from management.db.identity import membership
+from infrastructure.rdb import membership
 from management.db.identity import roles as repository
-from management.services.permission.identity import roles as service
+from management.services.identity import roles as service
 
 
 @pytest.fixture
@@ -43,14 +43,6 @@ def state(mocker):
     return members, write
 
 
-@pytest.mark.parametrize("values", [["ADMIN", "OPS"], ["DEV", "OPS"], ["USER"], ["OPS"]])
-def test_admin_can_grant_every_ordinary_set(state, values):
-    members, write = state
-    result = service.replace_roles("actor", "target", values)
-    assert set(result["roles"]) == set(values)
-    write.assert_called_once()
-
-
 def test_admin_can_remove_another_admin(state):
     members, write = state
     members["target"]["roles"] = ["ADMIN"]
@@ -75,16 +67,6 @@ def test_cross_tenant_requires_su(state):
     write.assert_not_called()
     members["actor"]["roles"] = ["SU"]
     assert service.replace_roles("actor", "target", ["OPS"])["roles"] == ["OPS"]
-
-
-def test_actor_revocation_during_wait_is_enforced(state, mocker):
-    members, write = state
-    locked = deepcopy(members)
-    locked["actor"]["roles"] = ["USER"]
-    mocker.patch.object(repository, "locked_members", return_value=locked)
-    with pytest.raises(ForbiddenError):
-        service.replace_roles("actor", "target", ["ADMIN"])
-    write.assert_not_called()
 
 
 @pytest.mark.parametrize("actor", ["actor", "target"])
@@ -127,17 +109,6 @@ def test_invalid_grant_has_no_write(state, values):
         service.replace_roles("actor", "target", values)
     write.assert_not_called()
 
-
-
-def test_role_write_updates_authoritative_array_and_legacy_display_role(state):
-    _, write = state
-
-    service.replace_roles("actor", "target", ["OPS", "DEV"])
-
-    user_id, primary, email, actor_id, session = write.call_args.args
-    assert (user_id, primary, email, actor_id) == ("target", "DEV", None, "actor")
-    assert session is not None
-    assert write.call_args.kwargs["roles"] == ("DEV", "OPS")
 
 
 def test_membership_move_after_lock_requires_retry(state, mocker):

@@ -20,7 +20,7 @@ acceptance_bindings:
     payload carries no grant by default
   AC-04:
   - UT-FE-AUTO-BA4BBC902BC06BE6 > missing VLM cannot submit a fabricated model
-  - UT-FE-AUTO-BA4BBC902BC06BE6 > create business error is translated and does not
+  - UT-FE-AUTO-BA4BBC902BC06BE6 > create business error preserves the message and does not
     navigate
   - UT-FE-AUTO-BA4BBC902BC06BE6 > models fetch failure blocks creation with its business
     error

@@ -4,7 +4,8 @@ import math
 
 import pytest
 
-from infrastructure import nl2agent_semantic_retrieval as retrieval
+from runtime.model import resource_embeddings
+from tools.nl2agent.resources import semantic_retrieval as retrieval
 from test.backend.services.test_nl2agent_semantic_retrieval import environment, resource
 
 
@@ -25,7 +26,7 @@ async def test_bilingual_routes_search_each_pool_then_union_without_truncation(e
             catalog.append(item)
     adapter.get_embeddings.side_effect = lambda texts, **kw: [vectors[text.split("\n")[0]] for text in texts]
     # The existing fixture declares a dimension of two; use a three-dimensional model snapshot.
-    model = await retrieval.resolve_model("tenant")
+    model = await retrieval.resolve_model("tenant", resource_embeddings.create_embedding_model)
     model = (model[0], model[1], 3)
     pair = {"zh": "中文", "en": "English"}
     result = await retrieval.retrieve("tenant", model, {"r1": pair, "r2": pair}, catalog[:8], catalog[8:], None)
@@ -45,7 +46,7 @@ async def test_raw_cosine_threshold_is_inclusive_and_never_fills_top3(environmen
         [.6, .8] if text.startswith("tool_1\n") else [0., 1.] if "\n" in text else [1., 0.]
         for text in texts]
     mocker.patch.object(retrieval, "NL2AGENT_EMBEDDING_MIN_SIMILARITY", threshold)
-    model = await retrieval.resolve_model("tenant")
+    model = await retrieval.resolve_model("tenant", resource_embeddings.create_embedding_model)
     result = await retrieval.retrieve("tenant", model, {"r": {"zh": "查询", "en": "query"}},
                                       [resource(i) for i in range(5)], [], None)
     assert [row[1]["candidate_ref"] for row in result["r"]["installed"]] == expected

@@ -5,7 +5,7 @@
 import pytest
 from pydantic import ValidationError
 
-from contracts.agent import AgentRequest, WorkbenchSessionConfig
+from contracts.agent.requests import AgentRequest, WorkbenchSessionConfig
 
 
 def _single_agent_payload() -> dict:
@@ -24,15 +24,6 @@ def test_ut_be_wb_001_single_agent_mode_requires_exactly_one_root():
         payload["agent_mounts"] = mounts
         with pytest.raises(ValidationError):
             WorkbenchSessionConfig.model_validate(payload)
-
-
-def test_ut_be_wb_024_multi_agent_boundary_is_explicit():
-    """UT-BE-WB-024: multi-Agent declarations have a distinct mode contract."""
-    config = WorkbenchSessionConfig.model_validate({
-        "mode": "multi_agent_chat",
-        "agent_mounts": [{"agent_id": 1}, {"agent_id": 2}],
-    })
-    assert config.mode == "multi_agent_chat"
 
 
 def test_ut_be_wb_008_skill_mounts_are_a_unique_full_selection():

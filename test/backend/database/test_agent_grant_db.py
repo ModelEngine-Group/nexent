@@ -8,11 +8,11 @@ from unittest.mock import MagicMock
 import pytest
 from sqlalchemy.dialects import postgresql
 
-from contracts.agent import AgentInfoRequest
+from contracts.agent.requests import AgentInfoRequest
 from contracts.errors.exceptions import ValidationError
 from management.db.agent import repository
 from management.db.models import AgentInfo
-from permissions.grants import GrantScope, ResourceType
+from permission.authorization.grants import GrantScope, ResourceType
 
 TENANT = "a"
 ITEMS = [(7, "edit"), (8, "view")]

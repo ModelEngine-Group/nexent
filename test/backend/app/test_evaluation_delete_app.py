@@ -27,6 +27,7 @@ sys.path.insert(0, backend_dir)
 # Isolate service and persistence boundaries before loading the real routers.
 _STUB_SYMBOLS = {
     "management.services.evaluation.runs": (
+        "set_enabled_annotation_schemas",
         "create_agent_evaluation_run_impl", "delete_agent_evaluation_run_impl",
         "generate_analysis_report_impl", "get_agent_evaluation_run_impl",
         "get_evaluation_stats_impl", "list_agent_evaluation_cases_impl",
@@ -41,8 +42,7 @@ _STUB_SYMBOLS = {
         "get_evaluation_set_impl", "list_evaluation_set_cases_impl", "list_evaluation_sets_impl",
         "update_evaluation_set_case_impl",
     ),
-    "management.db.evaluation.runs": ("update_annotation_schema_ids",),
-    "management.services.permission.identity.session": ("get_current_user_id", "get_current_user_info", "generate_internal_runtime_jwt"),
+    "permission.authentication.session": ("get_current_user_id", "get_current_user_info", "generate_internal_runtime_jwt"),
     "management.services.evaluation.spreadsheet": (
         "build_evaluation_set_excel_template_bytes", "parse_evaluation_cases_from_excel",
     ),
@@ -75,7 +75,7 @@ for _module_name, _symbols in _STUB_SYMBOLS.items():
 _PATCH_TARGETS = [
     "management.services.evaluation.runs.delete_agent_evaluation_run_impl",
     "management.services.evaluation.sets.delete_evaluation_set_impl",
-    "management.services.permission.identity.session.get_current_user_id",
+    "permission.authentication.session.get_current_user_id",
     "management.services.evaluation.runs.create_agent_evaluation_run_impl",
     "management.services.evaluation.reporting.report.generate_agent_evaluation_report_impl",
     "management.services.evaluation.runs.get_agent_evaluation_run_impl",
@@ -86,7 +86,7 @@ _PATCH_TARGETS = [
     "management.services.evaluation.sets.get_evaluation_set_impl",
     "management.services.evaluation.sets.list_evaluation_set_cases_impl",
     "management.services.evaluation.sets.list_evaluation_sets_impl",
-    "management.services.permission.identity.session.get_current_user_info",
+    "permission.authentication.session.get_current_user_info",
 ]
 
 
@@ -100,7 +100,7 @@ def _build_app():
 
     app.add_middleware(ExceptionHandlerMiddleware)
     from management.api.evaluation.agent_evaluation import router as eval_router
-    from management.api.evaluation.evaluation_set import router as set_router
+    from management.api.evaluation.set import router as set_router
 
     app.include_router(eval_router)
     app.include_router(set_router)
@@ -152,7 +152,7 @@ class TestEvaluationDeleteEndpoints(unittest.TestCase):
         # the ``*_impl`` symbols to the (already patched) mock objects.
         for mod in [
             "management.api.evaluation.agent_evaluation",
-            "management.api.evaluation.evaluation_set",
+            "management.api.evaluation.set",
         ]:
             sys.modules.pop(mod, None)
 
@@ -302,27 +302,6 @@ class TestEvaluationDeleteEndpoints(unittest.TestCase):
             offset=5,
         )
 
-    def test_list_agent_evaluations_default_pagination(self):
-        list_mock = self.mocks[7]
-        list_mock.return_value = []
-        resp = self.client.get("/agent-evaluations", params={"agent_ids": "[7]"})
-        self.assertEqual(resp.status_code, 200)
-        list_mock.assert_called_once_with(
-            agent_ids=[7],
-            tenant_id="t1",
-            limit=50,
-            offset=0,
-        )
-
-    def test_list_agent_evaluations_invalid_pagination_returns_422(self):
-        # ``limit`` is clamped to [0, 200]; 0 now means "full result set",
-        # so a genuinely out-of-range value is required to trigger 422.
-        resp = self.client.get(
-            "/agent-evaluations",
-            params={"agent_ids": "[7]", "limit": -1},
-        )
-        self.assertEqual(resp.status_code, 422)
-
     # ------------------------------------------------------------------
     # ``GET /agent-evaluations/{id}`` — fetch a single run
     # ------------------------------------------------------------------
@@ -373,13 +352,6 @@ class TestEvaluationDeleteEndpoints(unittest.TestCase):
             session_id=None,
         )
 
-    def test_list_agent_evaluation_cases_invalid_pagination_returns_422(self):
-        resp = self.client.get(
-            "/agent-evaluations/1/cases",
-            params={"limit": 0},
-        )
-        self.assertEqual(resp.status_code, 422)
-
     # ------------------------------------------------------------------
     # ``GET /agent-evaluations/{id}/report`` — download localized PDF
     # The endpoint now streams a PDF (was Excel); the filename no longer
@@ -400,16 +372,6 @@ class TestEvaluationDeleteEndpoints(unittest.TestCase):
             agent_evaluation_id=1,
             tenant_id="t1",
             language="zh",
-        )
-
-    def test_download_report_clean_run_uses_all_suffix(self):
-        self.mocks[4].return_value = (b"pdf-bytes", 0)
-        resp = self.client.get("/agent-evaluations/1/report")
-        self.assertEqual(resp.status_code, 200)
-        self.assertEqual(resp.headers["content-type"], "application/pdf")
-        self.assertIn(
-            "evaluation_report_1.pdf",
-            resp.headers["Content-Disposition"],
         )
 
     def test_download_report_value_error_returns_404(self):

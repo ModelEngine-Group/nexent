@@ -88,7 +88,7 @@ export default function MineMcpServiceCard({
   const localService = isLocal ? item.service : null;
   const isEnabled = localService?.enabled === McpServiceStatus.ENABLED;
   const localStatusLabel = !localService
-    ? t("market.install.mcp.notInstalled")
+    ? t("mcpTools.status.notInstalled")
     : t(isEnabled ? "mcpTools.mine.enabled" : "mcpTools.status.disabled");
   const reviewStatus = onlineService?.reviewStatus || service.reviewStatus;
   const isPending = reviewStatus === "pending";

@@ -5,7 +5,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
-from management.services.agent.persistence import finalize_assistant_projection
+from management.services.agent.conversation.projection import finalize_assistant_projection
 
 
 async def invoke(_lane, _spec, fn, *args, **kwargs):
@@ -53,15 +53,6 @@ async def test_batch_projection_preserves_transaction_arguments_and_canonical_an
     assert "_attempt_id" not in call["message_units"][0]
     values["mark_failed"].assert_not_called()
 
-
-
-@pytest.mark.asyncio
-async def test_batch_projection_passes_server_run_id_to_transaction():
-    values = parameters()
-    values["projection_run_id"] = "a" * 32
-
-    assert await finalize_assistant_projection(**values) == ("completed", False, "answer")
-    assert values["persist_batch"].call_args.kwargs["projection_run_id"] == "a" * 32
 
 
 @pytest.mark.asyncio

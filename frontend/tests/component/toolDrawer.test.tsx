@@ -17,6 +17,7 @@ import { tagManagementApi } from "@/services/tagManagementService";
 const state = vi.hoisted(() => ({
   editedAgent: { tools: [] as Tool[] },
   updateTools: vi.fn(),
+  waitForIdle: vi.fn(async () => true),
   merge: vi.fn<(tool: Tool) => Promise<ToolParam[] | null>>(async () => []),
   servers: [] as McpServer[],
   // What `useToolList` still returns for display: it also holds the tools the

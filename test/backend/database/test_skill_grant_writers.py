@@ -11,7 +11,7 @@ from sqlalchemy.dialects import postgresql
 from contracts.errors.exceptions import ValidationError
 from management.db.models import SkillInfo
 from management.db.skill import repository
-from permissions.grants import GrantScope, ResourceType
+from permission.authorization.grants import GrantScope, ResourceType
 from test.backend.configuration.helpers import system_config_snapshot
 
 TENANT = "a"
@@ -40,7 +40,8 @@ def session(mocker, monkeypatch):
 
     def flush():
         # A real session assigns the Skill id when the new row is flushed.
-        setattr(session.add.call_args.args[0], "skill_id", 42)
+        if session.add.called:
+            setattr(session.add.call_args.args[0], "skill_id", 42)
 
     session.flush.side_effect = flush
     opener = MagicMock(side_effect=lambda: nullcontext(session))
@@ -77,7 +78,7 @@ class TestCreateSkill:
         # The legacy columns hold a summary of the grants that were written.
         assert (row.group_ids, row.ingroup_permission) == ("7,8", "READ_ONLY")
         assert (created["group_ids"], created["ingroup_permission"]) == ([7, 8], "READ_ONLY")
-        session.session.commit.assert_called_once_with()
+        session.session.flush.assert_called_once_with()
 
     def test_a_skill_created_without_a_grant_statement_gets_none(self, session, store):
         created = repository.create_skill({"name": "skill", "created_by": "author"}, TENANT)
@@ -143,7 +144,7 @@ class TestUpdateSkill:
         # The row carries the summary of the grants that were written.
         assert (params["group_ids"], params["ingroup_permission"]) == ("8", "READ_ONLY")
         assert (params["skill_description"], params["updated_by"]) == ("New", "editor")
-        session.session.commit.assert_called_once_with()
+        session.session.flush.assert_called_once_with()
 
     def test_an_update_without_grants_leaves_them_untouched(self, session, store, row):
         repository.update_skill("skill", {"description": "New"}, TENANT, "editor")

@@ -6,9 +6,9 @@ import pytest
 from fastapi import HTTPException
 from pydantic import ValidationError as PydanticValidationError
 
-from management.api.tag import tag_management as tag_app
+from management.api.tag import management as tag_app
 from contracts.errors.exceptions import TagManagementConflictError, TagManagementNotFoundError, ValidationError
-from contracts.tag import AgentTagAssignmentBatchRequest, KnowledgeTagAssignmentBatchRequest, SkillTagAssignmentBatchRequest, TagDefinitionCreateRequest, TagDefinitionUpdateRequest, TagHTTPConflictResponse, TagOrderUpdateRequest, TagStatusUpdateRequest, TagValueCreateRequest, TagValueUpdateRequest, ToolTagAssignmentBatchRequest
+from contracts.system.tag import AgentTagAssignmentBatchRequest, KnowledgeTagAssignmentBatchRequest, SkillTagAssignmentBatchRequest, TagDefinitionCreateRequest, TagDefinitionUpdateRequest, TagHTTPConflictResponse, TagOrderUpdateRequest, TagStatusUpdateRequest, TagValueCreateRequest, TagValueUpdateRequest, ToolTagAssignmentBatchRequest
 
 AUTHORIZATION = "Bearer auth-token"
 
@@ -19,7 +19,7 @@ def install_auth(monkeypatch, *, allowed=True, tenant_id="tenant-from-auth"):
         "get_current_user_context",
         lambda authorization: ("user-from-auth", tenant_id, "ADMIN"),
     )
-    monkeypatch.setattr(tag_app, "check_role_permission", lambda *args: allowed)
+    monkeypatch.setattr("management.services.tag.library.check_role_permission", lambda *args: allowed)
 
 
 def definition_payload():
@@ -259,26 +259,3 @@ def test_all_management_endpoints_forward_auth_tenant_and_audit_ready_responses(
     assert tag_app.get_tag_value_usage(1, 9, 11, AUTHORIZATION)["value_id"] == 11
     monkeypatch.setattr(service, "delete_value", lambda *args: None)
     assert tag_app.delete_tag_value(1, 9, 11, AUTHORIZATION) == {"success": True}
-
-
-def test_capacity_conflict_from_create_endpoint_keeps_409_wrapper_and_details(monkeypatch):
-    install_auth(monkeypatch)
-    conflict = TagManagementConflictError(
-        "Tag definition capacity exceeded",
-        {"limit": 100, "current_count": 100, "scope": "definition"},
-    )
-    monkeypatch.setattr(
-        tag_app.TagManagementService,
-        "create_definition",
-        lambda *args: (_ for _ in ()).throw(conflict),
-    )
-    request = TagDefinitionCreateRequest(
-        definition_key="color", definition_name="Color", selection_mode="single_select", initial_values=["Red"]
-    )
-    with pytest.raises(HTTPException) as error:
-        tag_app.create_tag_definition(1, request, AUTHORIZATION)
-    assert error.value.status_code == 409
-    assert error.value.detail == {
-        "message": "Tag definition capacity exceeded",
-        "details": {"limit": 100, "current_count": 100, "scope": "definition"},
-    }

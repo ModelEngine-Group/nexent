@@ -3,8 +3,8 @@
 import pytest
 
 from contracts.constants.constants import ASSET_OWNER_TENANT_ID
-from permissions import dac
-from permissions.grants import GrantAction, GrantRecord, GrantScope
+from permission.authorization import dac
+from permission.authorization.grants import GrantAction, GrantRecord, GrantScope
 
 
 @pytest.mark.parametrize(

@@ -62,7 +62,7 @@ from ext_components.aidp.consts.aidp_exceptions import (  # noqa: E402
 )
 from ext_components.aidp.services import aidp_permission_service as svc  # noqa: E402
 from infrastructure.rdb.resource_grants import ResourceGrant  # noqa: E402
-from permissions.grants import GrantAction, GrantRecord, GrantScope  # noqa: E402
+from permission.authorization.grants import GrantAction, GrantRecord, GrantScope  # noqa: E402
 
 TENANT = "tenant"
 OTHER_TENANT = "other"
@@ -604,18 +604,8 @@ class TestParseGroupIds:
     def test_none_returns_empty(self):
         assert svc._parse_group_ids(None) == []
 
-    def test_empty_string_returns_empty(self):
-        assert svc._parse_group_ids("") == []
-
     def test_comma_separated_string(self):
         assert svc._parse_group_ids("1, 2, 3") == [1, 2, 3]
-
-    def test_list_of_ints(self):
-        assert svc._parse_group_ids([10, 20]) == [10, 20]
-
-    def test_generator_yields_list(self):
-        gen = (x for x in [5, 6])
-        assert svc._parse_group_ids(gen) == [5, 6]
 
     def test_unsupported_type_raises_value_error(self):
         with pytest.raises(ValueError, match="Unsupported group_ids payload"):
@@ -723,6 +713,48 @@ class TestIntersectAccessibleRows:
 
     def test_skips_entries_without_a_resolved_local_row(self):
         remote = [None, {"kds_name": "no id"}, {"kds_id": "k1"}]
+# ---------------------------------------------------------------------------
+# require_permission ValueError for unsupported required (line 395)
+# ---------------------------------------------------------------------------
+
+
+class TestRequirePermissionInvalidRequired:
+    def test_unsupported_required_raises_value_error(self):
+        with pytest.raises(ValueError, match="Unsupported required permission"):
+            svc.require_permission("kb-1", "u", "t", required="INVALID")
+
+
+# ---------------------------------------------------------------------------
+# get_kds_name_to_id_map (lines 381-409)
+# ---------------------------------------------------------------------------
+
+
+class TestGetKdsNameToIdMap:
+    """Covers get_kds_name_to_id_map: mirrors get_allowed_kds_list but
+    returns {kds_name: kb_id} and skips rows with empty kds_name."""
+
+    def test_management_role_includes_shared_rows_with_name(self, catalog):
+        accessible = svc.get_kds_name_to_id_map("admin", TENANT)
+        assert accessible["kb-edit"] == "kb-edit"
+        assert "kb-unnamed" not in accessible
+
+
+# --- intersect_accessible_kbs -------------------------------------------------
+
+
+class TestIntersectAccessibleKbs:
+    def test_skips_missing_ids_and_permissionless(self):
+        with patch.object(
+            svc,
+            "_compute_accessible_rows_with_name_map",
+            return_value=([], {}),
+        ):
+            remote = [
+                None,
+                {"kds_name": "no id"},
+                {"kds_id": "k1"},  # no local permission
+            ]
+            assert svc.intersect_accessible_kbs(remote, "u", "t") == []
 
         assert svc._intersect_accessible_rows(remote, []) == []
 

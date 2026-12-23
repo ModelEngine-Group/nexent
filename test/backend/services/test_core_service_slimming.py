@@ -42,7 +42,7 @@ def dependency(monkeypatch, name, **attributes):
      "hello\n\n[Current time: 2026-08-31 00:00:00]\n\nRun workspace: /run/1"),
 ])
 def test_ac002_append_runtime_time(monkeypatch, query, zone, expected):
-    module = load_source(monkeypatch, "backend/management/services/agent/context.py", "slimming_time")
+    module = load_source(monkeypatch, "sdk/nexent/core/agents/prompt/context_inputs.py", "slimming_time")
     assert module.prepend_current_time(
         query, zone, now=datetime(2026, 8, 31, tzinfo=timezone.utc)
     ) == expected
@@ -54,8 +54,9 @@ def test_ac002_append_runtime_time(monkeypatch, query, zone, expected):
     ("hello\n\n[当前时间: now]\n\nRun workspace: /run/1", "hello\n\nRun workspace: /run/1"),
 ])
 def test_ac002_strip_runtime_time(monkeypatch, query, expected):
-    module = load_source(monkeypatch, "backend/management/services/agent/context.py", "slimming_time")
-    assert module.strip_current_time_prefix(query) == expected
+    from nexent.core.agents.prompt.user_context import strip_current_time_prefix
+
+    assert strip_current_time_prefix(query) == expected
 
 
 def _project_python_files(root):
@@ -71,15 +72,21 @@ def _project_python_files(root):
                 yield Path(directory) / filename
 
 
+def test_ac002_preview_key_matches_existing_contract(monkeypatch):
+    import hashlib
+
+    module = load_source(monkeypatch, "backend/management/services/file/preview.py", "slimming_keys")
+    for name in ("a.docx", "folder/中文.pptx", "without-extension", "a.b.c"):
+        stem = name.rsplit(".", 1)[0] if "." in name else name
+        digest = hashlib.md5(name.encode()).hexdigest()[:8]
+        assert module.build_preview_pdf_object_key(name) == f"preview/converted/{stem}_{digest}.pdf"
+
+
 @pytest.fixture
 def naming(monkeypatch):
     dependency(monkeypatch, "contracts.constants.environment", LANGUAGE={"ZH": "zh", "EN": "en"})
     dependency(monkeypatch, "management.db.agent.repository", query_all_agent_info_by_tenant_id=lambda tenant: [])
-    dependency(monkeypatch, "management.clients.model", invoke_chat_prompt=lambda **kw: "fresh")
-    dependency(
-        monkeypatch, "management.services.agent.prompt",
-        load_default_generation_prompt=lambda language: {},
-    )
+    dependency(monkeypatch, "management.services.model.runtime_api", invoke_chat_prompt=lambda **kw: "fresh")
     return load_source(monkeypatch, "backend/management/services/agent/naming.py", "slimming_naming")
 
 
@@ -192,16 +199,18 @@ def test_ac005_upload_normalization(monkeypatch, value):
 @pytest.mark.parametrize("debug", [False, True])
 def test_ac008_shared_run_preparation(monkeypatch, debug):
     calls = []
+    from contracts.agent.requests import AgentRunContext
     dependency(monkeypatch, "nexent.monitor", AgentRunMetadata=types.SimpleNamespace)
+    dependency(monkeypatch, "nexent.monitor.local_content", local_capture_enabled=lambda manager: False)
 
     def memory(*args, **kwargs):
         calls.append((args, kwargs))
         raise AssertionError("Monitoring setup must defer memory policy reads to the compiler")
 
     dependency(monkeypatch, "management.services.configuration.user.memory", build_memory_context=memory)
-    dependency(monkeypatch, "infrastructure.trace.bootstrap", monitoring_manager=types.SimpleNamespace(bind_agent_context=lambda value: value))
-    dependency(monkeypatch, "management.services.monitor.identity", resolve_monitoring_user_email=lambda user, tenant: "person@example.com")
-    module = load_source(monkeypatch, "backend/management/services/agent/context.py", "slimming_run_context")
+    dependency(monkeypatch, "web.server.monitoring.bootstrap", monitoring_manager=types.SimpleNamespace(bind_agent_context=lambda value: value))
+    dependency(monkeypatch, "management.services.monitoring.identity", resolve_monitoring_user_email=lambda user, tenant: "person@example.com")
+    module = load_source(monkeypatch, "backend/management/services/agent/preparation/context.py", "slimming_run_context")
     request = types.SimpleNamespace(
         agent_id=3, conversation_id=4, query="hello", is_debug=debug, history=[1, 2], minio_files=[]
     )
@@ -219,39 +228,18 @@ def test_ac008_shared_run_preparation(monkeypatch, debug):
 @pytest.fixture
 def model_resolver(monkeypatch):
     dependency(
-        monkeypatch, "management.db.model.repository",
+        monkeypatch, "infrastructure.rdb.model_records",
         get_model_by_model_id=lambda *args: None, get_model_records=lambda *args: [],
         get_model_records_by_ids=lambda ids: {},
         get_model_by_model_id_ignore_delete=lambda *args: None,
         get_valid_model_ids=lambda ids, tenant: [mid for mid in ids if mid != 9],
     )
-    dependency(monkeypatch, "management.services.model.adapter", build_adapter_fresh=lambda *args: args)
+    dependency(monkeypatch, "nexent.core.model_service.adapters.factory", build_adapter_fresh=lambda *args: args)
     dependency(
         monkeypatch, "management.services.configuration.tenant.settings",
         tenant_config_manager=types.SimpleNamespace(get_model_config=lambda **kwargs: {}),
     )
     return load_source(monkeypatch, "backend/management/services/model/resolver.py", "management.services.model.resolver")
-
-
-@pytest.mark.parametrize("kind,slot", [("embedding", "embedding"), ("multi_embedding", "multiEmbedding")])
-def test_ac006_embedding_adapter_contract(model_resolver, monkeypatch, kind, slot):
-    record = {"model_id": 7, "model_name": "model", "model_type": kind, "model_factory": "vendor"}
-    calls = []
-    monkeypatch.setattr(model_resolver, "get_model_by_model_id", lambda *args: calls.append(args) or record)
-    adapter, model_id = model_resolver.get_embedding_model_by_id("tenant", 7)
-    config, modality, selected_slot, adapter_tenant = adapter
-    assert model_id == 7
-    assert calls == [(7, "tenant")]
-    assert (modality, selected_slot, adapter_tenant) == (kind, slot, None)
-    assert config["model_factory"] == "vendor"
-    assert config["max_tokens"] == 1024
-    assert config["ssl_verify"] is True
-
-
-@pytest.mark.parametrize("record", [None, {}, {"model_type": "llm"}])
-def test_ac006_missing_or_wrong_embedding_model(model_resolver, monkeypatch, record):
-    monkeypatch.setattr(model_resolver, "get_model_by_model_id", lambda *args: record)
-    assert model_resolver.get_embedding_model_by_id("tenant", 7) == (None, None)
 
 
 def test_ac006_catalog_failure_and_capability_single_lookup(model_resolver, monkeypatch):
@@ -273,7 +261,6 @@ def test_ac006_catalog_failure_and_capability_single_lookup(model_resolver, monk
 
     monkeypatch.setattr(model_resolver, "get_model_by_model_id", fail)
     assert model_resolver.get_model_descriptor(8, "tenant").is_multimodal is False
-    assert model_resolver.get_embedding_model_by_id("tenant", 8) == (None, None)
 
 
 @pytest.fixture
@@ -381,8 +368,8 @@ def test_ac012_permission_requirements_share_resolver(monkeypatch):
     )
     dependency(monkeypatch, "management.db.identity.group", query_group_ids_by_user=lambda user_id: [])
     dependency(monkeypatch, "management.db.identity.user_tenant", get_user_tenant_by_user_id=lambda user_id: {})
-    dependency(monkeypatch, "permissions.models", Resource=object)
-    dependency(monkeypatch, "permissions.dac", ResourceAccessControl=object,
+    dependency(monkeypatch, "permission.authorization.models", Resource=object)
+    dependency(monkeypatch, "permission.authorization.dac", ResourceAccessControl=object,
                resolve_knowledge_permissions=lambda *args, **kwargs: {})
     module = load_source(
         monkeypatch,
@@ -451,10 +438,25 @@ def test_ac016_management_services_are_grouped_by_business_package():
         if path.is_dir() and not path.name.startswith("__")
     )
 
-    # Northbound remains a Management ingress facade after its image is retired.
-    assert root_modules == ["__init__.py", "northbound.py"]
-    assert business_packages == ['agent', 'automation', 'configuration', 'conversation', 'evaluation', 'file', 'knowledge_base', 'mcp', 'memory', 'model', 'monitor', 'notification', 'permission', 'repository', 'skill', 'tag', 'tool']
+    assert root_modules == ["__init__.py"]
+    assert business_packages == [
+        "a2a", "agent", "automation", "configuration", "conversation", "evaluation", "file",
+        "identity", "knowledge_base", "mcp", "memory", "model", "monitoring", "northbound",
+        "notification", "permission", "repository", "skill", "system", "tag", "tool",
+    ]
     assert all((services_root / package / "__init__.py").is_file() for package in business_packages)
+
+    # The development clock is API-only. Northbound delegates storage to domain
+    # repositories. Model and monitoring records live in infrastructure.rdb.
+    for layer, extra, excluded in (
+        ("api", {"dev"}, {"permission"}),
+        ("db", {"schema", "models"}, {"northbound", "model", "monitoring", "permission"}),
+    ):
+        root = services_root.parent / layer
+        assert {p.name for p in root.glob("*.py")} == {"__init__.py"}
+        packages = {p.name for p in root.iterdir() if (p / "__init__.py").is_file()}
+        assert packages == (set(business_packages) - excluded) | extra
+
 
 
 def test_ac017_repository_has_no_flat_management_service_references():

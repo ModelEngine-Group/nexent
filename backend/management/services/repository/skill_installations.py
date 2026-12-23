@@ -7,7 +7,7 @@ from sqlalchemy import and_, or_, select
 from contracts.errors.exceptions import ForbiddenError
 from infrastructure.rdb.client import get_db_session
 from infrastructure.skill_access import resolve_skill_grants, skill_permission_from_grant
-from management.db.skill.models import SkillInfo, SkillInstance
+from infrastructure.rdb.skill_execution_records import SkillInfo, SkillInstance
 from management.services.skill.permission import _can_edit_skill
 
 
@@ -53,7 +53,7 @@ def get_installation_states(
 
 
 def uninstall_repository_copy(repository_id: int | None, skill_id: int, tenant_id: str, user_id: str) -> None:
-    from management.db.repository_transactions import repository_unit_of_work
+    from management.db.repository.transactions import repository_unit_of_work
     from management.services.skill.service import SkillService
 
     with repository_unit_of_work() as session:

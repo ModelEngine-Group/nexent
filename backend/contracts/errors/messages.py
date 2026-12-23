@@ -50,6 +50,7 @@ class ErrorMessage:
         ErrorCode.CHAT_MCP_HEADER_KEY_FORBIDDEN: "Reserved _mcp_headers field contains disallowed header keys (hop-by-hop or non-whitelisted).",
         ErrorCode.CHAT_MCP_HEADER_VALUE_TOO_LARGE: "Reserved _mcp_headers field contains oversized values (>4KB per header or >16KB total).",
         ErrorCode.CHAT_MCP_HEADER_ROUTE_NOT_FOUND: "_mcp_headers_by_server URLs do not match any configured MCP server.",
+        ErrorCode.CHAT_FIRST_TURN_PENDING: "The first turn is still preparing conversation settings.",
         # ==================== 02 QuickConfig / 快速配置 ====================
         ErrorCode.QUICK_CONFIG_INVALID: "Invalid configuration.",
         ErrorCode.QUICK_CONFIG_SYNC_FAILED: "Sync configuration failed.",
@@ -122,6 +123,7 @@ class ErrorMessage:
         ErrorCode.PROFILE_UPDATE_FAILED: "Profile update failed.",
         ErrorCode.PROFILE_USER_ALREADY_EXISTS: "User already exists.",
         ErrorCode.PROFILE_INVALID_CREDENTIALS: "Invalid username or password.",
+        ErrorCode.PROFILE_RESET_PASSWORD_UNAVAILABLE: "Enterprise sign-in accounts do not have a password to reset.",
         # Profile - Password
         ErrorCode.PROFILE_PASSWORD_WEAK: "Password does not meet security requirements. Please use a stronger password.",
         ErrorCode.PROFILE_PASSWORD_SAME_AS_OLD: "New password cannot be the same as the old password.",

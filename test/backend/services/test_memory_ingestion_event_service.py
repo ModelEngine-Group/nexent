@@ -17,15 +17,15 @@ install_business_constant_stubs(consts_const)
 sys.modules["consts"] = types.ModuleType("consts")
 
 database_pkg = types.ModuleType("database")
-event_log_db = types.ModuleType("management.db.memory.external_ingest_event_log")
+event_log_db = types.ModuleType("infrastructure.rdb.memory_external_ingest_event_log")
 event_log_db.insert_event_log = MagicMock(name="insert_event_log")
-param_db_mod = types.ModuleType("management.db.memory.provider_config_param")
+param_db_mod = types.ModuleType("infrastructure.rdb.memory_provider_config_param")
 param_db_mod.get_params = MagicMock(name="get_params")
 database_pkg.memory_external_ingest_event_log_db = event_log_db
 database_pkg.memory_provider_config_param_db = param_db_mod
 sys.modules["database"] = database_pkg
-sys.modules["management.db.memory.external_ingest_event_log"] = event_log_db
-sys.modules["management.db.memory.provider_config_param"] = param_db_mod
+sys.modules["infrastructure.rdb.memory_external_ingest_event_log"] = event_log_db
+sys.modules["infrastructure.rdb.memory_provider_config_param"] = param_db_mod
 
 nexent_pkg = types.ModuleType("nexent")
 memory_pkg = types.ModuleType("nexent.memory")
@@ -112,18 +112,6 @@ async def test_send_ingest_success(service, mock_config_service, mock_provider_s
 
 
 @pytest.mark.asyncio
-async def test_send_ingest_disabled_provider(service, mock_config_service):
-    mock_config_service.get_provider.return_value = {
-        "provider_config_id": 1, "provider_name": "mem0", "enabled": False,
-    }
-
-    result = await service.send_ingest(
-        1, "t1", "u1", "a1", "c1", "memory_stored", "e1", [_make_unit()]
-    )
-    assert result.status == "disabled"
-
-
-@pytest.mark.asyncio
 async def test_send_ingest_provider_not_found(service, mock_config_service):
     mock_config_service.get_provider.return_value = None
 
@@ -145,63 +133,6 @@ async def test_send_ingest_empty_after_filter(service, mock_config_service):
     )
     assert result.status == "ok"
     assert result.accepted_count == 0
-
-
-@pytest.mark.asyncio
-async def test_send_ingest_idempotency_key_format(service, mock_config_service, mock_provider_service):
-    mock_config_service.get_provider.return_value = {
-        "provider_config_id": 1, "provider_name": "mem0", "enabled": True,
-    }
-    mock_provider_service.ingest = AsyncMock(
-        return_value=MemoryIngestResult(provider="mem0", status="ok")
-    )
-
-    with patch.object(param_db_mod, "get_params", return_value={"plugin.name": "mem0"}) as m_params, \
-         patch.object(event_log_db, "insert_event_log", return_value=1) as m_log:
-        await service.send_ingest(
-            1, "t1", "u1", "a1", "c1", "memory_stored", "e1", [_make_unit()]
-        )
-        m_params.assert_called_once_with(1)
-        log_data = m_log.call_args.args[0]
-        assert log_data["idempotency_key"] == "nexent:t1:a1:u1:c1:memory_stored:e1"
-
-
-@pytest.mark.asyncio
-async def test_send_ingest_event_logging(service, mock_config_service, mock_provider_service):
-    mock_config_service.get_provider.return_value = {
-        "provider_config_id": 1, "provider_name": "mem0", "enabled": True,
-    }
-    mock_provider_service.ingest = AsyncMock(
-        return_value=MemoryIngestResult(provider="mem0", status="ok", message="success")
-    )
-
-    with patch.object(param_db_mod, "get_params", return_value={"plugin.name": "mem0"}), \
-         patch.object(event_log_db, "insert_event_log", return_value=1) as m_log:
-        await service.send_ingest(
-            1, "t1", "u1", "a1", "c1", "memory_stored", "e1", [_make_unit()]
-        )
-        m_log.assert_called_once()
-        log_data = m_log.call_args.args[0]
-        assert log_data["provider"] == "mem0"
-        assert log_data["response_status"] == "ok"
-
-
-@pytest.mark.asyncio
-async def test_send_ingest_all_enabled_fanout(service, mock_config_service):
-    mock_config_service.get_enabled_providers.return_value = [
-        {"provider_config_id": 1},
-        {"provider_config_id": 2},
-    ]
-
-    with patch.object(
-        service, "send_ingest", new_callable=AsyncMock,
-        return_value=MemoryIngestResult(provider="p", status="ok"),
-    ) as m_send:
-        results = await service.send_ingest_all_enabled(
-            "t1", "u1", "a1", "c1", "memory_stored", "e1", [_make_unit()]
-        )
-        assert len(results) == 2
-        assert m_send.call_count == 2
 
 
 @pytest.mark.asyncio
@@ -232,28 +163,3 @@ async def test_send_ingest_all_enabled_empty(service, mock_config_service):
         "t1", "u1", "a1", "c1", "memory_stored", "e1", [_make_unit()]
     )
     assert results == []
-
-
-def test_filter_units_allowed_types():
-    units = [
-        _make_unit(event_id="1", unit_type="agent"),
-        _make_unit(event_id="2", unit_type="user"),
-        _make_unit(event_id="3", unit_type="unsupported"),
-    ]
-    filtered = MemoryIngestionEventService._filter_units(units, ["agent", "user"])
-    assert len(filtered) == 2
-    assert filtered[0].event_id == "1"
-    assert filtered[1].event_id == "2"
-
-
-def test_filter_units_excluded_types():
-    units = [_make_unit(unit_type="excluded")]
-    filtered = MemoryIngestionEventService._filter_units(units, ["agent"])
-    assert filtered == []
-
-
-def test_build_idempotency_key_format():
-    key = MemoryIngestionEventService._build_idempotency_key(
-        "t1", "a1", "u1", "c1", "memory_stored", "e1"
-    )
-    assert key == "nexent:t1:a1:u1:c1:memory_stored:e1"

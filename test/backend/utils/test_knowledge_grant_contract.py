@@ -3,7 +3,7 @@
 import pytest
 from pydantic import ValidationError
 
-from contracts.knowledge import KnowledgeBaseGrantRequest
+from contracts.knowledge.scope import KnowledgeBaseGrantRequest
 
 
 @pytest.mark.parametrize(

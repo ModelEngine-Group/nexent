@@ -50,8 +50,8 @@ from starlette.background import BackgroundTask
 from contracts.constants.environment import AIDP_API_KEY, AIDP_SERVER_URL
 from contracts.errors.codes import ErrorCode
 from contracts.errors.exceptions import AppException, UnauthorizedError, ValidationError
-from contracts.resource_grant import ResourceGrantRequest
-from contracts.roles import has_any_role
+from contracts.access.resource_grant import ResourceGrantRequest
+from contracts.access.roles import has_any_role
 from ext_components.aidp.apps.aidp_chunk_routes import aidp_chunk_router
 from ext_components.aidp.apps.aidp_folder_routes import aidp_folder_router
 from ext_components.aidp.apps.aidp_mgmt_common import (
@@ -66,6 +66,7 @@ from ext_components.aidp.apps.aidp_sensitive_word_routes import (
     aidp_sensitive_word_router,
 )
 from ext_components.aidp.apps.aidp_summary_routes import aidp_summary_router
+from ext_components.aidp.apps.aidp_triple_routes import aidp_triple_router
 from ext_components.aidp.consts.aidp_exceptions import (
     AidpGroupValidationError,
     AidpKbNotFoundError,
@@ -111,7 +112,7 @@ from management.services.knowledge_base.providers.shared_aidp import (
     delete_aidp_kb_impl,
     get_bound_agents,
 )
-from management.services.permission.identity.display import enrich_cas_usernames
+from management.services.identity.display import enrich_cas_usernames
 
 
 aidp_mgmt_router = APIRouter(prefix="/aidp-mgmt")
@@ -119,6 +120,7 @@ aidp_mgmt_router.include_router(aidp_folder_router)
 aidp_mgmt_router.include_router(aidp_sensitive_word_router)
 aidp_mgmt_router.include_router(aidp_chunk_router)
 aidp_mgmt_router.include_router(aidp_summary_router)
+aidp_mgmt_router.include_router(aidp_triple_router)
 logger = logging.getLogger("aidp_mgmt_app")
 
 AIDP_MAX_UPLOAD_FILE_COUNT = 50
@@ -840,6 +842,7 @@ async def list_knowledge_bases(
         str | None,
         Query(max_length=200, description="Optional name filter forwarded to AIDP"),
     ] = None,
+    unbound_only: bool = False,
 ) -> JSONResponse:
     """List KBs the caller can access, optionally filtered by name.
 
@@ -847,7 +850,8 @@ async def list_knowledge_bases(
     1. Fetch the AIDP catalog visible to the configured credentials, narrowed
        server-side by ``keyword`` when one is supplied.
     2. Intersect that catalog with the caller's effective Nexent permissions.
-    3. Paginate the intersection, then fetch details for the visible page.
+    3. For binding candidates, exclude KBs linked to an ontology before pagination.
+    4. Fetch visible card details for the regular knowledge base list.
 
     A non-blank ``keyword`` therefore narrows both the fetched set and the
     reported ``total_count``: both describe the filtered, permission-scoped set.
@@ -867,6 +871,9 @@ async def list_knowledge_bases(
         owner="config",
     )
     access_resolve_ms = (time.perf_counter() - started_at) * 1000
+    if unbound_only:
+        rows = [row for row in rows if row.get("bind_lib_type") != "ontology"]
+
     total_count = len(rows)
     if total_count == 0:
         return JSONResponse(
@@ -880,11 +887,7 @@ async def list_knowledge_bases(
     detail_semaphore = asyncio.Semaphore(5)
 
     async def resolve_detail(row: dict) -> tuple[dict, str]:
-        if (
-            _has_kb_card_metadata(row)
-            and "bind_lib_type" in row
-            and "bind_lib_id" in row
-        ):
+        if unbound_only or _has_kb_card_metadata(row):
             return {}, "ACTIVE"
         kb_id = row["kb_id"]
         async with detail_semaphore:
@@ -1719,7 +1722,8 @@ async def list_upload_tasks(
     stats = {
         "total": _history_count("total_record_count", total),
         "extracting": _history_count("processing_record_count"),
-        "failed": _history_count("failed_record_count"),
+        # History reports ingestion and graph failures as separate counts.
+        "failed": _history_count("failed_record_count") + _history_count("graph_failed_record_count"),
         "success": _history_count("success_record_count"),
         "queued": _history_count("waiting_record_count"),
     }

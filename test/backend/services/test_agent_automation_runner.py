@@ -1,4 +1,6 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+from infrastructure.rdb import automation_execution
+from infrastructure.rdb import workbench_mounts
 import asyncio
 import importlib
 import sys
@@ -18,8 +20,8 @@ class _Payload:
 
 
 def _load_runner_with_stubs(monkeypatch):
-    consts_model = types.ModuleType("contracts.agent")
-    consts_model.__dict__.update(vars(importlib.import_module("contracts.agent")))
+    consts_model = types.ModuleType("contracts.agent.requests")
+    consts_model.__dict__.update(vars(importlib.import_module("contracts.agent.requests")))
     consts_model.AgentRequest = _Payload
     consts_model.HistoryItem = _Payload
     consts_model.MessageRequest = _Payload
@@ -34,7 +36,7 @@ def _load_runner_with_stubs(monkeypatch):
     conversation_service.save_message_unit = lambda **kwargs: None
     conversation_service.update_unit_content = lambda *args, **kwargs: None
 
-    monkeypatch.setitem(sys.modules, "contracts.agent", consts_model)
+    monkeypatch.setitem(sys.modules, "contracts.agent.requests", consts_model)
     monkeypatch.setitem(sys.modules, "management.services.conversation.service", conversation_service)
     sys.modules.pop("management.services.automation.runner", None)
     runner_module = importlib.import_module("management.services.automation.runner")
@@ -45,8 +47,8 @@ def _load_runner_with_stubs(monkeypatch):
     monkeypatch.setattr(runner_module, "forward_tracked_background", fail_run_agent_background)
     monkeypatch.setattr(runner_module, "forward_scoped_stop", AsyncMock())
     monkeypatch.setattr(runner_module, "forward_active_run", AsyncMock(return_value=None))
-    monkeypatch.setattr(runner_module.agent_automation_db, "get_task", lambda *args: None)
-    monkeypatch.setattr(runner_module.agent_automation_db, "get_run", lambda *args: None)
+    monkeypatch.setattr(automation_execution, "get_task", lambda *args: None)
+    monkeypatch.setattr(automation_execution, "get_run", lambda *args: None)
     monkeypatch.setattr(
         runner_module,
         "automation_conversation_adapter",
@@ -123,7 +125,7 @@ def test_scheduled_task_state_update_is_fenced_by_lease_owner(monkeypatch):
         fake_update_owned,
     )
     monkeypatch.setattr(
-        runner_module.agent_automation_db,
+        automation_execution,
         "update_task",
         lambda *args, **kwargs: pytest.fail("scheduled state must use a fenced update"),
     )
@@ -174,8 +176,8 @@ async def test_runner_fails_without_calling_agent_when_capability_unavailable(mo
         updates["task"] = {"task_id": task_id, **values}
         return updates["task"]
 
-    monkeypatch.setattr(runner_module.agent_automation_db, "update_run", fake_update_run)
-    monkeypatch.setattr(runner_module.agent_automation_db, "update_task", fake_update_task)
+    monkeypatch.setattr(automation_execution, "update_run", fake_update_run)
+    monkeypatch.setattr(automation_execution, "update_task", fake_update_task)
 
     run = await runner_module.AgentAutomationRunner().execute_task(_base_task())
 
@@ -203,14 +205,14 @@ async def test_runner_skips_when_conversation_agent_is_running(monkeypatch):
         },
     )
 
-    monkeypatch.setattr(runner_module.agent_automation_db, "update_run", lambda run_id, values, *a, **k: {"run_id": run_id, **values})
+    monkeypatch.setattr(automation_execution, "update_run", lambda run_id, values, *a, **k: {"run_id": run_id, **values})
     task_updates = {}
 
     def fake_update_task(task_id, tenant_id, user_id, values, **kwargs):
         task_updates.update(values)
         return {"task_id": task_id, **values}
 
-    monkeypatch.setattr(runner_module.agent_automation_db, "update_task", fake_update_task)
+    monkeypatch.setattr(automation_execution, "update_task", fake_update_task)
 
     run = await runner_module.AgentAutomationRunner().execute_task(_base_task())
 
@@ -252,12 +254,12 @@ async def test_runner_passes_model_and_tool_params_to_background_agent(monkeypat
         },
     )
     monkeypatch.setattr(
-        runner_module.agent_automation_db,
+        automation_execution,
         "update_run",
         lambda run_id, values, user_id=None, expected_statuses=None, *, tenant_id=None, db_session=None: {"run_id": run_id, **values},
     )
     monkeypatch.setattr(
-        runner_module.agent_automation_db,
+        automation_execution,
         "update_task",
         lambda task_id, tenant_id, user_id, values, **kwargs: {"task_id": task_id, **values},
     )
@@ -315,10 +317,10 @@ async def test_runner_appends_fresh_message_for_each_execution(monkeypatch):
     monkeypatch.setattr(runner_module, "forward_tracked_background", fake_run_agent_background)
     monkeypatch.setattr(runner_module.agent_automation_db, "has_active_run_for_conversation", lambda *args: False)
     monkeypatch.setattr(runner_module.agent_automation_db, "create_run", fake_create_run)
-    monkeypatch.setattr(runner_module.agent_automation_db, "update_run", fake_update_run)
-    monkeypatch.setattr(runner_module.agent_automation_db, "get_run", lambda run_id, *args: runs.get(run_id))
+    monkeypatch.setattr(automation_execution, "update_run", fake_update_run)
+    monkeypatch.setattr(automation_execution, "get_run", lambda run_id, *args: runs.get(run_id))
     monkeypatch.setattr(
-        runner_module.agent_automation_db,
+        automation_execution,
         "update_task",
         lambda task_id, tenant_id, user_id, values, **kwargs: {"task_id": task_id, **values},
     )
@@ -400,12 +402,12 @@ async def test_runner_uses_confirmed_instruction_with_current_runtime_configurat
         },
     )
     monkeypatch.setattr(
-        runner_module.agent_automation_db,
+        automation_execution,
         "update_run",
         lambda run_id, values, user_id=None, expected_statuses=None, *, tenant_id=None, db_session=None: {"run_id": run_id, **values},
     )
     monkeypatch.setattr(
-        runner_module.agent_automation_db,
+        automation_execution,
         "update_task",
         lambda task_id, tenant_id, user_id, values, **kwargs: {"task_id": task_id, **values},
     )
@@ -452,12 +454,12 @@ async def test_runner_enforces_task_timeout_and_stops_agent(monkeypatch):
         lambda values, user_id, **kwargs: {"run_id": 15, **values},
     )
     monkeypatch.setattr(
-        runner_module.agent_automation_db,
+        automation_execution,
         "update_run",
         lambda run_id, values, user_id=None, expected_statuses=None, *, tenant_id=None, db_session=None: {"run_id": run_id, **values},
     )
     monkeypatch.setattr(
-        runner_module.agent_automation_db,
+        automation_execution,
         "update_task",
         lambda task_id, tenant_id, user_id, values, **kwargs: updates.setdefault("task", values),
     )
@@ -494,12 +496,12 @@ def test_finish_run_does_not_overwrite_canceled_run(monkeypatch):
     task_update_called = False
 
     monkeypatch.setattr(
-        runner_module.agent_automation_db,
+        automation_execution,
         "update_run",
         lambda *args, **kwargs: None,
     )
     monkeypatch.setattr(
-        runner_module.agent_automation_db,
+        automation_execution,
         "get_run",
         lambda run_id, tenant_id, user_id: {"run_id": run_id, "status": "CANCELED"},
     )
@@ -508,7 +510,7 @@ def test_finish_run_does_not_overwrite_canceled_run(monkeypatch):
         nonlocal task_update_called
         task_update_called = True
 
-    monkeypatch.setattr(runner_module.agent_automation_db, "update_task", fail_update_task)
+    monkeypatch.setattr(automation_execution, "update_task", fail_update_task)
 
     result = runner_module.AgentAutomationRunner()._finish_run(
         {"run_id": 16, "started_at": datetime.now(timezone.utc)},
@@ -525,17 +527,17 @@ def test_finish_run_preserves_task_paused_during_execution(monkeypatch):
     runner_module = _load_runner_with_stubs(monkeypatch)
     captured = {}
     monkeypatch.setattr(
-        runner_module.agent_automation_db,
+        automation_execution,
         "update_run",
         lambda run_id, values, user_id=None, expected_statuses=None, *, tenant_id=None, db_session=None: {"run_id": run_id, **values},
     )
     monkeypatch.setattr(
-        runner_module.agent_automation_db,
+        automation_execution,
         "get_task",
         lambda *args: {"status": "PAUSED"},
     )
     monkeypatch.setattr(
-        runner_module.agent_automation_db,
+        automation_execution,
         "update_task",
         lambda task_id, tenant_id, user_id, values, **kwargs: captured.update(values),
     )
@@ -555,13 +557,13 @@ def test_scheduled_failure_advances_to_next_occurrence(monkeypatch):
     captured = {}
     started_at = datetime.now(timezone.utc) - timedelta(seconds=1)
     monkeypatch.setattr(
-        runner_module.agent_automation_db,
+        automation_execution,
         "update_run",
         lambda run_id, values, user_id=None, expected_statuses=None, *, tenant_id=None, db_session=None: {"run_id": run_id, **values},
     )
-    monkeypatch.setattr(runner_module.agent_automation_db, "get_task", lambda *args: None)
+    monkeypatch.setattr(automation_execution, "get_task", lambda *args: None)
     monkeypatch.setattr(
-        runner_module.agent_automation_db,
+        automation_execution,
         "update_task",
         lambda task_id, tenant_id, user_id, values, **kwargs: captured.update(values),
     )
@@ -594,13 +596,13 @@ def test_manual_run_does_not_consume_scheduled_occurrence(monkeypatch):
     captured = {}
     initial_next_fire = datetime.now(timezone.utc) + timedelta(days=2)
     monkeypatch.setattr(
-        runner_module.agent_automation_db,
+        automation_execution,
         "update_run",
         lambda run_id, values, user_id=None, expected_statuses=None, *, tenant_id=None, db_session=None: {"run_id": run_id, **values},
     )
-    monkeypatch.setattr(runner_module.agent_automation_db, "get_task", lambda *args: None)
+    monkeypatch.setattr(automation_execution, "get_task", lambda *args: None)
     monkeypatch.setattr(
-        runner_module.agent_automation_db,
+        automation_execution,
         "update_task",
         lambda task_id, tenant_id, user_id, values, **kwargs: captured.update(values),
     )
@@ -677,14 +679,14 @@ async def test_execute_task_cancels_interrupted_run_and_maps_unexpected_failure(
         lambda values, user_id, **kwargs: {"run_id": 22, **values},
     )
     monkeypatch.setattr(
-        runner_module.agent_automation_db,
+        automation_execution,
         "cancel_run",
         lambda *args: canceled.append(args) or {"run_id": 22, "status": "CANCELED"},
     )
     monkeypatch.setattr(runner, "cancel_runtime_run", AsyncMock(side_effect=lambda *args: canceled.append(args)))
 
-    monkeypatch.setattr(runner_module.agent_automation_db, "update_run", lambda run_id, values, *a, **k: {"run_id": run_id, **values})
-    monkeypatch.setattr(runner_module.agent_automation_db, "update_task", lambda *a, **k: {})
+    monkeypatch.setattr(automation_execution, "update_run", lambda run_id, values, *a, **k: {"run_id": run_id, **values})
+    monkeypatch.setattr(automation_execution, "update_task", lambda *a, **k: {})
 
     async def interrupt(*args):
         raise asyncio.CancelledError
@@ -731,13 +733,13 @@ def test_repeated_scheduled_failures_pause_task_and_stale_writes_are_discarded(m
         },
     }
     monkeypatch.setattr(
-        runner_module.agent_automation_db,
+        automation_execution,
         "update_run",
         lambda run_id, values, user_id=None, expected_statuses=None, *, tenant_id=None, db_session=None: {"run_id": run_id, **values},
     )
-    monkeypatch.setattr(runner_module.agent_automation_db, "get_task", lambda *args: None)
+    monkeypatch.setattr(automation_execution, "get_task", lambda *args: None)
     monkeypatch.setattr(
-        runner_module.agent_automation_db,
+        automation_execution,
         "update_task",
         lambda task_id, tenant_id, user_id, values, **kwargs: captured.update(values) or values,
     )
@@ -810,8 +812,8 @@ def _stub_run_writes(monkeypatch, runner_module, updates):
         updates["task"] = {"task_id": task_id, **values}
         return updates["task"]
 
-    monkeypatch.setattr(runner_module.agent_automation_db, "update_run", fake_update_run)
-    monkeypatch.setattr(runner_module.agent_automation_db, "update_task", fake_update_task)
+    monkeypatch.setattr(automation_execution, "update_run", fake_update_run)
+    monkeypatch.setattr(automation_execution, "update_task", fake_update_task)
 
 
 @pytest.mark.asyncio
@@ -876,7 +878,7 @@ async def test_runner_keeps_workbench_error_when_agent_is_not_deleted(monkeypatc
     task = {
         **_base_task(),
         "runtime_snapshot": {
-            runner_module.agent_automation_db.WORKBENCH_EXECUTION_KEY: {
+            workbench_mounts.WORKBENCH_EXECUTION_KEY: {
                 "config": {"mode": "generic_chat"}, "version": 0,
             },
         },

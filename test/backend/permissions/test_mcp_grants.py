@@ -5,7 +5,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
-import permissions.rbac as rbac
+import permission.authorization.rbac as rbac
 from contracts.constants.constants import (
     CAN_EDIT_ALL_USER_ROLES,
     PERMISSION_EDIT,
@@ -13,11 +13,11 @@ from contracts.constants.constants import (
     PERMISSION_READ,
 )
 from contracts.errors.exceptions import ForbiddenError, McpNotFoundError, ValidationError
-from contracts.tool import AddMcpServiceRequest, UpdateMcpServiceRequest
+from contracts.agent.tool import AddMcpServiceRequest, UpdateMcpServiceRequest
 from infrastructure import mcp_access as access
 from management.services.mcp import access as entry_checks
-from permissions import grant_storage
-from permissions.grants import GrantAction, GrantScope, ResourceType, get_grant_config
+from permission.authorization import grant_storage
+from permission.authorization.grants import GrantAction, GrantScope, ResourceType, get_grant_config
 from test.common.mcp_grants import McpGrants
 
 TENANT = "a"

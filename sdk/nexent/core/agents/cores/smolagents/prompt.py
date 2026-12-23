@@ -12,6 +12,7 @@ from ...prompt.policies import automation_tool_policy_item, with_automation_tool
 def _protocol(language, role):
     resource = load_prompt(language, "cores/smolagents/chat")
     sections = resource["system_sections"]
+    sections["planning_guidance"] = load_prompt(language, "agent/planning")["guidance"]
     if role == "managed":
         sections.update(resource["worker_sections"])
     return sections, resource["final_answer"]

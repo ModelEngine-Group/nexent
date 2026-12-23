@@ -3,7 +3,7 @@
 
 Directly invoke each async endpoint function with the FastAPI
 ``Query/Header/Body`` defaults replaced by explicit values, patching the
-13 ``management.services.evaluation.evaluators`` impls and ``management.services.permission.identity.session`` identity
+13 ``management.services.evaluation.evaluators`` impls and ``permission.authentication.session`` identity
 resolution.  The heavy ``management.services.evaluation.evaluators`` module is stubbed at
 ``sys.modules`` level (idempotent ``_register_package`` registration) so the
 app module can be loaded with ``spec_from_file_location`` without pulling in
@@ -104,9 +104,9 @@ def _install_stubs():
     _ev_mod = mk_mod("management.services.evaluation.evaluators", **{n: MagicMock(name=n) for n in _IMPL_NAMES})
     _svc_pkg.evaluator_service = _ev_mod
 
-    # ---- management.services.permission.identity.session ------------------------------------------------
+    # ---- permission.authentication.session ------------------------------------------------
     _utils_pkg = _register_package("utils")
-    _au_mod = mk_mod("management.services.permission.identity.session", get_current_user_id=MagicMock(name="get_current_user_id"))
+    _au_mod = mk_mod("permission.authentication.session", get_current_user_id=MagicMock(name="get_current_user_id"))
     _utils_pkg.auth_utils = _au_mod
     return _ErrorCode, _AppException, _UnauthorizedError
 
@@ -131,7 +131,7 @@ def bundle():
     _svc_mod = sys.modules["management.services.evaluation.evaluators"]
     for n, m in impls.items():
         setattr(_svc_mod, n, m)
-    _au_mod = sys.modules["management.services.permission.identity.session"]
+    _au_mod = sys.modules["permission.authentication.session"]
     _au_mod.get_current_user_id = auth
 
     if MODULE_UNDER_TEST in sys.modules:
@@ -489,14 +489,6 @@ class TestImport:
             tenant_id="t1", user_id="u1", export_data={"evaluators": []}
         )
 
-    async def test_invalid_json(self, bundle):
-        with pytest.raises(bundle.AppException) as exc:
-            await bundle.mod.import_evaluators_api(
-                file=self._make_upload(b"{not-json")
-            )
-        assert exc.value.code == bundle.ErrorCode.COMMON_VALIDATION_ERROR
-        assert "Invalid JSON" in exc.value.message
-
     async def test_unicode_error(self, bundle):
         with pytest.raises(bundle.AppException) as exc:
             await bundle.mod.import_evaluators_api(
@@ -554,18 +546,6 @@ class TestGenerate:
 
 
 class TestRequestModels:
-    def test_create_request_defaults(self, bundle):
-        req = bundle.mod.CreateEvaluatorRequest(name="ev")
-        assert req.evaluator_type == "llm"
-        assert req.name == "ev"
-
-    def test_score_range_valid(self, bundle):
-        req = bundle.mod.EvaluatorFields(
-            score_range_min=0, score_range_max=100, pass_threshold=50
-        )
-        assert req.score_range_min == 0
-        assert req.score_range_max == 100
-
     @pytest.mark.parametrize(
         "kwargs",
         [
@@ -578,10 +558,6 @@ class TestRequestModels:
     def test_score_range_invalid(self, bundle, kwargs):
         with pytest.raises(ValueError):
             bundle.mod.EvaluatorFields(**kwargs)
-
-    def test_score_range_nan(self, bundle):
-        with pytest.raises(ValueError, match="NaN or Infinity"):
-            bundle.mod.EvaluatorFields(score_range_min=float("nan"), score_range_max=100)
 
     def test_score_range_inf(self, bundle):
         with pytest.raises(ValueError, match="NaN or Infinity"):

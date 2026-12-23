@@ -72,35 +72,6 @@ def test_list_and_definition_operations_forward_tenant_and_actor(monkeypatch):
         )
 
 
-def test_create_definition_generates_a_key_when_the_client_omits_one(monkeypatch):
-    db = MagicMock()
-    monkeypatch.setattr("management.services.tag.library.TagManagementDB", db)
-    monkeypatch.setattr(
-        "management.services.tag.library.uuid4",
-        lambda: SimpleNamespace(hex="generatedkey"),
-    )
-    create_request = request(
-        definition_key=None,
-        definition_name="Featured",
-        selection_mode="no_value",
-        initial_values=[],
-        sort_order=None,
-    )
-
-    TagManagementService.create_definition("tenant-a", 1, create_request, "user-1")
-
-    db.create_definition.assert_called_once_with(
-        "tenant-a",
-        1,
-        "custom_generatedkey",
-        "Featured",
-        "no_value",
-        [],
-        None,
-        "user-1",
-    )
-
-
 def test_definition_update_conflict_and_delete_conflict_have_structured_details(monkeypatch):
     db = MagicMock()
     monkeypatch.setattr("management.services.tag.library.TagManagementDB", db)
@@ -506,14 +477,7 @@ def test_document_projection_status_requires_provider_document(monkeypatch):
         )
 
 
-def test_projection_delegates_and_retry(monkeypatch):
-    monkeypatch.setattr(
-        "management.services.knowledge_base.tag_projection.filter_document_ids_by_predicates",
-        lambda *a, **k: ["doc-1"],
-    )
-    assert TagManagementService.filter_document_ids_by_predicates(
-        "tenant-a", "local", "kb-1", [{"definition_id": 1}]
-    ) == ["doc-1"]
+def test_projection_retry_delegates(monkeypatch):
     monkeypatch.setattr(
         "management.services.knowledge_base.tag_projection.retry_pending_document_projections",
         lambda tenant_id=None, limit=50: {"retried": limit, "tenant_id": tenant_id},

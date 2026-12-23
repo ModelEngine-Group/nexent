@@ -1,16 +1,19 @@
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
 import { t as translate } from "i18next";
+import { isPlanningEnabled } from "@/lib/planning";
 import type { ClarificationResponse } from "@/types/clarification";
 import { API_ENDPOINTS, ApiError, fetchWithErrorHandling } from "./api";
 
 import { chatConfig } from "@/const/chatConfig";
+import { ErrorCode } from "@/const/errorCode";
 import { getConversationResourceLimitMessage } from "@/const/errorMessageI18n";
 import type {
   ApiMessageAnnotation,
   ConversationListResponse,
   ConversationListPage,
   ConversationListParams,
+  ConversationQuestionPage,
   AgentConversationGroupPage,
   AgentGroupConversationPage,
   ApiConversationDetail,
@@ -32,6 +35,7 @@ import type {
 const fetch = fetchWithAuth;
 
 export const CONVERSATION_PAGE_SIZE = 20;
+export const CONVERSATION_HISTORY_TURN_LIMIT = 20;
 
 // The browser uses the same public host and port for HTTP and WebSocket connections.
 const getWebSocketUrl = (endpoint: string): string => {
@@ -42,6 +46,65 @@ const getWebSocketUrl = (endpoint: string): string => {
 };
 
 export const conversationService = {
+  async getQuestions(id: number, cursor?: string, signal?: AbortSignal) {
+    const response = await fetchWithErrorHandling(
+      API_ENDPOINTS.conversation.questions(id, cursor),
+      { headers: getAuthHeaders(), signal }
+    );
+    const payload = (await response.json()) as {
+      code: number;
+      message: string;
+      data?: ConversationQuestionPage;
+    };
+    if (
+      payload.code !== 0 ||
+      !Array.isArray(payload.data?.items) ||
+      (payload.data.next_cursor !== null &&
+        typeof payload.data.next_cursor !== "string")
+    ) {
+      throw new ApiError(
+        payload.code,
+        payload.message || "Invalid question directory response"
+      );
+    }
+    return payload.data;
+  },
+
+  async getQuestionPreview(
+    id: number,
+    messageId: number,
+    signal?: AbortSignal
+  ) {
+    const response = await fetchWithErrorHandling(
+      API_ENDPOINTS.conversation.questionPreview(id, messageId),
+      { headers: getAuthHeaders(), signal }
+    );
+    const payload = (await response.json()) as {
+      code: number;
+      message: string;
+      data?: { reply_excerpt: string };
+    };
+    if (payload.code !== 0 || typeof payload.data?.reply_excerpt !== "string") {
+      throw new ApiError(
+        payload.code,
+        payload.message || "Invalid question preview response"
+      );
+    }
+    return payload.data.reply_excerpt;
+  },
+
+  async getQuestionWindow(id: number, messageId: number, signal?: AbortSignal) {
+    const response = await fetchWithErrorHandling(
+      API_ENDPOINTS.conversation.historyWindow(id, messageId),
+      { headers: getAuthHeaders(), signal }
+    );
+    const payload = (await response.json()) as ApiConversationResponse;
+    const detail = payload.data?.[0];
+    if (payload.code !== 0 || !detail) {
+      throw new ApiError(payload.code, payload.message);
+    }
+    return detail;
+  },
   async getCreatorHistories(
     kind: ConversationTarget["type"],
     targetId: number
@@ -200,12 +263,28 @@ export const conversationService = {
   },
 
   // Get conversation detail
-  async getById(conversationId: string): Promise<ApiConversationDetail> {
+  async getById(
+    conversationId: string,
+    page?: {
+      turnLimit: number;
+      cursor?: string;
+      newerCursor?: string;
+      signal?: AbortSignal;
+    }
+  ): Promise<ApiConversationDetail> {
     const response = await fetch(
-      API_ENDPOINTS.conversation.detail(Number(conversationId)),
+      page
+        ? API_ENDPOINTS.conversation.historyPage(
+            Number(conversationId),
+            page.turnLimit,
+            page.cursor,
+            page.newerCursor
+          )
+        : API_ENDPOINTS.conversation.detail(Number(conversationId)),
       {
         method: "GET",
         headers: getAuthHeaders(),
+        signal: page?.signal,
       }
     );
 
@@ -349,7 +428,8 @@ export const conversationService = {
     conversationId: number,
     turnIndex: number,
     assistantMessageId?: string,
-    answerIndex?: number
+    answerIndex?: number,
+    firstUserMessageId?: number
   ) {
     // Restored messages carry database IDs; live messages carry runtime UUIDs.
     const sourceMessageId =
@@ -366,6 +446,7 @@ export const conversationService = {
           ? sourceMessageId
           : undefined,
         answer_index: answerIndex,
+        first_user_message_id: firstUserMessageId,
       }),
     });
 
@@ -508,13 +589,14 @@ export const conversationService = {
   },
 
   // Stop conversation agent
-  async stop(runId: string | number, generation?: string) {
+  async stop(runId: string | number, generation?: string, signal?: AbortSignal) {
     const url = API_ENDPOINTS.agent.stop(runId);
     const response = await fetch(
       generation ? `${url}?generation=${encodeURIComponent(generation)}` : url,
       {
         method: "GET",
         headers: getAuthHeaders(),
+        signal,
       }
     );
 
@@ -1289,16 +1371,20 @@ export const conversationService = {
     }
   },
 
-  async getFirstSubmission(id: string): Promise<{
+  async getFirstSubmission(id: string, signal?: AbortSignal): Promise<{
     conversation_id: number;
     run_id: string;
     status: "queued" | "admitted" | "failed" | "stopped";
+    /** A stopped or failed first turn saved model and knowledge choices before admission. */
+    configuration_saved?: boolean;
+    error_code?: string;
     title?: string | null;
   } | null> {
     try {
       const response = await fetch(API_ENDPOINTS.agent.firstSubmission, {
         headers: { ...getAuthHeaders(), "Idempotency-Key": id },
         cache: "no-store",
+        signal: signal ?? AbortSignal.timeout(5_000),
       });
       if (!response.ok) return null;
       return await response.json();
@@ -1364,7 +1450,7 @@ export const conversationService = {
     onRunId?: (id: string) => void,
     onWorkbenchConfigVersion?: (version: number) => void,
     onUserMessage?: (id: number, index: number) => void,
-    prepareFirstSubmission?: (body: string) => string
+    prepareSubmission?: (body: string) => string
   ): Promise<
     ReadableStreamDefaultReader<Uint8Array> | { type: "json"; data: unknown }
   > {
@@ -1376,7 +1462,11 @@ export const conversationService = {
         history: params.history,
         minio_files: params.minio_files || null,
         is_debug: params.is_debug || false,
-        enable_plan: params.enable_plan || false,
+        enable_plan: isPlanningEnabled(
+          params.enable_plan,
+          params.entrypoint,
+          params.runtime_mode
+        ),
       };
       if (
         !params.is_resume &&
@@ -1476,7 +1566,7 @@ export const conversationService = {
       }
 
       const body = JSON.stringify(requestParams);
-      const submissionId = prepareFirstSubmission?.(body);
+      const submissionId = prepareSubmission?.(body);
       const response = await fetch(url, {
         method: "POST",
         headers: {
@@ -1592,6 +1682,30 @@ export const conversationService = {
       return response.body.getReader();
     } catch (error: any) {
       if (error instanceof ApiError) {
+        if (
+          params.is_debug &&
+          (error.code === 403 || error.code === ErrorCode.FORBIDDEN)
+        ) {
+          throw new ApiError(
+            error.code,
+            translate("agent.debug.permissionDenied"),
+            error.details
+          );
+        }
+        if (error.code === "THREAD_POOL_CAPACITY_FULL") {
+          throw new ApiError(
+            error.code,
+            translate("chat.threadPoolCapacityFull"),
+            error.details
+          );
+        }
+        if (error.code === "THREAD_POOL_QUEUE_TIMEOUT") {
+          throw new ApiError(
+            error.code,
+            translate("chat.threadPoolQueueTimeout"),
+            error.details
+          );
+        }
         const limitMessage = getConversationResourceLimitMessage(
           error,
           translate

@@ -2,14 +2,25 @@
 """Shared read models for authorized knowledge search."""
 
 from contextlib import nullcontext
-
-from sqlalchemy import TIMESTAMP, BigInteger, Boolean, Column, Integer, Sequence, String, select
+from typing import ClassVar
 
 from contracts.constants.constants import ASSET_OWNER_TENANT_ID
+from sqlalchemy import (
+    JSON,
+    TIMESTAMP,
+    BigInteger,
+    Boolean,
+    Column,
+    Integer,
+    Sequence,
+    String,
+    select,
+)
+
 from infrastructure.rdb.account_record import TenantGroupInfo, UserTenant
 from infrastructure.rdb.base import TableBase
 from infrastructure.rdb.resource_grants import ResourceGrant
-from permissions.grants import GrantScope, ResourceType
+from permission.authorization.grants import GrantScope, ResourceType
 
 
 class KnowledgeRecord(TableBase):
@@ -17,7 +28,7 @@ class KnowledgeRecord(TableBase):
     Records the description and status information of knowledge bases
     """
     __tablename__ = "knowledge_record_t"
-    __table_args__ = {"schema": "nexent"}
+    __table_args__: ClassVar[dict] = {"schema": "nexent"}
 
     knowledge_id = Column(BigInteger, Sequence("knowledge_record_t_knowledge_id_seq", schema="nexent"),
                           primary_key=True, nullable=False, doc="Knowledge base ID, unique primary key")
@@ -25,6 +36,7 @@ class KnowledgeRecord(TableBase):
     knowledge_name = Column(String(100), doc="User-facing knowledge base name")
     knowledge_describe = Column(String(3000), doc="Knowledge base description")
     knowledge_sources = Column(String(300), doc="Knowledge base sources")
+    deletion_request = Column(JSON, nullable=True, doc="Management-owned KB deletion admission")
     embedding_model_name = Column(String(
         200), doc="Embedding model name, used to record the embedding model used by the knowledge base")
     embedding_model_id = Column(
@@ -55,6 +67,8 @@ def read_knowledge_search_records(tenant_id: str, index_names: list[str]) -> lis
         return []
     from infrastructure.rdb.client import get_db_session
 
+    if not tenant_id or not tenant_id.strip():
+        raise ValueError("A tenant is required for knowledge preparation")
     record = KnowledgeRecord
     query = select(
         record.knowledge_id, record.index_name, record.knowledge_name, record.tenant_id,
@@ -75,7 +89,7 @@ def attach_knowledge_grants(records: list[dict], *, session=None) -> list[dict]:
     # Both imports stay inside the function so that importing the table
     # definitions alone does not load the database client.
     from infrastructure.rdb.client import get_db_session
-    from permissions.grant_storage import list_for_resources
+    from permission.authorization.grant_storage import list_for_resources
 
     by_tenant: dict[str, list[dict]] = {}
     for record in records:
@@ -126,6 +140,8 @@ def read_local_knowledge_by_ids(knowledge_ids: list[int], tenant_id: str) -> lis
         return []
     from infrastructure.rdb.client import get_db_session
 
+    if not tenant_id or not tenant_id.strip():
+        raise ValueError("A tenant is required for knowledge preparation")
     record = KnowledgeRecord
     statement = select(
         record.knowledge_id, record.index_name, record.knowledge_name, record.embedding_model_id,

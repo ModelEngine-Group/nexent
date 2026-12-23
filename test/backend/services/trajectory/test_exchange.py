@@ -10,7 +10,7 @@ from unittest.mock import Mock
 from uuid import uuid4
 
 import pytest
-from infrastructure.trace.trajectory_store import (
+from nexent.monitor.trajectory.store import (
     CaptureIdentity,
     TrajectoryFileStore,
 )
@@ -21,7 +21,7 @@ from ops.services.trajectory.exchange import (
     import_archive,
 )
 from ops.services.trajectory.primitives import QueryError, ReferenceStore
-from ops.services.trajectory.service import TrajectoryService
+from ops.services.trajectory.inspection import TrajectoryService
 
 BODY = '中文😀\\\n"' * 12000
 ACTOR = Actor("admin", "t", "OPS")
@@ -40,6 +40,7 @@ def source(tmp_path):
             "nexent.trajectory_id": run_id,
             "openinference.span.kind": "AGENT",
             "nexent.record_id": "root",
+            "nexent.core_type": "smolagents",
             "output.value": BODY,
             "session.id": "1",
             "nexent.trace_id": "1",
@@ -55,7 +56,8 @@ def source(tmp_path):
                 for key, value in attrs.items()
             ],
         }
-        with store.start(owner, run_id, str(uuid4()), core_type="smolagents") as writer:
+        core = "jiuwen" if index == 1 else "smolagents"
+        with store.start(owner, run_id, str(uuid4()), core_type=core) as writer:
             writer.append(
                 [{"resourceSpans": [{"scopeSpans": [{"spans": [span]}]}]}],
                 batch_id=str(uuid4()),
@@ -64,6 +66,7 @@ def source(tmp_path):
             writer.finish("completed")
     catalog = Mock()
     catalog.tenants.return_value = ["t"]
+    catalog.builtin_agent_ids.return_value = set()
     catalog.actor_active.return_value = True
     catalog.resolve.return_value = {
         "tenant_id": "t",
@@ -85,6 +88,16 @@ def repack(raw, transform):
         for name, body in entries.items():
             archive.writestr(name, body)
     return output.getvalue()
+
+
+def test_online_and_imported_snapshots_use_each_runs_core(source):
+    service, _ = source
+    result = import_archive(io.BytesIO(export_conversation(service, ACTOR, "1")))
+    for page, expected in zip(result["pages"], ("smolagents", "jiuwen", "smolagents"), strict=True):
+        assert page["run"]["core_type"] == expected
+        live = service.snapshot(ACTOR, "1", page["run"]["trajectory_id"])
+        for snapshot in (live, page["snapshot"]):
+            assert snapshot["nodes"][0]["attributes"]["nexent.core_type"] == expected
 
 
 def test_export_preserves_every_native_run_and_full_unicode(source):

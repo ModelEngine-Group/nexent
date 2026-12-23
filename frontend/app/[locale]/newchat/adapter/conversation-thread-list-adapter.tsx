@@ -2,6 +2,12 @@
 
 "use client";
 
+import { parseReviewPlan } from "@/lib/planning";
+import type { ReviewPlan } from "@/types/planning";
+import {
+  collectTrace,
+  type RetrievalTrace,
+} from "@/ext_components/aidp/pages/knowledge-graph/utils/traceGraph";
 import {
   formatNl2AgentActionSummary,
   isCoverageRefreshAction,
@@ -20,7 +26,14 @@ import {
 } from "@/lib/messageExecutionState";
 import type { FC, MutableRefObject, PropsWithChildren } from "react";
 import { useMemo } from "react";
+import { getFileExtension } from "@/lib/officePreview";
 import { getSourceAttributes } from "@/lib/source";
+import {
+  getKnowledgeSourceAttributes,
+  knowledgeImageRequest,
+  knowledgeReferenceKey,
+  parseKnowledgePictures,
+} from "@/lib/knowledgeReference";
 import {
   ExportedMessageRepository,
   RuntimeAdapterProvider,
@@ -36,10 +49,15 @@ import type {
 } from "@assistant-ui/react";
 
 import {
+  CONVERSATION_HISTORY_TURN_LIMIT,
   CONVERSATION_PAGE_SIZE,
   conversationService,
 } from "@/services/conversationService";
-import type { ConversationListPage, WorkbenchPins } from "@/types/conversation";
+import type {
+  ConversationDetailReader,
+  ConversationListPage,
+  WorkbenchPins,
+} from "@/types/conversation";
 import { getConversationDateBoundaries } from "@/lib/conversationViewport";
 import { toMessageCreatedAt } from "@/lib/messageDate";
 import { buildHistoricalMessageTiming } from "@/lib/messageTiming";
@@ -72,7 +90,7 @@ import {
   buildSearchThumbnailParts,
   buildToolCallPart,
   conversationSourcesRegistry,
-  extractAidpImageKeys,
+  extractSearchImageKeys,
   searchImagesRegistry,
   isReasoningChunkType,
   skillFileUploadsRegistry,
@@ -99,21 +117,46 @@ type RemoteThreadMetadata = Awaited<
 >;
 
 const historicalPlanCache = new Map<string, PlanData | null>();
+const historicalPlanBindings = new WeakMap<
+  typeof planRegistry,
+  { localThreadId: string; conversationId?: string }
+>();
 type HistoricalChatMode = "planning" | "execution";
 
 let activeHistoricalConversationId: string | undefined;
+let activeHistoricalPlanStore = planRegistry;
 let activeHistoricalChatModeConversationId: string | undefined;
 let historicalChatModeListener:
-  ((mode: HistoricalChatMode) => void) | undefined;
+  | ((mode: HistoricalChatMode) => void)
+  | undefined;
 const historicalChatModeCache = new Map<string, HistoricalChatMode>();
 
-export const restoreHistoricalPlan = (conversationId?: string): void => {
+export const restoreHistoricalPlan = (
+  conversationId?: string,
+  store = planRegistry,
+  localThreadId?: string
+): void => {
+  const previous = historicalPlanBindings.get(store);
+  const bindsServerId =
+    localThreadId !== undefined &&
+    previous?.localThreadId === localThreadId &&
+    (previous.conversationId === undefined ||
+      previous.conversationId === localThreadId ||
+      previous.conversationId.startsWith("agent-draft:") ||
+      previous.conversationId.startsWith("workbench-draft:")) &&
+    conversationId !== undefined;
+  if (localThreadId !== undefined)
+    historicalPlanBindings.set(store, { localThreadId, conversationId });
   activeHistoricalConversationId = conversationId;
+  activeHistoricalPlanStore = store;
+  // A draft's server ID names the same live stream, rather than a history switch.
+  if (bindsServerId) return;
+  store.activate();
   if (!conversationId) {
-    planRegistry.set(null);
+    store.set(null);
     return;
   }
-  planRegistry.set(historicalPlanCache.get(conversationId) ?? null);
+  store.set(historicalPlanCache.get(conversationId) ?? null);
 };
 
 export const setHistoricalChatModeListener = (
@@ -161,6 +204,27 @@ const toAttachmentType = (rawType: string): AttachmentType => {
   return "file";
 };
 
+// History stores the original file name, but not its response Content-Type.
+const documentMediaTypes = new Map([
+  ["pdf", "application/pdf"],
+  ["doc", "application/msword"],
+  [
+    "docx",
+    "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  ],
+  ["xls", "application/vnd.ms-excel"],
+  ["xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"],
+  ["ppt", "application/vnd.ms-powerpoint"],
+  [
+    "pptx",
+    "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+  ],
+  ["txt", "text/plain"],
+  ["md", "text/markdown"],
+  ["csv", "text/csv"],
+  ["json", "application/json"],
+]);
+
 const parseImageMetadata = (value: unknown) => {
   if (typeof value !== "string") return null;
 
@@ -193,6 +257,7 @@ const toToolSearchItem = (value: unknown) => {
   const sourceFile =
     typeof item.source_file === "string" ? item.source_file : "";
   const imageMetadata = parseImageMetadata(item.text);
+  const knowledgeAttributes = getKnowledgeSourceAttributes(item);
   const resolvedUrl = imageMetadata?.image_url || url;
   const title =
     (typeof item.title === "string" && item.title) ||
@@ -213,11 +278,12 @@ const toToolSearchItem = (value: unknown) => {
     ? {
         url: resolvedUrl,
         title,
-        text: imageMetadata
-          ? undefined
-          : typeof item.text === "string"
-            ? item.text
-            : undefined,
+        text:
+          imageMetadata || knowledgeImageRequest(knowledgeAttributes)
+            ? undefined
+            : typeof item.text === "string"
+              ? item.text
+              : undefined,
         sourceType:
           typeof item.source_type === "string" ? item.source_type : undefined,
         filename: filename || undefined,
@@ -232,9 +298,12 @@ const toToolSearchItem = (value: unknown) => {
           typeof item.object_name === "string" ? item.object_name : undefined,
         citeIndex,
         toolSign,
-        isImage: Boolean(imageMetadata),
+        isImage: Boolean(
+          imageMetadata || knowledgeImageRequest(knowledgeAttributes)
+        ),
         retrievalHighlightTerms: getRetrievalHighlightTerms(item.score_details),
         ...getSourceAttributes(item.search_type, item.score_details),
+        ...knowledgeAttributes,
       }
     : null;
 };
@@ -273,15 +342,21 @@ type BranchableHistoryMessage = Parameters<
 >[0][number];
 
 const buildBranchableHistory = (
-  messages: HistoryMessage[]
+  messages: HistoryMessage[],
+  positions?: ReadonlyMap<string, number>
 ): BranchableHistoryMessage[] => {
   const branchableMessages: BranchableHistoryMessage[] = [];
   let visibleHeadId: string | null = null;
 
-  for (let groupStart = 0; groupStart < messages.length;) {
+  for (let groupStart = 0; groupStart < messages.length; ) {
     const role = messages[groupStart].role;
     let groupEnd = groupStart + 1;
-    while (groupEnd < messages.length && messages[groupEnd].role === role) {
+    while (
+      groupEnd < messages.length &&
+      messages[groupEnd].role === role &&
+      positions?.get(messages[groupEnd].id ?? "") ===
+        positions?.get(messages[groupStart].id ?? "")
+    ) {
       groupEnd++;
     }
 
@@ -353,13 +428,44 @@ const restoreAttachments = (
 
 export class RemoteConversationHistoryAdapter implements ThreadHistoryAdapter {
   private loadGeneration = 0;
+  private readonly clarificationResponses = new Map<
+    string,
+    NonNullable<ReturnType<typeof parseClarificationResponse>>
+  >();
+  nextCursor: string | null = null;
+
+  static projectWindow(detail: ApiConversationDetail, target: string) {
+    const remoteId = String(detail.conversation_id);
+    const adapter = new RemoteConversationHistoryAdapter(
+      () => remoteId,
+      async () => ({ remoteId, externalId: undefined })
+    );
+    const selected = detail.message.find(
+      (item) => String(item.message_id) === target
+    );
+    const position = selected?.message_index;
+    const message =
+      position == null
+        ? detail.message
+        : detail.message.filter(
+            (item) =>
+              item.role !== "user" ||
+              item.message_index !== position ||
+              item === selected
+          );
+    return adapter.projectHistory(
+      { ...detail, message, next_cursor: null },
+      remoteId
+    ).repository;
+  }
 
   constructor(
     private readonly getRemoteId: () => string | undefined,
     private readonly initializeThread: () => Promise<RemoteThreadInitializeResponse>,
     private readonly loadDetail?: () => Promise<
       ApiConversationDetail | undefined
-    >
+    >,
+    private readonly pagingScope?: ConversationDetailReader
   ) {}
 
   async load(): Promise<ExportedMessageRepository> {
@@ -368,7 +474,6 @@ export class RemoteConversationHistoryAdapter implements ThreadHistoryAdapter {
     // cached independently by backend conversation ID. Parsing below updates
     // only this load's local snapshot; the active conversation applies it.
     const remoteId = this.getRemoteId();
-    let restoredPlan: PlanData | null = null;
     log.log(
       `[history-adapter] load() invoked, remoteId="${remoteId}", prior plan=${
         planRegistry.data ? "set" : "null"
@@ -392,15 +497,55 @@ export class RemoteConversationHistoryAdapter implements ThreadHistoryAdapter {
     const detail = this.loadDetail
       ? await this.loadDetail()
       : (await conversationService.getDetail(Number(remoteId))).data?.[0];
-    if (!detail) {
+    if (!detail || !detail.message || loadGeneration !== this.loadGeneration) {
       return { messages: [] };
     }
     cacheHistoricalChatMode(remoteId, detail.chat_mode);
-    if (!detail.message) {
-      return { messages: [] };
+    this.clarificationResponses.clear();
+    const projected = this.projectHistory(detail, remoteId);
+    historicalPlanCache.set(remoteId, projected.plan);
+    if (activeHistoricalConversationId === remoteId) {
+      activeHistoricalPlanStore.set(projected.plan);
     }
+    this.nextCursor = detail.next_cursor ?? null;
+    if (this.pagingScope && detail.next_cursor !== undefined) {
+      let adapters = historyAdapters.get(this.pagingScope);
+      if (!adapters) {
+        adapters = new Map();
+        historyAdapters.set(this.pagingScope, adapters);
+      }
+      adapters.set(remoteId, this);
+      notifyHistoryPaging();
+    }
+    return projected.repository;
+  }
 
+  async loadOlder(cursor: string, signal: AbortSignal) {
+    const remoteId = this.getRemoteId();
+    if (!remoteId || cursor !== this.nextCursor) return null;
+    const generation = this.loadGeneration;
+    const detail = await conversationService.getById(remoteId, {
+      turnLimit: CONVERSATION_HISTORY_TURN_LIMIT,
+      cursor,
+      signal,
+    });
+    if (signal.aborted || generation !== this.loadGeneration) return null;
+    return {
+      repository: this.projectHistory(detail, remoteId).repository,
+      nextCursor: detail.next_cursor ?? null,
+    };
+  }
+
+  advanceCursor(cursor: string | null) {
+    this.nextCursor = cursor;
+    notifyHistoryPaging();
+  }
+
+  private projectHistory(detail: ApiConversationDetail, remoteId: string) {
+    let restoredPlan: PlanData | null = null;
     const messages: HistoryMessage[] = [];
+    const positions =
+      detail.next_cursor !== undefined ? new Map<string, number>() : undefined;
     let assistantIdx = 0;
 
     const historyMessages = collapseRefreshUserMessages(detail.message);
@@ -423,12 +568,22 @@ export class RemoteConversationHistoryAdapter implements ThreadHistoryAdapter {
           : [];
       })
     );
+    // A clarification response can be on a newer page than its original card.
+    for (const [key, response] of clarificationResponses) {
+      if (!this.clarificationResponses.has(key)) {
+        this.clarificationResponses.set(key, response);
+      }
+    }
 
     for (const [messageIndex, msg] of historyMessages.entries()) {
+      const reviewPlans = new Map<string, ReviewPlan>();
       // Resolve a stable messageId first — every per-message side store
       // (sources registry, metadata bucket) is keyed off this value so it
       // matches the id that assistant-ui later sets on the rendered message.
       const messageId = String(msg.message_id ?? `${remoteId}-${messageIndex}`);
+      if (typeof msg.message_index === "number") {
+        positions?.set(messageId, msg.message_index);
+      }
 
       // Backend returns message as a string for user messages, but as an array of
       // ApiMessageItem for assistant messages. Normalize to array for consistent handling.
@@ -447,7 +602,7 @@ export class RemoteConversationHistoryAdapter implements ThreadHistoryAdapter {
       const runHasFinalAnswer = messageParts.some(
         (part) => part.type === "final_answer"
       );
-      const persistedAnswerImageKeys = extractAidpImageKeys(
+      const persistedAnswerImageKeys = extractSearchImageKeys(
         messageParts.flatMap((part) =>
           (part.type === "final_answer" || part.type === "text") &&
           typeof part.content === "string"
@@ -457,74 +612,16 @@ export class RemoteConversationHistoryAdapter implements ThreadHistoryAdapter {
       );
 
       // Restore legacy step metadata from saved token_count units.
+      const traces = new Map<string, RetrievalTrace>();
       const stepTokenCounts: StepTokenCount[] = [];
-
-      // Populate conversationSourcesRegistry for historical assistant messages
-      // and build the matching `source` parts that drive the
-      // `SourceGroupButton`/`SourcesPanel` UI. Keying the registry by the
-      // messageId (rather than `${remoteId}_${assistantIdx}`) keeps the lookup
-      // aligned with what `markdown-text.tsx` queries via `s.message.id`.
-      if (msg.role === "assistant" && Array.isArray(msg.search)) {
-        const sources: SearchSource[] = [];
-        for (const searchItem of msg.search) {
-          if (typeof searchItem === "object" && searchItem !== null) {
-            const item = searchItem as Record<string, unknown>;
-            const url = (item.url as string | undefined) ?? "";
-            const filename = (item.filename as string | undefined) ?? "";
-            const imageMetadata = parseImageMetadata(item.text);
-            const resolvedUrl = imageMetadata?.image_url || url;
-            const title =
-              (item.title as string | undefined) ||
-              filename ||
-              imageMetadata?.source_file ||
-              resolvedUrl;
-            if (url || filename || title) {
-              const derivedImageKey = `${item.tool_sign ?? ""}${item.cite_index ?? ""}`;
-              const isImage =
-                (item.score_details as Record<string, unknown> | undefined)
-                  ?.chunk_type === "image" ||
-                Boolean(imageMetadata) ||
-                persistedAnswerImageKeys.includes(derivedImageKey);
-              sources.push({
-                citeIndex: (item.cite_index as number | undefined) ?? 0,
-                url: resolvedUrl,
-                title,
-                text: imageMetadata
-                  ? undefined
-                  : (item.text as string | undefined),
-                publishedDate: item.published_date as string | undefined,
-                sourceType: item.source_type as string | undefined,
-                searchType: item.search_type as string | undefined,
-                toolSign: item.tool_sign as string | undefined,
-                filename,
-                sourceFile:
-                  (item.source_file as string | undefined) ||
-                  imageMetadata?.source_file,
-                downloadUrl: item.download_url as string | undefined,
-                objectName: item.object_name as string | undefined,
-                isImage,
-                imageKey:
-                  (item.image_key as string | undefined) ||
-                  (isImage ? derivedImageKey : undefined),
-                retrievalHighlightTerms: getRetrievalHighlightTerms(
-                  item.score_details
-                ),
-                ...getSourceAttributes(item.search_type, item.score_details),
-              });
-            }
-          }
-        }
-        if (sources.length > 0) {
-          conversationSourcesRegistry.set(messageId, sources);
-        }
-      }
 
       const content: any[] = [];
       let restoredRuntimeStatus: NexentOutputStatus | undefined;
       let historicalCardAction: Nl2AgentCardAction | null = null;
       let historicalWorkflowStates: Nl2AgentStateEvent[] = [];
       let historicalNl2a:
-        import("./remote-chat-model-adapter").Nl2aMessage | null = null;
+        | import("./remote-chat-model-adapter").Nl2aMessage
+        | null = null;
 
       if (msg.role === "user") {
         let text = messageParts
@@ -539,21 +636,29 @@ export class RemoteConversationHistoryAdapter implements ThreadHistoryAdapter {
             action.agent_id > 0
           ) {
             historicalCardAction = action;
-            const summaries: Partial<Record<Nl2AgentCardAction["subtype"], string>> =
-              {
-                prompt_generation: action.action === "cancel" ? "Prompt replacement cancelled" : "Prompt application confirmed",
-              };
+            const summaries: Partial<
+              Record<Nl2AgentCardAction["subtype"], string>
+            > = {
+              prompt_generation:
+                action.action === "cancel"
+                  ? "Prompt replacement cancelled"
+                  : "Prompt application confirmed",
+            };
             text = isCoverageRefreshAction(action)
               ? ""
-              : summaries[action.subtype] || formatNl2AgentActionSummary(action.subtype);
+              : summaries[action.subtype] ||
+                formatNl2AgentActionSummary(action.subtype);
           }
         } catch {
           // Ordinary user text is not a structured card action.
         }
         if (text) content.push({ type: "text", text });
       } else {
-        const parentReasoning = createReasoningAccumulator(content);
         const finalAnswers = createFinalAnswerProjection(content);
+        const parentReasoning = createReasoningAccumulator(
+          content,
+          finalAnswers.replaceReasoningPart
+        );
         // Per-invocation map of currently-open sub-agent runs reconstructed
         // from persisted ``subagent_start`` / ``subagent_end`` units. We do
         // not route inner parts into a separate ``subagent-group`` array;
@@ -644,7 +749,7 @@ export class RemoteConversationHistoryAdapter implements ThreadHistoryAdapter {
         };
 
         const answerImageKeys = persistedAnswerImageKeys;
-        const persistedImageSources = Array.isArray(msg.search)
+        const persistedSources: unknown[] = Array.isArray(msg.search)
           ? msg.search.filter(
               (searchItem) =>
                 typeof searchItem === "object" && searchItem !== null
@@ -664,12 +769,12 @@ export class RemoteConversationHistoryAdapter implements ThreadHistoryAdapter {
           if (!imageUrl || restoredImageUrls.has(imageUrl)) return [];
           const imageIndex = restoredImageUrls.size;
           const imageKey = answerImageKeys[imageIndex];
-          const matchingSources = persistedImageSources.filter((searchItem) => {
+          const matchingSources = persistedSources.filter((searchItem) => {
             const item = searchItem as Record<string, unknown>;
             const metadata = parseImageMetadata(item.text);
             return (metadata?.image_url || item.url) === imageUrl;
           }) as Record<string, unknown>[];
-          const fallbackMetadata = persistedImageSources.find((searchItem) => {
+          const fallbackMetadata = persistedSources.find((searchItem) => {
             const item = searchItem as Record<string, unknown>;
             return (
               imageKey === `${item.tool_sign ?? ""}${item.cite_index ?? ""}`
@@ -679,9 +784,7 @@ export class RemoteConversationHistoryAdapter implements ThreadHistoryAdapter {
           for (const metadata of matchingSources.length
             ? matchingSources
             : [fallbackMetadata]) {
-            const imageMetadata = metadata
-              ? parseImageMetadata(metadata.text)
-              : null;
+            const hit = toToolSearchItem(metadata);
             const sourceImageKey =
               (metadata?.image_key as string | undefined) ||
               (metadata?.tool_sign && metadata?.cite_index !== undefined
@@ -690,29 +793,13 @@ export class RemoteConversationHistoryAdapter implements ThreadHistoryAdapter {
               imageKey;
             if (sourceImageKey && restoredImageKeys.has(sourceImageKey))
               continue;
-            const title =
-              (metadata?.title as string | undefined) ||
-              imageMetadata?.source_file ||
-              imageUrl;
             const imagePart: any = {
-              ...getSourceAttributes(
-                metadata?.search_type,
-                metadata?.score_details
-              ),
+              ...hit,
               type: "source",
+              id: `${messageId}:image:${restoredImages.length}`,
               sourceType: "url",
               url: imageUrl,
-              title,
-              text: imageMetadata
-                ? undefined
-                : (metadata?.text as string | undefined),
-              filename: metadata?.filename as string | undefined,
-              sourceFile:
-                (metadata?.source_file as string | undefined) ||
-                imageMetadata?.source_file,
-              toolSign: metadata?.tool_sign as string | undefined,
-              citeIndex:
-                (metadata?.cite_index as number | undefined) ?? undefined,
+              title: hit?.title || imageUrl,
               isImage: true,
               imageKey: sourceImageKey,
             };
@@ -791,9 +878,16 @@ export class RemoteConversationHistoryAdapter implements ThreadHistoryAdapter {
           }
           if (part.type === "nl2a_state") {
             const state = parseNl2AgentState(part.content);
-            if (state && getCreatorMode(detail) === "agent_create" &&
-                detail.target?.type === "agent" && state.agent_id === detail.target.id) {
-              historicalWorkflowStates = recordNl2AgentState(historicalWorkflowStates, state);
+            if (
+              state &&
+              getCreatorMode(detail) === "agent_create" &&
+              detail.target?.type === "agent" &&
+              state.agent_id === detail.target.id
+            ) {
+              historicalWorkflowStates = recordNl2AgentState(
+                historicalWorkflowStates,
+                state
+              );
             }
             if (
               getCreatorMode(detail) === "agent_create" &&
@@ -886,6 +980,47 @@ export class RemoteConversationHistoryAdapter implements ThreadHistoryAdapter {
           }
 
           if (part.type === "picture_web") {
+            try {
+              for (const picture of parseKnowledgePictures(
+                JSON.parse(part.content)
+              )) {
+                const imageKey = `${picture.toolSign}${picture.citeIndex}`;
+                if (restoredImageKeys.has(imageKey)) continue;
+                const metadata = persistedSources
+                  .map(toToolSearchItem)
+                  .find(
+                    (source) =>
+                      source &&
+                      knowledgeReferenceKey(source) ===
+                        knowledgeReferenceKey(picture) &&
+                      source.citeIndex === picture.citeIndex &&
+                      source.toolSign === picture.toolSign
+                  );
+                const imagePart = {
+                  ...metadata,
+                  ...picture,
+                  type: "source",
+                  sourceType: "file",
+                  url: "",
+                  title: metadata?.title || "",
+                  text: undefined,
+                  isImage: true,
+                  imageKey,
+                };
+                restoredImageKeys.add(imageKey);
+                restoredImages.push(imagePart);
+                attachSearchContentToTool(
+                  content,
+                  imagePart,
+                  part.tool_call_id
+                );
+              }
+            } catch (error) {
+              log.warn(
+                "[history-adapter] Failed to parse knowledge picture references",
+                error
+              );
+            }
             for (const imageUrl of parseSearchImageUrls(part.content)) {
               for (const imagePart of appendHistoricalImage(imageUrl)) {
                 attachSearchContentToTool(
@@ -920,6 +1055,9 @@ export class RemoteConversationHistoryAdapter implements ThreadHistoryAdapter {
                 plan ? "ok" : "null"
               }, steps=${plan?.steps.length ?? 0}`
             );
+            const reviewPlan = parseReviewPlan(part.content);
+            if (reviewPlan)
+              reviewPlans.set(part.invocation_id ?? "root", reviewPlan);
             if (plan) restoredPlan = plan;
             const previous = content.at(-1);
             if (
@@ -954,7 +1092,7 @@ export class RemoteConversationHistoryAdapter implements ThreadHistoryAdapter {
               previous?.type === "tool-call" &&
               previous.toolName === "tool"
             ) {
-              previous.toolName = "update_plan_step";
+              previous.toolName = "update_plan";
               previous.argsText = part.content;
             }
             continue;
@@ -1101,7 +1239,8 @@ export class RemoteConversationHistoryAdapter implements ThreadHistoryAdapter {
           if (
             isReasoningChunkType(part.type) ||
             // Older Skill transcripts stored raw Jiuwen intermediate deltas.
-            (part.type === "model_output" && getCreatorMode(detail) === "skill_create")
+            (part.type === "model_output" &&
+              getCreatorMode(detail) === "skill_create")
           ) {
             if (part.content) {
               const top = currentSubAgent(part.invocation_id);
@@ -1149,6 +1288,11 @@ export class RemoteConversationHistoryAdapter implements ThreadHistoryAdapter {
               if (meta) executionCodePart.metadata = meta;
               content.push(executionCodePart);
             }
+            continue;
+          }
+
+          if (part.type === "aidp_trace_graph") {
+            collectTrace(traces, part);
             continue;
           }
 
@@ -1206,7 +1350,10 @@ export class RemoteConversationHistoryAdapter implements ThreadHistoryAdapter {
               part.content,
               part.unit_index,
               msg.status === "completed",
-              clarificationResponses.get(`${msg.message_id}:${part.unit_index}`)
+              this.clarificationResponses.get(
+                `${msg.message_id}:${part.unit_index}`
+              ),
+              reviewPlans.get(part.invocation_id ?? "root")
             );
             continue;
           }
@@ -1318,20 +1465,64 @@ export class RemoteConversationHistoryAdapter implements ThreadHistoryAdapter {
         }
 
         if (content.length === 0) {
+          // Only legacy text is displayable here. Run events can contain the
+          // augmented prompt even when the assistant never produced an answer.
           const fallbackText = messageParts
             .filter(
-              (part) =>
-                ![
-                  "skill_file_uploads",
-                  "nl2a_state",
-                  "nl2a",
-                  "history_summary",
-                  "history_summary_display",
-                ].includes(part.type)
+              (part) => part.type === "text" && typeof part.content === "string"
             )
             .map((part) => part.content)
             .join("\n");
           if (fallbackText) content.push({ type: "text", text: fallbackText });
+        }
+
+        // Picture records carry filtered or proxied URLs. Only legacy histories
+        // without them need to reconstruct the image list from search hits.
+        const restoreImagesFromSearch = restoredImageUrls.size === 0;
+
+        // assistant-ui validates source IDs and document media types on import.
+        // Use the hit position because multiple hits can share a file or URL.
+        const restoredSources: SearchSource[] = [];
+        for (const [index, searchItem] of persistedSources.entries()) {
+          const item = searchItem as Record<string, unknown>;
+          const hit = toToolSearchItem(item);
+          if (!hit) continue;
+          const details = item.score_details as Record<string, unknown> | undefined;
+          const key = `${hit.toolSign ?? ""}${hit.citeIndex ?? ""}`;
+          if (
+            hit.isImage ||
+            details?.chunk_type === "image" ||
+            answerImageKeys.includes(key)
+          ) {
+            // Independent AIDP and MCP retain raw file URLs in search even
+            // when a preview could not be signed. Use their picture events.
+            const requiresProxy =
+              hit.searchType === "ind_aidp_search" ||
+              (!hit.searchType && hit.toolSign === "l") ||
+              (hit.toolSign === "q" && details?.chunk_type === "image");
+            if (
+              restoreImagesFromSearch &&
+              (!requiresProxy || hit.url.startsWith("/api/ind-aidp/images/"))
+            )
+              appendHistoricalImage(hit.url);
+            continue;
+          }
+          const isDocument =
+            hit.sourceType === "file" || hit.sourceType === "document";
+          const source = {
+            ...hit,
+            type: "source",
+            id: `${messageId}:search:${index}`,
+            sourceType: isDocument ? "document" : "url",
+            ...(isDocument && {
+              mediaType:
+                documentMediaTypes.get(getFileExtension(hit.filename || hit.title)) ??
+                "application/octet-stream",
+            }),
+            citeIndex: hit.citeIndex ?? 0,
+            messageId,
+          };
+          restoredSources.push(source);
         }
 
         const restoredImageMap = new Map<string, SearchSource>();
@@ -1340,70 +1531,24 @@ export class RemoteConversationHistoryAdapter implements ThreadHistoryAdapter {
         }
         if (restoredImageMap.size > 0) {
           searchImagesRegistry.set(messageId, restoredImageMap);
+        } else {
+          searchImagesRegistry.delete(messageId);
         }
-        const restoredConversationSources =
-          conversationSourcesRegistry.get(messageId) ?? [];
-        conversationSourcesRegistry.set(messageId, [
-          ...restoredConversationSources.filter((source) => !source.isImage),
-          ...restoredImages,
-        ]);
 
         const answerTexts = content.flatMap((part) =>
-          part.type === "text" && typeof part.text === "string" ? [part.text] : []
+          part.type === "text" && typeof part.text === "string"
+            ? [part.text]
+            : []
         );
         content.push(...buildSearchThumbnailParts(restoredImages, answerTexts));
 
-        // Emit a `source` part for each persisted search result so the
-        // `group-source` block renders the inline "检索结果" trigger button.
-        // Mirrors the streaming adapter's end-of-stream emission, but uses the
-        // already-aggregated `msg.search` data instead of rebuilding it from
-        // the raw SSE chunks.
-        if (Array.isArray(msg.search) && msg.search.length > 0) {
-          for (const searchItem of msg.search) {
-            if (typeof searchItem === "object" && searchItem !== null) {
-              const item = searchItem as Record<string, unknown>;
-              const scoreDetails = item.score_details as
-                Record<string, unknown> | undefined;
-              const searchImageKey = `${item.tool_sign ?? ""}${item.cite_index ?? ""}`;
-              const imageMetadata = parseImageMetadata(item.text);
-              if (
-                scoreDetails?.chunk_type === "image" ||
-                imageMetadata ||
-                answerImageKeys.includes(searchImageKey)
-              )
-                continue;
-              const url = (item.url as string | undefined) ?? "";
-              const filename = (item.filename as string | undefined) ?? "";
-              const title =
-                (item.title as string | undefined) || filename || url;
-              if (!url && !filename && !title) continue;
-              const citeIndex = (item.cite_index as number | undefined) ?? 0;
-              content.push({
-                type: "source",
-                sourceType: item.source_type === "file" ? "document" : "url",
-                url,
-                title,
-                text: item.text as string | undefined,
-                filename,
-                publishedDate: item.published_date as string | undefined,
-                downloadUrl: item.download_url as string | undefined,
-                objectName: item.object_name as string | undefined,
-                citeIndex,
-                toolSign: item.tool_sign as string | undefined,
-                retrievalHighlightTerms: getRetrievalHighlightTerms(
-                  item.score_details
-                ),
-                ...getSourceAttributes(item.search_type, item.score_details),
-                messageId,
-              });
-            }
-          }
-        }
-
-        // Keep image sources adjacent to regular sources so GroupedParts
-        // creates one unified source button and side panel selection.
-        for (const image of restoredImages) {
-          content.push(image);
+        // Share the same objects so unnumbered hits are not counted twice.
+        restoredSources.push(...restoredImages);
+        if (restoredSources.length > 0) {
+          conversationSourcesRegistry.set(messageId, restoredSources);
+          content.push(...restoredSources);
+        } else {
+          conversationSourcesRegistry.delete(messageId);
         }
       }
 
@@ -1423,8 +1568,14 @@ export class RemoteConversationHistoryAdapter implements ThreadHistoryAdapter {
       // An NL2Agent turn may consist only of an interactive card boundary.
       // Keep the message so its restored metadata can render the card.
       if (
-        (historicalCardAction || historicalNl2a || historicalWorkflowStates.length > 0 ||
-          (msg.role === "assistant" && msg.status === "streaming")) &&
+        (traces.size ||
+          historicalCardAction ||
+          historicalNl2a ||
+          historicalWorkflowStates.length > 0 ||
+          (msg.role === "assistant" &&
+            (msg.status === "streaming" ||
+              msg.status === "stopped" ||
+              msg.status === "failed"))) &&
         content.length === 0
       ) {
         content.push({ type: "text", text: "" });
@@ -1455,11 +1606,16 @@ export class RemoteConversationHistoryAdapter implements ThreadHistoryAdapter {
       const metadata = {
         ...(timing ? { timing } : {}),
         custom: {
+          ...(traces.size
+            ? { aidpTraceGraphs: Array.from(traces.values()) }
+            : {}),
           ...(historicalCardAction
             ? { nl2agentCardAction: historicalCardAction }
             : {}),
           ...(historicalNl2a ? { nl2a: historicalNl2a } : {}),
-          ...(historicalWorkflowStates.length ? { nl2agentStates: historicalWorkflowStates } : {}),
+          ...(historicalWorkflowStates.length
+            ? { nl2agentStates: historicalWorkflowStates }
+            : {}),
           // Empty saved usage must not fall back to another turn's live counters.
           stepTokenCounts,
           ...(turnMetrics ? { turnMetrics } : {}),
@@ -1469,7 +1625,8 @@ export class RemoteConversationHistoryAdapter implements ThreadHistoryAdapter {
           ...(msg.role === "user" && typeof msg.message_index === "number"
             ? { historicalMessageIndex: msg.message_index }
             : {}),
-          ...(createdAt ? { databaseCreateTime: createdAt.getTime() } : {}),
+          // The runtime assigns a local timestamp when a saved message has none.
+          databaseCreateTime: createdAt?.getTime() ?? null,
         },
       };
 
@@ -1484,7 +1641,7 @@ export class RemoteConversationHistoryAdapter implements ThreadHistoryAdapter {
                 msg.status === "streaming" || msg.status === "pending"
                   ? "completed"
                   : (msg.status ??
-                    (hasRootExecutionError(content) ? "failed" : "completed"))
+                      (hasRootExecutionError(content) ? "failed" : "completed"))
               ),
             }
           : {}),
@@ -1509,23 +1666,14 @@ export class RemoteConversationHistoryAdapter implements ThreadHistoryAdapter {
       if (msg.role === "assistant") assistantIdx++;
     }
 
-    const branchableMessages = buildBranchableHistory(messages);
+    const branchableMessages = buildBranchableHistory(messages, positions);
     const repository = ExportedMessageRepository.fromBranchableArray(
       branchableMessages,
       { headId: messages.at(-1)?.id ?? null }
     );
-    if (loadGeneration === this.loadGeneration) {
-      historicalPlanCache.set(remoteId, restoredPlan);
-      if (activeHistoricalConversationId === remoteId) {
-        planRegistry.set(restoredPlan);
-      }
-    }
-    return {
-      ...repository,
-    };
     // The shared hook reconnects after loading; automatic resume appends
     // another assistant below the head and breaks the retry branch.
-    return repository;
+    return { repository, plan: restoredPlan };
   }
 
   // `append` is intentionally a no-op: in the remote-thread-list flow, message
@@ -1544,6 +1692,28 @@ export class RemoteConversationHistoryAdapter implements ThreadHistoryAdapter {
   ): GenericThreadHistoryAdapter<TMessage> {
     return this as unknown as GenericThreadHistoryAdapter<TMessage>;
   }
+}
+
+// The runtime can keep loaded history after its per-thread adapter provider
+// unmounts. Scope the cursor to the page's restoration reader instead.
+const historyAdapters = new WeakMap<
+  ConversationDetailReader,
+  Map<string, RemoteConversationHistoryAdapter>
+>();
+const historyPagingListeners = new Set<() => void>();
+
+export const getHistoryPagingAdapter = (
+  scope: ConversationDetailReader | null,
+  conversationId: string
+) => scope && historyAdapters.get(scope)?.get(conversationId);
+
+export function subscribeHistoryPaging(listener: () => void) {
+  historyPagingListeners.add(listener);
+  return () => historyPagingListeners.delete(listener);
+}
+
+function notifyHistoryPaging() {
+  for (const listener of historyPagingListeners) listener();
 }
 
 const toRemoteThreadMetadata = (
@@ -1585,7 +1755,7 @@ const parseConversationListOffset = (after: string | undefined): number => {
 };
 
 const createHistoryProvider = (
-  loadDetail?: import("@/types/conversation").ConversationDetailReader
+  loadDetail?: ConversationDetailReader
 ): FC<PropsWithChildren> => {
   const Provider: FC<PropsWithChildren> = ({ children }) => {
     const aui = useAui();
@@ -1600,7 +1770,8 @@ const createHistoryProvider = (
                 const id = aui.threadListItem.getState().remoteId;
                 return id ? loadDetail(id) : Promise.resolve(undefined);
               }
-            : undefined
+            : undefined,
+          loadDetail
         ),
       [aui]
     );
@@ -1820,7 +1991,9 @@ export const createConversationThreadListAdapter = (
     items: ConversationListItem[],
     pins: WorkbenchPins
   ): RemoteThreadMetadata[] {
-    const loadedIds = new Set(items.map((item) => String(item.conversation_id)));
+    const loadedIds = new Set(
+      items.map((item) => String(item.conversation_id))
+    );
     return pins.items
       .filter(
         (item) =>

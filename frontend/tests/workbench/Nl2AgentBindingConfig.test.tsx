@@ -4,6 +4,10 @@ import { fireEvent, render, screen } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 import { InstalledResourceBindingCard } from "@/app/newchat/ui/installed-resource-binding-card";
 
+import { initializeItems, reducer } from "@/app/newchat/ui/nl2agent-binding-state";
+import { validateNl2AgentResourceConfig } from "@/app/newchat/ui/nl2agent-resource-config";
+import type { Skill, SkillParam } from "@/types/agentConfig";
+
 const mocks = vi.hoisted(() => ({
   waitForIdle: vi.fn(async () => false),
   searchToolConfig: vi.fn(),
@@ -86,3 +90,42 @@ it("stops bind-triggered configuration when pending Agent changes cannot be save
   expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   expect(screen.getByRole("button", { name: /Bind selected/ })).toBeEnabled();
 });
+
+it.each([["send_email"], ["get_email", "send_email"]] as const)(
+  "keeps a receive-only binding editable when delivery is requested (%s)",
+  (...operations) => {
+    const initial = initializeItems([{
+      candidate: {
+        candidate_ref: "skill:2", resource_type: "skill", source: "INSTALLED_SKILL",
+        name: "email-utils", description: "", requirement_ids: ["mail"], score: 1,
+        email_operations: [...operations],
+      },
+      recommendation: "recommended", is_bound: false, readiness: "not_ready",
+      has_config: true, config: [], form_kind: "SKILL_CONFIG",
+    }]);
+    const params: SkillParam[] = [
+      { name: "email_receive_enabled", type: "boolean", required: false, value: true },
+      { name: "email_receive__password", type: "string", required: true, configured: true, depends_on: "email_receive_enabled" },
+      { name: "email_send_enabled", type: "boolean", required: false, value: false },
+      { name: "email_send__password", type: "string", required: true, depends_on: "email_send_enabled" },
+    ];
+    const skill: Skill = {
+      skill_id: 2, source: "official", name: "email-utils", description: "",
+      config_schemas: params, config_source: "tool",
+    };
+    const pending = reducer(initial, { type: "sync_bound_skills", skills: [skill] });
+    expect(pending[0]).toMatchObject({
+      bindingStatus: "idle", selected: true, resource: { is_bound: false, readiness: "not_ready" },
+    });
+    expect(validateNl2AgentResourceConfig(pending[0].draftParams, operations)[0].field).toBe("email_send_enabled");
+    const enabled = { ...skill, config_values: { email_send_enabled: true } };
+    const incomplete = reducer(pending, { type: "sync_bound_skills", skills: [enabled] });
+    expect(incomplete[0].fieldErrors[0].field).toBe("email_send__password");
+    const complete = { ...enabled, config_schemas: params.map((p) => (
+      p.name === "email_send__password" ? { ...p, configured: true } : p
+    )) };
+    expect(reducer(incomplete, { type: "sync_bound_skills", skills: [complete] })[0]).toMatchObject({
+      bindingStatus: "bound", resource: { is_bound: true, readiness: "ready" },
+    });
+  }
+);

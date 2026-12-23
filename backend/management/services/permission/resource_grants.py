@@ -7,7 +7,7 @@ from sqlalchemy import select
 
 from ext_components.aidp.services import aidp_permission_service
 from contracts.errors.exceptions import AgentNotFoundError, McpNotFoundError, SkillException
-from infrastructure.agent_debug_access import resolve_agent_list_permission
+from permission.authorization.agent_debug import resolve_agent_list_permission
 from infrastructure.rdb.account_access import get_user_role_by_tenant
 from infrastructure.rdb.account_record import TenantGroupInfo
 from infrastructure.rdb.agent_snapshot_records import search_agent_info_by_agent_id
@@ -15,10 +15,10 @@ from infrastructure.rdb.client import get_db_session
 from infrastructure.rdb.model_records import get_model_by_model_id
 from management.db.skill.repository import get_skill_by_id
 from management.services.mcp.access import load_visible_mcp_record
-from management.services.permission.identity.group_tree import path_ids
+from management.utils.group_tree import path_ids
 from management.services.skill.permission import _can_manage_skill_access, skill_access
-from permissions import grant_storage
-from permissions.grants import GrantAction, GrantRecord, GrantScope, ResourceType
+from permission.authorization import grant_storage
+from permission.authorization.grants import GrantAction, GrantRecord, GrantScope, ResourceType
 
 logger = logging.getLogger(__name__)
 

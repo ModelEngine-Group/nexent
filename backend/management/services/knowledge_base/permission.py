@@ -12,8 +12,8 @@ from infrastructure.rdb.knowledge_search_records import attach_knowledge_grants
 from management.db.identity.user_tenant import get_user_tenant_by_user_id
 from management.db.knowledge_base.repository import get_knowledge_metadata_by_index_names, get_knowledge_record
 from management.services.permission.resource_grants import build_grant_list
-from permissions.dac import ResourceAccessControl as ResourceAccessControl, resolve_knowledge_permissions
-from permissions.grants import ResourceType
+from permission.authorization.dac import resolve_knowledge_permissions
+from permission.authorization.grants import ResourceType
 
 logger = logging.getLogger("knowledge_base_permission_service")
 

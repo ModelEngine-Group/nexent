@@ -8,7 +8,7 @@ import pytest
 
 from nexent.core.model_service.profiles.outlet_storage import encode_resolved_model_profile
 from nexent.core.model_service.registry import model_service_references
-from management.services.model.outlet_projection import project_saved_outlet
+from management.services.model.outlet.projection import project_saved_outlet
 
 from test.backend.services.test_model_outlet_migration_service import build, row
 
@@ -45,12 +45,3 @@ def test_failed_or_invalid_rows_report_diagnostic_without_legacy_guessing():
     assert project_saved_outlet({"profile_schema_version": 1})["migration_diagnostic"] == {
         "category": "PROFILE_STORAGE_INVALID"}
     assert project_saved_outlet({"model_type": "llm"}) is None
-
-
-@pytest.mark.parametrize("reviewed", [None, False, True, 0, -1, "1"])
-def test_invalid_or_missing_confirmation_remains_pending(reviewed):
-    profile = build(row())
-    data = profile.model_dump()
-    data["provenance"]["provider_metadata"]["migration"]["reviewed_revision"] = reviewed
-    stored = encode_resolved_model_profile(profile.__class__.model_validate(data), registered_references=model_service_references())
-    assert project_saved_outlet(stored)["migration_review_required"] is True

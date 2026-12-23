@@ -35,6 +35,7 @@ export interface SkillData {
   content: string;
   grant?: GrantPayload;
   files?: SkillFileContent[];
+  deleted_files?: string[];
 }
 
 /**
@@ -274,6 +275,7 @@ export const submitSkillForm = async (
         content: values.content,
         grant: values.grant,
         files: values.files,
+        deleted_files: values.deleted_files,
       });
     } else {
       result = await createSkill({

@@ -5,10 +5,10 @@ from typing import Iterable
 
 from contracts.errors.exceptions import ForbiddenError, McpNotFoundError, ResourceBindingError
 from infrastructure.mcp_access import resolve_mcp_grant
-from infrastructure.monitoring.contracts import LOCAL_MCP_NAME
+from contracts.monitoring.events import LOCAL_MCP_NAME
 from infrastructure.rdb.account_access import get_user_role_by_tenant
 from management.db.mcp.remote import get_mcp_record_by_id_and_tenant, get_mcp_records_by_tenant
-from permissions.grants import GrantAction
+from permission.authorization.grants import GrantAction
 
 
 def load_visible_mcp_record(mcp_id: int, tenant_id: str, user_id: str) -> tuple[dict, GrantAction | None]:

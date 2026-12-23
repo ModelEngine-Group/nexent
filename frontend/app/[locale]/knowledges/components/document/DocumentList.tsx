@@ -58,10 +58,14 @@ import { FrequencyOption } from "@/const/scheduler";
 import knowledgeBaseService from "@/services/knowledgeBaseService";
 import { modelService } from "@/services/modelService";
 import { getTenantDefaultGroupId } from "@/services/groupService";
-import { extractObjectNameFromUrl } from "@/services/storageService";
+import {
+  extractObjectNameFromUrl,
+  storageService,
+} from "@/services/storageService";
 import type { GrantDraft } from "@/types/resourceGrant";
 import { ResourceGrantField } from "@/components/common/resource-grant/ResourceGrantField";
 import type { Document, KnowledgeBase } from "@/types/knowledgeBase";
+import { useFilePreviewDisabled } from "@/hooks/useFilePreviewDisabled";
 import type { KBQuotaStatus } from "@/types/quota";
 import type {
   TagDocumentPredicate,
@@ -460,6 +464,8 @@ const DocumentListContainer = forwardRef<DocumentListRef, DocumentListProps>(
       []
     );
     const { t } = useTranslation();
+    // When the deployment disables file previews, the action downloads instead.
+    const filePreviewDisabled = useFilePreviewDisabled();
     const {
       hasQuota,
       totalCapacity: quotaTotal,
@@ -1573,6 +1579,17 @@ const DocumentListContainer = forwardRef<DocumentListRef, DocumentListProps>(
                                         return;
                                       }
 
+                                      if (filePreviewDisabled) {
+                                        storageService
+                                          .downloadFile(objectName, doc.name)
+                                          .catch(() => {
+                                            message.error(
+                                              t("aidpKnowledge.downloadFailed")
+                                            );
+                                          });
+                                        return;
+                                      }
+
                                       setSelectedFile({
                                         objectName,
                                         fileName: doc.name,
@@ -1581,9 +1598,15 @@ const DocumentListContainer = forwardRef<DocumentListRef, DocumentListProps>(
                                       });
                                     }}
                                     className={LAYOUT.ACTION_PREVIEW_TEXT}
-                                    title={t("common.preview")}
+                                    title={
+                                      filePreviewDisabled
+                                        ? t("filePreview.download")
+                                        : t("common.preview")
+                                    }
                                   >
-                                    {t("common.preview")}
+                                    {filePreviewDisabled
+                                      ? t("filePreview.download")
+                                      : t("common.preview")}
                                   </button>
                                   <Popover
                                     trigger="click"

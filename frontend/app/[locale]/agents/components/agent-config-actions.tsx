@@ -310,10 +310,14 @@ export default function AgentConfigActions({
             acc[param.name] = param.value;
             return acc;
           }, {}) || {};
-        try {
-          await updateToolConfig(Number(tool.id), newAgentId, params, true);
-        } catch (error) {
-          log.error("Failed to copy tool configuration:", error);
+        const result = await updateToolConfig(
+          Number(tool.id),
+          newAgentId,
+          params,
+          true
+        );
+        if (!result.success) {
+          log.error("Failed to copy tool configuration:", result.error);
           message.error(t("agentConfig.agents.copyFailed"));
           return;
         }

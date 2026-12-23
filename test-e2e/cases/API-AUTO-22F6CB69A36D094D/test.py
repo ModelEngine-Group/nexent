@@ -10,8 +10,8 @@ from shared.http import assert_status, client, response_message
 from shared.factories.ownership import register_owned_http
 from shared.aidp import create_payload
 from infrastructure.rdb.client import get_db_session
-from permissions import grant_storage
-from permissions.grants import ResourceType
+from permission.authorization import grant_storage
+from permission.authorization.grants import ResourceType
 
 
 def _first_tenant_group_id(tenant_id: str) -> int:

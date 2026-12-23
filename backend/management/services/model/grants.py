@@ -5,9 +5,9 @@ from sqlalchemy import select
 
 from infrastructure.rdb.account_record import TenantGroupInfo
 from infrastructure.rdb.client import get_db_session
-from permissions import grant_storage
-from permissions.full_scope import has_full_scope
-from permissions.grants import GrantAction, GrantScope, ResourceType, resolve_access
+from permission.authorization import grant_storage
+from permission.authorization.full_scope import has_full_scope
+from permission.authorization.grants import GrantAction, GrantScope, ResourceType, resolve_access
 
 
 def selectable_models(records, user, tenant_id):

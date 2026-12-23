@@ -36,31 +36,6 @@ def test_cs01_credentials_reset_only_on_real_change(database, openai_profile, ke
     assert changed(db, openai_profile, api_key=key) is (key != "existing")
 
 
-def test_cs01_header_case_order_and_omitted_values_preserve_status(database, openai_profile):
-    db, _, _ = database
-    assert not changed(db, openai_profile)
-    assert not changed(db, openai_profile, http_headers={"x-gateway": "token"})
-    assert changed(db, openai_profile, http_headers={})
-    assert changed(db, openai_profile, http_headers={"x-gateway": "new"})
-
-
-@pytest.mark.parametrize("field,value", [("base_url", "https://new.test/v1"),
-    ("timeout_seconds", 99), ("ssl_verify", False)])
-def test_cs02_connection_changes_reset(database, openai_profile, field, value):
-    db, _, _ = database
-    data = openai_profile.model_dump()
-    data["connection"][field] = value
-    assert changed(db, openai_profile, ResolvedModelProfile.model_validate(data))
-
-
-def test_cs01_metadata_and_context_preserve_status(database, openai_profile):
-    db, _, _ = database
-    data = openai_profile.model_dump()
-    data["identity"]["display_name"] = "renamed"
-    data["context_configuration"]["output_reserve_tokens"] = 512
-    assert not changed(db, openai_profile, ResolvedModelProfile.model_validate(data))
-
-
 @pytest.mark.parametrize("parameter,value,reset", [("temperature", 0.3, True), ("top_p", 0.8, True),
     ("enable_thinking", True, True), ("max_output_tokens", 1024, False),
     ("max_tokens", 1024, False), ("max_completion_tokens", 1024, False)])

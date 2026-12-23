@@ -6,7 +6,9 @@ from __future__ import annotations
 import json
 from datetime import UTC, datetime
 
-from infrastructure.trace.trajectory_store import parse_time
+from contracts.system.trajectory import filter_values
+
+from nexent.monitor.trajectory.store import parse_time
 
 from .access import authorize
 from .conversation_view import project
@@ -26,7 +28,7 @@ def _run_matches(run, filters):
         if business == "cancelled"
         else ("error" if business in {"failed", "interrupted"} else None)
     )
-    if filters.get("status") and status != filters["status"]:
+    if filters.get("status") and status not in filter_values(filters["status"]):
         return False
     started = parse_time(run["started_at"]) if run.get("started_at") else None
     if filters.get("started_from") and (
@@ -42,9 +44,9 @@ def _run_matches(run, filters):
 def _matches(item, nodes, filters):
     if filters.get("agent_id") and item["root_agent_id"] != filters["agent_id"]:
         return False
-    if filters.get("model") and filters["model"] not in item["models"]:
+    if filters.get("model") and set(item["models"]).isdisjoint(filter_values(filters["model"])):
         return False
-    if filters.get("status") and item["status"] != filters["status"]:
+    if filters.get("status") and item["status"] not in filter_values(filters["status"]):
         return False
     for key, predicate in [
         ("started_from", lambda a, b: a >= b),
@@ -127,7 +129,7 @@ def records(
     if (
         view not in {"execution", "conversation"}
         or (
-            view == "execution" and filters.get("status") in {"not_captured", "expired"}
+            view == "execution" and not {"not_captured", "expired"}.isdisjoint(filter_values(filters.get("status")))
         )
         or not 1 <= page_size <= 100
         or page < 1
@@ -229,7 +231,7 @@ def records(
                         and node["ttft_ms"] is not None
                         and (
                             not filters.get("model")
-                            or node["model"] == filters["model"]
+                            or node["model"] in filter_values(filters["model"])
                         )
                     ):
                         ttfts.append(node["ttft_ms"])

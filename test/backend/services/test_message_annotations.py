@@ -14,7 +14,7 @@ from sqlalchemy import create_engine, text
 from sqlalchemy.orm import Session
 from sqlalchemy.pool import StaticPool
 
-from contracts.conversation import (
+from contracts.conversation.messages import (
     ANNOTATION_COMMENT_MAX_CHARS,
     ANNOTATION_MAX_COUNT,
     ANNOTATION_QUOTED_TEXT_MAX_CHARS,
@@ -161,7 +161,7 @@ def test_parse_legacy_units_never_restores_context_to_model_input():
 
 
 def test_agent_request_retains_structured_annotations():
-    from contracts.agent import AgentRequest
+    from contracts.agent.requests import AgentRequest
     request = AgentRequest(query='why stop?', conversation_id=1, annotations=[ANNOTATION])
 
     assert request.annotations[0].comment == 'note'
@@ -170,7 +170,7 @@ def test_agent_request_retains_structured_annotations():
 
 
 def test_service_passes_annotations_to_atomic_message_save(monkeypatch):
-    from contracts.agent import AgentRequest
+    from contracts.agent.requests import AgentRequest
     from management.services.conversation import service
 
     captured = []

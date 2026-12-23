@@ -4,12 +4,12 @@
 from contextlib import contextmanager
 
 from contracts.errors.exceptions import AgentDraftEditError
-from permissions.grants import GrantAction
+from permission.authorization.grants import GrantAction
 from sqlalchemy import func, select, text
 
-from infrastructure.agent_debug_access import resolve_agent_grant
-from infrastructure.nl2agent_draft_fields import AgentDraftFields
-from infrastructure.nl2agent_draft_validation import (
+from permission.authorization.agent_debug import resolve_agent_grant
+from tools.nl2agent.draft.fields import AgentDraftFields
+from tools.nl2agent.draft.validation import (
     Nl2AgentDraftSaveError,
     ordered_updated_fields,
     validate_draft_completion,

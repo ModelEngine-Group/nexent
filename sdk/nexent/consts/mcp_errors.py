@@ -4,9 +4,11 @@
 
 import asyncio
 import json
+import re
 import socket
 import ssl
 from collections.abc import Iterator
+from urllib.parse import urlparse
 
 
 MCP_TOOL_TIMEOUT_TEXT = "MCP tool request timed out after"
@@ -47,7 +49,8 @@ class MCPToolNotFoundError(Exception):
 
     Raised lazily at first tool call when the DB-cached tool set has drifted
     from the server (for example the tool was removed or renamed); callers
-    should refresh the MCP tool list.
+    should refresh the MCP tool list. ``server`` may hold the raw URL for
+    logging; user-facing rendering sanitizes it.
     """
 
     def __init__(self, tool: str, server: str | None = None):
@@ -65,10 +68,18 @@ class MCPToolResultError(Exception):
     Also wraps internal JSON-RPC errors at an actual tool-call boundary.
     Tool adapters render an error result as plain content, so the failure is
     carried out-of-band from the protocol result into the monitoring fact
-    without changing what the Agent receives.
+    without changing what the Agent receives. ``tool`` and ``server`` carry
+    attribution for logging and may hold the raw server URL; message
+    rendering sanitizes them to the service identity, and the raw protocol
+    payload stays on ``__cause__`` and never reaches user-facing messages.
     """
 
     _nexent_mcp_result_error = True
+
+    def __init__(self, *, tool: str | None = None, server: str | None = None):
+        self.tool = tool
+        self.server = server
+        super().__init__(" ".join(part for part in (tool, server) if part))
 
 
 def _iter_exception_chain(error: BaseException) -> Iterator[BaseException]:
@@ -153,6 +164,10 @@ def _classify_leaf_exception(leaf: BaseException) -> str | None:
     message = str(leaf).lower()
     if getattr(leaf, "_nexent_mcp_result_error", False):
         return "tool_error"
+    if isinstance(leaf, MCPToolNotFoundError):
+        # The lazy-call guard already knows the tool and server; classify it
+        # so the friendly message names them instead of falling back.
+        return "tool_not_found"
     if (
         getattr(leaf, "_nexent_mcp_timeout", False)
         or getattr(leaf, "_nexent_mcp_connection_timeout", False)
@@ -229,9 +244,10 @@ def classify_mcp_failure(error: BaseException) -> tuple[str | None, BaseExceptio
 
     Walks the whole exception tree (taskgroup members, ``__cause__`` and
     ``__context__``) and returns ``(category, representative_leaf)`` where
-    category is one of connection_refused / dns_failure / auth_failed /
-    bad_url / transport_mismatch / connection_dropped / tls_error /
-    not_mcp_endpoint / protocol_error / timeout. When no category matches but
+    category is one of tool_error / tool_not_found / connection_refused /
+    dns_failure / auth_failed / bad_url / transport_mismatch /
+    connection_dropped / tls_error / not_mcp_endpoint / protocol_error /
+    timeout. When no category matches but
     a real (non-cancellation) leaf exists, returns ``(None, leaf)`` so callers
     can still surface the underlying cause; ``(None, None)`` means no usable
     leaf was found, e.g. a taskgroup that only carries a cancellation.
@@ -261,18 +277,108 @@ def find_mcp_server_url(error: BaseException) -> str | None:
     return None
 
 
-def describe_exception_leaf(leaf: BaseException, limit: int = 300) -> str:
-    """One-line ``Type: message`` description used when no category matches."""
-    message = " ".join(str(leaf).split())
+def _clip_detail(text: object, limit: int = 200) -> str:
+    """Collapse to one line and cap the length for user-facing detail fragments."""
+    message = " ".join(str(text).split())
     if len(message) > limit:
         message = message[: limit - 3] + "..."
-    return f"{type(leaf).__name__}: {message}"
+    return message
+
+
+# Free-text diagnostic rendering only: a regex cannot know where a URL ends
+# inside natural language, so tokens stop at whitespace/punctuation and any
+# text after an embedded separator is not guaranteed to be sanitized. Paths
+# that render user-facing messages parse the whole server value instead
+# (see :func:`_sanitize_server_url`). URL schemes are case-insensitive
+# (RFC 3986), so match any letter casing.
+_URL_TOKEN = re.compile(r"(?:https?|wss?)://[^\s,，。；;！？)）\"'<>]+", re.IGNORECASE)
+
+
+def _sanitize_url(url: str) -> str:
+    """Reduce one URL token to scheme://host:port/path, dropping credentials.
+
+    Raises ``ValueError`` on addresses ``urlparse`` rejects (for example an
+    unterminated IPv6 literal); callers decide whether to omit the address.
+    """
+    parsed = urlparse(url.strip())
+    host = parsed.netloc.rsplit("@", 1)[-1]
+    return f"{parsed.scheme}://{host}{parsed.path}"
+
+
+def _sanitize_server_url(server: str) -> str | None:
+    """Sanitize one standalone server URL (the configured endpoint value).
+
+    Parses the whole value — never a regex split — so commas inside query
+    values or credentials cannot split the token and leak the remainder.
+    Returns ``None`` when the address cannot be parsed safely; callers then
+    omit the address instead of rendering or crashing on it.
+    """
+    try:
+        return _sanitize_url(server)
+    except ValueError:
+        return None
+
+
+def _sanitize_display(text: object, limit: int = 200) -> str:
+    """Best-effort URL cleanup for free-text diagnostic rendering.
+
+    The full URL stays available on the exception and in logs. Not used for
+    user-facing server attribution: unparseable tokens are kept as-is here
+    because this output never reaches users.
+    """
+
+    def _clean(match):
+        try:
+            return _sanitize_url(match.group(0))
+        except ValueError:
+            return match.group(0)
+
+    return _clip_detail(_URL_TOKEN.sub(_clean, str(text)), limit)
+
+
+def safe_exception_identity(leaf: BaseException) -> str:
+    """Safe debugging identity for an unclassified failure: the exception type
+    plus the HTTP status when one is extractable. The exception message is
+    never rendered — it may embed redirect URLs, tokens or provider payloads,
+    so diagnosis relies on the Runtime log which carries the full tree.
+    """
+    identity = type(leaf).__name__
+    for current in _iter_exception_chain(leaf):
+        status = getattr(getattr(current, "response", None), "status_code", None)
+        if isinstance(status, int):
+            return f"{identity}, HTTP {status}"
+    return identity
+
+
+def describe_exception_leaf(leaf: BaseException, limit: int = 300) -> str:
+    """One-line ``Type: message`` description for logs and diagnostics.
+
+    Not for user-facing MCP failure messages: unclassified failures render
+    :func:`_safe_leaf_identity` instead, so no exception text reaches users.
+    URLs are still sanitized as defense in depth for diagnostic sinks.
+    """
+    return f"{type(leaf).__name__}: {_sanitize_display(leaf, limit)}"
 
 
 _MCP_FAILURE_MESSAGES: dict[str, dict[str, str]] = {
     "tool_error": {
         "zh": "MCP 工具执行失败，请检查该工具的服务日志。",
         "en": "MCP tool execution failed. Check its service logs.",
+    },
+    "tool_not_found": {
+        "zh": "未找到配置的 MCP 工具，请刷新工具列表。",
+        "en": "Configured MCP tool not found. Refresh the tool list.",
+    },
+    # Detail codes reported by resource diagnostics for MCP-sourced failures
+    # (unclassified execution and schema validation); historical worker reads
+    # resolve them through this table instead of an "unknown failure" leaf.
+    "execution_error": {
+        "zh": "MCP 工具执行失败，请检查该工具的服务日志。",
+        "en": "MCP tool execution failed. Check its service logs.",
+    },
+    "invalid_arguments": {
+        "zh": "MCP 工具调用参数不符合工具定义。",
+        "en": "MCP tool arguments do not match the tool schema.",
     },
     "connection_dropped": {
         "zh": "MCP 服务连接中断。请检查服务运行状态与网络稳定性后重试。",
@@ -311,8 +417,30 @@ def _server_detail(zh: bool, server: str | None) -> str:
     return f"（{server}）" if zh else f" ({server})"
 
 
+def _leaf_attribution(leaf: BaseException | None, zh: bool) -> str:
+    """Sanitized ``tool, server`` attribution carried by typed MCP errors.
+
+    Reads only the dedicated attribution fields on ``MCPToolResultError`` and
+    ``MCPToolNotFoundError``; the exception message (which may wrap a raw
+    protocol payload) is never used. The server value is parsed as a whole
+    (commas inside query values or credentials cannot split it) and an
+    unparseable address is omitted rather than rendered.
+    """
+    if not isinstance(leaf, (MCPToolResultError, MCPToolNotFoundError)):
+        return ""
+    parts = []
+    if leaf.tool:
+        parts.append(_clip_detail(leaf.tool))
+    server = _sanitize_server_url(leaf.server) if leaf.server else None
+    if server:
+        parts.append(server)
+    if not parts:
+        return ""
+    return _clip_detail("，".join(parts) if zh else ", ".join(parts))
+
+
 def mcp_failure_message(
-    category: str,
+    category: str | None,
     lang: str = "en",
     *,
     server: str | None = None,
@@ -320,10 +448,36 @@ def mcp_failure_message(
 ) -> str:
     """Return the localized friendly message for a classified MCP failure.
 
-    ``server`` is an optional attributed server URL; ``leaf`` feeds the
-    unclassified fallback so the user still sees the real cause.
+    ``category`` is the classifier result; unclassified failures (None or an
+    unknown code) render the fixed fallback plus the safe leaf identity —
+    exception type and HTTP status, never the exception text. ``server`` is
+    an optional attributed server URL, parsed as a whole and reduced to its
+    service identity before any branch renders it; an address that cannot be
+    parsed safely is omitted entirely. ``leaf`` feeds the ``tool_error``/
+    ``tool_not_found`` attribution so the user still sees who failed;
+    attribution is sanitized and never reads the protocol payload.
     """
     zh = lang == "zh"
+    if server:
+        # Every branch renders the server for display only; the whole value
+        # is one URL, so it is parsed directly — credentials, query commas
+        # and unparseable addresses are handled without regex splitting.
+        server = _sanitize_server_url(server)
+    if category in ("tool_error", "tool_not_found"):
+        context = _leaf_attribution(leaf, zh) or (server or "")
+        if context:
+            if category == "tool_error":
+                return (
+                    f"MCP 工具执行失败（{context}），请检查该工具的服务日志。"
+                    if zh
+                    else f"MCP tool execution failed ({context}). Check its service logs."
+                )
+            return (
+                f"未找到配置的 MCP 工具（{context}），请刷新工具列表。"
+                if zh
+                else f"Configured MCP tool not found ({context}). Refresh the tool list."
+            )
+        # Without attribution the plain copies come from the message table.
     if category == "connection_refused":
         if zh:
             detail = f"{server} 连接被拒绝" if server else "连接被拒绝"
@@ -357,7 +511,15 @@ def mcp_failure_message(
     message = _MCP_FAILURE_MESSAGES.get(category, {}).get("zh" if zh else "en")
     if message is not None:
         return message
-    leaf_text = describe_exception_leaf(leaf) if leaf is not None else "unknown failure"
+    # Unclassified failure: keep the fixed copy and attach only the safe
+    # identity (exception type, HTTP status). The leaf message may embed
+    # redirect URLs, tokens or provider payloads and never reaches users;
+    # the Runtime log keeps the full tree for diagnosis.
+    identity = safe_exception_identity(leaf) if leaf is not None else None
+    if identity:
+        if zh:
+            return f"MCP 工具服务调用失败（{identity}）。请联系管理员并提供报错时间点。"
+        return f"MCP tool service call failed ({identity}). Please contact the administrator and provide the time of the error."
     if zh:
-        return f"MCP 工具服务调用失败（{leaf_text}）。请联系管理员并提供报错时间点。"
-    return f"MCP tool service call failed ({leaf_text}). Please contact the administrator and provide the time of the error."
+        return "MCP 工具服务调用失败。请联系管理员并提供报错时间点。"
+    return "MCP tool service call failed. Please contact the administrator and provide the time of the error."

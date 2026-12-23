@@ -67,7 +67,6 @@ from nexent.core.agents.cores.smolagents.output_protocol import (
     is_stray_code_closer_only,
     unicode_category_summary,
 )
-from nexent.core.agents.cores.smolagents.plan_repo import PlanRepo
 from nexent.core.agents.cores.smolagents.verification import (
     VerificationController,
     VerificationResult,
@@ -79,12 +78,14 @@ from nexent.core.agents.output.answer import contains_provider_tool_markup
 from nexent.core.agents.prompt import AgentPromptComposer
 from nexent.core.agents.prompt.clarification import clarification_policy
 from nexent.core.agents.prompt.user_context import has_current_time_marker, render_runtime_metadata, render_user_context
+from nexent.core.agents.sandbox_contracts import SandboxWorkspaceError
 from nexent.core.concurrency.cancellation import RunTerminated
 from nexent.core.model_errors import ModelErrorCode, ModelInvocationTerminalError
 from nexent.core.utils.model_output_diagnostics import bounded_rejected_output_preview, rejected_output_preview_enabled
 from nexent.core.utils.observer import MessageObserver, ProcessType
 from nexent.core.utils.token_estimation import msg_token_count
 from nexent.monitor import get_monitoring_manager
+from nexent.monitor.phase_capture import runtime_detail
 
 
 if TYPE_CHECKING:
@@ -579,7 +580,9 @@ class CoreAgent(CodeAgent):
         # Pop SDK-specific kwargs before passing the rest to smolagents' CodeAgent.
         self.display_name: Optional[str] = kwargs.pop("display_name", None)
         self.enable_planning: bool = kwargs.pop("enable_planning", False)
-        redis_client = kwargs.pop("redis_client", None)
+        kwargs.pop("redis_client", None)
+        kwargs.pop("plan_scope", None)
+        self.local_tool_context = kwargs.pop("local_tool_context", None)
         self.conversation_id = kwargs.pop("conversation_id", None)
         self.user_id = kwargs.pop("user_id", None)
         self.workspace_path = kwargs.pop("workspace_path", None)
@@ -684,13 +687,8 @@ class CoreAgent(CodeAgent):
         # tags (e.g., ``` and ```). extract_code_from_text iterates all tags as language
         # identifiers; omitting "python" and "py" ensures ```python blocks are not extracted.
         self.code_block_tags = ["", ""]
-        self.plan_repo: Optional[PlanRepo] = None
-        self.current_plan = None
-        self.current_step_index = 0
         self.lang = getattr(self, "lang", "en")
 
-        if self.enable_planning:
-            self.plan_repo = PlanRepo(redis_client=redis_client)
 
     def initialize_system_prompt(self) -> str:
         from nexent.core.agents.prompt.policies import common_behavior_guidance
@@ -700,6 +698,18 @@ class CoreAgent(CodeAgent):
             prompt += "\n\n" + clarification_policy(
                 self.clarification_tool_name,
                 language=self.lang,
+            )
+        from nexent.core.agents.cores.smolagents.tool_fastpath import DeferredToolExecutor
+
+        executor = getattr(self, "python_executor", None)
+        if isinstance(executor, DeferredToolExecutor) and executor.knowledge_search_names:
+            names = ", ".join(sorted(executor.knowledge_search_names))
+            prompt += (
+                f"\n\nFor questions answered from the knowledge base, use {names} directly. "
+                "For several searches, assign and print each result in the same code block. "
+                "Reserve the remaining steps for the answer. Once enough evidence is available, respond with "
+                "<final_answer> in the user's language. If the sources are incomplete, explain what they support "
+                "and state the gaps instead of repeating similar searches."
             )
         return prompt
 
@@ -1323,7 +1333,8 @@ Additional Args:
                 if not isinstance(code, str):
                     raise ValueError("Structured code must be a string")
                 if not code.lstrip().lower().startswith(("<code>", "```<run>")):
-                    code = extract_code_from_text(code, self.code_block_tags) or code
+                    if all(self.code_block_tags):
+                        code = extract_code_from_text(code, self.code_block_tags) or code
                     code = f"<code>{code}</code>"
                 output = code
             action = classify_model_output(output, protocol="code_action", finish_reason=finish_reason)
@@ -1331,6 +1342,15 @@ Additional Args:
             raise DelegationError("DELEGATION_REQUIRED") from error
         if not isinstance(action, ExecutableAction) or action.final_answer is not None:
             raise DelegationError("DELEGATION_REQUIRED")
+        clarification_name = getattr(self, "clarification_tool_name", None)
+        if clarification_name and clarification_name in action.code:
+            try:
+                form = extract_clarification_form(action.code, clarification_name)
+            except ModelOutputProtocolError as error:
+                raise DelegationError("DELEGATION_REQUIRED") from error
+            if form is not None:
+                # A validated root clarification is terminal and leaves delegation pending.
+                return action, False
         parent_preparation = policy.validate_code(_remove_parallel_executor_import(action.code))
         return action, parent_preparation
 
@@ -1349,6 +1369,11 @@ Additional Args:
             [ChatMessage(role=MessageRole.SYSTEM, content=[{"type": "text", "text": reminder}])]
             if strict_code_action else []
         )
+        execution = getattr(self, "_sandbox_execution", None)
+        if execution is not None:
+            note = execution.model_note(self.python_executor)
+            if note:
+                system_overlay.append(ChatMessage(role=MessageRole.SYSTEM, content=[{"type": "text", "text": note}]))
         delegation = getattr(self, "_delegation", None)
         if delegation is not None and delegation.pending:
             system_overlay.append(ChatMessage(
@@ -1390,82 +1415,82 @@ Additional Args:
             tools=self._context_tools(),
             **request_kwargs,
         )
-        get_monitoring_manager().record_final_context_evidence(final_context.evidence, step_number=self.step_number)
-        self._emit_history_summary_event()
-        input_messages = native_context_messages(final_context.messages)
-        chars_per_token = self.context_runtime.chars_per_token
-        # Baseline for the per-step compression ratio. ``final_context.messages``
-        # is already the compressed payload, so use the ContextManager's raw
-        # memory token count when compression produced one. When compression is
-        # disabled, the final input size is the correct zero-savings baseline.
-        uncompressed_tokens = self.context_runtime.token_counts().get("uncompressed")
-        if uncompressed_tokens:
-            self._last_uncompressed_est = uncompressed_tokens
-        else:
-            self._last_uncompressed_est = msg_token_count(input_messages, chars_per_token)
-        # Add new step in logs
-        memory_step.model_input_messages = (
-            final_context.memory_messages
-            if final_context.memory_messages is not None else input_messages
-        )
-        uses_code_protocol = getattr(self, "output_protocol", "code_action") == "code_action"
-        strict_code_action = uses_code_protocol and getattr(self, "enable_protocol_repair_retry", False)
-        legacy_code_action = uses_code_protocol and not strict_code_action
-        delegation = getattr(self, "_delegation", None)
-        # Pending delegation must see the complete response before admitting any action.
-        use_result_stops = (
-            strict_code_action and not self._use_structured_outputs_internally
-            and getattr(self.model, "supports_stop_parameter", True) is not False
-            and not (delegation is not None and delegation.pending)
-        )
-        stop_sequences = None
-        if legacy_code_action:
-            stop_sequences = ["Observation:", "Calling tools:"]
-        elif use_result_stops:
-            stop_sequences = ["<RESULT>"]
-
-        # Prepare additional arguments
-        additional_args: dict[str, Any] = {}
-        if self._use_structured_outputs_internally:
-            additional_args["response_format"] = CODEAGENT_RESPONSE_FORMAT
-        if getattr(self.model, "supports_deferred_attempt_commit", False) is True:
-            additional_args["_defer_attempt_commit"] = True
-            # Empty-stop recovery has its own one-retry bound; protocol repair stays unchanged.
-
-        repair_messages = getattr(self, "_protocol_repair_messages", [])
-        # Code actions retain their accepted raw stream; final envelopes keep
-        # the existing presentation policy that hides the protocol wrapper.
-        if repair_messages and getattr(self, "output_protocol", "code_action") == "final_envelope":
-            if getattr(self.model, "supports_suppressed_attempt_stream", False) is True:
-                additional_args["_suppress_attempt_stream"] = True
-        input_messages = self._ensure_open_model_turn(input_messages)
-        if not request_kwargs:
-            memory_step.model_input_messages = input_messages
-
-        # Log model call parameters before execution
-        self._log_model_call_parameters(input_messages, stop_sequences, additional_args)
-
-        # Guardrail checkpoint ①: screen LLM input per-message; terminate -> end run, mask -> redact, pass -> continue.
-        guardrail_engine = getattr(getattr(self, "verification_controller", None), "guardrail_engine", None)
-        if guardrail_engine:
-            decision = guardrail_engine.check_input(
-                input_messages=input_messages,
-                trusted_tail_count=len(tail_overlay),
+        with runtime_detail("model.request.prepare"):
+            get_monitoring_manager().record_final_context_evidence(final_context.evidence, step_number=self.step_number)
+            self._emit_history_summary_event()
+            input_messages = native_context_messages(final_context.messages)
+            chars_per_token = self.context_runtime.chars_per_token
+            # Baseline for the per-step compression ratio. ``final_context.messages``
+            # is already the compressed payload, so use the ContextManager's raw
+            # memory token count when compression produced one. When compression is
+            # disabled, the final input size is the correct zero-savings baseline.
+            uncompressed_tokens = self.context_runtime.token_counts().get("uncompressed")
+            if uncompressed_tokens:
+                self._last_uncompressed_est = uncompressed_tokens
+            else:
+                self._last_uncompressed_est = msg_token_count(input_messages, chars_per_token)
+            # Add new step in logs
+            memory_step.model_input_messages = (
+                final_context.memory_messages
+                if final_context.memory_messages is not None else input_messages
             )
-            self.verification_controller.emit(
-                decision.verification_result, message=decision.message
+            uses_code_protocol = getattr(self, "output_protocol", "code_action") == "code_action"
+            strict_code_action = uses_code_protocol and getattr(self, "enable_protocol_repair_retry", False)
+            legacy_code_action = uses_code_protocol and not strict_code_action
+            delegation = getattr(self, "_delegation", None)
+            # Pending delegation must see the complete response before admitting any action.
+            use_result_stops = (
+                strict_code_action and not self._use_structured_outputs_internally
+                and getattr(self.model, "supports_stop_parameter", True) is not False
+                and not (delegation is not None and delegation.pending)
             )
-            if decision.effective_action == "terminate":
-                self._append_verification_feedback(memory_step, decision.verification_result)
-                refusal = render_guardrail_refusal(decision, input_messages)
-                memory_step.model_output = refusal
-                raise RuntimeFinalAnswer(refusal, "guardrail_input")
-            if decision.effective_action == "mask" and decision.masked_messages is not None:
-                input_messages = decision.masked_messages
-                if hasattr(self.model, "_agent_context"):
-                    self.model._agent_context = None
-                self._append_verification_feedback(memory_step, decision.verification_result)
+            stop_sequences = None
+            if legacy_code_action:
+                stop_sequences = ["Observation:", "Calling tools:"]
+            elif use_result_stops:
+                stop_sequences = ["<RESULT>"]
 
+            # Prepare additional arguments
+            additional_args: dict[str, Any] = {}
+            if self._use_structured_outputs_internally:
+                additional_args["response_format"] = CODEAGENT_RESPONSE_FORMAT
+            if getattr(self.model, "supports_deferred_attempt_commit", False) is True:
+                additional_args["_defer_attempt_commit"] = True
+                # Empty-stop recovery has its own one-retry bound; protocol repair stays unchanged.
+
+            repair_messages = getattr(self, "_protocol_repair_messages", [])
+            # Code actions retain their accepted raw stream; final envelopes keep
+            # the existing presentation policy that hides the protocol wrapper.
+            if repair_messages and getattr(self, "output_protocol", "code_action") == "final_envelope":
+                if getattr(self.model, "supports_suppressed_attempt_stream", False) is True:
+                    additional_args["_suppress_attempt_stream"] = True
+            input_messages = self._ensure_open_model_turn(input_messages)
+            if not request_kwargs:
+                memory_step.model_input_messages = input_messages
+
+            # Log model call parameters before execution
+            self._log_model_call_parameters(input_messages, stop_sequences, additional_args)
+
+            # Guardrail checkpoint ①: screen LLM input per-message; terminate -> end run, mask -> redact, pass -> continue.
+            guardrail_engine = getattr(getattr(self, "verification_controller", None), "guardrail_engine", None)
+            if guardrail_engine:
+                decision = guardrail_engine.check_input(
+                    input_messages=input_messages,
+                    trusted_tail_count=len(tail_overlay),
+                )
+                self.verification_controller.emit(
+                    decision.verification_result, message=decision.message
+                )
+                if decision.effective_action == "terminate":
+                    self._append_verification_feedback(memory_step, decision.verification_result)
+                    refusal = render_guardrail_refusal(decision, input_messages)
+                    memory_step.model_output = refusal
+                    raise RuntimeFinalAnswer(refusal, "guardrail_input")
+                if decision.effective_action == "mask" and decision.masked_messages is not None:
+                    input_messages = decision.masked_messages
+                    if hasattr(self.model, "_agent_context"):
+                        self.model._agent_context = None
+                    self._append_verification_feedback(memory_step, decision.verification_result)
 
         try:
             self._emit_step_count_before_model()
@@ -1613,6 +1638,63 @@ Additional Args:
                 return
 
             code_action = classified_output.code
+            classify_host_action = getattr(
+                getattr(self, "local_tool_context", None), "classify_code_action", None
+            )
+            if callable(classify_host_action):
+                try:
+                    host_action = classify_host_action(code_action)
+                    if host_action is not None:
+                        from nexent.core.agents.contracts.host_actions import validate_host_action_code
+
+                        validate_host_action_code(code_action)
+                except (ValueError, TypeError, SyntaxError, RecursionError) as exc:
+                    raise ModelOutputProtocolError(
+                        ProtocolErrorReason.MALFORMED_ACTION, 'code_action',
+                        repair_hint="Use a standalone host tool action with literal arguments; "
+                                    "keep it separate from business actions.",
+                    ) from exc
+                if host_action is not None:
+                    operation, arguments = host_action.tool_name, host_action.arguments
+                    if host_action.requires_interaction and not getattr(self, "clarification_tool_name", None):
+                        raise ValueError("Host actions requiring interaction need the root interactive chat agent")
+                    self._resolve_deferred_model_attempt(memory_step.model_output_message, accepted=True)
+                    self._log_protocol_repair_accepted(memory_step.model_output_message)
+                    getattr(self, '_protocol_repair_messages', []).clear()
+                    self._consecutive_protocol_errors = 0
+                    self._pending_thought_continuation = False
+                    memory_step.code_action = code_action
+                    tool = self.tools[operation]
+                    controller = getattr(self, 'verification_controller', None)
+                    engine = getattr(controller, 'guardrail_engine', None)
+                    try:
+                        result = (_screened_tool_forward(engine, operation, controller, self.logger,
+                                                         tool.forward, **arguments)
+                                  if engine else tool.forward(**arguments))
+                    except (ValueError, RuntimeError) as error:
+                        message, _ = self._screen_execution_output(str(error), code_action)
+                        raise AgentExecutionError(message, self.logger) from error
+                    terminal = getattr(getattr(self, "local_tool_context", None), "terminal_answer", None)
+                    if terminal is not None:
+                        raise RuntimeFinalAnswer(terminal, source="clarification")
+                    # Host actions bypass sandbox execution, but their result must
+                    # enter the same model-visible observation channel as other tools.
+                    observation = "Last output from code snippet:\n" + str(result)
+                    screened, masking_result = self._screen_execution_output(observation, code_action)
+                    memory_step.tool_calls = [ToolCall(
+                        name="python_interpreter", arguments=code_action,
+                        id=f"call_{len(self.memory.steps)}",
+                    )]
+                    memory_step.execution_dispatched = True
+                    memory_step.observations = screened
+                    memory_step.action_output = screened if masking_result is not None else result
+                    memory_step.execution_fields = ({"OUTPUT": screened} if masking_result is not None
+                                                    else {"RETURN_VALUE": str(result)})
+                    if masking_result is not None:
+                        self._append_verification_feedback(memory_step, masking_result)
+                    self.observer.add_message(self.agent_name, ProcessType.EXECUTION_LOGS, screened)
+                    yield ActionOutput(output=memory_step.action_output, is_final_answer=False)
+                    return
             form = None
             if getattr(self, "clarification_tool_name", None):
                 try:
@@ -1776,12 +1858,18 @@ Additional Args:
                              content=code_action, level=LogLevel.INFO)
         exec_start = time.time()
         try:
+            from nexent.core.agents.resources.tool_tracing import record_returned_tool, tool_execution_trace
+
             monitoring_manager = get_monitoring_manager()
-            with monitoring_manager.trace_tool_call(
-                "python_interpreter",
-                self.name,
-                {"code": code_action, "step_number": memory_step.step_number},
-                safe_diagnostics=guardrail_engine is not None,
+            request_id = getattr(getattr(memory_step, "model_output_message", None), "model_request_id", None)
+            with tool_execution_trace(
+                lambda: monitoring_manager, "python_interpreter", self.name,
+                {
+                    "nexent.model.request_id": request_id if isinstance(request_id, str) else None,
+                    "nexent.runtime.step_number": memory_step.step_number,
+                    "nexent.tool.source": "sandbox",
+                },
+                tool_input={"code": code_action, "step_number": memory_step.step_number}, observer=self.observer,
             ):
                 from nexent.core.agents.sandbox.execution import _execute_with_tool_context
 
@@ -1790,6 +1878,10 @@ Additional Args:
                 code_output = _execute_with_tool_context(
                     self.python_executor, code_action, trace_execution=True, **trace_options,
                 )
+                execution = getattr(self, "_sandbox_execution", None)
+                backend = getattr(self.python_executor, "_nexent_backend", None)
+                if execution is not None and backend in ("docker", "kubernetes"):
+                    execution.record("python_interpreter", backend, exec_start)
                 if self.stop_event.is_set():
                     raise RunTerminated()
 
@@ -1804,12 +1896,16 @@ Additional Args:
                 trace_output = {"observation": screened} if masking_result is not None else {
                     "output": value, "logs": logs,
                 }
-                monitoring_manager.set_tool_output(trace_output)
+                if not record_returned_tool(trace_output):
+                    monitoring_manager.set_tool_output(trace_output)
         except Exception as e:
             memory_step.execution_failed = True
             # Guardrail ③ block: end the run with the stashed refusal (no retry loop).
             if self.stop_event.is_set():
                 raise RunTerminated() from e
+            # A model retry cannot repair a failed workspace mount or kernel preflight.
+            if isinstance(e, SandboxWorkspaceError):
+                raise
             # The executor re-wraps exceptions, so isinstance(e, ToolInputBlockedError) may miss.
             if is_mcp_timeout_error(e):
                 timeout_error = propagate_mcp_timeout(e)
@@ -1892,14 +1988,6 @@ Additional Args:
                 fields["RETURN_VALUE"] = value_text
             memory_step.execution_fields = fields
 
-        # v1.4: Plan step state advances entirely via the update_plan_step
-        # tool. _implicit_advance_step is the only fallback we still run here:
-        # if the LLM skipped the tool before returning the final envelope,
-        # we still want to flip the current row from in_progress to completed
-        # so the UI does not get stuck on a half-finished plan.
-        if self.enable_planning and not self.stop_event.is_set():
-            self._implicit_advance_step()
-
         if parent_preparation:
             self._delegation.record_parent_preparation()
         yield ActionOutput(output=memory_step.action_output, is_final_answer=False)
@@ -1938,6 +2026,7 @@ Additional Args:
         self._delegation = DelegationPolicy(
             task, collaborators,
             parallel_executor_available=parallel_available,
+            managed_workspace=getattr(self, "_managed_workspace", False) is True,
             enabled=(getattr(self, "output_protocol", "code_action") == "code_action"
                      and getattr(getattr(self, "observer", None), "enable_nl2a_wrapper", False) is not True),
         )
@@ -2070,7 +2159,13 @@ Additional Args:
         """Finalize exactly one context evidence record for a complete loop."""
 
         status = "error"
+        context = getattr(self, "local_tool_context", None)
+        bound = False
         try:
+            if context is not None:
+                context.begin(self._execution_owner, lambda kind, content:
+                    self.observer.add_message(self.agent_name, kind, content))
+                bound = True
             last_step = None
             for step in self._run_stream(task=task, max_steps=max_steps, images=images):
                 last_step = step
@@ -2097,7 +2192,14 @@ Additional Args:
             status = "cancelled"
             raise
         finally:
-            self.context_runtime.finalize_evidence(status=status)
+            try:
+                if bound:
+                    context.close()
+            except BaseException:
+                status = "error"
+                raise
+            finally:
+                self.context_runtime.finalize_evidence(status=status)
 
     def __call__(self, task: str, **kwargs):
         """Delegate a task through the called Agent's own prompt role."""
@@ -2156,12 +2258,6 @@ Additional Args:
             if verification_config and verification_config.enabled
             else 1
         )
-
-        if self.enable_planning:
-            # v1.4: Plan creation happens lazily via the create_plan tool
-            # during the first LLM code block. No upfront planning step here.
-            self.current_plan = None
-            self.current_step_index = 0
 
         while (
             not returned_final_answer
@@ -2293,11 +2389,13 @@ Additional Args:
                 if not self._delegation.allow_correction():
                     raise ModelOutputProtocolExhaustedError("DELEGATION_REQUIRED") from error
                 correction = self._delegation.instruction + " " + _ACTION_FORMAT_REMINDER
-                if self._delegation.parallel_required and isinstance(error.__cause__, ModelOutputProtocolError):
-                    correction += (
-                        " The previous action did not parse. Use a valid Python triple-quoted string for each "
-                        "task with embedded quotes or line breaks, and close the outer code block with </code>."
-                    )
+                if isinstance(error.__cause__, ModelOutputProtocolError):
+                    if self._delegation.parallel_required:
+                        correction += (
+                            " The previous action did not parse. Use a valid Python triple-quoted string for each "
+                            "task with embedded quotes or line breaks, and close the outer code block with </code>."
+                        )
+                    correction += " " + error.__cause__.repair_instruction
                 self._protocol_repair_messages[:] = [ChatMessage(
                     role=MessageRole.USER,
                     content=[{"type": "text", "text": correction}],
@@ -2361,6 +2459,10 @@ Additional Args:
                 )
                 self._log_protocol_rejection(protocol_error, action_step)
                 action_has_executed = bool(getattr(action_step, "tool_calls", None))
+                if not action_has_executed:
+                    from nexent.monitor.tool_arguments import record_action_rejection
+
+                    record_action_rejection(getattr(action_step, "model_output_message", None), protocol_error)
                 repair_enabled = getattr(self, "enable_protocol_repair_retry", False)
                 internal_markup = (
                     protocol_error.protocol == "code_action"
@@ -2513,11 +2615,6 @@ Additional Args:
 
         yield FinalAnswerStep(handle_agent_output_types(final_answer))
 
-        # Persist the final plan state for the whole conversation. The entry
-        # stays in Redis until the PlanRepo TTL expires; explicit replan /
-        # deletion is the responsibility of the caller.
-        if self.enable_planning:
-            self._cleanup_plan()
 
 
     def _finalize_step(self, memory_step):
@@ -2674,14 +2771,32 @@ Additional Args:
             "zh": "已达到步数上限，未能生成总结。已完成步骤的结果仍可查看。",
         }
         chat_message = None
+        if not strict_envelope:
+            messages.append(ChatMessage(
+                role=MessageRole.USER,
+                content=[{"type": "text", "text": (
+                    "The tool execution budget is exhausted. Answer the original question now in its language "
+                    "using only completed observations. Explain any missing evidence. Return the answer text "
+                    "only, without attempting another action or putting it in executable code."
+                )}],
+            ))
         try:
             model_kwargs: dict[str, Any] = {}
             if getattr(self.model, "supports_deferred_attempt_commit", False) is True:
                 model_kwargs["_defer_attempt_commit"] = True
-            self.context_runtime.capture_request(messages, self._context_tools(), self.model)
-            chat_message = self.model(messages, **model_kwargs)
-            model_output = chat_message.content or ""
-        except ModelInvocationTerminalError:
+            for _ in range(1 if strict_envelope else 2):
+                if self.stop_event.is_set():
+                    raise RunTerminated()
+                self.context_runtime.capture_request(messages, self._context_tools(), self.model)
+                chat_message = self.model(messages, **model_kwargs)
+                model_output = chat_message.content or ""
+                self._resolve_deferred_model_attempt(chat_message, accepted=False)
+                if strict_envelope:
+                    break
+                model_output = extract_max_step_summary(model_output)
+                if has_meaningful_visible_content(model_output):
+                    break
+        except (ModelInvocationTerminalError, RunTerminated):
             raise
         except Exception as exc:
             if not strict_envelope:
@@ -2692,7 +2807,6 @@ Additional Args:
             model_output = f"Error in generating final LLM output: {exc}"
 
         # Publish the accepted summary text once after discarding raw streamed fragments.
-        self._resolve_deferred_model_attempt(chat_message, accepted=False)
         accepted_context_response = None
         if strict_envelope:
             # Preserve the structured creator's existing output contract.
@@ -2713,7 +2827,6 @@ Additional Args:
                     "the maximum number of steps. Please try rephrasing your request."
                 )
         else:
-            model_output = extract_max_step_summary(model_output)
             if not has_meaningful_visible_content(model_output):
                 raise ModelInvocationTerminalError(
                     ModelErrorCode.EMPTY_RESPONSE_EXHAUSTED, 1, public_messages=no_summary_messages,
@@ -2768,83 +2881,15 @@ Additional Args:
     # ------------------------------------------------------------------ #
     # v1.4: Plan callbacks invoked by the plan tools.
     # ------------------------------------------------------------------ #
-    def _on_plan_created(self, plan: "AgentPlan") -> None:
-        """Callback fired by CreatePlanTool.forward after the plan is persisted.
+    @property
+    def current_plan(self):
+        """Read the host's plan for execution observations without owning state."""
+        return getattr(getattr(self, "local_tool_context", None), "current_plan", None)
 
-        Stores the plan on the agent and seeds current_step_index. The tool
-        itself already emitted the PLAN event and wrote to Redis; this hook
-        only takes care of the in-memory state on the agent.
-        """
-        self.current_plan = plan
-        self.current_step_index = 0
-
-    def _on_step_updated(self, plan: "AgentPlan", step_id: str, status: str) -> None:
-        """Callback fired by UpdatePlanStepTool.forward after a step changes.
-
-        Advances current_step_index past any completed/skipped steps so the
-        next LLM turn sees the right pointer. Event emission and persistence
-        are handled inside the tool.
-        """
-        self.current_plan = plan
-        self._advance_current_index()
-
-    def _advance_current_index(self) -> None:
-        """Move current_step_index to the next pending / in_progress step.
-
-        Skips steps that are already in a terminal state (completed / skipped).
-        Called after every update_plan_step invocation.
-        """
-        if not self.current_plan:
-            return
-        steps = self.current_plan.steps
-        next_index = self.current_step_index
-        while next_index < len(steps) and steps[next_index].status in ("completed", "skipped"):
-            next_index += 1
-        self.current_step_index = next_index
-        if (
-            next_index < len(steps)
-            and steps[next_index].status == "pending"
-            and self.current_step_index == next_index
-        ):
-            steps[next_index].status = "in_progress"
-
-    def _implicit_advance_step(self) -> None:
-        """Fallback when the LLM skipped update_plan_step.
-
-        If the current step is in_progress and every other step is already in
-        a terminal state, flip it to completed and advance. Mirrors what the
-        tool would have done; only used when the LLM jumped straight to
-        the final envelope without calling update_plan_step.
-        """
-        if not (self.enable_planning and self.current_plan):
-            return
-        steps = self.current_plan.steps
-        idx = self.current_step_index
-        if idx >= len(steps):
-            return
-        cur = steps[idx]
-        if cur.status != "in_progress":
-            return
-        if not all(s.status in ("completed", "skipped") for i, s in enumerate(steps) if i != idx):
-            return
-        cur.status = "completed"
-        try:
-            self.observer.add_message(
-                self.agent_name, ProcessType.PLAN_STEP_UPDATE,
-                json.dumps({"step_id": cur.id, "status": "completed"}, ensure_ascii=False),
-            )
-        except Exception:
-            pass
-        if self.plan_repo:
-            try:
-                self.plan_repo.save(
-                    self.current_plan.model_dump(),
-                    conversation_id=self._get_conversation_id(),
-                    user_id=self._get_user_id(),
-                )
-            except Exception as e:
-                self.logger.log(f"Implicit plan save failed: {e}", level=LogLevel.ERROR)
-        self._advance_current_index()
+    @property
+    def current_step_index(self):
+        plan = self.current_plan
+        return plan.current_step_index if plan is not None else 0
 
     def _get_conversation_id(self) -> int:
         """Return the run-scoped conversation id used for plan persistence."""
@@ -2863,26 +2908,3 @@ Additional Args:
         if context_manager and hasattr(context_manager, "user_id"):
             return str(context_manager.user_id)
         return "anonymous"
-
-    def _cleanup_plan(self) -> None:
-        """Persist the final plan state.
-
-        The plan entry is intentionally kept in Redis so the whole
-        conversation retains its plan history. Cleanup is driven by the
-        ``PlanRepo`` TTL (24 hours by default), not by this method. Callers
-        that need to wipe a plan explicitly (e.g. on user "replan" action)
-        should invoke ``plan_repo.delete(...)`` directly.
-        """
-        if not (self.enable_planning and self.current_plan and self.plan_repo):
-            return
-        conv_id = self._get_conversation_id()
-        user_id = self._get_user_id()
-        try:
-            # Touch the TTL so the conversation's plan window is extended.
-            self.plan_repo.save(
-                self.current_plan.model_dump(),
-                conversation_id=conv_id,
-                user_id=user_id,
-            )
-        except Exception as e:
-            self.logger.log(f"Plan finalization failed: {e}", level=LogLevel.ERROR)

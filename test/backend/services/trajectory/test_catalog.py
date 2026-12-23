@@ -246,19 +246,6 @@ def test_builtin_identity_lookup_rejects_unbounded_results(catalog, mocker):
         service.builtin_agent_ids(["t"], {"7"})
 
 
-def test_su_tenant_scope_filters_empty_ids_before_distinct_and_budget(catalog):
-    from ops.services.trajectory.access import Actor
-
-    service, statements = catalog
-    assert service.tenants(Actor("su", "", "SU")) == []
-    sql = statements[-1]
-    assert "user_tenant_t.delete_flag = 'N'" in sql
-    assert "user_tenant_t.tenant_id IS NOT NULL" in sql
-    assert "trim(nexent.user_tenant_t.tenant_id) != ''" in sql
-    assert sql.index("trim(") < sql.index("ORDER BY") < sql.index("LIMIT 1001")
-    assert "SELECT DISTINCT" in sql
-
-
 def test_su_tenant_scope_preserves_ids_and_budget(catalog, mocker):
     from ops.services.trajectory.access import Actor
     from ops.services.trajectory.primitives import QueryError

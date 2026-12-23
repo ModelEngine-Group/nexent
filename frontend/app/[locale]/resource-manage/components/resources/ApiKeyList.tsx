@@ -12,13 +12,13 @@ import { RefreshCw, Trash2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
 import { useApiKeyList } from "@/hooks/user/useApiKeyList";
+import { useTablePageSize } from "@/hooks/useTablePageSize";
+import { PAGE_SIZE_OPTIONS, PAGE_SIZE_SELECT_PROPS } from "@/lib/pagination";
 import {
   refreshTenantApiKey,
   revokeTenantApiKeys,
   type TenantApiKey,
 } from "@/services/apiKeyService";
-
-const PAGE_SIZE = 10;
 
 function formatTime(value?: string | null): string {
   if (!value) return "-";
@@ -35,8 +35,9 @@ export default function ApiKeyList({
   const { t } = useTranslation("common");
   const { message, modal } = App.useApp();
   const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useTablePageSize("resource-manage.api-keys");
   const [pendingUserId, setPendingUserId] = useState<string | null>(null);
-  const { data, isLoading, refetch } = useApiKeyList(tenantId, page, PAGE_SIZE);
+  const { data, isLoading, refetch } = useApiKeyList(tenantId, page, pageSize);
 
   const refreshKey = async (record: TenantApiKey) => {
     setPendingUserId(record.user_id);
@@ -241,10 +242,19 @@ export default function ApiKeyList({
       loading={isLoading}
       pagination={{
         current: page,
-        pageSize: PAGE_SIZE,
+        pageSize,
         total: data?.total ?? 0,
-        onChange: setPage,
-        showSizeChanger: false,
+        showSizeChanger: PAGE_SIZE_SELECT_PROPS,
+        pageSizeOptions: PAGE_SIZE_OPTIONS,
+        onChange: (nextPage, nextPageSize) => {
+          // A new page size restarts from page 1.
+          if (nextPageSize !== pageSize) {
+            setPageSize(nextPageSize);
+            setPage(1);
+          } else {
+            setPage(nextPage);
+          }
+        },
       }}
       scroll={{ x: 1450, y: "calc(100vh - 480px)" }}
     />

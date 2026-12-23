@@ -2,7 +2,13 @@
 
 "use client";
 
-import React, { useEffect, useMemo, useState } from "react";
+import React, {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+} from "react";
 import { useTranslation } from "react-i18next";
 import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -15,22 +21,41 @@ import {
   Tooltip,
   Typography,
   message,
+  theme,
 } from "antd";
+import type { TableProps } from "antd";
 import type { ColumnsType } from "antd/es/table";
-import { Check, ListChecks, Plus, UserMinus, X } from "lucide-react";
+import { Check, ListChecks, Plus, Search, UserMinus, X } from "lucide-react";
 import { UserIdentity } from "@/components/auth/UserIdentity";
 import { UserIdentityLabel } from "@/components/auth/UserIdentityLabel";
 import GroupTreeSelect from "@/components/group/GroupTreeSelect";
+import ResizableTableHeader, {
+  type ResizableTableHeaderProps,
+} from "@/components/table/ResizableTableHeader";
 import SelectionActionBar from "./SelectionActionBar";
+import styles from "./GroupMembersPanel.module.css";
+import {
+  ACTIONS_COLUMN_WIDTH,
+  DEFAULT_MEMBER_COLUMN_WIDTHS,
+  deriveMemberColumnWidths,
+  MEMBER_COLUMN_KEYS,
+  MIN_MEMBER_COLUMN_WIDTHS,
+  resizeMemberColumns,
+  SELECTION_COLUMN_WIDTH,
+  type MemberColumnKey,
+  type MemberColumnWidths,
+} from "./group-member-column-widths";
 import { useCasEnabled } from "@/hooks/auth/useCasEnabled";
 import { useUserDisplayName } from "@/hooks/auth/useUserDisplayName";
 import { useUserList } from "@/hooks/user/useUserList";
 import { useConfirmModal } from "@/hooks/useConfirmModal";
+import { useTablePageSize } from "@/hooks/useTablePageSize";
 import {
   buildDisplayNameMap,
   getDescendantIds,
 } from "@/hooks/group/groupDisplay";
 import { getRoleColor } from "@/lib/auth";
+import { PAGE_SIZE_OPTIONS, PAGE_SIZE_SELECT_PROPS } from "@/lib/pagination";
 import { roleLabelKey } from "@/lib/roles";
 import {
   addUserToGroups,
@@ -59,6 +84,28 @@ interface MemberRow {
   direct: boolean;
 }
 
+/**
+ * Column-filter predicates, shared by the antd onFilter callbacks and the
+ * component-side visibility chain so both always agree on which rows show.
+ */
+function matchesKeyword(row: MemberRow, keyword: string): boolean {
+  const needle = keyword.trim().toLowerCase();
+  return (
+    (row.user.username ?? "").toLowerCase().includes(needle) ||
+    (row.user.cas_username ?? "").toLowerCase().includes(needle)
+  );
+}
+
+function matchesRoles(row: MemberRow, roles: string[]): boolean {
+  return (row.user.roles ?? [row.user.role]).some((role) =>
+    roles.includes(role)
+  );
+}
+
+function matchesGroups(row: MemberRow, groupIds: number[]): boolean {
+  return row.groupIds.some((id) => groupIds.includes(id));
+}
+
 interface GroupMembersPanelProps {
   group: Group;
   tenantId: string | null;
@@ -78,27 +125,27 @@ interface GroupMembersPanelProps {
 
 const { Text } = Typography;
 
-/** Rows per page of the add-member picker table. */
-const ADD_MEMBERS_PAGE_SIZE = 10;
-
-/**
- * Rows per page of the member table. The rows are aggregated on the client,
- * so this is pure client-side pagination — no backend paging parameters.
- */
-const MEMBERS_PAGE_SIZE = 10;
-
 /** Width of the add-member dialog; wide enough for email/name/role columns. */
 const ADD_MEMBERS_MODAL_WIDTH = 720;
 
 /**
- * Width of the picker search box, in px.
+ * Width of the add-member dialog's search box, in px.
  *
  * Inline rather than a Tailwind `w-*` class: antd injects
  * `.ant-input-search { width: 100% }` through cssinjs without a cascade layer,
  * and unlayered styles beat Tailwind v4's `@layer utilities`, so a `w-64`
  * class is silently dropped and the box fills the whole row.
  */
-const ADD_MEMBERS_SEARCH_WIDTH = 320;
+const SEARCH_BOX_WIDTH = 320;
+
+/**
+ * Shared header cell of the member table: a plain th plus a right-edge drag
+ * handle when the column opts in via onHeaderCell. The handle isolates its
+ * pointer/click events, so resizing never opens a column filter or sorts.
+ */
+const MEMBER_TABLE_COMPONENTS: TableProps<MemberRow>["components"] = {
+  header: { cell: ResizableTableHeader },
+};
 
 /**
  * Membership tab of the group detail pane.
@@ -114,6 +161,12 @@ const ADD_MEMBERS_SEARCH_WIDTH = 320;
  * only when the user joined the selected group itself; people who are here
  * through a child department are read-only, since the add/remove endpoints
  * act on this group's own membership rows.
+ *
+ * The email column header carries a keyword filter that matches email or
+ * name (including the CAS name), case-insensitively; the role and group
+ * headers add multi-select filters on the same single layer. The bulk
+ * selection only acts on rows every filter leaves visible, so a hidden row is
+ * never removed by accident.
  *
  * Batch operations (direct members only):
  * - Remove: the member table gets a checkbox column and a bulk action bar, so
@@ -137,6 +190,7 @@ export default function GroupMembersPanel({
   onSubtreeMemberCount,
 }: GroupMembersPanelProps) {
   const { t } = useTranslation("common");
+  const { token } = theme.useToken();
   const displayName = useUserDisplayName();
   // The "Name" column shows a CAS name; without CAS sign-in there is none.
   const showCasName = useCasEnabled();
@@ -147,9 +201,42 @@ export default function GroupMembersPanel({
   const [targetGroupIds, setTargetGroupIds] = useState<number[]>([]);
   const [userSearch, setUserSearch] = useState("");
   const [userPage, setUserPage] = useState(1);
+  // Rows per page of the two client-paginated tables, persisted per table so
+  // the reader's choice survives a reload.
+  const [pickerPageSize, setPickerPageSize] = useTablePageSize(
+    "resource-manage.group-add-members"
+  );
+  const [memberPageSize, setMemberPageSize] = useTablePageSize(
+    "resource-manage.group-members"
+  );
+  // Column-header filters, controlled (filteredValue + Table onChange) so the
+  // component can apply the same predicates antd runs inside the Table and
+  // keep the visibility chain below in sync with what the table shows. The
+  // email filter is the table's only keyword search: it matches email or name.
+  const [emailFilter, setEmailFilter] = useState("");
+  const [roleFilter, setRoleFilter] = useState<string[]>([]);
+  const [groupFilter, setGroupFilter] = useState<number[]>([]);
   const [submitting, setSubmitting] = useState(false);
   const [removing, setRemoving] = useState(false);
   const [selectMode, setSelectMode] = useState(false);
+  // Drag-resized column widths, keyed by column key so the conditional CAS
+  // column appearing/disappearing never shifts a stored width onto another
+  // column. Kept in state only (session preference): switching groups does
+  // not reset it, because a reader's preferred widths are about the table,
+  // not about one group's data.
+  const [memberColumnWidths, setMemberColumnWidths] =
+    useState<MemberColumnWidths | null>(null);
+  const memberTableContainerRef = useRef<HTMLDivElement>(null);
+  const [memberTableWidth, setMemberTableWidth] = useState(0);
+  useEffect(() => {
+    const container = memberTableContainerRef.current;
+    if (!container) return;
+    const updateWidth = () => setMemberTableWidth(container.clientWidth);
+    const observer = new ResizeObserver(updateWidth);
+    observer.observe(container);
+    updateWidth();
+    return () => observer.disconnect();
+  }, []);
   // The selection is scoped to the group it was made in rather than reset by
   // an effect: keys of the previously viewed group would otherwise survive the
   // switch, and the bar would report "N members selected" while none of them
@@ -174,6 +261,9 @@ export default function GroupMembersPanel({
   if (prevMemberGroupId !== group.group_id) {
     setPrevMemberGroupId(group.group_id);
     setMemberPage(1);
+    setEmailFilter("");
+    setRoleFilter([]);
+    setGroupFilter([]);
   }
 
   const leaveSelectMode = () => {
@@ -224,7 +314,8 @@ export default function GroupMembersPanel({
       for (const user of query.data ?? []) {
         const existing = byUser.get(user.id);
         if (existing) {
-          if (!existing.groupIds.includes(groupId)) existing.groupIds.push(groupId);
+          if (!existing.groupIds.includes(groupId))
+            existing.groupIds.push(groupId);
           continue;
         }
         byUser.set(user.id, {
@@ -239,12 +330,85 @@ export default function GroupMembersPanel({
   useEffect(() => {
     onSubtreeMemberCount?.(group.group_id, memberRows.length);
   }, [group.group_id, memberRows.length, onSubtreeMemberCount]);
+  // The column-header filters are the table's only visibility layer. The same
+  // predicates antd applies inside the Table are applied here, so the
+  // selection intersection, the page clamp and the total all see exactly the
+  // rows the table shows: a row hidden by a column filter but still ticked
+  // must never be removed by the bulk action. The subtree scope and the
+  // per-user deduplication are unchanged.
+  const filteredMemberRows = useMemo(
+    () =>
+      memberRows.filter(
+        (row) =>
+          (!emailFilter || matchesKeyword(row, emailFilter)) &&
+          (roleFilter.length === 0 || matchesRoles(row, roleFilter)) &&
+          (groupFilter.length === 0 || matchesGroups(row, groupFilter))
+      ),
+    [memberRows, emailFilter, roleFilter, groupFilter]
+  );
+  const visibleMemberIds = useMemo(
+    () => new Set(filteredMemberRows.map((row) => row.user.id)),
+    [filteredMemberRows]
+  );
+  // A column filter can hide rows that were ticked earlier. The bulk action
+  // only touches rows the reader can still see, so a hidden selection is
+  // never removed by accident; clearing the filters brings the selection
+  // back.
+  const effectiveSelectedMemberIds = selectedMemberIds.filter((id) =>
+    visibleMemberIds.has(id)
+  );
   // Disambiguated labels: two departments may share a name under different
   // parents, and a bare name would make the tags ambiguous.
   const displayNameMap = useMemo(
     () => buildDisplayNameMap(flatGroups),
     [flatGroups]
   );
+  // Filter options come from the subtree data itself: only roles and groups
+  // that actually appear in the current member rows are offered, labeled the
+  // same way the row badges label them.
+  const roleFilterOptions = useMemo(() => {
+    const values = new Set<string>();
+    for (const row of memberRows) {
+      for (const role of row.user.roles ?? [row.user.role]) values.add(role);
+    }
+    return Array.from(values).map((value) => ({
+      text: t(roleLabelKey(value)),
+      value,
+    }));
+  }, [memberRows, t]);
+  const groupFilterOptions = useMemo(() => {
+    const ids = new Set<number>();
+    for (const row of memberRows) {
+      for (const id of row.groupIds) ids.add(id);
+    }
+    return Array.from(ids).map((id) => ({
+      text: displayNameMap.get(id) ?? String(id),
+      value: id,
+    }));
+  }, [memberRows, displayNameMap]);
+
+  /**
+   * Capture the controlled column-filter state from the Table. Pagination
+   * changes fire this too, carrying the unchanged filters; only an actual
+   * filter change restarts the page.
+   */
+  const handleTableChange: NonNullable<TableProps<MemberRow>["onChange"]> = (
+    _pagination,
+    filters
+  ) => {
+    const nextEmail =
+      typeof filters.username?.[0] === "string" ? filters.username[0] : "";
+    const nextRoles = (filters.role ?? []).map(String);
+    const nextGroups = (filters.groups ?? []).map(Number);
+    const changed =
+      nextEmail !== emailFilter ||
+      nextRoles.join(",") !== roleFilter.join(",") ||
+      nextGroups.join(",") !== groupFilter.join(",");
+    setEmailFilter(nextEmail);
+    setRoleFilter(nextRoles);
+    setGroupFilter(nextGroups);
+    if (changed) setMemberPage(1);
+  };
 
   const memberIds = useMemo(
     () => new Set(members.map((member) => member.id)),
@@ -372,8 +536,9 @@ export default function GroupMembersPanel({
    */
   const handleBatchRemove = () => {
     // The selection as the confirmation describes it, taken when the dialog
-    // opens rather than when it is confirmed.
-    const removingIds = [...selectedMemberIds];
+    // opens rather than when it is confirmed. Only rows the column filters
+    // leave visible are actionable.
+    const removingIds = [...effectiveSelectedMemberIds];
     confirm({
       title: t("tenantResources.groups.batchRemoveConfirm", {
         name: group.group_name,
@@ -446,15 +611,121 @@ export default function GroupMembersPanel({
     });
   };
 
+  // Resizable columns in display order; the hidden CAS column is skipped so
+  // it can never be a resize neighbor, and the fixed actions/selection
+  // columns never join the list.
+  const visibleMemberColumnKeys = useMemo(
+    () =>
+      showCasName
+        ? MEMBER_COLUMN_KEYS
+        : MEMBER_COLUMN_KEYS.filter((key) => key !== "cas_username"),
+    [showCasName]
+  );
+  const memberFixedWidth =
+    (canManage ? ACTIONS_COLUMN_WIDTH : 0) +
+    (canManage && selectMode ? SELECTION_COLUMN_WIDTH : 0);
+  const memberAvailableWidth = Math.max(0, memberTableWidth - memberFixedWidth);
+  // The email column is the permanent absorber: it takes whatever the other
+  // columns leave, so toggling batch mode or resizing the window never opens
+  // a horizontal scrollbar on its own. Before the container is measured (and
+  // in jsdom, where clientWidth is 0) the defaults keep the table readable.
+  const memberWidths = useMemo(() => {
+    const base =
+      memberColumnWidths ??
+      (memberAvailableWidth > 0
+        ? deriveMemberColumnWidths(memberAvailableWidth, showCasName)
+        : DEFAULT_MEMBER_COLUMN_WIDTHS);
+    if (memberAvailableWidth <= 0) return base;
+    const othersTotal = visibleMemberColumnKeys.reduce(
+      (sum, key) => (key === "username" ? sum : sum + base[key]),
+      0
+    );
+    return {
+      ...base,
+      username: Math.max(
+        MIN_MEMBER_COLUMN_WIDTHS.username,
+        memberAvailableWidth - othersTotal
+      ),
+    };
+  }, [
+    memberColumnWidths,
+    memberAvailableWidth,
+    showCasName,
+    visibleMemberColumnKeys,
+  ]);
+  const memberScrollX =
+    visibleMemberColumnKeys.reduce((sum, key) => sum + memberWidths[key], 0) +
+    memberFixedWidth;
+  /** Drag-resize props shared by every resizable column's onHeaderCell. */
+  const memberResizeProps = (key: MemberColumnKey, label: string) =>
+    ({
+      resizeWidth: memberWidths[key],
+      minWidth: MIN_MEMBER_COLUMN_WIDTHS[key],
+      resizeLabel: t("tenantResources.groups.resizeColumn", { column: label }),
+      onResizeWidth: (width: number) =>
+        setMemberColumnWidths(
+          resizeMemberColumns(memberWidths, key, width, visibleMemberColumnKeys)
+        ),
+    }) as ResizableTableHeaderProps;
+
   const columns: ColumnsType<MemberRow> = useMemo(
     () => [
       {
-        // The email is the longest value in the table and the only column
-        // without a declared width, so it absorbs whatever the others leave
-        // and wraps to two lines. Give it the largest share instead.
+        // The email is the longest value in the table, so its column absorbs
+        // whatever the other columns leave and wraps to two lines.
         title: <UserIdentityLabel emailLabelKey="common.email" />,
         key: "username",
-        width: "34%",
+        width: memberWidths.username,
+        onHeaderCell: () => memberResizeProps("username", t("common.email")),
+        // Controlled keyword filter (antd getColumnSearchProps pattern): the
+        // draft lives in antd's selectedKeys until confirm() hands it to the
+        // Table onChange, which stores it in emailFilter. It matches email or
+        // name (including the CAS name), so the placeholder says both.
+        filteredValue: emailFilter ? [emailFilter] : null,
+        filterDropdown: ({
+          setSelectedKeys,
+          selectedKeys,
+          confirm,
+          clearFilters,
+        }) => (
+          <div className="p-2" onKeyDown={(event) => event.stopPropagation()}>
+            <Input
+              autoFocus
+              allowClear
+              className="w-56"
+              prefix={
+                <Search size={14} className="text-gray-400" aria-hidden />
+              }
+              placeholder={t("tenantResources.groups.searchEmailOrName")}
+              value={(selectedKeys[0] as string) ?? ""}
+              onChange={(event) =>
+                setSelectedKeys(event.target.value ? [event.target.value] : [])
+              }
+              onPressEnter={() => confirm()}
+            />
+            <div className="flex items-center justify-end gap-2 pt-2">
+              <Button
+                size="small"
+                onClick={() => {
+                  clearFilters?.();
+                  confirm();
+                }}
+              >
+                {t("tenantResources.groups.filterReset")}
+              </Button>
+              <Button type="primary" size="small" onClick={() => confirm()}>
+                {t("common.confirm")}
+              </Button>
+            </div>
+          </div>
+        ),
+        filterIcon: (filtered: boolean) => (
+          <Search
+            size={14}
+            style={{ color: filtered ? token.colorPrimary : undefined }}
+          />
+        ),
+        onFilter: (value, record) => matchesKeyword(record, String(value)),
         render: (_: unknown, record) => record.user.username || "-",
       },
       ...(showCasName
@@ -462,7 +733,12 @@ export default function GroupMembersPanel({
             {
               title: t("tenantResources.groups.memberName"),
               key: "cas_username",
-              width: "10%",
+              width: memberWidths.cas_username,
+              onHeaderCell: () =>
+                memberResizeProps(
+                  "cas_username",
+                  t("tenantResources.groups.memberName")
+                ),
               render: (_: unknown, record) => (
                 <UserIdentity
                   casUsername={record.user.cas_username}
@@ -475,7 +751,14 @@ export default function GroupMembersPanel({
       {
         title: t("tenantResources.users.role"),
         key: "role",
-        width: "16%",
+        width: memberWidths.role,
+        onHeaderCell: () =>
+          memberResizeProps("role", t("tenantResources.users.role")),
+        // Multi-select checklist of the roles present in the subtree; a row
+        // matching any selected role is kept (antd's any-of semantics).
+        filters: roleFilterOptions,
+        filteredValue: roleFilter.length > 0 ? roleFilter : null,
+        onFilter: (value, record) => matchesRoles(record, [String(value)]),
         render: (_: unknown, record) => (
           <div className="flex flex-wrap gap-1">
             {(record.user.roles ?? [record.user.role]).map((value) => (
@@ -489,7 +772,16 @@ export default function GroupMembersPanel({
       {
         title: t("tenantResources.groups.memberGroups"),
         key: "groups",
-        width: "26%",
+        // Narrower than the old 26%: the tags rarely need that much room on
+        // wide screens, and the freed width goes to the email column.
+        width: memberWidths.groups,
+        onHeaderCell: () =>
+          memberResizeProps("groups", t("tenantResources.groups.memberGroups")),
+        // Multi-select checklist of the groups present in the subtree; a row
+        // belonging to any selected group is kept, matching the tag column.
+        filters: groupFilterOptions,
+        filteredValue: groupFilter.length > 0 ? groupFilter : null,
+        onFilter: (value, record) => matchesGroups(record, [Number(value)]),
         render: (_: unknown, record) => (
           <div className="flex flex-wrap gap-1">
             {record.groupIds.map((groupId) => {
@@ -523,9 +815,7 @@ export default function GroupMembersPanel({
               // a two-character title wraps into a stacked "操 / 作" whenever
               // the flexible email column above it claims the spare width.
               title: (
-                <span className="whitespace-nowrap">
-                  {t("common.actions")}
-                </span>
+                <span className="whitespace-nowrap">{t("common.actions")}</span>
               ),
               key: "actions",
               width: 72,
@@ -581,6 +871,14 @@ export default function GroupMembersPanel({
       displayNameMap,
       onSelectGroup,
       showCasName,
+      token,
+      emailFilter,
+      roleFilter,
+      groupFilter,
+      roleFilterOptions,
+      groupFilterOptions,
+      memberWidths,
+      visibleMemberColumnKeys,
     ]
   );
 
@@ -625,7 +923,7 @@ export default function GroupMembersPanel({
     [t, showCasName]
   );
 
-  const hasSelection = selectedMemberIds.length > 0;
+  const hasSelection = effectiveSelectedMemberIds.length > 0;
   // Only direct members can be unbound, so the checkboxes of people who are
   // here through a child department stay disabled. Readers without management
   // rights still see the full list: "who is in this department" is a question
@@ -635,90 +933,97 @@ export default function GroupMembersPanel({
     [members]
   );
 
-  // Clamp the controlled page so rows removed by a batch action can never
-  // leave the table parked on a page that no longer exists.
+  // Clamp the controlled page so rows removed by a batch action or hidden by
+  // the column filters can never leave the table parked on a page that no
+  // longer exists; the page count follows the rows left visible by every
+  // filter and the chosen size.
   const memberPageCount = Math.max(
     1,
-    Math.ceil(memberRows.length / MEMBERS_PAGE_SIZE)
+    Math.ceil(filteredMemberRows.length / memberPageSize)
   );
   const currentMemberPage = Math.min(memberPage, memberPageCount);
+  const hasActiveMemberFilters =
+    emailFilter !== "" || roleFilter.length > 0 || groupFilter.length > 0;
 
   return (
     <div className="flex flex-col gap-3">
-      {canManage &&
-        (selectMode ? (
-          <SelectionActionBar
-            active={hasSelection}
-            status={
-              hasSelection
-                ? t("tenantResources.groups.selectedMemberCount", {
-                    count: selectedMemberIds.length,
-                  })
-                : t("tenantResources.groups.selectMembersFirst")
-            }
-            actions={
-              hasSelection && (
-                <Button
-                  danger
-                  size="small"
-                  icon={<UserMinus className="h-3.5 w-3.5" />}
-                  loading={removing}
-                  onClick={handleBatchRemove}
-                >
-                  {t("tenantResources.groups.removeMember")}
-                </Button>
-              )
-            }
-            extra={
-              <>
-                {hasSelection && (
-                  <Tooltip title={t("tenantResources.groups.clearSelection")}>
-                    <Button
-                      size="small"
-                      type="text"
-                      aria-label={t("tenantResources.groups.clearSelection")}
-                      icon={<X className="h-3.5 w-3.5" />}
-                      onClick={() => setSelectedMemberIds([])}
-                    />
-                  </Tooltip>
-                )}
-                {/* Same form as the tree card header's Done button (primary,
-                    small, Check icon): leaving batch mode looks identical on
-                    both surfaces, while row actions stay outlined. */}
-                <Button
-                  size="small"
-                  type="primary"
-                  icon={<Check className="h-3.5 w-3.5" />}
-                  onClick={leaveSelectMode}
-                >
-                  {t("tenantResources.groups.exitEditMode")}
-                </Button>
-              </>
-            }
-          />
-        ) : (
-          <div className="flex justify-end gap-2">
-            <Button
-              icon={<ListChecks className="h-4 w-4" />}
-              onClick={() => setSelectMode(true)}
-            >
-              {t("tenantResources.groups.memberBatchMode")}
-            </Button>
-            <Button
-              type="primary"
-              icon={<Plus className="h-4 w-4" />}
-              onClick={() => {
-                setSelectedUserIds([]);
-                setTargetGroupIds([group.group_id]);
-                setUserSearch("");
-                setUserPage(1);
-                setAddOpen(true);
-              }}
-            >
-              {t("tenantResources.groups.addMember")}
-            </Button>
-          </div>
-        ))}
+      {canManage && selectMode && (
+        <SelectionActionBar
+          active={hasSelection}
+          status={
+            hasSelection
+              ? t("tenantResources.groups.selectedMemberCount", {
+                  count: effectiveSelectedMemberIds.length,
+                })
+              : t("tenantResources.groups.selectMembersFirst")
+          }
+          actions={
+            hasSelection && (
+              <Button
+                danger
+                size="small"
+                icon={<UserMinus className="h-3.5 w-3.5" />}
+                loading={removing}
+                onClick={handleBatchRemove}
+              >
+                {t("tenantResources.groups.removeMember")}
+              </Button>
+            )
+          }
+          extra={
+            <>
+              {hasSelection && (
+                <Tooltip title={t("tenantResources.groups.clearSelection")}>
+                  <Button
+                    size="small"
+                    type="text"
+                    aria-label={t("tenantResources.groups.clearSelection")}
+                    icon={<X className="h-3.5 w-3.5" />}
+                    onClick={() => setSelectedMemberIds([])}
+                  />
+                </Tooltip>
+              )}
+              {/* Same form as the tree card header's Done button (primary,
+                  small, Check icon): leaving batch mode looks identical on
+                  both surfaces, while row actions stay outlined. */}
+              <Button
+                size="small"
+                type="primary"
+                icon={<Check className="h-3.5 w-3.5" />}
+                onClick={leaveSelectMode}
+              >
+                {t("tenantResources.groups.exitEditMode")}
+              </Button>
+            </>
+          }
+        />
+      )}
+      {/* The keyword search lives in the email column's filter dropdown, so
+          the toolbar only carries the management buttons and disappears
+          entirely in batch mode, keeping the action bar close to the table. */}
+      {canManage && !selectMode && (
+        <div className="flex items-center justify-end gap-2">
+          <Button
+            icon={<ListChecks className="h-4 w-4" />}
+            onClick={() => setSelectMode(true)}
+          >
+            {t("tenantResources.groups.memberBatchMode")}
+          </Button>
+          <Button
+            type="primary"
+            icon={<Plus className="h-4 w-4" />}
+            onClick={() => {
+              setSelectedUserIds([]);
+              setTargetGroupIds([group.group_id]);
+              setUserSearch("");
+              setUserPage(1);
+              setAddOpen(true);
+            }}
+          >
+            {t("tenantResources.groups.addMember")}
+          </Button>
+        </div>
+      )}
       {ownMembersQuery?.isError && (
         <Alert
           type="error"
@@ -733,53 +1038,94 @@ export default function GroupMembersPanel({
           title={t("tenantResources.groups.subtreePartialFailed")}
         />
       )}
-      <Table
-        rowKey={(record) => record.user.id}
-        size="small"
-        loading={subtreeLoading}
-        dataSource={memberRows}
-        columns={columns}
-        rowSelection={
-          canManage && selectMode
-            ? {
-                selectedRowKeys: selectedMemberIds,
-                onChange: (keys) => setSelectedMemberIds(keys as string[]),
-                // A person who is here through a child department cannot be
-                // unbound from this group, so their checkbox is dead weight.
-                getCheckboxProps: (record) => ({
-                  disabled: !directRowIds.has(record.user.id),
-                }),
-                // Explain the dead checkbox on hover instead of a permanent
-                // footnote under the table. The wrapper span carries the
-                // hover: the disabled input inside swallows mouse events, so
-                // pointer-events-none on it lets the span see the cursor and
-                // the Tooltip fire.
-                renderCell: (_checked, record, _index, originNode) =>
-                  directRowIds.has(record.user.id) ? (
-                    originNode
-                  ) : (
-                    <Tooltip
-                      title={t("tenantResources.groups.subtreeMemberReadonly")}
-                    >
-                      <span className="inline-flex cursor-not-allowed [&_input]:pointer-events-none">
-                        {originNode}
-                      </span>
-                    </Tooltip>
-                  ),
+      {/* Measured wrapper: the resize model derives pixel widths from this
+          container's width. The scope class carries the header-only CSS
+          (filter icon beside the title, split line between header cells),
+          and the inline variable feeds token.colorSplit to that split line. */}
+      <div ref={memberTableContainerRef}>
+        <Table
+          rowKey={(record) => record.user.id}
+          className={styles.membersTable}
+          style={
+            { "--gm-header-split-color": token.colorSplit } as CSSProperties
+          }
+          components={MEMBER_TABLE_COMPONENTS}
+          tableLayout="fixed"
+          scroll={{ x: memberScrollX }}
+          size="small"
+          loading={subtreeLoading}
+          dataSource={filteredMemberRows}
+          columns={columns}
+          onChange={handleTableChange}
+          rowSelection={
+            canManage && selectMode
+              ? {
+                  selectedRowKeys: effectiveSelectedMemberIds,
+                  onChange: (keys) => {
+                    // antd only reports the visible rows' selection state, so
+                    // overwriting the whole selection would drop keys hidden by
+                    // a column filter. Keep the hidden keys and let the visible
+                    // rows follow the reported keys: clearing the filter then
+                    // restores the earlier selection instead of losing it.
+                    const nextVisible = keys as string[];
+                    const hidden = selectedMemberIds.filter(
+                      (id) => !visibleMemberIds.has(id)
+                    );
+                    setSelectedMemberIds([...hidden, ...nextVisible]);
+                  },
+                  // A person who is here through a child department cannot be
+                  // unbound from this group, so their checkbox is dead weight.
+                  getCheckboxProps: (record) => ({
+                    disabled: !directRowIds.has(record.user.id),
+                  }),
+                  // Explain the dead checkbox on hover instead of a permanent
+                  // footnote under the table. The wrapper span carries the
+                  // hover: the disabled input inside swallows mouse events, so
+                  // pointer-events-none on it lets the span see the cursor and
+                  // the Tooltip fire.
+                  renderCell: (_checked, record, _index, originNode) =>
+                    directRowIds.has(record.user.id) ? (
+                      originNode
+                    ) : (
+                      <Tooltip
+                        title={t(
+                          "tenantResources.groups.subtreeMemberReadonly"
+                        )}
+                      >
+                        <span className="inline-flex cursor-not-allowed [&_input]:pointer-events-none">
+                          {originNode}
+                        </span>
+                      </Tooltip>
+                    ),
+                }
+              : undefined
+          }
+          pagination={{
+            current: currentMemberPage,
+            pageSize: memberPageSize,
+            size: "small",
+            showSizeChanger: PAGE_SIZE_SELECT_PROPS,
+            pageSizeOptions: PAGE_SIZE_OPTIONS,
+            showTotal: (total) =>
+              t("tenantResources.groups.memberTableTotal", { count: total }),
+            onChange: (page, nextPageSize) => {
+              // A new page size restarts from page 1 so the table never parks
+              // on a page that no longer exists.
+              if (nextPageSize !== memberPageSize) {
+                setMemberPageSize(nextPageSize);
+                setMemberPage(1);
+              } else {
+                setMemberPage(page);
               }
-            : undefined
-        }
-        pagination={{
-          current: currentMemberPage,
-          pageSize: MEMBERS_PAGE_SIZE,
-          size: "small",
-          showSizeChanger: false,
-          showTotal: (total) =>
-            t("tenantResources.groups.memberTableTotal", { count: total }),
-          onChange: (page) => setMemberPage(page),
-        }}
-        locale={{ emptyText: t("tenantResources.groups.noSubtreeMembers") }}
-      />
+            },
+          }}
+          locale={{
+            emptyText: hasActiveMemberFilters
+              ? t("tenantResources.groups.noMemberSearchResults")
+              : t("tenantResources.groups.noSubtreeMembers"),
+          }}
+        />
+      </div>
 
       <Modal
         centered
@@ -814,7 +1160,7 @@ export default function GroupMembersPanel({
         <div className="mb-3 flex items-center justify-between gap-3">
           <Input.Search
             allowClear
-            style={{ width: ADD_MEMBERS_SEARCH_WIDTH }}
+            style={{ width: SEARCH_BOX_WIDTH }}
             placeholder={t("tenantResources.groups.searchEmailOrName")}
             value={userSearch}
             onChange={(event) => {
@@ -841,9 +1187,17 @@ export default function GroupMembersPanel({
           }}
           pagination={{
             current: userPage,
-            pageSize: ADD_MEMBERS_PAGE_SIZE,
-            showSizeChanger: false,
-            onChange: (page) => setUserPage(page),
+            pageSize: pickerPageSize,
+            showSizeChanger: PAGE_SIZE_SELECT_PROPS,
+            pageSizeOptions: PAGE_SIZE_OPTIONS,
+            onChange: (page, nextPageSize) => {
+              if (nextPageSize !== pickerPageSize) {
+                setPickerPageSize(nextPageSize);
+                setUserPage(1);
+              } else {
+                setUserPage(page);
+              }
+            },
           }}
         />
       </Modal>

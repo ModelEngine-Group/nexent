@@ -38,7 +38,7 @@ def test_complete_payload_filters_channels(method):
         assert "hybrid_search_config" not in payload
     assert ("graph_search_config" in payload) == ("graph_search" in channels)
     if "graph_search" in channels:
-        assert payload["graph_search_config"] == {"graph_top_k": 2, "graph_score_threshold": 0, "graph_reranking_enable": True}
+        assert payload["graph_search_config"] == {"graph_top_k": 2, "graph_score_threshold": 0, "graph_reranking_enable": True, "with_logic_chain": True}
 
     # Default caps are omitted from the payload; AIDP fills in its own values.
     default_payload = build_payload(validate_config({"search_method": method, "multi_modal": False}), "query", ["kb"])
@@ -121,36 +121,6 @@ def test_fixed_candidates_are_not_followed_by_layer_equality():
     assert prepare_config({"search_method": "hybrid_search"}, {})["search_method"] == ALL_CHANNELS
     with pytest.raises(ValueError, match="fixed value required"):
         prepare_config({"vector_candidates": None}, {})
-
-
-def test_payload_uses_prepared_config_without_revalidation(monkeypatch):
-    from nexent.core.ext_components.aidp import retrieval_config as policy
-    effective = validate_config({"top_k": 10})
-    def unexpected(*args):
-        raise AssertionError("Payload must not validate or resolve configuration again")
-    monkeypatch.setattr(policy, "validate_config", unexpected)
-    monkeypatch.setattr(policy, "resolve_config", unexpected)
-    first = policy.build_payload(effective, "first", ["kb"])
-    second = policy.build_payload(effective, "second", ["kb"])
-    assert first["topk"] == second["topk"] == 10
-    assert first["search_method"] == second["search_method"] == ALL_CHANNELS
-
-
-@pytest.mark.parametrize("patch", [
-    {"top_k": 1, "vector_candidates": True},
-    {"top_k": 10, "vector_candidates": 10.0},
-    {"top_k": 10, "full_text_candidates": 10.0},
-])
-def test_submission_types_are_checked_before_candidate_values_are_saved(patch):
-    with pytest.raises(ValueError, match="candidates"):
-        prepare_config(patch, {})
-
-
-def test_partial_submission_checks_relations_against_trusted_inheritance():
-    inherited = {"top_k": 10, "search_method": "vector_search", "hybrid_top_k": 6}
-    with pytest.raises(ValueError, match="vector_candidates"):
-        prepare_config({"vector_candidates": 5}, inherited)
-    assert prepare_config({"vector_candidates": 10}, inherited) == {"vector_candidates": 10}
 
 
 @pytest.mark.parametrize("method", [

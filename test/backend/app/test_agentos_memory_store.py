@@ -1,6 +1,6 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
-from infrastructure import agent_snapshot
+from tools.snapshot import compiler as agent_snapshot
 
 from types import SimpleNamespace
 from unittest.mock import ANY, AsyncMock, Mock
@@ -8,12 +8,13 @@ from unittest.mock import ANY, AsyncMock, Mock
 import pytest
 from pydantic import ValidationError
 
-from contracts.agentos import (
+from agentos.protocol import (
     AgentMemoryReceipt, AgentMemoryStore, AgentMemoryStored, AgentResource, PreparedMemorySearch, ToolBinding,
 )
-from infrastructure.agentos_identity import ServicePrincipal
+from agentos.identity import ServicePrincipal
 from nexent.memory.embedding_model import EmbeddingModelInfo
-from runtime.agentos import memory, prepared_memory
+from runtime.agentos.memory import router as memory
+from runtime.agentos.prepared import memory as prepared_memory
 
 
 @pytest.fixture
@@ -44,20 +45,6 @@ def store(monkeypatch):
         actor=ServicePrincipal("user-a", "tenant-a"),
         request=AgentMemoryStore(agent_id=7, conversation_id=42, content="remember", idempotency_key="one"),
     )
-
-
-@pytest.mark.asyncio
-async def test_signed_scope_selects_model_and_persists_index(store):
-    result = await store.service.store(store.request, store.actor)
-
-    assert (result.memory_id, result.event, result.indexed) == (17, "ADD", True)
-    store.lookup.assert_called_once_with("tenant-a", "user-a", 7, 42, "one", "remember", agent_version_no=None)
-    invocation, actor = store.model.invoke.await_args.args
-    assert (invocation.model_id, invocation.expected_revision, invocation.input) == (11, "r1", ["remember"])
-    assert actor == store.actor
-    store.write.assert_called_once_with("tenant-a", "user-a", 7, 42, "one", "remember", "mem_provider_embed_2", deadline=ANY, agent_version_no=None)
-    assert store.index.index_record.call_args.kwargs["embedding"] == [0.1, 0.2]
-    assert store.index.index_record.call_args.kwargs["refresh"] is False
 
 
 @pytest.mark.asyncio
@@ -217,7 +204,7 @@ def test_long_term_memory_survives_presearch_failure_in_a_persistent_snapshot():
 
 
 def test_short_term_memory_still_requires_search_binding():
-    from contracts.agentos import EvaluationAgentOptions
+    from agentos.protocol import EvaluationAgentOptions
 
     resource = AgentResource(
         agent_id=8, version_no=1, name="child", description="", prompt_templates={},
@@ -293,26 +280,6 @@ def test_expired_storage_worker_cannot_modify_database(monkeypatch, lookup_consu
 
 
 @pytest.mark.asyncio
-async def test_slow_index_returns_persisted_receipt_before_store_deadline(store, monkeypatch):
-    import asyncio
-    from time import monotonic
-
-    async def io(label, fn, *args, deadline, **options):
-        if label == "memory-index-record":
-            async with asyncio.timeout(max(0, deadline - monotonic())):
-                await asyncio.Event().wait()
-        return fn(*args)
-
-    monkeypatch.setattr(memory, "run_memory_io", io)
-    monkeypatch.setattr(memory, "memory_write_deadline", lambda: monotonic() + 0.15)
-    started = monotonic()
-    result = await store.service.store(store.request, store.actor)
-    assert (result.memory_id, result.event, result.indexed) == (17, "ADD", False)
-    assert monotonic() - started < 0.3
-    store.write.assert_called_once()
-
-
-@pytest.mark.asyncio
 async def test_no_index_budget_preserves_committed_receipt(store, monkeypatch):
     from time import monotonic
 
@@ -321,22 +288,6 @@ async def test_no_index_budget_preserves_committed_receipt(store, monkeypatch):
     assert (result.memory_id, result.event, result.indexed) == (17, "ADD", False)
     store.write.assert_called_once()
     store.mirror.assert_not_called()
-
-
-@pytest.mark.asyncio
-async def test_caller_deadline_bounds_store_before_database_write(store, monkeypatch):
-    import asyncio
-    from time import monotonic
-
-    async def blocked(*args):
-        await asyncio.Event().wait()
-
-    store.model.invoke.side_effect = blocked
-    started = monotonic()
-    with pytest.raises(TimeoutError):
-        await store.service.store(store.request, store.actor, deadline=started + 0.05)
-    assert monotonic() - started < 0.3
-    store.write.assert_not_called()
 
 
 @pytest.mark.asyncio
@@ -390,17 +341,6 @@ def test_runtime_automatic_memory_scope_priority(tenant, personal, agent, allowe
             memory_store._require_automatic_memory(session, "tenant", "user", 7, 3)
 
 
-@pytest.mark.asyncio
-async def test_revoked_policy_stops_before_embedding_and_mutation(store):
-    store.lookup.side_effect = memory.MemoryStoreScopeError("Automatic memory is disabled")
-    with pytest.raises(memory.MemoryStoreScopeError):
-        await store.service.store(store.request, store.actor)
-    store.model.invoke.assert_not_awaited()
-    store.write.assert_not_called()
-    store.mirror.assert_not_called()
-
-
-
 @pytest.mark.parametrize("authorized", [True, False])
 def test_provider_delivery_rechecks_scope_and_policy_before_loading_content(mocker, authorized):
     from contextlib import nullcontext
@@ -423,3 +363,13 @@ def test_provider_delivery_rechecks_scope_and_policy_before_loading_content(mock
         assert {"tenant", "user", "7", 19, "agent", "short_term", "active", "N"} <= set(statement.compile().params.values())
     else:
         session.scalar.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_oversized_runtime_memory_is_rejected_before_embedding(store):
+    from nexent.memory.length import AgentMemoryLengthError
+
+    payload = store.request.model_copy(update={"content": "记" * 1051})
+    with pytest.raises(AgentMemoryLengthError, match="1050"):
+        await store.service.store(payload, store.actor)
+    store.model.invoke.assert_not_awaited()

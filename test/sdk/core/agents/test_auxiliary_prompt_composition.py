@@ -18,6 +18,9 @@ for name in (PREFIX, f"{PREFIX}.core", f"{PREFIX}.core.agents"):
     module = types.ModuleType(name)
     module.__path__ = []
     sys.modules[name] = module
+memory_package = types.ModuleType(f"{PREFIX}.memory")
+memory_package.__path__ = [str(PROMPTS_ROOT.parents[1] / "memory")]
+sys.modules[memory_package.__name__] = memory_package
 spec = importlib.util.spec_from_file_location(
     f"{PREFIX}.core.prompts", PROMPTS_ROOT / "__init__.py",
     submodule_search_locations=[str(PROMPTS_ROOT)],
@@ -48,40 +51,14 @@ compose_evaluator_run_prompt = evaluation.compose_evaluator_run_prompt
 compose_memory_prompt = memory.compose_memory_prompt
 format_dreaming_source = memory.format_dreaming_source
 render_evaluation_section = evaluation.render_evaluation_section
-compose_agent_optimization = meta.compose_agent_optimization
 compose_name_regeneration = meta.compose_name_regeneration
 compose_nl2skill = meta.compose_nl2skill
-default_section_title = meta.default_section_title
-append_optimization_scope_instruction = meta.append_optimization_scope_instruction
 format_agent_profile_context = evaluation.format_agent_profile_context
-
-
-@pytest.mark.parametrize("language", ["zh", "en"])
-def test_chat_title_is_rendered_in_sdk(language):
-    prompt = compose_auxiliary_prompt(
-        language, "chat_title", {"question": "How do I reset my password?"}
-    )
-    assert "How do I reset my password?" in prompt.user
-    assert prompt.system
-    assert "{{" not in prompt.user
 
 
 def test_missing_variable_is_an_error():
     with pytest.raises(Exception):
         compose_auxiliary_prompt("en", "chat_title", {})
-
-
-def test_automation_intent_renders_runtime_values():
-    prompt = compose_auxiliary_prompt(
-        "en", "automation_intent", {
-            "message": "Remind me tomorrow",
-            "current_datetime": "2026-09-24T12:00:00",
-            "timezone": "Asia/Shanghai",
-            "min_interval_seconds": 60,
-        }
-    )
-    assert "Remind me tomorrow" in prompt.user
-    assert "2026-09-24" in prompt.user
 
 
 def test_custom_override_keeps_its_fields():
@@ -93,16 +70,6 @@ def test_custom_override_keeps_its_fields():
     assert prompt.user == "Title hello"
 
 
-
-
-def test_optimization_has_both_messages():
-    prompt = compose_agent_optimization(
-        "en", section_type="duty", section_title="Role",
-        task_description="task", current_content="current", feedback="improve",
-        tools=[], worker_agents=[], has_local_knowledge_tool=False,
-        has_aidp_knowledge_tool=False,
-    )
-    assert prompt.system and "current" in prompt.user
 
 
 def test_evaluator_request_selects_variant_without_rendering_literal_examples():
@@ -124,6 +91,7 @@ def test_memory_uses_original_format_placeholders():
         "memory_extraction", {"final_answer": "Done", "user_query": "Question"}
     )
     assert "Done" in prompt.user and "Question" in prompt.user
+    assert "at most 1000 characters" in prompt.user
     assert "## Map Summary 2" in format_dreaming_source(
         "map_summary", {"index": 2, "content": "Content"}
     )
@@ -140,11 +108,6 @@ def test_evaluator_run_uses_selected_template_and_history():
     )
     assert result.startswith("## Previous Conversation Turns\nUser: Earlier\nAgent: Reply\n\n")
     assert result.endswith("Q=Question; A=Actual; R=Step 1")
-
-
-def test_evaluation_sections_have_matching_language_keys():
-    assert render_evaluation_section("zh", "scene", {"description": "退货"}) == "## 场景描述\n退货"
-    assert render_evaluation_section("en", "analysis_case", {"index": 1, "query": "Q"}) == "Case 1: Q=Q"
 
 
 @pytest.mark.parametrize("language", ["zh", "en"])
@@ -202,15 +165,6 @@ def test_structured_profile_formats_only_available_resources():
     assert "Sub-agents:" not in result
 
 
-def test_optimization_titles_and_scope_instruction_are_sdk_owned():
-    assert default_section_title("zh", "duty") == "智能体角色"
-    assert default_section_title("en", "few_shots") == "Few Shots"
-    assert default_section_title("unknown", "duty") == "智能体角色"
-    result = append_optimization_scope_instruction("Improve this", "en")
-    assert result.startswith("Improve this\n\n")
-    assert "index_names" in result
-
-
 def test_name_regeneration_honors_selected_user_template_and_default():
     custom = compose_name_regeneration(
         "en", {
@@ -226,6 +180,27 @@ def test_name_regeneration_honors_selected_user_template_and_default():
         original_value="finder", existing_values="old",
     )
     assert "finder" in fallback.user and fallback.system
+
+
+@pytest.mark.parametrize("language", ["zh", "en"])
+@pytest.mark.parametrize("field_key", ["name", "display_name"])
+def test_name_regeneration_uses_one_default_for_missing_overrides(language, field_key):
+    templates = {key.lower(): value for key, value in meta.load_generation_template(language).items()}
+    values = {
+        "field_key": field_key,
+        "task_description": "search",
+        "original_value": "finder",
+        "existing_values": "old",
+    }
+    expected = compose_name_regeneration(language, templates, **values)
+    assert compose_name_regeneration(language, {}, **values) == expected
+
+    prefix = f"agent_{field_key}_regenerate"
+    partial = compose_name_regeneration(
+        language, {f"{prefix}_system_prompt": "Choose {{ original_value }}"}, **values,
+    )
+    assert partial.system == "Choose finder"
+    assert partial.user == expected.user
 
 
 def test_nl2skill_keeps_raw_template_when_strict_render_fails(monkeypatch):

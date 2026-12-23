@@ -34,9 +34,10 @@ import {
 } from "@dnd-kit/core";
 import {
   ArrowUpDown,
+  Building2,
   Check,
-  Folder,
   ListChecks,
+  Pencil,
   Plus,
   RefreshCw,
   Trash2,
@@ -53,6 +54,7 @@ import {
 } from "@/hooks/group/groupDisplay";
 import { moveGroup, type Group } from "@/services/groupService";
 import GroupTreeNodeTitle from "./group-tree/GroupTreeNodeTitle";
+import { renderGroupNodeIcon } from "./group-tree/groupNodeIcon";
 import GroupCreateDrawer from "./group-tree/GroupCreateDrawer";
 import GroupEditModal from "./group-tree/GroupEditModal";
 import GroupMoveModal from "./group-tree/GroupMoveModal";
@@ -62,7 +64,7 @@ import GroupBatchDeleteModal from "./group-tree/GroupBatchDeleteModal";
 import SelectionActionBar from "./group-tree/SelectionActionBar";
 import GroupMembersPanel from "./group-tree/GroupMembersPanel";
 
-const { Text, Title } = Typography;
+const { Paragraph, Text, Title } = Typography;
 
 /** Droppable id of the tree container blank area: drop here = top level. */
 const ROOT_DROP_ID = "group-tree-root";
@@ -409,6 +411,7 @@ export default function GroupList({
             group={node}
             selected={node.group_id === effectiveSelectedId}
             canManage={canManage}
+            hasChildren={node.children.length > 0}
             editMode={editMode}
             keyword={keyword}
             dragActiveId={dragActiveId}
@@ -481,6 +484,9 @@ export default function GroupList({
 
   const selectedGroup =
     effectiveSelectedId != null ? byId.get(effectiveSelectedId) : undefined;
+  // Whitespace-only notes read as empty: the block disappears entirely
+  // instead of showing a "no description" placeholder.
+  const selectedDescription = selectedGroup?.group_description?.trim() ?? "";
   const childCount = useMemo(
     () =>
       effectiveSelectedId != null
@@ -501,6 +507,47 @@ export default function GroupList({
           })}
         </Tag>
       </div>
+      {/* The note sits between the name and the location/member meta row:
+          secondary 12px text keeps the name dominant, two clamped lines cap
+          the header height, and the ellipsis tooltip carries the full text.
+          Managers can edit it in the existing modal (pencil when a note
+          exists, a lightweight add entry when it does not); viewers see the
+          note only, and nothing at all when it is absent. */}
+      {selectedDescription ? (
+        <div className="mt-1 flex items-start gap-1">
+          <Paragraph
+            type="secondary"
+            className="!mb-0 min-w-0 flex-1 text-xs"
+            ellipsis={{ rows: 2, tooltip: selectedDescription }}
+          >
+            {selectedDescription}
+          </Paragraph>
+          {canManage && (
+            <Tooltip title={t("tenantResources.groups.editDescription")}>
+              <Button
+                type="text"
+                size="small"
+                aria-label={t("tenantResources.groups.editDescription")}
+                className="!h-6 !w-6 shrink-0 !p-0"
+                icon={<Pencil className="h-3.5 w-3.5" />}
+                onClick={() => setEditGroup(selectedGroup)}
+              />
+            </Tooltip>
+          )}
+        </div>
+      ) : (
+        canManage && (
+          <Button
+            type="link"
+            size="small"
+            className="mt-1 !h-auto self-start !px-0 text-xs"
+            icon={<Pencil className="h-3 w-3" />}
+            onClick={() => setEditGroup(selectedGroup)}
+          >
+            {t("tenantResources.groups.addDescription")}
+          </Button>
+        )
+      )}
       <div className="mt-2 mb-3 flex flex-wrap gap-x-6 gap-y-1 text-xs">
         <Text type="secondary">
           {t("tenantResources.groups.locationLabel")}:{" "}
@@ -519,9 +566,12 @@ export default function GroupList({
         {childCount > 0 &&
           subtreeMembers?.groupId === selectedGroup.group_id && (
             <Text type="secondary">
-              {t("tenantResources.groups.subtreeMembersLabel", {
-                count: subtreeMembers.count,
-              })}
+              {t("tenantResources.groups.subtreeMembersLabelPrefix")}
+              <Text>
+                {t("tenantResources.groups.memberCount", {
+                  count: subtreeMembers.count,
+                })}
+              </Text>
             </Text>
           )}
         <Text type="secondary">
@@ -627,6 +677,10 @@ export default function GroupList({
     </div>
   );
 
+  // The drag chip keeps the node's own organization/team glyph so the group
+  // reads the same in the overlay as it did in the tree.
+  const dragGroup = dragActiveId != null ? byId.get(dragActiveId) : undefined;
+
   return (
     <div className="flex w-full flex-col">
       <div className="mb-4 flex flex-shrink-0 items-center justify-between gap-3">
@@ -712,10 +766,18 @@ export default function GroupList({
                 className="flex max-w-[280px] items-center gap-2 rounded-md border border-gray-200 bg-white px-3 py-1.5 text-sm shadow-lg dark:border-gray-700 dark:bg-gray-800"
                 style={{ borderColor: token.colorPrimaryBorder }}
               >
-                <Folder
-                  className="h-4 w-4 shrink-0"
-                  style={{ color: token.colorPrimary }}
-                />
+                {dragGroup ? (
+                  renderGroupNodeIcon(
+                    dragGroup,
+                    flat.some((g) => g.parent_group_id === dragGroup.group_id),
+                    { color: token.colorPrimary }
+                  )
+                ) : (
+                  <Building2
+                    className="h-4 w-4 shrink-0"
+                    style={{ color: token.colorPrimary }}
+                  />
+                )}
                 <span className="truncate">
                   {byId.get(dragActiveId)?.group_name}
                 </span>
@@ -772,6 +834,7 @@ export default function GroupList({
       <GroupDeleteModal
         key={`delete-${deleteTarget?.group_id ?? "closed"}`}
         group={deleteTarget}
+        groups={flat}
         onClose={() => setDeleteTarget(null)}
         onDeleted={(parentId) => {
           // Select the deleted group's parent, else the first remaining

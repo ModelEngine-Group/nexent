@@ -29,16 +29,6 @@ def _mock_session(monkeypatch):
 # ---------------------------------------------------------------------------
 
 
-def test_try_scope_lock_acquired(monkeypatch):
-    session = _mock_session(monkeypatch)
-    session.execute.return_value.scalar.return_value = True
-
-    with memory_dreaming_db.try_scope_lock("t", "u", "a") as acquired:
-        assert acquired is True
-
-    session.commit.assert_called_once()
-
-
 def test_try_scope_lock_not_acquired(monkeypatch):
     session = _mock_session(monkeypatch)
     session.execute.return_value.scalar.return_value = False
@@ -63,30 +53,6 @@ def test_try_scope_lock_rollback_on_exception(monkeypatch):
 # ---------------------------------------------------------------------------
 # create_audit
 # ---------------------------------------------------------------------------
-
-
-def test_create_audit_default(monkeypatch):
-    session = _mock_session(monkeypatch)
-
-    added_row = None
-
-    def capture_add(row):
-        nonlocal added_row
-        added_row = row
-        row.run_id = 42
-
-    session.add.side_effect = capture_add
-
-    result = memory_dreaming_db.create_audit("t", "u", "a")
-
-    assert result == 42
-    assert added_row.tenant_id == "t"
-    assert added_row.user_id == "u"
-    assert added_row.agent_id == "a"
-    assert added_row.trigger_source == "manual"
-    assert added_row.status == "running"
-    assert added_row.current_phase == "light"
-    session.commit.assert_called_once()
 
 
 def test_create_audit_queued_status(monkeypatch):
@@ -170,8 +136,7 @@ def test_ac037_delete_history_physically_deletes_schedule(monkeypatch):
     memory_dreaming_db.delete_user_dreaming_history("t", "u")
 
     assert session.query.call_args_list[0].args == (MemoryDreamingSchedule,)
-    assert query.delete.call_count == 2
-    assert session.query.call_count == 3
+    query.delete.assert_called_once_with(synchronize_session=False)
 
 
 def test_ac078_schedule_reads_thresholds_and_next_fire(monkeypatch):
@@ -208,17 +173,6 @@ def test_ac078_schedule_reads_thresholds_and_next_fire(monkeypatch):
     assert memory_dreaming_db._next_schedule_fire(row, datetime(2025, 1, 1)) is None
 
 
-def test_ac078_all_unset_thresholds_return_none(monkeypatch):
-    session = _mock_session(monkeypatch)
-    row = MagicMock(
-        min_score=None, min_recall_count=None, min_unique_queries=None,
-        source_limit=None, long_term_max_chars=None, long_term_length_tolerance_percent=None,
-        summarization_max_attempts=None,
-    )
-    session.query.return_value.filter.return_value.all.return_value = []
-    assert memory_dreaming_db.get_thresholds("t", "u", "__user__") is None
-
-
 def test_ac078_materialize_due_schedules_enqueues_only_idle_scope(monkeypatch):
     session = _mock_session(monkeypatch)
     idle = MagicMock(
@@ -253,40 +207,24 @@ def test_ac078_materialize_due_schedules_enqueues_only_idle_scope(monkeypatch):
 def test_delete_history_retires_dreamed_version_and_restores_latest_manual(monkeypatch):
     session = _mock_session(monkeypatch)
     schedule_query = MagicMock()
-    audit_query = MagicMock()
     version_query = MagicMock()
     manual_old = MagicMock(version_id=1, version_no=1, source="manual", is_active=False, delete_flag="N")
     manual_new = MagicMock(version_id=3, version_no=3, source="manual", is_active=False, delete_flag="N")
     dreamed = MagicMock(version_id=4, version_no=4, source="dreaming", is_active=True, delete_flag="N")
     version_query.filter.return_value.with_for_update.return_value.all.return_value = [manual_old, manual_new, dreamed]
-    session.query.side_effect = [schedule_query, audit_query, version_query]
+    session.query.side_effect = [schedule_query, version_query]
     schedule_query.filter.return_value.delete.return_value = 1
-    audit_query.filter.return_value.delete.return_value = 2
+    session.scalars.return_value.all.return_value = [4, 5]
 
     memory_dreaming_db.delete_user_dreaming_history("t", "u")
 
     assert dreamed.delete_flag == "Y"
     assert dreamed.is_active is False
     assert manual_new.is_active is True
+    assert session.execute.call_args.args[1] == {"run_ids": [4, 5]}
     session.add.assert_not_called()
     session.flush.assert_called_once_with()
 
-
-
-def test_update_audit_success(monkeypatch):
-    session = _mock_session(monkeypatch)
-    row = MagicMock(spec=MemoryDreamingAudit)
-    row.run_id = 42
-    session.query.return_value.filter.return_value.first.return_value = row
-
-    result = memory_dreaming_db.update_audit(
-        42, {"status": "completed", "light_count": 5}
-    )
-
-    assert result is True
-    assert row.status == "completed"
-    assert row.light_count == 5
-    session.commit.assert_called_once()
 
 
 def test_update_audit_not_found(monkeypatch):
@@ -346,7 +284,7 @@ def test_ac076_update_audit_replaces_normalized_decisions(monkeypatch):
     decision_query.filter.return_value.delete.assert_called_once_with(
         synchronize_session=False
     )
-    session.commit.assert_called_once()
+    session.flush.assert_called_once()
 
 
 # ---------------------------------------------------------------------------

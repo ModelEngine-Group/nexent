@@ -16,6 +16,7 @@ import {
 import log from "@/lib/logger";
 import { useConfirmModal } from "@/hooks/useConfirmModal";
 import { useAgentStore } from "@/stores/agentStore";
+import { getToolDisplayText } from "@/lib/utils";
 import type { Tool, ToolParam } from "@/types/agentConfig";
 import { getToolRemovalWarningKey } from "@/lib/mcpToolGrant";
 import { SelectedToolIcon } from "./SelectedToolIcon";
@@ -52,7 +53,7 @@ export function SelectedMcpToolGroup({
   canConfigure = () => true,
   onConfigure,
 }: SelectedMcpToolGroupProps) {
-  const { t, i18n } = useTranslation("common");
+  const { t } = useTranslation("common");
   const { message } = App.useApp();
   const { confirm } = useConfirmModal();
   const { token } = theme.useToken();
@@ -78,9 +79,8 @@ export function SelectedMcpToolGroup({
   const keyword = search.trim().toLowerCase();
   const entries = tools.map((tool) => ({
     tool,
-    description:
-      (i18n.language?.startsWith("zh") && tool.description_zh) ||
-      tool.description,
+    displayName: getToolDisplayText(tool).name,
+    description: getToolDisplayText(tool).description,
     checked: selectedIds.has(String(tool.id)),
     warning: getUnavailableReason(tool),
   }));
@@ -278,13 +278,13 @@ export function SelectedMcpToolGroup({
                 </p>
               )}
               {matches.map(
-                ({ tool, description, warning, checked, canAdd }) => (
+                ({ tool, displayName, description, warning, checked, canAdd }) => (
                   <div
                     key={tool.id}
                     className="flex items-start gap-1 px-3 py-1.5 hover:bg-muted/70"
                   >
                     <Checkbox
-                      aria-label={tool.name}
+                      aria-label={displayName}
                       checked={checked}
                       disabled={!editable || pending || (!checked && !canAdd)}
                       className="min-w-0 flex-1"
@@ -300,7 +300,7 @@ export function SelectedMcpToolGroup({
                       }
                     >
                       <span className="block break-all font-mono text-xs leading-4">
-                        {tool.name}
+                        {displayName}
                       </span>
                       {description && (
                         <span
@@ -326,7 +326,7 @@ export function SelectedMcpToolGroup({
                         type="text"
                         size="small"
                         icon={<Settings size={14} />}
-                        aria-label={`${t("toolPool.configure")} ${tool.name}`}
+                        aria-label={`${t("toolPool.configure")} ${displayName}`}
                         className="!size-5 !shrink-0 !text-muted-foreground"
                         disabled={pending || !canConfigure(tool)}
                         onClick={() => {

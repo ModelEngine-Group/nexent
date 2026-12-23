@@ -1,7 +1,7 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 import pytest
 from contracts.errors.exceptions import TagManagementConflictError, TagManagementNotFoundError, ValidationError
-from contracts.tag import TagAssignmentBulkTarget
+from contracts.system.tag import TagAssignmentBulkTarget
 from management.services.tag.library import TagManagementService
 from management.services.tag.resources import AuthenticatedCaller
 
@@ -65,34 +65,3 @@ async def test_bulk_assignment_returns_explicit_mixed_target_outcomes(monkeypatc
             "details": {"limit": 100, "current_count": 101, "scope": "assignment"},
         },
     ]
-
-
-@pytest.mark.asyncio
-async def test_bulk_assignment_reports_validation_without_stopping_later_targets(monkeypatch):
-    async def replace(cls, caller, resource_type, resource_id, value_ids):
-        if resource_id == "invalid":
-            raise ValidationError("A single-select tag definition accepts only one assigned value")
-        return {
-            "resource_type": resource_type,
-            "resource_id": resource_id,
-            "assignment_count": 0,
-            "assignment_capacity": 100,
-            "assignments": [],
-        }
-
-    monkeypatch.setattr(
-        TagManagementService,
-        "replace_resource_assignments",
-        classmethod(replace),
-    )
-
-    outcomes = await TagManagementService.replace_resource_assignments_bulk(
-        AuthenticatedCaller("user-a", "tenant-a", "DEV"),
-        "skill",
-        [
-            TagAssignmentBulkTarget(resource_id="invalid", value_ids=[7, 8]),
-            TagAssignmentBulkTarget(resource_id="later", value_ids=[]),
-        ],
-    )
-
-    assert [outcome["outcome"] for outcome in outcomes] == ["validation", "updated"]

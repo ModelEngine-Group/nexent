@@ -10,8 +10,7 @@ from sqlalchemy.orm import Session
 from sqlalchemy import event
 from sqlalchemy.schema import CreateSchema, DropSchema
 
-from infrastructure import agent_model_config
-from management.services.model import run_bindings
+from tools.snapshot import model_bindings as agent_model_config
 from contracts.constants.constants import ASSET_OWNER_TENANT_ID, MODEL_CONFIG_MAPPING
 from infrastructure.rdb import client
 from infrastructure.system_configuration.models import SystemConfiguration
@@ -62,15 +61,14 @@ def database_fixture(monkeypatch, provider, *, base_engine=None):
     original_session = client.get_db_session
     # Conversation DAC resolves this table lazily; load it before session routing.
     import importlib
-    for module_name in ("management.db.identity.user_tenant", "management.db.model.outlets", "management.db.conversation.model_preferences"):
+    for module_name in ("management.db.identity.user_tenant", "infrastructure.rdb.outlets", "management.db.conversation.model_preferences"):
         importlib.import_module(module_name)
     for name, module in list(sys.modules.items()):
         if name.startswith(("management.db.", "infrastructure.rdb.")) and getattr(module, "get_db_session", None) is original_session:
             monkeypatch.setattr(module, "get_db_session", sessions)
     monkeypatch.setattr(client, "get_db_session", sessions)
-    for module in (agent_model_config, run_bindings):
-        monkeypatch.setattr(module, "_resolve_reasoning_capability",
-                            lambda model_name, **kwargs: BUDGET if "budget" in model_name else CAPABILITY)
+    monkeypatch.setattr(agent_model_config, "_resolve_reasoning_capability",
+                        lambda model_name, **kwargs: BUDGET if "budget" in model_name else CAPABILITY)
 
     models = {}
     try:
@@ -131,7 +129,7 @@ def database_fixture(monkeypatch, provider, *, base_engine=None):
             session.add(db_models.AgentRelation(parent_agent_id=agent_id, selected_agent_id=child.agent_id,
                                                 selected_agent_version_no=0, version_no=0, tenant_id=tenant,
                                                 created_by=owner, updated_by=owner))
-            from management.services.agent.system import system_agent_provider
+            from management.services.agent.system.provider import system_agent_provider
             for offset, system_key in enumerate((system_agent_provider.system_key, "nl2agent_main", "nl2skill_main")):
                 for version in (0, 1):
                     session.add(db_models.AgentInfo(

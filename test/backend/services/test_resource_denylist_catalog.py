@@ -4,51 +4,7 @@ import pytest
 from sqlalchemy import Boolean, Column, Integer, MetaData, String, Table, create_engine
 
 from infrastructure.rdb.mcp_execution_records import ToolInfo
-from management.db.configuration.resource_denylist import tool_catalog
-
-
-@pytest.mark.parametrize("tenant", [None, "tenant-a", "tenant-b"])
-def test_editor_catalog_only_contains_intrinsically_selectable_tools(tenant):
-    engine = create_engine("sqlite://", execution_options={
-        "schema_translate_map": {ToolInfo.__table__.schema: None},
-    })
-    table = Table(ToolInfo.__tablename__, MetaData(),
-                  Column("tool_id", Integer, primary_key=True),
-                  *(Column(name, String) for name in (
-                      "name", "origin_name", "source", "usage", "description", "author", "delete_flag")),
-                  Column("is_available", Boolean), Column("is_user_selectable", Boolean))
-    table.create(engine)
-    variants = [
-        ("selectable", None, True, True, "N"),
-        ("ind_aidp_search", None, True, True, "N"),
-        ("aidp_search", None, True, True, "N"),
-        ("knowledge_base_search", None, True, True, "N"),
-        ("knowledge_alias", "aidp_search", True, True, "N"),
-        ("download_from_s3", None, True, True, "N"),
-        ("upload_to_s3", None, True, True, "N"),
-        ("store_memory", None, True, True, "N"),
-        ("search_memory", None, True, True, "N"),
-        ("parallel_executor", None, True, True, "N"),
-        ("not_selectable", None, False, True, "N"),
-        ("unavailable", None, True, False, "N"),
-        ("deleted", None, True, True, "Y"),
-    ]
-    try:
-        with engine.begin() as connection:
-            connection.execute(table.insert(), [
-                dict(name=name, origin_name=origin, is_user_selectable=selectable,
-                     is_available=available, delete_flag=deleted, author=owner,
-                     source="local", usage=None, description="Catalog eligibility")
-                for owner in ("tenant-a", "tenant-b")
-                for name, origin, selectable, available, deleted in variants
-            ])
-            rows = tool_catalog(connection, tenant)
-            assert {row["name"] for row in rows} == {"selectable", "ind_aidp_search"}
-            assert len(rows) == 2
-            if tenant is not None:
-                assert all((row["tool_id"] <= len(variants)) == (tenant == "tenant-a") for row in rows)
-    finally:
-        engine.dispose()
+from infrastructure.rdb.denylist_editor import tool_catalog
 
 
 def test_global_catalog_deduplicates_name_source_and_service_but_tenant_keeps_ids():

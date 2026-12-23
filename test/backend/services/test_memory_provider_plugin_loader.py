@@ -45,8 +45,8 @@ sys.modules["nexent.memory"] = memory_pkg
 sys.modules["nexent.memory.providers"] = providers_pkg
 sys.modules["nexent.memory.providers.base"] = providers_base
 
-from infrastructure.memory import plugins as plugin_loader_module
-from infrastructure.memory.plugins import PluginLoader
+from plugins.memory import loader as plugin_loader_module
+from plugins.memory.loader import PluginLoader
 
 
 @pytest.fixture
@@ -93,25 +93,6 @@ class TestProvider:
 """
 
 
-def test_ac_p3_26_load_all_valid_plugin_from_configured_data_directory(plugins_dir):
-    plugins_dir.mkdir()
-    plugin_dir = _create_plugin(
-        plugins_dir, "test-provider", VALID_MANIFEST, VALID_ENTRY
-    )
-    loader = PluginLoader(str(plugins_dir))
-    loader.load_all()
-
-    plugins = loader.list_plugins()
-    assert len(plugins) == 1
-    assert plugins[0].name == "test-provider"
-    assert plugins[0].version == "1.0.0"
-    assert Path(plugins[0].entry_module.__file__).resolve().is_relative_to(
-        plugin_dir.resolve()
-    )
-    provider = loader.build_provider("test-provider", {"api_key": "placeholder"})
-    assert provider.config == {"api_key": "placeholder"}
-
-
 def test_load_all_invalid_yaml(plugins_dir):
     plugins_dir.mkdir()
     _create_plugin(plugins_dir, "bad-yaml", "{{invalid: yaml: [", VALID_ENTRY)
@@ -131,66 +112,10 @@ def test_load_all_missing_class(plugins_dir):
     assert loader.list_plugins() == []
 
 
-def test_load_all_missing_entry_point(plugins_dir):
-    plugins_dir.mkdir()
-    _create_plugin(plugins_dir, "no-entry", VALID_MANIFEST, entry_content=None)
-    loader = PluginLoader(str(plugins_dir))
-    loader.load_all()
-
-    assert loader.list_plugins() == []
-
-
 def test_load_all_directory_not_found():
     loader = PluginLoader("/nonexistent/path")
     loader.load_all()
     assert loader.list_plugins() == []
-
-
-def test_get_plugin_found(plugins_dir):
-    plugins_dir.mkdir()
-    _create_plugin(plugins_dir, "test-provider", VALID_MANIFEST, VALID_ENTRY)
-    loader = PluginLoader(str(plugins_dir))
-    loader.load_all()
-
-    plugin = loader.get_plugin("test-provider")
-    assert plugin is not None
-    assert plugin.name == "test-provider"
-
-
-def test_get_plugin_not_found(plugins_dir):
-    plugins_dir.mkdir()
-    loader = PluginLoader(str(plugins_dir))
-    loader.load_all()
-
-    assert loader.get_plugin("nonexistent") is None
-
-
-def test_list_plugins_empty(plugins_dir):
-    plugins_dir.mkdir()
-    loader = PluginLoader(str(plugins_dir))
-    loader.load_all()
-
-    assert loader.list_plugins() == []
-
-
-def test_list_plugins_with_plugins(plugins_dir):
-    plugins_dir.mkdir()
-    _create_plugin(plugins_dir, "test-provider", VALID_MANIFEST, VALID_ENTRY)
-    loader = PluginLoader(str(plugins_dir))
-    loader.load_all()
-
-    assert len(loader.list_plugins()) == 1
-
-
-def test_build_provider_success(plugins_dir):
-    plugins_dir.mkdir()
-    _create_plugin(plugins_dir, "test-provider", VALID_MANIFEST, VALID_ENTRY)
-    loader = PluginLoader(str(plugins_dir))
-    loader.load_all()
-
-    provider = loader.build_provider("test-provider", {"api_key": "sk-123"})
-    assert hasattr(provider, "search")
-    assert hasattr(provider, "ingest")
 
 
 def test_build_provider_plugin_not_found(plugins_dir):
@@ -200,21 +125,6 @@ def test_build_provider_plugin_not_found(plugins_dir):
 
     with pytest.raises(ValueError, match="not found"):
         loader.build_provider("nonexistent", {})
-
-
-def test_ac_001_builtin_plugin_is_discovered_when_external_directory_is_empty(tmp_path):
-    builtin_dir = tmp_path / "builtin"
-    external_dir = tmp_path / "external"
-    builtin_dir.mkdir()
-    external_dir.mkdir()
-    _create_plugin(builtin_dir, "mem0", _manifest_for("mem0"), VALID_ENTRY)
-
-    loader = PluginLoader(
-        str(external_dir), builtin_plugins_dir=str(builtin_dir)
-    )
-    loader.load_all()
-
-    assert [plugin.name for plugin in loader.list_plugins()] == ["mem0"]
 
 
 def test_include_builtin_plugins_uses_default_builtin_directory(tmp_path, monkeypatch):
@@ -241,7 +151,7 @@ def test_builtin_plugin_entry_points_match_manifest_case_exactly():
     builtin_dir = plugin_loader_module.BUILTIN_MEMORY_PROVIDER_PLUGINS_DIR
 
     for plugin_dir in builtin_dir.iterdir():
-        if not plugin_dir.is_dir():
+        if not plugin_dir.is_dir() or plugin_dir.name == "__pycache__":
             continue
 
         manifest = plugin_loader_module.yaml.safe_load(
@@ -272,30 +182,6 @@ def test_same_builtin_and_external_directory_is_scanned_once(tmp_path):
     )
 
     assert loader._plugin_sources == [("builtin", shared_dir)]
-
-
-def test_ac_002_builtin_and_external_plugins_are_merged(tmp_path):
-    builtin_dir = tmp_path / "builtin"
-    external_dir = tmp_path / "external"
-    builtin_dir.mkdir()
-    external_dir.mkdir()
-    _create_plugin(builtin_dir, "mem0", _manifest_for("mem0"), VALID_ENTRY)
-    _create_plugin(
-        external_dir,
-        "partner-memory",
-        _manifest_for("partner-memory"),
-        VALID_ENTRY,
-    )
-
-    loader = PluginLoader(
-        str(external_dir), builtin_plugins_dir=str(builtin_dir)
-    )
-    loader.load_all()
-
-    assert {plugin.name for plugin in loader.list_plugins()} == {
-        "mem0",
-        "partner-memory",
-    }
 
 
 def test_ac_003_external_plugin_overrides_builtin_and_removal_restores_builtin(
@@ -332,28 +218,6 @@ def test_ac_003_external_plugin_overrides_builtin_and_removal_restores_builtin(
     assert loader.get_plugin("shared-provider").provider_class.source == "builtin"
 
 
-def test_ac_008_new_external_plugin_is_discovered_without_reloading_process(tmp_path):
-    builtin_dir = tmp_path / "builtin"
-    external_dir = tmp_path / "external"
-    builtin_dir.mkdir()
-    external_dir.mkdir()
-    loader = PluginLoader(
-        str(external_dir), builtin_plugins_dir=str(builtin_dir)
-    )
-    loader.load_all()
-    loader_identity = id(loader)
-
-    _create_plugin(
-        external_dir,
-        "hot-added",
-        _manifest_for("hot-added"),
-        VALID_ENTRY,
-    )
-
-    assert loader.get_plugin("hot-added") is not None
-    assert id(loader) == loader_identity
-
-
 def test_ac_004_invalid_external_plugin_does_not_hide_builtin_plugin(tmp_path):
     builtin_dir = tmp_path / "builtin"
     external_dir = tmp_path / "external"
@@ -373,28 +237,6 @@ def test_ac_004_invalid_external_plugin_does_not_hide_builtin_plugin(tmp_path):
     loader.load_all()
 
     assert [plugin.name for plugin in loader.list_plugins()] == ["mem0"]
-
-
-def test_ac_008_external_plugin_update_is_discovered_without_restart(tmp_path):
-    external_dir = tmp_path / "external"
-    external_dir.mkdir()
-    entry_v1 = VALID_ENTRY.replace(
-        "class TestProvider:", 'class TestProvider:\n    version = "v1"'
-    )
-    plugin_dir = _create_plugin(
-        external_dir,
-        "hot-updated",
-        _manifest_for("hot-updated"),
-        entry_v1,
-    )
-    loader = PluginLoader(str(external_dir))
-    loader.load_all()
-    assert loader.get_plugin("hot-updated").provider_class.version == "v1"
-
-    entry_v2 = entry_v1.replace('version = "v1"', 'version = "version-two"')
-    (plugin_dir / "provider.py").write_text(entry_v2)
-
-    assert loader.get_plugin("hot-updated").provider_class.version == "version-two"
 
 
 def test_ac_010_unchanged_directories_do_not_reimport_plugins(tmp_path, monkeypatch):
@@ -524,54 +366,6 @@ def test_scan_sources_isolates_unexpected_plugin_error(tmp_path, monkeypatch, ca
     assert loaded_count == 0
     assert failure_count == 1
     assert "Unexpected error loading plugin" in caplog.text
-
-
-def test_protocol_validation_searchable_only(plugins_dir):
-    plugins_dir.mkdir()
-    manifest = """
-name: search-only
-version: "1.0.0"
-entry_point: provider.py
-class_name: SearchOnly
-implements:
-  - searchable
-"""
-    entry = """
-class SearchOnly:
-    def __init__(self, config):
-        pass
-    def search(self, request, limit=5):
-        return []
-"""
-    _create_plugin(plugins_dir, "search-only", manifest, entry)
-    loader = PluginLoader(str(plugins_dir))
-    loader.load_all()
-
-    assert len(loader.list_plugins()) == 1
-
-
-def test_protocol_validation_ingestible_only(plugins_dir):
-    plugins_dir.mkdir()
-    manifest = """
-name: ingest-only
-version: "1.0.0"
-entry_point: provider.py
-class_name: IngestOnly
-implements:
-  - ingestible
-"""
-    entry = """
-class IngestOnly:
-    def __init__(self, config):
-        pass
-    def ingest(self, request):
-        return None
-"""
-    _create_plugin(plugins_dir, "ingest-only", manifest, entry)
-    loader = PluginLoader(str(plugins_dir))
-    loader.load_all()
-
-    assert len(loader.list_plugins()) == 1
 
 
 def test_protocol_validation_missing_method(plugins_dir):

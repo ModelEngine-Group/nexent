@@ -9,11 +9,11 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from contracts.agent import AgentRequest
-from contracts.agentos import AgentRunReference, EvaluationAgentRun
+from contracts.agent.requests import AgentRequest
+from agentos.protocol import AgentRunReference, EvaluationAgentRun
 from contracts.errors.exceptions import WorkbenchError
 from management.services.agent.preparation import evaluation_snapshot, run
-from permissions.grants import GrantAction
+from permission.authorization.grants import GrantAction
 from test.common.agent_grants import AgentGrants
 
 TENANT = "a"
@@ -31,7 +31,7 @@ def agent_row(mocker):
     """Serve the Agent row and the caller's role without a database."""
     mocker.patch.object(evaluation_snapshot, "get_user_role_by_tenant", return_value="USER")
     return mocker.patch(
-        "management.db.agent.repository.search_agent_info_by_agent_id", return_value=dict(AGENT),
+        "infrastructure.rdb.agent_snapshot_records.search_agent_info_by_agent_id", return_value=dict(AGENT),
     )
 
 
@@ -146,7 +146,7 @@ class TestConversationTurn:
     async def test_a_workbench_turn_is_authorized_through_its_mounts_instead(self, mocker, grants, agent_row, offloads):
         mocker.patch.object(evaluation_snapshot, "get_conversation", return_value={})
         # The stage right after the grant check reports that it was reached.
-        mocker.patch("infrastructure.memory_io.memory_deadline", side_effect=RuntimeError("grant check passed"))
+        mocker.patch("plugins.memory.io.memory_deadline", side_effect=RuntimeError("grant check passed"))
         request, reference = turn()
 
         with pytest.raises(RuntimeError, match="grant check passed"):

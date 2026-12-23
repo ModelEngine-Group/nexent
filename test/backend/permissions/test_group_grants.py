@@ -15,8 +15,8 @@ from infrastructure.rdb.resource_grants import ResourceGrant
 from infrastructure.rdb.skill_execution_records import SkillInfo
 from management.api.permission import grants as grant_api
 from management.services.permission import group_grants
-from permissions.grants import GrantAction, GrantScope, ResourceType
-from permissions.models import CurrentUser
+from permission.authorization.grants import GrantAction, GrantScope, ResourceType
+from permission.authorization.models import CurrentUser
 
 TENANT = "tenant"
 

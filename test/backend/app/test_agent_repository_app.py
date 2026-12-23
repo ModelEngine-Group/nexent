@@ -1,6 +1,6 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
-"""Unit tests for management.api.agent.agent_repository module."""
+"""Unit tests for management.api.agent.repository module."""
 
 from test.common.contract_stubs import install_shared_contract_stub
 from test.common.contract_stubs import install_business_contract_stubs
@@ -25,9 +25,9 @@ sys.path.insert(0, backend_dir)
 # Otherwise its MagicMock remains in sys.modules when sync service tests collect.
 importlib.import_module("management.services.repository.agent.sync")
 sys.modules.setdefault("management.services.repository.agent.listing", MagicMock())
-sys.modules.setdefault("management.services.permission.identity.session", MagicMock())
+sys.modules.setdefault("permission.authentication.session", MagicMock())
 
-consts_model = types.ModuleType("contracts.agent")
+consts_model = types.ModuleType("contracts.agent.requests")
 
 
 class _AgentRepositoryListingCreateRequest(BaseModel):
@@ -84,7 +84,7 @@ _ForbiddenError = consts_exceptions_mock.ForbiddenError
 _AppException = consts_exceptions_mock.AppException
 _SkillDuplicateError = consts_exceptions_mock.SkillDuplicateError
 
-from management.api.agent.agent_repository import agent_repository_router, sync_official_agents_api
+from management.api.agent.repository import agent_repository_router, sync_official_agents_api
 
 app = FastAPI()
 app.include_router(agent_repository_router)
@@ -93,11 +93,11 @@ client = TestClient(app)
 
 def test_upload_repository_icon_uses_separate_route(mocker):
     mocker.patch(
-        "management.api.agent.agent_repository.get_current_user_id",
+        "management.api.agent.repository.get_current_user_id",
         return_value=("user-1", "tenant-1"),
     )
     upload = mocker.patch(
-        "management.api.agent.agent_repository.upload_agent_repository_icon_impl",
+        "management.api.agent.repository.upload_agent_repository_icon_impl",
         new_callable=AsyncMock,
         return_value={"icon_url": "/api/repository/agent/7/versions/2/icon/image-id"},
     )
@@ -118,11 +118,11 @@ def test_upload_repository_icon_uses_separate_route(mocker):
 )
 def test_upload_repository_icon_maps_service_errors(mocker, error, status_code):
     mocker.patch(
-        "management.api.agent.agent_repository.get_current_user_id",
+        "management.api.agent.repository.get_current_user_id",
         return_value=("user-1", "tenant-1"),
     )
     upload = mocker.patch(
-        "management.api.agent.agent_repository.upload_agent_repository_icon_impl",
+        "management.api.agent.repository.upload_agent_repository_icon_impl",
         new_callable=AsyncMock,
         side_effect=error,
     )
@@ -139,11 +139,11 @@ def test_upload_repository_icon_maps_service_errors(mocker, error, status_code):
 
 def test_repository_icon_read_requires_listing_access(mocker):
     mocker.patch(
-        "management.api.agent.agent_repository.get_current_user_id",
+        "management.api.agent.repository.get_current_user_id",
         return_value=("user-1", "tenant-1"),
     )
     read = mocker.patch(
-        "management.api.agent.agent_repository.get_agent_repository_icon_impl",
+        "management.api.agent.repository.get_agent_repository_icon_impl",
         side_effect=FileNotFoundError("Repository icon not found"),
     )
     response = client.get("/repository/agent/7/versions/2/icon/image-id")
@@ -156,7 +156,7 @@ async def test_sync_official_agents_api_accepts_loopback_request(mocker):
     request = MagicMock()
     request.client.host = "127.0.0.1"
     mock_sync = mocker.patch(
-        "management.api.agent.agent_repository.sync_official_agents",
+        "management.api.agent.repository.sync_official_agents",
         new_callable=AsyncMock,
         return_value=[{"name": "medical-assistant"}],
     )
@@ -196,10 +196,10 @@ def test_list_agent_repository_listings_api_success(
 ):
     """Test list API forwards query parameters to service."""
     mock_get_user_id = mocker.patch(
-        "management.api.agent.agent_repository.get_current_user_id"
+        "management.api.agent.repository.get_current_user_id"
     )
     mock_list = mocker.patch(
-        "management.api.agent.agent_repository.list_agent_repository_listings_impl",
+        "management.api.agent.repository.list_agent_repository_listings_impl",
     )
 
     mock_get_user_id.return_value = ("test_user_id", "test_tenant_id")
@@ -227,10 +227,10 @@ def test_list_agent_repository_listings_api_passes_agent_id(
 ):
     """Test list API forwards agent_id query parameter to service."""
     mock_get_user_id = mocker.patch(
-        "management.api.agent.agent_repository.get_current_user_id"
+        "management.api.agent.repository.get_current_user_id"
     )
     mock_list = mocker.patch(
-        "management.api.agent.agent_repository.list_agent_repository_listings_impl",
+        "management.api.agent.repository.list_agent_repository_listings_impl",
     )
 
     mock_get_user_id.return_value = ("test_user_id", "test_tenant_id")
@@ -260,10 +260,10 @@ def test_list_agent_repository_listings_api_passes_pending_review_status(
 ):
     """Test list API forwards pending_review status to service."""
     mock_get_user_id = mocker.patch(
-        "management.api.agent.agent_repository.get_current_user_id"
+        "management.api.agent.repository.get_current_user_id"
     )
     mock_list = mocker.patch(
-        "management.api.agent.agent_repository.list_agent_repository_listings_impl",
+        "management.api.agent.repository.list_agent_repository_listings_impl",
     )
 
     mock_get_user_id.return_value = ("test_user_id", "test_tenant_id")
@@ -293,10 +293,10 @@ def test_list_agent_repository_listings_api_passes_pagination_and_search(
 ):
     """Test list API forwards pagination and search query parameters to service."""
     mock_get_user_id = mocker.patch(
-        "management.api.agent.agent_repository.get_current_user_id"
+        "management.api.agent.repository.get_current_user_id"
     )
     mock_list = mocker.patch(
-        "management.api.agent.agent_repository.list_agent_repository_listings_impl",
+        "management.api.agent.repository.list_agent_repository_listings_impl",
     )
 
     mock_get_user_id.return_value = ("test_user_id", "test_tenant_id")
@@ -335,11 +335,11 @@ def test_list_agent_repository_listings_api_passes_tag_filter(
 ):
     """Test list API forwards an exact repository tag filter."""
     mocker.patch(
-        "management.api.agent.agent_repository.get_current_user_id",
+        "management.api.agent.repository.get_current_user_id",
         return_value=("test_user_id", "test_tenant_id"),
     )
     mock_list = mocker.patch(
-        "management.api.agent.agent_repository.list_agent_repository_listings_impl",
+        "management.api.agent.repository.list_agent_repository_listings_impl",
         return_value={"items": []},
     )
 
@@ -365,11 +365,11 @@ def test_list_agent_repository_listings_api_passes_search_tag_predicates(
 ):
     """Test listing API forwards structured tag matches for text search."""
     mocker.patch(
-        "management.api.agent.agent_repository.get_current_user_id",
+        "management.api.agent.repository.get_current_user_id",
         return_value=("test_user_id", "test_tenant_id"),
     )
     mock_list = mocker.patch(
-        "management.api.agent.agent_repository.list_agent_repository_listings_impl",
+        "management.api.agent.repository.list_agent_repository_listings_impl",
         return_value={"items": []},
     )
 
@@ -396,11 +396,11 @@ def test_list_agent_repository_listings_api_passes_tag_predicates(
 ):
     """Test listing API forwards structured tag filters."""
     mocker.patch(
-        "management.api.agent.agent_repository.get_current_user_id",
+        "management.api.agent.repository.get_current_user_id",
         return_value=("test_user_id", "test_tenant_id"),
     )
     mock_list = mocker.patch(
-        "management.api.agent.agent_repository.list_agent_repository_listings_impl",
+        "management.api.agent.repository.list_agent_repository_listings_impl",
         return_value={"items": []},
     )
 
@@ -428,11 +428,11 @@ def test_list_agent_repository_listings_api_passes_sort_selector(
 ):
     """Test listing API forwards the requested sort selector to the service."""
     mocker.patch(
-        "management.api.agent.agent_repository.get_current_user_id",
+        "management.api.agent.repository.get_current_user_id",
         return_value=("test_user_id", "test_tenant_id"),
     )
     mock_list = mocker.patch(
-        "management.api.agent.agent_repository.list_agent_repository_listings_impl",
+        "management.api.agent.repository.list_agent_repository_listings_impl",
         return_value={"items": []},
     )
 
@@ -451,11 +451,11 @@ def test_list_agent_repository_listings_api_returns_main_agent_flag(
 ):
     """Test listing API response carries the main-agent flag through to the client."""
     mocker.patch(
-        "management.api.agent.agent_repository.get_current_user_id",
+        "management.api.agent.repository.get_current_user_id",
         return_value=("test_user_id", "test_tenant_id"),
     )
     mocker.patch(
-        "management.api.agent.agent_repository.list_agent_repository_listings_impl",
+        "management.api.agent.repository.list_agent_repository_listings_impl",
         return_value={"items": [{"agent_repository_id": 1, "is_main_agent": False}]},
     )
 
@@ -468,11 +468,11 @@ def test_list_agent_repository_listings_api_returns_main_agent_flag(
 def test_list_agent_repository_tag_stats_api(mocker, mock_auth_header):
     """Test tag-stat endpoint returns the service result for the caller tenant."""
     mocker.patch(
-        "management.api.agent.agent_repository.get_current_user_id",
+        "management.api.agent.repository.get_current_user_id",
         return_value=("test_user_id", "test_tenant_id"),
     )
     mock_stats = mocker.patch(
-        "management.api.agent.agent_repository.list_agent_repository_tag_stats_impl",
+        "management.api.agent.repository.list_agent_repository_tag_stats_impl",
         return_value=[{"tag": "operations", "count": 2}],
     )
 
@@ -486,10 +486,10 @@ def test_list_agent_repository_tag_stats_api(mocker, mock_auth_header):
 def test_create_agent_repository_listing_api_success(mocker, mock_auth_header):
     """Test create_agent_repository_listing_api success case."""
     mock_get_user_id = mocker.patch(
-        "management.api.agent.agent_repository.get_current_user_id"
+        "management.api.agent.repository.get_current_user_id"
     )
     mock_create_listing = mocker.patch(
-        "management.api.agent.agent_repository.create_agent_repository_listing_impl",
+        "management.api.agent.repository.create_agent_repository_listing_impl",
         new_callable=AsyncMock,
     )
 
@@ -522,10 +522,10 @@ def test_create_agent_repository_listing_api_success(mocker, mock_auth_header):
 def test_create_agent_repository_listing_api_draft_version(mocker, mock_auth_header):
     """Test create_agent_repository_listing_api with draft version (version_no=0)."""
     mock_get_user_id = mocker.patch(
-        "management.api.agent.agent_repository.get_current_user_id"
+        "management.api.agent.repository.get_current_user_id"
     )
     mock_create_listing = mocker.patch(
-        "management.api.agent.agent_repository.create_agent_repository_listing_impl",
+        "management.api.agent.repository.create_agent_repository_listing_impl",
         new_callable=AsyncMock,
     )
 
@@ -556,10 +556,10 @@ def test_create_agent_repository_listing_api_draft_version(mocker, mock_auth_hea
 def test_create_agent_repository_listing_api_bad_request(mocker, mock_auth_header):
     """Test create_agent_repository_listing_api with ValueError."""
     mock_get_user_id = mocker.patch(
-        "management.api.agent.agent_repository.get_current_user_id"
+        "management.api.agent.repository.get_current_user_id"
     )
     mock_create_listing = mocker.patch(
-        "management.api.agent.agent_repository.create_agent_repository_listing_impl",
+        "management.api.agent.repository.create_agent_repository_listing_impl",
         new_callable=AsyncMock,
     )
 
@@ -578,10 +578,10 @@ def test_create_agent_repository_listing_api_bad_request(mocker, mock_auth_heade
 def test_create_agent_repository_listing_api_rejects_asset_owner(mocker, mock_auth_header):
     """Test create_agent_repository_listing_api rejects ASSET_OWNER agents with 400."""
     mock_get_user_id = mocker.patch(
-        "management.api.agent.agent_repository.get_current_user_id"
+        "management.api.agent.repository.get_current_user_id"
     )
     mock_create_listing = mocker.patch(
-        "management.api.agent.agent_repository.create_agent_repository_listing_impl",
+        "management.api.agent.repository.create_agent_repository_listing_impl",
         new_callable=AsyncMock,
     )
 
@@ -600,10 +600,10 @@ def test_create_agent_repository_listing_api_rejects_asset_owner(mocker, mock_au
 def test_create_agent_repository_listing_api_exception(mocker, mock_auth_header):
     """Test create_agent_repository_listing_api propagates unknown exceptions."""
     mock_get_user_id = mocker.patch(
-        "management.api.agent.agent_repository.get_current_user_id"
+        "management.api.agent.repository.get_current_user_id"
     )
     mock_create_listing = mocker.patch(
-        "management.api.agent.agent_repository.create_agent_repository_listing_impl",
+        "management.api.agent.repository.create_agent_repository_listing_impl",
         new_callable=AsyncMock,
     )
 
@@ -620,10 +620,10 @@ def test_create_agent_repository_listing_api_exception(mocker, mock_auth_header)
 def test_update_agent_repository_status_api_success(mocker, mock_auth_header):
     """Test update_agent_repository_status_api passes tenant_id to service."""
     mock_get_user_id = mocker.patch(
-        "management.api.agent.agent_repository.get_current_user_id"
+        "management.api.agent.repository.get_current_user_id"
     )
     mock_update_status = mocker.patch(
-        "management.api.agent.agent_repository.update_agent_repository_status_impl",
+        "management.api.agent.repository.update_agent_repository_status_impl",
     )
 
     mock_get_user_id.return_value = ("test_user_id", "test_tenant_id")
@@ -655,10 +655,10 @@ def test_update_agent_repository_status_api_success(mocker, mock_auth_header):
 def test_update_agent_repository_status_api_unauthorized(mocker, mock_auth_header):
     """Test update_agent_repository_status_api maps UnauthorizedError to 401."""
     mock_get_user_id = mocker.patch(
-        "management.api.agent.agent_repository.get_current_user_id"
+        "management.api.agent.repository.get_current_user_id"
     )
     mock_update_status = mocker.patch(
-        "management.api.agent.agent_repository.update_agent_repository_status_impl",
+        "management.api.agent.repository.update_agent_repository_status_impl",
     )
 
     mock_get_user_id.return_value = ("test_user_id", "test_tenant_id")
@@ -677,10 +677,10 @@ def test_update_agent_repository_status_api_unauthorized(mocker, mock_auth_heade
 def test_update_agent_repository_status_api_bad_request(mocker, mock_auth_header):
     """Test update_agent_repository_status_api maps ValueError to 400."""
     mock_get_user_id = mocker.patch(
-        "management.api.agent.agent_repository.get_current_user_id"
+        "management.api.agent.repository.get_current_user_id"
     )
     mock_update_status = mocker.patch(
-        "management.api.agent.agent_repository.update_agent_repository_status_impl",
+        "management.api.agent.repository.update_agent_repository_status_impl",
     )
 
     mock_get_user_id.return_value = ("test_user_id", "test_tenant_id")
@@ -699,10 +699,10 @@ def test_update_agent_repository_status_api_bad_request(mocker, mock_auth_header
 def test_create_agent_repository_listing_api_passes_card_fields(mocker, mock_auth_header):
     """Test create listing API forwards card_fields from request body."""
     mock_get_user_id = mocker.patch(
-        "management.api.agent.agent_repository.get_current_user_id"
+        "management.api.agent.repository.get_current_user_id"
     )
     mock_create_listing = mocker.patch(
-        "management.api.agent.agent_repository.create_agent_repository_listing_impl",
+        "management.api.agent.repository.create_agent_repository_listing_impl",
         new_callable=AsyncMock,
     )
 
@@ -741,10 +741,10 @@ def test_list_my_editable_agents_api_success_default_ownership(
 ):
     """Test mine API returns items and counts with default ownership."""
     mock_get_user_id = mocker.patch(
-        "management.api.agent.agent_repository.get_current_user_id"
+        "management.api.agent.repository.get_current_user_id"
     )
     mock_list_mine = mocker.patch(
-        "management.api.agent.agent_repository.list_my_editable_agents_impl",
+        "management.api.agent.repository.list_my_editable_agents_impl",
         new_callable=AsyncMock,
     )
 
@@ -792,10 +792,10 @@ def test_list_my_editable_agents_api_passes_ownership_filter(
 ):
     """Test mine API forwards ownership query parameter to service."""
     mock_get_user_id = mocker.patch(
-        "management.api.agent.agent_repository.get_current_user_id"
+        "management.api.agent.repository.get_current_user_id"
     )
     mock_list_mine = mocker.patch(
-        "management.api.agent.agent_repository.list_my_editable_agents_impl",
+        "management.api.agent.repository.list_my_editable_agents_impl",
         new_callable=AsyncMock,
     )
 
@@ -835,11 +835,11 @@ def test_list_my_editable_agents_api_passes_tag_predicates(
 ):
     """Test mine API parses and forwards structured tag filters."""
     mocker.patch(
-        "management.api.agent.agent_repository.get_current_user_id",
+        "management.api.agent.repository.get_current_user_id",
         return_value=("test_user_id", "test_tenant_id"),
     )
     mock_list_mine = mocker.patch(
-        "management.api.agent.agent_repository.list_my_editable_agents_impl",
+        "management.api.agent.repository.list_my_editable_agents_impl",
         new_callable=AsyncMock,
         return_value={"items": [], "counts": {}, "pagination": {"total": 0}},
     )
@@ -865,11 +865,11 @@ def test_list_my_editable_agents_api_passes_search_tag_predicates(
 ):
     """Test mine API forwards structured tag matches for text search."""
     mocker.patch(
-        "management.api.agent.agent_repository.get_current_user_id",
+        "management.api.agent.repository.get_current_user_id",
         return_value=("test_user_id", "test_tenant_id"),
     )
     mock_list_mine = mocker.patch(
-        "management.api.agent.agent_repository.list_my_editable_agents_impl",
+        "management.api.agent.repository.list_my_editable_agents_impl",
         new_callable=AsyncMock,
         return_value={"items": [], "counts": {}, "pagination": {"total": 0}},
     )
@@ -897,10 +897,10 @@ def test_list_my_editable_agents_api_passes_pagination_and_search(
 ):
     """Test mine API forwards pagination and search query parameters to service."""
     mock_get_user_id = mocker.patch(
-        "management.api.agent.agent_repository.get_current_user_id"
+        "management.api.agent.repository.get_current_user_id"
     )
     mock_list_mine = mocker.patch(
-        "management.api.agent.agent_repository.list_my_editable_agents_impl",
+        "management.api.agent.repository.list_my_editable_agents_impl",
         new_callable=AsyncMock,
     )
 
@@ -940,10 +940,10 @@ def test_list_my_editable_agents_api_passes_new_agent_padding(
 ):
     """Test mine API forwards new_agent_padding query parameter to service."""
     mock_get_user_id = mocker.patch(
-        "management.api.agent.agent_repository.get_current_user_id"
+        "management.api.agent.repository.get_current_user_id"
     )
     mock_list_mine = mocker.patch(
-        "management.api.agent.agent_repository.list_my_editable_agents_impl",
+        "management.api.agent.repository.list_my_editable_agents_impl",
         new_callable=AsyncMock,
     )
 
@@ -983,10 +983,10 @@ def test_list_my_editable_agents_api_passes_agent_id(
 ):
     """Test mine API forwards agent_id query parameter to service."""
     mock_get_user_id = mocker.patch(
-        "management.api.agent.agent_repository.get_current_user_id"
+        "management.api.agent.repository.get_current_user_id"
     )
     mock_list_mine = mocker.patch(
-        "management.api.agent.agent_repository.list_my_editable_agents_impl",
+        "management.api.agent.repository.list_my_editable_agents_impl",
         new_callable=AsyncMock,
     )
 
@@ -1023,10 +1023,10 @@ def test_list_my_editable_agents_api_passes_agent_id(
 def test_list_my_editable_agents_api_bad_request(mocker, mock_auth_header):
     """Test mine API maps ValueError to 400."""
     mock_get_user_id = mocker.patch(
-        "management.api.agent.agent_repository.get_current_user_id"
+        "management.api.agent.repository.get_current_user_id"
     )
     mock_list_mine = mocker.patch(
-        "management.api.agent.agent_repository.list_my_editable_agents_impl",
+        "management.api.agent.repository.list_my_editable_agents_impl",
         new_callable=AsyncMock,
     )
 
@@ -1048,10 +1048,10 @@ def test_get_agent_repository_listing_detail_api_passes_tenant_id(
 ):
     """Test detail API forwards caller tenant_id to service."""
     mock_get_user_id = mocker.patch(
-        "management.api.agent.agent_repository.get_current_user_id"
+        "management.api.agent.repository.get_current_user_id"
     )
     mock_get_detail = mocker.patch(
-        "management.api.agent.agent_repository.get_agent_repository_listing_detail_impl",
+        "management.api.agent.repository.get_agent_repository_listing_detail_impl",
     )
 
     mock_get_user_id.return_value = ("test_user_id", "test_tenant_id")
@@ -1074,11 +1074,11 @@ def test_import_agent_from_repository_api_passes_tenant_id(
 ):
     """Test import API forwards caller tenant_id to service."""
     mocker.patch(
-        "management.api.agent.agent_repository.get_current_user_info",
+        "management.api.agent.repository.get_current_user_info",
         return_value=("test_user_id", "test_tenant_id", "en"),
     )
     mock_import = mocker.patch(
-        "management.api.agent.agent_repository.import_agent_from_repository_impl",
+        "management.api.agent.repository.import_agent_from_repository_impl",
         new_callable=AsyncMock,
     )
 
@@ -1108,11 +1108,11 @@ def test_import_tool_parameter_error_returns_400(mocker, mock_auth_header):
     from contracts.errors.exceptions import AgentToolImportError
 
     mocker.patch(
-        "management.api.agent.agent_repository.get_current_user_info",
+        "management.api.agent.repository.get_current_user_info",
         return_value=("user", "test_tenant_id", "en"),
     )
     mocker.patch(
-        "management.api.agent.agent_repository.import_agent_from_repository_impl",
+        "management.api.agent.repository.import_agent_from_repository_impl",
         new_callable=AsyncMock,
         side_effect=AgentToolImportError("Incompatible tool parameter"),
     )
@@ -1126,11 +1126,11 @@ def test_import_of_a_tool_without_a_grant_for_its_service_returns_400(mocker, mo
     from contracts.errors.exceptions import ResourceBindingError
 
     mocker.patch(
-        "management.api.agent.agent_repository.get_current_user_info",
+        "management.api.agent.repository.get_current_user_info",
         return_value=("user", "test_tenant_id", "en"),
     )
     mocker.patch(
-        "management.api.agent.agent_repository.import_agent_from_repository_impl",
+        "management.api.agent.repository.import_agent_from_repository_impl",
         new_callable=AsyncMock,
         side_effect=ResourceBindingError("resource_not_visible"),
     )
@@ -1145,11 +1145,11 @@ def test_import_agent_from_repository_api_with_skill_resolutions(
 ):
     """Test import API passes skill_resolutions to service when provided."""
     mocker.patch(
-        "management.api.agent.agent_repository.get_current_user_info",
+        "management.api.agent.repository.get_current_user_info",
         return_value=("test_user_id", "test_tenant_id", "zh"),
     )
     mock_import = mocker.patch(
-        "management.api.agent.agent_repository.import_agent_from_repository_impl",
+        "management.api.agent.repository.import_agent_from_repository_impl",
         new_callable=AsyncMock,
     )
 
@@ -1181,11 +1181,11 @@ def test_check_repository_import_precheck_api_passes_tenant_id(
 ):
     """Test import precheck API forwards caller tenant_id to service."""
     mocker.patch(
-        "management.api.agent.agent_repository.get_current_user_info",
+        "management.api.agent.repository.get_current_user_info",
         return_value=("test_user_id", "test_tenant_id", "en"),
     )
     mock_precheck = mocker.patch(
-        "management.api.agent.agent_repository.check_repository_import_precheck_impl",
+        "management.api.agent.repository.check_repository_import_precheck_impl",
     )
 
     mock_precheck.return_value = {
@@ -1223,11 +1223,11 @@ def test_update_agent_repository_status_api_emits_audit_entry(
     import logging
 
     mocker.patch(
-        "management.api.agent.agent_repository.get_current_user_id",
+        "management.api.agent.repository.get_current_user_id",
         return_value=("test_user", "test_tenant"),
     )
     mocker.patch(
-        "management.api.agent.agent_repository.update_agent_repository_status_impl",
+        "management.api.agent.repository.update_agent_repository_status_impl",
         return_value={"status": "shared"},
     )
 
@@ -1257,11 +1257,11 @@ def test_create_agent_repository_listing_api_emits_audit_entry(
     import logging
 
     mocker.patch(
-        "management.api.agent.agent_repository.get_current_user_id",
+        "management.api.agent.repository.get_current_user_id",
         return_value=("test_user", "test_tenant"),
     )
     mocker.patch(
-        "management.api.agent.agent_repository.create_agent_repository_listing_impl",
+        "management.api.agent.repository.create_agent_repository_listing_impl",
         new_callable=AsyncMock,
         return_value={"agent_repository_id": 42},
     )
@@ -1288,11 +1288,11 @@ def test_import_agent_from_repository_api_emits_audit_entry(
     import logging
 
     mocker.patch(
-        "management.api.agent.agent_repository.get_current_user_info",
+        "management.api.agent.repository.get_current_user_info",
         return_value=("test_user", "test_tenant", "zh"),
     )
     mocker.patch(
-        "management.api.agent.agent_repository.import_agent_from_repository_impl",
+        "management.api.agent.repository.import_agent_from_repository_impl",
         new_callable=AsyncMock,
         return_value={"agent_id": 9},
     )
@@ -1316,11 +1316,11 @@ def test_delete_official_agent_api_emits_audit_entry(mocker, mock_auth_header, c
     import logging
 
     mocker.patch(
-        "management.api.agent.agent_repository.get_current_user_context",
+        "management.api.agent.repository.get_current_user_context",
         return_value=("su_user", "tenant-1", "SU"),
     )
     mocker.patch(
-        "management.api.agent.agent_repository.delete_official_agent_impl",
+        "management.api.agent.repository.delete_official_agent_impl",
         return_value={"deleted": True},
     )
 
@@ -1346,11 +1346,11 @@ def test_upload_agent_repository_icon_api_emits_audit_entry(
     import logging
 
     mocker.patch(
-        "management.api.agent.agent_repository.get_current_user_id",
+        "management.api.agent.repository.get_current_user_id",
         return_value=("test_user", "test_tenant"),
     )
     mocker.patch(
-        "management.api.agent.agent_repository.upload_agent_repository_icon_impl",
+        "management.api.agent.repository.upload_agent_repository_icon_impl",
         new_callable=AsyncMock,
         return_value={"icon_url": "/icon/x"},
     )

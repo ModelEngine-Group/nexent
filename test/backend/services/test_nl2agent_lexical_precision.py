@@ -1,13 +1,15 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Relevance gates reject partial lexical matches without curated word lists."""
 
+from tools.nl2agent.resources.ranking import _resource_similarity
+from tools.nl2agent.resources.ranking import _score_resource_requirement
 import pytest
-from infrastructure import nl2agent_resource_ranking as ranking
+from tools.nl2agent.resources import ranking
 
-from runtime.agentos.agent_creator_config import build_nl2agent_system_prompt
-from infrastructure import nl2agent_resource_flow as shared_flow
-from management.services.agent import nl2agent as service
-from management.services.agent.nl2agent_tools import ResourceRequirement
+from runtime.agentos.creator.config import build_nl2agent_system_prompt
+from tools.nl2agent.resources import flow as shared_flow
+from management.services.agent.nl2agent import drafts as service
+from contracts.nl2agent.resource_tools import ResourceRequirement
 
 
 def resource(name, description, **extra):
@@ -55,8 +57,8 @@ def test_ranking_bonuses_cannot_cross_relevance_threshold(mocker):
     mocker.patch.object(ranking, "_resource_similarity", return_value=.6)
     row = resource("opaque", "send email")
     requirement = ResourceRequirement(requirement_id="r", query="send email")
-    plain = service._score_resource_requirement(requirement, {**row, "installed": False, "quality": 0})
-    boosted = service._score_resource_requirement(requirement, row)
+    plain = _score_resource_requirement(requirement, {**row, "installed": False, "quality": 0})
+    boosted = _score_resource_requirement(requirement, row)
     assert plain < .5
     assert boosted == plain
 
@@ -64,15 +66,15 @@ def test_ranking_bonuses_cannot_cross_relevance_threshold(mocker):
 def test_qualified_matches_keep_ranking_bonuses():
     row = resource("mailer", "send email")
     requirement = ResourceRequirement(requirement_id="r", query="send email")
-    plain = service._score_resource_requirement(requirement, {**row, "installed": False, "quality": 0})
-    boosted = service._score_resource_requirement(requirement, row)
+    plain = _score_resource_requirement(requirement, {**row, "installed": False, "quality": 0})
+    boosted = _score_resource_requirement(requirement, row)
     assert plain >= .5
     assert boosted == pytest.approx(plain + .05)
 
 
 @pytest.mark.parametrize("left,right", [("", "search"), ("search", ""), (None, "search")])
 def test_empty_similarity_is_zero(left, right):
-    assert service._resource_similarity(left, right) == 0
+    assert _resource_similarity(left, right) == 0
 
 
 @pytest.mark.parametrize("language", ["zh", "en"])
@@ -90,13 +92,13 @@ def test_prompt_separates_resource_capability_from_runtime_search_content(langua
 
 
 def test_knowledge_capability_queries_recall_native_tool_for_material_requests():
-    from nexent.core.tools.knowledge_base_search_tool import KnowledgeBaseSearchTool
+    from contracts.knowledge.tool import knowledge_tool_info
     from nexent.core.tools.haotian_search_tool import HaotianSearchTool
 
     catalog = [resource(tool.name, tool.description,
                         candidate_ref=f"tool:{index}",
                         descriptions=[tool.description, tool.description_zh])
-               for index, tool in enumerate((KnowledgeBaseSearchTool, HaotianSearchTool), 1)]
+               for index, tool in enumerate((knowledge_tool_info(), HaotianSearchTool), 1)]
     query = "使用知识库检索工具查询已关联的活动方案、品牌介绍和往期素材"
     result = shared_flow._rank("r1", query, catalog, search_queries={"zh": "知识库检索", "en": "knowledge base search"})
     assert result[0]["name"] == "knowledge_base_search"

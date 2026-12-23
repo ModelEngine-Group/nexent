@@ -5,6 +5,7 @@ from test.common.contract_stubs import install_business_contract_stubs
 import asyncio
 import pytest
 import sys
+import unittest
 import types
 import importlib.util
 from pathlib import Path
@@ -15,14 +16,15 @@ from nexent.memory import models as runtime_memory_models
 
 # Load the real compatibility helpers before this fixture replaces SDK model packages.
 import nexent.core.model_service.compatibility.legacy_config
-import infrastructure.agent_tool_config
-import infrastructure.model_adapter
-from infrastructure import mcp_execution
+from nexent.core.agents.prompt import selection as agent_prompt_catalog
+import nexent.core.agents.orchestration.builtin_tools
+import nexent.core.model_service.adapters.factory
+from tools.snapshot import mcp as mcp_execution
 from nexent.core.agents.contracts.config import ModelConfig as RuntimeModelConfig
-import contracts.agentos
+import agentos.protocol
 from contracts.errors.exceptions import ValidationError as SkillValidationError
-from infrastructure.workspace_paths import create_run_workspace
-from management.services.agent.preparation import evaluation_snapshot
+from runtime.execution.workspace_paths import create_run_workspace
+from tools.snapshot import compiler as agent_snapshot
 from test.backend.configuration.helpers import system_config_snapshot
 
 from test.common.test_mocks import bootstrap_test_env
@@ -36,7 +38,7 @@ consts_const.NEXENT_TOOL_FASTPATH_ALLOWED_TOOLS = (
     "KnowledgeBaseSearchTool", "ReadSkillMdTool", "ReadSkillConfigTool", "AidpSearchTool",
 )
 
-# Mock contracts.agent module with HistoryItem class
+# Mock contracts.agent.requests module with HistoryItem class
 from typing import List, Optional, Dict, Any
 from pydantic import BaseModel
 
@@ -80,7 +82,7 @@ class ToolExecutionException(Exception):
     pass
 
 
-consts_model_module = types.ModuleType("contracts.agent")
+consts_model_module = types.ModuleType("contracts.agent.requests")
 consts_model_module.HistoryItem = HistoryItem
 
 
@@ -188,8 +190,8 @@ utils_mock.context_utils.build_context_inputs = MagicMock(return_value=[])
 
 # Add the mocked utils module to sys.modules
 sys.modules['utils'] = utils_mock
-sys.modules['management.services.permission.identity.session'] = utils_mock.auth_utils
-sys.modules['management.services.agent.context'] = utils_mock.context_utils
+sys.modules['permission.authentication.session'] = utils_mock.auth_utils
+sys.modules['management.services.agent.preparation.context'] = utils_mock.context_utils
 
 # Provide a stub for the `boto3` module so that it can be imported safely even
 # if the testing environment does not have it available.
@@ -260,7 +262,7 @@ sys.modules['nexent.core.agents.context'] = _create_stub_module(
     ),
     PolicyLayers=types.SimpleNamespace(model_validate=lambda value: value),
     resolve_policy=lambda layers: types.SimpleNamespace(
-        processing_mode=(layers.get("request") or {}).get("processing_mode", "passthrough")
+        processing_mode=(layers.request or {}).get("processing_mode", "passthrough")
     ),
 )
 sys.modules['nexent.core.agents.context'].__path__ = [
@@ -275,7 +277,8 @@ _agents_package.__path__ = [
 ]
 _composer_module = importlib.import_module("nexent.core.agents.prompt")
 
-_prompt_loader_stub = types.ModuleType("management.services.agent.prompt")
+_prompt_loader_stub = types.ModuleType(agent_prompt_catalog.__name__)
+_prompt_loader_stub.__dict__.update(vars(agent_prompt_catalog))
 
 def _load_stub_prompt_bundle(*, is_manager, language, **kwargs):
     role = "manager" if is_manager else "managed"
@@ -308,7 +311,7 @@ sys.modules['management.db.skill.repository'] = skill_db_stub
 database_module.skill_db = skill_db_stub
 sys.modules['management.db.agent.repository'] = MagicMock()
 sys.modules['management.db.tool.repository'] = MagicMock()
-sys.modules['management.db.model.repository'] = MagicMock()
+sys.modules['infrastructure.rdb.model_records'] = MagicMock()
 sys.modules['management.db.agent.version'] = MagicMock()
 a2a_agent_db_stub = _create_stub_module(
     "management.db.a2a.repository",
@@ -321,16 +324,11 @@ sys.modules['management.db.knowledge_base.repository'] = MagicMock()
 sys.modules['management.db.knowledge_base.repository'].get_knowledge_name_map_by_index_names = MagicMock()
 sys.modules['management.services.knowledge_base.service'] = MagicMock()
 sys.modules['management.services.model.resolver'] = MagicMock()
-# Configure ElasticSearchService.filter_accessible_indices as a pass-through so that
-# existing tests (which don't explicitly mock this permission filter) still work correctly.
-sys.modules['management.services.knowledge_base.service'].ElasticSearchService.filter_accessible_indices.side_effect = \
-    lambda index_names, **kwargs: list(index_names)
 sys.modules['services.tenant_config_service'] = MagicMock()
-sys.modules['management.services.agent.prompt'] = MagicMock()
 sys.modules['management.services.configuration.tenant.settings'] = MagicMock()
-sys.modules['backend.http.client'] = MagicMock()
+sys.modules['web.client'] = MagicMock()
 sys.modules['management.services.tool.langchain'] = MagicMock()
-sys.modules['management.services.model.names'] = MagicMock()
+sys.modules['contracts.model.names'] = MagicMock()
 sys.modules['langchain_core.tools'] = MagicMock()
 # Build services module hierarchy with minimal functionality
 services_module = _create_stub_module("services")
@@ -343,12 +341,6 @@ sys.modules['management.services.file.image_proxy'] = _create_stub_module(
 sys.modules['management.services.knowledge_base.providers.aidp'] = _create_stub_module(
     "management.services.knowledge_base.providers.aidp",
     create_ind_aidp_image_url_builder=MagicMock(),
-)
-sys.modules['management.services.model.adapter'] = _create_stub_module(
-    "management.services.model.adapter",
-    get_llm_adapter=MagicMock(return_value="stub_llm_adapter"),
-    get_vlm_adapter=MagicMock(return_value="stub_vlm_adapter"),
-    restore_model_snapshot=MagicMock(return_value=None),
 )
 sys.modules['management.services.configuration.user.memory'] = MagicMock()
 sys.modules['management.services.memory.providers.service'] = _create_stub_module(
@@ -365,8 +357,8 @@ sys.modules['management.services.tool.configuration'] = _create_stub_module(
     "management.services.tool.configuration",
     initialize_tools_on_startup=AsyncMock(),
 )
-sys.modules['management.services.agent.service'] = _create_stub_module(
-    "management.services.agent.service",
+sys.modules['management.services.agent.configuration'] = _create_stub_module(
+    "management.services.agent.configuration",
     build_sandbox_policy=MagicMock(return_value=None),
     get_sandbox_minio_client=MagicMock(return_value=None),
 )
@@ -405,8 +397,8 @@ async def _run_memory_task(_lane, _spec, fn, *args, **kwargs):
     return await asyncio.to_thread(fn, *args, **kwargs)
 
 
-sys.modules['runtime.thread_management'] = _create_stub_module(
-    "runtime.thread_management",
+sys.modules['runtime.execution.threads'] = _create_stub_module(
+    "runtime.execution.threads",
     runtime_thread_manager=types.SimpleNamespace(run=_run_memory_task, submit=MagicMock()),
 )
 _concurrency_mod.get_current_thread_manager = lambda: None
@@ -418,6 +410,7 @@ sys.modules['nexent.core.utils'] = _create_stub_module(
     __path__=[str(Path(__file__).resolve().parents[3] / "sdk/nexent/core/utils")],
 )
 sys.modules['nexent.core.models'] = _create_stub_module("nexent.core.models")
+sys.modules["nexent.core.models"].__path__ = [str(Path(__file__).parents[3] / "sdk" / "nexent" / "core" / "models")]
 
 
 class MockSandboxConfig:
@@ -584,19 +577,19 @@ _redis_utils_mod.get_redis_client = MagicMock(return_value=MagicMock())
 sys.modules["infrastructure.redis.client"] = _redis_utils_mod
 setattr(_utils_pkg, "redis_utils", _redis_utils_mod)
 
-_model_name_utils_mod = _create_stub_module("management.services.model.names")
+_model_name_utils_mod = _create_stub_module("contracts.model.names")
 _model_name_utils_mod.add_repo_to_name = lambda name, repo=None, **kwargs: name
-sys.modules["management.services.model.names"] = _model_name_utils_mod
+sys.modules["contracts.model.names"] = _model_name_utils_mod
 setattr(_utils_pkg, "model_name_utils", _model_name_utils_mod)
 
-_prompt_template_utils_mod = _create_stub_module("management.services.agent.prompt")
+_prompt_template_utils_mod = _create_stub_module("nexent.core.agents.prompt.selection")
 _prompt_template_utils_mod.get_agent_prompt_template = MagicMock(return_value="")
 _prompt_loader_stub.__dict__.update(_prompt_template_utils_mod.__dict__)
 _prompt_loader_stub.should_enable_memory_tool_policy = lambda names: "store_memory" in set(names)
 _prompt_loader_stub.should_enable_automation_tool_policy = (
     lambda names: "create_scheduled_task_proposal" in set(names)
 )
-sys.modules["management.services.agent.prompt"] = _prompt_loader_stub
+sys.modules["nexent.core.agents.prompt.selection"] = _prompt_loader_stub
 setattr(_utils_pkg, "prompt_template_utils", _prompt_template_utils_mod)
 
 _config_utils_mod = _create_stub_module("management.services.configuration.tenant.settings")
@@ -605,9 +598,9 @@ _model_name_utils_mod.get_model_name_from_config = MagicMock(return_value="defau
 sys.modules["management.services.configuration.tenant.settings"] = _config_utils_mod
 setattr(_utils_pkg, "config_utils", _config_utils_mod)
 
-_context_utils_mod = _create_stub_module("management.services.agent.context")
+_context_utils_mod = _create_stub_module("management.services.agent.preparation.context")
 _context_utils_mod.build_context_inputs = MagicMock(return_value=[])
-sys.modules["management.services.agent.context"] = _context_utils_mod
+sys.modules["management.services.agent.preparation.context"] = _context_utils_mod
 setattr(_utils_pkg, "context_utils", _context_utils_mod)
 
 _langchain_utils_mod = _create_stub_module("management.services.tool.langchain")
@@ -620,9 +613,10 @@ import management.services.agent.preparation.compiler as preparation_compiler
 import management.services.agent.preparation.resources as resource_preparation
 import management.services.agent.preparation.run as run_preparation
 import management.services.agent.preparation.tools as tool_preparation
-from infrastructure import agent_run_budget as model_budget
-import management.services.model.run_bindings as model_bindings
-from infrastructure import agent_model_catalog, model_capacity_catalog
+from nexent.core.models import agent_budget as model_budget
+import tools.snapshot.model_bindings as model_bindings
+from tools.snapshot import model_bindings as agent_model_catalog
+from nexent.core.models import capacity_catalog as model_capacity_catalog
 
 preparation_compiler.get_agent_prompt_template = MagicMock()
 run_preparation.urljoin = MagicMock()
@@ -631,28 +625,28 @@ run_preparation.urljoin = MagicMock()
 from management.services.agent.preparation.tools import discover_langchain_tools
 from management.services.agent.preparation.tools import create_tool_config_list
 from management.services.agent.preparation.compiler import create_agent_config
-from management.services.model.run_bindings import create_model_config_list
+from tools.snapshot.model_bindings import load_agent_model_catalog
 from management.services.agent.preparation.tools import filter_mcp_servers_and_tools
 from management.services.agent.preparation.inputs import join_minio_file_description_to_query
 from management.services.agent.preparation.inputs import prepare_prompt_templates
-from management.services.agent.resource_resolver import _get_skills_for_template
+from management.services.agent.preparation.resource_resolver import _get_skills_for_template
 from management.services.agent.preparation.tools import _get_skill_script_tools
 from management.services.agent.preparation.resources import _extract_url_from_card
 from management.services.agent.preparation.resources import _build_external_agent_config
-from management.services.agent.preparation.resources import _build_security_headers
-from management.services.agent.preparation.resources import _resolve_scheme_field
-from management.services.agent.preparation.resources import _build_auth_header_for_scheme
+from tools.snapshot.a2a import _build_security_headers
+from tools.snapshot.a2a import _resolve_scheme_field
+from tools.snapshot.a2a import _build_auth_header_for_scheme
 from management.services.agent.preparation.resources import _get_external_a2a_agents
 from management.services.agent.preparation.inputs import _build_internal_s3_url
-from management.services.agent.preparation.inputs import _format_minio_files_for_content
+from web.server.agent_attachments import _format_minio_files_for_content
 
-from management.services.agent.preparation.inputs import _convert_history_with_minio_files
-from management.services.agent.preparation.tools import _normalize_tool_params_request
-from management.services.agent.preparation.tools import _get_agent_tool_overrides
-from management.services.agent.preparation.tools import _merge_tool_params
-from management.services.agent.resource_resolver import _resolve_runtime_tool_records
-from management.services.model.run_budget import _resolve_input_budget
-from management.services.model.run_budget import _resolve_context_budget
+from web.server.agent_attachments import _convert_history_with_minio_files
+from tools.snapshot.portable import _normalize_tool_params_request
+from tools.snapshot.portable import _get_agent_tool_overrides
+from tools.snapshot.portable import _merge_tool_params
+from management.services.agent.preparation.resource_resolver import _resolve_runtime_tool_records
+from nexent.core.models.agent_budget import _resolve_input_budget
+from nexent.core.models.agent_budget import _resolve_context_budget
 from management.services.agent.preparation.compiler import _get_external_provider_service_for_search
 from management.services.agent.preparation.run import create_agent_run_info
 
@@ -660,9 +654,9 @@ from management.services.agent.preparation.run import create_agent_run_info
 @pytest.fixture(autouse=True)
 def _default_system_configuration(monkeypatch):
     monkeypatch.setitem(model_capacity_catalog.__dict__, "CATALOG", {})
-    monkeypatch.setattr(model_budget, "read_tenant_capacity_reserve_policy", lambda tenant_id: None)
+    monkeypatch.setattr(preparation_compiler, "read_tenant_capacity_reserve_policy", lambda tenant_id: None)
     monkeypatch.setattr(preparation_compiler, "read_tenant_context_policy",
-                        lambda tenant_id: preparation_compiler.tenant_config_manager.get_context_policy(tenant_id))
+                        lambda tenant_id: None)
     for module in (preparation_compiler, agent_model_catalog):
         monkeypatch.setattr(
             module,
@@ -707,14 +701,14 @@ def test_ut_be_dpr_007_prompt_runtime_flags_follow_backend_configuration(
     assert verification.enabled is verification_enabled
     assert is_local is expected_local
 
-# Import HistoryItem for testing (from mocked contracts.agent)
-HistoryItem = sys.modules["contracts.conversation"].HistoryItem
+# Import HistoryItem for testing (from mocked contracts.agent.requests)
+HistoryItem = sys.modules["contracts.conversation.messages"].HistoryItem
 
 # Import ValidationError for testing (from mocked contracts.errors.exceptions)
 ValidationError = sys.modules["contracts.errors.exceptions"].ValidationError
 
 # Import ToolParamsRequest for testing
-ToolParamsRequest = sys.modules["contracts.tool"].ToolParamsRequest
+from agentos.settings import AgentToolParamsRequest, ToolParamsRequest
 
 # Import constants for testing
 
@@ -733,10 +727,8 @@ class TestResolveInputBudget:
 
         input_budget, capacity_snapshot, resolved_capacity_snapshot = _resolve_input_budget(model_info)
         context_budget_snapshot = _resolve_context_budget(
-            capacity_snapshot=resolved_capacity_snapshot,
-            tenant_id="tenant_1",
-            agent_requested_output_tokens=None,
-            request_requested_output_tokens=None,
+            capacity_snapshot=resolved_capacity_snapshot, tenant_id="tenant_1",
+            read_reserve_policy=lambda _: None,
         )
 
         assert input_budget == resolved_capacity_snapshot.provider_input_limit_tokens
@@ -822,7 +814,7 @@ class TestGetSkillsForTemplate:
             mock_skill_service = sys.modules['management.services.skill.service'].SkillService
             mock_skill_service.side_effect = Exception("Service unavailable")
 
-            with patch('management.services.agent.resource_resolver.logger') as mock_logger:
+            with patch('management.services.agent.preparation.resource_resolver.logger') as mock_logger:
                 result = _get_skills_for_template(
                     agent_id=1,
                     tenant_id="tenant_1",
@@ -931,7 +923,7 @@ class TestGetSkillScriptTools:
     def test_get_skill_script_tools_success(self):
         """UT-BE-WMA-019: standard runtime injects upload/download helpers."""
         mock_tool_config.reset_mock()
-        with patch('contracts.constants.environment.CONTAINER_SKILLS_PATH', "/container/skills"):
+        with patch('management.services.agent.preparation.tools.environment.CONTAINER_SKILLS_PATH', "/container/skills"):
             result = _get_skill_script_tools(
                 agent_id=1,
                 tenant_id="tenant_1",
@@ -966,7 +958,7 @@ class TestGetSkillScriptTools:
     def test_get_skill_script_tools_metadata_context(self):
         """Test that skill context metadata is correctly set for all tools"""
         mock_tool_config.reset_mock()
-        with patch('contracts.constants.environment.CONTAINER_SKILLS_PATH', "/skills"):
+        with patch('management.services.agent.preparation.tools.environment.CONTAINER_SKILLS_PATH', "/skills"):
             result = _get_skill_script_tools(
                 agent_id=123,
                 tenant_id="test_tenant",
@@ -988,7 +980,7 @@ class TestGetSkillScriptTools:
     def test_get_skill_script_tools_input_schemas(self):
         """Test that input schemas are correctly defined for all tools"""
         mock_tool_config.reset_mock()
-        with patch('contracts.constants.environment.CONTAINER_SKILLS_PATH', "/skills"):
+        with patch('management.services.agent.preparation.tools.environment.CONTAINER_SKILLS_PATH', "/skills"):
             result = _get_skill_script_tools(
                 agent_id=1,
                 tenant_id="tenant_1",
@@ -1012,7 +1004,7 @@ class TestGetSkillScriptTools:
     def test_get_skill_script_tools_output_types(self):
         """Test that output types are correctly set for all tools"""
         mock_tool_config.reset_mock()
-        with patch('contracts.constants.environment.CONTAINER_SKILLS_PATH', "/skills"):
+        with patch('management.services.agent.preparation.tools.environment.CONTAINER_SKILLS_PATH', "/skills"):
             result = _get_skill_script_tools(
                 agent_id=1,
                 tenant_id="tenant_1",
@@ -1026,7 +1018,7 @@ class TestGetSkillScriptTools:
     def test_get_skill_script_tools_source_and_usage(self):
         """Test that source and usage are correctly set for all tools"""
         mock_tool_config.reset_mock()
-        with patch('contracts.constants.environment.CONTAINER_SKILLS_PATH', "/skills"):
+        with patch('management.services.agent.preparation.tools.environment.CONTAINER_SKILLS_PATH', "/skills"):
             result = _get_skill_script_tools(
                 agent_id=1,
                 tenant_id="tenant_1",
@@ -1041,7 +1033,7 @@ class TestGetSkillScriptTools:
     def test_get_skill_script_tools_tool_descriptions(self):
         """Test that tool descriptions are meaningful"""
         mock_tool_config.reset_mock()
-        with patch('contracts.constants.environment.CONTAINER_SKILLS_PATH', "/skills"):
+        with patch('management.services.agent.preparation.tools.environment.CONTAINER_SKILLS_PATH', "/skills"):
             result = _get_skill_script_tools(
                 agent_id=1,
                 tenant_id="tenant_1",
@@ -1199,23 +1191,17 @@ class TestDiscoverLangchainTools:
 class TestCreateToolConfigList:
     """Tests for the create_tool_config_list function"""
 
-    @pytest.fixture(autouse=True)
-    def mock_filter_accessible_indices(self):
-        """Pass-through mock for filter_accessible_indices for all tests in this class."""
-        with patch('management.services.agent.preparation.tools.ElasticSearchService.filter_accessible_indices',
-                   side_effect=lambda index_names, **kwargs: index_names):
-            yield
 
     def test_resolve_runtime_tools_adds_skill_dependencies_with_saved_config(self):
         """An enabled skill makes its declared tool available without explicit selection."""
         with patch(
-            'management.services.agent.resource_resolver.search_tools_for_sub_agent',
+            'management.services.agent.preparation.resource_resolver.search_tools_for_sub_agent',
             return_value=[],
         ), patch(
-            'management.services.agent.resource_resolver.skill_db.search_skills_for_agent',
+            'management.services.agent.preparation.resource_resolver.skill_db.search_skills_for_agent',
             return_value=[{"skill_id": 10, "config_values": {"api_key": "saved-key"}}],
         ), patch(
-            'management.services.agent.resource_resolver.skill_db.get_skill_by_id',
+            'management.services.agent.preparation.resource_resolver.skill_db.get_skill_by_id',
             return_value={
                 "skill_id": 10,
                 "name": "search-web-linkup",
@@ -1223,7 +1209,7 @@ class TestCreateToolConfigList:
                 "config_values": {"depth": "standard"},
             },
         ), patch(
-            'management.services.agent.resource_resolver.query_tools_by_ids',
+            'management.services.agent.preparation.resource_resolver.query_tools_by_ids',
             return_value=[{
                 "tool_id": 20,
                 "name": "linkup_search",
@@ -1246,15 +1232,15 @@ class TestCreateToolConfigList:
         """Explicit tool configuration remains authoritative for a skill dependency."""
         explicit_tool = {"tool_id": 20, "name": "linkup_search", "params": []}
         with patch(
-            'management.services.agent.resource_resolver.search_tools_for_sub_agent',
+            'management.services.agent.preparation.resource_resolver.search_tools_for_sub_agent',
             return_value=[explicit_tool],
         ), patch(
-            'management.services.agent.resource_resolver.skill_db.search_skills_for_agent',
+            'management.services.agent.preparation.resource_resolver.skill_db.search_skills_for_agent',
             return_value=[{"skill_id": 10, "config_values": {"api_key": "skill-key"}}],
         ), patch(
-            'management.services.agent.resource_resolver.skill_db.get_skill_by_id',
+            'management.services.agent.preparation.resource_resolver.skill_db.get_skill_by_id',
             return_value={"skill_id": 10, "name": "search-web-linkup", "tool_ids": [20]},
-        ), patch('management.services.agent.resource_resolver.query_tools_by_ids') as mock_query:
+        ), patch('management.services.agent.preparation.resource_resolver.query_tools_by_ids') as mock_query:
             result = _resolve_runtime_tool_records(1, "tenant-1")
 
         assert result == [explicit_tool]
@@ -1271,23 +1257,31 @@ class TestCreateToolConfigList:
             11: {"skill_id": 11, "name": "second-skill", "tool_ids": [20]},
         }
         with patch(
-            'management.services.agent.resource_resolver.search_tools_for_sub_agent',
+            'management.services.agent.preparation.resource_resolver.search_tools_for_sub_agent',
             return_value=[],
         ), patch(
-            'management.services.agent.resource_resolver.skill_db.search_skills_for_agent',
+            'management.services.agent.preparation.resource_resolver.skill_db.search_skills_for_agent',
             return_value=skill_instances,
         ), patch(
-            'management.services.agent.resource_resolver.skill_db.get_skill_by_id',
+            'management.services.agent.preparation.resource_resolver.skill_db.get_skill_by_id',
             side_effect=lambda skill_id, tenant_id: skills[skill_id],
-        ):
+        ), patch(
+            'management.services.agent.preparation.resource_resolver.query_tools_by_ids',
+            return_value=[{
+                "tool_id": 20, "name": "test_search", "source": "local", "is_available": True,
+                "params": [{"name": "api_key", "default": None}],
+            }],
+        ) as query_tools:
             with pytest.raises(SkillValidationError, match="different values"):
                 _resolve_runtime_tool_records(1, "tenant-1")
+
+        query_tools.assert_called_once_with([20])
 
     @pytest.mark.asyncio
     async def test_create_tool_config_list_basic(self):
         """Test case for basic tool configuration list creation"""
         with patch('management.services.agent.preparation.tools.discover_langchain_tools') as mock_discover, \
-                patch('management.services.agent.resource_resolver.search_tools_for_sub_agent') as mock_search_tools, \
+                patch('management.services.agent.preparation.resource_resolver.search_tools_for_sub_agent') as mock_search_tools, \
                 patch('management.services.agent.preparation.tools.ToolConfig') as mock_tool_config:
 
             # Set mock return values
@@ -1330,13 +1324,13 @@ class TestCreateToolConfigList:
             'management.services.agent.preparation.tools.discover_langchain_tools',
             return_value=[],
         ), patch(
-            'management.services.agent.resource_resolver.search_tools_for_sub_agent',
+            'management.services.agent.preparation.resource_resolver.search_tools_for_sub_agent',
             return_value=[
                 {"tool_id": 1, "class_name": "DownloadFromS3Tool", "name": "download_from_s3"},
                 {"tool_id": 2, "class_name": "UploadToS3Tool", "name": "upload_to_s3"},
             ],
         ), patch(
-            'management.services.agent.resource_resolver.skill_db.search_skills_for_agent',
+            'management.services.agent.preparation.resource_resolver.skill_db.search_skills_for_agent',
             return_value=[],
         ), patch(
             'management.services.agent.preparation.tools.search_agent_info_by_agent_id',
@@ -1348,397 +1342,30 @@ class TestCreateToolConfigList:
         mock_tool_config.assert_not_called()
 
     @pytest.mark.asyncio
-    async def test_create_tool_config_list_with_knowledge_base_tool(self):
-        """Test case including the knowledge base search tool"""
-        with patch('management.services.agent.preparation.tools.discover_langchain_tools') as mock_discover, \
-                patch('management.services.agent.resource_resolver.search_tools_for_sub_agent') as mock_search_tools, \
-                patch('management.services.agent.preparation.tools.ToolConfig') as mock_tool_config, \
-                patch('management.services.agent.preparation.tools.get_vector_db_core') as mock_get_vector_db_core, \
-                patch('management.services.agent.preparation.tools.get_embedding_model_by_index_name') as mock_embedding, \
-                patch('management.services.agent.preparation.tools.get_rerank_model') as mock_rerank:
+    @pytest.mark.parametrize("name, class_name, params", [
+        ("knowledge_base_search", "KnowledgeBaseSearchTool", {"index_names": ["kb"], "rerank": True}),
+        ("analyze_text_file", "AnalyzeTextFileTool", {"selected_model_id": 7}),
+        ("analyze_image", "AnalyzeImageTool", {"selected_model_id": 8}),
+        ("analyze_audio", "AnalyzeAudioTool", {"selected_model_id": 9}),
+        ("analyze_video", "AnalyzeVideoTool", {"selected_model_id": 10}),
+        ("dify_search", "DifySearchTool", {"rerank": True, "rerank_model_name": "repo/name"}),
+        ("datamate_search", "DataMateSearchTool", {"rerank": True, "rerank_model_name": "repo/name"}),
+    ])
+    async def test_export_retains_parameters_without_runtime_resources(self, mocker, name, class_name, params):
+        from types import SimpleNamespace
 
-            mock_discover.return_value = []
-            mock_search_tools.return_value = [
-                {
-                    "class_name": "KnowledgeBaseSearchTool",
-                    "name": "knowledge_search",
-                    "description": "Knowledge search tool",
-                    "inputs": "string",
-                    "output_type": "string",
-                    "params": [
-                        {"name": "index_names", "default": ["test_index"]},  # Add non-empty index_names
-                        {"name": "rerank", "default": False},
-                    ],
-                    "source": "local",
-                    "usage": None
-                }
-            ]
-            mock_vdb_core = "mock_elastic_core"
-            mock_get_vector_db_core.return_value = mock_vdb_core
-            mock_embedding.return_value = ("mock_embedding_model", 123, {"status": "ok"})
-            mock_rerank.return_value = None
+        row = {"name": name, "class_name": class_name, "source": "local",
+               "params": [{"name": key, "default": value} for key, value in params.items()]}
+        mocker.patch.object(tool_preparation, "discover_langchain_tools", new_callable=AsyncMock, return_value=[])
+        mocker.patch.object(tool_preparation, "_resolve_runtime_tool_records", return_value=[row])
+        mocker.patch.object(tool_preparation, "search_agent_info_by_agent_id", return_value={"name": "root"})
+        mocker.patch.object(tool_preparation, "ToolConfig", side_effect=lambda **kw: SimpleNamespace(metadata={}, **kw))
+        prepare = mocker.patch("tools.snapshot.analysis.prepare_analysis_tool")
+        result, = await tool_preparation.create_tool_config_list(1, "tenant", "user")
+        assert result.params == params
+        assert result.metadata == {}
+        prepare.assert_not_called()
 
-            result = await create_tool_config_list("agent_1", "tenant_1", "user_1")
-
-            assert len(result) == 1
-            # Verify that ToolConfig was called correctly, including knowledge base metadata
-            # Check if the last call was for KnowledgeBaseSearchTool
-            mock_tool_config.assert_called()
-            last_call = mock_tool_config.call_args_list[-1]
-            assert last_call[1]['class_name'] == "KnowledgeBaseSearchTool"
-
-    @pytest.mark.asyncio
-    async def test_create_tool_config_list_knowledge_base_multimodal(self):
-        """Ensure multimodal param is forwarded to embedding model selection."""
-        mock_tool_instance = MagicMock()
-        mock_tool_instance.class_name = "KnowledgeBaseSearchTool"
-        mock_tool_instance.params = {
-            "index_names": ["idx1", "idx2"],
-            "multimodal": True,
-            "rerank": False,
-        }
-
-        with patch('management.services.agent.preparation.tools.discover_langchain_tools', return_value=[]), \
-                patch('management.services.agent.resource_resolver.search_tools_for_sub_agent') as mock_search_tools, \
-                patch('management.services.agent.preparation.tools.get_vector_db_core') as mock_get_vector_db_core, \
-                patch('management.services.agent.preparation.tools.get_embedding_model_by_index_name') as mock_embedding_by_index, \
-                patch('management.services.agent.preparation.tools.get_rerank_model') as mock_rerank, \
-                patch('management.services.agent.preparation.tools.get_knowledge_name_map_by_index_names') as mock_get_knowledge_map, \
-                patch('management.services.agent.preparation.tools.ToolConfig') as mock_tool_config:
-
-            mock_tool_config.return_value = mock_tool_instance
-
-            mock_search_tools.return_value = [
-                {
-                    "class_name": "KnowledgeBaseSearchTool",
-                    "name": "knowledge_search",
-                    "description": "Knowledge search tool",
-                    "inputs": "string",
-                    "output_type": "string",
-                    "params": [
-                        {"name": "index_names", "default": ["idx1", "idx2"]},
-                        {"name": "multimodal", "default": True},
-                        {"name": "rerank", "default": False},
-                    ],
-                    "source": "local",
-                    "usage": None
-                }
-            ]
-            mock_get_vector_db_core.return_value = "mock_elastic_core"
-            mock_embedding_by_index.return_value = ("mock_embedding_model", 123, {"status": "ok"})
-            mock_rerank.return_value = None
-            mock_get_knowledge_map.return_value = {"idx1": "KB1", "idx2": "KB2"}
-
-            result = await create_tool_config_list("agent_1", "tenant_1", "user_1")
-
-            assert len(result) == 1
-            # Verify get_embedding_model_by_index_name was called with tenant_id and first index_name
-            mock_embedding_by_index.assert_called_once_with("tenant_1", "idx1")
-
-    @pytest.mark.asyncio
-    async def test_create_tool_config_list_with_analyze_image_tool(self):
-        """Ensure AnalyzeImageTool receives VLM model metadata."""
-        mock_tool_instance = MagicMock()
-        mock_tool_instance.class_name = "AnalyzeImageTool"
-        mock_tool_config.return_value = mock_tool_instance
-
-        with patch('management.services.agent.preparation.tools.discover_langchain_tools', return_value=[]), \
-                patch('management.services.agent.resource_resolver.search_tools_for_sub_agent') as mock_search_tools, \
-                patch('management.services.agent.preparation.tools.get_vlm_adapter') as mock_get_vlm_model, \
-                patch('management.services.agent.preparation.tools.minio_client', new_callable=MagicMock) as mock_minio_client:
-
-            mock_search_tools.return_value = [
-                {
-                    "class_name": "AnalyzeImageTool",
-                    "name": "analyze_image",
-                    "description": "Analyze image tool",
-                    "inputs": "string",
-                    "output_type": "string",
-                    "params": [{"name": "prompt", "default": "describe"}],
-                    "source": "local",
-                    "usage": None
-                }
-            ]
-            mock_get_vlm_model.return_value = "mock_vlm_model"
-
-            result = await create_tool_config_list("agent_1", "tenant_1", "user_1")
-
-            assert len(result) == 1
-            assert result[0] is mock_tool_instance
-            mock_get_vlm_model.assert_called_once_with("tenant_1", None, slot="vlm")
-            # Verify metadata includes validate_url_access lambda
-            assert "vlm_model" in mock_tool_instance.metadata
-            assert "storage_client" in mock_tool_instance.metadata
-            assert "validate_url_access" in mock_tool_instance.metadata
-            assert callable(mock_tool_instance.metadata["validate_url_access"])
-
-    @pytest.mark.asyncio
-    @pytest.mark.parametrize(
-        "class_name,tool_name",
-        [
-            ("AnalyzeAudioTool", "analyze_audio"),
-            ("AnalyzeVideoTool", "analyze_video"),
-        ],
-    )
-    async def test_create_tool_config_list_with_audio_video_tools(self, class_name, tool_name):
-        """Ensure audio/video tools receive video understanding model metadata."""
-        mock_tool_instance = MagicMock()
-        mock_tool_instance.class_name = class_name
-        mock_tool_config.return_value = mock_tool_instance
-
-        with patch('management.services.agent.preparation.tools.discover_langchain_tools', return_value=[]), \
-                patch('management.services.agent.resource_resolver.search_tools_for_sub_agent') as mock_search_tools, \
-                patch('management.services.agent.preparation.tools.get_vlm_adapter') as mock_get_video_model, \
-                patch('management.services.agent.preparation.tools.minio_client', new_callable=MagicMock):
-
-            mock_search_tools.return_value = [
-                {
-                    "class_name": class_name,
-                    "name": tool_name,
-                    "description": "Analyze media tool",
-                    "inputs": "string",
-                    "output_type": "string",
-                    "params": [{"name": "prompt", "default": "describe"}],
-                    "source": "local",
-                    "usage": None
-                }
-            ]
-            mock_get_video_model.return_value = "mock_video_model"
-
-            result = await create_tool_config_list("agent_1", "tenant_1", "user_1")
-
-            assert len(result) == 1
-            assert result[0] is mock_tool_instance
-            expected_slot = "vlm4" if tool_name == "analyze_audio" else "vlm3"
-            mock_get_video_model.assert_called_once_with("tenant_1", None, slot=expected_slot)
-            assert mock_tool_instance.metadata["vlm_model"] == "mock_video_model"
-            assert "storage_client" in mock_tool_instance.metadata
-            assert callable(mock_tool_instance.metadata["validate_url_access"])
-
-    @pytest.mark.asyncio
-    async def test_create_tool_config_list_with_analyze_text_file_tool(self):
-        """Ensure AnalyzeTextFileTool receives text-specific metadata."""
-        mock_tool_instance = MagicMock()
-        mock_tool_instance.class_name = "AnalyzeTextFileTool"
-        mock_tool_config.return_value = mock_tool_instance
-
-        with patch('management.services.agent.preparation.tools.discover_langchain_tools', return_value=[]), \
-                patch('management.services.agent.resource_resolver.search_tools_for_sub_agent') as mock_search_tools, \
-                patch('management.services.agent.preparation.tools.get_llm_adapter') as mock_get_llm_model, \
-                patch('management.services.agent.preparation.tools.minio_client', new_callable=MagicMock) as mock_minio_client:
-
-            mock_search_tools.return_value = [
-                {
-                    "class_name": "AnalyzeTextFileTool",
-                    "name": "analyze_text_file",
-                    "description": "Analyze text file tool",
-                    "inputs": "string",
-                    "output_type": "array",
-                    "params": [{"name": "prompt", "default": "describe"}],
-                    "source": "local",
-                    "usage": None
-                }
-            ]
-            mock_get_llm_model.return_value = "mock_llm_model"
-
-            result = await create_tool_config_list("agent_1", "tenant_1", "user_1")
-
-            assert len(result) == 1
-            assert result[0] is mock_tool_instance
-            mock_get_llm_model.assert_called_once_with("tenant_1", None, modality="llm_long_context")
-            # Verify metadata includes validate_url_access lambda
-            assert "llm_model" in mock_tool_instance.metadata
-            assert "storage_client" in mock_tool_instance.metadata
-            assert "data_process_service_url" in mock_tool_instance.metadata
-            assert "validate_url_access" in mock_tool_instance.metadata
-            assert callable(mock_tool_instance.metadata["validate_url_access"])
-
-    @pytest.mark.asyncio
-    async def test_create_tool_config_list_with_knowledge_base_tool_metadata(self):
-        """
-        Test that KnowledgeBaseSearchTool metadata contains vdb_core, embedding_model,
-        rerank_model, display_name_to_index_map, and index_name_to_display_map.
-        """
-        mock_tool_instance = MagicMock()
-        mock_tool_instance.class_name = "KnowledgeBaseSearchTool"
-        mock_tool_instance.params = {
-            "index_names": ["idx_a"],
-            "rerank": True,
-            "rerank_model_name": "gte-rerank-v2",
-        }
-
-        with patch('management.services.agent.preparation.tools.discover_langchain_tools', return_value=[]), \
-                patch('management.services.agent.resource_resolver.search_tools_for_sub_agent') as mock_search_tools, \
-                patch('management.services.agent.preparation.tools.get_vector_db_core') as mock_get_vector_db_core, \
-                patch('management.services.agent.preparation.tools.get_embedding_model_by_index_name') as mock_embedding, \
-                patch('management.services.agent.preparation.tools.get_rerank_model') as mock_rerank, \
-                patch('management.services.agent.preparation.tools.get_knowledge_name_map_by_index_names') as mock_get_knowledge_map, \
-                patch('management.services.agent.preparation.tools.ToolConfig') as mock_tool_config:
-
-            mock_tool_config.return_value = mock_tool_instance
-
-            mock_search_tools.return_value = [
-                {
-                    "class_name": "KnowledgeBaseSearchTool",
-                    "name": "knowledge_search",
-                    "description": "Knowledge search tool",
-                    "inputs": "string",
-                    "output_type": "string",
-                    "params": [
-                        {"name": "index_names", "default": ["idx_a"]},
-                        {"name": "rerank", "default": True},
-                        {"name": "rerank_model_name", "default": "gte-rerank-v2"},
-                    ],
-                    "source": "local",
-                    "usage": None
-                }
-            ]
-            mock_vdb_core = "mock_elastic_core"
-            mock_embedding_model = "mock_embedding_model"
-            mock_rerank_model = "mock_rerank_model"
-            mock_get_vector_db_core.return_value = mock_vdb_core
-            mock_embedding.return_value = (mock_embedding_model, 123, {"status": "ok"})
-            mock_rerank.return_value = mock_rerank_model
-            mock_get_knowledge_map.return_value = {"idx_a": "Knowledge Base A"}
-
-            result = await create_tool_config_list("agent_1", "tenant_1", "user_1")
-
-            assert len(result) == 1
-            assert result[0] is mock_tool_instance
-
-            # Verify correct functions were called with correct parameters
-            mock_get_vector_db_core.assert_called_once()
-            # Verify that call uses tenant_id and first index_name
-            mock_embedding.assert_called_once_with("tenant_1", "idx_a")
-            mock_rerank.assert_called_once_with(tenant_id="tenant_1", model_name="gte-rerank-v2")
-            mock_get_knowledge_map.assert_called_once_with(["idx_a"], tenant_id="tenant_1")
-
-            # Verify metadata contains required fields
-            assert "vdb_core" in mock_tool_instance.metadata
-            assert "embedding_model" in mock_tool_instance.metadata
-            assert "rerank_model" in mock_tool_instance.metadata
-            assert "display_name_to_index_map" in mock_tool_instance.metadata
-            assert "index_name_to_display_map" in mock_tool_instance.metadata
-
-            # Verify mappings
-            assert mock_tool_instance.metadata["display_name_to_index_map"] == {
-                "Knowledge Base A": "idx_a"
-            }
-            assert mock_tool_instance.metadata["index_name_to_display_map"] == {
-                "idx_a": "Knowledge Base A"
-            }
-
-    @pytest.mark.asyncio
-    async def test_create_tool_config_list_with_knowledge_base_tool_multiple_tools(self):
-        """
-        Test that multiple tools are processed correctly, with KnowledgeBaseSearchTool
-        receiving the correct metadata without index_names.
-        """
-        mock_tool_kb = MagicMock()
-        mock_tool_kb.class_name = "KnowledgeBaseSearchTool"
-
-        mock_tool_other = MagicMock()
-        mock_tool_other.class_name = "OtherTool"
-
-        with patch('management.services.agent.preparation.tools.ToolConfig') as mock_tool_config, \
-                patch('management.services.agent.preparation.tools.discover_langchain_tools', return_value=[]), \
-                patch('management.services.agent.resource_resolver.search_tools_for_sub_agent') as mock_search_tools, \
-                patch('management.services.agent.preparation.tools.get_vector_db_core') as mock_get_vector_db_core, \
-                patch('management.services.agent.preparation.tools.get_embedding_model_by_index_name') as mock_embedding, \
-                patch('management.services.agent.preparation.tools.get_rerank_model') as mock_rerank:
-
-            mock_tool_config.side_effect = [mock_tool_kb, mock_tool_other]
-
-            mock_search_tools.return_value = [
-                {
-                    "class_name": "KnowledgeBaseSearchTool",
-                    "name": "kb_search",
-                    "description": "Knowledge search",
-                    "inputs": "string",
-                    "output_type": "string",
-                    "params": [
-                        {"name": "index_names", "default": ["kb_idx"]},  # Non-empty index_names
-                        {"name": "rerank", "default": True},
-                        {"name": "rerank_model_name", "default": "gte-rerank-v2"},
-                    ],
-                    "source": "local",
-                    "usage": None
-                },
-                {
-                    "class_name": "OtherTool",
-                    "name": "other",
-                    "description": "Other tool",
-                    "inputs": "string",
-                    "output_type": "string",
-                    "params": [],
-                    "source": "local",
-                    "usage": None
-                }
-            ]
-            mock_get_vector_db_core.return_value = "vdb_core_instance"
-            mock_embedding.return_value = ("embedding_instance", 123, {"status": "ok"})
-            mock_rerank.return_value = "rerank_instance"
-
-            result = await create_tool_config_list("agent_1", "tenant_1", "user_1")
-
-            assert len(result) == 2
-
-            # Verify KnowledgeBaseSearchTool has correct metadata including display_name_to_index_map
-            assert "vdb_core" in mock_tool_kb.metadata
-            assert "embedding_model" in mock_tool_kb.metadata
-            assert "rerank_model" in mock_tool_kb.metadata
-            assert "display_name_to_index_map" in mock_tool_kb.metadata
-
-            # Verify OtherTool has no special metadata (should not have metadata attribute set)
-            # Note: MagicMock will return a new MagicMock for unset attributes, so we check call_args
-            # Instead, verify that set_metadata was never called on the mock_tool_other
-            assert not hasattr(mock_tool_other, 'metadata') or mock_tool_other.metadata.call_count == 0 if hasattr(mock_tool_other.metadata, 'call_count') else True
-
-    @pytest.mark.asyncio
-    async def test_create_tool_config_list_with_knowledge_base_tool_mixed_sources(self):
-        """
-        Test handling of tools from mixed sources (local, mcp, langchain).
-        KnowledgeBaseSearchTool should always get the simplified metadata.
-        """
-        mock_tool_instance = MagicMock()
-        mock_tool_instance.class_name = "KnowledgeBaseSearchTool"
-
-        with patch('management.services.agent.preparation.tools.ToolConfig') as mock_tool_config, \
-                patch('management.services.agent.preparation.tools.discover_langchain_tools', return_value=[]), \
-                patch('management.services.agent.resource_resolver.search_tools_for_sub_agent') as mock_search_tools, \
-                patch('management.services.agent.preparation.tools.get_vector_db_core') as mock_get_vector_db_core, \
-                patch('management.services.agent.preparation.tools.get_embedding_model_by_index_name') as mock_embedding, \
-                patch('management.services.agent.preparation.tools.get_rerank_model') as mock_rerank:
-
-            mock_tool_config.return_value = mock_tool_instance
-
-            mock_search_tools.return_value = [
-                {
-                    "class_name": "KnowledgeBaseSearchTool",
-                    "name": "kb_search",
-                    "description": "Knowledge search tool",
-                    "inputs": "string",
-                    "output_type": "string",
-                    "params": [
-                        {"name": "index_names", "default": ["mcp_idx"]},  # Add non-empty index_names
-                        {"name": "rerank", "default": True},
-                        {"name": "rerank_model_name", "default": "gte-rerank-v2"},
-                    ],
-                    "source": "mcp",
-                    "usage": "mcp_server_1"
-                }
-            ]
-            mock_get_vector_db_core.return_value = "vdb_core"
-            mock_embedding.return_value = ("embedding", 123, {"status": "ok"})
-            mock_rerank.return_value = "rerank_model"
-
-            result = await create_tool_config_list("agent_1", "tenant_1", "user_1")
-
-            assert len(result) == 1
-            # Even for MCP-sourced KnowledgeBaseSearchTool, metadata should be set
-            assert "vdb_core" in mock_tool_instance.metadata
-            assert "embedding_model" in mock_tool_instance.metadata
-            assert "display_name_to_index_map" in mock_tool_instance.metadata
 
     @pytest.mark.asyncio
     async def test_create_tool_config_list_with_datamate_tool(self):
@@ -1751,7 +1378,7 @@ class TestCreateToolConfigList:
 
         with patch('management.services.agent.preparation.tools.ToolConfig') as mock_tool_config, \
                 patch('management.services.agent.preparation.tools.discover_langchain_tools', return_value=[]), \
-                patch('management.services.agent.resource_resolver.search_tools_for_sub_agent') as mock_search_tools:
+                patch('management.services.agent.preparation.resource_resolver.search_tools_for_sub_agent') as mock_search_tools:
 
             mock_tool_config.return_value = mock_tool_instance
 
@@ -1782,7 +1409,7 @@ class TestCreateToolConfigList:
         Test that an empty tools list returns an empty result.
         """
         with patch('management.services.agent.preparation.tools.discover_langchain_tools', return_value=[]), \
-                patch('management.services.agent.resource_resolver.search_tools_for_sub_agent') as mock_search_tools:
+                patch('management.services.agent.preparation.resource_resolver.search_tools_for_sub_agent') as mock_search_tools:
 
             mock_search_tools.return_value = []
 
@@ -1804,7 +1431,7 @@ class TestCreateToolConfigList:
 
         with patch('management.services.agent.preparation.tools.ToolConfig') as mock_tool_config, \
                 patch('management.services.agent.preparation.tools.discover_langchain_tools') as mock_discover, \
-                patch('management.services.agent.resource_resolver.search_tools_for_sub_agent') as mock_search_tools:
+                patch('management.services.agent.preparation.resource_resolver.search_tools_for_sub_agent') as mock_search_tools:
 
             mock_tool_config.return_value = mock_tool_instance
             mock_discover.return_value = [mock_langchain_tool]
@@ -1828,70 +1455,6 @@ class TestCreateToolConfigList:
             # Langchain tool should receive metadata from discovered langchain tool
             assert mock_tool_instance.metadata == mock_langchain_tool
 
-    @pytest.mark.asyncio
-    async def test_create_tool_config_list_multiple_tools_same_type(self):
-        """
-        Test that multiple KnowledgeBaseSearchTool instances each get correct metadata.
-        """
-        mock_tool_1 = MagicMock()
-        mock_tool_1.class_name = "KnowledgeBaseSearchTool"
-
-        mock_tool_2 = MagicMock()
-        mock_tool_2.class_name = "KnowledgeBaseSearchTool"
-
-        mock_tool_config.side_effect = [mock_tool_1, mock_tool_2]
-
-        with patch('management.services.agent.preparation.tools.discover_langchain_tools', return_value=[]), \
-                patch('management.services.agent.resource_resolver.search_tools_for_sub_agent') as mock_search_tools, \
-                patch('management.services.agent.preparation.tools.get_vector_db_core') as mock_get_vector_db_core, \
-                patch('management.services.agent.preparation.tools.get_embedding_model_by_index_name') as mock_embedding, \
-                patch('management.services.agent.preparation.tools.get_rerank_model') as mock_rerank:
-
-            mock_search_tools.return_value = [
-                {
-                    "class_name": "KnowledgeBaseSearchTool",
-                    "name": "kb_search_1",
-                    "description": "First knowledge search",
-                    "inputs": "string",
-                    "output_type": "string",
-                    "params": [
-                        {"name": "index_names", "default": ["idx_1"]},  # Add non-empty index_names
-                        {"name": "rerank", "default": True},
-                        {"name": "rerank_model_name", "default": "gte-rerank-v2"},
-                    ],
-                    "source": "local",
-                    "usage": None
-                },
-                {
-                    "class_name": "KnowledgeBaseSearchTool",
-                    "name": "kb_search_2",
-                    "description": "Second knowledge search",
-                    "inputs": "string",
-                    "output_type": "string",
-                    "params": [
-                        {"name": "index_names", "default": ["idx_2"]},  # Add non-empty index_names
-                        {"name": "rerank", "default": True},
-                        {"name": "rerank_model_name", "default": "gte-rerank-v2"},
-                    ],
-                    "source": "local",
-                    "usage": None
-                }
-            ]
-            mock_get_vector_db_core.return_value = "vdb_core"
-            mock_embedding.return_value = ("embedding", 123, {"status": "ok"})
-            mock_rerank.return_value = "rerank_model"
-
-            result = await create_tool_config_list("agent_1", "tenant_1", "user_1")
-
-            assert len(result) == 2
-
-            # Both tools should have the same metadata including display_name_to_index_map
-            assert "vdb_core" in mock_tool_1.metadata
-            assert "embedding_model" in mock_tool_1.metadata
-            assert "rerank_model" in mock_tool_1.metadata
-            assert "display_name_to_index_map" in mock_tool_1.metadata
-            assert mock_tool_1.metadata["display_name_to_index_map"] == {}
-            assert mock_tool_2.metadata["display_name_to_index_map"] == {}
 
     @pytest.mark.asyncio
     async def test_create_tool_config_list_applies_request_overrides_for_multiple_tools(self):
@@ -1912,16 +1475,9 @@ class TestCreateToolConfigList:
 
         with patch('management.services.agent.preparation.tools.ToolConfig') as mock_tool_config, \
                 patch('management.services.agent.preparation.tools.discover_langchain_tools', return_value=[]), \
-                patch('management.services.agent.resource_resolver.search_tools_for_sub_agent') as mock_search_tools, \
-                patch('management.services.agent.preparation.tools.get_vector_db_core') as mock_get_vector_db_core, \
-                patch('management.services.agent.preparation.tools.get_embedding_model_by_index_name') as mock_embedding, \
-                patch('management.services.agent.preparation.tools.get_rerank_model') as mock_rerank, \
-                patch('management.services.agent.preparation.tools.get_knowledge_name_map_by_index_names', return_value={"idx_override": "Override KB"}), \
-                patch('management.services.agent.preparation.tools.get_llm_adapter', return_value='llm-model'):
+                patch('management.services.agent.preparation.resource_resolver.search_tools_for_sub_agent') as mock_search_tools, \
+                patch('tools.snapshot.analysis.prepare_analysis_tool') as prepare:
             mock_tool_config.side_effect = [kb_tool, analyze_tool]
-            mock_get_vector_db_core.return_value = 'vdb-core'
-            mock_embedding.return_value = ('embedding-model', 1, {'status': 'ok'})
-            mock_rerank.return_value = 'rerank-model'
             mock_search_tools.return_value = [
                 {
                     'class_name': 'KnowledgeBaseSearchTool',
@@ -1981,8 +1537,8 @@ class TestCreateToolConfigList:
         assert kb_tool.params['rerank_model_name'] == 'gte-rerank-v2'
         assert kb_tool.params['index_names'] == ['idx_override']
         assert analyze_tool.params['prompt'] == 'override prompt'
-        mock_rerank.assert_called_once_with(tenant_id='tenant_1', model_name='gte-rerank-v2')
-        mock_embedding.assert_called_once_with('tenant_1', 'idx_override')
+        prepare.assert_not_called()
+        assert kb_tool.metadata == analyze_tool.metadata == {}
 
     @pytest.mark.asyncio
     async def test_create_tool_config_list_with_tool_params(self):
@@ -1995,8 +1551,8 @@ class TestCreateToolConfigList:
 
         with patch('management.services.agent.preparation.tools.ToolConfig') as mock_tool_config, \
                 patch('management.services.agent.preparation.tools.discover_langchain_tools', return_value=[]), \
-                patch('management.services.agent.resource_resolver.search_tools_for_sub_agent') as mock_search_tools, \
-                patch('management.services.agent.preparation.tools.get_llm_adapter', return_value='llm-model'):
+                patch('management.services.agent.preparation.resource_resolver.search_tools_for_sub_agent') as mock_search_tools, \
+                patch('tools.snapshot.analysis.prepare_analysis_tool', return_value=True):
             mock_tool_config.return_value = mock_tool_instance
 
             mock_search_tools.return_value = [
@@ -2033,223 +1589,6 @@ class TestCreateToolConfigList:
 
             assert len(result) == 1
             assert result[0] is mock_tool_instance
-
-    @pytest.mark.asyncio
-    async def test_create_tool_config_list_with_dify_tool(self):
-        """Test that DifySearchTool gets correct metadata including rerank model."""
-        mock_tool_instance = MagicMock()
-        mock_tool_instance.class_name = "DifySearchTool"
-        mock_tool_instance.params = {
-            "rerank": True,
-            "rerank_model_name": "gte-rerank-v2",
-        }
-
-        with patch('management.services.agent.preparation.tools.ToolConfig') as mock_tool_config, \
-                patch('management.services.agent.preparation.tools.discover_langchain_tools', return_value=[]), \
-                patch('management.services.agent.resource_resolver.search_tools_for_sub_agent') as mock_search_tools, \
-                patch('management.services.agent.preparation.tools.get_rerank_model') as mock_rerank:
-
-            mock_tool_config.return_value = mock_tool_instance
-            mock_rerank.return_value = "mock_rerank_model"
-
-            mock_search_tools.return_value = [
-                {
-                    "class_name": "DifySearchTool",
-                    "name": "dify_search",
-                    "description": "Dify knowledge search",
-                    "inputs": "string",
-                    "output_type": "string",
-                    "params": [
-                        {"name": "rerank", "default": True},
-                        {"name": "rerank_model_name", "default": "gte-rerank-v2"},
-                    ],
-                    "source": "local",
-                    "usage": None
-                }
-            ]
-
-            result = await create_tool_config_list("agent_1", "tenant_1", "user_1")
-
-            # Verify rerank model was fetched
-            mock_rerank.assert_called_once_with(
-                tenant_id="tenant_1", model_name="gte-rerank-v2"
-            )
-
-            # Verify metadata
-            assert len(result) == 1
-            assert result[0] is mock_tool_instance
-
-    @pytest.mark.asyncio
-    async def test_create_tool_config_list_with_dify_tool_no_rerank(self):
-        """Test that DifySearchTool without rerank gets None metadata."""
-        mock_tool_instance = MagicMock()
-        mock_tool_instance.class_name = "DifySearchTool"
-        mock_tool_instance.params = {
-            "rerank": False,
-            "rerank_model_name": "",
-        }
-
-        with patch('management.services.agent.preparation.tools.ToolConfig') as mock_tool_config, \
-                patch('management.services.agent.preparation.tools.discover_langchain_tools', return_value=[]), \
-                patch('management.services.agent.resource_resolver.search_tools_for_sub_agent') as mock_search_tools, \
-                patch('management.services.agent.preparation.tools.get_rerank_model') as mock_rerank:
-
-            mock_tool_config.return_value = mock_tool_instance
-
-            mock_search_tools.return_value = [
-                {
-                    "class_name": "DifySearchTool",
-                    "name": "dify_search",
-                    "description": "Dify knowledge search",
-                    "inputs": "string",
-                    "output_type": "string",
-                    "params": [
-                        {"name": "rerank", "default": False},
-                        {"name": "rerank_model_name", "default": ""},
-                    ],
-                    "source": "local",
-                    "usage": None
-                }
-            ]
-
-            result = await create_tool_config_list("agent_1", "tenant_1", "user_1")
-
-            # Verify rerank model was NOT fetched
-            mock_rerank.assert_not_called()
-
-            # Verify metadata
-            assert len(result) == 1
-            assert result[0] is mock_tool_instance
-
-    @pytest.mark.asyncio
-    async def test_create_tool_config_list_with_datamate_tool_no_rerank(self):
-        """Test that DataMateSearchTool without rerank gets None metadata."""
-        mock_tool_instance = MagicMock()
-        mock_tool_instance.class_name = "DataMateSearchTool"
-        mock_tool_instance.params = {
-            "rerank": False,
-            "rerank_model_name": "",
-        }
-
-        with patch('management.services.agent.preparation.tools.ToolConfig') as mock_tool_config, \
-                patch('management.services.agent.preparation.tools.discover_langchain_tools', return_value=[]), \
-                patch('management.services.agent.resource_resolver.search_tools_for_sub_agent') as mock_search_tools, \
-                patch('management.services.agent.preparation.tools.get_rerank_model') as mock_rerank:
-
-            mock_tool_config.return_value = mock_tool_instance
-
-            mock_search_tools.return_value = [
-                {
-                    "class_name": "DataMateSearchTool",
-                    "name": "datamate_search",
-                    "description": "DataMate knowledge search",
-                    "inputs": "string",
-                    "output_type": "string",
-                    "params": [
-                        {"name": "rerank", "default": False},
-                        {"name": "rerank_model_name", "default": ""},
-                    ],
-                    "source": "local",
-                    "usage": None
-                }
-            ]
-
-            result = await create_tool_config_list("agent_1", "tenant_1", "user_1")
-
-            # Verify rerank model was NOT fetched
-            mock_rerank.assert_not_called()
-
-            # Verify result
-            assert len(result) == 1
-            assert result[0] is mock_tool_instance
-
-    @pytest.mark.asyncio
-    async def test_create_tool_config_list_analyze_image_tool_validate_url_access(self):
-        """
-        Test that AnalyzeImageTool receives validate_url_access callback that
-        properly calls validate_urls_access with user_id.
-        """
-        mock_tool_instance = MagicMock()
-        mock_tool_instance.class_name = "AnalyzeImageTool"
-
-        with patch('management.services.agent.preparation.tools.ToolConfig') as mock_tool_config, \
-                patch('management.services.agent.preparation.tools.discover_langchain_tools', return_value=[]), \
-                patch('management.services.agent.resource_resolver.search_tools_for_sub_agent') as mock_search_tools, \
-                patch('management.services.agent.preparation.tools.get_vlm_adapter') as mock_get_vlm_model, \
-                patch('management.services.agent.preparation.tools.minio_client', new_callable=MagicMock), \
-                patch('management.services.agent.preparation.tools.validate_urls_access') as mock_validate:
-
-            mock_tool_config.return_value = mock_tool_instance
-
-            mock_search_tools.return_value = [
-                {
-                    "class_name": "AnalyzeImageTool",
-                    "name": "analyze_image",
-                    "description": "Analyze image tool",
-                    "inputs": "string",
-                    "output_type": "string",
-                    "params": [],
-                    "source": "local",
-                    "usage": None
-                }
-            ]
-            mock_get_vlm_model.return_value = "mock_vlm_model"
-
-            result = await create_tool_config_list("agent_1", "tenant_1", "user_123")
-
-            assert len(result) == 1
-            assert "validate_url_access" in result[0].metadata
-            assert callable(result[0].metadata["validate_url_access"])
-
-            # Test that the callback properly wraps validate_urls_access
-            mock_validate.reset_mock()
-            test_urls = ["s3://bucket/image.jpg"]
-            result[0].metadata["validate_url_access"](test_urls)
-            mock_validate.assert_called_once_with(test_urls, "user_123")
-
-    @pytest.mark.asyncio
-    async def test_create_tool_config_list_analyze_text_file_tool_validate_url_access(self):
-        """
-        Test that AnalyzeTextFileTool receives validate_url_access callback that
-        properly calls validate_urls_access with user_id.
-        """
-        mock_tool_instance = MagicMock()
-        mock_tool_instance.class_name = "AnalyzeTextFileTool"
-
-        with patch('management.services.agent.preparation.tools.ToolConfig') as mock_tool_config, \
-                patch('management.services.agent.preparation.tools.discover_langchain_tools', return_value=[]), \
-                patch('management.services.agent.resource_resolver.search_tools_for_sub_agent') as mock_search_tools, \
-                patch('management.services.agent.preparation.tools.get_llm_adapter') as mock_get_llm_model, \
-                patch('management.services.agent.preparation.tools.minio_client', new_callable=MagicMock), \
-                patch('management.services.agent.preparation.tools.validate_urls_access') as mock_validate:
-
-            mock_tool_config.return_value = mock_tool_instance
-
-            mock_search_tools.return_value = [
-                {
-                    "class_name": "AnalyzeTextFileTool",
-                    "name": "analyze_text_file",
-                    "description": "Analyze text file tool",
-                    "inputs": "array",
-                    "output_type": "array",
-                    "params": [],
-                    "source": "local",
-                    "usage": None
-                }
-            ]
-            mock_get_llm_model.return_value = "mock_llm_model"
-
-            result = await create_tool_config_list("agent_1", "tenant_1", "user_456")
-
-            assert len(result) == 1
-            assert "validate_url_access" in result[0].metadata
-            assert callable(result[0].metadata["validate_url_access"])
-
-            # Test that the callback properly wraps validate_urls_access
-            mock_validate.reset_mock()
-            test_urls = ["s3://bucket/document.pdf"]
-            result[0].metadata["validate_url_access"](test_urls)
-            mock_validate.assert_called_once_with(test_urls, "user_456")
 
 
 class TestCreateAgentConfig:
@@ -2304,7 +1643,7 @@ class TestCreateAgentConfig:
                     'management.services.memory.runtime_embedding': MagicMock(compute_runtime_embedding=AsyncMock()),
                 }), \
                 patch(
-                    'infrastructure.agent_run_budget.ContextManagerConfig',
+                    'nexent.core.models.agent_budget.ContextManagerConfig',
                     side_effect=lambda **kwargs: Mock(**kwargs),
                 ):
             mock_search_agent.return_value = {
@@ -2370,7 +1709,7 @@ class TestCreateAgentConfig:
         assert mocks["agent_config"].call_args.kwargs["name"] == "test_agent"
         assert mocks["agent_config"].call_args.kwargs["display_name"] == "知识助手"
         config = mocks["agent_config"].call_args.kwargs["context_manager_config"]
-        assert config.policy_layers["platform"]["processing_mode"] == "adaptive_compact"
+        assert config.policy_layers.platform["processing_mode"] == "adaptive_compact"
 
     @pytest.mark.asyncio
     async def test_create_agent_config_routes_memory_policy_through_context_items(self):
@@ -2554,35 +1893,6 @@ class TestCreateAgentConfig:
     @pytest.mark.asyncio
     async def test_create_agent_config_managed_path_includes_builtin_tools_in_context(self):
         """Managed path should describe the same builtin tools that AgentConfig exposes."""
-        builtin_tools = [
-            types.SimpleNamespace(name="run_skill_script"),
-            types.SimpleNamespace(name="read_skill_md"),
-            types.SimpleNamespace(name="read_skill_config"),
-            types.SimpleNamespace(name="download_from_s3"),
-            types.SimpleNamespace(name="upload_to_s3"),
-        ]
-        with patch(
-            'management.services.agent.preparation.compiler._get_skill_script_tools',
-            return_value=builtin_tools,
-        ):
-            mocks = await self._run_context_manager_case(
-                enable_context_manager=True,
-                template="legacy {{duty}}",
-                prepared_prompt="",
-            )
-
-        context_tools = mocks["build_components"].call_args.kwargs["tools"]
-        agent_tools = mocks["agent_config"].call_args.kwargs["tools"]
-
-        assert "run_skill_script" in context_tools
-        assert "read_skill_md" in context_tools
-        assert "read_skill_config" in context_tools
-        assert "write_skill_file" not in context_tools
-        assert set(context_tools) == {tool.name for tool in agent_tools}
-
-    @pytest.mark.asyncio
-    async def test_create_agent_config_managed_path_includes_builtin_tools_in_context(self):
-        """Managed path should describe the same builtin tools that AgentConfig exposes."""
         mock_tool_config.reset_mock()
         mock_tool_config.side_effect = None
         builtin_tools = [
@@ -2629,7 +1939,7 @@ class TestCreateAgentConfig:
         mocks["prepare_templates"].assert_not_called()
         assert mocks["agent_config"].call_args.kwargs["context_items"] is components
         config = mocks["agent_config"].call_args.kwargs["context_manager_config"]
-        assert config.policy_layers["platform"]["processing_mode"] == "passthrough"
+        assert config.policy_layers.platform["processing_mode"] == "passthrough"
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize("protocol_repair", [False, True])
@@ -3592,7 +2902,7 @@ class TestCreateAgentConfig:
                 'management.services.agent.preparation.compiler.build_memory_context'
             ) as mock_build_memory,
             patch(
-                'management.services.agent.preparation.resources.ElasticSearchService'
+                'management.services.agent.preparation.resources.SummaryMetadata'
             ) as mock_es_service,
             patch(
                 'management.services.agent.preparation.resources.logger'
@@ -3609,9 +2919,6 @@ class TestCreateAgentConfig:
             patch(
                 'management.services.agent.preparation.compiler._get_skill_script_tools'
             ) as mock_get_skill_tools,
-            patch(
-                'management.services.agent.preparation.tools.get_knowledge_name_map_by_index_names'
-            ) as mock_get_knowledge_name_map,
         ):
             mock_search_agent.return_value = {
                 "name": "test_agent",
@@ -3661,10 +2968,9 @@ class TestCreateAgentConfig:
             mock_get_skills.return_value = []
             mock_get_skill_tools.return_value = []
             # Mock knowledge_name_map to return index_name as fallback
-            mock_get_knowledge_name_map.return_value = {"idx_a": "idx_a", "idx_b": "idx_b"}
 
             mock_es_instance = Mock()
-            mock_es_instance.get_summary.side_effect = [
+            mock_es_instance.read.side_effect = [
                 {"summary": "AAA"},
                 Exception("boom"),
             ]
@@ -3683,9 +2989,9 @@ class TestCreateAgentConfig:
                 },
             )
 
-            assert mock_es_instance.get_summary.call_args_list == [
-                ((), {"index_name": "idx_a"}),
-                ((), {"index_name": "idx_b"}),
+            assert mock_es_instance.read.call_args_list == [
+                (("idx_a", unittest.mock.ANY), {"context": unittest.mock.ANY}),
+                (("idx_b", unittest.mock.ANY), {"context": unittest.mock.ANY}),
             ]
             mock_logger.warning.assert_called_once()
             assert "idx_b" in mock_logger.warning.call_args[0][0]
@@ -3699,7 +3005,7 @@ class TestCreateAgentConfig:
             ]["local_display_names"] == ["selected resources"]
 
             # Ensure only the first KnowledgeBaseSearchTool is processed.
-            assert "idx_c" not in str(mock_es_instance.get_summary.call_args_list)
+            assert "idx_c" not in str(mock_es_instance.read.call_args_list)
 
     def test_scoped_summary_uses_only_effective_tool_indices(self):
         """Scoped runs build routing summaries from the final tool whitelist."""
@@ -3715,23 +3021,23 @@ class TestCreateAgentConfig:
         )
 
         with patch(
-            'management.services.agent.preparation.resources.ElasticSearchService'
+            'management.services.agent.preparation.resources.SummaryMetadata'
         ) as mock_es_service:
-            mock_es_service.return_value.get_summary.return_value = {
+            mock_es_service.return_value.read.return_value = {
                 "summary": "Selected summary"
             }
             summaries, no_indexes = (
                 resource_preparation._build_effective_knowledge_base_summary(
-                    [kb_tool],
-                    include_empty_message=False,
+                    [kb_tool], Mock(),
+                    context=Mock(), include_empty_message=False,
                 )
             )
 
         assert summaries == [{"index_name": "selected-index", "display_name": "Selected Knowledge Base",
                               "summary": "Selected summary"}]
         assert no_indexes is False
-        mock_es_service.return_value.get_summary.assert_called_once_with(
-            index_name="selected-index"
+        mock_es_service.return_value.read.assert_called_once_with(
+            "selected-index", unittest.mock.ANY, context=unittest.mock.ANY
         )
 
     def test_scoped_summary_excludes_configured_but_denied_indices(self):
@@ -3749,23 +3055,23 @@ class TestCreateAgentConfig:
         )
 
         with patch(
-            'management.services.agent.preparation.resources.ElasticSearchService'
+            'management.services.agent.preparation.resources.SummaryMetadata'
         ) as mock_es_service:
-            mock_es_service.return_value.get_summary.return_value = {
+            mock_es_service.return_value.read.return_value = {
                 "summary": "Allowed summary"
             }
             summaries, no_indexes = (
                 resource_preparation._build_effective_knowledge_base_summary(
-                    [kb_tool],
-                    include_empty_message=False,
+                    [kb_tool], Mock(),
+                    context=Mock(), include_empty_message=False,
                 )
             )
 
         assert summaries == [{"index_name": "allowed-index", "display_name": "Allowed Knowledge Base",
                               "summary": "Allowed summary"}]
         assert no_indexes is False
-        mock_es_service.return_value.get_summary.assert_called_once_with(
-            index_name="allowed-index"
+        mock_es_service.return_value.read.assert_called_once_with(
+            "allowed-index", unittest.mock.ANY, context=unittest.mock.ANY
         )
 
     def test_scoped_empty_summary_does_not_restore_agent_defaults(self):
@@ -3777,12 +3083,12 @@ class TestCreateAgentConfig:
         )
 
         with patch(
-            'management.services.agent.preparation.resources.ElasticSearchService'
+            'management.services.agent.preparation.resources.SummaryMetadata'
         ) as mock_es_service:
             summaries, no_indexes = (
                 resource_preparation._build_effective_knowledge_base_summary(
-                    [kb_tool],
-                    include_empty_message=False,
+                    [kb_tool], Mock(),
+                    context=Mock(), include_empty_message=False,
                 )
             )
 
@@ -3818,7 +3124,7 @@ class TestCreateAgentConfig:
                 'management.services.agent.preparation.compiler.build_memory_context'
             ) as mock_build_memory,
             patch(
-                'management.services.agent.preparation.resources.ElasticSearchService'
+                'management.services.agent.preparation.resources.SummaryMetadata'
             ) as mock_es_service,
             patch(
                 'management.services.agent.preparation.inputs.prepare_prompt_templates'
@@ -3832,9 +3138,6 @@ class TestCreateAgentConfig:
             patch(
                 'management.services.agent.preparation.compiler._get_skill_script_tools'
             ) as mock_get_skill_tools,
-            patch(
-                'management.services.agent.preparation.tools.get_knowledge_name_map_by_index_names'
-            ) as mock_get_knowledge_name_map,
         ):
             mock_search_agent.return_value = {
                 "name": "test_agent",
@@ -3875,10 +3178,9 @@ class TestCreateAgentConfig:
             mock_get_skills.return_value = []
             mock_get_skill_tools.return_value = []
             # This should NOT be called when tool.metadata has index_name_to_display_map
-            mock_get_knowledge_name_map.return_value = {"idx1": "idx1", "idx2": "idx2"}
 
             mock_es_instance = Mock()
-            mock_es_instance.get_summary.side_effect = [
+            mock_es_instance.read.side_effect = [
                 {"summary": "Summary 1"},
                 {"summary": "Summary 2"},
             ]
@@ -3887,11 +3189,9 @@ class TestCreateAgentConfig:
             await create_agent_config("agent_1", "tenant_1", "user_1", "zh", "test query")
 
             # Verify ElasticSearchService was called for both indices
-            assert mock_es_instance.get_summary.call_count == 2
+            assert mock_es_instance.read.call_count == 2
 
-            # Verify get_knowledge_name_map_by_index_names was NOT called
             # because we're using the mapping from tool.metadata
-            mock_get_knowledge_name_map.assert_not_called()
 
             # Verify the SDK context component uses display names from metadata.
             mock_prepare_templates.assert_not_called()
@@ -3928,7 +3228,7 @@ class TestCreateAgentConfig:
                 'management.services.agent.preparation.compiler.build_memory_context'
             ) as mock_build_memory,
             patch(
-                'management.services.agent.preparation.resources.ElasticSearchService'
+                'management.services.agent.preparation.resources.SummaryMetadata'
             ) as mock_es_service,
             patch(
                 'management.services.agent.preparation.inputs.prepare_prompt_templates'
@@ -3942,9 +3242,6 @@ class TestCreateAgentConfig:
             patch(
                 'management.services.agent.preparation.compiler._get_skill_script_tools'
             ) as mock_get_skill_tools,
-            patch(
-                'management.services.agent.preparation.tools.get_knowledge_name_map_by_index_names'
-            ) as mock_get_knowledge_name_map,
         ):
             mock_search_agent.return_value = {
                 "name": "test_agent",
@@ -3977,10 +3274,9 @@ class TestCreateAgentConfig:
             mock_get_model_by_id.return_value = {"display_name": "test_model"}
             mock_get_skills.return_value = []
             mock_get_skill_tools.return_value = []
-            mock_get_knowledge_name_map.return_value = {}
 
             mock_es_instance = Mock()
-            mock_es_instance.get_summary.side_effect = [
+            mock_es_instance.read.side_effect = [
                 {"summary": "Summary 1"},
                 {"summary": "Summary 2"},
             ]
@@ -4021,7 +3317,7 @@ class TestCreateAgentConfig:
                 'management.services.agent.preparation.compiler.build_memory_context'
             ) as mock_build_memory,
             patch(
-                'management.services.agent.preparation.resources.ElasticSearchService'
+                'management.services.agent.preparation.resources.SummaryMetadata'
             ) as mock_es_service,
             patch(
                 'management.services.agent.preparation.inputs.prepare_prompt_templates'
@@ -4154,7 +3450,7 @@ class TestCreateAgentConfig:
                 assert last_tool.source == "local"
 
 class TestCreateModelConfigList:
-    """Tests for the create_model_config_list function"""
+    """Tests for the load_agent_model_catalog function"""
 
     def test_reasoning_helpers_filter_model_fields_and_resolve_effort(self):
         from nexent.core.model_service.compatibility import legacy_config as module
@@ -4220,14 +3516,12 @@ class TestCreateModelConfigList:
     def test_reasoning_capability_resolver_delegates_to_catalog(self):
         module = model_bindings
         capability = {"status": "supported", "levels": ["low"], "default": "low"}
-        loader = types.ModuleType("configs.model_catalog_loader")
+        loader = types.ModuleType("contracts.model.catalog")
         resolver = MagicMock(return_value=capability)
         loader.resolve_reasoning_capability = resolver
-        configs = types.ModuleType("configs")
-        configs.__path__ = []
         with patch.dict(
             sys.modules,
-            {"configs": configs, "configs.model_catalog_loader": loader},
+            {"contracts.model.catalog": loader},
         ):
             assert module._resolve_reasoning_capability(
                 "openai/o3", "https://api.openai.com/v1", "openai"
@@ -4239,16 +3533,15 @@ class TestCreateModelConfigList:
         )
 
     @pytest.mark.asyncio
-    async def test_create_model_config_list(self, monkeypatch):
+    async def test_load_agent_model_catalog(self, monkeypatch):
         """Test case for model configuration list creation"""
-        # Reset mock call count before test
         mock_model_config.reset_mock()
-        monkeypatch.setattr("infrastructure.agent_model_config.ModelConfig", mock_model_config)
+        monkeypatch.setattr("tools.snapshot.model_bindings.ModelConfig", mock_model_config)
 
-        with patch('infrastructure.agent_model_catalog.get_model_records') as mock_get_records, \
-                patch('infrastructure.agent_model_catalog.get_bound_model') as mock_manager, \
-                patch('infrastructure.agent_model_catalog.get_model_name_from_config') as mock_get_model_name, \
-                patch('infrastructure.agent_model_config.add_repo_to_name') as mock_add_repo:
+        with patch('tools.snapshot.model_bindings.get_model_records') as mock_get_records, \
+                patch('tools.snapshot.model_bindings.get_bound_model') as mock_manager, \
+                patch('tools.snapshot.model_bindings.get_model_name_from_config') as mock_get_model_name, \
+                patch('tools.snapshot.model_bindings.add_repo_to_name') as mock_add_repo:
 
             # Mock database records
             mock_get_records.return_value = [
@@ -4279,7 +3572,7 @@ class TestCreateModelConfigList:
             mock_add_repo.side_effect = ["openai/gpt-4", "anthropic/claude-3"]
             mock_get_model_name.return_value = "main_model_name"
 
-            result = await create_model_config_list("tenant_1")
+            result = load_agent_model_catalog("tenant_1")
 
             # Should have 4 models: 2 from database + 2 default (main_model, sub_model)
             assert len(result) == 4
@@ -4322,15 +3615,15 @@ class TestCreateModelConfigList:
             assert calls[3][1]['url'] == "http://main.url"
 
     @pytest.mark.asyncio
-    async def test_create_model_config_list_includes_reasoning_metadata(self, monkeypatch):
+    async def test_load_agent_model_catalog_includes_reasoning_metadata(self, monkeypatch):
         mock_model_config.reset_mock()
-        monkeypatch.setattr("infrastructure.agent_model_config.ModelConfig", mock_model_config)
+        monkeypatch.setattr("tools.snapshot.model_bindings.ModelConfig", mock_model_config)
         capability = {"status": "supported", "levels": ["low", "high"], "default": "high"}
-        with patch('infrastructure.agent_model_catalog.get_model_records') as records, \
-                patch('infrastructure.agent_model_catalog.get_bound_model') as manager, \
-                patch('infrastructure.agent_model_config.get_model_name_from_config', return_value="default"), \
-                patch('infrastructure.agent_model_config.add_repo_to_name', return_value="openai/o3"), \
-                patch('infrastructure.agent_model_config._resolve_reasoning_capability', return_value=capability):
+        with patch('tools.snapshot.model_bindings.get_model_records') as records, \
+                patch('tools.snapshot.model_bindings.get_bound_model') as manager, \
+                patch('tools.snapshot.model_bindings.get_model_name_from_config', return_value="default"), \
+                patch('tools.snapshot.model_bindings.add_repo_to_name', return_value="openai/o3"), \
+                patch('tools.snapshot.model_bindings._resolve_reasoning_capability', return_value=capability):
             records.return_value = [{
                 "display_name": "O3",
                 "api_key": "key",
@@ -4346,7 +3639,7 @@ class TestCreateModelConfigList:
                 "base_url": "https://api.openai.com/v1",
             }
 
-            await create_model_config_list("tenant-1")
+            load_agent_model_catalog("tenant-1")
 
         first_call = mock_model_config.call_args_list[0].kwargs
         assert first_call["enable_thinking"] is True
@@ -4354,14 +3647,14 @@ class TestCreateModelConfigList:
         assert first_call["reasoning_capability"] == capability
 
     @pytest.mark.asyncio
-    async def test_create_model_config_list_empty_database(self):
+    async def test_load_agent_model_catalog_empty_database(self, monkeypatch):
         """Test case when database returns no records"""
-        # Reset mock call count before test
         mock_model_config.reset_mock()
+        monkeypatch.setattr("tools.snapshot.model_bindings.ModelConfig", mock_model_config)
 
-        with patch('infrastructure.agent_model_catalog.get_model_records') as mock_get_records, \
-                patch('infrastructure.agent_model_catalog.get_bound_model') as mock_manager, \
-                patch('infrastructure.agent_model_config.get_model_name_from_config') as mock_get_model_name:
+        with patch('tools.snapshot.model_bindings.get_model_records') as mock_get_records, \
+                patch('tools.snapshot.model_bindings.get_bound_model') as mock_manager, \
+                patch('tools.snapshot.model_bindings.get_model_name_from_config') as mock_get_model_name:
 
             # Mock empty database records
             mock_get_records.return_value = []
@@ -4375,7 +3668,7 @@ class TestCreateModelConfigList:
 
             mock_get_model_name.return_value = "main_model_name"
 
-            result = await create_model_config_list("tenant_1")
+            result = load_agent_model_catalog("tenant_1")
 
             # Should have 2 models: only default models (main_model, sub_model)
             assert len(result) == 2
@@ -4389,14 +3682,14 @@ class TestCreateModelConfigList:
             assert calls[1][1]['cite_name'] == "sub_model"
 
     @pytest.mark.asyncio
-    async def test_create_model_config_list_no_model_name_in_config(self):
+    async def test_load_agent_model_catalog_no_model_name_in_config(self, monkeypatch):
         """Test case when tenant config has no model_name"""
-        # Reset mock call count before test
         mock_model_config.reset_mock()
+        monkeypatch.setattr("tools.snapshot.model_bindings.ModelConfig", mock_model_config)
 
-        with patch('infrastructure.agent_model_catalog.get_model_records') as mock_get_records, \
-                patch('infrastructure.agent_model_catalog.get_bound_model') as mock_manager, \
-                patch('infrastructure.agent_model_config.get_model_name_from_config') as mock_get_model_name:
+        with patch('tools.snapshot.model_bindings.get_model_records') as mock_get_records, \
+                patch('tools.snapshot.model_bindings.get_bound_model') as mock_manager, \
+                patch('tools.snapshot.model_bindings.get_model_name_from_config') as mock_get_model_name:
 
             # Mock empty database records
             mock_get_records.return_value = []
@@ -4408,7 +3701,7 @@ class TestCreateModelConfigList:
                 # No model_name field
             }
 
-            result = await create_model_config_list("tenant_1")
+            result = load_agent_model_catalog("tenant_1")
 
             # Should have 2 models: only default models (main_model, sub_model)
             assert len(result) == 2
@@ -4525,19 +3818,19 @@ class TestFilterMcpServersAndTools:
 class TestCreateAgentRunInfo:
     @pytest.fixture
     def compiler(self, monkeypatch):
-        from management.services.agent.preparation import evaluation_snapshot
+        from tools.snapshot import compiler as agent_snapshot
 
         config = types.SimpleNamespace(model_name="llm", agent_core="smolagents", worker_agents=[])
         compile_agent = AsyncMock(return_value=config)
-        catalog = AsyncMock(return_value=[])
+        catalog = Mock(return_value=[])
         read_version = Mock(return_value=3)
         export = Mock()
         monkeypatch.setattr(run_preparation, "create_agent_config", compile_agent)
-        monkeypatch.setattr(run_preparation, "create_model_config_list", catalog)
+        monkeypatch.setattr(run_preparation, "load_agent_model_catalog", catalog)
         monkeypatch.setattr(run_preparation, "_ensure_agent_reasoning_snapshot", Mock())
         monkeypatch.setattr(run_preparation, "query_current_version_no", read_version)
         monkeypatch.setattr(run_preparation, "search_agent_info_by_agent_id", Mock(return_value={}))
-        monkeypatch.setattr(evaluation_snapshot, "compile_snapshot", export)
+        monkeypatch.setattr(agent_snapshot, "compile_snapshot", export)
         return types.SimpleNamespace(config=config, compile_agent=compile_agent, catalog=catalog,
                                      read_version=read_version, export=export)
 
@@ -4606,8 +3899,8 @@ class TestCreateAgentRunInfo:
     async def test_prepared_root_reasoning_does_not_change_shared_model(
         self, compiler, settings, effort, budget, expected,
     ):
-        from contracts.agentos import TurnModelGeneration
-        from infrastructure.agent_model_overrides import apply_turn_model_generation
+        from agentos.protocol import TurnModelGeneration
+        from tools.snapshot.generation import apply_turn_model_generation
 
         control = ({"type": "budget_tokens", "min": 100, "max": 8192} if budget else
                    {"type": "effort", "values": ["low", "high"]})
@@ -5009,9 +4302,9 @@ class TestAdditionalAgentInfoCoverage:
 
     def test_resolve_input_budget_rejects_unknown_capacity_without_fixed_fallback(self):
         model_budget._CAPACITY_WARNING_EMITTED.clear()
-        with patch('infrastructure.agent_run_budget.resolve_capacity',
+        with patch('nexent.core.models.agent_budget.resolve_capacity',
                    side_effect=MockProviderCapabilityUnknown("unknown provider")), \
-                patch('infrastructure.agent_run_budget.logger') as mock_logger:
+                patch('nexent.core.models.agent_budget.logger') as mock_logger:
             with pytest.raises(MockProviderCapabilityUnknown):
                 _resolve_input_budget({"model_id": 7, "model_name": "unknown"})
         mock_logger.warning.assert_called_once()
@@ -5021,28 +4314,22 @@ class TestAdditionalAgentInfoCoverage:
         calculator = MagicMock()
         calculator.calculate_context_budget.side_effect = MockUncertaintyReserveBasisUnknown("missing context")
         with patch(
-            'infrastructure.agent_run_budget.ContextBudgetCalculator',
+            'nexent.core.models.agent_budget.ContextBudgetCalculator',
             return_value=calculator,
         ):
             with pytest.raises(MockUncertaintyReserveBasisUnknown, match="missing context"):
                 _resolve_context_budget(
-                    capacity_snapshot=capacity,
-                    tenant_id="tenant-1",
-                    agent_requested_output_tokens=None,
-                    request_requested_output_tokens=512,
+                    capacity_snapshot=capacity, tenant_id="tenant-1",
+                    read_reserve_policy=lambda _: None,
                 )
 
     def test_inject_plan_tools_adds_tools_once(self):
         tools = []
         mock_tool_config.reset_mock()
-        first_tool = MagicMock()
-        first_tool.name = "create_plan"
-        second_tool = MagicMock()
-        second_tool.name = "update_plan_step"
-        mock_tool_config.side_effect = [first_tool, second_tool]
+        mock_tool_config.side_effect = lambda **values: types.SimpleNamespace(**{"usage": None, "origin_name": None, **values})
 
         try:
-            with patch("infrastructure.agent_tool_config.ToolConfig", mock_tool_config):
+            with patch("nexent.core.agents.orchestration.builtin_tools.ToolConfig", mock_tool_config):
                 tool_preparation._inject_plan_tools(tools, True)
                 tool_preparation._inject_plan_tools(tools, True)
         finally:
@@ -5057,45 +4344,53 @@ class TestAdditionalAgentInfoCoverage:
         mock_tool_config.reset_mock()
         first_tool = MagicMock(name="create_plan")
         first_tool.name = "create_plan"
-        second_tool = MagicMock(name="update_plan_step")
-        second_tool.name = "update_plan_step"
+        first_tool.class_name = "CreatePlanTool"
+        first_tool.source = "mcp"
+        first_tool.usage = first_tool.origin_name = None
+        second_tool = MagicMock(name="update_plan")
+        second_tool.name = "update_plan"
+        second_tool.class_name = "UpdatePlanTool"
+        second_tool.source = "mcp"
+        second_tool.usage = second_tool.origin_name = None
         mock_tool_config.side_effect = [first_tool, second_tool]
 
         try:
-            with patch("infrastructure.agent_tool_config.ToolConfig", mock_tool_config):
+            with patch("nexent.core.agents.orchestration.builtin_tools.ToolConfig", mock_tool_config):
                 tool_preparation._inject_plan_tools(tools, False)
                 assert tools == []
                 assert mock_tool_config.call_count == 0
 
                 tool_preparation._inject_plan_tools(tools, True)
+                tool_preparation._inject_plan_tools(tools, True)
+                assert mock_tool_config.call_count == 2
         finally:
             mock_tool_config.side_effect = None
 
-        assert [tool.name for tool in tools] == ["create_plan", "update_plan_step"]
+        assert [tool.name for tool in tools] == ["create_plan", "update_plan"]
 
     def test_resolve_runtime_tool_records_rejects_missing_or_unavailable_dependency(self):
         common_patches = (
             patch(
-                'management.services.agent.resource_resolver.search_tools_for_sub_agent',
+                'management.services.agent.preparation.resource_resolver.search_tools_for_sub_agent',
                 return_value=[],
             ),
             patch(
-                'management.services.agent.resource_resolver.skill_db.search_skills_for_agent',
+                'management.services.agent.preparation.resource_resolver.skill_db.search_skills_for_agent',
                 return_value=[{"skill_id": 1, "config_values": {}}],
             ),
             patch(
-                'management.services.agent.resource_resolver.skill_db.get_skill_by_id',
+                'management.services.agent.preparation.resource_resolver.skill_db.get_skill_by_id',
                 return_value={"name": "skill", "tool_ids": [5]},
             ),
         )
         with common_patches[0], common_patches[1], common_patches[2], patch(
-            'management.services.agent.resource_resolver.query_tools_by_ids', return_value=[]
+            'management.services.agent.preparation.resource_resolver.query_tools_by_ids', return_value=[]
         ):
             with pytest.raises(ValidationError, match="missing tools"):
                 _resolve_runtime_tool_records(1, "tenant-1")
 
         with common_patches[0], common_patches[1], common_patches[2], patch(
-            'management.services.agent.resource_resolver.query_tools_by_ids',
+            'management.services.agent.preparation.resource_resolver.query_tools_by_ids',
             return_value=[{"tool_id": 5, "name": "required", "is_available": False}],
         ):
             with pytest.raises(ValidationError, match="unavailable tool"):
@@ -5236,7 +4531,7 @@ class TestBuildExternalAgentConfig:
         }
         agent_url = "http://external.com/a2a"
 
-        with patch('infrastructure.a2a_execution.ExternalA2AAgentConfig') as MockConfig:
+        with patch('tools.snapshot.a2a.ExternalA2AAgentConfig') as MockConfig:
             result = _build_external_agent_config(agent, agent_url)
 
             MockConfig.assert_called_once_with(
@@ -5262,7 +4557,7 @@ class TestBuildExternalAgentConfig:
         }
         agent_url = "http://default.com/agent"
 
-        with patch('infrastructure.a2a_execution.ExternalA2AAgentConfig') as MockConfig:
+        with patch('tools.snapshot.a2a.ExternalA2AAgentConfig') as MockConfig:
             result = _build_external_agent_config(agent, agent_url)
 
             MockConfig.assert_called_once_with(
@@ -5291,7 +4586,7 @@ class TestBuildExternalAgentConfig:
         }
         agent_url = "http://raw.com"
 
-        with patch('infrastructure.a2a_execution.ExternalA2AAgentConfig') as MockConfig:
+        with patch('tools.snapshot.a2a.ExternalA2AAgentConfig') as MockConfig:
             result = _build_external_agent_config(agent, agent_url)
 
             call_kwargs = MockConfig.call_args[1]
@@ -5302,7 +4597,7 @@ class TestBuildExternalAgentConfig:
 
 @pytest.mark.parametrize("value", [True, False])
 def test_build_external_config_preserves_ssl_preference(value):
-    with patch('infrastructure.a2a_execution.ExternalA2AAgentConfig') as config:
+    with patch('tools.snapshot.a2a.ExternalA2AAgentConfig') as config:
         _build_external_agent_config({"external_agent_id": 1, "ssl_verify": value}, "https://peer")
         assert config.call_args.kwargs["ssl_verify"] is value
 
@@ -5425,532 +4720,6 @@ class TestGetExternalA2AAgents:
                 mock_logger.error.assert_called_once()
                 assert "Get external A2A agents failed" in mock_logger.error.call_args[0][0]
                 assert "Database error" in mock_logger.error.call_args[0][0]
-
-
-class TestCreateToolConfigListWithDisplayNameMap:
-    """Tests for create_tool_config_list with display_name_to_index_map functionality"""
-
-    @pytest.fixture(autouse=True)
-    def mock_filter_accessible_indices(self):
-        """Pass-through mock for filter_accessible_indices for all tests in this class."""
-        with patch('management.services.agent.preparation.tools.ElasticSearchService.filter_accessible_indices',
-                   side_effect=lambda index_names, **kwargs: index_names):
-            yield
-
-    @pytest.mark.asyncio
-    async def test_knowledge_base_with_display_name_to_index_map(self):
-        """Test that KnowledgeBaseSearchTool gets correct display_name_to_index_map from index_names"""
-        mock_tool_instance = MagicMock()
-        mock_tool_instance.class_name = "KnowledgeBaseSearchTool"
-        mock_tool_instance.params = {
-            "index_names": ["idx1", "idx2"],
-            "rerank": False,
-        }
-
-        with patch('management.services.agent.preparation.tools.ToolConfig') as mock_tool_config, \
-                patch('management.services.agent.preparation.tools.discover_langchain_tools', return_value=[]), \
-                patch('management.services.agent.resource_resolver.search_tools_for_sub_agent') as mock_search_tools, \
-                patch('management.services.agent.preparation.tools.get_vector_db_core') as mock_get_vector_db_core, \
-                patch('management.services.agent.preparation.tools.get_embedding_model_by_index_name') as mock_embedding, \
-                patch('management.services.agent.preparation.tools.get_rerank_model') as mock_rerank, \
-                patch('management.services.agent.preparation.tools.get_knowledge_name_map_by_index_names') as mock_get_knowledge_map:
-
-            mock_tool_config.return_value = mock_tool_instance
-
-            mock_search_tools.return_value = [
-                {
-                    "class_name": "KnowledgeBaseSearchTool",
-                    "name": "knowledge_search",
-                    "description": "Knowledge search tool",
-                    "inputs": "string",
-                    "output_type": "string",
-                    "params": [
-                        {"name": "index_names", "default": ["idx1", "idx2"]},
-                        {"name": "rerank", "default": False},
-                    ],
-                    "source": "local",
-                    "usage": None
-                }
-            ]
-            mock_get_vector_db_core.return_value = "vdb_core_instance"
-            mock_embedding.return_value = ("embedding_instance", 123, {"status": "ok"})
-            mock_rerank.return_value = None
-            # Mock the knowledge name map: index_name -> knowledge_name (display_name)
-            mock_get_knowledge_map.return_value = {
-                "idx1": "Knowledge Base 1",
-                "idx2": "Knowledge Base 2"
-            }
-
-            result = await create_tool_config_list("agent_1", "tenant_1", "user_1")
-
-            assert len(result) == 1
-            # Verify get_knowledge_name_map_by_index_names was called
-            mock_get_knowledge_map.assert_called_once_with(
-                ["idx1", "idx2"],
-                tenant_id="tenant_1",
-            )
-            # Verify display_name_to_index_map contains reversed mapping
-            assert result[0].metadata["display_name_to_index_map"] == {
-                "Knowledge Base 1": "idx1",
-                "Knowledge Base 2": "idx2"
-            }
-
-    @pytest.mark.asyncio
-    async def test_knowledge_base_with_partial_name_mapping(self):
-        """Test that KnowledgeBaseSearchTool handles partial name mapping correctly"""
-        mock_tool_instance = MagicMock()
-        mock_tool_instance.class_name = "KnowledgeBaseSearchTool"
-
-        with patch('management.services.agent.preparation.tools.ToolConfig') as mock_tool_config, \
-                patch('management.services.agent.preparation.tools.discover_langchain_tools', return_value=[]), \
-                patch('management.services.agent.resource_resolver.search_tools_for_sub_agent') as mock_search_tools, \
-                patch('management.services.agent.preparation.tools.get_vector_db_core') as mock_get_vector_db_core, \
-                patch('management.services.agent.preparation.tools.get_embedding_model_by_index_name') as mock_embedding, \
-                patch('management.services.agent.preparation.tools.get_rerank_model') as mock_rerank, \
-                patch('management.services.agent.preparation.tools.get_knowledge_name_map_by_index_names') as mock_get_knowledge_map:
-
-            mock_tool_config.return_value = mock_tool_instance
-
-            mock_search_tools.return_value = [
-                {
-                    "class_name": "KnowledgeBaseSearchTool",
-                    "name": "knowledge_search",
-                    "description": "Knowledge search tool",
-                    "inputs": "string",
-                    "output_type": "string",
-                    "params": [
-                        {"name": "index_names", "default": ["idx1", "idx2", "idx3"]},
-                        {"name": "rerank", "default": False},
-                    ],
-                    "source": "local",
-                    "usage": None
-                }
-            ]
-            mock_get_vector_db_core.return_value = "vdb_core_instance"
-            mock_embedding.return_value = ("embedding_instance", 123, {"status": "ok"})
-            mock_rerank.return_value = None
-            # Only idx1 is found in database, idx2 and idx3 are not found
-            mock_get_knowledge_map.return_value = {
-                "idx1": "Knowledge Base 1"
-            }
-
-            result = await create_tool_config_list("agent_1", "tenant_1", "user_1")
-
-            # display_name_to_index_map should only contain the found mappings
-            # Unfound indices will use index_name as fallback (which is not in get_knowledge_name_map result)
-            assert "Knowledge Base 1" in result[0].metadata["display_name_to_index_map"]
-            assert "idx3" not in result[0].metadata["display_name_to_index_map"]
-
-    @pytest.mark.asyncio
-    async def test_knowledge_base_with_index_name_to_display_map(self):
-        """Test that KnowledgeBaseSearchTool gets correct index_name_to_display_map from index_names.
-
-        This test verifies the reverse mapping (index_name -> display_name) that was added
-        to avoid redundant database queries when building knowledge_base_summary.
-        """
-        mock_tool_instance = MagicMock()
-        mock_tool_instance.class_name = "KnowledgeBaseSearchTool"
-
-        with patch('management.services.agent.preparation.tools.ToolConfig') as mock_tool_config, \
-                patch('management.services.agent.preparation.tools.discover_langchain_tools', return_value=[]), \
-                patch('management.services.agent.resource_resolver.search_tools_for_sub_agent') as mock_search_tools, \
-                patch('management.services.agent.preparation.tools.get_vector_db_core') as mock_get_vector_db_core, \
-                patch('management.services.agent.preparation.tools.get_embedding_model_by_index_name') as mock_embedding, \
-                patch('management.services.agent.preparation.tools.get_rerank_model') as mock_rerank, \
-                patch('management.services.agent.preparation.tools.get_knowledge_name_map_by_index_names') as mock_get_knowledge_map:
-
-            mock_tool_config.return_value = mock_tool_instance
-
-            mock_search_tools.return_value = [
-                {
-                    "class_name": "KnowledgeBaseSearchTool",
-                    "name": "knowledge_search",
-                    "description": "Knowledge search tool",
-                    "inputs": "string",
-                    "output_type": "string",
-                    "params": [
-                        {"name": "index_names", "default": ["idx1", "idx2"]},
-                        {"name": "rerank", "default": False},
-                    ],
-                    "source": "local",
-                    "usage": None
-                }
-            ]
-            mock_get_vector_db_core.return_value = "vdb_core_instance"
-            mock_embedding.return_value = ("embedding_instance", 123, {"status": "ok"})
-            mock_rerank.return_value = None
-            # Mock the knowledge name map: index_name -> knowledge_name (display_name)
-            mock_get_knowledge_map.return_value = {
-                "idx1": "Knowledge Base 1",
-                "idx2": "Knowledge Base 2"
-            }
-
-            result = await create_tool_config_list("agent_1", "tenant_1", "user_1")
-
-            assert len(result) == 1
-            # Verify display_name_to_index_map (original mapping)
-            assert result[0].metadata["display_name_to_index_map"] == {
-                "Knowledge Base 1": "idx1",
-                "Knowledge Base 2": "idx2"
-            }
-            # Verify index_name_to_display_map (new reverse mapping)
-            assert result[0].metadata["index_name_to_display_map"] == {
-                "idx1": "Knowledge Base 1",
-                "idx2": "Knowledge Base 2"
-            }
-            # Both maps should be present
-            assert "display_name_to_index_map" in result[0].metadata
-            assert "index_name_to_display_map" in result[0].metadata
-
-    @pytest.mark.asyncio
-    async def test_knowledge_base_with_partial_index_name_mapping(self):
-        """Test that KnowledgeBaseSearchTool handles partial index_name_to_display_map correctly.
-
-        When some index_names are not found in the database, they should not be
-        added to the index_name_to_display_map.
-        """
-        mock_tool_instance = MagicMock()
-        mock_tool_instance.class_name = "KnowledgeBaseSearchTool"
-
-        with patch('management.services.agent.preparation.tools.ToolConfig') as mock_tool_config, \
-                patch('management.services.agent.preparation.tools.discover_langchain_tools', return_value=[]), \
-                patch('management.services.agent.resource_resolver.search_tools_for_sub_agent') as mock_search_tools, \
-                patch('management.services.agent.preparation.tools.get_vector_db_core') as mock_get_vector_db_core, \
-                patch('management.services.agent.preparation.tools.get_embedding_model_by_index_name') as mock_embedding, \
-                patch('management.services.agent.preparation.tools.get_rerank_model') as mock_rerank, \
-                patch('management.services.agent.preparation.tools.get_knowledge_name_map_by_index_names') as mock_get_knowledge_map:
-
-            mock_tool_config.return_value = mock_tool_instance
-
-            mock_search_tools.return_value = [
-                {
-                    "class_name": "KnowledgeBaseSearchTool",
-                    "name": "knowledge_search",
-                    "description": "Knowledge search tool",
-                    "inputs": "string",
-                    "output_type": "string",
-                    "params": [
-                        {"name": "index_names", "default": ["idx1", "idx2", "idx3"]},
-                        {"name": "rerank", "default": False},
-                    ],
-                    "source": "local",
-                    "usage": None
-                }
-            ]
-            mock_get_vector_db_core.return_value = "vdb_core_instance"
-            mock_embedding.return_value = ("embedding_instance", 123, {"status": "ok"})
-            mock_rerank.return_value = None
-            # Only idx1 and idx2 are found, idx3 is not in the database
-            mock_get_knowledge_map.return_value = {
-                "idx1": "Knowledge Base 1",
-                "idx2": "Knowledge Base 2"
-            }
-
-            result = await create_tool_config_list("agent_1", "tenant_1", "user_1")
-
-            # Verify both mappings contain only found entries
-            assert "idx1" in result[0].metadata["index_name_to_display_map"]
-            assert "idx2" in result[0].metadata["index_name_to_display_map"]
-            # idx3 was not found, so it should not be in the map
-            assert "idx3" not in result[0].metadata["index_name_to_display_map"]
-
-            # Verify reverse mapping also contains only found entries
-            assert "Knowledge Base 1" in result[0].metadata["display_name_to_index_map"]
-            assert "Knowledge Base 2" in result[0].metadata["display_name_to_index_map"]
-            assert "idx3" not in result[0].metadata["display_name_to_index_map"]
-
-    @pytest.mark.asyncio
-    async def test_knowledge_base_empty_index_names_keeps_tool(self):
-        """Test that tool is kept when index_names is empty for KnowledgeBaseSearchTool.
-
-        After the permission-control change, an empty index_names list (whether from permission
-        filtering or not configured) causes the tool to be kept with empty index_names rather
-        than being skipped. The SDK forward() will return a clear "no accessible knowledge base"
-        message, allowing the LLM to explain the situation to the user instead of entering a
-        retry loop against a non-existent tool.
-        """
-        mock_tool_instance = MagicMock()
-        mock_tool_instance.class_name = "KnowledgeBaseSearchTool"
-        mock_tool_instance.params = {
-            "index_names": [],
-            "rerank": False,
-        }
-
-        with patch('management.services.agent.preparation.tools.ToolConfig') as mock_tool_config, \
-                patch('management.services.agent.preparation.tools.discover_langchain_tools', return_value=[]), \
-                patch('management.services.agent.resource_resolver.search_tools_for_sub_agent') as mock_search_tools, \
-                patch('management.services.agent.preparation.tools.get_vector_db_core') as mock_get_vector_db_core, \
-                patch('management.services.agent.preparation.tools.get_embedding_model_by_index_name') as mock_get_emb, \
-                patch('management.services.agent.preparation.tools.get_rerank_model') as mock_rerank, \
-                patch('management.services.agent.preparation.tools.get_knowledge_name_map_by_index_names') as mock_get_knowledge_map:
-
-            mock_tool_config.return_value = mock_tool_instance
-
-            # Tool with empty index_names
-            mock_search_tools.return_value = [
-                {
-                    "class_name": "KnowledgeBaseSearchTool",
-                    "name": "knowledge_search",
-                    "description": "Knowledge search tool",
-                    "inputs": "string",
-                    "output_type": "string",
-                    "params": [
-                        {"name": "index_names", "default": []},  # Empty list
-                        {"name": "rerank", "default": False},
-                    ],
-                    "source": "local",
-                    "usage": None
-                }
-            ]
-            mock_get_vector_db_core.return_value = "vdb_core_instance"
-            mock_get_emb.return_value = None
-            mock_rerank.return_value = None
-            mock_get_knowledge_map.return_value = {}
-
-            # Tool with empty index_names should be kept (not skipped) so the LLM can call it
-            # and receive a clear permission-denial message from the SDK forward()
-            result = await create_tool_config_list("agent_1", "tenant_1", "user_1")
-
-            # Verify the tool was kept with empty index_names
-            assert len(result) == 1
-
-    @pytest.mark.asyncio
-    async def test_knowledge_base_no_embedding_model_raises_validation_error(self):
-        """Test that ValidationError is raised when get_embedding_model_by_index_name returns None."""
-        mock_tool_instance = MagicMock()
-        mock_tool_instance.class_name = "KnowledgeBaseSearchTool"
-        mock_tool_instance.params = {
-            "index_names": ["idx1"],
-            "rerank": False,
-        }
-
-        with patch('management.services.agent.preparation.tools.ToolConfig') as mock_tool_config, \
-                patch('management.services.agent.preparation.tools.discover_langchain_tools', return_value=[]), \
-                patch('management.services.agent.resource_resolver.search_tools_for_sub_agent') as mock_search_tools, \
-                patch('management.services.agent.preparation.tools.get_vector_db_core') as mock_get_vector_db_core, \
-                patch('management.services.agent.preparation.tools.get_rerank_model') as mock_rerank, \
-                patch('management.services.agent.preparation.tools.get_knowledge_name_map_by_index_names') as mock_get_knowledge_map, \
-                patch('management.services.agent.preparation.tools.get_embedding_model_by_index_name') as mock_get_emb_by_index:
-
-            mock_tool_config.return_value = mock_tool_instance
-
-            # Tool with non-empty index_names but no embedding model
-            mock_search_tools.return_value = [
-                {
-                    "class_name": "KnowledgeBaseSearchTool",
-                    "name": "knowledge_search",
-                    "description": "Knowledge search tool",
-                    "inputs": "string",
-                    "output_type": "string",
-                    "params": [
-                        {"name": "index_names", "default": ["idx1"]},  # Non-empty list
-                        {"name": "rerank", "default": False},
-                    ],
-                    "source": "local",
-                    "usage": None
-                }
-            ]
-            mock_get_vector_db_core.return_value = "vdb_core_instance"
-            mock_rerank.return_value = None
-            mock_get_knowledge_map.return_value = {"idx1": "Knowledge Base 1"}
-            # Simulate get_embedding_model_by_index_name returning None
-            mock_get_emb_by_index.return_value = (None, None, {"status": "needs_config", "message": "No model configured"})
-
-            # Should raise ValidationError
-            with pytest.raises(ValidationError) as exc_info:
-                await create_tool_config_list("agent_1", "tenant_1", "user_1")
-
-            # Verify error message contains guidance about configuring embedding model
-            assert "Please configure an embedding model for this knowledge base" in str(exc_info.value)
-
-    @pytest.mark.asyncio
-    async def test_knowledge_base_with_valid_embedding_model(self):
-        """Test that KnowledgeBaseSearchTool correctly sets embedding_model when get_embedding_model_by_index_name succeeds."""
-        mock_tool_instance = MagicMock()
-        mock_tool_instance.class_name = "KnowledgeBaseSearchTool"
-        mock_tool_instance.params = {
-            "index_names": ["idx1", "idx2"],
-            "rerank": True,
-            "rerank_model_name": "gte-rerank-v2",
-        }
-
-        with patch('management.services.agent.preparation.tools.ToolConfig') as mock_tool_config, \
-                patch('management.services.agent.preparation.tools.discover_langchain_tools', return_value=[]), \
-                patch('management.services.agent.resource_resolver.search_tools_for_sub_agent') as mock_search_tools, \
-                patch('management.services.agent.preparation.tools.get_vector_db_core') as mock_get_vector_db_core, \
-                patch('management.services.agent.preparation.tools.get_rerank_model') as mock_rerank, \
-                patch('management.services.agent.preparation.tools.get_knowledge_name_map_by_index_names') as mock_get_knowledge_map, \
-                patch('management.services.agent.preparation.tools.get_embedding_model_by_index_name') as mock_get_emb_by_index:
-
-            mock_tool_config.return_value = mock_tool_instance
-
-            # Tool with index_names and valid embedding model
-            mock_search_tools.return_value = [
-                {
-                    "class_name": "KnowledgeBaseSearchTool",
-                    "name": "knowledge_search",
-                    "description": "Knowledge search tool",
-                    "inputs": "string",
-                    "output_type": "string",
-                    "params": [
-                        {"name": "index_names", "default": ["idx1", "idx2"]},
-                        {"name": "rerank", "default": True},
-                        {"name": "rerank_model_name", "default": "gte-rerank-v2"},
-                    ],
-                    "source": "local",
-                    "usage": None
-                }
-            ]
-            mock_get_vector_db_core.return_value = "vdb_core_instance"
-            mock_rerank.return_value = "mock_rerank_model"
-            mock_get_knowledge_map.return_value = {
-                "idx1": "Knowledge Base 1",
-                "idx2": "Knowledge Base 2"
-            }
-            # Simulate get_embedding_model_by_index_name returning a valid model
-            mock_embedding_model = MagicMock()
-            mock_embedding_model.name = "text-embedding-ada-002"
-            mock_get_emb_by_index.return_value = (mock_embedding_model, 123, {"status": "ok", "message": "Model found"})
-
-            result = await create_tool_config_list("agent_1", "tenant_1", "user_1")
-
-            # Verify the tool was created successfully
-            assert len(result) == 1
-
-            # Verify get_embedding_model_by_index_name was called with correct parameters
-            mock_get_emb_by_index.assert_called_once_with("tenant_1", "idx1")
-
-            # Verify metadata contains the embedding_model
-            assert result[0].metadata["embedding_model"] == mock_embedding_model
-
-            # Verify metadata also contains other expected fields
-            assert "vdb_core" in result[0].metadata
-            assert "rerank_model" in result[0].metadata
-            assert "display_name_to_index_map" in result[0].metadata
-            assert "index_name_to_display_map" in result[0].metadata
-
-            # Verify mappings are correct
-            assert result[0].metadata["display_name_to_index_map"] == {
-                "Knowledge Base 1": "idx1",
-                "Knowledge Base 2": "idx2"
-            }
-            assert result[0].metadata["index_name_to_display_map"] == {
-                "idx1": "Knowledge Base 1",
-                "idx2": "Knowledge Base 2"
-            }
-
-    @pytest.mark.asyncio
-    async def test_knowledge_base_with_single_index_and_embedding_model(self):
-        """Test KnowledgeBaseSearchTool with single index_name and valid embedding model."""
-        mock_tool_instance = MagicMock()
-        mock_tool_instance.class_name = "KnowledgeBaseSearchTool"
-        mock_tool_instance.params = {
-            "index_names": ["single_index"],
-            "rerank": False,
-        }
-
-        with patch('management.services.agent.preparation.tools.ToolConfig') as mock_tool_config, \
-                patch('management.services.agent.preparation.tools.discover_langchain_tools', return_value=[]), \
-                patch('management.services.agent.resource_resolver.search_tools_for_sub_agent') as mock_search_tools, \
-                patch('management.services.agent.preparation.tools.get_vector_db_core') as mock_get_vector_db_core, \
-                patch('management.services.agent.preparation.tools.get_rerank_model') as mock_rerank, \
-                patch('management.services.agent.preparation.tools.get_knowledge_name_map_by_index_names') as mock_get_knowledge_map, \
-                patch('management.services.agent.preparation.tools.get_embedding_model_by_index_name') as mock_get_emb_by_index:
-
-            mock_tool_config.return_value = mock_tool_instance
-
-            # Tool with single index_name
-            mock_search_tools.return_value = [
-                {
-                    "class_name": "KnowledgeBaseSearchTool",
-                    "name": "knowledge_search",
-                    "description": "Knowledge search tool",
-                    "inputs": "string",
-                    "output_type": "string",
-                    "params": [
-                        {"name": "index_names", "default": ["single_index"]},  # Single index
-                        {"name": "rerank", "default": False},
-                    ],
-                    "source": "local",
-                    "usage": None
-                }
-            ]
-            mock_get_vector_db_core.return_value = "vdb_core_instance"
-            mock_rerank.return_value = None
-            mock_get_knowledge_map.return_value = {
-                "single_index": "My Knowledge Base"
-            }
-            mock_embedding_model = MagicMock()
-            mock_embedding_model.name = "embedding-model-v1"
-            mock_get_emb_by_index.return_value = (mock_embedding_model, 456, {"status": "ok"})
-
-            result = await create_tool_config_list("agent_1", "tenant_1", "user_1")
-
-            # Verify the tool was created successfully
-            assert len(result) == 1
-
-            # Verify get_embedding_model_by_index_name was called
-            mock_get_emb_by_index.assert_called_once_with("tenant_1", "single_index")
-
-            # Verify embedding_model is set correctly
-            assert result[0].metadata["embedding_model"] == mock_embedding_model
-
-            # Verify mappings for single index
-            assert result[0].metadata["display_name_to_index_map"] == {
-                "My Knowledge Base": "single_index"
-            }
-            assert result[0].metadata["index_name_to_display_map"] == {
-                "single_index": "My Knowledge Base"
-            }
-
-    @pytest.mark.asyncio
-    async def test_knowledge_base_embedding_model_error_metadata(self):
-        """Test that get_embedding_model_by_index_name metadata is handled but doesn't affect tool creation on success."""
-        mock_tool_instance = MagicMock()
-        mock_tool_instance.class_name = "KnowledgeBaseSearchTool"
-
-        with patch('management.services.agent.preparation.tools.ToolConfig') as mock_tool_config, \
-                patch('management.services.agent.preparation.tools.discover_langchain_tools', return_value=[]), \
-                patch('management.services.agent.resource_resolver.search_tools_for_sub_agent') as mock_search_tools, \
-                patch('management.services.agent.preparation.tools.get_vector_db_core') as mock_get_vector_db_core, \
-                patch('management.services.agent.preparation.tools.get_rerank_model') as mock_rerank, \
-                patch('management.services.agent.preparation.tools.get_knowledge_name_map_by_index_names') as mock_get_knowledge_map, \
-                patch('management.services.agent.preparation.tools.get_embedding_model_by_index_name') as mock_get_emb_by_index:
-
-            mock_tool_config.return_value = mock_tool_instance
-
-            mock_search_tools.return_value = [
-                {
-                    "class_name": "KnowledgeBaseSearchTool",
-                    "name": "kb_search",
-                    "description": "KB search",
-                    "inputs": "string",
-                    "output_type": "string",
-                    "params": [
-                        {"name": "index_names", "default": ["test_idx"]},
-                        {"name": "rerank", "default": False},
-                    ],
-                    "source": "local",
-                    "usage": None
-                }
-            ]
-            mock_get_vector_db_core.return_value = "vdb_core"
-            mock_rerank.return_value = None
-            mock_get_knowledge_map.return_value = {"test_idx": "Test KB"}
-
-            # Return valid embedding model with error metadata
-            mock_embedding_model = MagicMock()
-            mock_get_emb_by_index.return_value = (
-                mock_embedding_model,
-                789,
-                {"status": "error", "message": "Some error but model exists"}
-            )
-
-            result = await create_tool_config_list("agent_1", "tenant_1", "user_1")
-
-            # Should still succeed because embedding_model is not None
-            assert len(result) == 1
-            assert result[0].metadata["embedding_model"] == mock_embedding_model
 
 
 class TestFilterMcpServersAndTools:
@@ -6385,7 +5154,7 @@ class TestNormalizeToolParamsRequest:
 
     def test_normalize_with_tool_params_request(self):
         """Test that ToolParamsRequest is returned as-is."""
-        req = ToolParamsRequest(agents={"agent1": MockAgentToolParamsRequest(tools={"tool1": {"param1": "value1"}})})
+        req = ToolParamsRequest(agents={"agent1": AgentToolParamsRequest(tools={"tool1": {"param1": "value1"}})})
         result = _normalize_tool_params_request(req)
         assert result is req
 
@@ -6418,25 +5187,25 @@ class TestGetAgentToolOverrides:
 
     def test_get_overrides_with_none_agent_name(self):
         """Test that None agent_name returns empty dict."""
-        tool_params = ToolParamsRequest(agents={"agent1": MockAgentToolParamsRequest(tools={"tool1": {"param1": "value1"}})})
+        tool_params = ToolParamsRequest(agents={"agent1": AgentToolParamsRequest(tools={"tool1": {"param1": "value1"}})})
         result = _get_agent_tool_overrides(tool_params, None)
         assert result == {}
 
     def test_get_overrides_with_empty_agent_name(self):
         """Test that empty agent_name returns empty dict."""
-        tool_params = ToolParamsRequest(agents={"agent1": MockAgentToolParamsRequest(tools={"tool1": {"param1": "value1"}})})
+        tool_params = ToolParamsRequest(agents={"agent1": AgentToolParamsRequest(tools={"tool1": {"param1": "value1"}})})
         result = _get_agent_tool_overrides(tool_params, "")
         assert result == {}
 
     def test_get_overrides_with_unknown_agent(self):
         """Test that unknown agent returns empty dict."""
-        tool_params = ToolParamsRequest(agents={"agent1": MockAgentToolParamsRequest(tools={"tool1": {"param1": "value1"}})})
+        tool_params = ToolParamsRequest(agents={"agent1": AgentToolParamsRequest(tools={"tool1": {"param1": "value1"}})})
         result = _get_agent_tool_overrides(tool_params, "unknown_agent")
         assert result == {}
 
     def test_get_overrides_with_existing_agent(self):
         """Test that existing agent returns its tool overrides."""
-        tool_params = ToolParamsRequest(agents={"agent1": MockAgentToolParamsRequest(tools={"tool1": {"param1": "value1"}, "tool2": {"param2": "value2"}})})
+        tool_params = ToolParamsRequest(agents={"agent1": AgentToolParamsRequest(tools={"tool1": {"param1": "value1"}, "tool2": {"param2": "value2"}})})
         result = _get_agent_tool_overrides(tool_params, "agent1")
         assert result == {"tool1": {"param1": "value1"}, "tool2": {"param2": "value2"}}
 
@@ -6600,7 +5369,12 @@ class TestDispatchProfileHitMetric:
 
 
 @pytest.mark.asyncio
-async def test_runtime_knowledge_records_reach_tool_constructor_without_mutation(mocker):
+@pytest.mark.parametrize(("requested", "authorization"), [
+    (["new"], None),
+    (["attempted-widening"], {"index_names": ["new"]}),
+    ([" "], {"index_names": ["new"]}),
+])
+async def test_runtime_knowledge_records_reach_tool_constructor_without_mutation(mocker, requested, authorization):
     from copy import deepcopy
     from types import SimpleNamespace
 
@@ -6614,287 +5388,29 @@ async def test_runtime_knowledge_records_reach_tool_constructor_without_mutation
     mocker.patch(prefix + "_resolve_runtime_tool_records", return_value=original)
     mocker.patch(prefix + "discover_langchain_tools", new_callable=AsyncMock, return_value=[])
     mocker.patch(prefix + "search_agent_info_by_agent_id", return_value={"name": "root"})
-    mocker.patch(prefix + "get_vector_db_core", return_value=MagicMock())
-    mocker.patch(prefix + "get_embedding_model_by_index_name", return_value=(MagicMock(), None, None))
-    mocker.patch(prefix + "get_knowledge_name_map_by_index_names", return_value={"new": "Selected"})
-    mocker.patch(prefix + "ElasticSearchService.filter_accessible_indices", return_value=["new"])
     mocker.patch(prefix + "ToolConfig", side_effect=lambda **kwargs: SimpleNamespace(metadata=None, **kwargs))
+    tool_params = {"agents": {"root": {"tools": {"knowledge_base_search": {"index_names": requested}}}}}
+    authorized = {(1, 0): {"knowledge_base_search": authorization}} if authorization is not None else None
+
+    if requested == [" "]:
+        with pytest.raises(tool_preparation.ValidationError, match="index_names must be an array"):
+            await tool_preparation.create_tool_config_list(
+                1, "tenant", "user", runtime_knowledge_tools=runtime, tool_params=tool_params,
+                authorized_knowledge_tools=authorized,
+            )
+        assert runtime == before
+        return
+
     configs = await tool_preparation.create_tool_config_list(
-        1, "tenant", "user", runtime_knowledge_tools=runtime,
-        tool_params={"agents": {"root": {"tools": {"knowledge_base_search": {"index_names": ["new"]}}}}},
+        1, "tenant", "user", runtime_knowledge_tools=runtime, tool_params=tool_params,
+        authorized_knowledge_tools=authorized,
     )
     assert len(configs) == 1
     assert configs[0].params["top_k"] == 8
     assert configs[0].params["index_names"] == ["new"]
-    assert configs[0].metadata["allowed_index_names"] == ["new"]
+    assert configs[0].metadata == {}
     assert runtime == before
     assert original[0]["class_name"] == "AidpSearchTool"
-
-
-class TestKBPermissionFilteringInCreateToolConfigList:
-    """Tests for knowledge base permission filtering in create_tool_config_list."""
-
-    @pytest.mark.asyncio
-    async def test_create_tool_config_list_filters_inaccessible_kbs(self):
-        """
-        When user lacks read permission on some knowledge bases, those indices are filtered out
-        from the KnowledgeBaseSearchTool's index_names.
-        """
-        with patch('management.services.agent.resource_resolver.search_tools_for_sub_agent') as mock_tools, \
-             patch('management.services.agent.preparation.tools.search_agent_info_by_agent_id', return_value={"name": "test_agent"}), \
-             patch('management.services.agent.preparation.tools.get_knowledge_name_map_by_index_names') as mock_kb_map, \
-             patch('management.services.agent.preparation.tools.get_vector_db_core') as mock_vdb, \
-             patch('management.services.agent.preparation.tools.get_embedding_model_by_index_name') as mock_get_embedding, \
-             patch('management.services.agent.preparation.tools.ElasticSearchService') as mock_es_service, \
-             patch('management.services.agent.preparation.tools.ToolConfig') as mock_tool_config:
-
-            # Mock tool list with KnowledgeBaseSearchTool
-            # params must be a list of dicts with "name" and "default" keys
-            mock_tools.return_value = [{
-                "class_name": "KnowledgeBaseSearchTool",
-                "name": "knowledge_base_search",
-                "description": "Search knowledge base",
-                "inputs": "{}",
-                "output_type": "string",
-                "params": [
-                    {"name": "index_names", "default": ["kb_allowed", "kb_forbidden", "kb_creator"]},
-                    {"name": "top_k", "default": 5},
-                ],
-            }]
-
-            # Mock permission check: kb_forbidden returns None, others return permissions
-            def mock_filter(indices, user_id, tenant_id=None):
-                return [idx for idx in indices if idx != "kb_forbidden"]
-
-            mock_es_service.filter_accessible_indices = mock_filter
-            mock_kb_map.return_value = {
-                "kb_allowed": "Allowed KB",
-                "kb_creator": "Creator KB",
-            }
-            mock_vdb.return_value = MagicMock()
-            mock_get_embedding.return_value = (MagicMock(), None, None)
-
-            # Create a simple class that stores params and allows modification
-            class MockToolConfigInstance:
-                def __init__(self):
-                    self.params = {}
-                    self.metadata = {}
-
-            mock_tc_instance = MockToolConfigInstance()
-
-            def capture_and_return(**kwargs):
-                # Set all kwargs as attributes on the instance
-                for key, value in kwargs.items():
-                    setattr(mock_tc_instance, key, value)
-                return mock_tc_instance
-            mock_tool_config.side_effect = capture_and_return
-
-            result = await tool_preparation.create_tool_config_list(
-                agent_id="agent_123",
-                tenant_id="tenant_456",
-                user_id="user_789",
-            )
-
-            # Tool should retain the full configured scope while enforcing the ACL
-            # through metadata.
-            assert len(result) == 1
-            assert mock_tc_instance.params["index_names"] == [
-                "kb_allowed",
-                "kb_forbidden",
-                "kb_creator",
-            ]
-            assert mock_tc_instance.metadata["allowed_index_names"] == [
-                "kb_allowed",
-                "kb_creator",
-            ]
-
-    @pytest.mark.asyncio
-    async def test_create_tool_config_list_keeps_tool_when_no_accessible_kbs(self):
-        """
-        When user has no read permission on any knowledge base, the KnowledgeBaseSearchTool
-        is kept in the tool list with empty index_names. The SDK forward() will return a
-        clear "no accessible knowledge base" message, allowing the LLM to explain the
-        situation to the user instead of entering a retry loop against a non-existent tool.
-        """
-        with patch('management.services.agent.resource_resolver.search_tools_for_sub_agent') as mock_tools, \
-             patch('management.services.agent.preparation.tools.search_agent_info_by_agent_id', return_value={"name": "test_agent"}), \
-             patch('management.services.agent.preparation.tools.ElasticSearchService') as mock_es_service, \
-             patch('management.services.agent.preparation.tools.ToolConfig') as mock_tool_config:
-
-            mock_tools.return_value = [{
-                "class_name": "KnowledgeBaseSearchTool",
-                "name": "knowledge_base_search",
-                "description": "Search knowledge base",
-                "inputs": "{}",
-                "output_type": "string",
-                "params": [
-                    {"name": "index_names", "default": ["kb1", "kb2"]},
-                    {"name": "top_k", "default": 5},
-                ],
-            }]
-
-            # All KBs are inaccessible - filter returns empty list
-            def mock_filter(indices, user_id, tenant_id=None):
-                return []  # Return empty list to simulate no accessible KBs
-
-            mock_es_service.filter_accessible_indices = mock_filter
-
-            # Create a simple class that stores params and allows modification
-            class MockToolConfigInstance:
-                def __init__(self):
-                    self.params = {}
-                    self.metadata = {}
-
-            mock_tc_instance = MockToolConfigInstance()
-
-            def capture_and_return(**kwargs):
-                # Set all kwargs as attributes on the instance
-                for key, value in kwargs.items():
-                    setattr(mock_tc_instance, key, value)
-                return mock_tc_instance
-            mock_tool_config.side_effect = capture_and_return
-
-            result = await tool_preparation.create_tool_config_list(
-                agent_id="agent_123",
-                tenant_id="tenant_456",
-                user_id="user_789",
-            )
-
-            # Tool should be kept in the list (not skipped) so the LLM can call it
-            # and receive a clear permission-denial message from the SDK forward()
-            assert len(result) == 1
-            assert mock_tc_instance.params["index_names"] == ["kb1", "kb2"]
-            assert mock_tc_instance.metadata["allowed_index_names"] == []
-
-    @pytest.mark.asyncio
-    async def test_create_tool_config_list_normalizes_null_index_names(self):
-        """A persisted null index_names value behaves like an empty KB selection."""
-        with (
-            patch(
-                'management.services.agent.resource_resolver.search_tools_for_sub_agent'
-            ) as mock_tools,
-            patch(
-                'management.services.agent.preparation.tools.search_agent_info_by_agent_id',
-                return_value={"name": "workbench_main"},
-            ),
-            patch(
-                'management.services.agent.preparation.tools.get_vector_db_core',
-                return_value=MagicMock(),
-            ),
-            patch(
-                'management.services.agent.preparation.tools.get_embedding_model_by_index_name'
-            ) as mock_get_embedding,
-            patch(
-                'management.services.agent.preparation.tools.ToolConfig'
-            ) as mock_tool_config,
-        ):
-            mock_tools.return_value = [{
-                "class_name": "KnowledgeBaseSearchTool",
-                "name": "knowledge_base_search",
-                "description": "Search knowledge base",
-                "inputs": "{}",
-                "output_type": "string",
-                "params": [
-                    {"name": "index_names", "default": None},
-                    {"name": "rerank", "default": False},
-                ],
-            }]
-
-            class MockToolConfigInstance:
-                def __init__(self):
-                    self.params = {}
-                    self.metadata = {}
-
-            instance = MockToolConfigInstance()
-
-            def capture_and_return(**kwargs):
-                for key, value in kwargs.items():
-                    setattr(instance, key, value)
-                return instance
-
-            mock_tool_config.side_effect = capture_and_return
-
-            result = await tool_preparation.create_tool_config_list(
-                agent_id="agent_123",
-                tenant_id="tenant_456",
-                user_id="user_789",
-            )
-
-            assert result == [instance]
-            assert instance.params["index_names"] == []
-            assert instance.metadata["allowed_index_names"] == []
-            mock_get_embedding.assert_not_called()
-
-    @pytest.mark.asyncio
-    async def test_create_tool_config_list_preserves_order_after_filtering(self):
-        """
-        After filtering, the order of accessible knowledge bases is preserved.
-        """
-        with patch('management.services.agent.resource_resolver.search_tools_for_sub_agent') as mock_tools, \
-             patch('management.services.agent.preparation.tools.search_agent_info_by_agent_id', return_value={"name": "test_agent"}), \
-             patch('management.services.agent.preparation.tools.get_knowledge_name_map_by_index_names') as mock_kb_map, \
-             patch('management.services.agent.preparation.tools.get_vector_db_core') as mock_vdb, \
-             patch('management.services.agent.preparation.tools.get_embedding_model_by_index_name') as mock_get_embedding, \
-             patch('management.services.agent.preparation.tools.ElasticSearchService') as mock_es_service, \
-             patch('management.services.agent.preparation.tools.ToolConfig') as mock_tool_config:
-
-            mock_tools.return_value = [{
-                "class_name": "KnowledgeBaseSearchTool",
-                "name": "knowledge_base_search",
-                "description": "Search knowledge base",
-                "inputs": "{}",
-                "output_type": "string",
-                "params": [
-                    {"name": "index_names", "default": ["kb_a", "kb_b", "kb_c", "kb_d"]},
-                    {"name": "top_k", "default": 5},
-                ],
-            }]
-
-            # Filter out kb_a and kb_c, preserving relative order
-            def mock_filter(indices, user_id, tenant_id=None):
-                return [idx for idx in indices if idx in ["kb_b", "kb_d"]]
-
-            mock_es_service.filter_accessible_indices = mock_filter
-            mock_kb_map.return_value = {
-                "kb_b": "B KB",
-                "kb_d": "D KB",
-            }
-            mock_vdb.return_value = MagicMock()
-            mock_get_embedding.return_value = (MagicMock(), None, None)
-
-            # Create a simple class that stores params and allows modification
-            class MockToolConfigInstance:
-                def __init__(self):
-                    self.params = {}
-                    self.metadata = {}
-
-            mock_tc_instance = MockToolConfigInstance()
-
-            def capture_and_return(**kwargs):
-                # Set all kwargs as attributes on the instance
-                for key, value in kwargs.items():
-                    setattr(mock_tc_instance, key, value)
-                return mock_tc_instance
-            mock_tool_config.side_effect = capture_and_return
-
-            result = await tool_preparation.create_tool_config_list(
-                agent_id="agent_123",
-                tenant_id="tenant_456",
-                user_id="user_789",
-            )
-
-            assert len(result) == 1
-            assert mock_tc_instance.params["index_names"] == [
-                "kb_a",
-                "kb_b",
-                "kb_c",
-                "kb_d",
-            ]
-            assert mock_tc_instance.metadata["allowed_index_names"] == [
-                "kb_b",
-                "kb_d",
-            ]
-
 
 
 class TestCreateAgentConfigMemoryBuildFailure:
@@ -7168,19 +5684,13 @@ class TestCreateAgentConfigMemoryProviderResults:
 class TestCreateToolConfigListAidpSearch:
     """Coverage for lines 1294-1297, 1310-1354: AidpSearchTool credential injection and permission filtering."""
 
-    @pytest.fixture(autouse=True)
-    def mock_filter_accessible_indices(self):
-        """Pass-through mock for filter_accessible_indices for all tests in this class."""
-        with patch("management.services.agent.preparation.tools.ElasticSearchService.filter_accessible_indices",
-                   side_effect=lambda index_names, **kwargs: index_names):
-            yield
 
     @pytest.mark.asyncio
     async def test_aidp_search_injects_credentials_from_env(self):
         """AidpSearchTool must pop stale creds and inject AIDP_SERVER_URL, AIDP_API_KEY, AIDP_TENANT_ID."""
         with patch('management.services.agent.preparation.tools.discover_langchain_tools',
                    new_callable=AsyncMock, return_value=[]), \
-             patch('management.services.agent.resource_resolver.search_tools_for_sub_agent') as mock_tools, \
+             patch('management.services.agent.preparation.resource_resolver.search_tools_for_sub_agent') as mock_tools, \
              patch('management.services.agent.preparation.tools.search_agent_info_by_agent_id',
                    return_value={"name": "test_agent"}), \
              patch('management.services.agent.preparation.tools.ToolConfig') as mock_tool_config, \
@@ -7251,7 +5761,7 @@ class TestCreateToolConfigListAidpSearch:
         )
         with patch('management.services.agent.preparation.tools.discover_langchain_tools',
                    new_callable=AsyncMock, return_value=[]), \
-             patch('management.services.agent.resource_resolver.search_tools_for_sub_agent') as mock_tools, \
+             patch('management.services.agent.preparation.resource_resolver.search_tools_for_sub_agent') as mock_tools, \
              patch('management.services.agent.preparation.tools.search_agent_info_by_agent_id',
                    return_value={"name": "test_agent"}), \
              patch('management.services.agent.preparation.tools.ToolConfig') as mock_tool_config, \
@@ -7311,7 +5821,7 @@ class TestCreateToolConfigListAidpSearch:
         access_module.resolve_current_aidp_access.side_effect = Exception("AIDP down")
         with patch('management.services.agent.preparation.tools.discover_langchain_tools',
                    new_callable=AsyncMock, return_value=[]), \
-             patch('management.services.agent.resource_resolver.search_tools_for_sub_agent') as mock_tools, \
+             patch('management.services.agent.preparation.resource_resolver.search_tools_for_sub_agent') as mock_tools, \
              patch('management.services.agent.preparation.tools.search_agent_info_by_agent_id',
                    return_value={"name": "test_agent"}), \
              patch('management.services.agent.preparation.tools.ToolConfig') as mock_tool_config, \
@@ -7363,7 +5873,7 @@ class TestCreateToolConfigListAidpSearch:
 
         with patch('management.services.agent.preparation.tools.discover_langchain_tools',
                    new_callable=AsyncMock, return_value=[matching_langchain_tool]), \
-             patch('management.services.agent.resource_resolver.search_tools_for_sub_agent') as mock_tools, \
+             patch('management.services.agent.preparation.resource_resolver.search_tools_for_sub_agent') as mock_tools, \
              patch('management.services.agent.preparation.tools.search_agent_info_by_agent_id',
                    return_value={"name": "test_agent"}), \
              patch('management.services.agent.preparation.tools.ToolConfig') as mock_tool_config, \
@@ -7499,26 +6009,26 @@ class TestBuildSecurityHeaders:
             "security_requirements": [{"schemes": {"k": {}}}],
             "security_credentials": {"k": "secret-token"},
         }
-        with patch('infrastructure.a2a_execution.ExternalA2AAgentConfig') as MockConfig:
+        with patch('tools.snapshot.a2a.ExternalA2AAgentConfig') as MockConfig:
             _build_external_agent_config(agent, "http://test/a2a")
             call_kwargs = MockConfig.call_args[1]
             assert call_kwargs["custom_headers"] == {"X-Token": "secret-token"}
 
     def test_resolve_scheme_field_empty_scheme_string(self):
         """scheme['scheme'] is empty string -> None."""
-        from management.services.agent.preparation.resources import _resolve_scheme_field
+        from tools.snapshot.a2a import _resolve_scheme_field
         scheme = {"scheme": ""}
         assert _resolve_scheme_field(scheme, "httpAuthSecurityScheme") is None
 
     def test_build_auth_header_empty_auth_scheme(self):
         """httpAuth with empty scheme -> None."""
-        from management.services.agent.preparation.resources import _build_auth_header_for_scheme
+        from tools.snapshot.a2a import _build_auth_header_for_scheme
         scheme = {"httpAuthSecurityScheme": {"scheme": ""}}
         assert _build_auth_header_for_scheme(scheme, "cred") is None
 
     def test_collect_auth_headers_non_dict_req(self):
         """Requirement is not a dict -> skipped."""
-        from management.services.agent.preparation.resources import _build_security_headers
+        from tools.snapshot.a2a import _build_security_headers
         agent = {
             "security_schemes": {"k": {"apiKeySecurityScheme": {"name": "X", "location": "header"}}},
             "security_requirements": ["not_a_dict"],
@@ -7528,7 +6038,7 @@ class TestBuildSecurityHeaders:
 
     def test_build_security_headers_missing_credential(self):
         """scheme_id in requirements but not in credentials -> skipped."""
-        from management.services.agent.preparation.resources import _build_security_headers
+        from tools.snapshot.a2a import _build_security_headers
         agent = {
             "security_schemes": {"k": {"apiKeySecurityScheme": {"name": "X", "location": "header"}}},
             "security_requirements": [{"schemes": {"k": {}, "missing": {}}}],
@@ -7539,7 +6049,7 @@ class TestBuildSecurityHeaders:
 
     def test_build_security_headers_scheme_builds_none(self):
         """Credential present but header build returns None (e.g. query location) -> skipped."""
-        from management.services.agent.preparation.resources import _build_security_headers
+        from tools.snapshot.a2a import _build_security_headers
         agent = {
             "security_schemes": {"k": {"apiKeySecurityScheme": {"name": "key", "location": "query"}}},
             "security_requirements": [{"schemes": {"k": {}}}],
@@ -7572,7 +6082,7 @@ def test_saved_outlet_window_and_request_default_control_capacity_without_agent_
              "max_input_tokens": 180000, "max_output_tokens": 32000,
              "default_max_output_tokens": 2048}
     snapshot = MockModelCapacitySnapshot(context_window_tokens=200000, provider_input_limit_tokens=200000)
-    with patch("infrastructure.agent_run_budget.resolve_capacity", return_value=snapshot) as resolver:
+    with patch("nexent.core.models.agent_budget.resolve_capacity", return_value=snapshot) as resolver:
         budget, monitoring, actual = _resolve_input_budget(model)
     assert actual is snapshot and budget == 200000
     assert resolver.call_args.kwargs["operator_overrides"] == {

@@ -7,11 +7,11 @@ its lookups stay real.
 
 import pytest
 
-from contracts.agentos import RunInput
+from agentos.protocol import RunInput
 from contracts.errors.exceptions import WorkbenchError
-from infrastructure.agentos_identity import ServicePrincipal
-from permissions.grants import GrantAction
-from runtime.agentos import persisted_agent_preparation as persisted
+from agentos.identity import ServicePrincipal
+from permission.authorization.grants import GrantAction
+from runtime.agentos.prepared import persisted_agent as persisted
 from test.common.agent_grants import AgentGrants
 
 ACTOR = ServicePrincipal("actor", "a")

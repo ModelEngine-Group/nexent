@@ -13,8 +13,8 @@ from shared.http import assert_status, client, response_message
 from management.db.identity import group as group_db
 from infrastructure.rdb.account_access import query_group_ids_by_user_in_tenant
 from infrastructure.rdb.client import get_db_session
-from permissions import grant_storage
-from permissions.grants import ResourceType
+from permission.authorization import grant_storage
+from permission.authorization.grants import ResourceType
 from shared.factories.aidp_permission import create_owned_permission, delete_owned_permission
 from shared.factories.tenant import isolated_accounts
 from shared.asset_registry import AssetDependencyError

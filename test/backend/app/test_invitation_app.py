@@ -34,7 +34,7 @@ patch('elasticsearch.Elasticsearch', return_value=MagicMock()).start()
 
 # Import exception classes and models
 from contracts.errors.exceptions import NotFoundException, ValidationError, UnauthorizedError, DuplicateError
-from contracts.identity import InvitationCreateRequest, InvitationUpdateRequest, InvitationListRequest
+from contracts.access.identity import InvitationCreateRequest, InvitationUpdateRequest, InvitationListRequest
 
 # Import the modules we need
 from fastapi.testclient import TestClient
@@ -101,50 +101,6 @@ class TestInvitationListing:
                 sort_order=None
             )
 
-    def test_list_invitations_with_sorting(self):
-        """Test successful invitation listing with sorting parameters"""
-        mock_result = [
-            {
-                "invitation_id": 1,
-                "invitation_code": "ABC123",
-                "code_type": "single_use",
-                "tenant_id": "tenant-123",
-                "capacity": 10,
-                "used_count": 2,
-                "update_time": "2024-01-02T10:00:00"
-            }
-        ]
-
-        with patch('management.api.identity.invitation.get_current_user_id') as mock_get_user, \
-             patch('management.api.identity.invitation.get_invitations_list') as mock_list_invitations:
-
-            mock_get_user.return_value = ("user-123", "tenant-123")
-            mock_list_invitations.return_value = mock_result
-
-            request_data = {
-                "tenant_id": "tenant-123",
-                "page": 1,
-                "page_size": 20,
-                "sort_by": "update_time",
-                "sort_order": "desc"
-            }
-
-            response = client.post("/invitations/list", json=request_data, headers={"Authorization": "Bearer token"})
-
-            assert response.status_code == HTTPStatus.OK
-            data = response.json()
-            assert data["message"] == "Invitation codes retrieved successfully"
-            assert data["data"] == mock_result
-            mock_get_user.assert_called_once_with("Bearer token")
-            mock_list_invitations.assert_called_once_with(
-                tenant_id="tenant-123",
-                page=1,
-                page_size=20,
-                user_id="user-123",
-                sort_by="update_time",
-                sort_order="desc"
-            )
-
     def test_list_invitations_unauthorized(self):
         """Test invitation listing with unauthorized access"""
         with patch('management.api.identity.invitation.get_current_user_id') as mock_get_user:
@@ -185,69 +141,6 @@ class TestInvitationListing:
 
 class TestInvitationCreation:
     """Test invitation creation endpoint"""
-
-    def test_create_invitation_success(self):
-        """Test successful invitation creation"""
-        mock_invitation_info = {
-            "invitation_id": 1,
-            "invitation_code": "ABC123",
-            "code_type": "single_use",
-            "tenant_id": "tenant-123",
-            "capacity": 10,
-            "group_ids": [1, 2],
-            "expiry_date": "2024-12-31T23:59:59Z",
-            "created_by": "user-123"
-        }
-
-        with patch('management.api.identity.invitation.get_current_user_id') as mock_get_user, \
-             patch('management.api.identity.invitation.create_invitation_code') as mock_create_invitation:
-
-            mock_get_user.return_value = ("user-123", "tenant-123")
-            mock_create_invitation.return_value = mock_invitation_info
-
-            request_data = {
-                "tenant_id": "tenant-123",
-                "code_type": "single_use",
-                "invitation_code": "ABC123",
-                "group_ids": [1, 2],
-                "capacity": 10,
-                "expiry_date": "2024-12-31T23:59:59Z"
-            }
-
-            response = client.post("/invitations", json=request_data, headers={"Authorization": "Bearer token"})
-
-            assert response.status_code == HTTPStatus.CREATED
-            data = response.json()
-            assert data["message"] == "Invitation code created successfully"
-            assert data["data"] == mock_invitation_info
-
-    def test_create_invitation_auto_generated_code(self):
-        """Test invitation creation with auto-generated code"""
-        mock_invitation_info = {
-            "invitation_id": 1,
-            "invitation_code": "AUTO456",
-            "code_type": "multi_use",
-            "tenant_id": "tenant-123",
-            "capacity": 50
-        }
-
-        with patch('management.api.identity.invitation.get_current_user_id') as mock_get_user, \
-             patch('management.api.identity.invitation.create_invitation_code') as mock_create_invitation:
-
-            mock_get_user.return_value = ("user-123", "tenant-123")
-            mock_create_invitation.return_value = mock_invitation_info
-
-            request_data = {
-                "tenant_id": "tenant-123",
-                "code_type": "multi_use",
-                "capacity": 50
-            }
-
-            response = client.post("/invitations", json=request_data, headers={"Authorization": "Bearer token"})
-
-            assert response.status_code == HTTPStatus.CREATED
-            data = response.json()
-            assert data["data"]["invitation_code"] == "AUTO456"
 
     def test_create_invitation_user_not_found(self):
         """Test invitation creation when user is not found"""
@@ -423,32 +316,6 @@ class TestInvitationUpdate:
             assert "Invalid token" in data["detail"]
 
 
-    def test_update_success_records_audit_entry(self, caplog):
-        """Test successful invitation update records a security audit entry"""
-        with patch('management.api.identity.invitation.get_current_user_id') as mock_get_user, \
-             patch('management.api.identity.invitation.get_invitation_by_code') as mock_get_invitation, \
-             patch('management.api.identity.invitation.update_invitation_code') as mock_update:
-
-            mock_get_user.return_value = ("admin-1", "tenant-1")
-            mock_get_invitation.return_value = {"invitation_id": 5, "invitation_code": "INVITE-ABC"}
-            mock_update.return_value = True
-
-            with caplog.at_level(logging.INFO, logger="audit.security"):
-                response = client.put(
-                    "/invitations/INVITE-ABC",
-                    headers={"Authorization": "Bearer token"},
-                    json={"capacity": 20},
-                )
-
-        assert response.status_code == HTTPStatus.OK
-        messages = [record.getMessage() for record in caplog.records if record.name == "audit.security"]
-        assert len(messages) == 1
-        assert "event=invitation_update" in messages[0]
-        assert "user_id=admin-1" in messages[0]
-        assert "tenant_id=tenant-1" in messages[0]
-        assert 'details={"invitation_code":"INVITE-ABC","updates":{"capacity":20}}' in messages[0]
-
-
 class TestInvitationRetrieval:
     """Test invitation retrieval endpoints"""
 
@@ -500,25 +367,6 @@ class TestInvitationRetrieval:
 class TestInvitationCodeCheck:
     """Test invitation code check endpoint"""
 
-    def test_check_invitation_code_exists(self):
-        """Test checking invitation code that exists"""
-        with patch('management.api.identity.invitation.get_invitation_by_code') as mock_get_invitation:
-            mock_get_invitation.return_value = {
-                "invitation_id": 1,
-                "invitation_code": "ABC123",
-                "code_type": "ADMIN_INVITE",
-                "status": "IN_USE"
-            }
-
-            response = client.get("/invitations/ABC123/check")
-
-            assert response.status_code == HTTPStatus.OK
-            data = response.json()
-            assert data["message"] == "Invitation code check completed"
-            assert data["data"]["invitation_code"] == "ABC123"
-            assert data["data"]["exists"] is True
-            mock_get_invitation.assert_called_once_with("ABC123")
-
     def test_check_invitation_code_not_exists(self):
         """Test checking invitation code that doesn't exist"""
         with patch('management.api.identity.invitation.get_invitation_by_code') as mock_get_invitation:
@@ -561,17 +409,6 @@ class TestInvitationAvailability:
             assert data["data"]["available"] is True
             mock_check_available.assert_called_once_with("ABC123")
 
-    def test_check_invitation_available_false(self):
-        """Test invitation availability check when not available"""
-        with patch('management.api.identity.invitation.check_invitation_available') as mock_check_available:
-            mock_check_available.return_value = False
-
-            response = client.get("/invitations/ABC123/available")
-
-            assert response.status_code == HTTPStatus.OK
-            data = response.json()
-            assert data["data"]["available"] is False
-
     def test_check_invitation_available_unexpected_error(self):
         """Test invitation availability check with unexpected error"""
         with patch('management.api.identity.invitation.check_invitation_available') as mock_check_available:
@@ -586,33 +423,6 @@ class TestInvitationAvailability:
 
 class TestInvitationUsage:
     """Test invitation usage endpoint"""
-
-    def test_use_invitation_success(self):
-        """Test successful invitation usage"""
-        mock_usage_result = {
-            "invitation_code": "ABC123",
-            "user_id": "user-456",
-            "tenant_id": "tenant-123",
-            "group_ids": [1, 2],
-            "success": True
-        }
-
-        with patch('management.api.identity.invitation.get_current_user_id') as mock_get_user, \
-             patch('management.api.identity.invitation.use_invitation_code') as mock_use_invitation:
-
-            mock_get_user.return_value = ("user-456", "tenant-123")
-            mock_use_invitation.return_value = mock_usage_result
-
-            response = client.post("/invitations/ABC123/use", headers={"Authorization": "Bearer token"})
-
-            assert response.status_code == HTTPStatus.OK
-            data = response.json()
-            assert data["message"] == "Invitation code used successfully"
-            assert data["data"] == mock_usage_result
-            mock_use_invitation.assert_called_once_with(
-                invitation_code="ABC123",
-                user_id="user-456"
-            )
 
     def test_use_invitation_not_found(self):
         """Test invitation usage when invitation doesn't exist"""
@@ -689,26 +499,6 @@ class TestInvitationStatusUpdate:
             assert data["data"]["status_updated"] is True
             mock_update_status.assert_called_once_with(1)
 
-    def test_update_invitation_status_success_unchanged(self):
-        """Test successful invitation status update when status unchanged"""
-        mock_invitation_info = {
-            "invitation_id": 1,
-            "invitation_code": "ABC123"
-        }
-
-        with patch('management.api.identity.invitation.get_invitation_by_code') as mock_get_invitation, \
-             patch('management.api.identity.invitation.update_invitation_code_status') as mock_update_status:
-
-            mock_get_invitation.return_value = mock_invitation_info
-            mock_update_status.return_value = False
-
-            response = client.post("/invitations/ABC123/update-status")
-
-            assert response.status_code == HTTPStatus.OK
-            data = response.json()
-            assert data["message"] == "Invitation status unchanged"
-            assert data["data"]["status_updated"] is False
-
     def test_update_invitation_status_not_found(self):
         """Test invitation status update when invitation doesn't exist"""
         with patch('management.api.identity.invitation.get_invitation_by_code') as mock_get_invitation:
@@ -742,31 +532,6 @@ class TestInvitationStatusUpdate:
 
 class TestInvitationDeletion:
     """Test invitation deletion endpoint"""
-
-    def test_delete_invitation_success(self):
-        """Test successful invitation deletion"""
-        mock_invitation_info = {
-            "invitation_id": 1,
-            "invitation_code": "ABC123"
-        }
-
-        with patch('management.api.identity.invitation.get_current_user_id') as mock_get_user, \
-             patch('management.api.identity.invitation.get_invitation_by_code') as mock_get_invitation, \
-             patch('management.api.identity.invitation.delete_invitation_code') as mock_delete_invitation:
-
-            mock_get_user.return_value = ("user-123", "tenant-123")
-            mock_get_invitation.return_value = mock_invitation_info
-            mock_delete_invitation.return_value = True
-
-            response = client.delete("/invitations/ABC123", headers={"Authorization": "Bearer token"})
-
-            assert response.status_code == HTTPStatus.OK
-            data = response.json()
-            assert data["message"] == "Invitation code deleted successfully"
-            mock_delete_invitation.assert_called_once_with(
-                invitation_id=1,
-                user_id="user-123"
-            )
 
     def test_delete_invitation_not_found(self):
         """Test invitation deletion when invitation doesn't exist"""

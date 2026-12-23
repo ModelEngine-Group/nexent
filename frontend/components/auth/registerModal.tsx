@@ -30,9 +30,13 @@ import type { AuthFormValues } from "@/types/auth";
 import { getEffectiveRoutePath } from "@/lib/auth";
 import { withBasePath, withoutBasePath } from "@/lib/basePath";
 import { authEventUtils } from "@/lib/authEvents";
+import { isValidUsername } from "@/lib/userIdentity";
 import { oauthService } from "@/services/oauthService";
 import log from "@/lib/logger";
-import { getPasswordChecks, getStrengthLevel, validatePassword as validatePasswordUtil } from "@/lib/utils";
+import {
+  getStrengthLevel,
+  validatePassword as validatePasswordUtil,
+} from "@/lib/utils";
 import { getTenantResourceLimitMessage } from "@/const/errorMessageI18n";
 
 const { Text } = Typography;
@@ -48,6 +52,7 @@ export function RegisterModal() {
     authServiceUnavailable,
   } = useAuthenticationContext();
   const { isSpeedMode, enableInvitation } = useDeployment();
+  const open = isRegisterModalOpen && enableInvitation;
 
   const router = useRouter();
   const pathname = usePathname();
@@ -122,6 +127,11 @@ export function RegisterModal() {
   ) => {
     const errorMsg = t(errorKey);
 
+    if (errorKey === "auth.usernameTaken" || errorKey === "auth.usernameInvalid") {
+      form.setFields([{ name: "username", errors: [errorMsg] }]);
+      return;
+    }
+
     if (errorKey === "auth.inviteCodeInvalid") {
       setInviteCodeError(errorMsg, values.inviteCode);
       return;
@@ -145,7 +155,7 @@ export function RegisterModal() {
   };
 
   useEffect(() => {
-    if (!isRegisterModalOpen) return;
+    if (!open) return;
 
     setEmailError("");
     setPasswordError({ target: "", message: "" });
@@ -156,7 +166,7 @@ export function RegisterModal() {
     } else if (isOAuthCompletion) {
       form.setFieldsValue({ email: "" });
     }
-  }, [form, isOAuthCompletion, isRegisterModalOpen, registerModalOptions]);
+  }, [form, isOAuthCompletion, open, registerModalOptions]);
 
   const handleSubmit = async (values: AuthFormValues) => {
     setIsLoading(true);
@@ -190,6 +200,7 @@ export function RegisterModal() {
       if (isOAuthCompletion) {
         const result = await oauthService.completeOAuth({
           email: registerModalOptions?.emailReadOnly ? undefined : values.email,
+          username: values.username?.trim(),
           invite_code: values.inviteCode || "",
           password: values.password,
         });
@@ -216,7 +227,8 @@ export function RegisterModal() {
       await register(
         values.email,
         values.password,
-        values.inviteCode
+        values.inviteCode,
+        values.username?.trim()
       );
 
       // Reset form and clear error states
@@ -272,7 +284,26 @@ export function RegisterModal() {
       }
 
       // HTTP 409 Conflict
-      if (httpStatusCode === 409 || errorType === "EMAIL_ALREADY_EXISTS") {
+      if (
+        errorType === "USERNAME_ALREADY_EXISTS" ||
+        errorType === "USERNAME_INVALID"
+      ) {
+        form.setFields([
+          {
+            name: "username",
+            errors: [
+              t(
+                errorType === "USERNAME_ALREADY_EXISTS"
+                  ? "auth.usernameTaken"
+                  : "auth.usernameInvalid"
+              ),
+            ],
+          },
+        ]);
+      } else if (
+        httpStatusCode === 409 ||
+        errorType === "EMAIL_ALREADY_EXISTS"
+      ) {
         const errorMsg = t("auth.emailAlreadyExists");
         message.error(errorMsg);
         setEmailError(errorMsg);
@@ -498,16 +529,17 @@ export function RegisterModal() {
             : t("auth.registerTitle")}
         </div>
       }
-      open={isRegisterModalOpen && enableInvitation}
+      open={open}
       onCancel={handleCancel}
       footer={null}
       width={420}
       centered
-      forceRender
+      destroyOnHidden
     >
       <div className="relative bg-white p-4 rounded-lg">
         <Form
           id="register-form"
+          name="accountRegister"
           form={form}
           layout="vertical"
           onFinish={handleSubmit}
@@ -540,6 +572,30 @@ export function RegisterModal() {
               size="large"
               disabled={isOAuthCompletion && registerModalOptions?.emailReadOnly}
               onChange={handleEmailInputChange}
+            />
+          </Form.Item>
+
+          <Form.Item
+            name="username"
+            label={t("common.username")}
+            rules={[
+              {
+                required: true,
+                whitespace: true,
+                message: t("auth.usernameRequired"),
+              },
+              {
+                validator: (_, value: string | undefined) =>
+                  !value || isValidUsername(value)
+                    ? Promise.resolve()
+                    : Promise.reject(new Error(t("auth.usernameInvalid"))),
+              },
+            ]}
+          >
+            <Input
+              autoComplete="username"
+              placeholder={t("auth.usernamePlaceholder")}
+              size="large"
             />
           </Form.Item>
 
@@ -585,31 +641,39 @@ export function RegisterModal() {
           </Form.Item>
 
           {/* Password Strength Indicator */}
-          {passwordValue && (() => {
-            const checks = getPasswordChecks(passwordValue);
-            const levelInfo = getStrengthLevel(passwordValue, t);
-            return (
-              <div className="mb-4">
-                <div className="flex items-center justify-between mb-1">
-                  <span className="text-xs text-gray-500">{t("auth.passwordStrength") || "Password strength"}</span>
-                  <span className="text-xs font-medium" style={{ color: levelInfo.color }}>
-                    {levelInfo.label}
-                  </span>
+          {passwordValue &&
+            (() => {
+              const levelInfo = getStrengthLevel(passwordValue, t);
+              return (
+                <div className="mb-4">
+                  <div className="flex items-center justify-between mb-1">
+                    <span className="text-xs text-gray-500">
+                      {t("auth.passwordStrength") || "Password strength"}
+                    </span>
+                    <span
+                      className="text-xs font-medium"
+                      style={{ color: levelInfo.color }}
+                    >
+                      {levelInfo.label}
+                    </span>
+                  </div>
+                  <div className="flex gap-1">
+                    {[0, 1, 2, 3].map((level) => (
+                      <div
+                        key={level}
+                        className="h-1 flex-1 rounded-full transition-colors"
+                        style={{
+                          backgroundColor:
+                            level <= levelInfo.level
+                              ? levelInfo.color
+                              : "#e5e7eb",
+                        }}
+                      />
+                    ))}
+                  </div>
                 </div>
-                <div className="flex gap-1">
-                  {[0, 1, 2, 3].map((level) => (
-                    <div
-                      key={level}
-                      className="h-1 flex-1 rounded-full transition-colors"
-                      style={{
-                        backgroundColor: level <= levelInfo.level ? levelInfo.color : "#e5e7eb"
-                      }}
-                    />
-                  ))}
-                </div>
-              </div>
-            );
-          })()}
+              );
+            })()}
 
           <Form.Item
             name="confirmPassword"

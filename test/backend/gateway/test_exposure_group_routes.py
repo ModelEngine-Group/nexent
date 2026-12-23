@@ -10,7 +10,7 @@ import httpx
 import pytest
 
 from gateway.application import create_gateway_app
-from gateway.configuration import GatewaySettings
+from gateway.utils.configuration import GatewaySettings
 from gateway.exposure.registry import default_registry
 
 BACKEND = Path(__file__).resolve().parents[3] / "backend"
@@ -55,7 +55,7 @@ def _group_router_routes():
 
 def test_group_router_declares_the_expected_number_of_routes():
     """Guards the parametrized checks below against an empty route harvest."""
-    assert len(_group_router_routes()) == 17
+    assert len(_group_router_routes()) == 18
 
 
 @pytest.mark.parametrize("method,path", _group_router_routes())
@@ -80,6 +80,7 @@ def test_every_group_router_route_reaches_the_gateway(method, path):
 @pytest.mark.parametrize("method,path", [
     ("POST", "/api/groups/batch/delete"),
     ("PUT", "/api/groups/batch/parent"),
+    ("POST", "/api/groups/delete-impact"),
     ("POST", "/api/groups/{group_id}/members/batch/delete"),
 ])
 def test_group_batch_routes_have_their_own_snapshot_rows(method, path):
@@ -100,6 +101,14 @@ def test_batch_member_removal_row_is_the_digest_of_its_own_route():
     """
     rows = _snapshot_rows("POST", "/api/groups/{group_id}/members/batch/delete")
     digest = hashlib.sha256(b"POST /api/groups/{group_id}/members/batch/delete http").hexdigest()
+
+    assert rows[0]["route_id"] == f"route-{digest[:16]}"
+
+
+def test_delete_impact_row_is_the_digest_of_its_own_route():
+    """The hand-written preview row follows the same deterministic ID scheme."""
+    rows = _snapshot_rows("POST", "/api/groups/delete-impact")
+    digest = hashlib.sha256(b"POST /api/groups/delete-impact http").hexdigest()
 
     assert rows[0]["route_id"] == f"route-{digest[:16]}"
 
@@ -133,6 +142,7 @@ def _gateway_app(*, identity_lookup=None, transport):
 @pytest.mark.parametrize("method,path,body", [
     ("POST", "/api/groups/batch/delete", {"group_ids": [7]}),
     ("PUT", "/api/groups/batch/parent", {"group_ids": [7], "parent_group_id": 9}),
+    ("POST", "/api/groups/delete-impact", {"group_ids": [7]}),
     ("POST", "/api/groups/7/members/batch/delete", {"user_ids": ["a"]}),
 ])
 @pytest.mark.asyncio

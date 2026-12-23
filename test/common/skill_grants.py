@@ -3,7 +3,7 @@
 
 The real resolver of ``infrastructure.skill_access`` stays in play: the creator
 rule, the full-scope rule, the official-skill rule and
-``permissions.grants.resolve_access`` all run unchanged. Only the storage reads
+``permission.authorization.grants.resolve_access`` all run unchanged. Only the storage reads
 behind them are replaced by an in-memory table.
 """
 

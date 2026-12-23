@@ -43,14 +43,14 @@ function show(
 test.each(["cards", "list"] as const)(
   "MCP %s retains independent install and permission-gated take-down icons",
   (layout) => {
+    const manageableService = { ...service, canTakeDown: true };
     const install = vi.fn();
     const takeDown = vi.fn();
     const detail = vi.fn();
     show(
       <RepositoryMcpCard
-        service={service}
+        service={manageableService}
         installed={false}
-        isAdmin
         onInstall={install}
         onOffline={takeDown}
         onSelect={detail}
@@ -61,11 +61,11 @@ test.each(["cards", "list"] as const)(
     fireEvent.click(
       screen.getByRole("button", { name: "mcpTools.repository.install" })
     );
-    expect(install).toHaveBeenCalledWith(service);
+    expect(install).toHaveBeenCalledWith(manageableService);
     fireEvent.click(
       screen.getByRole("button", { name: "mcpTools.repository.offline" })
     );
-    expect(takeDown).toHaveBeenCalledWith(service);
+    expect(takeDown).toHaveBeenCalledWith(manageableService);
     expect(detail).not.toHaveBeenCalled();
     expect(
       screen.queryByRole("button", { name: "mcpTools.mine.moreActions" })
@@ -74,13 +74,12 @@ test.each(["cards", "list"] as const)(
 );
 
 test.each([true, false])(
-  "installed MCP hides its installation action for admin=%s",
-  (isAdmin) => {
+  "installed MCP hides its installation action for canTakeDown=%s",
+  (canTakeDown) => {
     show(
       <RepositoryMcpCard
-        service={service}
+        service={{ ...service, canTakeDown }}
         installed
-        isAdmin={isAdmin}
         onInstall={vi.fn()}
         onOffline={vi.fn()}
         onSelect={vi.fn()}
@@ -98,7 +97,7 @@ test.each([true, false])(
       Boolean(
         screen.queryByRole("button", { name: "mcpTools.repository.offline" })
       )
-    ).toBe(isAdmin);
+    ).toBe(canTakeDown);
   }
 );
 
@@ -161,7 +160,7 @@ test("Skill does not expose take-down when the backend explicitly denies permiss
 
 test("MCP author appears once under the name, above the description", () => {
   show(
-    <RepositoryMcpCard service={{ ...service, authorDisplayName: "author@example.test" }} installed isAdmin={false}
+    <RepositoryMcpCard service={{ ...service, authorDisplayName: "author@example.test" }} installed
       onInstall={vi.fn()} onOffline={vi.fn()} onSelect={vi.fn()} />,
     "mcp", "cards",
   );
@@ -175,7 +174,6 @@ test("MCP card mirrors the mine tab's updated-at chip from service.updatedAt", (
     <RepositoryMcpCard
       service={{ ...service, updatedAt: "2026-12-08T10:00:00" }}
       installed={false}
-      isAdmin={false}
       onInstall={vi.fn()}
       onOffline={vi.fn()}
       onSelect={vi.fn()}
@@ -190,7 +188,6 @@ test("MCP card mirrors the mine tab's updated-at chip from service.updatedAt", (
     <RepositoryMcpCard
       service={service}
       installed={false}
-      isAdmin={false}
       onInstall={vi.fn()}
       onOffline={vi.fn()}
       onSelect={vi.fn()}

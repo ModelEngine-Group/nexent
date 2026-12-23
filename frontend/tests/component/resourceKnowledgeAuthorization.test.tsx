@@ -30,6 +30,9 @@ vi.mock("@/lib/session", () => ({ checkSessionValid: () => true }));
 vi.mock("@/services/authService", () => ({
   authService: { getCurrentUserInfo: () => state.request() },
 }));
+vi.mock("@/components/providers/AuthenticationProvider", () => ({
+  useAuthenticationContext: () => ({ isLoginModalOpen: false }),
+}));
 vi.mock("@/components/providers/deploymentProvider", () => ({
   useDeployment: () => ({ isSpeedMode: false }),
 }));

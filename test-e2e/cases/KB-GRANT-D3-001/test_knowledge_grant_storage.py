@@ -12,7 +12,7 @@ from sqlalchemy.schema import CreateSchema, DropSchema
 
 from contracts.constants.constants import TENANT_ID
 from contracts.errors.exceptions import ValidationError
-from contracts.knowledge import KnowledgeBaseGrantRequest
+from contracts.knowledge.scope import KnowledgeBaseGrantRequest
 from infrastructure.rdb.account_record import RolePermission, TenantGroupInfo, TenantGroupUser, UserAccount, UserTenant
 from infrastructure.rdb.base import SCHEMA
 from infrastructure.rdb.client import db_client, get_db_session
@@ -29,10 +29,10 @@ from management.db.knowledge_base import repository
 from management.db.identity.group import remove_group, remove_group_subtrees
 from management.api.permission import grants as grant_api
 from management.services.knowledge_base import permission
-from permissions import grant_storage, rbac
-from permissions.dac import resolve_knowledge_permissions
-from permissions.grants import ResourceType
-from permissions.models import CurrentUser
+from permission.authorization import grant_storage, rbac
+from permission.authorization.dac import resolve_knowledge_permissions
+from permission.authorization.grants import ResourceType
+from permission.authorization.models import CurrentUser
 
 pytestmark = [pytest.mark.case_id("KB-GRANT-D3-001"), pytest.mark.stage("D3")]
 

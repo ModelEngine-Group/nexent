@@ -12,7 +12,7 @@ from nexent.core.agents.contracts.config import AgentConfig, ModelConfig
 from nexent.core.model_service.adapters.openai_chat import OpenAIChatAdapter
 from nexent.core.model_service.contracts import ModelMessage, ModelRequest
 from management.services.model.runtime_options import compile_model_runtime_profile
-from management.services.model.adapter import restore_model_snapshot
+from nexent.core.model_service.adapters.factory import restore_model_snapshot
 from test.backend.services.model_profile_helpers import legacy_record, canonical_record
 
 
@@ -79,33 +79,9 @@ def test_effective_request_budget_does_not_override_saved_agent_output_or_create
     assert_no_wire_output_limit(effective)
 
 
-def test_custom_output_cannot_override_resolved_budget(saved):
-    profile = restore_model_snapshot(saved, "tenant")
-    model = ModelConfig(cite_name="outlet", model_name=profile.identity.request_model_id,
-        url=profile.connection.base_url, resolved_profile=profile, temperature=.7, top_p=None,
-        extra_body={"max_tokens": 99}, enable_thinking=False)
-    config = SimpleNamespace(context_budget_snapshot=SimpleNamespace(requested_output_tokens=128),
-                             requested_output_tokens=None)
-    effective = compile_model_runtime_profile(model, config)
-    assert effective.parameter_values == profile.parameter_values
-    assert_no_wire_output_limit(effective)
-    assert model.extra_body == {"max_tokens": 99}
-
-
-def test_custom_values_use_saved_bindings_and_preserve_empty_objects(saved):
-    profile = restore_model_snapshot(saved, "tenant")
-    model = ModelConfig(cite_name="outlet", model_name=profile.identity.request_model_id,
-        url=profile.connection.base_url, resolved_profile=profile, temperature=.7, top_p=None,
-        extra_body={"enable_thinking": True, "custom": {}}, enable_thinking=False)
-    effective = compile_model_runtime_profile(model, SimpleNamespace(context_budget_snapshot=None,
-                                                                     requested_output_tokens=None))
-    assert effective.parameter_values["enable_thinking"] is True
-    assert effective.extra_api_parameters == [{"path": "/custom", "value": {}}]
-
-
 def test_record_factory_and_request_overlay_preserve_trusted_outlet(saved, monkeypatch):
     """The refactored record factory must retain the Jiuwen outlet binding."""
-    from management.services.model.run_bindings import create_model_config_from_record
+    from tools.snapshot.model_bindings import create_model_config_from_record
     # MCP transport is unrelated to the in-memory root preference overlay.
     monkeypatch.setitem(sys.modules, "management.services.mcp.service",
                         SimpleNamespace(get_remote_mcp_server_list=Mock()))

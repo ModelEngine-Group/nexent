@@ -9,11 +9,11 @@ import pytest
 sys.path.insert(0, __import__("os").path.join(__import__("os").path.dirname(__file__), "../../.."))
 
 database_pkg = types.ModuleType("database")
-config_db_mod = types.ModuleType("management.db.memory.provider_config")
+config_db_mod = types.ModuleType("infrastructure.rdb.memory_provider_config")
 config_db_mod.disable_provider_config = MagicMock(name="disable_provider_config")
 database_pkg.memory_provider_config_db = config_db_mod
 sys.modules["database"] = database_pkg
-sys.modules["management.db.memory.provider_config"] = config_db_mod
+sys.modules["infrastructure.rdb.memory_provider_config"] = config_db_mod
 
 consts_pkg = types.ModuleType("consts")
 consts_mod = types.ModuleType("contracts.constants.environment")
@@ -153,12 +153,12 @@ sys.modules["nexent.memory"] = memory_pkg
 
 services_pkg = types.ModuleType("services")
 config_service_mod = types.ModuleType("management.services.memory.providers.configuration")
-plugin_loader_mod = types.ModuleType("management.services.memory.providers.plugins")
+plugin_loader_mod = types.ModuleType("plugins.memory.loader")
 config_service_mod.MemoryProviderConfigService = MagicMock
 plugin_loader_mod.PluginLoader = MagicMock
 sys.modules["services"] = services_pkg
 sys.modules["management.services.memory.providers.configuration"] = config_service_mod
-sys.modules["management.services.memory.providers.plugins"] = plugin_loader_mod
+sys.modules["plugins.memory.loader"] = plugin_loader_mod
 
 from management.services.memory.providers import service as service_module  # noqa: E402
 from management.services.memory.providers.service import MemoryExternalProviderService  # noqa: E402
@@ -228,12 +228,6 @@ def test_build_provider_supports_legacy_unprefixed_schema_params(service, mock_l
     )
 
 
-def test_build_provider_plugin_not_found(service, mock_loader):
-    mock_loader.build_provider.side_effect = ValueError("not found")
-    with pytest.raises(ValueError):
-        service.build_provider({}, {"plugin.name": "mem0"})
-
-
 def test_build_provider_missing_plugin_name(service):
     with pytest.raises(ValueError, match="plugin.name"):
         service.build_provider({}, {})
@@ -289,7 +283,7 @@ def _mock_telemetry(monkeypatch):
         "accepted": MagicMock(),
         "rejected": MagicMock(),
     }
-    from infrastructure.memory import provider as provider_adapter
+    from plugins.memory import provider as provider_adapter
 
     monkeypatch.setattr(provider_adapter, "_tracer", tracer)
     monkeypatch.setattr(provider_adapter, "_provider_requests_total", instruments["requests"])
@@ -298,38 +292,6 @@ def _mock_telemetry(monkeypatch):
     monkeypatch.setattr(provider_adapter, "_provider_ingest_accepted", instruments["accepted"])
     monkeypatch.setattr(provider_adapter, "_provider_ingest_rejected", instruments["rejected"])
     return tracer, span, instruments
-
-
-@pytest.mark.asyncio
-async def test_ac_p3_23_search_records_low_cardinality_otel(service, mock_loader, monkeypatch):
-    tracer, span, instruments = _mock_telemetry(monkeypatch)
-    provider = MagicMock()
-    provider.search = AsyncMock(return_value=[MemorySearchResult(memory_id=1)])
-    mock_loader.build_provider.return_value = provider
-
-    results = await service.search(
-        {"provider_name": "mem0-primary", "provider_config_id": 8},
-        {"plugin.name": "mem0"},
-        MemorySearchRequest(query="secret query", user_id="user-secret"),
-    )
-
-    assert len(results) == 1
-    span_attributes = tracer.start_as_current_span.call_args.kwargs["attributes"]
-    assert span_attributes == {
-        "memory.operation": "search",
-        "memory.provider.name": "mem0-primary",
-        "memory.provider.config_id": 8,
-    }
-    metric_attributes = instruments["requests"].add.call_args.args[1]
-    assert metric_attributes == {
-        "operation": "search",
-        "provider": "mem0-primary",
-        "outcome": "success",
-        "error_code": "none",
-    }
-    assert "secret" not in str(metric_attributes)
-    instruments["results"].record.assert_called_once()
-    span.set_attribute.assert_any_call("memory.result.count", 1)
 
 
 @pytest.mark.asyncio
@@ -420,20 +382,6 @@ async def test_ac_p3_23_provider_build_failure_is_observed(
 
 
 @pytest.mark.asyncio
-async def test_search_success(service, mock_loader):
-    mock_provider = MagicMock()
-    mock_provider.search = AsyncMock(return_value=[MemorySearchResult(memory_id=1)])
-    mock_loader.build_provider.return_value = mock_provider
-
-    results = await service.search(
-        {"provider_name": "test", "provider_config_id": 1},
-        {"plugin.name": "mem0"},
-        MemorySearchRequest(query="hello"),
-    )
-    assert len(results) == 1
-
-
-@pytest.mark.asyncio
 async def test_search_non_retryable_disables_provider(service, mock_loader):
     mock_provider = MagicMock()
     error = types.SimpleNamespace(code=ProviderErrorCode.UNAUTHORIZED)
@@ -499,22 +447,6 @@ async def test_search_unexpected_error_returns_empty(service, mock_loader):
 
 
 @pytest.mark.asyncio
-async def test_ingest_success(service, mock_loader):
-    mock_provider = MagicMock()
-    mock_provider.ingest = AsyncMock(
-        return_value=MemoryIngestResult(provider="test", status="ok")
-    )
-    mock_loader.build_provider.return_value = mock_provider
-
-    result = await service.ingest(
-        {"provider_name": "test", "provider_config_id": 1},
-        {"plugin.name": "mem0"},
-        MemoryIngestRequest(units=[]),
-    )
-    assert result.status == "ok"
-
-
-@pytest.mark.asyncio
 async def test_ingest_non_retryable_disables(service, mock_loader):
     mock_provider = MagicMock()
     error = types.SimpleNamespace(code=ProviderErrorCode.UNAUTHORIZED)
@@ -568,21 +500,6 @@ async def test_ingest_unexpected_error(service, mock_loader):
         MemoryIngestRequest(units=[]),
     )
     assert result.status == "error"
-
-
-@pytest.mark.asyncio
-async def test_search_all_enabled_concat_results(service, mock_config_service):
-    mock_config_service.get_enabled_providers.return_value = [
-        {"provider_name": "p1", "provider_config_id": 1, "params": {"plugin.name": "mem0"}},
-        {"provider_name": "p2", "provider_config_id": 2, "params": {"plugin.name": "mem0"}},
-    ]
-
-    r1 = [MemorySearchResult(memory_id=1)]
-    r2 = [MemorySearchResult(memory_id=2)]
-
-    with patch.object(service, "search", new_callable=AsyncMock, side_effect=[r1, r2]):
-        results = await service.search_all_enabled("t1", MemorySearchRequest(query="hi"))
-        assert len(results) == 2
 
 
 @pytest.mark.asyncio

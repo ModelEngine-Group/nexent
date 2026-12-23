@@ -7,13 +7,15 @@ from unittest.mock import AsyncMock
 import pytest
 from fastapi.responses import StreamingResponse
 
-from contracts.agent import AgentRequest
-from contracts.agentos import CompatibilityConversationRun, PreparedEvaluationRun
+from contracts.agent.requests import AgentRequest
+from agentos.protocol import AgentRunReference, CompatibilityConversationRun, PreparedEvaluationRun
 from contracts.errors.exceptions import ValidationError
-from infrastructure.agentos_identity import ServicePrincipal
-from management.services.agent import authorization, runtime_client
+from plugins.memory import io as memory_io
+from agentos.identity import ServicePrincipal
+from permission.authorization import agent_debug as authorization
+from management.services.agent.runtime import client as runtime_client
 from management.services.agent.preparation import evaluation_snapshot, run
-from management.services.model import run_controls
+from management.services.model.run import controls as run_controls
 
 ACTOR = ServicePrincipal("user", "tenant")
 
@@ -39,9 +41,45 @@ def preparation(mocker):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("query,guidance", [
+    ("Remind me to drink water", "This task is already scheduled and is now executing."),
+    ("提醒我喝水", "当前正在执行一个已创建的定时任务。"),
+])
+@pytest.mark.parametrize("executing", [False, True], ids=["proposal", "existing-schedule"])
+async def test_automation_snapshot_distinguishes_proposing_from_executing(preparation, mocker, query, guidance, executing):
+    reference = AgentRunReference(run_id="a" * 32, conversation_id=42)
+    request = AgentRequest(
+        query=query, agent_id=7, conversation_id=42, entrypoint="automation", enable_automation_tool=True,
+    )
+    memory_policy = AsyncMock(return_value=True)
+    mocker.patch.object(memory_io, "optional_memory_io", new=memory_policy)
+    mocker.patch.object(run_controls, "validate_agent_model_selection")
+    mocker.patch.object(run_controls, "preflight_agent_turn_controls")
+    preparation.compile.return_value = None
+
+    await evaluation_snapshot.prepare_conversation_snapshot(
+        request, reference, ACTOR.user_id, ACTOR.tenant_id, owned_conversation={},
+        timezone=None, automation_execution=executing,
+    )
+
+    options = preparation.compile.await_args.kwargs
+    assert options["user_query"] == query
+    assert options["enable_automation_tool"] is (not executing)
+    assert options["prepared_conversation"].automation_proposal_only is (None if executing else True)
+    if executing:
+        assert options["query"].startswith(guidance) and options["query"].endswith(query)
+        assert options["allow_memory_search"] is True
+        memory_policy.assert_awaited_once()
+    else:
+        assert options["query"] == query
+        assert options["allow_memory_search"] is False
+        memory_policy.assert_not_awaited()
+
+
+@pytest.mark.asyncio
 async def test_debug_compiles_authorized_draft_with_request_controls(preparation, mocker):
     policy = mocker.patch(
-        "management.db.agent.repository.search_agent_info_by_agent_id",
+        "infrastructure.rdb.agent_snapshot_records.search_agent_info_by_agent_id",
         return_value={"allow_chat_metadata": True},
     )
     prefix = mocker.patch.object(evaluation_snapshot, "prepend_current_time", return_value="prefixed")
@@ -74,10 +112,11 @@ async def test_debug_compiles_authorized_draft_with_request_controls(preparation
 @pytest.mark.asyncio
 @pytest.mark.parametrize("is_debug", [True, False])
 async def test_unprepared_conversation_rejects_without_dispatch(preparation, mocker, is_debug):
-    from management.services.agent import conversation_submission, prepared_turn
+    from web.server import conversation_submission
+    from management.services.agent.prepared import turn as prepared_turn
 
-    async def submit(payload, owner, tenant, dispatch, **_options):
-        return await dispatch(payload, owner, tenant)
+    async def submit(payload, user_id, tenant, dispatch, **_options):
+        return await dispatch(payload, user_id, tenant)
 
     mocker.patch.object(conversation_submission, "submit_conversation", side_effect=submit)
     start_turn = mocker.patch.object(prepared_turn, "start_turn", return_value=None)
