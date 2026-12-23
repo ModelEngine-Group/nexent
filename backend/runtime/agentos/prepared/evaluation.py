@@ -20,9 +20,9 @@ from agentos.protocol import (
     WorkbenchDebugSkillLookup, WorkbenchSkillLookup,
 )
 from contracts.constants.environment import (
-    AGENT_WORKSPACE_ROOT, MCP_REQUEST_TIMEOUT_SECONDS, NEXENT_AGENT_CORE,
+    AGENT_WORKSPACE_ROOT, NEXENT_AGENT_CORE,
     NEXENT_TOOL_FASTPATH_ALLOWED_TOOLS, NEXENT_TOOL_FASTPATH_ENABLED, OPS_MONITORING_ENABLED,
-    RUNTIME_MCP_CLOSE_TIMEOUT_SECONDS, RUNTIME_MCP_TOOL_TIMEOUT_SECONDS,
+    RUNTIME_MCP_CLOSE_TIMEOUT_SECONDS,
 )
 from contracts.errors.exceptions import RunModelControlsError, ValidationError as AgentValidationError
 from tools.snapshot.a2a import (
@@ -46,6 +46,7 @@ from infrastructure.rdb.a2a_execution_records import read_external_agent_binding
 from infrastructure.rdb.agent_model_overrides import read_agent_model_overrides
 from infrastructure.rdb.execution_models import get_model_by_model_id
 from infrastructure.rdb.workbench_skill_records import read_workbench_derived_tools
+from infrastructure.system_configuration.runtime import get_config_snapshot
 from infrastructure.redis.run_state import runtime_state_service
 from runtime.execution.workspace_paths import create_run_workspace
 from nexent.core.agents.contracts.config import AgentConfig, ToolConfig
@@ -468,12 +469,13 @@ def prepare_run_snapshot(
         if mcp.hosts or payload.tool_caller is not None:
             user_context = payload.tool_caller.model_dump() if payload.tool_caller is not None else {}
             user_context.update(user_id=actor.user_id, tenant_id=actor.tenant_id)
+        configuration = get_config_snapshot()
         info = materialize_run(
             sandbox_config=sandbox_config,
             workspace_root=workspace_root,
             mcp_host=list(mcp.hosts.values()) or None,
-            mcp_request_timeout_seconds=MCP_REQUEST_TIMEOUT_SECONDS,
-            mcp_tool_timeout_seconds=RUNTIME_MCP_TOOL_TIMEOUT_SECONDS,
+            mcp_request_timeout_seconds=configuration.get("MCP_REQUEST_TIMEOUT_SECONDS"),
+            mcp_tool_timeout_seconds=configuration.get("RUNTIME_MCP_TOOL_TIMEOUT_SECONDS"),
             mcp_close_timeout_seconds=RUNTIME_MCP_CLOSE_TIMEOUT_SECONDS,
             user_context=user_context,
             query=query,

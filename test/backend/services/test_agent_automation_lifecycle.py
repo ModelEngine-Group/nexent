@@ -4,6 +4,7 @@ from infrastructure.rdb import automation_proposal_store
 import os
 import sys
 from datetime import datetime, timezone
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -21,6 +22,18 @@ with pytest.MonkeyPatch.context() as import_mocks:
 from management.services.automation.service import AgentAutomationFacade
 from contracts.agent.automation import AutomationProposalConfirmRequest, AutomationProposalCreateRequest, CapabilityResolution, CapabilityBinding, CapabilityType
 from management.services.automation.prompt import AutomationTaskContent
+
+
+@pytest.fixture(autouse=True)
+def _automation_configuration(monkeypatch):
+    snapshot = SimpleNamespace(
+        get=lambda key: {"AGENT_AUTOMATION_DEFAULT_TIMEOUT_SECONDS": 1800}[key],
+    )
+    monkeypatch.setattr(
+        "tools.automation.confirmation.get_config_snapshot",
+        lambda: snapshot,
+    )
+    monkeypatch.setattr(runner_module, "get_config_snapshot", lambda: snapshot)
 
 
 @pytest.mark.asyncio

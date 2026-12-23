@@ -13,15 +13,6 @@ def mock_consts(monkeypatch):
     monkeypatch.setattr(
         "management.services.memory.dreaming.scheduler.DREAMING_SCHEDULER_ENABLED", True
     )
-    monkeypatch.setattr(
-        "management.services.memory.dreaming.scheduler.DREAMING_SCHEDULER_LEASE_SECONDS", 120.0
-    )
-    monkeypatch.setattr(
-        "management.services.memory.dreaming.scheduler.DREAMING_SCHEDULER_MAX_CONCURRENCY", 2
-    )
-    monkeypatch.setattr(
-        "management.services.memory.dreaming.scheduler.DREAMING_SCHEDULER_POLL_SECONDS", 30.0
-    )
 
 
 @pytest.fixture
@@ -239,15 +230,6 @@ async def test_dreaming_scheduler_start_disabled(monkeypatch):
     monkeypatch.setattr(
         "management.services.memory.dreaming.scheduler.DREAMING_SCHEDULER_ENABLED", False
     )
-    monkeypatch.setattr(
-        "management.services.memory.dreaming.scheduler.DREAMING_SCHEDULER_LEASE_SECONDS", 120.0
-    )
-    monkeypatch.setattr(
-        "management.services.memory.dreaming.scheduler.DREAMING_SCHEDULER_MAX_CONCURRENCY", 2
-    )
-    monkeypatch.setattr(
-        "management.services.memory.dreaming.scheduler.DREAMING_SCHEDULER_POLL_SECONDS", 30.0
-    )
 
     with patch("management.services.memory.dreaming.scheduler.LeaseScheduler") as MockScheduler:
         mock_instance = AsyncMock()
@@ -287,3 +269,100 @@ async def test_dreaming_scheduler_stop(monkeypatch, mock_consts):
         await scheduler.stop()
 
         mock_instance.stop.assert_called_once()
+
+
+def test_dreaming_scheduler_replaces_config_without_restart(monkeypatch):
+    from contracts.system.settings_catalog import DEFAULT_CATALOG
+    from management.services.memory.dreaming import scheduler as scheduler_module
+    from nexent.scheduler import SchedulerConfig
+    from test.backend.configuration.test_catalog import EXPECTED_DEFAULTS
+
+    initial = SchedulerConfig(
+        poll_interval_seconds=5.0,
+        lease_seconds=120.0,
+        max_concurrency=2,
+    )
+    inner = MagicMock()
+    inner.config = initial
+    scheduler = scheduler_module.DreamingScheduler()
+    scheduler._scheduler = inner
+    snapshot = DEFAULT_CATALOG.build_snapshot(
+        {
+            **EXPECTED_DEFAULTS,
+            "DREAMING_SCHEDULER_POLL_SECONDS": 9.0,
+            "DREAMING_SCHEDULER_LEASE_SECONDS": 44.0,
+            "DREAMING_SCHEDULER_MAX_CONCURRENCY": 1,
+        }
+    )
+    listeners = {}
+    unsubscribe = MagicMock()
+    subscribe = MagicMock(
+        side_effect=lambda listener: listeners.update(callback=listener) or unsubscribe
+    )
+    from infrastructure.system_configuration import runtime as runtime_module
+
+    monkeypatch.setattr(runtime_module, "get_config_snapshot", lambda: snapshot)
+    monkeypatch.setattr(runtime_module, "add_configuration_listener", subscribe)
+
+    scheduler._subscribe_configuration()
+    scheduler._subscribe_configuration()
+
+    assert inner.config.poll_interval_seconds == 9.0
+    assert inner.config.lease_seconds == 44.0
+    assert inner.config.max_concurrency == 1
+    subscribe.assert_called_once()
+    inner.start.assert_not_called()
+    inner.stop.assert_not_called()
+
+    changed = DEFAULT_CATALOG.build_snapshot(
+        {
+            **EXPECTED_DEFAULTS,
+            "DREAMING_SCHEDULER_POLL_SECONDS": 7.0,
+            "DREAMING_SCHEDULER_LEASE_SECONDS": 66.0,
+            "DREAMING_SCHEDULER_MAX_CONCURRENCY": 3,
+        }
+    )
+    listeners["callback"](snapshot, changed)
+    assert inner.config.poll_interval_seconds == 7.0
+    assert inner.config.max_concurrency == 3
+    assert inner.config.lease_seconds == 66.0
+
+    unchanged = inner.config
+    listeners["callback"](changed, changed)
+    assert inner.config is unchanged
+
+    scheduler._unsubscribe_configuration()
+    unsubscribe.assert_called_once()
+
+
+def test_dreaming_scheduler_logs_when_first_configuration_snapshot_is_not_loaded(
+    monkeypatch,
+):
+    from management.services.memory.dreaming import scheduler as scheduler_module
+    from infrastructure.system_configuration import runtime as runtime_module
+
+    scheduler = scheduler_module.DreamingScheduler()
+    unsubscribe = MagicMock()
+    monkeypatch.setattr(
+        runtime_module, "add_configuration_listener", MagicMock(return_value=unsubscribe)
+    )
+    monkeypatch.setattr(
+        runtime_module,
+        "get_config_snapshot",
+        MagicMock(side_effect=runtime_module.ConfigurationNotReadyError("not ready")),
+    )
+    warnings = []
+    monkeypatch.setattr(
+        scheduler_module.logger,
+        "warning",
+        lambda message, *args: warnings.append(message % args),
+    )
+
+    scheduler._subscribe_configuration()
+
+    assert warnings == [
+        "Dreaming scheduler started before the first configuration snapshot was loaded"
+    ]
+    assert scheduler._configuration_subscription.is_subscribed is True
+    scheduler._unsubscribe_configuration()
+    unsubscribe.assert_called_once()

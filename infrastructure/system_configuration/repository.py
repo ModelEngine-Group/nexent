@@ -28,10 +28,12 @@ class SystemConfigurationRepository:
     ) -> SystemConfigurationSnapshot:
         if read_only:
             session.execute(text(f"SET LOCAL ROLE {CONFIGURATION_READER_ROLE}"))
+        managed_keys = tuple(DEFAULT_CATALOG.defaults)
         rows = session.scalars(
             select(SystemConfiguration).where(
                 SystemConfiguration.delete_flag == "N",
                 SystemConfiguration.configuration_key != RESOURCE_DENYLIST_KEY,
+                SystemConfiguration.configuration_key.in_(managed_keys),
             )
         ).all()
         counts = Counter(row.configuration_key for row in rows)

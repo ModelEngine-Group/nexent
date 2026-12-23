@@ -4,7 +4,7 @@ module: SYSTEM-CONFIG
 case:
   case_id: SYS-CONFIG-JOURNEY-D4-001
   feature_id: SYSTEM-CONFIGURATION
-  requirement_ids: [SYSTEM-CONFIGURATION-20261110, SYSTEM-CONFIGURATION-20261123]
+  requirement_ids: [SYSTEM-CONFIGURATION-20261110, SYSTEM-CONFIGURATION-20261123, SYSTEM-CONFIGURATION-20261215]
   business_rule_ids: [SYS-CONFIG-RULE-01, SYS-CONFIG-RULE-02, SYS-CONFIG-RULE-05, SYS-CONFIG-RULE-06]
   title: Super administrator uses three configuration tabs and edits parameters without losing drafts
   type: E2E
@@ -18,8 +18,8 @@ case:
     outcomes: [saved, notification degraded, database failure, delayed query and delayed save]
   steps:
   - order: 1
-    action: Open the authorized page as SU, inspect the three tabs, search and group nineteen parameters in both locales, open a parameter detail modal and inspect an OPS actor.
-    expected: The SU sees system configuration, platform quota overview and system parameters tabs in that order; configuration names, keys, descriptions, types, units, ranges and database values are visible; column widths support pointer and keyboard resizing; details open in a modal; OPS has no configuration entry or API data and no recommendation/version/consumer status appears.
+    action: Open the authorized page as SU, inspect the three tabs, search and filter 38 parameters with the single-select category dropdown in both locales, open a parameter detail modal through the text-link action, and inspect an OPS actor.
+    expected: The SU sees system configuration, platform quota overview and system parameters tabs in that order; configuration names, keys, descriptions, types, units, ranges and database values are visible; column widths support pointer and keyboard resizing; the category filter is a single-select dropdown with counts; details open from a text link in a modal that closes when the mask is clicked; OPS has no configuration entry or API data and no recommendation/version/consumer status appears.
   - order: 2
     action: Edit values, reset one default, discard another edit and save while editing the same field again before the response completes.
     expected: The save bar shares the configuration content's left and right edges; only changed keys are submitted; the saved baseline advances while the later draft remains, and the message says saved with automatic consumer refresh.
@@ -42,7 +42,7 @@ case:
       required_services: []
   acceptance:
   - id: AC-01
-    description: Localized three-tab catalog and detail modal are visible to SU through the real page, while OPS cannot see the entry or retrieve configuration through the API.
+    description: Localized three-tab catalog, single-select category filtering and a mask-closable detail modal opened from a text link are visible to SU through the real page, while OPS cannot see the entry or retrieve configuration through the API.
     steps: [1]
     expected_results: [1]
     forbidden_side_effects: [1]

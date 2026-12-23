@@ -436,6 +436,35 @@ def test_northbound_client_idempotency_keys_are_scoped_to_the_caller():
 
 
 @pytest.mark.asyncio
+async def test_runtime_idempotency_ttl_reads_changed_snapshot(mocker):
+    from runtime.agentos.northbound import preparation as northbound_preparation
+
+    values = {"NORTHBOUND_IDEMPOTENCY_TTL_SECONDS": 600}
+    snapshot = SimpleNamespace(get=lambda key: values[key])
+    mocker.patch.object(
+        northbound_preparation,
+        "get_config_snapshot",
+        lambda: snapshot,
+    )
+    state = SimpleNamespace(
+        enabled=True,
+        acquire_idempotency_async=AsyncMock(return_value=True),
+    )
+    mocker.patch.object(northbound_preparation, "runtime_state_service", state)
+
+    await northbound_preparation._reserve("ttl-hot-1")
+    values["NORTHBOUND_IDEMPOTENCY_TTL_SECONDS"] = 1200
+    await northbound_preparation._reserve("ttl-hot-2")
+
+    assert [
+        awaited.args for awaited in state.acquire_idempotency_async.await_args_list
+    ] == [
+        ("ttl-hot-1", 600),
+        ("ttl-hot-2", 1200),
+    ]
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("accepted", [True, False])
 async def test_local_audit_releases_redis_reservation_and_counts_only_accepted_usage(mocker, accepted):
     import asyncio

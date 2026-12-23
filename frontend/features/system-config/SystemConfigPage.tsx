@@ -3,16 +3,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import {
-  Alert,
-  App,
-  Button,
-  Input,
-  Segmented,
-  Switch,
-  Tabs,
-  Tooltip,
-} from "antd";
+import { Alert, App, Button, Input, Select, Switch, Tabs, Tooltip } from "antd";
 import { useTranslation } from "react-i18next";
 import { RefreshCw, Save, Search, X } from "lucide-react";
 
@@ -261,12 +252,12 @@ export function SystemConfigPage() {
                             className="w-full"
                           />
                         </div>
-                        <Segmented
-                          className="max-w-full [&_.ant-segmented-group]:flex-wrap"
+                        <Select<GroupFilter>
+                          aria-label={t("systemConfig.filter.category")}
+                          className="w-full sm:w-[240px]"
                           value={groupFilter}
-                          onChange={(value) =>
-                            setGroupFilter(value as GroupFilter)
-                          }
+                          onChange={(value) => setGroupFilter(value)}
+                          popupMatchSelectWidth={false}
                           options={[
                             {
                               label: `${t("systemConfig.filter.all")} ${items.length}`,
