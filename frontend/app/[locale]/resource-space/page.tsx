@@ -3,11 +3,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import {
-  useParams,
-  useRouter,
-  useSearchParams,
-} from "next/navigation";
+import { useParams, useRouter, useSearchParams } from "next/navigation";
 import { ConfigProvider, Result, Spin, Tabs } from "antd";
 import antdEnUs from "antd/locale/en_US";
 import antdZhCn from "antd/locale/zh_CN";
@@ -47,12 +43,16 @@ const quickFilterLabels = {
   api: "mcpTools.deploymentType.api",
 } as const;
 
-// Tab groups in the quick-filter row are content-sized and can never overflow,
-// so the overflow "more" node is kept out of the layout: it would otherwise
-// widen the nav when shown and make the next measure hide it again (flicker).
-// The gutter is pinned to 16px so every gap in the row matches.
-const rowTabsClassName =
-  "shrink-0 [&_.ant-tabs-nav-operations]:!hidden [&>.ant-tabs-nav]:!mb-0 [&_.ant-tabs-tab+.ant-tabs-tab]:!ml-4";
+// Keep the two fixed view tabs content-sized to avoid overflow measurement flicker.
+const viewTabsClassName =
+  "shrink-0 [&_.ant-tabs-nav-operations]:!hidden [&>.ant-tabs-nav]:!mb-0 [&>.ant-tabs-nav]:before:!border-0";
+
+const filterTabsClassName = [
+  "[&>.ant-tabs-nav]:!mb-0 [&>.ant-tabs-nav]:before:!border-0 [&_.ant-tabs-ink-bar]:!hidden",
+  "[&_.ant-tabs-tab]:!rounded-full [&_.ant-tabs-tab]:!px-2.5 [&_.ant-tabs-tab]:!py-1 [&_.ant-tabs-tab]:!text-muted-foreground",
+  "[&_.ant-tabs-tab:hover]:!bg-primary/5 [&_.ant-tabs-tab:hover]:!text-primary",
+  "[&_.ant-tabs-tab-active]:!bg-primary/10 [&_.ant-tabs-tab-active_.ant-tabs-tab-btn]:!text-primary",
+].join(" ");
 
 function McpContent({
   view,
@@ -206,14 +206,12 @@ export default function ResourceRepositoryPage() {
           }))}
         />
         {target.tab !== "review" && (
-          // Both groups are underline tabs, so the selected style and the 16px
-          // text spacing match across the row. The divider is centred inside a
-          // 16px gap (8px + 1px + 7px).
-          <div className="mb-3 flex shrink-0 flex-wrap items-center gap-y-2">
+          <div className="mb-3 flex shrink-0 flex-wrap items-center gap-x-5 gap-y-2">
             {showViewTabs && (
               <>
                 <Tabs
-                  className={rowTabsClassName}
+                  className={viewTabsClassName}
+                  tabBarGutter={20}
                   size="small"
                   activeKey={view}
                   onChange={(value) =>
@@ -229,12 +227,12 @@ export default function ResourceRepositoryPage() {
                 />
                 <span
                   aria-hidden="true"
-                  className="ml-2 mr-[7px] h-6 w-px shrink-0 bg-border"
+                  className="h-5 w-px shrink-0 bg-border"
                 />
               </>
             )}
             <div
-              className="shrink-0"
+              className="min-w-0 max-w-full"
               role="group"
               aria-label={t(
                 target.tab === "mcp"
@@ -243,7 +241,8 @@ export default function ResourceRepositoryPage() {
               )}
             >
               <Tabs
-                className={rowTabsClassName}
+                className={filterTabsClassName}
+                tabBarGutter={4}
                 size="small"
                 activeKey={activeFilter}
                 onChange={(value) =>

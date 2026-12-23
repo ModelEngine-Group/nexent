@@ -256,7 +256,7 @@ function SkillDetailContent({
         spinning={loading}
         classNames={{ root: "min-h-0 flex-1", container: "h-full" }}
       >
-        <div className="h-full">
+        <div className={repositoryLayout ? "flex h-full flex-col overflow-y-auto" : "h-full"}>
           {repositoryLayout ? (
             <SkillReadOnlyDetail
               source={formatSource(detail.source, t)}

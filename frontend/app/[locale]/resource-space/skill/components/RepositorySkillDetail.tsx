@@ -166,8 +166,8 @@ export default function RepositorySkillDetail({
               }
             />
           </header>
-          <div className="repository-detail-body min-h-0 flex-1 overflow-y-auto">
-            <section className="space-y-3 border-b border-border px-6 py-5">
+          <div className="repository-detail-body flex min-h-0 flex-1 flex-col overflow-y-auto">
+            <section className="shrink-0 space-y-3 border-b border-border px-6 py-5">
               <h3 className="font-semibold">
                 {t("resourceCenter.agentDetail.basicInfo")}
               </h3>
@@ -243,11 +243,17 @@ export default function RepositorySkillDetail({
                 </div>
               </dl>
             </section>
-            <section className="space-y-3 px-6 py-5">
+            <section className="flex min-h-[360px] flex-1 flex-col gap-3 px-6 py-5">
               <h3 className="font-semibold">
                 {t("skillRepository.detail.skillFiles")}
               </h3>
-              <Spin spinning={loadingFiles}>
+              <Spin
+                spinning={loadingFiles}
+                classNames={{
+                  root: "min-h-0 flex-1",
+                  container: "flex h-full min-h-0 flex-col",
+                }}
+              >
                 {fileError && (
                   <Alert
                     type="warning"

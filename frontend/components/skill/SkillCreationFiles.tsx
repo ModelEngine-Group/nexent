@@ -19,11 +19,13 @@ export default function SkillCreationFiles({
   onChange,
   disabled,
   selectedPath,
+  fillAvailableHeight = false,
 }: {
   files: SkillFileContent[];
   onChange: (files: SkillFileContent[]) => void;
   disabled: boolean;
   selectedPath?: string;
+  fillAvailableHeight?: boolean;
 }) {
   const { t } = useTranslation("common");
   const { message } = App.useApp();
@@ -92,7 +94,9 @@ export default function SkillCreationFiles({
   };
   return (
     <>
-      <div className={`${panel.panel} h-[460px]`}>
+      <div
+        className={`${panel.panel} ${fillAvailableHeight ? "min-h-0 flex-1" : "h-[460px]"}`}
+      >
         <aside className={panel.sidebar}>
           <div className={`${panel.toolbar} justify-between`}>
             <span>

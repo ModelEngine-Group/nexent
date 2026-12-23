@@ -128,6 +128,7 @@ test("preserves a dirty draft when creation-mode switching is cancelled", async 
 
 test("validates configuration before progressing and creates only after group confirmation", async () => {
   const { onSuccess } = show();
+  expect(screen.queryByText("skillManagement.form.source")).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "skillCreation.next" }));
   expect(
     await screen.findByText("skillManagement.form.nameRequired")

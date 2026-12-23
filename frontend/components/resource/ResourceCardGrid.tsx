@@ -150,6 +150,17 @@ export default function ResourceCardGrid<T>({
     useRepositoryCardLayout || isMineMcp;
   const { t } = useTranslation("common");
   const displayName = useUserDisplayName();
+  const usageColumn: TableColumnType<T & object> = {
+    title: t(
+      isAgentRepository
+        ? "resourceCenter.agentDetail.copied"
+        : "resourceCenter.downloads"
+    ),
+    render: (_, item) => {
+      const row = resourceValues(item);
+      return String(row.downloads ?? row.installCount ?? 0);
+    },
+  };
   const authorColumn: TableColumnType<T & object> = {
     title: t("resourceCenter.author"),
     render: (_, item) => {
@@ -518,13 +529,7 @@ export default function ResourceCardGrid<T>({
                 String(resourceValues(item).description || "—"),
             },
             ...(!isAgentRepository ? [authorColumn] : []),
-            {
-              title: t("resourceCenter.downloads"),
-              render: (_, item) => {
-                const row = resourceValues(item);
-                return String(row.downloads ?? row.installCount ?? 0);
-              },
-            },
+            ...(presentation?.query?.get("view") === "mine" ? [] : [usageColumn]),
             ...(isAgentRepository ? [authorColumn] : []),
             {
               title: t("resourceCenter.publishedAt"),

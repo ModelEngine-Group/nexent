@@ -319,7 +319,7 @@ export default function SkillDraftPanel({
         >
           <div hidden={showRepositoryGroups}>
             <Row gutter={16}>
-              <Col span={repositoryEditor ? 24 : 12}>
+              <Col span={readOnly ? 12 : 24}>
                 <Form.Item
                   name="name"
                   label={t("skillManagement.form.name")}
@@ -339,26 +339,28 @@ export default function SkillDraftPanel({
                   />
                 </Form.Item>
               </Col>
-              <Col span={repositoryEditor ? 24 : 12}>
+              <Col span={readOnly ? 12 : 0}>
                 <Form.Item
                   name="source"
-                  label={t("skillManagement.form.source")}
-                  style={repositoryEditor ? undefined : { marginBottom: 10 }}
+                  hidden={!readOnly}
+                  label={readOnly ? t("skillManagement.form.source") : undefined}
+                  style={{ marginBottom: 10 }}
                 >
-                  <Select
-                    labelRender={({ label, value }) => {
-                      if (value === "official" || value === "官方") {
-                        return t("skillPool.group.official");
-                      }
-                      if (value === "custom" || value === "自定义") {
-                        return t("skillPool.group.custom");
-                      }
-                      return label ?? value;
-                    }}
-                    options={[
-                      { label: t("skillPool.group.custom"), value: "custom" },
-                    ]}
-                  />
+                  {readOnly ? (
+                    <Select
+                      labelRender={({ label, value }) => {
+                        if (value === "official" || value === "官方") {
+                          return t("skillPool.group.official");
+                        }
+                        if (value === "custom" || value === "自定义") {
+                          return t("skillPool.group.custom");
+                        }
+                        return label ?? value;
+                      }}
+                    />
+                  ) : (
+                    <Input type="hidden" />
+                  )}
                 </Form.Item>
               </Col>
             </Row>
@@ -455,7 +457,7 @@ export default function SkillDraftPanel({
       </div>
 
       <div
-        className={`${showRepositoryGroups ? "hidden" : "flex"} min-h-0 flex-1 flex-col ${repositoryLayout ? "min-h-[692px]" : readOnly ? "min-h-[300px]" : ""}`}
+        className={`${showRepositoryGroups ? "hidden" : "flex"} flex-col ${repositoryEditor ? "flex-[1_0_340px]" : repositoryLayout ? "min-h-[692px] flex-1" : readOnly ? "min-h-[300px] flex-1" : "min-h-0 flex-1"}`}
       >
         {repositoryEditor && (
           <h3 className="mb-2 text-body-2 font-semibold">
@@ -465,7 +467,7 @@ export default function SkillDraftPanel({
         <div
           className={
             repositoryEditor
-              ? `${panel.panel} h-[460px]`
+              ? `${panel.panel} min-h-0 flex-1`
               : "flex min-h-0 flex-1 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm"
           }
         >

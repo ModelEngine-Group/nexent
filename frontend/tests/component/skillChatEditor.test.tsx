@@ -162,9 +162,6 @@ function show(
     payload,
     rawFiles: {},
     running: false,
-    open: true,
-    onClose: vi.fn(),
-    onNew: vi.fn(),
     onDraftChange: vi.fn(),
     onSaved: vi.fn(),
     ...overrides,
@@ -216,6 +213,7 @@ test("serializes edited metadata and supplementary files for the next generation
 });
 test("confirms a new skill with actual edited files, accessible groups and canonical tags", async () => {
   const { props } = show();
+  expect(screen.queryByText("skillManagement.form.source")).toBeNull();
   fireEvent.click(await screen.findByRole("button", { name: "Edit file" }));
   expect(props.onDraftChange).toHaveBeenCalledWith(
     expect.objectContaining({

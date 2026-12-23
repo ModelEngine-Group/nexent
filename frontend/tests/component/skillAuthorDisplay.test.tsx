@@ -237,6 +237,7 @@ test.each([undefined, new URLSearchParams("view=mine")])(
               permission: "EDIT",
               can_publish: true,
               downloads: 2,
+              updated_at: "2026-12-08T10:00:00",
               repository_info: [{ skill_repository_id: 7, status: "shared" }],
               latest_review: { review_id: "review-7", status: "approved" },
             }}
@@ -253,9 +254,8 @@ test.each([undefined, new URLSearchParams("view=mine")])(
     expect(
       screen.getByRole("heading", { name: /Listed skill/ })
     ).toContainElement(badge);
-    expect(
-      screen.getByText("resourceCenter.skillInstalls").parentElement
-    ).not.toContainElement(badge);
+    expect(screen.queryByText("resourceCenter.installCount")).toBeNull();
+    expect(screen.getByText("agentConfig.list.updatedAt")).toHaveClass("ml-auto");
     fireEvent.click(screen.getByRole("button", {
       name: "skillRepository.common.moreActions",
     }));

@@ -98,6 +98,7 @@ test("edits a repository skill in the same two steps as creation", async () => {
   expect(screen.queryByRole("checkbox", { name: "Current group" })).toBeNull();
   fireEvent.change(description, { target: { value: "Updated description" } });
 
+  expect(screen.queryByText("skillManagement.form.source")).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "skillCreation.next" }));
   const anotherGroup = await screen.findByRole("checkbox", {
     name: "Another group",
@@ -120,6 +121,7 @@ test("edits a repository skill in the same two steps as creation", async () => {
   await waitFor(() => expect(api.save).toHaveBeenCalledOnce());
   const [values, , , , , options] = api.save.mock.calls[0];
   expect(values).toMatchObject({
+    source: skill.source,
     name: skill.name,
     description: "Updated description",
     content: "# Skill instructions",

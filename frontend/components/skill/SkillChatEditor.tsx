@@ -4,7 +4,6 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Alert, App, Button, Form, Input, Select } from "antd";
-import { Maximize2, Minimize2, Plus, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { useAuthorizationContext } from "@/components/providers/AuthorizationProvider";
 import { useGroupList } from "@/hooks/group/useGroupList";
@@ -45,10 +44,7 @@ export default function SkillChatEditor({
   payload,
   rawFiles,
   running,
-  open,
   selectedPath,
-  onClose,
-  onNew,
   onDraftChange,
   onSaved,
   onBusyChange,
@@ -58,10 +54,7 @@ export default function SkillChatEditor({
   payload: SkillChatPayload | null;
   rawFiles: Record<string, string>;
   running: boolean;
-  open: boolean;
   selectedPath?: string;
-  onClose: () => void;
-  onNew: () => void;
   onDraftChange: (payload: SkillChatPayload) => void;
   onSaved: (payload: SkillChatPayload) => void;
   onBusyChange?: (busy: boolean) => void;
@@ -112,7 +105,6 @@ export default function SkillChatEditor({
   const [draft, setDraft] = useState<EditorDraft | null>(null);
   const draftRef = useRef<EditorDraft | null>(null);
   const [tab, setTab] = useState("configure");
-  const [maximized, setMaximized] = useState(false);
   const [saving, setSaving] = useState(false);
   const busy = useRef(false);
   const [savedAt, setSavedAt] = useState<string | null>(null);
@@ -465,40 +457,8 @@ export default function SkillChatEditor({
   return (
     <section
       aria-label={t("skillChat.title")}
-      className={`${open ? "flex" : "hidden"} ${maximized ? "fixed inset-4 z-50 rounded-lg border shadow-xl" : "min-h-[600px] w-full border-t border-border lg:min-h-0 lg:w-auto lg:flex-1 lg:border-t-0 lg:border-l"} min-w-0 flex-col bg-muted/30`}
+      className="flex min-h-[600px] w-full min-w-0 flex-col border-t border-border bg-muted/30 lg:min-h-0 lg:w-auto lg:flex-1 lg:border-t-0 lg:border-l"
     >
-      <div className="flex h-14 shrink-0 items-center gap-2 border-b bg-white px-4">
-        <span className="flex min-w-0 items-center gap-2 rounded bg-[#F3F3F3] px-3 py-2 text-sm">
-          <span className="truncate">
-            {draft?.name || payload?.name || t("skillChat.untitled")}
-          </span>
-          <Button
-            type="text"
-            size="small"
-            aria-label={t("common.close")}
-            icon={<X size={14} />}
-            onClick={() => {
-              setMaximized(false);
-              onClose();
-            }}
-          />
-        </span>
-        <Button
-          type="text"
-          disabled={unavailable}
-          icon={<Plus size={16} />}
-          aria-label={t("skillChat.newSkill")}
-          onClick={onNew}
-        />
-        <div className="ml-auto flex items-center gap-1">
-          <Button
-            type="text"
-            aria-label={t("skillChat.expand")}
-            icon={maximized ? <Minimize2 size={16} /> : <Maximize2 size={16} />}
-            onClick={() => setMaximized(!maximized)}
-          />
-        </div>
-      </div>
       <SkillConfigurationHeader
         groupStep={tab === "groups"}
         actions={
@@ -531,7 +491,7 @@ export default function SkillChatEditor({
           </>
         }
       />
-      <div className="min-h-0 flex-1 overflow-auto px-4 pb-4">
+      <div className="flex min-h-0 flex-1 flex-col overflow-hidden px-4 pb-4 [&>.ant-alert]:shrink-0">
         {running && (
           <Alert
             type="info"
@@ -609,8 +569,13 @@ export default function SkillChatEditor({
           )}
         <Form
           form={form}
-          layout="vertical"
-          className={resourcePanel.editForm}
+          layout={tab === "configure" ? "horizontal" : "vertical"}
+          labelCol={tab === "configure" ? { flex: "96px" } : undefined}
+          wrapperCol={tab === "configure" ? { flex: "1 1 0" } : undefined}
+          labelAlign="left"
+          labelWrap
+          colon={false}
+          className={`${resourcePanel.editForm} flex min-h-0 flex-1 flex-col`}
           disabled={unavailable || !draft}
           onValuesChange={(changed, all) =>
             change({
@@ -628,102 +593,106 @@ export default function SkillChatEditor({
         >
           <div
             hidden={tab !== "configure"}
-            className={`${resourcePanel.editSection} space-y-4`}
+            className={`${resourcePanel.editSection} flex min-h-0 flex-1 flex-col [&[hidden]]:hidden`}
           >
-            <h3 className="text-body-2 font-semibold">
-              {t("resourceCenter.agentDetail.basicInfo")}
-            </h3>
-            <Form.Item
-              name="name"
-              label={t("skillManagement.form.name")}
-              rules={[
-                {
-                  required: true,
-                  whitespace: true,
-                  message: t("skillManagement.form.nameRequired"),
-                },
-              ]}
-            >
-              <Input />
-            </Form.Item>
-            <Form.Item label={t("skillManagement.form.source")}>
-              <Select
-                value="custom"
-                options={[
-                  { value: "custom", label: t("skillPool.group.custom") },
+            <div className="mb-3 max-h-[55%] shrink-0 overflow-y-auto pb-3 [&_.ant-form-item-label]:!pb-0 [&_.ant-form-item]:!mb-3 [&_.ant-form-item-row]:!flex-nowrap">
+              <h3 className="mb-3 text-body-2 font-semibold">
+                {t("resourceCenter.agentDetail.basicInfo")}
+              </h3>
+              <Form.Item
+                name="name"
+                label={t("skillManagement.form.name")}
+                rules={[
+                  {
+                    required: true,
+                    whitespace: true,
+                    message: t("skillManagement.form.nameRequired"),
+                  },
                 ]}
-              />
-            </Form.Item>
-            <Form.Item
-              name="tag_value_ids"
-              label={t("skillManagement.form.tags")}
-            >
-              <Select
-                mode="multiple"
-                allowClear
-                loading={tagsLoading}
-                options={values.map((value) => ({
-                  value: value.value_id,
-                  label:
-                    value.display_value || value.definition.definition_name,
-                }))}
-                onChange={(ids: number[]) => {
-                  const added = ids.find(
-                    (id) => !draft?.tag_value_ids.includes(id)
-                  );
-                  const single = values.find(
-                    (value) =>
-                      value.value_id === added &&
-                      value.definition.selection_mode === "single_select"
-                  )?.definition;
-                  if (single) {
-                    const nextIds = ids.filter(
-                      (id) =>
-                        id === added ||
-                        !single.values?.some((value) => value.value_id === id)
+              >
+                <Input />
+              </Form.Item>
+              <Form.Item
+                name="tag_value_ids"
+                label={t("skillManagement.form.tags")}
+              >
+                <Select
+                  mode="multiple"
+                  maxTagCount="responsive"
+                  allowClear
+                  loading={tagsLoading}
+                  options={values.map((value) => ({
+                    value: value.value_id,
+                    label:
+                      value.display_value || value.definition.definition_name,
+                  }))}
+                  onChange={(ids: number[]) => {
+                    const added = ids.find(
+                      (id) => !draft?.tag_value_ids.includes(id)
                     );
-                    form.setFieldValue("tag_value_ids", nextIds);
-                    change({ tag_value_ids: nextIds, tagsTouched: true });
-                  }
-                }}
-              />
-            </Form.Item>
-            {!!unmatchedTags.length &&
-              !draft?.tagsTouched &&
-              !tagsLoading &&
-              !librariesLoading && (
-                <Alert
-                  type="warning"
-                  title={t("skillCreation.unmatchedTags", {
-                    tags: unmatchedTags.join(", "),
-                  })}
+                    const single = values.find(
+                      (value) =>
+                        value.value_id === added &&
+                        value.definition.selection_mode === "single_select"
+                    )?.definition;
+                    if (single) {
+                      const nextIds = ids.filter(
+                        (id) =>
+                          id === added ||
+                          !single.values?.some((value) => value.value_id === id)
+                      );
+                      form.setFieldValue("tag_value_ids", nextIds);
+                      change({ tag_value_ids: nextIds, tagsTouched: true });
+                    }
+                  }}
                 />
-              )}
-            <Form.Item
-              name="description"
-              label={t("skillManagement.form.description")}
-              rules={[
-                {
-                  required: true,
-                  whitespace: true,
-                  message: t("skillManagement.form.descriptionRequired"),
-                },
-                { max: 1000 },
-              ]}
-            >
-              <Input.TextArea rows={4} maxLength={1000} showCount />
-            </Form.Item>
+              </Form.Item>
+              {!!unmatchedTags.length &&
+                !draft?.tagsTouched &&
+                !tagsLoading &&
+                !librariesLoading && (
+                  <Alert
+                    type="warning"
+                    title={t("skillCreation.unmatchedTags", {
+                      tags: unmatchedTags.join(", "),
+                    })}
+                  />
+                )}
+              <Form.Item
+                name="description"
+                label={t("skillManagement.form.description")}
+                rules={[
+                  {
+                    required: true,
+                    whitespace: true,
+                    message: t("skillManagement.form.descriptionRequired"),
+                  },
+                  { max: 1000 },
+                ]}
+              >
+                <Input.TextArea
+                  rows={3}
+                  maxLength={1000}
+                  showCount
+                  className="!resize-none"
+                />
+              </Form.Item>
+            </div>
             <h3 className="mb-2 text-body-2 font-semibold">
               {t("skillRepository.detail.skillFiles")}
             </h3>
             <SkillCreationFiles
+              fillAvailableHeight
               files={visibleFiles}
               selectedPath={selectedPath}
               onChange={(files) => change({ files })}
               disabled={unavailable || !draft}
             />
           </div>
-          <div hidden={tab !== "groups"} className="rounded-lg bg-white p-4">
+          <div
+            hidden={tab !== "groups"}
+            className="min-h-0 overflow-y-auto rounded-lg bg-white p-4"
+          >
             <Form.Item
               name="ingroup_permission"
               label={t("skillCreation.groupPermission")}

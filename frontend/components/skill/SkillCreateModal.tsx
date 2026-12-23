@@ -478,13 +478,6 @@ export default function SkillCreateModal({
                 placeholder={t("skillManagement.form.namePlaceholder")}
               />
             </Form.Item>
-            <Form.Item name="source" label={t("skillManagement.form.source")}>
-              <Select
-                options={[
-                  { value: "custom", label: t("skillPool.group.custom") },
-                ]}
-              />
-            </Form.Item>
             <Form.Item
               name="tag_value_ids"
               label={t("skillManagement.form.tags")}

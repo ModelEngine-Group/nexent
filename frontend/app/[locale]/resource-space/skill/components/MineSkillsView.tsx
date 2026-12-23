@@ -715,21 +715,14 @@ export function MineSkillCard({
       }
       meta={
         presentation ? (
-          <>
-            <span className="shrink-0">
-              {t("resourceCenter.skillInstalls", {
-                count: skill.downloads ?? 0,
+          updatedAt && updatedTime ? (
+            <span className="ml-auto inline-flex items-center gap-1 whitespace-nowrap">
+              <Clock size={12} aria-hidden />
+              {t("agentConfig.list.updatedAt", {
+                date: formatRegistryDate(updatedTime),
               })}
             </span>
-            {updatedAt && updatedTime && (
-              <span className="inline-flex items-center gap-1">
-                <Clock size={12} aria-hidden />
-                {t("agentConfig.list.updatedAt", {
-                  date: formatRegistryDate(updatedTime),
-                })}
-              </span>
-            )}
-          </>
+          ) : null
         ) : updatedAt ? (
           <span className="inline-flex min-w-0 items-center gap-1 truncate">
             <Clock className="size-3.5" aria-hidden />
