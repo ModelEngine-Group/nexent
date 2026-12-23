@@ -14,6 +14,7 @@ from contracts.constants.constants import (
 )
 from contracts.errors.exceptions import ValidationError
 from contracts.access.roles import has_any_role, roles_from_record
+from permission.authorization.roles import is_tenant_admin
 from infrastructure.rdb.agent_snapshot_records import query_current_version_no
 from infrastructure.rdb.client import get_db_session
 from management.db.a2a import repository as a2a_repository
@@ -1204,6 +1205,7 @@ def _list_published_agents_sync(tenant_id: str, user_id: str, agent_id: int | No
                 agent=agent,
                 user_id=user_id,
                 can_edit_all=can_edit_all,
+                private_bypass=is_tenant_admin(user_role),
             )
 
             simple_agent_list.append({

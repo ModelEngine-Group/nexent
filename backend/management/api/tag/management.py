@@ -14,6 +14,7 @@ from contracts.errors.exceptions import (
 from permission.authorization.rbac import has_permission
 from contracts.access.roles import has_any_role
 from contracts.constants.constants import CAN_EDIT_ALL_USER_ROLES
+from permission.authorization.roles import is_tenant_admin
 from contracts.system.tag import (
     TAG_CONFLICT_RESPONSES,
     AgentTagAssignmentBatchRequest,
@@ -71,6 +72,7 @@ def _assignment_caller(authorization: str | None) -> AuthenticatedCaller:
         role=role,
         can_edit_all=has_permission(role, "agent:full_scope", tenant_id=tenant_id)
         or has_any_role(role, CAN_EDIT_ALL_USER_ROLES),
+        private_bypass=is_tenant_admin(role),
     )
 
 

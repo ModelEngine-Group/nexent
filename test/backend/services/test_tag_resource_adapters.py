@@ -252,6 +252,7 @@ def test_agent_marketplace_uses_publisher_tenant_and_resource_manager_role_is_no
         get_agent.return_value,
         "user-1",
         False,
+        private_bypass=False,
     )
 
 
@@ -719,6 +720,7 @@ def test_agent_resolves_and_uses_display_and_permission():
         {"agent_id": 5, "tenant_id": "tenant-a", "display_name": "My Agent", "description": "desc"},
         "user-1",
         False,
+        private_bypass=False,
     )
 
 

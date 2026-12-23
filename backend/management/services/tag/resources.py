@@ -398,6 +398,7 @@ class AgentTagResourceAdapter(_BaseAdapter):
             dict(agent),
             caller.user_id,
             caller.can_edit_all,
+            private_bypass=caller.private_bypass,
         )
 
         return self._resolved(

@@ -33,6 +33,7 @@ from contracts.errors.exceptions import (
     TenantResourceLimitError,
 )
 from contracts.access.roles import has_any_role, roles_from_record
+from permission.authorization.roles import is_tenant_admin
 from contracts.agent.skill import SkillInstanceInfoRequest
 from contracts.agent.tool import ToolInstanceInfoRequest
 from management.db.a2a import repository as a2a_agent_db
@@ -293,6 +294,7 @@ async def get_agent_info_impl(
                 agent=agent_info,
                 user_id=user_id,
                 can_edit_all=can_edit_all,
+                private_bypass=is_tenant_admin(user_role),
             )
         except Exception as e:
             logger.warning(f"Failed to calculate agent permission: {str(e)}")

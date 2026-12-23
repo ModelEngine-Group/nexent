@@ -353,6 +353,7 @@ def _list_all_agent_info_sync(
                 agent=agent,
                 user_id=user_id,
                 can_edit_all=widen_groups,
+                private_bypass=private_bypass,
             )
 
             simple_agent_list.append(
@@ -471,6 +472,7 @@ async def list_agent_page_impl(
                     agent=candidate,
                     user_id=user_id,
                     can_edit_all=widen_groups,
+                    private_bypass=private_bypass,
                 )
             visible.append(candidate)
 

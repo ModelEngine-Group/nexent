@@ -22,17 +22,25 @@ from infrastructure.rdb.agent_snapshot_records import search_agent_info_by_agent
 from permission.authorization.workbench_skills import _to_group_id_set
 
 
-def resolve_agent_list_permission(user_role, agent: dict, user_id: str, can_edit_all: bool) -> str:
+def resolve_agent_list_permission(
+    user_role, agent: dict, user_id: str, can_edit_all: bool, *, private_bypass: bool = False
+) -> str:
     """Keep platform-owned drafts read-only for users without the Asset Owner role.
 
     ``can_edit_all`` carries the whole-catalog reach (agent:full_scope or the
     built-in whole-catalog roles). A PRIVATE agent stays editable for its
-    creator and for whole-catalog identities; group-scoped roles only get the
-    record's own ingroup permission.
+    creator and for identities with ``private_bypass`` (the built-in tenant
+    administrators); a custom full-scope role only widens the group range and
+    never gains edit on another user's private record, so the badge agrees
+    with the list visibility and the draft-edit gate.
     """
     if agent.get("tenant_id") == ASSET_OWNER_TENANT_ID and not is_asset_owner(user_role):
         return PERMISSION_READ
-    if can_edit_all or str(agent.get("created_by")) == str(user_id):
+    if str(agent.get("created_by")) == str(user_id):
+        return PERMISSION_EDIT
+    if agent.get("ingroup_permission") == PERMISSION_PRIVATE and not private_bypass:
+        return PERMISSION_PRIVATE
+    if can_edit_all:
         return PERMISSION_EDIT
     permission = agent.get("ingroup_permission")
     return permission if permission is not None else PERMISSION_READ
@@ -88,6 +96,8 @@ def authorize_debug_version(agent_id: int, version_no: int, user_id: str, tenant
         private_bypass=is_tenant_admin(role),
     ):
         raise ForbiddenError("Agent is not accessible to the current identity")
-    if version_no == 0 and resolve_agent_list_permission(role, agent, user_id, whole_catalog) != PERMISSION_EDIT:
+    if version_no == 0 and resolve_agent_list_permission(
+        role, agent, user_id, whole_catalog, private_bypass=is_tenant_admin(role)
+    ) != PERMISSION_EDIT:
         raise ForbiddenError("You do not have permission to debug this draft")
     return agent

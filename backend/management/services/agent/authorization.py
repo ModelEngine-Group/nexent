@@ -62,6 +62,7 @@ def require_agent_draft_edit(
         agent=draft,
         user_id=user_id,
         can_edit_all=widen_groups,
+        private_bypass=is_tenant_admin(user_role),
     )
     if permission != PERMISSION_EDIT:
         raise AgentDraftEditError("agent_read_only")
