@@ -4,6 +4,7 @@ Unit tests for mcp_container_service.py
 Tests the MCPContainerManager class with comprehensive coverage
 """
 
+import asyncio
 import hashlib
 import json
 import sys
@@ -11,6 +12,9 @@ import os
 import tempfile
 import types
 import importlib.machinery
+from contextlib import aclosing
+from dataclasses import replace
+from threading import Event
 from unittest.mock import patch, MagicMock, AsyncMock
 import pytest
 
@@ -42,6 +46,79 @@ patch('elasticsearch.Elasticsearch', return_value=MagicMock()).start()
 from contracts.errors.exceptions import MCPContainerError, MCPConnectionError, McpValidationError
 from management.services.mcp.containers import MCPContainerManager
 from nexent.container import ContainerError, ContainerConnectionError
+from nexent.core.concurrency import LanePolicy, ThreadManager
+
+
+@pytest.fixture
+async def owned_log_thread_manager(monkeypatch):
+    manager = ThreadManager('mcp-log-test', {
+        'control-io': LanePolicy('control-io', 1, 2),
+        'background-service': LanePolicy('background-service', 1, 2, cancel_grace_seconds=3),
+    })
+    manager.start()
+    executions = []
+    start_service = manager.start_service
+
+    def capture_start(execution_id):
+        execution = start_service(execution_id)
+        executions.append(execution)
+        return execution
+
+    monkeypatch.setattr(manager, 'start_service', capture_start)
+    try:
+        yield manager, executions
+    finally:
+        assert not (await manager.shutdown(timeout=5)).stuck_execution_ids
+
+
+class CloseControlledLogStream:
+    """Leave one read in progress until close, then return a late chunk."""
+
+    def __init__(self, first_chunk=None, *, error_on_close=False):
+        self.loop = asyncio.get_running_loop()
+        self.first_chunk = first_chunk
+        self.error_on_close = error_on_close
+        self.waiting = asyncio.Event()
+        self.closed = Event()
+        self.close_count = 0
+        self.read_past_cancel = False
+
+    def __iter__(self):
+        if self.first_chunk is not None:
+            yield self.first_chunk
+        self.loop.call_soon_threadsafe(self.waiting.set)
+        if not self.closed.wait(5):
+            raise TimeoutError('Test log stream was not closed')
+        if self.error_on_close:
+            raise OSError('Log read interrupted by close')
+        yield b'Late log chunk\n'
+        self.read_past_cancel = True
+
+    def close(self):
+        self.close_count += 1
+        self.closed.set()
+
+
+def assert_log_worker_stopped(manager, execution, *, cancelled=True):
+    if cancelled:
+        assert execution.cancel_event.is_set()
+    assert execution.future.done()
+    thread = execution.thread_ref()
+    if thread is not None:
+        thread.join(timeout=2)
+        assert not thread.is_alive()
+    assert manager.snapshot().active_count == 0
+
+
+def configure_log_stream(mock_manager, monkeypatch, kubernetes, stream):
+    monkeypatch.setattr("management.services.mcp.containers.IS_DEPLOYED_BY_KUBERNETES", kubernetes)
+    if kubernetes:
+        mock_manager.client._resolve_pod_name.return_value = "test-pod"
+        mock_manager.client.get_container_logs.return_value = "Initial log\n"
+        mock_manager.client.core_v1.read_namespaced_pod_log.return_value = stream
+    else:
+        mock_container = mock_manager.client.client.containers.get.return_value
+        mock_container.logs.side_effect = [b"Initial log\n", stream]
 
 
 # ---------------------------------------------------------------------------
@@ -445,120 +522,146 @@ class TestStreamContainerLogs:
             assert log.strip() != ""
 
     @pytest.mark.asyncio
-    async def test_stream_container_logs_follow_stop_flag(self, mock_manager):
-        """Test that stop_flag stops the thread loop (covers lines 308-309, 341)"""
-        import asyncio
-        import threading
-        import time
+    @pytest.mark.parametrize("kubernetes", [False, True], ids=["docker", "kubernetes"])
+    async def test_stream_container_logs_follow_stop_flag(
+        self, mock_manager, owned_log_thread_manager, monkeypatch, kubernetes,
+    ):
+        """Closing after the first follow log closes and stops the pending producer."""
+        manager, executions = owned_log_thread_manager
+        mock_manager.thread_manager = manager
+        stream = CloseControlledLogStream(b"Log chunk 1\n")
+        configure_log_stream(mock_manager, monkeypatch, kubernetes, stream)
 
-        mock_container = MagicMock()
-        mock_manager.client.client.containers.get.return_value = mock_container
+        async with aclosing(mock_manager.stream_container_logs("container-123", tail=100)) as logs:
+            assert await asyncio.wait_for(anext(logs), 3) == "Initial log"
+            assert await asyncio.wait_for(anext(logs), 3) == "Log chunk 1"
+            await asyncio.wait_for(stream.waiting.wait(), 3)
 
-        # Mock initial logs
-        initial_logs_bytes = b"Initial log\n"
-        mock_container.logs.return_value = initial_logs_bytes
-
-        # Mock follow stream that yields chunks slowly
-        # This allows stop_flag to be checked during iteration at line 308
-        chunk_count = [0]
-
-        def slow_stream():
-            while True:
-                chunk_count[0] += 1
-                yield f"Log chunk {chunk_count[0]}\n".encode()
-                # Small delay to allow stop_flag to be set and checked
-                time.sleep(0.05)
-                if chunk_count[0] > 20:  # Safety limit
-                    break
-
-        call_count = [0]
-
-        def logs_side_effect(*args, **kwargs):
-            call_count[0] += 1
-            if call_count[0] == 1:
-                return initial_logs_bytes
-            elif call_count[0] == 2:
-                return slow_stream()
-            else:
-                return iter([])
-
-        mock_container.logs.side_effect = logs_side_effect
-
-        logs = []
-        async for log_line in mock_manager.stream_container_logs(
-            "container-123", tail=100, follow=True
-        ):
-            logs.append(log_line)
-            # Break early to trigger stop_flag in finally block (line 341)
-            # This will set stop_flag[0] = True, which thread checks at line 308
-            if len(logs) >= 2:
-                break
-
-        # Give thread time to check stop_flag[0] at line 308 and break at line 309
-        await asyncio.sleep(0.2)
-
-        # Should have at least initial log
-        assert len(logs) >= 1
-        # stop_flag should be set in finally block (line 341)
-        # Thread should check stop_flag[0] at line 308 and break at line 309
+        assert stream.close_count == 1
+        assert not stream.read_past_cancel
+        assert len(executions) == 1
+        assert_log_worker_stopped(manager, executions[0])
 
     @pytest.mark.asyncio
-    async def test_stream_container_logs_follow_stop_flag_during_iteration(self, mock_manager):
-        """Test stop_flag check during log stream iteration (covers lines 308-309)"""
-        import asyncio
-        import time
+    @pytest.mark.parametrize("kubernetes", [False, True], ids=["docker", "kubernetes"])
+    @pytest.mark.parametrize("error_on_close", [False, True], ids=["late-chunk", "interrupted-read"])
+    async def test_stream_container_logs_follow_stop_flag_during_iteration(
+        self, mock_manager, owned_log_thread_manager, monkeypatch, kubernetes, error_on_close, caplog,
+    ):
+        """Cancelling a blocked consumer discards a chunk returned during close."""
+        manager, executions = owned_log_thread_manager
+        mock_manager.thread_manager = manager
+        stream = CloseControlledLogStream(error_on_close=error_on_close)
+        configure_log_stream(mock_manager, monkeypatch, kubernetes, stream)
 
-        mock_container = MagicMock()
-        mock_manager.client.client.containers.get.return_value = mock_container
+        async with aclosing(mock_manager.stream_container_logs("container-123", tail=100)) as logs:
+            assert await asyncio.wait_for(anext(logs), 3) == "Initial log"
+            pending = asyncio.create_task(anext(logs))
+            try:
+                await asyncio.wait_for(stream.waiting.wait(), 3)
+                pending.cancel()
+                with pytest.raises(asyncio.CancelledError):
+                    await pending
+            finally:
+                if not pending.done():
+                    pending.cancel()
+                    await asyncio.gather(pending, return_exceptions=True)
 
-        # Mock initial logs
-        initial_logs_bytes = b"Initial log\n"
-        mock_container.logs.return_value = initial_logs_bytes
+        assert stream.close_count == 1
+        assert not stream.read_past_cancel
+        assert not any("log stream thread" in record.message for record in caplog.records)
+        assert len(executions) == 1
+        assert_log_worker_stopped(manager, executions[0])
 
-        # Create a stream that yields multiple chunks with delays
-        # This ensures the thread will be in the for loop (line 307) when stop_flag is checked
-        chunk_yielded = [False]
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("kubernetes", [False, True], ids=["docker", "kubernetes"])
+    async def test_stream_container_logs_cancelled_before_follow_stream_opens(
+        self, mock_manager, owned_log_thread_manager, monkeypatch, kubernetes,
+    ):
+        """A stream returned after cancellation is closed before its first read."""
+        monkeypatch.setattr("management.services.mcp.containers.IS_DEPLOYED_BY_KUBERNETES", kubernetes)
+        manager, executions = owned_log_thread_manager
+        mock_manager.thread_manager = manager
+        loop = asyncio.get_running_loop()
+        open_started = asyncio.Event()
+        allow_open = Event()
+        late_stream = MagicMock()
+        late_stream.__iter__.return_value = iter([b"Late log\n"])
 
-        def stream_with_delay():
-            chunk_yielded[0] = True
-            yield b"Chunk 1\n"
-            time.sleep(0.1)  # Delay to allow stop_flag to be set
-            yield b"Chunk 2\n"
-            time.sleep(0.1)
-            yield b"Chunk 3\n"
+        def open_follow_stream(*args, **kwargs):
+            loop.call_soon_threadsafe(open_started.set)
+            if not allow_open.wait(5):
+                raise TimeoutError("Test did not cancel before opening the stream")
+            return late_stream
 
-        call_count = [0]
+        register = manager.register_service
 
-        def logs_side_effect(*args, **kwargs):
-            call_count[0] += 1
-            if call_count[0] == 1:
-                return initial_logs_bytes
-            elif call_count[0] == 2:
-                return stream_with_delay()
-            else:
-                return iter([])
+        def register_with_open_gate(spec, worker):
+            def close_then_allow_open():
+                try:
+                    spec.close_hook()
+                finally:
+                    allow_open.set()
 
-        mock_container.logs.side_effect = logs_side_effect
+            return register(replace(spec, close_hook=close_then_allow_open), worker)
 
-        logs = []
-        async for log_line in mock_manager.stream_container_logs(
-            "container-123", tail=100, follow=True
-        ):
-            logs.append(log_line)
-            # After getting initial log, break to set stop_flag[0] = True in finally (line 341)
-            # Thread should check stop_flag[0] at line 308 during next iteration
-            if len(logs) >= 1:
-                # Small delay to let thread start processing
-                await asyncio.sleep(0.05)
-                break
+        monkeypatch.setattr(manager, "register_service", register_with_open_gate)
+        if kubernetes:
+            mock_manager.client._resolve_pod_name.return_value = "test-pod"
+            mock_manager.client.get_container_logs.return_value = "Initial log\n"
+            mock_manager.client.core_v1.read_namespaced_pod_log.side_effect = open_follow_stream
+        else:
+            mock_container = mock_manager.client.client.containers.get.return_value
 
-        # Wait for thread to check stop_flag and break
-        await asyncio.sleep(0.2)
+            def logs_side_effect(**kwargs):
+                return open_follow_stream() if kwargs.get("follow") else b"Initial log\n"
 
-        # Should have initial log
-        assert len(logs) >= 1
-        # stop_flag[0] is set to True in finally block (line 341)
-        # Thread checks stop_flag[0] at line 308 and breaks at line 309
+            mock_container.logs.side_effect = logs_side_effect
+
+        async with aclosing(mock_manager.stream_container_logs("container-123", tail=100)) as logs:
+            assert await asyncio.wait_for(anext(logs), 3) == "Initial log"
+            pending = asyncio.create_task(anext(logs))
+            try:
+                await asyncio.wait_for(open_started.wait(), 3)
+                pending.cancel()
+                with pytest.raises(asyncio.CancelledError):
+                    await pending
+            finally:
+                if not pending.done():
+                    pending.cancel()
+                    await asyncio.gather(pending, return_exceptions=True)
+
+        late_stream.__iter__.assert_not_called()
+        late_stream.close.assert_called_once_with()
+        assert len(executions) == 1
+        assert_log_worker_stopped(manager, executions[0])
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("kubernetes", [False, True], ids=["docker", "kubernetes"])
+    @pytest.mark.parametrize("read_error", [False, True], ids=["eof", "read-error"])
+    async def test_stream_container_logs_follow_releases_stream_after_completion(
+        self, mock_manager, owned_log_thread_manager, monkeypatch, kubernetes, read_error, caplog,
+    ):
+        """Completion and read failures both release the stream and unblock the consumer."""
+        manager, executions = owned_log_thread_manager
+        mock_manager.thread_manager = manager
+        stream = MagicMock()
+        stream.__iter__.return_value = iter([b"Follow log\n"])
+        if read_error:
+            stream.__iter__.side_effect = OSError("Log read failed")
+            stream.close.side_effect = OSError("Log close failed")
+        configure_log_stream(mock_manager, monkeypatch, kubernetes, stream)
+
+        async def collect():
+            return [line async for line in mock_manager.stream_container_logs("container-123")]
+
+        assert await asyncio.wait_for(collect(), 3) == (["Initial log"] if read_error else ["Initial log", "Follow log"])
+        stream.close.assert_called_once_with()
+        assert ("Log read failed" in caplog.text) is read_error
+        assert ("Failed to close container log stream" in caplog.text) is read_error
+        assert len(executions) == 1
+        assert_log_worker_stopped(manager, executions[0], cancelled=False)
+
 
 # ---------------------------------------------------------------------------
 # Test stream_container_logs (Kubernetes Mode)

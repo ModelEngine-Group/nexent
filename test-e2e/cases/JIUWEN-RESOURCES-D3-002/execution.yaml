@@ -25,6 +25,7 @@ acceptance_bindings:
   - test_identical_child_calls_keep_read_only_contract
   AC-03:
   - test_only_root_clarifies_after_child_returns_missing_information
+  - test_root_clarifies_before_explicit_delegation
   AC-02:
   - test_configured_deadlines_allow_delayed_a2a_completion
   AC-01:

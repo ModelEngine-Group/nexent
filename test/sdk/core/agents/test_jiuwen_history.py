@@ -156,7 +156,8 @@ async def test_native_prompt_and_retry_configuration(monkeypatch, saved_profile)
     assert options["enable_skill_discovery"] is False
     assert [type(rail) for rail in options["rails"]] == [ToolResultRail]
     assert options["parallel_tool_calls"] is True
-    assert "ordinary Markdown" in options["system_prompt"]
+    assert "standard Markdown syntax" in options["system_prompt"]
+    assert "<final_answer>" not in options["system_prompt"]
     parallel_guidance = "Run direct Python in its own step"
     assert parallel_guidance not in options["system_prompt"]
     retry_factory.assert_not_called()

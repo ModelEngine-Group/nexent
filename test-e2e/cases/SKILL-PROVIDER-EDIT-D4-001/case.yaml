@@ -25,15 +25,23 @@ case:
     action: Switch iData space and dataset with the saved account, then add another dataset from the Tool.
     expected: Both entries see the new space and datasets with the saved identity.
   - order: 3
-    action: Edit both mail operations, reopen before confirmation and turn one off. Repeat for the opposite operation.
-    expected: Disabled changes disappear and the other edit remains.
+    action: Open mail with a redacted draft summary, cancel, then edit both mail operations, reopen before confirmation and turn one off. Repeat for the opposite operation.
+    expected: The configuration entry remains available without inline fields. Disabled changes disappear and the other edit remains.
+  - order: 4
+    action: Change image and text models from Skill and check each result in Tool. Confirm the native selection, change search mode and reopen.
+    expected: Each selector offers only matching models. Native retrieval uses named datasets and localized choices.
+  - order: 5
+    action: Compare web search, terminal and DataMate fields from Skill and Tool and cancel without changing the draft.
+    expected: Both entries have matching numeric, switch, masked credential and knowledge controls. Viewing the DataMate Skill does not sync.
   expected_results:
   - Dify and iData option requests use the scoped draft and saved changes survive reopening.
   - Mail confirmation contains only the enabled operation edits and toggle changes.
+  - Model IDs are numbers, retrieval enums retain their wire values and saved names appear before opening the drawer.
+  - Web providers, SSH and DataMate show matching typed fields without additional writes.
   forbidden_side_effects:
   - No saved password or key is requested from the user or echoed in writes.
   actor: Agent draft editor
-  journey: [Switch Dify dataset, Change iData space, Remove pending mail edits]
+  journey: [Switch Dify dataset, Change iData space, Remove pending mail edits, Select models and native search mode, Compare remaining local fields]
   final_business_result: [The draft retains only intended changes.]
   failure_evidence: [Playwright assertions and controlled request fields.]
   acceptance:
@@ -46,4 +54,14 @@ case:
     description: Reopening and disabling either operation discards its pending fields.
     steps: [3]
     expected_results: [2]
+    forbidden_side_effects: [1]
+  - id: AC-SHARED-FIELDS
+    description: Typed selectors preserve wire values and saved knowledge names are visible on initial render and reopen.
+    steps: [1, 2, 4]
+    expected_results: [3]
+    forbidden_side_effects: [1]
+  - id: AC-LOCAL-CONTROLS
+    description: Compare search providers and terminal controls and verify cancellation keeps the draft unchanged.
+    steps: [5]
+    expected_results: [4]
     forbidden_side_effects: [1]
