@@ -326,6 +326,9 @@ class AgentResources(ToolResources, WorkspaceResources, SubagentResources):
             state.close()
             if info._retain_workspace or info.stop_event.is_set():
                 publish_outputs = False
+            binding = getattr(info, "_sandbox_commands", None)
+            if binding is not None and not binding.active(info):
+                publish_outputs = False
         if not publish_outputs:
             # A delegation-only parent has no local executor to set its scope.
             scope = getattr(self, "_sandbox_scope", None) or getattr(self.sandbox_config, "scope", None)

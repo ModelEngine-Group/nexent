@@ -24,7 +24,15 @@ feature:
       description: Mutations require separate approval, one-shot bounded content and descriptor-relative operations. Creation and copy never replace an existing target.
     - rule_id: SHW-R08
       description: Reads may overlap. Changes, Python and Skill access are exclusive. Confirm process exit and file state or retain protection without replay.
-  required_test_stages: [D3, D5]
+    - rule_id: SHW-R09
+      description: Both cores use the registered tool on a verified lease without starting Python for command-only work.
+    - rule_id: SHW-R10
+      description: Only authorized attachments and completed same-chat artifacts enter a fresh run as read-only copies.
+    - rule_id: SHW-R11
+      description: A published tenant, agent and version grant sets the maximum access within the shared sandbox.
+    - rule_id: SHW-R12
+      description: A sanitized receipt stays bound to the original call and invocation in streaming and replay.
+  required_test_stages: [D3, D4, D5]
   source:
-    requirement_ids: [SH-R01, SH-R02, SH-R03]
+    requirement_ids: [SH-R01, SH-R02, SH-R03, SH-R04, SH-R05, SH-R06, SH-R07]
     notes: Deployment-specific verification, single ownership and explicit authorization remain required.

@@ -5,13 +5,11 @@
 from types import SimpleNamespace
 
 import pytest
-from fastapi import HTTPException
-
 from agentos.identity import ServicePrincipal
 from agentos.protocol import CompatibilityConversationRun
+from fastapi import HTTPException
 from runtime.agentos.conversation import preparation as prep
 from runtime.agentos.debug import preparation as debug
-
 
 ACTOR = ServicePrincipal("user", "tenant")
 
@@ -202,3 +200,44 @@ def test_saved_model_and_history_are_bound_before_compilation(mocker, northbound
     with pytest.raises(prep.ForbiddenError):
         prep._compile_turn(run, request, reference, ACTOR, conversation=conversation, boundary=4,
                            confirmation=None, northbound=northbound)
+
+
+@pytest.mark.parametrize("rejected_at", ["attachment", "workspace", None])
+def test_shell_upload_preflight_only_uses_authorized_inputs(mocker, rejected_at):
+    from runtime.agentos import shell_files, shell_session
+
+    from infrastructure.object_storage.client import minio_client
+
+    run = payload()
+    request = prep.AgentRequest.model_validate(run.request)
+    reference = prep.AgentRunReference(conversation_id=3, run_id="a" * 32)
+    mocker.patch.object(prep, "read_historical_context", return_value=[])
+    mocker.patch.object(prep, "export_conversation_history", return_value=None)
+    mocker.patch.object(prep, "resolve_root_version", return_value=2)
+    mocker.patch.object(prep, "search_agent_info_by_agent_id", return_value={"allow_chat_metadata": True})
+    mocker.patch.object(prep, "prepare_runtime_monitoring_catalog", return_value=None)
+    build = mocker.patch.object(prep, "build_evaluation_input")
+    compile_turn = mocker.patch.object(prep, "compile_native_conversation_snapshot")
+    mocker.patch.object(shell_session, "grant_for", return_value=True)
+    plan = mocker.patch.object(shell_files, "plan_inputs")
+    if rejected_at == "attachment":
+        build.side_effect = PermissionError
+    elif rejected_at == "workspace":
+        plan.side_effect = PermissionError
+
+    def prepare():
+        return prep._compile_turn(run, request, reference, ACTOR, conversation={"model_id": 11},
+                                  boundary=4, confirmation=None, northbound=False)
+
+    if rejected_at:
+        with pytest.raises(HTTPException) as exc:
+            prepare()
+        assert exc.value.status_code == 403
+        assert exc.value.detail == {"code": "AGENTOS_ATTACHMENT_FORBIDDEN"}
+    else:
+        prepare()
+    if rejected_at == "attachment":
+        compile_turn.assert_not_called()
+        plan.assert_not_called()
+    else:
+        plan.assert_called_once_with(compile_turn.return_value, ACTOR, minio_client, creating=True, preflight=True)

@@ -6309,7 +6309,7 @@ class TestCreateSingleAgentSandboxAndPlanning:
     ):
         owner = nexent_agent_instance
         owner.model_config_list = [mock_model_config]
-        owner._core_run_info = MagicMock(run_role=role)
+        owner._core_run_info = MagicMock(run_role=role, _sandbox_commands=None)
         owner.workspace_mapping = types.SimpleNamespace(container_root="/mnt/work/user/run")
         config = AgentConfig(name="worker", description="test", model_name="test_model",
                              prompt_templates={"system": "test"}, tools=[], worker_agents=[])

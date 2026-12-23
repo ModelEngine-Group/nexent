@@ -20,8 +20,8 @@ from tools.snapshot.langchain import export_langchain_tool
 from tools.snapshot.local_tool import export_local_tool, export_scoped_shared_aidp
 from tools.snapshot.models import _load_default_llm, export_model_binding
 from nexent.core.agents.orchestration.builtin_tools import (
-    AUTOMATION_PROPOSAL_TOOL, PLAN_TOOL_NAMES, STORE_MEMORY_TOOL, build_automation_proposal_tool, is_plan_tool_config,
-    build_parallel_executor_tool_config, build_plan_tool_configs, build_store_memory_tool,
+    AUTOMATION_PROPOSAL_TOOL, PLAN_TOOL_NAMES, SANDBOX_COMMAND_TOOL, STORE_MEMORY_TOOL, build_automation_proposal_tool, is_plan_tool_config,
+    build_parallel_executor_tool_config, build_plan_tool_configs, build_sandbox_command_tool_config, build_store_memory_tool,
 )
 from tools.knowledge.search import MANAGED_KNOWLEDGE_TOOL_CLASSES
 from tools.local.langchain import (
@@ -319,6 +319,8 @@ def _export_resource(
             binding = export_local_tool(tool, local_candidates, agent.agent_id, agent.version_no, tenant_id, language, user_id=user_id)
         elif EvaluationAnalysisTool.for_class_name(tool.class_name) is not None:
             binding = export_analysis_binding(tool)
+        elif tool.name == SANDBOX_COMMAND_TOOL and tool == build_sandbox_command_tool_config():
+            binding = ToolBinding(tool_id=SANDBOX_COMMAND_TOOL, version="1")
         elif tool.name == "parallel_executor":
             binding = _export_parallel_executor_binding(tool)
         elif tool.name == AUTOMATION_PROPOSAL_TOOL:
