@@ -12,6 +12,7 @@ from agentos.protocol import (
     AgentRunReference,
     CompatibilityStop,
     PreparedAgentRun,
+    PreparedTokenOrigin,
     PreparedConversationIngress,
     PreparedConversationScope,
 )
@@ -296,6 +297,7 @@ def _compile_turn(payload, request, reference, actor, *, conversation, boundary,
     scope = PreparedConversationScope(
         **reference.model_dump(), automation_proposal_only=True if confirmation or request.entrypoint == "automation" else None,
         historical_context=history, runtime_metadata=metadata, runtime_metadata_version=metadata_version,
+        token_origin=PreparedTokenOrigin(source="api_key" if northbound else "interactive"),
         workbench_config_version=old_workbench_version + int(workbench_changed) if workbench is not None else None,
     )
     user_query = strip_current_time_prefix(request.query) if request.retry_user_message_id is not None else request.query

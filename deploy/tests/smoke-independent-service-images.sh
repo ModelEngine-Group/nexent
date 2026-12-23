@@ -146,6 +146,11 @@ if [ "$#" -eq 3 ]; then
     -e REDIS_BACKEND_URL=redis://redis:6379/0 \
     --tmpfs /tmp/nexent-trajectory -e TRAJECTORY_ROOT_DIR=/tmp/nexent-trajectory "$3" >/dev/null
   wait_ready "$prefix-ops" 5016
+  docker exec "$prefix-ops" python -c '
+from ops.services.monitoring.named_token_usage import token_user_directory
+
+assert token_user_directory("image-smoke-empty-tenant", group=None, user_id=None, cas_viewer=True) == {}
+'
   docker exec "$prefix-runtime" python -c '
 from contracts.constants.environment import OPS_MONITORING_ENABLED
 from infrastructure.rdb.monitoring_store import BatchStore, monitoring_engine

@@ -12,7 +12,7 @@ from uuid import uuid4
 
 from sqlalchemy.exc import SQLAlchemyError
 
-from agentos.protocol import REPLAY_COUNT_HEADER, AgentMessageRunLookup, AgentResume, AgentRunLookup, AgentRunReference, AgentStop, PreparedAgentRun
+from agentos.protocol import REPLAY_COUNT_HEADER, AgentMessageRunLookup, AgentResume, AgentRunLookup, AgentRunReference, AgentStop, PreparedAgentRun, PreparedTokenOrigin
 from contracts.constants.constants import DEFAULT_EN_TITLE, DEFAULT_ZH_TITLE
 from contracts.conversation.messages import MessageSource
 from contracts.knowledge.scope import ResolvedKnowledgeScope
@@ -217,7 +217,8 @@ async def stage_conversation_turn(
             options["automation_confirmation"] = True
         reference = AgentRunReference(conversation_id=conversation_id, run_id=run_id)
         snapshot = await prepare_conversation_snapshot(
-            request, reference, user_id, tenant_id, language=payload.language, timezone=payload.timezone, **options,
+            request, reference, user_id, tenant_id, language=payload.language, timezone=payload.timezone,
+            token_origin=PreparedTokenOrigin(source="api_key" if northbound_run else "interactive"), **options,
         )
         if snapshot is None:
             return None

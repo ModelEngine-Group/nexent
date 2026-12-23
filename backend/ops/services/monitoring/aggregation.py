@@ -115,7 +115,8 @@ class Monitoring:
         return True
 
     def publish(self, tenant, kind) -> None:
-        aggregate = self.kinds[kind].aggregate
+        schema = self.kinds[kind]
+        aggregate = schema.aggregate
         if aggregate is None:
             return
         with self.store.lock("publish", tenant, kind) as publish_conn, ExitStack() as stack:
@@ -137,8 +138,11 @@ class Monitoring:
                 day = datetime.fromisoformat(daily["statistic_date"]).date()
                 if day not in target_dates:
                     raise ValueError("Monitoring reducer returned a date outside its publication")
+                projection = daily.get("fact_kind", kind)
+                if projection != kind and projection not in schema.projection_kinds:
+                    raise ValueError("Monitoring reducer returned an unregistered daily projection")
                 writes.append({"index": partition(DAILY, day), "id": stable_key(publish_id.hex, key),
-                               "document": {**daily, "tenant_id": tenant, "fact_kind": kind,
+                               "document": {**daily, "tenant_id": tenant, "fact_kind": projection,
                                             "publish_id": str(publish_id)}})
                 if len(writes) == 500:
                     bulk_write(self.es, writes, external=False)
@@ -175,7 +179,8 @@ class Monitoring:
                     target = filters(statistic_date=day.isoformat())
                     target["bool"]["must_not"] = [{"term": {"publish_id": str(current_id)}}]
                     obsolete_days.append(target)
-                query = filters(tenant_id=tenant, fact_kind=kind)
+                projections = self.kinds[kind].projection_kinds
+                query = filters(tenant_id=tenant, fact_kind=(kind, *projections) if projections else kind)
                 query["bool"]["filter"].append({"exists": {"field": "publish_id"}})
                 query["bool"].update(should=obsolete_days, minimum_should_match=1)
                 delete_documents(self.es, point.hits(query, source=False))

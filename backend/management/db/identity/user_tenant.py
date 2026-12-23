@@ -30,8 +30,7 @@ from infrastructure.rdb.membership import (
     locked_members,
 )
 from management.db.identity.roles import replace_member_roles
-from infrastructure.rdb.account_record import TenantGroupInfo, TenantGroupUser, UserAccount, UserTenant
-from management.db.identity.models import UserOAuthAccount
+from infrastructure.rdb.account_record import TenantGroupInfo, TenantGroupUser, UserAccount, UserOAuthAccount, UserTenant
 from infrastructure.rdb.orm import as_dict
 from infrastructure.rdb.trajectory.repository import detach_owner
 from permission.authorization.role_assignment import check_managed_target

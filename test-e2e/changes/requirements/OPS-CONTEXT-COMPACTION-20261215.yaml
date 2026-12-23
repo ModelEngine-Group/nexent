@@ -1,0 +1,32 @@
+schema_version: '1.0'
+change:
+  change_id: OPS-CONTEXT-COMPACTION-20261215
+  requirement_id: OPS-CONTEXT-COMPACTION-20261215
+  change_type: requirement
+  title: Publish confirmed chat context compaction counts in Ops
+  description: Show compressed turns divided by known turns and the sum of applied counts for the selected tenant,
+    dates and root Agent. Distinguish zero and missing coverage, preserve scope when drilling down and allow independent
+    retry.
+  affected_features:
+    existing:
+    - CHAT-TURN-METRICS
+    added:
+    - OPS-CONTEXT-COMPACTION
+    modified: []
+    retired: []
+  affected_cases:
+    existing: []
+    added:
+    - OPS-CONTEXT-COMPACTION-D3-001
+    - OPS-CONTEXT-COMPACTION-D4-001
+    modified: []
+    retired: []
+  traditional_ut:
+    decision: add
+    test_selectors: [test/backend/ops/test_compaction_monitoring.py]
+    behaviors:
+    - Verify zero, missing counts, root identity, durable retry and range arithmetic.
+    reason: Existing chat cases prove the canonical source. Ops publication and browser checks add distinct boundaries
+      without duplicating D1.
+  notes: Q4 includes the savings rate and sample count for the selected range. Daily trends are deferred. D3 owns an
+    isolated storage handoff and D4 uses a browser-local fixture.

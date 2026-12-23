@@ -21,7 +21,7 @@ def enrich_role_names(users: list[Dict[str, Any]]) -> None:
 
 def get_cas_identities(user_ids: Iterable[str]) -> Dict[str, Dict[str, str]]:
     """Load optional storage dependencies only when enrichment is requested."""
-    from management.db.identity.user_identity import get_cas_identities as load
+    from infrastructure.rdb.account_access import get_cas_identities as load
 
     return load(user_ids)
 
