@@ -352,3 +352,17 @@ class TestSearchMemoryToolDirectMode:
         assert "event=memory_tool_failed tool=search_memory" in caplog.text
         assert "error_type=RuntimeError" in caplog.text
         assert "backend unreachable" not in caplog.text
+
+
+def test_search_prompt_keeps_record_text_without_timestamp(observer):
+    content = "The user plans to listen to “Tomorrow” tomorrow."
+    record = _StubRecord(content)
+    record.metadata = {"source_turn_time": "2026-12-18T23:50:00+08:00"}
+    context = _make_context({"agent": [record], "external": [_StubRecord("External note")]})
+    tool = _make_tool(observer=observer)
+
+    prompt = tool.format_search_context(context, [])
+
+    assert content in prompt
+    assert "2026-12-18T23:50:00+08:00" not in prompt
+    assert record.content == content

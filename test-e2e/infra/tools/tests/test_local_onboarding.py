@@ -13,6 +13,7 @@ import sys
 import tempfile
 import unittest
 from unittest.mock import patch
+import yaml
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -52,6 +53,16 @@ class LocalOnboardingTests(unittest.TestCase):
             problems = static_config_problems(home, online, repo=Path(__file__).resolve().parents[4])
             self.assertTrue(any("placeholder" in issue for issue in problems))
             self.assertFalse(any("unset secret key" in issue for issue in problems))
+
+    def test_onboarding_config_uses_gateway_without_retired_data_process(self):
+        with tempfile.TemporaryDirectory() as root:
+            home = Path(root) / "test-home"
+            args = argparse.Namespace(interactive=False, urls={"base_url": "http://localhost:3001"},
+                                      container_host=None, mcp_container_host=None)
+            create_missing(home, args)
+            environment = yaml.safe_load((home / "config/environment.yaml").read_text(encoding="utf-8"))
+            self.assertEqual(set(environment["services"]), {"config", "runtime", "northbound"})
+            self.assertEqual(environment["services"]["config"]["url"], "http://localhost:5013/api")
 
     def test_selects_existing_windows_or_linux_home_runtime(self):
         with tempfile.TemporaryDirectory() as root:
