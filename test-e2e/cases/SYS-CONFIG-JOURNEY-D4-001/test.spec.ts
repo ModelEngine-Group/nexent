@@ -32,8 +32,6 @@ const KEYS = [
   "DREAMING_SCHEDULER_MAX_CONCURRENCY",
   "AGENT_AUTOMATION_DEFAULT_TIMEOUT_SECONDS",
   "AGENT_AUTOMATION_MIN_INTERVAL_SECONDS",
-  "DOCUMENT_DELETE_DRAIN_TIMEOUT_S",
-  "DOCUMENT_DELETE_RETRY_INTERVAL_S",
   "NORTHBOUND_IDEMPOTENCY_TTL_SECONDS",
   "MMR_LAMBDA",
   "MMR_CANDIDATE_TOP_K",
@@ -59,8 +57,6 @@ const DEFAULT_VALUES: Record<string, number | boolean> = {
   DREAMING_SCHEDULER_MAX_CONCURRENCY: 1,
   AGENT_AUTOMATION_DEFAULT_TIMEOUT_SECONDS: 1800,
   AGENT_AUTOMATION_MIN_INTERVAL_SECONDS: 5,
-  DOCUMENT_DELETE_DRAIN_TIMEOUT_S: 30,
-  DOCUMENT_DELETE_RETRY_INTERVAL_S: 2,
   NORTHBOUND_IDEMPOTENCY_TTL_SECONDS: 600,
   MMR_LAMBDA: 0.7,
   MMR_CANDIDATE_TOP_K: 10,
@@ -86,8 +82,6 @@ const NUMBER_KEYS = new Set([
   "RUNTIME_PARALLEL_EXECUTOR_TIMEOUT_SECONDS",
   "DREAMING_SCHEDULER_POLL_SECONDS",
   "DREAMING_SCHEDULER_LEASE_SECONDS",
-  "DOCUMENT_DELETE_DRAIN_TIMEOUT_S",
-  "DOCUMENT_DELETE_RETRY_INTERVAL_S",
   "MMR_LAMBDA",
   "MMR_DUPLICATE_THRESHOLD",
   "DREAMING_SUMMARIZATION_BACKOFF_BASE_SECONDS",
@@ -103,8 +97,6 @@ const RANGES: Record<string, [number | null, number | null]> = {
   DREAMING_SCHEDULER_MAX_CONCURRENCY: [1, 8],
   AGENT_AUTOMATION_DEFAULT_TIMEOUT_SECONDS: [60, 7200],
   AGENT_AUTOMATION_MIN_INTERVAL_SECONDS: [1, 3600],
-  DOCUMENT_DELETE_DRAIN_TIMEOUT_S: [1, 300],
-  DOCUMENT_DELETE_RETRY_INTERVAL_S: [0.2, 60],
   NORTHBOUND_IDEMPOTENCY_TTL_SECONDS: [60, 86400],
   MMR_LAMBDA: [0, 1],
   MMR_CANDIDATE_TOP_K: [1, 200],
@@ -129,7 +121,6 @@ function groupFor(key: string) {
     key.startsWith("DREAMING_SCHEDULER_")
   )
     return "scheduler";
-  if (key.startsWith("DOCUMENT_DELETE_")) return "document";
   if (key.startsWith("NORTHBOUND_")) return "northbound";
   if (
     key.startsWith("MMR_") ||
@@ -253,7 +244,7 @@ journey("SYS-CONFIG-JOURNEY-D4-001", async ({ page, contract }) => {
         return route.fulfill({
           json: {
             items: KEYS.map((key) => item(key, savedValues[key])),
-            total: 42,
+            total: 40,
           },
         });
       }
@@ -370,7 +361,7 @@ journey("SYS-CONFIG-JOURNEY-D4-001", async ({ page, contract }) => {
     await page.getByRole("tab", { name: "系统参数", exact: true }).click();
     await expect(
       page.getByText(
-        "统一管理租户、资源、调度、记忆、文档删除与运行时参数，由 management 与 runtime 按同一快照热更新。",
+        "统一管理租户、资源、调度、记忆与运行时参数，由 management 与 runtime 按同一快照热更新。",
         { exact: true },
       ),
     ).toBeVisible();
@@ -410,7 +401,7 @@ journey("SYS-CONFIG-JOURNEY-D4-001", async ({ page, contract }) => {
     await expect(
       page.getByTestId("config-row-MAX_TENANT_COUNT"),
     ).not.toContainText("MAX_TENANT_COUNT");
-    await expect(page.getByText("共 42 条", { exact: true })).toBeVisible();
+    await expect(page.getByText("共 40 条", { exact: true })).toBeVisible();
     await page.locator(".ant-pagination-next").click();
     await expect(page.locator("[data-testid^='config-row-']")).toHaveCount(10);
     await expect(
@@ -435,7 +426,7 @@ journey("SYS-CONFIG-JOURNEY-D4-001", async ({ page, contract }) => {
       .click();
     await expect(page.locator("[data-testid^='config-row-']")).toHaveCount(4);
     await categorySelect.click();
-    await page.getByRole("option", { name: "全部 42", exact: true }).click();
+    await page.getByRole("option", { name: "全部 40", exact: true }).click();
     await expect(page.locator("[data-testid^='config-row-']")).toHaveCount(10);
 
     await page.goto("/en/ops/configuration");

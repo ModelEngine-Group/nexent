@@ -34,8 +34,6 @@ EXPECTED_DEFAULTS = {
     "DREAMING_SCHEDULER_MAX_CONCURRENCY": 1,
     "AGENT_AUTOMATION_DEFAULT_TIMEOUT_SECONDS": 1800,
     "AGENT_AUTOMATION_MIN_INTERVAL_SECONDS": 5,
-    "DOCUMENT_DELETE_DRAIN_TIMEOUT_S": 30.0,
-    "DOCUMENT_DELETE_RETRY_INTERVAL_S": 2.0,
     "NORTHBOUND_IDEMPOTENCY_TTL_SECONDS": 600,
     "MMR_LAMBDA": 0.7,
     "MMR_CANDIDATE_TOP_K": 10,
@@ -60,8 +58,6 @@ RANGES = {
     "DREAMING_SCHEDULER_MAX_CONCURRENCY": (1, 8),
     "AGENT_AUTOMATION_DEFAULT_TIMEOUT_SECONDS": (60, 7200),
     "AGENT_AUTOMATION_MIN_INTERVAL_SECONDS": (1, 3600),
-    "DOCUMENT_DELETE_DRAIN_TIMEOUT_S": (1.0, 300.0),
-    "DOCUMENT_DELETE_RETRY_INTERVAL_S": (0.2, 60.0),
     "NORTHBOUND_IDEMPOTENCY_TTL_SECONDS": (60, 86400),
     "MMR_LAMBDA": (0.0, 1.0),
     "MMR_CANDIDATE_TOP_K": (1, 200),
@@ -91,7 +87,7 @@ def test_catalog_contains_exact_frozen_defaults():
     catalog = _catalog()
 
     assert set(catalog.defaults) == set(EXPECTED_DEFAULTS)
-    assert len(catalog.definitions) == 42
+    assert len(catalog.definitions) == 40
     assert catalog.defaults == EXPECTED_DEFAULTS
     assert all(item.recommendation_rule is None for item in catalog.definitions)
 

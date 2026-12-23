@@ -68,8 +68,6 @@ EXPECTED_BATCH_TWO_KEYS = (
     "DREAMING_SCHEDULER_MAX_CONCURRENCY",
     "AGENT_AUTOMATION_DEFAULT_TIMEOUT_SECONDS",
     "AGENT_AUTOMATION_MIN_INTERVAL_SECONDS",
-    "DOCUMENT_DELETE_DRAIN_TIMEOUT_S",
-    "DOCUMENT_DELETE_RETRY_INTERVAL_S",
     "NORTHBOUND_IDEMPOTENCY_TTL_SECONDS",
     "MMR_LAMBDA",
     "MMR_CANDIDATE_TOP_K",
@@ -928,9 +926,9 @@ def _command_environment(application_name="nexent-env-import-e2e"):
 @pytest.mark.stage("D3")
 def test_batch_list_matches_the_managed_catalog():
     assert set(ENV_IMPORT_KEYS) == set(DEFAULT_CATALOG.defaults)
-    assert len(MANAGED_KEYS) == 42
+    assert len(MANAGED_KEYS) == 40
     assert len(FIRST_BATCH_KEYS) == 19
-    assert len(BATCH_TWO_KEYS) == 23
+    assert len(BATCH_TWO_KEYS) == 21
     assert set(BATCH_TWO_KEYS) == set(EXPECTED_BATCH_TWO_KEYS)
     assert len(V2_9_0_ACTIVE_KEYS) == 18
     assert set(FIRST_BATCH_KEYS) == set(MANAGED_KEYS) - set(EXPECTED_BATCH_TWO_KEYS)
@@ -1885,7 +1883,7 @@ def test_real_docker_compose_upgrade_imports_env_and_publishes_workbench(
         first_output = first.stdout + first.stderr
         assert first.returncode == 0, first_output
         assert (
-            "Imported 41 system configuration values before the SQL seed"
+            "Imported 39 system configuration values before the SQL seed"
             in first_output
         )
         assert (

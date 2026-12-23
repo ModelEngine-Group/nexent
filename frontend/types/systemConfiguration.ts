@@ -8,7 +8,6 @@ export type SystemConfigurationGroup =
   | "upload"
   | "runtime"
   | "scheduler"
-  | "document"
   | "northbound"
   | "memory"
   | "visibility"

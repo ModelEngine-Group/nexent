@@ -43,11 +43,6 @@ export const CONFIG_GROUPS: ConfigGroup[] = [
     descriptionKey: "systemConfig.group.schedulerDesc",
   },
   {
-    id: "document",
-    labelKey: "systemConfig.group.document",
-    descriptionKey: "systemConfig.group.documentDesc",
-  },
-  {
     id: "northbound",
     labelKey: "systemConfig.group.northbound",
     descriptionKey: "systemConfig.group.northboundDesc",

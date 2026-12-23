@@ -2,7 +2,7 @@
 
 Shared configuration package for settings an operations administrator edits on the system configuration page. Ops owns the administrative API in `backend/ops/api/`; this package owns the frozen catalog, the single key-value table access, the process-local snapshot and the one-time upgrade import. Every consumer process imports this one implementation instead of copying SQL or a refresh loop.
 
-The current catalog contains 42 hot-updatable keys. Most are consumed only by management; the shared batch also includes values read by both management and runtime. Before adding a key, trace the actual process boundary rather than inferring it from package location.
+The current catalog contains 40 hot-updatable keys. Most are consumed only by management; the shared batch also includes values read by both management and runtime. Before adding a key, trace the actual process boundary rather than inferring it from package location.
 
 | File | Responsibility |
 | --- | --- |

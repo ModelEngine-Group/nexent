@@ -401,22 +401,6 @@ DEFAULT_CATALOG = SystemConfigurationCatalog(
             minimum=1,
             maximum=3600,
         ),
-        _number(
-            "DOCUMENT_DELETE_DRAIN_TIMEOUT_S",
-            30.0,
-            "systemConfig.effect.nextDocumentDelete",
-            group="document",
-            minimum=1.0,
-            maximum=300.0,
-        ),
-        _number(
-            "DOCUMENT_DELETE_RETRY_INTERVAL_S",
-            2.0,
-            "systemConfig.effect.nextDocumentDelete",
-            group="document",
-            minimum=0.2,
-            maximum=60.0,
-        ),
         _integer(
             "NORTHBOUND_IDEMPOTENCY_TTL_SECONDS",
             "northbound",

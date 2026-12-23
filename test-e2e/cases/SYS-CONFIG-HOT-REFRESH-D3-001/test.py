@@ -264,7 +264,7 @@ def test_repeat_and_concurrent_migration_preserve_user_values():
                 "FROM nexent.sys_configuration_t WHERE delete_flag = 'N'"
             )
         ).one()
-    assert (count, tenant_limit) == (42, 100)
+    assert (count, tenant_limit) == (40, 100)
     with engine.connect() as connection:
         assert connection.execute(
             text(
@@ -332,7 +332,7 @@ def test_repeat_and_concurrent_migration_preserve_user_values():
             )
         ).scalar_one()
 
-    assert (count, distinct_count) == (42, 42)
+    assert (count, distinct_count) == (40, 40)
     assert tenant_limit == 5
     assert skill_limit == 10
     assert actor == "ops-user"
@@ -554,8 +554,6 @@ def test_subsequent_business_checks_use_refreshed_snapshot():
                 "DREAMING_SCHEDULER_MAX_CONCURRENCY": 2,
                 "AGENT_AUTOMATION_DEFAULT_TIMEOUT_SECONDS": 123,
                 "AGENT_AUTOMATION_MIN_INTERVAL_SECONDS": 9,
-                "DOCUMENT_DELETE_DRAIN_TIMEOUT_S": 45.0,
-                "DOCUMENT_DELETE_RETRY_INTERVAL_S": 3.5,
                 "NORTHBOUND_IDEMPOTENCY_TTL_SECONDS": 120,
                 "MMR_LAMBDA": 0.2,
                 "MMR_CANDIDATE_TOP_K": 12,

@@ -82,8 +82,6 @@ const KEYS = [
   "DREAMING_SCHEDULER_MAX_CONCURRENCY",
   "AGENT_AUTOMATION_DEFAULT_TIMEOUT_SECONDS",
   "AGENT_AUTOMATION_MIN_INTERVAL_SECONDS",
-  "DOCUMENT_DELETE_DRAIN_TIMEOUT_S",
-  "DOCUMENT_DELETE_RETRY_INTERVAL_S",
   "NORTHBOUND_IDEMPOTENCY_TTL_SECONDS",
   "MMR_LAMBDA",
   "MMR_CANDIDATE_TOP_K",
@@ -108,8 +106,6 @@ const RANGES: Record<string, [number, number]> = {
   DREAMING_SCHEDULER_MAX_CONCURRENCY: [1, 8],
   AGENT_AUTOMATION_DEFAULT_TIMEOUT_SECONDS: [60, 7200],
   AGENT_AUTOMATION_MIN_INTERVAL_SECONDS: [1, 3600],
-  DOCUMENT_DELETE_DRAIN_TIMEOUT_S: [1, 300],
-  DOCUMENT_DELETE_RETRY_INTERVAL_S: [0.2, 60],
   NORTHBOUND_IDEMPOTENCY_TTL_SECONDS: [60, 86400],
   MMR_LAMBDA: [0, 1],
   MMR_CANDIDATE_TOP_K: [1, 200],
@@ -131,8 +127,6 @@ const NUMBER_KEYS = new Set([
   "MAX_SKILL_UPLOAD_SIZE_MB",
   "DREAMING_SCHEDULER_POLL_SECONDS",
   "DREAMING_SCHEDULER_LEASE_SECONDS",
-  "DOCUMENT_DELETE_DRAIN_TIMEOUT_S",
-  "DOCUMENT_DELETE_RETRY_INTERVAL_S",
   "MMR_LAMBDA",
   "MMR_DUPLICATE_THRESHOLD",
   "DREAMING_SUMMARIZATION_BACKOFF_BASE_SECONDS",
@@ -157,11 +151,6 @@ const SCHEDULER_KEYS = new Set([
   "AGENT_AUTOMATION_MIN_INTERVAL_SECONDS",
 ]);
 
-const DOCUMENT_KEYS = new Set([
-  "DOCUMENT_DELETE_DRAIN_TIMEOUT_S",
-  "DOCUMENT_DELETE_RETRY_INTERVAL_S",
-]);
-
 const MEMORY_KEYS = new Set([
   "MMR_LAMBDA",
   "MMR_CANDIDATE_TOP_K",
@@ -175,7 +164,6 @@ const MEMORY_KEYS = new Set([
 
 function groupFor(key: string): SystemConfigurationItem["group"] {
   if (SCHEDULER_KEYS.has(key)) return "scheduler";
-  if (DOCUMENT_KEYS.has(key)) return "document";
   if (MEMORY_KEYS.has(key)) return "memory";
   if (key === "NORTHBOUND_IDEMPOTENCY_TTL_SECONDS") return "northbound";
   if (key === "HIDE_HOME_PAGE" || key === "TAG_DOCUMENT_PROJECTION_ENABLED")
@@ -239,7 +227,7 @@ function item(
 }
 
 function response(): SystemConfigurationListResponse {
-  return { items: KEYS.map((key) => item(key)), total: 42 };
+  return { items: KEYS.map((key) => item(key)), total: 40 };
 }
 
 function renderPage(showParameters = true) {
@@ -392,7 +380,7 @@ test("persists the selected page size across remounts and filter changes", async
   await waitFor(() =>
     expect(
       screen.getAllByRole("option").map((option) => option.textContent)
-    ).toEqual(["10 / page", "12 / page", "20 / page", "30 / page", "50 / page"])
+    ).toEqual(["10 / page", "20 / page", "50 / page", "100 / page"])
   );
   fireEvent.click(screen.getByText("20 / page"));
   await waitFor(() =>
@@ -439,13 +427,12 @@ test("filters parameters with a single-select category dropdown", async () => {
     expect(
       screen.getAllByRole("option").map((option) => option.textContent)
     ).toEqual([
-      "systemConfig.filter.all 42",
+      "systemConfig.filter.all 40",
       "systemConfig.group.tenant 5",
       "systemConfig.group.capacity 7",
       "systemConfig.group.upload 3",
       "systemConfig.group.runtime 4",
       "systemConfig.group.scheduler 9",
-      "systemConfig.group.document 2",
       "systemConfig.group.northbound 1",
       "systemConfig.group.memory 8",
       "systemConfig.group.visibility 2",
@@ -465,7 +452,7 @@ test("filters parameters with a single-select category dropdown", async () => {
   ).not.toBeInTheDocument();
 
   fireEvent.mouseDown(category);
-  fireEvent.click(await screen.findByText("systemConfig.filter.all 42"));
+  fireEvent.click(await screen.findByText("systemConfig.filter.all 40"));
   await waitFor(() =>
     expect(screen.getAllByTestId(/^config-row-/)).toHaveLength(10)
   );
