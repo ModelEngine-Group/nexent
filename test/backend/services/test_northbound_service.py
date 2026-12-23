@@ -14,6 +14,7 @@ import sys
 import os
 import types
 from pathlib import Path
+from types import SimpleNamespace
 from agentos.errors import (
     RuntimeMetadataValidationCode, RuntimeMetadataValidationError, RuntimeServiceTimeoutError,
     RuntimeServiceUnavailableError, RuntimeUpstreamError,
@@ -298,8 +299,13 @@ class MockNorthboundContext:
 
 
 @pytest.fixture(autouse=True)
-def reset_test_isolation():
+def reset_test_isolation(monkeypatch):
     """Reset test isolation state before each test."""
+    snapshot = MagicMock()
+    snapshot.get.side_effect = lambda key: {
+        "NORTHBOUND_IDEMPOTENCY_TTL_SECONDS": 600,
+    }[key]
+    monkeypatch.setattr(ns, "get_config_snapshot", lambda: snapshot)
     ns._IDEMPOTENCY_RUNNING.clear()
     ns._RATE_STATE.clear()
     ns.get_conversation_service.reset_mock(side_effect=True)
@@ -458,8 +464,30 @@ class TestIdempotencyStartEnd:
 
         fake_runtime_state.acquire_idempotency_async.assert_awaited_once_with(
             "redis-key",
-            ns.NORTHBOUND_IDEMPOTENCY_TTL_SECONDS,
+            600,
         )
+
+    @pytest.mark.asyncio
+    async def test_idempotency_ttl_reads_changed_snapshot(self, monkeypatch):
+        values = {"NORTHBOUND_IDEMPOTENCY_TTL_SECONDS": 600}
+        snapshot = SimpleNamespace(get=lambda key: values[key])
+        monkeypatch.setattr(ns, "get_config_snapshot", lambda: snapshot)
+        fake_runtime_state = MagicMock()
+        fake_runtime_state.enabled = True
+        fake_runtime_state.acquire_idempotency_async = AsyncMock(return_value=True)
+
+        with patch.object(ns, "runtime_state_service", fake_runtime_state):
+            await ns.idempotency_start("ttl-hot-1")
+            values["NORTHBOUND_IDEMPOTENCY_TTL_SECONDS"] = 1200
+            await ns.idempotency_start("ttl-hot-2")
+
+        assert [
+            awaited.args
+            for awaited in fake_runtime_state.acquire_idempotency_async.await_args_list
+        ] == [
+            ("ttl-hot-1", 600),
+            ("ttl-hot-2", 1200),
+        ]
 
     @pytest.mark.asyncio
     async def test_idempotency_redis_duplicate_raises(self):
@@ -1038,19 +1066,23 @@ class TestListConversations:
 @pytest.mark.asyncio
 class TestNorthboundModelAndGeneratedTitleServices:
     async def test_list_configured_models_uses_context_tenant(self):
-        ctx = MockNorthboundContext(tenant_id="tenant-models")
+        ctx = MockNorthboundContext(tenant_id="tenant-models", user_id="model-reader")
         models = [{"model_id": 7, "display_name": "Main model"}]
         model_mgmt_mod.list_models_for_tenant.reset_mock(side_effect=True)
         model_mgmt_mod.list_models_for_tenant.return_value = models
 
-        result = await ns.list_configured_models(ctx)
+        with patch.object(ns, "get_user_role_by_tenant", return_value=("USER",)) as get_roles:
+            result = await ns.list_configured_models(ctx)
 
         assert result == {
             "message": "success",
             "data": models,
             "requestId": "req-123",
         }
-        model_mgmt_mod.list_models_for_tenant.assert_awaited_once_with("tenant-models")
+        get_roles.assert_called_once_with(user_id=ctx.user_id, tenant_id=ctx.tenant_id)
+        model_mgmt_mod.list_models_for_tenant.assert_awaited_once_with(
+            ctx.tenant_id, user=ns.CurrentUser(ctx.user_id, ctx.tenant_id, "", roles=("USER",))
+        )
 
     async def test_generate_conversation_title_uses_context_identity(self):
         ctx = MockNorthboundContext(user_id="user-title", tenant_id="tenant-title")

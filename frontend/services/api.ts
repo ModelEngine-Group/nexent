@@ -46,6 +46,7 @@ export const API_ENDPOINTS = {
       `${API_BASE_URL}/reviews/${encodeURIComponent(id)}/decision`,
   },
   systemConfigurations: `${API_BASE_URL}/system_configurations`,
+  sandboxNetworkAllowlist: `${API_BASE_URL}/system_configurations/sandbox_network_allowlist`,
   resourceDenylist: {
     global: `${API_BASE_URL}/system_configurations/resource_denylist`,
     tenant: `${API_BASE_URL}/tenant_config/resource_denylist`,

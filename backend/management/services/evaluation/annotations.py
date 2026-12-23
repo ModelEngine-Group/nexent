@@ -86,6 +86,10 @@ class TenantAnnotations:
             agent_evaluation_id=agent_evaluation_id,
             schema_id=schema_id,
         )
+        # Blank values (legacy rows persisted before "clear = delete") must
+        # not count as annotated in the stats. The value column is a string,
+        # so only string values can be blank.
+        values = [v for v in values if isinstance(v, str) and v.strip()]
         counter = Counter(values)
         total = sum(counter.values())
         data = [

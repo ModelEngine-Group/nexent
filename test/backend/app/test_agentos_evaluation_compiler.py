@@ -41,6 +41,11 @@ def native_run_grant(mocker):
     return mocker.patch.object(evaluation_snapshot, "_require_agent_runnable")
 
 
+@pytest.fixture(autouse=True)
+def _prepared_evaluation_config_snapshot(prepared_evaluation_config_snapshot):
+    return prepared_evaluation_config_snapshot
+
+
 @pytest_asyncio.fixture
 async def memory_read_manager(monkeypatch):
     from plugins.memory import io as memory_io
@@ -58,14 +63,20 @@ async def memory_read_manager(monkeypatch):
         await manager.shutdown(timeout=1)
 
 
-@pytest.mark.parametrize("changed", [False, True])
-def test_root_sandbox_policy_crosses_agentos_and_is_resolved_in_runtime(mocker, changed):
+@pytest.mark.parametrize("mode,level,accepted", [
+    ("enabled", "local", True),
+    ("enabled", "invalid", False),
+    ("disabled", "docker", True),
+    ("disabled", "local", False),
+    ("restricted", "local", False),
+])
+def test_root_sandbox_policy_crosses_agentos_and_is_resolved_in_runtime(mocker, mode, level, accepted):
     from nexent.core.agents.contracts.config import AgentConfig
     from nexent.core.agents.sandbox.config import SandboxLevel
 
     record = model_record(model_id=11)
     model = create_model_config_from_record(record)
-    policy = {"level": "invalid" if changed else "local", "auto_sync_outputs": False}
+    policy = {"level": level, "auto_sync_outputs": False}
     agent = AgentConfig(
         agent_id=7, version_no=2, name="agent", description="", tools=[],
         model_name=model.cite_name, sandbox_policy=policy,
@@ -74,19 +85,26 @@ def test_root_sandbox_policy_crosses_agentos_and_is_resolved_in_runtime(mocker, 
     stub_resolved_model_catalog(mocker, record)
     mocker.patch.object(prepared_evaluation, "get_model_by_model_id", return_value=record)
     mocker.patch("contracts.constants.environment.NEXENT_SANDBOX_DEFAULT_LEVEL", "docker")
+    mocker.patch("contracts.constants.environment.NEXENT_SANDBOX_ENABLED", True)
+    mocker.patch("contracts.constants.environment.NEXENT_SANDBOX_PROVIDER", "docker")
+    mocker.patch("contracts.constants.environment.NEXENT_SANDBOX_NETWORK_MODE", mode)
+    mocker.patch("contracts.constants.environment.NEXENT_SANDBOX_NETWORK_DISABLED", mode != "enabled")
     exported = evaluation_snapshot.compile_snapshot(
         agent, [model], "query", None, tenant_id="tenant-a", conversation_id=None, language="en",
     )
     payload = PreparedEvaluationRun.model_validate_json(exported.model_dump_json())
     assert payload.resource.sandbox_policy == policy
     actor = ServicePrincipal("actor", "tenant-a")
-    if changed:
+    if not accepted:
         with pytest.raises(HTTPException) as rejected:
             prepared_evaluation.prepare_run_snapshot(payload, actor)
         assert (rejected.value.status_code, rejected.value.detail) == (422, {"code": "AGENTOS_RESOURCE_UNSUPPORTED"})
     else:
         info = prepared_evaluation.prepare_run_snapshot(payload, actor)
-        assert info.sandbox_config.level is SandboxLevel.LOCAL
+        assert info.sandbox_config.level is SandboxLevel(level)
+        if mode == "disabled":
+            assert info.sandbox_config.network_disabled
+            assert info.sandbox_config.failure_policy == "error"
         assert info.agent_config.sandbox_policy == policy
 
 

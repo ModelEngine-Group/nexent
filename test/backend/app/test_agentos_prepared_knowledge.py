@@ -41,6 +41,11 @@ def knowledge_functional_permissions(monkeypatch):
     monkeypatch.setattr("permission.authorization.dac.get_role_permissions", lambda _: {"kb:read", "kb:update"})
 
 
+@pytest.fixture(autouse=True)
+def _prepared_evaluation_config_snapshot(prepared_evaluation_config_snapshot):
+    return prepared_evaluation_config_snapshot
+
+
 @pytest.fixture
 def knowledge_tool(mocker):
     from agentos.knowledge.protocol import KnowledgeFileReference

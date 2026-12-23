@@ -26,6 +26,7 @@ def render(chart, *settings):
     assert helm, "Helm is required for persistence template verification"
     command = [helm, "template", "storage-test", str(CHART_ROOT / chart)]
     if chart == "nexent":
+        command.extend(["--set", "global.sandboxNetworkPolicyVerified=true"])
         command.extend(["--set-string", "nexent-common.secrets.jwtSecret=storage-test-fixture"])
     for setting in settings:
         command.extend(["--set", setting])

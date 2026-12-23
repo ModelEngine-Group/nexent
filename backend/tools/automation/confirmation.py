@@ -10,9 +10,9 @@ from contracts.agent.automation import (
     AutomationProposalConfirmRequest, AutomationProposalStatus, AutomationSource, AutomationTaskCreateRequest,
     AutomationTaskStatus, CapabilityResolution, ScheduleTrigger,
 )
-from contracts.constants.environment import AGENT_AUTOMATION_DEFAULT_TIMEOUT_SECONDS
 from contracts.errors.exceptions import AutomationCapabilityNotReadyError, AutomationNotFoundError
 from infrastructure.rdb.workbench_mounts import WORKBENCH_EXECUTION_KEY, workbench_execution_config
+from infrastructure.system_configuration.runtime import get_config_snapshot
 from infrastructure.workbench_credentials import conversation_mount_scope, open_workbench_config, protect_workbench_config
 
 
@@ -93,6 +93,9 @@ def build_task_record(
     resolution: CapabilityResolution, bindings: list[dict], next_fire_at: datetime | None,
 ) -> dict:
     trigger = request.schedule_trigger
+    default_timeout = int(
+        get_config_snapshot().get("AGENT_AUTOMATION_DEFAULT_TIMEOUT_SECONDS")
+    )
     runtime_snapshot = {
         **resolution.agent_snapshot,
         "display_name": (
@@ -140,7 +143,7 @@ def build_task_record(
         "next_fire_at": next_fire_at,
         "fire_count": 0,
         "consecutive_failures": 0,
-        "timeout_seconds": request.timeout_seconds or AGENT_AUTOMATION_DEFAULT_TIMEOUT_SECONDS,
+        "timeout_seconds": request.timeout_seconds or default_timeout,
         "overlap_policy": "SKIP",
         "misfire_policy": "SKIP" if trigger.mode.value == "RECURRING" else "RUN_ONCE",
     }

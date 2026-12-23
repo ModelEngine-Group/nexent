@@ -247,6 +247,13 @@ SQL
       in_account = 1
       found = 1
     }
+    # A cascading replay reaches this legacy CHECK before the network migration.
+    # Keep existing policy objects valid without editing the immutable SQL file.
+    /^ALTER TABLE nexent.sys_configuration_t ADD CONSTRAINT ck_sys_configuration_value_type CHECK \($/ {
+      print
+      print "    (configuration_key = \047SANDBOX_NETWORK_ALLOWLIST\047 AND jsonb_typeof(configuration_value) = \047object\047) OR"
+      next
+    }
     { print }
     END {
       if (in_account) print ENVIRON["NEXENT_AFTER_ACCOUNT"]

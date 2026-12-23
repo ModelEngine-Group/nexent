@@ -19,12 +19,12 @@ from contracts.constants.environment import (
     MIN_PROMOTION_SCORE,
     MIN_RECALL_COUNT,
     MIN_UNIQUE_QUERIES,
-    RECENCY_HALF_LIFE_DAYS,
 )
 from plugins.memory.telemetry import (
     TRACE_DETAIL_LIMIT, TRACE_PAYLOAD_ITEMS, memory_facts, memory_payload, memory_payload_enabled, memory_sample, memory_span, memory_text,
 )
 from infrastructure.rdb.client import bound_ambient_session, get_db_session
+from infrastructure.system_configuration.runtime import get_config_snapshot
 from management.db.memory import dreaming as memory_dreaming_db
 from management.services.memory.dreaming import drafts
 from management.db.memory import long_term as memory_long_term_db
@@ -218,6 +218,9 @@ class MemoryDreamingService:
         deadline = monotonic() + DREAMING_SCHEDULER_LEASE_SECONDS
         if not tenant_id or not user_id or not agent_id:
             raise DreamingRunError("tenant_id, user_id and agent_id are required")
+        recency_half_life_days = int(
+            get_config_snapshot().get("RECENCY_HALF_LIFE_DAYS")
+        )
         with memory_span("memory.dreaming", **{
             "memory.dreaming_run_id": run_id, "memory.scope": agent_id,
             "memory.trigger_source": trigger_source,
@@ -354,7 +357,7 @@ class MemoryDreamingService:
                             min_recall_count=effective_min_recall,
                             min_unique_queries=effective_min_queries,
                         ),
-                        recency_half_life_days=RECENCY_HALF_LIFE_DAYS,
+                        recency_half_life_days=recency_half_life_days,
                     )
                     memory_facts(
                         deep_span, min_score=effective_min_score, min_signals=effective_min_recall,
