@@ -13,6 +13,8 @@ import types
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+
+from nexent.memory.length import AgentMemoryLengthError
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sqlalchemy.exc import OperationalError, ProgrammingError
@@ -569,3 +571,17 @@ def test_record_endpoints_require_the_matching_permission(
     services["record"].get_memory_for_user.assert_not_called()
     services["record"].update_memory.assert_not_called()
     services["record"].soft_delete_memory.assert_not_called()
+
+
+@pytest.mark.parametrize("method,path", [("POST", "/memory/records"), ("PATCH", "/memory/records/1")])
+def test_long_agent_memory_reports_a_length_error(client, method, path):
+    http, services = client
+    record_service = services["record"]
+    operation = record_service.create_memory if method == "POST" else record_service.update_memory
+    operation.side_effect = AgentMemoryLengthError("Agent memory must contain at most 1050 characters.")
+    content = {"content": "x" * 1051}
+    if method == "POST":
+        content["layer"] = "agent"
+    response = http.request(method, path, json=content, headers={"Authorization": "Bearer fake"})
+    assert response.status_code == 422
+    assert "1050 characters" in response.json()["detail"]

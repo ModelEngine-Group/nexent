@@ -19,7 +19,7 @@ import deployment_exceptions as modes
 import suite
 import validate_execution
 import validate_test_assets
-from local_preflight import static_config_problems
+from local_preflight import live_service_problems, static_config_problems
 from suite_runtime import fingerprint, save
 from validation_policy import report, apply_blocks
 
@@ -112,12 +112,37 @@ def test_common_config_check_ignores_unused_business_profiles(tmp_path):
     secret.write_text("KEY=value\n")
     secret.chmod(0o600)
     (config / "environment.yaml").write_text(yaml.safe_dump({"base_url": "http://localhost:3000", "services": {
-        name: {"url": "http://localhost:8000"} for name in ("config", "runtime", "northbound", "data_process")}}))
+        name: {"url": "http://localhost:8000"} for name in ("config", "runtime", "northbound")}}))
     rows = [{"stage": "D2", "status": "active", "execution": {"preparation": {"families": []}}}]
     assert static_config_problems(tmp_path, rows, repo=REPO, common_only=True) == []
     assert any("models.yaml" in issue for issue in static_config_problems(tmp_path, rows, repo=REPO))
     (config / "environment.yaml").write_text("base_url: invalid\n")
     assert static_config_problems(tmp_path, rows, repo=REPO, common_only=True)
+
+
+@pytest.mark.parametrize("legacy_data_process", [False, True])
+def test_live_preflight_checks_gateway_services_without_retired_data_process(tmp_path, legacy_data_process):
+    config = tmp_path / "config"
+    config.mkdir()
+    services = {
+        "config": {"url": "http://localhost:5013/api"},
+        "runtime": {"url": "http://localhost:5013/api"},
+        "northbound": {"url": "http://localhost:5013"},
+    }
+    if legacy_data_process:
+        services["data_process"] = {"url": "http://localhost:5012"}
+    (config / "environment.yaml").write_text(yaml.safe_dump(
+        {"base_url": "http://localhost:3000", "services": services}))
+    with patch("local_preflight.build_opener") as factory:
+        opener = factory.return_value
+        opener.open.return_value.__enter__.return_value.status = 200
+        assert live_service_problems(tmp_path) == []
+        assert [call.args[0] for call in opener.open.call_args_list] == [
+            "http://localhost:3000", "http://localhost:5013/api",
+            "http://localhost:5013/api", "http://localhost:5013",
+        ]
+        opener.open.side_effect = OSError("service unavailable")
+        assert len(live_service_problems(tmp_path)) == 4
 
 
 def test_runtime_check_is_reused_only_for_cases_using_that_framework(tmp_path):

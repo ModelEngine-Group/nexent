@@ -5,9 +5,13 @@ from http import HTTPStatus
 from typing import Literal, Optional
 
 from fastapi import APIRouter, Header, HTTPException, Query, Response
-from pydantic import BaseModel
 
-from contracts.conversation.memory import ActivateVersionRequest, CreateVersionRequest
+from contracts.conversation.memory import (
+    ActivateVersionRequest,
+    CreateVersionRequest,
+    PublishLongTermMemoryDraftRequest,
+    SaveLongTermMemoryDraftRequest,
+)
 from permission.authentication.session import get_current_user_id
 from management.services.memory.access import holds_tenant_memory_point
 from management.services.memory.long_term import (
@@ -40,6 +44,42 @@ def _authorize_read(scope: Scope, user_id: str) -> None:
                 HTTPStatus.FORBIDDEN,
                 "Tenant memory read requires the mem.tenant:view permission",
             )
+
+
+@router.get("/{scope}/draft")
+def get_draft(scope: Scope, response: Response, authorization: Optional[str] = Header(None)):
+    response.headers["Cache-Control"] = "no-store"
+    user_id, tenant_id = get_current_user_id(authorization)
+    if scope == "tenant":
+        if not holds_tenant_memory_point(user_id, "edit"):
+            return None
+    return get_memory_long_term_service().get_draft(tenant_id, user_id, scope)
+
+
+@router.put("/{scope}/draft")
+def save_draft(scope: Scope, payload: SaveLongTermMemoryDraftRequest, authorization: Optional[str] = Header(None)):
+    user_id, tenant_id = get_current_user_id(authorization)
+    _authorize_mutation(scope, user_id)
+    try:
+        return get_memory_long_term_service().save_draft(
+            tenant_id, user_id, scope, payload.content, payload.expected_revision, payload.parent_version_id,
+        )
+    except LongTermMemoryConflict as exc:
+        raise HTTPException(HTTPStatus.CONFLICT, str(exc)) from exc
+    except LongTermMemoryError as exc:
+        raise HTTPException(HTTPStatus.UNPROCESSABLE_ENTITY, str(exc)) from exc
+
+
+@router.post("/{scope}/draft/publish", status_code=HTTPStatus.CREATED)
+def publish_draft(scope: Scope, payload: PublishLongTermMemoryDraftRequest, authorization: Optional[str] = Header(None)):
+    user_id, tenant_id = get_current_user_id(authorization)
+    _authorize_mutation(scope, user_id)
+    try:
+        return get_memory_long_term_service().publish_draft(
+            tenant_id, user_id, scope, payload.revision, payload.expected_active_version_id,
+        )
+    except LongTermMemoryConflict as exc:
+        raise HTTPException(HTTPStatus.CONFLICT, str(exc)) from exc
 
 
 @router.get("/{scope}")

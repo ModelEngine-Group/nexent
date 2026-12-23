@@ -11,11 +11,11 @@ from uuid import uuid4
 
 from nexent.consts.mcp_errors import (
     classify_mcp_failure,
-    describe_exception_leaf,
     find_mcp_server_url,
     is_mcp_connection_timeout_error,
     is_mcp_timeout_error,
     mcp_failure_message,
+    safe_exception_identity,
 )
 from nexent.core.agents.contracts.adapter import ModelOutputProtocolExhaustedError
 from nexent.core.agents.contracts.run import AgentRunInfo
@@ -141,9 +141,12 @@ def _agent_run_error_message(
         category, leaf = classify_mcp_failure(error)
         if category:
             return _mcp_failure_message(agent_run_info, mcp_host, error, category, leaf)
-        if isinstance(error, BaseExceptionGroup) and leaf is not None:
-            return f"Run Agent Error: {describe_exception_leaf(leaf)}"
-    return f"Run Agent Error: {error}"
+        if leaf is not None:
+            return f"Run Agent Error: {safe_exception_identity(leaf)}"
+    # Terminal fallback: the exception text may embed redirect URLs, tokens or
+    # provider payloads, so users see only the safe identity (exception type,
+    # HTTP status). The Runtime log keeps the full tree for diagnosis.
+    return f"Run Agent Error: {safe_exception_identity(error)}"
 
 
 class DeferredAgentRun:

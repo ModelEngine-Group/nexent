@@ -41,6 +41,8 @@ from contracts.conversation.memory import (
 from permission.authentication.session import get_current_user_id
 from management.services.memory.access import holds_tenant_memory_point
 from management.services.memory.context import get_memory_context_service
+from nexent.memory.length import AgentMemoryLengthError
+
 from management.services.memory.records import (
     MemoryRecordError,
     get_memory_record_service,
@@ -118,6 +120,8 @@ def create_record(
             created_by=user_id,
             actor="system",
         )
+    except AgentMemoryLengthError as exc:
+        raise HTTPException(status_code=HTTPStatus.UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
     except MemoryRecordError as exc:
         raise HTTPException(status_code=HTTPStatus.NOT_ACCEPTABLE, detail=str(exc))
 
@@ -203,7 +207,10 @@ def update_record(
         update_data["concept_tags"] = payload.concept_tags
 
     service = get_memory_record_service()
-    ok = service.update_memory(memory_id, tenant_id, update_data)
+    try:
+        ok = service.update_memory(memory_id, tenant_id, update_data)
+    except AgentMemoryLengthError as exc:
+        raise HTTPException(status_code=HTTPStatus.UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
     if not ok:
         raise HTTPException(
             status_code=HTTPStatus.BAD_REQUEST,
