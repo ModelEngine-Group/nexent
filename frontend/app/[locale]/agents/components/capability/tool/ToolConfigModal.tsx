@@ -2,7 +2,8 @@
 
 "use client";
 
-import { BindingVersions } from "@/components/evolution/ResourceVersions";
+import { boundToolText } from "@/lib/boundToolText";
+import { BindingVersions, useResourceBindings } from "@/components/evolution/ResourceVersions";
 import { AidpRetrievalParamsForm } from "@/components/tool-config/AidpRetrievalParamsForm";
 import {
   aidpDefaults,
@@ -546,6 +547,14 @@ export default function ToolConfigModal({
   }, [toolKbType, currentParams]);
 
   const bindingToolId = Number(tool?.id);
+  const hasBinding = !!(isOpen && showVersions && currentAgentId && bindingToolId);
+  const bindings = useResourceBindings(Number(currentAgentId), hasBinding);
+  const bound = bindings.data?.items.find(
+    (item) => item.kind === "tool" && item.resource_id === bindingToolId
+  );
+  const toolText = hasBinding
+    ? (bound?.tool_text ?? (bindings.data && !bound?.draft_id ? undefined : null))
+    : undefined;
   const savedBinding = useMemo(() => {
     if (!currentAgentId || !bindingToolId || !initialParams.some(
       (param) => param.name === "api_key" && param.configured
@@ -1945,7 +1954,8 @@ export default function ToolConfigModal({
       <ParamDialog
         variant="tool"
         layout="split"
-        description={getLocalizedDescription(
+        description={boundToolText(
+          toolText,
           tool?.description,
           tool?.description_zh
         )}
@@ -2002,6 +2012,7 @@ export default function ToolConfigModal({
           {isOpen && showVersions && currentAgentId && (
             <div className="mb-4">
               <BindingVersions
+                inToolSettings
                 key={bindingToolId}
                 agent={currentAgentId}
                 kind="tool"
@@ -2245,6 +2256,7 @@ export default function ToolConfigModal({
         </div>
         {isOpen && (
           <ToolTestPanel
+            toolText={toolText}
             visible={isOpen}
             tool={tool}
             onClose={handleClose}

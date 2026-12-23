@@ -277,7 +277,7 @@ def _bind_agent(session, draft, changes, bindings, created, note, user, tenant, 
             apply_tool(tool, definitions[tool.tool_id], tool_edits)
             tool.updated_by = user
             if any(change["component"] != "tool_config" for change in tool_edits):
-                edits[("tool", binding)] = True
+                edits.setdefault(("tool", binding), True)
     for key, skill_id in created.items():
         if key is None:
             session.add(SkillInstance(agent_id=draft.agent_id, tenant_id=tenant, skill_id=skill_id, user_id=user,
@@ -327,7 +327,8 @@ async def publish(session, task, candidate, changes: list[dict], user: str, tena
             if key is not None and (key not in bindings or bindings[key].skill_id != edits[0]["skill_id"]):
                 conflict("skill_binding_changed")
 
-    pinned = {}
+    translations = (getattr(candidate, "validation", None) or {}).get("tool_display_zh", {})
+    pinned = {("tool", int(key)): labels for key, labels in translations.items() if labels}
     copies = {}
     for key, edits in by_skill.items():
         if workbench or key is None:

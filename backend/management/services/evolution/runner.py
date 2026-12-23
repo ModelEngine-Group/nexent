@@ -556,6 +556,8 @@ class Experiment:
             if reason:
                 outcome.update(accepted=False, reason=reason)
                 validation["rule_warning"] = warning
+        if outcome["accepted"] and (labels := await guards.tool_display_zh(changes, self.user, self.tenant)):
+            validation["tool_display_zh"] = labels
         comparison.update(decision=outcome)
         ref = material.put(self.tenant, "comparison", comparison)
         with self.lock() as (session, task):

@@ -33,6 +33,7 @@ interface SkillDetailModalProps {
   zIndex?: number;
   maskClosable?: boolean;
   repositoryLayout?: boolean;
+  bindingAction?: React.ReactNode;
   exportAction?: React.ReactNode;
 }
 
@@ -46,6 +47,7 @@ export default function SkillDetailModal({
   zIndex = 1000,
   maskClosable = true,
   repositoryLayout = false,
+  bindingAction,
   exportAction,
 }: SkillDetailModalProps) {
   const { t } = useTranslation("common");
@@ -98,7 +100,12 @@ export default function SkillDetailModal({
   // Allow the preview to unmount even during the dialog's closing animation.
   return (
     <Modal
-      title={t("skillManagement.detail.title")}
+      title={
+        <>
+          {t("skillManagement.detail.title")}
+          {bindingAction}
+        </>
+      }
       open={open}
       forceRender
       onCancel={onClose}

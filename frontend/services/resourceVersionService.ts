@@ -15,7 +15,14 @@ export interface Release {
   manual?: boolean;
 }
 
+export interface ToolText {
+  description: string;
+  parameters: Record<string, string>;
+  display_zh?: Record<string, string>;
+}
+
 export interface ResourceBinding {
+  tool_text?: ToolText;
   kind: ResourceKind;
   resource_id: number;
   binding_id: number;

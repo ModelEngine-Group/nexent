@@ -85,7 +85,7 @@ it("loads only on request, separates draft from live and filters by resource kin
   expect(resourceRequest).toHaveBeenCalledTimes(2);
 });
 
-it("shows one current description inline without management or preset controls", async () => {
+it("keeps model instructions collapsed in tool settings without hiding them from inspection", async () => {
   vi.mocked(resourceRequest)
     .mockResolvedValueOnce({
       items: [
@@ -109,20 +109,35 @@ it("shows one current description inline without management or preset controls",
       ],
     })
     .mockResolvedValueOnce({
-      before: { description: "bound description", presets: { top_k: 3 } },
+      before: {
+        description: "bound description",
+        parameters: { query: "raw query description" },
+        presets: { top_k: 3 },
+      },
       after: {},
       overrides: {},
       token: "same",
     });
   render(
     <QueryClientProvider client={new QueryClient()}>
-      <BindingVersions agent={49} resourceId={6} name="archive" kind="tool" />
+      <BindingVersions
+        inToolSettings
+        agent={49}
+        resourceId={6}
+        name="archive"
+        kind="tool"
+      />
     </QueryClientProvider>
   );
 
   expect(await screen.findByText("current v9")).toBeTruthy();
   expect(screen.queryByText(/^(draft|live) v9$/)).toBeNull();
-  expect(await screen.findByText("bound description")).toBeVisible();
+  const instructions = await screen.findByText("modelInstructions");
+  expect(screen.getByText("bound description")).not.toBeVisible();
+  expect(screen.getByText(/raw query description/)).not.toBeVisible();
+  fireEvent.click(instructions);
+  expect(screen.getByText("bound description")).toBeVisible();
+  expect(screen.getByText(/raw query description/)).toBeVisible();
   expect(screen.queryByRole("combobox")).toBeNull();
   expect(
     screen.queryByText(/^(apply|manage|share|disable|private|presets)$/)
@@ -143,7 +158,7 @@ it.each(["skill", "tool"] as const)(
       revision: "current",
       versions: [
         { id: 7, number: 3, created: "2026-12-22" },
-        { id: 9, number: 2, created: "2026-12-21" },
+        { id: 9, number: 2, parent: 1, created: "2026-12-21" },
       ],
     };
     vi.mocked(resourceRequest)
@@ -187,9 +202,10 @@ it.each(["skill", "tool"] as const)(
     );
     expect(await screen.findByText("draft rule")).toBeVisible();
     expect(screen.getAllByRole("combobox")).toHaveLength(1);
+    expect(screen.getByText("v3")).toBeVisible();
     expect(screen.queryByText("apply")).toBeNull();
     fireEvent.mouseDown(screen.getByRole("combobox"));
-    fireEvent.click(await screen.findByText(/v2 · external/));
+    fireEvent.click(await screen.findByText("v2"));
     expect(await screen.findByText("earlier rule")).toBeVisible();
     expect(screen.getByText("draft rule")).toBeVisible();
     expect(resourceRequest).toHaveBeenLastCalledWith(49, {

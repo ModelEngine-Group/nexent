@@ -25,6 +25,7 @@ import type { MyEditableSkillItem } from "@/types/skillRepository";
 import { ResourceAddButton } from "@/components/common/ResourceAddButton";
 import type { ResourceSectionProps } from "./resource-section.types";
 import ToolManagement from "./capability/ToolManagement";
+import { ResourceVersions } from "@/components/evolution/ResourceVersions";
 import SkillBuildModal from "@/components/skill/SkillBuildModal";
 import SelectedSkillManagement from "./capability/SelectedSkillManagement";
 import McpConfigModal from "./capability/McpConfigModal";
@@ -383,6 +384,21 @@ export function AgentSkillCapability({
         onCancel={handleCloseSkillModal}
         onSuccess={handleSkillBuildSuccess}
         editingSkill={editingSkill}
+        bindingAction={
+          currentAgentId &&
+          !isReadOnly &&
+          editingSkill &&
+          selectedAgentSkills.some(
+            (skill) => Number(skill.skill_id) === editingSkill.skill_id
+          ) ? (
+            <ResourceVersions
+              agent={currentAgentId}
+              kind="skill"
+              resourceId={editingSkill.skill_id}
+              name={editingSkill.name || "#" + editingSkill.skill_id}
+            />
+          ) : null
+        }
         zIndex={1100}
       />
     </>

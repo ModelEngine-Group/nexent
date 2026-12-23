@@ -1,13 +1,14 @@
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { App } from "antd";
 import { createInstance } from "i18next";
 import { I18nextProvider } from "react-i18next";
 import { afterEach, expect, it, vi } from "vitest";
 
 import ToolConfigModal from "@/app/agents/components/capability/tool/ToolConfigModal";
+import { resourceRequest } from "@/services/resourceVersionService";
 import zh from "@/public/locales/zh/common.json";
 import type { ToolParam } from "@/types/agentConfig";
 
@@ -16,6 +17,9 @@ vi.mock("@/components/providers/AuthorizationProvider", () => ({
 }));
 vi.mock("@/hooks/useConfig", () => ({ useConfig: () => ({}) }));
 vi.mock("@/hooks/model/useModelList", () => ({ useModelList: () => ({}) }));
+
+vi.mock("@/services/resourceVersionService", () => ({ resourceRequest: vi.fn() }));
+vi.mock("@/app/i18n", () => ({ default: { language: "zh" } }));
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -138,4 +142,46 @@ it("shows iData document counts and creation dates after opening the configured 
   });
   expect(new Headers(datasetRequest![1]?.headers).get("X-Provider-API-Key"))
     .toBe("mock-idata-key");
+});
+
+it("updates the actual tool dialog and input tips on binding changes and rollback", async () => {
+  const i18n = createInstance();
+  await i18n.init({ lng: "zh", defaultNS: "common", keySeparator: false, resources: { zh: { common: zh } } });
+  const client = new QueryClient();
+  const current = (id: number) => ({
+    items: [{
+      kind: "tool", resource_id: 37, binding_id: 22, draft_id: id, live_id: 1, revision: String(id),
+      versions: [{ id: 2, number: 2 }, { id: 1, number: 1 }],
+      tool_text: id === 1
+        ? { description: "Old", parameters: { query: "Name" } }
+        : { description: "New", parameters: { query: "Code" }, display_zh: { description: "新版查询" } },
+    }],
+  });
+  vi.mocked(resourceRequest).mockImplementation(async (_, selection) =>
+    selection ? { before: {}, after: {}, token: "preview" } : current(1)
+  );
+  render(
+    <I18nextProvider i18n={i18n}>
+      <QueryClientProvider client={client}>
+        <App>
+          <ToolConfigModal isOpen showVersions currentAgentId={57} onCancel={vi.fn()} initialParams={[]}
+            tool={{
+              id: "37", name: "lookup", description: "Old", description_zh: "旧版查询",
+              inputs: JSON.stringify({ query: { type: "string", description: "Name", description_zh: "项目名" } }),
+              initParams: [],
+            }}
+          />
+        </App>
+      </QueryClientProvider>
+    </I18nextProvider>
+  );
+  await waitFor(() => expect(screen.getByText("旧版查询")).toBeVisible());
+  const input = await screen.findByPlaceholderText("项目名");
+  fireEvent.change(input, { target: { value: "test" } });
+  client.setQueryData(["resourceVersions", 57], current(2));
+  expect(await screen.findByText("新版查询")).toBeVisible();
+  expect(screen.getByPlaceholderText("Code")).toHaveValue("test");
+  client.setQueryData(["resourceVersions", 57], current(1));
+  await waitFor(() => expect(screen.getByText("旧版查询")).toBeVisible());
+  expect(screen.getByPlaceholderText("项目名")).toHaveValue("test");
 });

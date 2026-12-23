@@ -268,14 +268,6 @@ export default function SelectedSkillManagement({
                       </span>
                     ))}
                   </div>
-                  {currentAgentId && !isReadOnly && (
-                    <ResourceVersions
-                        agent={currentAgentId}
-                        kind="skill"
-                        resourceId={Number(skill.skill_id)}
-                        name={skill.name}
-                      />
-                  )}
                   <Tooltip title={detailActionLabel}>
                     <Button
                       type="text"
@@ -326,6 +318,16 @@ export default function SelectedSkillManagement({
         </div>
         <SkillDetailModal
           skill={detailSkill}
+          bindingAction={
+            currentAgentId && !isReadOnly && detailSkill ? (
+              <ResourceVersions
+                agent={currentAgentId}
+                kind="skill"
+                resourceId={detailSkill.skill_id}
+                name={detailSkill.name}
+              />
+            ) : null
+          }
           open={Boolean(detailSkill)}
           onClose={() => setDetailSkill(null)}
         />

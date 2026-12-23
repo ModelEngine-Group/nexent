@@ -86,6 +86,7 @@ interface SkillBuildModalProps {
   onBeforeEditSave?: (skill: MyEditableSkillItem) => Promise<boolean>;
   zIndex?: number;
   initialTab?: "interactive" | "upload";
+  bindingAction?: ReactNode;
   exportAction?: ReactNode;
 }
 
@@ -150,6 +151,7 @@ export default function SkillBuildModal({
   zIndex = 1000,
   initialTab = "interactive",
   repositoryLayout = false,
+  bindingAction,
   exportAction,
 }: SkillBuildModalProps) {
   const { t, i18n } = useTranslation("common");
@@ -1055,6 +1057,7 @@ export default function SkillBuildModal({
                 {isEditMode
                   ? t("skillManagement.edit.title")
                   : t("skillManagement.title")}
+                {bindingAction}
               </div>
               <div className="mt-1 text-sm font-normal text-slate-500 dark:text-slate-400">
                 {isEditMode

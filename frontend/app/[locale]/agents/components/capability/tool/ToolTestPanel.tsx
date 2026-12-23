@@ -14,7 +14,8 @@ import { KnowledgeBase } from "@/types/knowledgeBase";
 import { validateTool, parseToolInputs } from "@/services/agentConfigService";
 import log from "@/lib/logger";
 import { DEFAULT_TYPE } from "@/const/constants";
-import { getLocalizedDescription } from "@/lib/utils";
+import { boundToolText } from "@/lib/boundToolText";
+import type { ToolText } from "@/services/resourceVersionService";
 
 const { Text } = Typography;
 
@@ -81,6 +82,7 @@ export interface ToolTestPanelProps {
   visible: boolean;
   /** Tool to test */
   tool: Tool | null;
+  toolText?: ToolText | null;
   /** Current configuration parameters */
   configParams: ToolParam[];
   savedBinding?: { agentId: number; toolId: number };
@@ -137,6 +139,7 @@ export interface ToolTestPanelProps {
 export default function ToolTestPanel({
   visible,
   tool,
+  toolText,
   configParams,
   savedBinding,
   boundKnowledgeIds,
@@ -831,6 +834,7 @@ export default function ToolTestPanel({
                       ? paramInfo.description_zh
                       : undefined;
 
+                  const help = boundToolText(toolText, description, description_zh, paramName);
                   const fieldName = `param_${paramName}`;
                   const rules: any[] = [];
 
@@ -893,11 +897,7 @@ export default function ToolTestPanel({
                     const kbPlaceholder = t(
                       "toolConfig.input.knowledgeBaseSelector.placeholder",
                       {
-                        name:
-                          getLocalizedDescription(
-                            description,
-                            description_zh
-                          ) || paramName,
+                        name: help || paramName,
                       }
                     );
                     return (
@@ -908,16 +908,8 @@ export default function ToolTestPanel({
                         label={
                           <ParamLabel
                             label={paramName}
-                            info={Boolean(
-                              getLocalizedDescription(
-                                description,
-                                description_zh
-                              )
-                            )}
-                            infoText={getLocalizedDescription(
-                              description,
-                              description_zh
-                            )}
+                            info={Boolean(help)}
+                            infoText={help}
                             size="md"
                           />
                         }
@@ -935,10 +927,7 @@ export default function ToolTestPanel({
                           />
                         ) : (
                           <Input
-                            placeholder={getLocalizedDescription(
-                              description,
-                              description_zh
-                            )}
+                            placeholder={help}
                           />
                         )}
                       </Form.Item>

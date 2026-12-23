@@ -1,7 +1,8 @@
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
-import dayjs from "dayjs";
 import { useState } from "react";
+import { boundToolText } from "@/lib/boundToolText";
+import { Settings } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import {
@@ -63,11 +64,57 @@ export function ResourceDifference({ preview }: { preview: Preview }) {
   );
 }
 
+function toolFields(text: NonNullable<ResourceBinding["tool_text"]>): ResourceFields {
+  return {
+    description: boundToolText(text),
+    parameters: Object.fromEntries(
+      Object.keys(text.parameters).map((key) => [key, boundToolText(text, undefined, undefined, key)])
+    ),
+  };
+}
+
+function CurrentFields({
+  fields,
+  collapse,
+}: {
+  fields: Preview["before"];
+  collapse: boolean;
+}) {
+  const { t } = useTranslation("common", { keyPrefix: "resourceVersions" });
+  const rows = Object.entries(fields).filter(
+    ([key, value]) => key !== "presets" && fieldText(value)
+  );
+  if (!rows.length) return null;
+  const content = (
+    <div className="divide-y">
+      {rows.map(([key, value]) => (
+        <div key={key} className="py-2">
+          <strong>{t(key)}</strong>
+          <div className="mt-1 whitespace-pre-wrap break-words">
+            {fieldText(value)}
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+  if (!collapse) return content;
+  return (
+    <details>
+      <summary className="cursor-pointer text-sm text-gray-500">
+        {t("modelInstructions")}
+      </summary>
+      {content}
+    </details>
+  );
+}
+
 function Picker({
   agent,
   binding,
   notify,
+  inToolSettings,
 }: {
+  inToolSettings: boolean;
   notify: (text: string) => void;
   agent: number;
   binding: ResourceBinding;
@@ -163,23 +210,7 @@ function Picker({
             }}
             options={binding.versions.map((v) => ({
               value: v.id,
-              label: [
-                label(v),
-                v.parent && t("parent", { number: v.parent }),
-                t(
-                  v.manual
-                    ? "manual"
-                    : v.own
-                      ? v.evolved
-                        ? "evolved"
-                        : "own"
-                      : "external"
-                ),
-                v.disabled && t("disabled"),
-                dayjs(v.created).format("YYYY-MM-DD"),
-              ]
-                .filter(Boolean)
-                .join(" · "),
+              label: label(v),
             }))}
           />
         ) : (
@@ -197,20 +228,14 @@ function Picker({
             preview.data && (
               <>
                 {target.id === binding.draft_id ? (
-                  <div className="divide-y">
-                    {Object.entries(preview.data.before).map(
-                      ([key, value]) =>
-                        key !== "presets" &&
-                        fieldText(value) && (
-                          <div key={key} className="py-2">
-                            <strong>{t(key)}</strong>
-                            <div className="mt-1 whitespace-pre-wrap break-words">
-                              {fieldText(value)}
-                            </div>
-                          </div>
-                        )
-                    )}
-                  </div>
+                  <CurrentFields
+                    fields={
+                      binding.tool_text && !inToolSettings
+                        ? toolFields(binding.tool_text)
+                        : preview.data.before
+                    }
+                    collapse={inToolSettings}
+                  />
                 ) : (
                   <ResourceDifference preview={preview.data} />
                 )}
@@ -257,11 +282,13 @@ export function ResourceVersions(props: VersionProps) {
     <>
       <Button
         size="small"
-        type="link"
+        type={props.kind === "tool" ? "text" : "link"}
+        icon={props.kind === "tool" ? <Settings size={14} /> : undefined}
+        title={title}
         aria-label={title}
         onClick={() => setOpen(true)}
       >
-        {t("entry")}
+        {props.kind === "skill" ? t("entry") : null}
       </Button>
       <Drawer
         open={open}
@@ -276,15 +303,25 @@ export function ResourceVersions(props: VersionProps) {
   );
 }
 
-export function BindingVersions({ agent, kind, resourceId }: VersionProps) {
-  const { t } = useTranslation("common", { keyPrefix: "resourceVersions" });
-  const [notice, notify] = useState("");
-  const list = useQuery({
+export function useResourceBindings(agent: number, enabled = true) {
+  return useQuery({
+    enabled,
     queryKey: ["resourceVersions", agent],
     queryFn: () => resourceRequest<{ items: ResourceBinding[] }>(agent),
     retry: false,
     gcTime: 0,
   });
+}
+
+export function BindingVersions({
+  agent,
+  kind,
+  resourceId,
+  inToolSettings = false,
+}: VersionProps & { inToolSettings?: boolean }) {
+  const { t } = useTranslation("common", { keyPrefix: "resourceVersions" });
+  const [notice, notify] = useState("");
+  const list = useResourceBindings(agent);
   const rows = list.data?.items.filter(
     (item) => item.kind === kind && item.resource_id === resourceId
   );
@@ -310,6 +347,7 @@ export function BindingVersions({ agent, kind, resourceId }: VersionProps) {
               key={[agent, row.kind, row.binding_id, row.revision].join(":")}
               agent={agent}
               binding={row}
+              inToolSettings={inToolSettings}
               notify={notify}
             />
           ))}

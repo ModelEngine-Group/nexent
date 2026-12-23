@@ -282,3 +282,49 @@ def test_tool_description_inherits_source_scope(monkeypatch, tenant, owner, in_g
     monkeypatch.setattr(rv, "query_group_ids_by_user_in_tenant", lambda *_: [1] if in_group else [2])
     monkeypatch.setattr(rv, "has_any_role", lambda *_: False)
     assert rv._can_read_source(1, "tenant", "user", "USER") is allowed
+
+
+@pytest.mark.asyncio
+async def test_translation_is_display_only_and_bound_to_exact_field(monkeypatch):
+    from management.services.agent import resource_versions as resources
+    from management.services.evolution import guards
+
+    ask = AsyncMock(return_value={"0": "搜索项目", "1": "项目编号"})
+    monkeypatch.setattr(guards.trace_agent, "ask_json", ask)
+    edits = [
+        dict(binding_id=2, component="tool_description", field_path="description", after="Search project"),
+        dict(binding_id=2, component="tool_parameter_description", field_path="inputs.query.description",
+             after="Project ID"),
+        dict(binding_id=2, component="tool_config", field_path="params.top_k", after=4),
+    ]
+    labels = await guards.tool_display_zh(edits, "user", "tenant")
+    assert ask.await_args.args[2] == {"0": "Search project", "1": "Project ID"}
+    first = resources._with_display(dict(description="Search project", parameters={"query": "Project ID"}),
+                                    None, labels["2"])
+    assert first["description"] == "Search project" and first["parameters"]["query"] == "Project ID"
+    assert first["display_zh"] == {"description": "搜索项目", "inputs.query.description": "项目编号"}
+    other = resources._with_display(dict(description="Search project", parameters={"query": "Project name"}),
+                                    first, {})
+    assert other["display_zh"] == {"description": "搜索项目"}
+    ask.side_effect = TimeoutError()
+    assert await guards.tool_display_zh(edits, "user", "tenant") == {}
+
+
+def test_binding_summary_only_exposes_current_instructions(monkeypatch):
+    from datetime import datetime
+    from management.services.agent import resource_versions as resources
+
+    model, _, pin = resources.KINDS["tool"]
+    binding = model(tool_id=37, tool_instance_id=16, **{pin: 20})
+    versions = []
+    for i in (21, 20):
+        manifest = dict(description=f"search {i}", parameters={"q": str(i)}, presets={"secret": "hidden"})
+        versions.append(Row(id=i, manifest=manifest, digest=resources.fingerprint(manifest), agent_id=49,
+                            shared=True, disabled=False, version_no=i, parent_id=None, create_time=datetime.now(),
+                            candidate_id=12))
+    session = Mock()
+    session.scalars.side_effect = [Mock(all=Mock(return_value=versions)), []]
+    monkeypatch.setattr(resources, "definition", lambda *_: {"name": "same-name"})
+    monkeypatch.setattr(resources, "has_any_role", lambda *_: False)
+    row = resources._review(session, 49, "tenant", "user", "tool", binding, None, None, None, set())
+    assert row["tool_text"] == dict(description="search 20", parameters={"q": "20"}, display_zh={})

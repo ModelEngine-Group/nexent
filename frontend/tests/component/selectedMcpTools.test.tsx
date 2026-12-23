@@ -116,7 +116,9 @@ describe("selected MCP tools", () => {
     state.catalog = [line, pie, bars].map(tool => ({ ...tool, is_user_selectable: false }));
     state.editedAgent.tools = [line, { ...pie, is_skill_dependency_only: true }];
     renderManagement();
-    expect(screen.getByRole("button", { name: "tool · line" })).toBeVisible();
+    const settings = screen.getByRole("button", { name: "tool · line" });
+    expect(settings).toBeVisible();
+    expect(settings).toHaveTextContent(/^$/);
     expect(screen.queryByText("pie")).toBeNull();
     expect(screen.queryByText("bars")).toBeNull();
     expect(screen.queryByRole("button", { name: /toolPool.configure|toolPool.remove/ })).toBeNull();

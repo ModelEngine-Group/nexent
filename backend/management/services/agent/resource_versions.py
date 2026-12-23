@@ -47,6 +47,26 @@ def tool_manifest(row, tool):
     return manifest
 
 
+def _tool_fields(manifest):
+    return {"description": manifest["description"], **{
+        f"inputs.{key}.description": value for key, value in manifest["parameters"].items()
+    }}
+
+
+def _with_display(manifest, previous, translations):
+    # Only inherit a translation if the exact runtime instruction is unchanged.
+    old = _tool_fields(previous) if previous else {}
+    labels = (previous or {}).get("display_zh", {})
+    display = {}
+    for path, raw in _tool_fields(manifest).items():
+        label = translations.get(path) or (labels.get(path) if old.get(path) == raw else None)
+        if label:
+            display[path] = label
+    if display:
+        manifest["display_zh"] = display
+    return manifest
+
+
 def skill_contract(skill):
     return fingerprint([skill.get("config_schemas"), sorted(skill.get("tool_ids") or [])])
 
@@ -185,9 +205,10 @@ def publish_bindings(session, tools, skills, user, *, candidate=None, edits=None
             manifest = tool_manifest(row, source)
             if version:
                 # Legacy releases include presets in their signed snapshot. Compare descriptions only.
-                previous = {key: value for key, value in version.manifest.items() if key != "presets"}
+                previous = {key: value for key, value in version.manifest.items() if key not in {"presets", "display_zh"}}
                 if not edit or manifest == previous:
                     continue
+            _with_display(manifest, version.manifest if version else None, edit if isinstance(edit, dict) else {})
         if not version or fingerprint(manifest) != version.digest:
             previous_no = version.version_no if version else None
             version = new_version(session, row, kind, manifest, files, user, candidate if edit else None)
@@ -287,6 +308,11 @@ def _review(session, agent, tenant, user, kind, binding, live, request, role, gr
                             manual=v.agent_id is None and v.candidate_id is None, evolved=v.candidate_id is not None) for v in visible
                    ])
     if not request:
+        if kind == "tool":
+            pin = next((v for v in visible if v.id == row[field]), None)
+            if not row[field] or (pin and not pin.disabled and fingerprint(pin.manifest) == pin.digest):
+                current = pin.manifest if pin else tool_manifest(row, source)
+                summary["tool_text"] = dict(_visible(current, None, False), display_zh=current.get("display_zh", {}))
         return summary
     if request.revision != revision:
         conflict("draft_changed")

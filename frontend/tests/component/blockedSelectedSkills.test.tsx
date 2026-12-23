@@ -38,7 +38,8 @@ vi.mock("@/hooks/agent/useSkillList", () => ({
   }),
 }));
 vi.mock("@/components/skill/SkillDetailModal", () => ({
-  default: () => null,
+  default: ({ open, bindingAction }: { open: boolean; bindingAction?: React.ReactNode }) =>
+    open ? bindingAction : null,
 }));
 vi.mock("@/components/skill-config/SkillConfigModal", () => ({
   default: () => null,
@@ -46,6 +47,17 @@ vi.mock("@/components/skill-config/SkillConfigModal", () => ({
 beforeEach(() => {
   state.agentId = 42;
   state.isReadOnly = false;
+});
+
+test("the bound version action is inside skill details, not on the selected row", () => {
+  render(
+    <App>
+      <SelectedSkillManagement currentAgentId={42} highFidelity />
+    </App>
+  );
+  expect(screen.queryByRole("button", { name: "skill · existing-skill" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "skillPool.viewDetails existing-skill" }));
+  expect(screen.getByRole("button", { name: "skill · existing-skill" })).toBeVisible();
 });
 
 test("blocked existing skill remains visible and configurable; cancel preserves it and confirmation removes it", async () => {
