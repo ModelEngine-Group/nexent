@@ -5,7 +5,7 @@ from contracts.constants.constants import (
     MAX_CONCURRENT_CONVERSIONS,
     MAX_CONCURRENT_UPLOADS,
 )
-from contracts.constants.environment import RUNTIME_THREAD_SHUTDOWN_GRACE_SECONDS
+from contracts.constants.environment import DREAMING_SCHEDULER_MAX_CONCURRENCY, RUNTIME_THREAD_SHUTDOWN_GRACE_SECONDS
 from nexent.core.concurrency import LanePolicy, ThreadManager
 
 config_thread_manager = ThreadManager(
@@ -57,6 +57,17 @@ config_thread_manager = ThreadManager(
             max_queue_size=8,
             queue_timeout_seconds=0,
             cancel_grace_seconds=5,
+            shutdown_grace_seconds=RUNTIME_THREAD_SHUTDOWN_GRACE_SECONDS,
+        ),
+        "dreaming": LanePolicy(
+            name="dreaming", max_workers=max(1, DREAMING_SCHEDULER_MAX_CONCURRENCY),
+            max_queue_size=0, queue_timeout_seconds=0, cancel_grace_seconds=2,
+            shutdown_grace_seconds=RUNTIME_THREAD_SHUTDOWN_GRACE_SECONDS,
+        ),
+        "dreaming-model-io": LanePolicy(
+            name="dreaming-model-io", max_workers=3,
+            max_queue_size=3 * max(1, DREAMING_SCHEDULER_MAX_CONCURRENCY),
+            queue_timeout_seconds=None, cancel_grace_seconds=2,
             shutdown_grace_seconds=RUNTIME_THREAD_SHUTDOWN_GRACE_SECONDS,
         ),
         "evaluation": LanePolicy(

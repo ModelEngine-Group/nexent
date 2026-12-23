@@ -72,7 +72,9 @@ export const InstalledResourceBindingCard: FC<{
   payload: Nl2aInstalledResourceBindingPayload | Nl2aUnifiedResourcesPayload;
   disabled?: boolean;
   unifiedPayload?: Nl2aUnifiedResourcesPayload;
-}> = ({ payload, disabled = false, unifiedPayload }) => {
+  submittedRefs?: readonly string[];
+}> = ({ payload, disabled: readOnly = false, unifiedPayload, submittedRefs }) => {
+  const disabled = readOnly || submittedRefs !== undefined;
   const { t } = useTranslation("common");
   const aui = useAui();
   const isRunning = useAuiState((state) => state.thread.isRunning);
@@ -105,7 +107,8 @@ export const InstalledResourceBindingCard: FC<{
       ? restoreUnifiedDraft(
           unifiedPayload,
           initializeItems(payload.resources),
-          previous
+          previous,
+          submittedRefs
         )
       : undefined;
   });
@@ -196,13 +199,14 @@ export const InstalledResourceBindingCard: FC<{
   }, [knowledgeQuery.data, availableTools, configuringRef]);
 
   useEffect(() => {
-    if (currentAgentId !== payload.agent_id || !editedAgent) return;
+    if (submittedRefs || currentAgentId !== payload.agent_id || !editedAgent)
+      return;
     dispatch({
       type: "sync_bound_tools",
       refs: new Set(editedAgent.tools.map((tool) => `tool:${tool.id}`)),
       tools: editedAgent.tools,
     });
-  }, [currentAgentId, editedAgent, payload.agent_id]);
+  }, [currentAgentId, editedAgent, payload.agent_id, submittedRefs]);
 
   const canSyncSavedBindings =
     !disabled && !isSubmitted && isCardInteractive(cardKey);
@@ -918,7 +922,7 @@ export const InstalledResourceBindingCard: FC<{
     );
   };
 
-  const bindingFooter = (
+  const bindingFooter = submittedRefs ? null : (
     <footer className="border-t px-4 py-3">
       {summaryError ? (
         <p className="mb-3 text-xs text-destructive" role="alert">

@@ -808,6 +808,10 @@ export const API_ENDPOINTS = {
     longTerm: {
       active: (scope: "tenant" | "user") =>
         `${API_BASE_URL}/memory/long-term/${scope}`,
+      draft: (scope: "tenant" | "user") =>
+        `${API_BASE_URL}/memory/long-term/${scope}/draft`,
+      publishDraft: (scope: "tenant" | "user") =>
+        `${API_BASE_URL}/memory/long-term/${scope}/draft/publish`,
       versions: (scope: "tenant" | "user") =>
         `${API_BASE_URL}/memory/long-term/${scope}/versions`,
       detail: (scope: "tenant" | "user", versionId: number) =>

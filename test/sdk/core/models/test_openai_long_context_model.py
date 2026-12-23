@@ -143,6 +143,10 @@ def test_edge_cases(long_context_model, mock_tokenizer, monkeypatch, has_tokeniz
     long_context_model.count_tokens = MagicMock(return_value=10)
     assert long_context_model.truncate_text("test", 1) == "test"
     mock_tokenizer.decode.assert_not_called()
+    if has_tokenizer:
+        mock_tokenizer.encode.assert_called_once_with("test")
+    else:
+        assert long_context_model.truncate_text("testing", 1) == "test"
 
     long_context_model.count_tokens = MagicMock(return_value=100)
     assert long_context_model.truncate_text("test", 100) == "test"

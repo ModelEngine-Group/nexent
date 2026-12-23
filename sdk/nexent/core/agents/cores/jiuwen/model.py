@@ -58,7 +58,8 @@ class JiuwenServiceModel(Model):
     def __init__(self, service, profile, scope, *, prefix=(), run_id=None, deadline=None,
                  on_step=None, on_event=None, validate_input=None, prepare_messages=None,
                  on_error=None, on_recovery=None, delegation=None, artifact_output=False, clarification=None,
-                 verification_pending=None, full_generation_pending=None, prompt_language="en"):
+                 verification_pending=None, full_generation_pending=None, prompt_language="en",
+                 protocol_instruction=None):
         # Model's public invoke/stream seam is used without its provider-client constructor.
         self.service = service
         self.profile = ResolvedModelProfile.model_validate(profile.model_dump())
@@ -75,7 +76,8 @@ class JiuwenServiceModel(Model):
         self.prompt_language = prompt_language
         self.protocol_instruction = ""
         if self.text_protocol:
-            self.protocol_instruction = load_prompt(prompt_language, "cores/jiuwen/chat")["text"]
+            self.protocol_instruction = (load_prompt(prompt_language, "cores/jiuwen/chat")["text"]
+                                         if protocol_instruction is None else protocol_instruction)
         self.converter = ResourceConverterRegistry().resolve(self.profile.bindings.native_converter)
         self.prepare_messages = prepare_messages
         self._agent_context = None

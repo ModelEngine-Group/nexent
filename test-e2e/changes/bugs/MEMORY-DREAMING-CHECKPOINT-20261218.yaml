@@ -1,0 +1,35 @@
+schema_version: '1.0'
+change:
+  change_id: MEMORY-DREAMING-CHECKPOINT-20261218
+  change_type: bugfix
+  bug_id: BUG-MEMORY-DREAMING-CONCURRENT-WRITES
+  title: Coordinate Dreaming cutoffs with PostgreSQL inserts
+  description: Use a short per-user transaction lock and the existing insertion timestamps to order memory and recall inserts against the cutoff.
+  observed_behavior: A row timestamped before the cutoff and committed after the query can be skipped by both runs.
+  expected_behavior: A concurrent insert appears in the window before or after the cutoff according to its database insertion time.
+  escaped_stage: D3
+  coverage_gap:
+    type: missing_assertion
+    description: The incremental-window case used committed data and did not hold a writer open across cutoff acquisition.
+  feature_contract_changed: false
+  affected_features:
+    existing: [F-122]
+    added: []
+    modified: []
+    retired: []
+  affected_cases:
+    existing: []
+    added: []
+    modified: [MEM-DREAMING-D3-001]
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    behaviors:
+    - Candidate SQL uses the recall insertion timestamp with a legacy fallback.
+    - The recall aggregate excludes rows inserted after the cutoff.
+    - Dreaming keeps the existing incremental window calculation.
+    test_selectors:
+    - test/backend/database/test_dreaming_evidence_queries.py
+    - test/backend/database/test_memory_retrieval_hit_db.py
+    - test/backend/services/test_memory_dreaming_service.py
+    reason: Unit tests check SQL predicates and window calculation while D3 proves real commit ordering.
