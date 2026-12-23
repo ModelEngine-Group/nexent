@@ -109,11 +109,11 @@ def test_runtime_uses_current_snapshot_for_mcp_timeouts(mocker):
     from test.backend.configuration.test_catalog import EXPECTED_DEFAULTS
 
     mocker.patch(
-        "runtime.agentos.prepared_evaluation.get_model_by_model_id",
+        "runtime.agentos.prepared.evaluation.get_model_by_model_id",
         return_value=model_record(),
     )
     mocker.patch(
-        "runtime.agentos.prepared_evaluation.get_config_snapshot",
+        "runtime.agentos.prepared.evaluation.get_config_snapshot",
         return_value=DEFAULT_CATALOG.build_snapshot({
             **EXPECTED_DEFAULTS,
             "MCP_REQUEST_TIMEOUT_SECONDS": 17.0,

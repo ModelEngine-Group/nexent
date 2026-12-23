@@ -8,9 +8,8 @@ from typing import Any, Dict, Hashable
 from contracts.constants.environment import DREAMING_SCHEDULER_ENABLED
 from contracts.system.settings_catalog import DEFAULT_CATALOG, SystemConfigurationSnapshot
 from infrastructure.system_configuration.runtime import (
+    ConfigurationListenerSubscription,
     ConfigurationNotReadyError,
-    add_configuration_listener,
-    get_config_snapshot,
 )
 from management.db.memory import dreaming as memory_dreaming_db
 from nexent.scheduler import ClaimedJob, ExecutionLease, LeaseScheduler, SchedulerConfig
@@ -128,7 +127,9 @@ class DreamingScheduler:
     """Application lifecycle wrapper around the reusable SDK scheduler."""
 
     def __init__(self) -> None:
-        self._unsubscribe_configuration = None
+        self._configuration_subscription = ConfigurationListenerSubscription(
+            self._apply_configuration
+        )
         defaults = DEFAULT_CATALOG.defaults
         self._scheduler = LeaseScheduler(
             store=DreamingLeaseStore(),
@@ -158,17 +159,20 @@ class DreamingScheduler:
             self._scheduler.config = config
 
     def _subscribe_configuration(self) -> None:
-        if self._unsubscribe_configuration is not None:
-            return
         try:
-            unsubscribe = add_configuration_listener(self._apply_configuration)
-            self._apply_configuration(None, get_config_snapshot())
+            applied = self._configuration_subscription.subscribe()
         except ConfigurationNotReadyError:
             logger.warning(
-                "Dreaming scheduler started before the configuration snapshot was ready"
+                "Dreaming scheduler started before the configuration runtime was ready"
             )
             return
-        self._unsubscribe_configuration = unsubscribe
+        if not applied:
+            logger.warning(
+                "Dreaming scheduler started before the first configuration snapshot was loaded"
+            )
+
+    def _unsubscribe_configuration(self) -> None:
+        self._configuration_subscription.unsubscribe()
 
     @property
     def instance_id(self) -> str:
@@ -186,12 +190,7 @@ class DreamingScheduler:
         await self._scheduler.start()
 
     async def stop(self) -> None:
-        unsubscribe, self._unsubscribe_configuration = (
-            self._unsubscribe_configuration,
-            None,
-        )
-        if unsubscribe is not None:
-            unsubscribe()
+        self._unsubscribe_configuration()
         await self._scheduler.stop()
 
 

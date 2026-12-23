@@ -27,8 +27,8 @@ def _automation_configuration(monkeypatch):
     }
     snapshot = SimpleNamespace(get=lambda key: values[key])
     for module in (
-        "infrastructure.automation_confirmation",
-        "infrastructure.automation_schedule",
+        "tools.automation.confirmation",
+        "tools.automation.schedule",
     ):
         monkeypatch.setattr(f"{module}.get_config_snapshot", lambda: snapshot)
 
@@ -1249,11 +1249,11 @@ async def test_create_task_reads_changed_default_timeout(monkeypatch):
     }
     snapshot = SimpleNamespace(get=lambda key: values[key])
     monkeypatch.setattr(
-        "infrastructure.automation_confirmation.get_config_snapshot",
+        "tools.automation.confirmation.get_config_snapshot",
         lambda: snapshot,
     )
     monkeypatch.setattr(
-        "infrastructure.automation_schedule.get_config_snapshot",
+        "tools.automation.schedule.get_config_snapshot",
         lambda: snapshot,
     )
 
@@ -1266,7 +1266,7 @@ async def test_create_task_reads_changed_default_timeout(monkeypatch):
         lambda conversation_id, user_id: {"conversation_id": conversation_id},
     )
     monkeypatch.setattr(
-        facade_module.agent_automation_db,
+        facade_module.automation_execution,
         "get_task_by_conversation",
         lambda *args: None,
     )
@@ -1287,7 +1287,7 @@ async def test_create_task_reads_changed_default_timeout(monkeypatch):
         return {"task_id": len(created_timeouts), **task_data}
 
     monkeypatch.setattr(
-        facade_module.agent_automation_db,
+        facade_module.automation_execution,
         "create_task",
         fake_create_task,
     )
@@ -1315,7 +1315,7 @@ def test_validate_schedule_policy_reads_changed_min_interval(monkeypatch):
     values = {"AGENT_AUTOMATION_MIN_INTERVAL_SECONDS": 5}
     snapshot = SimpleNamespace(get=lambda key: values[key])
     monkeypatch.setattr(
-        "infrastructure.automation_schedule.get_config_snapshot",
+        "tools.automation.schedule.get_config_snapshot",
         lambda: snapshot,
     )
     trigger = ScheduleTrigger(

@@ -6,6 +6,7 @@ import inspect
 import logging
 from collections.abc import Awaitable, Callable, Mapping
 from contextlib import suppress
+from dataclasses import dataclass
 
 from contracts.system.settings_catalog import (
     DEFAULT_CATALOG,
@@ -27,6 +28,18 @@ class ConfigurationNotReadyError(RuntimeError):
     """Indicate that no valid database snapshot is available locally."""
 
 
+@dataclass
+class _ListenerState:
+    listener: SnapshotListener
+    failures: int = 0
+    previous: SystemConfigurationSnapshot | None = None
+
+
+def _listener_name(listener: SnapshotListener) -> str:
+    name = getattr(listener, "__qualname__", None)
+    return name if isinstance(name, str) else type(listener).__name__
+
+
 class SystemConfigurationRuntime:
     def __init__(
         self,
@@ -35,18 +48,22 @@ class SystemConfigurationRuntime:
         redis_factory: Callable | None = None,
         normal_interval: float = 5.0,
         disconnected_interval: float = 2.0,
+        max_listener_retries: int = 3,
     ) -> None:
+        if max_listener_retries < 0:
+            raise ValueError("max_listener_retries must not be negative")
         self._loader = loader
         self._redis_factory = redis_factory or self._default_redis_factory
         self._normal_interval = normal_interval
         self._disconnected_interval = disconnected_interval
+        self._max_listener_retries = max_listener_retries
         self._snapshot: SystemConfigurationSnapshot | None = None
         self._refresh_lock = asyncio.Lock()
         self._stop_event = asyncio.Event()
         self._task: asyncio.Task | None = None
         self._redis = None
         self._pubsub = None
-        self._listeners: dict[object, SnapshotListener] = {}
+        self._listeners: dict[object, _ListenerState] = {}
 
     @staticmethod
     def _default_redis_factory():
@@ -79,12 +96,21 @@ class SystemConfigurationRuntime:
     def add_listener(self, listener: SnapshotListener) -> Callable[[], None]:
         """Register a listener that is called only after a changed snapshot is published."""
         token = object()
-        self._listeners[token] = listener
+        self._listeners[token] = _ListenerState(listener)
 
         def unsubscribe() -> None:
             self._listeners.pop(token, None)
 
         return unsubscribe
+
+    @property
+    def listener_failures(self) -> dict[str, int]:
+        """Expose listeners that failed to apply the current snapshot."""
+        return {
+            _listener_name(state.listener): state.failures
+            for state in self._listeners.values()
+            if state.failures
+        }
 
     async def refresh(self) -> bool:
         async with self._refresh_lock:
@@ -99,6 +125,8 @@ class SystemConfigurationRuntime:
             previous, self._snapshot = self._snapshot, snapshot
             if previous is None or previous.values != snapshot.values:
                 await self._notify_listeners(previous, snapshot)
+            else:
+                await self._retry_failed_listeners(snapshot)
             return True
 
     async def _notify_listeners(
@@ -106,16 +134,45 @@ class SystemConfigurationRuntime:
         previous: SystemConfigurationSnapshot | None,
         current: SystemConfigurationSnapshot,
     ) -> None:
-        for listener in tuple(self._listeners.values()):
-            try:
-                result = listener(previous, current)
-                if inspect.isawaitable(result):
-                    await result
-            except Exception:  # noqa: BLE001 - a listener cannot invalidate the snapshot
-                logger.exception(
-                    "System configuration listener failed: %s",
-                    getattr(listener, "__qualname__", type(listener).__name__),
+        for state in tuple(self._listeners.values()):
+            state.previous = previous
+            state.failures = 0
+            await self._apply_listener(state, previous, current)
+
+    async def _retry_failed_listeners(
+        self, current: SystemConfigurationSnapshot
+    ) -> None:
+        for state in tuple(self._listeners.values()):
+            if state.failures == 0 or state.failures > self._max_listener_retries:
+                continue
+            await self._apply_listener(state, state.previous, current)
+
+    async def _apply_listener(
+        self,
+        state: _ListenerState,
+        previous: SystemConfigurationSnapshot | None,
+        current: SystemConfigurationSnapshot,
+    ) -> None:
+        try:
+            result = state.listener(previous, current)
+            if inspect.isawaitable(result):
+                await result
+        except Exception:  # noqa: BLE001 - a listener cannot invalidate the snapshot
+            state.failures += 1
+            logger.exception(
+                "System configuration listener failed: %s (attempt %d)",
+                _listener_name(state.listener),
+                state.failures,
+            )
+            if state.failures == self._max_listener_retries + 1:
+                logger.error(
+                    "System configuration listener retries exhausted: %s; "
+                    "waiting for the next configuration change",
+                    _listener_name(state.listener),
                 )
+            return
+        state.failures = 0
+        state.previous = None
 
     async def poll_once(self, pubsub) -> None:
         message = await pubsub.get_message(
@@ -245,10 +302,72 @@ def get_config_snapshot() -> SystemConfigurationSnapshot:
 
 
 def add_configuration_listener(listener: SnapshotListener) -> Callable[[], None]:
-    """Subscribe a running process to successful snapshot changes."""
-    if _process_runtime is None or not _process_runtime.is_ready:
+    """Subscribe a running process to successful snapshot changes.
+
+    Registration is accepted before the first snapshot is loaded; the listener
+    receives that snapshot when the first refresh succeeds.
+    """
+    if _process_runtime is None:
         raise ConfigurationNotReadyError("System configuration runtime has not started")
     return _process_runtime.add_listener(listener)
+
+
+def get_configuration_listener_failures() -> dict[str, int]:
+    """Return failed configuration listeners and their failure counts."""
+    if _process_runtime is None:
+        return {}
+    return _process_runtime.listener_failures
+
+
+class ConfigurationListenerSubscription:
+    """Manage one listener's subscribe, initial apply and release lifecycle.
+
+    The listener must be synchronous so the initial snapshot can be applied
+    without an event loop turn. Applying a snapshot must be idempotent because
+    the runtime may retry a failed listener after a later refresh.
+    """
+
+    def __init__(self, listener: SnapshotListener) -> None:
+        self._listener = listener
+        self._unsubscribe: Callable[[], None] | None = None
+
+    @property
+    def is_subscribed(self) -> bool:
+        return self._unsubscribe is not None
+
+    def subscribe(self) -> bool:
+        """Register the listener and apply the loaded snapshot when one exists.
+
+        Returns False while the runtime has not published its first snapshot;
+        the registration is kept so the first successful refresh notifies the
+        listener. If applying the loaded snapshot fails, the registration is
+        released before the error propagates.
+        """
+        if self._unsubscribe is not None:
+            return True
+        unsubscribe = add_configuration_listener(self._listener)
+        self._unsubscribe = unsubscribe
+        try:
+            snapshot = get_config_snapshot()
+        except ConfigurationNotReadyError:
+            return False
+        try:
+            result = self._listener(None, snapshot)
+            if inspect.isawaitable(result):
+                if inspect.iscoroutine(result):
+                    result.close()
+                raise TypeError(
+                    "ConfigurationListenerSubscription requires a synchronous listener"
+                )
+        except Exception:
+            self.unsubscribe()
+            raise
+        return True
+
+    def unsubscribe(self) -> None:
+        unsubscribe, self._unsubscribe = self._unsubscribe, None
+        if unsubscribe is not None:
+            unsubscribe()
 
 
 def load_system_configuration() -> None:

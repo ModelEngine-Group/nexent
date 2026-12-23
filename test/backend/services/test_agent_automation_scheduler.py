@@ -324,8 +324,10 @@ def test_scheduler_replaces_config_without_stopping_or_restarting(monkeypatch):
     listeners = {}
     unsubscribe = Mock()
     subscribe = Mock(side_effect=lambda listener: listeners.update(callback=listener) or unsubscribe)
-    monkeypatch.setattr(scheduler_module, "get_config_snapshot", lambda: snapshot)
-    monkeypatch.setattr(scheduler_module, "add_configuration_listener", subscribe)
+    from infrastructure.system_configuration import runtime as runtime_module
+
+    monkeypatch.setattr(runtime_module, "get_config_snapshot", lambda: snapshot)
+    monkeypatch.setattr(runtime_module, "add_configuration_listener", subscribe)
 
     service._subscribe_configuration()
     service._subscribe_configuration()

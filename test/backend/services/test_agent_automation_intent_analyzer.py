@@ -31,7 +31,7 @@ def _automation_configuration(monkeypatch):
         get=lambda key: {"AGENT_AUTOMATION_MIN_INTERVAL_SECONDS": 5}[key]
     )
     monkeypatch.setattr(
-        "infrastructure.automation_intent.get_config_snapshot",
+        "tools.automation.intent.get_config_snapshot",
         lambda: snapshot,
     )
 

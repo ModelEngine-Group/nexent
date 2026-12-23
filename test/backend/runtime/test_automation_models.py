@@ -27,7 +27,7 @@ def _automation_configuration(monkeypatch):
         get=lambda key: {"AGENT_AUTOMATION_MIN_INTERVAL_SECONDS": 5}[key]
     )
     monkeypatch.setattr(
-        "infrastructure.automation_intent.get_config_snapshot",
+        "tools.automation.intent.get_config_snapshot",
         lambda: snapshot,
     )
 
@@ -90,7 +90,7 @@ async def test_automation_intent_reads_changed_min_interval(mocker):
     values = {"AGENT_AUTOMATION_MIN_INTERVAL_SECONDS": 5}
     snapshot = SimpleNamespace(get=lambda key: values[key])
     mocker.patch(
-        "infrastructure.automation_intent.get_config_snapshot",
+        "tools.automation.intent.get_config_snapshot",
         lambda: snapshot,
     )
     context = AutomationIntentContext(

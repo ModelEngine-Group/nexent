@@ -295,8 +295,10 @@ def test_dreaming_scheduler_replaces_config_without_restart(monkeypatch):
     subscribe = MagicMock(
         side_effect=lambda listener: listeners.update(callback=listener) or unsubscribe
     )
-    monkeypatch.setattr(scheduler_module, "get_config_snapshot", lambda: snapshot)
-    monkeypatch.setattr(scheduler_module, "add_configuration_listener", subscribe)
+    from infrastructure.system_configuration import runtime as runtime_module
+
+    monkeypatch.setattr(runtime_module, "get_config_snapshot", lambda: snapshot)
+    monkeypatch.setattr(runtime_module, "add_configuration_listener", subscribe)
 
     scheduler._subscribe_configuration()
     scheduler._subscribe_configuration()

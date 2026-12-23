@@ -20,7 +20,7 @@ def _automation_configuration(monkeypatch):
         get=lambda key: {"AGENT_AUTOMATION_DEFAULT_TIMEOUT_SECONDS": 1800}[key],
     )
     monkeypatch.setattr(
-        "infrastructure.automation_confirmation.get_config_snapshot",
+        "tools.automation.confirmation.get_config_snapshot",
         lambda: snapshot,
     )
 

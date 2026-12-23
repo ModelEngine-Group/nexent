@@ -83,14 +83,12 @@ class TestA2AHttpClientInit:
         async with a2a.A2AHttpClient(**preference):
             assert connector.call_args.kwargs["ssl"] is preference.get("ssl_verify", True)
 
-    def test_default_initialization(self):
+    def test_default_initialization(self, _a2a_timeout):
         """Test default initialization values."""
-        from management.services.a2a.http_client import A2AHttpClient, DEFAULT_TIMEOUT, DEFAULT_MAX_RETRIES
-        from contracts.constants.environment import A2A_AGENT_INVOCATION_TIMEOUT_SECONDS
+        from management.services.a2a.http_client import A2AHttpClient, DEFAULT_MAX_RETRIES
 
         client = A2AHttpClient()
-        assert client.timeout.total == DEFAULT_TIMEOUT
-        assert DEFAULT_TIMEOUT == A2A_AGENT_INVOCATION_TIMEOUT_SECONDS
+        assert client.timeout.total == _a2a_timeout["value"]
         assert client.max_retries == DEFAULT_MAX_RETRIES
         assert client._session is None
 

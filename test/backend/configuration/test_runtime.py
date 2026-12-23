@@ -329,3 +329,140 @@ async def test_unsubscribe_removes_only_the_registered_listener():
 
     removed.assert_not_called()
     retained.assert_called_once()
+
+
+async def test_failed_listener_is_retried_on_later_refreshes_and_recovers(caplog):
+    loader = AsyncMock(return_value=dict(EXPECTED_DEFAULTS))
+    runtime = _runtime(loader=loader)
+    attempts = []
+
+    def flaky_listener(previous, current):
+        attempts.append(previous)
+        if len(attempts) < 3:
+            raise RuntimeError("listener failed")
+
+    runtime.add_listener(flaky_listener)
+
+    with caplog.at_level("ERROR"):
+        assert await runtime.refresh() is True
+        assert runtime.listener_failures == {flaky_listener.__qualname__: 1}
+        assert await runtime.refresh() is True
+        assert runtime.listener_failures == {flaky_listener.__qualname__: 2}
+        assert await runtime.refresh() is True
+
+    assert len(attempts) == 3
+    assert attempts[0] is None
+    assert runtime.listener_failures == {}
+
+
+async def test_failed_listener_retries_are_bounded_until_the_next_change(monkeypatch):
+    from infrastructure.system_configuration import runtime as runtime_module
+
+    loader = AsyncMock(
+        side_effect=[dict(EXPECTED_DEFAULTS)] * 6
+        + [{**EXPECTED_DEFAULTS, "MAX_TENANT_COUNT": 7}]
+    )
+    runtime = _runtime(loader=loader, max_listener_retries=2)
+    monkeypatch.setattr(runtime_module, "_process_runtime", runtime)
+    attempts = []
+
+    def always_failing(previous, current):
+        attempts.append(current.get("MAX_TENANT_COUNT"))
+        raise RuntimeError("listener failed")
+
+    runtime.add_listener(always_failing)
+
+    for _ in range(6):
+        assert await runtime.refresh() is True
+
+    assert attempts == [100, 100, 100]
+    assert runtime.listener_failures == {always_failing.__qualname__: 3}
+    assert runtime_module.get_configuration_listener_failures() == {
+        always_failing.__qualname__: 3
+    }
+
+    assert await runtime.refresh() is True
+    assert attempts[-1] == 7
+    assert runtime.listener_failures == {always_failing.__qualname__: 1}
+
+
+async def test_registration_before_first_snapshot_receives_it_when_ready(monkeypatch):
+    from infrastructure.system_configuration import runtime as runtime_module
+
+    loader = AsyncMock(return_value=dict(EXPECTED_DEFAULTS))
+    runtime = _runtime(loader=loader)
+    monkeypatch.setattr(runtime_module, "_process_runtime", runtime)
+    calls = []
+    unsubscribe = runtime_module.add_configuration_listener(
+        lambda previous, current: calls.append(
+            (previous, current.get("MAX_TENANT_COUNT"))
+        )
+    )
+    try:
+        assert runtime.is_ready is False
+        assert await runtime.refresh() is True
+        assert calls == [(None, 100)]
+        assert runtime_module.get_configuration_listener_failures() == {}
+    finally:
+        unsubscribe()
+
+
+def test_add_configuration_listener_requires_a_started_runtime(monkeypatch):
+    from infrastructure.system_configuration import runtime as runtime_module
+
+    monkeypatch.setattr(runtime_module, "_process_runtime", None)
+
+    with pytest.raises(runtime_module.ConfigurationNotReadyError):
+        runtime_module.add_configuration_listener(lambda previous, current: None)
+
+
+async def test_listener_subscription_keeps_registration_until_first_snapshot(monkeypatch):
+    from infrastructure.system_configuration import runtime as runtime_module
+    from infrastructure.system_configuration.runtime import (
+        ConfigurationListenerSubscription,
+    )
+
+    loader = AsyncMock(return_value=dict(EXPECTED_DEFAULTS))
+    runtime = _runtime(loader=loader)
+    monkeypatch.setattr(runtime_module, "_process_runtime", runtime)
+    calls = []
+    subscription = ConfigurationListenerSubscription(
+        lambda previous, current: calls.append(current.get("MAX_TENANT_COUNT"))
+    )
+
+    assert subscription.subscribe() is False
+    assert subscription.is_subscribed is True
+    assert subscription.subscribe() is True
+    assert calls == []
+
+    assert await runtime.refresh() is True
+    assert calls == [100]
+
+    subscription.unsubscribe()
+    subscription.unsubscribe()
+    assert subscription.is_subscribed is False
+
+
+async def test_listener_subscription_releases_registration_on_initial_apply_failure(
+    monkeypatch,
+):
+    from infrastructure.system_configuration import runtime as runtime_module
+    from infrastructure.system_configuration.runtime import (
+        ConfigurationListenerSubscription,
+    )
+
+    loader = AsyncMock(return_value=dict(EXPECTED_DEFAULTS))
+    runtime = _runtime(loader=loader)
+    monkeypatch.setattr(runtime_module, "_process_runtime", runtime)
+    assert await runtime.refresh() is True
+
+    def broken_listener(previous, current):
+        raise RuntimeError("cannot apply")
+
+    subscription = ConfigurationListenerSubscription(broken_listener)
+
+    with pytest.raises(RuntimeError, match="cannot apply"):
+        subscription.subscribe()
+
+    assert subscription.is_subscribed is False
+    assert runtime.listener_failures == {}

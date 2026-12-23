@@ -437,7 +437,7 @@ def test_northbound_client_idempotency_keys_are_scoped_to_the_caller():
 
 @pytest.mark.asyncio
 async def test_runtime_idempotency_ttl_reads_changed_snapshot(mocker):
-    from runtime.agentos import northbound_preparation
+    from runtime.agentos.northbound import preparation as northbound_preparation
 
     values = {"NORTHBOUND_IDEMPOTENCY_TTL_SECONDS": 600}
     snapshot = SimpleNamespace(get=lambda key: values[key])

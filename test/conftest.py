@@ -281,7 +281,7 @@ def mocker():
 def prepared_evaluation_config_snapshot(monkeypatch):
     """Install the managed configuration snapshot read by prepared evaluation."""
     from contracts.system.settings_catalog import DEFAULT_CATALOG
-    from runtime.agentos import prepared_evaluation
+    from runtime.agentos.prepared import evaluation as prepared_evaluation
     from test.backend.configuration.test_catalog import EXPECTED_DEFAULTS
 
     snapshot = DEFAULT_CATALOG.build_snapshot(EXPECTED_DEFAULTS)
