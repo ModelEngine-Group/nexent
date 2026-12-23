@@ -44,8 +44,6 @@ EXPECTED_DEFAULTS = {
     "HIDE_HOME_PAGE": True,
     "TAG_DOCUMENT_PROJECTION_ENABLED": True,
     "A2A_AGENT_INVOCATION_TIMEOUT_SECONDS": 900.0,
-    "EVALUATOR_CODE_VALIDATION_TIMEOUT_SECONDS": 5,
-    "EVALUATOR_CODE_SCORING_TIMEOUT_SECONDS": 60,
 }
 
 RANGES = {
@@ -66,8 +64,6 @@ RANGES = {
     "MEMORY_TOKEN_BUDGET": (100, 16000),
     "RECENCY_HALF_LIFE_DAYS": (1, 365),
     "A2A_AGENT_INVOCATION_TIMEOUT_SECONDS": (10.0, 3600.0),
-    "EVALUATOR_CODE_VALIDATION_TIMEOUT_SECONDS": (1, 300),
-    "EVALUATOR_CODE_SCORING_TIMEOUT_SECONDS": (1, 3600),
 }
 
 
@@ -87,7 +83,7 @@ def test_catalog_contains_exact_frozen_defaults():
     catalog = _catalog()
 
     assert set(catalog.defaults) == set(EXPECTED_DEFAULTS)
-    assert len(catalog.definitions) == 40
+    assert len(catalog.definitions) == 38
     assert catalog.defaults == EXPECTED_DEFAULTS
     assert all(item.recommendation_rule is None for item in catalog.definitions)
 

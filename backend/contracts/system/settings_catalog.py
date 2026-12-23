@@ -294,20 +294,6 @@ DEFAULT_CATALOG = SystemConfigurationCatalog(
             "systemConfig.unit.mb",
         ),
         _number(
-            "EVALUATOR_CODE_VALIDATION_TIMEOUT_SECONDS",
-            5,
-            "systemConfig.effect.nextEvaluatorCreate",
-            minimum=1,
-            maximum=300,
-        ),
-        _number(
-            "EVALUATOR_CODE_SCORING_TIMEOUT_SECONDS",
-            60,
-            "systemConfig.effect.nextEvaluatorRun",
-            minimum=1,
-            maximum=3600,
-        ),
-        _number(
             "RUNTIME_MCP_TOOL_TIMEOUT_SECONDS", 60, "systemConfig.effect.nextToolCall"
         ),
         _number(

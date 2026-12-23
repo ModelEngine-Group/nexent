@@ -9126,11 +9126,5 @@
   "chat.planReview.followup.pending": "待执行",
   "chat.planReview.followup.completed": "已完成",
   "chat.planReview.followup.skipped": "已跳过",
-  "chat.planReview.followup.remaining": "请保留已完成和已跳过的工作，只执行剩余步骤。",
-  "systemConfig.param.EVALUATOR_CODE_VALIDATION_TIMEOUT_SECONDS.label": "代码评估器校验超时",
-  "systemConfig.param.EVALUATOR_CODE_VALIDATION_TIMEOUT_SECONDS.desc": "创建或修改代码型评估器时，沙箱试运行用户代码的最长等待时间；超限将拒绝保存。",
-  "systemConfig.param.EVALUATOR_CODE_SCORING_TIMEOUT_SECONDS.label": "代码评估器执行超时",
-  "systemConfig.param.EVALUATOR_CODE_SCORING_TIMEOUT_SECONDS.desc": "评测运行中单个代码型评估器 evaluate() 调用的最长执行时间；超限记 0 分并注明原因。",
-  "systemConfig.effect.nextEvaluatorCreate": "下一次创建或修改评估器时生效",
-  "systemConfig.effect.nextEvaluatorRun": "下一次评测运行时生效"
+  "chat.planReview.followup.remaining": "请保留已完成和已跳过的工作，只执行剩余步骤。"
 }

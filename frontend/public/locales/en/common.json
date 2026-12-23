@@ -9147,11 +9147,5 @@
   "chat.planReview.followup.pending": "Pending",
   "chat.planReview.followup.completed": "Completed",
   "chat.planReview.followup.skipped": "Skipped",
-  "chat.planReview.followup.remaining": "Keep completed and skipped work unchanged and execute only the remaining steps.",
-  "systemConfig.param.EVALUATOR_CODE_VALIDATION_TIMEOUT_SECONDS.label": "Code evaluator validation timeout",
-  "systemConfig.param.EVALUATOR_CODE_VALIDATION_TIMEOUT_SECONDS.desc": "Maximum sandbox wait when validating user code at evaluator authoring time; exceeding it rejects the save.",
-  "systemConfig.param.EVALUATOR_CODE_SCORING_TIMEOUT_SECONDS.label": "Code evaluator scoring timeout",
-  "systemConfig.param.EVALUATOR_CODE_SCORING_TIMEOUT_SECONDS.desc": "Maximum execution time of one code evaluator's evaluate() call during a run; exceeding it records 0 points with a reason.",
-  "systemConfig.effect.nextEvaluatorCreate": "Takes effect on the next evaluator save",
-  "systemConfig.effect.nextEvaluatorRun": "Takes effect on the next evaluation run"
+  "chat.planReview.followup.remaining": "Keep completed and skipped work unchanged and execute only the remaining steps."
 }
