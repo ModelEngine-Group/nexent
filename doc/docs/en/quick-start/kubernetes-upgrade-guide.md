@@ -10,6 +10,12 @@ Upgrade and rollback require Python 3.9+ and tar on the host. Keep the previous 
 
 Check the kubectl context, the separate `nexent` and `nexent-infrastructure` releases in namespace `nexent`, and the running Config Deployment. Backups go to the machine running kubectl. The bootstrap Job needs concurrent access to the existing PVCs. Retain the original release, images and `deploy/env/.env`. Pause user and API writes and scheduled jobs, then drain requests. Keep the original storage, mount information and release package with its official Skill archives.
 
+```bash
+kubectl config current-context
+helm list -n nexent
+kubectl -n nexent get deploy,pods,pvc
+```
+
 When the commands in section 2 detect an existing application, they warn about concurrent writes and start the file backup without a confirmation prompt. You control traffic and resume writes manually. Run the following standalone command only if you also want a separate copy.
 
 ```bash
@@ -28,40 +34,37 @@ The wrapper checks the Helm release and the `nexent-config` Deployment in the `n
 
 During an upgrade, existing application instances continue running through bootstrap. A standalone Job uses run-specific ConfigMaps and Secrets with the existing PVCs. After successful bootstrap and cleanup, the script upgrades the application release once. The default scope also updates infrastructure. Use `--release-scope nexent` to check existing infrastructure only. Explicit `--direct-upgrade` skips automatic backup and the system bootstrap Job. Use it only for initialized applications that do not need bootstrap. Infrastructure updates and instance replacement can briefly interrupt service.
 
-1. Check the active installation, record its settings and image references, and prepare the target configuration and images.
-2. Warn about concurrent writes, copy persistent files and check the backup result.
-3. Check or update infrastructure, wait for dependencies, and prepare credentials.
-4. Initialize the application. If a required step fails, the upgrade stops before activation.
-   - Inspect the application database. If it has only the legacy membership table, locate the original Supabase database and start it if needed. Keep the membership email and role columns intact.
-   - If the old accounts need importing, a temporary Management Job runs the initialization SQL and applies migrations in version-aware filename order. At v2.9.0, it migrates accounts, roles and credentials in one transaction. Only after all SQL succeeds does the wrapper remove the managed Supabase workloads, retaining their storage.
-   - Synchronize official Skill archives and import environment settings (warning only on failure). Acquire the SQL lock, check the initialization and migration records, skip completed SQL with matching checksums, and apply pending migrations.
-   - Load system configuration, register built-in tools, install and validate missing official Skills, create or reuse Workbench, and publish or verify its existing release.
-5. Update the application, wait for readiness, and initialize the super administrator if needed.
-6. Run any configured acceptance script and save deployment options. By default, complete the manual checks in section 3 after the command exits, then resume writes yourself.
+The terminal reports these six stages as `[upgrade N/6]`.
+
+1. **Record the deployment.** Acquire the lock and save the original configuration, image inventory and instance identity. Prepare the target configuration and images.
+2. **Back up and validate.** Save PostgreSQL, Skills and selected configuration, record the mount mapping and check the files. Only then does `status` in `config/rollback.json` become `complete`.
+3. **Prepare infrastructure.** Update or check dependencies for the selected scope, wait for readiness and check credentials.
+4. **Initialize the application.** All required steps must succeed before activation.
+   - Check historical accounts and resource review data. Complete accounts skip Supabase. If an existing account table has incomplete coverage, the installer warns and continues. Check affected accounts before resuming writes.
+   - If the deployment needs legacy Supabase accounts, a temporary worker runs initialization SQL followed by migrations in version order. The v2.9.0 migration imports accounts, roles and credentials in one transaction. The installer removes managed legacy authentication workloads only after success and retains their storage.
+   - Prepare official Skill archives and attempt to import managed environment settings. Import failures generate warnings. Bootstrap takes the database lock and checks SQL records and checksums. If account migration already completed the entire SQL plan, bootstrap skips it. Otherwise it applies the required migrations.
+   - Load system settings, register built-in tools, install and check official Skills, then create or reuse Workbench and verify its published version.
+5. **Activate the application.** Update selected services, wait for readiness and initialize the super administrator if needed.
+6. **Verify the deployment.** Run `--verify-script` if supplied. Save deployment options after success or when no script was supplied. In the latter case, complete the manual checks in section 3 before resuming writes.
 
 **Keep the existing cluster's storage mode and volumes.** When no storage mode is saved or specified, the current script uses `dynamic`. If you omit `--storage-class`, it uses the cluster's default StorageClass. Before upgrading, check `deploy/k8s/deploy.options`, the target namespace, and the existing PVCs. If the previous deployment uses static hostPath storage and has no saved storage mode, add `--persistence-mode local` to the deployment command. If it uses pre-created PVCs, retain the original `existing` setting and claim names.
 
-Web marks authentication cookies `Secure` by default. Use the configured HTTPS endpoint to verify login from another machine. For a local check, forward the Web port as described in [Access Your Installation](./kubernetes-installation#access-your-installation).
+Web HTTPS enables the `Secure` attribute on login cookies. For direct HTTP access, check that `NEXENT_AUTH_COOKIE_SECURE=false` in `deploy/env/.env`.
 
 ### 2.1 Online Upgrade
 
-In an environment that can reach GitHub and the required image registries, perform an online upgrade from the current Nexent repository. Confirm the current branch and target version, then update with fast-forward only.
+Keep the previous deployment directory intact for rollback. From the new release root, replace the example paths with the previous root and the backup parent directory. Omit `--backup-dir` to use `~/nexent-backups/`.
 
 ```bash
-git branch --show-current
-git pull --ff-only
-bash deploy.sh k8s
-```
-
-Upgrades reuse saved options and skip the interactive menu by default. To select a specific image tag or another backup disk, append `--version X.Y.Z` or `--backup-dir /mnt/backup/nexent` to the deployment command. Standalone backups accept the same backup directory option. If you omit `--version`, the script reads `VERSION` from the current deployment directory. The version selected for this run takes precedence over any application version in an old options file. See [Kubernetes Installation and Deployment](./kubernetes-installation.md#online-deployment).
-
-If the two versions are in separate directories, run the following command from the new source checkout in place of the deployment command above.
-
-```bash
-bash deploy.sh k8s --reuse-from /path/to/previous/nexent
+cat VERSION
+bash deploy.sh k8s --reuse-from /opt/nexent/previous --backup-dir /mnt/backup/nexent
 ```
 
 The previous directory must contain `deploy/env/.env`. The script overwrites the local `.env` and imports `monitoring.env` and the selected platform’s `deploy.options` when present, replacing their local copies. The previous configuration stays unchanged. Online upgrades do not require `--load-images`.
+
+For an in-place update, save a complete copy of the old deployment and record its image versions first. After switching to the target release, run `bash deploy.sh k8s`. During rollback, pass the saved old root to `--reuse-from`.
+
+Upgrades reuse saved options and skip the interactive menu by default. Append `--version X.Y.Z` to select a specific image tag. Standalone backups also accept `--backup-dir` to set the parent directory. If you omit `--version`, the script reads `VERSION` from the current deployment directory. The version selected for this run takes precedence over any application version in an old options file. See [Kubernetes Installation and Deployment](./kubernetes-installation.md#online-deployment).
 
 ### 2.2 Offline Upgrade
 
@@ -101,7 +104,9 @@ In the recovery directory printed by the wrapper (default `~/nexent-backups/upgr
 
 Optionally add `--verify-script /absolute/path/check.sh`. Supply a trusted executable that accepts a single argument, `k8s`. A nonzero exit fails the upgrade. Without a script the result is `pending-manual-verification`. Test an existing login, a historical conversation, an attachment, Workbench and a tool call before resuming writes.
 
-**Keep writes paused on failure.** Failures before step 6 leave the application instances in place. Database and shared file changes may already have committed. There is no automatic rollback after activation either. Review the migrations and backups before retrying or restoring. A retry creates a new backup directory. Retain the original recovery point.
+For releases with the v2.9.2 username migration, existing usernames stay unchanged. Missing usernames use the valid part of the email before `@`. Duplicate or occupied prefixes remain blank after a case-insensitive comparison. Users can still sign in by email. Check historical accounts, model connectivity and system parameters, then test retrieval and a follow-up question against a known document.
+
+**Keep writes paused on failure.** Before stage 5, application replacement has not started, but database and shared file changes may already have committed. From stage 5 onward, some or all services may already be updated. If an in-place upgrade fails before activation, the installer attempts to restore saved environment files and deployment options. Data rollback is never automatic. Check `progress.log` and the running services before retrying or [rolling back](./kubernetes-rollback-guide). A retry creates another recovery point. To restore the state before the first attempt, select that original upgrade directory explicitly.
 
 The wrapper releases `nexent-upgrade-lock` on exit. A forced termination can leave the lock behind as a ConfigMap in the `nexent` namespace. Check that no upgrade, bootstrap or migration is still running before clearing a stale lock.
 

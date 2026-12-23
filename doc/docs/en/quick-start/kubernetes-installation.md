@@ -40,6 +40,7 @@ Confirm that the current context points to the intended cluster, the API server 
 
 - [Online Deployment](#online-deployment)
 - [Offline Deployment](#offline-deployment)
+- [Upgrade an existing instance](./kubernetes-upgrade-guide) · [Roll back to the previous version](./kubernetes-rollback-guide)
 
 ### Online Deployment
 
@@ -64,7 +65,7 @@ The same command detects fresh installations and upgrades. Fresh installations s
 
 If your previous deployment is in another directory, run `bash deploy.sh k8s --reuse-from /path/to/previous/nexent` from the new checkout. This replaces matching local configuration files with the previous settings.
 
-The script installs two Helm releases in the `nexent` namespace. It installs `nexent-infrastructure` first, waits for Elasticsearch, PostgreSQL, Redis, and MinIO to become ready, and initializes the Elasticsearch API key. It then deploys the `nexent` application release. On first installation, a bootstrap Job runs database migrations and initializes system agents before the application services start. The deployment account needs permission to manage workloads and Jobs in the namespace and run `kubectl exec` in the PostgreSQL and Elasticsearch Pods. Choose the release scope for your deployment.
+The script installs two Helm releases in the `nexent` namespace. It installs `nexent-infrastructure` first, waits for Elasticsearch, PostgreSQL, Redis, and MinIO to become ready, and initializes the Elasticsearch API key. It then deploys the `nexent` application release. On first installation, the Job labeled `app=nexent-system-bootstrap` uses the Management image to migrate the application database, initialize official Skills and publish Workbench. The deployment account needs permission to manage workloads and Jobs in the namespace and run `kubectl exec` in the PostgreSQL and Elasticsearch Pods. Choose the release scope for your deployment.
 
 ```bash
 bash deploy.sh k8s --release-scope all
@@ -72,7 +73,9 @@ bash deploy.sh k8s --release-scope infrastructure
 bash deploy.sh k8s --release-scope nexent
 ```
 
-Deploying only `nexent` requires the infrastructure release and all four of its services to be ready. Before uninstalling infrastructure on its own, uninstall the `nexent` application release. If a legacy single `nexent` release still owns infrastructure resources, the script stops. The two-release layout requires a fresh installation.
+On upgrade, the installer runs a separate bootstrap Job while existing application Pods are still running. It switches the application after the Job succeeds. The Kubernetes service for Management remains `nexent-config`.
+
+Deploying only `nexent` requires the infrastructure release and all four of its services to be ready. Before uninstalling infrastructure on its own, uninstall the `nexent` application release. If a legacy single `nexent` release still owns infrastructure resources, the script stops. The installer cannot split a legacy release automatically. For existing two-release deployments, follow the [upgrade guide](./kubernetes-upgrade-guide).
 
 For a fresh online installation, the script opens an interactive Bash menu. Use the arrow keys or `j/k` to move, Space to toggle items, Enter to confirm, `b` or Backspace to return to the previous step, and `q` to quit.
 
@@ -154,7 +157,8 @@ Check the releases, workloads, and service addresses from the deployment host. B
 
 ```bash
 helm list -n nexent
-kubectl get deployments,svc -n nexent
+kubectl get deployments,svc,pvc -n nexent
+kubectl get pods -n nexent -o wide
 ```
 
 For HTTP, open `http://<node-ip>:30000`. Use the following commands to find a node IP reachable from your browser and confirm that the Web Service shows type `NodePort` with the port mapping `3000:30000/TCP`.
@@ -200,7 +204,7 @@ Helm charts deploy the following Nexent services.
 
 | Service | Description | In-cluster port |
 |---------|-------------|--------------|
-| nexent-config | Configuration and management API | 5010 |
+| nexent-config | Management service for configuration and administration | 5010 |
 | nexent-runtime | Agent runtime API | 5014 |
 | nexent-mcp | MCP management and tool service | 5011 |
 | nexent-gateway | Entry point for the northbound API and Web requests | 5013 |

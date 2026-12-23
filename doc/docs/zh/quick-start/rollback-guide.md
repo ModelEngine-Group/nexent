@@ -2,31 +2,47 @@
 
 ## 一键回退
 
-**先暂停业务写入、定时任务和外部流量。命令会直接覆盖选定数据，不再询问，也不会另存新版数据。** 使用原部署上下文和具备备份访问权限的账号，在新版源码或离线包根目录执行。即使新版 Config 启动失败也可以进入回退。
+**先暂停业务写入、定时任务和外部流量。命令会直接覆盖选定数据，不再询问，也不会另存新版数据。** 使用原部署上下文和具备备份访问权限的账号，在新版源码或离线包根目录执行。即使新版 Management 启动失败也可以进入回退。
 
 ```bash
 bash deploy.sh --rollback docker
 ```
 
-默认只扫描当前用户的 `~/nexent-backups/`，根据升级目录名中的 UTC 时间选择当前平台、当前实例最近的恢复点。若最新恢复点未完成、已损坏或已使用，脚本会停止，不会自动尝试更早的备份。同一秒有多个匹配的恢复点时，需手动指定。
+### 选择恢复点
 
-**升级时使用了自定义备份位置，回退时必须用 `--backup-dir` 指定具体升级目录。** 省略该参数时，脚本只看默认目录，可能选中更早的一次升级。以下参数可按需组合。
+脚本默认只扫描当前用户的 `~/nexent-backups/`，用 Docker 守护进程 ID 识别实例，按目录名中的 UTC 时间选择最近一次升级。最新恢复点未完成、损坏或已成功回滚时，脚本会停止。同一秒有多个匹配项时，需手动指定。
+
+**升级时 `--backup-dir` 指定父目录，回滚时必须指定某一次升级的完整目录。** 如果升级时使用了自定义位置，省略该参数可能选中默认目录中的旧备份。请将下例中的 `point` 换成升级日志打印的恢复目录，将 `/opt/nexent/previous` 换成旧部署目录。
 
 ```bash
-bash deploy.sh --rollback docker --backup-dir /backup/upgrade-docker-20261221-080000-AbCdEf --reuse-from /opt/nexent/previous --verify-script /opt/check-nexent
+point=/mnt/backup/nexent/upgrade-docker-20261221-080000-AbCdEf
+test -f "$point/config/rollback.json" && \
+  bash deploy.sh --rollback docker --backup-dir "$point" --reuse-from /opt/nexent/previous
 ```
 
-- `--backup-dir` 指向包含 `config/rollback.json` 的完整升级目录。独立备份和旧格式备份按下文手工恢复。
-- `--reuse-from` 默认使用升级时记录的旧部署根目录。旧目录应可写，需包含版本匹配的 VERSION、部署文件及官方技能压缩包。原地更新代码时，请另外准备对应版本的部署包。
-- `--verify-script` 接收 `docker`，返回非零表示验收失败。未指定时，请在恢复流量前人工核对登录、对话、附件、知识库、工具和工作台。
+- `--backup-dir` 指向含 `config/rollback.json` 的外层目录。内层 `docker-时间戳/` 只存放数据。独立备份和旧格式备份请按下文手工恢复。
+- `--reuse-from` 可省略，默认使用升级时记录的旧部署目录。脚本会将原配置写回该目录。若已原地更新代码，请指定另存的可写旧版目录，保留匹配的 `VERSION`、部署文件和官方技能压缩包。
+- 可追加 `--verify-script /opt/check-nexent`。脚本必须可执行，接收一个参数 `docker`，返回非零表示回滚验收失败。
 
-脚本依次选择恢复点、预检并打印覆盖范围、停止业务和应用 PostgreSQL、覆盖数据、写回旧配置、启动旧版、检查健康及验收。只覆盖 PostgreSQL、技能、备份中存在的项目配置和 nginx 目录，从旧部署包重新加载官方技能压缩包。ES、MinIO、Redis、日志、轨迹、业务工作区和旧 Supabase 存储原地复用，升级后对这些数据的修改会保留。
+保留旧版 Compose 文件和本地镜像。镜像 ID 必须与升级前一致。Compose CLI 需支持 JSON 配置渲染、`--no-env-resolution` 和 `--pull never`。Elasticsearch、MinIO 和 Redis 必须仍在原挂载上运行，请勿先执行 `docker compose down`。
 
-请保留原本地镜像和原始挂载。需要支持 JSON 配置渲染、`--no-env-resolution` 和 `--pull never` 的 Compose CLI。脚本核对本地镜像 ID，使用原 Compose 服务清单，复用运行中的 ES、MinIO 和 Redis。旧认证服务重新挂载原数据库和配置卷。
+### 七个阶段和故障处理
 
-启动和验收时，脚本会在原 Compose 的健康检查之外，确认 Config 和 Runtime 已能响应请求。v2.4.x 和 v2.5.x 检查容器内的 `/docs`，v2.6.0 及以后检查 `/health/ready`。两个服务都必须返回 HTTP 200。超时时可在回退日志中查看未通过的服务及检查项。
+1. 选择恢复点并核对实例。
+2. 预检旧版本、备份完整性、存储和镜像，打印目标版本及覆盖范围。前两步失败不会停服。
+3. 停止写入服务和应用使用的 PostgreSQL 实例。
+4. 用备份覆盖原挂载上的 PostgreSQL 数据、技能、项目配置和 nginx 目录，从旧部署包重新加载官方技能压缩包。
+5. 将备份的环境配置和部署选项写回旧部署目录。
+6. 用旧版 Compose 清单和本地镜像依次恢复数据库、原认证服务和应用。
+7. 检查容器健康状态和数据库实例标识。如指定 `--verify-script`，再执行该脚本。
 
-回退过程记录在恢复点的 `rollback.log`。预检失败不会停服。开始停服后若失败，脚本会尝试停止写入服务。请保持停写，检查实际服务状态，排除故障后重跑原命令。成功后同一恢复点不会再执行覆盖。请保护包含密钥的恢复点，保留原备份和状态文件。
+除原 Compose 健康检查外，脚本还检查 Management（旧版为 Config）和 Runtime。v2.4.x 和 v2.5.x 使用容器内的 `/docs`，v2.6.0 及以后使用 `/health/ready`。两项均需返回 HTTP 200。
+
+Elasticsearch、MinIO、Redis、日志、轨迹、工作区和旧 Supabase 存储原地复用。升级后对这些数据的修改会保留，已删除的附件或索引不会随数据库回滚而恢复。
+
+从第 3 阶段起，发生错误（包括验收脚本失败）时，脚本会尝试停止写入服务。保持停写，检查实际服务状态和恢复目录中的 `rollback.log`。若 `rollback-state.json` 为 `restoring` 或 `failed`，确认原进程已退出并排除故障后，指定**同一个恢复点**重试。`done` 表示已成功回滚，脚本会拒绝再次覆盖。
+
+恢复流量和定时任务前，用原账号登录，打开历史对话和附件，用已知文档验证知识库检索，再检查工具调用和工作台。恢复目录包含密钥，请限制访问并保留原始文件和状态记录。
 
 ## 手工恢复旧格式或独立备份
 

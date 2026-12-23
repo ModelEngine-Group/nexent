@@ -34,6 +34,7 @@ docker compose version
 
 - [在线部署](#在线部署)
 - [离线部署](#离线部署)
+- [升级已有实例](./upgrade-guide) · [回滚到旧版本](./rollback-guide)
 
 ### 在线部署
 
@@ -56,7 +57,9 @@ bash deploy.sh docker
 
 同一命令自动识别首次安装和升级。空环境首次安装不备份。已有正常应用时，脚本默认复用已保存的选项，备份到执行命令的机器上的 `~/nexent-backups/`，再进行初始化和替换。可用 `--backup-dir /mnt/backup/nexent` 更改备份位置。升级前请先暂停业务写入并按[升级指南](./upgrade-guide.md)准备恢复点。遇到异常应用、未确认的遗留数据或查询失败时，脚本会中止。
 
-首次安装和升级请使用 `bash deploy.sh docker`。脚本在临时 Config 容器中执行应用数据库迁移、初始化并发布工作台，成功后才启动或更新应用。临时容器退出后自动删除，详细输出保存在部署日志中。直接执行 `docker compose up` 时，Config 和 Runtime 只检查迁移状态，无法初始化空库或应用新迁移。
+安装器根据端口策略选择 `deploy/docker/compose/docker-compose.yml`（开发）或 `docker-compose.prod.yml`（生产）。两份主配置都包含 Gateway 和 Ops，无需叠加其他文件。可选的外部监控服务仍使用 `docker-compose-monitoring.yml`。
+
+部署脚本用目标 Management 镜像运行一次性容器，检查并应用待执行的 SQL，初始化并发布工作台。成功后才启动或更新应用。容器退出后自动删除，输出保存在部署日志中。常驻的 `nexent-management` 和 `nexent-runtime` 只等待迁移就绪。直接执行 `docker compose up` 无法初始化空库或应用新迁移。
 
 旧部署在其他目录时，可在新源码根目录执行 `bash deploy.sh docker --reuse-from /path/to/previous/nexent`。这会用旧配置覆盖当前目录的对应文件。
 
@@ -164,7 +167,7 @@ cd nexent
 bash deploy.sh --load-images docker
 ```
 
-离线包默认跳过配置菜单。包内 `manifest.yaml` 列出了打包时选定的组件和镜像。官方工作流包含基础设施、应用、数据处理和终端工具镜像。需要启用终端工具或重新选择组件时，可以添加 `--config`。离线环境所选组件及沙箱模式所需的镜像须已包含在包内或预先导入服务器。
+离线包默认跳过配置菜单。包内 `manifest.yaml` 列出了打包时选定的组件和镜像。官方工作流包含基础设施、应用和终端工具镜像。需要启用终端工具或重新选择组件时，可以添加 `--config`。离线环境所选组件及沙箱模式所需的镜像须已包含在包内或预先导入服务器。
 
 ```bash
 bash deploy.sh --load-images --config docker
@@ -198,22 +201,24 @@ bash deploy.sh \
 2. 使用超级管理员 `suadmin@nexent.com` 及首次安装时的密码登录。在 **租户资源** 中创建租户并邀请租户管理员。
 3. 使用租户管理员账号登录，按需配置模型和资源。具体操作见[用户指南](../user-guide/home-page)。
 
-HTTPS 模式始终为认证 Cookie 设置 `Secure` 属性。HTTP 安装默认使用 `NEXENT_AUTH_COOKIE_SECURE=false`，浏览器可以通过 HTTP 登录。升级时如复用旧配置并继续使用 HTTP，请核对 `deploy/env/.env` 中的设置。
+Docker 部署脚本根据 Web 的 HTTPS 模式设置登录 Cookie。启用 HTTPS 时设置 `Secure`，选择 `--https-mode disabled` 时设置 `NEXENT_AUTH_COOKIE_SECURE=false`。
 
 反向代理应保留浏览器请求的 `Host`。Web 使用 HTTPS 时，会话续期自动支持标准端口 443。若代理终止 TLS 后通过 HTTP 转发到 Web，或浏览器使用自定义端口，请在 `deploy/env/.env` 设置 `NEXENT_WEB_PUBLIC_ORIGIN`，直接使用 Helm 时设置 `global.webPublicOrigin`。值为浏览器访问的协议、主机和可选端口，例如 `https://chat.example.com:8443`。部署前缀另由 `NEXT_PUBLIC_BASE_PATH` 配置。
 
-可在部署主机查看容器状态和 Gateway、Ops 的就绪情况。以下命令使用默认端口。
+在部署主机检查容器状态及 Web、Gateway 和 Ops。下例使用 HTTP 和默认端口。启用 Web HTTPS 时，用证书对应的 HTTPS 地址检查 `/healthz`。若修改了 `OPS_PORT`，将 5016 换成实际端口。
 
 ```bash
 docker ps -a --filter label=com.docker.compose.project=nexent
+curl --fail http://localhost:3000/healthz
 curl --fail http://localhost:5013/health/ready
 curl --fail http://localhost:5016/health/ready
 ```
 
-如果 Web 已经打开，但调用管理接口失败，可以用 Gateway 镜像自带的 `curl` 从容器内检查 Management 是否就绪。以下命令也适用于仅在容器网络内提供 Management 服务的生产端口策略。
+如果 Web 已经打开，但调用管理接口失败，可以用 Gateway 镜像自带的 `curl` 从容器内检查 Management 和 Runtime 是否就绪。以下命令也适用于仅在容器网络内提供 Management 服务的生产端口策略。
 
 ```bash
 docker exec nexent-gateway curl --fail --show-error --silent --noproxy '*' --max-time 5 http://nexent-management:5010/health/ready
+docker exec nexent-gateway curl --fail --show-error --silent --noproxy '*' --max-time 5 http://nexent-runtime:5014/health/ready
 ```
 
 历史账号迁移、管理员账号异常和数据恢复请参阅[统一迁移与排障手册](https://github.com/ModelEngine-Group/nexent/blob/develop/deploy/sql/tools/supabase_to_postgres/README.md)。
@@ -267,9 +272,11 @@ Docker 部署将数据库、对象存储和原始轨迹保存到宿主机目录�
 | Redis | 宿主机目录 `${ROOT_DIR}/redis` |
 | MinIO | 宿主机目录 `${ROOT_DIR}/minio/data` |
 | 会话轨迹 | 宿主机目录 `${ROOT_DIR}/trajectory`，默认挂载到容器内的 `/mnt/nexent-data/trajectory`，供 Management、Runtime 和 Ops 共用 |
-| 服务日志 | 宿主机目录 `${ROOT_DIR}/logs` |
-| 官方技能压缩包 | `${ROOT_DIR}/official-skills-zip`，Config 只读挂载到 `/mnt/nexent/official-skills-zip` |
-| 官方智能体 | `${ROOT_DIR}/official-agents`，Config 读写挂载到 `/mnt/nexent/official-agents` |
+| 技能和项目配置 | `${ROOT_DIR}/skills` 和 `${ROOT_DIR}/project-config` |
+| Web 证书和自定义路由 | `${ROOT_DIR}/nginx/ssl` 和 `${ROOT_DIR}/nginx/routes.d` |
+| 服务日志 | 宿主机 `${ROOT_DIR}/logs`，容器内固定为 `/mnt/nexent-data/logs` |
+| 官方技能压缩包 | `${ROOT_DIR}/official-skills-zip`，Management 只读挂载到 `/mnt/nexent/official-skills-zip` |
+| 官方智能体 | `${ROOT_DIR}/official-agents`，Management 读写挂载到 `/mnt/nexent/official-agents` |
 | 智能体运行工作区 | `${ROOT_DIR}/agent-workspace`，Runtime 挂载到 `/mnt/nexent/workdir`，与沙箱共享 |
 
 Nginx 将访问日志写入标准输出，将 `crit` 及以上错误写入标准错误。Compose 在宿主机的 `${ROOT_DIR}/logs/web/` 中保存 `nexent_web.log`、`nexent_web_error.log` 和 `nexent_web_crond.log`。crond 诊断和轮转任务输出只写入 `nexent_web_crond.log`。各文件独立轮转，容器重建后仍保留日志、归档和轮转状态。
@@ -318,7 +325,6 @@ bash uninstall.sh docker delete-all
 | Management API | 5010 | 5010 | 配置与管理服务 |
 | Runtime API | 5014 | 5014 | 智能体运行时服务 |
 | MCP API | 5011/5015 | 5011/5015 | MCP 管理与工具服务 |
-| Gateway API | 5013 | 5013 | 统一 API 入口，包含北向 API |
 | PostgreSQL | 5432 | 5434 | 数据库连接 |
 | Elasticsearch | 9200 | 9210 | 搜索引擎 API |
 | MinIO API | 9000 | 9010 | 对象存储 API |
@@ -359,7 +365,7 @@ Docker 部署模板默认使用系统级沙箱，可在多次运行之间复用�
 按默认选项部署 `application` 后，Runtime 会采集智能体会话的执行轨迹，Ops 提供历史查询。只使用 Nexent 自带的可观测中心时，保留默认组件选择即可。
 
 1. 在 `deploy/env/.env` 中确认 `LOCAL_FILE_MONITORING_ENABLED=true`（默认值）。部署脚本会在 `deploy/env/monitoring.env` 中同步采集开关，并写入 `TRAJECTORY_READ_ENABLED=true` 以启用历史查询。
-2. 部署完成后，运行以下命令检查 Ops 容器，正常时输出 `healthy`。默认配置将宿主机的 `${ROOT_DIR}/trajectory` 挂载到 Config、Runtime 和 Ops 容器内的 `/mnt/nexent-data/trajectory`，三个服务需要访问同一份文件。
+2. 部署完成后，运行以下命令检查 Ops 容器，正常时输出 `healthy`。默认配置将宿主机的 `${ROOT_DIR}/trajectory` 挂载到 Management、Runtime 和 Ops 容器内的 `/mnt/nexent-data/trajectory`，三个服务需要访问同一份文件。
 
    ```bash
    docker inspect --format '{{.State.Health.Status}}' nexent-ops

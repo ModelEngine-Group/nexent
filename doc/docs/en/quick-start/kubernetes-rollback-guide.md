@@ -2,29 +2,45 @@
 
 ## One-command rollback
 
-**Pause writes, scheduled tasks and traffic first. This command overwrites selected data without prompting or saving the new data.** Run it from the new checkout or offline package in the original deployment context with access to the recovery files. This works even when the new Config service fails to start.
+**Pause writes, scheduled tasks and traffic first. This command overwrites selected data without prompting or saving the new data.** Run it from the new checkout or offline package in the original deployment context with access to the recovery files. This works even when the new Management service fails to start.
 
 ```bash
 bash deploy.sh --rollback k8s
 ```
 
-By default, rollback scans only the current user's `~/nexent-backups/`. It selects the latest point for this platform and instance by the UTC timestamp in the upgrade directory name. An incomplete, corrupt or already used point stops rollback. If several matching points share the latest timestamp, select one explicitly.
+### Select a recovery point
 
-**For a custom backup location, pass the exact upgrade directory to `--backup-dir`.** Omitting the option can select an earlier upgrade in the default directory. Combine the following options as needed.
+By default, rollback scans only the current user's `~/nexent-backups/`. It identifies the instance by the UID of the `nexent` namespace and selects the latest upgrade by the UTC timestamp in the directory name. Rollback stops if the latest point is incomplete, corrupt or already restored. Select a point explicitly if several match the latest timestamp.
+
+**During upgrade, `--backup-dir` selects the parent directory. During rollback, it selects one complete upgrade directory.** If you used a custom location, omitting this option can select an earlier backup under the default path. Replace the example paths with the actual recovery point printed during upgrade and your previous release directory.
 
 ```bash
-bash deploy.sh --rollback k8s --backup-dir /backup/upgrade-k8s-20261221-080000-AbCdEf --reuse-from /opt/nexent/previous --verify-script /opt/check-nexent
+point=/mnt/backup/nexent/upgrade-k8s-20261221-080000-AbCdEf
+test -f "$point/config/rollback.json" && \
+  bash deploy.sh --rollback k8s --backup-dir "$point" --reuse-from /opt/nexent/previous
 ```
 
-- `--backup-dir` selects the entire upgrade directory containing `config/rollback.json`. Recover historical or standalone backups manually as described below.
-- `--reuse-from` defaults to the recorded original deployment root. Keep a writable copy with the matching VERSION, deployment files and official Skill archives. Prepare the matching release separately for in-place code updates.
-- `--verify-script` receives `k8s`. A nonzero exit fails acceptance. If omitted, verify login, conversations, attachments, knowledge bases, tools and Workbench manually before reopening traffic.
+- `--backup-dir` points to the outer directory containing `config/rollback.json`. The nested `k8s-<timestamp>/` holds only the data. Restore standalone and historical backups manually as described below.
+- `--reuse-from` defaults to the original deployment directory recorded during upgrade. Rollback writes the saved configuration there. For an in-place upgrade, specify a separate writable copy of the previous release with its matching `VERSION`, deployment files and official Skill archives.
+- Optionally append `--verify-script /opt/check-nexent`. The executable receives `k8s` as its only argument. A nonzero exit fails rollback verification.
 
-The seven steps select the recovery point, validate and display the overwrite scope, stop writers and application PostgreSQL, restore data, restore configuration, start the previous release and check readiness and acceptance. Recovery replaces PostgreSQL, Skills and backed-up project configuration. It reloads official Skill archives from the old package. Changes to Elasticsearch, MinIO, Redis, logs, trajectories, user workspaces and retained Supabase storage persist.
+Keep the original `nexent` namespace, both Helm releases, previous charts and values, and PVC/PV bindings. Helm must support server-side dry runs. Allow temporary Pod creation, PV reads, Deployment scaling and Helm upgrades. Provide enough `emptyDir` space for the PostgreSQL backup and make sure nodes can obtain the original images.
 
-Keep the original nexent namespace, Helm releases and PVC/PV bindings. Helm must support server dry runs. Allow temporary Pods, PV reads, Deployment scaling and Helm upgrades. Provide enough emptyDir space for the entire PostgreSQL backup. Rollback checks the original charts and values, waits for writers to terminate, restores by original claim name, starts infrastructure before application replicas and retains newer persistent storage.
+### Seven stages and failure handling
 
-See `rollback.log` in the recovery point. Preflight failure leaves services running. After shutdown starts, failure triggers an attempt to stop writers. Keep writes paused, check service state, correct the fault and repeat the same command. A successful rollback blocks another overwrite from the same point. Protect the recovery directory containing secrets and keep the backup and state files intact.
+1. Select the recovery point and match the instance.
+2. Check the previous version, backup integrity, storage and images. Print the target version and overwrite scope. Failure in either of the first two steps leaves services running.
+3. Stop writers and the application’s PostgreSQL instance.
+4. Restore the backed-up PostgreSQL data, Skills and project configuration. Reload official Skill archives from the old package.
+5. Write the saved environment files and deployment options to the old deployment directory.
+6. Restore infrastructure first, then the application and its original replica counts. Keep persistent volumes added by the newer version.
+7. Check PVC/PV bindings, replica counts and image IDs. Run the optional verification script.
+
+Elasticsearch, MinIO, Redis, logs, traces, workspaces and legacy Supabase storage stay in place. Changes to those stores persist. Restoring PostgreSQL cannot recover deleted attachments or indexes.
+
+From stage 3 onward, a failure, including a failed verification script, triggers an attempt to stop writers. Keep writes paused. Check service status and `rollback.log` in the recovery directory. If `rollback-state.json` reads `restoring` or `failed`, confirm that the previous process has exited, fix the fault and retry with **the same recovery point**. A state of `done` prevents a second overwrite.
+
+Before resuming traffic and scheduled tasks, sign in with an existing account, open an old conversation and attachment, retrieve a known document, and check tool calls and Workbench. Restrict access to the recovery directory because it contains secrets. Preserve the original files and state records.
 
 ## Manual recovery for standalone and historical backups
 

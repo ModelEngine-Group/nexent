@@ -10,6 +10,11 @@
 
 确认当前 Docker 上下文连接原主机，`nexent-management` 容器（旧版为 `nexent-config`）正在运行。备份目录必须位于 `ROOT_DIR` 之外。保留原部署包、镜像和 `deploy/env/.env`。先暂停用户写入、API 写入及定时任务，等待在途请求结束。保留原始存储及其挂载信息，确认旧部署包可以重新提供官方技能安装包。
 
+```bash
+docker context show
+docker ps -a --filter label=com.docker.compose.project=nexent
+```
+
 第 2 节的部署命令检测到已有正常应用后，会提示写入风险并直接执行文件备份，无需交互确认。脚本不会拦截请求或自动恢复写入。以下独立备份命令仅用于提前另存一份副本，可跳过。
 
 ```bash
@@ -28,38 +33,35 @@ bash deploy/docker/backup.sh
 
 升级时，旧业务实例继续运行，直到初始化完成。临时 Management 容器使用目标 Management 镜像。它成功退出后，Compose 才更新所选业务容器。升级前无需执行 `docker stop` 或 `docker compose down`。基础设施更新和实例替换时可能短暂中断。
 
-1. 检查旧部署，记录原配置和镜像清单，准备目标配置和镜像。
-2. 提示写入风险，复制持久化文件并检查备份结果。
-3. 更新或检查基础设施，确认依赖就绪并准备凭据。
-4. 初始化应用。任一必要步骤失败都会阻止切换。
-   - 检查应用数据库的账号表。若只有旧成员表，定位并按需启动原 Supabase 数据库。此时保留旧表的邮箱和角色字段。
-   - 仅在需要导入历史账号时，临时 Management 容器先执行初始化 SQL，再按文件名的版本顺序执行迁移。到 v2.9.0 时，在同一事务中迁移账号、角色和登录凭据。全部 SQL 成功后才清理受管的旧 Supabase 服务，保留原存储。
-   - 同步官方 Skills 压缩包，导入环境配置（失败仅告警）。获取 SQL 锁，校验初始化和迁移记录，跳过已完成且校验和一致的 SQL，执行剩余迁移。
-   - 加载系统配置，注册内置工具，补装并检查官方 Skills，创建或复用 Workbench，发布或核对已有版本。
-5. 更新应用，等待就绪，按需初始化超级管理员。
-6. 如已指定验收脚本，执行通过后保存部署选项。默认直接保存选项并标记待人工验收。按第 3 节检查通过后，手工恢复写入。
+终端中的 `[upgrade N/6]` 对应以下六个阶段。
 
-Web 默认给登录 Cookie 加上 `Secure`。如果内网仍通过 HTTP 直连 Web，升级前在 `deploy/env/.env` 中设置 `NEXENT_AUTH_COOKIE_SECURE=false`，让浏览器能保存会话。通过 HTTPS 反向代理访问时保留默认值 `true`，即使代理和 Web 之间使用 HTTP。
+1. **记录原部署。** 获取升级锁，在恢复目录保存旧配置、镜像清单和实例信息。准备目标版本的配置和镜像。
+2. **备份并校验。** 备份 PostgreSQL、技能和选定配置，记录挂载映射并校验文件。完成后 `config/rollback.json` 的 `status` 才会变为 `complete`。
+3. **准备基础设施。** 按部署范围更新或检查依赖，等待服务就绪并核对凭据。
+4. **初始化应用。** 以下必要步骤通过后才能切换。
+   - 检查历史账号和资源审核数据。已有完整账号时跳过 Supabase。若已有账号表但覆盖不全，脚本会告警并继续，需在恢复写入前核对受影响账号。
+   - 需要从旧 Supabase 导入时，临时迁移任务先执行初始化 SQL，再按版本顺序执行迁移。到 v2.9.0 时在事务中导入账号、角色和登录凭据。成功后才清理受管的旧认证服务，保留原存储。
+   - 准备官方技能压缩包，尝试导入受管环境参数。导入失败会告警。初始化进程获取数据库锁并核对 SQL 记录和校验和。若账号迁移已完成整套 SQL，就跳过重复执行，否则应用所需迁移。
+   - 加载系统配置，注册内置工具，安装和检查官方技能，创建或复用工作台并核对发布版本。
+5. **切换应用。** 更新所选服务，等待就绪，按需初始化超级管理员。
+6. **验收。** 如指定 `--verify-script`，先运行验收脚本。成功或未指定脚本时保存部署选项。未指定时还需按第 3 节人工验收，再恢复写入。
+
+启用 Web HTTPS 时，登录 Cookie 带有 `Secure` 属性。Docker 部署脚本在 HTTP 模式下关闭此属性。通过外层代理终止 TLS 时，按[安装指南](./installation)核对 `NEXENT_WEB_PUBLIC_ORIGIN`。
 
 ### 2.1 在线升级
 
-在能够访问 GitHub 和所需镜像仓库的环境中，使用当前 Nexent 仓库执行在线升级。先确认当前分支和目标版本，再以快进方式更新。不要用未记录的 `latest` 代替明确版本。
+建议将目标版本放在新目录，保留旧目录供回滚使用。下例从新版根目录执行，将旧目录和备份父目录替换为实际路径。省略 `--backup-dir` 时使用 `~/nexent-backups/`。
 
 ```bash
-git branch --show-current
-git pull --ff-only
-bash deploy.sh docker
-```
-
-升级默认复用已保存的部署选项，跳过交互界面。需要指定镜像版本或将备份写入其他磁盘时，可在上面的部署命令后追加 `--version X.Y.Z` 或 `--backup-dir /mnt/backup/nexent`。两项均可省略。独立备份也支持指定同一个备份父目录。升级前应确认 `deploy/docker/deploy.options` 中的组件、端口策略和镜像源与原环境一致。详见 [Docker 安装部署](./installation.md#在线部署)。
-
-如果新旧版本位于不同目录，请在新版本源码根目录执行以下命令来替代上面的部署命令。
-
-```bash
-bash deploy.sh docker --reuse-from /path/to/previous/nexent
+cat VERSION
+bash deploy.sh docker --reuse-from /opt/nexent/previous --backup-dir /mnt/backup/nexent
 ```
 
 旧目录须包含 `deploy/env/.env`。脚本会用旧配置覆盖当前目录的 `.env`，并在旧目录中存在 `monitoring.env` 和当前平台的 `deploy.options` 时覆盖对应文件。旧目录中的配置保持不变。在线升级无需 `--load-images`。
+
+如果在原目录更新，先另存一份完整的旧部署包并记录原镜像版本。更新到目标版本后运行 `bash deploy.sh docker`。回滚时用 `--reuse-from` 指向另存的旧版目录。
+
+升级默认复用已保存的部署选项，跳过交互界面。可追加 `--version X.Y.Z` 指定镜像版本。独立备份也可用 `--backup-dir` 指定相同的父目录。升级前应确认 `deploy/docker/deploy.options` 中的组件、端口策略和镜像源与原环境一致。详见 [Docker 安装部署](./installation.md#在线部署)。
 
 ### 2.2 离线升级
 
@@ -77,7 +79,7 @@ bash deploy.sh \
 
 `/path/to/previous/nexent` 必须是旧版源码仓库或解压后部署包的根目录，且包含 `deploy/env/.env`。`--reuse-from` 会复用旧目录中的 `.env`、`monitoring.env` 和 Docker 部署选项，`--load-images` 会加载新包中的镜像。ARM64 服务器应使用对应的 `arm64` 包名。
 
-升级时由 `nexent-management` 执行数据库自动迁移，其他后端容器等待 Management 就绪。数据库结构变更使用新增迁移，保留已合并的 SQL 文件。
+切换时，脚本会移除旧版 `nexent-config`、`nexent-data-process` 和 `nexent-northbound` 等已被替代的受管容器。新版主 Compose 文件已经包含 Gateway 和 Ops。
 
 ## 3. 升级后检查
 
@@ -85,7 +87,9 @@ bash deploy.sh \
 
 可以追加 `--verify-script /absolute/path/check.sh`。脚本必须可信且可执行，接收一个参数 `docker`，返回非零值会使升级失败。未提供时，结果为 `pending-manual-verification`。请使用已有账号验证登录、历史会话、附件、Workbench 和工具调用，确认后再恢复写入。
 
-**失败时保持停写。** 第 6 步之前失败不会主动替换旧业务实例，但数据库或共享文件可能已有修改。切换后失败也不会自动回滚。先核对已完成的迁移和备份，再决定重试或恢复。重试会创建新的备份目录，保留首次升级前的恢复点。
+升级到包含 v2.9.2 用户名补全迁移的版本时，已有用户名保持不变。缺失用户名的账号使用邮箱中 `@` 前的有效部分。忽略大小写后重名或已被占用的前缀留空，仍可使用邮箱登录。请核对历史账号、模型连通性和系统参数，再用一份已知文档验证知识库检索及多轮问答。
+
+**失败时保持停写。** 第 5 阶段开始前，旧业务实例尚未切换，但数据库和共享文件可能已经改变。第 5 阶段及以后失败时，部分或全部服务可能已更新。原地升级在切换前失败时，脚本会尝试还原已备份的环境文件和部署选项，但不会自动回滚数据。先检查 `progress.log` 和实际服务状态，再决定重试或[回滚](./rollback-guide)。重试会创建新恢复点。如果需要恢复到首次升级之前，请显式指定第一次的完整升级目录。
 
 Docker 升级和回退共用原数据目录下的 `<ROOT_DIR>/.nexent-upgrade.lock`。同一时间只能执行一次升级或回退。持锁进程全部退出后，系统自动释放锁。空文件会保留，无需手动删除。运行期间删除它可能导致两个操作同时执行。
 

@@ -40,6 +40,7 @@ kubectl get storageclass
 
 - [在线部署](#在线部署)
 - [离线部署](#离线部署)
+- [升级已有实例](./kubernetes-upgrade-guide) · [回滚到旧版本](./kubernetes-rollback-guide)
 
 ### 在线部署
 
@@ -64,7 +65,7 @@ bash deploy.sh k8s
 
 旧部署在其他目录时，可在新源码根目录执行 `bash deploy.sh k8s --reuse-from /path/to/previous/nexent`。这会用旧配置覆盖当前目录的对应文件。
 
-默认流程在 `nexent` 命名空间安装两个 Helm release。脚本先安装 `nexent-infrastructure`（Elasticsearch、PostgreSQL、Redis、MinIO），等待四个组件就绪并初始化 Elasticsearch API Key，再部署应用 release `nexent`。首次安装应用时，脚本运行初始化 Job，执行数据库迁移并初始化系统智能体，然后启动业务服务。部署账号需要能在该命名空间管理工作负载和 Job，并能通过 `kubectl exec` 访问 PostgreSQL 和 Elasticsearch Pod。按需选择以下一种部署范围。
+默认流程在 `nexent` 命名空间安装两个 Helm release。脚本先安装 `nexent-infrastructure`（Elasticsearch、PostgreSQL、Redis、MinIO），等待四个组件就绪并初始化 Elasticsearch API Key，再部署应用 release `nexent`。首次安装时，带有 `app=nexent-system-bootstrap` 标签的 Job 使用 Management 镜像完成应用 SQL 迁移、官方技能初始化和工作台发布。部署账号需要能在该命名空间管理工作负载和 Job，并能通过 `kubectl exec` 访问 PostgreSQL 和 Elasticsearch Pod。按需选择以下一种部署范围。
 
 ```bash
 bash deploy.sh k8s --release-scope all
@@ -72,7 +73,9 @@ bash deploy.sh k8s --release-scope infrastructure
 bash deploy.sh k8s --release-scope nexent
 ```
 
-仅部署 `nexent` 时，脚本会先确认基础 release 存在且四个组件均已就绪；仅卸载基础 release 时，如果 `nexent` 仍存在则拒绝执行。检测到旧版单一 `nexent` release 仍管理基础组件时，脚本会直接报错；当前版本只支持全新双 release 部署，不执行自动迁移。
+升级时，脚本先在原业务 Pod 运行期间执行独立的初始化 Job，成功后再切换应用。Kubernetes 中的 Management 服务仍名为 `nexent-config`。
+
+仅部署 `nexent` 时，脚本会先确认基础 release 存在且四个组件均已就绪。仅卸载基础 release 时，如果 `nexent` 仍存在则拒绝执行。检测到旧版单一 `nexent` release 仍管理基础组件时，脚本会停止，无法自动将其拆分为两个 release。已有双 release 环境请按[升级指南](./kubernetes-upgrade-guide)操作。
 
 在线首次安装时，默认通过 Bash TUI 选择配置选项。可使用方向键或 `j/k` 移动，空格切换多选项，回车确认，`b`/Backspace 返回上一步，`q` 退出。
 
@@ -154,7 +157,8 @@ bash deploy.sh \
 
 ```bash
 helm list -n nexent
-kubectl get deployments,svc -n nexent
+kubectl get deployments,svc,pvc -n nexent
+kubectl get pods -n nexent -o wide
 ```
 
 HTTP 部署使用 `http://<节点IP>:30000`。运行以下命令，选一个浏览器能访问的节点 IP。Web Service 的类型应为 `NodePort`，端口映射应为 `3000:30000/TCP`。
@@ -200,7 +204,7 @@ Nexent 采用微服务架构，通过 Helm Chart 进行部署：
 
 | 服务 | 描述 | 集群内端口 |
 |---------|-------------|--------------|
-| nexent-config | 配置与管理 API | 5010 |
+| nexent-config | Management 服务，提供配置与管理 API | 5010 |
 | nexent-runtime | 智能体运行时 API | 5014 |
 | nexent-mcp | MCP 管理与工具服务 | 5011 |
 | nexent-gateway | Gateway，提供北向 API 和 Web 请求入口 | 5013 |

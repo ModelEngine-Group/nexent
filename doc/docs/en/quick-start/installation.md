@@ -34,6 +34,7 @@ docker compose version
 
 - [Online Deployment](#online-deployment)
 - [Offline Deployment](#offline-deployment)
+- [Upgrade an existing instance](./upgrade-guide) · [Roll back to the previous version](./rollback-guide)
 
 ### Online Deployment
 
@@ -56,7 +57,9 @@ bash deploy.sh docker
 
 The same command detects fresh installations and upgrades. Fresh installations skip backup. For a healthy existing application, the wrapper reuses saved settings by default and backs up to `~/nexent-backups/` on the machine running the command before bootstrap and replacement. Use `--backup-dir /mnt/backup/nexent` to change the destination. Pause writes and prepare recovery points as described in the [upgrade guide](./upgrade-guide.md) before upgrading. An unhealthy application, unexpected leftover data or a failed query stops the command.
 
-Use `bash deploy.sh docker` for first installs and upgrades. A temporary Config container migrates the application database, initializes Workbench and publishes it before the script starts or updates the application. The container is removed on exit and its output stays in the deployment log. With `docker compose up` alone, Config and Runtime only check migration status. They cannot initialize an empty database or apply pending migrations.
+The installer selects `deploy/docker/compose/docker-compose.yml` for development or `docker-compose.prod.yml` for production. Both files include Gateway and Ops. Optional external monitoring services still use `docker-compose-monitoring.yml`.
+
+The installer runs a temporary container from the target Management image to apply pending SQL, initialize Workbench and publish it before starting or updating the application. The container is removed on exit. Its output stays in the deployment log. The long-running `nexent-management` and `nexent-runtime` containers wait for migrations. Running `docker compose up` directly cannot initialize an empty database or apply new migrations.
 
 If your previous deployment is in another directory, run `bash deploy.sh docker --reuse-from /path/to/previous/nexent` from the new checkout. This replaces matching local configuration files with the previous settings.
 
@@ -165,7 +168,7 @@ cd nexent
 bash deploy.sh --load-images docker
 ```
 
-The offline package skips the configuration menu by default. Its `manifest.yaml` lists the components and images selected when the package was built. The official workflow includes images for infrastructure, the application, data processing, and the terminal tool. Use `--config` to enable the terminal tool or change the component selection. The images required by your selected components and sandbox mode must be in the package or already loaded on the server.
+The offline package skips the configuration menu by default. Its `manifest.yaml` lists the components and images selected when the package was built. The official workflow includes images for infrastructure, the application and the terminal tool. Use `--config` to enable the terminal tool or change the component selection. The images required by your selected components and sandbox mode must be in the package or already loaded on the server.
 
 ```bash
 bash deploy.sh --load-images --config docker
@@ -199,22 +202,24 @@ When the prefix is omitted, the wrapper prompts for it. `push-images.sh` then pr
 2. Sign in as `suadmin@nexent.com` with the password set during installation. In **Tenant Resources**, create a tenant and invite a tenant administrator.
 3. Sign in as the tenant administrator to configure models and resources. See the [User Guide](../user-guide/home-page).
 
-HTTPS always sets the `Secure` attribute on authentication cookies. The HTTP installation defaults to `NEXENT_AUTH_COOKIE_SECURE=false` so browsers can sign in over HTTP. If you reuse an older configuration for an HTTP deployment, check this setting in `deploy/env/.env`.
+The Docker installer sets the login cookie according to the Web HTTPS mode. It enables `Secure` for HTTPS and sets `NEXENT_AUTH_COOKIE_SECURE=false` with `--https-mode disabled`.
 
 Configure the reverse proxy to preserve the browser's `Host` header. When Web serves HTTPS, session refresh supports the standard port 443 by default. If the proxy terminates TLS and forwards HTTP to Web, or the browser uses a custom port, set `NEXENT_WEB_PUBLIC_ORIGIN` in `deploy/env/.env` or `global.webPublicOrigin` for a direct Helm installation. Use the scheme, host, and optional port the browser sees, for example `https://chat.example.com:8443`. Configure the deployment prefix separately with `NEXT_PUBLIC_BASE_PATH`.
 
-On the deployment host, check the container status and the readiness of Gateway and Ops. These commands use the default ports.
+Check containers, Web, Gateway and Ops on the deployment host. The example uses HTTP and default ports. For Web HTTPS, check `/healthz` using the HTTPS address covered by your certificate. Replace 5016 if you changed `OPS_PORT`.
 
 ```bash
 docker ps -a --filter label=com.docker.compose.project=nexent
+curl --fail http://localhost:3000/healthz
 curl --fail http://localhost:5013/health/ready
 curl --fail http://localhost:5016/health/ready
 ```
 
-If Web opens but management API calls fail, run the Gateway image's built-in `curl` to check Management readiness from inside the container. This also works with the production port policy, where Management is reachable only on the container network.
+If Web opens but management API calls fail, run the Gateway image's built-in `curl` to check Management and Runtime readiness from inside the container. This also works with the production port policy, where Management is reachable only on the container network.
 
 ```bash
 docker exec nexent-gateway curl --fail --show-error --silent --noproxy '*' --max-time 5 http://nexent-management:5010/health/ready
+docker exec nexent-gateway curl --fail --show-error --silent --noproxy '*' --max-time 5 http://nexent-runtime:5014/health/ready
 ```
 
 For legacy account migration, administrator account issues, and data recovery, see the [migration and troubleshooting guide](https://github.com/ModelEngine-Group/nexent/blob/develop/deploy/sql/tools/supabase_to_postgres/README.md).
@@ -267,9 +272,11 @@ Docker deployments store database files, objects, and raw traces in host directo
 | Redis | Host directory `${ROOT_DIR}/redis` |
 | MinIO | Host directory `${ROOT_DIR}/minio/data` |
 | Conversation traces | Host directory `${ROOT_DIR}/trajectory`, mounted by default at `/mnt/nexent-data/trajectory` in Management, Runtime, and Ops |
-| Service logs | Host directory `${ROOT_DIR}/logs` |
-| Official Skill archives | `${ROOT_DIR}/official-skills-zip`, mounted read-only by Config at `/mnt/nexent/official-skills-zip` |
-| Official agents | `${ROOT_DIR}/official-agents`, mounted read-write by Config at `/mnt/nexent/official-agents` |
+| Skills and project configuration | `${ROOT_DIR}/skills` and `${ROOT_DIR}/project-config` |
+| Web certificates and custom routes | `${ROOT_DIR}/nginx/ssl` and `${ROOT_DIR}/nginx/routes.d` |
+| Service logs | `${ROOT_DIR}/logs` on the host, mounted at `/mnt/nexent-data/logs` in containers |
+| Official Skill archives | `${ROOT_DIR}/official-skills-zip`, mounted read-only by Management at `/mnt/nexent/official-skills-zip` |
+| Official agents | `${ROOT_DIR}/official-agents`, mounted read-write by Management at `/mnt/nexent/official-agents` |
 | Agent workspace | `${ROOT_DIR}/agent-workspace`, mounted by Runtime at `/mnt/nexent/workdir` and shared with the sandbox |
 
 Nginx writes access logs to standard output and errors at `crit` or higher to standard error. Compose stores `nexent_web.log`, `nexent_web_error.log`, and `nexent_web_crond.log` under `${ROOT_DIR}/logs/web/` on the host. The crond log contains scheduler diagnostics and rotation task output and is available only in the file. Each file rotates independently. Container recreation preserves the files, archives, and rotation state.
@@ -318,7 +325,6 @@ The table shows common host port mappings under the `development` policy. The `p
 | Management API | 5010 | 5010 | Configuration and management service |
 | Runtime API | 5014 | 5014 | Agent runtime service |
 | MCP API | 5011/5015 | 5011/5015 | MCP management and tool service |
-| Gateway API | 5013 | 5013 | Unified API entry point including Northbound APIs |
 | PostgreSQL | 5432 | 5434 | Database connection |
 | Elasticsearch | 9200 | 9210 | Search engine API |
 | MinIO API | 9000 | 9010 | Object storage API |
@@ -359,7 +365,7 @@ The Operations Dashboard uses `OPS_MONITORING_TIMEZONE` to determine the date fo
 When you deploy `application` with the default options, Runtime captures agent conversation traces and Ops serves historical queries. The default component selection is sufficient for the built-in Observability Center.
 
 1. Confirm that `LOCAL_FILE_MONITORING_ENABLED=true` in `deploy/env/.env` (the default). The installer copies this setting to `deploy/env/monitoring.env` and sets `TRAJECTORY_READ_ENABLED=true` there to enable historical queries.
-2. After deployment, run the following command to check the Ops container. A ready container reports `healthy`. By default, Config, Runtime, and Ops all mount the host's `${ROOT_DIR}/trajectory` at `/mnt/nexent-data/trajectory` and must be able to access the same files.
+2. After deployment, run the following command to check the Ops container. A ready container reports `healthy`. By default, Management, Runtime, and Ops all mount the host's `${ROOT_DIR}/trajectory` at `/mnt/nexent-data/trajectory` and must be able to access the same files.
 
    ```bash
    docker inspect --format '{{.State.Health.Status}}' nexent-ops

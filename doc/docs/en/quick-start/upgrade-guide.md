@@ -10,6 +10,11 @@ Upgrade and rollback require Python 3.9+ and tar on the host. Keep the previous 
 
 Check the Docker context and the running `nexent-management` container (`nexent-config` on older releases). Keep the backup destination outside `ROOT_DIR`. Retain the original release, images and `deploy/env/.env`. Pause user and API writes and scheduled jobs, then drain requests. Keep the original storage, mount information and release package with its official Skill archives.
 
+```bash
+docker context show
+docker ps -a --filter label=com.docker.compose.project=nexent
+```
+
 When the commands in section 2 detect an existing application, they warn about concurrent writes and start the file backup without a confirmation prompt. You control traffic and resume writes manually. Run the following standalone command only if you also want a separate copy.
 
 ```bash
@@ -28,38 +33,35 @@ The wrapper checks the `nexent-management` or legacy `nexent-config` container i
 
 During an upgrade, existing application instances continue running through bootstrap. A temporary Management container runs the target Management image. Compose updates the selected application containers only after this step succeeds. Leave the current containers running. Infrastructure updates and instance replacement can briefly interrupt service.
 
-1. Check the active installation, record its settings and image references, and prepare the target configuration and images.
-2. Warn about concurrent writes, copy persistent files and check the backup result.
-3. Check or update infrastructure, wait for dependencies, and prepare credentials.
-4. Initialize the application. If a required step fails, the upgrade stops before activation.
-   - Inspect the application database. If it has only the legacy membership table, locate the original Supabase database and start it if needed. Keep the membership email and role columns intact.
-   - If the old accounts need importing, a temporary Management container runs the initialization SQL and applies migrations in version-aware filename order. At v2.9.0, it migrates accounts, roles and credentials in one transaction. Only after all SQL succeeds does the wrapper remove the managed Supabase workloads, retaining their storage.
-   - Synchronize official Skill archives and import environment settings (warning only on failure). Acquire the SQL lock, check the initialization and migration records, skip completed SQL with matching checksums, and apply pending migrations.
-   - Load system configuration, register built-in tools, install and validate missing official Skills, create or reuse Workbench, and publish or verify its existing release.
-5. Update the application, wait for readiness, and initialize the super administrator if needed.
-6. Run any configured acceptance script and save deployment options. By default, complete the manual checks in section 3 after the command exits, then resume writes yourself.
+The terminal reports these six stages as `[upgrade N/6]`.
 
-Web marks authentication cookies `Secure` by default. If users still connect directly over HTTP on an isolated network, set `NEXENT_AUTH_COOKIE_SECURE=false` in `deploy/env/.env` before upgrading so browsers can store the session. Keep the default `true` for HTTPS reverse proxies, including those that forward requests to Web over HTTP.
+1. **Record the deployment.** Acquire the lock and save the original configuration, image inventory and instance identity. Prepare the target configuration and images.
+2. **Back up and validate.** Save PostgreSQL, Skills and selected configuration, record the mount mapping and check the files. Only then does `status` in `config/rollback.json` become `complete`.
+3. **Prepare infrastructure.** Update or check dependencies for the selected scope, wait for readiness and check credentials.
+4. **Initialize the application.** All required steps must succeed before activation.
+   - Check historical accounts and resource review data. Complete accounts skip Supabase. If an existing account table has incomplete coverage, the installer warns and continues. Check affected accounts before resuming writes.
+   - If the deployment needs legacy Supabase accounts, a temporary worker runs initialization SQL followed by migrations in version order. The v2.9.0 migration imports accounts, roles and credentials in one transaction. The installer removes managed legacy authentication workloads only after success and retains their storage.
+   - Prepare official Skill archives and attempt to import managed environment settings. Import failures generate warnings. Bootstrap takes the database lock and checks SQL records and checksums. If account migration already completed the entire SQL plan, bootstrap skips it. Otherwise it applies the required migrations.
+   - Load system settings, register built-in tools, install and check official Skills, then create or reuse Workbench and verify its published version.
+5. **Activate the application.** Update selected services, wait for readiness and initialize the super administrator if needed.
+6. **Verify the deployment.** Run `--verify-script` if supplied. Save deployment options after success or when no script was supplied. In the latter case, complete the manual checks in section 3 before resuming writes.
+
+Web HTTPS enables the `Secure` attribute on login cookies. The Docker installer disables it for HTTP. If a proxy terminates TLS, check `NEXENT_WEB_PUBLIC_ORIGIN` in the [installation guide](./installation).
 
 ### 2.1 Online Upgrade
 
-In an environment that can reach GitHub and the required image registries, perform an online upgrade from the current Nexent repository. Confirm the current branch and target version, then update with fast-forward only. Do not use an unrecorded `latest` value in place of a specific version.
+Keep the previous deployment directory intact for rollback. From the new release root, replace the example paths with the previous root and the backup parent directory. Omit `--backup-dir` to use `~/nexent-backups/`.
 
 ```bash
-git branch --show-current
-git pull --ff-only
-bash deploy.sh docker
-```
-
-Upgrades reuse saved options and skip the interactive menu by default. To select a specific image tag or another backup disk, append `--version X.Y.Z` or `--backup-dir /mnt/backup/nexent` to the deployment command. Standalone backups accept the same backup directory option. Before upgrading, verify that the components, port policy, and image source in `deploy/docker/deploy.options` match the current deployment. See [Docker Installation and Deployment](./installation.md#online-deployment).
-
-If the two versions are in separate directories, run the following command from the new source checkout in place of the deployment command above.
-
-```bash
-bash deploy.sh docker --reuse-from /path/to/previous/nexent
+cat VERSION
+bash deploy.sh docker --reuse-from /opt/nexent/previous --backup-dir /mnt/backup/nexent
 ```
 
 The previous directory must contain `deploy/env/.env`. The script overwrites the local `.env` and imports `monitoring.env` and the selected platform’s `deploy.options` when present, replacing their local copies. The previous configuration stays unchanged. Online upgrades do not require `--load-images`.
+
+For an in-place update, save a complete copy of the old deployment and record its image versions first. After switching to the target release, run `bash deploy.sh docker`. During rollback, pass the saved old root to `--reuse-from`.
+
+Upgrades reuse saved options and skip the interactive menu by default. Append `--version X.Y.Z` to select a specific image tag. Standalone backups also accept `--backup-dir` to set the parent directory. Before upgrading, verify that the components, port policy, and image source in `deploy/docker/deploy.options` match the current deployment. See [Docker Installation and Deployment](./installation.md#online-deployment).
 
 ### 2.2 Offline Upgrade
 
@@ -77,7 +79,7 @@ bash deploy.sh \
 
 `/path/to/previous/nexent` must be the root of the previous source checkout or extracted deployment package and contain `deploy/env/.env`. `--reuse-from` reuses its `.env`, `monitoring.env`, and Docker deployment options, while `--load-images` loads images from the new package. Use the corresponding `arm64` package name on an ARM64 server.
 
-During the upgrade, `nexent-management` runs automatic database migrations. The other backend containers wait for Management to become ready. Add new migrations to change the schema and preserve existing merged SQL files.
+During activation the installer retires superseded managed containers such as `nexent-config`, `nexent-data-process` and `nexent-northbound`. Both main Compose files include Gateway and Ops.
 
 ## 3. Post-upgrade Checks
 
@@ -85,7 +87,9 @@ In the recovery directory printed by the wrapper (default `~/nexent-backups/upgr
 
 Optionally add `--verify-script /absolute/path/check.sh`. Supply a trusted executable that accepts a single argument, `docker`. A nonzero exit fails the upgrade. Without a script the result is `pending-manual-verification`. Test an existing login, a historical conversation, an attachment, Workbench and a tool call before resuming writes.
 
-**Keep writes paused on failure.** Failures before step 6 leave the application instances in place. Database and shared file changes may already have committed. There is no automatic rollback after activation either. Review the migrations and backups before retrying or restoring. A retry creates a new backup directory. Retain the original recovery point.
+For releases with the v2.9.2 username migration, existing usernames stay unchanged. Missing usernames use the valid part of the email before `@`. Duplicate or occupied prefixes remain blank after a case-insensitive comparison. Users can still sign in by email. Check historical accounts, model connectivity and system parameters, then test retrieval and a follow-up question against a known document.
+
+**Keep writes paused on failure.** Before stage 5, application replacement has not started, but database and shared file changes may already have committed. From stage 5 onward, some or all services may already be updated. If an in-place upgrade fails before activation, the installer attempts to restore saved environment files and deployment options. Data rollback is never automatic. Check `progress.log` and the running services before retrying or [rolling back](./rollback-guide). A retry creates another recovery point. To restore the state before the first attempt, select that original upgrade directory explicitly.
 
 Docker upgrade and rollback share `<ROOT_DIR>/.nexent-upgrade.lock` in the original data directory. Only one operation can run at a time. The system releases the lock when all processes holding it exit. Leave the empty file in place. Deleting it during an operation can allow a second operation to run concurrently.
 
