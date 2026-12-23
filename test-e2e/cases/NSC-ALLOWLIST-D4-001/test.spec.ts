@@ -44,7 +44,7 @@ journey("NSC-ALLOWLIST-D4-001", async ({ page, contract }) => {
                 "ops.configuration:read",
                 "ops.configuration:update",
               ],
-              accessiblePages: ["ops-configuration"],
+              accessiblePages: ["/ops/configuration"],
             },
           },
         },
@@ -111,7 +111,7 @@ journey("NSC-ALLOWLIST-D4-001", async ({ page, contract }) => {
 
   const steps = contract.expectedIds("steps");
   const assertions = contract.expectedIds("assertions");
-  const filter = page.getByRole("switch", { name: "仅看未保存的修改" });
+  const filter = page.getByRole("switch", { name: "仅看已修改" });
   const configure = page.getByRole("button", { name: /^设\s*置$/ });
   const modal = page.getByRole("dialog", { name: "沙箱网络地址白名单" });
   const editor = modal.getByRole("textbox", { name: "地址", exact: true });
@@ -138,7 +138,8 @@ journey("NSC-ALLOWLIST-D4-001", async ({ page, contract }) => {
   await contract.step(steps[0], async () => {
     await filter.click();
     await expect(filter).toBeChecked();
-    await page.getByText("沙箱管理", { exact: true }).click();
+    await page.getByRole("combobox", { name: "分类", exact: true }).click();
+    await page.getByRole("option", { name: "沙箱管理", exact: true }).click();
     await expect(filter).toHaveCount(0);
     await expect(configure).toBeVisible();
     expect(reads).toEqual([]);

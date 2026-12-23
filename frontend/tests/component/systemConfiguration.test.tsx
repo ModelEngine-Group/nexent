@@ -13,6 +13,7 @@ import {
 import { beforeEach, expect, test, vi } from "vitest";
 
 import { SystemConfigPage } from "@/features/system-config/SystemConfigPage";
+import { validateConfigValue } from "@/features/system-config/systemConfigData";
 import zh from "@/public/locales/zh/common.json";
 import type {
   SandboxNetworkAllowlist,
@@ -76,6 +77,7 @@ const KEYS = [
   "MAX_TENANT_COUNT",
   "MAX_USERS_PER_TENANT",
   "MAX_GROUPS_PER_TENANT",
+  "MAX_GROUP_MEMBERS",
   "MAX_ADMINS_PER_TENANT",
   "MAX_KNOWLEDGE_BASES_PER_TENANT",
   "MAX_KNOWLEDGE_BASES_PER_USER",
@@ -91,41 +93,154 @@ const KEYS = [
   "LLM_INCLUDE_LOGPROBS",
   "MAX_SKILLS_PER_TENANT",
   "MAX_SKILL_UPLOAD_SIZE_MB",
+  "AGENT_AUTOMATION_POLL_INTERVAL_SECONDS",
+  "AGENT_AUTOMATION_MAX_CONCURRENT_RUNS",
+  "AGENT_AUTOMATION_LEASE_SECONDS",
+  "AGENT_AUTOMATION_SHUTDOWN_GRACE_SECONDS",
+  "DREAMING_SCHEDULER_POLL_SECONDS",
+  "DREAMING_SCHEDULER_LEASE_SECONDS",
+  "DREAMING_SCHEDULER_MAX_CONCURRENCY",
+  "AGENT_AUTOMATION_DEFAULT_TIMEOUT_SECONDS",
+  "AGENT_AUTOMATION_MIN_INTERVAL_SECONDS",
+  "NORTHBOUND_IDEMPOTENCY_TTL_SECONDS",
+  "MMR_LAMBDA",
+  "MMR_CANDIDATE_TOP_K",
+  "MMR_FINAL_TOP_K",
+  "MMR_DUPLICATE_THRESHOLD",
+  "MEMORY_TOKEN_BUDGET",
+  "RECENCY_HALF_LIFE_DAYS",
+  "HIDE_HOME_PAGE",
+  "TAG_DOCUMENT_PROJECTION_ENABLED",
+  "A2A_AGENT_INVOCATION_TIMEOUT_SECONDS",
 ];
+
+const RANGES: Record<string, [number, number]> = {
+  AGENT_AUTOMATION_POLL_INTERVAL_SECONDS: [1, 60],
+  AGENT_AUTOMATION_MAX_CONCURRENT_RUNS: [1, 16],
+  AGENT_AUTOMATION_LEASE_SECONDS: [30, 3600],
+  AGENT_AUTOMATION_SHUTDOWN_GRACE_SECONDS: [5, 300],
+  DREAMING_SCHEDULER_POLL_SECONDS: [1, 60],
+  DREAMING_SCHEDULER_LEASE_SECONDS: [30, 3600],
+  DREAMING_SCHEDULER_MAX_CONCURRENCY: [1, 8],
+  AGENT_AUTOMATION_DEFAULT_TIMEOUT_SECONDS: [60, 7200],
+  AGENT_AUTOMATION_MIN_INTERVAL_SECONDS: [1, 3600],
+  NORTHBOUND_IDEMPOTENCY_TTL_SECONDS: [60, 86400],
+  MMR_LAMBDA: [0, 1],
+  MMR_CANDIDATE_TOP_K: [1, 200],
+  MMR_FINAL_TOP_K: [1, 200],
+  MMR_DUPLICATE_THRESHOLD: [0, 1],
+  MEMORY_TOKEN_BUDGET: [100, 16000],
+  RECENCY_HALF_LIFE_DAYS: [1, 365],
+  A2A_AGENT_INVOCATION_TIMEOUT_SECONDS: [10, 3600],
+};
+
+const NUMBER_KEYS = new Set([
+  "MAX_KNOWLEDGE_FILE_SIZE_MB",
+  "MCP_REQUEST_TIMEOUT_SECONDS",
+  "MAX_EVALUATION_SET_FILE_SIZE_MB",
+  "RUNTIME_MCP_TOOL_TIMEOUT_SECONDS",
+  "RUNTIME_PARALLEL_EXECUTOR_TIMEOUT_SECONDS",
+  "MAX_SKILL_UPLOAD_SIZE_MB",
+  "DREAMING_SCHEDULER_POLL_SECONDS",
+  "DREAMING_SCHEDULER_LEASE_SECONDS",
+  "MMR_LAMBDA",
+  "MMR_DUPLICATE_THRESHOLD",
+  "A2A_AGENT_INVOCATION_TIMEOUT_SECONDS",
+]);
+
+const BOOLEAN_KEYS = new Set([
+  "LLM_INCLUDE_LOGPROBS",
+  "HIDE_HOME_PAGE",
+  "TAG_DOCUMENT_PROJECTION_ENABLED",
+]);
+
+const SCHEDULER_KEYS = new Set([
+  "AGENT_AUTOMATION_POLL_INTERVAL_SECONDS",
+  "AGENT_AUTOMATION_MAX_CONCURRENT_RUNS",
+  "AGENT_AUTOMATION_LEASE_SECONDS",
+  "AGENT_AUTOMATION_SHUTDOWN_GRACE_SECONDS",
+  "DREAMING_SCHEDULER_POLL_SECONDS",
+  "DREAMING_SCHEDULER_LEASE_SECONDS",
+  "DREAMING_SCHEDULER_MAX_CONCURRENCY",
+  "AGENT_AUTOMATION_DEFAULT_TIMEOUT_SECONDS",
+  "AGENT_AUTOMATION_MIN_INTERVAL_SECONDS",
+]);
+
+const MEMORY_KEYS = new Set([
+  "MMR_LAMBDA",
+  "MMR_CANDIDATE_TOP_K",
+  "MMR_FINAL_TOP_K",
+  "MMR_DUPLICATE_THRESHOLD",
+  "MEMORY_TOKEN_BUDGET",
+  "RECENCY_HALF_LIFE_DAYS",
+]);
+
+function groupFor(key: string): SystemConfigurationItem["group"] {
+  if (SCHEDULER_KEYS.has(key)) return "scheduler";
+  if (MEMORY_KEYS.has(key)) return "memory";
+  if (key === "NORTHBOUND_IDEMPOTENCY_TTL_SECONDS") return "northbound";
+  if (key === "HIDE_HOME_PAGE" || key === "TAG_DOCUMENT_PROJECTION_ENABLED")
+    return "visibility";
+  if (key === "A2A_AGENT_INVOCATION_TIMEOUT_SECONDS") return "integration";
+  if (
+    key === "LLM_INCLUDE_LOGPROBS" ||
+    key === "MCP_REQUEST_TIMEOUT_SECONDS" ||
+    key === "RUNTIME_MCP_TOOL_TIMEOUT_SECONDS" ||
+    key === "RUNTIME_PARALLEL_EXECUTOR_TIMEOUT_SECONDS"
+  )
+    return "runtime";
+  if (key.includes("SIZE")) return "upload";
+  if (
+    key === "MAX_TENANT_COUNT" ||
+    key === "MAX_USERS_PER_TENANT" ||
+    key === "MAX_GROUPS_PER_TENANT" ||
+    key === "MAX_GROUP_MEMBERS" ||
+    key === "MAX_ADMINS_PER_TENANT"
+  )
+    return "tenant";
+  return "capacity";
+}
 
 function item(
   key: string,
   value: number | boolean = 100
 ): SystemConfigurationItem {
-  const kind =
-    key === "LLM_INCLUDE_LOGPROBS"
-      ? "boolean"
-      : key.includes("TIMEOUT")
-        ? "number"
-        : "integer";
+  const kind = BOOLEAN_KEYS.has(key)
+    ? "boolean"
+    : NUMBER_KEYS.has(key)
+      ? "number"
+      : "integer";
+  const range = RANGES[key];
   return {
     key,
-    value,
-    default_value: value,
+    value: kind === "boolean" ? Boolean(value) : value,
+    default_value: kind === "boolean" ? Boolean(value) : value,
     kind,
-    group:
-      key.includes("TIMEOUT") || key === "LLM_INCLUDE_LOGPROBS"
-        ? "runtime"
-        : key.includes("SIZE")
-          ? "upload"
-          : key.includes("TENANT") || key.includes("GROUP")
-            ? "tenant"
-            : "capacity",
+    group: groupFor(key),
     label_key: `systemConfig.param.${key}.label`,
     description_key: `systemConfig.param.${key}.desc`,
-    unit_key: key.includes("TIMEOUT") ? "systemConfig.unit.second" : null,
+    unit_key: key.includes("TIMEOUT")
+      ? "systemConfig.unit.second"
+      : key.includes("SECONDS")
+        ? "systemConfig.unit.second"
+        : key.includes("MAX_CONCURRENT") || key.includes("MAX_CONCURRENCY")
+          ? "systemConfig.unit.task"
+          : key.includes("TOP_K")
+            ? "systemConfig.unit.item"
+            : key.includes("TOKEN_BUDGET")
+              ? "systemConfig.unit.token"
+              : key.includes("DAYS")
+                ? "systemConfig.unit.day"
+                : null,
     effect_key: "systemConfig.effect.nextRun",
     recommendation_available: false,
+    minimum: range?.[0] ?? null,
+    maximum: range?.[1] ?? null,
   };
 }
 
 function response(): SystemConfigurationListResponse {
-  return { items: KEYS.map((key) => item(key)), total: 18 };
+  return { items: KEYS.map((key) => item(key)), total: 38 };
 }
 
 function renderPage(showParameters = true) {
@@ -170,6 +285,7 @@ const policy: SandboxNetworkAllowlist = {
 };
 
 beforeEach(() => {
+  window.localStorage.clear();
   state.readRules.mockReset().mockResolvedValue(policy);
   state.saveRules.mockReset().mockResolvedValue({
     desired_version: 4,
@@ -269,7 +385,7 @@ test("renders the exact catalog as one table without decorative panels", async (
   fireEvent.click(
     document.querySelector(".ant-pagination-next button") as HTMLButtonElement
   );
-  expect(screen.getAllByTestId(/^config-row-/)).toHaveLength(8);
+  expect(screen.getAllByTestId(/^config-row-/)).toHaveLength(10);
   expect(
     screen.getByTestId("config-row-MAX_MCP_SERVICES_PER_TENANT")
   ).toBeInTheDocument();
@@ -282,16 +398,22 @@ test("renders the exact catalog as one table without decorative panels", async (
   expect(screen.getAllByTestId(/^config-row-/)).toHaveLength(1);
 });
 
+function selectCategory(name: string) {
+  fireEvent.mouseDown(
+    screen.getByRole("combobox", { name: "systemConfig.filter.category" })
+  );
+  fireEvent.click(screen.getByRole("option", { name }));
+}
+
 function renderSandbox() {
   state.list.mockResolvedValue({ items: [item("MAX_TENANT_COUNT")], total: 1 });
   renderPage();
-  fireEvent.click(
-    screen.getByText("沙箱管理", { selector: ".ant-segmented-item-label" })
-  );
+  selectCategory("沙箱管理");
 }
 
 test("keeps the independent sandbox editor available when filtering unsaved parameters", async () => {
   renderPage();
+  await screen.findByTestId("config-row-MAX_TENANT_COUNT");
   const toggle = screen.getByRole("switch", {
     name: "systemConfig.onlyModified",
   });
@@ -299,13 +421,13 @@ test("keeps the independent sandbox editor available when filtering unsaved para
   await waitFor(() =>
     expect(screen.queryAllByTestId(/^config-row-/)).toHaveLength(0)
   );
-  fireEvent.click(screen.getByText("沙箱管理"));
+  selectCategory("沙箱管理");
   expect(
     screen.queryByRole("switch", { name: "systemConfig.onlyModified" })
   ).toBeNull();
   expect(state.readRules).not.toHaveBeenCalled();
   expect(screen.queryByText(/已保存版本|已生效版本/)).toBeNull();
-  fireEvent.click(screen.getByText("systemConfig.filter.all 18"));
+  selectCategory("systemConfig.filter.all 38");
   expect(
     screen.getByRole("switch", { name: "systemConfig.onlyModified" })
   ).toBeChecked();
@@ -336,12 +458,8 @@ type Editor = Awaited<ReturnType<typeof openSandboxEditor>>;
 function selectType(editor: Editor, label: string) {
   const type = editor.getByLabelText("地址类型");
   fireEvent.mouseDown(type);
-  const list = document.getElementById(type.getAttribute("aria-controls")!)!;
   fireEvent.click(
-    within(list.closest(".ant-select-dropdown") as HTMLElement).getByText(
-      label,
-      { selector: ".ant-select-item-option-content" }
-    )
+    screen.getByText(label, { selector: ".ant-select-item-option-content" })
   );
 }
 function input(editor: Editor, label: string, value: string) {
@@ -653,6 +771,117 @@ test("keeps parameters available and retries an incomplete allowlist response", 
   await screen.findByText("api.example.com");
 });
 
+test("persists the selected page size across remounts and filter changes", async () => {
+  const first = renderPage();
+  await screen.findByTestId("config-row-MAX_TENANT_COUNT");
+  expect(screen.getAllByTestId(/^config-row-/)).toHaveLength(10);
+
+  fireEvent.mouseDown(
+    within(
+      document.querySelector(".ant-pagination-options") as HTMLElement
+    ).getByRole("combobox")
+  );
+  await waitFor(() =>
+    expect(
+      screen.getAllByRole("option").map((option) => option.textContent)
+    ).toEqual(["10 / page", "20 / page", "50 / page", "100 / page"])
+  );
+  fireEvent.click(screen.getByText("20 / page"));
+  await waitFor(() =>
+    expect(screen.getAllByTestId(/^config-row-/)).toHaveLength(20)
+  );
+  expect(
+    window.localStorage.getItem(
+      "nexent-table-page-size:system-config.parameters"
+    )
+  ).toBe("20");
+
+  first.unmount();
+  renderPage();
+  await screen.findByTestId("config-row-MAX_TENANT_COUNT");
+  await waitFor(() =>
+    expect(screen.getAllByTestId(/^config-row-/)).toHaveLength(20)
+  );
+
+  fireEvent.change(
+    screen.getByPlaceholderText("systemConfig.searchPlaceholder"),
+    { target: { value: "MAX_TENANT_COUNT" } }
+  );
+  await waitFor(() =>
+    expect(screen.getAllByTestId(/^config-row-/)).toHaveLength(1)
+  );
+  fireEvent.change(
+    screen.getByPlaceholderText("systemConfig.searchPlaceholder"),
+    { target: { value: "" } }
+  );
+  await waitFor(() =>
+    expect(screen.getAllByTestId(/^config-row-/)).toHaveLength(20)
+  );
+});
+
+test("filters parameters with a single-select category dropdown", async () => {
+  renderPage();
+  await screen.findByTestId("config-row-MAX_TENANT_COUNT");
+
+  const category = screen.getByRole("combobox", {
+    name: "systemConfig.filter.category",
+  });
+  fireEvent.mouseDown(category);
+  await waitFor(() =>
+    expect(
+      screen.getAllByRole("option").map((option) => option.textContent)
+    ).toEqual([
+      "systemConfig.filter.all 38",
+      "systemConfig.group.tenant 5",
+      "systemConfig.group.capacity 7",
+      "systemConfig.group.upload 3",
+      "systemConfig.group.runtime 4",
+      "systemConfig.group.scheduler 9",
+      "systemConfig.group.northbound 1",
+      "systemConfig.group.memory 6",
+      "systemConfig.group.visibility 2",
+      "systemConfig.group.integration 1",
+      "沙箱管理",
+    ])
+  );
+
+  fireEvent.click(screen.getByText("systemConfig.group.upload 3"));
+  await waitFor(() =>
+    expect(screen.getAllByTestId(/^config-row-/)).toHaveLength(3)
+  );
+  expect(
+    screen.getByTestId("config-row-MAX_KNOWLEDGE_FILE_SIZE_MB")
+  ).toBeInTheDocument();
+  expect(
+    screen.queryByTestId("config-row-MAX_TENANT_COUNT")
+  ).not.toBeInTheDocument();
+
+  fireEvent.mouseDown(category);
+  fireEvent.click(await screen.findByText("systemConfig.filter.all 38"));
+  await waitFor(() =>
+    expect(screen.getAllByTestId(/^config-row-/)).toHaveLength(10)
+  );
+  expect(screen.getByTestId("config-row-MAX_TENANT_COUNT")).toBeInTheDocument();
+});
+
+test("renders reviewed ranges and validates both boundaries", async () => {
+  const lambda = item("MMR_LAMBDA", 0.7);
+  expect(validateConfigValue(lambda, 0)).toBeNull();
+  expect(validateConfigValue(lambda, 1)).toBeNull();
+  expect(validateConfigValue(lambda, 1.01)).toBe("systemConfig.error.range");
+  expect(validateConfigValue(lambda, -0.01)).toBe("systemConfig.error.range");
+
+  state.list.mockResolvedValue({ items: [lambda], total: 1 });
+  renderPage();
+
+  expect(await screen.findByText("0 – 1")).toBeInTheDocument();
+  const input = screen.getByRole("spinbutton", {
+    name: "systemConfig.param.MMR_LAMBDA.label",
+  });
+  expect(input).toHaveAttribute("aria-valuemin", "0");
+  expect(input).toHaveAttribute("aria-valuemax", "1");
+});
+
 test("resizes system parameter columns with the keyboard", async () => {
   renderPage();
   await screen.findByTestId("config-table");
@@ -672,9 +901,11 @@ test("shows the parameter key and metadata only in the detail modal", async () =
   renderPage();
 
   const row = await screen.findByTestId("config-row-MAX_TENANT_COUNT");
-  fireEvent.click(
-    within(row).getByRole("button", { name: /systemConfig.detail.openFor/ })
-  );
+  const detailButton = within(row).getByRole("button", {
+    name: /systemConfig.detail.openFor/,
+  });
+  expect(detailButton).toHaveClass("ant-btn-link");
+  fireEvent.click(detailButton);
 
   expect(screen.getByRole("dialog")).toBeInTheDocument();
   const detail = await screen.findByTestId("config-detail-MAX_TENANT_COUNT");
@@ -686,6 +917,13 @@ test("shows the parameter key and metadata only in the detail modal", async () =
   expect(detail).toHaveTextContent("systemConfig.detail.kind");
   expect(detail).toHaveTextContent("systemConfig.detail.effect");
   expect(detail).not.toHaveTextContent("systemConfig.hotUpdateTag");
+
+  const backdrop = document.querySelector(".ant-modal-wrap")!;
+  fireEvent.mouseDown(backdrop);
+  fireEvent.click(backdrop);
+  await waitFor(() =>
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument()
+  );
 });
 
 test("shows the unsaved count only while drafts exist", async () => {

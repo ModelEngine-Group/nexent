@@ -34,6 +34,8 @@ def _items():
             "description_key": item.description_key,
             "unit_key": item.unit_key,
             "effect_key": item.effect_key,
+            "minimum": item.minimum,
+            "maximum": item.maximum,
             "recommendation_available": False,
         }
         for item in DEFAULT_CATALOG.definitions
@@ -118,8 +120,8 @@ def test_explicit_operations_permission_returns_exact_catalog(mocker):
 
     assert response.status_code == 200
     payload = response.json()
-    assert payload["total"] == 19
-    assert len(payload["items"]) == 19
+    assert payload["total"] == 38
+    assert len(payload["items"]) == 38
     assert {item["key"] for item in payload["items"]} == set(EXPECTED_DEFAULTS)
     assert all(item["recommendation_available"] is False for item in payload["items"])
 
