@@ -1,0 +1,40 @@
+schema_version: '1.0'
+change:
+  change_id: WEB-NORTHBOUND-PREFIX-20261223
+  bug_id: WEB-NORTHBOUND-PREFIX-20261223
+  change_type: bugfix
+  title: Normalize Web northbound API aliases before Gateway forwarding
+  description: Forward Web /api/nb requests to /nb while retaining raw paths, queries and Agent Card discovery metadata.
+  observed_behavior: Nginx forwards /api/nb unchanged. Gateway rejects monitoring and other canonical-only operations with 404.
+  expected_behavior: Both Web prefixes forward to /nb. Agent Card GET keeps the /_web marker and public base; other methods and paths do not gain that marker. Direct Gateway exposure remains unchanged.
+  escaped_stage: D3
+  coverage_gap:
+    type: missing_assertion
+    description: The shell routing regression expected the legacy alias unchanged. The formal Web D3 checks agents, which already has both aliases, so it cannot detect canonical-only route failures.
+  feature_contract_changed: false
+  affected_features:
+    existing: [F-173]
+    added: []
+    modified: []
+    retired: []
+  affected_cases:
+    existing: []
+    added: []
+    modified: []
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    behaviors:
+    - Render canonical northbound forwarding and preserve Agent Card marking.
+    - Preserve existing Web configuration defaults, timeout and unrelated routes.
+    reason: Strengthen the existing render test; execute actual Nginx routing separately using the existing shell regression with controlled loopback upstreams.
+    test_selectors:
+    - test/backend/deploy/test_web_config.py
+  notes: >-
+    Design: nexent-doc/docs/Developing/deploy-web-northbound-prefix/design.md.
+    F-173-RULE-08 owns this Web compatibility correction. No new D1 or formal Case is needed:
+    the focused deploy/tests/test_static_web.sh assertions prove raw forwarding and Agent Card
+    metadata with actual Nginx and controlled loopback upstreams. WEB-STATIC-ENTRY-D3-001 and
+    DEPLOY-WEB-STATIC-D5-001 were inspected; their isolated full-product/offline preparation is
+    outside this configuration-only execution selection. Their contracts and scripts are retained.
+    Test containers use no network or published ports and are removed with their anonymous volumes.

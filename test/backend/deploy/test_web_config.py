@@ -96,7 +96,9 @@ def test_northbound_routes_use_fixed_gateway(render):
     conf = render(NORTHBOUND_API_SERVER="https://unused.test:19000/api")
     assert "upstream nexent_gateway { server nexent-gateway:5013; }" in conf
     assert "proxy_pass http://nexent_gateway$nexent_northbound_request;" in conf
-    assert "'' $nexent_relative_request;" in conf
+    assert "'' $nexent_northbound_canonical_request;" in conf
+    assert "~^/api(?<northbound_suffix>/nb/.*)$ $northbound_suffix;" in conf
+    assert "default /_web$nexent_northbound_canonical_request;" in conf
     assert "unused.test" not in conf
 
 
