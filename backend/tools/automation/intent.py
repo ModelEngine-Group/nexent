@@ -10,7 +10,6 @@ from zoneinfo import ZoneInfo
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from agentos.protocol import ChatOptions
-from contracts.constants.environment import AGENT_AUTOMATION_MIN_INTERVAL_SECONDS
 from nexent.core.agents.prompt.auxiliary import compose_auxiliary_prompt
 
 from tools.automation.intent_parser import has_automation_schedule_signal, parse_automation_intent
@@ -21,6 +20,7 @@ from tools.automation.prompt_text import (
     _normalize_task_content,
     detect_instruction_language,
 )
+from infrastructure.system_configuration.runtime import get_config_snapshot
 from nexent.scheduler import is_valid_cron_expression
 
 logger = logging.getLogger("agent_automation.intent_analyzer")
@@ -173,10 +173,13 @@ def _payload_to_result(
     elif schedule.rule_type == ScheduleRuleType.INTERVAL:
         if schedule.interval_seconds is None:
             return _invalid_llm_schedule(payload, "周期任务缺少有效的执行间隔。")
-        if schedule.interval_seconds < AGENT_AUTOMATION_MIN_INTERVAL_SECONDS:
+        minimum = int(
+            get_config_snapshot().get("AGENT_AUTOMATION_MIN_INTERVAL_SECONDS")
+        )
+        if schedule.interval_seconds < minimum:
             return _invalid_llm_schedule(
                 payload,
-                f"任务执行间隔不能小于 {AGENT_AUTOMATION_MIN_INTERVAL_SECONDS} 秒。",
+                f"任务执行间隔不能小于 {minimum} 秒。",
             )
         trigger = ScheduleTrigger(
             mode=ScheduleMode.RECURRING,
@@ -262,11 +265,14 @@ class LLMAutomationIntentStrategy(AutomationIntentAnalysisStrategy):
     async def _generate(self, context: AutomationIntentContext) -> str:
         language = detect_instruction_language(context.message)
         now = _analysis_time(context)
+        minimum = int(
+            get_config_snapshot().get("AGENT_AUTOMATION_MIN_INTERVAL_SECONDS")
+        )
         values = {
             "message": context.message.strip(),
             "current_datetime": now.isoformat(),
             "timezone": context.timezone,
-            "min_interval_seconds": AGENT_AUTOMATION_MIN_INTERVAL_SECONDS,
+            "min_interval_seconds": minimum,
         }
         prompt = compose_auxiliary_prompt(language, "automation_intent", values)
         return await self._invoke_chat_prompt(

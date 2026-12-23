@@ -179,14 +179,15 @@ class LeaseScheduler(Generic[JobPayload]):
                 # human-input waits must not consume execution concurrency.
                 capacity = max(0, self.config.max_concurrency - (len(self._running) - len(self._waiting)))
                 if capacity:
+                    lease_seconds = self.config.lease_seconds
                     claimed = await self.store.claim_due(
                         self.owner_id,
                         capacity,
-                        self.config.lease_seconds,
+                        lease_seconds,
                     )
                     for job in claimed[:capacity]:
                         task = asyncio.create_task(
-                            self._run_claimed(job),
+                            self._run_claimed(job, lease_seconds),
                             name=f"lease-job-{job.job_id}",
                         )
                         self._running.add(task)
@@ -209,11 +210,11 @@ class LeaseScheduler(Generic[JobPayload]):
         except asyncio.TimeoutError:
             pass
 
-    async def _run_claimed(self, job: ClaimedJob[JobPayload]) -> None:
+    async def _run_claimed(self, job: ClaimedJob[JobPayload], lease_seconds: float) -> None:
         lease = ExecutionLease(job_id=job.job_id, owner_id=self.owner_id)
         execution = asyncio.create_task(self.executor(job, lease), name=f"lease-executor-{job.job_id}")
         renewal = asyncio.create_task(
-            self._renew_lease(job, lease, execution),
+            self._renew_lease(job, lease, execution, lease_seconds),
             name=f"lease-renewal-{job.job_id}",
         )
         try:
@@ -240,32 +241,39 @@ class LeaseScheduler(Generic[JobPayload]):
         job: ClaimedJob[JobPayload],
         lease: ExecutionLease,
         execution: asyncio.Task[None],
+        lease_seconds: float,
     ) -> None:
-        renew_interval = max(0.05, self.config.lease_seconds / 3)
-        retry_interval = max(0.05, min(1.0, self.config.lease_seconds / 6))
-        lease_deadline = time.monotonic() + self.config.lease_seconds
+        active_lease_seconds = lease_seconds
+        renew_interval = max(0.05, active_lease_seconds / 3)
+        lease_deadline = time.monotonic() + active_lease_seconds
         while not execution.done():
             await asyncio.sleep(renew_interval)
             if execution.done():
                 return
+            # Capture the duration once so the database renewal, the local
+            # deadline and the next heartbeat all use the same value even if
+            # the scheduler configuration is replaced during the await.
+            renew_lease_seconds = self.config.lease_seconds
             try:
                 renewed = await self.store.renew(
                     job.job_id,
                     self.owner_id,
-                    self.config.lease_seconds,
+                    renew_lease_seconds,
                 )
             except asyncio.CancelledError:
                 raise
             except Exception:
                 logger.exception("Lease renewal failed: job_id=%s", job.job_id)
+                retry_interval = max(0.05, min(1.0, active_lease_seconds / 6))
                 if time.monotonic() + retry_interval < lease_deadline:
                     renew_interval = retry_interval
                     continue
                 renewed = False
 
             if renewed:
-                lease_deadline = time.monotonic() + self.config.lease_seconds
-                renew_interval = max(0.05, self.config.lease_seconds / 3)
+                active_lease_seconds = renew_lease_seconds
+                lease_deadline = time.monotonic() + active_lease_seconds
+                renew_interval = max(0.05, active_lease_seconds / 3)
                 continue
 
             lease.lost.set()

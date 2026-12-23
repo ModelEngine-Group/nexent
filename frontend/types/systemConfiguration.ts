@@ -3,7 +3,15 @@
 export type SystemConfigurationValue = number | boolean;
 export type SystemConfigurationKind = "integer" | "number" | "boolean";
 export type SystemConfigurationGroup =
-  "tenant" | "capacity" | "upload" | "runtime";
+  | "tenant"
+  | "capacity"
+  | "upload"
+  | "runtime"
+  | "scheduler"
+  | "northbound"
+  | "memory"
+  | "visibility"
+  | "integration";
 
 export interface SystemConfigurationItem {
   key: string;
@@ -16,6 +24,8 @@ export interface SystemConfigurationItem {
   unit_key: string | null;
   effect_key: string;
   recommendation_available: boolean;
+  minimum: number | null;
+  maximum: number | null;
 }
 
 export interface SystemConfigurationListResponse {

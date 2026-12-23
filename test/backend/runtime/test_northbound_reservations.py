@@ -16,6 +16,7 @@ from runtime.agentos.northbound import preparation as prep
 
 ACTOR = ServicePrincipal("actor", "tenant")
 pytestmark = pytest.mark.asyncio
+IDEMPOTENCY_TTL_SECONDS = 600
 
 
 def payload(**fields):
@@ -24,6 +25,10 @@ def payload(**fields):
 
 @pytest.fixture
 def state(mocker):
+    snapshot = SimpleNamespace(
+        get=lambda key: {"NORTHBOUND_IDEMPOTENCY_TTL_SECONDS": IDEMPOTENCY_TTL_SECONDS}[key]
+    )
+    mocker.patch.object(prep, "get_config_snapshot", lambda: snapshot)
     mocker.patch.object(prep, "_LOCAL_RESERVATIONS", {})
     mocker.patch.object(prep, "asyncio", sleep=AsyncMock())
     mocker.patch.object(prep, "check_and_consume_rate_limit")
@@ -31,7 +36,7 @@ def state(mocker):
 
 
 async def test_local_expiry_duplicate_and_release(state, mocker):
-    mocker.patch.object(prep, "monotonic", side_effect=[0, 1, prep.NORTHBOUND_IDEMPOTENCY_TTL_SECONDS + 1])
+    mocker.patch.object(prep, "monotonic", side_effect=[0, 1, IDEMPOTENCY_TTL_SECONDS + 1])
     await prep._reserve("key")
     with pytest.raises(prep.LimitExceededError, match="Duplicate"):
         await prep._reserve("key")

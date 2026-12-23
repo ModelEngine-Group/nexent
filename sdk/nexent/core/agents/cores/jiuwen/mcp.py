@@ -171,13 +171,17 @@ class _ManagedNativeClient:
                 raise
             except McpError as exc:
                 if exc.error.code == -32603:
-                    # Attribute internal server errors only at the actual tool-call boundary.
-                    raise MCPToolResultError() from exc
+                    # Attribute internal server errors only at the actual tool-call
+                    # boundary. The attribution is sanitized (tool name and server
+                    # URL); the raw server payload stays on __cause__, away from
+                    # user-facing messages.
+                    raise MCPToolResultError(tool=tool_name, server=self.server_url) from exc
                 raise
             if getattr(result, "isError", False):
                 # The native client returns CallToolResult unchanged, so the
-                # protocol failure reaches the fact without changing the result.
-                observation.finish(MCPToolResultError())
+                # protocol failure reaches the fact without changing the result;
+                # the sanitized attribution names the tool and server.
+                observation.finish(MCPToolResultError(tool=tool_name, server=self.server_url))
             return result
 
 

@@ -5,6 +5,7 @@ from infrastructure.rdb import workbench_mounts
 from datetime import datetime, timedelta, timezone
 import sys
 import types
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -16,6 +17,20 @@ from management.services.automation.service import AgentAutomationFacade
 from contracts.agent.automation import AutomationIntentContext
 from contracts.agent.automation import AutomationProposalCreateRequest, AutomationProposalPatchRequest, AutomationProposalConfirmRequest, AutomationProposalStatus, AutomationRunStatus, AutomationTaskCreateRequest, AutomationTaskPatchRequest, CapabilityBinding, CapabilityResolution, CapabilityType, ScheduleMode, ScheduleRuleType, ScheduleTrigger
 from management.services.automation.prompt import AutomationTaskContent
+
+
+@pytest.fixture(autouse=True)
+def _automation_configuration(monkeypatch):
+    values = {
+        "AGENT_AUTOMATION_DEFAULT_TIMEOUT_SECONDS": 1800,
+        "AGENT_AUTOMATION_MIN_INTERVAL_SECONDS": 5,
+    }
+    snapshot = SimpleNamespace(get=lambda key: values[key])
+    for module in (
+        "tools.automation.confirmation",
+        "tools.automation.schedule",
+    ):
+        monkeypatch.setattr(f"{module}.get_config_snapshot", lambda: snapshot)
 
 
 @pytest.fixture
@@ -1224,6 +1239,97 @@ async def test_create_task_rejects_interval_shorter_than_backend_minimum(monkeyp
             "tenant",
             "user",
         )
+
+
+@pytest.mark.asyncio
+async def test_create_task_reads_changed_default_timeout(monkeypatch):
+    values = {
+        "AGENT_AUTOMATION_DEFAULT_TIMEOUT_SECONDS": 1800,
+        "AGENT_AUTOMATION_MIN_INTERVAL_SECONDS": 5,
+    }
+    snapshot = SimpleNamespace(get=lambda key: values[key])
+    monkeypatch.setattr(
+        "tools.automation.confirmation.get_config_snapshot",
+        lambda: snapshot,
+    )
+    monkeypatch.setattr(
+        "tools.automation.schedule.get_config_snapshot",
+        lambda: snapshot,
+    )
+
+    async def fake_resolve_agent_capabilities(*args, **kwargs):
+        return CapabilityResolution(executable=True)
+
+    monkeypatch.setattr(
+        facade_module,
+        "get_conversation",
+        lambda conversation_id, user_id: {"conversation_id": conversation_id},
+    )
+    monkeypatch.setattr(
+        facade_module.automation_execution,
+        "get_task_by_conversation",
+        lambda *args: None,
+    )
+    monkeypatch.setattr(
+        facade_module,
+        "resolve_agent_capabilities",
+        fake_resolve_agent_capabilities,
+    )
+    monkeypatch.setattr(
+        facade_module.agent_identity_adapter,
+        "resolve_agent_identities",
+        lambda references, tenant_id: ({}, set()),
+    )
+    created_timeouts = []
+
+    def fake_create_task(task_data, user_id):
+        created_timeouts.append(task_data["timeout_seconds"])
+        return {"task_id": len(created_timeouts), **task_data}
+
+    monkeypatch.setattr(
+        facade_module.automation_execution,
+        "create_task",
+        fake_create_task,
+    )
+    request = AutomationTaskCreateRequest(
+        title="默认超时",
+        agent_id=3,
+        instruction="检查服务",
+        conversation_id=123,
+        schedule_trigger=ScheduleTrigger(
+            mode=ScheduleMode.ONCE,
+            rule_type=ScheduleRuleType.AT,
+            timezone="Asia/Shanghai",
+            start_at="2030-01-01T09:00:00+08:00",
+        ),
+    )
+
+    await AgentAutomationFacade().create_task(request, "tenant", "user")
+    values["AGENT_AUTOMATION_DEFAULT_TIMEOUT_SECONDS"] = 3600
+    await AgentAutomationFacade().create_task(request, "tenant", "user")
+
+    assert created_timeouts == [1800, 3600]
+
+
+def test_validate_schedule_policy_reads_changed_min_interval(monkeypatch):
+    values = {"AGENT_AUTOMATION_MIN_INTERVAL_SECONDS": 5}
+    snapshot = SimpleNamespace(get=lambda key: values[key])
+    monkeypatch.setattr(
+        "tools.automation.schedule.get_config_snapshot",
+        lambda: snapshot,
+    )
+    trigger = ScheduleTrigger(
+        mode=ScheduleMode.RECURRING,
+        rule_type=ScheduleRuleType.INTERVAL,
+        timezone="Asia/Shanghai",
+        start_at="2030-01-01T09:00:00+08:00",
+        interval_seconds=300,
+    )
+
+    facade_module._validate_schedule_policy(trigger)
+    values["AGENT_AUTOMATION_MIN_INTERVAL_SECONDS"] = 600
+    with pytest.raises(AutomationScheduleInvalidError, match="at least 600"):
+        facade_module._validate_schedule_policy(trigger)
 
 
 @pytest.mark.asyncio
