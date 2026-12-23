@@ -82,9 +82,9 @@ class TenantInvitationRecord(TableBase):
 class Role(TableBase):
     """Role definition: six built-in roles plus tenant custom roles."""
 
-    __tablename__ = "role_t"
+    __tablename__ = "role_tenant_t"
     __table_args__ = (
-        Index("ix_role_t_tenant_active", "tenant_id", "delete_flag"),
+        Index("ix_role_tenant_t_tenant_active", "tenant_id", "delete_flag"),
         {"schema": SCHEMA},
     )
 

@@ -70,7 +70,7 @@ def test_permission_schema_backfills_legacy_access_and_replays_safely():
         assert cursor.fetchall() == [(["ADMIN", "DEV"], False)]
         cursor.execute("SELECT permission_type, permission_subtype, tenant_id FROM nexent.role_permission_t")
         assert cursor.fetchall() == [("KB", "READ", "")]
-        cursor.execute("SELECT to_regclass('nexent.role_t')")
+        cursor.execute("SELECT to_regclass('nexent.role_tenant_t')")
         assert cursor.fetchone() == (None,)
         cursor.execute("""
             SELECT is_identity, data_type, column_default

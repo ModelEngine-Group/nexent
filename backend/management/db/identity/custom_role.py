@@ -219,7 +219,7 @@ def custom_role_name_exists_in_session(
 
 
 def next_custom_role_id(session) -> str:
-    number = session.execute(text("SELECT nextval('nexent.role_t_custom_role_id_seq')")).scalar_one()
+    number = session.execute(text("SELECT nextval('nexent.role_tenant_t_custom_role_id_seq')")).scalar_one()
     return f"R{number}"
 
 

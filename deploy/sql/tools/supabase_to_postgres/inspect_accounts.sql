@@ -32,8 +32,8 @@ BEGIN
             role_values := 'CASE WHEN nullif(trim(a.user_role),'''') IS NULL THEN ARRAY[]::varchar[] ELSE ARRAY[a.user_role]::varchar[] END';
         END IF;
         -- The preflight runs both before and after the custom role migration.
-        IF to_regclass('nexent.role_t') IS NOT NULL THEN
-            custom_roles := 'ARRAY(SELECT r.role_id FROM nexent.role_t r WHERE r.tenant_id=u.tenant_id AND NOT r.is_builtin AND r.delete_flag=''N'')';
+        IF to_regclass('nexent.role_tenant_t') IS NOT NULL THEN
+            custom_roles := 'ARRAY(SELECT r.role_id FROM nexent.role_tenant_t r WHERE r.tenant_id=u.tenant_id AND NOT r.is_builtin AND r.delete_flag=''N'')';
         END IF;
         valid_roles := format('(cardinality(%1$s)>0 AND array_position(%1$s,NULL) IS NULL AND %1$s <@ (ARRAY[''SU'',''ADMIN'',''DEV'',''USER'',''OPS'',''ASSET_OWNER'',''SPEED'']::varchar[] || %2$s))',role_values,custom_roles);
         IF to_regclass('nexent.account_migration_exclusion_t') IS NOT NULL THEN
