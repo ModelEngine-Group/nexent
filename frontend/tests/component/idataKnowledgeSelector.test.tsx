@@ -9,6 +9,8 @@ import { afterEach, expect, it, vi } from "vitest";
 
 import ToolConfigModal from "@/app/agents/components/capability/tool/ToolConfigModal";
 import { resourceRequest } from "@/services/resourceVersionService";
+import { boundToolText } from "@/lib/boundToolText";
+import language from "@/app/i18n";
 import zh from "@/public/locales/zh/common.json";
 import type { ToolParam } from "@/types/agentConfig";
 
@@ -184,4 +186,26 @@ it("updates the actual tool dialog and input tips on binding changes and rollbac
   client.setQueryData(["resourceVersions", 57], current(1));
   await waitFor(() => expect(screen.getByText("旧版查询")).toBeVisible());
   expect(screen.getByPlaceholderText("项目名")).toHaveValue("test");
+});
+
+it("localizes each bound field without modifying original instructions", () => {
+  const text = {
+    description: "查询项目",
+    parameters: { query: "Original name", limit: "数量" },
+    display_en: { description: "Find a project", "inputs.limit.description": "Count" },
+    display_zh: { "inputs.query.description": "项目原名" },
+  };
+  try {
+    language.language = "en";
+    expect(boundToolText(text)).toBe("Find a project");
+    expect(boundToolText(text, undefined, undefined, "query")).toBe("Original name");
+    expect(boundToolText(text, undefined, undefined, "limit")).toBe("Count");
+    language.language = "zh-CN";
+    expect(boundToolText(text)).toBe("查询项目");
+    expect(boundToolText(text, "Old", "已失效", "query")).toBe("项目原名");
+    expect(boundToolText(text, undefined, undefined, "limit")).toBe("数量");
+    expect(text.parameters.query).toBe("Original name");
+  } finally {
+    language.language = "zh";
+  }
 });

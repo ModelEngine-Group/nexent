@@ -33,8 +33,16 @@ function fieldText(value: ResourceFields[string]) {
         .join("\n");
 }
 
-export function ResourceDifference({ preview }: { preview: Preview }) {
+export function ResourceDifference({
+  preview,
+  current,
+}: {
+  preview: Preview;
+  current?: ResourceBinding["tool_text"];
+}) {
   const { t } = useTranslation("common", { keyPrefix: "resourceVersions" });
+  const before = current ? toolFields(current) : preview.before;
+  const after = preview.tool_text ? toolFields(preview.tool_text) : preview.after;
   const fields = Object.keys(preview.after)
     .filter((key) => key !== "presets")
     .filter(
@@ -52,10 +60,10 @@ export function ResourceDifference({ preview }: { preview: Preview }) {
           <strong className="block px-3 pt-2">{t(key)}</strong>
           <div className="grid grid-cols-2 whitespace-pre-wrap break-words">
             <div className="min-w-0 p-3">
-              {fieldText(preview.before[key]) || "—"}
+              {fieldText(before[key]) || "—"}
             </div>
             <div className="min-w-0 bg-green-50 p-3">
-              {fieldText(preview.after[key]) || "—"}
+              {fieldText(after[key]) || "—"}
             </div>
           </div>
         </div>
@@ -71,6 +79,30 @@ function toolFields(text: NonNullable<ResourceBinding["tool_text"]>): ResourceFi
       Object.keys(text.parameters).map((key) => [key, boundToolText(text, undefined, undefined, key)])
     ),
   };
+}
+
+function CurrentInstructions({
+  text,
+  raw,
+  inToolSettings,
+}: {
+  text?: ResourceBinding["tool_text"];
+  raw: ResourceFields;
+  inToolSettings: boolean;
+}) {
+  if (!text || inToolSettings) {
+    return <CurrentFields fields={raw} collapse={inToolSettings} />;
+  }
+  const localized = toolFields(text);
+  const translated = Object.keys(localized).some(
+    (key) => fieldText(localized[key]) !== fieldText(raw[key])
+  );
+  return (
+    <>
+      <CurrentFields fields={localized} collapse={false} />
+      {translated && <CurrentFields fields={raw} collapse />}
+    </>
+  );
 }
 
 function CurrentFields({
@@ -228,16 +260,13 @@ function Picker({
             preview.data && (
               <>
                 {target.id === binding.draft_id ? (
-                  <CurrentFields
-                    fields={
-                      binding.tool_text && !inToolSettings
-                        ? toolFields(binding.tool_text)
-                        : preview.data.before
-                    }
-                    collapse={inToolSettings}
+                  <CurrentInstructions
+                    text={binding.tool_text}
+                    raw={preview.data.before}
+                    inToolSettings={inToolSettings}
                   />
                 ) : (
-                  <ResourceDifference preview={preview.data} />
+                  <ResourceDifference preview={preview.data} current={binding.tool_text} />
                 )}
                 {binding.kind === "tool" && target.id !== binding.draft_id && (
                   <span className="text-sm text-gray-500">{t("hint")}</span>

@@ -12,6 +12,7 @@ import yaml
 from contracts.model.names import get_model_name_from_config
 from infrastructure.rdb.model_records import get_model_by_model_id
 from management.services.evolution.decisions import field_key, scores, validate_value
+from management.services.evolution.tool_text import DESCRIPTION_FIELDS, language
 
 
 def write(path, value):
@@ -661,7 +662,13 @@ async def generate_field(field, changes, snapshot, action, behavior, user, tenan
             f"Return ONLY the new field.value as a bare JSON number ({number}) within field.min and field.max. "
             "Never return the field object, a value wrapper, quotes, Markdown or explanation. "
         )
-    text = await invoke_chat_prompt(
+    source = None
+    if field["component"] in DESCRIPTION_FIELDS:
+        source = language(field["value"])
+        expected = {"zh": "Simplified Chinese", "en": "English"}.get(source, "the original field's language")
+        protocol += (f"Write the instruction in {expected}, matching the original field, regardless of the "
+                     "objective or review language. Keep identifiers and quoted literals unchanged. ")
+    request = dict(
         model_id=snapshot["model_ref"]["model_id"],
         user_id=user,
         tenant_id=tenant,
@@ -679,20 +686,28 @@ async def generate_field(field, changes, snapshot, action, behavior, user, tenan
             ensure_ascii=False,
         ),
     )
-    try:
-        def unique_object(pairs):
-            if len(pairs) != len(dict(pairs)):
-                raise ValueError("invalid_replacement")
-            return dict(pairs)
 
-        result = json.loads(text, object_pairs_hook=unique_object)
-        if description:
-            if not isinstance(result, dict) or set(result) != {"value"}:
-                raise ValueError("invalid_replacement")
-            result = result["value"]
-        result = validate_value(field, result)
-    except (ValueError, TypeError) as exc:
-        raise ValueError("invalid_replacement") from exc
+    def unique_object(pairs):
+        if len(pairs) != len(dict(pairs)):
+            raise ValueError("invalid_replacement")
+        return dict(pairs)
+
+    for attempt in range(2):
+        text = await invoke_chat_prompt(**request)
+        try:
+            result = json.loads(text, object_pairs_hook=unique_object)
+            if description:
+                if not isinstance(result, dict) or set(result) != {"value"}:
+                    raise ValueError("invalid_replacement")
+                result = result["value"]
+            result = validate_value(field, result)
+        except (ValueError, TypeError) as exc:
+            raise ValueError("invalid_replacement") from exc
+        if not source or language(result) == source:
+            break
+        if attempt:
+            raise ValueError("invalid_replacement")
+        request["system_prompt"] += f" Previous language was wrong. Use {expected} for all prose."
     return (field, result, action.rationale or action.description) if value != result else None
 
 

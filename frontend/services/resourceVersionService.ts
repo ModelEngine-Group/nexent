@@ -19,6 +19,7 @@ export interface ToolText {
   description: string;
   parameters: Record<string, string>;
   display_zh?: Record<string, string>;
+  display_en?: Record<string, string>;
 }
 
 export interface ResourceBinding {
@@ -38,6 +39,7 @@ export type ResourceFields = Record<
   string | Record<string, string | number>
 >;
 export interface Preview {
+  tool_text?: ToolText;
   before: ResourceFields;
   after: ResourceFields;
   issue: string | null;

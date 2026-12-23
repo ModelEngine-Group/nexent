@@ -56,14 +56,16 @@ def _tool_fields(manifest):
 def _with_display(manifest, previous, translations):
     # Only inherit a translation if the exact runtime instruction is unchanged.
     old = _tool_fields(previous) if previous else {}
-    labels = (previous or {}).get("display_zh", {})
-    display = {}
-    for path, raw in _tool_fields(manifest).items():
-        label = translations.get(path) or (labels.get(path) if old.get(path) == raw else None)
-        if label:
-            display[path] = label
-    if display:
-        manifest["display_zh"] = display
+    for locale in ("display_zh", "display_en"):
+        labels = (previous or {}).get(locale, {})
+        display = {}
+        for path, raw in _tool_fields(manifest).items():
+            label = labels.get(path) if old.get(path) == raw else None
+            label = label or translations.get(locale, {}).get(path)
+            if label:
+                display[path] = label
+        if display:
+            manifest[locale] = display
     return manifest
 
 
@@ -205,7 +207,7 @@ def publish_bindings(session, tools, skills, user, *, candidate=None, edits=None
             manifest = tool_manifest(row, source)
             if version:
                 # Legacy releases include presets in their signed snapshot. Compare descriptions only.
-                previous = {key: value for key, value in version.manifest.items() if key not in {"presets", "display_zh"}}
+                previous = {key: value for key, value in version.manifest.items() if key not in {"presets", "display_zh", "display_en"}}
                 if not edit or manifest == previous:
                     continue
             _with_display(manifest, version.manifest if version else None, edit if isinstance(edit, dict) else {})
@@ -237,6 +239,11 @@ def _visible(manifest, files, show_body):
         values["body"] = SkillLoader.parse(files["SKILL.md"].decode("utf-8-sig"))["content"]
     values["files"] = {k: v[:12] for k, v in manifest["files"].items() if k != "SKILL.md" or not show_body}
     return values
+
+
+def _tool_text(manifest):
+    return dict(_visible(manifest, None, False), display_zh=manifest.get("display_zh", {}),
+                display_en=manifest.get("display_en", {}))
 
 
 def _can_read_source(source_id, tenant, user, role):
@@ -312,7 +319,7 @@ def _review(session, agent, tenant, user, kind, binding, live, request, role, gr
             pin = next((v for v in visible if v.id == row[field]), None)
             if not row[field] or (pin and not pin.disabled and fingerprint(pin.manifest) == pin.digest):
                 current = pin.manifest if pin else tool_manifest(row, source)
-                summary["tool_text"] = dict(_visible(current, None, False), display_zh=current.get("display_zh", {}))
+                summary["tool_text"] = _tool_text(current)
         return summary
     if request.revision != revision:
         conflict("draft_changed")
@@ -345,7 +352,8 @@ def _review(session, agent, tenant, user, kind, binding, live, request, role, gr
     if request.action == "preview":
         return dict(before=_visible(current, current_files, show_body),
                     after=_visible(target.manifest, target_files, show_body),
-                    overrides={}, issue=issue, token=token)
+                    overrides={}, issue=issue, token=token,
+                    **({"tool_text": _tool_text(target.manifest)} if kind == "tool" else {}))
     if request.action != "apply":
         fail("invalid_resource_action")
     if issue or request.token != token:

@@ -7,7 +7,7 @@ import logging
 from infrastructure.rdb.client import get_db_session
 from management.db.evolution import repository as db
 from management.db.evolution.models import EvolutionAttempt, EvolutionCandidate, EvolutionTask
-from management.services.evolution import guards, material
+from management.services.evolution import guards, material, tool_text
 from management.services.evolution.context import conflict, fail, resolve
 from management.services.evolution.decisions import apply_edit, decide_full, scores, screen
 from management.services.evolution.preflight import digest, expand_cases
@@ -556,8 +556,9 @@ class Experiment:
             if reason:
                 outcome.update(accepted=False, reason=reason)
                 validation["rule_warning"] = warning
-        if outcome["accepted"] and (labels := await guards.tool_display_zh(changes, self.user, self.tenant)):
-            validation["tool_display_zh"] = labels
+            else:
+                validation.update(await tool_text.display_labels(
+                    changes, self.snapshot.get("diagnosis_fields", []), self.user, self.tenant))
         comparison.update(decision=outcome)
         ref = material.put(self.tenant, "comparison", comparison)
         with self.lock() as (session, task):

@@ -287,27 +287,29 @@ def test_tool_description_inherits_source_scope(monkeypatch, tenant, owner, in_g
 @pytest.mark.asyncio
 async def test_translation_is_display_only_and_bound_to_exact_field(monkeypatch):
     from management.services.agent import resource_versions as resources
-    from management.services.evolution import guards
+    from management.services.evolution import tool_text
 
     ask = AsyncMock(return_value={"0": "搜索项目", "1": "项目编号"})
-    monkeypatch.setattr(guards.trace_agent, "ask_json", ask)
+    monkeypatch.setattr(tool_text.trace_agent, "ask_json", ask)
     edits = [
         dict(binding_id=2, component="tool_description", field_path="description", after="Search project"),
         dict(binding_id=2, component="tool_parameter_description", field_path="inputs.query.description",
              after="Project ID"),
         dict(binding_id=2, component="tool_config", field_path="params.top_k", after=4),
     ]
-    labels = await guards.tool_display_zh(edits, "user", "tenant")
-    assert ask.await_args.args[2] == {"0": "Search project", "1": "Project ID"}
+    labels = await tool_text.display_labels(edits, [], "user", "tenant")
+    assert ask.await_args.args[2] == {
+        "0": {"text": "Search project", "target": "zh"}, "1": {"text": "Project ID", "target": "zh"}
+    }
     first = resources._with_display(dict(description="Search project", parameters={"query": "Project ID"}),
-                                    None, labels["2"])
+                                    None, {"display_zh": labels["tool_display_zh"]["2"]})
     assert first["description"] == "Search project" and first["parameters"]["query"] == "Project ID"
     assert first["display_zh"] == {"description": "搜索项目", "inputs.query.description": "项目编号"}
     other = resources._with_display(dict(description="Search project", parameters={"query": "Project name"}),
                                     first, {})
     assert other["display_zh"] == {"description": "搜索项目"}
     ask.side_effect = TimeoutError()
-    assert await guards.tool_display_zh(edits, "user", "tenant") == {}
+    assert await tool_text.display_labels(edits, [], "user", "tenant") == {}
 
 
 def test_binding_summary_only_exposes_current_instructions(monkeypatch):
@@ -327,4 +329,29 @@ def test_binding_summary_only_exposes_current_instructions(monkeypatch):
     monkeypatch.setattr(resources, "definition", lambda *_: {"name": "same-name"})
     monkeypatch.setattr(resources, "has_any_role", lambda *_: False)
     row = resources._review(session, 49, "tenant", "user", "tool", binding, None, None, None, set())
-    assert row["tool_text"] == dict(description="search 20", parameters={"q": "20"}, display_zh={})
+    assert row["tool_text"] == dict(description="search 20", parameters={"q": "20"}, display_zh={}, display_en={})
+
+
+@pytest.mark.asyncio
+async def test_bilingual_labels_include_unchanged_fields_of_edited_binding_only(monkeypatch):
+    from management.services.evolution import tool_text
+    from management.services.agent.resource_versions import _with_display
+
+    ask = AsyncMock(return_value={"0": "Lookup", "1": "项目原名"})
+    monkeypatch.setattr(tool_text.trace_agent, "ask_json", ask)
+    fields = [
+        dict(binding_id=2, component="tool_description", field_path="description", value="查询"),
+        dict(binding_id=3, component="tool_description", field_path="description", value="Other tool"),
+    ]
+    edits = [dict(binding_id=2, component="tool_parameter_description", field_path="inputs.q.description",
+                  after="Original project name")]
+    labels = await tool_text.display_labels(edits, fields, "user", "tenant")
+    assert labels == {"tool_display_en": {"2": {"description": "Lookup"}},
+                      "tool_display_zh": {"2": {"inputs.q.description": "项目原名"}}}
+    assert len(ask.await_args.args[2]) == 2
+    manifest = _with_display(dict(description="查询", parameters={"q": "Original project name"}), None,
+                             {key[5:]: by_id["2"] for key, by_id in labels.items()})
+    assert manifest["display_en"]["description"] == "Lookup"
+    assert manifest["display_zh"]["inputs.q.description"] == "项目原名"
+    ask.return_value = {"0": "错误语言", "1": "Wrong language"}
+    assert await tool_text.display_labels(edits, fields, "user", "tenant") == {}

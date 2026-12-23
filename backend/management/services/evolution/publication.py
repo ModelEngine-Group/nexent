@@ -327,8 +327,10 @@ async def publish(session, task, candidate, changes: list[dict], user: str, tena
             if key is not None and (key not in bindings or bindings[key].skill_id != edits[0]["skill_id"]):
                 conflict("skill_binding_changed")
 
-    translations = (getattr(candidate, "validation", None) or {}).get("tool_display_zh", {})
-    pinned = {("tool", int(key)): labels for key, labels in translations.items() if labels}
+    pinned = {}
+    for locale in ("display_zh", "display_en"):
+        for key, labels in (getattr(candidate, "validation", None) or {}).get("tool_" + locale, {}).items():
+            pinned.setdefault(("tool", int(key)), {})[locale] = labels
     copies = {}
     for key, edits in by_skill.items():
         if workbench or key is None:

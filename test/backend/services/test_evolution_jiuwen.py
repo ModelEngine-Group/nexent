@@ -504,3 +504,25 @@ async def test_native_script_action_uses_parent_and_only_imports_authorized_file
     else:
         assert await edit == (script, "print(3)", "edit")
     assert called == [1] and script["value"] == "print(1)"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("idx,original,wrong,correct,expected", [
+    (3, "Find records for “春杏” using query", "查找记录", "Find active records", "English"),
+    (4, "用 project_id 查询，返回 ID", "Use original name", "使用中文项目原名", "Simplified Chinese"),
+])
+async def test_field_language_is_locked_before_evaluation(monkeypatch, idx, original, wrong, correct, expected):
+    import json
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+    from management.services.evolution.jiuwen import generate_field
+
+    generate = AsyncMock(side_effect=[json.dumps({"value": v}) for v in (wrong, correct, wrong, wrong)])
+    monkeypatch.setattr("management.services.model.runtime_api.invoke_chat_prompt", generate)
+    args = (dict(fields()[idx], value=original), [], {"model_ref": {"model_id": 3}},
+            SimpleNamespace(description=wrong, rationale="reason"), wrong, "user", "tenant")
+    assert (await generate_field(*args))[1] == correct
+    assert expected in generate.await_args_list[0].kwargs["system_prompt"]
+    with pytest.raises(ValueError, match="invalid_replacement"):
+        await generate_field(*args)
+    assert generate.await_count == 4
