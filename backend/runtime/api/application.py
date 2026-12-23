@@ -21,6 +21,7 @@ from runtime.agentos.routers.model import create_model_router
 from runtime.agentos.prepared.run import create_prepared_run_router
 from runtime.agentos.lifecycle.commands import create_run_lifecycle_router
 from runtime.model.embedding_http import embedding_http_lifespan
+from runtime.compaction_monitoring import compaction_outbox_lifespan
 from runtime.model.inference import ModelService
 from runtime.agentos.conversation.projection import recover_pending_turns
 from runtime.agentos.conversation.first_turn import recover_first_turns
@@ -166,7 +167,7 @@ async def _runtime_services(_app):
         automation_recovery = asyncio.create_task(recover_pending_manual_projections(), name="manual-automation-recovery")
         reconciler = asyncio.create_task(watch_executions(runtime_thread_manager))
         try:
-            async with knowledge_lifespan(_app):
+            async with knowledge_lifespan(_app), compaction_outbox_lifespan():
                 yield
         finally:
             recovery.cancel()

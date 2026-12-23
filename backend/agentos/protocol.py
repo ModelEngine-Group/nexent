@@ -834,7 +834,14 @@ class PreparedConversationHistory(RunSpecModel):
     pending_history_summary_message_id: PositiveInt | None = None
 
 
+class PreparedTokenOrigin(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    source: Literal["interactive", "scheduled_task", "api_key", "system", "unknown"]
+    source_id: str | None = Field(default=None, min_length=1, max_length=128)
+
+
 class PreparedConversationScope(AgentRunReference):
+    token_origin: PreparedTokenOrigin | None = None
     memory_enabled: Literal[True] | None = None
     automation_proposal_only: Literal[True] | None = None
     workbench_config_version: PositiveInt | None = None
@@ -862,7 +869,7 @@ class PreparedConversationScope(AgentRunReference):
     @model_serializer(mode="wrap")
     def serialize_optional_scope(self, handler):
         data = handler(self)
-        for name in ("workbench_config_version", "native_knowledge", "mcp_header_metadata", "automation_proposal_only"):
+        for name in ("workbench_config_version", "native_knowledge", "mcp_header_metadata", "automation_proposal_only", "token_origin"):
             if data.get(name) is None:
                 data.pop(name, None)
         return data

@@ -18,6 +18,7 @@ class MonitoringKind:
     aggregate: Callable[[Iterable[dict]], Iterable[tuple[str, dict]]] | None = None
     fact_fields: Mapping[str, str] = field(default_factory=dict)
     daily_fields: Mapping[str, str] = field(default_factory=dict)
+    projection_kinds: tuple[str, ...] = ()
 
 
 def day_id(tenant_id: str, fact_kind: str, day: date) -> UUID:

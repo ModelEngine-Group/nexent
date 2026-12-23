@@ -12,13 +12,15 @@ from sqlalchemy import Column, Integer, MetaData, String, Table, create_engine
 from sqlalchemy.orm import Session, registry
 from sqlalchemy.pool import StaticPool
 
+from infrastructure.rdb import account_access
 from management.api.identity import group as group_app
 from management.api.identity import user as user_app
 from management.db.identity import user_tenant as user_tenant_db
-from management.db.identity import user_identity as user_identity_db
 from management.services.identity import groups as group_service
 from management.services.identity import display as user_identity_service
 from management.services.identity import users as user_service
+from permission.authentication.session import authenticate
+from permission.authorization.models import CurrentUser
 
 pytestmark = [pytest.mark.case_id("CAS-DISPLAY-D2-001"), pytest.mark.stage("D2")]
 
@@ -28,6 +30,7 @@ def test_cas_display_d2_001(monkeypatch, lookup_failed):
     app = FastAPI()
     app.include_router(user_app.router)
     app.include_router(group_app.router)
+    app.dependency_overrides[authenticate] = lambda: CurrentUser("admin", "tenant", "ADMIN")
     client = TestClient(app)
     monkeypatch.setattr(user_app, "get_current_user_context", lambda _: ("admin", "tenant", "ADMIN"))
     rows = [{"user_id": "display-user", "user_email": "member@example.test",
@@ -35,7 +38,8 @@ def test_cas_display_d2_001(monkeypatch, lookup_failed):
     list_users = Mock(return_value={"users": rows, "total": 11})
     monkeypatch.setattr(user_service, "get_users_by_tenant_id", list_users)
     monkeypatch.setattr(user_service, "query_groups_by_users", Mock(return_value={}))
-    monkeypatch.setattr(group_service, "query_groups", Mock(return_value={"group_id": 7}))
+    monkeypatch.setattr(user_service, "query_group_ids_by_users", Mock(return_value={}))
+    monkeypatch.setattr(group_service, "query_groups", Mock(return_value={"group_id": 7, "tenant_id": "tenant"}))
     monkeypatch.setattr(group_service, "query_group_users", Mock(return_value=[{"user_id": "display-user"}]))
     monkeypatch.setattr(group_service, "get_user_tenant_by_user_id", Mock(return_value=rows[0]))
     lookup = Mock(return_value={"display-user": {"cas_username": "示例用户", "email": "member@example.test"}})
@@ -44,7 +48,7 @@ def test_cas_display_d2_001(monkeypatch, lookup_failed):
     monkeypatch.setattr(user_identity_service, "get_cas_identities", lookup)
     write_user = Mock(side_effect=AssertionError("read request must not write accounts"))
     write_members = Mock(side_effect=AssertionError("read request must not change membership"))
-    monkeypatch.setattr(user_service, "update_user_tenant_role", write_user)
+    monkeypatch.setattr(user_service, "replace_roles", write_user)
     monkeypatch.setattr(group_service, "add_user_to_group", write_members)
 
     response = client.post("/users/list", json={
@@ -86,7 +90,7 @@ def test_cas_username_search(monkeypatch, cas_session):
     metadata = MetaData()
     users = Table("users", metadata,
         Column("user_id", String, primary_key=True), Column("tenant_id", String),
-        Column("user_email", String), Column("user_role", String),
+        Column("user_email", String), Column("user_role", String), Column("display_name", String),
         Column("create_time", Integer), Column("delete_flag", String))
     bindings = Table("bindings", metadata,
         Column("oauth_account_id", Integer, primary_key=True), Column("user_id", String),
@@ -117,14 +121,15 @@ def test_cas_username_search(monkeypatch, cas_session):
         with Session(engine) as session:
             yield session
             assert not session.new and not session.dirty and not session.deleted
-    for module in (user_tenant_db, user_identity_db):
+    for module in (user_tenant_db, account_access):
         monkeypatch.setattr(module, "get_db_session", db_session)
         monkeypatch.setattr(module, "UserTenant", user_model)
-        monkeypatch.setattr(module, "UserOAuthAccount", binding_model, raising=False)
+        monkeypatch.setattr(module, "UserOAuthAccount", binding_model)
     monkeypatch.setattr(user_tenant_db, "as_dict", lambda row: {
         column.name: getattr(row, column.name) for column in users.columns
     })
     monkeypatch.setattr(user_service, "query_groups_by_users", lambda _: {})
+    monkeypatch.setattr(user_service, "query_group_ids_by_users", lambda _: {})
     monkeypatch.setattr(user_app, "get_current_user_context", lambda _: ("admin", "tenant", "ADMIN"))
     monkeypatch.setattr(user_app, "extract_session_id_from_authorization", lambda _: "cas-session" if cas_session else None)
     app = FastAPI()
