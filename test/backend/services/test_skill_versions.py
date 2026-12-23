@@ -1,6 +1,8 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Catalog snapshot content and save failure boundaries."""
 
+import json
+from pathlib import Path
 from contextlib import nullcontext
 from types import SimpleNamespace
 
@@ -63,3 +65,12 @@ def test_history_hides_inaccessible_versions(mocker):
     mocker.patch.object(sv, "checked_version", return_value=SimpleNamespace(shared=False))
     with pytest.raises(ForbiddenError):
         sv.editable_version(mocker.Mock(), "t", 17, 22)
+
+
+def test_skill_history_requires_session_at_gateway():
+    snapshot = Path(__file__).resolve().parents[3] / "backend/gateway/exposure/registry.json"
+    rows = json.loads(snapshot.read_text(encoding="utf-8"))["routes"]
+    entries = [row for row in rows if row["path"] == "/api/skills/{skill_id:int}/versions"]
+    assert [(r["method"], r["target"], r["credential_kinds"]) for r in entries] == [
+        ("GET", "management", ["session"])
+    ]

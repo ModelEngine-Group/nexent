@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "revision": "generated-782-rows",
+  "revision": "generated-783-rows",
   "routes": [
     {
       "method": "GET",
@@ -6054,6 +6054,17 @@
       "target": "management",
       "source": "backend/management/api/skill/skill.py",
       "route_id": "route-561c1777364266a3",
+      "credential_kinds": [
+        "session"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/skills/{skill_id:int}/versions",
+      "transport": "http",
+      "target": "management",
+      "source": "backend/management/api/skill/skill.py",
+      "route_id": "route-1ce1d6bae96a197a",
       "credential_kinds": [
         "session"
       ]
