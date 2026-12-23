@@ -60,13 +60,14 @@ from contracts.model.requests import (
     ModelCapacitySuggestionResponse,
     ModelOutletCreateRequest,
     ModelOutletMigrationReviewRequest,
+    ModelOutletPatchRequest,
     ModelOutletValidationRequest,
     ModelProbeRequest,
     ModelProfilePreviewInput,
     ModelRequest,
     ProviderModelRequest,
 )
-from nexent.core.model_service.profiles.configuration_inputs import ModelOutletPatchRequest
+from nexent.core.model_service.profiles.configuration_inputs import ModelOutletPatchRequest as SDKModelOutletPatchRequest
 from contracts.model.requests import CapacitySuggestionRequestFields as CapacitySuggestionFields
 from contracts.access.roles import has_any_role
 from permission.authentication.session import authenticate, get_current_user_id
@@ -1522,7 +1523,7 @@ async def get_model_outlet_endpoint(
 
 @router.post("/outlets/{model_id}/profile_previews")
 async def preview_model_outlet_patch_endpoint(
-    request: ModelOutletPatchRequest,
+    request: SDKModelOutletPatchRequest,
     model_id: int = Path(..., gt=0, lt=2**31),
     current_user: CurrentUser = Depends(require(MODEL_READ_PERMISSION)),
 ):

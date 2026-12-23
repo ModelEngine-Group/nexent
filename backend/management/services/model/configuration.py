@@ -33,6 +33,9 @@ def update_model_configuration(model_id, changes, user_id=None, tenant_id=None, 
     record = get_model_by_model_id(model_id, tenant_id=tenant_id)
     if record is None:
         raise LookupError("MODEL_OUTLET_NOT_FOUND")
+    if changes.keys() == {"grant"} and changes["grant"] is not None:
+        # A grant-only edit must not rebuild the outlet or advance its configuration revision.
+        return update_model_record(model_id, changes, user_id, tenant_id, **transaction)
     if record.get("model_type") in {"llm", "chat"}:
         return update_legacy_llm_outlet(record, changes, user_id, tenant_id, **transaction)
     return update_model_record(model_id, changes, user_id, tenant_id, **transaction)

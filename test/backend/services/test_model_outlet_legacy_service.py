@@ -55,6 +55,17 @@ def test_old_partial_update_uses_saved_rules_and_preserves_key_omission(monkeypa
     assert "api_key" not in patch.model_fields_set and "connection" not in patch.model_fields_set
 
 
+def test_legacy_llm_update_preserves_grant_and_parameters(mocker, saved_row):
+    update = mocker.patch("management.services.model.profiles.update_model_outlet")
+    grant = {"scope": "groups", "items": [{"group_id": 7, "action": "use"}]}
+    service.update_legacy_llm_outlet(saved_row, {"temperature": 0.4, "grant": grant}, "user", "tenant")
+    model_id, patch, actor, tenant = update.call_args.args
+    assert (model_id, actor, tenant) == (42, "user", "tenant")
+    assert patch.grant.model_dump(mode="json") == grant
+    assert patch.parameter_values == {"temperature": 0.4}
+    assert patch.expected_revision == 1
+
+
 def test_old_output_cap_update_keeps_distinct_request_default_and_context(monkeypatch, saved_row):
     import management.services.model.profiles as profiles
 
