@@ -546,7 +546,7 @@ def test_subsequent_business_checks_use_refreshed_snapshot():
                 "AGENT_AUTOMATION_SHUTDOWN_GRACE_SECONDS": 10,
                 "DREAMING_SCHEDULER_POLL_SECONDS": 7.0,
                 "DREAMING_SCHEDULER_LEASE_SECONDS": 90.0,
-                "DREAMING_SCHEDULER_MAX_CONCURRENCY": 2,
+                "DREAMING_SCHEDULER_MAX_CONCURRENCY": 3,
                 "AGENT_AUTOMATION_DEFAULT_TIMEOUT_SECONDS": 123,
                 "AGENT_AUTOMATION_MIN_INTERVAL_SECONDS": 9,
                 "NORTHBOUND_IDEMPOTENCY_TTL_SECONDS": 120,
@@ -576,7 +576,7 @@ def test_subsequent_business_checks_use_refreshed_snapshot():
         assert config["automation_shutdown_grace_seconds"] == 10
         assert config["dreaming_poll_interval_seconds"] == 7.0
         assert config["dreaming_lease_seconds"] == 90.0
-        assert config["dreaming_max_concurrency"] == 2
+        assert config["dreaming_max_concurrency"] == 3
         assert config["automation_default_timeout_seconds"] == 123
         assert config["automation_min_interval_seconds"] == 9
         assert config["recency_half_life_days"] == 21

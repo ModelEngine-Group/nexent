@@ -377,7 +377,7 @@ DEFAULT_CATALOG = SystemConfigurationCatalog(
         _integer(
             "DREAMING_SCHEDULER_MAX_CONCURRENCY",
             "scheduler",
-            1,
+            2,
             "systemConfig.effect.nextSchedulerCycle",
             "systemConfig.unit.task",
             minimum=1,
