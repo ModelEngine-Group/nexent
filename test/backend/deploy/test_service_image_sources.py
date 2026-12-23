@@ -272,18 +272,15 @@ def test_service_flags_combine_and_deduplicate():
 @pytest.mark.parametrize("filename", ["docker-compose.yml", "docker-compose.prod.yml"])
 def test_compose_uses_independent_service_images(filename):
     services = yaml.safe_load((ROOT / "deploy/docker/compose" / filename).read_text(encoding="utf-8"))["services"]
-    for name, service in (("nexent-management", "management"), ("nexent-runtime", "runtime")):
+    for service in ("management", "runtime", "gateway", "ops"):
+        name = f"nexent-{service}"
+        assert "extends" not in services[name]
         assert services[name]["image"] == f"${{NEXENT_{service.upper()}_IMAGE:-nexent/nexent-{service}:latest}}"
         assert "NEXENT_IMAGE}" not in services[name]["image"]
     assert services["nexent-mcp"]["image"] == services["nexent-management"]["image"]
     assert services["nexent-mcp"]["entrypoint"][1:] == ["python", "-m", "backend.mcp.launcher"]
     assert services["nexent-mcp"]["environment"]["NEXENT_SQL_STARTUP_MODE"] == "off"
     assert services["nexent-mcp"]["environment"]["OPS_MONITORING_ENABLED"] == "false"
-    assert services["nexent-ops"]["extends"]["service"] == "nexent-ops"
-    ops = ROOT / "deploy/docker/compose/docker-compose-ops.yml"
-    assert yaml.safe_load(ops.read_text(encoding="utf-8"))["services"]["nexent-ops"]["image"] == (
-        "${NEXENT_OPS_IMAGE:-nexent/nexent-ops:latest}"
-    )
 
 
 @pytest.mark.parametrize("filename", ["docker-compose.yml", "docker-compose.prod.yml"])
