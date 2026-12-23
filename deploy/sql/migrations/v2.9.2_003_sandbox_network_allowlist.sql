@@ -15,14 +15,19 @@ COMMENT ON COLUMN nexent.sys_configuration_t.configuration_value IS
 
 CREATE TABLE IF NOT EXISTS nexent.sys_sandbox_proxy_lease_t (
     owner_id VARCHAR(64) PRIMARY KEY,
-    policy_version BIGINT NOT NULL CHECK (policy_version >= 0),
-    expires_at TIMESTAMPTZ NOT NULL,
+    policy_version BIGINT NOT NULL,
+    expires_at TIMESTAMP NOT NULL,
     create_time TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
     update_time TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
     created_by VARCHAR(100) NOT NULL DEFAULT 'runtime',
     updated_by VARCHAR(100) NOT NULL DEFAULT 'runtime',
     delete_flag VARCHAR(1) NOT NULL DEFAULT 'N'
 );
+
+-- Align existing leases when the migration is replayed.
+ALTER TABLE nexent.sys_sandbox_proxy_lease_t
+    DROP CONSTRAINT IF EXISTS sys_sandbox_proxy_lease_t_policy_version_check,
+    ALTER COLUMN expires_at TYPE TIMESTAMP;
 
 COMMENT ON TABLE nexent.sys_sandbox_proxy_lease_t IS 'Effective sandbox policy reported by each Runtime process';
 COMMENT ON COLUMN nexent.sys_sandbox_proxy_lease_t.owner_id IS 'Runtime process epoch that owns a proxy lease';
