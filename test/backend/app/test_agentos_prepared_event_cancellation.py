@@ -2,56 +2,70 @@
 """Preserve event order when cancelling a persistent AgentOS producer."""
 
 import asyncio
-from unittest.mock import Mock
+import json
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 
-from runtime.agentos import prepared_run
+from infrastructure.redis.agent_events import JOURNAL_BATCH_SIZE, AsyncRunJournal
+from runtime.agentos.prepared import run as prepared_run
 
 
 @pytest.mark.parametrize("cancel_count", [1, 3])
+@pytest.mark.parametrize("count", [1, 2, JOURNAL_BATCH_SIZE + 1], ids=["single", "batch", "split"])
 @pytest.mark.asyncio
-async def test_event_write_settles_before_cancelled_producer_appends_metrics(monkeypatch, cancel_count):
+async def test_event_write_settles_before_cancelled_producer_appends_metrics(monkeypatch, cancel_count, count):
     started = asyncio.Event()
     release = asyncio.Event()
-    journal = Mock()
+    committed = []
+    journal = AsyncRunJournal("tenant", "user", 1, "a" * 32)
+    events = prepared_run._RunEventWriter(journal, journal.run_id)
+    metrics = Mock()
+    metrics.finish.return_value = {"tokens": 5}
 
-    async def controlled_io(_name, callback, *args):
+    async def controlled_commit(self, first_index, chunks):
         started.set()
         await release.wait()
-        callback(*args)
+        committed.extend((first_index + i, json.loads(frame.split("data: ", 1)[1])) for i, frame in enumerate(chunks))
 
-    monkeypatch.setattr(prepared_run, "_control_io", controlled_io)
+    monkeypatch.setattr(AsyncRunJournal, "_execute_batch", controlled_commit)
 
     async def producer():
         try:
-            await prepared_run._append_event(journal, 1, "agentos_observer", {"type": "plan"})
+            await events.write_snapshot(['{"type":"plan"}'] * count, history=None)
         finally:
-            journal.append(2, "metrics")
+            await events.finish(metrics)
 
     writer = asyncio.create_task(producer())
     try:
-        await started.wait()
+        await asyncio.wait_for(started.wait(), timeout=2)
         for _ in range(cancel_count):
             writer.cancel()
             await asyncio.sleep(0)
-        # Final metrics must not overtake an accepted but unfinished event write.
         assert not writer.done()
-        assert journal.append.call_count == 0
+        assert not committed
+        metrics.finish.assert_not_called()
     finally:
         release.set()
         with pytest.raises(asyncio.CancelledError):
-            await writer
-    assert [call.args[0] for call in journal.append.call_args_list] == [1, 2]
+            await asyncio.wait_for(writer, timeout=2)
+
+    # Cancellation stops before the next batch. Metrics follow the confirmed prefix.
+    accepted = min(count, JOURNAL_BATCH_SIZE)
+    assert committed[:-1] == [(i, {"type": "plan"}) for i in range(1, accepted + 1)]
+    assert committed[-1] == (accepted + 1, {"type": "turn_metrics_pending", "content": {"tokens": 5}})
+    metrics.finish.assert_called_once_with()
 
 
 @pytest.mark.asyncio
 async def test_event_write_failure_is_propagated_without_retry(monkeypatch):
-    async def failing_io(*_args):
-        raise RuntimeError("journal unavailable")
-
-    monkeypatch.setattr(prepared_run, "_control_io", failing_io)
-    journal = Mock()
+    commit = AsyncMock(side_effect=RuntimeError("journal unavailable"))
+    monkeypatch.setattr(AsyncRunJournal, "_execute_batch", commit)
+    journal = AsyncRunJournal("tenant", "user", 1, "a" * 32)
+    events = prepared_run._RunEventWriter(journal, journal.run_id)
+    metrics = Mock()
     with pytest.raises(RuntimeError, match="journal unavailable"):
-        await prepared_run._append_event(journal, 1, "agentos_observer", {"type": "plan"})
-    journal.append.assert_not_called()
+        await events.append("agentos_observer", {"type": "plan"})
+    await events.finish(metrics)
+    commit.assert_awaited_once()
+    metrics.finish.assert_not_called()

@@ -2,10 +2,10 @@
 """Planning opt-in cannot capture an existing business MCP tool's visible name."""
 import pytest
 
-from contracts.agentos import ToolBinding
+from agentos.protocol import ToolBinding
 from contracts.errors.exceptions import ValidationError
-from infrastructure import agent_snapshot
-from infrastructure.agent_tool_config import build_plan_tool_configs
+from tools.snapshot import compiler as agent_snapshot
+from nexent.core.agents.orchestration.builtin_tools import build_plan_tool_configs
 from management.services.agent.preparation.tools import _inject_plan_tools
 from nexent.core.agents.contracts.config import AgentConfig, ToolConfig
 

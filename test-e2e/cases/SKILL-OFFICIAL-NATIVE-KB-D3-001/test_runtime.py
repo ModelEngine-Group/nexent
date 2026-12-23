@@ -22,7 +22,7 @@ from infrastructure.rdb.skill_execution_records import SkillInstance
 from model_controls.official_skill import (
     install_official_skill, official_skill_runtime, publish_official_agent, run_official_tool, save_official_skill,
 )
-from runtime.agentos import prepared_knowledge
+from runtime.agentos.prepared import knowledge as prepared_knowledge
 from shared.asset_registry import AssetDependencyError
 
 CASE_ID = "SKILL-OFFICIAL-NATIVE-KB-D3-001"

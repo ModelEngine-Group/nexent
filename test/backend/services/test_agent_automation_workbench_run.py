@@ -1,4 +1,6 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+from infrastructure.rdb import automation_execution
+from infrastructure.rdb import workbench_mounts
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -20,7 +22,7 @@ async def test_workbench_runner_uses_task_configuration_and_surfaces_denials(moc
     }
     snapshot = {"model_id": 17}
     if saved:
-        snapshot[runner.agent_automation_db.WORKBENCH_EXECUTION_KEY] = {
+        snapshot[workbench_mounts.WORKBENCH_EXECUTION_KEY] = {
             "config": {"mode": "generic_chat", "skill_mounts": [{"skill_id": 8}]}, "version": 2,
         }
     task = {
@@ -35,7 +37,7 @@ async def test_workbench_runner_uses_task_configuration_and_surfaces_denials(moc
     mocker.patch.object(runner.automation_conversation_adapter, "append_run_prompt", return_value={
         "user_message_id": 5, "assistant_message_index": 7, "history": [],
     })
-    mocker.patch.object(runner.agent_automation_db, "update_run", side_effect=lambda _, data, *args, **kw: data)
+    mocker.patch.object(automation_execution, "update_run", side_effect=lambda _, data, *args, **kw: data)
     expected_skill = 8 if saved else 7
 
     def prepare(request, saved_conversation, user_id, tenant_id):
@@ -98,7 +100,7 @@ async def test_unavailable_workbench_cannot_launch_an_ordinary_background_run(mo
     task = {
         "task_id": 9, "conversation_id": 12, "agent_id": 4, "user_id": "owner", "tenant_id": "tenant",
         "instruction": "Summarize",
-        "runtime_snapshot": {runner.agent_automation_db.WORKBENCH_EXECUTION_KEY: {
+        "runtime_snapshot": {workbench_mounts.WORKBENCH_EXECUTION_KEY: {
             "version": 0 if problem == "invalid_version" else 2,
             "config": {"mode": "invalid"} if problem == "invalid_config" else config,
         }},
@@ -111,7 +113,7 @@ async def test_unavailable_workbench_cannot_launch_an_ordinary_background_run(mo
     mocker.patch.object(runner.automation_conversation_adapter, "append_run_prompt", return_value={
         "user_message_id": 5, "assistant_message_index": 7, "history": [],
     })
-    mocker.patch.object(runner.agent_automation_db, "update_run", side_effect=lambda _, data, *args, **kw: data)
+    mocker.patch.object(automation_execution, "update_run", side_effect=lambda _, data, *args, **kw: data)
     portable = mocker.patch.object(
         runner, "prepare_portable_workbench",
         side_effect=lambda request, *_: None if problem == "no_portable_config" else (

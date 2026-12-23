@@ -4,6 +4,10 @@
 
 import { runModelCheck } from "@/lib/modelCheckQueue";
 import { getAuthHeaders } from "@/lib/auth";
+import {
+  preferenceChannel,
+  preferenceScope,
+} from "@/lib/conversationPreferenceSync";
 import type {
   ConversationModelPreferenceView,
   ProfileListRequest,
@@ -167,18 +171,23 @@ export async function patchConversationModelPreferences(
     delete_parameters: string[];
   }
 ): Promise<void> {
+  const scope = preferenceScope(conversationId);
   await profileRequest(
     API_ENDPOINTS.conversation.modelPreferences(conversationId, modelId),
     request,
     undefined,
     "PATCH"
   );
+  if (scope) preferenceChannel()?.postMessage(scope);
 }
 
 export async function getConversationModelSelection(
   conversationId: number,
   signal?: AbortSignal
-): Promise<{ selected_model_id: number | null }> {
+): Promise<{
+  selected_model_id: number | null;
+  model_parameter_preferences?: Record<string, Record<string, unknown>>;
+}> {
   return profileData(
     API_ENDPOINTS.conversation.modelSelection(conversationId),
     undefined,
@@ -190,10 +199,13 @@ export async function patchConversationModelSelection(
   conversationId: number,
   selectedModelId: number
 ): Promise<{ selected_model_id: number | null }> {
-  return profileData(
+  const scope = preferenceScope(conversationId);
+  const result = await profileData<{ selected_model_id: number | null }>(
     API_ENDPOINTS.conversation.modelSelection(conversationId),
     { selected_model_id: selectedModelId },
     undefined,
     "PATCH"
   );
+  if (scope) preferenceChannel()?.postMessage(scope);
+  return result;
 }

@@ -125,12 +125,14 @@ def test_new_ut_follows_the_registered_module_and_unowned_file_fails(tmp_path, m
     [
         (["test/backend/gateway/test_new.py"], {"gateway"}),
         (["test/backend/runtime/test_removed.py", "test/backend/ops/test_added.py"], {"runtime", "ops"}),
-        (
-            ["backend/data_process/api/tasks/routes.py"],
-            {"data-process", "management", "shared-backend", "legacy-api", "legacy-services", "sdk"},
-        ),
+        (["backend/data_process/api/tasks/routes.py"], "full"),
+        (["backend/ops/api/system/configuration.py"], {"ops", "gateway", "shared-backend", "legacy-api", "legacy-services"}),
         ([".github/workflows/codeql.yml"], set()),
-        (["backend/gateway/security.py", "test/backend/data_process/test_worker.py"], "gateway-and-data-process"),
+        (["frontend/tests/component/chat.test.tsx"], set()),
+        (["frontend/tests/component/chat.test.tsx", "test/backend/gateway/test_identity.py"], {"gateway"}),
+        (["frontend/tests/component/conftest.py"], "full"),
+        (["frontend/public/branding/default.json"], "full"),
+        (["backend/gateway/security.py", "test/backend/ops/test_system_configurations.py"], "gateway-and-ops"),
         (["backend/contracts/identity.py"], "full"),
         (["test/backend/gateway/test_identity.py", "unknown.py"], "full"),
         (["test/backend/gateway/conftest.py"], "full"),
@@ -143,8 +145,8 @@ def test_impact_rules_cover_narrow_changes_and_fall_back_for_uncertainty(changes
     registry = run_all_test._module_registry(root)
     if expected == "full":
         expected = set(registry["modules"])
-    elif expected == "gateway-and-data-process":
-        expected = set(registry["source_paths"]["backend/gateway"]) | {"data-process"}
+    elif expected == "gateway-and-ops":
+        expected = set(registry["source_paths"]["backend/gateway"]) | {"ops"}
     assert run_all_test._impacted_modules(changes, registry) == expected
 
 
@@ -162,17 +164,27 @@ def test_ci_plan_distinguishes_pr_selection_push_and_missing_diff(mocker, tmp_pa
         ["git", "diff", "--no-renames", "--name-only", "-z", "HEAD^1", "HEAD", "--"],
         cwd=root,
     )
-    with mocker.patch.object(run_all_test.subprocess, "check_output", side_effect=subprocess.CalledProcessError(1, "git")):
-        fallback = run_all_test._ci_plan(root, pr_diff=True, single_job=False)
+    git_diff.side_effect = subprocess.CalledProcessError(1, "git")
+    fallback = run_all_test._ci_plan(root, pr_diff=True, single_job=False)
+    git_diff.side_effect = None
     push = run_all_test._ci_plan(root, pr_diff=False, single_job=False)
     assert set(push["modules"]) == set(run_all_test._module_registry(root)["modules"])
     assert push["mode"] == "full"
     assert fallback == push
     assert run_all_test._ci_plan(root, pr_diff=True, single_job=False) == push
+    index.write_text("{")
+    assert run_all_test._ci_plan(root, pr_diff=True, single_job=False, baseline=index) == push
+    snapshot = {name: [] for name in run_all_test._module_registry(root)["modules"]}
+    index.write_text(json.dumps({**snapshot, "sdk": None}))
+    assert run_all_test._ci_plan(root, pr_diff=True, single_job=False, baseline=index) == push
+
+    git_diff.return_value = b"frontend/tests/component/chat.test.tsx\0"
+    assert run_all_test._ci_plan(root, pr_diff=True, single_job=False) == {
+        "mode": "skip", "modules": [], "artifact_name": "",
+    }
 
     # The baseline found an additional suite covering a changed production file.
-    mocker.patch.object(run_all_test.subprocess, "check_output", return_value=b"backend/ops/concurrency.py\0")
-    snapshot = json.loads(index.read_text())
+    git_diff.return_value = b"backend/ops/concurrency.py\0"
     snapshot["sdk"] = ["backend/ops/concurrency.py"]
     index.write_text(json.dumps(snapshot))
     expanded = run_all_test._ci_plan(root, pr_diff=True, single_job=False, baseline=index)

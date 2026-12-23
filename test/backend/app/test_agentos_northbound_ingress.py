@@ -8,15 +8,16 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from starlette.responses import JSONResponse
 
-from contracts.agent import AgentRequest
-from contracts.agentos import (
+from contracts.agent.requests import AgentRequest
+from agentos.protocol import (
     AgentRunReference, CompatibilityStop, ManagementOperation, PreparedAgentRun, PreparedConversationIngress, RunSpecModel,
 )
 from contracts.constants import environment
 from contracts.errors.exceptions import LimitExceededError
-from contracts.northbound_chat import NorthboundChatAudit, NorthboundChatPreparation, NorthboundChatRequest, NorthboundPreparedChat
-from infrastructure.agentos_identity import ServicePrincipal, sign_call
-from management.api.agent import northbound_ingress
+from agentos.northbound.chat import NorthboundChatAudit, NorthboundChatPreparation, NorthboundChatRequest, NorthboundPreparedChat
+from agentos.identity import ServicePrincipal
+from permission.identity.agentos import sign_call
+from management.api.agent.ingress import northbound as northbound_ingress
 
 ACTOR = ServicePrincipal("user", "tenant")
 OPERATION = ManagementOperation.PREPARE_NORTHBOUND_CHAT
@@ -122,7 +123,7 @@ def test_replay_rate_limit_is_charged_to_signed_tenant(client, mocker, limited):
 @pytest.mark.parametrize(("accepted", "log_error"), [(False, False), (True, False), (True, True)])
 def test_audit_releases_reservation_and_tolerates_usage_log_failure(client, mocker, accepted, log_error):
     release = mocker.patch.object(northbound_ingress.northbound, "_release_idempotency_after_delay")
-    record = mocker.patch.object(northbound_ingress, "log_token_usage",
+    record = mocker.patch.object(northbound_ingress.northbound, "log_token_usage",
                                  side_effect=RuntimeError("database") if log_error else None)
     payload = NorthboundChatAudit(operation="run_chat", conversation_id=42, token_id=4,
                                  metadata={"team": "demo"}, reservation_key="reserved", accepted=accepted)

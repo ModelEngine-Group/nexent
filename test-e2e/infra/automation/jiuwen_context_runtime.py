@@ -60,10 +60,11 @@ def context_database(monkeypatch):
         from infrastructure.rdb import client
         from infrastructure.rdb.account_record import UserAccount, UserTenant
         from infrastructure.rdb.trajectory.models import TrajectoryExecution, TrajectoryStatistics
+        from infrastructure.rdb.agent_admission import ConversationRunAdmission
         from infrastructure.system_configuration import runtime as configuration_runtime
-        from infrastructure.system_configuration.catalog import DEFAULT_CATALOG
+        from contracts.system.settings_catalog import DEFAULT_CATALOG
         from management.db.conversation import repository as conversation_db
-        from management.db.conversation.projection_receipt import ConversationProjectionReceipt
+        from infrastructure.rdb.conversation_projection_receipt import ConversationProjectionReceipt
         from management.db.models import (
             AgentInfo,
             ConversationMessage,
@@ -86,7 +87,7 @@ def context_database(monkeypatch):
         monkeypatch.setattr(conversation_db, "_get_user_tenant", lambda _: {"tenant_id": "spike-tenant"})
         with engine.begin() as connection:
             connection.execute(text("CREATE SCHEMA nexent"))
-        for model in (AgentInfo, ConversationRecord, ConversationMessage, ConversationMessageUnit,
+        for model in (AgentInfo, ConversationRunAdmission, ConversationRecord, ConversationMessage, ConversationMessageUnit,
                       ConversationSourceSearch, ConversationSourceImage, UserTenant, TrajectoryExecution,
                       TrajectoryStatistics, ConversationProjectionReceipt, UserAccount):
             model.__table__.create(engine)
@@ -111,10 +112,8 @@ def seed_agent(engine):
 
 
 def save_configuration(engine, cm):
-    from management.db.agent.repository import (
-        search_agent_info_by_agent_id,
-        update_agent_draft_fields,
-    )
+    from infrastructure.rdb.agent_snapshot_records import search_agent_info_by_agent_id
+    from management.db.agent.repository import update_agent_draft_fields
     from management.db.models import AgentInfo
     assert update_agent_draft_fields(42, "spike-tenant", {"enable_context_manager": cm}) == 1
     assert search_agent_info_by_agent_id(42, "spike-tenant", 0)["enable_context_manager"] == cm
@@ -135,10 +134,10 @@ def message(conversation, index, role, content, files=None, status="completed"):
 
 
 def record_output(conversation, index, output):
-    from contracts.conversation import MessageSource
-    from management.db.conversation.repository import persist_prepared_assistant_projection
-    from infrastructure.agent_output.prepared_projection import _collect_checkpoint
-    from management.services.agent.stream import serialize_stream_unit_content
+    from contracts.conversation.messages import MessageSource
+    from infrastructure.rdb.conversation_projection import persist_prepared_assistant_projection
+    from web.server.prepared_projection import _collect_checkpoint
+    from web.server.message_stream import serialize_stream_unit_content
 
     answer = "".join(event.get("content", "") for event in output if event.get("type") == "final_answer")
     units, checkpoints = [], []
@@ -163,8 +162,8 @@ def record_output(conversation, index, output):
 
 async def run_context_scenario(monkeypatch, engine, original="smolagents", protocol="native", cm=False,
                                fault=None, existing_checkpoint=False, turn_metrics=None):
-    from management.db.agent.repository import search_agent_info_by_agent_id
-    from management.db.agent.version import query_current_version_no
+    from infrastructure.rdb.agent_snapshot_records import search_agent_info_by_agent_id
+    from infrastructure.rdb.agent_snapshot_records import query_current_version_no
     from management.db.conversation.repository import (
         create_conversation,
         get_conversation_history,
@@ -177,7 +176,7 @@ async def run_context_scenario(monkeypatch, engine, original="smolagents", proto
         load_historical_context,
         persist_history_summary_candidate,
     )
-    from infrastructure.agent_core_policy import apply_agent_core_policy
+    from nexent.core.agents.orchestration.core_policy import apply_agent_core_policy
     from nexent.core.agents.context.authorized_input import build_authorized_context_input
     from smolagents import Tool
 
@@ -279,7 +278,7 @@ async def run_context_scenario(monkeypatch, engine, original="smolagents", proto
     manager.start()
     infos, outputs = [], []
     def info_for(query, current_mid, core):
-        from management.services.agent.preparation.compiler import build_agent_context_policy
+        from nexent.core.agents.context.policy import build_agent_context_policy
 
         version = query_current_version_no(42, "spike-tenant")
         saved = search_agent_info_by_agent_id(42, "spike-tenant", version)

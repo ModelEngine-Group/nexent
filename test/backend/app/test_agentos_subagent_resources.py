@@ -3,13 +3,13 @@
 
 import pytest
 
-from contracts.agentos import PreparedEvaluationRun
-from infrastructure.agent_model_config import create_model_config_from_record
-from infrastructure.agentos_identity import ServicePrincipal
+from agentos.protocol import PreparedEvaluationRun
+from tools.snapshot.model_bindings import create_model_config_from_record
+from agentos.identity import ServicePrincipal
 from management.services.agent.preparation import evaluation_snapshot
 from nexent.core.agents.contracts.config import AgentConfig
 from nexent.core.agents.sandbox.config import SandboxLevel
-from runtime.agentos import prepared_evaluation
+from runtime.agentos.prepared import evaluation as prepared_evaluation
 from test.backend.app.test_agentos_prepared_evaluation import model_record
 from test.backend.services.model_profile_helpers import stub_resolved_model_catalog
 
@@ -28,9 +28,9 @@ def test_nested_sandbox_configuration_survives_prepared_execution(mocker, depth,
     root = AgentConfig(agent_id=7, version_no=1, name="root", description="", tools=[], model_name=model.cite_name,
                        worker_agents=[child], sandbox_policy={"level": "local", "auto_sync_outputs": False})
     actor = ServicePrincipal("user-a", "tenant-a")
-    mocker.patch("infrastructure.agent_snapshot_models.get_model_records", return_value=[record])
+    mocker.patch("tools.snapshot.models.get_model_records", return_value=[record])
     stub_resolved_model_catalog(mocker, record)
-    snapshot = evaluation_snapshot.export_snapshot(root, [model], "hello", None,
+    snapshot = evaluation_snapshot.compile_snapshot(root, [model], "hello", None,
                                                   tenant_id="tenant-a", conversation_id=0, language="zh")
     assert snapshot is not None
     payload = PreparedEvaluationRun.model_validate_json(snapshot.model_dump_json())

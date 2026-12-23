@@ -11,10 +11,10 @@ from zoneinfo import ZoneInfo
 import pytest
 from elasticsearch import NotFoundError
 
-from infrastructure.monitoring.facts import ModelFact, SkillFact
-from ops.monitoring import service
-from ops.monitoring.contracts import MonitoringKind
-from ops.monitoring.model import MODEL_MONITORING, SKILL_MONITORING
+from contracts.monitoring.facts import ModelFact, SkillFact
+from ops.services.monitoring import aggregation as service
+from ops.contracts.monitoring import MonitoringKind
+from ops.services.monitoring.model import MODEL_MONITORING, SKILL_MONITORING
 
 
 DAY = date(2026, 11, 23)

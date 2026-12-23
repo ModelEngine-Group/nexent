@@ -5,10 +5,10 @@
 from unittest.mock import MagicMock
 
 import pytest
-from fastapi import HTTPException
+from management.services.evaluation.dispatch import EvaluationRunMissing, EvaluationStateConflict
 
 from contracts.errors.exceptions import AppException
-from contracts.evaluation import EvalRunStatus
+from contracts.evaluation.requests import EvalRunStatus
 from management.services.evaluation import dispatch as service, execution
 from management.services.evaluation.dispatch import EvaluationSubmissionError, dispatch_agent_evaluation_run
 
@@ -71,10 +71,9 @@ def test_dispatch_is_idempotent_when_run_is_already_running(monkeypatch):
 def test_dispatch_returns_not_found_for_missing_run(monkeypatch):
     monkeypatch.setattr(service, "get_agent_evaluation", lambda **_: None)
 
-    with pytest.raises(HTTPException) as exc_info:
+    with pytest.raises(EvaluationRunMissing) as exc_info:
         dispatch_agent_evaluation_run(7, "u1", "t1")
 
-    assert exc_info.value.status_code == 404
 
 
 def test_dispatch_maps_database_exception_to_not_found(monkeypatch):
@@ -84,11 +83,10 @@ def test_dispatch_maps_database_exception_to_not_found(monkeypatch):
         MagicMock(side_effect=AppException("missing", "run missing")),
     )
 
-    with pytest.raises(HTTPException) as exc_info:
+    with pytest.raises(EvaluationRunMissing) as exc_info:
         dispatch_agent_evaluation_run(7, "u1", "t1")
 
-    assert exc_info.value.status_code == 404
-    assert exc_info.value.detail == "run missing"
+    assert str(exc_info.value) == "run missing"
 
 
 def test_dispatch_is_idempotent_when_pending_claim_is_lost(monkeypatch):
@@ -129,10 +127,9 @@ def test_dispatch_rejects_pending_claim_conflict(monkeypatch):
     )
     monkeypatch.setattr(service, "claim_agent_evaluation_run", lambda **_: False)
 
-    with pytest.raises(HTTPException) as exc_info:
+    with pytest.raises(EvaluationStateConflict) as exc_info:
         dispatch_agent_evaluation_run(7, "u1", "t1")
 
-    assert exc_info.value.status_code == 409
 
 
 def test_dispatch_rejects_unknown_status(monkeypatch):
@@ -142,10 +139,9 @@ def test_dispatch_rejects_unknown_status(monkeypatch):
         lambda **_: {"agent_evaluation_id": 7, "status": "CANCELLED"},
     )
 
-    with pytest.raises(HTTPException) as exc_info:
+    with pytest.raises(EvaluationStateConflict) as exc_info:
         dispatch_agent_evaluation_run(7, "u1", "t1")
 
-    assert exc_info.value.status_code == 409
 
 
 def test_dispatch_maps_management_pool_submission_failure(monkeypatch):
@@ -170,5 +166,5 @@ def test_dispatch_maps_management_pool_submission_failure(monkeypatch):
     with pytest.raises(EvaluationSubmissionError) as exc_info:
         dispatch_agent_evaluation_run(7, "u1", "t1")
 
-    assert exc_info.value.status_code == 500
+    assert str(exc_info.value) == "Failed to submit agent evaluation run"
     release.assert_called_once_with(7, "t1", "u1")

@@ -11,17 +11,14 @@ from typing import Optional
 from pydantic import ValidationError as PydanticValidationError
 
 from contracts.constants.environment import JWT_EXPIRY_SECONDS
-from contracts.identity import OAuthCompleteRequest
+from contracts.access.identity import OAuthCompleteRequest
 from contracts.errors.exceptions import InvalidUsernameError, UsernameConflictError
-from contracts.errors.exceptions import OAuthLinkError, OAuthProviderError, TenantResourceLimitError, UnauthorizedError, tenant_resource_limit_error_payload
-from management.utils.oauth_providers import get_all_provider_definitions
-from management.db.identity.oauth_account import get_oauth_account_by_provider
-from management.services.permission.identity.oauth import (
+from management.services.identity.oauth import (
     complete_pending_oauth_account,
     create_or_update_oauth_account,
     ensure_user_tenant_exists,
     exchange_code_for_provider_token,
-    find_account_user_id_by_email,
+    resolve_oauth_login,
     generate_pending_oauth_token,
     get_authorize_url,
     get_enabled_providers,
@@ -31,14 +28,14 @@ from management.services.permission.identity.oauth import (
     list_linked_accounts,
     unlink_account,
 )
-from management.services.permission.identity.session import (
+from permission.authentication.session import (
     calculate_expires_at,
     generate_session_jwt,
     require_active_account,
     get_current_user_id,
 )
-from management.services.permission.identity.session import parse_state, parse_pending_oauth_token
-from management.services.monitor.audit import record_security_event
+from permission.authentication.session import parse_state, parse_pending_oauth_token
+from web.server.security_audit import record_security_event
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/user/oauth", tags=["oauth"])
@@ -162,36 +159,28 @@ async def callback(
         if link_user_id:
             user_id = link_user_id
         else:
-            # First check if this OAuth account is already bound to a user
-            existing_binding = get_oauth_account_by_provider(provider, provider_user_id)
-            if existing_binding:
-                user_id = existing_binding["user_id"]
-            else:
-                user_id = None
-                if email:
-                    user_id = find_account_user_id_by_email(email)
-
-                if not user_id:
-                    pending_token = generate_pending_oauth_token(
-                        provider=provider,
-                        provider_user_id=provider_user_id,
-                        provider_email=email,
-                        provider_username=username,
-                    )
-                    return JSONResponse(
-                        status_code=HTTPStatus.OK,
-                        content={
-                            "message": "OAuth account information required",
-                            "data": {
-                                "requires_account_completion": True,
-                                "pending_token": pending_token,
-                                "provider": provider,
-                                "provider_username": username,
-                                "provider_email": email,
-                                "email_required": not bool(email),
-                            },
+            user_id = resolve_oauth_login(provider, provider_user_id, email)
+            if not user_id:
+                pending_token = generate_pending_oauth_token(
+                    provider=provider,
+                    provider_user_id=provider_user_id,
+                    provider_email=email,
+                    provider_username=username,
+                )
+                return JSONResponse(
+                    status_code=HTTPStatus.OK,
+                    content={
+                        "message": "OAuth account information required",
+                        "data": {
+                            "requires_account_completion": True,
+                            "pending_token": pending_token,
+                            "provider": provider,
+                            "provider_username": username,
+                            "provider_email": email,
+                            "email_required": not bool(email),
                         },
-                    )
+                    },
+                )
 
         require_active_account(user_id)
         ensure_user_tenant_exists(user_id=user_id, email=email)

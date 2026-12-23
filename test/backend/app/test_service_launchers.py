@@ -11,7 +11,7 @@ import dotenv
 import pytest
 import uvicorn
 
-from backend.http import logging as service_logging
+from web import logging as service_logging
 
 
 @pytest.fixture
@@ -33,7 +33,7 @@ def startup(mocker):
 )
 @pytest.mark.parametrize("execute", [False, True], ids=["import", "module-entrypoint"])
 def test_launcher_initializes_logging_and_only_serves_as_main(monkeypatch, startup, service, port, categories, execute):
-    application = ModuleType(f"{service}.api.application")
+    application = ModuleType("management.api.system.application" if service == "management" else "runtime.api.application")
     application.app = object()
     monkeypatch.setitem(sys.modules, application.__name__, application)
 

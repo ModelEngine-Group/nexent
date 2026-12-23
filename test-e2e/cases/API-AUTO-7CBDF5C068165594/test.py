@@ -4,25 +4,27 @@
 
 import json
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import AsyncMock
 
 import httpx
 import pytest
 from fastapi import FastAPI
 from redis.exceptions import ConnectionError as RedisConnectionError
 
-from contracts.agentos import AgentOperation
-from contracts.authentication import NorthboundContext
+from agentos.protocol import AgentOperation
+from contracts.access.authentication import NorthboundContext
 from contracts.constants import environment
-from contracts.errors.exceptions import RuntimeQueueTimeoutError, RuntimeUpstreamError
-from infrastructure.agentos_identity import ServicePrincipal, sign_call
-from management.api import northbound
+from contracts.errors.exceptions import RuntimeQueueTimeoutError
+from agentos.errors import RuntimeUpstreamError
+from agentos.identity import ServicePrincipal
+from permission.identity.agentos import sign_call
+from management.api.northbound import routes as northbound
 from management.api.agent import conversation_run
 from nexent.core.concurrency.errors import ThreadCapacityExceeded, ThreadQueueTimedOut
-from runtime.agentos import resume
+from runtime.agentos.lifecycle import commands as resume
 from runtime.agentos.middleware import AgentOSMiddleware
-from runtime.api import conversation_run as runtime_conversation_run
-from runtime.api import northbound_chat as runtime_northbound_chat
+from runtime.api.agent import conversation as runtime_conversation_run
+from runtime.api.northbound import chat as runtime_northbound_chat
 
 
 @pytest.mark.stage("D2")
@@ -111,7 +113,7 @@ async def test_direct_runtime_rejects_thread_pool_overload(monkeypatch, path, er
 @pytest.mark.case_id("API-AUTO-7CBDF5C068165594")
 @pytest.mark.asyncio
 @pytest.mark.parametrize("operation,task", [
-    (AgentOperation.RESUME, "agentos-resume-replay"), (AgentOperation.INSPECT, "agentos-read-execution"),
+    (AgentOperation.RESUME, "agentos-run-ownership"), (AgentOperation.INSPECT, "agentos-read-execution"),
 ])
 @pytest.mark.parametrize("error,code,message,retry_after", [
     (ThreadCapacityExceeded("control-io", 48, 32), "THREAD_POOL_CAPACITY_FULL", "The thread pool is at capacity.", "1"),
@@ -119,8 +121,6 @@ async def test_direct_runtime_rejects_thread_pool_overload(monkeypatch, path, er
 ])
 async def test_signed_runtime_lifecycle_preserves_thread_rejection(monkeypatch, operation, task, error, code, message, retry_after):
     async def runtime_io(name, *_args, **_kwargs):
-        if name == "agentos-run-ownership":
-            return True
         assert name == task
         raise error
 
@@ -152,19 +152,17 @@ async def test_signed_runtime_lifecycle_preserves_thread_rejection(monkeypatch, 
 @pytest.mark.asyncio
 async def test_signed_runtime_follow_reports_async_redis_connection_error(monkeypatch):
     start = ("0-1", {"kind": "start"})
-    replay = Mock(return_value=([start], [], [start]))
+    replay = AsyncMock(return_value=([start], [], [start]))
     wait = AsyncMock(side_effect=RedisConnectionError("Too many connections"))
 
     async def runtime_io(name, fn, *args, **_kwargs):
-        if name == "agentos-run-ownership":
-            return True
-        assert name == "agentos-resume-replay"
-        return fn(*args)
+        assert name == "agentos-run-ownership"
+        return True
 
     monkeypatch.setattr(environment, "JWT_SECRET", "synthetic-overload-fixture")
     monkeypatch.setattr(resume, "_control_io", runtime_io)
     monkeypatch.setattr(resume, "runtime_state_service", SimpleNamespace(enabled=True))
-    monkeypatch.setattr(resume, "RunJournal", lambda *_args: SimpleNamespace(replay=replay, wait=wait))
+    monkeypatch.setattr(resume, "AsyncRunJournal", lambda *_args: SimpleNamespace(replay=replay, wait=wait))
     actor = ServicePrincipal("test-user", "test-tenant")
     operation = AgentOperation.RESUME
     body = json.dumps({"run_id": "a" * 32, "conversation_id": 42}).encode()
@@ -183,5 +181,5 @@ async def test_signed_runtime_follow_reports_async_redis_connection_error(monkey
     assert error["code"] == "AGENTOS_REDIS_ASYNC_CONNECTION_UNAVAILABLE"
     assert error["retryable"] is True
     assert "asynchronous Redis connection" in error["message"]
-    replay.assert_called_once_with("0-1")
+    replay.assert_awaited_once_with("0-1")
     wait.assert_awaited_once_with("0-1")

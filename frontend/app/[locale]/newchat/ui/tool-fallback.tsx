@@ -215,6 +215,7 @@ function ToolFallbackSearchContent({
   searchContent?: ToolSearchSource[];
 }) {
   const { open } = useSourcesPanelActions();
+  const messageId = useAuiState((s) => s.message.id);
   const content = useAuiState((s) => s.message.content) as readonly {
     type?: string;
     text?: unknown;
@@ -243,6 +244,10 @@ function ToolFallbackSearchContent({
     searchType: item.searchType,
     sourceMetadata: item.sourceMetadata,
     sourceReference: item.sourceReference,
+    fileRef: item.fileRef,
+    imageRef: item.imageRef,
+    legacyImageRef: item.legacyImageRef,
+    sourceLocation: item.sourceLocation,
   }));
   const numberedSources = withCitationDisplayIndices(
     panelSources,
@@ -268,7 +273,7 @@ function ToolFallbackSearchContent({
                 className="inline-flex"
                 onClick={() =>
                   open({
-                    messageId: "tool-search",
+                    messageId,
                     groupId: `tool-search-${index}`,
                     sources: numberedSources,
                     images: [],

@@ -1,0 +1,43 @@
+schema_version: '1.0'
+change:
+  change_id: NB-CHAT-SSE-BATCH-20261216
+  change_type: bugfix
+  bug_id: NB-CHAT-SSE-BATCH-20261216
+  title: Drain ready northbound SSE events in bounded writes
+  description: Reduce per-event task scheduling and socket writes for queued public output.
+  observed_behavior: Under concurrent Python computation, already published answers
+    wait behind hundreds of individual SSE writes for preceding thought events.
+  expected_behavior: Combine only available complete public events without waiting
+    for a batch to fill. Preserve event bytes, order, cursor replay, idle comments
+    and subscription cleanup.
+  escaped_stage: unknown
+  coverage_gap:
+    type: missing_boundary
+    description: Existing heartbeat tests use one event after silence. They do not
+      detect a separate response write for every buffered event.
+  feature_contract_changed: false
+  affected_features:
+    existing: [F-146]
+    added: []
+    modified: []
+    retired: []
+  affected_cases:
+    existing: [NB-CHAT-HEARTBEAT-D3-001]
+    added: []
+    modified: []
+    retired: []
+  traditional_ut:
+    decision: add
+    behaviors:
+    - Ready streams use bounded writes without splitting cursor groups or delaying sparse events.
+    - First answers, failures, termination and cancellation preserve published bytes and release the reader.
+    reason: Unit tests observe write boundaries, which HTTP intermediaries may change.
+      Reuse the Gateway and Runtime D3 for incremental delivery, replay and disconnect.
+    test_selectors:
+    - test/backend/services/test_northbound_sse_batches.py
+    - test/backend/services/test_northbound_heartbeat.py
+  notes: >-
+    F-146-RULE-04, northbound domain. Baseline is the public SSE section of
+    nexent-doc/docs/Developing/four-service-runtime-decoupling/changes/management-agentos-service-boundaries/design.md
+    and the Runtime routing change runtime-direct-agent-routes. The existing D3
+    owns its loopback listeners and gated source. No shared fixtures are needed.

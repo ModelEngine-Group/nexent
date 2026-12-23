@@ -589,13 +589,14 @@ export const conversationService = {
   },
 
   // Stop conversation agent
-  async stop(runId: string | number, generation?: string) {
+  async stop(runId: string | number, generation?: string, signal?: AbortSignal) {
     const url = API_ENDPOINTS.agent.stop(runId);
     const response = await fetch(
       generation ? `${url}?generation=${encodeURIComponent(generation)}` : url,
       {
         method: "GET",
         headers: getAuthHeaders(),
+        signal,
       }
     );
 
@@ -1370,16 +1371,20 @@ export const conversationService = {
     }
   },
 
-  async getFirstSubmission(id: string): Promise<{
+  async getFirstSubmission(id: string, signal?: AbortSignal): Promise<{
     conversation_id: number;
     run_id: string;
     status: "queued" | "admitted" | "failed" | "stopped";
+    /** A stopped or failed first turn saved model and knowledge choices before admission. */
+    configuration_saved?: boolean;
+    error_code?: string;
     title?: string | null;
   } | null> {
     try {
       const response = await fetch(API_ENDPOINTS.agent.firstSubmission, {
         headers: { ...getAuthHeaders(), "Idempotency-Key": id },
         cache: "no-store",
+        signal: signal ?? AbortSignal.timeout(5_000),
       });
       if (!response.ok) return null;
       return await response.json();
@@ -1445,7 +1450,7 @@ export const conversationService = {
     onRunId?: (id: string) => void,
     onWorkbenchConfigVersion?: (version: number) => void,
     onUserMessage?: (id: number, index: number) => void,
-    prepareFirstSubmission?: (body: string) => string
+    prepareSubmission?: (body: string) => string
   ): Promise<
     ReadableStreamDefaultReader<Uint8Array> | { type: "json"; data: unknown }
   > {
@@ -1561,7 +1566,7 @@ export const conversationService = {
       }
 
       const body = JSON.stringify(requestParams);
-      const submissionId = prepareFirstSubmission?.(body);
+      const submissionId = prepareSubmission?.(body);
       const response = await fetch(url, {
         method: "POST",
         headers: {

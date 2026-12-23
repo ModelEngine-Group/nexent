@@ -7,11 +7,11 @@ import json
 import pytest
 from starlette.responses import StreamingResponse
 
-from contracts.agent import NL2AgentRunRequest
-from contracts.agentos import PreparedAgentCreatorRun
-from infrastructure.agentos_identity import ServicePrincipal
-from management.services.agent import creator_run
-from management.services.agent.nl2agent import Nl2AgentDraftSaveError
+from contracts.agent.requests import NL2AgentRunRequest
+from agentos.protocol import PreparedAgentCreatorRun
+from agentos.identity import ServicePrincipal
+from management.services.agent.creator import run as creator_run
+from tools.nl2agent.draft.validation import Nl2AgentDraftSaveError
 
 _ACTOR = ServicePrincipal("owner", "tenant")
 _PAYLOAD = PreparedAgentCreatorRun.model_validate({

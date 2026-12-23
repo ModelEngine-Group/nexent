@@ -8,7 +8,7 @@ from unittest.mock import Mock
 
 import pytest
 
-from management.services.agent import core_policy
+from management.services.agent.preparation import core_policy
 from nexent.core.agents.contracts.adapter import UnsupportedAgentCoreConfig
 from nexent.core.agents.contracts.config import AgentConfig, AgentVerificationConfig, GuardrailConfig
 from nexent.core.agents.cores.jiuwen.adapter import JiuwenAdapter
@@ -74,8 +74,8 @@ def test_jiuwen_rejects_artifact_tools_before_model_acquisition():
 @pytest.mark.parametrize("core", ["smolagents", "jiuwen"])
 @pytest.mark.parametrize("language", ["zh", "en"])
 def test_creator_configs_follow_global_policy_and_target_prompt_contract(monkeypatch, core, language):
-    from runtime.agentos import agent_creator_config as creation
-    from runtime.agentos import prepared_skill_creator
+    from runtime.agentos.creator import config as creation
+    from runtime.agentos.prepared import skill_creator as prepared_skill_creator
     from nexent.core.agents.cores.nl2agent_prompt import nl2agent_protocol
     monkeypatch.setattr(creation, "NEXENT_AGENT_CORE", core)
     monkeypatch.setattr(prepared_skill_creator, "NEXENT_AGENT_CORE", core)
@@ -93,12 +93,14 @@ def test_creator_configs_follow_global_policy_and_target_prompt_contract(monkeyp
         native = adapter._compile_context()
         assert adapter._nl2agent_native
         assert all(marker not in native for marker in ("<code>", "<final_answer>", "print(", "nexent_execute_python"))
+        assert "upload_to_s3" not in native and "reference_mark" not in native
         assert '"fields": {"name": "research_assistant"}' in native
         assert '"required": true' in native
         adapter.text_protocol = True
         text = adapter._compile_context()
         assert not adapter._nl2agent_native
         assert "<code>" in text and "print(saved)" in text and "<final_answer>" not in text
+        assert "upload_to_s3" not in text and "reference_mark" not in text
     else:
         text = nl2agent_protocol(config.context_items, language, "smolagents").content["text"]
         assert "<code>" in text and "print(saved)" in text and "<final_answer>" in text

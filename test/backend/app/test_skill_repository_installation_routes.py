@@ -10,7 +10,7 @@ from contracts.errors.exceptions import (
 )
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from management.api.skill import skill_repository as api
+from management.api.skill import repository as api
 
 
 @pytest.fixture

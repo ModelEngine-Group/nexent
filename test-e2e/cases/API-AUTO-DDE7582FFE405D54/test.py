@@ -25,8 +25,8 @@ async def test_name_fallback_http_contract(monkeypatch):
     from fastapi import FastAPI
     with patch('nexent.storage.storage_client_factory.create_storage_client_from_config', return_value=MagicMock()), \
             patch('nexent.storage.minio_config.MinIOStorageConfig.validate', lambda self: None):
-        from management.api.agent import agent as agent_app
-        from management.services.agent import service
+        from management.api.agent import configuration as agent_app
+        from management.services.agent import configuration as service
     app = FastAPI()
     app.include_router(agent_app.agent_config_router)
     agents = [{'agent_id': 1, 'name': 'occupied', 'display_name': 'Occupied'},

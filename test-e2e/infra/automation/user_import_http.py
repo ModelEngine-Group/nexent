@@ -19,8 +19,8 @@ def import_client(user_admin, monkeypatch):
     from contracts.constants.constants import TENANT_ID
     from infrastructure.rdb.client import get_db_session
     from infrastructure.rdb.tenant_config_record import TenantConfig
-    from management.db.identity.models import TenantGroupInfo, TenantGroupUser
-    from management.services.permission.identity import user_import
+    from infrastructure.rdb.account_record import TenantGroupInfo, TenantGroupUser
+    from management.services.identity import user_import
 
     cache = user_import.ImportCache()
     monkeypatch.setattr(user_import, "_CACHE", cache)
@@ -43,7 +43,7 @@ def import_client(user_admin, monkeypatch):
 
 
 def workbook(rows):
-    from management.services.permission.identity.user_import_workbook import INPUT_HEADERS, write_workbook
+    from management.services.identity.user_import_workbook import INPUT_HEADERS, write_workbook
 
     return write_workbook(INPUT_HEADERS, rows)
 

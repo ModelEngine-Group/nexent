@@ -52,7 +52,7 @@ def test_msrf_d1_002(monkeypatch):
         assert annotation == expected["returns"], expected["name"]
 
     contracts = _load_pure(
-        monkeypatch, ROOT / "backend/contracts/model.py", "msrf_contracts"
+        monkeypatch, ROOT / "backend/contracts/model/requests.py", "msrf_contracts"
     )
     assert contracts.ModelDescriptor().display_name == ""
     assert contracts.ModelDescriptor().is_multimodal is False

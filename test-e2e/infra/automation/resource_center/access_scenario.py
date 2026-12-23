@@ -8,7 +8,7 @@ import uuid
 from sqlalchemy import delete
 
 from management.db.models import UserTenant, RolePermission
-from management.db.repository_reviews import REVIEW_MODELS
+from management.db.repository.reviews import REVIEW_MODELS
 
 
 def access_contract(fixture):

@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """
 Skills Directory Migration Script for v2.2.0 upgrade.
 
@@ -39,7 +40,7 @@ logging.basicConfig(
 logger = logging.getLogger(__name__)
 
 # Constants
-CONTAINER_NAME = "nexent-config"
+CONTAINER_NAME = "nexent-management"
 DEFAULT_TENANT_ID = "tenant_id"
 
 
@@ -115,7 +116,7 @@ def get_host_env_candidates():
 
 
 def check_container_running():
-    """Check if nexent-config container is running."""
+    """Check if nexent-management container is running."""
     try:
         result = subprocess.run(
             ['docker', 'ps', '--format', '{{.Names}}'],
@@ -581,7 +582,7 @@ def main():
     logger.info("\n[Step 2/6] Checking container status...")
     container_running = check_container_running()
     if not container_running:
-        logger.error("nexent-config container is not running")
+        logger.error("nexent-management container is not running")
         sys.exit(1)
 
     # Step 3: Test PostgreSQL connection and get tenant_id from container

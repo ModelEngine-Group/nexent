@@ -8,13 +8,13 @@ from unittest.mock import Mock
 
 import pytest
 
-from contracts.agentos import EvaluationSkillTool
+from agentos.protocol import EvaluationSkillTool
 from contracts.constants.constants import ASSET_OWNER_TENANT_ID
 from contracts.errors.exceptions import WorkbenchError
-from infrastructure.agentos_identity import ServicePrincipal
-from infrastructure.resource_denylist import ToolDenylist
+from agentos.identity import ServicePrincipal
+from permission.authorization.tool_access import ToolDenylist
 from management.services.agent import workbench
-from runtime.agentos import prepared_skills
+from runtime.agentos.prepared import skills as prepared_skills
 
 
 DEFAULT_NAMES = ("pdf", "docx", "xlsx", "pptx", "canvas-design", "analyze-image")
@@ -70,6 +70,17 @@ def test_explicit_skill_replaces_same_name_default_as_one_resource(catalog, name
     assert rows == before
 
 
+def test_removing_explicit_mount_restores_published_configuration(catalog):
+    result = resolve(defaults=({"skill_id": 1, "config_values": {"region": "published"}},))
+    assert [(s.skill_id, s.tool_ids, s.config_values) for s in result] == [(1, (10,), {"region": "published"})]
+
+
+def test_same_identity_preserves_existing_configuration_precedence(catalog):
+    result = resolve(({"skill_id": 1, "config_values": {"region": "runtime"}},),
+                     ({"skill_id": 1, "config_values": {"region": "published"}}, {"skill_id": 1}))
+    assert len(result) == 1 and result[0].config_values == {"region": "runtime"}
+
+
 @pytest.mark.parametrize("explicit", [True, False])
 def test_same_priority_same_name_is_rejected_before_capture(catalog, explicit):
     _, capture, _, tools = catalog
@@ -109,6 +120,13 @@ def test_different_skills_cannot_introduce_same_name_tools_with_different_ids(ca
     catalog[0][2]["name"] = "other-skill"
     with pytest.raises(WorkbenchError, match="RUNTIME_SKILL_TOOL_CONFLICT"):
         resolve(({"skill_id": 2},))
+
+
+def test_different_skills_can_share_the_same_tool_identity(catalog):
+    catalog[0][2].update(name="other-skill", tool_ids=[10], config_values={"region": "default"})
+    result = resolve(({"skill_id": 2},))
+    assert [s.skill_id for s in result] == [1, 2]
+    catalog[3].assert_called_once_with([10])
 
 
 @pytest.mark.parametrize("blocked", [None, "source", "skill", "tool"])
@@ -163,7 +181,7 @@ def test_snapshot_duplicate_names_fail_before_any_file_write(tmp_path, mocker):
     (True, False, (20,)), (False, True, (21,)), (True, True, (20, 21)),
 ])
 def test_management_email_mount_checks_selected_tool_policy(catalog, monkeypatch, receive, send, allowed):
-    from infrastructure.resource_denylist import ToolDenylist
+    from permission.authorization.tool_access import ToolDenylist
 
     rows, _, definitions, _ = catalog
     rows[2].update(name="email-utils", source="official",
@@ -182,7 +200,7 @@ def test_management_email_mount_checks_selected_tool_policy(catalog, monkeypatch
 
 
 def test_verified_renamed_install_replaces_legacy_official_default(catalog, monkeypatch):
-    from infrastructure.resource_denylist import ToolDenylist
+    from permission.authorization.tool_access import ToolDenylist
 
     rows, capture, definitions, _ = catalog
     rows[1]["source"] = "official"

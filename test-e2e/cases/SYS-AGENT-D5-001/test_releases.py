@@ -19,6 +19,7 @@ from shared.merged_migrations import merged_migration_sql
 from shared.postgres import apply_product_postgres_env, postgres_url
 
 apply_product_postgres_env()
+from infrastructure.rdb import agent_snapshot_records
 
 # Object storage and optional archive installation are outside this proof boundary.
 with (
@@ -30,18 +31,20 @@ with (
 ):
     from contracts.constants.constants import ASSET_OWNER_TENANT_ID
     from contracts.errors.exceptions import WorkbenchAgentError
-    from management.db.agent.models import AgentInfo, AgentVersion, AgentRelation
+    from infrastructure.rdb.agent_record import AgentInfo, AgentVersion, AgentRelation
     from management.db.agent import repository
     from management.db.conversation import repository as history_db
-    from management.db.conversation.models import (
-        ConversationRecord, ConversationMessage, ConversationMessageUnit,
-        ConversationSourceSearch, ConversationSourceImage,
+    from infrastructure.rdb.conversation_record import (
+        ConversationRecord,
+        ConversationMessage,
+        ConversationMessageUnit,
     )
-    from management.db.tool.models import ToolInstance, ToolInfo
-    from management.db.skill.models import SkillInstance, SkillInfo, SkillToolRelation
-    from management.services.agent import system as provider_module
-    from management.services.agent import system_release as release_module
-    from management.services.agent import system_initialize as initialize_module
+    from infrastructure.rdb.conversation_source import ConversationSourceSearch, ConversationSourceImage
+    from infrastructure.rdb.mcp_execution_records import ToolInstance, ToolInfo
+    from infrastructure.rdb.skill_execution_records import SkillInstance, SkillInfo, SkillToolRelation
+    from management.services.agent.system import provider as provider_module
+    from management.services.agent.system import release as release_module
+    from management.services.agent.system import initialize as initialize_module
     from management.db.skill import repository as skill_db
     from management.db.tool import repository as tool_db
     from infrastructure.rdb.trajectory.models import TrajectoryExecution, TrajectoryStatistics
@@ -80,6 +83,7 @@ def release_database(monkeypatch):
     monkeypatch.setattr(tool_db, "get_db_session", transaction)
     monkeypatch.setattr(skill_db, "get_db_session", transaction)
     monkeypatch.setattr(repository, "get_db_session", transaction)
+    monkeypatch.setattr(agent_snapshot_records, "get_db_session", transaction)
     monkeypatch.setattr(history_db, "get_db_session", transaction)
     monkeypatch.setattr(trajectory_db, "get_db_session", transaction)
     with engine.begin() as connection:
@@ -274,7 +278,7 @@ def test_workbench_rollback_uses_saved_bindings(release_database, monkeypatch):
     assert tool_db.search_tools_for_sub_agent(ref.agent_id, "tenant-b", ref.version_no)[0]["tool_id"] == 1
     assert skill_db.search_skills_for_agent(ref.agent_id, "tenant-b", ref.version_no)[0]["skill_id"] == 1
     assert not tool_db.search_tools_for_sub_agent(ref.agent_id, "tenant-b", 2)
-    snapshot = repository.search_agent_info_by_agent_id(ref.agent_id, "tenant-b", ref.version_no)
+    snapshot = agent_snapshot_records.search_agent_info_by_agent_id(ref.agent_id, "tenant-b", ref.version_no)
     old_snapshot = next(row for row in original[AgentInfo.__tablename__] if row["version_no"] == 1)
     assert snapshot["prompt"] == old_snapshot["prompt"]
     # Repeating the current product release preserves an explicitly selected pointer.
@@ -502,11 +506,10 @@ def test_creator_history_migration_preserves_targets(release_database):
 def test_standalone_creator_history_does_not_persist_workbench_config(release_database, monkeypatch):
     from management.services.conversation import creation_history
     from management.db.conversation import pins
-    from management.db.identity import conversation_agent_history_db as groups
+    from infrastructure.rdb import conversation_agent_history as groups
 
     engine = release_database
     monkeypatch.setattr(history_db, "_enforce_user_conversation_limit", lambda *args, **kwargs: None)
-    monkeypatch.setattr(history_db, "_enforce_conversation_turn_limit", lambda *args, **kwargs: None)
     monkeypatch.setattr(pins, "get_db_session", history_db.get_db_session)
     monkeypatch.setattr(groups, "get_db_session", history_db.get_db_session)
     identities = initialize_installation(engine)
@@ -648,7 +651,7 @@ def test_history_sql_requires_seeded_creator_ids(release_database, missing_key):
 
 @pytest.mark.parametrize("kind", ["agent", "skill"])
 def test_creator_history_page_filters_executor_target_and_owner(release_database, kind):
-    from management.services.conversation.creator_histories import list_creator_histories
+    from management.services.conversation.creator.histories import list_creator_histories
 
     engine = release_database
     identities = initialize_installation(engine)

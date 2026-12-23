@@ -10,10 +10,10 @@ export EVENT_LOG
 
 mock_account_command() {
   if [ -n "${NEXENT_NATIVE_PATH_PROBE:-}" ]; then
-    "$NEXENT_NATIVE_PATH_PROBE" -c 'import sys; args = sys.argv[1:]; i = args.index("python"); assert args[i:i+4] == ["python", "-m", "management.cli.account", "bootstrap-su"], args' "$@" || return 12
+    "$NEXENT_NATIVE_PATH_PROBE" -c 'import sys; args = sys.argv[1:]; i = args.index("python"); assert args[i:i+4] == ["python", "-m", "deploy.common.bootstrap.account", "bootstrap-su"], args' "$@" || return 12
   fi
   case "$*" in
-    *"python -m management.cli.account bootstrap-su"*) ;;
+    *"python -m deploy.common.bootstrap.account bootstrap-su"*) ;;
     *) echo "Unexpected bootstrap command" >&2; return 9 ;;
   esac
   case "$*" in

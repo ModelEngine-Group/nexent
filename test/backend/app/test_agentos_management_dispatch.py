@@ -8,13 +8,15 @@ import pytest
 from fastapi import FastAPI, HTTPException
 from starlette.responses import StreamingResponse
 
-from contracts.agentos import AgentOperation, AgentRunReference
+from agentos.protocol import AgentOperation, AgentRunReference
 from contracts.constants import environment
-from infrastructure.agentos_identity import ServicePrincipal, sign_call
+from agentos.identity import ServicePrincipal
+from permission.identity.agentos import sign_call
 from infrastructure.rdb.agent_admission import AdmissionClaim
-from backend.http.server import conversation_submission
-from management.services.agent import prepared_turn, runtime_client
-from runtime.agentos import prepared_run
+from web.server import conversation_submission
+from management.services.agent.prepared import turn as prepared_turn
+from management.services.agent.runtime import client as runtime_client
+from runtime.agentos.prepared import run as prepared_run
 from runtime.agentos.middleware import AgentOSMiddleware
 from test.backend.app.test_agentos_prepared_run import payload
 from test.backend.app.test_agentos_raw_handoff import public_client
@@ -25,7 +27,7 @@ ACTOR = ServicePrincipal("actor", "tenant")
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("rejected", [False, True])
+@pytest.mark.parametrize("rejected", [False, True, "active"])
 async def test_public_claim_reaches_preparation_once_and_retains_id(public_client, mocker, rejected):
     client, _ = public_client
 
@@ -43,7 +45,9 @@ async def test_public_claim_reaches_preparation_once_and_retains_id(public_clien
     prepare = mocker.patch.object(prepared_turn, "start_turn", return_value=StreamingResponse(
         iter([b"data: done\n\n"]), headers={"conversation_id": "42"},
     ))
-    if rejected:
+    if rejected == "active":
+        prepare.side_effect = prepared_turn.active_turn_conflict()
+    elif rejected:
         prepare.side_effect = HTTPException(
             status_code=422, detail={"code": "AGENTOS_RESOURCE_UNSUPPORTED"}, headers={"Retry-After": "7"},
         )
@@ -53,11 +57,17 @@ async def test_public_claim_reaches_preparation_once_and_retains_id(public_clien
     first = await client.post("/api/agent/run", json=request, headers=headers)
     retry = await client.post("/api/agent/run", json=request, headers=headers)
 
-    assert first.status_code == (422 if rejected else 200)
-    if rejected:
+    if rejected == "active":
+        assert first.status_code == 409
+        assert first.json() == {"message": {"code": "AGENTOS_RUN_ALREADY_ACTIVE"}}
+        assert first.headers["X-Stream-Status"] == "conflict"
+        assert first.headers["Cache-Control"] == "no-store"
+    elif rejected:
+        assert first.status_code == 422
         assert first.json() == {"message": {"code": "AGENTOS_RESOURCE_UNSUPPORTED"}}
         assert first.headers["Retry-After"] == "7"
     else:
+        assert first.status_code == 200
         assert first.content == b"data: done\n\n"
     assert first.headers["X-AgentOS-Run-ID"] == retry.headers["X-AgentOS-Run-ID"] == RUN_ID
     assert retry.status_code == 202 and retry.json()["status"] == "pending"

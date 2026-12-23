@@ -29,13 +29,13 @@ from nexent.core.utils.observer import MessageObserver, ProcessType
 from nexent.monitor import AgentRunMetadata, MonitoringConfig, agent_monitoring_context, get_monitoring_manager
 from nexent.monitor.facts import emit_fact, get_fact_sink, set_fact_sink
 from nexent.monitor.local_content import local_capture_enabled
-from infrastructure.monitoring import runtime as collector
-from infrastructure.monitoring import store as batch_store
-from ops.monitoring import runtime
-from ops.monitoring.contracts import stable_key
-from ops.monitoring.search import DAILY, DAILY_FIELDS, FACTS, filters, install_templates, mapping
-from ops.monitoring.service import Monitoring
-from ops.monitoring.store import BATCH, DAY
+from web.server.monitoring import producer as collector
+from infrastructure.rdb import monitoring_store as batch_store
+from ops.services.monitoring import lifespan as runtime
+from ops.contracts.monitoring import stable_key
+from ops.db.monitoring.index import DAILY, DAILY_FIELDS, FACTS, filters, install_templates, mapping
+from ops.services.monitoring.aggregation import Monitoring
+from ops.db.monitoring.control import BATCH, DAY
 
 
 pytestmark = [pytest.mark.case_id("OPS-AGENT-FACTS-D3-001"), pytest.mark.stage("D3")]
@@ -167,9 +167,9 @@ def isolated_monitoring(monkeypatch):
     store = runtime.control_store()
     catalog_tables = []
     from infrastructure.rdb import agent_monitoring
-    from management.db.agent.models import AgentInfo
-    from management.db.model.models import ModelRecord
-    from ops.monitoring import query
+    from infrastructure.rdb.agent_record import AgentInfo
+    from infrastructure.rdb.model_record import ModelRecord
+    from ops.services.monitoring import query
 
     try:
         store.verify_schema()
@@ -397,9 +397,10 @@ def model_peer(request):
 
 
 def _resume_app(info, tenant, channel, threads, monkeypatch):
-    from contracts.agentos import BODY_KEY, PRINCIPAL_KEY
+    from agentos.protocol import BODY_KEY, PRINCIPAL_KEY
     from nexent.core.concurrency import ManagedTaskSpec
-    from runtime.agentos import legacy_resume, resume
+    from runtime.agentos.conversation import legacy_replay as legacy_resume
+    from runtime.agentos.lifecycle import commands as resume
 
     monkeypatch.setattr(legacy_resume, "read_legacy_resume_state", lambda *_: (False, ("streaming", None)))
     monkeypatch.setattr(legacy_resume, "agent_run_manager", SimpleNamespace(get_agent_run_info=lambda *_: info))
@@ -424,14 +425,14 @@ def _resume_app(info, tenant, channel, threads, monkeypatch):
 
 
 async def _verify_ops_query(service, tenant, day, duration_ms, monkeypatch, ttft_ms):
-    from management.services.permission.identity import session as auth
+    from permission.authentication import session as auth
     from contracts.constants import environment
 
     monkeypatch.setattr(environment, "TRAJECTORY_READ_ENABLED", False)
     monkeypatch.setattr(environment, "MONITORING_PROVIDER", "otlp")
     from ops.api import application
-    from management.db.agent.models import AgentInfo
-    from permissions import rbac
+    from infrastructure.rdb.agent_record import AgentInfo
+    from permission.authorization import rbac
 
     other = f"{tenant}-other"
     previous = day - timedelta(days=1)
@@ -581,8 +582,8 @@ async def _verify_agent_views(client, service, selection, tenant, other, previou
 async def test_real_root_agent_capture_survives_sse_reconnect(
     isolated_monitoring, model_peer, monkeypatch, record_property, first_answer_clock,
 ):
-    from contracts.agentos import AgentOperation
-    from infrastructure.agent_stream_channels import StreamingChannel, runtime_state_service
+    from agentos.protocol import AgentOperation
+    from web.server.stream_channels import StreamingChannel, runtime_state_service
 
     service, tenant = isolated_monitoring
     base, requests, release = model_peer
@@ -743,9 +744,9 @@ def _mixed_result_events(tenant):
 @pytest.mark.asyncio
 async def test_mixed_agent_results_merge_across_days_and_replay(isolated_monitoring, monkeypatch, record_property):
     from contracts.constants import environment
-    from management.services.permission.identity import session as auth
-    from management.db.agent.models import AgentInfo
-    from permissions import rbac
+    from permission.authentication import session as auth
+    from infrastructure.rdb.agent_record import AgentInfo
+    from permission.authorization import rbac
 
     service, tenant = isolated_monitoring
     legacy = {"tenant_id": tenant, "fact_kind": "agent", "agent_id": 99, "statistic_date": "2026-11-01",
@@ -847,9 +848,9 @@ async def test_real_parent_and_child_facts_publish_and_replay(
     isolated_monitoring, model_peer, monkeypatch, record_property, request, first_answer_clock, tmp_path,
 ):
     from contracts.constants import environment
-    from management.services.permission.identity import session as auth
-    from management.db.agent.models import AgentInfo
-    from permissions import rbac
+    from permission.authentication import session as auth
+    from infrastructure.rdb.agent_record import AgentInfo
+    from permission.authorization import rbac
 
     service, tenant = isolated_monitoring
     token_run = request.node.callspec.params["model_peer"] == "tokens"
@@ -1202,16 +1203,16 @@ async def test_complete_main_timing_matches_raw_trajectory_and_published_queries
     isolated_monitoring, model_peer, monkeypatch, tmp_path, record_property, request,
 ):
     """Exercise the real worker, OTLP file writer, ES publication and authorized HTTP reads."""
-    from infrastructure.trace.trajectory_processor import LocalTrajectoryProcessor
-    from infrastructure.trace.trajectory_store import TrajectoryFileStore
-    from management.services.permission.identity import session as auth
+    from nexent.monitor.trajectory.processor import LocalTrajectoryProcessor
+    from nexent.monitor.trajectory.store import TrajectoryFileStore
+    from permission.authentication import session as auth
     from nexent.core.concurrency import ManagedThreadSpec
     from nexent.monitor import get_agent_monitoring_context
     from nexent.monitor import phase_capture
     from nexent.monitor.run_timing import RunTiming
     from opentelemetry.sdk.trace import TracerProvider
     from opentelemetry.sdk.trace.sampling import ALWAYS_ON
-    from permissions import rbac
+    from permission.authorization import rbac
 
     service, tenant = isolated_monitoring
     base, requests, release = model_peer
@@ -1390,9 +1391,9 @@ async def test_complete_main_timing_matches_raw_trajectory_and_published_queries
 async def test_agent_list_sorts_filtered_published_resource_totals(isolated_monitoring, monkeypatch, record_property):
     """Order actual multi-day publications through the authorized HTTP list before paging."""
     from contracts.constants import environment
-    from management.db.agent.models import AgentInfo
-    from management.services.permission.identity import session as auth
-    from permissions import rbac
+    from infrastructure.rdb.agent_record import AgentInfo
+    from permission.authentication import session as auth
+    from permission.authorization import rbac
 
     service, tenant = isolated_monitoring
     peer = tenant + "-other"
@@ -1592,10 +1593,10 @@ async def test_actual_jiuwen_agent_monitoring_pipeline(
     """Keep Jiuwen Runner, model service and the monitoring pipeline real."""
     import importlib.metadata
     from shared.jiuwen_peer import model_config, provider
-    from management.services.permission.identity import session as auth
+    from permission.authentication import session as auth
     from nexent.core.agents.factory import AgentCoreFactory
     from nexent.core.agents.cores.jiuwen.adapter import JiuwenAdapter
-    from permissions import rbac
+    from permission.authorization import rbac
 
     assert importlib.metadata.version("openjiuwen") == "0.1.19"
     service, tenant = isolated_monitoring
@@ -1729,7 +1730,7 @@ async def test_actual_jiuwen_agent_monitoring_pipeline(
                                ("duration_ms", "ttft_ms", "outcome", "agent_run_id", "parent_run_id"))
                 service.publish(tenant, "agent")
                 day = datetime.fromisoformat(root["execution_started_at"]).date()
-                from management.db.agent.models import AgentInfo
+                from infrastructure.rdb.agent_record import AgentInfo
 
                 with service.store.engine.begin() as connection:
                     for number, outlet in ((21, 7), (22, 8)):
@@ -1796,8 +1797,8 @@ async def test_actual_jiuwen_agent_monitoring_pipeline(
 
 def _child_trajectory(threads, manager, monkeypatch, directory, *, enabled):
     """Own real local OTLP capture and verify each child against its exact frozen clock."""
-    from infrastructure.trace.trajectory_processor import LocalTrajectoryProcessor
-    from infrastructure.trace.trajectory_store import TrajectoryFileStore
+    from nexent.monitor.trajectory.processor import LocalTrajectoryProcessor
+    from nexent.monitor.trajectory.store import TrajectoryFileStore
     from nexent.core.concurrency import ManagedThreadSpec
     from nexent.monitor import get_agent_monitoring_context
     from nexent.monitor.run_timing import RunTiming
@@ -1877,12 +1878,12 @@ async def test_child_complete_timing_outcomes_publish_and_replay(
 ):
     """Run an actual child Core under an owning parent trace and persist its terminal result."""
     from contextlib import contextmanager
-    from management.services.permission.identity import session as auth
+    from permission.authentication import session as auth
     from nexent.core.agents.orchestration.children import child_run_info, invoke_child
     from nexent.core.agents.resources.subagents import SubAgentDefinition, SubAgentToolWrapper
     from nexent.core.concurrency import ManagedTaskSpec, RunCancellationScope
     from nexent.monitor.run_timing import RunTiming
-    from permissions import rbac
+    from permission.authorization import rbac
 
     service, tenant = isolated_monitoring
     base, requests, release = model_peer

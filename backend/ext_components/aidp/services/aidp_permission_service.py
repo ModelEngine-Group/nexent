@@ -33,7 +33,7 @@ from typing import Any, Iterable, Sequence
 
 from contracts.constants.constants import CAN_EDIT_ALL_USER_ROLES
 from infrastructure.rdb import account_access
-from contracts.roles import has_any_role
+from contracts.access.roles import has_any_role
 from ext_components.aidp.consts.aidp_exceptions import (
     AidpGroupValidationError,
     AidpKbConflictError,

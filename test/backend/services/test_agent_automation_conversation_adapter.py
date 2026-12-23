@@ -3,7 +3,7 @@ import json
 
 import pytest
 
-from management.db.conversation.prepared_turn import PreparedTurnConflict, SavedUserTurn
+from infrastructure.rdb.conversation_admission_state import PreparedTurnConflict, SavedUserTurn
 
 from management.services.automation import conversation as adapter_module
 from management.services.automation.conversation import AutomationConversationAdapter

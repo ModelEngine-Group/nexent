@@ -6,14 +6,14 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
-from fastapi import HTTPException
+from agentos.errors import ConversationRunError
 from starlette.responses import Response
 
-from contracts.agent import AgentRequest
-from contracts.agentos import AgentRunReference, CompatibilityConversationRun
-from contracts.conversation import MessageSource
-from management.db.conversation.prepared_turn import PreparedTurn, SavedUserTurn
-from management.services.agent import prepared_turn as service
+from contracts.agent.requests import AgentRequest
+from agentos.protocol import AgentRunReference, CompatibilityConversationRun
+from contracts.conversation.messages import MessageSource
+from infrastructure.rdb.conversation_admission_state import PreparedTurn, SavedUserTurn
+from management.services.agent.prepared import turn as service
 
 
 @pytest.mark.asyncio
@@ -46,7 +46,7 @@ async def test_saved_source_pins_history_and_staging_before_any_runtime_start(mo
         find_active_run=AsyncMock(return_value=None), start_prepared_run=AsyncMock(return_value=reference),
     )
     if changed_before_stage:
-        with pytest.raises(HTTPException) as rejected:
+        with pytest.raises(ConversationRunError) as rejected:
             await service.start_turn(payload, request, "actor", "tenant", client, saved_user=source)
         assert rejected.value.status_code == 409
         confirm.assert_not_called()

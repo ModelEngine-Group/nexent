@@ -7,8 +7,8 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
-from contracts.agent import AgentRequest
-from management.services.agent import context
+from contracts.agent.requests import AgentRequest
+from management.services.agent.preparation import context
 
 
 @pytest.fixture
@@ -104,7 +104,7 @@ def test_context_uses_server_receipt_only_for_local_capture(
     )
     monkeypatch.setitem(
         sys.modules,
-        "infrastructure.trace.bootstrap",
+        "web.server.monitoring.bootstrap",
         SimpleNamespace(monitoring_manager=manager),
     )
     monkeypatch.setitem(
@@ -120,7 +120,7 @@ def test_context_uses_server_receipt_only_for_local_capture(
     )
     monkeypatch.setitem(
         sys.modules,
-        "management.services.monitor.identity",
+        "management.services.monitoring.identity",
         SimpleNamespace(
             resolve_monitoring_user_email=Mock(return_value="owner@example.test"),
         ),

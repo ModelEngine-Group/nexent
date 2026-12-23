@@ -66,6 +66,7 @@ class ProcessType(Enum):
     TOKEN_COUNT = "token_count"  # record the number of tokens used in each step
     HISTORY_SUMMARY = "history_summary"  # newly-created context compression checkpoint
 
+    AIDP_TRACE_GRAPH = "aidp_trace_graph"
     SEARCH_CONTENT = "search_content"  # search content in tool
     PICTURE_WEB = "picture_web"  # record the image after联网搜索
 
@@ -313,6 +314,7 @@ class MessageObserver:
             ProcessType.ERROR: default_transformer,
             ProcessType.WARNING: default_transformer,
             ProcessType.OTHER: default_transformer,
+            ProcessType.AIDP_TRACE_GRAPH: default_transformer,
             ProcessType.SEARCH_CONTENT: default_transformer,
             ProcessType.TOKEN_COUNT: TokenCountTransformer(),
             ProcessType.HISTORY_SUMMARY: default_transformer,

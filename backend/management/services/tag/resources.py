@@ -17,8 +17,8 @@ from typing import Any, Protocol, TypeVar
 
 from contracts.constants.constants import PERMISSION_EDIT, PERMISSION_READ
 from contracts.constants.environment import AIDP_API_KEY, AIDP_SERVER_URL
-from contracts.roles import has_any_role
-from contracts.tag import (
+from contracts.access.roles import has_any_role
+from contracts.system.tag import (
     AuthenticatedCaller,
     CanonicalResourceIdentity,
     ResolvedTagResource,
@@ -44,7 +44,7 @@ from ext_components.aidp.services.aidp_permission_service import (
 )
 from ext_components.aidp.services.aidp_service import list_aidp_docs_impl
 from management.db.agent.catalog import get_agent_repository_by_id
-from management.db.agent.repository import search_agent_info_by_agent_id
+from infrastructure.rdb.agent_snapshot_records import search_agent_info_by_agent_id
 from management.db.knowledge_base.repository import get_knowledge_record
 from management.db.mcp.market import get_mcp_market_record_by_id
 from management.db.mcp.remote import get_mcp_record_by_id_and_tenant
@@ -53,9 +53,8 @@ from management.db.tool.repository import query_all_tools
 from management.services.knowledge_base.service import (
     ElasticSearchService as service,
 )
-from management.services.knowledge_base.service import get_vector_db_core
 from management.services.mcp.service import get_remote_mcp_server_list
-from management.services.permission.asset_owner import resolve_agent_list_permission
+from permission.authorization.agent_debug import resolve_agent_list_permission
 from management.services.tag.identity import (
     KNOWLEDGE_CONTENT_LIBRARY_CODE,
     LOCAL_DOCUMENT_PROVIDER,
@@ -160,17 +159,18 @@ async def _resolve_provider_document(
     knowledge_base_id: str,
     provider_document_id: str,
     tenant_id: str,
+    user_id: str,
 ) -> Mapping[str, Any] | None:
     """Prove a provider document exists before its canonical tag identity is used."""
 
     normalized_provider = provider.strip().lower()
     if normalized_provider == LOCAL_DOCUMENT_PROVIDER:
 
-        files = await _get_elasticsearch_service().list_files(
-            knowledge_base_id,
-            include_chunks=False,
-            vdb_core=get_vector_db_core(),
-        )
+        from management.services.knowledge_base.file.listing import list_knowledge_files
+
+        from agentos.identity import ServicePrincipal
+
+        files = await list_knowledge_files(knowledge_base_id, ServicePrincipal(user_id, tenant_id))
         for file_info in files.get("files", []):
             if str(file_info.get("path_or_url") or "") == provider_document_id:
                 return {
@@ -620,6 +620,7 @@ class DocumentTagResourceAdapter(_BaseAdapter):
                 knowledge_base_id=knowledge_base_id,
                 provider_document_id=provider_document_id,
                 tenant_id=caller.authenticated_tenant_id,
+                user_id=caller.user_id,
             )
         except (LookupError, PermissionError, ValueError):
             return ResolvedTagResource.not_found()

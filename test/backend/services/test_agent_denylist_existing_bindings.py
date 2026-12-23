@@ -4,10 +4,11 @@ from types import SimpleNamespace
 
 import pytest
 
-from contracts.authentication import AuthenticatedIdentity
+from contracts.access.authentication import AuthenticatedIdentity
 from contracts.errors.exceptions import ResourceBindingError
-from management.services.agent import service
-from management.services.configuration import resource_denylist as denylist
+from management.services.agent import configuration as service
+from permission.authorization.tool_access import ToolDenylist
+from permission.resources import denylist
 from management.services.skill import shared_tool
 
 
@@ -26,7 +27,7 @@ def save_context(mocker):
     ])
     mocker.patch.object(service.skill_db, "get_valid_skill_ids", return_value={1, 2})
     mocker.patch.object(service.skill_db, "query_skill_names_by_ids", return_value=[{"skill_id": 2, "name": "blocked"}])
-    read_policy = mocker.patch.object(denylist, "load_tool_denylist", return_value=denylist.ToolDenylist(
+    read_policy = mocker.patch.object(denylist, "load_tool_denylist", return_value=ToolDenylist(
         frozenset(), frozenset({"skill:2"}),
     ))
     request = SimpleNamespace(agent_id=7, example_questions=None, related_external_agent_ids=None,
@@ -43,7 +44,7 @@ async def test_blocked_new_skill_is_rejected_before_agent_or_existing_binding_wr
     if structured:
         request.skill_instances = [SimpleNamespace(skill_id=2, enabled=True, config_values={})]
     if scope == "global":
-        policy.return_value = denylist.ToolDenylist(frozenset(), frozenset(), frozenset({"skill:blocked"}))
+        policy.return_value = ToolDenylist(frozenset(), frozenset(), frozenset({"skill:blocked"}))
     with pytest.raises(ResourceBindingError, match="resource_blocked"):
         await service.update_agent_info_impl(request, AuthenticatedIdentity("review-user", "review-tenant"))
     update.assert_not_called()
@@ -54,7 +55,7 @@ async def test_blocked_new_skill_is_rejected_before_agent_or_existing_binding_wr
 @pytest.mark.parametrize("structured", [False, True])
 async def test_existing_blocked_skill_can_be_retained_and_configured(save_context, structured):
     request, update, write_skill, policy = save_context
-    policy.return_value = denylist.ToolDenylist(frozenset(), frozenset({"skill:1"}))
+    policy.return_value = ToolDenylist(frozenset(), frozenset({"skill:1"}))
     request.enabled_skill_ids = [1]
     if structured:
         request.skill_instances = [SimpleNamespace(skill_id=1, enabled=True, config_values={"query": "new value"})]

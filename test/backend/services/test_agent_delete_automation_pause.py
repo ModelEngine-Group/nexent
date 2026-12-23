@@ -7,23 +7,23 @@ from unittest.mock import patch
 
 import pytest
 
-from management.services.agent.management import delete_agent_impl
+from management.services.agent.catalog import delete_agent_impl
 
 
 def _enter_delete_patches(stack, **pause):
     """Stub every deletion collaborator; return the delete and pause mocks."""
-    stack.enter_context(patch("management.services.agent.management.is_system_agent", return_value=False))
+    stack.enter_context(patch("management.services.agent.catalog.is_system_agent", return_value=False))
     stack.enter_context(patch(
-        "management.services.agent.management.search_agent_info_by_agent_id",
+        "management.services.agent.catalog.search_agent_info_by_agent_id",
         return_value={"tenant_id": "tenant"},
     ))
-    delete_agent = stack.enter_context(patch("management.services.agent.management.delete_agent_by_id"))
-    stack.enter_context(patch("management.services.agent.management.delete_agent_relationship"))
-    stack.enter_context(patch("management.services.agent.management.delete_tools_by_agent_id"))
-    stack.enter_context(patch("management.services.agent.management.skill_db.delete_skills_by_agent_id"))
-    stack.enter_context(patch("management.services.agent.management.TagManagementService.cleanup_resource_assignments"))
+    delete_agent = stack.enter_context(patch("management.services.agent.catalog.delete_agent_by_id"))
+    stack.enter_context(patch("management.services.agent.catalog.delete_agent_relationship"))
+    stack.enter_context(patch("management.services.agent.catalog.delete_tools_by_agent_id"))
+    stack.enter_context(patch("management.services.agent.catalog.skill_db.delete_skills_by_agent_id"))
+    stack.enter_context(patch("management.services.agent.catalog.TagManagementService.cleanup_resource_assignments"))
     pause_mock = stack.enter_context(patch(
-        "management.services.agent.management.automation_db.pause_tasks_by_agent", **pause,
+        "management.services.agent.catalog.automation_db.pause_tasks_by_agent", **pause,
     ))
     return delete_agent, pause_mock
 

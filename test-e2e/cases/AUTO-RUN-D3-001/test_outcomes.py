@@ -14,10 +14,11 @@ from fastapi import FastAPI
 from starlette.responses import StreamingResponse
 
 from shared.automation_run_fixture import run_store
+from infrastructure.rdb import automation_execution, workbench_mounts
 from shared.factories.redis_target import deployed_redis_urls
 
-from contracts.agentos import AgentRunReference, WorkbenchSkillLookup
-from infrastructure.agentos_identity import ServicePrincipal
+from agentos.protocol import AgentRunReference, WorkbenchSkillLookup
+from agentos.identity import ServicePrincipal
 from infrastructure.redis import agent_events, run_state
 from infrastructure.rdb import model_records
 from infrastructure.rdb.model_record import ModelRecord
@@ -26,11 +27,13 @@ from management.api.automation import agent_automation as api
 from management.db.automation import repository as runs
 from management.db.conversation import prepared_turn
 from management.db.models import ConversationMessage, ConversationMessageUnit, ConversationRecord
-from management.services.agent import background, prepared_projection, runtime_client
+from management.services.agent.background import dispatch as background
+from management.services.agent.prepared import projection as prepared_projection
+from management.services.agent.runtime import client as runtime_client
 from management.services.automation import runner, scheduler
 from management.services.automation.service import AgentAutomationFacade
 from nexent.scheduler.core import ExecutionLease
-from runtime.agentos import resume
+from runtime.agentos.lifecycle import commands as resume
 
 pytestmark = [pytest.mark.case_id("AUTO-RUN-D3-001"), pytest.mark.stage("D3")]
 
@@ -40,9 +43,13 @@ CHUNK = f"event: agentos_observer\ndata: {json.dumps({'type': 'final_answer', 'c
 
 
 @pytest.fixture
-def wire(monkeypatch):
+async def wire(monkeypatch):
     url, _ = deployed_redis_urls()
     monkeypatch.setattr(run_state, "RUNTIME_STATE_REDIS_URL", url)
+    monkeypatch.setattr(agent_events, "RUNTIME_STATE_REDIS_URL", url)
+    # Redis blocking reads must belong to the current test's event loop.
+    follower = agent_events.JournalFollower()
+    monkeypatch.setattr(agent_events, "journal_follower", follower)
     service = run_state.RuntimeStateService()
     client = redis.from_url(url, decode_responses=True, socket_timeout=3, socket_connect_timeout=3)
     service._client = client
@@ -59,6 +66,7 @@ def wire(monkeypatch):
     try:
         yield journal
     finally:
+        await follower.close()
         keys = [key for item in journals.values() for key in (item.key, item.cancel_key)]
         if keys:
             client.delete(*keys)
@@ -197,7 +205,7 @@ async def test_stream_result_and_own_message_identity(run_store, runtime, wire, 
     assert result["status"] == expected
     assert result["assistant_message_id"] != previous
     assert_identity(run_store, result, assistant=mode != "preparation_failed")
-    task = runs.get_task(run_store.task["task_id"], ACTOR.tenant_id, ACTOR.user_id)
+    task = automation_execution.get_task(run_store.task["task_id"], ACTOR.tenant_id, ACTOR.user_id)
     assert task["consecutive_failures"] == (0 if expected == "SUCCEEDED" else 1)
     assert task["last_run_status"] == expected
     if mode != "preparation_failed":
@@ -267,15 +275,15 @@ async def test_failed_commit_cannot_be_reported_as_success(run_store, runtime, m
 async def test_workbench_execution_prepares_owned_scope_and_projects_result(
     run_store, runtime, monkeypatch, trigger, confirmed,
 ):
-    from management.services.agent import monitoring_catalog, workbench
+    from management.services.agent.preparation import monitoring_catalog
+    from management.services.agent import workbench
     from management.services.agent.preparation import evaluation_snapshot, run as compiler
-    from management.services.model import run_controls
-    from infrastructure import memory_io
+    from management.services.model.run import controls as run_controls
+    from plugins.memory import io as memory_io
     from infrastructure.rdb.agent_admission import ConversationRunAdmission
 
     config = {"schema_version": 4, "mode": "generic_chat", "skill_mounts": [{"skill_id": 45}]}
     with run_store.sessions() as session:
-        ConversationRunAdmission.__table__.create(session.connection())
         conversation = session.get(ConversationRecord, 1)
         conversation.workbench_config = config
         conversation.workbench_config_version = 3
@@ -286,11 +294,11 @@ async def test_workbench_execution_prepares_owned_scope_and_projects_result(
         skill_id, version = 44, 2
         snapshot = {
             **task["runtime_snapshot"],
-            runs.WORKBENCH_EXECUTION_KEY: {
+            workbench_mounts.WORKBENCH_EXECUTION_KEY: {
                 "config": {**config, "skill_mounts": [{"skill_id": skill_id}]}, "version": version,
             },
         }
-        task = runs.update_task(task["task_id"], ACTOR.tenant_id, ACTOR.user_id, {"runtime_snapshot": snapshot})
+        task = automation_execution.update_task(task["task_id"], ACTOR.tenant_id, ACTOR.user_id, {"runtime_snapshot": snapshot})
 
     root = SimpleNamespace(agent_id=7, version_no=2)
     plan = SimpleNamespace(root=SimpleNamespace(identity=root), child_mounts=(), root_skills=())
@@ -337,7 +345,7 @@ async def test_workbench_execution_prepares_owned_scope_and_projects_result(
     assistant = next(row for row in run_store.rows(ConversationMessage)
                      if row["message_id"] == result["assistant_message_id"])
     assert assistant["conversation_id"] == 1 and assistant["message_content"] == ANSWER
-    task = runs.get_task(run_store.task["task_id"], ACTOR.tenant_id, ACTOR.user_id)
+    task = automation_execution.get_task(run_store.task["task_id"], ACTOR.tenant_id, ACTOR.user_id)
     assert task["fire_count"] == int(trigger == "SCHEDULED")
     if trigger == "SCHEDULED":
         assert task["next_fire_at"] > run_store.task["next_fire_at"]
@@ -358,7 +366,7 @@ async def test_automation_uses_current_saved_model(run_store, runtime, monkeypat
     config = {"schema_version": 4, "mode": "generic_chat"}
     snapshot = {"model_id": 101}
     if workbench_mode:
-        snapshot[runs.WORKBENCH_EXECUTION_KEY] = {"config": config, "version": 2}
+        snapshot[workbench_mounts.WORKBENCH_EXECUTION_KEY] = {"config": config, "version": 2}
         root = SimpleNamespace(identity=SimpleNamespace(agent_id=7, version_no=2))
         plan = SimpleNamespace(root=root, child_mounts=(), root_skills=())
         monkeypatch.setattr(workbench, "ENABLE_AGENT_WORKBENCH", True)
@@ -373,7 +381,7 @@ async def test_automation_uses_current_saved_model(run_store, runtime, monkeypat
             conversation.workbench_config = config
             conversation.workbench_config_version = 2
     task_id = run_store.task["task_id"]
-    runs.update_task(task_id, ACTOR.tenant_id, ACTOR.user_id, {"runtime_snapshot": snapshot, "timeout_seconds": 5})
+    automation_execution.update_task(task_id, ACTOR.tenant_id, ACTOR.user_id, {"runtime_snapshot": snapshot, "timeout_seconds": 5})
     if selection == "switched":
         assert model_records.delete_model_record(101, ACTOR.user_id, ACTOR.tenant_id)
     elif selection == "deleted":
@@ -403,7 +411,7 @@ async def test_automation_uses_current_saved_model(run_store, runtime, monkeypat
     if manual_run is not None:
         for field in ("run_id", "status", "error_code", "assistant_message_id"):
             assert manual_run[field] == result[field]
-    task = runs.get_task(task_id, ACTOR.tenant_id, ACTOR.user_id)
+    task = automation_execution.get_task(task_id, ACTOR.tenant_id, ACTOR.user_id)
     assert task["fire_count"] == int(trigger == "SCHEDULED")
     if selection == "switched":
         assert result["status"] == "SUCCEEDED", result.get("error_message")

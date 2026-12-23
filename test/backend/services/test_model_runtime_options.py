@@ -12,7 +12,7 @@ from nexent.core.agents.contracts.config import AgentConfig, ModelConfig
 from nexent.core.model_service.adapters.openai_chat import OpenAIChatAdapter
 from nexent.core.model_service.contracts import ModelMessage, ModelRequest
 from management.services.model.runtime_options import compile_model_runtime_profile
-from management.services.model.adapter import restore_model_snapshot
+from nexent.core.model_service.adapters.factory import restore_model_snapshot
 from test.backend.services.model_profile_helpers import legacy_record, canonical_record
 
 
@@ -81,7 +81,7 @@ def test_effective_request_budget_does_not_override_saved_agent_output_or_create
 
 def test_record_factory_and_request_overlay_preserve_trusted_outlet(saved, monkeypatch):
     """The refactored record factory must retain the Jiuwen outlet binding."""
-    from management.services.model.run_bindings import create_model_config_from_record
+    from tools.snapshot.model_bindings import create_model_config_from_record
     # MCP transport is unrelated to the in-memory root preference overlay.
     monkeypatch.setitem(sys.modules, "management.services.mcp.service",
                         SimpleNamespace(get_remote_mcp_server_list=Mock()))

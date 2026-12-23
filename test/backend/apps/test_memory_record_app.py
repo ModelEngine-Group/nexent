@@ -1,5 +1,5 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
-"""Unit tests for ``management.api.memory.memory_record`` (Phase 2).
+"""Unit tests for ``management.api.memory.record`` (Phase 2).
 
 Tests use FastAPI's ``TestClient`` against the app router with stubbed
 services so the request/response shape can be validated without touching
@@ -30,13 +30,13 @@ database_pkg = types.ModuleType("database")
 database_pkg.memory_long_term_db = MagicMock(name="memory_long_term_db")
 database_pkg.memory_record_db = MagicMock(name="memory_record_db")
 database_pkg.memory_retrieval_hit_db = MagicMock(name="memory_retrieval_hit_db")
-user_tenant_db_mod = types.ModuleType("management.db.identity.user_tenant")
+user_tenant_db_mod = types.ModuleType("infrastructure.rdb.membership")
 user_tenant_db_mod.get_user_tenant_by_user_id = MagicMock(
     return_value={"user_role": "ADMIN"}
 )
 sys.modules["database"] = database_pkg
 sys.modules["backend.database"] = database_pkg
-sys.modules["management.db.identity.user_tenant"] = user_tenant_db_mod
+sys.modules["infrastructure.rdb.membership"] = user_tenant_db_mod
 
 services_pkg = types.ModuleType("services")
 record_service_mod = types.ModuleType("management.services.memory.records")
@@ -106,10 +106,10 @@ sys.modules["nexent.memory"] = memory_pkg
 
 
 # Stub auth utils
-auth_utils_mod = types.ModuleType("management.services.permission.identity.session")
+auth_utils_mod = types.ModuleType("permission.authentication.session")
 auth_utils_mod.get_current_user_id = MagicMock(return_value=("u1", "t1"))
-sys.modules["management.services.permission.identity.session"] = auth_utils_mod
-sys.modules["management.services.permission.identity.session"] = auth_utils_mod
+sys.modules["permission.authentication.session"] = auth_utils_mod
+sys.modules["permission.authentication.session"] = auth_utils_mod
 
 
 # Stub exceptions
@@ -123,7 +123,7 @@ install_shared_contract_stub(exceptions_mod, 'exceptions')
 @pytest.fixture
 def client(monkeypatch):
     """Build a TestClient and patch services per test."""
-    from management.api.memory import memory_record as memory_record_app
+    from management.api.memory import record as memory_record_app
 
     user_tenant_db_mod.get_user_tenant_by_user_id.return_value = {
         "user_role": "ADMIN"
@@ -523,7 +523,7 @@ def test_tenant_layer_normalization_in_list(client):
 
 def test_create_record_missing_authorization_raises(monkeypatch):
     """An exception in auth_utils should surface as a 500 from the endpoint."""
-    from management.api.memory import memory_record as app_module
+    from management.api.memory import record as app_module
 
     monkeypatch.setattr(
         app_module,

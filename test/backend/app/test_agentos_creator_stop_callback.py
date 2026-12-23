@@ -6,10 +6,12 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from contracts.agentos import CreatorRunStop, ManagementOperation
+from agentos.protocol import CreatorRunStop, ManagementOperation
 from contracts.constants import environment
-from infrastructure.agentos_identity import ServicePrincipal, sign_call
-from management.api.agent import creator_stop_callback
+from agentos.identity import ServicePrincipal
+from permission.identity.agentos import sign_call
+from management.api.agent.creator import stop_callback as creator_stop_callback
+from management.services.conversation.creator import runtime as creator_runtime
 
 OPERATION = ManagementOperation.CREATOR_RUN_STOP
 GENERATION = "b" * 32
@@ -29,14 +31,14 @@ def client(monkeypatch):
 def test_callback_checks_scope_before_canceling(client, monkeypatch, owned):
     check_owner = AsyncMock(return_value=owned)
     stop = AsyncMock(return_value=True)
-    monkeypatch.setattr(creator_stop_callback, "run_blocking", check_owner)
-    monkeypatch.setattr(creator_stop_callback, "stop_creator", stop)
+    monkeypatch.setattr(creator_runtime, "run_blocking", check_owner)
+    monkeypatch.setattr(creator_runtime, "stop_creator", stop)
     token = sign_call(OPERATION, BODY, ACTOR)
 
     response = client.post(OPERATION.value, content=BODY, headers={"Authorization": f"Bearer {token}"})
 
     check_owner.assert_awaited_once_with(
-        "creator-stop-owner", creator_stop_callback.conversation_belongs_to, 42,
+        "creator-stop-owner", creator_runtime.conversation_belongs_to, 42,
         user_id="user", tenant_id="tenant", lane="control-io", owner="management",
     )
     if owned:
@@ -50,7 +52,7 @@ def test_callback_checks_scope_before_canceling(client, monkeypatch, owned):
 
 def test_callback_rejects_body_signed_for_another_request(client, monkeypatch):
     check_owner = AsyncMock()
-    monkeypatch.setattr(creator_stop_callback, "run_blocking", check_owner)
+    monkeypatch.setattr(creator_runtime, "run_blocking", check_owner)
     token = sign_call(OPERATION, BODY, ACTOR)
 
     response = client.post(
