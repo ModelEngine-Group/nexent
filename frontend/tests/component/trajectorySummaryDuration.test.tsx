@@ -71,25 +71,6 @@ describe("trajectory execution duration summary", () => {
     expect(card.queryByText("4 s")).not.toBeInTheDocument();
   });
 
-  it.each([0, 30])(
-    "shows the live count %i before metrics are ready",
-    (count) => {
-      const summary = {
-        ...recordsPage().summary,
-        complete: false,
-        conversation_count: count,
-      };
-      render(<TrajectorySummary summary={summary} />);
-      const card = screen
-        .getByText("trajectory.conversationCount")
-        .closest("section")!;
-      expect(within(card).getByText(String(count))).toBeVisible();
-      expect(
-        executionCard().getByText("trajectory.samplesUnknown")
-      ).toBeVisible();
-    }
-  );
-
   it.each([undefined, { ...recordsPage().summary, complete: false }])(
     "withholds percentiles and sample counts until statistics are complete",
     (summary) => {

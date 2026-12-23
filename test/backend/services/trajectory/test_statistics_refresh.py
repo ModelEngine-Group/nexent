@@ -8,6 +8,8 @@ from unittest.mock import Mock, call
 from uuid import UUID, uuid4
 
 import pytest
+from contracts.errors.trajectory import QueryError
+from nexent.monitor.trajectory.reader import TrajectoryReadBudgetExceeded
 from nexent.monitor.trajectory.store import CaptureIdentity
 from ops.db.trajectory import statistics as database
 from ops.services.trajectory.statistics import (
@@ -72,13 +74,12 @@ def refresh(tmp_path, mocker):
     path = tmp_path / "archive.jsonl"
     path.write_text(json.dumps({"resourceSpans": [{"scopeSpans": [{"spans": spans}]}]}))
     run = {
+        "publication_no": 1,
         "confirmed_sha256": "v1",
         "confirmed_bytes": path.stat().st_size,
         "capture_state": "ready",
     }
     store = Mock()
-    store.manifest.return_value = {"cleanup_version": 0}
-    store._run.return_value = run
     refresher = StatisticsRefresher(store, Mock())
 
     @contextmanager
@@ -87,7 +88,8 @@ def refresh(tmp_path, mocker):
             yield file.fileno(), {}, run
 
     refresher.projector.archive = Mock()
-    refresher.projector.archive.available.return_value = "available"
+    refresher.projector.archive.manifest.return_value = {"cleanup_version": 0}
+    refresher.projector.archive.run.return_value = run
     refresher.projector.archive.opened.side_effect = opened
     return refresher, scope, rows, publish, run
 
@@ -145,19 +147,109 @@ def test_contended_scope_does_not_read_or_publish(refresh, mocker):
     publish.assert_not_called()
 
 
-@pytest.mark.parametrize("failure", ["expired", "cancelled", "corrupt"])
-def test_failed_refresh_never_publishes_incomplete_statistics(refresh, failure):
+@pytest.mark.parametrize(
+    "error",
+    [
+        QueryError("content_expired", 410),
+        QueryError("trajectory_corrupt", 503),
+        QueryError("trajectory_not_found", 404),
+        QueryError("trajectory_unarchived", 409),
+        QueryError("query_budget_exceeded", 503),
+        TrajectoryReadBudgetExceeded("preview budget"),
+        ValueError("private archive contents"),
+    ],
+    ids=["expired", "corrupt", "missing", "unarchived", "budget", "preview", "malformed"],
+)
+def test_unreadable_run_does_not_freeze_counts_and_is_retried(refresh, error, caplog):
+    refresher, _, rows, publish, _ = refresh
+    database.duration_statistics.return_value = {"conversation_count": 12001, "duration_sample_count": 4}
+    rows.return_value.insert(0, {**rows.return_value[0], "trajectory_id": "bad-run"})
+    archive = refresher.projector.archive
+    opened = archive.opened.side_effect
+    archive.opened.side_effect = [error, opened()]
+
+    assert refresher.refresh(["t"], "tenant", "t")
+    values = publish.call_args.args[-1]
+    assert values["conversation_count"] == 12001 and values["duration_sample_count"] == 4
+    assert values["ttft_sample_count"] == 2 and values["ttft_p50_ms"] == 5
+    assert "trajectory_id=bad-run" in caplog.text and "skipped=1" in caplog.text
+    assert "private archive contents" not in caplog.text
+    archive.opened.side_effect = opened
+    assert refresher.refresh(["t"], "tenant", "t")
+    assert publish.call_args.args[-1]["ttft_sample_count"] == 4
+    assert archive.opened.call_count == 3
+
+
+def test_unavailable_manifest_does_not_invent_ttft_samples(refresh):
     refresher, _, _, publish, _ = refresh
+    refresher.projector.archive.run.side_effect = QueryError("trajectory_not_found", 404)
+    assert refresher.refresh(["t"], "tenant", "t")
+    values = publish.call_args.args[-1]
+    assert values["ttft_sample_count"] == 0 and values["ttft_p50_ms"] is None
+    assert values["duration_sample_count"] == 4
+    refresher.projector.archive.opened.assert_not_called()
+
+
+def test_repeated_missing_archives_bound_diagnostics_and_keep_sample_count(refresh, caplog):
+    refresher, _, rows, publish, _ = refresh
+    rows.return_value = [{**rows.return_value[0], "trajectory_id": str(i)} for i in range(12)]
+    refresher.projector.archive.run.side_effect = QueryError("trajectory_not_found", 404)
+    assert refresher.refresh(["t"], "tenant", "t")
+    assert caplog.text.count("trajectory.statistics_archive_skipped") == 3
+    assert "skipped=12 ttft_samples=0" in caplog.text
+    assert publish.call_args.args[-1]["ttft_sample_count"] == 0
+
+
+@pytest.mark.parametrize("failure", ["cancelled", "storage", "database", "snapshot", "unknown"])
+def test_scope_failures_never_publish_incomplete_statistics(refresh, failure):
+    refresher, _, rows, publish, _ = refresh
     check = Mock()
-    if failure == "expired":
-        refresher.projector.archive.available.return_value = "expired"
-    elif failure == "cancelled":
+    if failure == "cancelled":
         check.side_effect = InterruptedError("stopping")
+    elif failure == "storage":
+        refresher.projector.archive.opened.side_effect = QueryError("storage_unavailable", 503)
+    elif failure == "snapshot":
+        refresher.projector.archive.opened.side_effect = QueryError("snapshot_reset", 409)
+    elif failure == "database":
+        rows.side_effect = RuntimeError("database unavailable")
     else:
-        refresher.projector.archive.opened.side_effect = ValueError("invalid archive")
-    with pytest.raises((ValueError, InterruptedError)):
+        refresher.projector.archive.opened.side_effect = RuntimeError("unexpected failure")
+    with pytest.raises((QueryError, InterruptedError, RuntimeError)):
         refresher.refresh(["t"], "tenant", "t", check)
     publish.assert_not_called()
+
+
+def test_statistics_reads_real_archives_without_writer_lock_and_retries_bad_checksum(
+    refresh, tmp_path, mocker, caplog,
+):
+    from test.backend.services.trajectory.test_snapshot_pages import capture
+
+    _, _, rows, publish, _ = refresh
+    service, run_id = capture(tmp_path, [
+        ("root", "AGENT", {}),
+        ("model", "LLM", {"llm.ttft_ms": "0"}),
+    ])
+    store = service.archive.store
+    refresher = StatisticsRefresher(store, Mock())
+    rows.return_value[0].update(trajectory_id=run_id, agent_id=7)
+    identity = CaptureIdentity("t", "u", "1", "7")
+    path = store.root / "t" / "u" / "7" / "1" / f"{run_id}.otlp.jsonl"
+    original = path.read_bytes()
+    path.write_bytes(b"x" * len(original))
+    mocker.patch.object(store, "manifest", side_effect=AssertionError("writer lock used"))
+    with store._session(identity):
+        assert refresher.refresh(["t"], "tenant", "t")
+    assert publish.call_args.args[-1]["ttft_sample_count"] == 0
+    assert "trajectory_corrupt" in caplog.text
+    path.write_bytes(original)
+    mocker.patch("contracts.constants.environment.TRAJECTORY_SUMMARY_MAX_BYTES", 1)
+    assert refresher.refresh(["t"], "tenant", "t")
+    assert publish.call_args.args[-1]["ttft_sample_count"] == 0
+    assert "query_budget_exceeded" in caplog.text
+    mocker.patch("contracts.constants.environment.TRAJECTORY_SUMMARY_MAX_BYTES", 1024**2)
+    assert refresher.refresh(["t"], "tenant", "t")
+    values = publish.call_args.args[-1]
+    assert values["ttft_sample_count"] == 1 and values["ttft_p50_ms"] == 0
 
 
 def test_no_archives_publishes_empty_ttft_without_discarding_database_durations(

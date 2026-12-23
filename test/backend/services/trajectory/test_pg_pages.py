@@ -1,11 +1,9 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Fresh database-backed pages and facet cursors enforce bounds and trusted scopes."""
 
-from contextlib import nullcontext
 from unittest.mock import Mock, call
 
 import pytest
-from ops.db.trajectory.queries import ExecutionCatalog
 from ops.services.trajectory.access import Actor
 from ops.services.trajectory.pg_collection import facets, records
 from ops.services.trajectory.primitives import QueryError, ReferenceStore
@@ -34,38 +32,14 @@ def service():
         }
         for i, agent, tokens in ((1, "7", None), (2, "8", 20), (3, None, 10))
     ]
-    instance.execution_catalog.list_records.return_value = rows, len(rows), 3
+    instance.execution_catalog.list_records.return_value = rows, len(rows)
     return instance
-
-
-@pytest.mark.parametrize("count,stale", [(12001, 1), (0, 10), (3, None)])
-def test_scope_count_comes_from_current_page_query_even_without_metrics(service, mocker, count, stale):
-    session = Mock()
-    session.execute.return_value.mappings.return_value.all.return_value = [
-        {"trajectory_id": None, "total": 0, "conversation_count": count},
-    ]
-    mocker.patch("ops.db.trajectory.queries._session", side_effect=lambda: nullcontext(session))
-    service.execution_catalog = ExecutionCatalog()
-    service.catalog.tenants.return_value = ["t"]
-    snapshot = {"conversation_count": stale, "complete": stale is not None, "computed_at": None}
-    mocker.patch.object(service.execution_catalog, "statistics", return_value=snapshot)
-
-    result = records(service, ACTOR, {"model": "absent"}, view="conversation", page=20)
-
-    assert result["items"] == [] and result["total"] == 0
-    assert result["summary"] == {**snapshot, "conversation_count": count}
-    assert snapshot["conversation_count"] == stale
-    session.execute.assert_called_once()
-    statement, params = session.execute.call_args.args
-    assert "DISTINCT ON (conversation_id)" in str(statement)
-    assert "count(*) FROM authorized" in str(statement)
-    assert params["tenants"] == ["t"]
 
 
 def test_database_order_is_used_without_resorting_or_leaking_private_fields(service):
     catalog = service.execution_catalog
-    (unknown, highest, lowest), total, count = catalog.list_records.return_value
-    catalog.list_records.return_value = [lowest, highest, unknown], total, count
+    (unknown, highest, lowest), total = catalog.list_records.return_value
+    catalog.list_records.return_value = [lowest, highest, unknown], total
     result = records(
         service, ACTOR, {}, sort_by="total_tokens", sort_order="asc", all_items=True
     )
@@ -92,8 +66,8 @@ def test_pg_records_flag_deleted_root_agents_and_keep_names(service):
 def test_next_pg_page_enriches_and_validates_only_its_rows(service):
     catalog = service.execution_catalog
     service.references = Mock()
-    (first_row, later_row, _), _, _ = catalog.list_records.return_value
-    catalog.list_records.side_effect = [([first_row], 3, 9), ([later_row], 10_012, 10_020)]
+    (first_row, later_row, _), _ = catalog.list_records.return_value
+    catalog.list_records.side_effect = [([first_row], 3), ([later_row], 10_012)]
     filters = {"model": "model", "status": "success"}
 
     first = records(service, ACTOR, filters, view="conversation", page_size=1)
@@ -102,8 +76,6 @@ def test_next_pg_page_enriches_and_validates_only_its_rows(service):
 
     second = records(service, ACTOR, filters, view="conversation", page_size=1, page=2)
     assert second["total"] == 10_012 and second["items"][0]["conversation_id"] == "2"
-    assert first["summary"]["conversation_count"] == 9
-    assert second["summary"]["conversation_count"] == 10_020
     assert second["as_of"] and "query_id" not in second
     assert catalog.list_records.call_args_list == [
         call(
@@ -123,14 +95,14 @@ def test_next_pg_page_enriches_and_validates_only_its_rows(service):
 
 def test_page_beyond_results_keeps_total_without_row_enrichment(service):
     catalog = service.execution_catalog
-    catalog.list_records.return_value = [], 23, 27
+    catalog.list_records.return_value = [], 23
 
     result = records(service, ACTOR, {}, page_size=10, page=4)
 
     assert result["items"] == [] and result["total"] == 23
     assert result["page"] == 4 and result["page_size"] == 10
     assert catalog.list_records.call_args.kwargs["offset"] == 30
-    assert result["summary"] == {"complete": True, "conversation_count": 27}
+    assert result["summary"] == {"complete": True}
     service.catalog.names.assert_not_called()
     service.catalog.agent_names.assert_not_called()
     service.catalog.builtin_agent_ids.assert_not_called()
@@ -154,7 +126,7 @@ def test_invalid_page_parameters_never_query_database(service, params):
 
 
 def test_response_size_is_bounded(service):
-    rows, _, _ = service.execution_catalog.list_records.return_value
+    rows, _ = service.execution_catalog.list_records.return_value
     rows[0]["conversation_title"] = (
         "x" * (2 * 1024 * 1024)
     )
@@ -164,8 +136,8 @@ def test_response_size_is_bounded(service):
 
 def test_all_items_keeps_candidate_bound(service):
     catalog = service.execution_catalog
-    rows, _, _ = catalog.list_records.return_value
-    catalog.list_records.return_value = rows, service.max_candidates + 1, 3
+    rows, _ = catalog.list_records.return_value
+    catalog.list_records.return_value = rows, service.max_candidates + 1
 
     with pytest.raises(QueryError, match="candidate_budget_exceeded"):
         records(service, ACTOR, {}, all_items=True)

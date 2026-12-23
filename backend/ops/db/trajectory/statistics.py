@@ -152,7 +152,10 @@ def publish(kind, identity, tenants, asof, revision, values):
             params,
         ).scalar()
         if invalid:
-            logger.info("trajectory.statistics_publish_skipped scope_type=%s reason=scope_changed", kind)
+            logger.info(
+                "trajectory.statistics_publish_skipped scope_type=%s scope_id=%s reason=scope_changed",
+                kind, identity,
+            )
             return False
         session.execute(
             update(Statistics)

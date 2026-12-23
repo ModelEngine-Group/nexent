@@ -6,8 +6,9 @@ import os
 from datetime import timedelta
 
 import pytest
-from nexent.monitor.trajectory.store import parse_time
 from ops.services.trajectory.primitives import QueryError
+
+from nexent.monitor.trajectory.store import parse_time
 
 pytestmark = [
     pytest.mark.case_id("CHAT-TRAJECTORY-QUERY-D2-001"),
@@ -251,8 +252,9 @@ def test_trj_query_whole_result_metrics_filters_and_fresh_pages(harness):
 def test_trj_query_keyless_references_remain_scoped_and_can_be_refreshed(harness, writer_locked):
     from contextlib import nullcontext
 
-    from nexent.monitor.trajectory.store import CaptureIdentity
     from ops.services.trajectory.primitives import ReferenceStore
+
+    from nexent.monitor.trajectory.store import CaptureIdentity
 
     owner = CaptureIdentity("t1", "u1", "123", "7")
     guard = harness.store._session(owner) if writer_locked else nullcontext()
@@ -283,9 +285,9 @@ def test_trj_query_keyless_references_remain_scoped_and_can_be_refreshed(harness
 def test_trj_query_shared_references_survive_service_switch(harness, monkeypatch):
     import fakeredis
     from ops.api.trajectory import routes as api
-    from ops.services.trajectory.inspection import TrajectoryService
     from ops.services.trajectory.primitives import ReferenceStore
     from ops.services.trajectory.redis_cache import RedisByteCache
+    from ops.services.trajectory.inspection import TrajectoryService
 
     server = fakeredis.FakeServer()
     clients = [fakeredis.FakeRedis(server=server) for _ in range(2)]
@@ -1225,7 +1227,7 @@ def test_trj_query_unarchived_filter_reaches_pg_without_opening_files(harness, m
     from unittest.mock import Mock
 
     catalog = Mock()
-    catalog.list_records.return_value = ([], 0, 12_001)
+    catalog.list_records.return_value = ([], 0)
     catalog.statistics.return_value = {"complete": False}
     harness.service.execution_catalog = catalog
 
@@ -1236,7 +1238,6 @@ def test_trj_query_unarchived_filter_reaches_pg_without_opening_files(harness, m
     monkeypatch.setattr(harness.service, "load", forbidden)
     result = data(get(harness, "/trajectory/records", view=view, status="unarchived"))
     assert result["total"] == 0 and result["items"] == []
-    assert result["summary"] == {"complete": False, "conversation_count": 12_001}
     assert catalog.list_records.call_args.args[1]["status"] == "unarchived"
     assert catalog.list_records.call_args.kwargs["view"] == view
     assert catalog.list_records.call_args.args[0] == ["t1"]
@@ -1305,10 +1306,10 @@ def test_trj_query_pg_list_reads_each_page_without_opening_archives(harness, mon
     }
     catalog = Mock()
     catalog.list_records.side_effect = lambda *args, offset=0, **kwargs: (
-        [] if offset else [projected], 1, 9
+        [] if offset else [projected], 1
     )
     harness.catalog.builtin_ids = {"7"} if builtin else set()
-    catalog.statistics.return_value = {**summary, "conversation_count": 1}
+    catalog.statistics.return_value = summary
     catalog.facets.return_value = [{"id": "m", "name": "model", "tenant_id": "t1"}]
     harness.service.execution_catalog = catalog
 
@@ -1420,7 +1421,7 @@ def test_trj_query_pg_detail_opens_current_manifest_and_keeps_its_own_snapshot(h
         )
 
     def read_before_publication(run_id):
-        catalog.list_records.return_value = ([list_summary(run_id, "unarchived")], 1, 1)
+        catalog.list_records.return_value = ([list_summary(run_id, "unarchived")], 1)
         original = data(get(harness, records_path, view="conversation", id_query="127"))
         assert original["items"][0]["availability"] == "unarchived"
         assert "query_id" not in original
@@ -1480,14 +1481,14 @@ def test_trj_query_pg_paginates_before_enriching_matches(harness, monkeypatch, v
         # The baseline requests the whole result before it applies pagination.
         if "offset" not in kwargs:
             return [row]
-        return ([row] if kwargs["offset"] == 1 else []), total, 12_345
+        return ([row], total) if kwargs["offset"] == 1 else ([], total)
 
     catalog.list_records.side_effect = read_page
     harness.service.execution_catalog = catalog
 
     result = data(get(harness, "/trajectory/records", actor="su", page=2, **search))
     assert result["total"] == total and result["page"] == 2 and result["page_size"] == 1
-    assert result["summary"] == {"conversation_count": 12_345}
+    assert result["summary"] == catalog.statistics.return_value
     item, = result["items"]
     assert item["conversation_id"] == "500" and item["tenant_name"] == "Tenant two"
     assert item["root_agent_name"] == "Page Agent" and item["root_agent_version_no"] == 1
@@ -1505,7 +1506,6 @@ def test_trj_query_pg_paginates_before_enriching_matches(harness, monkeypatch, v
 
     tail = data(get(harness, "/trajectory/records", actor="su", page=13_001, **search))
     assert tail["total"] == total and tail["items"] == []
-    assert tail["summary"]["conversation_count"] == 12_345
     assert catalog.list_records.call_args.kwargs["offset"] == 13_000
     assert names.call_count == agent_names.call_count == builtin_ids.call_count == 1
     forbidden = get(harness, "/trajectory/records", tenant_id="t2", **search)
@@ -1953,7 +1953,7 @@ def test_trj_query_cleaned_files_keep_persisted_summary_metrics(harness, monkeyp
             },
             "conversation",
         )
-    ], 1, 1)
+    ], 1)
     catalog.statistics.return_value = {
         "complete": True,
         "duration": {"mean_ms": saved["duration_ms"]},
@@ -1979,7 +1979,7 @@ def test_trj_query_cleaned_files_keep_persisted_summary_metrics(harness, monkeyp
         "total": original["total_tokens"],
         "complete": True,
     }
-    assert response["summary"] == {**catalog.statistics.return_value, "conversation_count": 1}
+    assert response["summary"] == catalog.statistics.return_value
 
 
 def test_trj_query_su_manual_cleanup_deletes_only_the_selected_tenant(harness):

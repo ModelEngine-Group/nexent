@@ -35,7 +35,7 @@ PostgreSQL configuration and JWT authentication.
 | `/health/live` | HTTP 200 with `{"status":"alive"}` |
 | `/health/ready` | HTTP 200 after local startup; HTTP 503 before startup and during shutdown |
 | `/docs` | OpenAPI UI |
-| `/trajectory/records` | PG-only lists, filter candidates, live conversation count and saved timing statistics |
+| `/trajectory/records` | PG-only lists, filter candidates and saved statistics |
 | `/trajectory/conversations/{id}` | Conversation execution list |
 | `/trajectory/conversations/{id}/snapshot` | File-backed nodes and metrics |
 | `/trajectory/conversations/{id}/contents/{content_id}` | Bounded body chunks |
@@ -328,12 +328,6 @@ existing per-tenant intervals and cross-process file locks. Multi-node deploymen
 require the existing `shared_directory` storage mode and a shared filesystem
 supporting the required lock/atomic-replace behavior.
 
-The records query counts distinct active conversations in the authorized scope
-before applying list filters. This count and the filtered total share one database
-snapshot, even on an empty page. The count includes conversations without a
-trajectory summary. `summary.complete` and `computed_at` describe the background
-metrics only. An unavailable archive cannot freeze the displayed conversation count.
-
 Ops owns its ThreadManager query/cleanup lanes and three managed background
 services: maintenance, summary compensation and statistics refresh. Capture
 publication occurs in another process, so summary compensation discovers durable
@@ -341,6 +335,16 @@ archives through its bounded scan, restarting a completed scan after 60 seconds.
 Readiness describes local resource startup; it does not poll PostgreSQL on each
 health request. Shutdown stops owned services and releases process-local query
 references.
+
+The statistics worker reads manifests without taking conversation writer locks
+and applies `TRAJECTORY_SUMMARY_MAX_BYTES` per execution. Missing, expired,
+corrupt or over-budget archives contribute no TTFT samples. Their database
+counts and retained durations still participate. Subsequent scans retry those
+runs while they remain eligible. Check `trajectory.statistics_archive_skipped`
+for up to three examples per scope and `trajectory.statistics_archive_gaps`
+for totals. A database failure, unavailable storage root or invalidated scope
+keeps the last published snapshot. Check `trajectory.statistics_refresh_deferred`
+and `trajectory.statistics_publish_skipped` to diagnose those cases.
 
 After schema migration, stop old writers and run this in the Ops image with the
 trajectory archive mounted. It writes and verifies PostgreSQL summaries.

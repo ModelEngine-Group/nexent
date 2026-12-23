@@ -6,9 +6,25 @@ import threading
 import time
 from datetime import UTC, datetime
 
+from contracts.constants import environment as config
+from contracts.errors.trajectory import QueryError
+from nexent.monitor.trajectory.io import TrajectoryCorrupt
+from nexent.monitor.trajectory.reader import JSONReader, TrajectoryReadBudgetExceeded
 from ops.db.trajectory.catalog import TrajectoryCatalog
 
+from .nodes import build_nodes
+from .primitives import Budget
+
 logger = logging.getLogger(__name__)
+
+# Whole-store failures and concurrent snapshot changes must still abort publication.
+_SKIPPABLE_ARCHIVE_ERRORS = {
+    "content_expired",
+    "trajectory_corrupt",
+    "trajectory_not_found",
+    "trajectory_unarchived",
+    "query_budget_exceeded",
+}
 
 
 class StatisticsRefresher:
@@ -20,12 +36,57 @@ class StatisticsRefresher:
         self._cache = {}
         self._cache_bytes = 0
 
+    def _archive_samples(self, row, check):
+        """Verify a single published run without taking its writer lock."""
+        owner = {
+            "tenant_id": row["tenant_id"],
+            "user_id": row["user_id"],
+            "conversation_id": str(row["conversation_id"]),
+            "agent_id": str(row["agent_id"]) if row["agent_id"] is not None else None,
+        }
+        run_id = str(row["trajectory_id"])
+        archive = self.projector.archive
+        meta = archive.manifest(owner)
+        run = archive.run(meta, run_id)
+        key = (run_id, run["confirmed_sha256"], meta["cleanup_version"])
+        samples = self._cache.get(key)
+        if samples is not None:
+            return samples
+
+        budget = Budget(seconds=30, max_bytes=config.TRAJECTORY_SUMMARY_MAX_BYTES)
+
+        def checked(**kwargs):
+            check()
+            budget.check(**kwargs)
+
+        expected = {
+            "hash": run["confirmed_sha256"],
+            "publication": run["publication_no"],
+            "cleanup": meta["cleanup_version"],
+        }
+        with archive.opened(owner, run_id, budget, expected) as (fd, _, confirmed):
+            nodes, _, _ = build_nodes(
+                JSONReader(fd, confirmed["confirmed_bytes"], check=checked).requests(),
+                conversation_id=owner["conversation_id"],
+                complete=confirmed["capture_state"] == "ready",
+                check=checked,
+                defer_previews=True,
+            )
+        samples = tuple(
+            n["ttft_ms"] for n in nodes if n["kind"] == "model" and n.get("ttft_ms") is not None
+        )
+        size = 256 + len(samples) * 32
+        if size < 64 * 1024 * 1024:
+            if self._cache_bytes + size > 64 * 1024 * 1024:
+                self._cache.clear()
+                self._cache_bytes = 0
+            self._cache[key] = samples
+            self._cache_bytes += size
+        return samples
+
     def refresh(self, tenants, kind, identity, check=lambda: None):
-        from nexent.monitor.trajectory.reader import JSONReader
         from ops.db.trajectory import statistics as database
 
-        from .nodes import build_nodes
-        from .primitives import Budget
         from .quantiles import DiskQuantiles
 
         with database.scope_lock(kind, identity) as acquired:
@@ -42,75 +103,44 @@ class StatisticsRefresher:
             ):
                 return True
             values = database.duration_statistics(tenants, asof)
+            skipped = 0
             with DiskQuantiles(check) as quantiles:
                 for row in database.archive_rows(tenants, asof):
                     check()
-                    owner = {
-                        "tenant_id": row["tenant_id"],
-                        "user_id": row["user_id"],
-                        "conversation_id": str(row["conversation_id"]),
-                        "agent_id": str(row["agent_id"])
-                        if row["agent_id"] is not None
-                        else None,
-                    }
-                    from nexent.monitor.trajectory.store import (
-                        CaptureIdentity,
-                    )
-
-                    ident = CaptureIdentity(
-                        owner["tenant_id"],
-                        owner["user_id"],
-                        owner["conversation_id"],
-                        owner["agent_id"],
-                    )
-                    meta = self.projector.store.manifest(ident)
-                    run = self.projector.store._run(meta, str(row["trajectory_id"]))
-                    if self.projector.archive.available(run) not in {
-                        "available",
-                        "partial",
-                    }:
-                        raise ValueError("Statistics archive is no longer readable")
-                    cache_key = (
-                        str(row["trajectory_id"]),
-                        run["confirmed_sha256"],
-                        meta["cleanup_version"],
-                    )
-                    samples = self._cache.get(cache_key)
-                    if samples is None:
-                        budget = Budget(seconds=30, max_bytes=256 * 1024 * 1024)
-
-                        def checked(current_budget=budget, **kwargs):
-                            check()
-                            current_budget.check(**kwargs)
-
-                        with self.projector.archive.opened(
-                            owner, str(row["trajectory_id"]), budget
-                        ) as (fd, _, confirmed):
-                            nodes, _, _ = build_nodes(
-                                JSONReader(
-                                    fd, confirmed["confirmed_bytes"], check=checked
-                                ).requests(),
-                                conversation_id=ident.conversation_id,
-                                complete=confirmed["capture_state"] == "ready",
-                                check=checked,
-                                defer_previews=True,
-                            )
-                        samples = tuple(
-                            n["ttft_ms"]
-                            for n in nodes
-                            if n["kind"] == "model" and n.get("ttft_ms") is not None
+                    try:
+                        samples = self._archive_samples(row, check)
+                    except QueryError as error:
+                        if error.code not in _SKIPPABLE_ARCHIVE_ERRORS:
+                            raise
+                        reason = error.code
+                    except (
+                        TrajectoryCorrupt,
+                        TrajectoryReadBudgetExceeded,
+                        ValueError,
+                        KeyError,
+                        TypeError,
+                        RecursionError,
+                        OverflowError,
+                    ) as error:
+                        reason = type(error).__name__
+                    else:
+                        for value in samples:
+                            quantiles.add(value)
+                        continue
+                    # A broken run contributes no samples and is retried on the next scan.
+                    skipped += 1
+                    if skipped <= 3:
+                        logger.warning(
+                            "trajectory.statistics_archive_skipped scope_type=%s scope_id=%s trajectory_id=%s reason=%s",
+                            kind, identity, row["trajectory_id"], reason,
                         )
-                        size = 256 + len(samples) * 32
-                        if size < 64 * 1024 * 1024:
-                            if self._cache_bytes + size > 64 * 1024 * 1024:
-                                self._cache.clear()
-                                self._cache_bytes = 0
-                            self._cache[cache_key] = samples
-                            self._cache_bytes += size
-                    for value in samples:
-                        quantiles.add(value)
                 values.update(
                     {"ttft_" + key: value for key, value in quantiles.result().items()}
+                )
+            if skipped:
+                logger.warning(
+                    "trajectory.statistics_archive_gaps scope_type=%s scope_id=%s skipped=%d ttft_samples=%d",
+                    kind, identity, skipped, values["ttft_sample_count"],
                 )
             check()
             return database.publish(
@@ -246,7 +276,9 @@ class StatisticsWorker:
                 self.refresher.refresh(scope, kind, identity, self.check)
             except Exception as error:  # noqa: BLE001 - Retry the failed scope without hiding other scopes.
                 logger.warning(
-                    "trajectory.statistics_refresh_deferred scope_type=%s exception_type=%s",
+                    "trajectory.statistics_refresh_deferred scope_type=%s scope_id=%s exception_type=%s reason=%s",
                     kind,
+                    identity,
                     type(error).__name__,
+                    error.code if isinstance(error, QueryError) else "refresh_failed",
                 )

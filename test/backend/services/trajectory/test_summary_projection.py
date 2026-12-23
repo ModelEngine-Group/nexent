@@ -5,9 +5,9 @@ from unittest.mock import Mock
 from uuid import uuid4
 
 import pytest
+
 from nexent.monitor.trajectory.reader import PREVIEW_BYTES
 from nexent.monitor.trajectory.store import CaptureIdentity, TrajectoryFileStore
-
 from test.backend.services.trajectory.test_nodes import request, span
 
 
@@ -270,14 +270,14 @@ def test_current_records_never_open_files():
             "_runs": [],
             "started_at": None,
         },
-    ], 2, 2
+    ], 2
     service.execution_catalog.statistics.return_value = {
         "complete": False,
         "computed_at": None,
     }
     actor = Actor("admin", "t", "OPS")
     first = records(service, actor, {}, view="conversation", page_size=1)
-    service.execution_catalog.list_records.return_value = [], 0, 0
+    service.execution_catalog.list_records.return_value = [], 0
     second = records(
         service,
         actor,
@@ -360,7 +360,7 @@ def test_pg_queries_aggregate_nulls_match_same_execution_and_search_conversation
 
     session = Mock()
     session.execute.return_value.mappings.return_value.all.return_value = [
-        {"trajectory_id": None, "total": 15, "conversation_count": 30},
+        {"trajectory_id": None, "total": 15},
     ]
 
     @contextmanager
@@ -377,7 +377,7 @@ def test_pg_queries_aggregate_nulls_match_same_execution_and_search_conversation
         sort_by="duration_ms",
         sort_order="desc",
     )
-    assert result == ([], 15, 30)
+    assert result == ([], 15)
     session.execute.assert_called_once()
     statement, params = session.execute.call_args.args
     sql = str(statement)
@@ -404,13 +404,13 @@ def test_pg_query_orders_nulls_and_ties_before_paging(mocker, view, sort_order):
 
     session = Mock()
     session.execute.return_value.mappings.return_value.all.return_value = [
-        {"trajectory_id": None, "total": 0, "conversation_count": 0},
+        {"trajectory_id": None, "total": 0},
     ]
     mocker.patch("ops.db.trajectory.queries._session", lambda: nullcontext(session))
 
     assert ExecutionCatalog().list_records(
         ["t"], {}, view=view, limit=5, offset=10, sort_by="started_at", sort_order=sort_order,
-    ) == ([], 0, 0)
+    ) == ([], 0)
     statement, _ = session.execute.call_args.args
     sql = str(statement)
     paging_sort = sql.split("LIMIT :limit OFFSET :offset", 1)[0]
@@ -419,9 +419,7 @@ def test_pg_query_orders_nulls_and_ties_before_paging(mocker, view, sort_order):
     assert "c.trajectory_id" in paging_sort.rsplit("ORDER BY", 1)[-1]
     if view == "conversation":
         assert "ranking.sort_value" not in sql
-        assert "count(*) FROM authorized" in sql
     else:
-        assert "count(DISTINCT conversation_id) FROM authorized" in sql
         assert "c.readable, c.trajectory_id" in paging_sort
 
 
@@ -467,17 +465,17 @@ def test_same_scope_statistics_survive_filters_and_row_recheck_rejects_removed_m
     service.catalog.names.return_value = {}
     service.catalog.agent_names.return_value = {}
     service.catalog.builtin_agent_ids.return_value = set()
-    service.execution_catalog.list_records.return_value = [], 0, 30
+    service.execution_catalog.list_records.return_value = [], 0
     service.execution_catalog.statistics.return_value = {
         "complete": True,
-        "conversation_count": 1,
+        "conversation_count": 30,
     }
     first = records(
         service, Actor("a", "t", "OPS"), {"model": "unknown"}, view="conversation"
     )
     assert first["total"] == 0 and first["summary"]["conversation_count"] == 30
     member = {"tenant_id": "t", "user_id": "u", "conversation_id": "1", "_runs": []}
-    service.execution_catalog.list_records.return_value = [member], 1, 30
+    service.execution_catalog.list_records.return_value = [member], 1
     service.execution_catalog.validate.side_effect = QueryError("snapshot_reset", 409)
     with pytest.raises(QueryError, match="snapshot_reset"):
         records(
@@ -500,7 +498,7 @@ def test_list_rechecks_administrator_permission_before_returning_statistics():
     service.catalog.names.return_value = {}
     service.catalog.agent_names.return_value = {}
     service.catalog.builtin_agent_ids.return_value = set()
-    service.execution_catalog.list_records.return_value = [], 0, 0
+    service.execution_catalog.list_records.return_value = [], 0
     service.execution_catalog.statistics.return_value = {}
     with pytest.raises(QueryError) as caught:
         records(service, Actor("admin", "t", "OPS"), {}, view="conversation")

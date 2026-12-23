@@ -7,10 +7,9 @@ from sqlalchemy import bindparam, text
 
 # isort: split
 from contracts.errors.trajectory import QueryError
+from infrastructure.rdb.agent_record import AgentInfo
 from contracts.system.trajectory import filter_values
 from ops.db.trajectory.catalog import _session
-
-from infrastructure.rdb.agent_record import AgentInfo
 from infrastructure.rdb.trajectory.models import TrajectoryStatistics
 from infrastructure.rdb.trajectory.repository import scope_uuid
 
@@ -142,6 +141,10 @@ class ExecutionCatalog:
                 params[name] = int(value) if name == "agent_id" else value
         match = " AND ".join(predicates) or "TRUE"
         conditions = " AND ".join(where) or "TRUE"
+        scope = f"""
+            SELECT b.conversation_id, b.user_id, b.tenant_id
+            FROM ({CONVERSATION_SCOPE}) b WHERE {conditions}
+        """
         status = ""
         if filters.get("status"):
             alias = "l" if view == "conversation" else "b"
@@ -149,16 +152,13 @@ class ExecutionCatalog:
             params["status"] = filter_values(filters["status"])
         if view == "conversation":
             candidates, fields, enrichment = _conversation_page(match, status, sort_by)
-            # Choose one membership per conversation for both the count and the list.
-            authorized = f"""
-                SELECT DISTINCT ON (conversation_id) conversation_id, user_id, tenant_id
-                FROM ({CONVERSATION_SCOPE}) a
-                ORDER BY conversation_id, tenant_id COLLATE "C"
-            """
-            count = "count(*)"
+            if len(tenants) > 1:
+                # A legacy overlapping membership must still yield a single conversation row.
+                scope = f"""
+                    SELECT DISTINCT ON (s.conversation_id) s.* FROM ({scope}) s
+                    ORDER BY s.conversation_id, s.tenant_id COLLATE "C"
+                """
         else:
-            authorized = f"SELECT conversation_id, user_id, tenant_id FROM ({CONVERSATION_SCOPE}) a"
-            count = "count(DISTINCT conversation_id)"
             sort_column = {
                 "started_at": "started_at", "duration_ms": "duration_ms", "total_tokens": "total_tokens",
             }[sort_by]
@@ -170,19 +170,16 @@ class ExecutionCatalog:
             """
             fields = "jsonb_build_array(jsonb_build_object('id', e.trajectory_id, 'status', e.status)) AS runs"
             enrichment = ""
-        # Count the authorized scope before any list filters in the same MVCC snapshot.
-        # Keep both counts available on empty pages, including uncaptured conversations.
+        # A left join preserves the total on empty pages. Both come from one PG statement.
         sql = f"""
-            WITH authorized AS ({authorized}),
-            scope AS (SELECT b.* FROM authorized b WHERE {conditions}),
+            WITH scope AS ({scope}),
             candidates AS MATERIALIZED ({candidates}),
             page AS MATERIALIZED (
                 SELECT c.* FROM candidates c ORDER BY {_page_order('c', sort_order, view)}
                 LIMIT :limit OFFSET :offset
             ),
             totals AS (SELECT count(*) AS total FROM candidates)
-            SELECT totals.total, (SELECT {count} FROM authorized) AS conversation_count,
-                   p.user_id, p.tenant_id, u.user_email AS user_name, c.conversation_title,
+            SELECT totals.total, p.user_id, p.tenant_id, u.user_email AS user_name, c.conversation_title,
                    e.*, {fields}
             FROM totals LEFT JOIN page p ON TRUE
             LEFT JOIN {EXECUTIONS} e ON e.trajectory_id=p.trajectory_id
@@ -195,7 +192,7 @@ class ExecutionCatalog:
             rows = session.execute(_statement(sql), params).mappings().all()
         total = rows[0]["total"]
         items = [self._dto(dict(row), view) for row in rows if row["trajectory_id"] is not None]
-        return items, total, rows[0]["conversation_count"]
+        return items, total
 
     @staticmethod
     def _dto(row, view):
@@ -296,6 +293,7 @@ class ExecutionCatalog:
             "source_revision": data.get("source_revision", 0),
             "computed_revision": data.get("computed_revision", 0),
             "complete": data.get("complete", False),
+            "conversation_count": data.get("conversation_count"),
             "execution_count": data.get("execution_count"),
             "duration": {**metric("duration"), "mean_ms": data.get("duration_mean_ms")},
             "conversation_duration": metric("conversation_duration"),
