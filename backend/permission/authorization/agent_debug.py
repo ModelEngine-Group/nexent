@@ -12,7 +12,7 @@ from contracts.constants.constants import (
 from contracts.errors.exceptions import AgentNotFoundError, ForbiddenError
 from contracts.access.roles import has_any_role
 from permission.authorization.rbac import has_permission
-from permission.authorization.roles import is_asset_owner
+from permission.authorization.roles import is_asset_owner, is_tenant_admin
 
 from infrastructure.rdb.account_access import (
     get_user_role_by_tenant,
@@ -25,17 +25,14 @@ from permission.authorization.workbench_skills import _to_group_id_set
 def resolve_agent_list_permission(user_role, agent: dict, user_id: str, can_edit_all: bool) -> str:
     """Keep platform-owned drafts read-only for users without the Asset Owner role.
 
-    A PRIVATE agent is editable only by its creator (and the built-in
-    whole-catalog roles); agent:full_scope widens the group range but never
-    grants edit on another user's private record.
+    ``can_edit_all`` carries the whole-catalog reach (agent:full_scope or the
+    built-in whole-catalog roles). A PRIVATE agent stays editable for its
+    creator and for whole-catalog identities; group-scoped roles only get the
+    record's own ingroup permission.
     """
     if agent.get("tenant_id") == ASSET_OWNER_TENANT_ID and not is_asset_owner(user_role):
         return PERMISSION_READ
-    if str(agent.get("created_by")) == str(user_id):
-        return PERMISSION_EDIT
-    if agent.get("ingroup_permission") == PERMISSION_PRIVATE:
-        return PERMISSION_READ if can_edit_all else PERMISSION_PRIVATE
-    if can_edit_all:
+    if can_edit_all or str(agent.get("created_by")) == str(user_id):
         return PERMISSION_EDIT
     permission = agent.get("ingroup_permission")
     return permission if permission is not None else PERMISSION_READ
@@ -50,17 +47,25 @@ def has_agent_group_access(agent: dict, user_id: str, tenant_id: str) -> bool:
 
 
 def agent_visible_to_user(
-    agent: dict, user_id: str, user_group_ids: set, *, widen_group_scope: bool
+    agent: dict,
+    user_id: str,
+    user_group_ids: set,
+    *,
+    widen_group_scope: bool,
+    private_bypass: bool = False,
 ) -> bool:
     """One visibility rule for list, detail, debug and workbench entrypoints.
 
     ``widen_group_scope`` (agent:full_scope, or the built-in whole-catalog
-    roles) widens the group range to the whole tenant but never exposes
-    another user's PRIVATE agent: private records stay creator-only.
+    roles) widens the group range to the whole tenant. Another user's PRIVATE
+    agent stays hidden unless ``private_bypass`` is set, which only the
+    built-in tenant administrators (ADMIN/SU) receive: they keep the legacy
+    whole-catalog reach, while custom full-scope roles never see private
+    records they did not create.
     """
     if str(agent.get("created_by")) == str(user_id):
         return True
-    if agent.get("ingroup_permission") == PERMISSION_PRIVATE:
+    if agent.get("ingroup_permission") == PERMISSION_PRIVATE and not private_bypass:
         return False
     if widen_group_scope:
         return True
@@ -72,14 +77,17 @@ def authorize_debug_version(agent_id: int, version_no: int, user_id: str, tenant
     if agent.get("tenant_id") != tenant_id:
         raise AgentNotFoundError("agent not found")
     role = get_user_role_by_tenant(user_id=user_id, tenant_id=tenant_id)
-    can_edit_all = has_permission(role, "agent:full_scope", tenant_id=tenant_id)
+    whole_catalog = has_permission(role, "agent:full_scope", tenant_id=tenant_id) or has_any_role(
+        role, CAN_EDIT_ALL_USER_ROLES
+    )
     if not agent_visible_to_user(
         agent,
         user_id,
         set(query_group_ids_by_user_in_tenant(user_id, tenant_id)),
-        widen_group_scope=can_edit_all or has_any_role(role, CAN_EDIT_ALL_USER_ROLES),
+        widen_group_scope=whole_catalog,
+        private_bypass=is_tenant_admin(role),
     ):
         raise ForbiddenError("Agent is not accessible to the current identity")
-    if version_no == 0 and resolve_agent_list_permission(role, agent, user_id, can_edit_all) != PERMISSION_EDIT:
+    if version_no == 0 and resolve_agent_list_permission(role, agent, user_id, whole_catalog) != PERMISSION_EDIT:
         raise ForbiddenError("You do not have permission to debug this draft")
     return agent

@@ -13,6 +13,7 @@ from contracts.errors.exceptions import (
 )
 from permission.authorization.rbac import has_permission
 from contracts.access.roles import has_any_role
+from contracts.constants.constants import CAN_EDIT_ALL_USER_ROLES
 from contracts.system.tag import (
     TAG_CONFLICT_RESPONSES,
     AgentTagAssignmentBatchRequest,
@@ -68,7 +69,8 @@ def _assignment_caller(authorization: str | None) -> AuthenticatedCaller:
         user_id=user_id,
         authenticated_tenant_id=tenant_id,
         role=role,
-        can_edit_all=has_permission(role, "agent:full_scope", tenant_id=tenant_id),
+        can_edit_all=has_permission(role, "agent:full_scope", tenant_id=tenant_id)
+        or has_any_role(role, CAN_EDIT_ALL_USER_ROLES),
     )
 
 

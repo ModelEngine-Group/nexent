@@ -23,6 +23,7 @@ from contracts.constants.constants import (
 )
 from contracts.errors.exceptions import AgentRelationConflict, ForbiddenError
 from contracts.access.roles import has_any_role, roles_from_record
+from permission.authorization.roles import is_tenant_admin
 from contracts.agent.tool import ToolSourceEnum
 from management.db.a2a.repository import get_server_agent_ids
 from management.db.agent.catalog import list_agent_repository_by_agent_ids
@@ -235,8 +236,9 @@ def _list_all_agent_info_sync(
 
         can_edit_all = has_permission(user_role, "agent:full_scope")
         # full_scope widens the group range but never exposes another user's
-        # PRIVATE agent; built-in whole-catalog roles keep their legacy reach.
+        # PRIVATE agent; built-in tenant administrators keep their legacy reach.
         widen_groups = can_edit_all or has_any_role(user_role, CAN_EDIT_ALL_USER_ROLES)
+        private_bypass = is_tenant_admin(user_role)
 
         # For DEV/USER, restrict visible agents to those whose group_ids overlap user's groups.
         user_group_ids: set[int] = set()
@@ -269,7 +271,8 @@ def _list_all_agent_info_sync(
 
             # Apply visibility filter for DEV/USER based on group overlap
             if not inventory_read and not agent_visible_to_user(
-                agent, user_id, user_group_ids, widen_group_scope=widen_groups
+                agent, user_id, user_group_ids,
+                widen_group_scope=widen_groups, private_bypass=private_bypass,
             ):
                 continue
 
@@ -349,7 +352,7 @@ def _list_all_agent_info_sync(
                 user_role=user_role,
                 agent=agent,
                 user_id=user_id,
-                can_edit_all=can_edit_all,
+                can_edit_all=widen_groups,
             )
 
             simple_agent_list.append(
@@ -433,8 +436,9 @@ async def list_agent_page_impl(
     user_role = roles_from_record(user_tenant_record)
     can_edit_all = has_permission(user_role, "agent:full_scope")
     # full_scope widens the group range to the tenant, but PRIVATE agents
-    # stay creator-only; built-in whole-catalog roles keep their legacy reach.
+    # stay creator-only; built-in tenant administrators keep their legacy reach.
     widen_groups = can_edit_all or has_any_role(user_role, CAN_EDIT_ALL_USER_ROLES)
+    private_bypass = is_tenant_admin(user_role)
     user_group_ids: set[int] = set()
     if not widen_groups:
         try:
@@ -456,7 +460,8 @@ async def list_agent_page_impl(
             if candidate.get("enabled") is False:
                 continue
             if not agent_visible_to_user(
-                candidate, user_id, user_group_ids, widen_group_scope=widen_groups
+                candidate, user_id, user_group_ids,
+                widen_group_scope=widen_groups, private_bypass=private_bypass,
             ):
                 continue
             candidate.setdefault("tenant_id", scope_tenant_id)
@@ -465,7 +470,7 @@ async def list_agent_page_impl(
                     user_role=user_role,
                     agent=candidate,
                     user_id=user_id,
-                    can_edit_all=can_edit_all,
+                    can_edit_all=widen_groups,
                 )
             visible.append(candidate)
 

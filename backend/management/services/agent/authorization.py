@@ -9,6 +9,7 @@ from typing import Any
 from contracts.constants.constants import (
     CAN_EDIT_ALL_USER_ROLES,
     PERMISSION_EDIT,
+    PERMISSION_PRIVATE,
 )
 from contracts.errors.exceptions import (
     AgentDraftEditError,
@@ -16,8 +17,8 @@ from contracts.errors.exceptions import (
     ForbiddenError,
 )
 from contracts.access.roles import has_any_role
+from permission.authorization.roles import is_tenant_admin
 from permission.authorization.agent_debug import (
-    agent_visible_to_user,
     authorize_debug_version,
     has_agent_group_access,
 )
@@ -27,7 +28,6 @@ from management.db.agent.repository import (
     query_agent_records_for_nl2agent,
 )
 from management.db.identity.user_tenant import get_user_role_by_tenant
-from infrastructure.rdb.account_access import query_group_ids_by_user_in_tenant
 from permission.authorization.agent_debug import resolve_agent_list_permission
 
 
@@ -61,17 +61,22 @@ def require_agent_draft_edit(
         user_role=user_role,
         agent=draft,
         user_id=user_id,
-        can_edit_all=can_edit_all,
+        can_edit_all=widen_groups,
     )
     if permission != PERMISSION_EDIT:
         raise AgentDraftEditError("agent_read_only")
     is_owner = str(draft.get("created_by")) == str(user_id)
-    if not is_owner and not agent_visible_to_user(
-        draft,
-        user_id,
-        set(query_group_ids_by_user_in_tenant(user_id, tenant_id)),
-        widen_group_scope=widen_groups,
+    # Another user's PRIVATE draft stays creator-only even for custom
+    # full-scope roles; built-in tenant administrators keep the legacy reach.
+    if (
+        not is_owner
+        and draft.get("ingroup_permission") == PERMISSION_PRIVATE
+        and not is_tenant_admin(user_role)
     ):
+        raise AgentDraftEditError("agent_read_only")
+    # Whole-catalog identities skip the group lookup; group-scoped roles keep
+    # the legacy membership check (PRIVATE stays creator-only inside it).
+    if not widen_groups and not is_owner and not has_agent_group_access(draft, user_id, tenant_id):
         raise AgentDraftEditError("agent_read_only")
     return draft
 

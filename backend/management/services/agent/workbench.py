@@ -49,6 +49,7 @@ from contracts.errors.exceptions import (
 )
 from contracts.knowledge.scope import ConversationKnowledgeScopeRequest
 from contracts.access.roles import has_any_role
+from permission.authorization.roles import is_tenant_admin
 from management.services.agent.preparation.config_clone import clone_runtime_config
 from infrastructure.rdb.agent_snapshot_records import search_agent_info_by_agent_id
 from permission.authorization.rbac import has_permission
@@ -384,7 +385,10 @@ def authorize_workbench_agent(snapshot: Mapping[str, Any], user_id: str) -> None
     if str(snapshot.get("created_by")) == str(user_id):
         return
     groups = set() if widen_groups else set(query_group_ids_by_user(user_id) or [])
-    if not agent_visible_to_user(snapshot, user_id, groups, widen_group_scope=widen_groups):
+    if not agent_visible_to_user(
+        snapshot, user_id, groups,
+        widen_group_scope=widen_groups, private_bypass=is_tenant_admin(role),
+    ):
         raise WorkbenchError("AGENT_NOT_RUNNABLE", status_code=403)
 
 

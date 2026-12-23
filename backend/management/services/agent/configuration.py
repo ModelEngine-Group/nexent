@@ -16,6 +16,7 @@ from contracts.agent.requests import (
 from contracts.access.authentication import AuthenticatedIdentity
 from permission.authorization.rbac import has_permission
 from contracts.constants.constants import (
+    CAN_EDIT_ALL_USER_ROLES,
     LANGUAGE,
     MODEL_CONFIG_MAPPING,
 )
@@ -282,7 +283,9 @@ async def get_agent_info_impl(
         try:
             user_tenant_record = get_user_tenant_by_user_id(user_id) or {}
             user_role = roles_from_record(user_tenant_record)
-            can_edit_all = has_permission(user_role, "agent:full_scope")
+            can_edit_all = has_permission(user_role, "agent:full_scope") or has_any_role(
+                user_role, CAN_EDIT_ALL_USER_ROLES
+            )
 
             # Permission logic (same as agent list, including ASSET_OWNER read-only override)
             agent_info["permission"] = resolve_agent_list_permission(

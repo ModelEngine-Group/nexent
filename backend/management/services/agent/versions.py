@@ -66,7 +66,6 @@ from management.services.agent.read import (
 )
 from management.services.model.resolver import is_model_configured
 from permission.authorization.agent_debug import (
-    agent_visible_to_user,
     resolve_agent_list_permission,
 )
 from management.services.identity.display import enrich_cas_usernames
@@ -1001,11 +1000,14 @@ def _collect_published_agents(
         if not agent.get("enabled"):
             continue
 
-        # Apply visibility filter for DEV/USER based on group overlap
-        if not agent_visible_to_user(
-            agent, user_id, user_group_ids, widen_group_scope=widen_groups
-        ):
-            continue
+        # Published records stay discoverable within the group range: the
+        # legacy published list never applied the PRIVATE filter, and the
+        # discovery/collaborator surfaces rely on that contract.
+        if not widen_groups:
+            agent_group_ids = set(convert_string_to_list(agent.get("group_ids")))
+            is_creator = str(agent.get("created_by")) == str(user_id)
+            if not is_creator and len(user_group_ids.intersection(agent_group_ids)) == 0:
+                continue
 
         agent_id = agent.get("agent_id")
         current_version_no = agent.get("current_version_no")
@@ -1118,7 +1120,7 @@ def _collect_published_agents(
     if not discovery:
         apply_duplicate_name_availability_rules(enriched_agents)
 
-    return enriched_agents, model_cache, user_role, can_edit_all
+    return enriched_agents, model_cache, user_role, widen_groups
 
 
 def _project_published_agent_tags(rows: list[dict], tenant_id: str) -> list[dict]:

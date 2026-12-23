@@ -74,7 +74,7 @@ def test_require_agent_draft_edit_checks_membership_for_group_edit(mocker, group
     }
     mocker.patch("management.services.agent.authorization.query_agent_records_for_nl2agent", return_value=[draft])
     mocker.patch("management.services.agent.authorization.get_user_role_by_tenant", return_value=("USER",))
-    groups = mocker.patch("management.services.agent.authorization.query_group_ids_by_user_in_tenant", return_value=group_ids)
+    groups = mocker.patch("permission.authorization.agent_debug.query_group_ids_by_user_in_tenant", return_value=group_ids)
     arguments = {"agent_id": 42, "tenant_id": "tenant-a", "user_id": "user-a"}
 
     if 8 in group_ids:
@@ -98,7 +98,7 @@ def test_full_scope_role_cannot_edit_another_users_private_draft(mocker):
         "management.services.agent.authorization.has_permission",
         side_effect=lambda roles, permission, tenant_id=None: permission == "agent:full_scope",
     )
-    mocker.patch("management.services.agent.authorization.query_group_ids_by_user_in_tenant", return_value=(8,))
+    mocker.patch("permission.authorization.agent_debug.query_group_ids_by_user_in_tenant", return_value=(8,))
 
     with pytest.raises(AgentDraftEditError) as exc_info:
         require_agent_draft_edit(agent_id=42, tenant_id="tenant-a", user_id="user-a")
@@ -117,6 +117,18 @@ def test_full_scope_role_edits_other_group_shared_draft(mocker):
         "management.services.agent.authorization.has_permission",
         side_effect=lambda roles, permission, tenant_id=None: permission == "agent:full_scope",
     )
-    mocker.patch("management.services.agent.authorization.query_group_ids_by_user_in_tenant", return_value=(99,))
+
+    assert require_agent_draft_edit(agent_id=42, tenant_id="tenant-a", user_id="user-a") is draft
+
+
+def test_builtin_admin_keeps_legacy_edit_on_another_users_private_draft(mocker):
+    """ADMIN/SU keep the legacy whole-catalog reach over PRIVATE drafts."""
+    draft = {
+        "version_no": 0, "delete_flag": "N", "created_by": "other-user",
+        "tenant_id": "tenant-a", "group_ids": "8", "ingroup_permission": "PRIVATE",
+    }
+    mocker.patch("management.services.agent.authorization.query_agent_records_for_nl2agent", return_value=[draft])
+    mocker.patch("management.services.agent.authorization.get_user_role_by_tenant", return_value=("ADMIN",))
+    mocker.patch("management.services.agent.authorization.has_permission", return_value=False)
 
     assert require_agent_draft_edit(agent_id=42, tenant_id="tenant-a", user_id="user-a") is draft

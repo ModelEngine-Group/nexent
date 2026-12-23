@@ -15,6 +15,14 @@ from contracts.errors.exceptions import AgentNotFoundError, AppException, Forbid
 
 @pytest.fixture
 def boundary(mocker):
+    # The action-level gate reads the actor's roles; these tests exercise the
+    # update mechanics as an editor, so grant the action permissions.
+    mocker.patch.object(service, "get_user_tenant_by_user_id", return_value={"user_role": "DEV"})
+    mocker.patch.object(
+        service, "has_permission",
+        side_effect=lambda roles, permission, tenant_id=None: permission
+        in {"agent:create", "agent:edit", "model:use"},
+    )
     mocker.patch.object(service, 'is_system_agent', return_value=False)
     mocker.patch.object(service, 'build_reasoning_snapshot', return_value=None)
     lookup = mocker.patch.object(authorization, 'query_agent_records_for_nl2agent', return_value=[
@@ -77,6 +85,14 @@ async def test_bulk_tool_save_checks_current_draft_membership_before_writes(mock
         "agent_id": 1, "tenant_id": "tenant", "version_no": 0, "created_by": "owner",
         "group_ids": "7", "ingroup_permission": "EDIT",
     }
+    # The action-level gate reads the actor's roles; these tests exercise the
+    # update mechanics as an editor, so grant the action permissions.
+    mocker.patch.object(service, "get_user_tenant_by_user_id", return_value={"user_role": "DEV"})
+    mocker.patch.object(
+        service, "has_permission",
+        side_effect=lambda roles, permission, tenant_id=None: permission
+        in {"agent:create", "agent:edit", "model:use"},
+    )
     mocker.patch.object(service, "is_system_agent", return_value=False)
     mocker.patch.object(authorization, "query_agent_records_for_nl2agent", return_value=[draft])
     mocker.patch.object(authorization, "get_user_role_by_tenant", return_value="DEV")
