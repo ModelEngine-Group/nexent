@@ -95,6 +95,7 @@ export function useKnowledgeBasesForToolConfig(
     knowledgeSpaceId?: string;
     tenantId?: string;
     saved?: SavedKnowledgeBinding;
+    catalogOnly?: boolean;
   }
 ) {
   const { t } = useTranslation();
@@ -108,12 +109,19 @@ export function useKnowledgeBasesForToolConfig(
   const connectionScope = getKnowledgeBaseConnectionScope(toolType, config);
 
   const query = useQuery({
-    queryKey: knowledgeBaseKeys.list(toolType || "default", connectionScope),
+    queryKey: knowledgeBaseKeys.list(toolType || "default", config?.catalogOnly ? "catalog" : connectionScope),
     queryFn: async () => {
       let kbs: KnowledgeBase[] = [];
 
       // Fetch knowledge bases based on tool type
       if (toolType === "datamate_search") {
+        // Reading saved labels must not start a DataMate sync.
+        if (config?.catalogOnly) {
+          const result = await knowledgeBaseService.getKnowledgeBasesInfo(
+            false, false, null, null, { sources: ["datamate"] }, { strict: true }
+          );
+          return result.knowledgeBases;
+        }
         // Sync DataMate knowledge bases with optional URL from config
         const syncResult =
           await knowledgeBaseService.syncDataMateAndCreateRecords(

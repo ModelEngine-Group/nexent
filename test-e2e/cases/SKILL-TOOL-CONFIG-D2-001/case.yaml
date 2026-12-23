@@ -23,7 +23,7 @@ case:
     expected: The custom row stays intact without an alias. Reinstallation preserves the official Skill ID. Failed refresh restores the files.
   - order: 2
     action: Bind without a key, then inject failure at the second write and retry with valid fields.
-    expected: Both errors preserve prior bindings; success writes one Tool and one Skill with a shared marker.
+    expected: Both errors preserve prior bindings; success writes one Tool and one Skill with a shared marker. Skill reads include Tool number limits.
   - order: 3
     action: Save different fields concurrently from Skill and Tool, read both and clear an override.
     expected: Both fields persist. The cleared field uses its Tool default and credential values remain redacted.
@@ -50,7 +50,7 @@ case:
     expected: Only the matching draft may query the provider. The client receives only option IDs, names and dataset counts.
   expected_results:
   - Official identity and ID survive refresh. Custom names remain untouched.
-  - Pairing and field edits are transactional with consistent two-entry readback.
+  - Both entries read the same transactional edits. Skill field schemas include Tool number limits.
   - Unbinding order protects the active dependency.
   - Bulk Skill selection creates one linked Tool instance and preserves concurrent different-field edits and the stored credential.
   - Tool selection is independent of the shared parameters. Both entry points can overwrite the latest value and preserve omitted fields.

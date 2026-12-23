@@ -311,28 +311,43 @@ async def test_revocation_after_child_response_blocks_late_projection(setup):
     assert s.row()["stage"] == "CLEANSE_SUBMITTING"
 
 
+LOOKUP_TIMEOUT_SECONDS = 30
+
+
+@pytest.fixture
+def stalled_model_lookup(setup, monkeypatch):
+    stopped = asyncio.Event()
+
+    async def stalled(*args, **kwargs):
+        # Advance the event loop only after authorization and model lookup have started.
+        loop = asyncio.get_running_loop()
+        clock = loop.time
+        with monkeypatch.context() as patch:
+            patch.setattr(loop, "time", lambda: clock() + LOOKUP_TIMEOUT_SECONDS + 1)
+            try:
+                await asyncio.Event().wait()
+            finally:
+                stopped.set()
+
+    setup.client.get_model.side_effect = stalled
+    return stopped
+
+
 @pytest.mark.asyncio
-async def test_total_deadline_cancels_stalled_model_lookup_without_admission(setup):
+async def test_total_deadline_cancels_stalled_model_lookup_without_admission(setup, stalled_model_lookup):
     from time import monotonic
 
     from nexent.storage.models import OperationContext
 
     s = setup
-    stopped = asyncio.Event()
-
-    async def stalled(*args, **kwargs):
-        try:
-            await asyncio.Event().wait()
-        finally:
-            stopped.set()
-
-    s.client.get_model.side_effect = stalled
     with pytest.raises(DeadlineExceeded):
         await s.coordinator.admit(
-            s.value, s.actor, context=OperationContext("deadline", monotonic() + 0.05)
+            s.value, s.actor,
+            context=OperationContext("deadline", monotonic() + LOOKUP_TIMEOUT_SECONDS)
         )
-    assert stopped.is_set() and s.row()["ingestion_request"] is None
     s.client.get_model.assert_awaited_once()
+    assert stalled_model_lookup.is_set()
+    assert s.row()["ingestion_request"] is None
 
 
 @pytest.mark.asyncio
@@ -476,21 +491,18 @@ async def test_cancelled_request_signals_owned_blocking_context_and_drains(
 
 
 @pytest.mark.asyncio
-async def test_timeout_logs_one_safe_warning_without_duplicate_error(setup, caplog):
+async def test_timeout_logs_one_safe_warning_without_duplicate_error(setup, caplog, stalled_model_lookup):
     from time import monotonic
 
     from nexent.storage.models import OperationContext
 
     s = setup
-
-    async def stalled(*args, **kwargs):
-        await asyncio.Event().wait()
-
-    s.client.get_model.side_effect = stalled
     with caplog.at_level("WARNING"), pytest.raises(DeadlineExceeded):
         await s.coordinator.admit(
-            s.value, s.actor, context=OperationContext("safe-op", monotonic() + 0.05)
+            s.value, s.actor,
+            context=OperationContext("safe-op", monotonic() + LOOKUP_TIMEOUT_SECONDS)
         )
+    assert stalled_model_lookup.is_set()
     logged = [
         record
         for record in caplog.records

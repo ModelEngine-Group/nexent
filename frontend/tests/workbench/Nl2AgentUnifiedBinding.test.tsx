@@ -338,6 +338,53 @@ const skillPayload = (): Nl2aUnifiedResourcesPayload => ({
   ],
 });
 
+it("replays only the submitted alternative even when the draft later changes", () => {
+  const card = skillPayload();
+  card.resources.unshift(payload.resources[0]);
+  for (const row of card.requirements) {
+    row.covered_resources.unshift({ candidate_ref: "tool:1", name: "Search" });
+  }
+  mocks.editedAgent = {
+    tools: [{ ...mocks.tool, description: "Search websites" }],
+    skills: [],
+  };
+  mocks.savedAgent = { tools: [], skills: [] };
+  render(
+    <InstalledResourceBindingCard
+      payload={card}
+      unifiedPayload={card}
+      submittedRefs={["skill:7"]}
+    />
+  );
+  for (const box of screen.getAllByRole("checkbox", { name: "Search" })) {
+    expect(box).not.toBeChecked();
+    expect(box).toBeDisabled();
+  }
+  for (const box of screen.getAllByRole("checkbox", { name: "Canvas" })) {
+    expect(box).toBeChecked();
+    expect(box).toBeDisabled();
+  }
+  expect(screen.queryByRole("button", { name: /Bind selected/ })).toBeNull();
+  expect(mocks.register).not.toHaveBeenCalled();
+  expect(mocks.update).not.toHaveBeenCalled();
+});
+
+it("keeps an explicitly empty submission empty even for a confirmed candidate", () => {
+  const card = skillPayload();
+  card.requirements[0].covered_resources[0].user_confirmed = true;
+  render(
+    <InstalledResourceBindingCard
+      payload={card}
+      unifiedPayload={card}
+      submittedRefs={[]}
+    />
+  );
+  for (const box of screen.getAllByRole("checkbox")) {
+    expect(box).not.toBeChecked();
+    expect(box).toBeDisabled();
+  }
+});
+
 it("matches saved Skills by ID rather than by a duplicate name", () => {
   mocks.savedAgent = { tools: [], skills: [{ ...savedSkill, skill_id: 8 }] };
   const card = skillPayload();

@@ -3,12 +3,13 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { App } from "antd";
 import { beforeEach, expect, test, vi } from "vitest";
+import type { Skill } from "@/types/agentConfig";
 import SelectedSkillManagement from "@/app/agents/[agentId]/components/capability/SelectedSkillManagement";
 
 const state = vi.hoisted(() => ({
   agentId: 42,
   editedAgent: {
-    skills: [{ skill_id: 7, name: "existing-skill", source: "custom" }],
+    skills: [{ skill_id: 7, name: "existing-skill", source: "custom", description: "" }] as Skill[],
   },
   updateSkills: vi.fn(),
   isReadOnly: false,
@@ -79,4 +80,22 @@ test("blocked existing skill remains visible and configurable; cancel preserves 
   await waitFor(() =>
     expect(state.updateSkills).toHaveBeenCalledExactlyOnceWith([])
   );
+});
+
+test("a redacted Tool-backed draft can still open configuration without inline fields", () => {
+  const previous = state.editedAgent.skills;
+  state.editedAgent.skills = [{
+    skill_id: 8, name: "email-utils", source: "official", description: "",
+    config_schemas: [], config_source: "tool",
+  }];
+  try {
+    render(
+      <App>
+        <SelectedSkillManagement currentAgentId={42} highFidelity />
+      </App>
+    );
+    expect(screen.getByRole("button", { name: "skillPool.configure email-utils" })).toBeEnabled();
+  } finally {
+    state.editedAgent.skills = previous;
+  }
 });
