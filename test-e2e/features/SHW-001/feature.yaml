@@ -1,0 +1,30 @@
+schema_version: '1.0'
+module:
+  id: RUNTIME-SANDBOX
+  name: Runtime sandbox
+feature:
+  feature_id: SHW-001
+  name: Authorize structured sandbox commands for a single run
+  status: active
+  description: Invoke bounded reads and independently authorized workspace mutations through the isolated image launcher.
+  business_rules:
+    - rule_id: SHW-R01
+      description: Disabled or missing policy denies access. Restricted and boxed use the same fixed grammar and bounded operands.
+    - rule_id: SHW-R02
+      description: Concurrent operations share the original run identity. Only tmp and outputs allow mutations below their roots.
+    - rule_id: SHW-R03
+      description: A request requires the original run mapping and a current sandbox generation. No local fallback or implicit kernel is allowed.
+    - rule_id: SHW-R04
+      description: Both images restrict non-root reads to granted directories and selected native dependencies and reject unsupported environments and unsafe files.
+    - rule_id: SHW-R05
+      description: Trusted SDK callers route reads to the original Docker SYSTEM, Docker SESSION or Kubernetes SYSTEM environment without creating a kernel or falling back to local execution.
+    - rule_id: SHW-R06
+      description: Verify live policy, bound both streams, preserve command outcomes and retain uncertain executions without replay.
+    - rule_id: SHW-R07
+      description: Mutations require separate approval, one-shot bounded content and descriptor-relative operations. Creation and copy never replace an existing target.
+    - rule_id: SHW-R08
+      description: Reads may overlap. Changes, Python and Skill access are exclusive. Confirm process exit and file state or retain protection without replay.
+  required_test_stages: [D3, D5]
+  source:
+    requirement_ids: [SH-R01, SH-R02, SH-R03]
+    notes: Deployment-specific verification, single ownership and explicit authorization remain required.

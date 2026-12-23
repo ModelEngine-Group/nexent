@@ -1,0 +1,34 @@
+schema_version: '1.0'
+change:
+  change_id: SHW-K8S-4681
+  change_type: bugfix
+  bug_id: SHW-K8S-4681
+  title: Track approved Kubernetes mutations across exec disconnects
+  description: Bind the launcher session to the shared run before the one-shot write decision.
+  observed_behavior: A lost exit status left an empty process reference that recovery could never verify.
+  expected_behavior: Probe only the bound session. Keep ambiguous writes fenced until verified or discarded.
+  escaped_stage: D5
+  coverage_gap:
+    type: missing_boundary
+    description: Docker loss tests and isolated process mocks did not inspect the Runtime journal at approval.
+  feature_contract_changed: false
+  affected_features:
+    existing: [SHW-001]
+    modified: []
+    added: []
+    retired: []
+  affected_cases:
+    existing: [SHW-STOP-D5-001]
+    modified: []
+    added: []
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    behaviors:
+      - Persist the exact process before approval and withhold approval if binding fails.
+      - Require original exit and workspace evidence, preserving the peer and never replaying a write.
+    reason: A controlled exec stream with the real lifecycle and journal can deterministically lose the acknowledgement.
+    test_selectors:
+      - test/backend/agents/test_shared_kernel_recovery.py
+      - test/sdk/core/agents/test_kubernetes_sandbox_exec.py
+  notes: runtime-sandbox-shell-workspace/design.md SH-R03. SHW-STOP covers the unchanged Docker fence separately.
