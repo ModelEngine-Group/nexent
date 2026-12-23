@@ -87,6 +87,8 @@ export function MineSkillsView({
   page,
   total,
   onPageChange,
+  batchMode,
+  setBatchMode,
   pageSize,
   onPageSizeChange,
   onRetry,
@@ -115,6 +117,8 @@ export function MineSkillsView({
   page: number;
   total: number;
   onPageChange: (page: number) => void;
+  batchMode: boolean;
+  setBatchMode: (enabled: boolean) => void;
   pageSize: number;
   onPageSizeChange: (size: number) => void;
   onRetry: () => void;
@@ -136,7 +140,7 @@ export function MineSkillsView({
 }) {
   const { t } = useTranslation("common");
   const presentation = useRepositoryPresentation();
-  const [batchMode, setBatchMode] = useState(false);
+
   const createInCards = presentation?.layout === "cards" && !batchMode;
   const creationMenu = {
     items: [
@@ -375,7 +379,7 @@ export function MineSkillsView({
               </Button>
             ) : (
               <>
-                <Button onClick={() => setBatchMode((value) => !value)}>
+                <Button onClick={() => setBatchMode(!batchMode)}>
                   {t(
                     batchMode
                       ? "common.done"

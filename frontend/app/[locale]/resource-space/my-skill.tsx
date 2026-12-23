@@ -4,6 +4,7 @@
 
 import { useRepositoryTagPredicates } from "@/hooks/useRepositoryTagPredicates";
 import SkillExportButton from "@/components/skill/SkillExportButton";
+import { resourceItemsPerPage } from "@/const/resource";
 import { REPOSITORY_OWNERSHIP_FILTERS } from "@/const/resourceRepository";
 
 import {
@@ -164,10 +165,15 @@ export function MySkill({ active }: { active: boolean }) {
   const [ownership] = useRepositoryQueryState(
     "ownership", "all", REPOSITORY_OWNERSHIP_FILTERS
   );
+  const [batchMode, setBatchMode] = useState(false);
+  const itemsPerPage = resourceItemsPerPage(
+    pageSize,
+    presentation?.layout === "cards" && !batchMode
+  );
   const mineParams = useMemo(
     () => ({
       page: minePage,
-      page_size: pageSize,
+      page_size: itemsPerPage,
       ...(ownership !== "all" ? { ownership } : {}),
       ...(debouncedMineSearch.trim()
         ? { search: debouncedMineSearch.trim() }
@@ -186,7 +192,7 @@ export function MySkill({ active }: { active: boolean }) {
       minePage,
       mineTagPredicates,
       ownership,
-      pageSize,
+      itemsPerPage,
       presentation,
     ]
   );
@@ -225,13 +231,13 @@ export function MySkill({ active }: { active: boolean }) {
   useEffect(() => {
     const total = mineData?.pagination?.total;
     if (total == null) return;
-    const totalPages = Math.max(1, Math.ceil(total / pageSize));
+    const totalPages = Math.max(1, Math.ceil(total / itemsPerPage));
     if (minePage > totalPages) {
       /* eslint-disable react-hooks/set-state-in-effect -- Clamp after server pagination changes. */
       setMinePage(totalPages);
       /* eslint-enable react-hooks/set-state-in-effect */
     }
-  }, [mineData?.pagination?.total, minePage, pageSize]);
+  }, [mineData?.pagination?.total, minePage, itemsPerPage]);
   const handleSetNotShared = async (
     repositoryInfo: MySkillRepositoryInfoItem
   ) => {
@@ -272,6 +278,8 @@ export function MySkill({ active }: { active: boolean }) {
     <>
       {active ? (
         <MineSkillsView
+          batchMode={batchMode}
+          setBatchMode={setBatchMode}
           skills={mineItems}
           searchQuery={mineSearch}
           onSearchChange={(value) => {

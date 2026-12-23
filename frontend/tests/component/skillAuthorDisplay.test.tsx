@@ -83,6 +83,8 @@ test("starts chat creation from the card and offers both methods in the toolbar"
         value={{ layout: "cards", resourceType: "skill" }}
       >
         <MineSkillsView
+          batchMode={false}
+          setBatchMode={vi.fn()}
           skills={[]}
           searchQuery=""
           onSearchChange={vi.fn()}
