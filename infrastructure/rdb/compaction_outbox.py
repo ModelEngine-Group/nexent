@@ -6,7 +6,7 @@ from datetime import datetime, timedelta, timezone
 from uuid import NAMESPACE_URL, uuid5
 
 from pydantic import ValidationError
-from sqlalchemy import Integer, String, TIMESTAMP, func, select
+from sqlalchemy import Integer, String, TIMESTAMP, UniqueConstraint, func, select
 from sqlalchemy.dialects.postgresql import JSONB, insert
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -28,10 +28,14 @@ class _InvalidCompactionIdentity(ValueError):
 
 class CompactionOutbox(SimpleTableBase):
     __tablename__ = "ops_compaction_outbox_t"
-    __table_args__ = {"schema": SCHEMA}
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "run_id", name="uq_ops_compaction_outbox_tenant_run"),
+        {"schema": SCHEMA},
+    )
 
-    tenant_id: Mapped[str] = mapped_column(String(100), primary_key=True)
-    run_id: Mapped[str] = mapped_column(String(128), primary_key=True)
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, comment="Generated identifier for the queued record")
+    tenant_id: Mapped[str] = mapped_column(String(100))
+    run_id: Mapped[str] = mapped_column(String(128))
     payload: Mapped[dict] = mapped_column(JSONB)
     queued_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), server_default=func.now())
     attempt_count: Mapped[int] = mapped_column(

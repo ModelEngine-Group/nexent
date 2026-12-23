@@ -123,7 +123,7 @@ def test_confirmed_turns_retry_and_publish_with_root_attribution(storage, monkey
     queued_key = ("tenant-a", "compaction-1")
     with sessions() as session:
         assert session.scalar(select(func.count()).select_from(outbox)) == 5
-        deferred = session.get(outbox, queued_key)
+        deferred = session.scalars(select(outbox).filter_by(tenant_id=queued_key[0], run_id=queued_key[1])).one()
         assert deferred.attempt_count == 1
         retry_at = deferred.next_attempt_at
         assert retry_at > now
