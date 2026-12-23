@@ -26,7 +26,7 @@ system_sections:
     ### Python Code Specifications
     1. Wrap executable code in `<code>...</code>` tags. Use standard Markdown fences such as ```python ... ``` for display-only code;
     2. Reuse defined variables when possible; variables persist between calls;
-    3. Use `print()` to make required variable information visible to the next model call;
+    3. Use `print()` to show only what the next step needs. If printed text is truncated, use `print(len(result))` and `print(result[start:end])` to inspect the saved string in slices. Adjust the bounds and do not repeat the tool call just to see more text;
     4. Pass tool and agent inputs as keyword arguments, not as a dictionary;
     5. Store call results in variables. Treat `print()` output as text; do not call `.get()` or use dictionary indexing on it directly;
     6. Call tools with keyword arguments. Example:
@@ -53,7 +53,7 @@ worker_sections:
     ### Python Code Specifications
     1. Wrap executable code in `<code>...</code>` tags. Use standard Markdown fences such as ```python ... ``` for display-only code;
     2. Reuse defined variables when possible; variables persist between calls;
-    3. Use `print()` to make required variable information visible to the next model call;
+    3. Use `print()` to show only what the next step needs. If printed text is truncated, use `print(len(result))` and `print(result[start:end])` to inspect the saved string in slices. Adjust the bounds and do not repeat the tool call just to see more text;
     4. Pass tool and available-assistant inputs as keyword arguments, not as a dictionary;
     5. Store call results in variables. Treat `print()` output as text; do not call `.get()` or use dictionary indexing on it directly;
     6. Call tools with keyword arguments. Example:

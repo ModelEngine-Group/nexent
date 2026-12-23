@@ -162,6 +162,24 @@ def test_ac001_committed_model_view_is_included_in_execution_payload():
     assert record.payload() == {"content": record.text, "model_view": {"preview": "committed preview"}}
 
 
+@pytest.mark.parametrize("channel", ["STDOUT", "OUTPUT"])
+@pytest.mark.parametrize("persisted", [False, True])
+def test_compact_preview_reports_captured_characters_before_escaping(channel, persisted):
+    output = "开始" + "<&>" * 10000 + "结束"
+    fields = {channel: output, "RETURN_VALUE": "extra"}
+    store, key = bound_history(fields) if persisted else (None, None)
+    manager = ContextManager(ContextManagerConfig(execution_history=store))
+    action = item(fields, execution_key=key)
+
+    compact = manager._compact_execution(action, None)
+
+    preview = compact.content["preview"]
+    assert f"{channel}: {len(output)} characters" in preview
+    assert "开始" in preview and "结束" in preview
+    assert ("OUTPUT_REF" in preview) is persisted
+    assert action.content["execution_fields"] == fields
+
+
 def test_ac005_selected_action_compacts_and_ac009_recent_loaded_stays_full():
     store,key=bound_history()
     manager=ContextManager(ContextManagerConfig(execution_history=store, effective_input_limit_tokens=20000, compaction_target_tokens=100))
