@@ -151,13 +151,26 @@ def history(tenant, user, rid, version_id=None):
                      files=v.manifest["files"]) for v in versions]
 
 
+def preserve_guide(directory, files, version):
+    """Keep snapshot bytes when only blank lines around the Markdown body changed."""
+    saved = files["SKILL.md"]
+    original = unpack(version)["SKILL.md"]
+    if saved == original:
+        return
+    header, delimiter, body = saved.partition(b"\n---\n")
+    previous, marker, text = original.partition(b"\n---\n")
+    if delimiter and marker and header == previous and body.strip(b"\r\n") == text.strip(b"\r\n"):
+        (directory / "SKILL.md").write_bytes(original)
+        files["SKILL.md"] = original
+
+
 def save_catalog(service, tenant, user, operation, *, existing=None, patch=None):
     """Keep the database write, package capture and history append in the same unit of work."""
     directory = None
     backup = None
     patch = patch if patch is not None else {}
     with repository_unit_of_work() as session:
-        current = parent = None
+        current = parent = latest = None
         if existing:
             rid = existing["skill_id"]
             current = lock_catalog(session, tenant, rid)
@@ -191,6 +204,8 @@ def save_catalog(service, tenant, user, operation, *, existing=None, patch=None)
             skill = get_skill_by_id(result["skill_id"], tenant)
             destination = Path(service.skill_manager.resolve_skill_dir(skill["name"], tenant_id=tenant))
             files = read_skill_directory(destination)
+            if latest:
+                preserve_guide(destination, files, latest)
             v = record_catalog(session, skill, files, user, parent=parent, current=current)
             result.update(catalog_version_id=v.id, catalog_version_no=v.version_no)
             return result

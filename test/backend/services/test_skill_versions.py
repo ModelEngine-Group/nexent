@@ -104,3 +104,27 @@ def test_latest_snapshot_requires_skill_visibility(mocker):
     sv.include_latest(skill, "t", "owner")
     assert skill["content"] == "new" and skill["description"] == "current"
     assert skill["latest_release"]["number"] == 6
+
+
+def test_editor_does_not_reversion_evolved_body_separator(mocker, tmp_path):
+    mocker.patch.object(sv, "repository_unit_of_work", return_value=nullcontext(mocker.Mock()))
+    mocker.patch.object(sv, "lock_catalog", return_value=None)
+    version = SimpleNamespace(id=8, version_no=6, manifest={})
+    mocker.patch.object(sv, "latest_release", return_value=version)
+    mocker.patch.object(sv, "compatible", return_value=None)
+    skill = {"name": "freight", "skill_id": 7}
+    mocker.patch.object(sv, "get_skill_by_id", return_value=skill)
+    writer = mocker.patch.object(sv, "record_catalog", return_value=version)
+    service = mocker.Mock()
+    service.skill_manager.resolve_skill_dir.return_value = str(tmp_path)
+    file = tmp_path / "SKILL.md"
+    header = b"---\nname: freight\ndescription: Fee\n---\n"
+    file.write_bytes(header + b"old")
+    mocker.patch.object(sv, "unpack", return_value={"SKILL.md": header + b"new"})
+
+    def operation():
+        file.write_bytes(header + b"\nnew")
+        return skill.copy()
+
+    sv.save_catalog(service, "t", "u", operation, existing=skill)
+    assert writer.call_args.args[2]["SKILL.md"] == file.read_bytes() == header + b"new"
