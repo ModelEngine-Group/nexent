@@ -1,0 +1,51 @@
+schema_version: '1.0'
+stage: D2
+module: V5-BASELINE
+case:
+  case_id: INVITATION-EXPIRY-D2-001
+  feature_id: F-023
+  business_rule_ids: [F-023-RULE-01]
+  title: 邀请码到期时间可通过部分更新清空
+  type: API-IT
+  priority: P1
+  status: active
+  automation: automated
+  objective: 验证真实邀请码 API 区分省略与显式清空，并按持久化日期计算可用性。
+  preconditions:
+  - 测试租户管理员可管理邀请码，使用本用例独占的邀请码。
+  test_data:
+    identities: [tenant_a_admin]
+    invitation: 独占邀请码，初始有名额且到期日已过去。
+  steps:
+  - order: 1
+    action: 创建带过去日期且有名额的邀请码，读取详情和可用性。
+    expected: 详情显示原到期日和 EXPIRE，可用性为 false。
+  - order: 2
+    action: 仅更新容量，再读取详情。
+    expected: 容量更新，原到期日和 EXPIRE 保留。
+  - order: 3
+    action: 仅提交 expiry_date 为 null，再读取详情和可用性。
+    expected: 到期日为 null，状态为 IN_USE，可用性为 true，容量不变。
+  - order: 4
+    action: 设置新到期日，再读取详情。
+    expected: 详情返回新到期日。
+  expected_results:
+  - 省略日期保留已存值，显式 null 清空已存值，具体日期写入新值。
+  - 过期且仍有名额的邀请码清空后恢复可用。
+  forbidden_side_effects:
+  - 清空日期不会重置已保存的容量。
+  contract:
+    protocol: HTTP JSON
+    endpoint: /api/invitations/{invitation_code}
+    request_expectations: [部分更新接受日期字符串或显式 null。]
+    response_expectations: [更新成功返回 200，随后获取详情返回已存日期与当前状态。]
+  acceptance:
+  - id: AC-01
+    description: 日期可以保留、清空和重新设置。
+    steps: [1, 2, 3, 4]
+    expected_results: [1]
+    forbidden_side_effects: [1]
+  - id: AC-02
+    description: 清空到期日使仍有名额的过期邀请码恢复可用。
+    steps: [1, 3]
+    expected_results: [2]

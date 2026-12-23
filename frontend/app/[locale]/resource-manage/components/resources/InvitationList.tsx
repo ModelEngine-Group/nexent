@@ -204,12 +204,16 @@ export default function InvitationList({
           : undefined;
 
       if (editingInvitation) {
-        // Update invitation
+        const previousExpiryDate = editingInvitation.expiry_date
+          ? dayjs(editingInvitation.expiry_date).format("YYYY-MM-DD")
+          : undefined;
         const updateData: UpdateInvitationRequest = {
           capacity: values.capacity,
-          expiry_date: formattedExpiryDate,
           group_ids: toLiveGroupIds(values.group_ids),
         };
+        if (formattedExpiryDate !== previousExpiryDate) {
+          updateData.expiry_date = formattedExpiryDate ?? null;
+        }
         await updateInvitation(editingInvitation.invitation_code, updateData);
         message.success(t("tenantResources.invitation.invitationUpdated"));
       } else {
@@ -745,8 +749,13 @@ export default function InvitationList({
           <Form.Item
             name="expiry_date"
             label={t("tenantResources.invitation.expiryDate")}
+            extra={
+              editingInvitation &&
+              t("tenantResources.invitation.clearExpiryHint")
+            }
           >
             <DatePicker
+              allowClear
               format="YYYY-MM-DD"
               placeholder={t(
                 "tenantResources.invitation.expiryDatePlaceholder"

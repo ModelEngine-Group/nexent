@@ -3414,6 +3414,7 @@
   "tenantResources.invitation.usage": "使用情况",
   "tenantResources.invitation.expiryDate": "到期时间",
   "tenantResources.invitation.expiryDatePlaceholder": "邀请码到期时间（选填）",
+  "tenantResources.invitation.clearExpiryHint": "清空到期时间并保存后，邀请码将永久有效。",
   "tenantResources.invitation.status": "状态",
   "tenantResources.invitation.actions": "操作",
   "tenantResources.invitation.createInvitation": "创建邀请码",
