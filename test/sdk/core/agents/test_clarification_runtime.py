@@ -97,6 +97,22 @@ def test_clarification_ends_run_without_executor_verifier_or_next_model_call(bui
     assert agent.memory.steps[-1].is_final_answer
 
 
+@pytest.mark.parametrize("strict", [False, True])
+@pytest.mark.parametrize("structured", [False, True])
+def test_explicit_delegation_accepts_root_clarification_before_dispatch(build_agent, strict, structured):
+    output = json.dumps({"code": CODE}) if structured else f"<code>{CODE}</code>"
+    agent, model, observer = build_agent([output], enable_protocol_repair_retry=strict)
+    agent._use_structured_outputs_internally = structured
+    agent._delegation_collaborators = [SimpleNamespace(name="delegate", display_name="Worker", invocation_name=None)]
+    agent.python_executor = MagicMock(wraps=agent.python_executor)
+
+    assert str(agent.run("Call the subagent delegate to analyze sales", max_steps=1)) == "1. Which region?"
+    assert agent._delegation.pending and not agent._delegation.dispatched
+    assert len(model.calls) == 1
+    agent.python_executor.assert_not_called()
+    assert len([event for event in events(observer) if event["type"] == "human_interaction"]) == 1
+
+
 @pytest.mark.parametrize("output", [
     f"<code>record(); {CODE}</code>",
     f"<code>x = {CODE}; print(other)</code>",
@@ -121,7 +137,8 @@ def test_structured_model_output_uses_same_terminal_parser(build_agent):
 
 
 @pytest.mark.parametrize("strict", [False, True])
-def test_invalid_options_get_schema_feedback_before_repair(build_agent, strict):
+@pytest.mark.parametrize("explicit_delegation", [False, True])
+def test_invalid_options_get_schema_feedback_before_repair(build_agent, strict, explicit_delegation):
     question = {
         "id": "scope", "type": "single_choice", "title": "Which scope?",
         "options": [{"id": f"item_{index}", "label": f"Item {index}"} for index in range(13)],
@@ -130,8 +147,17 @@ def test_invalid_options_get_schema_feedback_before_repair(build_agent, strict):
         f"思考：需要确认范围。\n代码：\n<code>ask_user(questions={[question]!r})</code>",
         f"<code>{CODE}</code>",
     ], enable_protocol_repair_retry=strict)
-    assert str(agent.run("Help")) == "1. Which region?"
+    task = "Help"
+    if explicit_delegation:
+        agent._delegation_collaborators = [SimpleNamespace(name="delegate", display_name="Worker", invocation_name=None)]
+        task = "Call the subagent delegate to analyze sales"
+    agent.python_executor = MagicMock(wraps=agent.python_executor)
+    assert str(agent.run(task)) == "1. Which region?"
     assert len(model.calls) == 2
+    agent.python_executor.assert_not_called()
+    if explicit_delegation:
+        assert agent._delegation.pending and not agent._delegation.dispatched
+        assert agent._delegation.corrections == 1
     feedback = "\n".join(
         str(message.get("content") if isinstance(message, dict) else message.content)
         for message in model.calls[1]
@@ -139,6 +165,25 @@ def test_invalid_options_get_schema_feedback_before_repair(build_agent, strict):
     assert "questions.0.options: too_long" in feedback
     assert "2-12 options" in feedback
     assert sum(event["type"] == "human_interaction" for event in events(observer)) == 1
+
+
+@pytest.mark.parametrize("strict", [False, True])
+def test_invalid_pre_delegation_clarification_respects_correction_limit(build_agent, strict):
+    from nexent.core.agents.cores.smolagents.output_protocol import ModelOutputProtocolExhaustedError
+
+    agent, model, observer = build_agent(
+        [f"<code>{CODE}; record()</code>"] * 3, enable_protocol_repair_retry=strict,
+    )
+    agent._delegation_collaborators = [SimpleNamespace(name="delegate", display_name="Worker", invocation_name=None)]
+    agent.python_executor = MagicMock(wraps=agent.python_executor)
+
+    with pytest.raises(ModelOutputProtocolExhaustedError, match="DELEGATION_REQUIRED"):
+        agent.run("Call the subagent delegate to analyze sales")
+
+    assert len(model.calls) == 2
+    assert agent._delegation.pending and agent._delegation.corrections == 1
+    agent.python_executor.assert_not_called()
+    assert not any(event["type"] == "human_interaction" for event in events(observer))
 
 
 @pytest.mark.parametrize("strict", [False, True])

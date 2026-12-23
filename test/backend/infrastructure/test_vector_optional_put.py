@@ -14,6 +14,7 @@ from nexent.storage.errors import (
     ScopeDenied,
 )
 from nexent.storage.models import (
+    OperationContext,
     Revision,
     SearchQuery,
     StorageScope,
@@ -28,20 +29,23 @@ from test.backend.infrastructure.test_vector_payload_patch import api_error, con
 
 
 @pytest.mark.parametrize('mode', ['text', 'weighted_text'])
-def test_readonly_plaintext_mapping_supports_lexical_without_dense_or_write(optional, mode):
+def test_readonly_plaintext_mapping_supports_lexical_without_dense_or_write(optional, mode, monkeypatch):
     _, client, factory, binding, row = optional
     port = ElasticsearchVectorStore(optional[0].scope, (replace(binding, writable=False),), factory)
     client.search.return_value = {'hits': {'hits': []}}
-    assert port.describe_collection('kb', context=context()).dimensions is None
-    assert port.search('kb', SearchQuery(mode=mode, text='hello'), context=context()) == ()
+    # Keep real tokenization independent of elapsed time on the test runner.
+    monkeypatch.setattr('nexent.storage.models.monotonic', lambda: 0.0)
+    operation = OperationContext('readonly-lexical-search', deadline=5.0)
+    assert port.describe_collection('kb', context=operation).dimensions is None
+    assert port.search('kb', SearchQuery(mode=mode, text='hello'), context=operation) == ()
     assert 'knn' not in client.search.call_args.kwargs
     factory.reset_mock()
     with pytest.raises(CapabilityUnsupported):
-        port.search('kb', SearchQuery(vector=(1., 0.)), context=context())
+        port.search('kb', SearchQuery(vector=(1., 0.)), context=operation)
     factory.assert_called_once()
     factory.reset_mock()
     with pytest.raises(ScopeDenied):
-        port.put(row, expected_generation=None, context=context())
+        port.put(row, expected_generation=None, context=operation)
     factory.assert_not_called()
     client.index.assert_not_called()
 
