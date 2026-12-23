@@ -50,8 +50,8 @@ def test_pg_token_numbers_survive_json_responses_and_fresh_paging(
         )
     session = Mock()
     session.execute.return_value.mappings.return_value.all.side_effect = [
-        [{**row, "total": 1}],
-        [{"trajectory_id": None, "total": 1}],
+        [{**row, "total": 1, "conversation_count": 1}],
+        [{"trajectory_id": None, "total": 1, "conversation_count": 1}],
     ]
     mocker.patch(
         "ops.db.trajectory.queries._session",

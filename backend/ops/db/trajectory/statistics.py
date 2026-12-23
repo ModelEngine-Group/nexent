@@ -2,6 +2,7 @@
 """Short PG transactions around a session advisory lock; archive scans hold no MVCC snapshot."""
 
 import hashlib
+import logging
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 
@@ -9,10 +10,13 @@ from sqlalchemy import bindparam, text, update
 from sqlalchemy.dialects.postgresql import insert
 
 # isort: split
+from ops.db.trajectory.queries import BASE, METRIC_STATUSES, READABLE, _statement
+
 from infrastructure.rdb.client import db_client, get_db_session
 from infrastructure.rdb.trajectory.models import TrajectoryStatistics as Statistics
 from infrastructure.rdb.trajectory.repository import scope_uuid
-from ops.db.trajectory.queries import BASE, METRIC_STATUSES, READABLE, _statement
+
+logger = logging.getLogger(__name__)
 
 
 @contextmanager
@@ -141,13 +145,14 @@ def publish(kind, identity, tenants, asof, revision, values):
           SELECT 1 FROM nexent.trajectory_execution_t e
           JOIN nexent.user_tenant_t ut ON ut.user_id=e.created_by
           WHERE e.create_time<=:asof
-          AND (ut.tenant_id IN :tenants AND e.update_time>:asof
-               AND (e.status IN ('expired','corrupt') OR e.delete_flag='Y')
+          AND ut.tenant_id IN :tenants
+          AND ((e.update_time>:asof AND (e.status IN ('expired','corrupt') OR e.delete_flag='Y'))
                OR ut.update_time>:asof)
         )"""),
             params,
         ).scalar()
         if invalid:
+            logger.info("trajectory.statistics_publish_skipped scope_type=%s reason=scope_changed", kind)
             return False
         session.execute(
             update(Statistics)

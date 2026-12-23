@@ -75,7 +75,7 @@ journey("CHAT-TRAJECTORY-JOURNEY-D4-001", async ({ page, contract }) => {
       page.getByText("完整轨迹保留 30 天", { exact: true }),
     ).toHaveCount(0);
     await expect(page.getByText("当前租户统计", { exact: true })).toBeVisible();
-    const statisticsTime = page.getByText(/^统计时间：/);
+    const statisticsTime = page.getByText(/^耗时统计时间：/);
     const originalStatisticsTime = await statisticsTime.innerText();
     const selected = (field: string) =>
       state.records.filter((url) => !url.searchParams.has("facet")).at(-1)?.searchParams.getAll(field);

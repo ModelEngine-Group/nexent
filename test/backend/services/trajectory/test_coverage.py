@@ -1,7 +1,6 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Separate conversation source completeness from the currently returned page."""
 
-from copy import deepcopy
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -10,9 +9,9 @@ from uuid import uuid4
 import pytest
 from ops.services.trajectory.access import Actor
 from ops.services.trajectory.archive import Archive
+from ops.services.trajectory.inspection import TrajectoryService
 from ops.services.trajectory.pg_collection import records
 from ops.services.trajectory.primitives import QueryError, ReferenceStore
-from ops.services.trajectory.inspection import TrajectoryService
 
 
 @pytest.fixture
@@ -243,7 +242,7 @@ def test_detail_reads_published_archive_while_list_projection_lags(service):
             "availability": "unarchived",
             "_runs": [{"id": latest["trajectory_id"], "status": "unarchived"}],
         },
-    ], 1
+    ], 1, 1
     service.catalog.names.return_value = {}
     service.catalog.agent_names.return_value = {}
     execution_catalog.statistics.return_value = {}

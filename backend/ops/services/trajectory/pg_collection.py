@@ -30,7 +30,7 @@ def records(
     ):
         raise QueryError("invalid_parameters")
     tenants = authorize(service.catalog, actor, filters.get("tenant_id"))
-    items, total = service.execution_catalog.list_records(
+    items, total, conversation_count = service.execution_catalog.list_records(
         tenants,
         filters,
         view=view,
@@ -68,7 +68,7 @@ def records(
         "total": total,
         "page": page,
         "page_size": page_size,
-        "summary": summary,
+        "summary": {**summary, "conversation_count": conversation_count},
         "items": [{k: v for k, v in item.items() if not k.startswith("_")} for item in items],
     }
     if len(json.dumps(result, ensure_ascii=False).encode()) > 2 * 1024 * 1024:

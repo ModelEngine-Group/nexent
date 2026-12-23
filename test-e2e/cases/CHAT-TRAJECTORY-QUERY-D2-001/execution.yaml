@@ -28,7 +28,8 @@ notes: Self-contained HTTP contract with actual FastAPI routing, ThreadManager a
   revoked membership prevents it from being returned. The current-detail regression publishes a real temporary archive while the PG list
   summary remains stale, then reads the new root snapshot and verifies detail-only publication bounds. The many-body fixture publishes a
   multi-batch archive with the production writer and reads a cold snapshot with default budgets.
-  The pagination regression controls the SQL page and total while checking only page tenants and Agents
+  The pagination regression controls the SQL page, total and authorized count separately from stale or missing metrics
+  and verifies the live count on filtered and empty pages while checking only page tenants and Agents
   are enriched, skipped past-end pages retain the exact total, and an unauthorized query never reaches SQL.
 acceptance_bindings:
   AC-08:
@@ -70,6 +71,8 @@ acceptance_bindings:
   - test_trj_query_existing_directory_admin_branch_and_user_reuse
   - test_trj_query_facets_and_only_declared_trajectory_routes
   AC-07:
+  - test_trj_query_unarchived_filter_reaches_pg_without_opening_files
+  - test_trj_query_pg_paginates_before_enriching_matches
   - test_trj_query_tenant_facets_exclude_empty_members
   - test_trj_query_whole_result_metrics_filters_and_fresh_pages
   - test_trj_query_facets_and_only_declared_trajectory_routes

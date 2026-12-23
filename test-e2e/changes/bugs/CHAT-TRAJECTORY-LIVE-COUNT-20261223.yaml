@@ -1,0 +1,39 @@
+schema_version: '1.0'
+change:
+  change_id: CHAT-TRAJECTORY-LIVE-COUNT-20261223
+  change_type: bugfix
+  bug_id: CHAT-TRAJECTORY-LIVE-COUNT-20261223
+  title: 修复对话数落后于当前列表和跨租户统计失效
+  description: 从当前授权会话范围计算对话数，耗时继续使用完整快照。限制统计发布检查的租户范围。
+  observed_behavior: 快照停更时列表增长但对话数停留在旧值，其他租户的成员变动也可能阻止发布。
+  expected_behavior: 对话数与列表同次查询，独立于筛选、分页和耗时快照。仅相关租户的变动可阻止发布。
+  escaped_stage: D2
+  coverage_gap:
+    type: missing_assertion
+    description: 已有分页测试固定返回统计快照，未验证旧快照与当前对话数不同的情况。发布测试模拟了判断结果。
+  feature_contract_changed: true
+  affected_features:
+    existing: []
+    modified: [CHAT-TRAJECTORY]
+    added: []
+    retired: []
+  affected_cases:
+    existing: []
+    modified: [CHAT-TRAJECTORY-QUERY-D2-001, CHAT-TRAJECTORY-JOURNEY-D4-001]
+    added: []
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    behaviors:
+    - 授权对话数与当前查询一致，独立于筛选、分页和旧快照，保留真实零值。
+    - 统计发布按租户检查归属变更和清理，耗时快照未完成时页面仍显示对话数。
+    test_selectors:
+    - test/backend/services/trajectory/test_pg_pages.py
+    - test/backend/services/trajectory/test_summary_projection.py
+    - test/backend/services/trajectory/test_summary_lifecycle.py
+    - frontend/tests/component/trajectorySummaryDuration.test.tsx
+    reason: 在已有查询和组件测试中补充快照缺失及过时场景，独立验证发布条件，无需增加重复的 D1。
+  notes: >-
+    TRJ-RULE-003/004. The sibling SPEC repository is unavailable. Local design draft chat-trajectory-live-count/design.md.
+    Existing runtime routing and self-contained preparation remain unchanged. D2 owns temporary archives, the client and
+    worker shutdown. D4 owns browser fixtures, routes and cookies and retains its existing blocked status.

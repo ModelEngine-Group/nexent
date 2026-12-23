@@ -64,7 +64,7 @@ export function TrajectorySummary({
       <div className="trajectory-summary">
         <section style={{ borderLeftColor: "#0067D1", color: "#0067D1" }}>
           <header>{t("trajectory.conversationCount")}</header>
-          <strong>{formatMetric(valid?.conversation_count, 0)}</strong>
+          <strong>{formatMetric(summary?.conversation_count, 0)}</strong>
         </section>
         <section style={{ borderLeftColor: "#AD6800", color: "#AD6800" }}>
           <header>
