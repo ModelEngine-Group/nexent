@@ -126,3 +126,18 @@ def test_membership_counts_usage_and_sequence(mocker):
     assert "t" in db.scalar.call_args.args[0].compile().params.values()
     db.execute.return_value.scalar_one.return_value = 10002
     assert dao.next_custom_role_id(db) == "R10002"
+
+
+def test_tenant_role_exists_covers_builtin_custom_and_special(role_db):
+    from management.db.identity.custom_role import tenant_role_exists
+
+    # Ordinary built-ins are assignable everywhere; special identities are not.
+    assert tenant_role_exists(role_db, "t", "ADMIN") is True
+    assert tenant_role_exists(role_db, "t", "OPS") is True
+    assert tenant_role_exists(role_db, "t", "SU") is False
+    assert tenant_role_exists(role_db, "t", "ASSET_OWNER") is False
+    # Live custom roles only inside their own tenant; soft-deleted ones never.
+    assert tenant_role_exists(role_db, "t", "R1") is True
+    assert tenant_role_exists(role_db, "other", "R1") is False
+    assert tenant_role_exists(role_db, "t", "R4") is False
+    assert tenant_role_exists(role_db, "t", "R999") is False

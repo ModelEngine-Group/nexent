@@ -111,7 +111,10 @@ def test_api_only_roles_stay_restricted(state, mocker):
 
 def test_api_only_assignable_roles_match_the_write_policy(state, mocker):
     mocker.patch.object(service, "api_only_account", return_value=True)
-    mocker.patch.object(service, "role_options", return_value=[])
+    mocker.patch.object(service, "role_options", return_value=[
+        {"role_id": code, "role_name": code, "is_builtin": True}
+        for code in ("ADMIN", "DEV", "USER", "OPS")
+    ])
     result = service.assignable_roles("actor", "target")
     assert set(result["grantable_roles"]) == {"DEV", "USER"}
     assert set(result["revocable_roles"]) == {"DEV", "USER"}

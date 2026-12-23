@@ -7,14 +7,15 @@ from infrastructure.rdb.client import get_db_session
 from infrastructure.rdb.orm import as_dict
 from sqlalchemy import func, select, text
 
-from contracts.access.roles import CUSTOM_ROLE_PATTERN
+from contracts.access.roles import CUSTOM_ROLE_PATTERN, ORDINARY_ROLES
 from management.db.identity.models import Role
 from infrastructure.rdb.account_record import RolePermission, TenantGroupInfo, TenantGroupUser, UserAccount, UserTenant
 
 
 # Roles that may appear in the role list and role options. Super admin and
 # asset owner are managed by deployment and invitation flows, not here.
-BUILTIN_ROLE_IDS = ("ADMIN", "DEV", "USER", "OPS")
+# Derived from the shared role contract so there is one built-in vocabulary.
+BUILTIN_ROLE_IDS = tuple(sorted(ORDINARY_ROLES))
 
 
 def _role_to_dict(role: Role, user_count: int = 0) -> Dict[str, Any]:
@@ -254,3 +255,29 @@ def role_options(tenant_id: str) -> List[Dict[str, Any]]:
             {"role_id": role.role_id, "role_name": role.role_name, "is_builtin": bool(role.is_builtin)}
             for role in ordered_builtin + list(custom)
         ]
+
+
+def tenant_role_exists(session, tenant_id: str, role_id: str) -> bool:
+    """Whether the role is assignable in the tenant: an ordinary built-in or a
+    live custom role owned by the tenant. Special identities (SU, ASSET_OWNER)
+    are intentionally excluded; they keep their own provisioning rules."""
+    if role_id in BUILTIN_ROLE_IDS:
+        return True
+    if not CUSTOM_ROLE_PATTERN.fullmatch(role_id):
+        return False
+    return session.scalar(
+        select(Role.role_id).where(
+            Role.role_id == role_id, Role.tenant_id == tenant_id,
+            Role.is_builtin.is_(False), Role.delete_flag == "N",
+        )
+    ) is not None
+
+
+def live_custom_role_ids(session, tenant_id: str) -> frozenset[str]:
+    """Active custom role ids owned by the tenant, for bulk validation paths."""
+    rows = session.execute(
+        select(Role.role_id).where(
+            Role.tenant_id == tenant_id, Role.is_builtin.is_(False), Role.delete_flag == "N",
+        )
+    )
+    return frozenset(row[0] for row in rows)

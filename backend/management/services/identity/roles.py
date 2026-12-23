@@ -25,12 +25,17 @@ def assignable_roles(actor_id, user_id):
     locked = ["ADMIN"] if actor_id == user_id and "ADMIN" in roles_from_record(target) else []
     with get_db_session() as session:
         api_only = api_only_account(session, user_id)
-    base = frozenset({"DEV", "USER"}) if api_only else ORDINARY_ROLES
-    custom = {
-        option["role_id"]
-        for option in role_options(target["tenant_id"])
-        if not option["is_builtin"]
+    # role_options reads role_tenant_t: the DB is the authority for which
+    # ordinary built-ins and tenant custom roles exist. The contract constant
+    # only bounds the vocabulary; the api-only policy narrows it further.
+    options = role_options(target["tenant_id"])
+    base = {
+        option["role_id"] for option in options
+        if option["is_builtin"] and option["role_id"] in ORDINARY_ROLES
     }
+    if api_only:
+        base &= {"DEV", "USER"}
+    custom = {option["role_id"] for option in options if not option["is_builtin"]}
     grantable = base | custom
     return {
         "grantable_roles": sorted(grantable),
