@@ -50,4 +50,4 @@ async def test_flagged_api_key_denied_before_upstream_and_restored_after_flag_ch
             principal["must_change_password"] = False
             response = await client.get("/api/nb/v1/models", headers={"Authorization": "Bearer test-key"})
             assert response.status_code == 200
-            assert calls == ["/api/nb/v1/models"]
+            assert calls == ["/nb/v1/models"]

@@ -440,7 +440,7 @@ async def test_file_fetch_routes_ticket_and_optional_api_key_without_opening_oth
         for path in ("/api/nb/v1/file/fetch", "/nb/v1/file/fetch"):
             response = await client.get(path, params={"presigned_url": "nxo1.opaque"})
             assert response.status_code == 200
-            assert calls[-1].url.path == path
+            assert calls[-1].url.path == "/nb/v1/file/fetch"
             assert calls[-1].url.params["presigned_url"] == "nxo1.opaque"
         assert identities == []
         response = await client.get("/api/nb/v1/file/fetch", params={"presigned_url": "legacy"},

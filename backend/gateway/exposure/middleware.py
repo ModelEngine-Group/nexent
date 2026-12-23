@@ -27,6 +27,11 @@ class ExposureMiddleware:
                 path = public_path
                 scope = {**scope, "path": path, "raw_path": raw.removeprefix(b"/_web"),
                          "gateway.web_card": card, "gateway.browser": browser}
+        raw = scope.get("raw_path", path.encode())
+        if path.startswith("/api/nb/") and raw.startswith(b"/api/nb/") and valid_path(path, raw):
+            # Match, forward and sign the same canonical path without decoding the raw request.
+            path = path.removeprefix("/api")
+            scope = {**scope, "path": path, "raw_path": raw.removeprefix(b"/api")}
         local = scope["type"] == "http" and (
             method == "GET" and path in {"/health/live", "/health/ready"}
             or method == "POST" and path == DELEGATION_PATH)

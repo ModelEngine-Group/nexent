@@ -57,7 +57,7 @@ async def test_web_card_carries_only_its_verified_public_base(edge, alias, web_b
             "x-forwarded-proto": "http",
         })
     assert response.status_code == 200
-    assert response.json() == {"base": web_base, "path": path, "raw_web_base": None}
+    assert response.json() == {"base": web_base, "path": CARD, "raw_web_base": None}
 
 
 @pytest.mark.parametrize("origin,alias", [
@@ -70,7 +70,7 @@ async def test_direct_card_uses_transport_and_host(edge, origin, alias):
             "x-forwarded-host": "example.test",
         })
     assert response.status_code == 200
-    assert response.json() == {"base": origin, "path": alias + CARD, "raw_web_base": None}
+    assert response.json() == {"base": origin, "path": CARD, "raw_web_base": None}
 
 
 @pytest.mark.parametrize("bases", [
