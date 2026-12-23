@@ -298,6 +298,56 @@ def test_connection_refused_message_includes_server():
     assert "http://a:5011/mcp refused the connection" in en
 
 
+def test_server_comma_in_query_is_sanitized_as_a_whole():
+    # Review on #4677 (WMC001, P1): a regex token stops at the comma inside
+    # the query and leaked `write&api_key=...`; the whole server value must
+    # be parsed as one URL instead.
+    server = "https://example.com/mcp?scopes=read,write&api_key=example-secret"
+    zh = mcp_failure_message("connection_refused", "zh", server=server)
+    leaf = MCPToolNotFoundError(tool="chart", server=server)
+    tool_msg = mcp_failure_message("tool_not_found", "zh", leaf=leaf)
+
+    assert zh == (
+        "MCP 工具服务连接失败（https://example.com/mcp 连接被拒绝）。"
+        "请确认服务已启动、地址端口正确、防火墙已放行。"
+    )
+    assert "example.com/mcp" in tool_msg
+    for secret in ("example-secret", "api_key", "scopes=read", "write&"):
+        assert secret not in zh and secret not in tool_msg
+
+
+def test_server_password_with_comma_is_sanitized_as_a_whole():
+    server = "https://user:pa,ss@example.com/mcp"
+    zh = mcp_failure_message("connection_refused", "zh", server=server)
+    en = mcp_failure_message("connection_refused", "en", server=server)
+
+    assert "example.com/mcp" in zh and "example.com/mcp" in en
+    for secret in ("pa,ss", "user:pa"):
+        assert secret not in zh and secret not in en
+
+
+def test_unparseable_server_url_is_omitted_without_raising():
+    # Review on #4677 (WMC001, P2): urlparse raises on addresses like an
+    # unterminated IPv6 literal; rendering must not crash on top of the
+    # original failure and must not fall back to the raw address.
+    message = mcp_failure_message("bad_url", "en", server="http://[broken")
+    assert "HTTP 404" in message
+    assert "[broken" not in message and "http://" not in message
+
+    zh = mcp_failure_message("connection_refused", "zh", server="http://[broken")
+    assert zh == "MCP 工具服务连接失败（连接被拒绝）。请确认服务已启动、地址端口正确、防火墙已放行。"
+
+
+def test_unparseable_leaf_server_omits_address_keeps_tool():
+    leaf = MCPToolNotFoundError(tool="chart", server="http://[broken")
+    zh = mcp_failure_message("tool_not_found", "zh", leaf=leaf)
+    en = mcp_failure_message("tool_not_found", "en", leaf=leaf)
+
+    assert "chart" in zh and "chart" in en
+    assert "[broken" not in zh and "[broken" not in en
+    assert zh == "未找到配置的 MCP 工具（chart），请刷新工具列表。"
+
+
 def test_connection_refused_message_without_server():
     zh = mcp_failure_message("connection_refused", "zh")
 

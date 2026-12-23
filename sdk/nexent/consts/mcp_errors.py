@@ -285,26 +285,55 @@ def _clip_detail(text: object, limit: int = 200) -> str:
     return message
 
 
-# Display text may embed connection URLs carrying credentials; strip the
-# userinfo, query and fragment from every URL token before rendering. URL
-# schemes are case-insensitive (RFC 3986), so match any letter casing.
+# Free-text diagnostic rendering only: a regex cannot know where a URL ends
+# inside natural language, so tokens stop at whitespace/punctuation and any
+# text after an embedded separator is not guaranteed to be sanitized. Paths
+# that render user-facing messages parse the whole server value instead
+# (see :func:`_sanitize_server_url`). URL schemes are case-insensitive
+# (RFC 3986), so match any letter casing.
 _URL_TOKEN = re.compile(r"(?:https?|wss?)://[^\s,，。；;！？)）\"'<>]+", re.IGNORECASE)
 
 
 def _sanitize_url(url: str) -> str:
-    """Reduce one URL token to scheme://host:port/path, dropping credentials."""
-    parsed = urlparse(url)
+    """Reduce one URL token to scheme://host:port/path, dropping credentials.
+
+    Raises ``ValueError`` on addresses ``urlparse`` rejects (for example an
+    unterminated IPv6 literal); callers decide whether to omit the address.
+    """
+    parsed = urlparse(url.strip())
     host = parsed.netloc.rsplit("@", 1)[-1]
     return f"{parsed.scheme}://{host}{parsed.path}"
 
 
-def _sanitize_display(text: object, limit: int = 200) -> str:
-    """Strip embedded URL credentials and query strings, then clip to one line.
+def _sanitize_server_url(server: str) -> str | None:
+    """Sanitize one standalone server URL (the configured endpoint value).
 
-    The full URL stays available on the exception and in logs; user-facing
-    messages keep only the service identity needed to locate the failure.
+    Parses the whole value — never a regex split — so commas inside query
+    values or credentials cannot split the token and leak the remainder.
+    Returns ``None`` when the address cannot be parsed safely; callers then
+    omit the address instead of rendering or crashing on it.
     """
-    return _clip_detail(_URL_TOKEN.sub(lambda match: _sanitize_url(match.group(0)), str(text)), limit)
+    try:
+        return _sanitize_url(server)
+    except ValueError:
+        return None
+
+
+def _sanitize_display(text: object, limit: int = 200) -> str:
+    """Best-effort URL cleanup for free-text diagnostic rendering.
+
+    The full URL stays available on the exception and in logs. Not used for
+    user-facing server attribution: unparseable tokens are kept as-is here
+    because this output never reaches users.
+    """
+
+    def _clean(match):
+        try:
+            return _sanitize_url(match.group(0))
+        except ValueError:
+            return match.group(0)
+
+    return _clip_detail(_URL_TOKEN.sub(_clean, str(text)), limit)
 
 
 def safe_exception_identity(leaf: BaseException) -> str:
@@ -393,15 +422,21 @@ def _leaf_attribution(leaf: BaseException | None, zh: bool) -> str:
 
     Reads only the dedicated attribution fields on ``MCPToolResultError`` and
     ``MCPToolNotFoundError``; the exception message (which may wrap a raw
-    protocol payload) is never used. URL credentials and query strings are
-    stripped so only the service identity reaches user-facing messages.
+    protocol payload) is never used. The server value is parsed as a whole
+    (commas inside query values or credentials cannot split it) and an
+    unparseable address is omitted rather than rendered.
     """
     if not isinstance(leaf, (MCPToolResultError, MCPToolNotFoundError)):
         return ""
-    parts = [part for part in (leaf.tool, leaf.server) if part]
+    parts = []
+    if leaf.tool:
+        parts.append(_clip_detail(leaf.tool))
+    server = _sanitize_server_url(leaf.server) if leaf.server else None
+    if server:
+        parts.append(server)
     if not parts:
         return ""
-    return _sanitize_display("，".join(parts) if zh else ", ".join(parts))
+    return _clip_detail("，".join(parts) if zh else ", ".join(parts))
 
 
 def mcp_failure_message(
@@ -416,16 +451,18 @@ def mcp_failure_message(
     ``category`` is the classifier result; unclassified failures (None or an
     unknown code) render the fixed fallback plus the safe leaf identity —
     exception type and HTTP status, never the exception text. ``server`` is
-    an optional attributed server URL, sanitized to its service identity
-    before any branch renders it. ``leaf`` feeds the ``tool_error``/
+    an optional attributed server URL, parsed as a whole and reduced to its
+    service identity before any branch renders it; an address that cannot be
+    parsed safely is omitted entirely. ``leaf`` feeds the ``tool_error``/
     ``tool_not_found`` attribution so the user still sees who failed;
     attribution is sanitized and never reads the protocol payload.
     """
     zh = lang == "zh"
     if server:
-        # Every branch renders the server for display only; credentials and
-        # query parameters belong to the connection, not to the message.
-        server = _sanitize_display(server)
+        # Every branch renders the server for display only; the whole value
+        # is one URL, so it is parsed directly — credentials, query commas
+        # and unparseable addresses are handled without regex splitting.
+        server = _sanitize_server_url(server)
     if category in ("tool_error", "tool_not_found"):
         context = _leaf_attribution(leaf, zh) or (server or "")
         if context:
