@@ -1,0 +1,81 @@
+schema_version: '1.0'
+stage: D5
+module: RUNTIME-SANDBOX
+case:
+  case_id: NSC-PROXY-D5-001
+  feature_id: NSC-NETWORK
+  business_rule_ids: [NSC-NETWORK-R6]
+  title: Restricted proxy loses old and expired egress across Runtime owners
+  type: SECURITY
+  priority: P1
+  status: active
+  automation: automated
+  objective: Verify proxy ownership, authoritative policy transitions and revocation on real sockets.
+  preconditions:
+    - Restricted mode provisions both proxy listeners through the production Docker or Kubernetes sandbox lifecycle.
+    - Two test Runtime owners, a controlled destination listener and a disposable authoritative allowlist are available.
+  test_data:
+    owners: [current Runtime, independent Runtime]
+    revisions: [allow exact destination, remove destination, restore destination]
+  steps:
+    - order: 1
+      action: Use equivalent test listeners to distinguish an assigned proxy and an independent Runtime proxy.
+      expected: The assigned proxy reaches the authorized listener while the independent proxy denies the foreign sandbox.
+    - order: 2
+      action: Establish a CONNECT tunnel on the allowed pair, then remove it from the authority.
+      expected: The existing tunnel closes and a new request is denied while the sandbox and kernel remain unchanged.
+    - order: 3
+      action: Disconnect one owner from the authority, keep the second owner connected, then restore the first owner.
+      expected: The disconnected owner closes old connections by lease expiry, and the connected owner keeps forwarding. Recovery enforces the current authority, and only fresh authorization restores forwarding.
+    - order: 4
+      action: Compare both Runtime container logs with HTTP and CONNECT results, wrong-source rejection, policy removal and outage recovery. Include private markers in request components.
+      expected: Each owner records its own access outcomes, revocation and restored policy. An origin 403 differs from a denied request and no private marker appears in proxy events.
+    - order: 5
+      action: Hold an authorized tunnel, add a second port, then withdraw only that port after the owner reads the prior policy but before acknowledgment. Reuse a single HTTP client across the update.
+      expected: Only the withdrawn port loses access. Both the existing allowed tunnel and HTTP response keep transferring and subsequent requests use the new policy.
+    - order: 6
+      action: Add and remove a protected fixture IP alongside an authorized tunnel, then rotate a short-lived DNS answer between two listeners and delay renewal across expiry.
+      expected: Both owners deny the protected IP and withhold confirmation until removal. The authorized tunnel survives. DNS expiry blocks new submissions until renewal and rotation revokes only the removed address.
+  expected_results:
+    - Unassigned, revoked and expired traffic does not reach the controlled business listener.
+    - Policy changes preserve previously computed kernel state and sandbox identity.
+    - Runtime events identify the instance, verified sandbox, policy revision, method, host, port and decision when available. Rejected sources are not attributed as verified clients.
+    - Surviving traffic crosses a verified policy change on the original client sockets. Withdrawn traffic stops before the new version is acknowledged.
+    - The protected IP remains inaccessible without interrupting a permitted stream or falsely confirming the revision. After DNS expiry the original listener receives no new work and the replacement receives fresh traffic.
+  forbidden_side_effects:
+    - No unrelated owner or non-fixture destination is used.
+    - Cleanup leaves no fixture proxies, sandboxes or policy state.
+    - No request path, query, authorization, cookie, body or tunnel payload marker appears in proxy events.
+    - No reconnect or replay hides a broken allowed stream.
+  risk_type: SECURITY
+  risk: A revoked or foreign authorization remains usable after policy changes or authority loss.
+  condition: [Owned test resources execute a positive connection and denial controls using the same destination.]
+  metrics: [Destination requests, established-stream closure, sandbox identity, kernel state, fixture ownership]
+  thresholds: [No denied request reaches the destination and no terminated stream continues carrying traffic.]
+  recovery_expectations: [A fresh valid policy can restore access without a new kernel, and the fixture releases its own resources.]
+  acceptance:
+    - id: AC-01
+      description: Verify source ownership and revision enforcement on live connections.
+      steps: [1, 2]
+      expected_results: [1, 2]
+      forbidden_side_effects: [1]
+    - id: AC-02
+      description: Verify bounded revocation during authority loss and clean recovery.
+      steps: [3]
+      expected_results: [1]
+      forbidden_side_effects: [1, 2]
+    - id: AC-03
+      description: Verify sanitized per-owner access, denial, revocation and policy recovery events against actual traffic.
+      steps: [1, 2, 3, 4]
+      expected_results: [3]
+      forbidden_side_effects: [3]
+    - id: AC-04
+      description: Verify selective withdrawal and HTTP request boundaries when the old receipt conflicts with a concurrent save.
+      steps: [5]
+      expected_results: [1, 2, 4]
+      forbidden_side_effects: [1, 2, 4]
+    - id: AC-05
+      description: Verify protected IP isolation, incomplete receipts and selective DNS withdrawal on real sockets.
+      steps: [6]
+      expected_results: [5]
+      forbidden_side_effects: [1, 2, 4]

@@ -220,6 +220,20 @@ journey("SYS-CONFIG-JOURNEY-D4-001", async ({ page, contract }) => {
         },
       });
     }
+    if (pathname === "/api/system_configurations/sandbox_network_allowlist") {
+      if (!authorized || actorRole !== "SU") {
+        return route.fulfill({ status: 403, json: { detail: "Forbidden" } });
+      }
+      return route.fulfill({
+        json: {
+          rules: [],
+          network_mode: "disabled",
+          desired_version: 0,
+          applied_version: null,
+          status: "inactive",
+        },
+      });
+    }
     if (pathname === "/api/system_configurations") {
       if (!authorized || actorRole !== "SU") {
         return route.fulfill({

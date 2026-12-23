@@ -8,6 +8,8 @@ Upgrade and rollback require Python 3.9+ and tar on the host. Keep the previous 
 
 ## 1. Pre-upgrade Check and Backup
 
+If Kubernetes sandboxes are enabled (the default), verify network isolation on the target cluster as described in the [installation guide](./kubernetes-installation#use-kubernetes-system-sandboxes). After verification, add `--sandbox-network-policy-verified` to the online or offline upgrade command. Reusing previous deployment options does not carry over this confirmation.
+
 Check the kubectl context, the separate `nexent` and `nexent-infrastructure` releases in namespace `nexent`, and the running Config Deployment. Backups go to the machine running kubectl. The bootstrap Job needs concurrent access to the existing PVCs. Retain the original release, images and `deploy/env/.env`. Pause user and API writes and scheduled jobs, then drain requests. Keep the original storage, mount information and release package with its official Skill archives.
 
 ```bash

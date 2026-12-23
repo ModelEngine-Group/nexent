@@ -193,6 +193,7 @@ COPY deploy/sql/init.sql /opt/nexent/sql/init.sql
 COPY deploy/sql/migrations /opt/nexent/sql/migrations
 COPY deploy/sql/migrations/v2.9.0_merged_migrations.sql /opt/deploy/sql/migrations/v2.9.0_merged_migrations.sql
 COPY deploy/sql/migrations/v2.9.2_001_skill_tool_binding.sql /opt/deploy/sql/migrations/
+COPY deploy/sql/migrations/v2.9.2_003_sandbox_network_allowlist.sql /opt/deploy/sql/migrations/
 
 COPY backend/__init__.py /opt/backend/
 COPY deploy/common/bootstrap /opt/deploy/common/bootstrap
@@ -208,6 +209,12 @@ COPY backend/permission /opt/backend/permission
 
 # Runtime target excludes Management business code.
 FROM backend-common AS runtime
+ARG TARGETARCH
+
+RUN --mount=type=cache,id=nexent-main-apt-cache-${TARGETARCH},target=/var/cache/apt,sharing=locked \
+    --mount=type=cache,id=nexent-main-apt-lists-${TARGETARCH},target=/var/lib/apt/lists,sharing=locked \
+    apt-get update --error-on=any && \
+    DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends squid util-linux
 
 COPY --link --from=runtime-deps /opt/backend/.venv /opt/backend/.venv
 RUN --mount=type=bind,from=builder,source=/usr/local/bin/uv,target=/tmp/uv \

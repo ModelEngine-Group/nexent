@@ -8,6 +8,8 @@
 
 ## 1. 升级前检查和备份
 
+如果启用了 Kubernetes 沙箱（默认），请先按[安装指南](./kubernetes-installation#使用-kubernetes-system-沙箱)验证目标集群的网络隔离。验证通过后，在本次在线或离线升级命令中加入 `--sandbox-network-policy-verified`。复用旧部署选项不会自动带入这项确认。
+
 确认当前 `kubectl` 上下文指向目标集群，命名空间为 `nexent`，已有独立的 `nexent` 和 `nexent-infrastructure` release，Config 正在运行。备份写到执行命令的管理机。初始化 Job 需要能与旧 Pod 同时挂载原 PVC。保留原部署包、镜像和 `deploy/env/.env`。先暂停用户写入、API 写入及定时任务，等待在途请求结束。保留原始存储及其挂载信息，确认旧部署包可以重新提供官方技能安装包。
 
 ```bash

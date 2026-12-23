@@ -218,6 +218,7 @@ def test_online_bootstrap_renders_only_private_inputs_and_job(tmp_path):
 APPLICATION_RELEASE_NAME=nexent
 APPLICATION_CHART_DIR=$1
 NAMESPACE=nexent
+SANDBOX_POLICY_ARGS=(--set global.sandboxNetworkPolicyVerified=true)
 RUNTIME_REPLICAS=1
 K8S_WAIT_TIMEOUT_SECONDS=60
 ENABLE_OPENSSH=false

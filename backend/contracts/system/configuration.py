@@ -1,10 +1,96 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Validation helpers for deployment configuration values."""
 
+import ipaddress
 import math
+import re
 from pathlib import Path
+from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+_DNS_LABEL = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?")
+
+
+class SandboxAllowlistRule(BaseModel):
+    """An exact address and port pair authorized by a super administrator."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+    type: Literal["domain", "ip"]
+    address: str = Field(min_length=1, max_length=254)
+    port: int = Field(ge=1, le=65535)
+    remark: str | None = Field(default=None, max_length=256)
+
+    @model_validator(mode="after")
+    def normalize_address(self):
+        address = self.address.strip().lower()
+        if self.type == "ip":
+            if "%" in address:
+                raise ValueError("IP addresses must not include a scope identifier")
+            try:
+                parsed = ipaddress.ip_address(address)
+            except ValueError as exc:
+                raise ValueError("Enter an exact IP address") from exc
+            if isinstance(parsed, ipaddress.IPv6Address) and parsed.ipv4_mapped is not None:
+                parsed = parsed.ipv4_mapped
+            if parsed.is_unspecified or parsed.is_loopback or parsed.is_link_local or parsed.is_multicast:
+                raise ValueError("The IP address is prohibited")
+            address = str(parsed)
+        else:
+            address = address.removesuffix(".")
+            labels = address.split(".")
+            if (
+                len(address) > 253 or len(labels) < 2 or labels[-1].isdigit()
+                or any(not _DNS_LABEL.fullmatch(label) for label in labels)
+            ):
+                raise ValueError("Enter an exact DNS domain")
+            if address.endswith((".localhost", ".svc", ".svc.cluster.local")) or address == "kubernetes.default":
+                raise ValueError("The DNS domain is prohibited")
+        self.address = address
+        return self
+
+
+class SandboxAllowlist(BaseModel):
+    """Authoritative desired rules and monotonically increasing revision."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+    version: int = Field(default=0, ge=0)
+    rules: list[SandboxAllowlistRule] = Field(default_factory=list, max_length=1000)
+
+    @model_validator(mode="after")
+    def reject_duplicates(self):
+        if len({(rule.address, rule.port) for rule in self.rules}) != len(self.rules):
+            raise ValueError("Duplicate sandbox allowlist address and port")
+        return self
+
+
+class SandboxAllowlistChange(BaseModel):
+    """A single operation on the ordered policy identified by expected_version."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+    expected_version: int = Field(ge=0)
+    action: Literal["add", "update", "delete", "clear"]
+    index: int | None = Field(default=None, ge=0, lt=1000)
+    rule: SandboxAllowlistRule | None = None
+
+    @model_validator(mode="after")
+    def check_operation(self):
+        if (self.index is not None) != (self.action in ("update", "delete")):
+            raise ValueError("Only update and delete require a zero-based rule index")
+        if (self.rule is not None) != (self.action in ("add", "update")):
+            raise ValueError("Only add and update require a rule")
+        return self
+
+
+class SandboxAllowlistUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    expected_version: int = Field(ge=0)
+    rules: list[SandboxAllowlistRule] = Field(max_length=1000)
+
+    @model_validator(mode="after")
+    def reject_duplicates(self):
+        SandboxAllowlist(rules=self.rules)
+        return self
 
 
 def validate_deployment_version(value: str) -> str:

@@ -371,7 +371,10 @@ def test_helm_rollback_preserves_new_only_storage_and_omits_migrations(k8s, tmp_
     work = tmp_path / "work"
     work.mkdir()
     values = tmp_path / "nexent.json"
-    values.write_text(json.dumps({"nexent-common": {"secrets": {"jwtSecret": "test-only"}}}))
+    values.write_text(json.dumps({
+        "global": {"sandboxNetworkPolicyVerified": True},
+        "nexent-common": {"secrets": {"jwtSecret": "test-only"}},
+    }))
     original = k8s.run
     rendered = original("helm", "template", "nexent", ROOT / "deploy/k8s/helm/nexent", "-n", "nexent",
                         "--no-hooks", "--is-upgrade", "-f", values)

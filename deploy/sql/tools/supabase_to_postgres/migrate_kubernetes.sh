@@ -51,9 +51,11 @@ connection_keys=(POSTGRES_HOST POSTGRES_PORT POSTGRES_USER POSTGRES_DB NEXENT_PO
 create_sql_configmap() {
   local chart="$SCRIPT_DIR/../../../k8s/helm/nexent"
   [ -f "${NEXENT_ACCOUNT_SQL_VALUES:-}" ] || fail "Deployment SQL values are missing"
+  # Helm evaluates all enabled charts even with --show-only. This SQL-only
+  # render has no Runtime deployment and cannot attest to sandbox isolation.
   helm template nexent-account "$chart" -f "$NEXENT_ACCOUNT_SQL_VALUES" \
     --set-string "global.namespace=$namespace" --set-string "global.upgradeSuffix=-$job_name" \
-    --set nexent-runtime.replicaCount=1 --set-string nexent-common.secrets.jwtSecret=unused \
+    --set nexent-runtime.enabled=false --set-string nexent-common.secrets.jwtSecret=unused \
     --show-only charts/nexent-common/templates/init-sql-configmap.yaml |
     platform create -f - >/dev/null || fail "Cannot create the private migration SQL ConfigMap"
   sql_created=true

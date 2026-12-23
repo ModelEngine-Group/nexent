@@ -28,7 +28,7 @@ def test_upgrade_keeps_active_release_until_job_completes(isolated_k8s_project, 
     verify.write_text('#!/bin/bash\necho "verify $1" >> "$MOCK_LOG"\n[ "${MOCK_FAIL_VERIFY:-}" != true ]\n')
     verify.chmod(0o755)
     result = _run([
-        "bash", str(root / "deploy.sh"), "k8s",
+        "bash", str(root / "deploy.sh"), "k8s", "--sandbox-network-policy-verified",
         "--verify-script", str(verify), *_deploy_command(root, "nexent" if fault else "all")[2:],
     ], check=False, env=env)
     commands = log.read_text()
@@ -37,6 +37,9 @@ def test_upgrade_keeps_active_release_until_job_completes(isolated_k8s_project, 
         progress, = (root.parent / "nexent-backups").glob("upgrade-k8s-*/progress.log")
         stages = progress.read_text().splitlines()
         assert stages[-1] == "result=verified"
+        for command in commands.splitlines():
+            if command.startswith(("helm template nexent ", "helm upgrade nexent ")):
+                assert "global.sandboxNetworkPolicyVerified=true" in command
         assert [int(line.split()[0]) for line in stages[:-1]] == list(range(1, 7))
         assert commands.index("backup") < commands.index("upgrade --install nexent-infrastructure") < commands.index("migration psql")
     assert "kubectl scale " not in commands and "businessPaused=true" not in commands

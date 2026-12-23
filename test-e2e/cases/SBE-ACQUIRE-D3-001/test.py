@@ -286,7 +286,7 @@ def recovery_config(owned_pool, tmp_path):
     )
 
 
-def test_new_pool_preserves_system_kernel(owned_pool, recovery_config, tmp_path):
+def test_new_pool_preserves_system_kernel(owned_pool, recovery_config, tmp_path, monkeypatch):
     pool, client, image, prefix = owned_pool
     with pool.acquire_environment(recovery_config, LOGGER) as lease:
         owner = lease.connection
@@ -312,8 +312,30 @@ def test_new_pool_preserves_system_kernel(owned_pool, recovery_config, tmp_path)
                 assert lease.connection is owner
                 assert kernel_ids(owner) == original
                 assert kernel.run_code_raise_errors("print(recovery_marker)").logs.strip() == "4605"
+
+            # A native bridge is not a valid offline or restricted control network.
+            with monkeypatch.context() as patch:
+                patch.setattr(sandbox, "_is_containerized_runtime", lambda: True)
+                for proxy in (None, RejectUnexpectedProxy()):
+                    protected = replace(recovery_config, network_disabled=True,
+                                        require_internal_docker_network=True, network_proxy=proxy)
+                    fresh = sandbox.SandboxPoolManager()
+                    try:
+                        with pytest.raises(sandbox.SandboxBackendUnavailableError, match="network mode differs; container preserved"):
+                            fresh.acquire_environment(protected, LOGGER)
+                        assert not fresh._system_containers
+                    finally:
+                        fresh.shutdown(LOGGER)
+                    assert lease.connection is owner
+                    assert kernel_ids(owner) == original
+                    assert kernel.run_code_raise_errors("print(recovery_marker)").logs.strip() == "4605"
         finally:
             pool.release(kernel, LOGGER)
+
+
+class RejectUnexpectedProxy:
+    def attach(self, *args, **kwargs):
+        pytest.fail("Network rejection must precede proxy attachment")
 
 
 def test_new_pool_preserves_kernel_free_exec(owned_pool, recovery_config):

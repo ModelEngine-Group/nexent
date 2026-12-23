@@ -55,10 +55,10 @@ For a new multi-node cluster, choose storage that supports reads and writes from
 
 #### 2. Deployment
 
-Run the deployment script:
+The default chart enables Kubernetes sandboxes. Follow the [sandbox instructions](#use-kubernetes-system-sandboxes) to verify isolation on the target cluster before adding `--sandbox-network-policy-verified` to the application deployment commands on this page. The flag applies only to this invocation.
 
 ```bash
-bash deploy.sh k8s
+bash deploy.sh k8s --sandbox-network-policy-verified
 ```
 
 The same command detects fresh installations and upgrades. Fresh installations skip backup. For a healthy existing application, the wrapper reuses saved settings by default and backs up to `~/nexent-backups/` on the machine running the command before bootstrap and replacement. Use `--backup-dir /mnt/backup/nexent` to change the destination. Pause writes and prepare recovery points as described in the [upgrade guide](./kubernetes-upgrade-guide.md) before upgrading. An unhealthy application, unexpected leftover data or a failed query stops the command. The initial storage check requires permission to list cluster PVs.
@@ -298,9 +298,9 @@ Web uses `Recreate` when its Pod template changes. Schedule a maintenance window
 
 ### Use Kubernetes SYSTEM Sandboxes
 
-The Runtime replica count and sandbox provider are independent settings. The default provider is `docker`. To use Kubernetes Pods for SYSTEM sandbox tasks, first verify that the cluster CNI blocks traffic denied by NetworkPolicy and that the nodes can pull the sandbox image.
+The Runtime replica count and sandbox provider are independent settings. The default provider is `kubernetes`. To use Kubernetes Pods for SYSTEM sandbox tasks, first verify that the cluster CNI blocks traffic denied by NetworkPolicy and that the nodes can pull the sandbox image.
 
-Set `sandboxProvider` to `kubernetes` in the existing `global` section of `deploy/k8s/helm/nexent/values.yaml`. Once you have verified the network policy, set `sandboxNetworkPolicyVerified` to `true` and run the deployment script. Use shared RWX storage for the workspace. For single-node development with a local workspace, you can explicitly set `global.sandboxSingleNodeDevelopment: true`. Multiple Runtime replicas still require the storage described above.
+Set `sandboxProvider` to `kubernetes` in the existing `global` section of `deploy/k8s/helm/nexent/values.yaml`. Verify network isolation on the target cluster, including denial of direct UDP and TCP DNS queries from restricted Pods. Then run `bash deploy.sh k8s --sandbox-network-policy-verified`. The flag applies only to this deployment. Repeat the probes after cluster, CNI or policy changes. Use shared RWX storage for the workspace. For single-node development with a local workspace, you can explicitly set `global.sandboxSingleNodeDevelopment: true`. Multiple Runtime replicas still require the storage described above.
 
 Each Runtime Pod creates its own sandbox Pod the first time it executes a task that needs a SYSTEM sandbox. After running an agent that uses the sandbox, list the Pods it created.
 

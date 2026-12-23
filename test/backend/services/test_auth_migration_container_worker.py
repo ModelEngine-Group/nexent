@@ -119,14 +119,18 @@ def test_worker_keeps_the_order_and_original_ledger_file(worker, tmp_path):
     assert bundle.index("010_account_and_ops_roles.sql") < bundle.index("import_accounts.sql")
     assert bundle.index("import_accounts.sql") < bundle.index("011_trajectory.sql")
     assert bundle.count("import_accounts.sql") == 1
+    assert bundle.count("configuration_key = 'SANDBOX_NETWORK_ALLOWLIST'") == 1
+    assert "ck_sys_configuration_value_type CHECK (\n    (configuration_key = 'SANDBOX_NETWORK_ALLOWLIST'" in bundle
 
 
-def test_manual_worker_never_runs_unrelated_migrations(worker, tmp_path):
-    assert worker().returncode == 0
+@pytest.mark.parametrize("args", [[], ["--apply"]])
+def test_manual_worker_never_runs_unrelated_migrations(worker, tmp_path, args):
+    assert worker(*args).returncode == 0
     plan = (tmp_path / "plan").read_text()
     assert "account_preview" in plan and "ROLLBACK;" in plan
     assert "001_local_user_accounts.sql" in plan and "010_account_and_ops_roles.sql" in plan
     assert "system_configuration.sql" not in plan and "schema_migrations" not in plan
+    assert "ck_sys_configuration_value_type" not in plan and "SANDBOX_NETWORK_ALLOWLIST" not in plan
 
 
 @pytest.mark.parametrize("markers", ["", "001", "010 001", "001 001 010", "001 010 010"])
