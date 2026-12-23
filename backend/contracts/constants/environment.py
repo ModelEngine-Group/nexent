@@ -508,6 +508,7 @@ NEXENT_SANDBOX_PROXY_PROTECTED_CIDRS = os.getenv('NEXENT_SANDBOX_PROXY_PROTECTED
 NEXENT_SANDBOX_SHELL_POLICY = os.getenv('NEXENT_SANDBOX_SHELL_POLICY', 'disabled').lower()
 # Shell execution policy: disabled / restricted / boxed.
 #    'disabled' is recommended — blocks subprocess/os shell calls at AST-parse time.
+NEXENT_SANDBOX_SHELL_GRANTS = os.getenv('NEXENT_SANDBOX_SHELL_GRANTS', '').strip()
 NEXENT_SANDBOX_OUTPUT_BUCKET = os.getenv('NEXENT_SANDBOX_OUTPUT_BUCKET', 'nexent-artifacts')
 # MinIO bucket for sandbox output file sync.
 NEXENT_SANDBOX_AUTO_SYNC_OUTPUTS = os.getenv('NEXENT_SANDBOX_AUTO_SYNC_OUTPUTS', 'true').lower() == 'true'

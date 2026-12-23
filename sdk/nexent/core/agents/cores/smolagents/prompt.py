@@ -9,6 +9,41 @@ from ...context.models import ContextItemInput, ContextItemType
 from ...prompt.policies import automation_tool_policy_item, with_automation_tool_policy
 
 
+def shell_protocol(writable, python):
+    """Keep the command-only action shape explicit even after a Python kernel starts."""
+    rules = [
+        "For Shell, this format overrides general Python examples. Emit one standalone call per action, e.g. "
+        "<code>run_sandbox_command(command='ls', args=['inputs'])</code>. "
+        "Use literal arguments, no assignment, print, dictionaries or imports. Use exact relative paths. "
+        "Attachments in inputs have a numeric prefix to distinguish duplicates. Use the exact name from ls, "
+        "including the prefix. A denied write does not prevent a requested read.",
+        "Honor the user's attempt limit. A denial counts as an attempt. Stop that operation, "
+        "report the refusal and continue only with other requested steps. "
+        "Read the RESULT JSON. status=success means the action completed, even if stdout is empty. "
+        "Never repeat a committed or unknown mutation. Only use the stdout from the returned observation. "
+        "Finish with <final_answer> once the request is satisfied.",
+    ]
+    if writable:
+        rules.append(
+            "Use command='write_file' with a single literal path in args and the requested text in content. "
+            "Use mode='create' for new files, mode='append' or mode='overwrite' for existing files. "
+            "Create only requested files. Outputs publish automatically."
+        )
+    else:
+        rules.append("Only the read operations ls, cat, head, tail, wc and grep are authorized.")
+    if python:
+        rules.append(
+            "Run Python directly in a separate code action. Its working directory is outputs. "
+            "Perform checks in memory. Do not save helper scripts unless explicitly requested."
+        )
+    else:
+        rules.append("Python actions are disabled for this session.")
+    return ContextItemInput(
+        id="system:shell_protocol", type=ContextItemType.SYSTEM, content={"text": " ".join(rules)},
+        source=("runtime:shell_protocol",), priority=100, metadata={"authority": "platform", "layout_order": 34},
+    )
+
+
 def _protocol(language, role):
     resource = load_prompt(language, "cores/smolagents/chat")
     sections = resource["system_sections"]

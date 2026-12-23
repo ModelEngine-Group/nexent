@@ -152,6 +152,12 @@ spec:
                   fieldPath: status.podIP
             - name: NEXENT_RUNTIME_CONTAINER_NAME
               value: "nexent-runtime"
+{{- if $global.sandboxShellGrants }}
+            - name: NEXENT_SANDBOX_SHELL_POLICY
+              value: "restricted"
+            - name: NEXENT_SANDBOX_SHELL_GRANTS
+              value: {{ $global.sandboxShellGrants | mustToJson | quote }}
+{{- end }}
             - name: NEXENT_SANDBOX_WORKSPACE_CLAIM
               value: {{ default "nexent-workspace" $workspaceStorage.existingClaim | quote }}
             - name: NEXENT_SANDBOX_WORKSPACE_MOUNT

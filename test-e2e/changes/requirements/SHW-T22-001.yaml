@@ -1,0 +1,28 @@
+schema_version: '1.0'
+change:
+  change_id: SHW-T22-001
+  change_type: requirement
+  requirement_id: SH-R04
+  title: Bind published commands to conversation runs and report safe execution details
+  description: Authorize registered tools, restore conversation inputs and persist structured execution receipts.
+  affected_features:
+    existing: []
+    modified: [SHW-001]
+    added: []
+    retired: []
+  affected_cases:
+    existing: []
+    modified: []
+    added: [SHW-FILES-D3-001, SHW-JOINT-D3-001, SHW-DETAIL-D4-001]
+    retired: []
+  traditional_ut:
+    decision: add
+    test_selectors:
+      - test/backend/app/test_shell_conversation.py
+      - test/backend/app/test_agentos_prepared_evaluation.py
+      - test/sdk/core/agents/test_jiuwen_tool_spans.py
+    behaviors:
+      - Restrict tools and workspace publication to valid grants.
+      - Restore authorized objects and keep receipts separate from tool output.
+    reason: UT covers authorization failures. D3 connects the actual registry, launcher and projections.
+  notes: The Docker fixture uses no external model or long-lived service.
