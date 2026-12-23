@@ -12,6 +12,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), "../../../sdk"))
 
 import pytest
 from unittest.mock import patch, MagicMock
+from contextlib import nullcontext
 from datetime import datetime
 
 
@@ -1253,8 +1254,10 @@ class TestDeleteSkill:
         mock_ctx = MagicMock()
         mock_ctx.__enter__.return_value = session
         mock_ctx.__exit__.return_value = None
+        session.scalar.return_value = None
         monkeypatch.setattr(
-            "management.db.skill.repository.get_db_session", lambda: mock_ctx)
+            "management.db.skill.repository.get_db_session",
+            lambda existing=None: mock_ctx if existing is None else nullcontext(existing))
         retire = MagicMock()
         monkeypatch.setattr("management.db.skill.repository.retire_inactive_skill_listings", retire)
 
@@ -1269,6 +1272,19 @@ class TestDeleteSkill:
             5, 'tenant1', user_id='deleter1', db_session=session, include_pending_review=True
         )
         session.commit.assert_not_called()
+
+    def test_bound_version_prevents_skill_deletion(self, monkeypatch, mock_session):
+        session, query = mock_session
+        skill = MockSkillInfo(skill_id=5, skill_name='bound', tenant_id='tenant1')
+        query.filter.return_value.with_for_update.return_value.first.return_value = skill
+        session.scalar.return_value = 8
+        monkeypatch.setattr(
+            "management.db.skill.repository.get_db_session",
+            lambda existing=None: nullcontext(session if existing is None else existing))
+        with pytest.raises(ValueError, match="skill_version_in_use"):
+            delete_skill('bound', 'tenant1')
+        assert skill.delete_flag != 'Y'
+        query.filter.return_value.update.assert_not_called()
 
     def test_delete_skill_without_updated_by(self, monkeypatch, mock_session):
         """Test deleting a skill without specifying updated_by."""
@@ -1289,8 +1305,10 @@ class TestDeleteSkill:
         mock_ctx = MagicMock()
         mock_ctx.__enter__.return_value = session
         mock_ctx.__exit__.return_value = None
+        session.scalar.return_value = None
         monkeypatch.setattr(
-            "management.db.skill.repository.get_db_session", lambda: mock_ctx)
+            "management.db.skill.repository.get_db_session",
+            lambda existing=None: mock_ctx if existing is None else nullcontext(existing))
         retire = MagicMock()
         monkeypatch.setattr("management.db.skill.repository.retire_inactive_skill_listings", retire)
 
