@@ -1,0 +1,34 @@
+schema_version: '1.0'
+change:
+  change_id: SKILL-SOURCE-NORMALIZATION-20261223
+  change_type: bugfix
+  bug_id: SKILL-SOURCE-NORMALIZATION-20261223
+  title: Normalize legacy custom Skill sources
+  description: Backfill the canonical custom source in the tenant Skill table during database upgrade.
+  observed_behavior: The tenant Skill filter lists both custom and 自定义 when records created before and after the upload default change coexist.
+  expected_behavior: Upgrading maps every exact 自定义 Skill source to custom while preserving other values and fields.
+  escaped_stage: D5
+  coverage_gap:
+    type: missing_assertion
+    description: Existing Skill list and installation scenarios do not seed legacy source values and replay migrations.
+  feature_contract_changed: false
+  affected_features:
+    existing: [F-072]
+    added: []
+    modified: []
+    retired: []
+  affected_cases:
+    existing: []
+    added: []
+    modified: []
+    retired: []
+  traditional_ut:
+    decision: add
+    test_selectors:
+    - test/backend/database/test_skill_source_migration.py::test_migration_normalizes_only_exact_legacy_custom_sources
+    behaviors:
+    - Update only exact legacy custom sources across tenants, including deleted records, and verify that a second execution updates zero rows.
+    reason: Run the migration statement against a fixture with mixed sources. A separate isolated PostgreSQL replay checks the deployment database behavior.
+  notes: >-
+    API-076, SKILL-LIST-CONTENT-D2-001 and SKILL-OFFICIAL-INSTALL-D2-001 exercise current API behavior.
+    The migration changes persisted values behind the established list contract. Existing formal scenarios have no changed setup or assertions.
