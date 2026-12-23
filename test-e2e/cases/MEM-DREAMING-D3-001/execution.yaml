@@ -1,0 +1,16 @@
+schema_version: '1.0'
+case_id: MEM-DREAMING-D3-001
+implementations:
+- framework: pytest
+  file: test.py
+  selector: test_dreaming_carries_unprocessed_evidence
+acceptance_bindings:
+  AC-01: [test_dreaming_carries_unprocessed_evidence]
+  AC-02: [test_scheduler_requeues_and_publishes_one_version]
+  AC-03: [test_scheduler_requeues_and_publishes_one_version, test_deleted_dreaming_run_cannot_publish]
+preparation:
+  families: []
+  anchors: false
+  special_assets: false
+  d4_groups: []
+notes: The case creates and verifies cleanup of a disposable PostgreSQL schema.

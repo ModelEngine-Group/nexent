@@ -264,7 +264,7 @@ def test_repeat_and_concurrent_migration_preserve_user_values():
                 "FROM nexent.sys_configuration_t WHERE delete_flag = 'N'"
             )
         ).one()
-    assert (count, tenant_limit) == (40, 100)
+    assert (count, tenant_limit) == (38, 100)
     with engine.connect() as connection:
         assert connection.execute(
             text(
@@ -332,7 +332,7 @@ def test_repeat_and_concurrent_migration_preserve_user_values():
             )
         ).scalar_one()
 
-    assert (count, distinct_count) == (40, 40)
+    assert (count, distinct_count) == (38, 38)
     assert tenant_limit == 5
     assert skill_limit == 10
     assert actor == "ops-user"
@@ -527,11 +527,6 @@ def test_subsequent_business_checks_use_refreshed_snapshot():
         assert initial_config["automation_default_timeout_seconds"] == 1800
         assert initial_config["automation_min_interval_seconds"] == 5
         assert initial_config["recency_half_life_days"] == 14
-        assert initial_config["dreaming_max_age_days"] == 30
-        assert (
-            initial_config["dreaming_summarization_backoff_base_seconds"]
-            == 1.0
-        )
         assert initial_config["hide_home_page"] is True
         assert initial_config["tag_document_projection_enabled"] is True
         assert initial_config["a2a_timeout_seconds"] == 900
@@ -561,8 +556,6 @@ def test_subsequent_business_checks_use_refreshed_snapshot():
                 "MMR_DUPLICATE_THRESHOLD": 0.8,
                 "MEMORY_TOKEN_BUDGET": 4096,
                 "RECENCY_HALF_LIFE_DAYS": 21,
-                "DREAMING_MAX_AGE_DAYS": 10,
-                "DREAMING_SUMMARIZATION_BACKOFF_BASE_SECONDS": 2.5,
                 "HIDE_HOME_PAGE": False,
                 "TAG_DOCUMENT_PROJECTION_ENABLED": False,
                 **{"A2A_" "AGENT_INVOCATION_TIMEOUT_SECONDS": 1234},
@@ -587,10 +580,6 @@ def test_subsequent_business_checks_use_refreshed_snapshot():
         assert config["automation_default_timeout_seconds"] == 123
         assert config["automation_min_interval_seconds"] == 9
         assert config["recency_half_life_days"] == 21
-        assert config["dreaming_max_age_days"] == 10
-        assert (
-            config["dreaming_summarization_backoff_base_seconds"] == 2.5
-        )
         assert config["hide_home_page"] is False
         assert config["tag_document_projection_enabled"] is False
         assert config["mmr_lambda"] == 0.2

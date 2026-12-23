@@ -83,8 +83,8 @@ def test_explicit_operations_permission_returns_exact_catalog(mocker):
 
     assert response.status_code == 200
     payload = response.json()
-    assert payload["total"] == 40
-    assert len(payload["items"]) == 40
+    assert payload["total"] == 38
+    assert len(payload["items"]) == 38
     assert {item["key"] for item in payload["items"]} == set(EXPECTED_DEFAULTS)
     assert all(item["recommendation_available"] is False for item in payload["items"])
 

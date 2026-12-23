@@ -105,26 +105,39 @@ def _dreaming_probe():
     from management.services.memory.dreaming import service as dreaming
     from management.services.memory.dreaming.service import MemoryDreamingService
 
-    service = MemoryDreamingService(record_service=SimpleNamespace())
-    run_rem = MagicMock(return_value=[SimpleNamespace(memory_id=1)])
+    service = MemoryDreamingService()
     decision = SimpleNamespace(
-        promote=True,
+        promote=False,
         candidate=SimpleNamespace(memory_id=1, noise=False),
         metrics=SimpleNamespace(signal_count=1, context_diversity=1),
-        score=0.9,
-        reason="eligible",
-        archive_suggested=True,
+        score=0.0,
+        reason="test",
+        archive_suggested=False,
     )
     select = MagicMock(return_value=[decision])
-    build = MagicMock(return_value={"version_id": 1})
     locked = MagicMock()
     locked.__enter__.return_value = True
 
     with (
         patch.object(
             dreaming.memory_dreaming_db,
-            "create_audit",
-            return_value=1,
+            "read_run_state",
+            return_value=("running", None, "2026-12-18T00:15:00Z"),
+        ),
+        patch.object(
+            dreaming.memory_dreaming_db,
+            "has_other_draft",
+            return_value=False,
+        ),
+        patch.object(
+            dreaming.memory_dreaming_db,
+            "read_evidence_checkpoint",
+            return_value=(None, set()),
+        ),
+        patch.object(
+            dreaming.memory_dreaming_db,
+            "read_evidence_cutoff",
+            return_value=dreaming._utcnow(),
         ),
         patch.object(
             dreaming.memory_dreaming_db,
@@ -138,16 +151,22 @@ def _dreaming_probe():
         patch.object(dreaming, "select_candidates", select),
         patch.object(service, "_eligible_source_records", return_value=[]),
         patch.object(service, "_run_light", return_value={}),
-        patch.object(service, "_run_rem", run_rem),
-        patch.object(service, "_build_version", build),
+        patch.object(
+            service,
+            "_run_rem",
+            return_value=[
+                SimpleNamespace(memory_id=1, noise=False, concept_tags=[])
+            ],
+        ),
     ):
-        service.run(tenant_id="tenant-1", user_id="user-1", agent_id="agent-1")
+        service.run(
+            tenant_id="tenant-1",
+            user_id="user-1",
+            agent_id="agent-1",
+            run_id=1,
+        )
 
-    return (
-        run_rem.call_args.kwargs["max_age_days"],
-        select.call_args.kwargs["recency_half_life_days"],
-        build.call_args.kwargs["summarization_backoff_base_seconds"],
-    )
+    return select.call_args.kwargs["recency_half_life_days"]
 
 
 def _visibility_probe():
@@ -289,11 +308,7 @@ async def _config_probe():
         automation_default_timeout_seconds,
         automation_min_interval_seconds,
     ) = _automation_management_probe()
-    (
-        dreaming_max_age_days,
-        recency_half_life_days,
-        dreaming_summarization_backoff_base_seconds,
-    ) = _dreaming_probe()
+    recency_half_life_days = _dreaming_probe()
     (
         mcp_request_timeout_seconds,
         mcp_tool_timeout_seconds,
@@ -315,10 +330,6 @@ async def _config_probe():
         "automation_default_timeout_seconds": automation_default_timeout_seconds,
         "automation_min_interval_seconds": automation_min_interval_seconds,
         "recency_half_life_days": recency_half_life_days,
-        "dreaming_max_age_days": dreaming_max_age_days,
-        "dreaming_summarization_backoff_base_seconds": (
-            dreaming_summarization_backoff_base_seconds
-        ),
         "hide_home_page": _visibility_probe(),
         "tag_document_projection_enabled": await _tag_projection_probe(),
         "mmr_lambda": pipeline._mmr.mmr_lambda,

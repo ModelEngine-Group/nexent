@@ -187,7 +187,7 @@ def test_batch_two_seed_on_postgresql():
 
     batch_keys = set(LATER_SEEDS) - {"MAX_GROUP_MEMBERS"}
     key = "A2A_" "AGENT_INVOCATION_TIMEOUT_SECONDS"
-    assert len(batch_keys) == 21
+    assert len(batch_keys) == 19
 
     def apply(engine, sql):
         connection = engine.raw_connection()
@@ -230,10 +230,10 @@ def test_batch_two_seed_on_postgresql():
             apply(engine, BATCH2_MIGRATION_PATH.read_text(encoding="utf-8"))
             snapshot = load(engine)
             assert snapshot.to_dict() == EXPECTED_DEFAULTS
-            assert count(engine) == (40, 40)
+            assert count(engine) == (38, 38)
 
             apply(engine, BATCH2_MIGRATION_PATH.read_text(encoding="utf-8"))
-            assert count(engine) == (40, 40)
+            assert count(engine) == (38, 38)
 
             with engine.connect() as connection:
                 connection.execute(
@@ -264,7 +264,7 @@ def test_batch_two_seed_on_postgresql():
                 ConfigurationValidationError, match="Missing required configuration keys"
             ):
                 load(engine)
-            assert count(engine) == (39, 39)
+            assert count(engine) == (37, 37)
             with engine.connect() as connection:
                 stored = connection.execute(
                     text(

@@ -18,12 +18,14 @@ All write operations are soft-delete aware (``delete_flag='N'``).
 from __future__ import annotations
 
 import logging
-from typing import Any, Dict, Iterable, List, Optional, Sequence
+from datetime import datetime
+from typing import Any, Collection, Dict, Iterable, List, Optional, Sequence
 
 from sqlalchemy import String, and_, cast
 
-from infrastructure.rdb.orm import filter_property
 from infrastructure.rdb.client import get_db_session
+from infrastructure.rdb.memory_timeline import lock_memory_timeline, memory_database_time
+from infrastructure.rdb.orm import filter_property
 from management.db.models import AgentInfo, ConversationRecord, MemoryRecord
 
 
@@ -68,6 +70,9 @@ def insert_memory_record(record: Dict[str, Any]) -> Optional[int]:
     with get_db_session() as session:
         try:
             payload = filter_property(payload, MemoryRecord)
+            if payload.get("layer") == "agent" and payload.get("memory_type") == "short_term":
+                lock_memory_timeline(session, payload["tenant_id"], payload["user_id"], shared=True)
+                payload["create_time"] = memory_database_time()
             row = MemoryRecord(**payload)
             session.add(row)
             session.commit()
@@ -130,6 +135,9 @@ def upsert_memory_record_by_idempotency(record: Dict[str, Any]) -> Optional[int]
             payload.pop("memory_id", None)
             payload.setdefault("status", "active")
             payload.setdefault("delete_flag", "N")
+            if payload.get("layer") == "agent" and payload.get("memory_type") == "short_term":
+                lock_memory_timeline(session, payload["tenant_id"], payload["user_id"], shared=True)
+                payload["create_time"] = memory_database_time()
             row = MemoryRecord(**payload)
             session.add(row)
             session.commit()
@@ -248,6 +256,9 @@ def list_memory_records(
     limit: int = 100,
     offset: int = 0,
     include_deleted: bool = False,
+    evidence_window: tuple[datetime, datetime] | None = None,
+    pending_memory_ids: Collection[int] = (),
+    memory_ids: Collection[int] | None = None,
 ) -> List[Dict[str, Any]]:
     """List memory records with the standard isolation filters.
 
@@ -326,6 +337,29 @@ def list_memory_records(
             query = query.filter(MemoryRecord.status == "active")
         if not include_deleted:
             query = query.filter(MemoryRecord.delete_flag == "N")
+
+        if memory_ids is not None:
+            query = query.filter(MemoryRecord.memory_id.in_(memory_ids))
+        if evidence_window is not None:
+            from sqlalchemy import func, or_, select
+
+            from infrastructure.rdb.memory_retrieval_models import MemoryRetrievalHit
+
+            since, through = evidence_window
+            hit = MemoryRetrievalHit
+            recorded_at = func.coalesce(hit.create_time, hit.occurred_at)
+            recalled = select(hit.hit_id).where(
+                hit.tenant_id == tenant_id, hit.user_id == MemoryRecord.user_id,
+                hit.memory_id == MemoryRecord.memory_id,
+                recorded_at >= since, recorded_at < through,
+            )
+            if agent_id is not None:
+                recalled = recalled.where(hit.agent_id == agent_id)
+            query = query.filter(or_(
+                and_(MemoryRecord.create_time >= since, MemoryRecord.create_time < through),
+                recalled.exists(),
+                MemoryRecord.memory_id.in_(pending_memory_ids),
+            ))
 
         query = query.order_by(MemoryRecord.update_time.desc())
         if limit is not None:
@@ -606,3 +640,23 @@ def _utcnow():
     from datetime import datetime
 
     return datetime.utcnow()
+
+
+def dreaming_source_fingerprints(tenant_id, user_id, agent_id, memory_ids, *, for_share=False):
+    """Read eligible source identities and text fingerprints without returning the text."""
+    from sqlalchemy import func
+
+    with get_db_session() as session:
+        query = session.query(
+            MemoryRecord.memory_id, MemoryRecord.agent_id, func.md5(MemoryRecord.content).label("fingerprint"),
+        ).filter(
+            MemoryRecord.tenant_id == tenant_id, MemoryRecord.user_id == user_id,
+            MemoryRecord.layer == "agent", MemoryRecord.memory_type == "short_term",
+            MemoryRecord.status == "active", MemoryRecord.delete_flag == "N",
+            MemoryRecord.memory_id.in_(memory_ids),
+        )
+        if agent_id is not None:
+            query = query.filter(MemoryRecord.agent_id == agent_id)
+        if for_share:
+            query = query.order_by(MemoryRecord.memory_id).with_for_update(read=True)
+        return query.all()

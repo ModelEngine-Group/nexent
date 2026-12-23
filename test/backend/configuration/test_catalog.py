@@ -41,8 +41,6 @@ EXPECTED_DEFAULTS = {
     "MMR_DUPLICATE_THRESHOLD": 0.92,
     "MEMORY_TOKEN_BUDGET": 2000,
     "RECENCY_HALF_LIFE_DAYS": 14,
-    "DREAMING_MAX_AGE_DAYS": 30,
-    "DREAMING_SUMMARIZATION_BACKOFF_BASE_SECONDS": 1.0,
     "HIDE_HOME_PAGE": True,
     "TAG_DOCUMENT_PROJECTION_ENABLED": True,
     "A2A_AGENT_INVOCATION_TIMEOUT_SECONDS": 900.0,
@@ -65,8 +63,6 @@ RANGES = {
     "MMR_DUPLICATE_THRESHOLD": (0.0, 1.0),
     "MEMORY_TOKEN_BUDGET": (100, 16000),
     "RECENCY_HALF_LIFE_DAYS": (1, 365),
-    "DREAMING_MAX_AGE_DAYS": (1, 365),
-    "DREAMING_SUMMARIZATION_BACKOFF_BASE_SECONDS": (0.1, 30.0),
     "A2A_AGENT_INVOCATION_TIMEOUT_SECONDS": (10.0, 3600.0),
 }
 
@@ -87,7 +83,7 @@ def test_catalog_contains_exact_frozen_defaults():
     catalog = _catalog()
 
     assert set(catalog.defaults) == set(EXPECTED_DEFAULTS)
-    assert len(catalog.definitions) == 40
+    assert len(catalog.definitions) == 38
     assert catalog.defaults == EXPECTED_DEFAULTS
     assert all(item.recommendation_rule is None for item in catalog.definitions)
 

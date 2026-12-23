@@ -6,10 +6,10 @@ feature:
   feature_id: SYSTEM-CONFIGURATION
   name: SU-managed hot system configuration
   status: active
-  description: Manage 40 non-secret hot-update settings through a SU-only workspace with database persistence and shared management/runtime consumer refresh.
+  description: Manage 38 non-secret hot-update settings through a SU-only workspace with database persistence and shared management/runtime consumer refresh.
   business_rules:
   - rule_id: SYS-CONFIG-RULE-01
-    description: Only the frozen 40-key catalog is readable and writable through ops; unknown or invalid batches are rejected atomically.
+    description: Only the frozen 38-key catalog is readable and writable through ops; unknown or invalid batches are rejected atomically.
   - rule_id: SYS-CONFIG-RULE-02
     description: Page and API access require the SU role and an explicit ops.configuration grant; OPS and other roles cannot use historical configuration grants.
   - rule_id: SYS-CONFIG-RULE-03
@@ -25,7 +25,7 @@ feature:
   - rule_id: SYS-CONFIG-RULE-08
     description: A later update_time than create_time marks a key as imported, so each key is imported at most once, a key added by a later batch is inserted on the next upgrade, and environment definitions are never rewritten.
   - rule_id: SYS-CONFIG-RULE-09
-    description: Thirteen batch-two keys are consumed only by management, while eight are shared with runtime; cached scheduler configs and retrieval pipelines refresh from a changed snapshot without restarting a process.
+    description: Eleven batch-two keys are consumed only by management, while eight are shared with runtime; cached scheduler configs and retrieval pipelines refresh from a changed snapshot without restarting a process.
   required_test_stages: [D2, D3, D4]
   source:
     requirement_ids: [SYSTEM-CONFIGURATION-20261110, SYSTEM-CONFIGURATION-20261123, SYSTEM-CONFIGURATION-ENV-IMPORT-20261209, GROUP-HIERARCHY-20261210, SYSTEM-CONFIGURATION-20261215]

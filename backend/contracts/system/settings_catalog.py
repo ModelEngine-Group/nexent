@@ -464,23 +464,6 @@ DEFAULT_CATALOG = SystemConfigurationCatalog(
             minimum=1,
             maximum=365,
         ),
-        _integer(
-            "DREAMING_MAX_AGE_DAYS",
-            "memory",
-            30,
-            "systemConfig.effect.nextDreamingRun",
-            "systemConfig.unit.day",
-            minimum=1,
-            maximum=365,
-        ),
-        _number(
-            "DREAMING_SUMMARIZATION_BACKOFF_BASE_SECONDS",
-            1.0,
-            "systemConfig.effect.nextDreamingRetry",
-            group="memory",
-            minimum=0.1,
-            maximum=30.0,
-        ),
         ConfigurationDefinition(
             "HIDE_HOME_PAGE",
             "boolean",

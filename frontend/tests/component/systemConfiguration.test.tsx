@@ -89,8 +89,6 @@ const KEYS = [
   "MMR_DUPLICATE_THRESHOLD",
   "MEMORY_TOKEN_BUDGET",
   "RECENCY_HALF_LIFE_DAYS",
-  "DREAMING_MAX_AGE_DAYS",
-  "DREAMING_SUMMARIZATION_BACKOFF_BASE_SECONDS",
   "HIDE_HOME_PAGE",
   "TAG_DOCUMENT_PROJECTION_ENABLED",
   "A2A_AGENT_INVOCATION_TIMEOUT_SECONDS",
@@ -113,8 +111,6 @@ const RANGES: Record<string, [number, number]> = {
   MMR_DUPLICATE_THRESHOLD: [0, 1],
   MEMORY_TOKEN_BUDGET: [100, 16000],
   RECENCY_HALF_LIFE_DAYS: [1, 365],
-  DREAMING_MAX_AGE_DAYS: [1, 365],
-  DREAMING_SUMMARIZATION_BACKOFF_BASE_SECONDS: [0.1, 30],
   A2A_AGENT_INVOCATION_TIMEOUT_SECONDS: [10, 3600],
 };
 
@@ -129,7 +125,6 @@ const NUMBER_KEYS = new Set([
   "DREAMING_SCHEDULER_LEASE_SECONDS",
   "MMR_LAMBDA",
   "MMR_DUPLICATE_THRESHOLD",
-  "DREAMING_SUMMARIZATION_BACKOFF_BASE_SECONDS",
   "A2A_AGENT_INVOCATION_TIMEOUT_SECONDS",
 ]);
 
@@ -158,8 +153,6 @@ const MEMORY_KEYS = new Set([
   "MMR_DUPLICATE_THRESHOLD",
   "MEMORY_TOKEN_BUDGET",
   "RECENCY_HALF_LIFE_DAYS",
-  "DREAMING_MAX_AGE_DAYS",
-  "DREAMING_SUMMARIZATION_BACKOFF_BASE_SECONDS",
 ]);
 
 function groupFor(key: string): SystemConfigurationItem["group"] {
@@ -227,7 +220,7 @@ function item(
 }
 
 function response(): SystemConfigurationListResponse {
-  return { items: KEYS.map((key) => item(key)), total: 40 };
+  return { items: KEYS.map((key) => item(key)), total: 38 };
 }
 
 function renderPage(showParameters = true) {
@@ -427,14 +420,14 @@ test("filters parameters with a single-select category dropdown", async () => {
     expect(
       screen.getAllByRole("option").map((option) => option.textContent)
     ).toEqual([
-      "systemConfig.filter.all 40",
+      "systemConfig.filter.all 38",
       "systemConfig.group.tenant 5",
       "systemConfig.group.capacity 7",
       "systemConfig.group.upload 3",
       "systemConfig.group.runtime 4",
       "systemConfig.group.scheduler 9",
       "systemConfig.group.northbound 1",
-      "systemConfig.group.memory 8",
+      "systemConfig.group.memory 6",
       "systemConfig.group.visibility 2",
       "systemConfig.group.integration 1",
     ])
@@ -452,7 +445,7 @@ test("filters parameters with a single-select category dropdown", async () => {
   ).not.toBeInTheDocument();
 
   fireEvent.mouseDown(category);
-  fireEvent.click(await screen.findByText("systemConfig.filter.all 40"));
+  fireEvent.click(await screen.findByText("systemConfig.filter.all 38"));
   await waitFor(() =>
     expect(screen.getAllByTestId(/^config-row-/)).toHaveLength(10)
   );

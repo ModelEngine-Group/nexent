@@ -39,8 +39,6 @@ const KEYS = [
   "MMR_DUPLICATE_THRESHOLD",
   "MEMORY_TOKEN_BUDGET",
   "RECENCY_HALF_LIFE_DAYS",
-  "DREAMING_MAX_AGE_DAYS",
-  "DREAMING_SUMMARIZATION_BACKOFF_BASE_SECONDS",
   "HIDE_HOME_PAGE",
   "TAG_DOCUMENT_PROJECTION_ENABLED",
   "A2A_AGENT_INVOCATION_TIMEOUT_SECONDS",
@@ -64,8 +62,6 @@ const DEFAULT_VALUES: Record<string, number | boolean> = {
   MMR_DUPLICATE_THRESHOLD: 0.92,
   MEMORY_TOKEN_BUDGET: 2000,
   RECENCY_HALF_LIFE_DAYS: 14,
-  DREAMING_MAX_AGE_DAYS: 30,
-  DREAMING_SUMMARIZATION_BACKOFF_BASE_SECONDS: 1,
   HIDE_HOME_PAGE: true,
   TAG_DOCUMENT_PROJECTION_ENABLED: true,
   A2A_AGENT_INVOCATION_TIMEOUT_SECONDS: 900,
@@ -84,7 +80,6 @@ const NUMBER_KEYS = new Set([
   "DREAMING_SCHEDULER_LEASE_SECONDS",
   "MMR_LAMBDA",
   "MMR_DUPLICATE_THRESHOLD",
-  "DREAMING_SUMMARIZATION_BACKOFF_BASE_SECONDS",
   "A2A_AGENT_INVOCATION_TIMEOUT_SECONDS",
 ]);
 const RANGES: Record<string, [number | null, number | null]> = {
@@ -104,8 +99,6 @@ const RANGES: Record<string, [number | null, number | null]> = {
   MMR_DUPLICATE_THRESHOLD: [0, 1],
   MEMORY_TOKEN_BUDGET: [100, 16000],
   RECENCY_HALF_LIFE_DAYS: [1, 365],
-  DREAMING_MAX_AGE_DAYS: [1, 365],
-  DREAMING_SUMMARIZATION_BACKOFF_BASE_SECONDS: [0.1, 30],
   A2A_AGENT_INVOCATION_TIMEOUT_SECONDS: [10, 3600],
 };
 
@@ -244,7 +237,7 @@ journey("SYS-CONFIG-JOURNEY-D4-001", async ({ page, contract }) => {
         return route.fulfill({
           json: {
             items: KEYS.map((key) => item(key, savedValues[key])),
-            total: 40,
+            total: 38,
           },
         });
       }
@@ -401,7 +394,7 @@ journey("SYS-CONFIG-JOURNEY-D4-001", async ({ page, contract }) => {
     await expect(
       page.getByTestId("config-row-MAX_TENANT_COUNT"),
     ).not.toContainText("MAX_TENANT_COUNT");
-    await expect(page.getByText("共 40 条", { exact: true })).toBeVisible();
+    await expect(page.getByText("共 38 条", { exact: true })).toBeVisible();
     await page.locator(".ant-pagination-next").click();
     await expect(page.locator("[data-testid^='config-row-']")).toHaveCount(10);
     await expect(
@@ -426,7 +419,7 @@ journey("SYS-CONFIG-JOURNEY-D4-001", async ({ page, contract }) => {
       .click();
     await expect(page.locator("[data-testid^='config-row-']")).toHaveCount(4);
     await categorySelect.click();
-    await page.getByRole("option", { name: "全部 40", exact: true }).click();
+    await page.getByRole("option", { name: "全部 38", exact: true }).click();
     await expect(page.locator("[data-testid^='config-row-']")).toHaveCount(10);
 
     await page.goto("/en/ops/configuration");

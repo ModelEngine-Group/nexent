@@ -70,7 +70,7 @@ notes: >-
   value, writes user values for every managed key including a fractional
   RUNTIME_PARALLEL_EXECUTOR_TIMEOUT_SECONDS and conflicting MMR values, then
   runs the real deploy.sh publish_shared_workbench twice against the real
-  containers. It asserts all 40 stored keys, page precedence, MMR convergence,
+  containers. It asserts all 38 stored keys, page precedence, MMR convergence,
   migration ledger replay, Workbench publication and second-run idempotency,
   and removes its own project containers, network and volumes.
   No shared assets are retained.

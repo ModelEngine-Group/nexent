@@ -35,8 +35,6 @@ FROM (
     ('MMR_DUPLICATE_THRESHOLD', '0.92'::jsonb),
     ('MEMORY_TOKEN_BUDGET', '2000'::jsonb),
     ('RECENCY_HALF_LIFE_DAYS', '14'::jsonb),
-    ('DREAMING_MAX_AGE_DAYS', '30'::jsonb),
-    ('DREAMING_SUMMARIZATION_BACKOFF_BASE_SECONDS', '1.0'::jsonb),
     ('HIDE_HOME_PAGE', 'true'::jsonb),
     ('TAG_DOCUMENT_PROJECTION_ENABLED', 'true'::jsonb),
     ('A2A_AGENT_INVOCATION_TIMEOUT_SECONDS', '900.0'::jsonb)

@@ -32,7 +32,7 @@ def test_list_returns_shared_catalog_and_saved_database_values(mocker):
 
     items = system_configuration.list_system_configurations()
 
-    assert len(items) == len(DEFAULT_CATALOG.definitions) == 40
+    assert len(items) == len(DEFAULT_CATALOG.definitions) == 38
     assert items[0]["value"] == 5
     assert items[0]["default_value"] == 100
     assert items[0]["minimum"] is None
