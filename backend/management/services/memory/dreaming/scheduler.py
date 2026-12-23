@@ -21,6 +21,7 @@ class DreamingLeaseStore:
     def _materialize_and_claim(
         owner_id: str, limit: int, lease_seconds: float
     ) -> Dict[str, Any] | None:
+        memory_dreaming_db.recover_stale()
         memory_dreaming_db.materialize_due_schedules(limit)
         return memory_dreaming_db.claim_queued(owner_id, lease_seconds)
 
@@ -89,7 +90,7 @@ async def execute_dreaming(
     trigger_source = payload.get("trigger_source", "scheduler")
 
     try:
-        await run_blocking(
+        result = await run_blocking(
             "dreaming-execute",
             get_memory_dreaming_service().run,
             tenant_id=tenant_id,
@@ -97,11 +98,12 @@ async def execute_dreaming(
             agent_id=agent_id,
             run_id=int(job.job_id),
             trigger_source=trigger_source,
-            lane="evaluation",
+            lane="dreaming",
             owner="config",
         )
         logger.info(
-            "Dreaming job completed: run_id=%s tenant=%s user=%s agent=%s",
+            "Dreaming job yielded: status=%s run_id=%s tenant=%s user=%s agent=%s",
+            result["status"],
             job.job_id,
             tenant_id,
             user_id,

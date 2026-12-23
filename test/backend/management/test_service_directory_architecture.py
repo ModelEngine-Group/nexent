@@ -303,6 +303,7 @@ MIGRATED_MODULES = {
     'memory/access.py',
     'memory/agentos_callback.py',
     'memory/context.py',
+    'memory/dreaming/drafts.py',
     'memory/dreaming/preferences.py',
     'memory/dreaming/scheduler.py',
     'memory/dreaming/service.py',

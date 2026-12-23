@@ -34,6 +34,8 @@ install_serialization_stub(sys.modules["infrastructure.rdb.client"])
 
 # Stub SQLAlchemy ``and_``
 sqlalchemy_mod = types.ModuleType("sqlalchemy")
+sqlalchemy_mod.text = lambda statement: statement
+sqlalchemy_mod.func = MagicMock(name="func")
 sqlalchemy_mod.and_ = lambda *args, **kwargs: ("and_", args, kwargs)
 sqlalchemy_mod.String = str
 sqlalchemy_mod.cast = lambda value, target: value
@@ -1002,3 +1004,41 @@ def test_record_to_dict_with_non_datetime_value():
     assert row["recall_days"] == []
     assert row["recall_count"] == 0
     assert row["create_time"] == "not-a-datetime"
+
+
+@pytest.mark.parametrize("persist", ["insert_memory_record", "upsert_memory_record_by_idempotency"])
+def test_agent_short_term_insert_locks_before_stamping_and_commit(monkeypatch, mock_session_ctx, persist):
+    session, ctx = mock_session_ctx
+    monkeypatch.setattr(memory_record_db, "get_db_session", lambda: ctx)
+    session.query.return_value.filter.return_value.first.return_value = None
+    clock = object()
+    monkeypatch.setattr(memory_record_db, "memory_database_time", lambda: clock)
+    lock = MagicMock()
+    monkeypatch.setattr(memory_record_db, "lock_memory_timeline", lock)
+
+    def add(row):
+        lock.assert_called_once_with(session, "t1", "u1", shared=True)
+        session.commit.assert_not_called()
+        assert row.create_time is clock
+        row.memory_id = 42
+
+    session.add.side_effect = add
+    assert getattr(memory_record_db, persist)({
+        "tenant_id": "t1", "user_id": "u1", "agent_id": "7", "layer": "agent",
+        "memory_type": "short_term", "content": "hello", "idempotency_key": "key",
+    }) == 42
+    session.commit.assert_called_once()
+
+
+def test_dreaming_source_fingerprints_uses_scoped_sql_and_share_lock(monkeypatch, mock_session_ctx):
+    session, ctx = mock_session_ctx
+    monkeypatch.setattr(memory_record_db, "get_db_session", lambda: ctx)
+    query = session.query.return_value
+    filtered = query.filter.return_value.filter.return_value
+    locked = filtered.order_by.return_value.with_for_update.return_value
+    locked.all.return_value = [(7, "a", "fingerprint")]
+    assert memory_record_db.dreaming_source_fingerprints(
+        "t", "u", "a", [7], for_share=True,
+    ) == [(7, "a", "fingerprint")]
+    assert ("in_", "memory_id", [7]) in query.filter.call_args.args
+    filtered.order_by.return_value.with_for_update.assert_called_once_with(read=True)
