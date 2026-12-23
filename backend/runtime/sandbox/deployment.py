@@ -4,12 +4,32 @@
 from contracts.constants import environment
 
 
+def validate_restricted_deployment() -> None:
+    """Reject contradictory settings before a local or disabled fallback is possible."""
+    if environment.NEXENT_SANDBOX_NETWORK_MODE != "restricted":
+        return
+    provider = environment.NEXENT_SANDBOX_PROVIDER
+    if not environment.NEXENT_SANDBOX_ENABLED or provider not in {"docker", "kubernetes"}:
+        raise ValueError("A restricted sandbox requires an enabled container provider")
+    # Kubernetes derives isolation from the trusted Runtime owner and SYSTEM profile.
+    if provider == "docker" and environment.NEXENT_SANDBOX_DEFAULT_LEVEL != "docker":
+        raise ValueError("A restricted Docker sandbox requires NEXENT_SANDBOX_DEFAULT_LEVEL=docker")
+
+
 def default_sandbox_policy() -> dict | None:
     """Build the deployment policy, leaving local execution unconfigured."""
+    validate_restricted_deployment()
     level = environment.NEXENT_SANDBOX_DEFAULT_LEVEL
     if level == "local":
         return None
 
+    # Keep the existing serialized policy for two-mode clients. A restricted
+    # request must reach the Runtime as its own mode, never as a Boolean.
+    network_policy = (
+        {"network_mode": "restricted"}
+        if environment.NEXENT_SANDBOX_NETWORK_MODE == "restricted"
+        else {"network_disabled": environment.NEXENT_SANDBOX_NETWORK_DISABLED}
+    )
     return {
         "level": level,
         "scope": environment.NEXENT_SANDBOX_DEFAULT_SCOPE,
@@ -18,7 +38,7 @@ def default_sandbox_policy() -> dict | None:
         "cpu_quota": environment.NEXENT_SANDBOX_CPU_QUOTA,
         "timeout_seconds": environment.NEXENT_SANDBOX_TIMEOUT_S,
         "host_tool_timeout_seconds": environment.NEXENT_SANDBOX_HOST_TOOL_TIMEOUT_S,
-        "network_disabled": environment.NEXENT_SANDBOX_NETWORK_DISABLED,
+        **network_policy,
         "shell_policy": environment.NEXENT_SANDBOX_SHELL_POLICY,
         "auto_sync_outputs": environment.NEXENT_SANDBOX_AUTO_SYNC_OUTPUTS,
     }

@@ -16,6 +16,27 @@ def run(script):
     return run_shell(script)
 
 
+@pytest.mark.parametrize("mode,verified,allowed", [
+    ("lightweight", False, False), ("lightweight", True, True), ("disabled", False, True),
+])
+def test_network_policy_confirmation_is_explicit_for_preflight_and_release(mode, verified, allowed):
+    result = run(f"""
+source deploy/k8s/deploy.sh --help {'--sandbox-network-policy-verified' if verified else ''} >/dev/null
+DEPLOYMENT_SANDBOX_MODE={mode}
+read_runtime_chart_replicas || exit 1
+helm() {{ printf '%s\\n' "$@"; }}
+helm_application_chart false "" template
+helm_application_chart true "bootstrap" upgrade --install
+helm_application_chart false "" upgrade
+""")
+    if not allowed:
+        assert result.returncode != 0
+        assert "--sandbox-network-policy-verified" in result.stderr
+        return
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.count("global.sandboxNetworkPolicyVerified=true") == (3 if verified else 0)
+
+
 def test_config_deployment_launches_as_python_module():
     helm = shutil.which("helm")
     assert helm, "Helm is required for Kubernetes deployment template tests"

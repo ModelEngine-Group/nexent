@@ -51,6 +51,18 @@ def test_invalid_document_fails_at_startup(update):
         ExposureRegistry(data)
 
 
+def test_sandbox_allowlist_only_exposes_session_read_and_update_to_ops():
+    registry = default_registry()
+    path = "/api/system_configurations/sandbox_network_allowlist"
+    for method in ("GET", "PUT"):
+        route = registry.match(method, path)
+        assert route is not None
+        assert (route.target, route.credential_kinds) == ("ops", ("session",))
+    for method in ("POST", "PATCH", "DELETE"):
+        assert registry.match(method, path) is None
+    assert registry.match("GET", path, transport="websocket") is None
+
+
 def test_snapshot_keeps_all_original_northbound_contracts():
     baseline = json.loads((Path(__file__).parents[1] / "management/gateway_route_baseline.json").read_text())
     registry = default_registry()

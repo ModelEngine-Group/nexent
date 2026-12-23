@@ -33,6 +33,15 @@ runtime_thread_manager = ThreadManager(
             cancel_grace_seconds=2,
             shutdown_grace_seconds=RUNTIME_THREAD_SHUTDOWN_GRACE_SECONDS,
         ),
+        # Slow attachment inspection must not queue ahead of the policy heartbeat.
+        "sandbox-policy": LanePolicy(
+            name="sandbox-policy", max_workers=2, max_queue_size=2, queue_timeout_seconds=0,
+            shutdown_grace_seconds=RUNTIME_THREAD_SHUTDOWN_GRACE_SECONDS,
+        ),
+        "sandbox-source": LanePolicy(
+            name="sandbox-source", max_workers=8, max_queue_size=16, queue_timeout_seconds=0,
+            shutdown_grace_seconds=RUNTIME_THREAD_SHUTDOWN_GRACE_SECONDS,
+        ),
         "control-io": LanePolicy(
             name="control-io",
             max_workers=16,

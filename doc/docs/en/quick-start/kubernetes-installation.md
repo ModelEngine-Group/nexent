@@ -292,7 +292,7 @@ Web uses `Recreate` when its Pod template changes. Schedule a maintenance window
 
 The Runtime replica count and sandbox provider are independent settings. The default provider is `docker`. To use Kubernetes Pods for SYSTEM sandbox tasks, first verify that the cluster CNI blocks traffic denied by NetworkPolicy and that the nodes can pull the sandbox image.
 
-Set `sandboxProvider` to `kubernetes` in the existing `global` section of `deploy/k8s/helm/nexent/values.yaml`. Once you have verified the network policy, set `sandboxNetworkPolicyVerified` to `true` and run the deployment script. Use shared RWX storage for the workspace. For single-node development with a local workspace, you can explicitly set `global.sandboxSingleNodeDevelopment: true`. Multiple Runtime replicas still require the storage described above.
+Set `sandboxProvider` to `kubernetes` in the existing `global` section of `deploy/k8s/helm/nexent/values.yaml`. Verify network isolation on the target cluster, including denial of direct UDP and TCP DNS queries from restricted Pods. Then run `bash deploy.sh k8s --sandbox-network-policy-verified`. The flag applies only to this deployment. Repeat the probes after cluster, CNI or policy changes. Use shared RWX storage for the workspace. For single-node development with a local workspace, you can explicitly set `global.sandboxSingleNodeDevelopment: true`. Multiple Runtime replicas still require the storage described above.
 
 Each Runtime Pod creates its own sandbox Pod the first time it executes a task that needs a SYSTEM sandbox. After running an agent that uses the sandbox, list the Pods it created.
 

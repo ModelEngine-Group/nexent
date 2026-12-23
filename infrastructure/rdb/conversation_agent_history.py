@@ -5,6 +5,7 @@
 from typing import Any, Optional
 
 from sqlalchemy import and_, case, desc, exists, false, func, or_, select
+from sqlalchemy.orm import aliased
 
 from contracts.constants.constants import ASSET_OWNER_TENANT_ID
 from contracts.conversation.messages import (
@@ -25,9 +26,28 @@ def _escape_like(value: str) -> str:
 
 
 def _agent_group_name(agent_id, tenant_id: str):
-    # Soft-deleted Agents keep their historical group label; availability stays separate.
+    # Soft-deleted Agents retain readable labels even when the draft lost its display name.
+    snapshot = aliased(AgentInfo)
+    snapshot_display_name = func.nullif(func.trim(snapshot.display_name), "")
+    historical_name = (
+        select(snapshot_display_name)
+        .where(
+            snapshot.agent_id == AgentInfo.agent_id,
+            snapshot.tenant_id == AgentInfo.tenant_id,
+            snapshot.version_no > 0,
+            snapshot_display_name.is_not(None),
+        )
+        .order_by(snapshot.version_no.desc())
+        .limit(1)
+        .correlate(AgentInfo)
+        .scalar_subquery()
+    )
     return (
-        select(func.coalesce(AgentInfo.display_name, AgentInfo.name))
+        select(func.coalesce(
+            func.nullif(func.trim(AgentInfo.display_name), ""),
+            historical_name,
+            AgentInfo.name,
+        ))
         .where(
             AgentInfo.agent_id == agent_id,
             AgentInfo.version_no == 0,

@@ -16,12 +16,13 @@ HELM = shutil.which('helm')
 pytestmark = pytest.mark.skipif(HELM is None, reason='Helm CLI is required for local template verification')
 
 
-def render(*options):
+def render(*options, verified=True):
     return subprocess.run([
         HELM, 'template', 't01-test', str(CHART),
         '--set-string', 'nexent-common.secrets.jwtSecret=t01-public-test-value',
         # Rendering proves structure only; this fixture never certifies a CNI.
-        '--set', 'global.sandboxNetworkPolicyVerified=true', *options,
+        *(['--set', 'global.sandboxNetworkPolicyVerified=true'] if verified else []),
+        *options,
     ], capture_output=True, text=True, encoding='utf-8', timeout=20, check=False)
 
 
@@ -81,6 +82,24 @@ def test_unverified_network_policy_cannot_enable_a_kubernetes_sandbox():
     assert result.returncode != 0 and 'must be a boolean' in result.stderr
 
 
+def test_kubernetes_default_requires_verification_and_renders_policy_without_runtime():
+    options = ('--set', 'global.sandboxProvider=kubernetes,global.sharedStorage.mode=existing')
+    result = render(*options, verified=False)
+    assert result.returncode != 0
+    assert 'enforced NetworkPolicy' in result.stderr
+
+    result = render(
+        *options, '--set', 'nexent-runtime.enabled=false',
+        '--show-only', 'charts/nexent-common/templates/sandbox-network-policy.yaml', verified=False,
+    )
+    assert result.returncode == 0, result.stderr
+    policies = [item for item in yaml.safe_load_all(result.stdout) if item]
+    assert {item['metadata']['name'] for item in policies} == {
+        'nexent-sandbox-control', 'nexent-sandbox-online', 'nexent-sandbox-restricted', 'nexent-sandbox-cluster-dns',
+    }
+    assert all(item['kind'] == 'NetworkPolicy' for item in policies)
+
+
 def test_kubernetes_rbac_and_network_policy_are_scoped_to_execution():
     result = render('--set', 'global.sandboxProvider=kubernetes', '--set', 'global.sharedStorage.mode=existing')
     assert result.returncode == 0, result.stderr
@@ -92,7 +111,72 @@ def test_kubernetes_rbac_and_network_policy_are_scoped_to_execution():
     policy = next(o for o in objects if o['kind'] == 'NetworkPolicy' and o['metadata']['name'] == 'nexent-sandbox-control')
     assert policy['spec']['podSelector']['matchLabels'] == {'nexent.ai/sandbox': 'system'}
     assert policy['spec']['ingress'][0]['ports'] == [{'protocol': 'TCP', 'port': 8080}]
-    assert policy['spec']['egress'][1]['ports'] == [{'protocol': 'TCP', 'port': 5014}]
+    assert policy['spec']['egress'] == [{
+        'to': [{'podSelector': {'matchLabels': {'app': 'nexent-runtime'}}}],
+        'ports': [{'protocol': 'TCP', 'port': 5014}],
+    }]
+    restricted = next(o for o in objects if o['kind'] == 'NetworkPolicy'
+                      and o['metadata']['name'] == 'nexent-sandbox-restricted')
+    assert restricted['spec']['podSelector']['matchLabels']['nexent.ai/network'] == 'restricted'
+    assert restricted['spec']['egress'] == [{
+        'to': [{'podSelector': {'matchLabels': {'app': 'nexent-runtime'}}}],
+        'ports': [{'protocol': 'TCP', 'port': 19091}],
+    }]
+
+
+def test_restricted_pods_have_no_dns_or_unrestricted_egress_in_combined_policies():
+    result = render('--set', 'global.sandboxProvider=kubernetes,global.sharedStorage.mode=existing')
+    assert result.returncode == 0, result.stderr
+    policies = [doc['spec'] for doc in yaml.safe_load_all(result.stdout)
+                if doc and doc['kind'] == 'NetworkPolicy' and 'Egress' in doc['spec']['policyTypes']]
+
+    def egress(mode):
+        labels = {'nexent.ai/sandbox': 'system', 'nexent.ai/network': mode}
+        rules = []
+        for spec in policies:
+            selector = spec['podSelector']
+            expressions = selector.get('matchExpressions', [])
+            assert all(expr['operator'] == 'In' for expr in expressions)
+            if (selector.get('matchLabels', {}).items() <= labels.items()
+                    and all(labels.get(expr['key']) in expr['values'] for expr in expressions)):
+                rules.extend(spec.get('egress', []))
+        return rules
+
+    runtime = [{'podSelector': {'matchLabels': {'app': 'nexent-runtime'}}}]
+    assert sorted(egress('restricted'), key=lambda r: r['ports'][0]['port']) == [
+        {'to': runtime, 'ports': [{'protocol': 'TCP', 'port': port}]} for port in (5014, 19091)
+    ]
+    assert any('ipBlock' in peer for rule in egress('online') for peer in rule['to'])
+    dns = {
+        'to': [{'namespaceSelector': {'matchLabels': {'kubernetes.io/metadata.name': 'kube-system'}},
+                'podSelector': {'matchLabels': {'k8s-app': 'kube-dns'}}}],
+        'ports': [{'protocol': protocol, 'port': 53} for protocol in ('UDP', 'TCP')],
+    }
+    assert dns in egress('online')
+    assert dns in egress('offline')
+    assert not any('ipBlock' in peer for rule in egress('offline') for peer in rule['to'])
+    assert dns not in egress('unknown')
+
+
+def test_kubernetes_controller_uses_root_only_projected_token():
+    result = render('--set', 'global.sandboxProvider=kubernetes,global.sharedStorage.mode=existing')
+    assert result.returncode == 0, result.stderr
+    runtime = next(
+        item for item in yaml.safe_load_all(result.stdout)
+        if item and item['kind'] == 'Deployment' and item['metadata']['name'] == 'nexent-runtime'
+    )
+    pod = runtime['spec']['template']['spec']
+    assert pod['automountServiceAccountToken'] is False
+    identity = next(volume for volume in pod['volumes'] if volume['name'] == 'sandbox-controller-identity')
+    assert identity['projected']['defaultMode'] == 0o400
+    assert identity['projected']['sources'][0]['serviceAccountToken']['path'] == 'token'
+    mounts = pod['containers'][0]['volumeMounts']
+    assert {"name": "sandbox-controller-identity", "mountPath": "/var/run/secrets/kubernetes.io/serviceaccount",
+            "readOnly": True} in mounts
+    assert all(
+        mount['name'] != 'sandbox-controller-identity'
+        for container in pod['initContainers'] for mount in container.get('volumeMounts', [])
+    )
 
 
 def test_disabled_kubernetes_sandbox_retains_owner_cleanup_without_creating_business_resources():

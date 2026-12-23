@@ -16,7 +16,7 @@ from test.backend.services.model_profile_helpers import stub_resolved_model_cata
 
 
 @pytest.fixture(autouse=True)
-def runtime_defaults(monkeypatch):
+def runtime_defaults(monkeypatch, prepared_evaluation_config_snapshot):
     monkeypatch.setattr("contracts.constants.environment.NEXENT_SANDBOX_DEFAULT_LEVEL", "local")
     monkeypatch.setattr("runtime.model.parameters.read_agent_model_overrides", lambda *args: {})
 
@@ -104,6 +104,32 @@ def test_runtime_materializes_authorized_model_and_local_objects(mocker):
     assert info.history[0].content == "earlier"
 
 
+def test_runtime_uses_current_snapshot_for_mcp_timeouts(mocker):
+    from contracts.system.settings_catalog import DEFAULT_CATALOG
+    from test.backend.configuration.test_catalog import EXPECTED_DEFAULTS
+
+    mocker.patch(
+        "runtime.agentos.prepared.evaluation.get_model_by_model_id",
+        return_value=model_record(),
+    )
+    mocker.patch(
+        "runtime.agentos.prepared.evaluation.get_config_snapshot",
+        return_value=DEFAULT_CATALOG.build_snapshot({
+            **EXPECTED_DEFAULTS,
+            "MCP_REQUEST_TIMEOUT_SECONDS": 17.0,
+            "RUNTIME_MCP_TOOL_TIMEOUT_SECONDS": 240.0,
+        }),
+    )
+
+    info = prepare_evaluation_run(
+        PreparedEvaluationRun.model_validate(evaluation_payload()),
+        ServicePrincipal("user-a", "tenant-a"),
+    )
+
+    assert info.mcp_request_timeout_seconds == 17.0
+    assert info.mcp_tool_timeout_seconds == 240.0
+
+
 @pytest.mark.parametrize(("change", "status"), [
     ({"tenant_id": "tenant-b"}, 404), ({"delete_flag": "Y"}, 404),
     ({"update_time": "revision-2"}, 409), ({"model_type": "embedding"}, 422),
@@ -126,6 +152,7 @@ def test_runtime_rejects_unavailable_model_before_constructing_sdk_objects(mocke
 @pytest.mark.parametrize("change", [
     {"tools": [{"tool_id": "download", "version": "1"}]},
     {"sandbox_policy": {"level": "unsupported"}},
+    {"sandbox_policy": {"level": "docker", "network_mode": "restricted"}},
     {"memory_ref": "some-memory"},
 ])
 def test_runtime_rejects_unsupported_resources_before_model_lookup(mocker, change):

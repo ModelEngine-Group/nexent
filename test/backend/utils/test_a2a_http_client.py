@@ -11,6 +11,27 @@ from unittest.mock import AsyncMock, MagicMock, patch
 from contextlib import asynccontextmanager
 
 
+@pytest.fixture(autouse=True)
+def _a2a_timeout(monkeypatch):
+    from management.services.a2a import http_client
+
+    configured = {"value": 900.0}
+
+    class Snapshot:
+        @staticmethod
+        def get(key):
+            if key != "A2A_AGENT_INVOCATION_TIMEOUT_SECONDS":
+                raise KeyError(key)
+            return configured["value"]
+
+    monkeypatch.setattr(
+        http_client,
+        "get_config_snapshot",
+        Snapshot,
+    )
+    return configured
+
+
 class TestBuildA2AHeaders:
     """Test class for build_a2a_headers function."""
 
@@ -62,14 +83,12 @@ class TestA2AHttpClientInit:
         async with a2a.A2AHttpClient(**preference):
             assert connector.call_args.kwargs["ssl"] is preference.get("ssl_verify", True)
 
-    def test_default_initialization(self):
+    def test_default_initialization(self, _a2a_timeout):
         """Test default initialization values."""
-        from management.services.a2a.http_client import A2AHttpClient, DEFAULT_TIMEOUT, DEFAULT_MAX_RETRIES
-        from contracts.constants.environment import A2A_AGENT_INVOCATION_TIMEOUT_SECONDS
+        from management.services.a2a.http_client import A2AHttpClient, DEFAULT_MAX_RETRIES
 
         client = A2AHttpClient()
-        assert client.timeout.total == DEFAULT_TIMEOUT
-        assert DEFAULT_TIMEOUT == A2A_AGENT_INVOCATION_TIMEOUT_SECONDS
+        assert client.timeout.total == _a2a_timeout["value"]
         assert client.max_retries == DEFAULT_MAX_RETRIES
         assert client._session is None
 
@@ -784,11 +803,24 @@ class TestA2AHttpClientRequestWithRetryErrors:
 class TestConstants:
     """Test class for module constants."""
 
-    def test_default_timeout_value(self):
-        """Test DEFAULT_TIMEOUT tracks the A2A invocation timeout (default 15 minutes)."""
-        from management.services.a2a.http_client import DEFAULT_TIMEOUT
-        from contracts.constants.environment import A2A_AGENT_INVOCATION_TIMEOUT_SECONDS
-        assert DEFAULT_TIMEOUT == A2A_AGENT_INVOCATION_TIMEOUT_SECONDS == 900.0
+    def test_default_timeout_uses_the_current_snapshot(self, _a2a_timeout):
+        """Test unset timeout tracks each client's construction-time snapshot."""
+        from management.services.a2a.http_client import A2AHttpClient
+
+        existing = A2AHttpClient()
+        assert existing.timeout.total == 900.0
+
+        _a2a_timeout["value"] = 1200.0
+        created_after_change = A2AHttpClient()
+        assert existing.timeout.total == 900.0
+        assert created_after_change.timeout.total == 1200.0
+
+    def test_explicit_timeout_is_not_replaced_by_the_snapshot(self, _a2a_timeout):
+        from management.services.a2a.http_client import A2AHttpClient
+
+        _a2a_timeout["value"] = 1200.0
+
+        assert A2AHttpClient(timeout=45.0).timeout.total == 45.0
 
     def test_agent_card_timeout_value(self):
         """Test AGENT_CARD_TIMEOUT constant."""

@@ -5,6 +5,8 @@ import asyncio
 import json
 import os
 import sys
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import redis
 from infrastructure.system_configuration.repository import SystemConfigurationRepository
@@ -32,11 +34,259 @@ class _BusinessSession:
         return 1
 
 
-def _config_probe():
+_CONFIG_PROBES = {}
+
+
+def _config_probe_state():
+    if not _CONFIG_PROBES:
+        from management.services.automation.scheduler import AgentAutomationScheduler
+        from management.services.memory.context import MemoryContextService
+        from management.services.memory.dreaming.scheduler import DreamingScheduler
+
+        automation = AgentAutomationScheduler()
+        automation._subscribe_configuration()
+        dreaming = DreamingScheduler()
+        dreaming._subscribe_configuration()
+        _CONFIG_PROBES.update(
+            automation=automation,
+            dreaming=dreaming,
+            memory=MemoryContextService(pipeline_enabled=True),
+        )
+    return _CONFIG_PROBES
+
+
+def _automation_management_probe():
+    from datetime import datetime, timedelta, timezone
+
+    from contracts.agent.automation import (
+        AutomationTaskCreateRequest,
+        CapabilityResolution,
+        ScheduleMode,
+        ScheduleRuleType,
+        ScheduleTrigger,
+    )
+    from contracts.errors.exceptions import AutomationScheduleInvalidError
+    from tools.automation.confirmation import build_task_record
+    from tools.automation.schedule import validate_schedule_policy
+
+    now = datetime.now(timezone.utc)
+    trigger = ScheduleTrigger(
+        mode=ScheduleMode.RECURRING,
+        rule_type=ScheduleRuleType.INTERVAL,
+        timezone="UTC",
+        start_at=now + timedelta(days=1),
+        interval_seconds=1,
+    )
+    try:
+        validate_schedule_policy(trigger, now)
+    except AutomationScheduleInvalidError as error:
+        min_interval_seconds = error.details["min_interval_seconds"]
+    else:
+        min_interval_seconds = None
+    task = build_task_record(
+        AutomationTaskCreateRequest(
+            title="config probe",
+            agent_id=1,
+            instruction="config probe",
+            schedule_trigger=trigger,
+            conversation_id=1,
+        ),
+        "tenant-1",
+        "user-1",
+        {"conversation_id": 1},
+        CapabilityResolution(executable=True),
+        [],
+        None,
+    )
+    return task["timeout_seconds"], min_interval_seconds
+
+
+def _dreaming_probe():
+    from management.services.memory.dreaming import service as dreaming
+    from management.services.memory.dreaming.service import MemoryDreamingService
+
+    service = MemoryDreamingService()
+    decision = SimpleNamespace(
+        promote=False,
+        candidate=SimpleNamespace(memory_id=1, noise=False),
+        metrics=SimpleNamespace(signal_count=1, context_diversity=1),
+        score=0.0,
+        reason="test",
+        archive_suggested=False,
+    )
+    select = MagicMock(return_value=[decision])
+    locked = MagicMock()
+    locked.__enter__.return_value = True
+
+    with (
+        patch.object(
+            dreaming.memory_dreaming_db,
+            "read_run_state",
+            return_value=("running", None, "2026-12-18T00:15:00Z"),
+        ),
+        patch.object(
+            dreaming.memory_dreaming_db,
+            "has_other_draft",
+            return_value=False,
+        ),
+        patch.object(
+            dreaming.memory_dreaming_db,
+            "read_evidence_checkpoint",
+            return_value=(None, set()),
+        ),
+        patch.object(
+            dreaming.memory_dreaming_db,
+            "read_evidence_cutoff",
+            return_value=dreaming._utcnow(),
+        ),
+        patch.object(
+            dreaming.memory_dreaming_db,
+            "try_scope_lock",
+            return_value=locked,
+        ),
+        patch.object(dreaming.memory_dreaming_db, "update_audit", MagicMock()),
+        patch.object(dreaming.memory_dreaming_db, "finish_audit", MagicMock()),
+        patch.object(dreaming.memory_dreaming_db, "get_thresholds", return_value={}),
+        patch.object(dreaming, "dreaming_allowed", return_value=True),
+        patch.object(dreaming, "select_candidates", select),
+        patch.object(service, "_eligible_source_records", return_value=[]),
+        patch.object(service, "_run_light", return_value={}),
+        patch.object(
+            service,
+            "_run_rem",
+            return_value=[
+                SimpleNamespace(memory_id=1, noise=False, concept_tags=[])
+            ],
+        ),
+    ):
+        service.run(
+            tenant_id="tenant-1",
+            user_id="user-1",
+            agent_id="agent-1",
+            run_id=1,
+        )
+
+    return select.call_args.kwargs["recency_half_life_days"]
+
+
+def _visibility_probe():
+    from management.api.configuration import tenant_config
+
+    response = tenant_config.get_deployment_version()
+    return json.loads(response.body)["hide_home_page"]
+
+
+async def _mcp_timeout_probe():
+    from management.services.tool import validation
+
+    captured = {}
+    waits = []
+
+    class FakeClient:
+        def __init__(self, transport, timeout):
+            captured["tool_timeout"] = timeout
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return None
+
+        def is_connected(self):
+            return True
+
+        async def call_tool(self, name, arguments):
+            return SimpleNamespace(content=[SimpleNamespace(text="ok")])
+
+    async def fake_wait_for(awaitable, timeout):
+        waits.append(timeout)
+        return await awaitable
+
+    with (
+        patch.object(validation, "_create_mcp_transport", return_value=object()),
+        patch.object(validation, "Client", FakeClient),
+        patch.object(
+            validation,
+            "asyncio",
+            SimpleNamespace(
+                wait_for=fake_wait_for,
+                TimeoutError=asyncio.TimeoutError,
+            ),
+        ),
+    ):
+        result = await validation._call_mcp_tool(
+            "http://example.invalid/mcp",
+            "probe",
+            {},
+        )
+    if result != "ok":
+        raise AssertionError(f"unexpected MCP probe result: {result}")
+    if len(waits) != 2 or waits[1] != captured["tool_timeout"]:
+        raise AssertionError(
+            f"unexpected MCP timeouts: waits={waits}, client={captured}"
+        )
+    return waits[0], captured["tool_timeout"]
+
+
+async def _tag_projection_probe():
+    from management.services.tag.library import TagManagementService
+    from management.services.tag.resources import AuthenticatedCaller
+
+    identity = SimpleNamespace(
+        resource_type=SimpleNamespace(value="knowledge_document"),
+        resource_id="encoded",
+        library_code="knowledge_content",
+        provider="local",
+        knowledge_base_id="kb-1",
+        provider_document_id="doc-1",
+    )
+
+    async def resolve_mock(*args, **kwargs):
+        return identity
+
+    captured = {}
+
+    def fake_project(*args, **kwargs):
+        captured["enabled"] = kwargs["enabled"]
+        return {"status": "synced", "version": 1, "tag_count": 0}
+
+    with (
+        patch.object(
+            TagManagementService,
+            "_resolve_assignment_resource",
+            resolve_mock,
+        ),
+        patch(
+            "management.services.tag.library.TagManagementDB.replace_resource_assignments",
+            return_value=[],
+        ),
+        patch(
+            "management.services.knowledge_base.tag_projection.project_document_assignments",
+            fake_project,
+        ),
+    ):
+        await TagManagementService.replace_resource_assignments(
+            AuthenticatedCaller(
+                user_id="user-1",
+                authenticated_tenant_id="tenant-1",
+                role="ADMIN",
+            ),
+            "knowledge_document",
+            "doc-1",
+            [1],
+            provider="local",
+            knowledge_base_id="kb-1",
+        )
+    return captured["enabled"]
+
+
+async def _config_probe():
     from contracts.errors.exceptions import AppException, TenantResourceLimitError
     from management.api.evaluation import set as evaluation_set
+    from management.services.a2a.http_client import A2AHttpClient
     from management.db.identity import user_tenant
 
+    probes = _config_probe_state()
     session = _BusinessSession()
     tenant_limit = None
     try:
@@ -51,17 +301,51 @@ def _config_probe():
         )
     except AppException as error:
         upload = error.details
+    pipeline = probes["memory"].pipeline
+    automation = probes["automation"]._scheduler.config
+    dreaming = probes["dreaming"]._scheduler.config
+    (
+        automation_default_timeout_seconds,
+        automation_min_interval_seconds,
+    ) = _automation_management_probe()
+    recency_half_life_days = _dreaming_probe()
+    (
+        mcp_request_timeout_seconds,
+        mcp_tool_timeout_seconds,
+    ) = await _mcp_timeout_probe()
     return {
         "tenant_limit": tenant_limit,
         "limit_mb": upload.get("limit_mb"),
         "limit_bytes": upload.get("limit_bytes"),
         "existing_count": session.scalar(None),
+        "mcp_request_timeout_seconds": mcp_request_timeout_seconds,
+        "mcp_tool_timeout_seconds": mcp_tool_timeout_seconds,
+        "automation_poll_interval_seconds": automation.poll_interval_seconds,
+        "automation_max_concurrency": automation.max_concurrency,
+        "automation_lease_seconds": automation.lease_seconds,
+        "automation_shutdown_grace_seconds": automation.shutdown_grace_seconds,
+        "dreaming_poll_interval_seconds": dreaming.poll_interval_seconds,
+        "dreaming_lease_seconds": dreaming.lease_seconds,
+        "dreaming_max_concurrency": dreaming.max_concurrency,
+        "automation_default_timeout_seconds": automation_default_timeout_seconds,
+        "automation_min_interval_seconds": automation_min_interval_seconds,
+        "recency_half_life_days": recency_half_life_days,
+        "hide_home_page": _visibility_probe(),
+        "tag_document_projection_enabled": await _tag_projection_probe(),
+        "mmr_lambda": pipeline._mmr.mmr_lambda,
+        "mmr_candidate_top_k": pipeline._mmr.mmr_candidate_top_k,
+        "mmr_final_top_k": pipeline._mmr.mmr_final_k,
+        "mmr_duplicate_threshold": pipeline._mmr.mmr_duplicate_threshold,
+        "memory_token_budget": pipeline._budget.token_budget,
+        "a2a_timeout_seconds": A2AHttpClient().timeout.total,
     }
 
 
-def _northbound_probe():
+async def _northbound_probe():
     from contracts.errors.exceptions import AppException
     from management.db.conversation import repository
+    from management.services.northbound import service as northbound
+    from infrastructure.redis.run_state import runtime_state_service
 
     session = _BusinessSession()
     try:
@@ -70,34 +354,83 @@ def _northbound_probe():
         details = error.details
     else:
         details = {}
+    key = f"system-config-northbound-{os.getpid()}-{int(asyncio.get_running_loop().time() * 1_000_000)}"
+    await northbound.idempotency_start(key)
+    try:
+        idempotency_ttl_seconds = runtime_state_service.client.ttl(
+            runtime_state_service._idempotency_key(key)
+        )
+    finally:
+        await northbound.idempotency_end(key)
     return {
         "conversation_limit": details.get("limit"),
         "existing_count": details.get("current_count"),
+        "idempotency_ttl_seconds": idempotency_ttl_seconds,
     }
 
 
 async def _runtime_probe():
-    from nexent.core.agents.orchestration.builtin_tools import build_parallel_executor_tool_config
+    from datetime import datetime, timezone
+
+    from contracts.agent.automation import ScheduleTrigger
+    from contracts.errors.exceptions import AutomationScheduleInvalidError
     from infrastructure.system_configuration.runtime import get_config_snapshot
+    from nexent.core.agents.orchestration.builtin_tools import build_parallel_executor_tool_config
     from nexent.core.tools.parallel_executor import ParallelExecutorTool
-    from runtime.agentos.prepared import evaluation as prepared_evaluation
+    from nexent.scheduler import ScheduleMode, ScheduleRuleType
+    from runtime.agentos.automation import completion as automation_completion
+    from runtime.agentos.memory import preparation as memory_preparation
+    from runtime.agentos.northbound import preparation as northbound_preparation
 
     parallel_config = build_parallel_executor_tool_config(
         get_config_snapshot().get("RUNTIME_PARALLEL_EXECUTOR_TIMEOUT_SECONDS")
     )
     parallel_tool = ParallelExecutorTool(**parallel_config.params)
+    pipeline = memory_preparation._retrieval_pipeline()
+    trigger = ScheduleTrigger(
+        mode=ScheduleMode.RECURRING,
+        rule_type=ScheduleRuleType.INTERVAL,
+        start_at=datetime.now(timezone.utc),
+        interval_seconds=1,
+    )
+    try:
+        from tools.automation.schedule import validate_schedule_policy
+
+        validate_schedule_policy(trigger, datetime.now(timezone.utc))
+    except AutomationScheduleInvalidError as error:
+        minimum_interval_seconds = error.details["min_interval_seconds"]
+    else:
+        minimum_interval_seconds = None
+    key = f"system-config-runtime-{os.getpid()}-{int(asyncio.get_running_loop().time() * 1_000_000)}"
+    await northbound_preparation._reserve(key)
+    try:
+        northbound_ttl_seconds = northbound_preparation.runtime_state_service.client.ttl(
+            northbound_preparation.runtime_state_service._idempotency_key(key)
+        )
+    finally:
+        await northbound_preparation.runtime_state_service.release_idempotency_async(
+            key
+        )
     return {
-        "mcp_request_timeout_seconds": prepared_evaluation.MCP_REQUEST_TIMEOUT_SECONDS,
-        "mcp_tool_timeout_seconds": prepared_evaluation.RUNTIME_MCP_TOOL_TIMEOUT_SECONDS,
         "parallel_timeout_seconds": parallel_tool.default_timeout_seconds,
+        "automation_default_timeout_seconds": automation_completion._timeout_seconds(
+            {}
+        ),
+        "automation_min_interval_seconds": minimum_interval_seconds,
+        "northbound_ttl_seconds": northbound_ttl_seconds,
+        "mmr_lambda": pipeline._mmr.mmr_lambda,
+        "mmr_candidate_top_k": pipeline._mmr.mmr_candidate_top_k,
+        "mmr_final_top_k": pipeline._mmr.mmr_final_k,
+        "mmr_duplicate_threshold": pipeline._mmr.mmr_duplicate_threshold,
+        "memory_token_budget": pipeline._budget.token_budget,
     }
 
 
 async def _business_probe(service):
     if service == "config":
-        return _config_probe()
+        return await _config_probe()
     if service == "northbound":
-        return _northbound_probe()
+        return await _northbound_probe()
     return await _runtime_probe()
 
 

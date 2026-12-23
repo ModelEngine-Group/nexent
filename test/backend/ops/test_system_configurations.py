@@ -34,6 +34,8 @@ def _items():
             "description_key": item.description_key,
             "unit_key": item.unit_key,
             "effect_key": item.effect_key,
+            "minimum": item.minimum,
+            "maximum": item.maximum,
             "recommendation_available": False,
         }
         for item in DEFAULT_CATALOG.definitions
@@ -49,6 +51,43 @@ def _request(method, path, user=OPS_USER, **kwargs):
         app.dependency_overrides[authenticate] = lambda: user
     with TestClient(app) as client:
         return client.request(method, path, **kwargs)
+
+
+def test_allowlist_read_authorizes_before_lookup_and_sanitizes_failures(mocker):
+    endpoint = "/system_configurations/sandbox_network_allowlist"
+    user = CurrentUser("admin", "tenant", "SU", roles=("SU",))
+    allowed = mocker.patch("permission.operations.scope.has_permission", return_value=False)
+    read = mocker.patch("ops.api.system.configuration.read_sandbox_allowlist", return_value={
+        "desired_version": 4, "applied_version": None, "status": "pending", "rules": [],
+    })
+    assert _request("GET", endpoint, user).status_code == 403
+    read.assert_not_called()
+    allowed.return_value = True
+    assert _request("GET", endpoint, OPS_USER).status_code == 403
+    read.assert_not_called()
+    response = _request("GET", endpoint, user)
+    assert response.status_code == 200 and response.json() == read.return_value
+    read.assert_called_once_with()
+    read.side_effect = RuntimeError("private-backend-detail")
+    response = _request("GET", endpoint, user)
+    assert response.status_code == 503
+    assert response.json()["detail"]["code"] == "ALLOWLIST_UNAVAILABLE"
+    assert "private-backend-detail" not in response.text
+
+
+@pytest.mark.parametrize("conflict", [True, False])
+def test_allowlist_save_does_not_expose_exception_text(mocker, conflict):
+    from ops.services.system.configuration import SandboxAllowlistConflict
+
+    user = CurrentUser("admin", "tenant", "SU", roles=("SU",))
+    mocker.patch("permission.operations.scope.has_permission", return_value=True)
+    error = SandboxAllowlistConflict if conflict else RuntimeError
+    mocker.patch("ops.api.system.configuration.save_sandbox_allowlist", side_effect=error("private-backend-detail"))
+    response = _request("PUT", "/system_configurations/sandbox_network_allowlist", user,
+                        json={"expected_version": 0, "rules": []})
+    assert response.status_code == (409 if conflict else 503)
+    assert response.json()["detail"]["code"] == ("ALLOWLIST_VERSION_CONFLICT" if conflict else "ALLOWLIST_UNAVAILABLE")
+    assert "private-backend-detail" not in response.text
 
 
 def test_anonymous_request_is_rejected_before_configuration_lookup(mocker):
@@ -81,8 +120,8 @@ def test_explicit_operations_permission_returns_exact_catalog(mocker):
 
     assert response.status_code == 200
     payload = response.json()
-    assert payload["total"] == 19
-    assert len(payload["items"]) == 19
+    assert payload["total"] == 38
+    assert len(payload["items"]) == 38
     assert {item["key"] for item in payload["items"]} == set(EXPECTED_DEFAULTS)
     assert all(item["recommendation_available"] is False for item in payload["items"])
 
@@ -453,3 +492,28 @@ def test_write_authorization_shares_the_control_io_thread_with_save(mocker):
 
     assert response.status_code == 200
     assert seen["authorization"] == seen["persistence"]
+
+
+def test_paged_allowlist_contract_and_invalid_operations(mocker):
+    path = "/system_configurations/sandbox_network_allowlist"
+    user = CurrentUser("admin", "tenant", "SU", roles=("SU",))
+    mocker.patch("permission.operations.scope.has_permission", return_value=True)
+    read = mocker.patch("ops.api.system.configuration.read_sandbox_allowlist", return_value={"total": 8, "rules": []})
+    assert _request("GET", path + "?page=2&page_size=10", user).status_code == 200
+    read.assert_called_once_with(page=2, page_size=10)
+    for query in ("page=0", "page_size=0", "page_size=101", "page=-1"):
+        assert _request("GET", path + "?" + query, user).status_code == 422
+    save = mocker.patch("ops.api.system.configuration.save_sandbox_allowlist", return_value={"total": 7})
+    rule = {"type": "domain", "address": "host.example.com", "port": 443}
+    for bad in ({"action": "add"}, {"action": "delete", "index": -1}, {"action": "delete"},
+                {"action": "clear", "rule": rule}, {"action": "update", "rule": rule},
+                {"action": "add", "index": 1, "rule": rule}, {"action": "clear", "rules": []}):
+        assert _request("PUT", path, user, json={"expected_version": 7, **bad}).status_code == 422
+    save.assert_not_called()
+    payload = {"expected_version": 7, "action": "delete", "index": 5}
+    assert _request("PUT", path, user, json=payload).json() == {"total": 7}
+    assert save.call_args.args[0].index == 5
+    from ops.services.system.configuration import SandboxAllowlistInvalid
+    save.side_effect = SandboxAllowlistInvalid("ALLOWLIST_DUPLICATE")
+    error = _request("PUT", path, user, json=payload)
+    assert error.status_code == 422 and error.json()["detail"]["code"] == "ALLOWLIST_DUPLICATE"
