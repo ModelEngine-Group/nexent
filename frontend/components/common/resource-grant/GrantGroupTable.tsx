@@ -241,12 +241,6 @@ export default function GrantGroupTable({
       )}
     </div>
   );
-  const everyonePermission = (
-    <span className="text-body-1 text-[var(--color-text-secondary)]">
-      {t("resourceGrant.permission")}{" "}
-      <span style={{ color: token.colorText }}>{actionLabel(fixedAction)}</span>
-    </span>
-  );
   const hint = hasSubgroups && !everyone && !readOnly && (
     <span>
       {t(
@@ -443,24 +437,17 @@ export default function GrantGroupTable({
     />
   );
   return (
-    <div className="space-y-3">
-      {everyone ? (
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          {scopePicker}
-          {everyonePermission}
+    <div className="flex min-w-0 flex-col gap-4">
+      {scopePicker}
+      {!everyone && (
+        <div
+          role="group"
+          aria-label={t("resourceGrant.group")}
+          className="flex flex-wrap items-center justify-between gap-3"
+        >
+          {searchInput}
+          {selectedCount}
         </div>
-      ) : (
-        <>
-          {scopePicker}
-          <div
-            role="group"
-            aria-label={t("resourceGrant.group")}
-            className="flex flex-wrap items-center justify-between gap-2"
-          >
-            {searchInput}
-            {selectedCount}
-          </div>
-        </>
       )}
       <ConfigProvider theme={GRANT_TABLE_THEME}>{table}</ConfigProvider>
       {(help || hint) && (

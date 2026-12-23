@@ -79,6 +79,7 @@ export function ResourceGrantDialog({
     options.length > 1 ? (
       <Radio.Group
         aria-label={t("resourceGrant.scope")}
+        className="!flex flex-wrap gap-2"
         options={options}
         disabled={readOnly || saving}
         value={scope}
@@ -134,7 +135,7 @@ export function ResourceGrantDialog({
         )}
       </p>
       {scope === "private" ? (
-        <div className="space-y-3">
+        <div className="flex flex-col gap-4">
           {scopePicker}
           <p className="text-body-1 text-[var(--color-text-secondary)]">
             {t(PRIVATE_HELP[resourceType])}

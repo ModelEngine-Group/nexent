@@ -178,6 +178,7 @@ export default function ResourceAccessSettings({
         </span>
       )}
       <Radio.Group
+        className="!flex flex-wrap gap-2"
         aria-label={t(
           resourceType === "agent"
             ? "agentConfig.layout.agentPermission"
@@ -211,7 +212,7 @@ export default function ResourceAccessSettings({
     selected === "all" && (disabled || (resourceType === "kb" && !!resourceId));
 
   return (
-    <div className="min-w-0 space-y-3">
+    <div className="flex min-w-0 flex-col gap-4">
       {(showPublicSummary || selected === "private") && scopePicker}
       {showPublicSummary ? (
         <p className="text-body-1 text-[var(--color-text-secondary)]">

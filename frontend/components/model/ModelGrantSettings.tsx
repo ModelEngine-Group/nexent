@@ -87,6 +87,7 @@ export function ModelGrantSettings({
             </span>
             <Radio.Group
               aria-label={t("resourceGrant.scope")}
+              className="!flex flex-wrap gap-2"
               disabled={disabled}
               value={draft.scope}
               onChange={(event) => changeScope(event.target.value)}

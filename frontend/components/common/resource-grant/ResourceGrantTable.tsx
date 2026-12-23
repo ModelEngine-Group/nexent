@@ -90,7 +90,7 @@ export default function ResourceGrantTable({
 
   if (!ready) {
     return (
-      <div className="space-y-3">
+      <div className="flex flex-col gap-4">
         {scopePicker}
         {failed ? (
           <Alert
@@ -144,6 +144,7 @@ export default function ResourceGrantTable({
     (!readOnly && (tenantOption || (!savedGrant && saved.scope === "all")) && (
       <Radio.Group
         aria-label={t("resourceGrant.scope")}
+        className="!flex flex-wrap gap-2"
         disabled={disabled}
         value={privateMode ? "private" : draft.scope}
         onChange={(event) => {
@@ -179,7 +180,7 @@ export default function ResourceGrantTable({
     ));
 
   return (
-    <div className="space-y-3">
+    <div className="flex min-w-0 flex-col gap-4">
       {(privateMode || (draft.scope === "all" && readOnly)) && picker}
       {privateMode ? (
         <p className="text-body-1 text-[var(--color-text-secondary)]">

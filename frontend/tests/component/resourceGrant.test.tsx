@@ -290,6 +290,8 @@ it.each(["create", "edit"])("uses the same knowledge grant controls on %s", asyn
     </App>
   );
   if (mode === "edit") {
+    const help = screen.getByText(zh.resourceGrant.knowledgeHelp);
+    expect(help.parentElement).toHaveClass("flex", "flex-col", "gap-4");
     fireEvent.click(screen.getByRole("radio", { name: "指定用户组" }));
   }
   const search = await screen.findByPlaceholderText("搜索用户组");
@@ -297,6 +299,8 @@ it.each(["create", "edit"])("uses the same knowledge grant controls on %s", asyn
   const toolbar = screen.getByRole("group", { name: "用户组" });
   expect(scope).toBeChecked();
   expect(scope).toAppearBefore(toolbar);
+  expect(toolbar.parentElement).toHaveClass("flex", "flex-col", "gap-4");
+  expect(toolbar.parentElement).toContainElement(scope);
   expect(toolbar).not.toContainElement(scope);
   expect(toolbar).toContainElement(search);
   const count = within(toolbar).getByText("已选择 0 个用户组");
@@ -459,7 +463,11 @@ describe("resource grant dialog", () => {
     expect(screen.queryByRole("combobox")).toBeNull();
     expect(screen.queryByPlaceholderText("搜索用户组")).toBeNull();
     expect(screen.queryByText("批量设置")).toBeNull();
+    expect(screen.getAllByText("可使用")).toHaveLength(GROUPS.length);
     expect(grantedRows().every((row) => row?.includes("可使用"))).toBe(true);
+    await waitFor(() =>
+      expect(screen.getByText(zh.resourceGrant.everyoneHint)).toBeVisible()
+    );
     fireEvent.click(screen.getByRole("radio", { name: "指定用户组" }));
     expect(selectedGroups()).toHaveLength(0);
     check("内科");
