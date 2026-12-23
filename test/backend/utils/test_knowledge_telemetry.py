@@ -1,5 +1,7 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+import sys
 import types
+from io import StringIO
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -168,7 +170,22 @@ def test_set_span_attributes_only_updates_recording_span(monkeypatch):
     span.set_attributes.assert_called_once_with({"task.id": "task-1", "file.extension": ".txt"})
 
 
-def test_resource_snapshot_collects_process_host_and_cgroup_metrics(monkeypatch):
+@pytest.mark.parametrize(
+    ("current", "limit", "expected_container_metrics"),
+    [
+        pytest.param(str(4 * knowledge_telemetry.BYTES_PER_MB), "max",
+                     {"container.used_memory_mb": 4.0}, id="unlimited"),
+        pytest.param(str(4 * knowledge_telemetry.BYTES_PER_MB), "invalid",
+                     {"container.used_memory_mb": 4.0}, id="invalid-limit"),
+        pytest.param(str(4 * knowledge_telemetry.BYTES_PER_MB), FileNotFoundError(),
+                     {"container.used_memory_mb": 4.0}, id="missing-limit-file"),
+        pytest.param(OSError("cgroup usage unavailable"), str(8 * knowledge_telemetry.BYTES_PER_MB),
+                     {"container.memory_limit_mb": 8.0}, id="unavailable-usage"),
+        pytest.param("invalid", "max", {}, id="invalid-usage"),
+    ],
+)
+def test_resource_snapshot_collects_process_host_and_cgroup_metrics(monkeypatch, current, limit,
+                                                                    expected_container_metrics):
     child = MagicMock()
     child.is_running.return_value = True
     child.memory_info.return_value = types.SimpleNamespace(rss=knowledge_telemetry.BYTES_PER_MB)
@@ -182,25 +199,20 @@ def test_resource_snapshot_collects_process_host_and_cgroup_metrics(monkeypatch)
         virtual_memory=lambda: types.SimpleNamespace(percent=42.1234, available=3 * knowledge_telemetry.BYTES_PER_MB),
         cpu_percent=lambda interval: 24.5678,
     )
-    real_import = __import__
+    def cgroup_file(value):
+        return value if isinstance(value, OSError) else StringIO(value)
 
-    def fake_import(name, *args, **kwargs):
-        if name == "psutil":
-            return psutil
-        return real_import(name, *args, **kwargs)
-
-    monkeypatch.setattr("builtins.__import__", fake_import)
-    monkeypatch.setattr("builtins.open", MagicMock(side_effect=[
-        MagicMock(__enter__=lambda self: self, __exit__=lambda *args: None, read=lambda: str(4 * knowledge_telemetry.BYTES_PER_MB)),
-        MagicMock(__enter__=lambda self: self, __exit__=lambda *args: None, read=lambda: "max"),
-    ]))
+    monkeypatch.setitem(sys.modules, "psutil", psutil)
+    monkeypatch.setattr(
+        knowledge_telemetry, "open", MagicMock(side_effect=[cgroup_file(current), cgroup_file(limit)]), raising=False,
+    )
 
     snapshot = knowledge_telemetry._resource_snapshot()
 
     assert snapshot["process.rss_memory_mb"] == 2.0
     assert snapshot["process_tree.rss_memory_mb"] == 3.0
-    assert snapshot["container.used_memory_mb"] == 4.0
-    assert "container.memory_limit_mb" not in snapshot
+    assert snapshot["host.available_memory_mb"] == 3.0
+    assert {key: value for key, value in snapshot.items() if key.startswith("container.")} == expected_container_metrics
 
 
 def test_record_metrics_records_available_resource_measurements(monkeypatch):

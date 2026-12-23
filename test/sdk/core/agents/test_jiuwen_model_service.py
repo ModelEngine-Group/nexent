@@ -225,8 +225,22 @@ async def test_text_mode_has_one_system_message_and_no_provider_tools(saved_prof
     assert ("available_tools" in str(request.model_dump())) == bool(tools)
     body = json.loads(OpenAIChatAdapter().prepare_http_request(request, profile).body_bytes)
     assert body["messages"][0] == {"role": "system", "content": PROTOCOL_INSTRUCTION + "\n\nInstructions"}
+    assert "final_answer" not in body["messages"][0]["content"].lower()
     assert [item["role"] for item in body["messages"]] == ["system"] + ["user"] * (2 if tools else 1)
     assert "tools" not in body
+
+
+async def test_creator_specific_text_protocol_does_not_add_chat_protocol(saved_profile):
+    data = saved_profile.model_dump()
+    data["capabilities"]["tools"]["status"] = "unknown"
+    profile = type(saved_profile).model_validate(data)
+    service = SimpleNamespace(ainvoke=AsyncMock(return_value=message("<code>add(a=2,b=3)</code>")))
+    model = JiuwenServiceModel(service, profile, RunCancellationScope(), protocol_instruction="")
+    response = await model.invoke(MESSAGES, tools=TOOLS)
+    assert response.tool_calls[0].name == "nexent_execute_block"
+    body = json.loads(OpenAIChatAdapter().prepare_http_request(service.ainvoke.await_args.args[0], profile).body_bytes)
+    assert body["messages"][0] == {"role": "system", "content": "Instructions"}
+    assert "available_tools" in str(body)
 
 
 async def test_tool_deltas_cannot_be_executed(saved_profile):

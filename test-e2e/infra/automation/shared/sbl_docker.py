@@ -3,6 +3,7 @@
 """Isolated Docker owners and observations for lazy sandbox acceptance."""
 
 import logging
+import os
 from uuid import uuid4
 
 import docker
@@ -16,7 +17,7 @@ LOGGER = logging.getLogger(__name__)
 def docker_sandbox(monkeypatch):
     client = docker.from_env(timeout=30)
     prefix = "nexent-sbl-" + uuid4().hex[:12]
-    image = "nexent/nexent-sandbox:v2.9.1"
+    image = os.environ.get("NEXENT_SANDBOX_LEASE_TEST_IMAGE", "nexent/nexent-sandbox:v2.9.1")
     pool = sandbox.SandboxPoolManager()
 
     def containers():
