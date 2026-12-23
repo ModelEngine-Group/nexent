@@ -1,0 +1,122 @@
+schema_version: '1.0'
+change:
+  change_id: EVALUATION-JUDGE-PARSE-TOLERANCE-20261221
+  change_type: bugfix
+  bug_id: BUG-EVAL-JUDGE-PARSE-SILENT-ZERO
+  title: Tolerant judge-reply parsing, explicit judge-failure marking and analysis-report validation
+  description: >-
+    The judge call in the shared scoring engine accepted only a bare JSON object with a numeric
+    score. Replies wrapped in markdown fences or prose, with renamed keys, or without a "score"
+    field were silently recorded as 0 points + FAIL while the case stayed COMPLETED, making a
+    broken judge indistinguishable from a genuinely bad answer. A NaN/Infinity score passed the
+    float conversion and crashed the JSONB case write, leaking the raw SQL error into the case
+    error_message; scores outside the evaluator's configured range (e.g. 95 on a [0,1] evaluator)
+    were stored as-is. The analysis report path had the same two gaps: fenced replies failed with
+    a generic 500, and any structurally malformed payload was persisted unvalidated, crashing the
+    run detail page on render. The judge path now extracts the first JSON object tolerantly
+    (direct parse, fenced code blocks, brace-balanced scan), and records score None with a stable
+    "Judge evaluation failed: ..." reason for unusable replies — no JSON object, missing,
+    non-numeric, boolean, non-finite, or out-of-range scores. The case writer marks such cases
+    FAILED with an explicit error_message naming the failed evaluators while still storing the
+    per-evaluator scores. The analysis path shares the tolerant extraction and validates the
+    report contract (top_issues/summary/suggestions shape from the analyze_report prompt) before
+    persisting, so unrenderable reports are rejected with a named-field error instead of crashing
+    the page later. Code evaluators returning non-finite scores degrade to a code-evaluator error
+    instead of crashing the same JSONB write.
+  observed_behavior: >-
+    Verified on the local v2.9.2 stack against develop e3b2ade58 during the 2026-12-21 full
+    evaluation audit (machine-local evidence directory 2026-12-21-eval-audit): fenced and
+    prose-wrapped judge JSON, renamed keys, "90%" and missing "score" all produced COMPLETED /
+    0 points / FAIL cases; '{"score": NaN}' crashed the case write with the SQL error copied into
+    error_message; score 95 was stored as-is; fenced analysis replies failed with a generic
+    500; malformed analysis JSON was stored unvalidated and crashed the detail page ("Cannot
+    read properties of null (reading 'key')").
+  expected_behavior: >-
+    A judge reply that contains a JSON object anywhere (fenced or prose-wrapped) scores normally.
+    A reply with no usable verdict — empty, no JSON object, missing score, non-numeric or
+    boolean score, NaN/Infinity, or a score outside the evaluator's score_range — records a
+    judge-evaluation failure: the case row becomes FAILED with an explicit
+    "Judge evaluation failed: <evaluator> (<reason>)" error_message and pass_status FAIL, the
+    score dict stores null for the failed evaluators, and the run itself still completes with
+    other cases unaffected. The analysis report accepts fenced/prose-wrapped JSON and persists
+    only payloads matching the prompt contract (summary a non-empty string, top_issues and
+    suggestions lists of objects carrying problem/action); anything else raises
+    AGENT_EVALUATION_ANALYSIS_FAILED naming the offending field and nothing is written.
+  escaped_stage: D1
+  coverage_gap:
+    type: missing_assertion
+    description: >-
+      Existing UT (the judge-parse block in test_agent_evaluation_service.py) asserted the
+      defective contract itself — empty/invalid/non-object/non-numeric replies yield a
+      0-score result — so every malformed reply path was pinned as intended behavior. No UT
+      covered tolerant extraction, score-range validation, non-finite scores, or
+      analysis-report structure. The D4 case V5-PW-EVAL-RUN-01 exercises a real judge on the
+      happy path only and cannot observe any of these failure branches.
+  feature_contract_changed: false
+  affected_features:
+    existing: []
+    added: []
+    modified: []
+    retired: []
+  affected_cases:
+    existing: []
+    added: []
+    modified: []
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    behaviors:
+      - Judge replies wrapped in json fences or prose recover the JSON object and score normally.
+      - Empty replies, replies without a JSON object, missing score, non-numeric and boolean
+        scores record score None with a "Judge evaluation failed" reason.
+      - NaN/Infinity scores and scores outside the evaluator's score_range record a judge
+        failure instead of being stored or crashing the JSONB write; range bounds are inclusive
+        and custom [0,100] ranges validate against their own bounds.
+      - A case whose judge evaluation failed is written FAILED with pass_status FAIL and the
+        failed evaluator named in error_message, while the run still completes.
+      - The analysis LLM reply is extracted tolerantly; reports missing the contract shape
+        raise a named-field error and are never persisted.
+      - A code evaluator returning a non-finite score degrades to a code-evaluator error
+        instead of crashing the case write.
+    test_selectors:
+      - test/backend/services/test_agent_evaluation_service.py::test_call_one_llm_evaluator_recovers_fenced_json
+      - test/backend/services/test_agent_evaluation_service.py::test_call_one_llm_evaluator_recovers_prose_wrapped_json
+      - test/backend/services/test_agent_evaluation_service.py::test_call_one_llm_evaluator_empty_response_fails
+      - test/backend/services/test_agent_evaluation_service.py::test_call_one_llm_evaluator_no_json_object_fails
+      - test/backend/services/test_agent_evaluation_service.py::test_call_one_llm_evaluator_missing_score_field_fails
+      - test/backend/services/test_agent_evaluation_service.py::test_call_one_llm_evaluator_non_numeric_score_fails
+      - test/backend/services/test_agent_evaluation_service.py::test_call_one_llm_evaluator_non_finite_score_fails
+      - test/backend/services/test_agent_evaluation_service.py::test_call_one_llm_evaluator_out_of_range_score_fails
+      - test/backend/services/test_agent_evaluation_service.py::test_call_one_llm_evaluator_range_bounds_are_inclusive
+      - test/backend/services/test_agent_evaluation_service.py::test_call_one_llm_evaluator_custom_evaluator_range
+      - test/backend/services/test_agent_evaluation_service.py::test_execute_agent_evaluation_run_judge_failure_marks_case_failed
+      - test/backend/services/test_agent_evaluation_service.py::test_run_code_evaluators_non_finite_score_is_evaluator_error
+      - test/backend/management/services/evaluation/test_analysis_formatting.py::test_call_analysis_llm_and_parse_recovers_fenced_json
+      - test/backend/management/services/evaluation/test_analysis_formatting.py::test_call_analysis_llm_and_parse_recovers_prose_wrapped_json
+      - test/backend/management/services/evaluation/test_analysis_formatting.py::test_validate_analysis_report_payload_rejects_malformed
+      - test/backend/management/services/evaluation/test_analysis_formatting.py::test_generate_analysis_report_impl_rejects_malformed_before_persist
+    reason: >-
+      The defect is reply parsing and validation inside pure functions plus one case-row write
+      branch; deterministic malformed-reply fixtures prove every branch at the unit boundary,
+      which no browser or API journey can feed reliably. The previously pinned 0-score
+      assertions are modified to the failure contract instead of being kept beside it. Red/green
+      evidence 2026-12-21 on worktree dc-fix-eval-judge-parse-1221: with the product changes
+      stashed, 11 judge/execution selectors and the full analysis-file selection failed against
+      develop e3b2ade58; with the fix, test_agent_evaluation_service.py reports 119 passed,
+      4 skipped and test_analysis_formatting.py reports 23 passed.
+  no_case_change_reason: >-
+    The D4 case V5-PW-EVAL-RUN-01 already proves the visible run journey over a real judge; the
+    fix changes how malformed judge replies are classified below the journey surface, and no
+    automated D2-D5 profile can force a real judge model to emit each malformed shape. UT is the
+    adequate proving surface for these branches, so no formal Case is added or modified.
+  notes: >-
+    Baseline develop e3b2ade58 (local; GitHub unreachable at fix time). No usable evaluation
+    SPEC exists in the available document repository checkout, so this record carries the
+    lightweight design rationale: judge failures are recorded as a null score per evaluator
+    plus case-level FAILED with a stable "Judge evaluation failed:" prefix. Consumers were
+    audited before choosing null — stats aggregation (queries.py), PDF reporting, frontend
+    score cells and trial rendering already skip or coerce non-numeric values, so no frontend
+    change is required in this fix. Judge invocation errors (network/HTTP failures recorded by
+    _collect_llm_results as 0.0 with an "LLM evaluator error" reason) are the same defect
+    family but intentionally out of scope here; they remain tracked with the 2026-12-21
+    evaluation-audit follow-ups.

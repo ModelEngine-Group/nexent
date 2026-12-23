@@ -338,6 +338,7 @@ from management.services.evaluation.execution import (
     _execute_single_case,
     _generate_friendly_error_message,
     _group_cases_by_session,
+    _heartbeat_loop,
     _is_llm_related_error,
     _load_all_evaluation_cases,
     _make_background_done_callback,
@@ -345,6 +346,9 @@ from management.services.evaluation.execution import (
     _resolve_judge_context_window,
     _run_agent_to_final_answer,
     _setup_no_set_and_execute,
+    _start_heartbeat,
+    _stop_heartbeat,
+    _summarize_judge_failures,
     execute_agent_evaluation_run,
 )
 from management.services.evaluation.queries import (

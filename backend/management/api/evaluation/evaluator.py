@@ -27,6 +27,7 @@ from management.services.evaluation.evaluators import (
     update_evaluator_impl,
 )
 from permission.authentication.session import get_current_user_id
+from nexent.core.concurrency import run_blocking
 
 
 logger = logging.getLogger("evaluator_app")
@@ -90,7 +91,14 @@ async def create_evaluator_api(
 ):
     try:
         user_id, tenant_id = get_current_user_id(authorization)
-        data = create_evaluator_impl(
+        # Code-type validation runs user code in a sandbox child process with
+        # a hard timeout; still offload to the control-io lane so the bounded
+        # wait never blocks the service event loop.
+        data = await run_blocking(
+            "evaluator-create",
+            create_evaluator_impl,
+            lane="control-io",
+            owner="management",
             tenant_id=tenant_id,
             user_id=user_id,
             name=payload.name,
@@ -126,7 +134,16 @@ async def update_evaluator_api(
         exists = get_evaluator_impl(evaluator_id=evaluator_id, tenant_id=tenant_id)
         if not exists:
             raise AppException(ErrorCode.COMMON_RESOURCE_NOT_FOUND, "Evaluator not found")
-        data = update_evaluator_impl(evaluator_id=evaluator_id, tenant_id=tenant_id, **kwargs)
+        # Offloaded for the same sandboxed-validation reason as create.
+        data = await run_blocking(
+            "evaluator-update",
+            update_evaluator_impl,
+            lane="control-io",
+            owner="management",
+            evaluator_id=evaluator_id,
+            tenant_id=tenant_id,
+            **kwargs,
+        )
         if not data:
             raise AppException(
                 ErrorCode.COMMON_VALIDATION_ERROR,
@@ -295,7 +312,13 @@ async def import_evaluators_api(
             data = json.loads(raw.decode("utf-8"))
         except (json.JSONDecodeError, UnicodeDecodeError) as exc:
             raise AppException(ErrorCode.COMMON_VALIDATION_ERROR, f"Invalid JSON file: {exc}") from exc
-        result = import_evaluators_impl(
+        # Import revalidates every code-type evaluator, so it can wait for
+        # multiple sandbox runs; keep it off the event loop.
+        result = await run_blocking(
+            "evaluator-import",
+            import_evaluators_impl,
+            lane="control-io",
+            owner="management",
             tenant_id=tenant_id,
             user_id=user_id,
             export_data=data,

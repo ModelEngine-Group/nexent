@@ -523,14 +523,22 @@ class TestCreateValidation:
         evaluation_set_app.create_empty_evaluation_set.assert_not_called()
 
     def test_429_when_limit_reached(self, client):
+        # Quota enforcement moved into the service layer; the endpoint only
+        # needs to map the raised AppException to HTTP 429.
         evaluation_set_app = _mock_service_impl(
-            None, count_evaluation_sets_impl=MagicMock(return_value=50)
+            None,
+            create_empty_evaluation_set=MagicMock(
+                side_effect=_exc(
+                    _code("COMMON_RATE_LIMIT_EXCEEDED"),
+                    "Evaluation set limit reached: 50",
+                )
+            ),
         )
         _mock_auth(evaluation_set_app)
 
         response = client.post("/evaluation-sets", json={"name": "valid name"})
         assert response.status_code == 429
-        evaluation_set_app.create_empty_evaluation_set.assert_not_called()
+        evaluation_set_app.create_empty_evaluation_set.assert_called_once()
 
     def test_401_on_unauthorized(self, client):
         from contracts.errors.exceptions import UnauthorizedError
@@ -924,6 +932,33 @@ class TestGenerateCasesAsync:
             json={"description": "d", "count": 1, "model_id": 1},
         )
         assert response.status_code == 400
+
+    def test_target_set_not_owned_404(self, client):
+        # A target_set_id belonging to another tenant must be rejected before
+        # any generation work is scheduled against it.
+        evaluation_set_app = _mock_service_impl(
+            None,
+            get_evaluation_set_impl=MagicMock(
+                side_effect=_exc(
+                    _code("COMMON_RESOURCE_NOT_FOUND"), "Evaluation set not found"
+                )
+            ),
+        )
+        _mock_auth(evaluation_set_app)
+        evaluation_set_app.config_thread_manager = MagicMock()
+
+        response = client.post(
+            "/evaluation-sets/generate-cases-async",
+            json={
+                "description": "gen",
+                "count": 5,
+                "model_id": 3,
+                "target_set_id": 9,
+            },
+        )
+        assert response.status_code == 404
+        evaluation_set_app._update_generation_status.assert_not_called()
+        evaluation_set_app.config_thread_manager.submit.assert_not_called()
 
     def test_unauthorized_becomes_500(self, client):
         # The generate endpoint has no dedicated UnauthorizedError handler, so
