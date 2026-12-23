@@ -51,27 +51,22 @@ _SANDBOX_MEMORY_LIMIT_BYTES = 512 * 1024 * 1024
 _SANDBOX_STOP_POLL_SECONDS = 1.0
 
 
-def _sandbox_limit_preexec(cpu_seconds: int):
-    """Build the POSIX preexec hook capping the sandbox child's resources.
+def _sandbox_rlimits(timeout: float) -> dict[str, int]:
+    """Resource ceilings the child applies to itself at process entry.
 
-    Returns ``None`` on Windows (``subprocess`` rejects ``preexec_fn``
-    there).  On POSIX the hook runs between fork and exec in the child and
-    issues only ``setrlimit`` syscalls, which is async-signal-safe.
+    The limits travel inside the payload JSON instead of a ``preexec_fn``
+    hook: ``preexec_fn`` runs between ``fork`` and ``exec`` and is documented
+    to be able to deadlock in a multi-threaded parent (the forked child can
+    inherit a lock another thread holds), and the parent's ``Popen`` blocks
+    on the exec error pipe, so the timeout loop would never even start.
+    Applying ``setrlimit`` from the child itself — after ``exec``, when it is
+    a fresh single-threaded interpreter — has no such window; see
+    ``evaluation_sandbox_runner._apply_resource_limits``.
     """
-    if sys.platform == "win32":
-        return None
-    import resource
-
-    def _apply_sandbox_limits() -> None:
-        # Soft == hard: exceeding either limit terminates the child outright
-        # instead of merely signalling it.
-        resource.setrlimit(
-            resource.RLIMIT_AS,
-            (_SANDBOX_MEMORY_LIMIT_BYTES, _SANDBOX_MEMORY_LIMIT_BYTES),
-        )
-        resource.setrlimit(resource.RLIMIT_CPU, (cpu_seconds, cpu_seconds))
-
-    return _apply_sandbox_limits
+    return {
+        "memory_bytes": _SANDBOX_MEMORY_LIMIT_BYTES,
+        "cpu_seconds": max(1, int(timeout) + 1),
+    }
 
 
 def _kill_and_reap(process: subprocess.Popen) -> None:
@@ -90,21 +85,24 @@ def _run_evaluator_sandbox(
 
     Returns the child's result envelope, or a synthesised ``{"ok": False}``
     envelope for timeout/stop/crash/driver failures — never raises (payload
-    serialisation included).  ``timeout`` bounds the whole child lifetime
-    (startup included); on expiry the child is killed, which is the only way
-    to stop non-terminating user code.  On POSIX the child additionally runs
-    under ``RLIMIT_AS``/``RLIMIT_CPU`` ceilings (see
-    ``_sandbox_limit_preexec``) so runaway allocations or CPU spin are
-    bounded by the kernel, not just by the wall-clock kill.
+    serialisation included, and any unexpected error while the child is
+    alive kills and reaps it first).  ``timeout`` bounds the wait once the
+    child is spawned; on expiry the child is killed, which is the only way
+    to stop non-terminating user code.  On POSIX the child additionally
+    caps its own ``RLIMIT_AS``/``RLIMIT_CPU`` at entry (limits travel in
+    the payload — see ``_sandbox_rlimits``) so runaway allocations or CPU
+    spin are bounded by the kernel, not just by the wall-clock kill.
 
     ``stop_check`` is polled while the child runs (every
     ``_SANDBOX_STOP_POLL_SECONDS``): a truthy result kills the child
     immediately and returns a ``"stopped"`` envelope, so a cancelled
-    evaluation does not wait out the timeout.  Without ``stop_check`` the
-    wait is a single blocking call, exactly like ``subprocess.run``.
+    evaluation does not wait out the timeout.  A raising ``stop_check``
+    (e.g. a transient DB error behind it) is logged and treated as "not
+    stopped" — the deadline still bounds the wait.  Without ``stop_check``
+    the wait is a single blocking call, exactly like ``subprocess.run``.
     """
     try:
-        payload_str = json.dumps(payload)
+        payload_str = json.dumps({**payload, "rlimits": _sandbox_rlimits(timeout)})
     except (TypeError, ValueError) as exc:
         # Serialisation is part of the driver contract: a non-JSON payload
         # degrades to the driver error envelope instead of raising through
@@ -115,6 +113,10 @@ def _run_evaluator_sandbox(
             "error_type": type(exc).__name__,
             "message": str(exc),
         }
+    # No preexec_fn: it runs between fork and exec and can deadlock in a
+    # multi-threaded parent (documented), which would block Popen itself and
+    # prevent the timeout below from ever starting.  The resource ceilings
+    # travel in the payload and are applied by the child at its own entry.
     try:
         process = subprocess.Popen(
             [sys.executable, "-I", str(_SANDBOX_RUNNER_PATH)],
@@ -122,7 +124,6 @@ def _run_evaluator_sandbox(
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             encoding="utf-8",
-            preexec_fn=_sandbox_limit_preexec(max(1, int(timeout) + 1)),
         )
     except OSError as exc:
         return {
@@ -132,33 +133,12 @@ def _run_evaluator_sandbox(
             "message": str(exc),
         }
 
-    deadline = time.monotonic() + timeout
-    pending_input: str | None = payload_str
-    while True:
-        remaining = deadline - time.monotonic()
-        if remaining <= 0:
-            _kill_and_reap(process)
-            return {
-                "ok": False,
-                "stage": "timeout",
-                "error_type": "TimeoutExpired",
-                "message": "sandbox execution exceeded the configured timeout",
-            }
-        wait = (
-            min(remaining, _SANDBOX_STOP_POLL_SECONDS)
-            if stop_check is not None
-            else remaining
-        )
-        try:
-            # Retrying communicate() after TimeoutExpired is documented-safe
-            # and loses no output; stdin is written only on the first call.
-            stdout, stderr = process.communicate(pending_input, timeout=wait)
-            break
-        except subprocess.TimeoutExpired:
-            pending_input = None
-            if stop_check is None:
-                # The wait covered the whole remaining budget: this is the
-                # wall-clock timeout.
+    try:
+        deadline = time.monotonic() + timeout
+        pending_input: str | None = payload_str
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
                 _kill_and_reap(process)
                 return {
                     "ok": False,
@@ -166,14 +146,59 @@ def _run_evaluator_sandbox(
                     "error_type": "TimeoutExpired",
                     "message": "sandbox execution exceeded the configured timeout",
                 }
-            if stop_check():
-                _kill_and_reap(process)
-                return {
-                    "ok": False,
-                    "stage": "stopped",
-                    "error_type": "Stopped",
-                    "message": "sandbox execution was stopped by the caller",
-                }
+            wait = (
+                min(remaining, _SANDBOX_STOP_POLL_SECONDS)
+                if stop_check is not None
+                else remaining
+            )
+            try:
+                # Retrying communicate() after TimeoutExpired is documented-safe
+                # and loses no output; stdin is written only on the first call.
+                stdout, stderr = process.communicate(pending_input, timeout=wait)
+                break
+            except subprocess.TimeoutExpired:
+                pending_input = None
+                if stop_check is None:
+                    # The wait covered the whole remaining budget: this is the
+                    # wall-clock timeout.
+                    _kill_and_reap(process)
+                    return {
+                        "ok": False,
+                        "stage": "timeout",
+                        "error_type": "TimeoutExpired",
+                        "message": "sandbox execution exceeded the configured timeout",
+                    }
+                try:
+                    stopped = bool(stop_check())
+                except Exception:
+                    # A transient probe failure (e.g. a DB hiccup behind the
+                    # caller's stop_check) must neither abort scoring nor
+                    # leak the child: keep polling — the deadline still
+                    # bounds the whole wait.
+                    logger.debug(
+                        "sandbox stop_check raised; continuing to poll",
+                        exc_info=True,
+                    )
+                    stopped = False
+                if stopped:
+                    _kill_and_reap(process)
+                    return {
+                        "ok": False,
+                        "stage": "stopped",
+                        "error_type": "Stopped",
+                        "message": "sandbox execution was stopped by the caller",
+                    }
+    except Exception as exc:  # noqa: BLE001
+        # Last-resort guarantee of the "never raises" contract: whatever else
+        # fails while the child is alive, kill and reap it first so no orphan
+        # escapes the timeout control, then report a driver envelope.
+        _kill_and_reap(process)
+        return {
+            "ok": False,
+            "stage": "driver",
+            "error_type": type(exc).__name__,
+            "message": str(exc),
+        }
     stdout = (stdout or "").strip()
     if process.returncode != 0 or not stdout:
         stderr_tail = (stderr or "").strip()[-500:]

@@ -14,7 +14,13 @@ Payload shape::
 
     {"mode": "validate", "code": "<source>"}
     {"mode": "evaluate", "code": "<source>", "query": str, "expected": str,
-     "actual": str, "runtime_events": [...]}
+     "actual": str, "runtime_events": [...], "rlimits": {...}?}
+
+The optional ``rlimits`` object (``{"memory_bytes": int, "cpu_seconds":
+int}``) is applied by the child to itself at process entry — see
+``_apply_resource_limits``.  The parent never uses ``preexec_fn`` (it can
+deadlock between fork and exec in a multi-threaded parent), so the child
+is the one place the kernel-level ceilings can be installed safely.
 
 Result shape (always exactly one JSON line on stdout)::
 
@@ -178,6 +184,38 @@ def _run_evaluate(local_vars: dict, payload: dict) -> dict:
     }
 
 
+def _apply_resource_limits(limits) -> None:
+    """Apply the payload's resource ceilings to this child process.
+
+    Called once at process entry, AFTER exec — at this point the process is
+    a fresh single-threaded interpreter, so ``setrlimit`` cannot hit the
+    fork-time deadlock window that ``preexec_fn`` has in a multi-threaded
+    parent.  Best effort: POSIX only (no ``resource`` module on Windows),
+    and any failure is swallowed — the parent's wall-clock timeout still
+    bounds the child, so a failed limit application degrades to timeout
+    enforcement instead of blocking evaluation.
+    """
+    if not isinstance(limits, dict):
+        return
+    try:
+        import resource
+    except ImportError:
+        return
+    try:
+        memory_bytes = limits.get("memory_bytes")
+        if isinstance(memory_bytes, int) and memory_bytes > 0:
+            resource.setrlimit(resource.RLIMIT_AS, (memory_bytes, memory_bytes))
+        cpu_seconds = limits.get("cpu_seconds")
+        if isinstance(cpu_seconds, int) and cpu_seconds > 0:
+            # Soft == hard: exceeding the limit terminates the child outright
+            # instead of merely signalling it.
+            resource.setrlimit(resource.RLIMIT_CPU, (cpu_seconds, cpu_seconds))
+    except (OSError, ValueError):
+        # setrlimit can reject values above hard ceilings (e.g. inside a
+        # container with lower caps).  Degrade to parent-side timeout only.
+        print("sandbox: resource limits could not be applied", file=sys.stderr)
+
+
 def run_payload(payload: dict) -> dict:
     """Execute one payload and return the result envelope.
 
@@ -204,6 +242,11 @@ def run_payload(payload: dict) -> dict:
 
 def main() -> int:
     payload = json.loads(sys.stdin.read() or "{}")
+    # Kernel-level ceilings first: they must cover the user code below (and
+    # the top-level exec inside run_payload), so they are installed at this
+    # process's entry point only — never in run_payload, which is also
+    # imported in-process by the parent for ALLOWED_BUILTINS.
+    _apply_resource_limits(payload.get("rlimits"))
     sys.stdout.write(json.dumps(run_payload(payload)) + "\n")
     sys.stdout.flush()
     return 0

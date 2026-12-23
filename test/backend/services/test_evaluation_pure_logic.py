@@ -322,6 +322,28 @@ class TestCodeEvaluatorSandboxIsolation:
         assert outcome["ok"] is False
         assert outcome["stage"] == "timeout"
 
+    def test_sandbox_stop_check_raising_falls_back_to_timeout(self):
+        """A stop probe that raises (e.g. transient DB error) must neither
+        propagate nor leak the child: the deadline still bounds the wait."""
+
+        def _broken_check():
+            raise RuntimeError("db connection reset")
+
+        outcome = _run_evaluator_sandbox(
+            {
+                "mode": "evaluate",
+                "code": _CODE_INFINITE_EVALUATE_LOOP,
+                "query": "q",
+                "expected": "e",
+                "actual": "a",
+                "runtime_events": [],
+            },
+            1.0,
+            stop_check=_broken_check,
+        )
+        assert outcome["ok"] is False
+        assert outcome["stage"] == "timeout"
+
     def test_scoring_skips_code_evaluators_when_stopped(self):
         scores, reasons = _run_code_evaluators(
             {
@@ -459,6 +481,24 @@ class TestEvaluationSandboxRunnerEnvelopes:
         assert runner._error("crash", "boom") == {
             "ok": False, "stage": "crash", "error_type": "Error", "message": "boom",
         }
+
+    def test_apply_resource_limits_tolerates_bad_payloads(self, runner):
+        # Limits only apply in the spawned child's main(); in-process callers
+        # (and malformed payloads) must be strict no-ops.
+        runner._apply_resource_limits(None)
+        runner._apply_resource_limits("nope")
+        runner._apply_resource_limits({"memory_bytes": "big", "cpu_seconds": -3})
+
+    @pytest.mark.skipif(sys.platform == "win32", reason="POSIX rlimits only")
+    def test_apply_resource_limits_sets_kernel_ceiling(self, runner):
+        import resource
+
+        before = resource.getrlimit(resource.RLIMIT_CPU)
+        try:
+            runner._apply_resource_limits({"cpu_seconds": 50})
+            assert resource.getrlimit(resource.RLIMIT_CPU) == (50, 50)
+        finally:
+            resource.setrlimit(resource.RLIMIT_CPU, before)
 
     def test_error_envelope_uses_exception_type(self, runner):
         outcome = runner._error("exec", ValueError("bad"))
@@ -598,6 +638,7 @@ class TestSandboxDriverEnvelopes:
                 failure = holder.get("raise")
                 if failure is not None:
                     raise failure
+                holder.setdefault("inputs", []).append(input)
                 return self._stdout, self._stderr
 
             def kill(self):
@@ -662,14 +703,29 @@ class TestSandboxDriverEnvelopes:
         outcome = scoring._run_evaluator_sandbox({"mode": "validate", "code": "x"}, 5)
         assert outcome["ok"] is False and outcome["stage"] == "crash"
 
-    def test_driver_forwards_posix_resource_limits(self, scoring, fake_subprocess):
+    def test_driver_envelope_kills_child_on_unexpected_error(self, scoring, fake_subprocess):
+        # Any unexpected error while the child is alive (not TimeoutExpired,
+        # not a spawn OSError) must kill+reap the child and degrade to the
+        # driver envelope — never propagate and never leak the child.
+        fake_subprocess["raise"] = RuntimeError("boom")
+        outcome = scoring._run_evaluator_sandbox({"mode": "validate", "code": "x"}, 5)
+        assert outcome["ok"] is False and outcome["stage"] == "driver"
+        assert outcome["error_type"] == "RuntimeError"
+        assert fake_subprocess.get("killed") is True
+
+    def test_driver_embeds_resource_limits_in_payload(self, scoring, fake_subprocess):
+        # Limits travel in the payload JSON (applied by the child at entry)
+        # instead of preexec_fn, which can deadlock between fork and exec in
+        # a multi-threaded parent and block Popen before the timeout starts.
+        import json as _json
+
         scoring._run_evaluator_sandbox({"mode": "validate", "code": "x"}, 5)
-        preexec = fake_subprocess["last_kwargs"].get("preexec_fn")
-        if sys.platform == "win32":
-            # Windows has no ``resource`` module; the hook stays unset there.
-            assert preexec is None
-        else:
-            assert callable(preexec)
+        assert "preexec_fn" not in fake_subprocess["last_kwargs"]
+        payload = _json.loads(fake_subprocess["inputs"][0])
+        rlimits = payload.get("rlimits")
+        assert isinstance(rlimits, dict)
+        assert rlimits["memory_bytes"] == scoring._SANDBOX_MEMORY_LIMIT_BYTES
+        assert rlimits["cpu_seconds"] == 6  # timeout + 1s grace
 
 
 class TestExtractJsonObjectTolerance:

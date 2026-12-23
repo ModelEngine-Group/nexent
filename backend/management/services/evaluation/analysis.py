@@ -172,8 +172,10 @@ def _validate_analysis_report_payload(data: Any) -> dict:
     be stored unvalidated and crashed the run detail page on render; anything
     that does not match the contract now raises ``AppException`` naming the
     offending field, so nothing invalid reaches the ``analysis_report`` JSONB
-    column.  ``severity`` / ``detail`` / ``fix`` are content-only fields and
-    stay optional — a missing one degrades rendering, it does not break it.
+    column.  ``severity`` / ``detail`` / ``fix`` stay optional — a missing one
+    degrades rendering — but when present they must be strings: the detail
+    page renders every field as text, and a JSON object/array value crashes
+    React ("Objects are not valid as a React child").
     """
     if not isinstance(data, dict):
         raise AppException(
@@ -193,17 +195,26 @@ def _validate_analysis_report_payload(data: Any) -> dict:
                 ErrorCode.AGENT_EVALUATION_ANALYSIS_FAILED,
                 f"Analysis report field '{field}' must be a list",
             )
+        optional_keys = ("severity", "detail", "fix") if field == "top_issues" else ()
         for item in items:
             if not isinstance(item, dict):
                 raise AppException(
                     ErrorCode.AGENT_EVALUATION_ANALYSIS_FAILED,
                     f"Analysis report field '{field}' must contain objects",
                 )
-            if not str(item.get(required_key) or "").strip():
+            required_value = item.get(required_key)
+            if not isinstance(required_value, str) or not required_value.strip():
                 raise AppException(
                     ErrorCode.AGENT_EVALUATION_ANALYSIS_FAILED,
-                    f"Analysis report '{field}' entries require a non-empty '{required_key}'",
+                    f"Analysis report '{field}' entries require a non-empty string '{required_key}'",
                 )
+            for optional_key in optional_keys:
+                optional_value = item.get(optional_key)
+                if optional_value is not None and not isinstance(optional_value, str):
+                    raise AppException(
+                        ErrorCode.AGENT_EVALUATION_ANALYSIS_FAILED,
+                        f"Analysis report 'top_issues' field '{optional_key}' must be a string when present",
+                    )
     return data
 
 

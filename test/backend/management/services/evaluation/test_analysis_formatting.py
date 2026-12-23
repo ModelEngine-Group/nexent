@@ -164,6 +164,14 @@ def test_validate_analysis_report_payload_accepts_contract_shape():
         ({"summary": "s", "top_issues": "none", "suggestions": []}, "'top_issues' must be a list"),
         ({"summary": "s", "top_issues": [None], "suggestions": []}, "'top_issues'"),
         ({"summary": "s", "top_issues": [{"problem": " "}], "suggestions": []}, "'problem'"),
+        # Required keys must be real strings, not str()-coercible objects.
+        ({"summary": "s", "top_issues": [{"problem": {"text": "x"}}], "suggestions": []}, "'problem'"),
+        ({"summary": "s", "top_issues": [], "suggestions": [{"action": ["x"]}]}, "'action'"),
+        # Optional content fields crash the detail page when non-string:
+        # React renders them as text children.
+        ({"summary": "s", "top_issues": [{"problem": "p", "detail": {"text": "x"}}], "suggestions": []}, "'detail'"),
+        ({"summary": "s", "top_issues": [{"problem": "p", "fix": ["step"]}], "suggestions": []}, "'fix'"),
+        ({"summary": "s", "top_issues": [{"problem": "p", "severity": 3}], "suggestions": []}, "'severity'"),
         ({"summary": "s", "top_issues": [], "suggestions": "none"}, "'suggestions' must be a list"),
         ({"summary": "s", "top_issues": [], "suggestions": [{"note": "x"}]}, "'action'"),
     ],
@@ -171,6 +179,16 @@ def test_validate_analysis_report_payload_accepts_contract_shape():
 def test_validate_analysis_report_payload_rejects_malformed(bad, expected_fragment):
     with pytest.raises(AppException, match=expected_fragment):
         analysis._validate_analysis_report_payload(bad)
+
+
+def test_validate_analysis_report_payload_accepts_optional_null_fields():
+    """Optional fields may be missing or null — only wrong TYPES are rejected."""
+    data = {
+        "summary": "s",
+        "top_issues": [{"problem": "p", "detail": None, "fix": None, "severity": None}],
+        "suggestions": [{"action": "a"}],
+    }
+    assert analysis._validate_analysis_report_payload(data) is data
 
 
 def test_generate_analysis_report_impl_rejects_malformed_before_persist():

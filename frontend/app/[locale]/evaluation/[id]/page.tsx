@@ -175,12 +175,23 @@ export default function EvaluationDetailPage() {
       return null;
     }
     const topIssues = Array.isArray(analysisReport.top_issues)
-      ? analysisReport.top_issues.filter(
-          (x: unknown): x is Record<string, unknown> =>
-            !!x &&
-            typeof x === "object" &&
-            typeof (x as Record<string, unknown>).problem === "string"
-        )
+      ? analysisReport.top_issues
+          .filter(
+            (x: unknown): x is Record<string, unknown> =>
+              !!x &&
+              typeof x === "object" &&
+              typeof (x as Record<string, unknown>).problem === "string"
+          )
+          // Normalize every rendered field to string|undefined: historical
+          // reports persisted before the backend type gate may carry object
+          // values in detail/fix/severity, which crash React when rendered
+          // as text children.
+          .map((x: Record<string, unknown>) => ({
+            problem: x.problem as string,
+            severity: typeof x.severity === "string" ? x.severity : undefined,
+            detail: typeof x.detail === "string" ? x.detail : undefined,
+            fix: typeof x.fix === "string" ? x.fix : undefined,
+          }))
       : [];
     const suggestions = Array.isArray(analysisReport.suggestions)
       ? analysisReport.suggestions.filter(
