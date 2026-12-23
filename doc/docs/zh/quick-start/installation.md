@@ -340,6 +340,17 @@ Docker 部署模板默认使用系统级沙箱，可在多次运行之间复用�
 | `NEXENT_SANDBOX_AUTO_SYNC_OUTPUTS` | `true` | 是否自动将输出文件同步到 MinIO |
 | `AGENT_WORKSPACE_ROOT` | `/mnt/nexent/workdir` | 每次运行的临时文件工作区 |
 
+#### 可选的工作区命令
+
+为专用已发布智能体授权，关闭委派并移除无关工具。默认授权列表为空。轻量版和完整版镜像均须包含配套的启动器与任务隔离程序。启用前先验证离线网络和任务工作区。Docker SYSTEM 和 SESSION 均需设置 `NEXENT_SANDBOX_WORKSPACE_MODE=bind`、`NEXENT_SANDBOX_CONTAINER_WORKSPACE_ROOT=/mnt/nexent/workdir`、`NEXENT_SANDBOX_FAILURE_POLICY=error`、`NEXENT_SANDBOX_NETWORK=disabled`。将 `NEXENT_SANDBOX_DOCKER_WORKSPACE_SOURCE` 指向 Runtime 工作目录在 Docker 宿主机上的实际路径，控制记录保留在该路径外。须实测宿主机的出站限制，尤其是使用桥接网络连接 Jupyter 的 SESSION 模式。
+
+```dotenv
+NEXENT_SANDBOX_SHELL_POLICY=restricted
+NEXENT_SANDBOX_SHELL_GRANTS=[{"tenant_id":"team","agent_id":7,"version_no":2,"access":"read"}]
+```
+
+按实际租户、智能体及已发布版本替换示例。`read` 仅允许有限查询，`write` 允许在 `outputs` 和 `tmp` 中受控修改，`python` 另允许使用已有沙箱内核。智能体如有显式策略，须允许受限命令，写入还需显式开启 `shell_write_enabled`。输入文件使用授权范围内的只读副本，仅在任务成功完成后发布输出。回滚时先排空运行中的任务，清空授权列表并关闭策略，再重启 Runtime。保留结果未确认的任务供恢复。
+
 生产环境不建议将隔离级别改为 `local`。调整资源、网络或 Shell 策略后，需要重新部署 Runtime。
 
 ### 监控配置

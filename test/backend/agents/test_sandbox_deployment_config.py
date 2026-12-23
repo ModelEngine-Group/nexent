@@ -2,6 +2,7 @@
 
 """Render Helm configuration locally; never contact or deploy a Kubernetes cluster."""
 
+import json
 import shutil
 import subprocess
 from pathlib import Path
@@ -203,3 +204,34 @@ def test_kubernetes_runtime_has_no_dedicated_drain_hook_credential_or_exit_budge
     assert 'lifecycle' not in container
     assert 'terminationGracePeriodSeconds' not in pod
     assert not any(entry['name'] == 'NEXENT_RUNTIME_DRAIN_TOKEN' for entry in pod['initContainers'][0].get('env', []))
+
+
+def test_shell_grants_only_configure_the_existing_runtime():
+    opts = ('--set', 'global.sandboxProvider=kubernetes,global.sharedStorage.mode=existing')
+    grant = {'tenant_id': 'team', 'agent_id': 7, 'version_no': 2, 'access': 'read'}
+
+    def manifests(*extra):
+        result = render(*opts, *extra)
+        assert result.returncode == 0, result.stderr
+        return {(o['kind'], o['metadata']['name']): o for o in yaml.safe_load_all(result.stdout) if o}
+
+    before = manifests()
+    enabled = manifests('--set-json', 'global.sandboxShellGrants=' + json.dumps([grant]))
+    assert before.keys() == enabled.keys()
+    for key, obj in enabled.items():
+        if key == ('Deployment', 'nexent-runtime'):
+            env = {e['name']: e for e in obj['spec']['template']['spec']['containers'][0]['env']}
+            assert env['NEXENT_SANDBOX_SHELL_POLICY']['value'] == 'restricted'
+            assert json.loads(env['NEXENT_SANDBOX_SHELL_GRANTS']['value']) == [grant]
+        else:
+            assert 'NEXENT_SANDBOX_SHELL_GRANTS' not in str(obj)
+    assert ('Deployment', 'nexent-runtime') in enabled
+    assert 'NEXENT_SANDBOX_SHELL_GRANTS' not in str(before)
+    for invalid in (grant, [grant, grant], [dict(grant, version_no=0)], [dict(grant, access='admin')],
+                    [dict(grant, agent_id='7')], [dict(grant, image='other')]):
+        result = render(*opts, '--set-json', 'global.sandboxShellGrants=' + json.dumps(invalid))
+        assert result.returncode != 0 and 'sandboxShellGrants' in result.stderr
+    for disabled in ('sandboxProvider=docker', 'sandboxMode=disabled', 'sandboxNetworkPolicyVerified=false'):
+        result = render(*opts, '--set', 'global.' + disabled,
+                        '--set-json', 'global.sandboxShellGrants=' + json.dumps([grant]))
+        assert result.returncode != 0

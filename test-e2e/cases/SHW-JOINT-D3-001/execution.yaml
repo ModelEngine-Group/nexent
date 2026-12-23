@@ -1,0 +1,17 @@
+schema_version: '1.0'
+case_id: SHW-JOINT-D3-001
+implementations:
+  - framework: pytest
+    file: test.py
+    selector: test_SHW_JOINT_D3_001
+    profiles: [mock]
+timeout_seconds: 720
+notes: Real Docker exec with controlled model and provider. Uses the offline shared test fixture.
+preparation:
+  families: []
+  anchors: false
+  special_assets: false
+  d4_groups: []
+acceptance_bindings:
+  AC-01: [test_SHW_JOINT_D3_001]
+  AC-02: [test_SHW_JOINT_D3_001]

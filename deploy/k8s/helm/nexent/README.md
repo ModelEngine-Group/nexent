@@ -144,6 +144,19 @@ Apply those policies before running the target-cluster probes. Check an independ
 
 From a restricted sandbox, check that direct UDP and TCP queries to port 53 fail for the DNS Service, its endpoints and any node-local resolver. Verify the same queries succeed from an online control Pod. The restricted sandbox uses the Runtime Pod IP for callbacks (5014) and proxy traffic (19091). Verify that Runtime can reach the sandbox control port (8080). If any probe fails, leave verification disabled.
 
+To enable workspace commands for a dedicated published agent, verify offline egress and use an image with the matching launcher and task guard. Add the exact identity under the existing `global` key.
+
+```yaml
+global:
+  sandboxShellGrants:
+    - tenant_id: "team"
+      agent_id: 7
+      version_no: 2
+      access: read
+```
+
+The default list is empty. A nonempty list selects restricted commands only on the existing Kubernetes SYSTEM sandbox. Use `read` for queries, `write` to permit changes in outputs and tmp, or `python` to also allow the existing kernel. An explicit agent policy must permit these operations. No additional workload, volume or role is required. To withdraw access, drain active runs and upgrade with `global.sandboxShellGrants=[]`. Keep unresolved runs and their execution references intact.
+
 ### Deploying During an Idle Window
 
 Use `bash deploy.sh k8s` (or `--release-scope nexent`) during an idle window with no in-flight work. The script acquires a PostgreSQL session lock, stops and waits for the old business Pods, runs system bootstrap, and starts the configured replica counts. System bootstrap applies pending SQL migrations and initializes the system Agents. The deployment finishes after the enabled workloads are ready.
