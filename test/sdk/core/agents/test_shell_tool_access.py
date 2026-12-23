@@ -29,7 +29,7 @@ from nexent.core.agents.sandbox.tool_policy import (
 )
 from nexent.core.concurrency import RunCancellationScope
 from nexent.core.tools.run_sandbox_command_tool import RunSandboxCommandTool
-from nexent.core.utils.observer import MessageObserver
+from nexent.core.utils.observer import MessageObserver, ProcessType
 
 COMMAND = "run_sandbox_command"
 READ = "run_sandbox_command('cat', ['inputs/sample'])"
@@ -105,7 +105,14 @@ def test_smolagents_dispatch_and_revocation(shell_run, transport, mocker, access
         assert json.loads(executor.state["answer"])["status"] == "success"
         assert executor.remote is None and transport.call_count == 1
         if access == "write":
-            assert json.loads(tool.forward("write_file", ["outputs/second"], "body", "create"))["mutation"] == "committed"
+            executor("answer = run_sandbox_command('write_file', ['outputs/second'], 'private-body', 'create')")
+            assert json.loads(executor.state["answer"])["mutation"] == "committed"
+            assert transport.call_args.kwargs["content"] == "private-body"
+            events = [json.loads(message) for message in info.observer.message_query]
+            assert [event["tool_arguments"] for event in events if event["type"] == ProcessType.TOOL.value] == [
+                {"command": "write_file", "args": [path], "mode": "create"}
+                for path in ("outputs/x", "outputs/second")
+            ]
         assert "private-body" not in str(list(info.observer.message_query))
         if access != "python":
             with pytest.raises(PermissionError):

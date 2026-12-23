@@ -86,8 +86,8 @@ class RunWritableSandboxCommandTool(RunSandboxCommandTool):
                 "e.g. ['outputs/report.txt']. Put the text in content, never in args."
             ),
         },
-        "mode": {"type": "string", "nullable": True, "description": "Only for write_file. create, overwrite or append."},
         "content": {"type": "string", "nullable": True, "description": "Only for write_file. Literal UTF-8 text."},
+        "mode": {"type": "string", "nullable": True, "description": "Only for write_file. create, overwrite or append."},
     }
 
     def forward(self, command: str, args: list[str], content: str | None = None, mode: str | None = None) -> str:
