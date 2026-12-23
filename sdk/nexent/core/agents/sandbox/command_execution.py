@@ -99,6 +99,7 @@ class _Dispatch:
         self.release = None
         self.reconciling = False
         self._process_holder = None
+        self.session_probe = None
         self.exit_code = None
         self.started = None
         self.journal = None
@@ -107,6 +108,13 @@ class _Dispatch:
     def defer_process_finish(self, lifecycle, holder):
         """Keep the exact Runtime process holder when a Pod exec stream is lost."""
         self._process_holder = (lifecycle, holder)
+
+    def defer_write_cleanup(self, probe):
+        """A closed run never publishes uncertain files. Only its original process may release the lease."""
+        self.session_probe = probe
+        self.prepared.lease.defer_session_cleanup(
+            lambda: self.state.reconcile_pending(self.execution_id, discard=True)
+        )
 
     def release_reconciled(self):
         if self.release is None:
@@ -170,7 +178,7 @@ class _Dispatch:
 
             adapter = KubernetesProcessAdapter(
                 owner.backend, owner.owner, owner.profile, self.generation,
-                check_cancelled=lambda: _check_cancelled(self.info), run_lifecycle=config.run_lifecycle,
+                check_cancelled=lambda: _check_cancelled(self.info), run_lifecycle=config.run_lifecycle, gateway=owner,
             )
             result = adapter.run(
                 argv, cwd="/", env={}, timeout_seconds=self.remaining(),

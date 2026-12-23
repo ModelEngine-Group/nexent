@@ -2572,6 +2572,7 @@ class SandboxEnvironmentLease:
         self.cancellation_scope: RunCancellationScope | None = None
         self._executions = 0
         self._pending_docker_execs: dict[str, Callable[[], None]] = {}
+        self._session_cleanup = None
         self._closed = False
         self._lock = threading.Lock()
 
@@ -2630,6 +2631,19 @@ class SandboxEnvironmentLease:
         with self._lock:
             if self._release is not None:
                 self._pending_docker_execs[exec_id] = finish
+
+    def defer_session_cleanup(self, cleanup) -> None:
+        """One isolated command owns this lease until its Kubernetes session exits."""
+        with self._lock:
+            if self._release is not None:
+                self._session_cleanup = cleanup
+
+    def _reconcile_executions(self) -> None:
+        with self._lock:
+            cleanup = self._session_cleanup
+        if cleanup is not None:
+            cleanup()
+        self._reconcile_docker_executions()
 
     def _reconcile_docker_executions(self) -> None:
         with self._lock:
@@ -2708,6 +2722,7 @@ class SandboxEnvironmentLease:
                 return
             release, self._release = self._release, None
             self._pending_docker_execs.clear()
+            self._session_cleanup = None
         if release is not None:
             release(self)
 
@@ -3041,19 +3056,19 @@ class SandboxPoolManager:
         ):
             raise FuturesCancelledError("System sandbox startup cancelled")
 
-    def _reconcile_docker_executions(self, owner=None) -> None:
-        # Docker calls and finish callbacks must run outside the pool lock.
+    def _reconcile_executions(self, owner=None) -> None:
+        # Transport calls and finish callbacks must run outside the pool lock.
         with self._lock:
             leases = [lease for lease in self._environment_leases.values()
                       if owner is None or lease._owner is owner]
         for lease in leases:
             try:
-                lease._reconcile_docker_executions()
+                lease._reconcile_executions()
             except Exception as error:
                 logger.warning("Sandbox execution reconciliation failed: %s", type(error).__name__)
 
     def _discard_docker_owner(self, pool_key, owner, logger_):
-        self._reconcile_docker_executions(owner)
+        self._reconcile_executions(owner)
         with self._lock:
             if self._system_containers.get(pool_key) is not owner:
                 return
@@ -4193,7 +4208,7 @@ class SandboxPoolManager:
 
     def _clean_stale(self, logger_: logging.Logger) -> None:
         """Remove dead containers from all pools."""
-        self._reconcile_docker_executions()
+        self._reconcile_executions()
         with self._lock:
             for image, pool in list(self._pools.items()):
                 survivors = []

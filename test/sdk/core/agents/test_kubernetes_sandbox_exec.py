@@ -263,6 +263,22 @@ def test_mutation_handshake_never_blocks_waiting_for_stderr(process):
     channel.receive.assert_called_once_with(b"READY\n", ws.write_stdin)
 
 
+@pytest.mark.parametrize("header", [b"READY\n", b"PROCESS 31 31\nREADY\n", b"PROCESS 1 42\nREADY\n"])
+def test_tracked_mutation_rejects_missing_or_invalid_session(process, header):
+    from nexent.core.agents.sandbox.commands import LAUNCHER
+
+    adapter, _, ws, _ = process
+    adapter.run_lifecycle = Mock()
+    dispatch = Mock()
+    ws.read_stdout.return_value = header
+    with pytest.raises(RuntimeError, match="identity"):
+        adapter.run([*LAUNCHER, "{}"], cwd="/", env={}, timeout_seconds=2, launcher=dispatch,
+                    mutation=dispatch.channel)
+    adapter.run_lifecycle.bind_process.assert_not_called()
+    dispatch.channel.receive.assert_not_called()
+    ws.write_stdin.assert_not_called()
+
+
 def test_lost_launcher_keeps_runtime_process_holder_for_reconciliation(process):
     adapter, _, ws, _ = process
     dispatch = Mock()

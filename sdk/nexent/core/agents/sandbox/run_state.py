@@ -45,20 +45,27 @@ class SandboxRunState:
             self._frozen = True
             self.root._retain_workspace = True
 
-    def reconcile_pending(self, execution_id, verify):
+    def reconcile_pending(self, execution_id, verify=None, *, discard=False):
         """Runtime-only proof of original process exit AND observed final file state.
 
         The verifier must independently match the original target and execution.
+        Only a tracked Kubernetes write on a closed, unpublished run may be discarded.
         Never accept a replacement target, elapsed time or an absent socket as proof.
         """
         with self._lock:
             pending = self._pending.get(execution_id)
-            if pending is None or pending.reconciling or not self._frozen or self._writer or self._readers:
+            if (pending is None or pending.reconciling or not self._frozen or self._writer or self._readers
+                    or (discard and (not self._closed or pending.session_probe is None))
+                    or (not discard and not callable(verify))):
                 return False
             pending.reconciling = True
         try:
-            outcome = verify(pending)
-            if outcome not in ("unchanged", "committed", "partial"):
+            if pending.session_probe is not None and not pending.session_probe():
+                return False
+            # After close, publication is disabled and Runtime removes the entire
+            # retained workspace. Never infer a successful write from process exit.
+            outcome = "discarded" if discard else verify(pending)
+            if not discard and outcome not in ("unchanged", "committed", "partial"):
                 return False
             # External cleanup may block or fail. Stay fenced until every
             # original reference is released, without holding the run mutex.
