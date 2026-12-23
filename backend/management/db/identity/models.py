@@ -7,16 +7,12 @@ from sqlalchemy import (
     Integer,
     Sequence,
     String,
-    UniqueConstraint,
 )
 
 
 from sqlalchemy.dialects.postgresql import ARRAY
 
 from infrastructure.rdb.base import SCHEMA, TableBase
-# The usage ledger backs northbound accounting from every exposing service,
-# so the model lives in the shared storage adapter layer. Re-exported here so
-# the existing management call sites keep working.
 
 
 class PartnerMappingId(TableBase):
@@ -76,32 +72,3 @@ class TenantInvitationRecord(TableBase):
     invitation_id = Column(Integer, nullable=False,
                            doc="Invitation ID, foreign key")
     user_id = Column(String(100), nullable=False, doc="User ID")
-
-
-class UserOAuthAccount(TableBase):
-    __tablename__ = "user_oauth_account_t"
-    __table_args__ = (
-        UniqueConstraint("provider", "provider_user_id",
-                         name="uq_oauth_provider_user"),
-        {"schema": SCHEMA},
-    )
-
-    oauth_account_id = Column(
-        Integer,
-        Sequence("user_oauth_account_t_oauth_account_id_seq", schema=SCHEMA),
-        primary_key=True,
-        nullable=False,
-        doc="OAuth account ID, primary key",
-    )
-    user_id = Column(String(100), nullable=False, doc="Platform user UUID")
-    provider = Column(
-        String(30), nullable=False, doc="OAuth provider name: github, wechat, gde, link_app"
-    )
-    provider_user_id = Column(
-        String(200), nullable=False, doc="User ID from the OAuth provider"
-    )
-    provider_email = Column(
-        String(255), doc="Email address from the OAuth provider")
-    provider_username = Column(
-        String(200), doc="Display name from the OAuth provider")
-    tenant_id = Column(String(100), doc="Tenant ID at time of linking")

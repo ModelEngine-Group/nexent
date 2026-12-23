@@ -206,6 +206,21 @@ def test_runtime_lifespan_owns_configuration_recovery_and_shutdown(monkeypatch, 
         ),
     )
 
+    compaction_events = []
+
+    @asynccontextmanager
+    async def compaction_outbox_lifespan():
+        compaction_events.append("started")
+        try:
+            yield
+        finally:
+            compaction_events.append("stopped")
+
+    monkeypatch.setitem(
+        sys.modules, "runtime.compaction_monitoring",
+        _module("runtime.compaction_monitoring", compaction_outbox_lifespan=compaction_outbox_lifespan),
+    )
+
     first_turn_events = []
     memory_events = []
     automation_events = []
@@ -301,6 +316,7 @@ def test_runtime_lifespan_owns_configuration_recovery_and_shutdown(monkeypatch, 
                 ("sandbox-source", "sandbox-source-verify"),
             ]
             await asyncio.sleep(0)
+            assert compaction_events == ["started"]
             assert first_turn_events == ["started"]
             assert memory_events == ["started"]
             assert automation_events == ["started"]
@@ -318,6 +334,7 @@ def test_runtime_lifespan_owns_configuration_recovery_and_shutdown(monkeypatch, 
 
     assert manager.started
     expected_recovery_events = [] if warmup_fails else ["started", "stopped"]
+    assert compaction_events == expected_recovery_events
     assert first_turn_events == expected_recovery_events
     assert memory_events == expected_recovery_events
     assert automation_events == expected_recovery_events

@@ -8,6 +8,7 @@ import { MonitoringColumnSearch } from "./MonitoringColumnSearch";
 import layoutStyles from "./unavailableMonitoring.module.css";
 
 export function UnavailableMonitoring({
+  additionalMetrics,
   summaryLabel,
   cards,
   trendTitle,
@@ -19,6 +20,7 @@ export function UnavailableMonitoring({
   detailsPanel,
   details,
 }: {
+  additionalMetrics?: ReactNode;
   summaryLabel: string;
   cards: { title: string; Icon: LucideIcon; value?: string; unit?: string }[];
   trendTitle: string;
@@ -95,6 +97,7 @@ export function UnavailableMonitoring({
         <h2 id={metricsId} className={styles.metricsTitle}>
           {t("ops.monitoring.agent.metrics")}
         </h2>
+        {additionalMetrics}
         <div className={rankingTitle ? styles.charts : undefined}>
           {trendPanel ?? (
             <section className={styles.trend} aria-label={trendTitle}>

@@ -316,9 +316,16 @@
 
 .details {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   min-width: 0;
   gap: 12px;
   margin-top: 16px;
+}
+
+.detailsTable :global(.ant-table-thead .ant-table-cell),
+.detailsTable :global(.ant-table-thead .ant-table-column-title) {
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .detailsHeading {
@@ -338,10 +345,27 @@
 
 .displayName {
   display: block;
-  max-inline-size: 180px;
+  min-inline-size: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.latencyListValues {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  font-variant-numeric: tabular-nums;
+}
+
+.latencyListValues > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tableNameLink {
+  max-inline-size: 100%;
 }
 
 .detailsPagination {

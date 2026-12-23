@@ -227,6 +227,13 @@ journey("OPS-MONITORING-UI-D4-001", async ({ page, contract }) => {
         app_version: "test",
         status: "success",
       };
+    } else if (pathname === "/api/ops/v1/monitoring/token-usage/summary") {
+      json = { data: { total: { request_count: null }, sources: {}, sample_dates: [] }, coverage_state: "uncovered" };
+    } else if (pathname === "/api/ops/v1/monitoring/compaction/summary") {
+      json = { data: { known_turn_count: 0, compressed_turn_count: null, applied_count: null,
+        compressed_turn_rate: null, sample_dates: [] }, coverage_state: "uncovered" };
+    } else if (pathname === "/api/ops/v1/monitoring/latency-percentiles") {
+      json = { data: { summary: { sample_count: 0, p50_ms: null, p95_ms: null, p99_ms: null }, days: [] } };
     } else if (pathname === "/api/ops/scope") {
       reads.push(`scope:${tenantId ?? "*"}`);
       if (holdOverviewScope && tenantId === "b") await delayedOverviewScope;

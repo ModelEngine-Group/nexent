@@ -106,6 +106,7 @@ describe("monitoring filter dependencies", () => {
     ...initialMonitoringFilters,
     tenant: "a",
     group: "8",
+    userGroup: "7",
     resources: { agent: "agent-a", skill: "skill-a", mcp: "service-a" },
     tool: "query",
     datePreset: "custom" as const,
@@ -122,9 +123,34 @@ describe("monitoring filter dependencies", () => {
       ...selected,
       tenant: "b",
       group: "",
+      userGroup: "",
       resources: {},
       tool: "",
     });
+  });
+
+  it("keeps user membership filtering independent of resource ownership", () => {
+    const users = updateMonitoringFilters(selected, {
+      type: "userGroup",
+      value: "9",
+    });
+    expect(users).toEqual({ ...selected, userGroup: "9" });
+    const resources = updateMonitoringFilters(users, {
+      type: "group",
+      value: "10",
+    });
+    expect(resources).toEqual({ ...selected, group: "10", userGroup: "9" });
+    expect(
+      updateMonitoringFilters(resources, {
+        type: "resource",
+        tab: "agent",
+        value: "agent-b",
+      }).userGroup
+    ).toBe("9");
+    expect(
+      updateMonitoringFilters(resources, { type: "datePreset", value: "month" })
+        .userGroup
+    ).toBe("9");
   });
 
   it("keeps candidate resources until the destination group is checked", () => {
