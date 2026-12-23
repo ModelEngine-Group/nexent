@@ -11,7 +11,9 @@ import yaml
 from .test_workbench_publication import BASH, REPO, run_shell, shell_function
 
 
-@pytest.mark.parametrize("failure", ["", "stream", "incomplete", "wrong-mount", "wsl", "wsl-wrong-mount"])
+@pytest.mark.parametrize("failure", [
+    "", "legacy", "missing", "stopped", "selected-gone", "stream", "incomplete", "wrong-mount", "wsl", "wsl-wrong-mount",
+])
 def test_docker_backup_uses_physical_stream_and_preserves_selected_layout(tmp_path, failure):
     root = tmp_path / "old data"
     workspace = tmp_path / "workspace"
@@ -34,7 +36,17 @@ def test_docker_backup_uses_physical_stream_and_preserves_selected_layout(tmp_pa
 case "$*" in
   info|image*|volume*) exit 0 ;;
   *Config.Image*) echo old-image ;;
-  *State.Running*) echo true ;;
+  *State.Running*nexent-management)
+    case "$FAILURE" in
+      legacy|missing) echo; exit 1 ;;
+      stopped) echo false ;;
+      *) echo true ;;
+    esac ;;
+  *State.Running*nexent-config)
+    case "$FAILURE" in
+      missing|selected-gone) echo true; exit 1 ;;
+      *) echo true ;;
+    esac ;;
   *Mounts*)
     case "$FAILURE" in
       wsl*) echo /run/desktop/mnt/host/wsl/docker-desktop-bind-mounts/Ubuntu/data ;;
@@ -62,14 +74,19 @@ esac
         (tmp_path / "common").symlink_to(REPO / "deploy/common", target_is_directory=True)
         local.write_text(script.read_text().replace('mount="/mnt/wsl/', f'mount="{tmp_path}/wsl/'))
         script = local
+    manager = "nexent-config" if failure == "selected-gone" else ""
     result = subprocess.run(
         [BASH, str(script), "--backup-dir", str(archive)],
         env=dict(os.environ, PATH=f"{tmp_path}{os.pathsep}{os.environ['PATH']}", PG=str(pg),
-                 NEXENT_BACKUP_ENV_FILE=str(env), FAILURE=failure),
+                 NEXENT_BACKUP_ENV_FILE=str(env), FAILURE=failure, UPGRADE_MANAGEMENT_CONTAINER=manager),
         capture_output=True, text=True, timeout=15,
     )
     assert (root / "volumes/db/data/.sentinel").is_file()
-    if failure not in ("", "wsl"):
+    if failure in ("missing", "stopped", "selected-gone"):
+        assert result.returncode != 0 and "nexent-" in result.stderr
+        assert not list(archive.glob("docker-*"))
+        return
+    if failure not in ("", "legacy", "wsl"):
         assert result.returncode != 0
         assert not [p for p in archive.glob("docker-*") if p.suffix != ".partial"]
         assert ("mount" if failure.endswith("wrong-mount") else "PostgreSQL") in result.stderr

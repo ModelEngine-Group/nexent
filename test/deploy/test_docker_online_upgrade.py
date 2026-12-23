@@ -56,6 +56,7 @@ case "$*" in
   "exec nexent-postgresql du "*) echo "16 /var/lib/postgresql/data" ;;
   "exec nexent-postgresql "*pg_basebackup*) tar -cf - -C "$ROOT_DIR/postgresql/data" . ;;
   "inspect --format "*Health*) echo healthy ;;
+  "inspect --format "*State.Running*nexent-management) echo; exit 1 ;;
   "inspect --format "*Running*) echo true ;;
   "inspect --format "*nexent-northbound) exit 1 ;;
   "inspect --format "*) echo old-image ;;
@@ -91,6 +92,8 @@ esac
     )
     trace = log.read_text()
     assert (result.returncode != 0) == bool(fault), result.stdout + result.stderr
+    assert "inspect --format {{.State.Running}} nexent-management" not in trace
+    assert trace.count("inspect --format {{.State.Running}} nexent-config") >= 2
     assert trace.index("rm legacy-sql-id") < trace.index("migration psql")
     assert trace.count("run --rm --no-deps") == (0 if fault == "account" else 1)
     assert trace.count("NEXENT_SQL_STARTUP_MODE=migrate") == (0 if fault == "account" else 1)

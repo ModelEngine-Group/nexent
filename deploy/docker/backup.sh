@@ -155,10 +155,15 @@ validate_docker() {
   command -v docker >/dev/null 2>&1 || fail "Docker CLI is not installed."
   docker info >/dev/null 2>&1 || fail "Docker daemon is not available."
 
-  local config_running
-  config_running="$(docker inspect --format '{{.State.Running}}' nexent-management 2>/dev/null ||
-    docker inspect --format '{{.State.Running}}' nexent-config 2>/dev/null || true)"
-  [ "$config_running" = "true" ] || fail "Neither nexent-management nor legacy nexent-config is running."
+  local manager="${UPGRADE_MANAGEMENT_CONTAINER:-nexent-management}" config_running
+  if ! config_running="$(docker inspect --format '{{.State.Running}}' "$manager" 2>/dev/null)"; then
+    # Only standalone backups discover the legacy name. Discard stdout from the failed probe.
+    [ -z "${UPGRADE_MANAGEMENT_CONTAINER:-}" ] || fail "Cannot inspect the selected container: $manager"
+    manager=nexent-config
+    config_running="$(docker inspect --format '{{.State.Running}}' "$manager" 2>/dev/null)" ||
+      fail "Cannot inspect nexent-management or legacy nexent-config."
+  fi
+  [ "$config_running" = "true" ] || fail "The $manager container is not running."
 
   local mount
   mount=$(docker inspect --format '{{range .Mounts}}{{if eq .Destination "/var/lib/postgresql/data"}}{{.Source}}{{end}}{{end}}' nexent-postgresql) ||
