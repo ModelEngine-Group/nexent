@@ -22,6 +22,7 @@ import { normalizeSkillFiles } from "@/lib/skillFileUtils";
 import log from "@/lib/logger";
 import SkillDraftPanel from "./SkillDraftPanel";
 import SkillReadOnlyDetail from "./SkillReadOnlyDetail";
+import SkillHistory from "./SkillHistory";
 import SkillPanelTitle from "./SkillPanelTitle";
 import { RESOURCE_REPOSITORY_DETAIL_DRAWER_WIDTH } from "@/const/resourceRepository";
 
@@ -86,6 +87,9 @@ export default function SkillDetailModal({
           </div>
         }
       >
+        {open && skill?.skill_id && !OFFICIAL_SOURCES.has(skill.source ?? "") && (
+          <SkillHistory id={skill.skill_id} key={skill.skill_id} />
+        )}
         {content}
       </Drawer>
     );

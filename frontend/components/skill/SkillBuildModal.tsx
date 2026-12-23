@@ -1,5 +1,7 @@
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 "use client";
+import SkillHistory from "./SkillHistory";
+import type { SkillRelease } from "@/services/resourceVersionService";
 import { hasRole } from "@/lib/roles";
 import { describeConversationRunError } from "@/lib/conversationRunError";
 
@@ -154,6 +156,8 @@ export default function SkillBuildModal({
   const { user, getAccessibleGroupIds } = useAuthorizationContext();
   const [form] = Form.useForm<SkillFormData>();
   const isEditMode = Boolean(editingSkill);
+  const [base, setBase] = useState<SkillRelease>();
+  const [catalogId, setCatalogId] = useState<number>();
   const isRepositoryEdit = repositoryLayout && isEditMode;
   const { isReady, can } = usePermission();
   const showGroupSteps = isRepositoryEdit && isReady && can("group:read");
@@ -365,6 +369,8 @@ export default function SkillBuildModal({
     setGroupStep(false);
     setEditFilesError(null);
     setLoadedEditSkillId(null);
+    setBase(undefined);
+    setCatalogId(undefined);
     setIsLoadingEditFiles(true);
 
     const loadEditFiles = async () => {
@@ -529,6 +535,8 @@ export default function SkillBuildModal({
         (editingSkill?.skill_id ?? savedCreatorSkillId.current)
           ? {
               mode: "edit",
+              baseVersionId: base?.id,
+              catalogId,
               skillId: editingSkill?.skill_id ?? savedCreatorSkillId.current,
               onSaved: bindSavedSkill,
             }
@@ -537,6 +545,10 @@ export default function SkillBuildModal({
     } catch (error) {
       log.error("Skill create/update error:", error);
       const errorMessage = error instanceof Error ? error.message : "";
+      if (errorMessage.includes("Skill changed.")) {
+        message.error(t("resourceVersions.stale"));
+        return;
+      }
       if (/already exists|409/.test(errorMessage)) {
         form.setFields([
           {
@@ -1141,6 +1153,22 @@ export default function SkillBuildModal({
               ]
         }
       >
+        {isOpen && editingSkill?.skill_id && editingSkill.source !== "official" && (
+          <SkillHistory
+            key={editingSkill.skill_id}
+            id={editingSkill.skill_id}
+            onCatalog={setCatalogId}
+            base={base}
+            onEdit={isEditContentReady && !isSubmitting ? (version, data) => {
+              setBase(version);
+              form.setFieldValue("description", data.description);
+              setSkillTabs([{ path: "SKILL.md", content: data.content }, ...data.files]);
+              explicitlyDeletedFilePathsRef.current = new Set();
+              setActiveSkillTab("SKILL.md");
+              setGroupStep(false);
+            } : undefined}
+          />
+        )}
         {(!repositoryLayout || !isEditMode) && (
           <Tabs
             activeKey={isEditMode ? "interactive" : activeTab}

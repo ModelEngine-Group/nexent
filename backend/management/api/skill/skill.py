@@ -63,6 +63,10 @@ def _build_skill_update_data(request: SkillUpdateRequest) -> Dict[str, Any]:
         value = getattr(request, field_name)
         if value is not None:
             update_data[field_name] = value
+    if request.base_version_id is not None:
+        update_data["base_version_id"] = request.base_version_id
+    if request.expected_catalog_id is not None:
+        update_data["expected_catalog_id"] = request.expected_catalog_id
     if request.files is not None:
         update_data["files"] = [f.model_dump() for f in request.files]
     if request.deleted_files is not None:
@@ -650,6 +654,15 @@ async def get_skill_by_id(skill_id: int, authorization: Optional[str] = Header(N
     except Exception as e:
         logger.exception("Error getting skill by ID %s", skill_id)
         raise HTTPException(status_code=500, detail="Internal server error")
+
+
+@router.get("/{skill_id:int}/versions")
+def skill_history(skill_id: int, version_id: Optional[int] = None, authorization: Optional[str] = Header(None)):
+    """List permitted releases or inspect one selected package."""
+    from management.services.skill.versions import history
+
+    user, tenant = get_current_user_id(authorization)
+    return history(tenant, user, skill_id, version_id)
 
 
 @router.put(

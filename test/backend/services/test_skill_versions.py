@@ -1,0 +1,65 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+"""Catalog snapshot content and save failure boundaries."""
+
+from contextlib import nullcontext
+from types import SimpleNamespace
+
+import pytest
+
+from contracts.errors.exceptions import ForbiddenError, SkillException
+from management.services.skill import versions as sv
+
+
+def test_catalog_excludes_credentials_and_retains_attachments(mocker):
+    session = mocker.Mock()
+    session.scalar.return_value = None
+    session.scalars.return_value = []
+    writer = mocker.patch.object(sv, "new_version")
+    files = {"SKILL.md": b"---\nname: freight\ndescription: Fee\n---\nFee",
+             "scripts/f.py": b"return 5", "references/note": b"note", ".env": b"private",
+             "config/config.yaml": b"token", "auth.key": b"private"}
+    skill = dict(skill_id=8, tenant_id="t", name="freight")
+    result = sv.record_catalog(session, skill, files, "user")
+    assert set(writer.call_args.args[4]) == {"SKILL.md", "scripts/f.py", "references/note"}
+    assert result.catalog and writer.call_args.args[1]["agent_id"] is None
+    assert writer.call_args.args[3]["verified"] == {}
+
+
+def test_stale_editor_cannot_change_directory(mocker):
+    mocker.patch.object(sv, "repository_unit_of_work", return_value=nullcontext(mocker.Mock()))
+    mocker.patch.object(sv, "lock_catalog", return_value=SimpleNamespace(id=19))
+    operation = mocker.Mock()
+    with pytest.raises(SkillException, match="Skill changed"):
+        sv.save_catalog(None, "t", "u", operation, existing={"skill_id": 7}, patch={"expected_catalog_id": 18})
+    operation.assert_not_called()
+
+
+def test_package_error_restores_original_files(tmp_path, mocker):
+    mocker.patch.object(sv, "repository_unit_of_work", return_value=nullcontext(mocker.Mock()))
+    mocker.patch.object(sv, "lock_catalog", return_value=None)
+    skill = {"name": "s", "skill_id": 7}
+    mocker.patch.object(sv, "get_skill_by_id", return_value=skill)
+    mocker.patch.object(sv, "record_catalog", side_effect=ValueError("invalid package"))
+    service = mocker.Mock()
+    service.skill_manager.resolve_skill_dir.return_value = str(tmp_path)
+    (tmp_path / "SKILL.md").write_bytes(b"old")
+
+    def operation():
+        (tmp_path / "SKILL.md").write_bytes(b"new")
+        (tmp_path / "added").write_bytes(b"extra")
+        return skill
+
+    with pytest.raises(ValueError, match="invalid package"):
+        sv.save_catalog(service, "t", "u", operation, existing=skill)
+    assert (tmp_path / "SKILL.md").read_bytes() == b"old"
+    assert not (tmp_path / "added").exists()
+
+
+def test_history_hides_inaccessible_versions(mocker):
+    mocker.patch.object(sv, "get_skill_by_id", return_value=dict(tenant_id="t"))
+    mocker.patch.object(sv, "_can_edit_skill", return_value=False)
+    with pytest.raises(ForbiddenError):
+        sv.history("t", "reader", 17, 22)
+    mocker.patch.object(sv, "checked_version", return_value=SimpleNamespace(shared=False))
+    with pytest.raises(ForbiddenError):
+        sv.editable_version(mocker.Mock(), "t", 17, 22)

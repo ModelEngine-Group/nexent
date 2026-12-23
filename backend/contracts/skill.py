@@ -125,6 +125,9 @@ class SkillFileData(BaseModel):
 class SkillUpdateRequest(BaseModel):
     """Request model for updating a skill."""
 
+    base_version_id: Optional[int] = Field(default=None, gt=0)
+    expected_catalog_id: Optional[int] = Field(default=None, gt=0)
+
     name: Optional[str] = None
     description: Optional[str] = None
     content: Optional[str] = None

@@ -261,6 +261,8 @@ export const submitSkillForm = async (
   options: {
     mode?: "create" | "edit";
     skillId?: number;
+    baseVersionId?: number;
+    catalogId?: number;
     onSaved?: (id: number) => Promise<void>;
   } = { mode: "create" }
 ): Promise<boolean> => {
@@ -268,6 +270,8 @@ export const submitSkillForm = async (
     let result;
     if (options.mode === "edit" && options.skillId) {
       result = await updateSkillById(options.skillId, {
+        base_version_id: options.baseVersionId,
+        expected_catalog_id: options.catalogId,
         name: values.name,
         description: values.description,
         source: values.source,
@@ -294,8 +298,9 @@ export const submitSkillForm = async (
     if (result.success) {
       const savedId = Number(result.data?.skill_id ?? options.skillId);
       if (options.onSaved && savedId > 0) await options.onSaved(savedId);
+      const version = result.data?.catalog_version_no;
       message.success(
-        options.mode === "edit"
+        version ? t("resourceVersions.catalogSaved") + " v" + version : options.mode === "edit"
           ? t("skillManagement.message.updateSuccess")
           : t("skillManagement.message.createSuccess")
       );

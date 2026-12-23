@@ -1,5 +1,18 @@
 {
   "resourceVersions": {
+    "history": "Version history",
+    "manual": "Manual save",
+    "initial": "Initial publication",
+    "catalogSaved": "Skill saved",
+    "catalog": "Catalog version",
+    "editFrom": "Edit from this version",
+    "replace": "This replaces unsaved edits. Saving changes creates a version.",
+    "editingFrom": "Editing from",
+    "loadFailed": "Could not load versions",
+    "compare": "Compare versions",
+    "compareWith": "Compare with",
+    "latest": "Latest",
+    "stale": "Skill changed. Reopen the editor before saving.",
     "entry": "Versions",
     "unbound": "Not bound",
     "rollbackTarget": "Rollback target",

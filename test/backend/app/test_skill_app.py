@@ -186,6 +186,8 @@ class MockSkillFileData(BaseModel):
     content: str
 
 class MockSkillUpdateRequest(BaseModel):
+    base_version_id: Optional[int] = None
+    expected_catalog_id: Optional[int] = None
     name: Optional[str] = None
     description: Optional[str] = None
     content: Optional[str] = None

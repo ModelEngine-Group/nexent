@@ -751,6 +751,8 @@ export const API_ENDPOINTS = {
       `${API_BASE_URL}/a2a/client/agents/${agentId}/chat`,
   },
   skills: {
+    versions: (id: number, version?: number) =>
+      `${API_BASE_URL}/skills/${id}/versions${version ? `?version_id=${version}` : ""}`,
     list: `${API_BASE_URL}/skills`,
     official: `${API_BASE_URL}/skills/official`,
     upload: `${API_BASE_URL}/skills/upload`,

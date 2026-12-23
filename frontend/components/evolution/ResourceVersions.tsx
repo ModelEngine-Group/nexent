@@ -80,6 +80,7 @@ function Picker({
     binding.versions.find((v) => v.id === key);
   const label = (v?: Release) => (v ? "v" + v.number : t("legacy"));
   const target = version(id);
+  const latest = binding.versions.find((v) => !v.disabled);
   const preview = useQuery({
     queryKey: [
       "resourcePreview",
@@ -139,6 +140,13 @@ function Picker({
             </Tag>
           </>
         )}
+        {binding.kind === "skill" &&
+          latest &&
+          latest.number > (version(binding.draft_id)?.number ?? 0) && (
+            <Tag color="blue">
+              {t("latest")} v{latest.number}
+            </Tag>
+          )}
       </Flex>
       {hasChoices &&
         (binding.versions.length ? (
@@ -157,7 +165,15 @@ function Picker({
               label: [
                 label(v),
                 v.parent && t("parent", { number: v.parent }),
-                t(v.own ? (v.evolved ? "evolved" : "own") : "external"),
+                t(
+                  v.manual
+                    ? "manual"
+                    : v.own
+                      ? v.evolved
+                        ? "evolved"
+                        : "own"
+                      : "external"
+                ),
                 v.disabled && t("disabled"),
                 v.created.slice(0, 10),
               ]

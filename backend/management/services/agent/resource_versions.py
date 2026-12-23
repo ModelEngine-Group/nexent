@@ -188,6 +188,9 @@ def publish_bindings(session, tools, skills, user, *, candidate=None, edits=None
         if not version or fingerprint(manifest) != version.digest:
             previous_no = version.version_no if version else None
             version = new_version(session, row, kind, manifest, files, user, candidate if edit else None)
+            if kind == "skill" and not previous_no and version.version_no == 1:
+                version.catalog = True
+                session.flush()
             changes.append(dict(kind=kind, binding_id=bid, previous_id=row.get(field),
                                 name=manifest["name"], previous_no=previous_no,
                                 version_id=version.id, version_no=version.version_no, digest=version.digest))
@@ -278,7 +281,7 @@ def _review(session, agent, tenant, user, kind, binding, live, request, role, gr
                             references=references.get(v.id, 0) if manager and v.agent_id == agent else None,
                             shared=v.shared, disabled=v.disabled, own=v.agent_id == agent,
                             managed=manager and v.agent_id == agent, created=v.create_time.isoformat(),
-                            evolved=v.candidate_id is not None) for v in visible
+                            manual=v.agent_id is None and v.candidate_id is None, evolved=v.candidate_id is not None) for v in visible
                    ])
     if not request:
         return summary

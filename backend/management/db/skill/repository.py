@@ -129,6 +129,15 @@ def create_or_update_skill_by_skill_info(
             ))
             require_skill_allowed(tenant_id, skill_name, skill_info_dict.get("skill_id"), session=session)
 
+        if (version_no == 0 and not allow_system and skill_info_dict.get("enabled", True)
+                and (skill_instance is None or not skill_instance.enabled)
+                and not skill_info_dict.get("uses_shared_tool_config")):
+            from infrastructure.rdb.resource_versions import latest_skill_id
+
+            pin = latest_skill_id(session, tenant_id, skill_info_dict["skill_id"])
+            if pin and not (skill_instance and skill_instance.skill_version_id):
+                skill_info_dict["skill_version_id"] = pin
+
         if skill_instance:
             for key, value in skill_info_dict.items():
                 if hasattr(skill_instance, key):
@@ -826,7 +835,7 @@ def update_skill_by_id(
                 updated_by=updated_by,
             )
 
-        session.commit()
+        session.flush()
 
         refreshed = (
             session.query(SkillInfo)

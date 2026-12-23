@@ -23,8 +23,9 @@ class ResourceVersion(TableBase):
     resource_id = Column(Integer, nullable=False)
     version_no = Column(Integer, nullable=False)
     parent_id = Column(Integer)
-    agent_id = Column(Integer, nullable=False)
-    binding_id = Column(Integer, nullable=False)
+    agent_id = Column(Integer)
+    binding_id = Column(Integer)
+    catalog = Column(Boolean, default=False, nullable=False)
     candidate_id = Column(Integer)
     digest = Column(String(64), nullable=False)
     manifest = Column(JSONB, nullable=False)
@@ -39,7 +40,7 @@ class ResourceEvent(TableBase):
 
     id = Column(Integer, primary_key=True)
     tenant_id = Column(String(100), nullable=False)
-    agent_id = Column(Integer, nullable=False)
+    agent_id = Column(Integer)
     version_id = Column(Integer, nullable=False)
     previous_id = Column(Integer)
     action = Column(String(20), nullable=False)
@@ -78,6 +79,13 @@ def checked_version(session, tenant, kind, resource_id, version_id, *, lock=Fals
     if not version or version.disabled or fingerprint(version.manifest) != version.digest:
         raise ValueError("resource_version_unavailable")
     return version
+
+
+def latest_skill_id(session, tenant, rid):
+    """Resolve a new draft binding without reusing private historical content."""
+    return session.scalar(select(ResourceVersion.id).filter_by(
+        tenant_id=tenant, resource_id=rid, kind="skill", delete_flag="N", shared=True, disabled=False,
+    ).order_by(ResourceVersion.version_no.desc()).limit(1))
 
 
 def pinned_files(tenant, row):

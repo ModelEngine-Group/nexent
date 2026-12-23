@@ -432,6 +432,14 @@ from management.services.skill import files as skill_support
 from management.services.skill import params as skill_params
 
 @pytest.fixture(autouse=True)
+def isolate_catalog_storage(monkeypatch):
+    """Keep the CRUD unit suite independent of real version storage."""
+    versions = types.ModuleType("management.services.skill.versions")
+    versions.save_catalog = lambda service, tenant, user, operation, **kwargs: operation()
+    monkeypatch.setitem(sys.modules, versions.__name__, versions)
+
+
+@pytest.fixture(autouse=True)
 def isolate_skill_yaml_writer(mocker):
     mocker.patch.object(skill_params, "params_dict_to_roundtrip_yaml_text", return_value="params: {}")
 
@@ -2606,7 +2614,7 @@ class TestSkillServiceUpdateSkillSaveSkillError:
     """Test update_skill handles save_skill error."""
 
     def test_update_skill_save_error(self, mocker):
-        """Test update_skill logs warning on save_skill error."""
+        """Never report a successful save after the package write failed."""
         mocker.patch(
             'management.services.skill.service.skill_db.get_skill_by_name',
             return_value={"skill_id": 1, "name": "existing"}
@@ -2629,9 +2637,8 @@ class TestSkillServiceUpdateSkillSaveSkillError:
             service = SkillService(tenant_id="test-tenant")
             service.skill_manager = mock_manager
 
-            result = service.update_skill("existing", {"description": "updated"}, tenant_id="test-tenant")
-
-        assert result["name"] == "existing"
+            with pytest.raises(SkillException, match="Failed to write skill files"):
+                service.update_skill("existing", {"description": "updated"}, tenant_id="test-tenant")
 
 
 class TestSkillServiceDeleteError:

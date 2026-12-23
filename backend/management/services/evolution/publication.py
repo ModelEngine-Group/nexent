@@ -220,18 +220,26 @@ def skill_copy(changes, candidate_id, user, tenant, binding=None):
     return data, {k: v for k, v in files.items() if k != "SKILL.md"}
 
 
-def _create_skill(data, files, user, tenant):
+def _create_skill(data, files, user, tenant, *, catalog_candidate=None):
     from management.services.skill.service import SkillService
 
     skill_path_segment(data["name"])
     service = SkillService(tenant_id=tenant)
-    saved = service.create_skill(data, tenant_id=tenant, user_id=user)
+    saved = service.create_skill(data, tenant_id=tenant, user_id=user, defer_version=True)
     if files:
         root = Path(service.skill_manager.resolve_skill_dir(data["name"], tenant_id=tenant))
         for relative, content in files.items():
             path = root / relative
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(content)
+    if catalog_candidate is not None:
+        from infrastructure.rdb.client import get_db_session
+        from management.services.skill.versions import record_catalog
+
+        with get_db_session() as session:
+            skill = get_skill_by_id(saved["skill_id"], tenant)
+            record_catalog(session, skill, capture_skill_files(tenant, skill["name"]), user,
+                           candidate=catalog_candidate)
     return saved["skill_id"]
 
 
@@ -329,7 +337,9 @@ async def publish(session, task, candidate, changes: list[dict], user: str, tena
     if not workbench and None in copies:
         # A new catalog entry must not inherit edit access for all creator groups.
         copies[None][0]["ingroup_permission"] = PERMISSION_PRIVATE
-    created = {key: _create_skill(data, files, user, tenant) for key, (data, files) in copies.items()}
+    created = {key: _create_skill(data, files, user, tenant,
+                                  catalog_candidate=candidate.candidate_id if workbench else None)
+               for key, (data, files) in copies.items()}
     release = {"report_evaluation_id": report_id, "components": list(dict.fromkeys(c["component"] for c in changes))}
     if created:
         release.update(skill_id=next(iter(created.values())), skill_ids=list(created.values()))

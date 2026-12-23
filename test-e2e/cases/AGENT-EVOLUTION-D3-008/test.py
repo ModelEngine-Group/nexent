@@ -149,6 +149,23 @@ def test_resource_versions(monkeypatch):
         tool.pop("inputs")
         with pytest.raises(ValueError):
             checked_version(db, "foreign", "skill", 9, target.id)
+        # One history for catalog edits and evolution. Editing an earlier release preserves its lineage.
+        from infrastructure.rdb.resource_versions import latest_skill_id
+        from management.services.skill.versions import record_catalog
+
+        original = dict(base)
+        manual = dict(base, **{"SKILL.md": base["SKILL.md"].replace(b"Fixed fee", b"Manual")})
+        skill["tenant_id"] = "t"
+        v = record_catalog(db, skill, manual, "owner", parent=target)
+        assert v.version_no == target.version_no + 1 and v.parent_id == target.id
+        assert v.agent_id is None and "config/config.yaml" not in unpack(v)
+        assert record_catalog(db, skill, manual, "owner", parent=v).id == v.id
+        assert latest_skill_id(db, "t", 9) == v.id
+        restored = record_catalog(db, skill, original, "owner", parent=target)
+        assert restored.parent_id == target.id and restored.version_no == v.version_no + 1
+        assert db.get(rv.SkillInstance, (2, 1)).skill_version_id == old
+        assert a.skill_version_id == target.id and b.skill_version_id == old
+        assert unpack(v)["SKILL.md"].endswith(b"Manual")
         request(a, "disable", target.id)
         with pytest.raises(ValueError):
             checked_version(db, "t", "skill", 9, target.id)

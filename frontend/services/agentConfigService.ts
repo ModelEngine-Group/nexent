@@ -1895,6 +1895,8 @@ export const updateSkill = async (
 export const updateSkillById = async (
   skillId: number,
   skillData: {
+    base_version_id?: number;
+    expected_catalog_id?: number;
     name?: string;
     description?: string;
     source?: string;
@@ -1910,6 +1912,8 @@ export const updateSkillById = async (
 ) => {
   try {
     const requestBody: Record<string, any> = {};
+    requestBody.base_version_id = skillData.base_version_id;
+    requestBody.expected_catalog_id = skillData.expected_catalog_id;
     if (skillData.name !== undefined) requestBody.name = skillData.name;
     if (skillData.description !== undefined)
       requestBody.description = skillData.description;

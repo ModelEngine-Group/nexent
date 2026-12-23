@@ -19,3 +19,5 @@ acceptance_bindings:
   - test_resource_versions
   AC-065:
   - test_resource_versions
+  AC-066:
+  - test_resource_versions

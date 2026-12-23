@@ -12,6 +12,7 @@ export interface Release {
   disabled: boolean;
   created: string;
   evolved: boolean;
+  manual?: boolean;
 }
 
 export interface ResourceBinding {
@@ -62,6 +63,35 @@ export async function resourceRequest<T>(
           })
         : undefined,
     }
+  );
+  return response.json();
+}
+
+export interface SkillRelease {
+  id: number;
+  number: number;
+  parent?: number;
+  catalog: boolean;
+  created: string;
+  origin: "manual" | "initial" | "evolved";
+  files: Record<string, string>;
+}
+
+export interface SkillPackage {
+  description: string;
+  content: string;
+  files: import("@/types/skill").SkillFileContent[];
+}
+
+export async function skillHistory(id: number): Promise<SkillRelease[]>;
+export async function skillHistory(
+  id: number,
+  version: number
+): Promise<SkillPackage>;
+export async function skillHistory(id: number, version?: number) {
+  const response = await fetchWithErrorHandling(
+    API_ENDPOINTS.skills.versions(id, version),
+    { headers: getAuthHeaders() }
   );
   return response.json();
 }

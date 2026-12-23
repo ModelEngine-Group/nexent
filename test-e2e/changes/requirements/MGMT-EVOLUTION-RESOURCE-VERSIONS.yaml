@@ -3,7 +3,7 @@ change:
   change_id: MGMT-EVOLUTION-RESOURCE-VERSIONS
   change_type: requirement
   requirement_id: MGMT-AGENT-EVOLUTION-V29
-  title: 工具说明主动切换，参数随智能体发布
+  title: 统一技能版本历史，工具说明主动切换，参数随智能体发布
   description: 取消独立分享动作并保护已有私有内容。预设可优化，不随工具说明预览或切换。
   feature_contract_changed: true
   affected_features:
@@ -22,7 +22,10 @@ change:
     test_selectors:
     - test/backend/services/test_evolution_publication.py
     - frontend/tests/component/resourceVersionSwitch.test.tsx
+    - test/backend/services/test_skill_versions.py
+    - frontend/tests/component/skillHistory.test.tsx
     behaviors:
     - 参数变更不派生说明版本，历史工具预设不参与预览或应用
     - 版本切换入口与整版参数对比隔离
-  notes: AC-062 到 AC-065 复用独立数据库及受控文件夹具，不需要额外外部服务。
+    - 手动创建、编辑、上传与自演进发布共用技能版本历史。变更才增版，支持对比和基于旧版编辑。新绑定固定可用新版，已有绑定需主动切换，跨智能体独立回滚。
+  notes: AC-062 到 AC-066 复用独立数据库及受控文件夹具，不需要额外外部服务。

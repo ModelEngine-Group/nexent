@@ -365,7 +365,15 @@ class SkillService(SkillArchiveOperations):
             logger.error("Error getting skill %s: %s", identifier, exc)
             raise SkillException(f"Failed to get skill: {exc}") from exc
 
-    def create_skill(
+    def create_skill(self, skill_data, tenant_id=None, user_id=None, *, defer_version=False):
+        tenant = self._require_tenant_id(tenant_id)
+        if defer_version or not user_id:
+            return self._create_skill(skill_data, tenant, user_id)
+        from management.services.skill.versions import save_catalog
+
+        return save_catalog(self, tenant, user_id, lambda: self._create_skill(skill_data, tenant, user_id))
+
+    def _create_skill(
         self,
         skill_data: Dict[str, Any],
         tenant_id: Optional[str] = None,
@@ -645,72 +653,80 @@ class SkillService(SkillArchiveOperations):
                 content, original_root, data, tenant_id, user_id, update,
             )
 
-        if update:
-            result = skill_db.update_skill(
-                name, data, tenant_id, updated_by=user_id or None
-            )
-            self._delete_local_skill_files(name, tenant_id=tenant_id)
-            data.update({"name": name, "allowed-tools": allowed_tools})
-        else:
-            data.update(
-                {"name": name, "source": source, "allowed-tools": allowed_tools}
-            )
-            if user_id:
-                data.update({"created_by": user_id, "updated_by": user_id})
-            if ingroup_permission is not None:
-                data["ingroup_permission"] = ingroup_permission
-            _apply_default_skill_permission_fields(data, user_id)
-            if source_repository_id is not None:
-                data["source_repository_id"] = source_repository_id
-                result = None
-            else:
-                result = skill_db.create_skill(data, tenant_id)
-
-        try:
-            self.skill_manager.save_skill(data, tenant_id=tenant_id)
-            if is_zip:
-                overrides = {}
-                if rewrite_name and str(parsed.get("name") or "") != name:
-                    overrides[manifest_path] = _replace_skill_frontmatter_name(text, name).encode("utf-8")
-                if config_member and existing_official_config:
-                    overrides[config_member] = yaml.safe_dump(data["config_values"], allow_unicode=True).encode("utf-8")
-                if rewrite_name or overrides:
-                    self._upload_zip_files(
-                        content,
-                        name,
-                        original_root,
-                        tenant_id=tenant_id,
-                        file_overrides=overrides or None,
-                    )
-                else:
-                    self._upload_zip_files(
-                        content, name, original_root, tenant_id=tenant_id
-                    )
-        except Exception:
-            if source_repository_id is not None:
+        def persist():
+            if update:
+                result = skill_db.update_skill(
+                    name, data, tenant_id, updated_by=user_id or None
+                )
                 self._delete_local_skill_files(name, tenant_id=tenant_id)
-            raise
-        if source_repository_id is not None:
-            from sqlalchemy import select
-            from management.db.skill.models import SkillRepository
-            from management.db.skill.catalog import increment_skill_repository_downloads
+                data.update({"name": name, "allowed-tools": allowed_tools})
+            else:
+                data.update(
+                    {"name": name, "source": source, "allowed-tools": allowed_tools}
+                )
+                if user_id:
+                    data.update({"created_by": user_id, "updated_by": user_id})
+                if ingroup_permission is not None:
+                    data["ingroup_permission"] = ingroup_permission
+                _apply_default_skill_permission_fields(data, user_id)
+                if source_repository_id is not None:
+                    data["source_repository_id"] = source_repository_id
+                    result = None
+                else:
+                    result = skill_db.create_skill(data, tenant_id)
 
             try:
-                with repository_unit_of_work() as session:
-                    listing = session.scalar(select(SkillRepository).where(
-                        SkillRepository.skill_repository_id == source_repository_id,
-                        SkillRepository.publisher_tenant_id == tenant_id,
-                        SkillRepository.status == "shared", SkillRepository.delete_flag != "Y",
-                    ).with_for_update())
-                    if listing is None:
-                        raise SkillException("Repository listing is no longer available")
-                    result = skill_db.create_skill(data, tenant_id)
-                    if increment_skill_repository_downloads(repository_id=source_repository_id, user_id=user_id) != 1:
-                        raise SkillException("Could not record repository installation")
+                self.skill_manager.save_skill(data, tenant_id=tenant_id)
+                if is_zip:
+                    overrides = {}
+                    if rewrite_name and str(parsed.get("name") or "") != name:
+                        overrides[manifest_path] = _replace_skill_frontmatter_name(text, name).encode("utf-8")
+                    if config_member and existing_official_config:
+                        overrides[config_member] = yaml.safe_dump(data["config_values"], allow_unicode=True).encode("utf-8")
+                    if rewrite_name or overrides:
+                        self._upload_zip_files(
+                            content,
+                            name,
+                            original_root,
+                            tenant_id=tenant_id,
+                            file_overrides=overrides or None,
+                        )
+                    else:
+                        self._upload_zip_files(
+                            content, name, original_root, tenant_id=tenant_id
+                        )
             except Exception:
-                self._delete_local_skill_files(name, tenant_id=tenant_id)
+                if source_repository_id is not None:
+                    self._delete_local_skill_files(name, tenant_id=tenant_id)
                 raise
-        return self._enrich_configs_from_yaml(result)
+            if source_repository_id is not None:
+                from sqlalchemy import select
+                from management.db.skill.models import SkillRepository
+                from management.db.skill.catalog import increment_skill_repository_downloads
+
+                try:
+                    with repository_unit_of_work() as session:
+                        listing = session.scalar(select(SkillRepository).where(
+                            SkillRepository.skill_repository_id == source_repository_id,
+                            SkillRepository.publisher_tenant_id == tenant_id,
+                            SkillRepository.status == "shared", SkillRepository.delete_flag != "Y",
+                        ).with_for_update())
+                        if listing is None:
+                            raise SkillException("Repository listing is no longer available")
+                        result = skill_db.create_skill(data, tenant_id)
+                        if increment_skill_repository_downloads(repository_id=source_repository_id, user_id=user_id) != 1:
+                            raise SkillException("Could not record repository installation")
+                except Exception:
+                    self._delete_local_skill_files(name, tenant_id=tenant_id)
+                    raise
+            return self._enrich_configs_from_yaml(result)
+
+        if not user_id or not tenant_id:
+            return persist()
+        from management.services.skill.versions import save_catalog
+
+        existing = skill_db.get_skill_by_name(name, tenant_id) if update else None
+        return save_catalog(self, tenant_id, user_id, persist, existing=existing)
 
     def _save_official_archive(
         self, content, root, data, tenant_id, user_id, update,
@@ -825,37 +841,49 @@ class SkillService(SkillArchiveOperations):
             local_dir = self._resolve_local_skills_dir_for_overlay() if by_id else None
             if by_id and local_dir and "name" in skill_data:
                 _resolve_local_skill_path(local_dir, str(skill_data["name"] or ""))
-            persist = skill_db.update_skill_by_id if by_id else skill_db.update_skill
-            result = persist(
-                identifier, skill_data, tenant_id, updated_by=user_id or None
-            )
-            if not by_id:
-                local_dir = self._local_skills_dir(tenant_id)
-            if not local_dir:
-                return self._enrich_configs_from_yaml(result)
-
-            local_name = identifier
-            if by_id:
-                id_name = f"skill_{int(existing['skill_id'])}"
-                id_path = _resolve_local_skill_path(local_dir, id_name)
-                local_name = (
-                    id_name
-                    if os.path.isdir(id_path)
-                    else str(result.get("name") or existing.get("name") or "")
+            def save():
+                nonlocal local_dir
+                persist = skill_db.update_skill_by_id if by_id else skill_db.update_skill
+                result = persist(
+                    identifier, skill_data, tenant_id, updated_by=user_id or None
                 )
-                if not local_name:
+                if not by_id:
+                    local_dir = self._local_skills_dir(tenant_id)
+                if not local_dir:
                     return self._enrich_configs_from_yaml(result)
 
-            self._sync_updated_skill_files(
-                local_name,
-                local_dir,
-                skill_data,
-                existing,
-                tenant_id,
-                previous_name=str(existing.get("name") or "") if by_id else identifier,
-                rename=by_id and local_name != f"skill_{identifier}",
-            )
-            return self._enrich_configs_from_yaml(result)
+                local_name = identifier
+                if by_id:
+                    id_name = f"skill_{int(existing['skill_id'])}"
+                    id_path = _resolve_local_skill_path(local_dir, id_name)
+                    local_name = (
+                        id_name
+                        if os.path.isdir(id_path)
+                        else str(result.get("name") or existing.get("name") or "")
+                    )
+                    if not local_name:
+                        return self._enrich_configs_from_yaml(result)
+
+                if set(skill_data).issubset({"group_ids", "ingroup_permission"}):
+                    return self._enrich_configs_from_yaml(result)
+                self._sync_updated_skill_files(
+                    local_name,
+                    local_dir,
+                    skill_data,
+                    existing,
+                    tenant_id,
+                    previous_name=str(existing.get("name") or "") if by_id else identifier,
+                    rename=by_id and local_name != f"skill_{identifier}",
+                )
+                return self._enrich_configs_from_yaml(result)
+
+            if not user_id or not {"name", "description", "content", "files", "deleted_files",
+                                   "config_schemas", "tool_ids"}.intersection(skill_data):
+                return save()
+            from management.services.skill.versions import save_catalog
+
+            skill_data = dict(skill_data)
+            return save_catalog(self, tenant_id, user_id, save, existing=existing, patch=skill_data)
         except (ForbiddenError, SkillException):
             raise
         except Exception as exc:
@@ -873,7 +901,7 @@ class SkillService(SkillArchiveOperations):
         previous_name,
         rename,
     ):
-        """Keep the existing best-effort local mirror after a database update."""
+        """Write the package before its immutable snapshot is captured."""
         if "config_values" in data:
             try:
                 if data["config_values"] is None:
@@ -909,9 +937,7 @@ class SkillService(SkillArchiveOperations):
             if rename and old_name and old_name != local_name:
                 self.skill_manager.delete_skill(old_name, tenant_id=tenant_id)
         except Exception as exc:
-            logger.warning(
-                "Local SKILL.md sync failed after DB update for %s: %s", local_name, exc
-            )
+            raise SkillException("Failed to write skill files") from exc
 
     def delete_skill(
         self,
