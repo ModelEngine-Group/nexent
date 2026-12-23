@@ -42,6 +42,8 @@ def _matches(row, query):
     if kind == "term":
         return row.get(field) == value
     assert kind == "terms"
+    if isinstance(row.get(field), list):
+        return any(entry in value for entry in row[field])
     return row.get(field) in value
 
 
@@ -60,8 +62,9 @@ class FactSearch:
     def search(self, *, query, aggregations, **kwargs):
         rows = [row for row in self.rows if _matches(row, query)]
         if "days" in aggregations:
-            days = sorted({_day_key(row["statistic_date"]) for row in rows})
-            values = {"days": {"buckets": [{"key": day} for day in days]}}
+            counts = Counter(_day_key(row["statistic_date"]) for row in rows)
+            days = range(min(counts), max(counts) + 1, 86_400_000) if counts else ()
+            values = {"days": {"buckets": [{"key": day, "doc_count": counts[day]} for day in days]}}
         else:
             sources = aggregations["samples"]["composite"]["sources"]
             dimensions = {name: list(spec.values())[0]["field"]
@@ -86,7 +89,7 @@ def client(monkeypatch):
                 "mcp_server_id": 1, "tool_name": "tool", "outcome": "succeeded", "ended_at": "present"}
         for day, duration, ttft, overrides in [
             ("2026-12-01", 0, 1, {}),
-            ("2026-12-01", 10, 2, {}),
+            ("2026-12-01", 10, 2, {"initiator_group_ids": [3, 5], "tool_name": "lookup"}),
             ("2026-12-03", 100, 3, {}),
             ("2026-12-03", 900, 4, {"outcome": "cancelled", "ended_at": None}),
             ("2026-12-01", 900, 800, {"tenant_id": "b"}),
@@ -157,3 +160,20 @@ def test_model_list_percentiles_are_opt_in_and_page_scoped(client, monkeypatch):
     assert http.get(url, params={**params, "latency_metric": "agent_duration"}).status_code == 422
     assert http.get(url, params={**params, "tenant_id": "b"}).status_code == 403
     assert facts.reads == 2
+    filtered = http.get(url, params={**params, "group_ids": [5]})
+    assert filtered.json()["data"]["items"][0]["latency_percentiles"] == {
+        "sample_count": 1, "p50_ms": 10, "p95_ms": 10, "p99_ms": 10,
+    }
+
+
+def test_mcp_service_percentiles_only_include_selected_tool(client, monkeypatch):
+    http, _ = client
+    monkeypatch.setattr(monitoring_api, "_read_tools", lambda *args, **kwargs: ([], [], [], {}))
+    monkeypatch.setattr(monitoring_api, "_server_items", lambda *args: [{"tenant_id": "a", "mcp_server_id": 1}])
+    response = http.get("/api/ops/v1/monitoring/mcp-tools", params={
+        **DATES, "tool_name": "lookup", "latency_metric": "mcp_duration",
+    })
+    assert response.status_code == 200
+    assert response.json()["data"]["items"][0]["latency_percentiles"] == {
+        "sample_count": 1, "p50_ms": 10, "p95_ms": 10, "p99_ms": 10,
+    }

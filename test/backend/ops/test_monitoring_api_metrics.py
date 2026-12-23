@@ -147,14 +147,14 @@ def test_agent_list_queries_only_the_visible_page_and_survives_search_failure(cl
     read = mocker.patch.object(monitoring, "read_page_latency", return_value=[
         {**items[1], "latency_percentiles": SAMPLE},
     ])
-    filters = {**PARAMS, "page_size": 1, "latency_metric": "agent_ttft"}
+    filters = {**PARAMS, "page_size": 1, "latency_metric": "agent_ttft", "group_ids": [3, 5]}
     result = client.get(PREFIX + "/agents", params=filters)
     assert result.json()["data"] == {
         "items": [{**items[1], "latency_percentiles": SAMPLE}], "total": 2, "current_agent_count": 2,
     }
     read.assert_called_once_with(
         client.app.state.monitoring, metric="agent_ttft", tenant="tenant", start=DAY, end=DAY,
-        rows=[items[1]], resource_group=None,
+        rows=[items[1]], resource_group=None, groups=[3, 5],
     )
     read.side_effect = TimeoutError
     failed = client.get(PREFIX + "/agents", params=filters)

@@ -48,9 +48,12 @@ def summarize_latency(frequencies: Counter[int]) -> dict:
     return result
 
 
-def _sample_query(query, metric, *, tenant, resource_group, agent_id, model_id, server_id, server_type, tool_name):
+def _sample_query(query, metric, *, tenant, resource_group, agent_id, model_id, server_id, server_type, tool_name,
+                  groups=(), model_type=None):
     kind, field = METRICS[metric]
     criteria = [{"exists": {"field": field}}]
+    if kind in {"agent", "model"} and groups:
+        criteria.append({"terms": {"initiator_group_ids": groups}})
     if metric == "agent_duration":
         criteria.append({"exists": {"field": "ended_at"}})
     elif metric in {"model_duration", "mcp_duration"}:
@@ -62,10 +65,13 @@ def _sample_query(query, metric, *, tenant, resource_group, agent_id, model_id, 
         allowed = group_scope_ids(tenant, "agent", resource_group)
         if allowed is not None:
             criteria.append({"terms": {"agent_id": sorted(allowed)}} if allowed else {"match_none": {}})
-    elif kind == "model" and model_id is not None:
-        criteria.append({"term": {"model_id": model_id}})
+    elif kind == "model":
+        if model_id is not None:
+            criteria.append({"term": {"model_id": model_id}})
+        if model_type is not None:
+            criteria.append({"term": {"model_type": model_type}})
     elif kind == "mcp_tool":
-        criteria.extend(mcp_fact_constraints(tenant, [], server_id, server_type, tool_name, resource_group))
+        criteria.extend(mcp_fact_constraints(tenant, groups or [], server_id, server_type, tool_name, resource_group))
     return {"bool": {"filter": [query, *criteria]}}
 
 
@@ -126,7 +132,7 @@ def read_latency_percentiles(
     with snapshot(service.es, _fact_indices(start, end), missing_ok=True) as point:
         if point is not None:
             result = point.aggregate(query, {"days": {"date_histogram": STATISTIC_DAY}}, _query_timeout(deadline))
-            observed = {_day(bucket["key"]) for bucket in result["days"]["buckets"]}
+            observed = {_day(bucket["key"]) for bucket in result["days"]["buckets"] if bucket["doc_count"] > 0}
             if observed:
                 dimensions = [{"day": {"date_histogram": STATISTIC_DAY}}]
                 buckets = _latency_buckets(point, samples, field, dimensions, deadline)
@@ -168,7 +174,8 @@ def _page_resource_query(rows, kind, resource_field):
     return {"bool": {"should": alternatives, "minimum_should_match": 1}} if alternatives else {"match_none": {}}
 
 
-def read_page_latency(service, *, metric: LatencyMetric, tenant, start, end, rows, resource_group=None):
+def read_page_latency(service, *, metric: LatencyMetric, tenant, start, end, rows, resource_group=None,
+                      groups=(), model_type=None, server_id=None, server_type=None, tool_name=None):
     """Attach exact interval percentiles to the already-authorized page of resource rows."""
     kind, field = METRICS[metric]
     resource_field = RESOURCE_FIELDS[kind]
@@ -176,7 +183,8 @@ def read_page_latency(service, *, metric: LatencyMetric, tenant, start, end, row
     query["bool"]["filter"].append(_page_resource_query(rows, kind, resource_field))
     samples = _sample_query(
         query, metric, tenant=tenant, resource_group=resource_group, agent_id=None,
-        model_id=None, server_id=None, server_type=None, tool_name=None,
+        model_id=None, groups=groups, model_type=model_type, server_id=server_id, server_type=server_type,
+        tool_name=tool_name,
     )
     resource_terms = {"field": resource_field, "missing_bucket": kind == "mcp_tool"}
     dimensions = [{"tenant": {"terms": {"field": "tenant_id"}}}, {"resource": {"terms": resource_terms}}]

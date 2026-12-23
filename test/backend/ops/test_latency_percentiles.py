@@ -32,7 +32,8 @@ def test_daily_and_range_merge_composite_pages(mocker):
     before, after = bucket(1, 0, 3), bucket(3, 100, 1)
     point = mocker.Mock()
     point.aggregate.side_effect = [
-        {"days": {"buckets": [{"key": day_key(1)}, {"key": day_key(2)}, {"key": day_key(3)}]}},
+        {"days": {"buckets": [{"key": day_key(1), "doc_count": 3}, {"key": day_key(2), "doc_count": 0},
+                              {"key": day_key(3), "doc_count": 1}, {"key": day_key(4), "doc_count": 1}]}},
         {"samples": {"buckets": [before], "after_key": before["key"]}},
         {"samples": {"buckets": [after]}},
     ]
@@ -43,7 +44,8 @@ def test_daily_and_range_merge_composite_pages(mocker):
     )
     assert data["summary"] == {"sample_count": 4, "p50_ms": 0, "p95_ms": 85, "p99_ms": 97}
     assert [day["p50_ms"] for day in data["days"]] == [0, None, 100, None]
-    assert [day["has_facts"] for day in data["days"]] == [True, True, True, False]
+    assert [day["has_facts"] for day in data["days"]] == [True, False, True, True]
+    assert [day["sample_count"] for day in data["days"]] == [3, 0, 1, 0]
     args = point.aggregate.call_args.args
     assert args[1]["samples"]["composite"]["after"] == before["key"]
     assert {"term": {"model_id": 7}} in args[0]["bool"]["filter"]
@@ -132,7 +134,7 @@ def test_agent_latency_matches_metric_specific_sample_and_group_scope(mocker, me
     key = int(datetime(2026, 12, 1, tzinfo=timezone.utc).timestamp() * 1000)
     point = mocker.Mock()
     point.aggregate.side_effect = [
-        {"days": {"buckets": [{"key": key}]}},
+        {"days": {"buckets": [{"key": key, "doc_count": 1}]}},
         {"samples": {"buckets": [{"key": {"day": key, "latency": 4}, "doc_count": 1}] if allowed != set() else []}},
     ]
     mocker.patch.object(latency, "snapshot", return_value=nullcontext(point))
@@ -185,7 +187,7 @@ def test_mcp_latency_uses_registered_group_tool_and_server_scope(mocker):
                                     return_value=[{"mcp_server_id": 9}])
     point = mocker.Mock()
     point.aggregate.side_effect = [
-        {"days": {"buckets": [{"key": key}]}},
+        {"days": {"buckets": [{"key": key, "doc_count": 2}]}},
         {"samples": {"buckets": [{"key": {"day": key, "latency": 12}, "doc_count": 2}]}},
     ]
     mocker.patch.object(latency, "snapshot", return_value=nullcontext(point))

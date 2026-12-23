@@ -283,7 +283,7 @@ def _items(rows, catalog, status, metric, search="", descending=True):
     return sorted(present, key=lambda item: metric_value(item, metric), reverse=descending) + missing
 
 
-def _latency_page(request, scope, tenant, items, metric):
+def _latency_page(request, scope, tenant, items, metric, **resource_filters):
     if metric is None or not items:
         return items
     resource_group = _resource_group(scope, tenant)
@@ -291,6 +291,7 @@ def _latency_page(request, scope, tenant, items, metric):
         return read_page_latency(
             request.app.state.monitoring, metric=metric, tenant=tenant,
             start=scope.start_date, end=scope.end_date, rows=items, resource_group=resource_group,
+            groups=scope.group_ids, **resource_filters,
         )
     except Exception as error:
         logger.warning("Resource latency percentile query failed error=%s", type(error).__name__)
@@ -306,7 +307,8 @@ def models(request: Request, scope: Annotated[Selection, Depends(selection)],
     rows, catalog, _, status = _read(request, scope, tenant)
     items = _items(rows, catalog, status, sort_by, search, descending)
     start = (page - 1) * page_size
-    results = _latency_page(request, scope, tenant, items[start:start + page_size], latency_metric)
+    results = _latency_page(request, scope, tenant, items[start:start + page_size], latency_metric,
+                           model_type=scope.model_type)
     return {"data": {"items": results, "total": len(items)}, **status}
 
 
@@ -854,7 +856,8 @@ def mcp_tools(request: Request, scope: Annotated[ToolSelection, Depends(tool_sel
     start = (page - 1) * page_size
     results = items[start:start + page_size]
     if dimension == "services":
-        results = _latency_page(request, scope, tenant, results, latency_metric)
+        results = _latency_page(request, scope, tenant, results, latency_metric, server_id=scope.server_id,
+                               server_type=scope.server_type, tool_name=scope.tool_name)
     return {"data": {"items": results, "total": len(items)}, **status}
 
 
