@@ -327,5 +327,42 @@ def test_dreaming_scheduler_replaces_config_without_restart(monkeypatch):
     assert inner.config.max_concurrency == 3
     assert inner.config.lease_seconds == 66.0
 
+    unchanged = inner.config
+    listeners["callback"](changed, changed)
+    assert inner.config is unchanged
+
+    scheduler._unsubscribe_configuration()
+    unsubscribe.assert_called_once()
+
+
+def test_dreaming_scheduler_logs_when_first_configuration_snapshot_is_not_loaded(
+    monkeypatch,
+):
+    from management.services.memory.dreaming import scheduler as scheduler_module
+    from infrastructure.system_configuration import runtime as runtime_module
+
+    scheduler = scheduler_module.DreamingScheduler()
+    unsubscribe = MagicMock()
+    monkeypatch.setattr(
+        runtime_module, "add_configuration_listener", MagicMock(return_value=unsubscribe)
+    )
+    monkeypatch.setattr(
+        runtime_module,
+        "get_config_snapshot",
+        MagicMock(side_effect=runtime_module.ConfigurationNotReadyError("not ready")),
+    )
+    warnings = []
+    monkeypatch.setattr(
+        scheduler_module.logger,
+        "warning",
+        lambda message, *args: warnings.append(message % args),
+    )
+
+    scheduler._subscribe_configuration()
+
+    assert warnings == [
+        "Dreaming scheduler started before the first configuration snapshot was loaded"
+    ]
+    assert scheduler._configuration_subscription.is_subscribed is True
     scheduler._unsubscribe_configuration()
     unsubscribe.assert_called_once()

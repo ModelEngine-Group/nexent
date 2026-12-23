@@ -141,6 +141,44 @@ async def test_renewal_keeps_lease_duration_used_for_database_renewal(monkeypatc
 
 
 @pytest.mark.asyncio
+async def test_renewal_retries_after_a_transient_database_error(monkeypatch):
+    store = MemoryLeaseStore([])
+    scheduler = LeaseScheduler(
+        store,
+        lambda job, lease: asyncio.Event().wait(),
+        _config(lease_seconds=0.3),
+        owner_id="scheduler-a",
+    )
+    attempts = []
+    sleeps = []
+
+    async def renew(job_id, owner_id, lease_seconds):
+        attempts.append(lease_seconds)
+        if len(attempts) == 1:
+            raise RuntimeError("database unavailable")
+        return True
+
+    async def fake_sleep(delay):
+        sleeps.append(delay)
+        if len(sleeps) == 3:
+            raise asyncio.CancelledError
+
+    store.renew = renew
+    monkeypatch.setattr(asyncio, "sleep", fake_sleep)
+
+    execution = asyncio.create_task(asyncio.Event().wait())
+    lease = ExecutionLease(job_id=1, owner_id="scheduler-a")
+    with pytest.raises(asyncio.CancelledError):
+        await scheduler._renew_lease(ClaimedJob(1, {}), lease, execution, 0.3)
+    execution.cancel()
+    await asyncio.gather(execution, return_exceptions=True)
+
+    assert attempts == [0.3, 0.3]
+    # A failed renewal retries after min(1.0, lease / 6) before the deadline.
+    assert sleeps == pytest.approx([0.1, 0.05, 0.1])
+
+
+@pytest.mark.asyncio
 async def test_claim_lease_duration_sets_the_first_renewal_interval(monkeypatch):
     store = MemoryLeaseStore([ClaimedJob(1, {"id": 1})])
     scheduler = LeaseScheduler(

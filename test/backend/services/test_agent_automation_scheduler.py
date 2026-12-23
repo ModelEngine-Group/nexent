@@ -1,4 +1,5 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+import asyncio
 import importlib
 import sys
 import types
@@ -355,8 +356,66 @@ def test_scheduler_replaces_config_without_stopping_or_restarting(monkeypatch):
     assert inner.config.lease_seconds == 90
     assert inner.config.shutdown_grace_seconds == 20
 
+    unchanged = inner.config
+    listeners["callback"](changed, changed)
+    assert inner.config is unchanged
+
     service._unsubscribe_configuration()
     unsubscribe.assert_called_once()
+
+
+def test_scheduler_logs_when_first_configuration_snapshot_is_not_loaded(monkeypatch):
+    scheduler_module = _load_scheduler_with_runner_stub(monkeypatch)
+    service = scheduler_module.AgentAutomationScheduler()
+    from infrastructure.system_configuration import runtime as runtime_module
+
+    unsubscribe = Mock()
+    monkeypatch.setattr(
+        runtime_module, "add_configuration_listener", Mock(return_value=unsubscribe)
+    )
+    monkeypatch.setattr(
+        runtime_module,
+        "get_config_snapshot",
+        Mock(side_effect=runtime_module.ConfigurationNotReadyError("not ready")),
+    )
+    warnings = []
+    monkeypatch.setattr(
+        scheduler_module.logger,
+        "warning",
+        lambda message, *args: warnings.append(message % args),
+    )
+
+    service._subscribe_configuration()
+
+    assert warnings == [
+        "Automation scheduler started before the first configuration snapshot was loaded"
+    ]
+    assert service._configuration_subscription.is_subscribed is True
+    service._unsubscribe_configuration()
+    unsubscribe.assert_called_once()
+
+
+@pytest.mark.asyncio
+async def test_recovery_loop_sleeps_with_the_hot_reloaded_poll_interval(monkeypatch):
+    scheduler_module = _load_scheduler_with_runner_stub(monkeypatch)
+    service = scheduler_module.AgentAutomationScheduler()
+    service._scheduler = types.SimpleNamespace(
+        config=types.SimpleNamespace(poll_interval_seconds=2.5)
+    )
+    reconcile = AsyncMock(side_effect=RuntimeError("offline"))
+    service._store = types.SimpleNamespace(reconcile_pending_projection=reconcile)
+    sleeps = []
+
+    async def stop_after_sleep(delay):
+        sleeps.append(delay)
+        raise asyncio.CancelledError
+
+    monkeypatch.setattr(scheduler_module.asyncio, "sleep", stop_after_sleep)
+    with pytest.raises(asyncio.CancelledError):
+        await service._recover_projections()
+
+    assert sleeps == [2.5]
+    reconcile.assert_awaited_once()
 
 
 @pytest.mark.asyncio
