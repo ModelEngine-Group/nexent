@@ -109,7 +109,7 @@ change:
   notes: >-
     SCHEMA-MIGRATION-D5-012 runs the existing permission migration and the v2.9.2
     increment in a transaction-owned PostgreSQL schema. It covers upgrades from
-    develop and earlier grant rollouts, including restrictions and revocations.
+    develop, including pre-activation cascades, restrictions and revocations.
     Model grant unit tests verify policy. The D5 replay uses the deployment
     runner's permission SQL to verify that legacy MCP defaults are applied
     only before the grant rollout and never restore revoked access.

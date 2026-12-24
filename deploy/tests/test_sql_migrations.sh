@@ -171,6 +171,8 @@ assert_file_contains "$PLAN_FILE" "WHERE p.resource_type = 'model'" \
   "only model defaults may be inserted by the legacy bundle"
 assert_file_contains "$PLAN_FILE" "WHERE migration_id = '__once_tenant_resource_grants_v1'" \
   "a renamed release bundle should protect private MCPs on replay"
+assert_file_contains "$PLAN_FILE" "OR migration_id = 'v2.9.1_023_permission_evolution.sql'" \
+  "a cascade from develop must not regenerate model defaults before activation"
 assert_file_contains "$PLAN_FILE" "status text NOT NULL DEFAULT 'applied'" "plan should create extended migration table status"
 assert_file_contains "$PLAN_FILE" "app_version text" "plan should create app_version field"
 assert_file_contains "$PLAN_FILE" "source_file text" "plan should create source_file field"

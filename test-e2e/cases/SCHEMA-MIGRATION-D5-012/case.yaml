@@ -19,10 +19,10 @@ case:
     action: Run a fresh upgrade and a delayed upgrade after changing all five legacy resource types. Include editable agent snapshots with read-only, private or missing drafts, NULL, empty and private MCP groups, duplicate, missing, foreign and deleted group references.
     expected: Only the agent draft determines group access. Historical snapshots cannot restore editing or sharing. Only valid direct grants and non-private MCPs with NULL groups receive access. Stale grants and erroneous public defaults are soft-deleted with audit values.
   - order: 2
-    action: Make a group-shared MCP private, then replay the permission migration and the increment twice. Include an old public MCP and an explicitly shared MCP.
+    action: Restrict a public MCP to one group before upgrading, then explicitly share it after activation. Make another group-shared MCP private. Replay the permission migration and the increment twice, updating the ledger after each file.
     expected: Private MCPs remain private. Explicit grants made after activation and later revocations survive replays without duplicates.
   - order: 3
-    action: Upgrade from develop and from earlier grant rollouts with restricted, revoked, new and deleted models. Include legacy empty-tenant defaults and a genuine global model. Revoke transferred and backfilled grants, then replay the increment with regenerated defaults.
+    action: Upgrade from develop with restricted, revoked, new and deleted models. Exercise an unknown checksum and a cascade before activation. Revoke transferred, backfilled and global model grants and replay the migrations.
     expected: Only the new active model receives a default. The restricted grant keeps its group and both revocations survive. The cleanup removes empty-tenant defaults for tenant models and preserves the genuine global model. An earlier default transfers to the owning tenant only once.
   expected_results:
   - The resulting grants exactly match the expected migrated records and legacy columns remain available.

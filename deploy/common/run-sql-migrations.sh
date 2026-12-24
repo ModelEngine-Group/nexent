@@ -266,11 +266,13 @@ LEGACY_MCP_DEFAULT="FROM normalized WHERE resource_type = 'mcp' AND groups = ''"
 
 render_permission_migration() {
   # The old INSERT loses the distinction between NULL and empty MCP groups.
-  # Leave the five legacy resource types to the one-time reconciliation.
+  # Only seed models on a fresh installation. A cascade on develop can
+  # replay the recorded permission migration before the new marker exists.
   local guard="WHERE p.resource_type = 'model'
       AND NOT EXISTS (
           SELECT 1 FROM \"$MIGRATION_SCHEMA\".\"$MIGRATION_TABLE_NAME\"
           WHERE migration_id = '__once_tenant_resource_grants_v1'
+             OR migration_id = 'v2.9.1_023_permission_evolution.sql'
       )
       AND NOT EXISTS ("
   awk -v predicate="$LEGACY_MCP_DEFAULT" -v guard="$guard" '
