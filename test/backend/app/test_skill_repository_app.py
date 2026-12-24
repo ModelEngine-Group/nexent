@@ -116,33 +116,6 @@ def test_list_skill_repository_listings_api_passes_filters(mocker, mock_auth_hea
     )
 
 
-def test_list_skill_repository_listings_api_passes_tag_filter(mocker, mock_auth_header):
-    mocker.patch(
-        "management.api.skill.repository.get_current_user_id",
-        return_value=("user-1", "tenant-1"),
-    )
-    mock_list = mocker.patch(
-        "management.api.skill.repository.list_skill_repository_listings_impl",
-        return_value={"items": [], "pagination": {"total": 0}},
-    )
-
-    response = client.get("/repository/skill?tag=operations", headers=mock_auth_header)
-
-    assert response.status_code == 200
-    mock_list.assert_called_once_with(
-        "tenant-1",
-        user_id="user-1",
-        status=None,
-        skill_id=None,
-        category_id=None,
-        page=1,
-        page_size=10,
-        search=None,
-        sort_by_update_time=False,
-        tag="operations",
-    )
-
-
 def test_list_skill_repository_listings_api_passes_tag_predicates(
     mocker, mock_auth_header
 ):

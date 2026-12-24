@@ -262,28 +262,6 @@ def test_get_mcp_records_by_tenant_success(monkeypatch, mock_session):
     assert result[0]["mcp_name"] == "test_mcp"
 
 
-def test_get_mcp_records_by_tenant_with_tag(monkeypatch, mock_session):
-    session, query = mock_session
-    mock_mcp = MockMcpRecord()
-
-    mock_order_by = MagicMock()
-    mock_order_by.all.return_value = [mock_mcp]
-    mock_filter2 = MagicMock()
-    mock_filter2.order_by.return_value = mock_order_by
-    mock_filter = MagicMock()
-    mock_filter.filter.return_value = mock_filter2
-    query.filter.return_value = mock_filter
-
-    mock_ctx = MagicMock()
-    mock_ctx.__enter__.return_value = session
-    mock_ctx.__exit__.return_value = None
-    monkeypatch.setattr("management.db.mcp.remote.get_db_session", lambda: mock_ctx)
-    monkeypatch.setattr("management.db.mcp.remote.as_dict", lambda obj: obj.__dict__)
-
-    result = get_mcp_records_by_tenant("tenant1", tag="test-tag")
-    assert len(result) == 1
-
-
 # ============================================================================
 # get_mcp_records_by_container_port (NEW)
 # ============================================================================

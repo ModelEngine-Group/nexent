@@ -52,7 +52,7 @@ def test_repository_filters_keep_skill_ids_scoped_to_publisher(listing, has_matc
 
     repo_db._apply_skill_repository_filters(
         query, publisher_tenant_id=None, status="shared", skill_id=None,
-        skill_ids=[8, 9], publisher_skill_ids=scopes, category_id=2, search=None, tag="  tools  ",
+        skill_ids=[8, 9], publisher_skill_ids=scopes, category_id=2, search=None,
     )
 
     scoped_filter = or_(
@@ -61,7 +61,7 @@ def test_repository_filters_keep_skill_ids_scoped_to_publisher(listing, has_matc
     ) if has_matches else false()
     expected = [
         listing.delete_flag != "Y", listing.status == "shared", listing.skill_id.in_([8, 9]),
-        scoped_filter, listing.category_id == 2, listing.tags.any("tools"),
+        scoped_filter, listing.category_id == 2,
     ]
     actual = [call.args[0] for call in query.filter.call_args_list]
     assert len(actual) == len(expected)

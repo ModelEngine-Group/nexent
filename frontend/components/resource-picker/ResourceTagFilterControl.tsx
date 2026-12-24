@@ -4,7 +4,7 @@
 
 import { Alert, Button, Spin } from "antd";
 import { useTranslation } from "react-i18next";
-import TagFilterPopover from "@/components/tag/TagFilterPopover";
+import GroupedTagFilter from "@/components/tag/GroupedTagFilter";
 import type { useResourceTagFilter } from "@/hooks/useResourceTagFilter";
 
 type ResourceTagFilterState = ReturnType<typeof useResourceTagFilter>;
@@ -29,7 +29,9 @@ export function ResourceTagFilterControl({
   return (
     <div className="shrink-0">
       <div className="flex items-center gap-2">
-        <TagFilterPopover
+        <GroupedTagFilter
+          title={t("resourceCenter.tags")}
+          label={t("repository.groupedTagFilter.button")}
           definitions={filter.definitions}
           value={filter.predicates}
           onChange={(value) => {

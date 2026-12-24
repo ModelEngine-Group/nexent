@@ -29,6 +29,7 @@ export function useRepositoryTagPredicates(): [
             Number.isSafeInteger(item.definition_id) &&
             item.definition_id > 0 &&
             Array.isArray(item.value_ids) &&
+            item.value_ids.length > 0 &&
             item.value_ids.every(
               (id: unknown) =>
                 typeof id === "number" && Number.isSafeInteger(id) && id > 0

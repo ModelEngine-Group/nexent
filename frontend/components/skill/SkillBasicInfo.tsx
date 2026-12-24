@@ -4,7 +4,7 @@ import { Form, Input } from "antd";
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import type { TagDefinition } from "@/types/tagManagement";
-import SkillTagPicker from "./SkillTagPicker";
+import TagPicker from "@/components/tag/TagPicker";
 
 export const skillInfoLayout = {
   layout: "horizontal",
@@ -75,7 +75,7 @@ export default function SkillBasicInfo({
         />
       </Form.Item>
       <Form.Item name="tag_value_ids" label={t("skillManagement.form.tags")}>
-        <SkillTagPicker definitions={definitions} loading={loading} />
+        <TagPicker definitions={definitions} loading={loading} />
       </Form.Item>
       {children}
     </div>

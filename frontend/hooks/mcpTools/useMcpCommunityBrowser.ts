@@ -4,18 +4,13 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
+import { useRepositoryTagPredicates } from "@/hooks/useRepositoryTagPredicates";
+import type { TagResourcePredicate } from "@/types/tagManagement";
 import { useRepositoryPresentation } from "@/hooks/useRepositoryPresentation";
 import { useRepositoryQueryState } from "@/hooks/useRepositoryQueryState";
 import { REPOSITORY_DEPLOYMENT_FILTERS } from "@/const/resourceRepository";
-import {
-  fetchCommunityMcpCards,
-  fetchCommunityMcpTagStats,
-} from "@/services/mcpToolsService";
-import type {
-  CommunityMcpCard,
-  McpTagStat,
-  McpTransportFilter,
-} from "@/types/mcpTools";
+import { fetchCommunityMcpCards } from "@/services/mcpToolsService";
+import type { CommunityMcpCard, McpTransportFilter } from "@/types/mcpTools";
 import { FILTER_ALL, McpTransportType } from "@/const/mcpTools";
 import { MCP_SEARCH_DEBOUNCE_MS, MCP_TOOLS_QUERY_KEYS } from "@/const/mcpTools";
 
@@ -24,17 +19,17 @@ export type CommunityTransportFilter = McpTransportFilter;
 interface CommunityFilters {
   search: string;
   transport: McpTransportFilter;
-  tag: string;
+  tagPredicates: TagResourcePredicate[];
 }
 
 const INITIAL_FILTERS: CommunityFilters = {
   search: "",
   transport: FILTER_ALL,
-  tag: FILTER_ALL,
+  tagPredicates: [],
 };
 
 /**
- * Browsing state (search + filters + offset pagination + tag stats) for the
+ * Browsing state (search + filters + offset pagination) for the
  * community MCP list.
  */
 export function useMcpCommunityBrowser(
@@ -54,10 +49,10 @@ export function useMcpCommunityBrowser(
     FILTER_ALL,
     [FILTER_ALL, ...Object.values(McpTransportType)]
   );
-  const [tag, setTag] = useRepositoryQueryState("tag", FILTER_ALL);
+  const [tagPredicates, setTagPredicates] = useRepositoryTagPredicates();
   const filters = useMemo(
-    () => ({ search, transport, tag }),
-    [search, transport, tag]
+    () => ({ search, transport, tagPredicates }),
+    [search, transport, tagPredicates]
   );
   const [debouncedSearch, setDebouncedSearch] = useState(
     INITIAL_FILTERS.search
@@ -77,7 +72,7 @@ export function useMcpCommunityBrowser(
   }, [
     debouncedSearch,
     filters.transport,
-    filters.tag,
+    tagPredicates,
     sortByPublished,
     presentation,
     setPage,
@@ -87,7 +82,7 @@ export function useMcpCommunityBrowser(
     ...MCP_TOOLS_QUERY_KEYS.communityList,
     debouncedSearch,
     filters.transport,
-    filters.tag,
+    JSON.stringify(tagPredicates),
     pageSize,
     sortByPublished,
     deployment,
@@ -108,7 +103,7 @@ export function useMcpCommunityBrowser(
         search: debouncedSearch || undefined,
         transportType:
           filters.transport === FILTER_ALL ? undefined : filters.transport,
-        tag: filters.tag === FILTER_ALL ? undefined : filters.tag,
+        ...(tagPredicates.length ? { tag_predicates: tagPredicates } : {}),
         page,
         ...(sortByPublished ? { sort_by_published_time: true } : {}),
         ...(deployment !== "all" ? { deploymentType: deployment } : {}),
@@ -120,26 +115,11 @@ export function useMcpCommunityBrowser(
     refetchOnWindowFocus: false,
   });
 
-  const tagStatsQuery = useQuery({
-    queryKey: [...MCP_TOOLS_QUERY_KEYS.communityTags],
-    enabled,
-    queryFn: async () => {
-      const result = await fetchCommunityMcpTagStats();
-      return result.data;
-    },
-    staleTime: 60_000,
-  });
-
   const services: CommunityMcpCard[] = useMemo(
     () => query.data?.items ?? [],
     [query.data?.items]
   );
   const total = query.data?.total ?? 0;
-  const tagStats: McpTagStat[] = useMemo(
-    () => tagStatsQuery.data ?? [],
-    [tagStatsQuery.data]
-  );
-
   useEffect(() => {
     if (query.data === undefined || query.isPlaceholderData) return;
     const lastPage = Math.max(1, Math.ceil(total / pageSize));
@@ -159,17 +139,16 @@ export function useMcpCommunityBrowser(
     <K extends keyof CommunityFilters>(key: K, value: CommunityFilters[K]) => {
       if (key === "search") setSearch(String(value));
       else if (key === "transport") setTransport(value as McpTransportFilter);
-      else setTag(String(value));
+      else setTagPredicates(value as TagResourcePredicate[]);
       if (presentation) setPage(1);
     },
-    [presentation, setSearch, setTransport, setTag, setPage]
+    [presentation, setSearch, setTransport, setTagPredicates, setPage]
   );
 
   const loading = query.isLoading || (!presentation && query.isFetching);
   return useMemo(
     () => ({
       services,
-      tagStats,
       loading,
       error: query.error,
       filters,
@@ -186,7 +165,6 @@ export function useMcpCommunityBrowser(
     }),
     [
       services,
-      tagStats,
       loading,
       query.error,
       filters,

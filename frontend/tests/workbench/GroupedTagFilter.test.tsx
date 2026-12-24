@@ -2,9 +2,9 @@
 
 import { useState } from "react";
 import { expect, it, vi } from "vitest";
-import { render, screen, within } from "@testing-library/react";
+import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import TagFilterControls from "@/components/tag/TagFilterControls";
+import GroupedTagFilter from "@/components/tag/GroupedTagFilter";
 import type {
   TagDefinition,
   TagDocumentPredicate,
@@ -44,13 +44,15 @@ const definitions: TagDefinition[] = [
   },
 ];
 
-it("tag dropdown stays in its field anchor when selected conditions appear or are removed", async () => {
+it("keeps the grouped panel open while adding and removing values", async () => {
   const user = userEvent.setup();
   const changed = vi.fn();
   function Harness() {
     const [value, setValue] = useState<TagDocumentPredicate[]>([]);
     return (
-      <TagFilterControls
+      <GroupedTagFilter
+        label="Filter"
+        title="Tags"
         definitions={definitions}
         value={value}
         onChange={(next) => {
@@ -61,33 +63,14 @@ it("tag dropdown stays in its field anchor when selected conditions appear or ar
     );
   }
   render(<Harness />);
-  const field = screen
-    .getAllByRole("combobox")[1]
-    .closest(".ant-select")!.parentElement!;
-  await user.click(screen.getAllByRole("combobox")[1]);
-  await user.click(
-    within(field).getByText("Finance", {
-      selector: ".ant-select-item-option-content",
-    })
-  );
-  expect(changed).toHaveBeenLastCalledWith([
-    { definition_id: 1, value_ids: [1] },
-  ]);
-  expect(screen.getByText("Business: Finance")).toBeVisible();
-  expect(field.querySelector(".ant-select-dropdown")).not.toBeNull();
-  await user.click(
-    within(field).getByText("Tech", {
-      selector: ".ant-select-item-option-content",
-    })
-  );
+  await user.click(screen.getByRole("button", { name: "Filter" }));
+  await user.click(await screen.findByRole("checkbox", { name: "Finance" }));
+  await user.click(screen.getByRole("checkbox", { name: "Tech" }));
   expect(changed).toHaveBeenLastCalledWith([
     { definition_id: 1, value_ids: [1, 2] },
   ]);
-  await user.click(
-    screen.getByText("Business: Finance").querySelector(".ant-tag-close-icon")!
-  );
+  await user.click(screen.getByRole("checkbox", { name: "Finance" }));
   expect(changed).toHaveBeenLastCalledWith([
     { definition_id: 1, value_ids: [2] },
   ]);
-  expect(field.querySelector(".ant-select-dropdown")).not.toBeNull();
 });

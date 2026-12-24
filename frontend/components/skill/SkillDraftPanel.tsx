@@ -32,7 +32,6 @@ import SkillFileEditor, { useFileChanges } from "./SkillFileEditor";
 import panel from "./skill-panel.module.css";
 import resourcePanel from "@/components/resource/resource-panel.module.css";
 import { skillInfoLayout } from "./SkillBasicInfo";
-import ResourceTagChips from "@/components/tag/ResourceTagChips";
 import type { SkillFileContent, SkillFormData } from "@/types/skill";
 import { SkillCodePreview } from "./SkillCodePreview";
 import { isCodeFile, resolveLanguageFromPath } from "./skillFileLanguage";
@@ -66,10 +65,7 @@ interface SkillDraftPanelProps {
   groupSelectOptions?: Array<{ label: string; value: number }>;
   groupNamesById?: Map<number, string>;
   canEditGroupSettings?: boolean;
-  tagResourceId?: string;
-  tagPreviewRefreshKey?: number;
-  onAssignTags?: () => void;
-  canAssignTags?: boolean;
+  tagEditor?: ReactNode;
   className?: string;
 }
 
@@ -101,10 +97,7 @@ export default function SkillDraftPanel({
   groupSelectOptions = [],
   groupNamesById = new Map(),
   canEditGroupSettings = true,
-  tagResourceId,
-  tagPreviewRefreshKey,
-  onAssignTags,
-  canAssignTags = false,
+  tagEditor,
   className,
 }: SkillDraftPanelProps) {
   const { t } = useTranslation("common");
@@ -302,28 +295,8 @@ export default function SkillDraftPanel({
   };
 
   const renderTags = () =>
-    tagResourceId ? (
-      <Form.Item
-        label={t("skillManagement.form.tags")}
-        style={repositoryEditor ? undefined : { marginBottom: 10 }}
-      >
-        <div className="flex min-w-0 items-center gap-2">
-          <div className="min-w-0 flex-1 overflow-hidden whitespace-nowrap">
-            <ResourceTagChips
-              resourceType="skill"
-              resourceId={tagResourceId}
-              max={4}
-              refreshKey={tagPreviewRefreshKey}
-              singleLine
-            />
-          </div>
-          {canAssignTags && onAssignTags ? (
-            <Button type="link" size="small" onClick={onAssignTags}>
-              {t("tagManagement.action.editTags")}
-            </Button>
-          ) : null}
-        </div>
-      </Form.Item>
+    tagEditor ? (
+      <Form.Item label={t("skillManagement.form.tags")}>{tagEditor}</Form.Item>
     ) : null;
 
   return (

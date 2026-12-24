@@ -70,7 +70,6 @@ export default function TagSelectionPanel({
   filter = false,
   disabled = false,
   readOnly = false,
-  flatTags,
 }: {
   definitions: TagDefinition[];
   assignedTags?: TagAssignmentValue[];
@@ -79,8 +78,6 @@ export default function TagSelectionPanel({
   filter?: boolean;
   disabled?: boolean;
   readOnly?: boolean;
-  /** The community MCP catalog supports a single string tag. */
-  flatTags?: string[];
 }) {
   const { t } = useTranslation("common");
   const [search, setSearch] = useState("");
@@ -128,14 +125,6 @@ export default function TagSelectionPanel({
           : getTagValueDisplayName(tag.definition_key, tag.display_value, t)
       );
   }
-  if (flatTags)
-    groups.set(0, {
-      key: "",
-      label: t("resourceCenter.tags"),
-      single: true,
-      standalone: false,
-      values: new Map(flatTags.map((label, index) => [index, label])),
-    });
   const visible = Array.from(groups, ([id, group]) => {
     const all =
       matches(group.label) ||

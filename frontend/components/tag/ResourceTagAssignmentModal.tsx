@@ -17,6 +17,7 @@ import {
 import type { ColumnsType } from "antd/es/table";
 import { useTranslation } from "react-i18next";
 
+import TagPicker from "./TagPicker";
 import { useTagAssignments } from "@/hooks/useTagManagement";
 import TagSelectionPanel from "./TagSelectionPanel";
 import { tagManagementApi } from "@/services/tagManagementService";
@@ -29,7 +30,7 @@ import TagAssignmentPanel from "./TagAssignmentPanel";
 
 interface ResourceTagAssignmentModalProps {
   open: boolean;
-  onClose: () => void;
+  onClose?: () => void;
   resourceType: string;
   resourceId: string;
   definitions: TagDefinition[];
@@ -41,8 +42,8 @@ interface ResourceTagAssignmentModalProps {
   bulkResourceIds?: string[];
   initialSelection?: Record<number, number[]>;
   onSaved?: (assignment: TagAssignment) => void;
-  onConfirmSelection?: (selection: Record<number, number[]>) => void;
   onManageDefinitions?: () => void;
+  inline?: boolean;
   panelHeading?: { title: string; description: string };
 }
 
@@ -71,14 +72,13 @@ export default function ResourceTagAssignmentModal(
     props.provider,
     props.knowledgeBaseId,
     props.bulkResourceIds,
-    Boolean(props.onConfirmSelection),
   ]);
   return <AssignmentSession key={key} {...props} />;
 }
 
 function AssignmentSession({
   open,
-  onClose,
+  onClose = () => {},
   resourceType,
   resourceId,
   definitions,
@@ -89,28 +89,26 @@ function AssignmentSession({
   bulkResourceIds,
   initialSelection,
   onSaved,
-  onConfirmSelection,
   onManageDefinitions,
+  inline,
   panelHeading,
 }: ResourceTagAssignmentModalProps) {
   const { t } = useTranslation("common");
   const { message } = App.useApp();
-  const isPanel = Boolean(panelHeading);
-  const isDraftSelection = Boolean(onConfirmSelection);
+  const isPanel = Boolean(inline || panelHeading);
   const assignmentState = useTagAssignments(
     resourceType,
-    open && !isDraftSelection ? resourceId : null,
+    open ? resourceId : null,
     { provider, knowledgeBaseId }
   );
   const [edits, setSelected] = useState<Record<number, number[]> | null>(null);
   const selected = useMemo(() => {
     if (edits) return edits;
-    if (isDraftSelection) return initialSelection ?? {};
     const loaded = assignmentsToSelection(
       assignmentState.data?.assignments ?? []
     );
     return Object.keys(loaded).length ? loaded : (initialSelection ?? {});
-  }, [edits, isDraftSelection, initialSelection, assignmentState.data]);
+  }, [edits, initialSelection, assignmentState.data]);
   const [saving, setSaving] = useState(false);
   const savingSingleRef = useRef(false);
   const bulkTargets = useMemo<BulkTarget[]>(
@@ -130,15 +128,11 @@ function AssignmentSession({
     [selected]
   );
 
-  const assignmentsReady =
-    isDraftSelection ||
-    Boolean(
-      assignmentState.data && !assignmentState.loading && !assignmentState.error
-    );
+  const assignmentsReady = Boolean(
+    assignmentState.data && !assignmentState.loading && !assignmentState.error
+  );
   const assignmentsUnavailable =
-    !isDraftSelection &&
-    !assignmentState.loading &&
-    Boolean(assignmentState.error);
+    !assignmentState.loading && Boolean(assignmentState.error);
 
   const saveSingle = useCallback(
     async (next = selected) => {
@@ -152,11 +146,6 @@ function AssignmentSession({
       const valueIds = Object.values(next).flat();
       if (valueIds.length > 100) {
         message.warning(t("tagManagement.warning.assignmentCapacity"));
-        return;
-      }
-      if (onConfirmSelection) {
-        onConfirmSelection(next);
-        onClose();
         return;
       }
       savingSingleRef.current = true;
@@ -205,7 +194,6 @@ function AssignmentSession({
       knowledgeBaseId,
       message,
       onClose,
-      onConfirmSelection,
       onSaved,
       provider,
       resourceId,
@@ -294,6 +282,34 @@ function AssignmentSession({
     Math.round((totalSelected / 100) * 100)
   );
 
+  if (inline) {
+    if (assignmentsUnavailable) {
+      return (
+        <Button type="link" onClick={() => void assignmentState.refresh()}>
+          {t("tagManagement.message.assignmentsLoadFailed")} ·{" "}
+          {t("repository.common.retry")}
+        </Button>
+      );
+    }
+    return (
+      <TagPicker
+        definitions={definitions}
+        value={Object.values(selected).flat()}
+        assignments={assignmentState.data?.assignments}
+        loading={!assignmentsReady || definitionsLoading}
+        readOnly={!canEdit}
+        viewLabel={
+          !canEdit && resourceType === "knowledge_base"
+            ? t("knowledgeBase.action.viewTags")
+            : undefined
+        }
+        saving={saving}
+        onSelectionChange={(next) => void saveSingle(next)}
+        onManageDefinitions={onManageDefinitions}
+      />
+    );
+  }
+
   if (panelHeading) {
     return (
       <TagAssignmentPanel
@@ -332,9 +348,7 @@ function AssignmentSession({
       open={open}
       onCancel={onClose}
       onOk={() => (bulkTargets.length > 1 ? saveBulk() : saveSingle())}
-      okText={t(
-        onConfirmSelection ? "common.confirm" : "tagManagement.action.save"
-      )}
+      okText={t("tagManagement.action.save")}
       cancelText={t("common.cancel")}
       confirmLoading={saving}
       okButtonProps={{

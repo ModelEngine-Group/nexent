@@ -4,13 +4,14 @@ from contracts.agent.tool import CommunityListRequest, CommunityPublishRequest, 
 import logging
 from typing import Annotated, Optional
 
+from contracts.system.tag import TagAssignmentFilter
+from pydantic import TypeAdapter, ValidationError
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
 from http import HTTPStatus
 
 from management.services.repository.mcp.service import (
     list_community_mcp_services,
-    list_community_mcp_tag_stats,
     approve_community_mcp_service,
     change_mcp_market_status,
     list_community_mcp_review_services,
@@ -37,6 +38,18 @@ logger = logging.getLogger("mcp_management_app")
 # ---------------------------------------------------------------------------
 
 
+_tag_filters = TypeAdapter(list[TagAssignmentFilter])
+
+
+def _parse_tag_predicates(raw: str | None) -> list[TagAssignmentFilter]:
+    if not raw:
+        return []
+    try:
+        return _tag_filters.validate_json(raw)
+    except ValidationError as exc:
+        raise HTTPException(status_code=422, detail="Invalid tag_predicates") from exc
+
+
 @router.get("/community/list")
 async def list_community_mcp_services_api(
     query: CommunityListRequest = Depends(),
@@ -50,7 +63,7 @@ async def list_community_mcp_services_api(
             tenant_id=tenant_id,
             user_id=user_id,
             search=query.search,
-            tag=query.tag,
+            tag_predicates=_parse_tag_predicates(query.tag_predicates),
             transport_type=query.transport_type,
             cursor=query.cursor,
             limit=query.limit,
@@ -72,28 +85,6 @@ async def list_community_mcp_services_api(
         raise HTTPException(
             status_code=HTTPStatus.INTERNAL_SERVER_ERROR,
             detail="Failed to list MCP community services",
-        )
-
-
-@router.get("/community/tags/stats")
-async def list_community_mcp_tag_stats_api(
-    authorization: Optional[str] = Header(None),
-    http_request: Request = None,
-):
-    """Get community MCP tag statistics."""
-    try:
-        _, tenant_id, _ = get_current_user_info(authorization, http_request)
-        stats = list_community_mcp_tag_stats(tenant_id=tenant_id)
-        return JSONResponse(status_code=HTTPStatus.OK, content={"status": "success", "data": stats})
-    except UnauthorizedError as exc:
-        raise HTTPException(status_code=HTTPStatus.UNAUTHORIZED, detail=str(exc))
-    except HTTPException:
-        raise
-    except Exception as exc:
-        logger.error(f"Failed to list community MCP tag stats: {exc}")
-        raise HTTPException(
-            status_code=HTTPStatus.INTERNAL_SERVER_ERROR,
-            detail="Failed to list community MCP tag stats",
         )
 
 
@@ -141,7 +132,7 @@ async def list_community_mcp_review_services_api(
             user_id=user_id,
             status=query.status,
             search=query.search,
-            tag=query.tag,
+            tag_predicates=_parse_tag_predicates(query.tag_predicates),
             transport_type=query.transport_type,
             cursor=query.cursor,
             limit=query.limit,

@@ -68,7 +68,6 @@ vi.mock("@/components/resource/ResourceCardGrid", () => ({
   default: ({ createCard }: { createCard?: React.ReactNode }) =>
     createCard ?? null,
 }));
-vi.mock("@/components/tag/TagFilterControls", () => ({ default: () => null }));
 vi.mock("@/components/tag/GroupedTagFilter", () => ({ default: () => null }));
 vi.mock("@/app/resource-space/components/RepositoryDisplayControls", () => ({
   default: () => null,

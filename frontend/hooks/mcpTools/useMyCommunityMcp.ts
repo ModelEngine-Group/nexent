@@ -3,23 +3,17 @@
 import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { listMyCommunityMcpTools } from "@/services/mcpToolsService";
-import type {
-  CommunityMcpCard,
-  McpTagStat,
-  McpTransportFilter,
-} from "@/types/mcpTools";
+import type { CommunityMcpCard, McpTransportFilter } from "@/types/mcpTools";
 import { FILTER_ALL, MCP_TOOLS_QUERY_KEYS } from "@/const/mcpTools";
 
 export interface MyCommunityMcpFilters {
   search: string;
   transport: McpTransportFilter;
-  tag: string;
 }
 
 const INITIAL_FILTERS: MyCommunityMcpFilters = {
   search: "",
   transport: FILTER_ALL,
-  tag: FILTER_ALL,
 };
 
 /**
@@ -45,20 +39,6 @@ export function useMyCommunityMcp(enabled: boolean) {
     [query.data]
   );
 
-  const tagStats: McpTagStat[] = useMemo(() => {
-    const counts = new Map<string, number>();
-    for (const item of items) {
-      for (const raw of item.tags || []) {
-        const t = String(raw || "").trim();
-        if (!t) continue;
-        counts.set(t, (counts.get(t) ?? 0) + 1);
-      }
-    }
-    return Array.from(counts.entries())
-      .map(([tag, count]) => ({ tag, count }))
-      .sort((a, b) => a.tag.localeCompare(b.tag));
-  }, [items]);
-
   const filteredItems = useMemo(() => {
     const keyword = filters.search.trim().toLowerCase();
     return items.filter((item) => {
@@ -76,15 +56,9 @@ export function useMyCommunityMcp(enabled: boolean) {
       ) {
         return false;
       }
-      if (
-        filters.tag !== FILTER_ALL &&
-        !(item.tags || []).includes(filters.tag)
-      ) {
-        return false;
-      }
       return true;
     });
-  }, [items, filters.search, filters.transport, filters.tag]);
+  }, [items, filters.search, filters.transport]);
 
   const updateFilter = <K extends keyof MyCommunityMcpFilters>(
     key: K,
@@ -97,7 +71,6 @@ export function useMyCommunityMcp(enabled: boolean) {
     loading: query.isLoading,
     items,
     filteredItems,
-    tagStats,
     filters,
     updateFilter,
     search: filters.search,

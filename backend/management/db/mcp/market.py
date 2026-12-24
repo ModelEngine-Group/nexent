@@ -3,13 +3,15 @@
 import logging
 from typing import Any, Dict, List, Optional
 
-from sqlalchemy import case, cast, func, or_, text as sa_text
+from contracts.constants.constants import ACTIVE_DELETE_FLAG
+from contracts.system.tag import TagAssignmentFilter
+from sqlalchemy import String, case, cast, exists, func, or_, text as sa_text
 from sqlalchemy.dialects.postgresql import JSONB
 
 from infrastructure.rdb.orm import as_dict, filter_property
 from infrastructure.rdb.client import get_db_session
 from management.db.repository.transactions import current_repository_session, lock_repository_source
-from management.db.models import McpMarketRecord
+from management.db.models import McpMarketRecord, ResourceTagAssignment
 
 logger = logging.getLogger("market_mcp_db")
 
@@ -33,11 +35,27 @@ def _apply_group_permission_filter(query, user_id: str, user_group_ids: List[int
     return query.filter(or_(*conditions))
 
 
+def _apply_tag_predicates(query, predicates: list[TagAssignmentFilter] | None):
+    """Filter by the source MCP's live assignments before counting or paging."""
+    for predicate in predicates or ():
+        query = query.filter(
+            exists().where(
+                ResourceTagAssignment.tenant_id == McpMarketRecord.tenant_id,
+                ResourceTagAssignment.resource_type == "mcp_service",
+                ResourceTagAssignment.resource_id == cast(McpMarketRecord.source_mcp_id, String),
+                ResourceTagAssignment.definition_id == predicate.definition_id,
+                ResourceTagAssignment.value_id.in_(predicate.value_ids),
+                ResourceTagAssignment.delete_flag == ACTIVE_DELETE_FLAG,
+            )
+        )
+    return query
+
+
 def get_mcp_market_records(
     *,
     tenant_id: str | None = None,
     search: str | None = None,
-    tag: str | None = None,
+    tag_predicates: list[TagAssignmentFilter] | None = None,
     transport_type: str | None = None,
     cursor: str | None = None,
     page: int | None = None,
@@ -71,8 +89,7 @@ def get_mcp_market_records(
             )
             query = query.filter(kind == deployment_type)
 
-        if tag:
-            query = query.filter(McpMarketRecord.tags.any(tag))
+        query = _apply_tag_predicates(query, tag_predicates)
 
         if search:
             keyword = f"%{search}%"
@@ -126,25 +143,6 @@ def get_mcp_market_records(
             "nextCursor": next_cursor,
             "items": [as_dict(row) for row in page_rows],
         }
-
-
-def get_mcp_market_tag_stats() -> List[Dict[str, Any]]:
-    """Aggregate tag statistics from all shared market records."""
-    with get_db_session() as session:
-        rows = (
-            session.query(
-                func.unnest(McpMarketRecord.tags).label("tag"),
-                func.count(McpMarketRecord.market_id).label("count"),
-            )
-            .filter(
-                McpMarketRecord.delete_flag != "Y",
-                McpMarketRecord.review_status == "shared",
-            )
-            .group_by("tag")
-            .order_by(func.count(McpMarketRecord.market_id).desc(), "tag")
-            .all()
-        )
-        return [{"tag": str(row.tag), "count": int(row.count)} for row in rows if row.tag]
 
 
 def create_mcp_market_record(mcp_data: Dict[str, Any], tenant_id: str, user_id: str) -> int:
@@ -322,7 +320,7 @@ def list_mcp_market_records_by_status(
     tenant_id: str | None = None,
     review_status: str | None = None,
     search: str | None = None,
-    tag: str | None = None,
+    tag_predicates: list[TagAssignmentFilter] | None = None,
     transport_type: str | None = None,
     cursor: str | None = None,
     limit: int = 30,
@@ -339,8 +337,7 @@ def list_mcp_market_records_by_status(
             query = query.filter(McpMarketRecord.review_status == review_status)
         if transport_type:
             query = query.filter(McpMarketRecord.transport_type == transport_type)
-        if tag:
-            query = query.filter(McpMarketRecord.tags.any(tag))
+        query = _apply_tag_predicates(query, tag_predicates)
         if search:
             keyword = f"%{search}%"
             query = query.filter(
@@ -382,26 +379,6 @@ def increment_mcp_market_download_count(market_id: int) -> None:
             {McpMarketRecord.download_count: McpMarketRecord.download_count + 1},
             synchronize_session=False,
         )
-
-
-def get_mcp_market_tag_stats_by_tenant(tenant_id: str) -> List[Dict[str, Any]]:
-    """Tag stats scoped to a specific tenant from shared records only."""
-    with get_db_session() as session:
-        rows = (
-            session.query(
-                func.unnest(McpMarketRecord.tags).label("tag"),
-                func.count(McpMarketRecord.market_id).label("count"),
-            )
-            .filter(
-                McpMarketRecord.tenant_id == tenant_id,
-                McpMarketRecord.delete_flag != "Y",
-                McpMarketRecord.review_status == "shared",
-            )
-            .group_by("tag")
-            .order_by(func.count(McpMarketRecord.market_id).desc(), "tag")
-            .all()
-        )
-        return [{"tag": str(row.tag), "count": int(row.count)} for row in rows if row.tag]
 
 
 def get_shared_mcp_market_ids(market_ids: list[int]) -> set[int]:

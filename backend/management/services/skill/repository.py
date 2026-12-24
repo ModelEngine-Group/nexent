@@ -1104,7 +1104,6 @@ def list_skill_repository_listings_impl(
     page_size: int = 10,
     search: Optional[str] = None,
     tag_predicates: Optional[list] = None,
-    tag: Optional[str] = None,
     sort_by_update_time: bool = False,
     include_installations: bool = False,
     sort_by_published_time: bool = False,
@@ -1171,7 +1170,6 @@ def list_skill_repository_listings_impl(
         "page": page,
         "page_size": page_size,
         "search": search,
-        "tag": tag,
         "sort_by_update_time": sort_by_update_time,
     }
     if publisher_skill_ids is not None:

@@ -1690,7 +1690,6 @@ def test_list_agent_page_api_forwards_filters_and_returns_paged_agents(
         params={
             "tenant_id": "tenant_123",
             "permission": "EDIT",
-            "tag": "support",
             "search": "support",
             "page": 2,
             "page_size": 5,
@@ -1706,7 +1705,6 @@ def test_list_agent_page_api_forwards_filters_and_returns_paged_agents(
         user_id="test_user",
         caller_tenant_id="auth_tenant",
         permission="EDIT",
-        tag="support",
         search="support",
         page=2,
         page_size=5,

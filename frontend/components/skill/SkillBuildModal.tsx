@@ -77,8 +77,6 @@ import { getExplicitlyDeletedSkillFiles } from "@/lib/skillFileEdit";
 
 const { TextArea } = Input;
 
-
-
 type EditFields = Pick<
   SkillFormData,
   "name" | "description" | "group_ids" | "ingroup_permission"
@@ -232,8 +230,6 @@ export default function SkillBuildModal({
   const [uploadExtractedSkillName, setUploadExtractedSkillName] =
     useState<string>("");
   const [uploadExtractingName, setUploadExtractingName] = useState(false);
-  const [assignTagsOpen, setAssignTagsOpen] = useState(false);
-  const [tagPreviewRefreshKey, setTagPreviewRefreshKey] = useState(0);
   const [tagManagementOpen, setTagManagementOpen] = useState(false);
   const currentEditId = useRef<number | null>(null);
   const savedTagIds = useRef<number[] | null>(null);
@@ -1311,14 +1307,21 @@ export default function SkillBuildModal({
       groupSelectOptions={groupSelectOptions}
       groupNamesById={groupNamesById}
       canEditGroupSettings={canEditGroupSettings}
-      tagResourceId={
-        isEditMode && editingSkill?.skill_id
-          ? String(editingSkill.skill_id)
-          : undefined
+      tagEditor={
+        isEditMode && editingSkill?.skill_id ? (
+          <ResourceTagAssignmentModal
+            inline
+            open
+            resourceType="skill"
+            resourceId={String(editingSkill?.skill_id ?? "")}
+            definitions={tagDefinitions ?? []}
+            canEdit={editingSkill?.permission !== "READ_ONLY"}
+            onManageDefinitions={() => {
+              setTagManagementOpen(true);
+            }}
+          />
+        ) : undefined
       }
-      tagPreviewRefreshKey={tagPreviewRefreshKey}
-      onAssignTags={() => setAssignTagsOpen(true)}
-      canAssignTags={editingSkill?.permission !== "READ_ONLY"}
     />
   );
 
@@ -1606,20 +1609,6 @@ export default function SkillBuildModal({
           }
         `}</style>
       </Panel>
-      <ResourceTagAssignmentModal
-        open={assignTagsOpen}
-        onClose={() => {
-          setAssignTagsOpen(false);
-          setTagPreviewRefreshKey((current) => current + 1);
-        }}
-        resourceType="skill"
-        resourceId={String(editingSkill?.skill_id ?? "")}
-        definitions={tagDefinitions ?? []}
-        canEdit={editingSkill?.permission !== "READ_ONLY"}
-        onManageDefinitions={() => {
-          setTagManagementOpen(true);
-        }}
-      />
       <TagDefinitionManagementModal
         open={tagManagementOpen}
         onClose={() => {

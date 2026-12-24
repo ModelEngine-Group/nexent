@@ -3578,17 +3578,6 @@
       ]
     },
     {
-      "method": "GET",
-      "path": "/api/mcp-tools/community/tags/stats",
-      "transport": "http",
-      "target": "management",
-      "source": "backend/management/api/mcp/management.py",
-      "route_id": "route-fe36d3be129707cc",
-      "credential_kinds": [
-        "session"
-      ]
-    },
-    {
       "method": "PUT",
       "path": "/api/mcp-tools/community/update",
       "transport": "http",

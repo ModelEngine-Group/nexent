@@ -132,7 +132,7 @@ def update_mcp_status_by_name_and_url(mcp_name: str, mcp_server: str, tenant_id:
         ).update({"status": status, "updated_by": user_id})
 
 
-def get_mcp_records_by_tenant(tenant_id: str, tag: str | None = None) -> List[Dict[str, Any]]:
+def get_mcp_records_by_tenant(tenant_id: str) -> List[Dict[str, Any]]:
     """
     Get all MCP records for a tenant
 
@@ -141,9 +141,6 @@ def get_mcp_records_by_tenant(tenant_id: str, tag: str | None = None) -> List[Di
     """
     with get_db_session() as session:
         query = session.query(McpRecord).filter(McpRecord.tenant_id == tenant_id, McpRecord.delete_flag != "Y")
-
-        if tag:
-            query = query.filter(McpRecord.tags.any(tag))
 
         mcp_records = query.order_by(McpRecord.create_time.desc()).all()
 

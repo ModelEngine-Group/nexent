@@ -95,12 +95,12 @@ async def _delete_record(identity, mcp_id: int) -> None:
 @STAGE
 @pytest.mark.case_id("API-089")
 @pytest.mark.asyncio
-async def test_mcp_repository_list_tag_stats_and_mine_contract(tenant_a_user) -> None:
+async def test_mcp_repository_list_tag_predicates_and_mine_contract(tenant_a_user) -> None:
     async with client("config", token=tenant_a_user.access_token) as api:
         listing = await api.get("/mcp-tools/community/list", params={"page": 1, "limit": 30})
-        stats = await api.get("/mcp-tools/community/tags/stats")
+        filtered = await api.get("/mcp-tools/community/list", params={"tag_predicates": "[]"})
         mine = await api.get("/mcp-tools/community/mine")
-    for response in (listing, stats, mine):
+    for response in (listing, filtered, mine):
         assert_status(response, 200)
         assert response.json()["status"] == "success"
 

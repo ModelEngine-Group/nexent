@@ -5,6 +5,7 @@ import { screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { expect, it, vi } from "vitest";
 import { render } from "./resourceDrawerTestUtils";
+import TagPicker from "@/components/tag/TagPicker";
 import ResourceTagAssignmentModal from "@/components/tag/ResourceTagAssignmentModal";
 import { tagManagementApi } from "@/services/tagManagementService";
 import type { TagAssignment, TagDefinition } from "@/types/tagManagement";
@@ -235,11 +236,10 @@ it("narrows the value list instead of matching an auto-generated key", async () 
   ).not.toBeInTheDocument();
 });
 
-it("confirms a draft tag selection locally before a resource exists", async () => {
+it("updates a draft tag selection locally before a resource exists", async () => {
   vi.clearAllMocks();
   const user = userEvent.setup();
-  const onConfirmSelection = vi.fn();
-  const onClose = vi.fn();
+  const onChange = vi.fn();
   const definition = {
     definition_id: 8,
     definition_key: "chart",
@@ -251,21 +251,18 @@ it("confirms a draft tag selection locally before a resource exists", async () =
 
   render(
     <App>
-      <ResourceTagAssignmentModal
-        open
-        resourceType="mcp_service"
-        resourceId=""
+      <TagPicker
         definitions={[definition]}
-        canEdit
-        onClose={onClose}
-        onConfirmSelection={onConfirmSelection}
+        loading={false}
+        onChange={onChange}
       />
     </App>
   );
-  await user.click(screen.getByRole("checkbox", { name: /Chart/ }));
-  await user.click(screen.getByRole("button", { name: "common.confirm" }));
-  expect(onConfirmSelection).toHaveBeenCalledWith({ 8: [9] });
-  expect(onClose).toHaveBeenCalledOnce();
+  await user.click(
+    screen.getByRole("button", { name: "tagManagement.action.addTags" })
+  );
+  await user.click(await screen.findByRole("checkbox", { name: /Chart/ }));
+  expect(onChange).toHaveBeenCalledWith([9]);
   expect(tagManagementApi.getAssignments).not.toHaveBeenCalled();
   expect(tagManagementApi.replaceAssignments).not.toHaveBeenCalled();
 });
@@ -319,6 +316,7 @@ it("saves assignments through the reachable editor and disables readonly tag inp
       <ResourceTagAssignmentModal
         open
         resourceType="knowledge_base"
+        inline
         resourceId="kb-index"
         definitions={[definition]}
         canEdit
@@ -327,13 +325,15 @@ it("saves assignments through the reachable editor and disables readonly tag inp
       />
     </App>
   );
+  const add = await screen.findByRole("button", {
+    name: "tagManagement.action.addTags",
+  });
+  await waitFor(() => expect(add).toBeEnabled());
+  await user.click(add);
   const input = await screen.findByRole("checkbox", { name: "Finance" });
   await waitFor(() => expect(input).toBeEnabled());
   await user.click(input);
-  expect(tagManagementApi.replaceAssignments).not.toHaveBeenCalled();
-  await user.click(
-    screen.getByRole("button", { name: "tagManagement.action.save" })
-  );
+
   await waitFor(() =>
     expect(tagManagementApi.replaceAssignments).toHaveBeenCalledWith(
       "knowledge_base",
@@ -351,7 +351,7 @@ it("saves assignments through the reachable editor and disables readonly tag inp
       ],
     })
   );
-  expect(onClose).toHaveBeenCalledOnce();
+  expect(onClose).not.toHaveBeenCalled();
 
   view.rerender(
     <App>

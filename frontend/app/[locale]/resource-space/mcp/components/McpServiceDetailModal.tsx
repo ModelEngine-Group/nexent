@@ -36,9 +36,7 @@ import RepositoryMcpIcon from "./shared/RepositoryMcpIcon";
 import McpConfigurationSteps from "./shared/McpConfigurationSteps";
 import McpDeploymentCards from "./shared/McpDeploymentCards";
 import McpGroupSelectionTable from "./shared/McpGroupSelectionTable";
-import McpTagField from "./shared/McpTagField";
 import ResourceTagAssignmentModal from "@/components/tag/ResourceTagAssignmentModal";
-import ResourceTagChips from "@/components/tag/ResourceTagChips";
 import TagDefinitionManagementModal from "@/components/tag/TagDefinitionManagementModal";
 import { useTagDefinitions, useTagLibraries } from "@/hooks/useTagManagement";
 import McpEditInspection from "./McpEditInspection";
@@ -71,8 +69,6 @@ export default function McpServiceDetailModal({
     }),
     { form, preserve: true }
   );
-  const [assignOpen, setAssignOpen] = useState(false);
-  const [tagPreviewRefreshKey, setTagPreviewRefreshKey] = useState(0);
   const [tagManagementOpen, setTagManagementOpen] = useState(false);
   const { data: tagLibraries } = useTagLibraries();
   const defaultLibrary =
@@ -493,21 +489,18 @@ export default function McpServiceDetailModal({
                     />
                   </Form.Item>
                 )}
-                <McpTagField
-                  disabled={isReadOnly}
-                  onEdit={() => setAssignOpen(true)}
-                >
-                  <ResourceTagChips
+                <Form.Item label={t("mcpTools.form.tagsOptional")}>
+                  <ResourceTagAssignmentModal
+                    inline
+                    open
+                    onSaved={() => onTagsChanged?.(selectedService.mcpId)}
                     resourceType="mcp_service"
                     resourceId={String(selectedService.mcpId)}
-                    max={4}
-                    refreshKey={tagPreviewRefreshKey}
-                    singleLine
-                    emptyText={
-                      <span className="text-sm text-muted-foreground">—</span>
-                    }
+                    definitions={assignDefinitions ?? []}
+                    canEdit={!isReadOnly}
+                    onManageDefinitions={() => setTagManagementOpen(true)}
                   />
-                </McpTagField>
+                </Form.Item>
               </div>
               {canSelectGroups && (
                 <div hidden={!showGroupStep}>
@@ -525,7 +518,9 @@ export default function McpServiceDetailModal({
                               ? {
                                   ...prev,
                                   ingroupPermission: value as
-                                    "EDIT" | "READ_ONLY" | "PRIVATE",
+                                    | "EDIT"
+                                    | "READ_ONLY"
+                                    | "PRIVATE",
                                 }
                               : prev
                           );
@@ -604,22 +599,6 @@ export default function McpServiceDetailModal({
           </div>
         </Drawer>
       </ConfigProvider>
-
-      <ResourceTagAssignmentModal
-        open={assignOpen}
-        onClose={() => {
-          setAssignOpen(false);
-          setTagPreviewRefreshKey((current) => current + 1);
-          if (selectedService) {
-            onTagsChanged?.(selectedService.mcpId);
-          }
-        }}
-        resourceType="mcp_service"
-        resourceId={String(selectedService.mcpId)}
-        definitions={assignDefinitions ?? []}
-        canEdit={!isReadOnly}
-        onManageDefinitions={() => setTagManagementOpen(true)}
-      />
 
       <TagDefinitionManagementModal
         open={tagManagementOpen}

@@ -41,7 +41,6 @@ export type GroupedTagFilterProps = Omit<
   /** Tag values present on the visible resources; merged into the panel groups. */
   assignedTags?: TagAssignmentValue[];
   documentTags?: boolean;
-  flatTags?: string[];
   /** Called after the popover opens or closes. */
   onOpenChange?: (open: boolean) => void;
 };
@@ -65,7 +64,6 @@ export default function GroupedTagFilter({
   onRetry,
   assignedTags,
   documentTags,
-  flatTags,
   onOpenChange,
   className,
   ...rest
@@ -90,7 +88,9 @@ export default function GroupedTagFilter({
     <Popover
       trigger="click"
       placement="bottomLeft"
-      align={{ overflow: { adjustX: true, adjustY: true, shiftX: true, shiftY: true } }}
+      align={{
+        overflow: { adjustX: true, adjustY: true, shiftX: true, shiftY: true },
+      }}
       open={open}
       onOpenChange={changeOpen}
       styles={{ container: { padding: 0 } }}
@@ -118,7 +118,6 @@ export default function GroupedTagFilter({
           ) : (
             <TagSelectionPanel
               filter
-              flatTags={flatTags}
               definitions={definitions}
               assignedTags={assignedTags}
               selected={Object.fromEntries(

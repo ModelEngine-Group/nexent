@@ -6,14 +6,10 @@ import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { McpTransportType } from "@/const/mcpTools";
 import { useMcpCommunityBrowser } from "@/hooks/mcpTools/useMcpCommunityBrowser";
-import {
-  fetchCommunityMcpCards,
-  fetchCommunityMcpTagStats,
-} from "@/services/mcpToolsService";
+import { fetchCommunityMcpCards } from "@/services/mcpToolsService";
 
 vi.mock("@/services/mcpToolsService", () => ({
   fetchCommunityMcpCards: vi.fn(),
-  fetchCommunityMcpTagStats: vi.fn(async () => ({ success: true, data: [] })),
 }));
 
 const clients: QueryClient[] = [];
@@ -72,7 +68,9 @@ describe("MCP repository page transitions", () => {
     const { result } = setup();
     await waitFor(() => expect(result.current.total).toBe(25));
     act(() => {
-      result.current.updateFilter("tag", "analytics");
+      result.current.updateFilter("tagPredicates", [
+        { definition_id: 5, value_ids: [7, 8] },
+      ]);
       result.current.updateFilter("transport", McpTransportType.SSE);
       result.current.updateFilter("search", "tool");
     });
@@ -81,7 +79,7 @@ describe("MCP repository page transitions", () => {
         expect.objectContaining({
           search: "tool",
           transportType: "sse",
-          tag: "analytics",
+          tag_predicates: [{ definition_id: 5, value_ids: [7, 8] }],
         })
       )
     );
@@ -95,7 +93,7 @@ describe("MCP repository page transitions", () => {
     expect(failedParameters).toEqual({
       search: "tool",
       transportType: "sse",
-      tag: "analytics",
+      tag_predicates: [{ definition_id: 5, value_ids: [7, 8] }],
       page: 2,
       limit: 12,
     });
@@ -121,6 +119,5 @@ describe("MCP repository page transitions", () => {
     expect(fetchCommunityMcpCards).toHaveBeenCalledWith(
       expect.objectContaining({ page: 3, limit: 12 })
     );
-    expect(fetchCommunityMcpTagStats).toHaveBeenCalled();
   });
 });

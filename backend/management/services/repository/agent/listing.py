@@ -202,7 +202,6 @@ def list_agent_repository_listings_impl(
     search: Optional[str] = None,
     search_tag_predicates: Optional[list] = None,
     tag_predicates: Optional[list] = None,
-    tag: Optional[str] = None,
     sort_by_update_time: bool = False,
     sort_by_published_time: bool = False,
     sort_by_downloads: bool = False,
@@ -260,10 +259,6 @@ def list_agent_repository_listings_impl(
                 str(record.get("agent_id")),
             )
             in search_matched_record_keys
-        ]
-    if tag and tag.strip():
-        records = [
-            record for record in records if tag.strip() in (record.get("tags") or [])
         ]
     if not sort_by_downloads and sort_by_published_time:
         records.sort(key=lambda row: (row.get("published_at") is not None,

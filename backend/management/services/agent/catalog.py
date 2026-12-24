@@ -417,7 +417,6 @@ async def list_agent_page_impl(
     user_id: str,
     caller_tenant_id: Optional[str] = None,
     permission: Optional[str] = None,
-    tag: Optional[str] = None,
     search: Optional[str] = None,
     page: int = 1,
     page_size: int = 20,
@@ -487,25 +486,6 @@ async def list_agent_page_impl(
                     (scope_tenant_id, int(entry["raw_agent"]["agent_id"]))
                 ] = reasons
 
-        if tag and tag.strip():
-            missing_tags = [
-                candidate for candidate in visible if "tags" not in candidate
-            ]
-            try:
-                values = (
-                    TagManagementDB.list_resource_assignment_display_values_by_ids(
-                        scope_tenant_id,
-                        "agent",
-                        [str(candidate["agent_id"]) for candidate in missing_tags],
-                    )
-                    if missing_tags
-                    else {}
-                )
-            except Exception as error:
-                logger.warning("Failed to load agent tags: %s", error)
-                values = {}
-            for candidate in missing_tags:
-                candidate.setdefault("tags", values.get(str(candidate["agent_id"]), []))
         agents.extend(visible)
 
     agent_ids = [
@@ -560,17 +540,6 @@ async def list_agent_page_impl(
             agent
             for agent in agents
             if agent.get("permission") == normalized_permission
-        ]
-
-    if tag and tag.strip():
-        normalized_tag = tag.strip().casefold()
-        agents = [
-            agent
-            for agent in agents
-            if any(
-                str(agent_tag).casefold() == normalized_tag
-                for agent_tag in agent.get("tags", [])
-            )
         ]
 
     if search and search.strip():

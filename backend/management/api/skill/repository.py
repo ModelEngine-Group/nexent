@@ -54,7 +54,6 @@ async def list_skill_repository_listings_api(
         None,
         description="Structured tag predicates encoded as JSON",
     ),
-    tag: Optional[str] = Query(None, description="Filter by an exact tag"),
     sort_by_update_time: bool = Query(False, description="Sort by repository update time descending"),
     include_installations: bool = Query(False, description="Include visible installed copies"),
     sort_by_published_time: bool = Query(False, description="Sort by actual approval time descending"),
@@ -82,8 +81,6 @@ async def list_skill_repository_listings_api(
         predicates = _parse_tag_predicates(tag_predicates)
         if predicates:
             filters["tag_predicates"] = predicates
-        if tag:
-            filters["tag"] = tag
         if ownership:
             filters["ownership"] = ownership
         result = list_skill_repository_listings_impl(tenant_id, **filters)

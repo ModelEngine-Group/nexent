@@ -2802,11 +2802,16 @@ async def test_list_agent_page_impl_filters_before_paginating(monkeypatch):
     _mock_paged_agent_candidates(monkeypatch, agents)
     monkeypatch.setattr(agent_management, "list_all_agent_info_impl", list_agents)
 
+    monkeypatch.setattr(
+        agent_management.TagManagementDB,
+        "filter_authorized_resource_ids",
+        lambda *_args: ["1", "2", "3"],
+    )
     result = await list_agent_page_impl(
         tenant_id="tenant_123",
         user_id="test_user",
         permission="EDIT",
-        tag="support",
+        tag_predicates=[object()],
         search="support",
         page=2,
         page_size=1,

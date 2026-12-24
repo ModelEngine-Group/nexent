@@ -329,36 +329,6 @@ def test_list_agent_repository_listings_api_passes_pagination_and_search(
     )
 
 
-def test_list_agent_repository_listings_api_passes_tag_filter(
-    mocker,
-    mock_auth_header,
-):
-    """Test list API forwards an exact repository tag filter."""
-    mocker.patch(
-        "management.api.agent.repository.get_current_user_id",
-        return_value=("test_user_id", "test_tenant_id"),
-    )
-    mock_list = mocker.patch(
-        "management.api.agent.repository.list_agent_repository_listings_impl",
-        return_value={"items": []},
-    )
-
-    response = client.get("/repository/agent?tag=operations", headers=mock_auth_header)
-
-    assert response.status_code == 200
-    mock_list.assert_called_once_with(
-        "test_tenant_id",
-        status=None,
-        agent_id=None,
-        page=1,
-        page_size=10,
-        search=None,
-        tag="operations",
-        sort_by_update_time=False,
-        user_id="test_user_id",
-    )
-
-
 def test_list_agent_repository_listings_api_passes_search_tag_predicates(
     mocker,
     mock_auth_header,

@@ -298,7 +298,6 @@ export type AgentListFilters = {
   enabled?: boolean;
   includeRepositoryInfo?: boolean;
   permission?: "EDIT" | "READ_ONLY";
-  tag?: string;
   tagPredicates?: TagResourcePredicate[];
   searchTagPredicates?: TagResourcePredicate[];
   createdBy?: string;
@@ -379,7 +378,6 @@ export const fetchPagedAgentList = async (
         "search_tag_predicates",
         JSON.stringify(filters.searchTagPredicates)
       );
-    if (filters.tag?.trim()) queryParams.set("tag", filters.tag.trim());
     if (filters.search?.trim())
       queryParams.set("search", filters.search.trim());
     if (filters.includeRepositoryInfo)
