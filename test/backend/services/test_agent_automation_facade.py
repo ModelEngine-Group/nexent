@@ -509,7 +509,8 @@ async def test_create_proposal_uses_llm_structured_content_without_second_prompt
 
 
 @pytest.mark.asyncio
-async def test_confirm_proposal_updates_persisted_conversation_card(monkeypatch):
+@pytest.mark.parametrize("card_available", [True, False])
+async def test_confirm_proposal_updates_persisted_conversation_card(monkeypatch, card_available, caplog):
     captured = {}
 
     async def fake_resolve_agent_capabilities(*args, **kwargs):
@@ -539,14 +540,13 @@ async def test_confirm_proposal_updates_persisted_conversation_card(monkeypatch)
     }
     monkeypatch.setattr(automation_proposal_store, "get_proposal", lambda *args: proposal)
     monkeypatch.setattr(facade_module, "resolve_agent_capabilities", fake_resolve_agent_capabilities)
-    monkeypatch.setattr(
-        facade_module.automation_conversation_adapter,
-        "update_proposal",
-        lambda unit_id, payload, user_id: captured.update({
-            "unit_id": unit_id,
-            "payload": payload,
-        }),
-    )
+
+    def update_card(unit_id, payload, user_id):
+        captured.update(unit_id=unit_id, payload=payload)
+        if not card_available:
+            raise RuntimeError("card unavailable")
+
+    monkeypatch.setattr(facade_module.automation_conversation_adapter, "update_proposal", update_card)
 
     service = AgentAutomationFacade()
 
@@ -570,10 +570,13 @@ async def test_confirm_proposal_updates_persisted_conversation_card(monkeypatch)
     assert captured["unit_id"] == 41
     assert captured["payload"]["confirmed_task_id"] == 99
     assert "_conversation_unit_id" not in captured["payload"]["task"]
+    if not card_available:
+        assert "Failed to persist confirmed automation proposal card" in caplog.text
 
 
 @pytest.mark.asyncio
-async def test_update_proposal_revalidates_and_persists_card(monkeypatch):
+@pytest.mark.parametrize("new_title", ["新标题", None])
+async def test_update_proposal_revalidates_and_persists_card(monkeypatch, new_title):
     captured = {}
     proposal = {
         "proposal_id": 10,
@@ -626,7 +629,7 @@ async def test_update_proposal_revalidates_and_persists_card(monkeypatch):
     result = await AgentAutomationFacade().update_proposal(
         10,
         AutomationProposalPatchRequest(
-            title="新标题",
+            title=new_title,
             instruction="新指令",
             schedule_trigger=trigger,
         ),
@@ -634,7 +637,8 @@ async def test_update_proposal_revalidates_and_persists_card(monkeypatch):
         "user",
     )
 
-    assert result["task"]["title"] == "新标题"
+    assert result["task"]["title"] == (new_title or "旧标题")
+    assert result["expires_at"] == proposal["expires_at"].isoformat()
     assert result["task"]["schedule_trigger"]["cron_expr"] == "0 10 * * *"
     assert captured["resolved_instruction"] == "新指令"
     assert captured["stored_task"]["_conversation_unit_id"] == 41
@@ -739,6 +743,23 @@ async def test_confirm_proposal_rejects_missing_capabilities(monkeypatch):
             "tenant",
             "user",
         )
+
+
+@pytest.mark.asyncio
+async def test_expired_draft_rejects_edit_and_confirmation_without_rewriting_status(monkeypatch):
+    service = AgentAutomationFacade()
+    proposal = {"proposal_id": 10, "status": AutomationProposalStatus.EXPIRED.value}
+    monkeypatch.setattr(automation_proposal_store, "get_proposal", lambda *args: proposal)
+    write_status = MagicMock()
+    monkeypatch.setattr(automation_proposal_store, "update_proposal_status", write_status)
+    for action, request in (
+        (service.update_proposal, AutomationProposalPatchRequest(title="updated")),
+        (service.confirm_proposal, AutomationProposalConfirmRequest()),
+    ):
+        with pytest.raises(AutomationNotFoundError) as error:
+            await action(10, request, "tenant", "user")
+        assert error.value.details["reason"] == "PROPOSAL_EXPIRED"
+    write_status.assert_not_called()
 
 
 @pytest.mark.asyncio
