@@ -207,7 +207,7 @@ it.each(["skill", "mcp"] as const)("keeps %s private until tenant access is chos
   expect(radio("私有")).toBeChecked();
 });
 
-it("applies tenant-wide Agent access only on save", async () => {
+it("applies tenant-wide Agent access without a separate save", async () => {
   const save = vi.fn();
   const stored: GrantDraft = { scope: "groups", items: [granted(1, "edit", "内科")] };
   await show(
@@ -216,9 +216,8 @@ it("applies tenant-wide Agent access only on save", async () => {
     </App>
   );
   fireEvent.click(screen.getByRole("radio", { name: "租户内公开" }));
-  expect(save).not.toHaveBeenCalled();
-  fireEvent.click(screen.getByRole("button", { name: zh.resourceGrant.savePermissions }));
-  expect(save).toHaveBeenCalledWith({ scope: "all", items: [], action: "view" }, stored);
+  expect(screen.queryByRole("button", { name: zh.resourceGrant.savePermissions })).toBeNull();
+  expect(save).toHaveBeenCalledExactlyOnceWith({ scope: "all", items: [], action: "view" }, stored);
 });
 
 it("applies bulk changes to all selected groups across pages and filters only", async () => {

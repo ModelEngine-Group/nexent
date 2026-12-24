@@ -197,8 +197,8 @@ async def test_legacy_fields_yield_to_the_grant_field(tenant_a_admin, tenant_a_u
         assert_status(response, 200)
         assert response.json()["permission"] == "EDIT"
 
-        # Without any grant field the Agent is created and has no grant.
-        agent_id = await owned.create("Ungranted")
+        # Explicit private access overrides the creator's default group grants.
+        agent_id = await owned.create("Ungranted", grant=grant())
         response = await detail(tenant_a_admin, agent_id)
         assert_status(response, 200)
         assert response.json()["permission"] == "EDIT"

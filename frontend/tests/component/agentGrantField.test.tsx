@@ -3,7 +3,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen } from "@testing-library/react";
 import { createInstance } from "i18next";
-import type { ReactElement } from "react";
+import { cloneElement, type ReactElement } from "react";
 import { I18nextProvider, initReactI18next } from "react-i18next";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import en from "@/public/locales/en/common.json";
@@ -113,11 +113,19 @@ async function show(ui: ReactElement) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false, gcTime: 0 } },
   });
-  return render(
-    <I18nextProvider i18n={instance}>
-      <QueryClientProvider client={client}>{ui}</QueryClientProvider>
-    </I18nextProvider>
-  );
+  const view = render(ui, {
+    wrapper: ({ children }) => (
+      <I18nextProvider i18n={instance}>
+        <QueryClientProvider client={client}>{children}</QueryClientProvider>
+      </I18nextProvider>
+    ),
+  });
+  // Reflect the agent store's optimistic update before the next interaction.
+  mocks.updateAgent.mockImplementation(({ grant }) => {
+    mocks.store.editedAgent = { ...mocks.store.editedAgent, grant };
+    view.rerender(cloneElement(ui));
+  });
+  return view;
 }
 
 // antd may print a space between the characters of a short Chinese button label.
@@ -129,12 +137,8 @@ function switchMode(name: string) {
   fireEvent.click(screen.getByRole("radio", { name }));
 }
 
-function save() {
-  return screen.getByRole("button", { name: "保存权限" });
-}
-
 describe("Agent configuration permissions", () => {
-  it("restores the saved selection and keeps edits inline until confirmed", async () => {
+  it("restores the saved selection and submits group changes inline", async () => {
     await show(<AgentDeployment highFidelity />);
     expect(await screen.findByRole("checkbox", { name: "内科" })).toBeChecked();
     expect(screen.getByRole("radio", { name: "指定用户组" })).toBeChecked();
@@ -151,15 +155,8 @@ describe("Agent configuration permissions", () => {
     );
     expect(mocks.fetchGroupTree).toHaveBeenCalledExactlyOnceWith("tenant-a");
     fireEvent.click(screen.getByRole("checkbox", { name: "医务科" }));
-    switchMode("私有");
-    expect(screen.getByText(HELP)).toBeInTheDocument();
-    expect(screen.queryByRole("table")).not.toBeInTheDocument();
-    switchMode("指定用户组");
-    expect(
-      await screen.findByRole("checkbox", { name: "医务科" })
-    ).toBeChecked();
-    expect(mocks.updateAgent).not.toHaveBeenCalled();
-    fireEvent.click(save());
+    expect(screen.queryByRole("button", { name: "保存权限" })).toBeNull();
+    expect(screen.queryByRole("button", { name: label("取消") })).toBeNull();
     expect(mocks.updateAgent).toHaveBeenCalledExactlyOnceWith({
       grant: {
         scope: "groups",
@@ -171,18 +168,16 @@ describe("Agent configuration permissions", () => {
     });
   });
 
-  it("only revokes all grants after explicitly saving Private", async () => {
+  it("revokes grants on Private and leaves access unchanged when opening the picker", async () => {
     await show(<AgentDeployment />);
-    fireEvent.click(await screen.findByRole("checkbox", { name: "内科" }));
-    expect(save()).toBeDisabled();
-    fireEvent.click(screen.getByRole("button", { name: label("取消") }));
-    expect(screen.getByRole("checkbox", { name: "内科" })).toBeChecked();
-    switchMode("私有");
-    fireEvent.click(screen.getByRole("button", { name: label("取消") }));
     expect(await screen.findByRole("checkbox", { name: "内科" })).toBeChecked();
-    expect(mocks.updateAgent).not.toHaveBeenCalled();
     switchMode("私有");
-    fireEvent.click(save());
+    expect(screen.getByText(HELP)).toBeInTheDocument();
+    expect(screen.queryByRole("table")).not.toBeInTheDocument();
+    switchMode("指定用户组");
+    expect(
+      await screen.findByRole("checkbox", { name: "内科" })
+    ).not.toBeChecked();
     expect(mocks.updateAgent).toHaveBeenCalledExactlyOnceWith({
       grant: { scope: "groups", items: [] },
     });
@@ -195,13 +190,13 @@ describe("Agent configuration permissions", () => {
     expect(mocks.getResourceGrants).not.toHaveBeenCalled();
     expect(mocks.fetchGroupTree).not.toHaveBeenCalled();
     switchMode("指定用户组");
-    expect(save()).toBeDisabled();
+    expect(mocks.updateAgent).not.toHaveBeenCalled();
     fireEvent.click(await screen.findByRole("checkbox", { name: "医务科" }));
     fireEvent.mouseDown(screen.getByRole("combobox", { name: "医务科的权限" }));
     fireEvent.click(await screen.findByText("可编辑"));
     fireEvent.click(screen.getByRole("checkbox", { name: "内科" }));
-    fireEvent.click(save());
-    expect(mocks.updateAgent).toHaveBeenCalledExactlyOnceWith({
+    expect(mocks.updateAgent).toHaveBeenCalledTimes(3);
+    expect(mocks.updateAgent).toHaveBeenLastCalledWith({
       grant: {
         scope: "groups",
         items: expect.arrayContaining([

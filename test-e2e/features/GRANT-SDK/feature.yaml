@@ -9,7 +9,7 @@ feature:
   description: Resource-specific grant options and access resolution from tenant-scoped grant records.
   business_rules:
   - rule_id: GRANT-SDK-RULE-002
-    description: Local knowledge bases, Agents, MCP services and skills start private and offer tenant-wide view and use, including future members, or independent group grants. Models default to tenant-wide use. AIDP only supports groups.
+    description: Local knowledge bases, MCP services and skills start private. New Agents default to view access for the creator's direct groups in the current tenant and stay private without groups. All four support tenant-wide view and use, including future members, or independent group grants. Models default to tenant-wide use. AIDP only supports groups.
   - rule_id: GRANT-SDK-RULE-003
     description: Authenticated session users can read grant options through the Gateway.
   - rule_id: GRANT-SDK-RULE-005

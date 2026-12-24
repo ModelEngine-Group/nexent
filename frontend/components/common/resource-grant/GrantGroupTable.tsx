@@ -126,7 +126,7 @@ export default function GrantGroupTable({
   const groups = new Map<number, Group>();
   if (!summary) {
     for (const group of groupList) {
-      if (!allowed || allowed.has(group.group_id))
+      if (everyone || !allowed || allowed.has(group.group_id))
         groups.set(group.group_id, group);
     }
   }

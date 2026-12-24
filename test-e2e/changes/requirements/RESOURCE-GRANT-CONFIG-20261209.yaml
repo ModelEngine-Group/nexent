@@ -11,7 +11,7 @@ change:
     decision: add
     behaviors:
     - Editable inline group tables apply view or edit to all selected groups across pages and search filters. New selections keep the configured default. Models and read-only views omit the menu.
-    - Local knowledge bases, Agents, MCP and skills support explicit tenant-wide view and use without group membership. Creation remains private by default. Group grants replace public access. Models and AIDP keep their existing scopes.
+    - Local knowledge bases, Agents, MCP and skills support explicit tenant-wide view and use without group membership. New Agents with no explicit grant give view access to the creator's direct groups in the current tenant. Without groups they remain private. Explicit grants take precedence. Local knowledge bases, MCP and skills start private. Group grants replace public access. Models and AIDP keep their existing scopes.
     - Local knowledge base cards and tooltips distinguish tenant-wide access from group read access using the saved grant scope, independently of the viewer's effective permission.
     - Knowledge base creation and editable Skill, MCP, Agent and model grant tables display hierarchical group rows. Collapsing and searching preserve individual grants. Paginated tables page visible rows.
     - The five tenant resource shields use the creation table. Tenant-wide previews show all rows checked with a fixed action and no selection controls enabled. Explicit group drafts survive scope switches and the coverage count deduplicates members.
@@ -20,7 +20,7 @@ change:
     - Resource option declarations and access precedence for owner, full scope, all-tenant and direct group grants.
     - No matching group or grant, model use and legacy public MCP access.
     - Knowledge base payload accepts explicit group grants or an empty list and rejects malformed scope, group IDs and duplicate groups.
-    - Knowledge base details automatically persist grant changes, prevent overlapping writes, and restore saved access after a failed update. Creation and Agent edits still require confirmation.
+    - Knowledge base details automatically persist grant changes, prevent overlapping writes, and restore saved access after a failed update. Knowledge base creation still requires confirmation. Agent permission changes use the configuration save queue automatically. Opening the group picker alone does not change access.
     - The knowledge base shield and detail page warn editors before losing access. Cancelling the shield confirmation keeps the draft open without writing. Creators and administrators who retain edit access save directly.
     - Grant replacement validates scope, action and group membership, and uses tenant-scoped queries and caller-owned transactions.
     - Ordinary knowledge authorization intersects functional permissions and resource grants, including private, cross-tenant and special-source boundaries.

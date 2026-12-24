@@ -29,7 +29,9 @@ from permission.identity.downstream import IDENTITY_HEADER, sign_identity
 from permission.identity.middleware import GatewayIdentityMiddleware
 from permission.authorization.agent_debug import require_agent_runnable
 from infrastructure.rdb.account_access import get_user_role_by_tenant
-from infrastructure.rdb.account_record import RolePermission, TenantGroupInfo, TenantGroupUser, UserAccount, UserTenant
+from infrastructure.rdb.account_record import (
+    RolePermission, TenantGroupInfo, TenantGroupUser, UserAccount, UserOAuthAccount, UserTenant,
+)
 from infrastructure.rdb.agent_record import AgentInfo, AgentRelation, AgentVersion
 from infrastructure.rdb.agent_snapshot_records import search_agent_info_by_agent_id
 from infrastructure.rdb.base import SCHEMA, TableBase
@@ -39,15 +41,14 @@ from management.api.agent import configuration as agent_routes
 from management.api.permission import grants as grant_routes
 from infrastructure.rdb.a2a_execution_records import A2AExternalAgent, A2AExternalAgentRelation, A2AServerAgent
 from management.db.agent.models import AgentRepository
+from management.db.tag.models import DocumentTagProjection
 from infrastructure.rdb.automation_proposal import AgentAutomationProposal
 from infrastructure.rdb.automation_ownership import AgentAutomationRun, AgentAutomationTask
 from infrastructure.rdb.conversation_record import ConversationRecord
-from management.db.identity.models import UserOAuthAccount
 from infrastructure.rdb.knowledge_search_records import KnowledgeRecord
 from infrastructure.rdb.model_record import ModelRecord
 from infrastructure.rdb.skill_execution_records import SkillInfo, SkillInstance, SkillToolRelation
 from infrastructure.rdb.tag_records import (
-    DocumentTagProjection,
     ResourceTagAssignment,
     TagBucket,
     TagBucketResourceType,
@@ -466,12 +467,15 @@ def test_grant_takes_effect_for_every_reader(agent_stack):
     assert (data["page"], data["page_size"], data["total"], data["total_pages"]) == (1, 1, 2, 2)
     assert [(item["group_id"], item["action"]) for item in data["items"]] == [(EDITORS, "edit")]
 
-    # Without a grant an Agent reaches its creator and the callers with full scope only.
+    # Omitted grants share the Agent with the creator's own groups for viewing.
     personal_id = agent_stack.create("editor", "personal_notes")
-    assert stored_grants(personal_id) == []
+    assert stored_grants(personal_id) == [(EDITORS, "view")]
     row = agent_row(personal_id)
-    assert (row.group_ids, row.ingroup_permission) == (None, None)
-    assert_access(agent_stack, personal_id, {**ROLE_ACCESS, "editor": "EDIT", "owner": None, "viewer": None})
+    assert (row.group_ids, row.ingroup_permission) == (str(EDITORS), "READ_ONLY")
+    assert_access(
+        agent_stack, personal_id, {**ROLE_ACCESS, "editor": "EDIT", "owner": None, "viewer": None},
+        [(EDITORS, "view")],
+    )
 
 
 def test_revoking_a_grant_ends_access(agent_stack):
@@ -609,9 +613,11 @@ def test_an_asset_tenant_agent_stays_read_only(agent_stack):
         response = agent_stack.detail(user, asset_id)
         assert (response.status_code, response.json()["permission"]) == (200, "READ_ONLY"), user
         assert_grant_list(agent_stack.grant_list(user, asset_id), asset_id, [])
+        # The draft write lookup is tenant-local even when the asset is readable.
         for fields in ({"display_name": "Renamed"}, {"grant": grant((EDITORS, "edit"))}):
             response = agent_stack.update(user, asset_id, **fields)
-            assert (response.status_code, response.json()) == (403, NOT_EDITABLE), user
+            assert (response.status_code, response.json()) == (404, NOT_FOUND), user
+        assert agent_row(asset_id).display_name == row.display_name
         for listed in (agent_stack.listed(user), agent_stack.paged(user)):
             if user in full_scope:
                 assert listed[asset_id]["permission"] == "READ_ONLY", user

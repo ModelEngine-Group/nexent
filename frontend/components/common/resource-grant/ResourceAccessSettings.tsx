@@ -108,18 +108,19 @@ export default function ResourceAccessSettings({
     : disabled
       ? original
       : (mode ?? original);
-  const draft =
-    (onDraftChange ? value : groups) ??
-    (saved.scope === "groups" ? saved : PRIVATE_GRANT);
-  const dirty = selected !== original || (selected === "groups" && !!groups);
-  const reset = () => {
-    setMode(undefined);
-    setGroups(null);
-  };
-
-  const autoSave = resourceType === "kb" && !!onSave;
-  const saveKnowledgeGrant = async (next: GrantDraft) => {
+  const draft = onDraftChange
+    ? (value ?? PRIVATE_GRANT)
+    : saved.scope === "groups"
+      ? saved
+      : PRIVATE_GRANT;
+  const saveGrant = async (next: GrantDraft) => {
     if (!onSave || disabled || saving) return;
+    if (resourceType === "agent") {
+      // The agent store queues changes and rolls back failed updates.
+      setMode(undefined);
+      onSave(next, saved);
+      return;
+    }
     setSaving(true);
     try {
       // Keep the committed rows visible until any confirmation and write finish.
@@ -134,7 +135,7 @@ export default function ResourceAccessSettings({
       message.error(t("resourceGrant.saveFailed"));
     } finally {
       // Discard the pending selection and display the last committed grants.
-      reset();
+      setMode(undefined);
       setSaving(false);
     }
   };
@@ -149,10 +150,9 @@ export default function ResourceAccessSettings({
             ? PUBLIC_GRANT
             : (groups ?? PRIVATE_GRANT)
       );
-    } else if (autoSave && next !== "groups") {
-      if (next === original) reset();
-      else
-        void saveKnowledgeGrant(next === "all" ? PUBLIC_GRANT : PRIVATE_GRANT);
+    } else if (next !== "groups") {
+      if (next === original) setMode(undefined);
+      else void saveGrant(next === "all" ? PUBLIC_GRANT : PRIVATE_GRANT);
     } else {
       // Opening the group picker alone must not change access.
       setMode(next);
@@ -162,11 +162,9 @@ export default function ResourceAccessSettings({
   const changeGroups = (next: GrantDraft | null) => {
     if (onDraftChange) {
       onDraftChange(next ?? PRIVATE_GRANT);
-    } else if (autoSave) {
+    } else if (next) {
       // The table emits null for unchanged selections, and [] for revocation.
-      if (next) void saveKnowledgeGrant(next);
-    } else {
-      setGroups(next);
+      void saveGrant(next);
     }
   };
 
@@ -249,28 +247,6 @@ export default function ResourceAccessSettings({
           allowedGroupIds={allowedGroupIds}
           onChange={changeGroups}
         />
-      )}
-      {resourceType === "agent" && onSave && !disabled && dirty && (
-        <div className="flex justify-end gap-2">
-          <Button onClick={reset}>{t("common.cancel")}</Button>
-          <Button
-            type="primary"
-            disabled={selected === "groups" && !draft.items.length}
-            onClick={() => {
-              onSave(
-                selected === "private"
-                  ? PRIVATE_GRANT
-                  : selected === "all"
-                    ? PUBLIC_GRANT
-                    : draft,
-                saved
-              );
-              reset();
-            }}
-          >
-            {t("resourceGrant.savePermissions")}
-          </Button>
-        </div>
       )}
     </div>
   );

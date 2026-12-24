@@ -52,6 +52,7 @@ from management.db.agent.version import batch_query_current_version_nos, batch_s
 from infrastructure.rdb.agent_snapshot_records import query_current_version_no
 from infrastructure.rdb.membership import get_user_tenant_by_user_id
 from infrastructure.rdb.model_records import get_model_by_model_id
+from management.db.identity.group import query_group_ids_by_user_in_tenant
 from management.db.skill import repository as skill_db
 from management.db.tool.repository import (
     create_or_update_tool_by_tool_info,
@@ -80,6 +81,7 @@ from management.services.agent.preparation.reasoning import (
     snapshot_agent_reasoning_config as build_reasoning_snapshot,
 )
 from permission.authorization.agent_debug import resolve_agent_list_permission
+from permission.authorization.grants import GrantAction
 from management.services.identity.display import enrich_cas_usernames
 from management.services.configuration.tenant.settings import tenant_config_manager
 from infrastructure.rdb.serialization import convert_list_to_string, convert_string_to_list
@@ -779,6 +781,11 @@ async def update_agent_info_impl(
                             field_key, value, tenant_id, agents_cache=agents_cache
                         ),
                     )
+            # Only omitted grants inherit memberships. An explicit empty grant stays private.
+            if grant_items is None:
+                group_ids = query_group_ids_by_user_in_tenant(user_id, tenant_id)
+                if group_ids:
+                    grant_items = [(group_id, GrantAction.VIEW) for group_id in dict.fromkeys(group_ids)]
             created = create_agent(
                 agent_info={
                     "name": request.name,

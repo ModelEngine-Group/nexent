@@ -1461,14 +1461,10 @@ async def test_delete_agent_impl_exception_handling(mock_delete_agent):
 
 @patch('management.services.agent.configuration.create_agent')
 @pytest.mark.asyncio
-async def test_update_agent_info_impl_create_agent_without_grant_writes_no_grant(mock_create_agent):
-    """
-    A new Agent gets no default grant.
-
-    Creating an Agent no longer shares it with the creator's own groups;
-    ``grant`` on the request is the only source of grants.
-    """
+async def test_update_agent_info_impl_create_agent_defaults_to_creator_groups(mock_create_agent, mocker):
+    """Only the creator's direct tenant groups receive view access by default."""
     from management.services.agent.configuration import update_agent_info_impl
+    memberships = mocker.patch.object(agent_service, "query_group_ids_by_user_in_tenant", return_value=[7, 9, 7])
     mock_create_agent.return_value = {'agent_id': 456}
     request = MagicMock()
     request.agent_id = None
@@ -1493,10 +1489,20 @@ async def test_update_agent_info_impl_create_agent_without_grant_writes_no_grant
     assert result['agent_id'] == 456
     mock_create_agent.assert_called_once()
     call_kwargs = mock_create_agent.call_args[1]
-    # No grant information in the request means no grant and no group summary on the row.
-    assert call_kwargs['grant_items'] is None
+    memberships.assert_called_once_with('test_user', 'test_tenant')
+    assert call_kwargs['grant_items'] == [(7, 'view'), (9, 'view')]
     assert 'group_ids' not in call_kwargs['agent_info']
     assert 'ingroup_permission' not in call_kwargs['agent_info']
+
+    mock_create_agent.reset_mock()
+    memberships.side_effect = RuntimeError("Membership query failed")
+    with pytest.raises(ValueError, match="Membership query failed"):
+        await update_agent_info_impl(request, identity=AuthenticatedIdentity('test_user', 'test_tenant'))
+    mock_create_agent.assert_not_called()
+
+    request.grant = {"scope": "groups", "items": []}
+    await update_agent_info_impl(request, identity=AuthenticatedIdentity('test_user', 'test_tenant'))
+    assert mock_create_agent.call_args.kwargs["grant_items"] == []
 
 
 @patch('management.services.agent.configuration.query_all_agent_info_by_tenant_id')
@@ -8033,10 +8039,11 @@ async def test_clear_agent_new_mark_impl_with_special_characters():
 ])
 async def test_update_agent_info_impl_create_agent_converts_legacy_group_fields(
     mock_create_agent, mock_query_all_tools, mock_query_tool_instances_by_id,
-    mock_create_or_update_tool, group_ids, permission, expected,
+    mock_create_or_update_tool, group_ids, permission, expected, mocker,
 ):
     """``group_ids`` with ``ingroup_permission`` of a create request become its grants."""
     from management.services.agent.configuration import update_agent_info_impl
+    memberships = mocker.patch.object(agent_service, "query_group_ids_by_user_in_tenant", return_value=[])
     mock_create_agent.return_value = {'agent_id': 123}
     request = MagicMock()
     request.agent_id = None
@@ -8062,6 +8069,10 @@ async def test_update_agent_info_impl_create_agent_converts_legacy_group_fields(
     result = await update_agent_info_impl(request, identity=AuthenticatedIdentity('test_user', 'test_tenant'))
     assert result['agent_id'] == 123
     assert mock_create_agent.call_args[1]['grant_items'] == expected
+    if group_ids is None:
+        memberships.assert_called_once_with('test_user', 'test_tenant')
+    else:
+        memberships.assert_not_called()
 
 
 def _list_agent(agent_id, created_by, **extra):
