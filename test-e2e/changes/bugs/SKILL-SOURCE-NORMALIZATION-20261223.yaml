@@ -3,17 +3,17 @@ change:
   change_id: SKILL-SOURCE-NORMALIZATION-20261223
   change_type: bugfix
   bug_id: SKILL-SOURCE-NORMALIZATION-20261223
-  title: Normalize legacy custom Skill sources
-  description: Backfill the canonical custom source in the tenant Skill table during database upgrade.
-  observed_behavior: The tenant Skill filter lists both custom and 自定义 when records created before and after the upload default change coexist.
-  expected_behavior: Upgrading maps every exact 自定义 Skill source to custom while preserving other values and fields.
+  title: Normalize tenant Skill sources across upgrades and Agent imports
+  description: Use canonical source codes for Skill imports and backfill legacy tenant Skill records.
+  observed_behavior: Source filters split equivalent values across locales and Agent ZIP imports still write 导入.
+  expected_behavior: Upgrade maps 自定义 to custom, 官方 to official and 导入 to import. New Skills imported with Agents use import.
   escaped_stage: D5
   coverage_gap:
     type: missing_assertion
     description: Existing Skill list and installation scenarios do not seed legacy source values and replay migrations.
   feature_contract_changed: false
   affected_features:
-    existing: [F-072]
+    existing: [F-071, F-072]
     added: []
     modified: []
     retired: []
@@ -25,10 +25,14 @@ change:
   traditional_ut:
     decision: add
     test_selectors:
-    - test/backend/database/test_skill_source_migration.py::test_migration_normalizes_only_exact_legacy_custom_sources
+    - test/backend/database/test_skill_source_migration.py::test_migration_normalizes_only_exact_legacy_skill_sources
+    - test/backend/services/test_agent_service.py::test_import_agent_with_skills_impl_success
+    - test/backend/services/test_skill_service.py::TestUploadZipFilesWithZipError::test_create_zip_with_name_override_extracts_updated_skill_md
     behaviors:
-    - Update only exact legacy custom sources across tenants, including deleted records, and verify that a second execution updates zero rows.
-    reason: Run the migration statement against a fixture with mixed sources. A separate isolated PostgreSQL replay checks the deployment database behavior.
+    - Verify all three exact source mappings across tenants and deleted records, preserve unrelated values, and verify a zero-write replay.
+    - Verify the Agent import request and the default ZIP creation path both persist import for new Skills.
+    reason: Check the Agent import handoff, ZIP persistence and mixed legacy rows independently. A separate isolated PostgreSQL replay checks the deployment database behavior.
   notes: >-
+    API-074 and API-075 cover conflict resolution and tree import, without checking persisted sources.
     API-076, SKILL-LIST-CONTENT-D2-001 and SKILL-OFFICIAL-INSTALL-D2-001 exercise current API behavior.
     The migration changes persisted values behind the established list contract. Existing formal scenarios have no changed setup or assertions.

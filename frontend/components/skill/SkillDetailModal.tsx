@@ -35,7 +35,6 @@ interface SkillDetailModalProps {
   exportAction?: React.ReactNode;
 }
 
-const OFFICIAL_SOURCES = new Set(["official", "\u5b98\u65b9"]);
 const GUIDE_PATH = "SKILL.md";
 
 export default function SkillDetailModal({
@@ -291,7 +290,7 @@ function SkillDetailContent({
 function formatSource(source: string | undefined, t: (key: string) => string) {
   const raw = (source || "").trim();
   if (!raw) return "-";
-  if (OFFICIAL_SOURCES.has(raw)) return t("skillPool.group.official");
+  if (raw === "official") return t("skillPool.group.official");
   if (raw === "repository") return t("workbench.controls.repository");
   if (raw === "custom" || raw === "\u81ea\u5b9a\u4e49")
     return t("skillPool.group.custom");

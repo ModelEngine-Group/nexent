@@ -837,7 +837,7 @@ async def import_agent_with_skills_impl(
         result = skill_service.create_skill_from_zip_bytes(
             zip_bytes=zip_bytes,
             skill_name=target_name,
-            source="导入",
+            source="import",
             user_id=user_id,
             tenant_id=tenant_id,
             skip_duplicate_check=False,

@@ -11,24 +11,32 @@ MIGRATION = (
 )
 
 
-def test_migration_normalizes_only_exact_legacy_custom_sources():
+def test_migration_normalizes_only_exact_legacy_skill_sources():
     rows = [
         (1, "tenant-a", "自定义", "N"),
-        (2, "tenant-b", "自定义", "N"),
-        (3, "tenant-b", "自定义", "Y"),
-        (4, "tenant-a", "custom", "N"),
-        (5, "tenant-a", "official", "N"),
-        (6, "tenant-a", "官方", "N"),
-        (7, "tenant-a", "导入", "N"),
-        (8, "tenant-a", "repository", "N"),
-        (9, "tenant-a", "自定义扩展", "N"),
-        (10, "tenant-a", None, "N"),
+        (2, "tenant-b", "官方", "N"),
+        (3, "tenant-b", "导入", "N"),
+        (4, "tenant-a", "自定义", "Y"),
+        (5, "tenant-b", "官方", "Y"),
+        (6, "tenant-a", "导入", "Y"),
+        (7, "tenant-a", "custom", "N"),
+        (8, "tenant-a", "official", "N"),
+        (9, "tenant-a", "import", "N"),
+        (10, "tenant-a", "repository", "N"),
+        (11, "tenant-a", "upload", "N"),
+        (12, "tenant-a", "自定义扩展", "N"),
+        (13, "tenant-a", "非官方", "N"),
+        (14, "tenant-a", "导入副本", "N"),
+        (15, "tenant-a", None, "N"),
     ]
     expected = [
         (1, "tenant-a", "custom", "N"),
-        (2, "tenant-b", "custom", "N"),
-        (3, "tenant-b", "custom", "Y"),
-        *rows[3:],
+        (2, "tenant-b", "official", "N"),
+        (3, "tenant-b", "import", "N"),
+        (4, "tenant-a", "custom", "Y"),
+        (5, "tenant-b", "official", "Y"),
+        (6, "tenant-a", "import", "Y"),
+        *rows[6:],
     ]
     with closing(sqlite3.connect(":memory:")) as database:
         database.execute("ATTACH DATABASE ':memory:' AS nexent")
@@ -40,10 +48,10 @@ def test_migration_normalizes_only_exact_legacy_custom_sources():
         migration = MIGRATION.read_text(encoding="utf-8")
         database.executescript(migration)
 
-        assert database.total_changes == len(rows) + 3
+        assert database.total_changes == len(rows) + 6
         assert database.execute("SELECT * FROM nexent.ag_skill_info_t ORDER BY skill_id").fetchall() == expected
 
         database.executescript(migration)
 
-        assert database.total_changes == len(rows) + 3
+        assert database.total_changes == len(rows) + 6
         assert database.execute("SELECT * FROM nexent.ag_skill_info_t ORDER BY skill_id").fetchall() == expected

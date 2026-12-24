@@ -4968,7 +4968,7 @@ class TestUploadZipFilesWithZipError:
             skill_service.skill_db,
             "create_skill",
             return_value={"skill_id": 42, "name": "new-skill"},
-        ), patch.object(
+        ) as mock_create, patch.object(
             skill_service,
             "_read_schema_yaml_from_zip",
             return_value=None,
@@ -4988,6 +4988,7 @@ class TestUploadZipFilesWithZipError:
             )
 
         assert result["skill_id"] == 42
+        assert mock_create.call_args.args[0]["source"] == "import"
         override = mock_upload.call_args.kwargs["file_overrides"]["SKILL.md"].decode("utf-8")
         assert 'name: "new-skill"\n' in override
         assert "author: Example Author\n" in override
