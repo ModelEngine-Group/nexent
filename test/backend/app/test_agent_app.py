@@ -1769,6 +1769,33 @@ def test_list_agent_page_api_allows_other_tenant_for_super_admin(
     assert mock_list_agent_page.await_args.kwargs["tenant_id"] == "other_tenant"
 
 
+def test_list_agent_page_api_allows_context_resolved_tenant_for_non_super_admin(
+    mocker, mock_auth_header
+):
+    mocker.patch(
+        "management.api.agent.configuration.get_current_user_info",
+        return_value=("test_user", "tenant_id", "en"),
+    )
+    mocker.patch(
+        "management.api.agent.configuration.get_current_user_context",
+        return_value=("test_user", "real_tenant", ("ADMIN",)),
+    )
+    mock_list_agent_page = mocker.patch(
+        "management.api.agent.configuration.list_agent_page_impl",
+        new_callable=AsyncMock,
+    )
+    mock_list_agent_page.return_value = {"items": [], "pagination": {"total": 0}}
+
+    response = config_client.get(
+        "/agent/list/page",
+        params={"tenant_id": "real_tenant"},
+        headers=mock_auth_header,
+    )
+
+    assert response.status_code == 200
+    assert mock_list_agent_page.await_args.kwargs["tenant_id"] == "real_tenant"
+
+
 def test_list_agent_page_api_forwards_publish_time_sort(mocker, mock_auth_header):
     """The latest-published-first selector is forwarded to the service."""
     mocker.patch(
