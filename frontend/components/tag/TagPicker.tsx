@@ -24,7 +24,6 @@ export default function TagPicker({
   saving,
   assignments,
   onSelectionChange,
-  onManageDefinitions,
 }: {
   definitions: TagDefinition[];
   loading: boolean;
@@ -36,7 +35,6 @@ export default function TagPicker({
   saving?: boolean;
   assignments?: TagAssignmentValue[];
   onSelectionChange?: (selection: TagSelection) => void;
-  onManageDefinitions?: () => void;
 }) {
   const { t } = useTranslation("common");
   const { componentDisabled } = ConfigProvider.useConfig();
@@ -124,21 +122,7 @@ export default function TagPicker({
               loading={loading}
               onClose={() => setOpen(false)}
               onChange={change}
-            >
-              {onManageDefinitions && (
-                <Button
-                  type="link"
-                  size="small"
-                  className="m-2"
-                  onClick={() => {
-                    setOpen(false);
-                    onManageDefinitions();
-                  }}
-                >
-                  {t("tagManagement.action.manageDefinitions")}
-                </Button>
-              )}
-            </TagSelectionPanel>
+            />
           }
         >
           <Button

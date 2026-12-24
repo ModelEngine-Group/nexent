@@ -73,10 +73,6 @@ vi.mock('@/components/tag/ResourceTagPicker', () => ({
   ) : null),
 }));
 
-vi.mock('@/components/tag/TagDefinitionManagementModal', () => ({
-  default: (props: any) => (props.open ? <div data-testid='tag-management-modal' /> : null),
-}));
-
 vi.mock('@/app/[locale]/knowledges/components/document/DocumentStatus', () => ({
   default: (props: any) => <span data-testid='doc-status'>{props.status}</span>,
 }));
@@ -163,10 +159,10 @@ describe(' 文档列表标签筛选、投影状态徽标、标签分配及 datam
     vi.useRealTimers();
   });
 
-  it('UT-FE-AUTO-5F56608DED5B2126  用例1：knowledge_content 库存在时渲染标签筛选与标签管理入口，列表按 create_time 降序', async () => {
+  it('UT-FE-AUTO-5F56608DED5B2126  用例1：knowledge_content 库存在时仅保留标签筛选入口，列表按 create_time 降序', async () => {
     renderList();
     expect(await screen.findByText('document.tagFilter.placeholder')).toBeTruthy();
-    expect(screen.getByText('knowledgeBase.button.tagManagement')).toBeTruthy();
+    expect(screen.queryByText('knowledgeBase.button.tagManagement')).toBeNull();
     await waitFor(() => expect(mocks.getDocumentBatchStatus).toHaveBeenCalled());
     const rows = Array.from(document.querySelectorAll('tbody tr'));
     const names = rows.map((row) => {

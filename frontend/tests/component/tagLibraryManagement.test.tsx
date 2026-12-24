@@ -5,6 +5,9 @@ import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, expect, it, vi } from "vitest";
 import { render } from "./resourceDrawerTestUtils";
+import TagManagementProvider from "@/components/tag/TagManagementProvider";
+import GroupedTagFilter from "@/components/tag/GroupedTagFilter";
+import { useTagDefinitions } from "@/hooks/useTagManagement";
 import TagList from "../../app/[locale]/resource-manage/components/resources/TagList";
 import TagDefinitionManagementModal from "@/components/tag/TagDefinitionManagementModal";
 import { ApiError } from "@/services/api";
@@ -640,4 +643,70 @@ it("maps a stale value 404 to a localized message", async () => {
     await screen.findByText("tagManagement.message.valueNotFound")
   ).toBeInTheDocument();
   expect(screen.queryByText("Tag value not found")).not.toBeInTheDocument();
+});
+
+function ManagedFilter({ documents }: { documents: boolean }) {
+  const { data } = useTagDefinitions(documents ? 2 : 1);
+  return (
+    <GroupedTagFilter
+      label="Filter"
+      title="Tags"
+      documentTags={documents}
+      definitions={data ?? []}
+      value={[{ definition_id: documents ? 11 : 10, value_ids: [20] }]}
+      onChange={vi.fn()}
+    />
+  );
+}
+
+it.each([true, false])(
+  "manages the filter's library and reloads after closing (documents=%s)",
+  async (documents) => {
+    const user = userEvent.setup();
+    render(
+      <App>
+        <TagManagementProvider>
+          <ManagedFilter documents={documents} />
+        </TagManagementProvider>
+      </App>
+    );
+    const trigger = screen.getByRole("button", { name: /Filter/ });
+    await user.click(trigger);
+    const action = await screen.findByRole("button", {
+      name: "tagManagement.action.manageDefinitions",
+    });
+    expect(action.closest("header")).toBeInTheDocument();
+    await user.click(action);
+    expect(trigger).toHaveAttribute("aria-expanded", "false");
+    const close = await screen.findByRole("button", { name: "common.close" });
+    await waitFor(() =>
+      expect(tagManagementApi.listDefinitions).toHaveBeenCalledTimes(2)
+    );
+    expect(tagManagementApi.listDefinitions).toHaveBeenLastCalledWith(
+      documents ? 2 : 1
+    );
+    await user.click(close);
+    await waitFor(() =>
+      expect(tagManagementApi.listDefinitions).toHaveBeenCalledTimes(3)
+    );
+    expect(trigger).toHaveTextContent("1");
+  }
+);
+
+it("keeps filters available without tag management permissions", async () => {
+  auth.user.role = "USER";
+  const user = userEvent.setup();
+  render(
+    <App>
+      <TagManagementProvider>
+        <ManagedFilter documents={false} />
+      </TagManagementProvider>
+    </App>
+  );
+  await user.click(screen.getByRole("button", { name: /Filter/ }));
+  expect(await screen.findByText("default_resource")).toBeInTheDocument();
+  expect(
+    screen.queryByText("tagManagement.action.manageDefinitions")
+  ).toBeNull();
+  expect(tagManagementApi.listLibraries).not.toHaveBeenCalled();
 });

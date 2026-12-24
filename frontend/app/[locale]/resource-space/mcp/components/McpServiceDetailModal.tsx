@@ -37,7 +37,6 @@ import McpConfigurationSteps from "./shared/McpConfigurationSteps";
 import McpDeploymentCards from "./shared/McpDeploymentCards";
 import McpGroupSelectionTable from "./shared/McpGroupSelectionTable";
 import ResourceTagPicker from "@/components/tag/ResourceTagPicker";
-import TagDefinitionManagementModal from "@/components/tag/TagDefinitionManagementModal";
 import { useTagDefinitions, useTagLibraries } from "@/hooks/useTagManagement";
 import McpEditInspection from "./McpEditInspection";
 
@@ -69,13 +68,12 @@ export default function McpServiceDetailModal({
     }),
     { form, preserve: true }
   );
-  const [tagManagementOpen, setTagManagementOpen] = useState(false);
   const { data: tagLibraries } = useTagLibraries();
   const defaultLibrary =
     tagLibraries?.find(
       (library) => library.bucket_key === "default_resource"
     ) ?? null;
-  const { data: assignDefinitions, refresh: refreshAssignDefinitions } =
+  const { data: assignDefinitions } =
     useTagDefinitions(defaultLibrary?.bucket_id ?? null);
 
   const { enableUploadImage } = useMcpServerList({
@@ -497,7 +495,6 @@ export default function McpServiceDetailModal({
                     resourceId={String(selectedService.mcpId)}
                     definitions={assignDefinitions ?? []}
                     canEdit={!isReadOnly}
-                    onManageDefinitions={() => setTagManagementOpen(true)}
                   />
                 </Form.Item>
               </div>
@@ -599,16 +596,6 @@ export default function McpServiceDetailModal({
         </Drawer>
       </ConfigProvider>
 
-      <TagDefinitionManagementModal
-        open={tagManagementOpen}
-        onClose={() => {
-          setTagManagementOpen(false);
-          void refreshAssignDefinitions();
-        }}
-        bucketId={defaultLibrary?.bucket_id ?? 0}
-        capacity={defaultLibrary?.definition_capacity}
-        canManage={!isReadOnly}
-      />
     </>
   );
 }

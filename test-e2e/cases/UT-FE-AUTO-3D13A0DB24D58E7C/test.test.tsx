@@ -8,9 +8,12 @@ import { Form } from 'antd';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import TagSelectionPanel from '@/components/tag/TagSelectionPanel';
+import { TagManagementContext } from '@/hooks/tagManagementContext';
 import AgentInfo from '@/app/[locale]/agents/[agentId]/components/agent-info';
 
 const hoisted = vi.hoisted(() => ({
+  openManagement: vi.fn(),
   isReadOnly: false,
   storeState: {
     agentId: 123 as number | null,
@@ -113,28 +116,7 @@ vi.mock('@/components/tag/ResourceTagPicker', () => ({
         <button type='button' onClick={() => setVisible(false)} data-testid='assignment-cancel'>
           cancel
         </button>
-        {props.onManageDefinitions ? (
-          <button type='button' onClick={props.onManageDefinitions} data-testid='assignment-manage'>
-            manage
-          </button>
-        ) : null}
-      </div>
-    );
-  },
-}));
-
-vi.mock('@/components/tag/TagDefinitionManagementModal', () => ({
-  default: function MockTagDefinitionManagementModal(props: any) {
-    if (!props.open) return null;
-    return (
-      <div
-        data-testid='management-modal'
-        data-bucket-id={String(props.bucketId)}
-        data-can-manage={String(props.canManage)}
-      >
-        <button type='button' onClick={props.onClose} data-testid='management-close'>
-          close
-        </button>
+        <TagSelectionPanel title='Tags' definitions={[]} selected={{}} onChange={vi.fn()} onClose={() => setVisible(false)} />
       </div>
     );
   },
@@ -207,7 +189,7 @@ function renderAgentInfo(
       </Form>
     );
   }
-  return render(<QueryClientProvider client={queryClient}><Harness /></QueryClientProvider>);
+  return render(<QueryClientProvider client={queryClient}><TagManagementContext.Provider value={{open: hoisted.openManagement, revisions: {}}}><Harness /></TagManagementContext.Provider></QueryClientProvider>);
 }
 
 function editButton() {
@@ -277,22 +259,16 @@ describe('AgentInfo 资源标签集成 (F-054 / PW-AGENT-01)', () => {
     expect(modal.getAttribute('data-resource-id')).toBe('123');
     expect(modal.getAttribute('data-can-edit')).toBe('true');
     expect(modal.getAttribute('data-definitions-count')).toBe('1');
-    expect(screen.getByTestId('assignment-manage')).toBeTruthy();
+    expect(screen.getByText('tagManagement.action.manageDefinitions')).toBeTruthy();
   });
 
-  it('通过 onManageDefinitions 打开定义管理弹窗并在关闭时刷新定义', async () => {
+  it('通过公共选择面板打开资源标签管理', async () => {
     const user = userEvent.setup();
     renderAgentInfo();
     await user.click(editButton());
-    await user.click(screen.getByTestId('assignment-manage'));
+    await user.click(screen.getByText('tagManagement.action.manageDefinitions'));
 
-    const mgmt = screen.getByTestId('management-modal');
-    expect(mgmt.getAttribute('data-bucket-id')).toBe('10');
-    expect(mgmt.getAttribute('data-can-manage')).toBe('true');
-
-    await user.click(screen.getByTestId('management-close'));
-    expect(screen.queryByTestId('management-modal')).toBeNull();
-    expect(hoisted.refreshTagDefinitions).toHaveBeenCalledTimes(1);
+    expect(hoisted.openManagement).toHaveBeenCalledWith('default_resource');
   });
 
   it('只读态禁用编辑且无法通过 UI 进入编辑或管理', () => {
@@ -301,7 +277,7 @@ describe('AgentInfo 资源标签集成 (F-054 / PW-AGENT-01)', () => {
     expect(editButton().disabled).toBe(true);
     fireEvent.click(editButton());
     expect(screen.queryByTestId('assignment-modal')).toBeNull();
-    expect(screen.queryByTestId('management-modal')).toBeNull();
+    expect(hoisted.openManagement).not.toHaveBeenCalled();
     expect(hoisted.refreshTagDefinitions).not.toHaveBeenCalled();
   });
 
@@ -316,9 +292,8 @@ describe('AgentInfo 资源标签集成 (F-054 / PW-AGENT-01)', () => {
     await user.click(editButton());
     expect(screen.getByTestId('assignment-modal').getAttribute('data-definitions-count')).toBe('0');
 
-    await user.click(screen.getByTestId('assignment-manage'));
-    const mgmt = screen.getByTestId('management-modal');
-    expect(mgmt.getAttribute('data-bucket-id')).toBe('0');
+    await user.click(screen.getByText('tagManagement.action.manageDefinitions'));
+    expect(hoisted.openManagement).toHaveBeenCalledWith('default_resource');
     expect(hoisted.refreshTagDefinitions).not.toHaveBeenCalled();
   });
 });

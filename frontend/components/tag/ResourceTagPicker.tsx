@@ -15,7 +15,6 @@ import TagSelectionPanel from "./TagSelectionPanel";
 interface ResourceTagPickerProps extends ResourceTagAssignmentOptions {
   open: boolean;
   definitions: TagDefinition[];
-  onManageDefinitions?: () => void;
   panelHeading?: { title: string; description: string };
   onClose?: () => void;
 }
@@ -40,7 +39,6 @@ function AssignmentSession(props: ResourceTagPickerProps) {
     resourceType,
     panelHeading,
     onClose,
-    onManageDefinitions,
   } = props;
   const { selected, assignments, save, saving, loading, error, refresh } =
     useResourceTagAssignment(props);
@@ -83,7 +81,6 @@ function AssignmentSession(props: ResourceTagPickerProps) {
       }
       saving={saving}
       onSelectionChange={save}
-      onManageDefinitions={onManageDefinitions}
     />
   );
 }

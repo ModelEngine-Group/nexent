@@ -68,7 +68,6 @@ import { usePermission } from "@/hooks/permission/usePermission";
 import resourcePanel from "@/components/resource/resource-panel.module.css";
 import { RESOURCE_REPOSITORY_EDIT_DRAWER_WIDTH } from "@/const/resourceRepository";
 import ResourceTagPicker from "@/components/tag/ResourceTagPicker";
-import TagDefinitionManagementModal from "@/components/tag/TagDefinitionManagementModal";
 import { useTagDefinitions, useTagLibraries } from "@/hooks/useTagManagement";
 import { Nl2SkillChatPanel } from "@/app/newchat/assistant-ui/nl2skill-chat-panel";
 import type { Nl2SkillStreamEvent } from "@/app/newchat/adapter/remote-chat-model-adapter";
@@ -230,7 +229,6 @@ export default function SkillBuildModal({
   const [uploadExtractedSkillName, setUploadExtractedSkillName] =
     useState<string>("");
   const [uploadExtractingName, setUploadExtractingName] = useState(false);
-  const [tagManagementOpen, setTagManagementOpen] = useState(false);
   const currentEditId = useRef<number | null>(null);
   const savedTagIds = useRef<number[] | null>(null);
   const [assignmentFailed, setAssignmentFailed] = useState(false);
@@ -1315,9 +1313,6 @@ export default function SkillBuildModal({
             resourceId={String(editingSkill?.skill_id ?? "")}
             definitions={tagDefinitions ?? []}
             canEdit={editingSkill?.permission !== "READ_ONLY"}
-            onManageDefinitions={() => {
-              setTagManagementOpen(true);
-            }}
           />
         ) : undefined
       }
@@ -1608,16 +1603,6 @@ export default function SkillBuildModal({
           }
         `}</style>
       </Panel>
-      <TagDefinitionManagementModal
-        open={tagManagementOpen}
-        onClose={() => {
-          setTagManagementOpen(false);
-          void refreshTagDefinitions();
-        }}
-        bucketId={defaultTagLibrary?.bucket_id ?? 0}
-        capacity={defaultTagLibrary?.definition_capacity}
-        canManage={editingSkill?.permission !== "READ_ONLY"}
-      />
     </>
   );
 }

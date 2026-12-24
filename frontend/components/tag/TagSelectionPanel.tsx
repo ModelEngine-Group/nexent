@@ -4,7 +4,8 @@
 
 import { Alert, Button, Checkbox, Input, Radio, Spin } from "antd";
 import { ChevronRight, Search } from "lucide-react";
-import { useState, type ReactNode } from "react";
+import { TagManagementContext } from "@/hooks/tagManagementContext";
+import { useContext, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import {
   getTagDefinitionDisplayName,
@@ -27,11 +28,13 @@ function TagPanelHeader({
   title,
   description,
   extra,
+  headerAction,
   document = false,
 }: {
   title: ReactNode;
   description?: ReactNode;
   extra?: ReactNode;
+  headerAction?: ReactNode;
   document?: boolean;
 }) {
   const { t } = useTranslation("common");
@@ -49,6 +52,7 @@ function TagPanelHeader({
             {document ? "knowledge_content" : "default_resource"}
           </code>
         )}
+        {headerAction && <div className="ml-auto shrink-0">{headerAction}</div>}
       </div>
       <p className="mt-1 text-xs leading-5 text-muted-foreground">
         {description ??
@@ -81,7 +85,6 @@ interface PanelProps extends SelectionProps {
   error?: string | null;
   onRetry?: () => void;
   onClose?: () => void;
-  children?: ReactNode;
 }
 
 export default function TagSelectionPanel({
@@ -93,10 +96,10 @@ export default function TagSelectionPanel({
   error,
   onRetry,
   onClose,
-  children,
   ...selection
 }: PanelProps) {
   const { t } = useTranslation("common");
+  const { open } = useContext(TagManagementContext);
   return (
     <section
       role="dialog"
@@ -113,6 +116,21 @@ export default function TagSelectionPanel({
         title={title}
         description={description}
         extra={extra}
+        headerAction={
+          open && (
+            <Button
+              type="link"
+              size="small"
+              style={{ paddingInline: 0 }}
+              onClick={() => {
+                onClose?.();
+                open(document ? "knowledge_content" : "default_resource");
+              }}
+            >
+              {t("tagManagement.action.manageDefinitions")}
+            </Button>
+          )
+        }
         document={document}
       />
       {error ? (
@@ -135,7 +153,6 @@ export default function TagSelectionPanel({
       ) : (
         <TagChoices {...selection} />
       )}
-      {children}
     </section>
   );
 }

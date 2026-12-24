@@ -40,7 +40,6 @@ import {
   Upload,
   AlertCircle,
   Settings2,
-  Tag,
 } from "lucide-react";
 import { NAME_CHECK_STATUS } from "@/const/agentConfig";
 import { MarkdownRenderer } from "@/components/common/markdownRenderer";
@@ -84,7 +83,6 @@ import UploadArea, { type UploadAreaRef } from "../upload/UploadArea";
 import UploadFormatsPopover from "../upload/UploadFormatsPopover";
 import ResourceTagPicker from "@/components/tag/ResourceTagPicker";
 import TagChips from "@/components/tag/TagChips";
-import TagDefinitionManagementModal from "@/components/tag/TagDefinitionManagementModal";
 import GroupedTagFilter from "@/components/tag/GroupedTagFilter";
 import KnowledgeBaseDetailTags from "../knowledge/KnowledgeBaseDetailTags";
 import KnowledgeBaseDetailTitle from "../knowledge/KnowledgeBaseDetailTitle";
@@ -289,7 +287,6 @@ const DocumentListContainer = forwardRef<DocumentListRef, DocumentListProps>(
     const [documentSearch, setDocumentSearch] = useState("");
     const [chunkDocumentId, setChunkDocumentId] = useState<string>();
 
-    const [tagManagementOpen, setTagManagementOpen] = useState(false);
     const [documentPredicates, setDocumentPredicates] = useState<
       TagDocumentPredicate[]
     >([]);
@@ -1060,17 +1057,6 @@ const DocumentListContainer = forwardRef<DocumentListRef, DocumentListProps>(
                       }}
                       onClick={(event) => event.stopPropagation()}
                     />
-                    {!isReadOnlyMode && (
-                      <Button
-                        icon={<Tag size={16} />}
-                        onClick={() => {
-                          setTagsUiRequested(true);
-                          setTagManagementOpen(true);
-                        }}
-                      >
-                        {t("knowledgeBase.button.tagManagement")}
-                      </Button>
-                    )}
                   </div>
                 )}
               </>
@@ -1903,17 +1889,6 @@ const DocumentListContainer = forwardRef<DocumentListRef, DocumentListProps>(
           )}
         </div>
         {/* File preview drawer */}
-        <TagDefinitionManagementModal
-          open={tagManagementOpen}
-          onClose={() => {
-            setTagManagementOpen(false);
-            void refreshAssignDefinitions();
-          }}
-          bucketId={documentLibrary?.bucket_id ?? 0}
-          capacity={documentLibrary?.definition_capacity}
-          canManage={!isReadOnlyMode}
-          documentTags
-        />
 
         {selectedFile && (
           <FilePreviewDrawer

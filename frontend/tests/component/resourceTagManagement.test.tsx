@@ -7,6 +7,7 @@ import { expect, it, vi } from "vitest";
 import { render } from "./resourceDrawerTestUtils";
 import TagPicker from "@/components/tag/TagPicker";
 import ResourceTagPicker from "@/components/tag/ResourceTagPicker";
+import { TagManagementContext } from "@/hooks/tagManagementContext";
 import { tagManagementApi } from "@/services/tagManagementService";
 import type { TagAssignment, TagDefinition } from "@/types/tagManagement";
 
@@ -234,6 +235,27 @@ it("narrows the value list instead of matching an auto-generated key", async () 
   expect(
     screen.queryByRole("checkbox", { name: "Alpha" })
   ).not.toBeInTheDocument();
+});
+
+it("opens tag management from the picker header", async () => {
+  const user = userEvent.setup();
+  const manage = vi.fn();
+  render(
+    <App>
+      <TagManagementContext.Provider value={{ open: manage, revisions: {} }}>
+        <TagPicker definitions={[]} loading={false} />
+      </TagManagementContext.Provider>
+    </App>
+  );
+  await user.click(
+    screen.getByRole("button", { name: "tagManagement.action.addTags" })
+  );
+  const action = await screen.findByRole("button", {
+    name: "tagManagement.action.manageDefinitions",
+  });
+  expect(action.closest("header")).toBeInTheDocument();
+  await user.click(action);
+  expect(manage).toHaveBeenCalledWith("default_resource");
 });
 
 it("updates a draft tag selection locally before a resource exists", async () => {

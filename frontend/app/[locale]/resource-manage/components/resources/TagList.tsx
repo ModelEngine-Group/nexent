@@ -94,7 +94,7 @@ function TenantTagList({
     return <Empty description={t("tagManagement.empty.noLibraries")} />;
 
   return (
-    <div className="h-full min-h-0 overflow-auto pb-4">
+    <div className="h-full min-h-0 overflow-auto pb-4 [scrollbar-gutter:stable]">
       <div className="grid items-start gap-4 md:grid-cols-[14rem_minmax(0,1fr)]">
         <nav
           aria-label={t("tagManagement.library")}

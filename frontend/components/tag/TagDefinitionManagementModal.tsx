@@ -2,7 +2,7 @@
 
 "use client";
 
-import { Drawer } from "antd";
+import { Drawer, Button } from "antd";
 import { useTranslation } from "react-i18next";
 import TagDefinitionManagementPanel from "./TagDefinitionManagementPanel";
 
@@ -12,6 +12,10 @@ interface TagDefinitionManagementModalProps {
   bucketId: number;
   capacity?: number;
   canManage: boolean;
+  canCreate?: boolean;
+  canDelete?: boolean;
+  onRetry?: () => void;
+  error?: string;
   documentTags?: boolean;
 }
 
@@ -21,6 +25,10 @@ export default function TagDefinitionManagementModal({
   bucketId,
   capacity,
   canManage,
+  canCreate,
+  canDelete,
+  onRetry,
+  error,
   documentTags = false,
 }: TagDefinitionManagementModalProps) {
   const { t } = useTranslation("common");
@@ -31,13 +39,24 @@ export default function TagDefinitionManagementModal({
         key={bucketId}
         bucketId={bucketId}
         canManage={canManage}
+        canCreate={canCreate}
+        canDelete={canDelete}
         onClose={onClose}
         capacity={capacity}
         library={documentTags ? "knowledge_content" : "default_resource"}
       />
     ) : (
       <div className="py-10 text-center text-sm text-[var(--color-text-secondary)]">
-        {t("common.loading")}
+        {onRetry ? (
+          <>
+            <div>{error || t("tagManagement.empty.noLibraries")}</div>
+            <Button type="link" onClick={onRetry}>
+              {t("common.retry")}
+            </Button>
+          </>
+        ) : (
+          t("common.loading")
+        )}
       </div>
     ));
   return (
@@ -53,7 +72,7 @@ export default function TagDefinitionManagementModal({
           : "tagManagement.title.definitionManagement"
       )}
       closable={bucketId > 0 ? false : { placement: "end" }}
-      styles={{ body: { padding: 0 } }}
+      styles={{ body: { padding: 0, scrollbarGutter: "stable" } }}
     >
       {content}
     </Drawer>

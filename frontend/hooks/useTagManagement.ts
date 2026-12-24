@@ -1,6 +1,14 @@
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { TagManagementContext } from "./tagManagementContext";
+import {
+  useContext,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 
 import { tagManagementApi } from "@/services/tagManagementService";
 import type {
@@ -27,7 +35,8 @@ interface TagQueryOptions {
 
 function useTagQuery<T>(
   loader: () => Promise<T>,
-  enabled = true
+  enabled = true,
+  revision = 0
 ): TagQueryState<T> {
   const [data, setData] = useState<T | null>(null);
   const [loading, setLoading] = useState(false);
@@ -62,7 +71,7 @@ function useTagQuery<T>(
     return () => {
       requestIdRef.current += 1;
     };
-  }, [refresh, enabled]);
+  }, [refresh, enabled, revision]);
 
   return { data, loading: enabled && loading, error, refresh };
 }
@@ -80,6 +89,7 @@ export function useTagDefinitions(
   bucketId: number | null,
   options?: TagQueryOptions
 ): TagQueryState<TagDefinition[]> {
+  const { revisions } = useContext(TagManagementContext);
   const hasBucket = typeof bucketId === "number" && bucketId > 0;
   return useTagQuery(
     useCallback(() => {
@@ -88,7 +98,8 @@ export function useTagDefinitions(
       }
       return tagManagementApi.listDefinitions(bucketId);
     }, [bucketId, hasBucket]),
-    (options?.enabled ?? true) && hasBucket
+    (options?.enabled ?? true) && hasBucket,
+    bucketId ? revisions[bucketId] : 0
   );
 }
 

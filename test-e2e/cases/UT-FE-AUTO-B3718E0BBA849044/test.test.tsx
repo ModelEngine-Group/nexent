@@ -24,6 +24,7 @@ import type {
 import { getTagSearchPredicates } from "@/lib/systemTagLabels";
 import { tagManagementApi } from "@/services/tagManagementService";
 
+import { TagManagementContext } from "@/hooks/tagManagementContext";
 import ResourceTagChips from "@/components/tag/ResourceTagChips";
 import ResourceTagPicker from "@/components/tag/ResourceTagPicker";
 import MineMcpServiceCard from "@/app/resource-space/mcp/components/MineMcpServiceCard";
@@ -314,14 +315,20 @@ describe("MineMcpServiceCard", () => {
 
 describe("McpServiceDetailModal", () => {
   it("EDIT permission enables edit-tags and opens the assignment modal", async () => {
-    render(<McpServiceDetailModal selectedService={baseService} onClose={vi.fn()} />);
+    const open = vi.fn();
+    render(
+      <TagManagementContext.Provider value={{open, revisions: {}}}>
+        <McpServiceDetailModal selectedService={baseService} onClose={vi.fn()} />
+      </TagManagementContext.Provider>
+    );
     const editButton = (await screen.findByRole("button", {
       name: "tagManagement.action.addTags",
     })) as HTMLButtonElement;
     await waitFor(() => expect(editButton.disabled).toBe(false));
 
     fireEvent.click(editButton);
-    expect(await screen.findByText("tagManagement.action.manageDefinitions")).toBeTruthy();
+    fireEvent.click(await screen.findByText("tagManagement.action.manageDefinitions"));
+    expect(open).toHaveBeenCalledWith("default_resource");
   });
 
   it("READ_ONLY disables edit-tags and save entry", async () => {

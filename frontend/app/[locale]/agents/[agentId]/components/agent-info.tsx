@@ -38,7 +38,6 @@ import {
 } from "@/lib/chat/agentIconUtils";
 import { useAgentReadOnly } from "@/hooks/agent/useAgentReadOnly";
 import ResourceTagPicker from "@/components/tag/ResourceTagPicker";
-import TagDefinitionManagementModal from "@/components/tag/TagDefinitionManagementModal";
 import { useTagDefinitions, useTagLibraries } from "@/hooks/useTagManagement";
 import HighFidelityTextArea from "./HighFidelityTextArea";
 import { AgentFieldError } from "./agent-field-error";
@@ -93,13 +92,12 @@ export default function AgentInfo({ highFidelity = false }: AgentInfoProps) {
     key: DefaultAgentIconKey;
   } | null>(null);
   const [iconLoadError, setIconLoadError] = useState(false);
-  const [tagManagementOpen, setTagManagementOpen] = useState(false);
   const { data: tagLibraries } = useTagLibraries();
   const defaultTagLibrary =
     tagLibraries?.find(
       (library) => library.bucket_key === "default_resource"
     ) ?? null;
-  const { data: tagDefinitions, refresh: refreshTagDefinitions } =
+  const { data: tagDefinitions } =
     useTagDefinitions(defaultTagLibrary?.bucket_id ?? null);
   const defaultIcon = createElement(
     getAgentIcon({
@@ -395,7 +393,6 @@ export default function AgentInfo({ highFidelity = false }: AgentInfoProps) {
           onSaved={() => {
             void queryClient.invalidateQueries({ queryKey: ["agents"] });
           }}
-          onManageDefinitions={() => setTagManagementOpen(true)}
         />
       ) : (
         <span>—</span>
@@ -497,16 +494,6 @@ export default function AgentInfo({ highFidelity = false }: AgentInfoProps) {
         </Row>
       )}
       {tagFields}
-      <TagDefinitionManagementModal
-        open={tagManagementOpen}
-        onClose={() => {
-          setTagManagementOpen(false);
-          void refreshTagDefinitions();
-        }}
-        bucketId={defaultTagLibrary?.bucket_id ?? 0}
-        capacity={defaultTagLibrary?.definition_capacity}
-        canManage={!isReadOnly}
-      />
     </div>
   );
 }
