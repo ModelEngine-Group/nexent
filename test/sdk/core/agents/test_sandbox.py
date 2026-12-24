@@ -1133,7 +1133,8 @@ class _FakeExecutor:
 class TestHostToolBridge:
     """Remote code gets a proxy while the live tool remains in the host."""
 
-    def test_host_tool_is_not_serialized_and_proxy_calls_live_instance(self):
+    @pytest.mark.parametrize("docker_callback_host", [None, "127.0.0.1"])
+    def test_host_tool_is_not_serialized_and_proxy_calls_live_instance(self, docker_callback_host):
         class FakeRemoteExecutor:
             def __init__(self):
                 self.sent_tools = None
@@ -1161,9 +1162,12 @@ class TestHostToolBridge:
                 raise AssertionError("Host tools must not be serialized")
 
         executor = FakeRemoteExecutor()
+        if docker_callback_host:
+            executor.container = object()
         sandbox_module._install_host_tool_bridge(
             executor,
             sandbox_module.logging.getLogger("test_sandbox"),
+            docker_callback_host=docker_callback_host,
         )
         remote_tool = object()
         executor.send_tools({"host_add": HostTool(), "remote_tool": remote_tool})
@@ -1654,7 +1658,8 @@ class TestPoolManagerLogic:
             }
         }
 
-    def test_system_docker_uses_one_container_and_distinct_kernel_leases(self, monkeypatch):
+    @pytest.mark.parametrize("offline", [True, False])
+    def test_system_docker_uses_one_container_and_distinct_kernel_leases(self, monkeypatch, offline):
         """SYSTEM Docker shares one container while isolating each run by kernel."""
         pm = self._build_pool()
         logger = sandbox_module.logging.getLogger("test_sandbox")
@@ -1679,13 +1684,26 @@ class TestPoolManagerLogic:
         leases = iter([MagicMock(kernel_id="kernel-1"), MagicMock(kernel_id="kernel-2")])
         leased_executors = []
         bridge_timeouts = []
+        callback_hosts = []
+        cfg.network_disabled = offline
+        network = SimpleNamespace(attrs={"Containers": {
+            "runtime": {"IPv4Address": "172.20.0.5/16"},
+            "sandbox": {"IPv4Address": "172.20.0.6/16"},
+        }})
+        monkeypatch.setattr(
+            sandbox_module, "_check_managed_docker_network",
+            lambda config, container: (network, SimpleNamespace(id="runtime")),
+        )
 
         def install_bridge(
             executor,
             logger_,
             request_timeout_seconds=None,
             cancellation_scope=None,
+            *,
+            docker_callback_host=None,
         ):
+            callback_hosts.append(docker_callback_host)
             leased_executors.append(executor)
             bridge_timeouts.append(request_timeout_seconds)
             return executor
@@ -1708,6 +1726,11 @@ class TestPoolManagerLogic:
         assert ex1 is not ex2
         assert leased_executors == [ex1, ex2]
         assert bridge_timeouts == [600, 600]
+        assert callback_hosts == (["172.20.0.5"] if offline else [None]) * 2
+        if offline:
+            network.attrs["Containers"]["runtime"].clear()
+            with pytest.raises(sandbox_module.SandboxBackendUnavailableError, match="no verified IPv4"):
+                pm.acquire(cfg, logger, host_tools_exist=True)
         assert lease_timeouts == [120, 120]
         assert pm._system_containers["img:latest"] is owner
         pm.release(ex1, logger)
@@ -4418,7 +4441,7 @@ class TestPoolManagerMultipleSystemContainers:
         monkeypatch.setattr(
             sandbox_module,
             "_install_host_tool_bridge",
-            lambda ex, _logger, request_timeout_seconds=None, cancellation_scope=None: ex,
+            lambda ex, _logger, request_timeout_seconds=None, cancellation_scope=None, *, docker_callback_host=None: ex,
         )
         monkeypatch.setattr(sandbox_module, "_wrap_executor", lambda ex, c, l: ex)
 
@@ -4613,8 +4636,9 @@ class TestAcquireSharedDockerKernelHostTools:
         bridge_installed = [False]
 
         def mock_install_bridge(
-            ex, l, request_timeout_seconds=None, cancellation_scope=None
+            ex, l, request_timeout_seconds=None, cancellation_scope=None, *, docker_callback_host=None
         ):
+            assert docker_callback_host is None
             bridge_installed[0] = True
             return ex
 
