@@ -6,6 +6,7 @@ import type {
   ChatModelRunResult,
 } from "@assistant-ui/react";
 import { ReadableStream } from "node:stream/web";
+import retryAnswerHistory from "./fixtures/retry-answer-history.json";
 
 const runAgent = vi.hoisted(() => vi.fn());
 vi.mock("@/services/conversationService", () => ({
@@ -437,7 +438,8 @@ it.each(["envelope", "direct"])(
           role: "assistant",
           message_id: 10,
           status: "completed",
-          message: [warning, retryStep, thought, answer],
+          // FAF-D2-001 verifies this fixture against projected saved history.
+          message: retryAnswerHistory,
         },
       ],
     } as unknown as import("@/types/conversation").ApiConversationDetail;
