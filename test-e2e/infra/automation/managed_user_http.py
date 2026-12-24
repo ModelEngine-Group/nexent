@@ -11,7 +11,7 @@ INITIAL_PASSWORD = "Password123"
 
 
 def management_app():
-    from backend.http.server.exception_handlers import register_exception_handlers
+    from web.server.exception_handlers import register_exception_handlers
     from management.api.identity import user, user_management
 
     app = FastAPI()

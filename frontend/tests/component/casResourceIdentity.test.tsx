@@ -189,6 +189,9 @@ vi.mock("@/services/apiKeyService", () => ({
 vi.mock("@/hooks/useConfirmModal", () => ({
   useConfirmModal: () => ({ confirm: fixtures.confirm }),
 }));
+vi.mock("@/services/roleService", () => ({
+  getRoleOptions: async () => [],
+}));
 vi.mock("@/services/userService", () => ({
   updateUser: fixtures.updateUser,
   getAssignableRoles: vi.fn(async () => ({

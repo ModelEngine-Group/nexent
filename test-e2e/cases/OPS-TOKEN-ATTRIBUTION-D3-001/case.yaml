@@ -1,0 +1,47 @@
+schema_version: '1.0'
+stage: D3
+module: OPS-PLATFORM
+case:
+  case_id: OPS-TOKEN-ATTRIBUTION-D3-001
+  feature_id: OPS-TOKEN-ATTRIBUTION
+  requirement_ids:
+  - OPS-TOKEN-ATTRIBUTION-20261215
+  business_rule_ids:
+  - OPS-TOKEN-ATTRIBUTION-RULE-01
+  title: Publish model retries and trusted origin without duplicate usage
+  type: INTEGRATION
+  priority: P1
+  status: active
+  automation: automated
+  objective: Publish model retries and trusted origin without duplicate usage
+  preconditions:
+  - Use two isolated tenant fixtures at the declared boundary.
+  test_data:
+    profile: mock
+  steps:
+  - order: 1
+    action: Emit real attempt observations for personal, scheduled, API-key, system and unknown origins, replay
+      a delivered batch, then publish the declared day.
+    expected: Publication preserves the initiator classification and each actual attempt, retains unknown usage
+      in coverage, and sums source totals to the tenant total.
+  expected_results:
+  - Publication preserves the initiator classification and each actual attempt, retains unknown usage in coverage,
+    and sums source totals to the tenant total.
+  forbidden_side_effects:
+  - Do not disclose named owners or a different tenant's data.
+  acceptance:
+  - id: AC-01
+    description: Publication preserves the initiator classification and each actual attempt, retains unknown usage
+      in coverage, and sums source totals to the tenant total.
+    steps:
+    - 1
+    expected_results:
+    - 1
+    forbidden_side_effects:
+    - 1
+  integration_boundary:
+  - SDK attempt sink, Ops PostgreSQL batches, and Elasticsearch daily publication
+  observations:
+  - Physical attempt identities, persisted attribution, and daily source sums
+  cleanup:
+  - Release clients, generated indexes and the isolated runtime.

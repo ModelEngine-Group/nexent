@@ -1,0 +1,28 @@
+schema_version: '1.0'
+change:
+  change_id: SHW-T02-001
+  change_type: requirement
+  requirement_id: SH-R02
+  title: Restrict sandbox image reads to pinned workspace directories
+  description: SH-T02 image enforcement under runc. Agent dispatch and mutations remain disabled.
+  affected_features:
+    existing: []
+    modified: [SHW-001]
+    added: []
+    retired: []
+  affected_cases:
+    existing: []
+    modified: []
+    added: [SHW-LANDLOCK-D5-001]
+    retired: []
+  traditional_ut:
+    decision: add
+    test_selectors:
+      - test/sdk/core/agents/test_sandbox_launcher.py
+      - test/sdk/core/agents/test_sandbox_commands.py
+      - test/sdk/core/agents/test_sandbox_command_execution.py
+    behaviors:
+      - Reject invalid requests, root, insufficient ABI and failed rule installation without executing a read.
+      - Preserve command grammar and enforce bounded text, directory and result handling.
+    reason: Unit tests cover validation and fault paths. D5 supplies real kernel and same-UID evidence beyond UT.
+  notes: Isolated SDK coverage with disposable offline Docker fixtures. Kubernetes transport and loss of status are covered separately.

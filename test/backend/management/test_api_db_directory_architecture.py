@@ -103,9 +103,10 @@ from management.db import models
 from infrastructure.rdb.base import SimpleTableBase, TableBase
 classes = {value for value in vars(models).values()
            if isinstance(value, type) and hasattr(value, '__tablename__')}
-assert len(classes) == 78
-assert len(TableBase.metadata.tables) == 73
+assert len(classes) == 79
+assert len(TableBase.metadata.tables) == 74
 assert len(SimpleTableBase.metadata.tables) == 5
+assert models.Role.__module__ == 'management.db.identity.models'
 assert models.ResourceReview.__module__ == 'infrastructure.rdb.resource_review_model'
 assert models.OuterApiTool is models.OuterApiService
 from infrastructure.rdb.automation_ownership import AgentAutomationRun
@@ -132,7 +133,7 @@ print(json.dumps({'tables': len(classes), 'client_loaded': False}))
         timeout=30,
     )
     assert result.returncode == 0, result.stdout + result.stderr
-    assert json.loads(result.stdout) == {"tables": 78, "client_loaded": False}
+    assert json.loads(result.stdout) == {"tables": 79, "client_loaded": False}
 
 
 @pytest.mark.parametrize(("directory", "forbidden"), [

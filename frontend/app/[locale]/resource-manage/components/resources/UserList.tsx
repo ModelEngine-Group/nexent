@@ -1,10 +1,12 @@
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 "use client";
 
+import { getRoleColor } from "@/lib/auth";
 import log from "@/lib/logger";
 import { hasRole, roleLabelKey } from "@/lib/roles";
 import { ASSET_OWNER_TENANT_ID, DEFAULT_TENANT_ID } from "@/const/auth";
 import { ApiError } from "@/services/api";
+import { getRoleOptions, type RoleSummary } from "@/services/roleService";
 import {
   getAssignableRoles,
   type AssignableRoles,
@@ -33,6 +35,7 @@ import {
   Select,
   message,
   Tag,
+  Tooltip,
 } from "antd";
 import type { TableRef } from "antd/es/table";
 import { ListChecks, Search, Trash2, Upload, X } from "lucide-react";
@@ -92,6 +95,8 @@ export default function UserList({
     !readOnly &&
     (hasRole(user, "SU") ||
       (hasRole(user, "ADMIN") && user?.tenantId === tenantId));
+  // Role options (custom names included) load for the same gate as management.
+  const canManageUsers = canManage;
   const canImport =
     canManage &&
     !!tenantId &&
@@ -105,6 +110,7 @@ export default function UserList({
   const [keyword, setKeyword] = useState("");
   const [roleFilters, setRoleFilters] = useState<string[]>([]);
   const [groupFilters, setGroupFilters] = useState<number[]>([]);
+  const [roleOptionList, setRoleOptionList] = useState<RoleSummary[]>([]);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [deletion, setDeletion] = useState<{
     userIds: string[];
@@ -189,6 +195,39 @@ export default function UserList({
       refetch();
     }
   }, [refreshKey, tenantId, refetch]);
+
+  // Role choices come from the role options endpoint so custom roles show
+  // their administrator-defined names and can be filtered like built-ins.
+  useEffect(() => {
+    if (!tenantId || !canManageUsers) {
+      setRoleOptionList([]);
+      return;
+    }
+    let cancelled = false;
+    getRoleOptions(tenantId)
+      .then((options) => {
+        if (!cancelled) setRoleOptionList(options);
+      })
+      .catch(() => {
+        if (!cancelled) setRoleOptionList([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [tenantId, canManageUsers, refreshKey]);
+
+  const roleNames = useMemo(() => {
+    const names = new Map(roleOptionList.map((role) => [role.role_id, role.role_name]));
+    for (const member of data?.users ?? []) {
+      Object.entries(member.role_names ?? {}).forEach(([code, name]) => names.set(code, name));
+    }
+    return names;
+  }, [data?.users, roleOptionList]);
+
+  const roleLabel = (role: string) => {
+    const key = roleLabelKey(role);
+    return key ? t(key) : (roleNames.get(role) ?? role);
+  };
 
   const users = data?.users || [];
   const total = data?.total || 0;
@@ -342,15 +381,28 @@ export default function UserList({
         title: t("tenantResources.users.role"),
         dataIndex: "role",
         key: "role",
-        render: (role: string, record: User) => (
-          <div className="flex flex-wrap gap-1">
-            {(record.roles ?? [role]).map((value) => (
-              <Tag key={value} color="geekblue">
-                {t(roleLabelKey(value))}
-              </Tag>
-            ))}
-          </div>
-        ),
+        render: (role: string, record: User) => {
+          const roles = record.roles ?? [role];
+          const visible = roles.slice(0, 2);
+          const hidden = roles.slice(2);
+          return (
+            <div className="flex flex-wrap gap-1">
+              {visible.map((value) => (
+                <Tag
+                  key={value}
+                  color={roleLabelKey(value) ? getRoleColor(value) : "blue"}
+                >
+                  {roleLabel(value)}
+                </Tag>
+              ))}
+              {hidden.length > 0 && (
+                <Tooltip title={hidden.map(roleLabel).join("、")}>
+                  <Tag bordered>+{hidden.length}</Tag>
+                </Tooltip>
+              )}
+            </div>
+          );
+        },
         width: `calc((${dataColumnSpace}) * 0.19)`,
       },
       {
@@ -444,6 +496,7 @@ export default function UserList({
       displayName,
       groupDisplayNameMap,
       isSuperAdmin,
+      roleNames,
       t,
       user?.id,
     ]
@@ -512,14 +565,10 @@ export default function UserList({
               resetPageSelection();
               setRoleFilters(values);
             }}
-            options={[
-              { label: t("user.role.superAdmin"), value: "SU" },
-              { label: t("user.role.admin"), value: "ADMIN" },
-              { label: t("user.role.dev"), value: "DEV" },
-              { label: t("user.role.user"), value: "USER" },
-              { label: t("user.role.ops"), value: "OPS" },
-              { label: t("user.role.assetOwner"), value: "ASSET_OWNER" },
-            ]}
+            options={(canManageUsers
+              ? roleOptionList.map((item) => item.role_id)
+              : Array.from(new Set(["ADMIN", "DEV", "USER", "OPS", ...roleNames.keys(), ...roleFilters]))
+            ).map((value) => ({ label: roleLabel(value), value }))}
             placeholder={t("tenantResources.users.role")}
             className={styles.roleFilter}
           />
@@ -726,7 +775,7 @@ export default function UserList({
               mode="multiple"
               options={(roleOptions?.grantable_roles ?? []).map((value) => ({
                 value,
-                label: t(roleLabelKey(value)),
+                label: roleLabel(value),
                 disabled: roleOptions?.locked_roles.includes(value),
               }))}
             />

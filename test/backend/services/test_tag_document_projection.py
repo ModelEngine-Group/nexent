@@ -1,5 +1,7 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 import pytest
+from unittest.mock import MagicMock
+
 from management.services.knowledge_base import tag_projection as projection_module
 from management.services.knowledge_base.tag_projection import (
     AIDP_DOCUMENT_PROVIDER,
@@ -366,7 +368,12 @@ async def test_replace_document_assignments_returns_projection_status(monkeypatc
         "management.services.tag.library.TagManagementDB.replace_resource_assignments",
         lambda *args, **kwargs: [],
     )
-    monkeypatch.setattr("management.services.tag.library.TAG_DOCUMENT_PROJECTION_ENABLED", True)
+    snapshot = MagicMock()
+    snapshot.get.return_value = True
+    monkeypatch.setattr(
+        "management.services.tag.library.get_config_snapshot",
+        lambda: snapshot,
+    )
     called = {}
 
     def fake_project(tenant_id, provider, kb, doc, actor, **kwargs):

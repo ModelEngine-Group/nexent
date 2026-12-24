@@ -526,12 +526,15 @@ def _wrap_tool_for_observer(
 
     def observed_forward(*args, **kwargs):
         tool_call_id = str(uuid.uuid4())
+        arguments = _observer_call_arguments(tool, args, kwargs)
+        if tool_name == "run_sandbox_command":
+            arguments = {k: v for k, v in arguments.items() if k in {"command", "args", "mode"}}
         observer.add_message(
             agent_name or "",
             ProcessType.TOOL,
             "",
             tool_name=tool_name,
-            tool_arguments=_observer_call_arguments(tool, args, kwargs),
+            tool_arguments=arguments,
             tool_call_id=tool_call_id,
         )
         with observer.tool_call_context(tool_call_id):
@@ -1333,7 +1336,8 @@ Additional Args:
                 if not isinstance(code, str):
                     raise ValueError("Structured code must be a string")
                 if not code.lstrip().lower().startswith(("<code>", "```<run>")):
-                    code = extract_code_from_text(code, self.code_block_tags) or code
+                    if all(self.code_block_tags):
+                        code = extract_code_from_text(code, self.code_block_tags) or code
                     code = f"<code>{code}</code>"
                 output = code
             action = classify_model_output(output, protocol="code_action", finish_reason=finish_reason)
@@ -1341,6 +1345,15 @@ Additional Args:
             raise DelegationError("DELEGATION_REQUIRED") from error
         if not isinstance(action, ExecutableAction) or action.final_answer is not None:
             raise DelegationError("DELEGATION_REQUIRED")
+        clarification_name = getattr(self, "clarification_tool_name", None)
+        if clarification_name and clarification_name in action.code:
+            try:
+                form = extract_clarification_form(action.code, clarification_name)
+            except ModelOutputProtocolError as error:
+                raise DelegationError("DELEGATION_REQUIRED") from error
+            if form is not None:
+                # A validated root clarification is terminal and leaves delegation pending.
+                return action, False
         parent_preparation = policy.validate_code(_remove_parallel_executor_import(action.code))
         return action, parent_preparation
 
@@ -1738,7 +1751,8 @@ Additional Args:
                 )
                 raise RuntimeFinalAnswer(render_question_text(form), source="clarification")
             code_action = _remove_parallel_executor_import(code_action)
-            memory_step.code_action = code_action
+            visible_code = "[sandbox command]" if "run_sandbox_command" in code_action else code_action
+            memory_step.code_action = visible_code
             history = getattr(self, "_execution_history", None)
             if history is not None:
                 limit = self.context_runtime.effective_input_limit_tokens
@@ -1767,7 +1781,7 @@ Additional Args:
             )
             # Record parsing results
             self.observer.add_message(
-                self.agent_name, ProcessType.PARSE, code_action)
+                self.agent_name, ProcessType.PARSE, visible_code)
             verification_controller = getattr(self, "verification_controller", None)
             if verification_controller:
                 precheck = verification_controller.verify_before_tool_call(
@@ -1832,20 +1846,26 @@ Additional Args:
             raise RunTerminated()
 
 
+        history_code = visible_code
+        if visible_code == "[sandbox command]" and getattr(self.python_executor, "_workspace", None) is not None:
+            from nexent.core.agents.cores.smolagents.tool_fastpath import shell_action_reference
+
+            history_code = shell_action_reference(code_action)
         tool_call = ToolCall(
             name="python_interpreter",
-            arguments=code_action,
+            arguments=history_code,
             id=f"call_{len(self.memory.steps)}",
         )
         memory_step.tool_calls = [tool_call]
         if strict_code_action:
             # Context replays only the accepted visible code. Keep the original
             # provider response on model_output_message for audit and usage.
-            memory_step.model_output = f"<code>{classified_output.code}</code>"
+            replay = history_code if visible_code == "[sandbox command]" else classified_output.code
+            memory_step.model_output = f"<code>{replay}</code>"
 
         # Execute
         self.logger.log_code(title="Executing parsed code:",
-                             content=code_action, level=LogLevel.INFO)
+                             content=visible_code, level=LogLevel.INFO)
         exec_start = time.time()
         try:
             from nexent.core.agents.resources.tool_tracing import record_returned_tool, tool_execution_trace
@@ -1859,7 +1879,7 @@ Additional Args:
                     "nexent.runtime.step_number": memory_step.step_number,
                     "nexent.tool.source": "sandbox",
                 },
-                tool_input={"code": code_action, "step_number": memory_step.step_number}, observer=self.observer,
+                tool_input={"code": visible_code, "step_number": memory_step.step_number}, observer=self.observer,
             ):
                 from nexent.core.agents.sandbox.execution import _execute_with_tool_context
 
@@ -1976,6 +1996,13 @@ Additional Args:
             # print adds one terminating newline; preserve actual repeated log lines.
             if value_text is not None and logs not in (value_text, value_text + "\n"):
                 fields["RETURN_VALUE"] = value_text
+            if visible_code == "[sandbox command]" and history_code != visible_code:
+                from nexent.core.agents.cores.smolagents.tool_fastpath import shell_mutation_feedback
+
+                state = shell_mutation_feedback(value_text)
+                if state:
+                    outcome = "completed successfully" if state == "committed" else "has an unknown outcome"
+                    fields = {"SHELL_STATUS": f"Mutation {outcome}. Do not repeat this operation.", **fields}
             memory_step.execution_fields = fields
 
         if parent_preparation:
@@ -2379,11 +2406,13 @@ Additional Args:
                 if not self._delegation.allow_correction():
                     raise ModelOutputProtocolExhaustedError("DELEGATION_REQUIRED") from error
                 correction = self._delegation.instruction + " " + _ACTION_FORMAT_REMINDER
-                if self._delegation.parallel_required and isinstance(error.__cause__, ModelOutputProtocolError):
-                    correction += (
-                        " The previous action did not parse. Use a valid Python triple-quoted string for each "
-                        "task with embedded quotes or line breaks, and close the outer code block with </code>."
-                    )
+                if isinstance(error.__cause__, ModelOutputProtocolError):
+                    if self._delegation.parallel_required:
+                        correction += (
+                            " The previous action did not parse. Use a valid Python triple-quoted string for each "
+                            "task with embedded quotes or line breaks, and close the outer code block with </code>."
+                        )
+                    correction += " " + error.__cause__.repair_instruction
                 self._protocol_repair_messages[:] = [ChatMessage(
                     role=MessageRole.USER,
                     content=[{"type": "text", "text": correction}],

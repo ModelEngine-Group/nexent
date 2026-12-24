@@ -22,6 +22,7 @@ class DreamingMemoryUnit(BaseModel):
     evidence_ids: List[str] = Field(default_factory=list)
     strong_constraint: bool = False
     is_new: bool = False
+    is_intermediate_summary: bool = False
     source_agent_id: Optional[str] = None
     source_conversation_id: Optional[str] = None
     source_created_at: Optional[datetime] = None
@@ -42,7 +43,9 @@ class DreamingSummarizationRequest(BaseModel):
     attempt: int
     run_id: Optional[int] = None
     agent_id: Optional[str] = None
+    task_created_at: str | None = None
     validation_feedback: List[str] = Field(default_factory=list)
+    deadline: float | None = Field(default=None, exclude=True)
 
 
 class DreamingSummarizationOutput(BaseModel):
@@ -73,11 +76,11 @@ DreamingSummarizer = Callable[[DreamingSummarizationRequest], DreamingSummarizat
 def units_from_decisions(
     decisions: Iterable[DreamingDecision],
     *,
-    source_limit: int,
+    source_limit: int | None = None,
     excluded_evidence_ids: Optional[set[str]] = None,
 ) -> List[DreamingMemoryUnit]:
-    """Return eligible units after deterministic ranking and then apply Top-N."""
-    if source_limit < 0:
+    """Return ranked eligible units, optionally limited for existing SDK callers."""
+    if source_limit is not None and source_limit < 0:
         raise ValueError("source_limit must be non-negative")
     excluded = excluded_evidence_ids or set()
     selected = [
@@ -90,8 +93,6 @@ def units_from_decisions(
             item.candidate.memory_id,
         )
     )
-    if source_limit == 0:
-        return []
     return [
         DreamingMemoryUnit(
             unit_id=f"short-term:{decision.candidate.memory_id}",
@@ -122,6 +123,8 @@ def build_user_memory_summary(
     agent_id: Optional[str] = None,
     backoff_base_seconds: float = 1.0,
     length_tolerance_percent: int = 0,
+    deadline: float | None = None,
+    task_created_at: str | None = None,
 ) -> DreamingVersionBuildResult:
     """Build RAW and bounded published content without mutating parent data."""
     if not 0 <= length_tolerance_percent <= 100:
@@ -156,8 +159,13 @@ def build_user_memory_summary(
             if unit.strong_constraint:
                 required_literals.update(_constraint_literals(unit.content))
         for attempt in range(1, max_attempts + 1):
-            if attempt > 1:
-                time.sleep(backoff_base_seconds * (attempt - 1))
+            backoff = backoff_base_seconds * (attempt - 1)
+            if deadline is not None and time.monotonic() + backoff >= deadline:
+                raise TimeoutError("Dreaming summary budget expired")
+            if backoff > 0:
+                time.sleep(backoff)
+            if deadline is not None and time.monotonic() >= deadline:
+                raise TimeoutError("Dreaming summary budget expired")
             try:
                 output = summarizer(
                     DreamingSummarizationRequest(
@@ -169,12 +177,16 @@ def build_user_memory_summary(
                         attempt=attempt,
                         run_id=run_id,
                         agent_id=agent_id,
+                        task_created_at=task_created_at,
                         validation_feedback=feedback,
+                        deadline=deadline,
                     )
                 )
                 if not isinstance(output, DreamingSummarizationOutput):
                     raise TypeError("summarizer must return DreamingSummarizationOutput")
             except Exception as exc:
+                if deadline is not None and isinstance(exc, TimeoutError):
+                    raise
                 feedback = [f"summarizer_error:{type(exc).__name__}:{str(exc)[:100]}"]
                 summarization_audit.append(
                     {
@@ -184,6 +196,8 @@ def build_user_memory_summary(
                     }
                 )
                 continue
+            if deadline is not None and time.monotonic() >= deadline:
+                raise TimeoutError("Dreaming summary budget expired")
             feedback = _validate_summary(
                 output,
                 required_literals=required_literals,
@@ -223,6 +237,8 @@ def build_user_memory_summary(
             }
         )
 
+    if deadline is not None and time.monotonic() >= deadline:
+        raise TimeoutError("Dreaming summary budget expired")
     fallback_content, _, omitted, truncated = _mechanical_fallback(
         units,
         max_chars=max_chars,
@@ -265,7 +281,7 @@ def _render_evidence(units: Iterable[DreamingMemoryUnit]) -> str:
     blocks = []
     for index, unit in enumerate(units, start=1):
         evidence_id = f"E{index:04d}"
-        blocks.append(f"### {evidence_id}\n\n{unit.content.strip()}")
+        blocks.append(f"### {evidence_id}\n\n{unit.content}")
     return "\n\n".join(blocks)
 
 
@@ -353,7 +369,7 @@ def _critical_literals(content: str) -> set[str]:
         r"[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\b",
     )
     literals = {match.group(0) for pattern in patterns for match in re.finditer(pattern, content)}
-    for match in re.finditer(r"(?<![\w])([A-Za-z0-9][A-Za-z0-9._:/-]*)(?![\w])", content):
+    for match in re.finditer(r"(?<![\w.\-:/])([A-Za-z0-9]*[A-Za-z][A-Za-z0-9._:/-]*)(?![\w])", content):
         literal = match.group(1)
         has_alpha = any(character.isalpha() for character in literal)
         has_digit = any(character.isdigit() for character in literal)

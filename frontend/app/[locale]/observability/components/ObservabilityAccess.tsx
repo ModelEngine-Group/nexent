@@ -7,7 +7,7 @@ import zhCN from "antd/locale/zh_CN";
 import enUS from "antd/locale/en_US";
 import { useTranslation } from "react-i18next";
 import { useAuthorizationContext } from "@/components/providers/AuthorizationProvider";
-import { hasRole } from "@/lib/roles";
+import { isOperationsOrSuperAdmin } from "@/lib/roles";
 import type { ReactNode } from "react";
 import type { User } from "@/types/auth";
 
@@ -26,7 +26,7 @@ export function ObservabilityAccess({
     );
   if (
     !user ||
-    !hasRole(user, "OPS", "SU") ||
+    !isOperationsOrSuperAdmin(user) ||
     !accessibleRoutes.includes("/observability")
   ) {
     return (

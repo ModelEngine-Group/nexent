@@ -127,6 +127,17 @@ def test_analyze_long_text_exception(long_context_model):
         long_context_model.analyze_long_text("t", "sp", "up")
 
 
+def test_analyze_long_text_invokes_model_and_returns_truncation_rate(long_context_model, mocker):
+    messages = [{"role": "user", "content": "Prepared text"}]
+    prepare = mocker.patch.object(long_context_model, "prepare_long_text_message", return_value=(messages, "25"))
+    reply = MockChatMessage("Summary", role="assistant")
+    invoke = mocker.patch.object(type(long_context_model), "__call__", return_value=reply)
+
+    assert long_context_model.analyze_long_text("source", "system", "user") == (reply, "25")
+    prepare.assert_called_once_with("source", "system", "user")
+    invoke.assert_called_once_with(messages=messages)
+
+
 @pytest.mark.parametrize("has_tokenizer", [False, True], ids=["fallback", "tokenizer"])
 def test_edge_cases(long_context_model, mock_tokenizer, monkeypatch, has_tokenizer):
     mock_tokenizer.encode.return_value = [1]
@@ -143,6 +154,10 @@ def test_edge_cases(long_context_model, mock_tokenizer, monkeypatch, has_tokeniz
     long_context_model.count_tokens = MagicMock(return_value=10)
     assert long_context_model.truncate_text("test", 1) == "test"
     mock_tokenizer.decode.assert_not_called()
+    if has_tokenizer:
+        mock_tokenizer.encode.assert_called_once_with("test")
+    else:
+        assert long_context_model.truncate_text("testing", 1) == "test"
 
     long_context_model.count_tokens = MagicMock(return_value=100)
     assert long_context_model.truncate_text("test", 100) == "test"

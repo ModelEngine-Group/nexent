@@ -36,7 +36,7 @@ def test_user_history_is_scoped_and_never_cached(service):
 
 @pytest.mark.parametrize("method", ["create_manual", "activate"])
 def test_tenant_edits_check_permissions_and_expected_version(service, mocker, method):
-    allowed = mocker.patch.object(api, "can_manage_tenant_memory", return_value=False)
+    allowed = mocker.patch.object(api, "holds_tenant_memory_point", return_value=False)
     payload = SimpleNamespace(content="updated", expected_active_version_id=4)
     operation = getattr(service, method)
 

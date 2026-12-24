@@ -9,9 +9,31 @@ import ipaddress
 import json
 import math
 from dataclasses import asdict, dataclass
-from typing import Any, Mapping, Protocol, Sequence
+from typing import Any, Callable, Mapping, Protocol, Sequence
 
 DEFAULT_PNPM_STORE_PATH = '/mnt/nexent/workdir/.pnpm-store'
+SANDBOX_PROXY_PORT = 19091
+
+
+def sandbox_proxy_environment(runtime_ip: str) -> dict[str, str]:
+    address = ipaddress.ip_address(runtime_ip)
+    host = f"[{address}]" if address.version == 6 else str(address)
+    endpoint = f"http://{host}:{SANDBOX_PROXY_PORT}"
+    no_proxy = f"127.0.0.1,localhost,::1,{address},nexent-runtime"
+    env = {name: no_proxy if name.lower() == "no_proxy" else endpoint for name in (
+        "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy", "NO_PROXY", "no_proxy",
+    )}
+    # Task kernels submit their own env. Kernel Gateway then inherits only PATH
+    # and these deployment-owned proxy variables, never the full server env.
+    env["KG_ENV_PROCESS_WHITELIST"] = ",".join(env)
+    return env
+
+
+class SandboxProxyBinding(Protocol):
+    """Trusted Runtime capability for an inspected sandbox source."""
+
+    def attach(self, resource_uid: str, sandbox_ip: str, runtime_ip: str, *,
+               verify: Callable[[], None] | None = None) -> Callable[[], None]: ...
 
 
 class SandboxBackendUnavailableError(RuntimeError):
@@ -64,6 +86,7 @@ class SystemSandboxProfile:
     execution_uid: int = 1000
     execution_gid: int = 1000
     tls_enabled: bool = True
+    restricted_network: bool = False
 
     def __post_init__(self) -> None:
         if any(not isinstance(value, str) or not value.strip() for value in (self.execution_image, self.workspace_volume)):
@@ -77,6 +100,8 @@ class SystemSandboxProfile:
             raise ValueError("Sandbox profile requires non-root execution and TLS")
         if type(self.network_disabled) is not bool:
             raise ValueError("Sandbox profile network_disabled must be a boolean")
+        if type(self.restricted_network) is not bool or (self.restricted_network and not self.network_disabled):
+            raise ValueError("Restricted sandbox profile requires physical network isolation")
         object.__setattr__(self, 'cpu_quota', float(self.cpu_quota))
         from nexent.core.agents.resources.workspace import validate_container_root
 
@@ -86,7 +111,10 @@ class SystemSandboxProfile:
 
     @property
     def fingerprint(self) -> str:
-        payload = json.dumps(asdict(self), sort_keys=True, separators=(",", ":"))
+        settings = asdict(self)
+        if not self.restricted_network:
+            settings.pop("restricted_network")
+        payload = json.dumps(settings, sort_keys=True, separators=(",", ":"))
         return hashlib.sha256(payload.encode()).hexdigest()
 
     def policy_defaults(self) -> dict[str, Any]:
@@ -102,6 +130,8 @@ class SystemSandboxProfile:
         conflicts = [name for name, value in self.policy_defaults().items() if getattr(config, name) != value]
         if conflicts:
             raise ValueError(f"Sandbox SYSTEM profile conflict: {', '.join(conflicts)}")
+        if self.restricted_network != (getattr(config, "network_proxy", None) is not None):
+            raise ValueError("Sandbox SYSTEM profile conflict: restricted network policy")
 
 
 @dataclass(frozen=True)

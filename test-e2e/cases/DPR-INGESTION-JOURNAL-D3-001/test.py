@@ -59,7 +59,7 @@ def test_persistent_ingestion_journal(record_property):
             "postgres:15-alpine",
         )
         deadline = time.monotonic() + 25
-        while docker("exec", name, "pg_isready", "-U", "postgres", check=False):
+        while docker("exec", name, "pg_isready", "-h", "127.0.0.1", "-U", "postgres", check=False):
             assert time.monotonic() < deadline, (
                 "Owned PostgreSQL startup exceeded its deadline"
             )

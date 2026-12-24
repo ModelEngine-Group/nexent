@@ -329,6 +329,7 @@ class RunInput(RunSpecModel):
     history: list[RunHistoryMessage | RunAttachmentHistory] = Field(default_factory=list)
     attachment_refs: list[RunAttachment] = Field(default_factory=list)
     user_query: str | None = None
+    source_turn_time: AwareDatetime | None = None
 
     @property
     def trace_query(self) -> str:
@@ -339,6 +340,8 @@ class RunInput(RunSpecModel):
         data = handler(self)
         if self.user_query is None:
             data.pop("user_query", None)
+        if self.source_turn_time is None:
+            data.pop("source_turn_time", None)
         return data
 
 
@@ -671,11 +674,29 @@ class ExternalA2AExecutionBinding(RunSpecModel):
     invocation_name: str | None = Field(default=None, min_length=1)
 
 
+PREPARED_MEMORY_RESULT_LIMIT = 131072
+MEMORY_SEARCH_EMPTY = "No relevant memories found."
+MEMORY_SEARCH_VECTOR_UNAVAILABLE = "Vector memory unavailable. Continuing with other available context."
+
+
+class PreparedMemoryHit(RunSpecModel):
+    record_id: PositiveInt
+    score: float
+
+
+class PreparedExternalMemoryHit(RunSpecModel):
+    content: str
+    score: float
+    source: str
+
+
 class PreparedMemorySearch(RunSpecModel):
     # Preserve the complete, already-validated user request so signed snapshots
     # can replay memory presearch without a second, narrower character limit.
     query: str
-    result: str = Field(max_length=131072)
+    result: str = Field(max_length=PREPARED_MEMORY_RESULT_LIMIT)
+    local_hits: list[PreparedMemoryHit] | None = None
+    external_hits: list[PreparedExternalMemoryHit] = Field(default_factory=list)
 
     def observer_events(self) -> list[dict[str, JsonValue]]:
         return [
@@ -813,7 +834,14 @@ class PreparedConversationHistory(RunSpecModel):
     pending_history_summary_message_id: PositiveInt | None = None
 
 
+class PreparedTokenOrigin(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    source: Literal["interactive", "scheduled_task", "api_key", "system", "unknown"]
+    source_id: str | None = Field(default=None, min_length=1, max_length=128)
+
+
 class PreparedConversationScope(AgentRunReference):
+    token_origin: PreparedTokenOrigin | None = None
     memory_enabled: Literal[True] | None = None
     automation_proposal_only: Literal[True] | None = None
     workbench_config_version: PositiveInt | None = None
@@ -841,7 +869,7 @@ class PreparedConversationScope(AgentRunReference):
     @model_serializer(mode="wrap")
     def serialize_optional_scope(self, handler):
         data = handler(self)
-        for name in ("workbench_config_version", "native_knowledge", "mcp_header_metadata", "automation_proposal_only"):
+        for name in ("workbench_config_version", "native_knowledge", "mcp_header_metadata", "automation_proposal_only", "token_origin"):
             if data.get(name) is None:
                 data.pop(name, None)
         return data

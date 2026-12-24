@@ -1,0 +1,42 @@
+schema_version: '1.0'
+stage: D3
+module: V5-BASELINE
+case:
+  case_id: MEM-RECORD-D3-002
+  feature_id: F-120
+  business_rule_ids: [F-120-RULE-01]
+  title: Exclude ineligible Agent memories before Top K ranking
+  type: INTEGRATION
+  priority: P1
+  status: active
+  automation: automated
+  objective: Recover eligible recall when stale Elasticsearch state would fill Top K.
+  preconditions:
+  - Test PostgreSQL and Elasticsearch permit disposable schemas and indexes.
+  test_data:
+    memory: Synthetic records with controlled vectors and mismatched PostgreSQL and Elasticsearch statuses.
+  steps:
+  - order: 1
+    action: Seed stale disabled and deleted records that rank above an active record.
+    expected: The highest unfiltered Elasticsearch hit would be ineligible.
+  - order: 2
+    action: Run Management vector and hybrid searches and Runtime vector retrieval with Top K set to one.
+    expected: Each returns the active record even though its indexed status is disabled.
+  expected_results:
+  - Database eligibility is used before Elasticsearch ranking.
+  forbidden_side_effects:
+  - No ineligible record is returned by Management or Runtime.
+  observations: [Unfiltered highest ID and eligible result IDs for each retrieval path.]
+  cleanup: [Drop and verify removal of the case-owned schema and Elasticsearch index.]
+  integration_boundary:
+  - Real PostgreSQL and Elasticsearch through both retrieval services. The embedding vector is supplied by the fixture.
+  execution:
+    profiles:
+    - name: mock
+      required_services: []
+  acceptance:
+  - id: AC-01
+    description: Stale indexed status cannot crowd an eligible record out of Top K.
+    steps: [1, 2]
+    expected_results: [1]
+    forbidden_side_effects: [1]

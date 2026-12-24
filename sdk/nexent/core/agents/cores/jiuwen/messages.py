@@ -39,7 +39,7 @@ def resource_view(messages, tools, *, prefix=(), text_protocol=False, protocol_i
     while boundary < len(current) and current[boundary]["role"] in {"system", "developer"}:
         boundary += 1
     current[boundary:boundary] = [_mapping(message) for message in prefix]
-    if text_protocol:
+    if text_protocol and protocol_instruction:
         current.insert(0, {"role": "system", "content": protocol_instruction})
     roles = {"system": "application_instruction", "developer": "application_instruction", "user": "user_input",
              "assistant": "assistant_history", "tool": "tool_result"}

@@ -2,6 +2,7 @@
 import asyncio
 import json
 from datetime import datetime
+from types import SimpleNamespace
 from zoneinfo import ZoneInfo
 from unittest.mock import AsyncMock
 
@@ -22,6 +23,17 @@ MODEL_CONFIG = {
     "model_repo": "",
     "model_type": "llm",
 }
+
+
+@pytest.fixture(autouse=True)
+def _automation_configuration(monkeypatch):
+    snapshot = SimpleNamespace(
+        get=lambda key: {"AGENT_AUTOMATION_MIN_INTERVAL_SECONDS": 5}[key]
+    )
+    monkeypatch.setattr(
+        "tools.automation.intent.get_config_snapshot",
+        lambda: snapshot,
+    )
 
 
 class _StubLLMStrategy(LLMAutomationIntentStrategy):

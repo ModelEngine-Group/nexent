@@ -1,0 +1,611 @@
+/* Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved. */
+
+/*
+ * Shared styles of the role management feature. Every color, radius and font
+ * size comes from a brand token, so light and dark themes stay consistent.
+ * Ant Design spacing and widths live here or in inline styles because the
+ * antd cssinjs layer would otherwise win over Tailwind utilities.
+ */
+
+.root {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+}
+
+/* ---------- List ---------- */
+
+.toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
+.toolbarSearch {
+  flex: 1 1 auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.toolbarSearchInput {
+  width: 100%;
+  max-width: 320px;
+}
+
+.toolbarActions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+}
+
+.columnSettings {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.paginationBar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 4px 0;
+}
+
+.totalText {
+  font-size: var(--font-body-2);
+  color: var(--color-text-secondary);
+}
+
+.nameLink,
+.memberCount,
+.linkButton {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font-size: var(--font-body-2);
+  color: var(--color-brand);
+  cursor: pointer;
+  transition: color 150ms ease;
+}
+
+.nameLink {
+  max-width: 100%;
+  overflow: hidden;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.nameLink:hover,
+.memberCount:hover,
+.linkButton:hover {
+  color: var(--color-brand-hover);
+}
+
+.nameLink:active,
+.memberCount:active,
+.linkButton:active {
+  color: var(--color-brand-active);
+}
+
+.nameLink:focus-visible,
+.memberCount:focus-visible,
+.linkButton:focus-visible,
+.iconButton:focus-visible,
+.step:focus-visible,
+.helpButton:focus-visible {
+  outline: 2px solid var(--color-border-focus);
+  outline-offset: 2px;
+}
+
+.cellPrimary {
+  font-size: var(--font-body-2);
+  color: var(--color-text-primary);
+}
+
+.cellSecondary {
+  font-size: var(--font-body-2);
+  color: var(--color-text-secondary);
+}
+
+/* Row actions stay visible: hover-only reveal made them hard to discover. */
+.rowActions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+/* ---------- States ---------- */
+
+.state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 48px 16px;
+  text-align: center;
+}
+
+.stateCompact {
+  padding: 24px 16px;
+}
+
+.stateIcon {
+  color: var(--color-icon-placeholder);
+}
+
+.stateTitle {
+  font-size: var(--font-body-3);
+  font-weight: 600;
+  color: var(--color-text-primary);
+}
+
+.stateHint {
+  max-width: 360px;
+  font-size: var(--font-body-2);
+  color: var(--color-text-secondary);
+}
+
+.loadingState {
+  padding: 16px;
+}
+
+/* ---------- Drawer ---------- */
+
+.drawerTitle {
+  font-size: var(--font-body-3);
+  font-weight: 600;
+  color: var(--color-text-primary);
+}
+
+.drawerHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+}
+
+.stepper {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  padding: 16px 24px;
+  border-bottom: 1px solid var(--color-border-separator-subtle);
+}
+
+.step {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 8px;
+  border: 0;
+  border-radius: var(--radius-base);
+  background: transparent;
+  font-size: var(--font-body-2);
+  color: var(--color-text-secondary);
+  cursor: pointer;
+  transition: color 150ms ease;
+}
+
+.step:hover {
+  color: var(--color-text-primary);
+}
+
+.stepActive,
+.stepDone {
+  color: var(--color-brand);
+}
+
+.stepIndex {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-full);
+  font-size: var(--font-body-1);
+  transition:
+    color 150ms ease,
+    background-color 150ms ease,
+    border-color 150ms ease;
+}
+
+.stepActive .stepIndex {
+  border-color: var(--color-brand);
+  background: var(--color-brand);
+  color: var(--color-text-inverse);
+}
+
+.stepDone .stepIndex {
+  border-color: var(--color-brand-disabled);
+  background: var(--color-select);
+}
+
+.stepLine {
+  flex: 0 1 96px;
+  height: 1px;
+  background: var(--color-border-separator);
+}
+
+.editorBody {
+  display: flex;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+.editorMain {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+  padding: 20px 24px;
+}
+
+.bindStep {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  padding: 20px 24px;
+}
+
+.field {
+  margin-bottom: 16px;
+}
+
+.fieldLabel {
+  display: block;
+  margin-bottom: 6px;
+  font-size: var(--font-body-2);
+  font-weight: 500;
+  color: var(--color-text-primary);
+}
+
+.required {
+  margin-right: 4px;
+  color: var(--color-error);
+}
+
+.sectionTitle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 8px 0 12px;
+  font-size: var(--font-body-3);
+  font-weight: 600;
+  color: var(--color-text-primary);
+}
+
+.sectionHint {
+  margin-bottom: 12px;
+  font-size: var(--font-body-2);
+  color: var(--color-text-secondary);
+}
+
+.helpButton {
+  display: inline-flex;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font-size: var(--font-body-2);
+  color: var(--color-icon-tertiary);
+  cursor: help;
+  transition: color 150ms ease;
+}
+
+.helpButton:hover {
+  color: var(--color-icon-hover);
+}
+
+/* ---------- Permission selector ---------- */
+
+.selector {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.pageCard {
+  overflow: hidden;
+  border: 1px solid var(--color-border-separator);
+  border-radius: var(--radius-lg);
+  background: var(--color-bg-5);
+  transition:
+    border-color 150ms ease,
+    box-shadow 150ms ease;
+}
+
+.pageCard:hover,
+.pageCardActive {
+  border-color: var(--color-brand);
+}
+
+/* A menu the preview hid cannot be reached, so its group only reads. */
+.pageCardLocked,
+.pageCardLocked:hover {
+  border-color: var(--color-border-separator);
+}
+
+.pageCardLocked .pageTitle,
+.pageCardLocked .resourceName {
+  color: var(--color-text-secondary);
+}
+
+.pageCardLocked .matrix {
+  opacity: 0.55;
+}
+
+.hiddenTag {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 8px;
+  border-radius: var(--radius-sm);
+  background: var(--color-fill);
+  font-size: var(--font-body-1);
+  font-weight: 400;
+  color: var(--color-text-secondary);
+}
+
+.pageHeader {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 16px;
+  background: var(--color-table-header);
+}
+
+.pageTitle {
+  font-size: var(--font-body-2);
+  font-weight: 600;
+  color: var(--color-text-primary);
+}
+
+.pageCount {
+  margin-left: auto;
+  font-size: var(--font-body-1);
+  color: var(--color-text-secondary);
+}
+
+.matrix {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+}
+
+.matrix th {
+  padding: 8px 4px;
+  font-size: var(--font-body-1);
+  font-weight: 500;
+  text-align: center;
+  color: var(--color-text-secondary);
+}
+
+.matrix th:first-child {
+  width: 34%;
+  padding-left: 16px;
+  text-align: left;
+}
+
+.matrix td {
+  padding: 10px 4px;
+  border-top: 1px solid var(--color-border-separator-subtle);
+  text-align: center;
+  transition: background-color 200ms ease;
+}
+
+.matrix td:first-child {
+  padding-left: 16px;
+  text-align: left;
+}
+
+.resourceName {
+  font-size: var(--font-body-2);
+  color: var(--color-text-primary);
+}
+
+.pointCell {
+  position: relative;
+}
+
+.requiresMark {
+  display: inline-flex;
+  color: var(--color-icon-tertiary);
+}
+
+@keyframes auto-added {
+  from {
+    background: var(--color-brand-disabled);
+  }
+  to {
+    background: var(--color-select);
+  }
+}
+
+/* ---------- Menu preview ---------- */
+
+.preview {
+  flex: 0 0 320px;
+  min-height: 0;
+  overflow: auto;
+  padding: 20px;
+  border-left: 1px solid var(--color-border-separator-subtle);
+  background: var(--color-bg-1);
+}
+
+.previewTitle {
+  margin-bottom: 6px;
+  font-size: var(--font-body-2);
+  font-weight: 600;
+  color: var(--color-text-primary);
+}
+
+.previewCard {
+  padding: 8px 0;
+  border: 1px solid var(--color-border-separator-subtle);
+  border-radius: var(--radius-lg);
+  background: var(--color-bg-5);
+}
+
+.menuRow {
+  padding: 8px 16px;
+  transition: background-color 150ms ease;
+}
+
+.menuRowActive {
+  background: var(--color-select);
+}
+
+/* A menu listed by default but not yet granted reads as a placeholder. */
+.menuRowPending .menuRowHead {
+  color: var(--color-text-secondary);
+}
+
+/* A resource row whose tabs are all hidden only reads. */
+.rowLocked .resourceName,
+.rowLocked .pointCell {
+  opacity: 0.55;
+}
+
+.menuRowHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: var(--font-body-2);
+  color: var(--color-text-primary);
+}
+
+.fixedMenu {
+  padding: 8px 16px;
+  font-size: var(--font-body-2);
+  color: var(--color-text-primary);
+}
+
+.tabList {
+  margin: 6px 0 0 6px;
+  padding-left: 12px;
+  border-left: 1px solid var(--color-border-separator-subtle);
+  list-style: none;
+}
+
+.tabRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 2px 0;
+  font-size: var(--font-body-2);
+  color: var(--color-text-secondary);
+}
+
+.iconButton {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  padding: 4px;
+  border: 0;
+  border-radius: var(--radius-base);
+  background: transparent;
+  color: var(--color-icon-tertiary);
+  cursor: pointer;
+  transition:
+    color 150ms ease,
+    background-color 150ms ease;
+}
+
+.iconButton:hover {
+  background: var(--color-select);
+  color: var(--color-icon-hover);
+}
+
+.iconButton:active {
+  color: var(--color-icon-active);
+}
+
+/* The eye of a hidden entry reads as "off" until it is clicked back on. */
+.iconButtonOff {
+  color: var(--color-text-placeholder);
+}
+
+/* A hidden menu keeps its row as one dim line; the eye toggle brings it back. */
+.menuRowHidden .menuRowHead {
+  color: var(--color-text-placeholder);
+}
+
+/* A hidden tab stays in place, dimmed, with the same eye toggle. */
+.tabRowHidden {
+  color: var(--color-text-placeholder);
+}
+
+/* ---------- Members and user picker ---------- */
+
+.pickerToolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+.pickerSearch {
+  max-width: 300px;
+}
+
+.pickerFooter {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: auto;
+  padding-top: 12px;
+}
+
+.roleTags {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+
+.groupCell {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  word-break: break-all;
+}
+
+.footerActions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .nameLink,
+  .memberCount,
+  .linkButton,
+  .rowActions,
+  .step,
+  .stepIndex,
+  .helpButton,
+  .pageCard,
+  .matrix td,
+  .menuRow,
+  .iconButton {
+    transition: none;
+  }
+}

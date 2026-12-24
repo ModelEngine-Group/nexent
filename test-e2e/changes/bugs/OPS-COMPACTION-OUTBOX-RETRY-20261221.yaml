@@ -1,0 +1,32 @@
+schema_version: '1.0'
+change:
+  change_id: OPS-COMPACTION-OUTBOX-RETRY-20261221
+  bug_id: OPS-COMPACTION-OUTBOX-RETRY-20261221
+  change_type: bugfix
+  title: Keep compaction outbox delivery moving past failed records
+  description: Schedule bounded retries and retain isolated records for replay without blocking other eligible work.
+  observed_behavior: The worker can repeatedly select the same failed record and starve later compaction facts for other tenants.
+  expected_behavior: A failed record backs off or is isolated. Other eligible turns continue through Ops, and retries retain their original batch identity.
+  escaped_stage: D3
+  coverage_gap:
+    type: missing_assertion
+    description: The existing handoff case retried a transient failure immediately and did not assert delivery of later records while that failure was pending.
+  feature_contract_changed: true
+  affected_features:
+    existing: []
+    added: []
+    modified: [OPS-CONTEXT-COMPACTION]
+    retired: []
+  affected_cases:
+    existing: []
+    added: []
+    modified: [OPS-CONTEXT-COMPACTION-D3-001]
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    test_selectors: [test/backend/ops/test_compaction_monitoring.py, test/backend/infrastructure/test_compaction_outbox.py]
+    behaviors:
+    - Verify retry scheduling, bounded attempts, immediate isolation of invalid facts, and manual replay.
+    - Verify other eligible records continue and every retry of a turn uses the same batch ID.
+    reason: The defect is reproducible with two queue rows and a persistently failing store. Existing D3 owns the real PostgreSQL and Elasticsearch handoff.
+  notes: Reuse the Ops dashboard metric expansion SPEC referenced by the feature. Keep the D4 presentation and the existing Ops read contract.

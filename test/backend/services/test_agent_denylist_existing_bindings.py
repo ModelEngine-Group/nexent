@@ -14,6 +14,14 @@ from management.services.skill import shared_tool
 
 @pytest.fixture
 def save_context(mocker):
+    # The action-level gate reads the actor's roles; these tests exercise the
+    # update mechanics as an editor, so grant the action permissions.
+    mocker.patch.object(service, "get_user_tenant_by_user_id", return_value={"user_role": "DEV"})
+    mocker.patch.object(
+        service, "has_permission",
+        side_effect=lambda roles, permission, tenant_id=None: permission
+        in {"agent:create", "agent:edit", "model:use"},
+    )
     mocker.patch.object(shared_tool, "apply_bulk_shared_bindings", return_value=(set(), set()))
     mocker.patch.object(service, "is_system_agent", return_value=False)
     mocker.patch.object(service, "_validate_agent_relationships", return_value=None)

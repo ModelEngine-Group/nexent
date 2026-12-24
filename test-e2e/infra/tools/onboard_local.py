@@ -1,3 +1,5 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 """Create missing machine-local test configuration without changing existing files."""
 
 from __future__ import annotations
@@ -25,10 +27,9 @@ TEMPLATES = {
 }
 URL_DEFAULTS = {
     "base_url": "http://localhost:3000",
-    "config": "http://localhost:5010",
-    "runtime": "http://localhost:5014",
+    "config": "http://localhost:5013/api",
+    "runtime": "http://localhost:5013/api",
     "northbound": "http://localhost:5013",
-    "data_process": "http://localhost:5012",
 }
 
 
@@ -132,7 +133,6 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--config-url")
     parser.add_argument("--runtime-url")
     parser.add_argument("--northbound-url")
-    parser.add_argument("--data-process-url")
     parser.add_argument("--container-host")
     parser.add_argument("--mcp-container-host")
     args = parser.parse_args(argv)
@@ -142,7 +142,7 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("--test-home is required unless --interactive is used")
     args.urls = {key: value for key, value in {
         "base_url": args.base_url, "config": args.config_url, "runtime": args.runtime_url,
-        "northbound": args.northbound_url, "data_process": args.data_process_url,
+        "northbound": args.northbound_url,
     }.items() if value is not None}
     try:
         home = checked_home(args.test_home) if args.test_home else prompt_home()

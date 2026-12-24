@@ -4,11 +4,18 @@
 from httpx import TimeoutException
 from jsonschema import ValidationError
 
-from nexent.consts.mcp_errors import classify_mcp_failure, iter_leaf_exceptions, mcp_failure_message
+from nexent.consts.mcp_errors import (
+    classify_mcp_failure,
+    find_mcp_server_url,
+    iter_leaf_exceptions,
+    mcp_failure_message,
+)
 
 
 def tool_trace_message(error, *, source, name, lang):
-    """Render only fixed messages, never inherited provider or collaborator payloads."""
+    """Render controlled diagnostics: fixed copies, sanitized MCP attribution,
+    or the clipped leaf description for unclassified MCP failures — never raw
+    provider or collaborator payloads."""
     chinese = isinstance(lang, str) and lang.lower().startswith("zh")
     return resource_details(error, list(iter_leaf_exceptions(error)), source, name, chinese)[2]
 
@@ -19,17 +26,20 @@ def resource_details(error, chain, source, name, chinese):
     detail = "timeout" if timeout else "invalid_arguments" if invalid else "execution_error"
     retryable = timeout
     if source == "mcp" and not invalid:
-        category, _ = ("timeout", None) if timeout else classify_mcp_failure(error)
+        category, leaf = ("timeout", None) if timeout else classify_mcp_failure(error)
         if category:
             detail = category
-            message = mcp_failure_message(category, "zh" if chinese else "en")
-            retryable = category in {"timeout", "connection_refused", "connection_dropped", "dns_failure"}
-        else:
-            message = (
-                "MCP 工具执行失败，请检查该工具的服务日志。"
-                if chinese
-                else "MCP tool execution failed. Check its service logs."
-            )
+        # Mirror the entry-boundary semantics: classified messages name the
+        # attributed server, tool_error/tool_not_found add sanitized tool
+        # attribution from the leaf, and unclassified failures expose the
+        # sanitized leaf description. The raw protocol payload never leaks.
+        message = mcp_failure_message(
+            category,
+            "zh" if chinese else "en",
+            server=find_mcp_server_url(error),
+            leaf=leaf,
+        )
+        retryable = category in {"timeout", "connection_refused", "connection_dropped", "dns_failure"}
     else:
         messages = {
             "timeout": (

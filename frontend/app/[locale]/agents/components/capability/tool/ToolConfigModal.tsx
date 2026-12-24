@@ -13,7 +13,7 @@ import {
 
 import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { useTranslation } from "react-i18next";
-import { Input, InputNumber, Tag, Form, Select, Skeleton, App } from "antd";
+import { Tag, Form, Skeleton, App } from "antd";
 import { canonicalKnowledgeToolParams } from "@/lib/managedKnowledgeTools";
 
 import type { FormInstance } from "antd";
@@ -31,13 +31,12 @@ import { refreshDraftResourceBindings, useAgentStore } from "@/stores/agentStore
 import { CloseOutlined } from "@ant-design/icons";
 import { SlidersHorizontal, Wrench } from "lucide-react";
 
-import { TOOL_PARAM_TYPES, getToolParamOptions } from "@/const/agentConfig";
+import { TOOL_PARAM_TYPES } from "@/const/agentConfig";
 import { ToolParam, Tool } from "@/types/agentConfig";
 import { KnowledgeBase } from "@/types/knowledgeBase";
 import {
   ParamDialog,
   ParamLabel,
-  ParamSwitch,
   SectionChevron,
 } from "@/components/resource-picker/ParamDialog";
 import ToolTestPanel from "./ToolTestPanel";
@@ -58,9 +57,8 @@ import {
   ToolKbType,
 } from "@/hooks/useKnowledgeBaseConfigChangeHandler";
 import knowledgeBaseService from "@/services/knowledgeBaseService";
-import { modelService } from "@/services/modelService";
+import { ANALYZE_TOOL_MODEL_TYPES, ToolParamControl, toolParamError } from "@/components/tool-config/ToolParamControl";
 import log from "@/lib/logger";
-import { MODEL_TYPES } from "@/const/modelConfig";
 import {
   isZhLocale,
   getLocalizedDescription,
@@ -68,7 +66,6 @@ import {
   mapKbIdsToDisplayNames,
   parseKbIds,
 } from "@/lib/utils";
-import { ModelOption, ModelType } from "@/types/modelConfig";
 import { diffSharedToolParams } from "./utils";
 
 function normalizeAidpParams(params: ToolParam[]): ToolParam[] {
@@ -110,13 +107,6 @@ const TOOLS_SUPPORTING_RERANK = [
   "datamate_search",
   "ragflow_search",
 ];
-
-const ANALYZE_TOOL_MODEL_TYPES: Record<string, ModelType> = {
-  analyze_text_file: MODEL_TYPES.LLM,
-  analyze_image: MODEL_TYPES.VLM,
-  analyze_audio: MODEL_TYPES.VLM4,
-  analyze_video: MODEL_TYPES.VLM3,
-};
 
 const ANALYZE_TOOL_MODEL_DESCRIPTIONS: Record<string, string> = {
   analyze_text_file:
@@ -219,18 +209,6 @@ function withExtraToolParams(
 }
 
 /** Adapts ParamSwitch to the value/onChange contract injected by Form.Item. */
-function BooleanSwitchInput({
-  value,
-  onChange,
-}: {
-  value?: boolean;
-  onChange?: (value: boolean) => void;
-}) {
-  return (
-    <ParamSwitch checked={!!value} onChange={(next) => onChange?.(next)} />
-  );
-}
-
 export default function ToolConfigModal({
   isOpen,
   onCancel,
@@ -266,27 +244,6 @@ export default function ToolConfigModal({
 
   // Use React Query for config data
   const { data: configData } = useConfig();
-  const analyzeToolModelType = tool?.name
-    ? ANALYZE_TOOL_MODEL_TYPES[tool.name]
-    : undefined;
-  const isAnalyzeToolWithModelSelection = Boolean(analyzeToolModelType);
-  const { data: registeredModels = [], isFetching: registeredModelsLoading } =
-    useQuery<ModelOption[]>({
-      queryKey: ["models", "registered", "toolConfig", analyzeToolModelType],
-      queryFn: () => modelService.getAllModels(),
-      enabled: isOpen && isAnalyzeToolWithModelSelection,
-      staleTime: 60_000,
-      gcTime: 5 * 60_000,
-    });
-  const analyzeToolModelOptions = useMemo(() => {
-    if (!analyzeToolModelType) return [];
-    return registeredModels
-      .filter((model) => model.type === analyzeToolModelType)
-      .map((model) => ({
-        value: model.id,
-        label: model.displayName || model.name,
-      }));
-  }, [registeredModels, analyzeToolModelType]);
   const [selectedKbDisplayNames, setSelectedKbDisplayNames] = useState<
     string[]
   >([]);
@@ -881,7 +838,7 @@ export default function ToolConfigModal({
     const serverUrlParam = initialParams.find((p) => p.name === "server_url");
 
     // If server_url already has a saved value, use it
-    if (serverUrlParam?.value) {
+    if (serverUrlParam?.value || serverUrlParam?.configured) {
       // Initialize form with saved values (including server_url)
       const paramsWithRerank = withExtraToolParams(initialParams, tool.name);
       setCurrentParams(paramsWithRerank);
@@ -995,7 +952,7 @@ export default function ToolConfigModal({
 
     // Skip if server_url already has a saved value
     const serverUrlParam = initialParams.find((p) => p.name === "server_url");
-    if (serverUrlParam?.value) {
+    if (serverUrlParam?.value || serverUrlParam?.configured) {
       return;
     }
 
@@ -1521,6 +1478,13 @@ export default function ToolConfigModal({
           withExtraToolParams(initialParams, toolToSave.name)
         )
         : undefined;
+      if (sharedFields && !syncedParams.find((param) => param.name === "rerank")?.value &&
+          syncedParams.some((param) => param.name === "rerank")) {
+        delete sharedFields.rerank_model_name;
+      }
+      if (sharedFields && toolToSave.name === "datamate_search" && !hasUserModifiedDatamateUrl) {
+        delete sharedFields.server_url;
+      }
       if (!localOnly && currentAgentId && sharedFields) {
         if (Object.keys(sharedFields).length > 0) {
           setIsLoading(true);
@@ -1923,184 +1887,21 @@ export default function ToolConfigModal({
   );
 
   const renderParamInput = (param: ToolParam, index: number) => {
-    // Get field name for form
-    const fieldName = `param_${index}`;
-
-    // Get options from frontend configuration based on tool name and parameter name
-    const options = getToolParamOptions(tool.name, param.name);
-
-    // Determine if this parameter should be rendered as a select dropdown
-    const isSelectType = options && options.length > 0;
-
-    if (param.name === "selected_model_id" && isAnalyzeToolWithModelSelection) {
-      return (
-        <Select
-          placeholder={t("toolConfig.placeholder.useDefaultModel")}
-          options={analyzeToolModelOptions}
-          loading={registeredModelsLoading}
-          allowClear
-          showSearch
-          optionFilterProp="label"
-          notFoundContent={
-            registeredModelsLoading
-              ? undefined
-              : t("toolConfig.placeholder.noAvailableModels")
-          }
-        />
-      );
-    }
-
-    // Special handling for rerank_model_name parameter - show model selector
-    if (param.name === "rerank_model_name") {
-      // First try to get the list of available rerank models from config
-      const rerankConfig = configData?.models?.rerank;
-      const hasRerankModel = rerankConfig?.modelName;
-
-      if (hasRerankModel) {
-        // If rerank model is configured, show it as an option
-        const modelOptions = [
-          {
-            value: rerankConfig.modelName,
-            label: rerankConfig.displayName || rerankConfig.modelName,
-          },
-        ];
-        return (
-          <Select
-            placeholder={t("toolConfig.input.string.placeholder", {
-              name: param.description,
-            })}
-            options={modelOptions}
-            allowClear
-          />
-        );
-      }
-      // If no rerank model configured, show text input for manual entry
-      return (
-        <Input.TextArea
-          placeholder={t("toolConfig.input.string.placeholder", {
-            name: param.description,
-          })}
-          autoSize={{ minRows: 1, maxRows: 2 }}
-        />
-      );
-    }
-
-    // Special handling for iData knowledge_space_id parameter
-    const isIdataKnowledgeSpaceId =
-      toolKbType === "idata_search" && param.name === "knowledge_space_id";
-
-    const inputComponent = (() => {
-      // Handle iData knowledge space ID selector
-      if (isIdataKnowledgeSpaceId) {
-        const currentValue = form.getFieldValue(fieldName);
-        return (
-          <Select
-            showSearch
-            optionFilterProp="label"
-            placeholder={t("toolConfig.input.string.placeholder", {
-              name: param.description,
-            })}
-            loading={idataKnowledgeSpacesLoading}
-            value={currentValue}
-            options={idataKnowledgeSpaces.map((space) => ({
-              value: space.id,
-              label: space.name,
-            }))}
-            onChange={(value) => {
-              // Update idataConfig when space ID changes
-              setIdataConfig((prev) => ({
-                ...prev,
-                knowledgeSpaceId: value || "",
-              }));
-              // Also update form value
-              safeSetFieldValue(form, fieldName, value);
-            }}
-          />
-        );
-      }
-
-      // Handle select type - when options are defined in frontend config
-      if (isSelectType) {
-        return (
-          <Select
-            placeholder={t("toolConfig.input.string.placeholder", {
-              name: getLocalizedDescription(
-                param.description,
-                param.description_zh
-              ),
-            })}
-            options={options.map((option) => ({
-              value: option,
-              label: String(option),
-            }))}
-          />
-        );
-      }
-
-      switch (param.type) {
-        case TOOL_PARAM_TYPES.NUMBER:
-          return (
-            <InputNumber
-              placeholder={t("toolConfig.input.string.placeholder", {
-                name: getLocalizedDescription(
-                  param.description,
-                  param.description_zh
-                ),
-              })}
-            />
-          );
-
-        case TOOL_PARAM_TYPES.BOOLEAN:
-          return <BooleanSwitchInput />;
-
-        case TOOL_PARAM_TYPES.STRING:
-        case TOOL_PARAM_TYPES.ARRAY:
-        case TOOL_PARAM_TYPES.OBJECT:
-        default:
-          // Check if parameter name indicates a secure/sensitive field
-          const sensitivePatterns = [
-            "password",
-            "authorization",
-            "api_key",
-            "apikey",
-            "api-key",
-            "secret",
-            "token",
-          ];
-          const isSecureField = sensitivePatterns.some((pattern) =>
-            param.name.toLowerCase().includes(pattern)
-          );
-
-          if (isSecureField) {
-            return (
-              <Input.Password
-                placeholder={param.configured ? t("toolConfig.input.savedCredential") : t("toolConfig.input.string.placeholder", {
-                  name: getLocalizedDescription(
-                    param.description,
-                    param.description_zh
-                  ),
-                })}
-              />
-            );
-          }
-
-          // Default TextArea for all text-like types and unknown types
-          return (
-            <Input.TextArea
-              placeholder={t(`toolConfig.input.${param.type}.placeholder`, {
-                name: getLocalizedDescription(
-                  param.description,
-                  param.description_zh
-                ),
-              })}
-              autoSize={{ minRows: 1, maxRows: 8 }}
-              style={{ resize: "vertical" }}
-            />
-          );
-      }
-    })();
-
-    return inputComponent;
+    const isSpace = toolKbType === "idata_search" && param.name === "knowledge_space_id";
+    return (
+      <ToolParamControl
+        toolName={semanticToolName}
+        param={param}
+        description={getLocalizedDescription(param.description, param.description_zh)}
+        rerank={configData?.models?.rerank}
+        spaces={isSpace ? idataKnowledgeSpaces : undefined}
+        loadingSpaces={idataKnowledgeSpacesLoading}
+        onChange={isSpace ? (value) => {
+          setIdataConfig((prev) => ({ ...prev, knowledgeSpaceId: value || "" }));
+          safeSetFieldValue(form, "param_" + index, value);
+        } : undefined}
+      />
+    );
   };
 
   const isRerankEnabled = useMemo(() => {
@@ -2263,96 +2064,11 @@ export default function ToolConfigModal({
                     });
                   }
 
-                  // Add numeric constraint validation (ge/gt/le/lt)
-                  if (
-                    param.type === TOOL_PARAM_TYPES.NUMBER &&
-                    param.constraints
-                  ) {
-                    const { ge, gt, le, lt } = param.constraints;
+                  if (param.constraints || param.name === "server_url" || param.name === "init_path") {
                     rules.push({
-                      validator: async (_: any, value: any) => {
-                        if (
-                          value === undefined ||
-                          value === null ||
-                          value === ""
-                        ) {
-                          return Promise.resolve();
-                        }
-                        const num = Number(value);
-                        if (Number.isNaN(num)) {
-                          return Promise.reject(
-                            t("toolConfig.validation.number.invalid")
-                          );
-                        }
-                        if (ge !== undefined && num < ge) {
-                          return Promise.reject(
-                            t("toolConfig.validation.number.min", { min: ge })
-                          );
-                        }
-                        if (gt !== undefined && num <= gt) {
-                          return Promise.reject(
-                            t("toolConfig.validation.number.gt", { value: gt })
-                          );
-                        }
-                        if (le !== undefined && num > le) {
-                          return Promise.reject(
-                            t("toolConfig.validation.number.max", { max: le })
-                          );
-                        }
-                        if (lt !== undefined && num >= lt) {
-                          return Promise.reject(
-                            t("toolConfig.validation.number.lt", { value: lt })
-                          );
-                        }
-                        return Promise.resolve();
-                      },
-                    });
-                  }
-
-                  // Add URL validation for server_url parameter
-                  if (param.name === "server_url") {
-                    rules.push({
-                      validator: async (_: any, value: any) => {
-                        if (!value) return Promise.resolve();
-                        try {
-                          // Check if value is a valid URL
-                          let url: URL;
-                          try {
-                            url = new URL(value);
-                          } catch {
-                            return Promise.reject(
-                              t("knowledgeBase.error.invalidUrlFormat")
-                            );
-                          }
-                          // Check if protocol is http or https
-                          if (
-                            url.protocol !== "http:" &&
-                            url.protocol !== "https:"
-                          ) {
-                            return Promise.reject(
-                              t("knowledgeBase.error.invalidUrlProtocol")
-                            );
-                          }
-                          return Promise.resolve();
-                        } catch {
-                          return Promise.reject(
-                            t("knowledgeBase.error.invalidUrlFormat")
-                          );
-                        }
-                      },
-                    });
-                  }
-
-                  // Add init_path validation - non-empty string if provided
-                  if (param.name === "init_path") {
-                    rules.push({
-                      validator: async (_: any, value: any) => {
-                        if (!value || value.trim() === "") {
-                          return Promise.reject(
-                            t("toolConfig.validation.initPathEmpty")
-                          );
-                        }
-                        return Promise.resolve();
+                      validator: async (_: unknown, value: unknown) => {
+                        const error = toolParamError(param, value, t);
+                        if (error) throw new Error(error);
                       },
                     });
                   }

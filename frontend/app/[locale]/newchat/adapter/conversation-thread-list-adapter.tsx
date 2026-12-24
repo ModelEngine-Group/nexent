@@ -2,6 +2,7 @@
 
 "use client";
 
+import { attachSandboxExecution } from "@/lib/sandboxExecution";
 import { parseReviewPlan } from "@/lib/planning";
 import type { ReviewPlan } from "@/types/planning";
 import {
@@ -1265,6 +1266,7 @@ export class RemoteConversationHistoryAdapter implements ThreadHistoryAdapter {
               content: part.content,
               unit_index: part.unit_index ?? partIndex,
               tool_call_id: part.tool_call_id,
+              invocation_id: part.invocation_id,
               role: part.role,
               tool_name: part.tool_name,
               tool_arguments: part.tool_arguments,
@@ -1293,6 +1295,11 @@ export class RemoteConversationHistoryAdapter implements ThreadHistoryAdapter {
 
           if (part.type === "aidp_trace_graph") {
             collectTrace(traces, part);
+            continue;
+          }
+
+          if (part.type === "sandbox_execution") {
+            attachSandboxExecution(content, part);
             continue;
           }
 

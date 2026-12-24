@@ -8,7 +8,8 @@ from psycopg2.extensions import parse_dsn
 import pytest
 from sqlalchemy import create_engine, select, text
 
-from local_auth import ROOT, disposable_database
+from local_auth import disposable_database
+from shared.merged_migrations import merged_migration_sql
 from management.db.models import RolePermission
 from management.services.identity.authentication import format_role_permissions
 
@@ -16,9 +17,7 @@ pytestmark = [pytest.mark.case_id("AUTH-MULTI-ROLE-D5-002"), pytest.mark.stage("
 
 
 def test_ops_page_upgrade_preserves_grants_and_is_repeatable():
-    migrations = list((ROOT / "deploy/sql/migrations").glob("*_ops_page_identifiers.sql"))
-    assert len(migrations) == 1, "Expected one additive Ops page identifier migration"
-    migration = migrations[0].read_text(encoding="utf-8")
+    migration = merged_migration_sql("v2.9.0_015_ops_page_identifiers.sql")
     table = RolePermission.__table__
     replacements = {
         "/ops/dashboard": "ops-dashboard",

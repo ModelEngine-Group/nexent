@@ -42,6 +42,7 @@ from .models import (
     MemoryType,
     StoreMemoryResult,
 )
+from .length import validate_agent_memory_length
 from .policy import MemoryAccessPolicy, MemoryRetrievalPolicy
 
 
@@ -146,6 +147,7 @@ class MemoryService:
                 f"Agent cannot write to layer={layer}, type={memory_type}"
             )
 
+        validate_agent_memory_length(content)
         if idempotency_key is None:
             key_data = f"{tenant_id}:{user_id}:{agent_id}:{content}".encode()
             idempotency_key = hashlib.sha256(key_data).hexdigest()

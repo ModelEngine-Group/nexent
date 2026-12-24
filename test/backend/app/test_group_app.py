@@ -35,6 +35,7 @@ patch('elasticsearch.Elasticsearch', return_value=MagicMock()).start()
 # Import exception classes and models
 from contracts.errors.exceptions import NotFoundException, TenantResourceLimitError, ValidationError, UnauthorizedError
 from contracts.access.identity import GroupCreateRequest, GroupUpdateRequest, GroupUserRequest, GroupListRequest, SetDefaultGroupRequest, GroupMembersUpdateRequest
+from contracts.errors.exceptions import ForbiddenError
 
 # Import the modules we need
 from fastapi.testclient import TestClient
@@ -144,6 +145,16 @@ class TestGroupCreation:
             assert response.status_code == HTTPStatus.UNAUTHORIZED
             data = response.json()
             assert "Invalid token" in data["detail"]
+
+    def test_create_group_forbidden_preserves_session(self):
+        with patch("management.api.identity.group.get_current_user_id", return_value=("user-123", "tenant-123")), \
+             patch("management.api.identity.group.create_group", side_effect=ForbiddenError("Cannot create groups")):
+            response = client.post(
+                "/groups", json={"tenant_id": "tenant-123", "group_name": "Test Group"},
+                headers={"Authorization": "Bearer token"},
+            )
+        assert response.status_code == HTTPStatus.FORBIDDEN
+        assert response.json()["detail"] == "Cannot create groups"
 
     def test_create_group_validation_error(self):
         """Test group creation with validation error from service layer"""

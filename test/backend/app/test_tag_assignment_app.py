@@ -23,7 +23,8 @@ async def test_assignment_route_uses_authenticated_context_not_library_manage_pe
         lambda authorization: ("user-a", "tenant-a", "DEV"),
     )
     monkeypatch.setattr(
-        "management.services.tag.library.check_role_permission",
+        tag_management_app,
+        "_require_manage_context",
         lambda *args: pytest.fail("assignment route must not require library MANAGE"),
     )
 
@@ -57,6 +58,20 @@ async def test_assignment_route_uses_authenticated_context_not_library_manage_pe
     assert captured["caller"].can_edit_all is False
     assert captured["value_ids"] == [7]
     assert captured["document_context"] == {"provider": None, "knowledge_base_id": None}
+
+
+def test_assignment_caller_preserves_admin_edit_capability(monkeypatch):
+    monkeypatch.setattr(
+        tag_management_app,
+        "get_current_user_context",
+        lambda authorization: ("admin-a", "tenant-a", "ADMIN"),
+    )
+    monkeypatch.setattr(tag_management_app, "has_permission", lambda roles, point, tenant_id: point == "agent:full_scope" and tenant_id == "tenant-a")
+
+    caller = tag_management_app._assignment_caller("Bearer token")
+
+    assert caller.role == "ADMIN"
+    assert caller.can_edit_all is True
 
 
 @pytest.mark.asyncio

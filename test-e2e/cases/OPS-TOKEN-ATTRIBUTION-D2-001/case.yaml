@@ -1,0 +1,50 @@
+schema_version: '1.0'
+stage: D2
+module: OPS-PLATFORM
+case:
+  case_id: OPS-TOKEN-ATTRIBUTION-D2-001
+  feature_id: OPS-TOKEN-ATTRIBUTION
+  requirement_ids:
+  - OPS-TOKEN-ATTRIBUTION-20261215
+  business_rule_ids:
+  - OPS-TOKEN-ATTRIBUTION-RULE-02
+  title: Scope token totals to one authorized tenant
+  type: CONTRACT
+  priority: P1
+  status: active
+  automation: automated
+  objective: Scope token totals to one authorized tenant
+  preconditions:
+  - Use two isolated tenant fixtures at the declared boundary.
+  test_data:
+    profile: mock
+  steps:
+  - order: 1
+    action: Request a single-tenant aggregate with partial Token reporting, check an empty range, and request
+      another tenant as OPS.
+    expected: The response contains source totals and reporting coverage without owner identifiers. Cross-tenant
+      Ops access is denied.
+  expected_results:
+  - The response contains source totals and reporting coverage without owner identifiers. Cross-tenant Ops access
+    is denied.
+  forbidden_side_effects:
+  - Do not disclose named owners or a different tenant's data.
+  acceptance:
+  - id: AC-01
+    description: The response contains source totals and reporting coverage without owner identifiers. Cross-tenant
+      Ops access is denied.
+    steps:
+    - 1
+    expected_results:
+    - 1
+    forbidden_side_effects:
+    - 1
+  contract:
+    protocol: HTTP
+    method: GET
+    endpoint: /api/ops/v1/monitoring/token-usage/summary
+    request_expectations:
+    - An authorized Ops session selects one tenant and inclusive dates.
+    response_expectations:
+    - Return aggregate values or a tenant-scope rejection without named information.
+    - Sum the input and output fields even on requests that do not report total Tokens.

@@ -61,6 +61,7 @@ def test_batch_commits_cleanup_before_personal_kb_attempts_and_rolls_back_partia
     from management.db.identity.account import get_account
     from infrastructure.rdb.session_access import is_local_session_active
     from management.db.knowledge_base.repository import update_knowledge_record
+    from management.services.knowledge_base import deprovision
     from management.services.knowledge_base.providers import shared_aidp
     from management.services.identity import managed_deletion
     from permission.authentication.session import extract_session_id_from_authorization
@@ -103,6 +104,10 @@ def test_batch_commits_cleanup_before_personal_kb_attempts_and_rolls_back_partia
             SET knowledge_name = CASE WHEN index_name = :prefix || '-kb-private'
                 THEN 'Search notes' ELSE 'Search references' END
             WHERE index_name IN (:prefix || '-kb-private', :prefix || '-kb-private-two')
+        """), params)
+        db.execute(text("""
+            UPDATE nexent.knowledge_record_t SET knowledge_sources = 'elasticsearch'
+            WHERE tenant_id = :tenant AND created_by IN (:first, :second)
         """), params)
         db.execute(text("""
             INSERT INTO nexent.aidp_kb_permission_t
@@ -169,13 +174,23 @@ def test_batch_commits_cleanup_before_personal_kb_attempts_and_rolls_back_partia
     else:
         fetch_catalog.assert_not_called()
 
+    committed = []
+
     def verify_committed(resource_id):
-        assert get_account(first) is None and get_account(second) is None
+        committed.append(get_account(first) is None and get_account(second) is None)
         if not resource_id.endswith("-two"):
             raise RuntimeError("injected individual cleanup failure")
 
-    async def delete_es(resource_id, *_args, **_kwargs):
+    async def delete_es(resource_id, owner_id, actor, *, purpose):
         verify_committed(resource_id)
+        return {
+            "knowledge_id": 4, "index_name": resource_id, "delete_flag": "Y",
+            "deletion_request": {
+                "knowledge_id": 4, "index_name": resource_id, "phase": "deleted",
+                "user_id": actor.user_id,
+                "owner_cleanup": {"owner_user_id": owner_id, "actor_tenant_id": TENANT, "purpose": purpose},
+            },
+        }
 
     def delete_aidp(_tenant_id, resource_id, _owner_id):
         verify_committed(resource_id)
@@ -183,13 +198,14 @@ def test_batch_commits_cleanup_before_personal_kb_attempts_and_rolls_back_partia
 
     remove_es = AsyncMock(side_effect=delete_es)
     remove_aidp = Mock(side_effect=delete_aidp)
-    monkeypatch.setattr(managed_deletion, "get_vector_db_core", lambda: None)
-    monkeypatch.setattr(managed_deletion.KnowledgeBaseManagementService, "full_delete_knowledge_base", remove_es)
+    coordinator = Mock(admit_owner_cleanup=AsyncMock(), request_owner_cleanup=remove_es)
+    monkeypatch.setattr(deprovision, "_coordinator", lambda: coordinator)
     monkeypatch.setattr(shared_aidp, "delete_personal_aidp_kb", remove_aidp)
     response = user_admin.post(BATCH, headers=headers, json=selection(first, second))
     assert response.status_code == 200, response.text
     assert response.json()["data"]["deleted_count"] == 2
     assert get_account(first) is None and get_account(second) is None
+    assert committed and all(committed)
     assert not is_local_session_active(session_id, first)
     assert user_admin.get("/api/user/session", headers=bearer(first_access)).status_code == 401
     if use_aidp:
@@ -199,10 +215,13 @@ def test_batch_commits_cleanup_before_personal_kb_attempts_and_rolls_back_partia
         remove_es.assert_not_awaited()
         assert fetch_catalog.call_count == 2
     else:
-        assert [args[0] for args, _ in remove_es.await_args_list] == [
-            f"{prefix}-kb-legacy-shared", f"{prefix}-kb-private", f"{prefix}-kb-private-two",
+        assert sorted((args[0], args[1]) for args, _ in remove_es.await_args_list) == [
+            (f"{prefix}-kb-legacy-shared", first), (f"{prefix}-kb-private", first),
+            (f"{prefix}-kb-private-two", second),
         ]
-        assert all(kwargs == {"keep_agent_references": True} for _, kwargs in remove_es.await_args_list)
+        assert coordinator.admit_owner_cleanup.await_args_list == remove_es.await_args_list
+        assert all(kwargs == {"purpose": "user_deletion"} and args[2].tenant_id == TENANT
+                   for args, kwargs in remove_es.await_args_list)
         remove_aidp.assert_not_called()
     with get_db_session() as db:
         assert db.scalar(text("SELECT delete_flag FROM nexent.user_token_info_t WHERE user_id = :uid"),

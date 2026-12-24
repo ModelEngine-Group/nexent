@@ -89,13 +89,15 @@ class SandboxExecutionFacts:
                     by_id[call_id] = line if call_id not in by_id else None
         return {key: value for key, value in by_id.items() if value is not None}
 
-    def model_note(self, python_executor) -> str:
+    def model_note(self, python_executor, *, attached_call_ids=()) -> str:
+        attached_call_ids = set(attached_call_ids)
         with self._lock:
-            facts = [line for _, line, _ in sorted(self._calls, key=lambda row: row[0])]
+            facts = [line for _, line, call_id in sorted(self._calls, key=lambda row: row[0])
+                     if call_id not in attached_call_ids]
         python_backend = getattr(python_executor, "_nexent_backend", None)
         if python_backend in ("docker", "kubernetes"):
             facts.append(f"Python executor actual_backend={python_backend}.")
-        if not facts:
+        if not facts and not attached_call_ids:
             return ""
         return (
             "Verified execution records for this agent. When asked for execution details, "
@@ -325,6 +327,9 @@ class AgentResources(ToolResources, WorkspaceResources, SubagentResources):
         if state is not None and state.root is info:
             state.close()
             if info._retain_workspace or info.stop_event.is_set():
+                publish_outputs = False
+            binding = getattr(info, "_sandbox_commands", None)
+            if binding is not None and not binding.active(info):
                 publish_outputs = False
         if not publish_outputs:
             # A delegation-only parent has no local executor to set its scope.

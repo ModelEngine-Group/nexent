@@ -1,6 +1,7 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Real KB image projection over signed content grants and owned MinIO objects."""
 
+import os
 import asyncio
 import hashlib
 import io
@@ -13,6 +14,8 @@ from collections import Counter
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
+
+MINIO_IMAGE = os.environ.get("NEXENT_MINIO_TEST_IMAGE", "quay.io/minio/minio:RELEASE.2023-12-20T01-00-02Z")
 
 root = Path(__file__).resolve().parents[3]
 sys.path[:0] = [str(root), str(root / "backend"), str(root / "sdk")]
@@ -311,7 +314,7 @@ def main(run_id):
             "MINIO_ROOT_PASSWORD=fixture-password",
             "-p",
             "127.0.0.1::9000",
-            "quay.io/minio/minio:RELEASE.2023-12-20T01-00-02Z",
+            MINIO_IMAGE,
             "server",
             "/data",
         )

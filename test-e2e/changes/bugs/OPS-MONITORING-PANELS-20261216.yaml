@@ -1,0 +1,33 @@
+schema_version: '1.0'
+change:
+  change_id: OPS-MONITORING-PANELS-20261216
+  change_type: bugfix
+  bug_id: OPS-MONITORING-PANELS-20261216
+  title: Space dashboard metrics and show a single user Token usage panel
+  description: Present the paginated user list as the dashboard's single Token usage panel.
+  observed_behavior: Adjacent metric panels touch and tenant usage appears above a second panel for all users.
+  expected_behavior: Metric panels have the dashboard's standard spacing and User Token usage displays the full authorized user list. The username search and its button match the height of the group filter.
+  escaped_stage: D4
+  coverage_gap:
+    type: missing_assertion
+    description: The browser case expected two usage panels and did not check spacing.
+  feature_contract_changed: true
+  affected_features:
+    existing: []
+    added: []
+    modified: [OPS-TOKEN-ATTRIBUTION]
+    retired: []
+  affected_cases:
+    existing: []
+    added: []
+    modified: [OPS-TOKEN-ATTRIBUTION-D4-001]
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    test_selectors: [frontend/tests/component/monitoringOverview.test.tsx]
+    behaviors:
+    - Show the single panel title and prompt without looking up users until a tenant is selected.
+    - Present an authorized user with missing usage separately from a known zero and retry a failed list request.
+    reason: Component tests prove the user panel states. The D4 overview checks uniqueness, physical spacing, search control size, and navigation.
+  notes: Existing Ops summary and attribution API contracts remain available.
+    Design is documented under nexent-doc/nexent/management-platform-monitoring/changes/ops-dashboard-metric-expansion.

@@ -1,0 +1,15 @@
+schema_version: '1.0'
+case_id: NSC-ALLOWLIST-D2-001
+implementations:
+  - framework: pytest
+    file: test.py
+    selector: test_sandbox_allowlist_http_contract
+    profiles: [mock]
+acceptance_bindings:
+  AC-01: [test_sandbox_allowlist_http_contract]
+preparation:
+  families: []
+  anchors: false
+  special_assets: false
+  d4_groups: []
+notes: Self-contained TestClient scope with storage and identity boundaries substituted. The context closes the Ops application, and no database or Redis resources are created.

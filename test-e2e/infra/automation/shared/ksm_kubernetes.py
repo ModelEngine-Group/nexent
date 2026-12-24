@@ -188,6 +188,7 @@ def run_owned_runtime_probe(repo, evidence, *, scenario='core', runtime_overlay=
                     'RUNTIME_THREAD_SHUTDOWN_GRACE_SECONDS': '8', 'AGENT_AUTOMATION_ENABLED': 'false',
                     'RUNTIME_STATE_REDIS_URL': 'redis://state:6379/0', 'REDIS_URL': 'redis://state:6379/0',
                     'AGENT_WORKSPACE_ROOT': '/mnt/nexent/workdir', 'NEXENT_SANDBOX_WORKSPACE_MOUNT': '/mnt/nexent',
+                    'NEXENT_SANDBOX_WORKSPACE_MODE': 'bind', 'NEXENT_SANDBOX_CONTAINER_WORKSPACE_ROOT': '/mnt/nexent/workdir',
                     'NEXENT_SANDBOX_WORKSPACE_CLAIM': 'workspace', 'NEXENT_SANDBOX_SINGLE_NODE_DEVELOPMENT': 'true',
                     'NEXENT_SANDBOX_DOCKER_IMAGE': os.environ.get('NEXENT_KSM_SANDBOX_IMAGE', 'nexent/nexent-sandbox-full:latest'),
                     'NEXENT_SANDBOX_NETWORK': 'enabled' if name == 'runtime-b' else 'disabled',

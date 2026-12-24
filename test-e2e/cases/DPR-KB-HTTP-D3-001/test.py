@@ -120,7 +120,7 @@ def test_signed_knowledge_lifecycle(record_property, monkeypatch, tmp_path):
         deadline = time.monotonic() + 50
         while True:
             ready = subprocess.run(
-                ["docker", "exec", container, "pg_isready", "-U", "postgres"],
+                ["docker", "exec", container, "pg_isready", "-h", "127.0.0.1", "-U", "postgres"],
                 capture_output=True,
                 check=False,
                 timeout=10,
@@ -530,7 +530,7 @@ def _check_execution_ownership(connection, monkeypatch):
 
     checkpoint = connection.begin_nested()
     from contracts.errors.exceptions import AgentNotFoundError
-    from infrastructure.rdb import agent_snapshot_records, automation_agent_identity, execution_models, model_bindings
+    from infrastructure.rdb import agent_snapshot_records, automation_agent_identity, execution_models, model_bindings, model_records
     from infrastructure.rdb.agent_record import AgentInfo
 
     for number, key in enumerate(("PRIVATE_SETTING", "EMBEDDING_ID"), 1):
@@ -542,7 +542,7 @@ def _check_execution_ownership(connection, monkeypatch):
     ))
     ledger.AgentExecution.__table__.create(connection, checkfirst=True)
     with Session(bind=connection) as session, monkeypatch.context() as patch:
-        for reader in (ledger, agent_snapshot_records, automation_agent_identity, execution_models, model_bindings):
+        for reader in (ledger, agent_snapshot_records, automation_agent_identity, execution_models, model_bindings, model_records):
             patch.setattr(reader, "get_db_session", lambda *_: nullcontext(session))
         assert model_bindings.get_bound_model("tenant-a", "embedding")["model_id"] == 2
         assert model_bindings.get_bound_model("tenant-b", "embedding") is None

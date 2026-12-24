@@ -128,6 +128,9 @@ class JiuwenAdapter(AgentCoreAdapter):
         self._tool_executions = []
         self.text_protocol = False
         self._nl2agent_native = False
+        self._nl2agent_creator = False
+        self._prompt_retrieval = False
+        self._prompt_file_links = False
         self._parallel_children = {}
         self._parallel_skill_name = None
         self._parallel_prompt_tools: set[str] = set()
@@ -212,7 +215,11 @@ class JiuwenAdapter(AgentCoreAdapter):
                 or self.model_config.url.rstrip("/") != profile.connection.base_url.rstrip("/")):
             raise UnsupportedAgentCoreConfig("Jiuwen model outlet identity mismatch")
         self.text_protocol = not self.artifact_output and profile.capabilities.tools.status != "supported"
+        from nexent.core.agents.sandbox.tool_policy import bound_access, commands_enabled
+
         self.tool_configs = list(config.tools)
+        if not commands_enabled(self.run_info):
+            self.tool_configs = [tool for tool in self.tool_configs if tool.class_name != "RunSandboxCommandTool"]
         if self.native_parallel:
             self.tool_configs = [
                 tool for tool in self.tool_configs if tool.class_name != "ParallelExecutorTool"
@@ -241,6 +248,10 @@ class JiuwenAdapter(AgentCoreAdapter):
             )
             self.tool_configs = list(effective.execution_tools.values())
             self.visible_tool_names = set(effective.tools)
+        if bound_access(self.run_info) is not None:
+            if self.text_protocol or "run_sandbox_command" not in self.visible_tool_names:
+                raise UnsupportedAgentCoreConfig("Shell sessions require a native tool-capable model")
+            self.visible_tool_names.discard("upload_to_s3")
         collaborator_names = [child.invocation_name or child.name for child in config.worker_agents]
         collaborator_names.extend(child.invocation_name for child in self.external_agents)
         all_names = [*registry, *collaborator_names]
@@ -269,6 +280,11 @@ class JiuwenAdapter(AgentCoreAdapter):
             provider_call_id = native_tool_call_id(self.session_id, name)
         call_id = uuid.uuid4().hex
         parent = self._active_resource.get()
+        if name == "run_sandbox_command":
+            arguments = {k: v for k, v in arguments.items() if k in {"command", "args", "mode"}}
+        elif (getattr(self.run_info, "_sandbox_commands", None) is not None and isinstance(arguments.get("code"), str)
+              and "run_sandbox_command" in arguments["code"]):
+            arguments = {"code": "[sandbox command]"}
         provider_id = self.events.tool_call(name, arguments, call_id, parent_call_id=parent[0] if parent else None,
                                             provider_call_id=provider_call_id)
         source = self._resource_source(name)
@@ -482,13 +498,18 @@ class JiuwenAdapter(AgentCoreAdapter):
                     skill_script = config.source == "builtin" and config.class_name == "RunSkillScriptTool"
                     if self.native_parallel and file_tool:
                         resource_accesses[name] = partial(file_accesses, config.class_name, tool, resources=self.resources)
+                    schema = _tool_schema(tool.inputs)
+                    if config.class_name == "RunSandboxCommandTool":
+                        schema["additionalProperties"] = False
                     card = self._tool_card(
                         name=name, description=config.description or tool.description,
-                        input_params=_tool_schema(tool.inputs),
+                        input_params=schema,
                         parallel_safe=self.native_parallel and (file_tool or is_read_only_tool(config)),
                     )
                     handler = self._business_handler(
-                        name, tool.forward, workspace_operation=skill_script or (file_tool and self.native_parallel),
+                        name, tool.forward, workspace_operation=(
+                            skill_script or (file_tool and self.native_parallel) or config.class_name == "RunSandboxCommandTool"
+                        ),
                     )
                     native_tools.append(LocalFunction(card, handler))
             # The actual backend determines whether a child can join the prepared Docker workspace.
@@ -607,7 +628,10 @@ class JiuwenAdapter(AgentCoreAdapter):
         if not (self.native_parallel or self._nl2agent_native) and any(config.class_name == "ParallelExecutorTool" and
                (config.name or "parallel_executor") in self.visible_tool_names for config in self.tool_configs):
             self._bind_parallel_tool()
-        if not (self.artifact_output or self._nl2agent_native) and info.parallel_child_mode != "read_only":
+        from nexent.core.agents.sandbox.tool_policy import ShellAccess, bound_access
+
+        if (not (self.artifact_output or self._nl2agent_native) and info.parallel_child_mode != "read_only"
+                and bound_access(info) in (None, ShellAccess.PYTHON)):
             self._bind_text_executor()
 
     def _remote_handler(self, tool, external, *, parallel=False):
@@ -825,6 +849,7 @@ class JiuwenAdapter(AgentCoreAdapter):
             for history in _get_authorized_history(self.run_info) or ()
         )
         from nexent.core.agents.cores.jiuwen.protocol import NATIVE_PROTOCOL_INSTRUCTION
+        from nexent.core.agents.cores.jiuwen.prompt import contains_retrieval_evidence, executor_guidance, run_behavior
         from nexent.core.agents.prompt.policies import business_system_instructions, with_automation_tool_policy
         from nexent.core.tools.create_scheduled_task_tool import CreateScheduledTaskProposalTool
 
@@ -837,19 +862,39 @@ class JiuwenAdapter(AgentCoreAdapter):
             key = "automation_proposal_text" if self.text_protocol else "automation_proposal_native"
             automation = execution[key]
         items = with_automation_tool_policy(items, language, automation)
-        shared = business_system_instructions(
-            config.instructions or config.description, items, language,
-            is_subagent=not root_clarification_allowed(self.run_info),
-        )
         creator = nl2agent_protocol(items, language, "jiuwen" if self.text_protocol else "native")
+        self._nl2agent_creator = creator is not None
         self._nl2agent_native = creator is not None and not self.text_protocol
+        visible = {tool.class_name: tool.name or tool.class_name for tool in self.tool_configs
+                   if (tool.name or tool.class_name) in self.visible_tool_names}
+        history = self.prefix_messages
+        collaborators = bool(getattr(config, "worker_agents", ()) or self.external_agents)
+        self._prompt_retrieval = (collaborators or any(name.endswith("SearchTool") for name in visible)
+                                  or contains_retrieval_evidence(history))
+        upload = visible.get("UploadToS3Tool")
+        download = visible.get("DownloadFromS3Tool")
+        self._prompt_file_links = (collaborators or upload is not None or download is not None
+                                   or "RunSkillScriptTool" in visible or "s3://" in str(history))
+        is_subagent = not root_clarification_allowed(self.run_info)
+        guidance = run_behavior(language, is_subagent=is_subagent, creator=self._nl2agent_creator,
+                                file_links=self._prompt_file_links, retrieval=self._prompt_retrieval,
+                                upload_tool=upload, download_tool=download)
+        duty = next((item.content.get("text", "") for item in items if item.id == "system:duty"), "")
+        instructions = config.instructions or config.description or ""
+        if instructions and (duty.strip() == instructions.strip() or duty.strip().endswith("\n" + instructions.strip())):
+            instructions = ""
+        shared = business_system_instructions(
+            instructions, items, language,
+            is_subagent=is_subagent, guidance=guidance,
+            excluded_ids={"system:available_resources_header", "system:sandbox_workspace_guidance"},
+        )
         protocol = ""
         if not (self.text_protocol or self.artifact_output or creator is not None):
             if execution is not None:
                 if self.run_info.parallel_child_mode == "read_only":
                     protocol = execution["read_only"]
                 else:
-                    protocol = execution["native"]
+                    protocol = execution["native"] + "\n" + execution["native_python"]
             else:
                 protocol = NATIVE_PROTOCOL_INSTRUCTION
         if self.artifact_output:
@@ -870,13 +915,20 @@ class JiuwenAdapter(AgentCoreAdapter):
                 "Return completion summaries as ordinary text. Target Agent prompts use Core-neutral tool-use "
                 "examples, without requiring Python actions or final_answer tags."
             )
+        executor = ""
+        if (not self.artifact_output and not self._nl2agent_creator
+                and self.run_info.parallel_child_mode != "read_only"):
+            executor = executor_guidance(language, getattr(self.run_info, "sandbox_config", None),
+                                         workspace=getattr(self.run_info, "workspace_path", None))
         clarification = self.clarification.instructions(
             language, text_protocol=self.text_protocol,
         ) if self.clarification is not None else ""
         creator_text = creator.content["text"] if creator is not None else ""
         planning = load_prompt(language, "agent/planning")["guidance"] if getattr(config, "enable_planning", False) else ""
         return "\n\n".join(
-            text for text in (*shared, self.delegation.instruction, protocol, creator_text, clarification, planning) if text
+            text for text in (*shared, self.delegation.instruction, executor, protocol, creator_text, clarification,
+                              planning)
+            if text
         )
 
     def _create_model(self):
@@ -928,8 +980,8 @@ class JiuwenAdapter(AgentCoreAdapter):
                                   clarification=self.clarification,
                                   verification_pending=getattr(observer, "has_pending_nl2agent_verification", None),
                                   full_generation_pending=getattr(observer, "pending_full_generation_action", None),
-                                  prompt_language=("zh" if getattr(observer, "lang", "en") == "zh" else "en")
-                                  if info.agent_config.response_mode == "chat" else "en")
+                                  prompt_language="zh" if getattr(observer, "lang", "en") == "zh" else "en",
+                                  protocol_instruction="" if self._nl2agent_creator else None)
 
     def _bind_text_executor(self):
         from openjiuwen.core.foundation.tool import LocalFunction
@@ -940,6 +992,16 @@ class JiuwenAdapter(AgentCoreAdapter):
         from nexent.core.agents.sandbox.execution import _execute_with_tool_context
 
         def execute(code):
+            commands = getattr(self.run_info, "_sandbox_commands", None)
+            if commands is None:
+                return run_python(code)
+            if "run_sandbox_command" in code:
+                raise ValueError("Use the sandbox command tool directly")
+            if not commands.allows_python or not commands.active(self.run_info):
+                raise PermissionError("Python access revoked")
+            return run_python(code)
+
+        def run_python(code):
             if self._closed or self.scope.cancelled:
                 raise RunTerminated("Python execution was cancelled")
             executor = self.resources.agent.python_executor
@@ -947,7 +1009,11 @@ class JiuwenAdapter(AgentCoreAdapter):
                 executor = self._allocate_python_executor(self.run_info.sandbox_config or SandboxConfig())
             # The sandbox lane waits on the run loop, never on another sandbox execution.
             # Native and text calls share the exact ability, including MCP deadlines/identity.
-            executor.send_tools(self.resource_bridge.bindings())
+            bindings = self.resource_bridge.bindings()
+            if getattr(self.run_info, "_sandbox_commands", None) is not None:
+                bindings = {key: value for key, value in bindings.items() if key != "run_sandbox_command"}
+                bindings.pop("upload_to_s3", None)
+            executor.send_tools(bindings)
             started = time.time()
             try:
                 output = _execute_with_tool_context(executor, code, trace_execution=True)
@@ -965,10 +1031,13 @@ class JiuwenAdapter(AgentCoreAdapter):
                                "is_final_answer": output.is_final_answer}, ensure_ascii=False)
 
         name = EXECUTION_TOOL if self.text_protocol else NATIVE_EXECUTION_TOOL
-        card = self._tool_card(name=name, description=(
-            "Execute complete Python in the configured Nexent sandbox and current outputs directory. "
-            "Use this to create files following an authorized Skill. Only authorized Nexent tools are bound; "
-            "sandbox import, filesystem, network and shell restrictions apply. Return actual output and logs."),
+        sandbox = getattr(self.run_info, "sandbox_config", None)
+        description = ("Execute complete Python with the restricted local interpreter and registered tools. "
+                       "Use only permitted imports. Return actual output and logs.")
+        if sandbox is not None and sandbox.level in {SandboxLevel.DOCKER, SandboxLevel.KUBERNETES}:
+            description = ("Execute complete Python in the configured isolated sandbox. "
+                           "Use only authorized tools and obey sandbox restrictions. Return actual output and logs.")
+        card = self._tool_card(name=name, description=description,
                         input_params={"type": "object", "properties": {"code": {"type": "string"}},
                                       "required": ["code"], "additionalProperties": False})
         self.native_agent.ability_manager.add_ability(
@@ -981,13 +1050,20 @@ class JiuwenAdapter(AgentCoreAdapter):
         from nexent.core.agents.cores.jiuwen.skills import NexentSkillRail
 
         directories, names, authorized_by_root, skill_name_to_id = set(), set(), {}, {}
+        skill_tools = {}
+        guidance_keys = {"ReadSkillMdTool": "skill_read", "ReadSkillConfigTool": "skill_config",
+                         "RunSkillScriptTool": "skill_script"}
         for config in self.tool_configs:
-            if config.class_name not in {"ReadSkillMdTool", "RunSkillScriptTool", "ReadSkillConfigTool"}:
+            if config.class_name not in guidance_keys:
                 continue
             parameters = config.params or {}
             authorized = parameters.get("authorized_skill_names")
             if authorized is None:
                 raise UnsupportedAgentCoreConfig("Jiuwen Skills require an explicit authorized skill snapshot")
+            name = config.name or config.class_name
+            if name not in self.visible_tool_names:
+                continue
+            skill_tools[guidance_keys[config.class_name]] = name
             if parameters.get("local_skills_dir"):
                 directories.add(parameters["local_skills_dir"])
                 names.update(authorized)
@@ -1001,7 +1077,7 @@ class JiuwenAdapter(AgentCoreAdapter):
             # Skill tools lazily import sibling modules, which may contend on first use.
             import_module("nexent.skills")
         return [NexentSkillRail(sorted(directories), sorted(names), authorized_by_root=authorized_by_root,
-                                skill_name_to_id=skill_name_to_id)]
+                                skill_name_to_id=skill_name_to_id, skill_tools=skill_tools)]
 
     def _bind_skill_sandbox(self):
         def check_cancelled():
@@ -1030,8 +1106,12 @@ class JiuwenAdapter(AgentCoreAdapter):
             options = {}
             if self._sandbox_session is not None:
                 options["session"] = self._sandbox_session.session
+            commands = getattr(self.run_info, "_sandbox_commands", None)
+            host_tools = True
+            if commands is not None:
+                host_tools = bool((set(self.business_tools) | self.visible_tool_names) - {"run_sandbox_command"})
             executor = build_python_executor(
-                effective, logger, host_tools_exist=True, cancellation_scope=self.scope, **options,
+                effective, logger, host_tools_exist=host_tools, cancellation_scope=self.scope, **options,
             )
             try:
                 if protected and getattr(executor, "_nexent_backend", None) != config.level.value:
@@ -1190,9 +1270,32 @@ class JiuwenAdapter(AgentCoreAdapter):
             messages = _prepend_context_messages(messages, [{"role": "system", "content": parallel_prompt}])
         resources = getattr(self, "resources", None)
         if resources is not None and resources.agent is not None:
-            note = self._sandbox_execution.model_note(resources.agent.python_executor)
+            from nexent.core.agents.cores.jiuwen.messages import _mapping
+
+            by_id = self._sandbox_execution.call_notes()
+            attached = {value.get("tool_call_id") for value in map(_mapping, messages)
+                        if value.get("role") == "tool" and isinstance(value.get("content"), str)
+                        and value.get("tool_call_id") in by_id} if not isinstance(messages, str) else set()
+            note = self._sandbox_execution.model_note(resources.agent.python_executor, attached_call_ids=attached)
             if note:
                 messages = self._with_execution_notes(messages, note)
+        if self.run_info.agent_config.response_mode == "chat":
+            from nexent.core.agents.cores.jiuwen.prompt import contains_retrieval_evidence
+            from nexent.core.agents.cores.jiuwen.messages import _mapping
+
+            language = "zh" if self.run_info.observer.lang == "zh" else "en"
+            sections = load_prompt(language, "agent/response_style")
+            evidence = messages if isinstance(messages, str) else [
+                value.get("content") for value in map(_mapping, messages)
+                if value.get("role") not in {"system", "developer"}
+            ]
+            extra = []
+            if not self._prompt_retrieval and contains_retrieval_evidence(evidence):
+                extra.append(sections["retrieval"])
+            if not self._prompt_file_links and "s3://" in str(evidence):
+                extra.append(sections["file_links"])
+            if extra:
+                messages = _prepend_context_messages(messages, [{"role": "system", "content": "\n\n".join(extra)}])
         prepared = await self.context_bridge.prepare_messages(messages, tools)
         if self.mcp is not None and self.mcp.terminal_error is not None:
             raise self.mcp.terminal_error
@@ -1414,14 +1517,19 @@ class JiuwenAdapter(AgentCoreAdapter):
                     or execution.execution_id in self._shared_workspace_executions) and outcome.stuck:
                     self._retain_shared_workspace()
                     raise RuntimeError("Sandbox still has an active operation; retaining its owned resources")
-        if getattr(self.run_info, "_retain_workspace", False):
+        granted = getattr(self.run_info, "_sandbox_commands", None) is not None
+        retained = getattr(self.run_info, "_retain_workspace", False)
+        if retained and not granted:
             raise RuntimeError("A child still has an active workspace operation; retaining owned resources")
+        discard = granted
         try:
             if self.mcp:
                 self.mcp.close()
+            discard = granted and (retained or not self._run_completed or self.events.waiting_for_input
+                                    or self.scope.cancelled or self.run_info.stop_event.is_set())
         finally:
             if self.resources:
-                if (self.run_info.parallel_child_mode is not None or self._interrupted_workspace_executions
+                if (discard or self.run_info.parallel_child_mode is not None or self._interrupted_workspace_executions
                         or (self.scope.cancelled and self._shared_workspace_executions)):
                     self.resources.close(publish_outputs=False)
                 else:

@@ -19,7 +19,7 @@ from types import SimpleNamespace
 import uvicorn
 from fastapi import HTTPException, Request
 from runtime.execution.threads import runtime_thread_manager
-from runtime.adapters.nexent.sandbox import get_runtime_sandbox_options, resolve_sandbox_config
+from runtime.adapters.nexent.sandbox import resolve_deployed_sandbox
 from runtime.api.application import app
 from runtime.sandbox.ownership import get_coordinator
 from runtime.sandbox.dependencies import bind_runtime_sandbox
@@ -76,7 +76,8 @@ def script_matrix(parent, config, workspace, run_id):
         assert run('outputs/work.py', origin='workspace').strip() == 'WORKSPACE_PY_OK'
         assert run('outputs/work.js', origin='workspace').strip() == 'JS_OK function'
         assert run('outputs/work.mjs', origin='workspace').strip() == 'MJS_OK function'
-        assert run('offline.sh').strip() == 'OFFLINE_OK'
+        offline_result = run('offline.sh').strip()
+        assert offline_result == 'OFFLINE_OK', offline_result
         failure = json.loads(run('fail.py'))
         assert 'EXPECTED_STDERR' in failure['error'] and 'EXPECTED_STDOUT' in failure['output']
         runner._timeout_seconds = 1
@@ -138,9 +139,7 @@ def prepare_run(owned):
                                 kind='DEBUG', cancel=scope.cancel)
     owned['lease'] = lease
     coordinator.activate(lease)
-    options = get_runtime_sandbox_options()
-    config = resolve_sandbox_config(None, None, workspace_mode='bind',
-        container_workspace_root='/mnt/nexent/workdir', failure_policy='error', **options)
+    config = resolve_deployed_sandbox(None)
     config.auto_sync_outputs = False
     bind_runtime_sandbox(config, execution_run_id=run_id)
     workspace = config.workspace_access.prepare_run('fixture-tenant', 'fixture-user', run_id)

@@ -1,0 +1,38 @@
+schema_version: '1.0'
+change:
+  change_id: INVITATION-EXPIRY-CLEAR-20261223
+  change_type: bugfix
+  bug_id: INVITATION-EXPIRY-CLEAR-20261223
+  title: 邀请码编辑支持清空到期时间
+  description: 租户管理员可以将设置过到期时间的邀请码改为永久有效。
+  observed_behavior: 前端省略清空的到期字段，Management 也忽略显式 null，原日期仍被保留。
+  expected_behavior: 显式 null 清空到期时间，具体日期保存新值，省略字段保留原日期，邀请码状态按现有规则重算。
+  escaped_stage: D4
+  coverage_gap:
+    type: missing_boundary
+    description: API-035 仅检查新建后可用，PW-RESOURCE-02 仅创建和消费邀请码，缺少编辑清空及刷新读回断言。
+  feature_contract_changed: false
+  affected_features:
+    existing: []
+    added: []
+    modified: [F-023]
+    retired: []
+  affected_cases:
+    existing: []
+    added: [INVITATION-EXPIRY-D2-001, INVITATION-EXPIRY-D4-001]
+    modified: []
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    test_selectors:
+    - test/backend/app/test_invitation_app.py::TestInvitationUpdate
+    - test/backend/database/test_invitation_db.py::test_modify_invitation_success
+    - test/backend/services/test_invitation_lifecycle.py::test_clearing_expiry_recomputes_status
+    - frontend/tests/component/invitationGroupLimits.test.tsx
+    behaviors:
+    - 更新接口区分清空、设置和省略日期。
+    - 持久化更新保留空日期值。
+    - 服务按已有容量和停用规则处理清空后的状态。
+    - 编辑表单发送正确的日期变更，并保留保存失败时的编辑状态。
+    reason: Python 和前端单测隔离验证字段传递与状态，D2 与 D4 分别验证持久化读回和完整用户操作。
+  notes: 采用 invitation-expiry-clear 轻量设计。F-023 增加 D4 验证边界。两个新用例归属 user_permissions，沿用锚点账号，各自创建并清理独立邀请码，无共享数据工厂。保留历史用例及原验收范围。

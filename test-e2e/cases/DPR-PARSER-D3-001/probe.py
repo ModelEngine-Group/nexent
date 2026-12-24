@@ -10,7 +10,7 @@ import sys
 from contextlib import contextmanager
 from pathlib import Path
 from time import monotonic
-from types import SimpleNamespace
+from uuid import uuid4
 
 
 class ForbiddenImports:
@@ -36,6 +36,16 @@ from nexent.storage.models import ObjectMetadata, ObjectRef, OperationContext, R
 
 from management.services.file.processing.isolated import run_isolated
 from management.services.file.processing.parser import DocumentParserRuntime
+
+
+def admission(request):
+    return {
+        "scope_kind": "run",
+        "run_id": request.run_id,
+        "job_id": uuid4().hex,
+        "request_payload": request.model_dump(mode="json"),
+        "parser_version": "parser-proof-v1",
+    }
 
 
 class Objects:
@@ -111,7 +121,9 @@ def child(inherited, pipe):
             ("fixture.xlsx", buffer.getvalue(), "cell-fixture"),
         ):
             objects = Objects(filename, data)
-            request = SimpleNamespace(
+            request = FileCleanseRequest(
+                run_id=uuid4().hex,
+                idempotency_key=uuid4().hex,
                 filename=filename,
                 source=ObjectReference(
                     space="cleanse",
@@ -124,7 +136,7 @@ def child(inherited, pipe):
                 runtime=runtime, objects=objects, parser_version="parser-proof-v1"
             )
             ref = executor(
-                {"parser_version": "parser-proof-v1"},
+                admission(request),
                 request,
                 context=OperationContext("parser-proof", monotonic() + 30),
             )
@@ -206,17 +218,15 @@ def check_isolation():
             parser_version="parser-proof-v1",
         )
 
+    row = admission(request)
     ref = ProcessCleanseExecutor(parser_factory)(
-        {
-            "scope_kind": "run",
-            "run_id": request.run_id,
-            "request_payload": request.model_dump(mode="json"),
-            "parser_version": "parser-proof-v1",
-        },
+        row,
         request,
         context=OperationContext("isolated-parser", monotonic() + 30),
     )
-    assert ref.key.startswith("artifacts/" + request.source.sha256 + "/")
+    assert ref.key.startswith(
+        f"run-cleanse/{request.run_id}/{row['job_id']}/artifacts/{request.source.sha256}/"
+    )
     assert ref.key.endswith(ref.sha256 + ".json")
     assert not multiprocessing.active_children()
     assert "nexent.data_process" not in sys.modules
@@ -233,7 +243,11 @@ if __name__ == "__main__":
     writer.close()
     try:
         assert reader.poll(60), "parser child timed out"
-        result = reader.recv()
+        try:
+            result = reader.recv()
+        except EOFError:
+            process.join(5)
+            raise
         process.join(5)
         assert process.exitcode == 0
         assert result["child_pid"] != os.getpid()
