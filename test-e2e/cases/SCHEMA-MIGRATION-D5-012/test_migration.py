@@ -1,5 +1,6 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
+import hashlib
 import os
 import shutil
 import subprocess
@@ -30,7 +31,7 @@ def permission_sql():
 
 @pytest.mark.case_id("SCHEMA-MIGRATION-D5-012")
 @pytest.mark.stage("D5")
-@pytest.mark.parametrize("rollout", ["develop", "initial", "backfilled", "cleaned"])
+@pytest.mark.parametrize("rollout", ["develop", "initial", "backfilled", "cleaned", "combined"])
 def test_resource_grant_upgrade(rollout, permission_sql):
     dsn = os.getenv("NEXENT_GRANT_TEST_POSTGRES_DSN")
     if not dsn:
@@ -64,11 +65,22 @@ def test_resource_grant_upgrade(rollout, permission_sql):
                 ("a", "skill", "41", "groups", 2, "edit", "skill-owner"),
             ])
             assert _grant_rows(connection) == expected
-            audit = connection.exec_driver_sql(
-                "SELECT bool_and(created_by = updated_by AND delete_flag = 'N' "
-                "AND create_time IS NOT NULL AND update_time IS NOT NULL) FROM resource_grant_t"
-            ).scalar_one()
-            assert audit is True
+            refreshed = {("mcp", "31"), ("aidp_kb", "aidp")}
+            if rollout not in ("cleaned", "combined"):
+                refreshed.add(("model", "51"))
+            for kind, key, creator, updater, updated_now, valid in connection.exec_driver_sql("""
+                SELECT resource_type, resource_id, created_by, updated_by, update_time = CURRENT_TIMESTAMP,
+                       delete_flag = 'N' AND create_time IS NOT NULL AND update_time IS NOT NULL
+                FROM resource_grant_t
+            """):
+                assert valid
+                if (kind, key) in refreshed:
+                    assert updater == "migration:resource-grants" and updated_now
+                else:
+                    assert updater == creator
+            assert connection.exec_driver_sql(
+                "SELECT count(*) FROM schema_migrations WHERE migration_id = '__once_tenant_resource_grants_v1'"
+            ).scalar_one() == 1
             assert connection.exec_driver_sql(
                 "SELECT count(*) FROM pg_indexes "
                 "WHERE schemaname = current_schema() AND tablename = 'resource_grant_t' "
@@ -81,7 +93,11 @@ def test_resource_grant_upgrade(rollout, permission_sql):
                 "SELECT group_ids FROM knowledge_record_t WHERE index_name = 'shared'"
             ).scalar_one() == " 1,001,3,4,99,garbage"
 
-            connection.exec_driver_sql("INSERT INTO schema_migrations (migration_id) VALUES (%s)", (INCREMENT.name,))
+            # A release bundle can replace every file entry. Only the logical marker survives.
+            connection.exec_driver_sql("""
+                DELETE FROM schema_migrations WHERE migration_id <> '__once_tenant_resource_grants_v1';
+                INSERT INTO schema_migrations (migration_id, checksum) VALUES ('release-bundle', 'new-content');
+            """)
             connection.exec_driver_sql(increment)
             assert _grant_rows(connection) == expected
             connection.exec_driver_sql(
@@ -128,10 +144,13 @@ def _check_mcp_replay(connection, base, increment):
 
 def _seed_rollout(connection, rollout):
     connection.exec_driver_sql(
-        "INSERT INTO schema_migrations (migration_id, executed_at) VALUES (%s, now() - interval '1 day')",
-        (BASE.name,),
+        "INSERT INTO schema_migrations (migration_id, checksum, executed_at) "
+        "VALUES ('renamed-base', %s, now() - interval '1 day')",
+        (hashlib.sha256(BASE.read_bytes()).hexdigest(),),
     )
     connection.exec_driver_sql("""
+        UPDATE resource_grant_t SET update_time = now() - interval '1 day'
+            WHERE resource_id IN ('51', '31', 'aidp');
         UPDATE resource_grant_t SET create_time = now() - interval '2 days' WHERE resource_id = '51';
         INSERT INTO resource_grant_t (tenant_id, resource_type, resource_id, scope, group_id, action, created_by, updated_by)
             VALUES ('a', 'model', '52', 'groups', 2, 'use', 'owner', 'owner');
@@ -141,22 +160,35 @@ def _seed_rollout(connection, rollout):
     """)
     if rollout == "develop":
         return
+    if rollout == "combined":
+        # A deployment of the original increment has no logical marker yet.
+        connection.exec_driver_sql("""
+            INSERT INTO schema_migrations (migration_id, checksum)
+                VALUES ('renamed-combined', '3f8af3a434f40d49213d2fbbcea40a425fd5870e073be29516805cdc282efbf0');
+            UPDATE resource_grant_t SET tenant_id = 'a' WHERE resource_id = '51';
+            INSERT INTO resource_grant_t (tenant_id, resource_type, resource_id, scope, action)
+                VALUES ('', 'model', '55', 'all', 'use');
+        """)
+        return
     connection.exec_driver_sql("""
-        INSERT INTO schema_migrations (migration_id, executed_at)
-            VALUES ('v2.9.0_021_permission_evolution.sql', now() - interval '1 day');
+        INSERT INTO schema_migrations (migration_id, checksum, executed_at)
+            VALUES ('renamed-initial', 'aee7b90121fbe4d373690498c9158b4adf674283edf2e37e59fc7ca55b7687f8',
+                    now() - interval '1 day');
         INSERT INTO resource_grant_t (tenant_id, resource_type, resource_id, scope, action)
             VALUES ('', 'model', '55', 'all', 'use');
     """)
     if rollout in ("backfilled", "cleaned"):
         # Model 53 was backfilled and then explicitly revoked.
         connection.exec_driver_sql("""
-            INSERT INTO schema_migrations (migration_id) VALUES ('v2.9.1_023_model_grant_backfill.sql');
+            INSERT INTO schema_migrations (migration_id, checksum)
+                VALUES ('renamed-backfill', 'e5bd69f2c26ff942b326a439cbf03f8f9a2466af049954dc7b995a14f1a64679');
             INSERT INTO resource_grant_t (tenant_id, resource_type, resource_id, scope, action)
                 VALUES ('', 'model', '53', 'all', 'use');
         """)
     if rollout == "cleaned":
         connection.exec_driver_sql("""
-            INSERT INTO schema_migrations (migration_id) VALUES ('v2.9.2_003_model_grant_tenant_cleanup.sql');
+            INSERT INTO schema_migrations (migration_id, checksum)
+                VALUES ('renamed-cleanup', '7d81edb6c1b39733b6d19a80fc57167d83272a01c37fbab764e0890b1d1890db');
             UPDATE resource_grant_t SET tenant_id = 'a' WHERE resource_id = '51';
         """)
 
@@ -212,7 +244,9 @@ def _seed_legacy_resources(connection):
         CREATE TABLE mcp_market_record_t (group_ids text, ingroup_permission text);
         INSERT INTO mcp_market_record_t VALUES ('1', 'EDIT');
 
-        CREATE TABLE schema_migrations (migration_id text PRIMARY KEY, executed_at timestamptz DEFAULT now());
+        CREATE TABLE schema_migrations (
+            migration_id text PRIMARY KEY, checksum text NOT NULL, executed_at timestamptz DEFAULT now()
+        );
         CREATE TABLE model_record_t (
             tenant_id text, model_id integer, delete_flag text, created_by text, updated_by text,
             create_time timestamp DEFAULT now()

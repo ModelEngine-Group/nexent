@@ -262,16 +262,19 @@ SQL
   ' "$source_file" > "$MIGRATION_ACCOUNT_BUNDLE"
 }
 
+LEGACY_MCP_DEFAULT="FROM normalized WHERE resource_type = 'mcp' AND groups = ''"
+
 render_permission_migration() {
   # Empty groups meant public before explicit MCP grants. Once grants are live,
   # suppress only this legacy default at insertion time, even on cascade replays.
-  local predicate="FROM normalized WHERE resource_type = 'mcp' AND groups = ''"
+  # The split and combined grant rollouts predate the durable marker.
   local guard="      AND NOT EXISTS (
           SELECT 1 FROM \"$MIGRATION_SCHEMA\".\"$MIGRATION_TABLE_NAME\"
-          WHERE migration_id IN ('v2.9.0_021_permission_evolution.sql',
-                                 'v2.9.2_007_resource_grant_migration.sql')
+          WHERE migration_id = '__once_tenant_resource_grants_v1'
+             OR checksum IN ('aee7b90121fbe4d373690498c9158b4adf674283edf2e37e59fc7ca55b7687f8',
+                             '3f8af3a434f40d49213d2fbbcea40a425fd5870e073be29516805cdc282efbf0')
       )"
-  awk -v predicate="$predicate" -v guard="$guard" '
+  awk -v predicate="$LEGACY_MCP_DEFAULT" -v guard="$guard" '
     { print }
     index($0, predicate) { print guard; matches++ }
     END {
@@ -293,12 +296,16 @@ append_one_migration_sql() {
   checksum_escaped="$(escape_sql_literal "$checksum")"
   source_file_escaped="$(escape_sql_literal "$source_file")"
   app_version_escaped="$(escape_sql_literal "$APP_VERSION_VALUE")"
-  execution_sql="\i '$source_file_escaped'"
+  local execution_file="$source_file"
   if [ "$migration_id" = 'v2.9.0_merged_migrations.sql' ]; then
     prepare_account_migration_bundle "$source_file"
-    execution_sql="\i '$(escape_sql_literal "$MIGRATION_ACCOUNT_BUNDLE")'"
-  elif [ "$migration_id" = 'v2.9.1_023_permission_evolution.sql' ]; then
-    execution_sql="$(render_permission_migration "$source_file")"
+    execution_file="$MIGRATION_ACCOUNT_BUNDLE"
+  fi
+  # The legacy INSERT may be part of a release bundle under a different name.
+  if grep -Fq "$LEGACY_MCP_DEFAULT" "$execution_file"; then
+    execution_sql="$(render_permission_migration "$execution_file")"
+  else
+    execution_sql="\i '$(escape_sql_literal "$execution_file")'"
   fi
 
   if [ "${NEXENT_SQL_MIGRATION_TIMING:-false}" = "true" ]; then
