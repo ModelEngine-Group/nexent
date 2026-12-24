@@ -13,6 +13,7 @@ import {
 import { useConversationTrajectory } from "@/hooks/trajectory/useConversationTrajectory";
 import type {
   ImportedTrajectory,
+  StepSearchOrigin,
   TrajectoryExecution,
   TrajectoryRecord,
 } from "@/types/trajectory";
@@ -32,12 +33,14 @@ export function TrajectoryDrawer({
   focusSource,
   row,
   imported,
+  onSearch,
   onClose,
   onReset,
 }: {
   row: TrajectoryRecord;
   focusSource?: Source;
   imported?: ImportedTrajectory;
+  onSearch?: (origin: StepSearchOrigin) => void;
   onClose: () => void;
   onReset?: () => void;
 }) {
@@ -222,6 +225,7 @@ export function TrajectoryDrawer({
               <div className="trajectory-detail-grid">
                 <TrajectoryTimeline
                   nodes={nodes}
+                  imported={!!imported}
                   unavailable={runsWithoutNodes}
                   bodyRevision={contentRevision}
                   selected={selected?.id}
@@ -252,6 +256,8 @@ export function TrajectoryDrawer({
                   <TrajectoryNodeDetail
                     key={selected.id}
                     node={selected}
+                    imported={!!imported}
+                    onSearch={imported ? undefined : onSearch}
                     source={
                       !imported && selected.id === selected.execution_root_id
                         ? rootFor(selected.trajectory_id)
@@ -300,9 +306,13 @@ export function TrajectoryDrawer({
 export function ExecutionDrawer({
   reference,
   row,
+  onSearch,
+  returnLabel,
   onClose,
 }: {
   reference: ExecutionSource & StepReference;
+  onSearch?: (origin: StepSearchOrigin) => void;
+  returnLabel?: string;
   row?: TrajectoryRecord;
   onClose: () => void;
 }) {
@@ -391,7 +401,8 @@ export function ExecutionDrawer({
       onClose={onClose}
       extra={
         <Button onClick={onClose}>
-          {t(row ? "trajectory.close" : "evolution.returnReport")}
+          {returnLabel ??
+            t(row ? "trajectory.close" : "evolution.returnReport")}
         </Button>
       }
     >
@@ -435,6 +446,7 @@ export function ExecutionDrawer({
                   node={selected}
                   conversationId={conversationId}
                   cache={cache}
+                  onSearch={onSearch}
                   onParent={select}
                   onLoaded={() => setRevision((r) => r + 1)}
                   onInvalidated={(e) => {

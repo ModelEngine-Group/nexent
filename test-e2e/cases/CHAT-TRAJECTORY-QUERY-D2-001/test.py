@@ -589,6 +589,7 @@ def test_trj_query_facets_and_only_declared_trajectory_routes(harness):
     }
     assert routes == {
         "/trajectory/records": {"get"},
+        "/trajectory/steps/search": {"post"},
         "/trajectory/conversations/{conversation_id}": {"get"},
         "/trajectory/conversations/{conversation_id}/snapshot": {"get"},
         "/trajectory/conversations/{conversation_id}/contents/{content_id}": {"get"},

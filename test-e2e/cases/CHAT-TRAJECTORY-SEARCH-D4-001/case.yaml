@@ -1,0 +1,68 @@
+schema_version: '1.0'
+stage: D4
+module: CHAT-MESSAGE
+case:
+  case_id: CHAT-TRAJECTORY-SEARCH-D4-001
+  feature_id: CHAT-TRAJECTORY
+  requirement_ids: [CHAT-TRAJECTORY-EVIDENCE-20261224]
+  business_rule_ids: [TRJ-RULE-015]
+  title: 从可疑步骤检索对照并回到诊断证据
+  type: E2E
+  priority: P0
+  status: active
+  automation: automated
+  source:
+    spec_path: nexent-doc/docs/Developing/ops-trajectory-evidence-search/proposal.md
+    acceptance_criteria: [AC-003, AC-004, AC-007]
+  execution:
+    profiles:
+    - name: mock
+      required_services: []
+  objective: 在实际可观测页面核验工具调用、查看原步骤并明确提交获准来源。
+  preconditions:
+  - 具备诊断权限的浏览器会话，受控接口提供两次运行构成的回复、同名工具、独立执行及证据不足的报告。
+  test_data:
+    profile: mock
+    fixtures:
+    - 具备诊断权限的浏览器会话，受控接口提供两次运行构成的回复、同名工具、独立执行及证据不足的报告。
+  steps:
+  - order: 1
+    action: 从轨迹详情进入相似步骤查询，对照结果、覆盖提示和去重后的运行与回复数。选中回复并核验后取消。
+    expected: 条件沿用实际步骤，结果按运行显示，核验仅保留在本次调查中。取消后无诊断、无反馈写入。
+  - order: 2
+    action: 再次搜索，查看原始步骤并返回。选中关联的全部运行，再取消其中一个，确认后发起诊断。
+    expected: 定位到正确的执行和节点。全选关联运行只形成一条回复，部分选择只提交对应执行。报告保留证据不足提示。
+  - order: 3
+    action: 模拟检索不可用，关闭搜索并返回已有轨迹。
+    expected: 能恢复原轨迹操作，不会自动创建候选或写入共享评测集。
+  expected_results:
+  - 条件沿用实际步骤，结果按运行显示，核验仅保留在本次调查中。取消后无诊断、无反馈写入。
+  - 定位到正确的执行和节点。全选关联运行只形成一条回复，部分选择只提交对应执行。报告保留证据不足提示。
+  - 能恢复原轨迹操作，不会自动创建候选或写入共享评测集。
+  forbidden_side_effects:
+  - 不得在未确认时分析、创建演进任务、写反馈、写共享评测集或在地址栏暴露来源材料。
+  cleanup:
+  - 释放本次浏览器会话和路由拦截，清除选择和临时核验状态。
+  actor: 当前租户的运维管理员
+  final_business_result:
+  - 核对匹配步骤，主动提交后仅诊断选择范围。
+  journey:
+  - 查看原步骤，搜索同类调用，核对和选择来源，返回诊断，退出。
+  failure_evidence:
+  - 固定脚本步骤、界面截图和脱敏请求计数。
+  acceptance:
+  - id: AC-003
+    description: 条件沿用实际步骤，结果按运行显示，核验仅保留在本次调查中。取消后无诊断、无反馈写入。
+    steps: [1]
+    expected_results: [1]
+    forbidden_side_effects: [1]
+  - id: AC-004
+    description: 定位到正确的执行和节点。全选关联运行只形成一条回复，部分选择只提交对应执行。报告保留证据不足提示。
+    steps: [2]
+    expected_results: [2]
+    forbidden_side_effects: [1]
+  - id: AC-007
+    description: 能恢复原轨迹操作，不会自动创建候选或写入共享评测集。
+    steps: [3]
+    expected_results: [3]
+    forbidden_side_effects: [1]

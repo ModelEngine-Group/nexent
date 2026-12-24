@@ -53,6 +53,11 @@ const data: ImportedTrajectory = {
         nodes: [
           traceNode({
             name: "Imported Agent",
+            search_target: {
+              agent_id: "42",
+              agent_version_no: 7,
+              tool_name: "lookup",
+            },
             output: {
               availability: "available",
               text: "中文😀完整正文",
@@ -126,7 +131,12 @@ it("uses the existing viewer and complete bodies without querying source resourc
     </QueryClientProvider>
   );
   const view = render(
-    <TrajectoryDrawer row={record} imported={data} onClose={vi.fn()} />,
+    <TrajectoryDrawer
+      row={record}
+      imported={data}
+      onClose={vi.fn()}
+      onSearch={vi.fn()}
+    />,
     { wrapper }
   );
   await waitFor(() =>
@@ -138,6 +148,13 @@ it("uses the existing viewer and complete bodies without querying source resourc
   expect(api.conversation).not.toHaveBeenCalled();
   expect(api.snapshot).not.toHaveBeenCalled();
   expect(api.content).not.toHaveBeenCalled();
+  expect(
+    screen.queryByRole("button", { name: "trajectory.stepSearch.open" })
+  ).toBeNull();
+  expect(client.getQueryCache().find({ queryKey: ["tools"] })).toBeUndefined();
+  expect(
+    client.getQueryCache().find({ queryKey: ["managed-display-text"] })
+  ).toBeUndefined();
   expect(
     screen.queryByRole("button", { name: "trajectory.export" })
   ).toBeNull();

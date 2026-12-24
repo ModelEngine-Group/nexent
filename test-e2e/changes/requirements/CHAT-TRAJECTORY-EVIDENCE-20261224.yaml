@@ -1,0 +1,41 @@
+schema_version: '1.0'
+change:
+  change_id: CHAT-TRAJECTORY-EVIDENCE-20261224
+  requirement_id: CHAT-TRAJECTORY-EVIDENCE-20261224
+  change_type: requirement
+  title: 跨会话轨迹检索与自演进取证
+  description: 复用运行概况和问题分析，新增操作明细索引，按权限查找历史对照、核对证据并发起只读诊断。
+  feature_contract_changed: true
+  affected_features:
+    existing: [MGMT-AGENT-EVOLUTION]
+    modified: [CHAT-TRAJECTORY]
+    added: []
+    retired: []
+  affected_cases:
+    existing: [CHAT-TRAJECTORY-SUMMARY-NOTIFY-D3-001, CHAT-TRAJECTORY-DIAGNOSIS-D4-001, AGENT-EVOLUTION-D2-003, AGENT-EVOLUTION-D3-004, AGENT-EVOLUTION-D3-006, AGENT-EVOLUTION-D5-001]
+    modified: [CHAT-TRAJECTORY-QUERY-D2-001]
+    added: [CHAT-TRAJECTORY-SEARCH-D2-001, CHAT-TRAJECTORY-SEARCH-D3-001, CHAT-TRAJECTORY-SEARCH-D4-001, CHAT-TRAJECTORY-SEARCH-D5-001]
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    reason: 既有归档、拒绝和恢复测试尚未覆盖步骤筛选、索引进度、游标失效与临时核验。
+    behaviors:
+    - 原始业务节点提取、三态比较、执行与步骤计数、同一回复的多次运行和同名工具定位。
+    - 授权与条件变化、归档缺失、重复发布、重建失败和清理时禁止重新公开。
+    - 前端筛选、跨页选择、原步骤回查、来源失效和禁止未确认的写入。
+    test_selectors:
+    - test/backend/ops/test_trajectory_step_index.py
+    - test/backend/ops/test_trajectory_step_search.py
+    - test/backend/ops/test_trajectory_migration.py
+    - test/backend/gateway/test_ops_trajectory.py
+    - test/backend/services/test_attribution.py
+    - test/backend/services/test_reply_trace.py
+    - test/backend/services/trajectory/test_retained_summary_metrics.py
+    - test/backend/services/trajectory/test_query_stability.py
+    - test/backend/services/trajectory/test_summary_lifecycle.py
+    - test/backend/services/trajectory/test_summary_projection.py
+    - frontend/tests/component/trajectoryArchive.test.tsx
+    - frontend/tests/component/trajectoryRounds.test.tsx
+    - frontend/tests/component/trajectoryService.test.tsx
+    - frontend/tests/component/trajectoryStepSearch.test.tsx
+  notes: 可观测性负责检索，智能体评估负责诊断回归。用例采用私有归档、测试数据库范围、通知通道和浏览器上下文，按所有权清理。

@@ -15,6 +15,8 @@ import { ConversationRounds } from "@/app/observability/components/ConversationR
 import { sourceKey } from "@/lib/evolution";
 import {
   changeRounds,
+  searchSources,
+  reviewKey,
   roundState,
   conversationRounds,
   selectable,
@@ -85,6 +87,37 @@ function reply(
   };
 }
 const parent = reply(10, [segment(10, "error"), segment(11)], "N");
+const hit = (n: number) => ({
+  ...segment(n),
+  conversation_id: 61,
+  reply_source: parent.source,
+  reply_execution_count: 2,
+});
+
+it("combines only all readable runs of one reply, across pages and revisions", () => {
+  const first = hit(10);
+  const second = hit(11);
+  const single = { conversation_id: 61, trajectory_id: "run-10" };
+  expect(searchSources([first])).toEqual([single]);
+  expect(searchSources([first, second])).toEqual([parent.source]);
+  expect(searchSources([first, first])).toEqual([single]);
+  expect(searchSources([first, { ...second, status: "expired" }])).toEqual([
+    single,
+  ]);
+  const edited = { ...parent.source, feedback_revision: 3 };
+  expect(reviewKey(edited)).not.toBe(reviewKey(parent.source));
+  expect(reviewKey({ ...parent.source, reply_revision: 2 })).not.toBe(
+    reviewKey(parent.source)
+  );
+  expect(searchSources([first, { ...second, reply_source: edited }])).toEqual([
+    single,
+    { conversation_id: 61, trajectory_id: "run-11" },
+  ]);
+  expect(
+    searchSources([first, second, { ...hit(12), reply_source: null }])
+  ).toEqual([parent.source, { conversation_id: 61, trajectory_id: "run-12" }]);
+});
+
 const base = {
   ...record,
   conversation_id: "61",

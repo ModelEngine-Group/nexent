@@ -121,11 +121,11 @@ class StatisticsRefresher:
 class SummaryWorker:
     """One managed service; scan compensation and refresh without blocking capture."""
 
-    def __init__(self, store, repository, *, subscriber=None):
+    def __init__(self, store, repository, *, subscriber=None, step_worker=None):
         from .projection import Projector
 
         self.store, self.repository = store, repository
-        self.projector = Projector(store, repository)
+        self.projector = Projector(store, repository, step_worker=step_worker)
         self._subscriber = subscriber
         self._pending = {}
         self._pending_lock = threading.Lock()

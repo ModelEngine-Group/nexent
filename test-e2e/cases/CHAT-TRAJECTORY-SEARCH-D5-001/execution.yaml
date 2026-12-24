@@ -1,0 +1,19 @@
+schema_version: '1.0'
+case_id: CHAT-TRAJECTORY-SEARCH-D5-001
+implementations:
+- framework: pytest
+  file: test.py
+  selector: test_
+timeout_seconds: 90
+preparation:
+  families: []
+  anchors: false
+  special_assets: false
+  d4_groups: []
+notes: >-
+  Observability owns this isolated PostgreSQL schema and temporary SDK archive. Synthetic records
+  require no shared preparation assets. Close the HTTP client, stop all workers,
+  drop only the owned schema and verify both schema and archive removal.
+acceptance_bindings:
+  AC-005: [test_revoke_during_query_and_replay, test_reply_revision_must_be_reconfirmed]
+  AC-006: [test_cleanup_fence_survives_interruption_and_late_publish, test_cleanup_cannot_delete_another_conversation]

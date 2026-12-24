@@ -70,6 +70,30 @@ def test_cleanup_publishes_expired_pg_only_after_durable_manifest(tmp_path, iden
     assert not (tmp_path / "t/u/7/123" / f"{run}.otlp.jsonl").exists()
 
 
+def test_step_visibility_revoked_before_durable_cleanup(tmp_path, identity):
+    run = str(uuid4())
+    events = []
+    store = TrajectoryFileStore(tmp_path, authorize=lambda _: None)
+    with store.start(identity, run, str(uuid4()), core_type="jiuwen") as writer:
+        writer.finish("completed")
+
+    def revoke(owner, ids):
+        assert owner == identity and ids == [run]
+        events.append("revoke")
+        if len(events) == 1:
+            raise RuntimeError("database unavailable")
+
+    store.before_expire = revoke
+    store.expire_callback = lambda *_: events.append("expired")
+    later = store.clock() + timedelta(days=2)
+    with pytest.raises(RuntimeError, match="database unavailable"):
+        store.cleanup(identity, before_days=1, now=later)
+    assert store.manifest(identity)["runs"][0]["capture_state"] != "expired"
+    store.cleanup(identity, before_days=1, now=later)
+    assert events == ["revoke", "revoke", "expired"]
+    assert store.manifest(identity)["runs"][0]["capture_state"] == "expired"
+
+
 def test_lifecycle_allocates_one_id_and_reuses_it_for_capture_even_when_disabled(
     mocker, identity
 ):

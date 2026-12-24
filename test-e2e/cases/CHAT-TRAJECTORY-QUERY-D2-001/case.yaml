@@ -5,6 +5,7 @@ case:
   case_id: CHAT-TRAJECTORY-QUERY-D2-001
   feature_id: CHAT-TRAJECTORY
   requirement_ids:
+  - CHAT-TRAJECTORY-EVIDENCE-20261224
   - CHAT-TRAJECTORY-MULTI-FILTER-20261214
   - CHAT-TRAJECTORY-YEAR-RETENTION-20261208
   - CHAT-TRAJECTORY-TASK-CLEANUP-20261208
@@ -120,6 +121,11 @@ case:
   - 不得因查询、重新查询或历史分段调用模型/工具或改变聊天。
   - 不得泄漏凭证、绝对路径、范围外用户数据，也不得将预览伪称全文。
   acceptance:
+  - id: AC-REG-STEP
+    description: 保留已有轨迹路由清单，仅追加经过会话鉴权的步骤检索 POST 入口。
+    steps: [4]
+    expected_results: [4]
+    forbidden_side_effects: [1]
   - id: AC-01
     description: SU身份复核不绑定登录租户，全部轨迹路由可访问；有效账号/成员及角色撤销仍拒绝，OPS仍限本租户。授权目录默认20最多100，用户/最近agent_id/会话不匹配404，普通创建者403；actor与target_user区分，HTTP包装不变。分组只用现有agent_id，切换后仅在最近组，子Agent不入根组，未知不造ID；后台核验归属冲突后撤销可读摘要，候选只查PG且无跨权限标题/聊天泄漏，允许短页并按已检查候选返回游标，不扫描正文或无界追读凑页。
       物理目录按tenant/user/首次根Agent/conversation组织，meta各层一致；最近Agent筛选不要求其等于agent_id，切换和删除Agent后仍可读取全部保留执行。

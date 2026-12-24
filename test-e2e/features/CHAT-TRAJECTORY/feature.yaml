@@ -79,6 +79,8 @@ feature:
   - rule_id: TRJ-RULE-014
     description: 模型节点的完整请求可按消息顺序显示序号、角色和正文，正文按 Markdown 渲染。表格视图不加载图片或解析原始 HTML，复制保留原始请求，JSON 和文本视图继续可用；无法解析或超过预览限制时保留原视图。
       表格预览兼容一层额外 JSON 字符串与可识别的转义换行表格。输入、输出和思考按已读内容渐进展示，首块没有可展示内容时最多自动再读一块。超大正文按需续读、分页；跨块 Markdown 只显示确认完整的行。围栏代码跨页时保留字面内容，闭合后继续按 Markdown 渲染。完整正文无法生成表格时区分格式与超限。
+  - rule_id: TRJ-RULE-015
+    description: 管理员在当前租户按同一步骤的实际智能体版本、工具、时间和行为检索。列表只读授权范围内的运行概况和操作明细，按运行分页及回复去重，区分未知和不完整。逐项核对原始步骤后才能手动提交来源。清理、撤权和重建不得恢复失效信息。
   required_test_stages:
   - D2
   - D3
@@ -86,6 +88,7 @@ feature:
   - D5
   source:
     requirement_ids:
+    - CHAT-TRAJECTORY-EVIDENCE-20261224
     - CHAT-TRAJECTORY-DIAGNOSIS-V34
     - CHAT-TRAJECTORY-RUNTIME-DETAIL-20261215
     - CHAT-TRAJECTORY-EARLIER-20261214
@@ -121,7 +124,7 @@ feature:
     - CHAT-TRAJECTORY-REFRESH-20261116
     - CHAT-TRAJECTORY-IMPORT-EXPORT-20261117
     spec_path: nexent-doc/docs/Developing/chat-local-file-trajectory/proposal.md
-    notes: Current rules include TRJ-RULE-001 through TRJ-RULE-014. Preserve existing
+    notes: Current rules include TRJ-RULE-001 through TRJ-RULE-015. Preserve existing
       D1 and the retired TRJ-RULE-009 provenance. Native archive exchange is implemented;
       POST /trajectory/import remains temporary, while current UI uploads use persistent
       imports with private owner-scoped lists. See changes/ops-trajectory-saved-imports

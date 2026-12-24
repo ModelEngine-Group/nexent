@@ -1,0 +1,19 @@
+schema_version: '1.0'
+case_id: CHAT-TRAJECTORY-SEARCH-D4-001
+implementations:
+- framework: playwright
+  file: test.spec.ts
+  selector: CHAT-TRAJECTORY-SEARCH-D4-001
+timeout_seconds: 120
+preparation:
+  families: []
+  anchors: false
+  special_assets: false
+  d4_groups: []
+notes: >-
+  A private browser context owns the authenticated session, synthetic traces and intercepted HTTP requests.
+  No shared preparation assets are needed. Remove routes and close the browser context in teardown.
+acceptance_bindings:
+  AC-003: [CHAT-TRAJECTORY-SEARCH-D4-001]
+  AC-004: [CHAT-TRAJECTORY-SEARCH-D4-001]
+  AC-007: [CHAT-TRAJECTORY-SEARCH-D4-001]

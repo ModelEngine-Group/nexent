@@ -31,6 +31,7 @@ notes: Self-contained HTTP contract with actual FastAPI routing, ThreadManager a
   The pagination regression controls the SQL page and total while checking only page tenants and Agents
   are enriched, skipped past-end pages retain the exact total, and an unauthorized query never reaches SQL.
 acceptance_bindings:
+  AC-REG-STEP: [test_trj_query_facets_and_only_declared_trajectory_routes]
   AC-08:
   - test_trj_query_keyless_references_remain_scoped_and_can_be_refreshed
   - test_trj_query_shared_references_survive_service_switch

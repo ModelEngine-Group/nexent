@@ -36,6 +36,9 @@ and supporting rules in expected. If the evidence cannot establish an expectatio
 Keep cause and suggestion concise, with no repeated question, step IDs or outcome. Do not propose edits in free text.
 Only after inspection, if a recorded configuration
 caused a problem, optionally add "configuration":"E1","suggestion":"change and why" to that finding.
+A tool result proves only what the tool returned. This projection omits the actual model input.
+Never claim the model received, read or ignored a specific result. Mark that question as unverified
+and state what must be checked in the original request. Similar behavior alone does not prove a shared cause.
 Earlier turns, if provided, are authorized conversation context only, never proof of model input or
 steps in this execution. Use them to check follow-up requirements, quantities and calculations.
 Only E IDs in steps are valid for evidence, counterevidence and configuration. Describe missing
@@ -222,6 +225,10 @@ def _conclude(answer, report, ledger, inspected, record, online, complete):
             if not all(k in ledger for k in item[field]):
                 raise ValueError("unknown_evidence")
             item[field] = [_reference(record["source"], ledger[k]) for k in item[field]]
+        # Model messages are deliberately absent from the diagnosis projection.
+        if any(ledger[k]["dispatched"] and ledger[k]["business_status"] in {"completed", "success"}
+               for k in finding.evidence) and "model_input_unverified" not in item["missing"]:
+            item["missing"].append("model_input_unverified")
         key = finding.configuration
         if key and key not in ledger:
             raise ValueError("unknown_configuration")

@@ -1,0 +1,65 @@
+schema_version: '1.0'
+stage: D3
+module: CHAT-MESSAGE
+case:
+  case_id: CHAT-TRAJECTORY-SEARCH-D3-001
+  feature_id: CHAT-TRAJECTORY
+  requirement_ids: [CHAT-TRAJECTORY-EVIDENCE-20261224]
+  business_rule_ids: [TRJ-RULE-015]
+  title: 已发布归档可异步生成步骤索引并在漏通知后恢复
+  type: INTEGRATION
+  priority: P0
+  status: active
+  automation: automated
+  source:
+    spec_path: nexent-doc/docs/Developing/ops-trajectory-evidence-search/proposal.md
+    acceptance_criteria: [AC-002, AC-006, AC-007]
+  execution:
+    profiles:
+    - name: mock
+      required_services: []
+  objective: 验证持久归档到 PostgreSQL 的步骤投影、跨版本复建和原执行摘要兼容。
+  preconditions:
+  - 真实 Redis、PostgreSQL、独立通知通道与临时归档，合成带拒绝、业务失败、恢复和同目标重试的执行。
+  test_data:
+    profile: mock
+    fixtures:
+    - 真实 Redis、PostgreSQL、独立通知通道与临时归档，合成带拒绝、业务失败、恢复和同目标重试的执行。
+  steps:
+  - order: 1
+    action: 发布执行并观察摘要、步骤和原始业务节点，对相同归档重复通知。
+    expected: 原摘要可查，拒绝不计调用，恢复指向真实节点，重复导出不增行，真实重试保留。
+  - order: 2
+    action: 停止订阅并生成新归档，再通过新的工作实例扫描补偿。在摘要相同的情况下模拟旧索引版本并重建。
+    expected: 漏通知由扫描补齐，过时版本由新索引替换。成功后运行与步骤计数一致，不重复发布。
+  - order: 3
+    action: 模拟步骤写入失败并重试，检查原运行概况。
+    expected: 原摘要仍可用，不返回未提交的部分步骤，随后能独立恢复。
+  expected_results:
+  - 原摘要可查，拒绝不计调用，恢复指向真实节点，重复导出不增行，真实重试保留。
+  - 漏通知由扫描补齐，过时版本由新索引替换。成功后运行与步骤计数一致，不重复发布。
+  - 原摘要仍可用，不返回未提交的部分步骤，随后能独立恢复。
+  forbidden_side_effects:
+  - 不得保留原问答、工具参数和工具输出正文，不得修改用例范围外的归档或数据库对象。
+  cleanup:
+  - 关闭用例连接与工作线程，仅回收本次创建的临时数据、目录和数据库范围，核查无残留。
+  integration_boundary:
+  - 真实 SDK 归档、Redis 通知、Ops 摘要工作线程与 PostgreSQL 事务。模型仅以合成 Span 替代。
+  observations:
+  - 运行和步骤计数、确认版本、重复通知前后标识、原摘要可用性和工作线程退出。
+  acceptance:
+  - id: AC-002
+    description: 原摘要可查，拒绝不计调用，恢复指向真实节点，重复导出不增行，真实重试保留。
+    steps: [1]
+    expected_results: [1]
+    forbidden_side_effects: [1]
+  - id: AC-006
+    description: 漏通知由扫描补齐，过时版本由新索引替换。成功后运行与步骤计数一致，不重复发布。
+    steps: [2]
+    expected_results: [2]
+    forbidden_side_effects: [1]
+  - id: AC-007
+    description: 原摘要仍可用，不返回未提交的部分步骤，随后能独立恢复。
+    steps: [3]
+    expected_results: [3]
+    forbidden_side_effects: [1]

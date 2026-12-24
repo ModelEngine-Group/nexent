@@ -37,6 +37,7 @@ import type {
   TrajectoryFilterStatus,
   TrajectoryRecord,
   TrajectoryListState,
+  StepSearchOrigin,
 } from "@/types/trajectory";
 import { useTrajectoryRecords } from "@/hooks/trajectory/useTrajectoryRecords";
 import {
@@ -51,6 +52,7 @@ import { DirectoryFilter } from "./DirectoryFilter";
 import { TrajectorySummary } from "./TrajectorySummary";
 import { TrajectoryError } from "./TrajectoryFeedback";
 import { TrajectoryDrawer, ExecutionDrawer } from "./TrajectoryDrawer";
+import { StepSearchDrawer } from "./StepSearchDrawer";
 import { CleanupDialog } from "./CleanupDialog";
 import { CleanupScheduleDialog } from "./CleanupScheduleDialog";
 import { TrajectoryStatus } from "./TrajectoryPresentation";
@@ -121,6 +123,10 @@ export function ObservabilityCenter({ user }: { user: User }) {
     Pick<RecordsRequest, "sort_by" | "sort_order">
   >(saved?.sorting ?? { sort_by: "started_at", sort_order: "desc" });
   const [chosenRow, setSelected] = useState<TrajectoryRecord | null>();
+  const [investigation, investigate] = useState<{
+    scope: string;
+    origin: StepSearchOrigin;
+  }>();
   const [cleaning, setCleaning] = useState(false);
   const [scheduling, setScheduling] = useState(false);
 
@@ -152,6 +158,10 @@ export function ObservabilityCenter({ user }: { user: User }) {
   )?.source;
   const selected = linkedSource ? linkedRow : chosenRow;
   const reply = linkedSource ?? chosenReply;
+  const onSearch =
+    selected?.tenant_id === user.tenantId
+      ? (origin: StepSearchOrigin) => investigate({ scope, origin })
+      : undefined;
   useLayoutEffect(() => {
     if (!saved || restored.current || !records.data || !panel.current) return;
     const main = panel.current;
@@ -751,6 +761,7 @@ export function ObservabilityCenter({ user }: { user: User }) {
       {selected && reply && "trajectory_id" in reply ? (
         <ExecutionDrawer
           reference={reply}
+          onSearch={onSearch}
           row={selected}
           onClose={() => select(null)}
         />
@@ -761,11 +772,20 @@ export function ObservabilityCenter({ user }: { user: User }) {
               reply && "assistant_message_id" in reply ? reply : undefined
             }
             key={recordKey(selected)}
+            onSearch={onSearch}
             row={selected}
             onReset={refresh}
             onClose={() => setSelected(null)}
           />
         )
+      )}
+      {investigation?.scope === scope && onSearch && (
+        <StepSearchDrawer
+          key={scope}
+          origin={investigation.origin}
+          remember={remember}
+          onClose={() => investigate(undefined)}
+        />
       )}
       {cleaning && canCleanup && (
         <CleanupDialog

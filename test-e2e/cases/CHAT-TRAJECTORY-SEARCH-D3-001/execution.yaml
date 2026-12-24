@@ -1,0 +1,20 @@
+schema_version: '1.0'
+case_id: CHAT-TRAJECTORY-SEARCH-D3-001
+implementations:
+- framework: pytest
+  file: test.py
+  selector: test_
+timeout_seconds: 90
+preparation:
+  families: []
+  anchors: false
+  special_assets: false
+  d4_groups: []
+notes: >-
+  Observability owns this isolated PostgreSQL schema and temporary SDK archive. Synthetic records
+  require no shared preparation assets. Use the real private Redis channel, stop both workers, verify no subscribers,
+  drop only the owned schema and verify both schema and archive removal.
+acceptance_bindings:
+  AC-002: [test_published_nodes_are_idempotent]
+  AC-006: [test_rebuild_after_lost_notification_and_version_change]
+  AC-007: [test_step_transaction_rollback_and_independent_retry]

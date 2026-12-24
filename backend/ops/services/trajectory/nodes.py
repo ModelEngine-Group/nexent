@@ -11,6 +11,7 @@ from .runtime_preparation import DETAILS
 def build_nodes(
     requests, *, conversation_id, complete=True, check=lambda **_: None,
     defer_previews=False, archived_bodies=False, run_core_type=None, original=False,
+    on_original=None,
 ):
     context_details = {name: [] for name in DETAILS}
     nodes, spans, aliases, root_id, coverage = parse_nodes(
@@ -23,6 +24,8 @@ def build_nodes(
             truncated = [slot for slot in ("input", "output") if attrs.get(f"{slot}.truncated")]
             if truncated:
                 node["truncated"] = truncated
+    if on_original is not None:
+        on_original(nodes, spans, aliases, root_id, coverage)
     if not original and root_id and coverage["complete"]:
         details = [detail for items in context_details.values() for detail in items]
         nodes = group_call_phases(nodes, root_id, spans, aliases, check, details)

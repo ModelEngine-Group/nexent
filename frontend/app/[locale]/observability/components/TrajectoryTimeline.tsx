@@ -57,6 +57,7 @@ export function TrajectoryTimeline({
   fillViewport = false,
   onStartReached,
   onEndReached,
+  imported = false,
   unavailable = noExecutions,
 }: {
   nodes: TrajectoryNode[];
@@ -70,10 +71,11 @@ export function TrajectoryTimeline({
   fillViewport?: boolean;
   onStartReached?: () => void;
   onEndReached?: () => void;
+  imported?: boolean;
   unavailable?: TrajectoryExecution[];
 }) {
   const { t } = useTranslation();
-  const resolveToolName = useToolDisplayNames();
+  const resolveToolName = useToolDisplayNames(!imported);
   const sourceById = useMemo(
     () => new Map(sourceNodes.map((node) => [node.id, node])),
     [sourceNodes]

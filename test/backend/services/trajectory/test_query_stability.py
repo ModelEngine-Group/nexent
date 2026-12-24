@@ -68,6 +68,25 @@ def test_manifest_and_archive_read_do_not_contend_with_conversation_writer(archi
             assert run["capture_state"] == "ready"
 
 
+def test_late_step_writes_never_bypass_ownership_or_publication_checks(archived):
+    from ops.services.trajectory.step_index import StepBatch, StepIndexWorker
+
+    store, identity, key, _ = archived
+    repo = Mock()
+    worker = StepIndexWorker(store, repo)
+    run, = store.manifest(identity)["runs"]
+    batch = StepBatch(identity, key, run["publication_no"], run["confirmed_sha256"], [])
+    worker.publish(StepBatch(identity, key, batch.publication_no + 1, batch.confirmed_sha256, []))
+    worker.publish(StepBatch(identity, key, batch.publication_no, "0" * 64, []))
+    repo.replace_steps.assert_not_called()
+    worker.publish(batch)
+    repo.replace_steps.assert_called_once_with(identity, key, batch.publication_no, batch.confirmed_sha256, [])
+    store.authorize = Mock(side_effect=PermissionError("revoked"))
+    with pytest.raises(PermissionError):
+        worker.publish(batch)
+    assert repo.replace_steps.call_count == 1
+
+
 def test_reader_does_not_scan_an_unrelated_tenant(archived):
     store, _, _, row = archived
     (store.root / "unrelated").symlink_to(store.root / "t", target_is_directory=True)

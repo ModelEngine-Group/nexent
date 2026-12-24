@@ -1,0 +1,62 @@
+schema_version: '1.0'
+stage: D5
+module: CHAT-MESSAGE
+case:
+  case_id: CHAT-TRAJECTORY-SEARCH-D5-001
+  feature_id: CHAT-TRAJECTORY
+  requirement_ids: [CHAT-TRAJECTORY-EVIDENCE-20261224]
+  business_rule_ids: [TRJ-RULE-015]
+  title: 撤权与并发清理阻止失效步骤重新出现
+  type: SECURITY
+  priority: P0
+  status: active
+  automation: automated
+  source:
+    spec_path: nexent-doc/docs/Developing/ops-trajectory-evidence-search/proposal.md
+    acceptance_criteria: [AC-005, AC-006]
+  execution:
+    profiles:
+    - name: mock
+      required_services: []
+  objective: 验证变更身份或清理归档后，旧游标和迟到任务不能恢复访问。
+  preconditions:
+  - 独立的测试租户、运行、临时目录和数据库范围，分别保留可读对照和待失效来源。
+  test_data:
+    profile: mock
+    fixtures:
+    - 独立的测试租户、运行、临时目录和数据库范围，分别保留可读对照和待失效来源。
+  steps:
+  - order: 1
+    action: 首次查询后改变用户租户归属或撤销访问，重新查询并尝试使用旧游标。
+    expected: 授权失效的数据不再出现在列表、计数和后续页中。其他合法记录仍可读取。
+  - order: 2
+    action: 暂停索引写入，开始清理并模拟中断，再提交延迟任务和补偿扫描。
+    expected: 清理过程中原步骤不可检索。补偿后已清理执行仍不可见，其他执行保持可用。
+  expected_results:
+  - 授权失效的数据不再出现在列表、计数和后续页中。其他合法记录仍可读取。
+  - 清理过程中原步骤不可检索。补偿后已清理执行仍不可见，其他执行保持可用。
+  forbidden_side_effects:
+  - 不得通过计数、游标或错误返回泄露受限内容，不得重建已撤销记录。
+  cleanup:
+  - 关闭用例连接与工作线程，仅回收本次创建的临时数据、目录和数据库范围，核查无残留。
+  risk_type: SECURITY
+  risk: 授权变化和归档清理与并行写入发生竞争时可能泄露失效步骤。
+  condition:
+  - 取回游标后撤权，在重新提交步骤前执行清理并中断回调。
+  metrics:
+  - 未授权返回和过期明细重新出现的条数。
+  thresholds:
+  - 两项均为零，正常对照可访问。
+  recovery_expectations:
+  - 重启补偿后清理完成，未清理的运行保持可访问。
+  acceptance:
+  - id: AC-005
+    description: 授权失效的数据不再出现在列表、计数和后续页中。其他合法记录仍可读取。
+    steps: [1]
+    expected_results: [1]
+    forbidden_side_effects: [1]
+  - id: AC-006
+    description: 清理过程中原步骤不可检索。补偿后已清理执行仍不可见，其他执行保持可用。
+    steps: [2]
+    expected_results: [2]
+    forbidden_side_effects: [1]

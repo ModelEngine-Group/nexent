@@ -1,0 +1,67 @@
+schema_version: '1.0'
+stage: D2
+module: CHAT-MESSAGE
+case:
+  case_id: CHAT-TRAJECTORY-SEARCH-D2-001
+  feature_id: CHAT-TRAJECTORY
+  requirement_ids: [CHAT-TRAJECTORY-EVIDENCE-20261224]
+  business_rule_ids: [TRJ-RULE-015]
+  title: 按同一步骤过滤并按运行分页，关联回复去重
+  type: API-IT
+  priority: P0
+  status: active
+  automation: automated
+  source:
+    spec_path: nexent-doc/docs/Developing/ops-trajectory-evidence-search/proposal.md
+    acceptance_criteria: [AC-001, AC-003, AC-005]
+  execution:
+    profiles:
+    - name: mock
+      required_services: []
+  objective: 通过真实 Ops HTTP 路由核对检索身份、过滤、计数、游标、覆盖范围和无正文返回。
+  preconditions:
+  - 测试会话中两次运行关联同一个回复，另有独立执行。不同版本和租户各有同名工具，步骤含重复调用、拒绝、恢复和未知参数。
+  test_data:
+    profile: mock
+    fixtures:
+    - 测试会话中两次运行关联同一个回复，另有独立执行。不同版本和租户各有同名工具，步骤含重复调用、拒绝、恢复和未知参数。
+  steps:
+  - order: 1
+    action: 查询同一版本及工具，再交换版本或工具并按行为筛选。主动打开原步骤，并在停用检索后重试原详情。
+    expected: 匹配条件必须在同一节点成立。仅实际派发且比较字段完整的重复行为可命中，拒绝和已恢复可独立筛选。
+  - order: 2
+    action: 分两页查同一回复和独立执行，核对计数并模拟索引尚未完成、步骤时间或版本缺失。
+    expected: 运行不重不漏，回复只计一次。未关联执行独立计数，覆盖不完整不能被解释为无命中。
+  - order: 3
+    action: 更换身份、修改游标条件、传入非法时间范围并模拟服务故障。
+    expected: 分别核对 401、403、404、409、422 和 503。响应禁止缓存，错误不返回内部细节。
+  expected_results:
+  - 匹配条件必须在同一节点成立。仅实际派发且比较字段完整的重复行为可命中，拒绝和已恢复可独立筛选。
+  - 运行不重不漏，回复只计一次。未关联执行独立计数，覆盖不完整不能被解释为无命中。
+  - 分别核对 401、403、404、409、422 和 503。响应禁止缓存，错误不返回内部细节。
+  forbidden_side_effects:
+  - 检索不得读取轨迹正文、泄露其他租户的命中信息、调用模型或触发诊断。仅主动回查时由原快照接口读取指定来源。
+  cleanup:
+  - 关闭用例连接与工作线程，仅回收本次创建的临时数据、目录和数据库范围，核查无残留。
+  contract:
+    protocol: HTTP JSON
+    request_expectations:
+    - POST /api/trajectory/steps/search，携带有效身份、实际智能体、工具、时间范围和可选行为条件。
+    response_expectations:
+    - 只返回授权的步骤和来源引用、运行与回复计数、覆盖范围及游标。
+  acceptance:
+  - id: AC-001
+    description: 匹配条件必须在同一节点成立。仅实际派发且比较字段完整的重复行为可命中，拒绝和已恢复可独立筛选。
+    steps: [1]
+    expected_results: [1]
+    forbidden_side_effects: [1]
+  - id: AC-003
+    description: 运行不重不漏，回复只计一次。未关联执行独立计数，覆盖不完整不能被解释为无命中。
+    steps: [2]
+    expected_results: [2]
+    forbidden_side_effects: [1]
+  - id: AC-005
+    description: 分别核对 401、403、404、409、422 和 503。响应禁止缓存，错误不返回内部细节。
+    steps: [3]
+    expected_results: [3]
+    forbidden_side_effects: [1]

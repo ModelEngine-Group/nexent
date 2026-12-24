@@ -4,10 +4,15 @@ import { sourceKey } from "@/lib/evolution";
 import type {
   MatchedReply,
   TraceSegment,
+  Source,
   TraceSource,
   TraceSelection,
 } from "@/types/evolution";
-import type { TrajectoryRecord, TrajectoryListState } from "@/types/trajectory";
+import type {
+  TrajectoryRecord,
+  TrajectoryListState,
+  StepSearchHit,
+} from "@/types/trajectory";
 
 export const ROUND_PAGE_SIZE = 10;
 type Chosen = TrajectoryListState["chosen"];
@@ -29,8 +34,52 @@ export function execution(row: TrajectoryRecord, segment: TraceSegment) {
   };
 }
 
-export function readable(segment: TraceSegment) {
+export function readable(segment: Pick<TraceSegment, "status">) {
   return ["success", "error", "cancelled", "partial"].includes(segment.status);
+}
+
+export function reviewKey(source: Source) {
+  return `${sourceKey(source)}:${source.feedback_revision}`;
+}
+
+type SearchSelection = Pick<
+  StepSearchHit,
+  | "conversation_id"
+  | "trajectory_id"
+  | "status"
+  | "reply_source"
+  | "reply_execution_count"
+>;
+
+// A reply may include other runs that never matched the tool or this page.
+export function searchSources(selected: SearchSelection[]): TraceSource[] {
+  const runs = new Map(selected.map((run) => [run.trajectory_id, run]));
+  const groups = new Map<string, SearchSelection[]>();
+  for (const run of runs.values()) {
+    if (!readable(run)) continue;
+    const key = run.reply_source
+      ? reviewKey(run.reply_source)
+      : run.trajectory_id;
+    const group = groups.get(key) ?? [];
+    group.push(run);
+    groups.set(key, group);
+  }
+  return [...groups.values()].flatMap((group): TraceSource[] => {
+    const source = group[0].reply_source;
+    if (
+      source &&
+      group.every(
+        (run) =>
+          run.reply_execution_count === group.length &&
+          run.conversation_id === source.conversation_id
+      )
+    )
+      return [source];
+    return group.map(({ conversation_id, trajectory_id }) => ({
+      conversation_id,
+      trajectory_id,
+    }));
+  });
 }
 
 export function selectable(row: TrajectoryRecord): TraceSelection[] {

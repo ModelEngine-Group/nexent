@@ -9,6 +9,7 @@ from nexent.monitor.trajectory.store import TrajectoryFileStore
 from nexent.core.concurrency import ManagedTaskSpec, ManagedThreadSpec
 from ops.services.trajectory.cleanup_schedule import read_policies
 from ops.services.trajectory.statistics import StatisticsWorker, SummaryWorker
+from ops.services.trajectory.step_index import StepIndexWorker
 
 
 class TrajectoryWorkers:
@@ -29,10 +30,14 @@ class TrajectoryWorkers:
             ),
         )
         subscriber = PublicationSubscriber(config.REDIS_BACKEND_URL) if config.REDIS_BACKEND_URL else None
+        steps = StepIndexWorker(store, repository) if config.TRAJECTORY_STEP_SEARCH_ENABLED else None
         for name, worker in (
-            ("trajectory-summary-compensation", SummaryWorker(store, repository, subscriber=subscriber)),
+            ("trajectory-summary-compensation", SummaryWorker(store, repository, subscriber=subscriber, step_worker=steps)),
             ("trajectory-statistics-refresh", StatisticsWorker(store, repository)),
+            ("trajectory-step-index", steps),
         ):
+            if worker is None:
+                continue
             self.workers.append(worker)
             execution = manager.register_service(
                 ManagedThreadSpec(
@@ -64,6 +69,7 @@ def create_maintenance_processor(settings):
         authorize=lambda identity: None,
         initialization_guard=repository.initialize,
         expire_callback=repository.expire,
+        before_expire=repository.revoke_steps,
         retention_days=settings.TRAJECTORY_RETENTION_DAYS,
         storage_mode=getattr(settings, "TRAJECTORY_STORAGE_MODE", "single_node"),
         initialize_storage=False,

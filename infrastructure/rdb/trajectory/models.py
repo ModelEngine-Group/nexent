@@ -74,6 +74,27 @@ class TrajectoryExecution(TableBase):
         nullable=False,
         comment="Capture availability or terminal business result",
     )
+    execution_status = Column(
+        String(30), comment="Original execution outcome, independent of archive availability",
+    )
+    capture_status = Column(
+        String(30), comment="Verified archive availability, including incomplete, corrupt and expired",
+    )
+    step_index_state = Column(
+        String(20), comment="Projection state: pending, ready, failed, revoking or excluded",
+    )
+    publication_no = Column(
+        BigInteger, comment="Published execution revision within its conversation manifest",
+    )
+    confirmed_sha256 = Column(
+        String(64), comment="Checksum of the confirmed OTLP archive prefix",
+    )
+    index_version = Column(
+        Integer, comment="Schema and extraction version of the last committed step projection",
+    )
+    indexed_at = Column(
+        TIMESTAMP(timezone=True), comment="Completion time of the last committed step projection",
+    )
     started_at = Column(
         TIMESTAMP(timezone=True), comment="Observed execution start in UTC"
     )
@@ -94,6 +115,106 @@ class TrajectoryExecution(TableBase):
     total_tokens = Column(
         BigInteger,
         comment="Total tokens; NULL if any model call has unknown total usage",
+    )
+
+
+class TrajectoryStep(TableBase):
+    """Rebuildable original-node facts; never store message bodies or tool arguments."""
+
+    __tablename__ = "trajectory_step_t"
+    __table_args__ = (
+        Index(
+            "idx_trajectory_step_order",
+            "tenant_id", "trajectory_id", "step_order", "node_id",
+            postgresql_where=text("delete_flag = 'N'"),
+        ),
+        Index(
+            "idx_trajectory_step_agent_tool",
+            "tenant_id", "agent_id", "agent_version_no", "tool_name", text("started_at DESC"), "trajectory_id",
+            postgresql_where=text("delete_flag = 'N'"),
+        ),
+        Index(
+            "idx_trajectory_step_tool",
+            "tenant_id", "tool_name", text("started_at DESC"), "trajectory_id",
+            postgresql_where=text("delete_flag = 'N'"),
+        ),
+        {"schema": SCHEMA},
+    )
+
+    step_id = Column(
+        UUID(as_uuid=False), primary_key=True, comment="Technical identifier of the derived step row",
+    )
+    tenant_id = Column(
+        String(100), nullable=False, comment="Tenant that owned the archive at indexing time",
+    )
+    trajectory_id = Column(
+        UUID(as_uuid=False), nullable=False, comment="Execution containing the original business node",
+    )
+    node_id = Column(
+        String(512), nullable=False, comment="Unfolded node identity within the execution",
+    )
+    trace_id = Column(
+        String(64), nullable=False, comment="Original trace identifier for evidence verification",
+    )
+    span_id = Column(
+        String(64), nullable=False, comment="Original span identifier for evidence verification",
+    )
+    parent_node_id = Column(
+        String(512), comment="Original parent node when available",
+    )
+    step_order = Column(
+        Integer, nullable=False, comment="Zero-based order in the parsed execution",
+    )
+    agent_id = Column(
+        Integer, comment="Actual owning Agent, including a child Agent",
+    )
+    agent_version_no = Column(
+        Integer, comment="Captured version, zero for draft and null if unknown",
+    )
+    node_kind = Column(
+        String(20), nullable=False, comment="Agent, model, tool or rejection phase",
+    )
+    tool_name = Column(
+        String(256), comment="Tool identifier on a dispatched call or rejection",
+    )
+    skill_id = Column(
+        String(128), comment="Bound skill identifier when available",
+    )
+    call_id = Column(
+        String(128), comment="Local tool invocation identifier",
+    )
+    request_id = Column(
+        String(128), comment="Related model request identifier",
+    )
+    step_status = Column(
+        String(30), nullable=False, comment="Normalized business result of this operation",
+    )
+    error_code = Column(
+        String(64), comment="Allowlisted diagnostic category without the original error message",
+    )
+    dispatched = Column(
+        Boolean, nullable=False, comment="Whether a business tool was actually invoked",
+    )
+    recovered_by = Column(
+        String(512), comment="Node that later recovered this failure in the same execution",
+    )
+    same_target = Column(
+        Boolean, comment="Same known target as the previous attempt, null when unknown",
+    )
+    parameters_changed = Column(
+        Boolean, comment="Whether complete invocation arguments changed, null when unknown",
+    )
+    result_changed = Column(
+        Boolean, comment="Whether complete tool results changed, null when unknown",
+    )
+    evidence_complete = Column(
+        Boolean, nullable=False, comment="Complete execution coverage without known gaps for this node",
+    )
+    started_at = Column(
+        TIMESTAMP(timezone=True), comment="Recorded start time of the source step",
+    )
+    duration_ms = Column(
+        Double, comment="Recorded step duration in milliseconds",
     )
 
 

@@ -8,8 +8,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from infrastructure.trace import trajectory_reader
-from infrastructure.trace.trajectory_reader import PREVIEW_BYTES, JSONReader
+from nexent.monitor.trajectory import reader as trajectory_reader
+from nexent.monitor.trajectory.reader import PREVIEW_BYTES, JSONReader
 from management.services.conversation.reply_trace import project_execution
 from management.services.evolution import trace_agent
 from ops.services.trajectory import nodes as ops

@@ -26,6 +26,7 @@ from .coverage import conversation_coverage
 from .nodes import build_nodes
 from .pre_call import PRE_CALL
 from .primitives import Budget, QueryError, fingerprint
+from .step_index import search_target
 from .versions import apply_builtin_versions
 
 
@@ -248,10 +249,12 @@ class TrajectoryService:
             "content_id": self.references.issue("content", data),
         }
 
-    def _dto(self, actor, row, meta, run, node, fd, budget, directory):
+    def _dto(self, actor, row, meta, run, node, fd, budget, directory, root):
         dto = {key: value for key, value in node.items() if not key.startswith("_")}
         dto.update(user=row["user_name"], user_id=row["user_id"])
         facts = node.get("_facts", {})
+        if target := search_target(node, root, run):
+            dto["search_target"] = target
         for key in ("parameters_changed", "result_changed", "recovered_by", "business_status"):
             if facts.get(key) is not None:
                 dto[key] = facts[key]
@@ -322,7 +325,7 @@ class TrajectoryService:
                     ordered,
                     index,
                     limit,
-                    lambda node: self._dto(actor, row, meta, run, node, fd, budget, directory),
+                    lambda node: self._dto(actor, row, meta, run, node, fd, budget, directory, root),
                 )
         selected_ids = {n["id"] for n in selected}
         current = self.archive.manifest(self.recheck(actor, row))

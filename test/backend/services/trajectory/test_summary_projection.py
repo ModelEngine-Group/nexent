@@ -327,6 +327,7 @@ def test_projection_schema_only_has_approved_business_fields():
     from infrastructure.rdb.trajectory.models import (
         TrajectoryExecution,
         TrajectoryStatistics,
+        TrajectoryStep,
     )
 
     audit = {"created_by", "updated_by", "create_time", "update_time", "delete_flag"}
@@ -342,6 +343,13 @@ def test_projection_schema_only_has_approved_business_fields():
         "agent_version_no",
         "models",
         "status",
+        "execution_status",
+        "capture_status",
+        "step_index_state",
+        "publication_no",
+        "confirmed_sha256",
+        "index_version",
+        "indexed_at",
         "started_at",
         "finished_at",
         "duration_ms",
@@ -351,6 +359,19 @@ def test_projection_schema_only_has_approved_business_fields():
     }
     for key in ("legacy_tenant_id", "legacy_user_message_id", "legacy_assistant_message_id"):
         assert TrajectoryExecution.__table__.columns[key].nullable
+    for key in ("step_index_state", "index_version", "indexed_at", "publication_no", "confirmed_sha256",
+                "capture_status", "execution_status"):
+        assert TrajectoryExecution.__table__.columns[key].nullable
+    assert set(TrajectoryStep.__table__.columns.keys()) - audit == {
+        "step_id", "tenant_id", "trajectory_id", "node_id", "trace_id", "span_id", "parent_node_id",
+        "step_order", "agent_id", "agent_version_no", "node_kind", "tool_name", "skill_id", "call_id",
+        "request_id", "step_status", "error_code", "dispatched", "recovered_by", "same_target",
+        "parameters_changed", "result_changed", "evidence_complete", "started_at", "duration_ms",
+    }
+    assert list(TrajectoryStep.__table__.primary_key.columns.keys()) == ["step_id"]
+    assert {index.name for index in TrajectoryStep.__table__.indexes} == {
+        "idx_trajectory_step_order", "idx_trajectory_step_agent_tool", "idx_trajectory_step_tool",
+    }
     assert TrajectoryExecution.__table__.columns.source_run_id.nullable
     assert len(TrajectoryExecution.__table__.primary_key.columns) == 1
     assert "ttft_sample_count" in TrajectoryStatistics.__table__.columns

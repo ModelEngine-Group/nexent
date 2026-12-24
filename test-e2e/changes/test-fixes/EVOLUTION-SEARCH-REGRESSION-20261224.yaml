@@ -1,0 +1,21 @@
+schema_version: '1.0'
+change:
+  change_id: EVOLUTION-SEARCH-REGRESSION-20261224
+  change_type: test-fix
+  title: 对齐轨迹检索依赖的诊断、发布和权限回归环境
+  description: >-
+    在指定分支回归时，原脚本引用已迁移的轨迹读取器、Web 异常处理和路由模块，隔离库缺少权限及资源版本表。
+    改为加载当前模块并补齐测试库。发布检查读取绑定的技能版本文件，继续验证旧文件、工作台和回退隔离。
+  affected_features:
+    existing: [MGMT-AGENT-EVOLUTION, CHAT-TRAJECTORY]
+    added: []
+    modified: []
+    retired: []
+  affected_cases:
+    existing: []
+    added: []
+    modified: [AGENT-EVOLUTION-D3-004, AGENT-EVOLUTION-D3-006, AGENT-EVOLUTION-D5-001, CHAT-TRAJECTORY-DIAGNOSIS-D4-001]
+    retired: []
+  notes: >-
+    诊断页面先展开依据，再使用当前的查看原始记录按钮。保持原有归属、验收与测试边界。用例仅使用独立 PostgreSQL 容器及临时归档，
+    现有技能的演进版本沿用原技能标识，以版本标识和实际内容确认发布结果。

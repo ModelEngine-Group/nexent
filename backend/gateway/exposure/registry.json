@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "revision": "generated-815-rows",
+  "revision": "generated-816-rows",
   "routes": [
     {
       "method": "GET",
@@ -7276,6 +7276,17 @@
       "target": "ops",
       "source": "backend/ops/api/trajectory/routes.py",
       "route_id": "route-3f85377fad2fd064",
+      "credential_kinds": [
+        "session"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/trajectory/steps/search",
+      "transport": "http",
+      "target": "ops",
+      "source": "backend/ops/api/trajectory/routes.py",
+      "route_id": "route-7acbdbe4981a153a",
       "credential_kinds": [
         "session"
       ]

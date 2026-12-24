@@ -5,6 +5,7 @@ from datetime import UTC, datetime
 from typing import Annotated, Literal
 
 from pydantic import (
+    AwareDatetime,
     BaseModel,
     ConfigDict,
     Field,
@@ -137,6 +138,44 @@ class RecordsQuery(BaseModel):
             },
             exclude_none=True,
         )
+
+
+class StepSearchQuery(BaseModel):
+    """A bounded interval and exact operation; the authenticated tenant is authoritative."""
+
+    model_config = ConfigDict(extra="forbid")
+    tenant_id: str | None = Field(None, min_length=1, max_length=100)
+    agent_id: str
+    agent_version_no: StrictInt | None = Field(None, ge=0, le=2147483647)
+    tool_name: str = Field(min_length=1, max_length=256)
+    started_from: AwareDatetime
+    started_to: AwareDatetime
+    behavior: Literal["all", "rejected", "failed", "recovered", "repeated"] = "all"
+    page_size: StrictInt = Field(20, ge=1, le=100)
+    cursor: str | None = Field(None, min_length=1, max_length=128)
+    snapshot_id: str | None = Field(None, min_length=1, max_length=128)
+
+    @field_validator("agent_id")
+    @classmethod
+    def validate_agent(cls, value):
+        from nexent.monitor.trajectory.store import business_id
+
+        return business_id(value)
+
+    @field_validator("tool_name")
+    @classmethod
+    def validate_tool(cls, value):
+        if not value.strip() or not value.isprintable():
+            raise ValueError("Invalid tool name")
+        return value
+
+    @model_validator(mode="after")
+    def validate_window(self):
+        self.started_from = self.started_from.astimezone(UTC)
+        self.started_to = self.started_to.astimezone(UTC)
+        if self.started_from >= self.started_to or (self.cursor and self.snapshot_id):
+            raise ValueError("Invalid interval or conflicting references")
+        return self
 
 
 class CleanupScheduleRequest(CleanupPolicy):

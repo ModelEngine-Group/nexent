@@ -104,7 +104,17 @@ def test_shared_execution_facts_before_display_folding():
     data = request(root, model("m", "r1"), rejection("bad", "r1"), wrapper, first, first, second)
     for item in data[0]["resourceSpans"][0]["scopeSpans"][0]["spans"]:
         item["attributes"].append({"key": "nexent.trajectory_id", "value": {"stringValue": "t"}})
-    display, _, _ = build_nodes(data, conversation_id="1")
+    from ops.services.trajectory.step_index import StepCollector
+
+    collector = StepCollector({"trajectory_id": "t", "root_agent_id": "42", "root_agent_version_no": 7})
+    display, _, _ = build_nodes(data, conversation_id="1", on_original=collector)
+    indexed = {row["node_id"]: row for row in collector.rows}
+    assert list(indexed) == ["root", "m", "bad", "a", "b"]
+    assert not indexed["bad"]["dispatched"] and indexed["bad"]["step_status"] == "rejected"
+    assert indexed["bad"]["tool_name"] == "lookup"
+    assert indexed["a"]["step_status"] == "failed" and indexed["a"]["recovered_by"] == "b"
+    assert indexed["b"]["parameters_changed"] and indexed["b"]["agent_id"] == 42
+    assert all("input" not in row and "output" not in row for row in collector.rows)
     assert display[0]["business_tool_call_count"] == 2
     assert display[-2]["status"] == "completed"
     assert display[-2]["_facts"]["business_status"] == "failed"

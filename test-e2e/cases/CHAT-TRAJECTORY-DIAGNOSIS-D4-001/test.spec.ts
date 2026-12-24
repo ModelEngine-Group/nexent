@@ -494,7 +494,8 @@ journey("CHAT-TRAJECTORY-DIAGNOSIS-D4-001", async ({ page, contract }) => {
     await button("开始分析").click();
     await expect(page.getByText(/上游超时/).first()).toBeVisible();
     await checkbox("请求未完成").check();
-    await page.getByRole("button", { name: /查看依据.*查询/ }).click();
+    await page.locator("summary").filter({ hasText: "查看依据" }).click();
+    await page.getByRole("button", { name: /查看原始记录.*查询/ }).click();
     await expect(page.getByRole("dialog")).toContainText("取回的原始结果");
     await expect(page.getByRole("dialog")).not.toContainText("错误的同名步骤");
     expect(

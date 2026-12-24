@@ -1,6 +1,7 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
 import json
+from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
@@ -64,6 +65,75 @@ async def test_batch_isolation_and_version_attribution(monkeypatch):
     assert result["counts"]["replies"] == 2 and result["counts"]["failed"] == 1
     assert [g["agent_version_no"] for g in result["groups"] if g["cause"] == "timeout"] == [0, 2]
     assert "secret" not in json.dumps(result)
+
+
+@pytest.mark.asyncio
+async def test_execution_only_does_not_send_other_turns_and_preserves_uncertainty(monkeypatch):
+    source = {"conversation_id": 1, "trajectory_id": "65871abb-0feb-44cf-8abe-1ed9a0a02aee"}
+    record = trace()
+    node = record["nodes"][0]
+    node.update(trajectory_id=source["trajectory_id"], business_status="completed", output="revised policy")
+    record.update(source=source, run_id="linked", segments=[{"complete": True, "trajectory_id": source["trajectory_id"]}])
+    monkeypatch.setattr(service, "_load", AsyncMock(return_value=record))
+    prior = AsyncMock(return_value=[{"question": "unselected", "answer": "hidden answer"}])
+    monkeypatch.setattr(service, "run_blocking", prior)
+    provider = AsyncMock(side_effect=[json.dumps({"inspect": ["E1"]}), json.dumps(finding())])
+    monkeypatch.setattr(agent, "run_blocking", AsyncMock(return_value=42))
+    monkeypatch.setattr(agent, "invoke_chat_prompt", provider)
+    report = await service.analyze(service.Analysis(sources=[source]), "ops", "tenant")
+    prior.assert_not_called()
+    assert provider.await_count == 2
+    sent = provider.await_args.kwargs
+    payload, prompt = json.loads(sent["user_prompt"]), sent["system_prompt"]
+    assert "prior_turns" not in payload and "hidden answer" not in json.dumps(payload)
+    assert set(payload["inspected"]) == {"E1"} and payload["inspected"]["E1"]["output"] == "revised policy"
+    assert "model input" in prompt and "tool result" in prompt
+    item, = report["items"]
+    assert item["source"] == source and item["findings"][0]["missing"] == ["model_input_unverified"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("change", "reason"), [
+    ("forged", "unknown_evidence"), ("old_root", "invalid_root_agent"),
+    ("child", "invalid_root_agent"), ("unknown_version", "invalid_root_agent"),
+    ("current", None),
+])
+async def test_trace_plan_rechecks_exact_root_version_and_step_owner(mocker, change, reason):
+    from management.services.evolution import context
+    from management.services.evolution.preflight import Evidence, Issue
+
+    root = {"trajectory_id": "run", "node_id": "a", "trace_id": "trace", "span_id": "root", "root": True,
+            "agent_id": "42", "agent_node_id": "a", "agent_version_no": 7, "name": "main"}
+    if change in ("old_root", "unknown_version"):
+        root["agent_version_no"] = 5 if change == "old_root" else None
+    step = {**root, "root": False, "name": "lookup", "dispatched": True,
+            "node_id": "b", "span_id": "step", "kind": "tool"}
+    if change == "child":
+        step["agent_node_id"] = "also-42"
+    ref = Evidence(trajectory_id="run", node_id="b", trace_id="trace", span_id="other" if change == "forged" else "step")
+    issue = Issue(cause="wrong policy", expected="updated", verification="compare", evidence=[ref])
+    request = SimpleNamespace(agent_id=42, agent_version_no=7, trace_sources=[SimpleNamespace(conversation_id=1)],
+                              issues=[issue], scope_mode="auto", primary_evaluator_id=None, evaluation_set_id=None,
+                              matched_cases=None, cases=None)
+    mocker.patch.object(context, "query_current_version_no", return_value=7)
+    mocker.patch.object(service, "_load", AsyncMock(return_value={"source": SOURCE, "nodes": [root, step]}))
+    prepare = mocker.patch("management.services.agent.preparation.evaluation_snapshot.prepare_evaluation_snapshot",
+                           new_callable=AsyncMock)
+    prepare.return_value.model_dump = lambda **_: {"resource": {}}
+    prepare.return_value.models = SimpleNamespace(llm=SimpleNamespace(model_id=1))
+    mocker.patch.object(context, "matching_rule", return_value=None)
+    tool = {"component": "tool_description", "binding_id": 4, "name": "lookup"}
+    mocker.patch.object(context, "root_targets", return_value=[tool])
+    compile_plan = mocker.patch.object(context, "compile_plan")
+    if reason:
+        with pytest.raises(AppException) as error:
+            await context.trace_plan(request, {"name": "agent"}, [], "ops", "tenant")
+        assert error.value.details["reason"] == reason
+        prepare.assert_not_called()
+        compile_plan.assert_not_called()
+    else:
+        await context.trace_plan(request, {"name": "agent"}, [], "ops", "tenant")
+        assert compile_plan.call_args.args[2] == [tool]
 
 
 @pytest.mark.asyncio

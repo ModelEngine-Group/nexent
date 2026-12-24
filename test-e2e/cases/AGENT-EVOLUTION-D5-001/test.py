@@ -15,9 +15,9 @@ from fastapi.testclient import TestClient
 from jiuwen_context_runtime import context_database, seed_agent
 from sqlalchemy import func, select, update
 
-from backend.http.server.exception_handlers import register_exception_handlers
+from web.server.exception_handlers import register_exception_handlers
 from contracts.constants import environment
-from infrastructure.rdb.account_record import TenantGroupInfo, TenantGroupUser, UserAccount, UserTenant
+from infrastructure.rdb.account_record import RolePermission, TenantGroupInfo, TenantGroupUser, UserAccount, UserTenant
 from infrastructure.rdb.agent_record import AgentInfo, AgentRelation, AgentVersion
 from infrastructure.rdb.mcp_execution_records import ToolInstance
 from infrastructure.rdb.client import get_db_session
@@ -25,8 +25,8 @@ from infrastructure.rdb.conversation_record import ConversationMessage, Conversa
 from infrastructure.rdb.evaluation_ownership import AgentEvaluation
 from infrastructure.rdb.skill_execution_records import SkillInfo, SkillInstance, SkillToolRelation
 from infrastructure.rdb.trajectory.models import TrajectoryExecution
-from management.api.conversation import conversation_management as chat
-from management.api.evaluation import evaluation_set as sets
+from management.api.conversation import management as chat
+from management.api.evaluation import set as sets
 from management.api.evolution import tasks
 from management.db.evaluation.models import EvaluationSet, EvaluationSetCase
 from management.db.evolution import repository
@@ -35,11 +35,11 @@ from management.services.conversation import reply_trace, reply_wakeup
 from management.services.evolution import material, runner
 from management.services.evolution.preflight import digest
 from nexent.core.concurrency import LanePolicy, ThreadManager
-from ops.api import trajectory
+from ops.api.trajectory import routes as trajectory
 from ops.db.trajectory.catalog import TrajectoryCatalog
 from ops.db.trajectory.queries import ExecutionCatalog
 from ops.services.trajectory.primitives import ReferenceStore
-from ops.services.trajectory.service import TrajectoryService
+from ops.services.trajectory.inspection import TrajectoryService
 
 CASE_ID = "AGENT-EVOLUTION-D5-001"
 pytestmark = [pytest.mark.case_id(CASE_ID), pytest.mark.stage("D5")]
@@ -97,7 +97,7 @@ def _seed_task(session, delta, owner, cid, state, index):
 
 
 def _seed(engine):
-    for model in (TenantGroupInfo, TenantGroupUser, AgentVersion, AgentRelation, ToolInstance, SkillInfo, SkillInstance,
+    for model in (RolePermission, TenantGroupInfo, TenantGroupUser, AgentVersion, AgentRelation, ToolInstance, SkillInfo, SkillInstance,
                   SkillToolRelation, EvaluationSet,
                   EvaluationSetCase, AgentEvaluation, EvolutionTask, EvolutionAttempt, EvolutionCandidate):
         model.__table__.create(engine, checkfirst=True)

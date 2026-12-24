@@ -5,7 +5,7 @@ import json
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from hashlib import md5
-from uuid import NAMESPACE_URL, uuid5
+from uuid import NAMESPACE_URL, uuid4, uuid5
 
 from sqlalchemy import delete, func, select, text, update
 from sqlalchemy.dialects.postgresql import insert
@@ -15,6 +15,10 @@ from infrastructure.rdb.client import get_db_session
 from infrastructure.rdb.conversation_record import ConversationRecord
 from infrastructure.rdb.trajectory.models import TrajectoryExecution as Execution
 from infrastructure.rdb.trajectory.models import TrajectoryStatistics as Statistics
+from infrastructure.rdb.trajectory.models import TrajectoryStep as Step
+
+STEP_INDEX_VERSION = 1
+READABLE_STATUSES = ("success", "error", "cancelled", "partial")
 
 
 def scope_uuid(kind, identity):
@@ -303,6 +307,69 @@ class ExecutionRepository:
             """), params)
             return result.rowcount
 
+    def indexed_steps(self, identity, ids):
+        """Consult persistent progress even when the process-local summary cache is warm."""
+        with get_db_session() as session:
+            rows = session.execute(
+                select(Execution.trajectory_id, Execution.publication_no, Execution.confirmed_sha256)
+                .where(
+                    Execution.trajectory_id.in_(ids),
+                    Execution.conversation_id == int(identity.conversation_id),
+                    Execution.created_by == identity.owner_user_id,
+                    Execution.delete_flag == "N",
+                    Execution.step_index_state == "ready",
+                    Execution.index_version == STEP_INDEX_VERSION,
+                    Execution.status.in_(READABLE_STATUSES),
+                )
+            )
+            return {key: (version, checksum) for key, version, checksum in rows}
+
+    def replace_steps(self, identity, trajectory_id, publication_no, checksum, rows):
+        """Replace one published execution atomically under the caller's manifest lock."""
+        with get_db_session() as session:
+            if self._owner(session, identity, allow_missing=True) is None:
+                return
+            current = session.get(Execution, trajectory_id, with_for_update=True)
+            if (not current or current.delete_flag != "N" or current.status not in READABLE_STATUSES
+                    or current.conversation_id != int(identity.conversation_id)
+                    or current.created_by != identity.owner_user_id
+                    or current.step_index_state in {"revoking", "excluded"}
+                    or current.publication_no != publication_no or current.confirmed_sha256 != checksum
+                    or (current.step_index_state == "ready" and current.index_version == STEP_INDEX_VERSION)):
+                return
+            session.execute(delete(Step).where(
+                Step.tenant_id == identity.tenant_id, Step.trajectory_id == trajectory_id,
+            ))
+            if rows is not None:
+                if len({r["node_id"] for r in rows}) != len(rows):
+                    raise ValueError("Duplicate trajectory step")
+                for start in range(0, len(rows), 500):
+                    session.execute(Step.__table__.insert(), [
+                        dict(row, step_id=str(uuid4()), tenant_id=identity.tenant_id, trajectory_id=trajectory_id,
+                             created_by=identity.owner_user_id, updated_by="trajectory", delete_flag="N")
+                        for row in rows[start:start + 500]
+                    ])
+            session.execute(
+                update(Execution).where(Execution.trajectory_id == trajectory_id).values(
+                    step_index_state="ready" if rows is not None else "failed",
+                    index_version=STEP_INDEX_VERSION, indexed_at=func.now() if rows is not None else None,
+                    updated_by="trajectory", update_time=func.now(),
+                )
+            )
+
+    def revoke_steps(self, identity, ids):
+        """Block reads before marking the archive expired. Recovery must keep this fence closed."""
+        if not ids:
+            return
+        with get_db_session() as session:
+            session.execute(text("SET LOCAL lock_timeout = '2s'"))
+            session.execute(update(Execution).where(
+                Execution.trajectory_id.in_(ids),
+                Execution.created_by == identity.owner_user_id,
+                Execution.conversation_id == int(identity.conversation_id),
+                Execution.status != "expired", Execution.delete_flag == "N",
+            ).values(step_index_state="revoking", updated_by="trajectory", update_time=func.now()))
+
     def sync(self, identity, values):
         """Idempotent compensation cannot revive deleted or logically expired rows."""
         with get_db_session() as session:
@@ -317,7 +384,18 @@ class ExecutionRepository:
                 return
             if current is not None and values["status"] == "expired":
                 # Archive expiry changes readability, not the persisted execution facts.
-                values = {"trajectory_id": values["trajectory_id"], "status": "expired"}
+                values = {"trajectory_id": values["trajectory_id"], "status": "expired",
+                          "capture_status": "expired", "step_index_state": "excluded"}
+            elif values["status"] not in READABLE_STATUSES:
+                if not current or current.step_index_state != "revoking":
+                    values = dict(values, step_index_state="excluded")
+            elif not current or (current.step_index_state != "revoking" and (
+                current.step_index_state in (None, "excluded")
+                or current.publication_no != values.get("publication_no")
+                or current.confirmed_sha256 != values.get("confirmed_sha256")
+                or current.capture_status != values.get("capture_status")
+            )):
+                values = dict(values, step_index_state="pending", index_version=None, indexed_at=None)
             values = {
                 **values,
                 "updated_by": identity.owner_user_id,
@@ -376,10 +454,16 @@ class ExecutionRepository:
                     Execution.status != "expired",
                 )
                 .values(
-                    status="expired", updated_by="trajectory", update_time=func.now()
+                    status="expired", capture_status="expired", step_index_state="excluded",
+                    updated_by="trajectory", update_time=func.now()
                 )
+                .returning(Execution.trajectory_id)
             )
-            if result.rowcount:
+            expired = result.scalars().all()
+            if expired:
+                session.execute(delete(Step).where(
+                    Step.tenant_id == identity.tenant_id, Step.trajectory_id.in_(expired),
+                ))
                 dirty(session, identity.tenant_id)
 
     def placeholders(self, limit=1000):
@@ -453,6 +537,7 @@ class ExecutionRepository:
                 .all()
             )
             if ids:
+                session.execute(delete(Step).where(Step.trajectory_id.in_(ids)))
                 session.execute(
                     delete(Execution).where(Execution.trajectory_id.in_(ids))
                 )

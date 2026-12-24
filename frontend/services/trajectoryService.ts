@@ -15,6 +15,8 @@ import type {
   RoundInputPreview,
   RecordsRequest,
   SnapshotPage,
+  StepSearchPage,
+  StepSearchRequest,
   TrajectoryFacet,
   TrajectoryFilters,
   TrajectoryRecord,
@@ -40,6 +42,22 @@ async function read<T>(url: string, signal?: AbortSignal): Promise<T> {
 }
 
 export const trajectoryService = {
+  async searchSteps(
+    params: StepSearchRequest,
+    signal?: AbortSignal
+  ): Promise<StepSearchPage> {
+    const response = await fetchWithErrorHandling(
+      API_ENDPOINTS.trajectory.searchSteps,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(params),
+        signal,
+        cache: "no-store",
+      }
+    );
+    return (await response.json()).data as StepSearchPage;
+  },
   savedImports: (
     page: number,
     pageSize: number,

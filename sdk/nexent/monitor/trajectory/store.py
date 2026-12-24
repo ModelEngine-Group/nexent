@@ -97,7 +97,7 @@ class TrajectoryFileStore:
     def __init__(
         self, root, *, authorize, retention_days: int = 30, clock=None, source_query=None,
         storage_mode="single_node", initialization_guard=None, expire_callback=None,
-        initialize_storage=True,
+        initialize_storage=True, before_expire=None,
     ):
         self.root = Path(root)
         self.storage_mode = self._mode(storage_mode)
@@ -105,6 +105,7 @@ class TrajectoryFileStore:
         self.source_query = source_query
         self.initialization_guard = initialization_guard
         self.expire_callback = expire_callback
+        self.before_expire = before_expire
         self.on_publish = None
         self.retention_days = self._days(retention_days)
         self.clock = clock or (lambda: datetime.now(UTC))
@@ -619,6 +620,9 @@ class TrajectoryFileStore:
                 if not run["file_deleted_at"]:
                     targets.append((run["turn_no"], run["trajectory_id"], run["confirmed_bytes"]))
             if changed:
+                # Fence derived search rows before the durable cleanup marker becomes visible.
+                if self.before_expire:
+                    self.before_expire(identity, [run_id for _, run_id, _ in targets])
                 self._save_manifest(directory, meta)
             if self.expire_callback:
                 self.expire_callback(identity, [r["trajectory_id"] for r in meta["runs"] if r.get("cleanup_reason")])

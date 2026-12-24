@@ -234,6 +234,7 @@ function RecordEvidence({
                   "missing_evidence_required",
                   "source_unavailable",
                   "effective_configuration",
+                  "model_input_unverified",
                 ].includes(m)
                   ? label(m)
                   : m}
@@ -696,13 +697,14 @@ export function Diagnosis() {
       (saved.items[0]?.findings[0] &&
         readable(saved.items[0].findings[0].phenomenon)) ||
       t("diagnosis.title"));
+  const returnToList = access.observe && state.origin && (
+    <Button size="small" onClick={() => router.push("/observability")}>
+      {t("returnList")}
+    </Button>
+  );
   const actions = !saved && !!state.sources.length && (
     <Flex align="center" gap="small">
-      {access.observe && state.origin && (
-        <Button size="small" onClick={() => router.push("/observability")}>
-          {t("returnList")}
-        </Button>
-      )}
+      {returnToList}
       <Button size="small" disabled={state.loading} onClick={state.cancel}>
         {t("cancel")}
       </Button>
@@ -728,6 +730,7 @@ export function Diagnosis() {
               <Flex align="center" gap="small">
                 <Spin size="small" />
                 <strong>{t("diagnosis." + saved.job_status)}</strong>
+                {returnToList}
               </Flex>
               {saved.title && (
                 <strong className="break-words">{saved.title}</strong>
@@ -786,6 +789,7 @@ export function Diagnosis() {
                     .join(" · ")}
                 </Typography.Text>
               </div>
+              {returnToList}
               {saved.items.some((item) => item.status === "failed") && (
                 <Button
                   size="small"

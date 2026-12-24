@@ -18,6 +18,30 @@ beforeEach(() => {
 });
 
 describe("trajectory HTTP adapter", () => {
+  it("keeps history filters and opaque cursors out of addresses and caches", async () => {
+    const signal = new AbortController().signal;
+    const filters = {
+      agent_id: "7",
+      agent_version_no: 0,
+      tool_name: "lookup",
+      page_size: 20,
+      behavior: "all" as const,
+      started_from: "2026-11-01T00:00:00Z",
+      started_to: "2026-11-02T00:00:00Z",
+      cursor: "private",
+    };
+    await trajectoryService.searchSteps(filters, signal);
+    expect(request).toHaveBeenCalledWith(
+      "/api/trajectory/steps/search",
+      expect.objectContaining({
+        method: "POST",
+        body: JSON.stringify(filters),
+        signal,
+        cache: "no-store",
+      })
+    );
+  });
+
   it("preserves repeated filters and literal punctuation in model names", async () => {
     await trajectoryService.records({
       view: "conversation",

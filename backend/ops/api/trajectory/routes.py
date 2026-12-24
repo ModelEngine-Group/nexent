@@ -6,8 +6,7 @@ import logging
 from typing import Annotated, Literal
 
 from contracts.errors.exceptions import UnauthorizedError
-from contracts.access.roles import has_any_role
-from contracts.system.trajectory import CleanupRequest, CleanupScheduleRequest, RecordsQuery
+from contracts.system.trajectory import CleanupRequest, CleanupScheduleRequest, RecordsQuery, StepSearchQuery
 from permission.authorization.roles import is_operations_or_super_admin, is_super_admin
 from fastapi import APIRouter, Header, HTTPException, Query, Request
 from fastapi.exceptions import RequestValidationError
@@ -28,6 +27,7 @@ from ops.services.trajectory.exchange import (
 from ops.services.trajectory.primitives import CURRENT_CANCEL, QueryError
 from ops.services.trajectory.dependencies import get_service
 from ops.services.trajectory.saved_imports import configured_store
+from ops.services.trajectory.step_search import search_steps
 from pydantic import ValidationError
 
 logger = logging.getLogger(__name__)
@@ -202,6 +202,13 @@ async def list_records(request: Request, authorization: str | None = Header(None
         )
 
     return await dispatch(request, authorization, operation)
+
+
+@router.post("/steps/search")
+async def list_steps(request: Request, body: StepSearchQuery, authorization: str | None = Header(None)):
+    return await dispatch(
+        request, authorization, lambda service, actor: search_steps(service, actor, body), request_owned=True,
+    )
 
 
 @router.get("/cleanup/schedule")

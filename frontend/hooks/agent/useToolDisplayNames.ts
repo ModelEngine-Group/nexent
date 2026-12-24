@@ -18,7 +18,7 @@ import type { Tool, ToolDisplayTextPack } from "@/types/agentConfig";
  * Degrades to the identity resolver when no QueryClientProvider is present so
  * presentational tool cards remain usable in isolation.
  */
-export function useToolDisplayNames(): (name: string) => string {
+export function useToolDisplayNames(enabled = true): (name: string) => string {
   const client = useContext(QueryClientContext);
   const [catalog, setCatalog] = useState<Tool[]>([]);
   const [managed, setManaged] = useState<Record<string, ToolDisplayTextPack>>(
@@ -27,7 +27,7 @@ export function useToolDisplayNames(): (name: string) => string {
   const locale = getToolDisplayLocale();
 
   useEffect(() => {
-    if (!client) return;
+    if (!enabled || !client) return;
     let active = true;
     void client
       .fetchQuery({
@@ -55,10 +55,11 @@ export function useToolDisplayNames(): (name: string) => string {
     return () => {
       active = false;
     };
-  }, [client]);
+  }, [client, enabled]);
 
   const nameMap = useMemo(() => {
     const map = new Map<string, string>();
+    if (!enabled) return map;
     for (const tool of catalog) {
       const entry = tool.display_text?.[locale];
       map.set(tool.name, entry?.display_name || tool.name);
@@ -69,7 +70,7 @@ export function useToolDisplayNames(): (name: string) => string {
       map.set(name, entry?.display_name || name);
     }
     return map;
-  }, [catalog, managed, locale]);
+  }, [catalog, managed, locale, enabled]);
 
   return useCallback((name: string) => nameMap.get(name) || name, [nameMap]);
 }

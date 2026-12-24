@@ -46,6 +46,7 @@ async def test_ops_verifies_the_forwarded_identity_and_keeps_directory_routing(m
             async with httpx.AsyncClient(transport=httpx.ASGITransport(app=edge), base_url="http://edge") as client:
                 for method, path in (
                     ("GET", "/api/trajectory/records"),
+                    ("POST", "/api/trajectory/steps/search"),
                     ("POST", "/api/trajectory/cleanup"),
                     ("PUT", "/api/trajectory/cleanup/schedule"),
                     ("GET", "/api/conversation/agent_groups?view=trajectory"),

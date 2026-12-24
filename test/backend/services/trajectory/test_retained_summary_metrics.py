@@ -101,16 +101,22 @@ def test_expire_only_updates_availability_and_audit_fields(mocker):
     from infrastructure.rdb.trajectory.repository import ExecutionRepository
 
     session = Mock()
-    session.execute.return_value.rowcount = 1
+    session.execute.return_value.scalars.return_value.all.return_value = ["run"]
     mocker.patch(
         "infrastructure.rdb.trajectory.repository.get_db_session",
         side_effect=lambda: nullcontext(session),
     )
     dirty = mocker.patch("infrastructure.rdb.trajectory.repository.dirty")
     owner = SimpleNamespace(conversation_id="123", owner_user_id="u", tenant_id="t")
-    ExecutionRepository().expire(owner, ["run"])
-    params = session.execute.call_args.args[0].compile().params
+    ExecutionRepository().expire(owner, ["run", "other"])
+    update_summary, remove_steps = (call.args[0] for call in session.execute.call_args_list)
+    params = update_summary.compile().params
     assert params["status"] == "expired" and "delete_flag" not in params
+    assert params["capture_status"] == "expired" and params["step_index_state"] == "excluded"
+    assert "execution_status" not in params
+    assert remove_steps.is_delete and remove_steps.table.name == "trajectory_step_t"
+    assert "tenant_id" in str(remove_steps) and "trajectory_id" in str(remove_steps)
+    assert ["run"] in remove_steps.compile().params.values()
     assert not set(params).intersection(
         {"duration_ms", "input_tokens", "output_tokens", "total_tokens"}
     )

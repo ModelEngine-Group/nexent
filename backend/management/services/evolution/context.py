@@ -330,21 +330,35 @@ async def trace_plan(request, agent, tools, user, tenant, evaluation=()):
         for node in record["nodes"]:
             identity = tuple(node[key] for key in ("trajectory_id", "node_id", "trace_id", "span_id"))
             steps[identity] = dict(node, conversation_id=source.conversation_id)
-            if node["root"]:
-                roots.add(str(node["agent_id"]))
-    if not evaluation and str(request.agent_id) not in roots:
+            if (node["root"] and str(node["agent_id"]) == str(request.agent_id)
+                    and node["agent_version_no"] == request.agent_version_no):
+                roots.add((node["trajectory_id"], node["node_id"]))
+    if not evaluation and not roots:
         fail("invalid_root_agent")
+
+    def belongs_to_target(node):
+        return ((node["trajectory_id"], node["agent_node_id"]) in roots
+                and str(node["agent_id"]) == str(request.agent_id)
+                and node["agent_version_no"] == request.agent_version_no)
+
     evidence = {}
+    observed = []
     for issue in request.issues:
+        supported_by_root = False
         for ref in [*issue.evidence, *issue.counterevidence]:
             key = (ref.trajectory_id, ref.node_id, ref.trace_id, ref.span_id)
             node = steps.get(key)
             if not node:
                 fail("unknown_evidence")
+            if ref in issue.evidence and belongs_to_target(node):
+                supported_by_root = True
+                observed.append(node)
             evidence[key] = {k: node.get(k) for k in (
                 "trajectory_id", "node_id", "trace_id", "span_id", "conversation_id", "agent_id", "agent_version_no", "name",
                 "business_status", "recovered_by", "dispatched", "skill_id", "skill_name", "script_skill_id", "script_skill_name", "kind", "input", "output",
             )}
+        if not supported_by_root:
+            fail("invalid_root_agent")
     run = EvaluationAgentRun(agent_id=request.agent_id, version_no=request.agent_version_no, query="")
     prepared = await prepare_evaluation_snapshot(run, user, tenant)
     if prepared is None:
@@ -353,7 +367,6 @@ async def trace_plan(request, agent, tools, user, tenant, evaluation=()):
     unavailable = {}
     fields = list(root_targets(agent, tools, payload["resource"], user, tenant, unavailable,
                                scripts=request.scope_mode == "auto" or "skill_script" in (request.components or [])))
-    observed = [n for n in evidence.values() if str(n["agent_id"]) == str(request.agent_id)]
     bindings = {}
     for field in fields:
         if field["component"].startswith("tool_"):
@@ -385,14 +398,13 @@ async def trace_plan(request, agent, tools, user, tenant, evaluation=()):
                     # Older archives only stamped guide reads. Never infer a binding from the name alone.
                     ids = {str(step.get("skill_id")) for step in steps.values()
                            if step.get("trajectory_id") == n["trajectory_id"] and step.get("trace_id") == n["trace_id"]
-                           and str(step.get("agent_id")) == str(request.agent_id)
-                           and str(step.get("agent_version_no")) == str(request.agent_version_no)
+                           and belongs_to_target(step)
                            and step.get("skill_name") == field["name"] and step.get("status") == "success"}
                     if ids == {str(field["skill_id"])}:
                         return True
             return False
         if field.get("skill_id"):
-            return len(bindings[field["skill_id"]]) == 1 and any(str(n["skill_id"]) == str(field["skill_id"]) and n["skill_name"] == field["name"]
+            return len(bindings[field["skill_id"]]) == 1 and any(str(n.get("skill_id")) == str(field["skill_id"]) and n.get("skill_name") == field["name"]
                        for n in observed)
         return len(bindings[field["name"]]) == 1 and any(
             n["dispatched"] and n["name"] == field["name"] for n in observed

@@ -47,6 +47,7 @@ def get_service():
                     ),
                     initialization_guard=ExecutionRepository().initialize,
                     expire_callback=ExecutionRepository().expire,
+                    before_expire=ExecutionRepository().revoke_steps,
                     retention_days=config.TRAJECTORY_RETENTION_DAYS,
                     storage_mode=config.TRAJECTORY_STORAGE_MODE,
                     initialize_storage=False,

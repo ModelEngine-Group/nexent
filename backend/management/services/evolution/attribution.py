@@ -182,7 +182,8 @@ async def analyze(body, user, tenant, *, progress=None):
             item["segments"] = record["segments"]
             item["agent_name"] = record.get("agent_name")
             item["title"] = record.get("conversation_title") or record.get("agent_name")
-            if record.get("run_id"):
+            # An explicitly selected execution must not import other turns from its linked reply.
+            if isinstance(source, ReplySource) and record.get("run_id"):
                 from management.services.evolution.preflight import digest
 
                 turns = await run_blocking("prior-turns", _prior_context, record, lane="control-io", owner="management")

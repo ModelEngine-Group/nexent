@@ -1,6 +1,8 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Reconcile durable manifests with the small PG execution projection."""
 
+import logging
+
 from contracts.constants import environment as config
 from nexent.monitor.trajectory.io import TrajectoryCorrupt
 from nexent.monitor.trajectory.reader import JSONReader
@@ -10,6 +12,9 @@ from .archive import Archive
 from .legacy_feedback import RunEvidence, backfill_identity
 from .nodes import build_nodes
 from .primitives import Budget, QueryError, finite_number
+from .step_index import StepCollector
+
+logger = logging.getLogger(__name__)
 
 
 def model_names(nodes):
@@ -72,6 +77,10 @@ def execution_values(conversation_id, run, nodes=(), root=None):
         "agent_version_no": version,
         "models": model_names(nodes),
         "status": status,
+        "execution_status": run.get("business_status"),
+        "capture_status": "expired" if status == "expired" else state,
+        "publication_no": run.get("publication_no"),
+        "confirmed_sha256": run.get("confirmed_sha256"),
         "started_at": parse_time(run["started_at"]) if run.get("started_at") else None,
         "finished_at": parse_time(run["finished_at"])
         if run.get("finished_at")
@@ -82,8 +91,9 @@ def execution_values(conversation_id, run, nodes=(), root=None):
 
 
 class Projector:
-    def __init__(self, store, repository):
+    def __init__(self, store, repository, *, step_worker=None):
         self.store, self.repository = store, repository
+        self.step_worker = step_worker
         self.archive = Archive(store)
         from .cache import ByteCache
 
@@ -108,26 +118,39 @@ class Projector:
         budget = Budget(seconds=30, max_bytes=config.TRAJECTORY_SUMMARY_MAX_BYTES)
         samples = []
         verified = {}
+        indexed = {}
+        if self.step_worker and runs:
+            try:
+                indexed = self.repository.indexed_steps(identity, [r["trajectory_id"] for r in runs])
+            except Exception as error:  # noqa: BLE001 - A step index outage must not block summaries.
+                logger.warning("trajectory.step_status_unavailable exception_type=%s", type(error).__name__)
         for run in runs:
             check()
+            availability = self.archive.available(run)
             key = (
                 run["trajectory_id"],
                 run.get("confirmed_sha256"),
                 run["capture_state"],
                 run.get("publication_no"),
-                self.archive.available(run),
+                availability,
             )
             if run.get("source_message_id") is None:
                 key = (*key, identity, run.get("turn_id"))
-            cached = self._versions.get(key)
+            needs_steps = (
+                self.step_worker is not None
+                and availability in {"available", "partial"}
+                and indexed.get(run["trajectory_id"]) != (run.get("publication_no"), run.get("confirmed_sha256"))
+            )
+            cached = None if needs_steps else self._versions.get(key)
             if cached is not None:
                 if isinstance(cached, str):
                     verified[run["trajectory_id"]] = (run["confirmed_sha256"], cached)
                 continue
             evidence = RunEvidence(identity, run)
+            collector = StepCollector(run) if needs_steps else None
             nodes, root = (), None
             corrupt, complete = False, True
-            if self.archive.available(run) in {"available", "partial"}:
+            if availability in {"available", "partial"}:
                 row = {
                     "tenant_id": identity.tenant_id,
                     "user_id": identity.owner_user_id,
@@ -152,6 +175,8 @@ class Projector:
                             complete=confirmed["capture_state"] == "ready",
                             check=budget.check,
                             defer_previews=True,
+                            archived_bodies="body_blocks" in confirmed,
+                            on_original=collector,
                         )
                     complete = bool(coverage.get("complete"))
                 except QueryError as error:
@@ -195,9 +220,13 @@ class Projector:
                 )
                 if corrupt and values["status"] != "expired":
                     values["status"] = "corrupt"
+                    values["capture_status"] = "corrupt"
                 elif not complete and values["status"] in {"success", "error", "cancelled"}:
                     values["status"] = "partial"
+                    values["capture_status"] = "incomplete"
                 self.repository.sync(identity, values)
+            if collector and values["status"] in {"success", "error", "cancelled", "partial"}:
+                self.step_worker.submit(identity, current, collector.rows)
             run_id = evidence.run_id if not corrupt and values["status"] in {"success", "partial"} else None
             if run_id:
                 verified[run["trajectory_id"]] = (run["confirmed_sha256"], run_id)

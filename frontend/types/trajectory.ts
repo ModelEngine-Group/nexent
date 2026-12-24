@@ -174,7 +174,83 @@ export interface TrajectoryListState {
   scrollTop: number;
   scrollLeft: number;
 }
+export interface StepSearchTarget {
+  agent_id: string;
+  agent_version_no: number | null;
+  tool_name: string;
+}
+
+export interface StepSearchOrigin {
+  target: StepSearchTarget;
+  startedAt: string | null;
+}
+
+export type StepBehavior =
+  | "all"
+  | "rejected"
+  | "failed"
+  | "recovered"
+  | "repeated";
+export interface StepSearchFilters extends StepSearchTarget {
+  started_from: string;
+  started_to: string;
+  behavior: StepBehavior;
+  page_size: number;
+}
+export type StepSearchRequest = StepSearchFilters & {
+  cursor?: string;
+  snapshot_id?: string;
+};
+
+export interface MatchedStep extends StepSearchTarget {
+  trajectory_id: string;
+  node_id: string;
+  span_id: string;
+  trace_id: string;
+  step_order: number;
+  started_at: string;
+  duration_ms: number | null;
+  node_kind: string;
+  step_status: string;
+  dispatched: boolean;
+  same_target: boolean | null;
+  parameters_changed: boolean | null;
+  result_changed: boolean | null;
+  recovered_by: string | null;
+  error_code: string | null;
+  evidence_complete: boolean;
+}
+
+export interface StepSearchHit extends TraceSegment {
+  conversation_id: number;
+  execution_status: string | null;
+  capture_status: string | null;
+  last_hit: string;
+  opinion_flag: MatchedReply["opinion_flag"];
+  reply_source: Source | null;
+  reply_execution_count: number;
+  steps: MatchedStep[];
+}
+
+export interface StepSearchPage {
+  items: StepSearchHit[];
+  execution_count: number;
+  step_count: number;
+  dispatch_count: number;
+  reply_count: number;
+  unlinked_execution_count: number;
+  coverage: "partial" | "complete";
+  next_cursor: string | null;
+  snapshot_id: string;
+}
+
+export interface StepVerification {
+  outcome: "passed" | "failed" | "unknown";
+  reason: string;
+}
+
 export interface TrajectoryNode {
+  search_target?: StepSearchTarget;
   business_status?: string;
   recovered_by?: string;
   truncated?: string[];

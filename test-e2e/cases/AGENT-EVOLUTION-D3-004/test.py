@@ -11,9 +11,10 @@ from contracts.constants import environment
 from contracts.errors.codes import ErrorCode
 from contracts.errors.exceptions import AppException
 from d3.evolution_publication import object_store, read_version, restore_version, schema, validated_candidates
-from infrastructure.rdb.account_record import TenantGroupInfo, TenantGroupUser, UserAccount
+from infrastructure.rdb.account_record import RolePermission, TenantGroupInfo, TenantGroupUser, UserAccount
 from infrastructure.rdb.client import get_db_session
 from infrastructure.rdb.conversation_record import ConversationRecord
+from infrastructure.rdb.resource_versions import ResourceEvent, ResourceVersion, pinned_files
 from infrastructure.rdb.skill_execution_records import SkillToolRelation
 from jiuwen_context_runtime import context_database, seed_agent
 from management.db.evolution.models import EvolutionCandidate
@@ -35,7 +36,7 @@ ORIGINAL = {"schema_version": 4, "mode": "generic_chat",
 
 def _fixture(engine, root):
     schema(engine)
-    for table in (TenantGroupInfo, TenantGroupUser, SkillToolRelation):
+    for table in (RolePermission, TenantGroupInfo, TenantGroupUser, SkillToolRelation, ResourceVersion, ResourceEvent):
         table.__table__.create(engine, checkfirst=True)
     seed_agent(engine)
     with get_db_session() as s:
@@ -148,8 +149,12 @@ def _skills(engine, root, monkeypatch):
     human(bound,"approve")
     receipt = human(bound,"publish")["release"]
     current = version(receipt["agent_version_no"])["skills"][0]
-    assert current["skill_id"] == receipt["skill_id"] != 7
+    # Published Agents pin a private resource version; the shared skill retains its original identity.
+    skill, = [item for item in receipt["resource_versions"] if item["kind"] == "skill"]
+    assert current["skill_id"] == 7 and current["skill_version_id"] == skill["version_id"]
     assert current["content"] == "deduplicate" and current["description"] == "audit"
+    files = pinned_files(TENANT, current)
+    assert files["example.txt"] == b"example" and files["SKILL.md"].strip().endswith(b"deduplicate")
     assert (root/TENANT/current["name"]/"example.txt").read_bytes() == b"example"
     assert (root/TENANT/"refund"/"SKILL.md").read_bytes().endswith(b"old")
     _, [temporary] = validated_candidates(USER,TENANT,42,1,[[edit]],ASSETS,

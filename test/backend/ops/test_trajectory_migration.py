@@ -168,7 +168,8 @@ def test_runtime_capture_has_no_periodic_maintenance(tmp_path, mocker):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("redis_url", [None, "redis://trajectory-test"], ids=["scan-only", "subscribed"])
-async def test_workers_register_maintenance_and_projections_in_ops_manager(mocker, redis_url):
+@pytest.mark.parametrize("step_enabled", [True, False])
+async def test_workers_register_maintenance_and_projections_in_ops_manager(mocker, redis_url, step_enabled):
     from ops.services.trajectory import lifecycle
 
     processor = Mock()
@@ -177,14 +178,17 @@ async def test_workers_register_maintenance_and_projections_in_ops_manager(mocke
         lifecycle, "create_maintenance_processor", return_value=processor
     )
     mocker.patch.object(lifecycle.config, "REDIS_BACKEND_URL", redis_url)
+    mocker.patch.object(lifecycle.config, "TRAJECTORY_STEP_SEARCH_ENABLED", step_enabled)
     repository = mocker.patch.object(lifecycle, "ExecutionRepository").return_value
     subscriber_factory = mocker.patch.object(lifecycle, "PublicationSubscriber")
     summary_factory = mocker.patch.object(lifecycle, "SummaryWorker", return_value=summary)
+    steps = mocker.patch.object(lifecycle, "StepIndexWorker").return_value
     mocker.patch.object(lifecycle, "StatisticsWorker", return_value=statistics)
     manager = Mock(run=AsyncMock())
     manager.register_service.side_effect = [
         SimpleNamespace(execution_id="summary"),
         SimpleNamespace(execution_id="statistics"),
+        SimpleNamespace(execution_id="steps"),
     ]
     workers = lifecycle.TrajectoryWorkers()
     workers.start(manager)
@@ -194,20 +198,24 @@ async def test_workers_register_maintenance_and_projections_in_ops_manager(mocke
     else:
         subscriber_factory.assert_called_once_with(redis_url)
         subscriber = subscriber_factory.return_value
-    summary_factory.assert_called_once_with(processor.store, repository, subscriber=subscriber)
+    summary_factory.assert_called_once_with(processor.store, repository, subscriber=subscriber,
+                                            step_worker=steps if step_enabled else None)
     processor.start.assert_called_once()
     assert processor.start.call_args.args[0] is manager
     specs = [call.args[0] for call in manager.register_service.call_args_list]
     assert [spec.task_name for spec in specs] == [
         "trajectory-summary-compensation",
         "trajectory-statistics-refresh",
+        *(["trajectory-step-index"] if step_enabled else []),
     ]
     assert [call.args[0] for call in manager.start_service.call_args_list] == [
         "summary",
         "statistics",
+        *(["steps"] if step_enabled else []),
     ]
     await workers.stop(manager)
     summary.request_stop.assert_called_once()
     statistics.request_stop.assert_called_once()
+    assert steps.request_stop.call_count == int(step_enabled)
     processor.request_stop.assert_called_once()
     assert manager.run.await_args.args[2] == processor.shutdown

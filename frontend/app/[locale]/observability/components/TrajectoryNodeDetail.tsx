@@ -1,12 +1,16 @@
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
 import { useLayoutEffect, useRef, useState } from "react";
-import { Alert, Flex, Tag, Typography } from "antd";
-import { ChevronDown, ChevronRight, GitBranch } from "lucide-react";
+import { Alert, Button, Flex, Tag, Typography } from "antd";
+import { ChevronDown, ChevronRight, GitBranch, Search } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { useToolDisplayNames } from "@/hooks/agent/useToolDisplayNames";
 import { BodyCache, formatMetric } from "@/lib/trajectory";
-import type { ToolArgumentRejection, TrajectoryNode } from "@/types/trajectory";
+import type {
+  ToolArgumentRejection,
+  TrajectoryNode,
+  StepSearchOrigin,
+} from "@/types/trajectory";
 import { TrajectoryBody } from "./TrajectoryBody";
 import { AgentVersion } from "./AgentVersion";
 import {
@@ -138,6 +142,8 @@ export function TrajectoryNodeDetail({
   onParent,
   onLoaded,
   onInvalidated,
+  onSearch,
+  imported = false,
 }: {
   node: TrajectoryNode;
   source?: Source;
@@ -146,9 +152,11 @@ export function TrajectoryNodeDetail({
   onParent: (id: string) => void;
   onLoaded: () => void;
   onInvalidated?: (error: unknown) => void;
+  onSearch?: (origin: StepSearchOrigin) => void;
+  imported?: boolean;
 }) {
   const { t } = useTranslation();
-  const resolveToolName = useToolDisplayNames();
+  const resolveToolName = useToolDisplayNames(!imported);
   const container = useRef<HTMLDivElement>(null);
   const [info, setInfo] = useState(true);
   useLayoutEffect(() => {
@@ -283,6 +291,20 @@ export function TrajectoryNodeDetail({
           </span>
         </div>
       </header>
+      {onSearch && node.search_target && (
+        <Button
+          className="self-start"
+          icon={<Search size={14} />}
+          onClick={() =>
+            onSearch({
+              target: node.search_target!,
+              startedAt: node.started_at,
+            })
+          }
+        >
+          {t("trajectory.stepSearch.open")}
+        </Button>
+      )}
       {node.business_status === "failed" && !failed && (
         <Alert type="error" title={t("evolution.businessFailure")} />
       )}
