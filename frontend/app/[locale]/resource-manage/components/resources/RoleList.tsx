@@ -90,6 +90,7 @@ export default function RoleList({
         visibleColumns={visibleColumns}
         onSearchChange={query.setSearch}
         onSearch={query.runSearch}
+        onSearchClear={query.clearSearch}
         onRefresh={() => void rolesQuery.refetch()}
         onVisibleColumnsChange={setVisibleColumns}
         onRestoreColumns={restoreColumns}

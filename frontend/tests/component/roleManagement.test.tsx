@@ -1295,7 +1295,167 @@ describe("RoleList", () => {
         ["u2"]
       )
     );
+    expect(
+      await screen.findByText("tenantResources.roles.bindSuccess")
+    ).toBeVisible();
     expect(await screen.findByText("a@x.test")).toBeVisible();
+  });
+
+  it("reports skipped bindings instead of claiming success", async () => {
+    vi.mocked(roleService.bindRoleUsers).mockResolvedValueOnce({
+      bound: [],
+      skipped: ["u2"],
+      failed: [],
+    });
+    renderRoleList();
+    fireEvent.click(
+      await findButton({ name: "tenantResources.roles.bindUsers" })
+    );
+    const candidateRow = (await screen.findByText("b@x.test")).closest("tr")!;
+    fireEvent.click(within(candidateRow).getByRole("checkbox"));
+    fireEvent.click(
+      screen.getByRole("button", { name: "tenantResources.roles.bindSubmit" })
+    );
+    expect(
+      await screen.findByText("tenantResources.roles.bindSkipped")
+    ).toBeVisible();
+    expect(screen.queryByText("tenantResources.roles.bindSuccess")).toBeNull();
+  });
+
+  it("mentions both bound and skipped users when only some bindings apply", async () => {
+    vi.mocked(roleService.bindRoleUsers).mockResolvedValueOnce({
+      bound: ["u2"],
+      skipped: ["u3"],
+      failed: [],
+    });
+    renderRoleList();
+    fireEvent.click(
+      await findButton({ name: "tenantResources.roles.bindUsers" })
+    );
+    const candidateRow = (await screen.findByText("b@x.test")).closest("tr")!;
+    fireEvent.click(within(candidateRow).getByRole("checkbox"));
+    fireEvent.click(
+      screen.getByRole("button", { name: "tenantResources.roles.bindSubmit" })
+    );
+    expect(
+      await screen.findByText("tenantResources.roles.bindSkippedWithBound")
+    ).toBeVisible();
+    expect(screen.queryByText("tenantResources.roles.bindSuccess")).toBeNull();
+  });
+
+  it("clears the applied keyword when the search box clear icon is clicked", async () => {
+    renderRoleList();
+    await screen.findByText("审计员");
+    const searchInput = screen.getByPlaceholderText(
+      "tenantResources.roles.search"
+    );
+    fireEvent.change(searchInput, { target: { value: "审计" } });
+    fireEvent.keyDown(searchInput, { key: "Enter" });
+    await waitFor(() =>
+      expect(
+        vi
+          .mocked(roleService.listRoles)
+          .mock.calls.some(([, options]) => options?.search === "审计")
+      ).toBe(true)
+    );
+
+    const clearIcon = searchInput
+      .closest(".ant-input-affix-wrapper")!
+      .querySelector(".ant-input-clear-icon");
+    expect(clearIcon).not.toBeNull();
+    fireEvent.click(clearIcon!);
+
+    await waitFor(() => {
+      const calls = vi.mocked(roleService.listRoles).mock.calls;
+      const last = calls[calls.length - 1];
+      expect(last?.[1]?.search).toBeUndefined();
+      expect(last?.[1]?.page).toBe(1);
+    });
+    expect(searchInput).toHaveValue("");
+  });
+
+  it("requires a role name before opening the bind step", async () => {
+    renderRoleList();
+    fireEvent.click(await findButton({ name: "tenantResources.roles.create" }));
+    const nameInput = await screen.findByLabelText(
+      /tenantResources\.roles\.name/
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "common.next" }));
+    expect(
+      await screen.findByText("tenantResources.roles.nameRequired")
+    ).toBeVisible();
+    expect(screen.queryByText("tenantResources.roles.bindHint")).toBeNull();
+
+    fireEvent.change(nameInput, { target: { value: "   " } });
+    fireEvent.click(screen.getByRole("button", { name: "common.next" }));
+    expect(screen.queryByText("tenantResources.roles.bindHint")).toBeNull();
+
+    fireEvent.change(nameInput, { target: { value: "审计新角色" } });
+    fireEvent.click(screen.getByRole("button", { name: "common.next" }));
+    expect(
+      await screen.findByText("tenantResources.roles.bindHint")
+    ).toBeVisible();
+  });
+
+  it("does not let the step navigation skip the role name validation", async () => {
+    renderRoleList();
+    fireEvent.click(await findButton({ name: "tenantResources.roles.create" }));
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: /tenantResources\.roles\.bindStep/,
+      })
+    );
+    expect(
+      await screen.findByText("tenantResources.roles.nameRequired")
+    ).toBeVisible();
+    expect(screen.queryByText("tenantResources.roles.bindHint")).toBeNull();
+  });
+
+  it("truncates a copied name and blocks an overlong name before submitting", async () => {
+    const longName = "X".repeat(50);
+    vi.mocked(roleService.getRoleDetail).mockResolvedValueOnce({
+      ...DETAILS.R1001,
+      role_name: longName,
+    });
+    renderRoleList();
+    fireEvent.click(await findButton({ name: "tenantResources.roles.copy" }));
+    const nameInput = (await screen.findByDisplayValue(
+      /^X{10}/
+    )) as HTMLInputElement;
+    const suffix = " - tenantResources.roles.copySuffix";
+    expect(nameInput.value).toBe(
+      `${longName.slice(0, 50 - suffix.length)}${suffix}`
+    );
+    expect(nameInput.value).toHaveLength(50);
+
+    fireEvent.change(nameInput, { target: { value: `${nameInput.value}Y` } });
+    fireEvent.click(
+      screen.getByRole("button", { name: "tenantResources.roles.createSubmit" })
+    );
+    expect(
+      await screen.findByText("tenantResources.roles.nameTooLong")
+    ).toBeVisible();
+    expect(roleService.createRole).not.toHaveBeenCalled();
+  });
+
+  it("shows a localized message when the server rejects role validation", async () => {
+    vi.mocked(roleService.createRole).mockRejectedValueOnce(
+      new Error("Validation failed")
+    );
+    renderRoleList();
+    fireEvent.click(await findButton({ name: "tenantResources.roles.create" }));
+    fireEvent.change(
+      await screen.findByLabelText(/tenantResources\.roles\.name/),
+      { target: { value: "校验提示" } }
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: "tenantResources.roles.createSubmit" })
+    );
+    expect(
+      await screen.findByText("tenantResources.roles.validationFailed")
+    ).toBeVisible();
+    expect(screen.queryByText("Validation failed")).toBeNull();
   });
 
   it("keeps the selection and the bind drawer open when binding fails", async () => {

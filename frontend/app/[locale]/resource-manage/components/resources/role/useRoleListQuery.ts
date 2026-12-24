@@ -80,6 +80,8 @@ export interface RoleListQuery {
   reloadFirstPage: () => Promise<void>;
   refreshRoleConsumers: () => void;
   runSearch: () => void;
+  /** Clear the input and any applied keyword, returning to page 1. */
+  clearSearch: () => void;
 }
 
 /** Server state of the role list: paging, filters, catalog and role options. */
@@ -196,6 +198,16 @@ export function useRoleListQuery(
     setParams((previous) => ({ ...previous, page: 1, keyword: search }));
   };
 
+  /** The clear icon drops the applied keyword instead of only the input text. */
+  const clearSearch = () => {
+    setSearch("");
+    setParams((previous) =>
+      previous.keyword === "" && previous.page === 1
+        ? previous
+        : { ...previous, page: 1, keyword: "" }
+    );
+  };
+
   return {
     params,
     setParams,
@@ -214,5 +226,6 @@ export function useRoleListQuery(
     reloadFirstPage,
     refreshRoleConsumers,
     runSearch,
+    clearSearch,
   };
 }

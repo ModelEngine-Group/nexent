@@ -17,7 +17,7 @@ import {
 import type { RoleListQuery } from "./useRoleListQuery";
 import type { RoleDraft, RoleDrawerMode } from "./roleConstants";
 import { missingDependencies, permissionsForSave } from "./roleDraft";
-import { displayRoleName, localizeError } from "./roleUtils";
+import { displayRoleName, localizeError, roleNameErrorKey } from "./roleUtils";
 
 export interface RoleMutationsInput {
   tenantId: string;
@@ -124,12 +124,9 @@ export function useRoleMutations({
       return;
     }
     const name = draft.name.trim();
-    if (!name) {
-      message.error(t("tenantResources.roles.nameRequired"));
-      return;
-    }
-    if (/[\u0000-\u001f<>]/.test(name)) {
-      message.error(t("tenantResources.roles.nameInvalid"));
+    const nameError = roleNameErrorKey(name);
+    if (nameError) {
+      message.error(t(nameError));
       return;
     }
     // Dependencies are auto-added when a point is checked. If the user later
@@ -192,6 +189,17 @@ export function useRoleMutations({
           t("tenantResources.roles.bindPartial", {
             failed: result.failed.length,
           })
+        );
+      } else if (result.skipped.length > 0) {
+        message.warning(
+          result.bound.length > 0
+            ? t("tenantResources.roles.bindSkippedWithBound", {
+                bound: result.bound.length,
+                skipped: result.skipped.length,
+              })
+            : t("tenantResources.roles.bindSkipped", {
+                skipped: result.skipped.length,
+              })
         );
       } else {
         message.success(t("tenantResources.roles.bindSuccess"));
