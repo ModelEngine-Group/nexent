@@ -323,15 +323,15 @@ it("starts private and submits the group selection with the creation form", () =
     name: "knowledgeBase.detail.access",
   });
   expect(access).toHaveClass("px-6", "py-5", "border-t");
-  const privateMode = within(access).getByRole("radio", {
-    name: "knowledgeBase.create.access.PRIVATE",
-  });
-  expect(privateMode).toBeChecked();
+  const privateMode = () =>
+    within(access).getByRole("radio", {
+      name: "knowledgeBase.create.access.PRIVATE",
+    });
+  expect(privateMode()).toBeChecked();
   expect(onGrantChange).not.toHaveBeenCalled();
-  const selected = within(access).getByRole("radio", {
-    name: "resourceGrant.specificGroups",
-  });
-  fireEvent.click(selected);
+  const selected = () =>
+    within(access).getByRole("radio", { name: "resourceGrant.specificGroups" });
+  fireEvent.click(selected());
   expect(
     within(access).getByText("tenantResources.groups.selectedGroupCount")
   ).toHaveClass("text-body-1", "text-[var(--color-text-secondary)]");
@@ -346,9 +346,9 @@ it("starts private and submits the group selection with the creation form", () =
     scope: "groups",
     items: [expect.objectContaining({ group_id: 2, action: "view" })],
   });
-  fireEvent.click(privateMode);
+  fireEvent.click(privateMode());
   expect(onGrantChange).toHaveBeenLastCalledWith(undefined);
-  fireEvent.click(selected);
+  fireEvent.click(selected());
   expect(
     within(access).getByRole("checkbox", { name: "Engineering" })
   ).toBeChecked();
@@ -721,6 +721,11 @@ describe("knowledge base detail", () => {
     renderDetail("CREATOR", undefined, undefined, documents, savedGrant);
     fireEvent.click(screen.getByRole("radio", { name: "resourceGrant.tenantPublic" }));
     await screen.findByText("resourceGrant.tenantView");
+    for (const name of ["Default Group", "Engineering"]) {
+      const checkbox = await screen.findByRole("checkbox", { name });
+      expect(checkbox).toBeChecked();
+      expect(checkbox).toBeDisabled();
+    }
     expect(update).toHaveBeenCalledExactlyOnceWith("test-kb", {
       grant: { scope: "all", items: [] },
     });
@@ -822,18 +827,19 @@ describe("knowledge base detail", () => {
       const update = vi.mocked(knowledgeBaseService.updateKnowledgeBase);
       update.mockClear().mockResolvedValueOnce(undefined);
       renderDetail("CREATOR", undefined, undefined, documents, savedGrant);
-      const privateMode = screen.getByRole("radio", {
-        name: "knowledgeBase.create.access.PRIVATE",
-      });
+      const privateMode = () =>
+        screen.getByRole("radio", {
+          name: "knowledgeBase.create.access.PRIVATE",
+        });
       fireEvent.click(
         method === "private"
-          ? privateMode
+          ? privateMode()
           : screen.getByRole("checkbox", { name: "Default Group" })
       );
       expect(
         await screen.findByText("resourceGrant.saveSuccess")
       ).toBeVisible();
-      expect(privateMode).toBeChecked();
+      expect(privateMode()).toBeChecked();
       expect(screen.queryByText("resourceGrant.savePermissions")).toBeNull();
       fireEvent.click(
         screen.getByRole("radio", { name: "resourceGrant.specificGroups" })
@@ -841,7 +847,7 @@ describe("knowledge base detail", () => {
       expect(
         screen.getByRole("checkbox", { name: "Default Group" })
       ).not.toBeChecked();
-      fireEvent.click(privateMode);
+      fireEvent.click(privateMode());
       expect(update).toHaveBeenCalledExactlyOnceWith("test-kb", {
         grant: { scope: "groups", items: [] },
       });

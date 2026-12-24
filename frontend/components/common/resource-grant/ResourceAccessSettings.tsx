@@ -206,8 +206,7 @@ export default function ResourceAccessSettings({
       )}
     </div>
   );
-  const showPublicSummary =
-    selected === "all" && (disabled || (resourceType === "kb" && !!resourceId));
+  const showPublicSummary = selected === "all" && disabled;
 
   return (
     <div className="flex min-w-0 flex-col gap-4">
@@ -243,7 +242,7 @@ export default function ResourceAccessSettings({
           }
           disabled={disabled || saving}
           readOnly={disabled}
-          compact={resourceType === "kb" && !!resourceId}
+          compact={resourceType === "kb" && !!resourceId && selected === "groups"}
           allowedGroupIds={allowedGroupIds}
           onChange={changeGroups}
         />
