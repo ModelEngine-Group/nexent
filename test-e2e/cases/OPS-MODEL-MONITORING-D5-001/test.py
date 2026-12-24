@@ -2,6 +2,7 @@
 """Prove automatic independent Ops initialization through the deployment launcher."""
 
 import os
+import secrets
 import shutil
 import subprocess
 import sys
@@ -13,26 +14,33 @@ import psycopg2
 import pytest
 from psycopg2 import sql
 
+from shared.ops_monitoring_runtime import load_ops_monitoring_connection
+
 pytestmark = [pytest.mark.case_id("OPS-MODEL-MONITORING-D5-001"), pytest.mark.stage("D5")]
 
 
 def test_ops_database_migration(tmp_path):
-    host = os.environ.get("OPS_MONITORING_TEST_POSTGRES_HOST")
-    if not host or os.environ.get("OPS_MONITORING_TEST_ISOLATED") != "1":
+    connection = load_ops_monitoring_connection()
+    if connection is None:
         pytest.skip("An isolated PostgreSQL server is required")
+    db = dict(host=connection.postgres_host, port=connection.postgres_port,
+              user=connection.postgres_user, password=connection.postgres_password)
     root = Path(__file__).resolve().parents[3]
     business = f"nexent_{uuid4().hex}"
     default_db = business + "_ops"
     databases, roles, processes = {business, default_db}, [], []
-    admin = psycopg2.connect(host=host, dbname="postgres", user="postgres")
+    admin = psycopg2.connect(dbname="postgres", **db)
     admin.autocommit = True
     with admin.cursor() as cursor:
         cursor.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(business)))
     env = {key: value for key, value in os.environ.items()
            if not key.startswith(("OPS_POSTGRES_", "POSTGRES_", "NEXENT_SQL_"))
            and key not in {"OPS_MONITORING_ENABLED", "NEXENT_POSTGRES_PASSWORD"}}
-    env.update(POSTGRES_HOST=host, POSTGRES_PORT="5432", POSTGRES_USER="postgres", POSTGRES_DB=business,
-               NEXENT_POSTGRES_PASSWORD="", NEXENT_SQL_STARTUP_MODE="off", NEXENT_SQL_WAIT_TIMEOUT_SECONDS="15")
+    env.update(POSTGRES_HOST=db["host"], POSTGRES_PORT=str(db["port"]), POSTGRES_USER=db["user"], POSTGRES_DB=business,
+               NEXENT_POSTGRES_PASSWORD=db["password"], NEXENT_SQL_STARTUP_MODE="off", NEXENT_SQL_WAIT_TIMEOUT_SECONDS="15")
+
+    if client_bin := os.environ.get("NEXENT_TEST_PSQL_DIR"):
+        env["PATH"] = os.pathsep.join([client_bin, env["PATH"]])
 
     def start(**overrides):
         process = subprocess.Popen(
@@ -52,7 +60,7 @@ def test_ops_database_migration(tmp_path):
             return cursor.fetchone()[0]
 
     def query(database, statement):
-        target = psycopg2.connect(host=host, dbname=database, user="postgres")
+        target = psycopg2.connect(dbname=database, **db)
         try:
             with target, target.cursor() as cursor:
                 cursor.execute(statement)
@@ -121,11 +129,13 @@ def test_ops_database_migration(tmp_path):
         assert control_tables(business) == 0
         role = "ops_limited_" + uuid4().hex[:20]
         roles.append(role)
+        limited_password = secrets.token_hex(16)
         with admin.cursor() as cursor:
-            cursor.execute(sql.SQL("CREATE ROLE {} LOGIN NOCREATEDB").format(sql.Identifier(role)))
+            cursor.execute(sql.SQL("CREATE ROLE {} LOGIN NOCREATEDB PASSWORD %s").format(sql.Identifier(role)),
+                           (limited_password,))
         denied_db = "ops_denied_" + uuid4().hex
         databases.add(denied_db)
-        finish(start(POSTGRES_USER=role, OPS_POSTGRES_DB=denied_db), success=False)
+        finish(start(POSTGRES_USER=role, NEXENT_POSTGRES_PASSWORD=limited_password, OPS_POSTGRES_DB=denied_db), success=False)
         assert not exists(denied_db)
     finally:
         for process in processes:

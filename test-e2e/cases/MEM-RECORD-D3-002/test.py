@@ -1,6 +1,7 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Exercise Agent memory eligibility before real Elasticsearch ranking."""
 
+import os
 from time import monotonic
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -29,14 +30,15 @@ from runtime.agentos.memory import preparation as memory_preparation
 
 @pytest.fixture
 def storage(monkeypatch):
-    if not ES_HOST:
+    endpoint = os.environ.get("NEXENT_TEST_MEMORY_ES_URL")
+    if not endpoint and not ES_HOST:
         pytest.skip("ELASTICSEARCH_HOST must address the test Elasticsearch service")
     schema = "memory_topk_" + uuid4().hex
     base_engine = db_client.engine
     engine = base_engine.execution_options(schema_translate_map={"nexent": schema})
     factory = sessionmaker(bind=engine)
     model = EmbeddingModelInfo(model_name=schema, dimension=3, base_url="", api_key="")
-    core = ElasticSearchCore(ES_HOST, ES_API_KEY)
+    core = ElasticSearchCore(endpoint or ES_HOST, "" if endpoint else ES_API_KEY)
     index = MemoryIndexService(core)
     index_name = model.get_index_name()
 

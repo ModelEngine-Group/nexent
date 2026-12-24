@@ -101,17 +101,23 @@ async def read_sse(
                     "duration_seconds": round(time.monotonic() - started, 3)}) + "\n")
 
 
+def ends_with_root_error(events: list[dict[str, Any]]) -> bool:
+    """A trailing turn_metrics record is accounting, not an answer or an error."""
+    payloads = [item["data"] for item in events if item.get("data") is not None]
+    if payloads and isinstance(payloads[-1], dict) and payloads[-1].get("type") == "turn_metrics":
+        payloads.pop()
+    last = payloads[-1] if payloads else None
+    return (
+        isinstance(last, dict) and last.get("type") == "error"
+        and isinstance(last.get("content"), str) and bool(last["content"].strip())
+        and last.get("depth", 0) == 0 and not last.get("invocation_id")
+    )
+
+
 def assert_terminal_event(events: list[dict[str, Any]], *, allow_error: bool = False) -> None:
     assert events, "SSE stream returned no events"
-    if allow_error:
-        # Only an explicit final root error is a failed terminal. A nested
-        # child's error, arbitrary model prose or an unfinished stream is not.
-        payloads = [item.get('data') for item in events if item.get('data') is not None]
-        last = payloads[-1] if payloads else None
-        if (isinstance(last, dict) and last.get('type') == 'error'
-                and isinstance(last.get('content'), str) and last['content'].strip()
-                and last.get('depth', 0) == 0):
-            return
+    if allow_error and ends_with_root_error(events):
+        return
     names = {str(item.get("event", "")).lower() for item in events}
     def terminal_payload(value: Any) -> bool:
         if isinstance(value, dict):

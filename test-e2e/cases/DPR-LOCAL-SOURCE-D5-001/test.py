@@ -69,7 +69,7 @@ def test_local_source_alias_deployment(monkeypatch, tmp_path, record_property):
             "postgres:15-alpine",
         )
         deadline = time.monotonic() + 25
-        while docker("exec", name, "pg_isready", "-U", "postgres", check=False):
+        while docker("exec", name, "pg_isready", "-h", "127.0.0.1", "-U", "postgres", check=False):
             assert time.monotonic() < deadline
             time.sleep(0.1)
         port = docker("port", name, "5432").splitlines()[0].rsplit(":", 1)[1]

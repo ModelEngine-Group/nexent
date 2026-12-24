@@ -10,7 +10,7 @@ journey(
   "JIUWEN-CREATOR-RESOURCES-D4-001",
   async ({ page, expect, contract }) => {
     const config = readFixtureConfig("NEXENT_REAL_CREATOR_RESOURCES_CONFIG");
-    const container = config.container || "nexent-config";
+    const container = config.container || "nexent-management";
     const target =
       "/tmp/creator_resources_" + randomUUID().replaceAll("-", "").slice(0, 12);
     const privateState = join(contract.caseDir, "private-state.json");

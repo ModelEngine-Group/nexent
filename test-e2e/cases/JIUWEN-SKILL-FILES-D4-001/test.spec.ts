@@ -14,7 +14,7 @@ journey("JIUWEN-SKILL-FILES-D4-001", async ({ page, contract, expect }) => {
     throw new FixtureUnavailableError("Bind two distinct saved Qwen and DeepSeek model IDs for the actual document runs.");
   }
   const base = process.env.NEXENT_BASE_URL || "http://127.0.0.1:3000";
-  const container = input.container || "nexent-config";
+  const container = input.container || "nexent-management";
   let sandbox: string;
   try {
     sandbox = execFileSync("docker", ["exec", input.runtime_container || "nexent-runtime", "sh", "-c",
