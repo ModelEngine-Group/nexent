@@ -13,6 +13,7 @@ import {
   SearchOutlined,
 } from "@ant-design/icons";
 
+import { aidpTextColumn } from "@/ext_components/aidp/shared/components/AidpOverflowText";
 import type {
   AidpDocumentItem,
   AidpDocumentOperationItem,
@@ -290,7 +291,7 @@ const AidpKnowledgeTasksTab: React.FC<AidpKnowledgeTasksTabProps> = ({
       key: "file_name",
       fixed: "left",
       width: 224,
-      ellipsis: true,
+      ...aidpTextColumn,
     },
     {
       title: t("aidpKnowledge.detailFileType"),
@@ -311,16 +312,18 @@ const AidpKnowledgeTasksTab: React.FC<AidpKnowledgeTasksTabProps> = ({
       dataIndex: "updated_at",
       key: "updated_at",
       width: 164,
-      ellipsis: true,
-      render: (value?: string) => formatFailureTaskDateTime(value),
+      ...aidpTextColumn,
+      render: (value?: string) =>
+        aidpTextColumn.render(formatFailureTaskDateTime(value)),
     },
     {
       title: t("aidpKnowledge.detailUploadTime"),
       dataIndex: "created_at",
       key: "uploaded_at",
       width: 164,
-      ellipsis: true,
-      render: (value?: string) => formatFailureTaskDateTime(value),
+      ...aidpTextColumn,
+      render: (value?: string) =>
+        aidpTextColumn.render(formatFailureTaskDateTime(value)),
     },
     {
       title: (

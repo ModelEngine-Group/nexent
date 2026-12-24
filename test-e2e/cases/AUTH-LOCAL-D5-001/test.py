@@ -18,13 +18,19 @@ pytestmark = [pytest.mark.case_id("AUTH-LOCAL-D5-001"), pytest.mark.stage("D5")]
 
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "test-e2e/infra/automation"))
-from deploy.sql.tools.supabase_to_postgres.migrate_docker import (
-    import_users,
-    read_source_users,
-)
+sys.path.insert(0, str(Path(__file__).parent))
+from account_fixture import import_users
 from local_auth import disposable_database
-from management.utils.account_passwords import verify_password
+from management.utils.account_passwords import hash_password, verify_password
 from shared.merged_migrations import merged_migration_sql
+
+
+def add_current_login_columns(cursor):
+    """Include the later account columns read by the current application ORM."""
+    migrations = ROOT / "deploy/sql/migrations"
+    permissions = (migrations / "v2.9.1_023_permission_evolution.sql").read_text(encoding="utf-8")
+    cursor.execute(permissions[permissions.index("ALTER TABLE nexent.user_account_t"):])
+    cursor.execute((migrations / "v2.9.1_024_account_usernames.sql").read_text(encoding="utf-8"))
 
 
 def availability_sql():
@@ -111,6 +117,7 @@ def test_legacy_api_only_keys_survive_upgrade_and_replay(monkeypatch):
                 cursor.execute(availability_sql())
                 cursor.execute("UPDATE nexent.user_account_t SET delete_flag='Y',updated_by='operator' WHERE user_id='revoked'")
                 cursor.execute(availability_sql())
+                add_current_login_columns(cursor)
             with monkeypatch.context() as patch:
                 patch.setattr(db_client, "session_maker", sessionmaker(bind=engine))
                 assert northbound_auth._require_api_key_record("nexent-original-api")["user_id"] == "api"
@@ -341,6 +348,8 @@ def test_banned_account_excluded_with_original_active_association_and_su_preflig
     member(target,new)
     with psycopg2.connect(target) as connection:
         assert import_users(connection,[old,new],dry_run=False)["excluded_inactive"] == 1
+    with psycopg2.connect(target) as connection, connection.cursor() as cursor:
+        add_current_login_columns(cursor)
     engine = create_engine("postgresql+psycopg2://",connect_args=parse_dsn(target))
     try:
         with monkeypatch.context() as patch:
@@ -355,8 +364,10 @@ def test_banned_account_excluded_with_original_active_association_and_su_preflig
         engine.dispose()
 
 
-def test_account_migration_source_snapshot_without_audit_import(target, capsys):
+def test_account_migration_source_snapshot_without_audit_import(target, capsys, tmp_path):
     row = historical_user()
+    row["encrypted_password"] = hash_password("stream-source")
+    metadata = {"literal": "__ROWS__ O'Reilly \\ \t\n中文", "role": "SU"}
     member(target, row)
     with disposable_database() as source_dsn:
         with psycopg2.connect(source_dsn) as source, source.cursor() as cursor:
@@ -383,14 +394,12 @@ def test_account_migration_source_snapshot_without_audit_import(target, capsys):
                     row["created_at"],
                 ),
             )
+            cursor.execute("ALTER TABLE auth.users ADD COLUMN raw_user_meta_data jsonb")
+            cursor.execute("UPDATE auth.users SET raw_user_meta_data=%s", (Json(metadata),))
             cursor.execute(
                 "INSERT INTO auth.identities VALUES (%s,'email',%s)",
                 (row["id"], Json({"email": row["email"]})),
             )
-        with psycopg2.connect(source_dsn) as source:
-            source.set_session(readonly=True, isolation_level="REPEATABLE READ")
-            rows = read_source_users(source)
-            assert rows[0]["id"] == row["id"]
         params = parse_dsn(target)
         source_params = parse_dsn(source_dsn)
         env = {
@@ -406,7 +415,7 @@ def test_account_migration_source_snapshot_without_audit_import(target, capsys):
             "POSTGRES_DB": params["dbname"],
             "NEXENT_POSTGRES_PASSWORD": params["password"],
         }
-        command = [sys.executable, str(ROOT / "deploy/sql/tools/supabase_to_postgres/migrate_docker.py"), "--container"]
+        command = ["bash", str(ROOT / "deploy/sql/tools/supabase_to_postgres/worker.sh")]
 
         def run_cli(*args):
             result = subprocess.run(command + list(args), cwd=ROOT / "backend", env=env,
@@ -416,6 +425,18 @@ def test_account_migration_source_snapshot_without_audit_import(target, capsys):
             assert source_dsn not in result.stdout + result.stderr
             return json.loads(result.stdout)
 
+        def reject_source(value, reason):
+            with psycopg2.connect(source_dsn) as source, source.cursor() as cursor:
+                cursor.execute("UPDATE auth.users SET email=%s, raw_user_meta_data=%s", value)
+            failed = subprocess.run(command + ["--apply"], env=env, capture_output=True, text=True, timeout=30)
+            assert failed.returncode != 0 and not failed.stdout
+            assert reason in failed.stderr and row["encrypted_password"] not in failed.stderr
+            assert count(target) == 0
+
+        reject_source(("invalid", Json(metadata)), "Unsupported Supabase identity")
+        reject_source((row["email"], Json({"value": "a" * 1048576})), "metadata exceeds")
+        with psycopg2.connect(source_dsn) as source, source.cursor() as cursor:
+            cursor.execute("UPDATE auth.users SET raw_user_meta_data=%s", (Json(metadata),))
         preview = run_cli()
         assert preview["dry_run"] is True and preview["updated"] == 1
         with psycopg2.connect(target) as connection, connection.cursor() as cursor:
@@ -423,6 +444,37 @@ def test_account_migration_source_snapshot_without_audit_import(target, capsys):
             assert cursor.fetchone()[0] is None
             cursor.execute("SELECT to_regclass('nexent.user_auth_history_t')")
             assert cursor.fetchone()[0] is None
+        # Failed SQL after the account commit must withhold the cleanup receipt.
+        with disposable_database() as later:
+            initialize_legacy(later)
+            member(later, row)
+            with psycopg2.connect(later) as connection, connection.cursor() as cursor:
+                cursor.execute("""
+                    CREATE TABLE nexent.tenant_invitation_code_t (
+                        code_type text, delete_flag text, updated_by text, update_time timestamp);
+                    CREATE TABLE nexent.role_permission_t (
+                        role_permission_id serial PRIMARY KEY, user_role text,
+                        permission_category text, permission_type text, permission_subtype text);
+                """)
+            sections = ("v2.9.0_001_local_user_accounts.sql", "v2.9.0_010_account_and_ops_roles.sql")
+            bundle = "".join(f"-- Source migration: {name}\n{merged_migration_sql(name)}\n" for name in sections)
+            migrations = tmp_path / "migrations"
+            migrations.mkdir()
+            (migrations / "v2.9.0_merged_migrations.sql").write_text(bundle, encoding="utf-8")
+            (migrations / "v2.9.1_later.sql").write_text("SELECT 1/0;", encoding="utf-8")
+            init = tmp_path / "init.sql"
+            init.write_text("CREATE SCHEMA IF NOT EXISTS nexent;", encoding="utf-8")
+            late_env = dict(env, POSTGRES_DB=parse_dsn(later)["dbname"], NEXENT_SQL_MIGRATION_DIR=str(migrations),
+                            NEXENT_SQL_INIT_FILE=str(init))
+            failed = subprocess.run(command + ["--deploy", "--apply"], env=late_env, capture_output=True,
+                                    text=True, timeout=30)
+            assert failed.returncode != 0 and not failed.stdout
+            assert "v2.9.1_later.sql" in failed.stderr and row["encrypted_password"] not in failed.stderr
+            with psycopg2.connect(later) as connection, connection.cursor() as cursor:
+                cursor.execute("SELECT password_hash FROM nexent.user_account_t")
+                assert cursor.fetchone()[0] == row["encrypted_password"]
+                cursor.execute("SELECT migration_id FROM nexent.schema_migrations WHERE migration_id LIKE 'v%'")
+                assert cursor.fetchall() == [("v2.9.0_merged_migrations.sql",)]
         applied = run_cli("--apply")
         assert applied["updated"] == 1
         assert "audit_history" not in preview and "audit_history" not in applied
@@ -436,6 +488,11 @@ def test_account_migration_source_snapshot_without_audit_import(target, capsys):
             "SELECT source_metadata->'source_provider_identities' FROM nexent.user_account_t"
         )
         assert cursor.fetchone()[0][0]["provider"] == "email"
+        cursor.execute("SELECT password_hash, password_hash_scheme, source_metadata, user_roles FROM nexent.user_account_t")
+        encoded, scheme, stored, roles = cursor.fetchone()
+        assert scheme == "scrypt" and encoded == row["encrypted_password"]
+        assert verify_password("stream-source", encoded)
+        assert stored["raw_user_meta_data"] == metadata and roles == ["USER"]
         cursor.execute("SELECT to_regclass('nexent.user_auth_history_t')")
         assert cursor.fetchone()[0] is None
 

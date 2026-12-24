@@ -1,6 +1,7 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Actual HTTP source, Management route and ObjectStore against owned MinIO."""
 
+import os
 import asyncio
 import base64
 import io
@@ -11,6 +12,8 @@ import time
 from pathlib import Path
 from unittest.mock import patch
 from urllib.parse import urlsplit
+
+MINIO_IMAGE = os.environ.get("NEXENT_MINIO_TEST_IMAGE", "quay.io/minio/minio:RELEASE.2023-12-20T01-00-02Z")
 
 root = Path(__file__).resolve().parents[3]
 sys.path[:0] = [str(root), str(root / "backend"), str(root / "sdk")]
@@ -141,10 +144,10 @@ def main(run_id):
     assert len(run_id) == 32 and all(c in "0123456789abcdef" for c in run_id)
     name = "nexent-image-proof-" + run_id
     try:
-        docker("image", "inspect", "quay.io/minio/minio:RELEASE.2023-12-20T01-00-02Z")
+        docker("image", "inspect", MINIO_IMAGE)
         docker("run", "--rm", "-d", "--name", name, "--label", "nexent.test_run=" + run_id,
                "-e", "MINIO_ROOT_USER=fixture-user", "-e", "MINIO_ROOT_PASSWORD=fixture-password",
-               "-p", "127.0.0.1::9000", "quay.io/minio/minio:RELEASE.2023-12-20T01-00-02Z", "server", "/data")
+               "-p", "127.0.0.1::9000", MINIO_IMAGE, "server", "/data")
         mapping = json.loads(docker("inspect", name))[0]["NetworkSettings"]["Ports"]["9000/tcp"][0]["HostPort"]
         endpoint = "http://127.0.0.1:" + mapping
         deadline = time.monotonic() + 25

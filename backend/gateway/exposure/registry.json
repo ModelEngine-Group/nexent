@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "revision": "generated-772-rows",
+  "revision": "generated-789-rows",
   "routes": [
     {
       "method": "GET",
@@ -5144,6 +5144,28 @@
     },
     {
       "method": "GET",
+      "path": "/api/ops/v1/monitoring/compaction/summary",
+      "transport": "http",
+      "target": "ops",
+      "source": "backend/ops/api/monitoring/routes.py",
+      "route_id": "ops-compaction-summary",
+      "credential_kinds": [
+        "session"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/ops/v1/monitoring/latency-percentiles",
+      "transport": "http",
+      "target": "ops",
+      "source": "backend/ops/api/monitoring/routes.py",
+      "route_id": "ops-monitoring-latency-percentiles",
+      "credential_kinds": [
+        "session"
+      ]
+    },
+    {
+      "method": "GET",
       "path": "/api/ops/v1/monitoring/mcp-tools",
       "transport": "http",
       "target": "ops",
@@ -5364,6 +5386,39 @@
     },
     {
       "method": "GET",
+      "path": "/api/ops/v1/monitoring/token-usage/summary",
+      "transport": "http",
+      "target": "ops",
+      "source": "backend/ops/api/monitoring/routes.py",
+      "route_id": "ops-token-usage-summary",
+      "credential_kinds": [
+        "session"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/ops/v1/monitoring/token-usage/users",
+      "transport": "http",
+      "target": "ops",
+      "source": "backend/ops/api/monitoring/routes.py",
+      "route_id": "ops-token-usage-users",
+      "credential_kinds": [
+        "session"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/ops/v1/monitoring/token-usage/users/{user_id}",
+      "transport": "http",
+      "target": "ops",
+      "source": "backend/ops/api/monitoring/routes.py",
+      "route_id": "ops-token-usage-user-detail",
+      "credential_kinds": [
+        "session"
+      ]
+    },
+    {
+      "method": "GET",
       "path": "/api/ops/v1/thread-capacity/management",
       "transport": "http",
       "target": "management",
@@ -5380,6 +5435,17 @@
       "target": "runtime",
       "source": "backend/runtime/api/application.py",
       "route_id": "ops-thread-capacity-runtime",
+      "credential_kinds": [
+        "session"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/permission/catalog",
+      "transport": "http",
+      "target": "management",
+      "source": "backend/management/api/permission/catalog.py",
+      "route_id": "route-8e3ad6e8b9ad39a2",
       "credential_kinds": [
         "session"
       ]
@@ -5738,6 +5804,105 @@
     },
     {
       "method": "POST",
+      "path": "/api/roles",
+      "transport": "http",
+      "target": "management",
+      "source": "backend/management/api/identity/role.py",
+      "route_id": "route-17c6fe50e046c31d",
+      "credential_kinds": [
+        "session"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/roles/list",
+      "transport": "http",
+      "target": "management",
+      "source": "backend/management/api/identity/role.py",
+      "route_id": "route-b632e891fad3c190",
+      "credential_kinds": [
+        "session"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/roles/options",
+      "transport": "http",
+      "target": "management",
+      "source": "backend/management/api/identity/role.py",
+      "route_id": "route-0432943b47f8087f",
+      "credential_kinds": [
+        "session"
+      ]
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/roles/{role_id}",
+      "transport": "http",
+      "target": "management",
+      "source": "backend/management/api/identity/role.py",
+      "route_id": "route-944621881979ea99",
+      "credential_kinds": [
+        "session"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/roles/{role_id}",
+      "transport": "http",
+      "target": "management",
+      "source": "backend/management/api/identity/role.py",
+      "route_id": "route-32218e6819c55114",
+      "credential_kinds": [
+        "session"
+      ]
+    },
+    {
+      "method": "PUT",
+      "path": "/api/roles/{role_id}",
+      "transport": "http",
+      "target": "management",
+      "source": "backend/management/api/identity/role.py",
+      "route_id": "route-aec332d8a0773a8f",
+      "credential_kinds": [
+        "session"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/roles/{role_id}/users",
+      "transport": "http",
+      "target": "management",
+      "source": "backend/management/api/identity/role.py",
+      "route_id": "route-ebd4f82d993d1d58",
+      "credential_kinds": [
+        "session"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/roles/{role_id}/users",
+      "transport": "http",
+      "target": "management",
+      "source": "backend/management/api/identity/role.py",
+      "route_id": "route-373445037fa981c7",
+      "credential_kinds": [
+        "session"
+      ]
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/roles/{role_id}/users/{user_id}",
+      "transport": "http",
+      "target": "management",
+      "source": "backend/management/api/identity/role.py",
+      "route_id": "route-5a91f5bbeed807e4",
+      "credential_kinds": [
+        "session"
+      ]
+    },
+    {
+      "method": "POST",
       "path": "/api/share/conversation/{conversation_id}",
       "transport": "http",
       "target": "management",
@@ -6076,6 +6241,28 @@
       "target": "ops",
       "source": "backend/ops/api/system/configuration.py",
       "route_id": "resource-denylist-ops-put",
+      "credential_kinds": [
+        "session"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/system_configurations/sandbox_network_allowlist",
+      "transport": "http",
+      "target": "ops",
+      "source": "backend/ops/api/system/configuration.py",
+      "route_id": "sandbox-network-allowlist-ops-get",
+      "credential_kinds": [
+        "session"
+      ]
+    },
+    {
+      "method": "PUT",
+      "path": "/api/system_configurations/sandbox_network_allowlist",
+      "transport": "http",
+      "target": "ops",
+      "source": "backend/ops/api/system/configuration.py",
+      "route_id": "sandbox-network-allowlist-ops-put",
       "credential_kinds": [
         "session"
       ]

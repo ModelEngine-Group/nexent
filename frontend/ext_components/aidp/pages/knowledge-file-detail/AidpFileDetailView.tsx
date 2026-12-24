@@ -14,6 +14,7 @@ import {
   ExpandOutlined,
 } from "@ant-design/icons";
 
+import AidpOverflowText from "@/ext_components/aidp/shared/components/AidpOverflowText";
 import type { AidpDocumentItem } from "@/ext_components/aidp/shared/types/management";
 import aidpKnowledgeService from "@/ext_components/aidp/shared/services/aidpKnowledgeService";
 import { FilePreviewDrawer } from "@/components/common/filePreviewDrawer";
@@ -152,8 +153,8 @@ const AidpFileDetailView: React.FC<AidpFileDetailViewProps> = ({
               onClick={onBack}
               aria-label={t("common.back")}
             />
-            <span className={styles.fileName} title={file.file_name}>
-              {file.file_name}
+            <span className={styles.fileName}>
+              <AidpOverflowText>{file.file_name}</AidpOverflowText>
             </span>
             <Tooltip title={t("aidpKnowledge.download")}>
               <Button

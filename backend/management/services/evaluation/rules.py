@@ -6,11 +6,14 @@ import json
 import logging
 from math import isfinite
 
+from contracts.constants.environment import EVALUATOR_CODE_VALIDATION_TIMEOUT_SECONDS
+from typing import Any
+
 from contracts.errors.codes import ErrorCode
 from contracts.constants.constants import DEFAULT_PASS_THRESHOLD
 from contracts.errors.exceptions import AppException
 from nexent.core.agents.sandbox.execution import _scan_shell_calls
-from nexent.core.agents.evaluation.scoring import ALLOWED_BUILTINS, _EVALUATOR_FILENAME
+from nexent.core.agents.evaluation.scoring import _EVALUATOR_FILENAME, _effective_timeout, _run_evaluator_sandbox
 
 logger = logging.getLogger(__name__)
 
@@ -42,7 +45,7 @@ def _scan_evaluator_introspection(code: str) -> list[str]:
     return violations
 
 
-def validate_code_evaluator(code: str) -> None:
+def validate_code_evaluator(code: str, timeout: float | None = None) -> None:
     """Validate a code-type evaluator submission before DB persistence.
 
     Validators run in four sequential stages; the first failure aborts the
@@ -56,10 +59,13 @@ def validate_code_evaluator(code: str) -> None:
        similar dangerous primitives.  The evaluator sandbox *also* restricts
        ``__builtins__`` at runtime, so this stage + the next one form a
        defence-in-depth belt.
-    3. **Sandboxed trial exec** — run the code with a whitelisted ``__builtins__``
-       environment (``ALLOWED_BUILTINS`` + ``json``) and an empty locals dict.
-       ``NameError`` here means the user tried to import a module outside the
-       whitelist; any other ``Exception`` bubbles up as a validation message.
+    3. **Sandboxed trial exec** — run the code in an isolated child process
+       (``python -I``) with a whitelisted ``__builtins__`` environment
+       (``ALLOWED_BUILTINS`` + ``json``) and an empty locals dict, bounded by
+       a hard timeout.  The child is killed on expiry, so non-terminating
+       user code cannot freeze the service.  ``NameError`` here means the
+       user tried to import a module outside the whitelist; any other
+       ``Exception`` bubbles up as a validation message.
     4. **Function-signature** — after exec the callable must expose
        ``evaluate(query, expected, actual, runtime_events, **kwargs)``.
        If ``inspect.signature`` fails (C-level callables, partial
@@ -70,7 +76,13 @@ def validate_code_evaluator(code: str) -> None:
     All validation errors are immediate and raise an ``AppException``; on
     success a single summary log is emitted at INFO level so support teams
     can correlate unusual evaluator submissions with later runtime issues.
+
+    ``timeout`` (seconds) bounds the child process lifetime; ``None`` reads
+    the deployment default ``EVALUATOR_CODE_VALIDATION_TIMEOUT_SECONDS``.
     """
+    effective_timeout = _effective_timeout(
+        timeout, EVALUATOR_CODE_VALIDATION_TIMEOUT_SECONDS
+    )
     # Stage 1: pure-syntax check.  The error line number reported by the
     # exception is preserved verbatim so the user can jump to the problem.
     try:
@@ -94,96 +106,61 @@ def validate_code_evaluator(code: str) -> None:
             f"{', '.join(violations)}. Only pure Python functions are allowed.",
         )
 
-    # Stage 3: sandbox execution against the builtins whitelist.
-    # This verifies the user's top-level statements (imports, helpers, ...)
-    # actually work *before* being stored as DRAFT / PUBLISHED.
-    #
-    # Defence-in-depth (already enforced BEFORE this exec is reached):
-    #   1. compile() syntax check (stage 1) — trivial typos rejected first.
-    #   2. _scan_shell_calls() + _scan_evaluator_introspection() AST scans
-    #      (stage 2) — shell primitives and any ``__``-prefixed attribute/name
-    #      (object-introspection escapes) are rejected statically before ANY
-    #      code runs.
-    #   3. __builtins__ is restricted to the ALLOWED_BUILTINS whitelist
-    #      (int/float/str/list/dict/math/json.* + a dozen read-only helpers);
-    #      __import__, open, breakpoint, globals/locals are NOT in the dict
-    #      so any reference raises NameError immediately.
-    #   4. Stage 4 (below) then validates the exposed `evaluate()` signature
-    #      before the evaluator is persisted as DRAFT / PUBLISHED.
-    # Static-analysis suppression: this is a deliberate sandboxed exec used
-    # as a code-evaluator authoring facility; it is NOT generic code injection.
-    local_vars: dict = {}
-    try:
-        # Defence-in-depth (compile syntax check, AST shell-call scan, dunder
-        # introspection scan, ALLOWED_BUILTINS whitelist, evaluate() signature
-        # check) is applied BEFORE the evaluator reaches this call — see
-        # docstring.
-        # Compile the source to a code object first so ``exec`` never receives
-        # the raw, unvalidated user string directly (the same pure-syntax gate
-        # as stage 1); runtime execution stays inside the ALLOWED_BUILTINS
-        # sandbox.
-        exec(  # nosec B102  # NOSONAR
-            compile(code, _EVALUATOR_FILENAME, "exec"),
-            {"__builtins__": ALLOWED_BUILTINS, "json": json},
-            local_vars,
-        )
-    except NameError as e:
+    # Stages 3 + 4 run in the sandbox child process: the whitelisted trial
+    # exec and the evaluate() signature inspection are both driven by the
+    # user's code, so a non-terminating snippet must not be able to block
+    # the caller (historically the whole Management event loop).
+    outcome = _run_evaluator_sandbox(
+        {"mode": "validate", "code": code}, effective_timeout
+    )
+    if not outcome.get("ok"):
+        _raise_validation_error(outcome, effective_timeout)
+    result = outcome.get("result") or {}
+    logger.info(
+        "validate_code_evaluator: passed code_len=%s chars has_var_keyword=%s sig=%s",
+        len(code or ""),
+        bool(result.get("has_var_keyword")),
+        result.get("signature") or "<unknown>",
+    )
+
+
+def _raise_validation_error(outcome: dict[str, Any], timeout: float) -> None:
+    """Map a sandbox failure envelope to the authoring-time error message."""
+    stage = outcome.get("stage")
+    message = str(outcome.get("message") or "")
+    if stage == "timeout":
         raise AppException(
             ErrorCode.COMMON_VALIDATION_ERROR,
-            f"Code rejected — forbidden or undefined name: {e}. Only built-in Python functions are allowed.",
+            f"Code validation timed out after {timeout:g}s — remove unbounded "
+            f"loops or heavy computation from the evaluator code",
         )
-    except Exception as e:
+    if stage == "exec":
+        if outcome.get("error_type") == "NameError":
+            raise AppException(
+                ErrorCode.COMMON_VALIDATION_ERROR,
+                f"Code rejected — forbidden or undefined name: {message}. "
+                f"Only built-in Python functions are allowed.",
+            )
         raise AppException(
             ErrorCode.COMMON_VALIDATION_ERROR,
-            f"Code execution failed during validation: {e}",
+            f"Code execution failed during validation: {message}",
         )
-
-    # Stage 4: callable presence + parameter introspection.
-    # ``inspect`` is imported lazily because it is only used for code-type
-    # evaluators; 90% of runs use LLM evaluators so top-level import would be
-    # wasted.
-    import inspect
-
-    fn = local_vars.get("evaluate")
-    if not callable(fn):
+    if stage == "signature":
+        if outcome.get("error_type") == "MissingParameters":
+            raise AppException(
+                ErrorCode.COMMON_VALIDATION_ERROR,
+                f"'evaluate' function missing required parameters: {message}. "
+                f"Expected signature: evaluate(query, expected, actual, runtime_events, **kwargs=None)",
+            )
         raise AppException(
             ErrorCode.COMMON_VALIDATION_ERROR,
             "Code must define an 'evaluate(query, expected, actual, runtime_events)' function",
         )
-    try:
-        sig = inspect.signature(fn)
-    except (TypeError, ValueError):
-        # Introspection failed (C callable, partial, object with __call__,
-        # etc.).  We do not reject such callables here because they CAN be
-        # valid if the user accepts the runtime contract; the signature check
-        # is strictly a "fail early" hint, not a hard guarantee.
-        sig = None
-    if sig is not None:
-        required = ["query", "expected", "actual", "runtime_events"]
-        params = sig.parameters
-        # Presence of **kwargs means the function silently accepts unknown
-        # keyword arguments; consider it "covers everything" and disable the
-        # missing-parameter check.
-        has_var_keyword = any(
-            p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values()
-        )
-        missing = [name for name in required if name not in params]
-        if missing and not has_var_keyword:
-            raise AppException(
-                ErrorCode.COMMON_VALIDATION_ERROR,
-                "'evaluate' function missing required parameters: "
-                f"{', '.join(missing)}. Expected signature: evaluate(query, expected, actual, runtime_events, **kwargs=None)",
-            )
-    logger.info(
-        "validate_code_evaluator: passed code_len=%s chars has_var_keyword=%s sig=%s",
-        len(code or ""),
-        (sig is not None)
-        and any(
-            p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values()
-        )
-        if sig
-        else False,
-        "<custom-callable>" if sig is None else str(sig),
+    # Sandbox infrastructure failure (process crash or spawn error) is not a
+    # user-code mistake; surface it as an internal error.
+    raise AppException(
+        ErrorCode.SYSTEM_INTERNAL_ERROR,
+        f"Code evaluator validation sandbox failed: {message}",
     )
 
 

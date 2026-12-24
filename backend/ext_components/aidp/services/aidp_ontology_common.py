@@ -20,10 +20,9 @@ from contracts.errors.codes import ErrorCode
 from contracts.errors.exceptions import AppException
 from ext_components.aidp.services.aidp_client import (
     _aidp_headers,
-    _extract_upstream_code,
+    _response_error,
 )
 from ext_components.aidp.services.aidp_service import (
-    _extract_upstream_error,
     _raise_aidp_http_error,
     _request_with_retry,
     _resolve_tenant_id,
@@ -89,13 +88,16 @@ def _ontology_request(
     client = http_client_manager.get_sync_client(
         base_url=base_url, timeout=timeout, verify_ssl=False
     )
-    request_fn = lambda: client.request(
-        method,
-        url,
-        headers=headers,
-        params=params,
-        json=json_body,
-    )
+
+    def request_fn():
+        return client.request(
+            method,
+            url,
+            headers=headers,
+            params=params,
+            json=json_body,
+        )
+
     try:
         response = (
             _request_with_retry(request_fn, context=operation)
@@ -105,8 +107,9 @@ def _ontology_request(
         response.raise_for_status()
     except httpx.HTTPStatusError as error:
         status = error.response.status_code
-        upstream_code = _extract_upstream_code(error.response)
-        reason = _extract_upstream_error(error.response) or (
+        fields = _response_error(error.response)
+        upstream_code, upstream_reason = fields.code, fields.reason
+        reason = upstream_reason or (
             f"AIDP rejected the request (HTTP {status})"
         )
         business_error = _ONTOLOGY_BUSINESS_ERRORS.get(upstream_code)
@@ -146,7 +149,7 @@ def _ontology_request(
                 reason,
                 details=details,
             ) from error
-        _raise_aidp_http_error(error, operation)
+        _raise_aidp_http_error(error, operation, fields=fields)
     except httpx.RequestError as error:
         logger.error(
             "AIDP %s connection error: [%s] %s", operation, type(error).__name__, error

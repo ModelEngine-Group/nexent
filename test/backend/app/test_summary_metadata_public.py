@@ -15,7 +15,10 @@ def public(mocker):
     app = FastAPI()
     app.include_router(module.router)
     app.dependency_overrides[module.authenticate] = lambda: SimpleNamespace(
-        user_id="reader", tenant_id="tenant-a"
+        user_id="reader", tenant_id="tenant-a", effective_roles=("USER",)
+    )
+    mocker.patch(
+        "permission.authorization.dependencies.has_permission", return_value=True
     )
     mocker.patch.object(
         module, "get_current_user_id", return_value=("reader", "tenant-a")

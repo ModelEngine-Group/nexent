@@ -55,6 +55,9 @@ fi
 
 # shellcheck source=env.sh
 source "$SCRIPT_DIR/env.sh"
+if [ -n "${NEXENT_UPGRADE_DIR:-}" ]; then
+    source "$DEPLOY_ROOT/common/upgrade.sh"
+fi
 
 # Global variables for deployment options
 IS_MAINLAND=""
@@ -69,6 +72,8 @@ EXISTING_CLAIM_PREFIX=""
 RUNTIME_REPLICAS="1"
 SAVED_RUNTIME_CHART_REPLICAS=""
 DIRECT_UPGRADE="false"
+# Confirmation applies only to this invocation and must not follow saved options to another cluster.
+SANDBOX_POLICY_ARGS=()
 K8S_WAIT_TIMEOUT_SECONDS="${NEXENT_K8S_WAIT_TIMEOUT_SECONDS:-600}"
 
 # Parse command line arguments. The optional "apply" command is kept as a deploy alias.
@@ -162,6 +167,13 @@ while [[ $# -gt 0 ]]; do
       RUNTIME_REPLICAS="$2"
       K8S_RUNTIME_REPLICAS_EXPLICIT="true"
       shift 2
+      ;;
+    --backup-dir|--verify-script)
+      deployment_error "Run upgrades using the root deploy.sh entry point."
+      exit 1 ;;
+    --sandbox-network-policy-verified)
+      SANDBOX_POLICY_ARGS=(--set global.sandboxNetworkPolicyVerified=true)
+      shift
       ;;
     --direct-upgrade)
       DIRECT_UPGRADE="true"
@@ -355,6 +367,11 @@ read_runtime_chart_replicas() (
     mkdir "$reader_chart/templates" || return 1
     printf 'apiVersion: v2\nname: nexent-runtime-values\nversion: 0.1.0\n' > "$reader_chart/Chart.yaml" || return 1
     cat > "$reader_chart/templates/replicas.yaml" <<'EOF' || return 1
+{{- if and (eq .Values.global.sandboxProvider "kubernetes") (ne .Values.global.sandboxMode "disabled") -}}
+{{- if or (not (kindIs "bool" .Values.global.sandboxNetworkPolicyVerified)) (not .Values.global.sandboxNetworkPolicyVerified) -}}
+{{- fail "Verify NetworkPolicy enforcement on this cluster (including restricted UDP/TCP DNS denial) before passing --sandbox-network-policy-verified" -}}
+{{- end -}}
+{{- end -}}
 {{- $runtime := get .Values "nexent-runtime" -}}
 {{- if not (hasKey .Values "nexent-runtime") }}
 replicaCount: unset
@@ -368,7 +385,8 @@ replicaCount: {{ ternary $count "invalid" (and (regexMatch "^[1-9][0-9]{0,9}$" $
 {{- end }}
 EOF
     local rendered
-    rendered=$(helm template nexent-runtime-values "$reader_chart" -f "$APPLICATION_CHART_DIR/values.yaml") || return 1
+    rendered=$(helm template nexent-runtime-values "$reader_chart" -f "$APPLICATION_CHART_DIR/values.yaml" \
+        --set-string "global.sandboxMode=${DEPLOYMENT_SANDBOX_MODE:-lightweight}" "${SANDBOX_POLICY_ARGS[@]}") || return 1
     sed -n 's/^replicaCount: //p' <<< "$rendered"
 )
 
@@ -737,6 +755,7 @@ helm_application_chart() {
         -f "$GENERATED_RUNTIME_VALUES" \
         -f "$GENERATED_PERSISTENCE_VALUES" \
         -f "$GENERATED_SECRETS_VALUES" \
+        "${SANDBOX_POLICY_ARGS[@]}" \
         --set global.businessPaused="$paused" \
         --set-string global.bootstrapRunId="$bootstrap_run_id" \
         --set nexent-runtime.replicaCount="$RUNTIME_REPLICAS" \
@@ -816,6 +835,9 @@ require_runtime_deploy_lock() {
 require_previous_deployment_jobs_stopped() {
     # An older release may still have a maintenance Job writing shared data.
     local selector="app in (nexent-system-bootstrap,nexent-runtime-maintenance),app.kubernetes.io/instance=$APPLICATION_RELEASE_NAME"
+    if [ -n "${NEXENT_UPGRADE_DIR:-}" ]; then
+        selector="app in (nexent-system-bootstrap,nexent-runtime-maintenance,nexent-sql-migrate),app.kubernetes.io/instance=$APPLICATION_RELEASE_NAME"
+    fi
     local jobs pods name complete failed phase
     jobs=$(kubectl get jobs -n "$NAMESPACE" -l "$selector" -o \
         'jsonpath={range .items[*]}{.metadata.name}{":"}{.status.conditions[?(@.type=="Complete")].status}{":"}{.status.conditions[?(@.type=="Failed")].status}{"\n"}{end}') || return 1
@@ -880,7 +902,11 @@ bootstrap_job_failed() {
     deployment_run_logged kubectl logs -n "$NAMESPACE" "job/$job" --all-containers=true \
         --request-timeout="${K8S_WAIT_TIMEOUT_SECONDS}s" >&2 || true
     deployment_run_visible kubectl delete job "$job" -n "$NAMESPACE" --wait=true --timeout="${K8S_WAIT_TIMEOUT_SECONDS}s" || true
-    deployment_error "Error: system Agent bootstrap failed. Business workloads remain paused."
+    if [ -n "${NEXENT_UPGRADE_DIR:-}" ]; then
+        deployment_error "System Agent bootstrap failed. The existing application release was not replaced."
+    else
+        deployment_error "Error: system Agent bootstrap failed. Business workloads remain paused."
+    fi
     return 1
 }
 
@@ -985,6 +1011,54 @@ require_runtime_shared_storage() {
     done
 }
 
+# Render only per-run inputs. The live release, its Secrets and its mounted
+# SQL manifest remain unchanged until the Job has completed successfully.
+render_upgrade_job() {
+    local run_id="$1"
+    helm_application_chart false "$run_id" template \
+        --set-string "global.upgradeSuffix=-$run_id" \
+        --show-only charts/nexent-common/templates/configmap.yaml \
+        --show-only charts/nexent-common/templates/init-sql-configmap.yaml \
+        --show-only charts/nexent-common/templates/env-secrets.yaml \
+        --show-only charts/nexent-common/templates/secrets.yaml \
+        --show-only charts/nexent-config/templates/bootstrap-job.yaml
+}
+
+cleanup_upgrade_job() {
+    local manifest="$1" status="$2"
+    if ! kubectl delete -n "$NAMESPACE" -f "$manifest" --ignore-not-found --wait=true --timeout="${K8S_WAIT_TIMEOUT_SECONDS}s" >/dev/null; then
+        deployment_error "Check remaining bootstrap resources, including Secrets, for $bootstrap_run_id."
+        status=1
+    fi
+    rm -f -- "$manifest"
+    exit "$status"
+}
+
+run_upgrade_job() {
+    (
+        local manifest
+        manifest=$(mktemp) || return 1
+        trap 'rm -f -- "$manifest"' EXIT
+        render_upgrade_job "$bootstrap_run_id" > "$manifest" || return 1
+        require_runtime_deploy_lock || return 1
+        # kubectl create may have created a subset of the uniquely named inputs.
+        trap 'cleanup_upgrade_job "$manifest" "$?"' EXIT
+        trap 'exit 1' HUP INT TERM
+        kubectl create -n "$NAMESPACE" -f "$manifest" || return 1
+        run_system_agent_bootstrap "$bootstrap_run_id" "$RUNTIME_REPLICAS" || return 1
+        require_runtime_deploy_lock || return 1
+    )
+}
+
+activate_upgrade_release() {
+    require_runtime_deploy_lock || return 1
+    recreate_legacy_nexent_secret_for_helm_management || return 1
+    deployment_run_visible helm_application_chart false "" upgrade || return 1
+    require_runtime_deploy_lock || return 1
+    wait_for_nexent_ready || return 1
+    require_runtime_deploy_lock || return 1
+}
+
 deploy_application_release() {
     (
         set -o pipefail
@@ -1009,6 +1083,19 @@ deploy_application_release() {
             if ! IFS= read -r bootstrap_run_id < /proc/sys/kernel/random/uuid; then
                 bootstrap_run_id=$(uuidgen | tr '[:upper:]' '[:lower:]') || return 1
             fi
+        fi
+        if [ -n "${NEXENT_UPGRADE_DIR:-}" ]; then
+            helm_application_chart false "" template >/dev/null || return 1
+            render_upgrade_job "$bootstrap_run_id" >/dev/null || return 1
+            start_runtime_deploy_lock || return 1
+            require_direct_upgrade_target || return 1
+            require_previous_deployment_jobs_stopped || return 1
+            if [ "$RUNTIME_REPLICAS" -gt 1 ]; then
+                require_runtime_shared_storage || return 1
+            fi
+            require_runtime_deploy_lock || return 1
+            upgrade_application kubernetes run_upgrade_job activate_upgrade_release || return 1
+            return 0
         fi
         validate_application_release "$bootstrap_run_id" || return 1
         if [ -n "$bootstrap_run_id" ]; then
@@ -1232,9 +1319,10 @@ helm_release_exists() {
 }
 
 require_direct_upgrade_target() {
-    local state owner owner_namespace replicas
+    local state owner owner_namespace replicas upgrade_flag=--direct-upgrade
+    if [ -n "${NEXENT_UPGRADE_DIR:-}" ]; then upgrade_flag="An upgrade"; fi
     if ! helm_release_exists "$APPLICATION_RELEASE_NAME"; then
-        echo "Error: --direct-upgrade requires an existing '$APPLICATION_RELEASE_NAME' Helm release. Use the default deployment for initial setup." >&2
+        echo "Error: $upgrade_flag requires an existing '$APPLICATION_RELEASE_NAME' Helm release. Use the default deployment for initial setup." >&2
         return 1
     fi
 
@@ -1245,7 +1333,7 @@ require_direct_upgrade_target() {
             return 0
         fi
     fi
-    echo "Error: --direct-upgrade requires an active nexent-config Deployment owned by the '$APPLICATION_RELEASE_NAME' Helm release. Use the default deployment to complete bootstrap." >&2
+    echo "Error: $upgrade_flag requires an active nexent-config Deployment owned by the '$APPLICATION_RELEASE_NAME' Helm release. Use the default deployment to complete bootstrap." >&2
     return 1
 }
 
@@ -1620,9 +1708,18 @@ apply() {
         deployment_csv_contains "$DEPLOYMENT_COMPONENTS" "application"; then
         validate_official_skills_source || exit 1
     fi
-    persist_deploy_options
-
     reject_legacy_single_release || exit 1
+    if [ -n "${NEXENT_UPGRADE_DIR:-}" ]; then
+        if ! release_scope_includes_nexent || ! deployment_csv_contains "$DEPLOYMENT_COMPONENTS" application; then
+            deployment_error "Upgrading an existing deployment requires the application component and release."
+            exit 1
+        fi
+        require_direct_upgrade_target || exit 1
+        require_previous_deployment_jobs_stopped || exit 1
+        upgrade_backup k8s || exit 1
+    else
+        persist_deploy_options
+    fi
 
     if [ "$RELEASE_SCOPE" = "infrastructure" ] && [ "${DEPLOYMENT_REFRESH_ES_KEY:-false}" = "true" ]; then
         echo "Error: --refresh-es-key requires --release-scope all or --release-scope nexent."
@@ -1663,10 +1760,10 @@ apply() {
         echo "Checking for stale PersistentVolumes..."
     fi
     local stale_pvs=""
-    if [ "$PERSISTENCE_MODE" = "local" ] && release_scope_includes_infrastructure; then
+    if [ -z "${NEXENT_UPGRADE_DIR:-}" ] && [ "$PERSISTENCE_MODE" = "local" ] && release_scope_includes_infrastructure; then
         stale_pvs="nexent-elasticsearch-pv nexent-postgresql-pv nexent-redis-pv nexent-minio-pv"
     fi
-    if [ "$PERSISTENCE_MODE" = "local" ] && release_scope_includes_nexent; then
+    if [ -z "${NEXENT_UPGRADE_DIR:-}" ] && [ "$PERSISTENCE_MODE" = "local" ] && release_scope_includes_nexent; then
         stale_pvs="$stale_pvs nexent-workspace-pv nexent-skills-pv nexent-project-config-pv"
         if deployment_csv_contains "$DEPLOYMENT_COMPONENTS" "application"; then
             stale_pvs="$stale_pvs nexent-ssh-keys-pv"
@@ -1680,7 +1777,9 @@ apply() {
         fi
     done
 
-    ensure_namespace
+    if [ -z "${NEXENT_UPGRADE_DIR:-}" ]; then
+        ensure_namespace
+    fi
 
     # Step 5: Install or upgrade infrastructure and wait for all four dependencies.
     if release_scope_includes_infrastructure; then
@@ -1769,14 +1868,16 @@ apply() {
         SSH_PASSWORD="${SSH_PASSWORD:-nexent@2025}"
     fi
 
-    # Complete historical import before replacing source Secrets or starting application SQL.
-    if deployment_csv_contains "$DEPLOYMENT_COMPONENTS" application; then
+    # Run ordered SQL with historical credentials before replacing source Secrets.
+    if [ -z "${NEXENT_UPGRADE_DIR:-}" ] && deployment_csv_contains "$DEPLOYMENT_COMPONENTS" application; then
         deployment_log "Checking for historical accounts to migrate..."
         deployment_run_logged deployment_upgrade_local_accounts kubernetes "$NAMESPACE" || exit 1
     fi
 
     render_runtime_secret_values
-    recreate_legacy_nexent_secret_for_helm_management
+    if [ -z "${NEXENT_UPGRADE_DIR:-}" ]; then
+        recreate_legacy_nexent_secret_for_helm_management
+    fi
 
     # Step 8: Deploy the application release using the selected upgrade flow.
     if [ "$DEPLOYMENT_LANGUAGE" = "zh" ]; then
@@ -1806,6 +1907,9 @@ apply() {
         fi
     fi
 
+    if [ -n "${NEXENT_UPGRADE_DIR:-}" ]; then
+        upgrade_verify k8s || exit 1
+    fi
     # Save deployment options and prepare local helper images.
     persist_deploy_options
     pull_mcp_image
@@ -1843,6 +1947,7 @@ print_usage() {
         echo "  --deployment-version VER   兼容旧部署版本：speed 或 full"
         echo "  --persistence-mode MODE    dynamic（默认）、local 或 existing"
         echo "  --runtime-replicas COUNT   设置 Runtime 固定副本数"
+        echo "  --sandbox-network-policy-verified  仅在目标集群通过网络隔离验证后使用，本次部署有效"
         echo "  --direct-upgrade           直接更新现有应用，跳过全局缩零和系统初始化 Job"
         echo "  --storage-class NAME       用于 PV/PVC 绑定的 StorageClass（别名：--storageclass、--storage-class-name、--sc）"
         echo "  --local-path PATH          本地 PV 基础路径"
@@ -1879,6 +1984,7 @@ print_usage() {
     echo "  --deployment-version VER   Legacy deployment version: speed or full"
     echo "  --persistence-mode MODE    dynamic (default), local, or existing"
     echo "  --runtime-replicas COUNT   Set the fixed Runtime replica count"
+    echo "  --sandbox-network-policy-verified  Confirm isolation probes passed on this cluster for this deployment"
     echo "  --direct-upgrade           Upgrade an existing application without scaling to zero or running bootstrap"
     echo "  --storage-class NAME       StorageClass for PV/PVC binding (aliases: --storageclass, --storage-class-name, --sc)"
     echo "  --local-path PATH          Base path for local PVs"

@@ -11,7 +11,6 @@ import {
   Button,
   ConfigProvider,
   Form,
-  Input,
   Skeleton,
 } from "antd";
 
@@ -21,16 +20,11 @@ import typography from "@/ext_components/aidp/shared/styles/aidpKnowledgeTypogra
 import { getAidpErrorMessage } from "@/ext_components/aidp/shared/utils/aidpErrorUtils";
 import { AIDP_ONTOLOGY_MANAGER_ROLES } from "@/ext_components/aidp/shared/utils/aidpOntologyRoles";
 import {
-  ONTOLOGY_DESCRIPTION_MAX_BYTES,
-  ONTOLOGY_NAME_MAX_BYTES,
-  ONTOLOGY_NAME_MAX_CHARS,
-  byteCountText,
   validateOntologyDescription,
   validateOntologyName,
 } from "@/ext_components/aidp/shared/utils/aidpOntologyValidation";
 import aidpOntologyService from "@/ext_components/aidp/shared/services/aidpOntologyService";
 import drawerStyles from "@/ext_components/aidp/shared/styles/AidpOntologyDrawer.module.css";
-import AidpOntologyFieldLabel from "@/ext_components/aidp/shared/components/AidpOntologyFieldLabel";
 import AidpOntologyDomainFields from "@/ext_components/aidp/pages/ontology/components/common/AidpOntologyDomainFields";
 import styles from "./AidpOntologyCreatePage.module.css";
 
@@ -38,7 +32,6 @@ interface CreateFormValues {
   name: string;
   description?: string;
 }
-
 
 const AidpOntologyCreatePage: React.FC = () => {
   const { t } = useTranslation();
@@ -150,18 +143,18 @@ const AidpOntologyCreatePage: React.FC = () => {
         </header>
         <div className="min-h-0 flex-1 overflow-y-auto px-6 pb-6 pt-4">
           <Form
-              form={form}
-              layout="vertical"
-              requiredMark
-              className={drawerStyles.form}
-            >
-              <AidpOntologyDomainFields
-                nameValue={nameValue}
-                descriptionValue={descriptionValue}
-                descriptionMinRows={4}
-                descriptionMaxRows={8}
-              />
-            </Form>
+            form={form}
+            layout="vertical"
+            requiredMark
+            className={drawerStyles.form}
+          >
+            <AidpOntologyDomainFields
+              nameValue={nameValue}
+              descriptionValue={descriptionValue}
+              descriptionMinRows={4}
+              descriptionMaxRows={8}
+            />
+          </Form>
           {errorMessage && (
             <div className={drawerStyles.error} role="alert">
               {errorMessage}
@@ -175,6 +168,10 @@ const AidpOntologyCreatePage: React.FC = () => {
             <Button
               type="primary"
               loading={saving}
+              disabled={
+                !!validateOntologyName(nameValue, t) ||
+                !!validateOntologyDescription(descriptionValue, t)
+              }
               onClick={() => void handleCreate()}
             >
               {t("aidpKnowledge.ontologyCreateSubmit")}

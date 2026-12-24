@@ -206,7 +206,7 @@ async def update_invitation_endpoint(
         updates = {}
         if request.capacity is not None:
             updates["capacity"] = request.capacity
-        if request.expiry_date is not None:
+        if "expiry_date" in request.model_fields_set:
             updates["expiry_date"] = request.expiry_date
         if request.group_ids is not None:
             updates["group_ids"] = request.group_ids

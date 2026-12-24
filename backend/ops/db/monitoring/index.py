@@ -141,9 +141,27 @@ class PointInTime:
             after = hits[-1]["sort"]
 
 
+    def aggregate(self, query: dict, aggregations: dict, timeout: str) -> dict:
+        response = self.client.search(
+            pit={"id": self.id, "keep_alive": "2m"}, query=query, aggregations=aggregations,
+            size=0, track_total_hits=False, allow_partial_search_results=False, timeout=timeout,
+        )
+        self.id = response.get("pit_id", self.id)
+        if response["timed_out"] or response["_shards"]["failed"]:
+            raise RuntimeError("Incomplete monitoring aggregation")
+        return response["aggregations"]
+
+
 @contextmanager
-def snapshot(es: Elasticsearch, indexes: str):
-    response = es.open_point_in_time(index=indexes, keep_alive="2m")
+def snapshot(es: Elasticsearch, indexes: str, *, missing_ok=False):
+    options = {"ignore_unavailable": True, "allow_partial_search_results": False} if missing_ok else {}
+    try:
+        response = es.open_point_in_time(index=indexes, keep_alive="2m", **options)
+    except NotFoundError as error:
+        if not missing_ok or error.body.get("error", {}).get("type") != "index_not_found_exception":
+            raise
+        yield None
+        return
     if response.get("_shards", {}).get("failed"):
         es.close_point_in_time(id=response["id"])
         raise RuntimeError("Incomplete monitoring point in time")

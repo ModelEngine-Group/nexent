@@ -24,7 +24,7 @@ import { useUserList } from "@/hooks/user/useUserList";
 import GroupTreeSelect from "@/components/group/GroupTreeSelect";
 import { groupNameRules, trimGroupName } from "@/hooks/group/groupNameRules";
 import { getRoleColor } from "@/lib/auth";
-import { roleLabelKey } from "@/lib/roles";
+import { localizedRoleLabel } from "@/lib/roles";
 import {
   createGroup,
   type CreateGroupRequest,
@@ -205,7 +205,7 @@ export default function GroupCreateDrawer({
           <div className="flex flex-wrap gap-1">
             {(record.roles ?? [role]).map((value) => (
               <Tag key={value} color={getRoleColor(value)}>
-                {t(roleLabelKey(value))}
+                {localizedRoleLabel(value, record.role_names, t)}
               </Tag>
             ))}
           </div>

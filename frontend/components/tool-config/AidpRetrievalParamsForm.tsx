@@ -369,6 +369,7 @@ export function AidpRetrievalParamsForm({
     "full_text_score_threshold",
     "graph_score_threshold",
     "graph_reranking_enable",
+    "with_logic_chain",
   ].some((key) => Boolean(errors[key]));
 
   const changeTopK = (value: number) => {
@@ -745,6 +746,17 @@ export function AidpRetrievalParamsForm({
                       : t("aidpRetrieval.graphRerankNote.off")}
                   </p>
                 }
+              />
+            </div>
+            <div className={styles.graphSort}>
+              <SwitchControl
+                label={t("aidpRetrieval.fields.with_logic_chain")}
+                helpKey="with_logic_chain"
+                checked={Boolean(c.with_logic_chain)}
+                disabled={disabled}
+                stateText={switchState(Boolean(c.with_logic_chain))}
+                error={errorText("with_logic_chain")}
+                onChange={(checked) => onChange({ with_logic_chain: checked })}
               />
             </div>
           </section>

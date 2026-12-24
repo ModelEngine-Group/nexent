@@ -13,7 +13,8 @@ from typing import Any, Dict, List, Optional
 
 from management.db.skill import repository as skill_db
 from management.db.configuration.tenant import create_tenant_with_default_group, get_single_config_info, insert_config, update_config_by_tenant_config_id, get_all_tenant_ids, delete_config_by_tenant_config_id, get_all_configs_by_tenant_id
-from management.db.identity.user_tenant import get_users_by_tenant_id, soft_delete_users_by_tenant_id
+from management.db.identity.user_tenant import soft_delete_users_by_tenant_id
+from management.db.identity.user_tenant import get_users_by_tenant_id
 from management.db.identity.group import query_groups_by_tenant, remove_group
 from management.services.model.commands import deactivate_tenant_models
 from management.services.knowledge_base.deprovision import execute_cleanup, prepare_tenant_cleanup
@@ -37,6 +38,7 @@ from contracts.errors.exceptions import (
 )
 from agentos.errors import RuntimeServiceTimeoutError, RuntimeServiceUnavailableError
 from contracts.access.roles import has_any_role
+from permission.authorization.roles import is_super_admin, is_tenant_admin
 from management.db.agent.repository import (
     delete_agent_by_id,
     delete_agent_relationship,
@@ -58,10 +60,7 @@ from management.db.identity.invitation import (
     query_invitations_by_tenant,
     remove_invitation,
 )
-from management.db.identity.user_tenant import (
-    get_users_by_tenant_id,
-    soft_delete_users_by_tenant_id,
-)
+from management.db.identity.user_tenant import get_users_by_tenant_id, soft_delete_users_by_tenant_id
 from management.db.mcp.remote import (
     delete_mcp_record_by_name_and_url,
     get_mcp_records_by_tenant,
@@ -132,7 +131,7 @@ def get_tenant_info_for_user(
     """Get tenant information after enforcing tenant-scoped access."""
     role = requester_role
 
-    if not has_any_role(role, {'SU'}) and tenant_id != requester_tenant_id:
+    if not is_super_admin(role) and tenant_id != requester_tenant_id:
         raise ForbiddenError("Not authorized to access this tenant")
     return get_tenant_info(tenant_id)
 
@@ -228,7 +227,7 @@ def get_tenants_paginated_for_user(
 ) -> Dict[str, Any]:
     """List tenants for platform administrators only."""
     role = requester_role
-    if not has_any_role(role, {'SU'}):
+    if not is_super_admin(role):
         raise ForbiddenError("Only super administrators can list tenants")
     return get_tenants_paginated(page=page, page_size=page_size)
 
@@ -408,7 +407,7 @@ def update_tenant_info_for_user(
 
     Super administrators may update any tenant; tenant administrators may
     only update their own tenant. All other roles are rejected, including
-    malformed role values (has_any_role fails closed).
+    malformed role values (role helpers fail closed).
 
     Args:
         tenant_id (str): Target tenant ID
@@ -425,12 +424,12 @@ def update_tenant_info_for_user(
         NotFoundException: When the tenant identity row does not exist
         ValidationError: When tenant name is invalid or update fails
     """
-    is_super_admin = has_any_role(requester_role, SU_ROLES)
+    super_admin = is_super_admin(requester_role)
     is_own_tenant_admin = (
-        has_any_role(requester_role, TENANT_ADMIN_ROLES)
+        is_tenant_admin(requester_role)
         and tenant_id == requester_tenant_id
     )
-    if not (is_super_admin or is_own_tenant_admin):
+    if not (super_admin or is_own_tenant_admin):
         raise ForbiddenError("Not authorized to update this tenant")
 
     return update_tenant_info(tenant_id=tenant_id, tenant_name=tenant_name, updated_by=updated_by)

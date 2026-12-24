@@ -26,7 +26,7 @@ def assert_source_cleanup(root, temporary, build_worker_image):
     try:
         build_worker_image(root, image, run_id)
         docker("run", "-d", "--name", target, "--label", "codex.test=" + run_id,
-               "-e", "POSTGRES_PASSWORD=" + password, "postgres:15-alpine")
+               "--tmpfs", "/var/lib/postgresql/data", "-e", "POSTGRES_PASSWORD=" + password, "postgres:15-alpine")
         deadline = time.monotonic() + 30
         while subprocess.run(["docker", "exec", target, "pg_isready", "-h", "127.0.0.1", "-U", "postgres"], capture_output=True, check=False).returncode:
             assert time.monotonic() < deadline, "Target database did not start"
@@ -38,9 +38,9 @@ def assert_source_cleanup(root, temporary, build_worker_image):
                "-v", volume + ":/var/lib/postgresql/data", "postgres:15-alpine")
         for kind in ["auth", "kong"]:
             docker("run", "-d", "--name", names[kind], "--label", "codex.test=" + run_id,
-                   "--entrypoint", "sh", "postgres:15-alpine", "-c", "sleep 300")
+                   "--tmpfs", "/var/lib/postgresql/data", "--entrypoint", "sh", "postgres:15-alpine", "-c", "sleep 300")
         docker("run", "-d", "--name", unrelated, "--label", "codex.test=" + run_id,
-               "--entrypoint", "sh", "postgres:15-alpine", "-c", "sleep 300")
+               "--tmpfs", "/var/lib/postgresql/data", "--entrypoint", "sh", "postgres:15-alpine", "-c", "sleep 300")
         port = json.loads(docker("inspect", "--format", '{{json .NetworkSettings.Ports}}', names["db"]))["5432/tcp"][0]["HostPort"]
         deadline = time.monotonic() + 30
         while True:

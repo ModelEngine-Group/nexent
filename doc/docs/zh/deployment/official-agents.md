@@ -241,9 +241,6 @@ Kubernetes 环境使用相同的资源来源和 Profile 选择方式，并增加
 
 ```bash
 bash deploy/deploy-official-agents.sh \
-  --source local \
-  --path /opt/agentshub/official-agents \
-  --profiles general \
   --kubernetes \
   --namespace nexent
 ```
@@ -252,7 +249,8 @@ bash deploy/deploy-official-agents.sh \
 
 - 当前 `kubectl` context 指向目标集群；
 - `nexent-config` 对应的部署已就绪；
-- 官方资源目录能够写入 Nexent 使用的工作目录或 PVC；
+- 本机和 Config Pod 均可执行 `tar`，当前账号有 `kubectl exec` 权限；
+- Config Pod 能写入工作区 PVC 的 `/mnt/nexent/official-agents/` 目录；
 - `--namespace` 与 Nexent 实际命名空间一致。
 
 ## 十、部署完成后的用户安装

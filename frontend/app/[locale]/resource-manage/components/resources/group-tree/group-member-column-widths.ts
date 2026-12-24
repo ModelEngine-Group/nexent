@@ -10,6 +10,7 @@
  */
 
 export const MEMBER_COLUMN_KEYS = [
+  "display_name",
   "username",
   "cas_username",
   "role",
@@ -22,13 +23,15 @@ export type MemberColumnWidths = Record<MemberColumnKey, number>;
 
 /** Fallback widths used until the table container has been measured. */
 export const DEFAULT_MEMBER_COLUMN_WIDTHS: MemberColumnWidths = {
-  username: 320,
+  display_name: 180,
+  username: 240,
   cas_username: 120,
-  role: 160,
-  groups: 240,
+  role: 140,
+  groups: 200,
 };
 
 export const MIN_MEMBER_COLUMN_WIDTHS: MemberColumnWidths = {
+  display_name: 100,
   username: 160,
   cas_username: 80,
   role: 80,
@@ -42,37 +45,41 @@ export const ACTIONS_COLUMN_WIDTH = 72;
 export const SELECTION_COLUMN_WIDTH = 32;
 
 /**
- * Shares of the measured available width. The email column has no share: it
- * absorbs whatever the others leave, so the long email values get the most
- * room while the tag columns stay compact on wide screens.
+ * Shares of the measured available width, mirroring the user table's
+ * proportions: the email gets a share like every other column instead of
+ * absorbing all the leftover space, so it never dwarfs its neighbours.
+ * Shares sum to 1; the CAS share is folded in only while it is visible.
  */
-const COLUMN_SHARES: Record<Exclude<MemberColumnKey, "username">, number> = {
-  cas_username: 0.1,
+const COLUMN_SHARES: Record<MemberColumnKey, number> = {
+  display_name: 0.22,
+  username: 0.29,
+  cas_username: 0.09,
   role: 0.16,
-  groups: 0.22,
+  groups: 0.24,
 };
 
 /**
  * Initial widths for a measured container. The CAS share is computed even
- * while the column is hidden so a sensible value is ready when it appears.
+ * while the column is hidden so a sensible value is ready when it appears;
+ * without it the visible shares are renormalised to fill the container.
  */
 export function deriveMemberColumnWidths(
   availableWidth: number,
   showCasName: boolean
 ): MemberColumnWidths {
   const widths = { ...DEFAULT_MEMBER_COLUMN_WIDTHS };
-  for (const key of ["cas_username", "role", "groups"] as const) {
+  // Renormalise over the visible shares so the columns always fill the
+  // container exactly, regardless of which columns are shown.
+  const visibleShare = MEMBER_COLUMN_KEYS.reduce(
+    (sum, key) => (key === "cas_username" && !showCasName ? sum : sum + COLUMN_SHARES[key]),
+    0
+  );
+  for (const key of MEMBER_COLUMN_KEYS) {
     widths[key] = Math.max(
       MIN_MEMBER_COLUMN_WIDTHS[key],
-      Math.round(availableWidth * COLUMN_SHARES[key])
+      Math.round((availableWidth * COLUMN_SHARES[key]) / visibleShare)
     );
   }
-  const others =
-    (showCasName ? widths.cas_username : 0) + widths.role + widths.groups;
-  widths.username = Math.max(
-    MIN_MEMBER_COLUMN_WIDTHS.username,
-    availableWidth - others
-  );
   return widths;
 }
 

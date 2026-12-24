@@ -4,7 +4,7 @@ from collections import defaultdict
 from math import isfinite
 from typing import Any
 
-from contracts.constants.constants import CAN_EDIT_ALL_USER_ROLES
+from permission.authorization.rbac import has_permission
 from contracts.errors.codes import ErrorCode
 from contracts.errors.exceptions import AppException
 from contracts.evaluation.requests import EvalPassStatus
@@ -194,7 +194,7 @@ def delete_agent_evaluation_run_impl(
         agent_evaluation_id=agent_evaluation_id, tenant_id=tenant_id
     )
     is_creator = run.get("created_by") == user_id
-    if not is_creator and not has_any_role(_resolve_user_role(user_id), CAN_EDIT_ALL_USER_ROLES):
+    if not is_creator and not has_permission(_resolve_user_role(user_id), "evaluation:full_scope"):
         raise AppException(ErrorCode.AGENT_EVALUATION_ONLY_CREATOR_CAN_DELETE)
 
     evaluator_config_raw = run.get("evaluator_config")

@@ -1,3 +1,4 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 from __future__ import annotations
 
 import os
@@ -5,6 +6,8 @@ import uuid
 
 import pytest
 
+from shared.asset_registry import mark_asset_state
+from shared.asset_cleanup import confirm_index_deletion
 from shared.http import assert_status, client
 from shared.factories.ownership import register_owned_http
 from shared.factories.tags import register_tag_definition
@@ -34,7 +37,7 @@ async def test_delete_index_cascades_cleanup_knowledge_base_tag_assignments(
     definition_id = None
     value_id = None
     kb_created = False
-    kb_deleted = False
+    delete_requested = False
 
     try:
         async with client('config', token=token) as api:
@@ -99,8 +102,12 @@ async def test_delete_index_cascades_cleanup_knowledge_base_tag_assignments(
 
         async with client('config', token=token) as api:
             delete = await api.delete(f'/indices/{kb_name}')
-            assert_status(delete, (200, 204))
-            kb_deleted = True
+            delete_requested = delete.status_code in (200, 202, 204)
+            if delete.status_code == 202:
+                await confirm_index_deletion(api, f'/indices/{kb_name}', delete)
+            else:
+                assert_status(delete, (200, 204))
+            mark_asset_state("owned_knowledge_bases", kb_name, "DELETED")
 
             after = await api.get(
                 f'/tag-libraries/assignments/knowledge_base/{kb_name}'
@@ -113,7 +120,7 @@ async def test_delete_index_cascades_cleanup_knowledge_base_tag_assignments(
 
     finally:
         async with client('config', token=token) as api:
-            if kb_created and not kb_deleted:
+            if kb_created and not delete_requested:
                 try:
                     await api.delete(f'/indices/{kb_name}')
                 except Exception:

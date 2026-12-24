@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
 set -euo pipefail
 
@@ -60,13 +61,19 @@ mkdir -p \
   "$TEST_DIR/bin" \
   "$TEST_DIR/workspace/deploy/k8s" \
   "$TEST_DIR/remote/nexent-postgresql" \
-  "$TEST_DIR/remote/nexent-workspace/nested"
+  "$TEST_DIR/remote/custom-skills/nested"
+mkdir -p "$TEST_DIR/workspace/deploy/common" "$TEST_DIR/remote/nexent-postgresql/global" "$TEST_DIR/remote/custom-project"
+cp "$SCRIPT_DIR/../common/postgresql-backup.sh" "$TEST_DIR/workspace/deploy/common/"
+for f in PG_VERSION global/pg_control backup_label backup_manifest; do
+  printf 'pg\n' > "$TEST_DIR/remote/nexent-postgresql/$f"
+done
+printf 'original\n' > "$TEST_DIR/remote/custom-project/settings"
 cp "$BACKUP_SCRIPT" "$TEST_DIR/workspace/deploy/k8s/backup.sh"
 printf 'postgres-data\n' > "$TEST_DIR/remote/nexent-postgresql/data.txt"
-printf 'workspace-data\n' > "$TEST_DIR/remote/nexent-workspace/workspace.txt"
-printf 'nested-data\n' > "$TEST_DIR/remote/nexent-workspace/nested/file with space.txt"
-printf 'hidden-data\n' > "$TEST_DIR/remote/nexent-workspace/.hidden"
-ln -s workspace.txt "$TEST_DIR/remote/nexent-workspace/workspace-link"
+printf 'workspace-data\n' > "$TEST_DIR/remote/custom-skills/workspace.txt"
+printf 'nested-data\n' > "$TEST_DIR/remote/custom-skills/nested/file with space.txt"
+printf 'hidden-data\n' > "$TEST_DIR/remote/custom-skills/.hidden"
+ln -s workspace.txt "$TEST_DIR/remote/custom-skills/workspace-link"
 
 REAL_TAR="$(command -v tar)"
 
@@ -82,8 +89,9 @@ remote_pvc_for_path() {
     /var/lib/postgresql/data*|database-0:/var/lib/postgresql/data/*)
       printf 'nexent-postgresql\n'
       ;;
-    /mnt/nexent*|runtime-0:/mnt/nexent/*)
-      printf 'nexent-workspace\n'
+    /mnt/nexent-data/project-config*|web-0:/mnt/nexent-data/project-config/*) echo custom-project ;;
+    /mnt/nexent-data/skills*|config-0:/mnt/nexent-data/skills/*)
+      printf 'custom-skills\n'
       ;;
     *)
       return 1
@@ -101,21 +109,16 @@ case "${1:-}" in
         [ "${FAKE_NAMESPACE_MISSING:-0}" != "1" ]
         ;;
       pvc)
-        if [ "${FAKE_NO_PVCS:-0}" = "1" ]; then
-          exit 0
-        fi
-        if [ "${FAKE_UNBOUND:-0}" = "1" ]; then
-          printf 'nexent-postgresql\tPending\n'
-        else
-          printf 'nexent-postgresql\tBound\n'
-        fi
-        printf 'nexent-workspace\tBound\n'
-        if [ "${FAKE_EXTRA_UNMOUNTED:-0}" = "1" ]; then
-          printf 'nexent-orphan\tBound\n'
-        fi
+        case "$3" in
+          nexent-postgresql) if [ "${FAKE_UNBOUND:-0}" = 1 ]; then echo Pending; else echo Bound; fi ;;
+          custom-skills|custom-project) echo Bound ;;
+          *) exit 23 ;;
+        esac
         ;;
       pods)
-        printf 'database-0\nruntime-0\n'
+        [[ "$*" == *'app in (nexent-postgresql,nexent-config,nexent-web)'* ]] || exit 25
+        printf 'database-0\tnexent-postgresql\nconfig-0\tnexent-config\n'
+        if [ "${FAKE_MISSING_PROJECT:-0}" = 0 ]; then printf 'web-0\tnexent-web\n'; fi
         ;;
       pod)
         pod="${3:-}"
@@ -123,7 +126,8 @@ case "${1:-}" in
           *'.spec.volumes'*)
             case "$pod" in
               database-0) printf 'database-data\tnexent-postgresql\n' ;;
-              runtime-0) printf 'workspace-data\tnexent-workspace\n' ;;
+              config-0) printf 'workspace-data\tcustom-skills\nlogs\tnexent-logs\ntrajectory\tnexent-trajectory\n' ;;
+              web-0) printf 'project\tcustom-project\n' ;;
               *) exit 1 ;;
             esac
             ;;
@@ -132,11 +136,12 @@ case "${1:-}" in
               database-0)
                 printf 'postgresql\tdatabase-data|/var/lib/postgresql/data||;\n'
                 ;;
-              runtime-0)
+              web-0) printf 'nexent-web\tproject|/mnt/nexent-data/project-config||;\n' ;;
+              config-0)
                 if [ "${FAKE_SUBPATH_ONLY:-0}" = "1" ]; then
-                  printf 'nexent-runtime\tworkspace-data|/mnt/nexent|tenant-a|;\n'
+                  printf 'nexent-config\tworkspace-data|/mnt/nexent-data/skills|tenant-a|;\n'
                 else
-                  printf 'nexent-runtime\tworkspace-data|/mnt/nexent||;\n'
+                  printf 'nexent-config\tworkspace-data|/mnt/nexent-data/skills||;logs|/mnt/nexent-data/logs||;trajectory|/mnt/nexent-data/trajectory||;\n'
                 fi
                 ;;
               *) exit 1 ;;
@@ -153,13 +158,18 @@ case "${1:-}" in
     esac
     ;;
   exec)
+    if [[ "$*" == *pg_basebackup* ]]; then
+      [ "${FAKE_PG_FAIL:-0}" != 1 ] || exit 23
+      exec "$REAL_TAR" -C "$FAKE_REMOTE_ROOT/nexent-postgresql" -cf - .
+    fi
     if [[ " $* " == *" du "* ]]; then
       if [[ " $* " == *" --apparent-size "* ]] && [ "${FAKE_APPARENT_SIZE_UNSUPPORTED:-0}" = "1" ]; then
         exit 1
       fi
       case "${!#}" in
         /var/lib/postgresql/data) printf '%s\t%s\n' "${FAKE_DATABASE_SIZE_KIB:-8}" "${!#}" ;;
-        /mnt/nexent) printf '%s\t%s\n' "${FAKE_WORKSPACE_SIZE_KIB:-6}" "${!#}" ;;
+        /mnt/nexent-data/project-config) printf '2\t%s\n' "${!#}" ;;
+        /mnt/nexent-data/skills) printf '%s\t%s\n' "${FAKE_WORKSPACE_SIZE_KIB:-6}" "${!#}" ;;
         *) exit 1 ;;
       esac
       exit 0
@@ -210,7 +220,8 @@ case "${1:-}" in
       pvc="$(remote_pvc_for_path "$source_file")"
       case "$pvc" in
         nexent-postgresql) relative_file="${source_file#/var/lib/postgresql/data/}" ;;
-        nexent-workspace) relative_file="${source_file#/mnt/nexent/}" ;;
+        custom-project) relative_file="${source_file#/mnt/nexent-data/project-config/}" ;;
+        custom-skills) relative_file="${source_file#/mnt/nexent-data/skills/}" ;;
         *) exit 1 ;;
       esac
       exec /bin/cat "$FAKE_REMOTE_ROOT/$pvc/$relative_file"
@@ -259,10 +270,14 @@ assert_contains "$HELP_OUTPUT" "--backup-dir PATH" "help should document the bac
 assert_contains "$HELP_OUTPUT" "--namespace NAME" "help should document the namespace"
 assert_not_contains "$HELP_OUTPUT" "confirm" "help should not expose an interactive confirmation"
 
-if bash "$TEST_DIR/workspace/deploy/k8s/backup.sh" > "$TEST_DIR/missing.out" 2>&1; then
-  fail "missing --backup-dir should fail"
+if bash "$TEST_DIR/workspace/deploy/k8s/backup.sh" --backup-dir > "$TEST_DIR/missing.out" 2>&1; then
+  fail "an explicit --backup-dir must include a path"
 fi
-assert_contains "$(cat "$TEST_DIR/missing.out")" "--backup-dir is required" "missing argument should be explicit"
+assert_contains "$(cat "$TEST_DIR/missing.out")" "--backup-dir requires a path" "missing path should be explicit"
+
+HOME="$TEST_DIR/default-home" bash "$TEST_DIR/workspace/deploy/k8s/backup.sh" > "$TEST_DIR/default.out" 2>&1
+assert_file_exists "$TEST_DIR/default-home/nexent-backups/"k8s-*/nexent-postgresql/data.txt "default backup should retain data"
+: > "$FAKE_KUBECTL_LOG"
 
 if bash "$TEST_DIR/workspace/deploy/k8s/backup.sh" --unknown \
   > "$TEST_DIR/unknown.out" 2>&1; then
@@ -290,14 +305,14 @@ assert_contains "$(cat "$TEST_DIR/unbound.out")" "PVC is not Bound: nexent-postg
 assert_no_copy_calls "$FAKE_KUBECTL_LOG" "an unbound PVC must fail before copying"
 
 : > "$FAKE_KUBECTL_LOG"
-if FAKE_EXTRA_UNMOUNTED=1 bash "$TEST_DIR/workspace/deploy/k8s/backup.sh" \
+if FAKE_MISSING_PROJECT=1 bash "$TEST_DIR/workspace/deploy/k8s/backup.sh" \
   --backup-dir "$TEST_DIR/unmounted" \
   > "$TEST_DIR/unmounted.out" 2>&1; then
   fail "an unmounted PVC should fail"
 fi
 assert_contains \
   "$(cat "$TEST_DIR/unmounted.out")" \
-  "No running container fully mounts PVC: nexent-orphan" \
+  "Missing required Nexent PVC mount: /mnt/nexent-data/project-config" \
   "unmounted error should name the PVC"
 assert_no_copy_calls "$FAKE_KUBECTL_LOG" "an unmounted PVC must fail before copying"
 
@@ -309,7 +324,7 @@ if FAKE_SUBPATH_ONLY=1 bash "$TEST_DIR/workspace/deploy/k8s/backup.sh" \
 fi
 assert_contains \
   "$(cat "$TEST_DIR/subpath.out")" \
-  "No running container fully mounts PVC: nexent-workspace" \
+  "No running container fully mounts PVC: custom-skills" \
   "subPath-only error should name the PVC"
 assert_no_copy_calls "$FAKE_KUBECTL_LOG" "a subPath-only PVC must fail before copying"
 
@@ -322,14 +337,14 @@ if FAKE_DATABASE_SIZE_KIB=100 FAKE_WORKSPACE_SIZE_KIB=40 FAKE_AVAILABLE_SIZE_KIB
 fi
 INSUFFICIENT_OUTPUT="$(cat "$TEST_DIR/insufficient.out")"
 assert_contains "$INSUFFICIENT_OUTPUT" "Uncompressed PVC data size" "total source size should be logged"
-assert_contains "$INSUFFICIENT_OUTPUT" "140 KiB required" "space check should include every PVC"
+assert_contains "$INSUFFICIENT_OUTPUT" "142 KiB required" "space check should include only selected PVCs"
 assert_contains "$INSUFFICIENT_OUTPUT" "[ERROR] Insufficient space" "space failure should be explicit"
 assert_no_copy_calls "$FAKE_KUBECTL_LOG" "space failure must occur before copying"
 
 : > "$FAKE_KUBECTL_LOG"
-mkdir -p "$TEST_DIR/success"
+mkdir -p "$TEST_DIR/success/config"
 SUCCESS_OUTPUT="$(
-  NEXENT_BACKUP_TIMESTAMP=20260915-080000 \
+  NEXENT_UPGRADE_DIR="$TEST_DIR/success" NEXENT_BACKUP_TIMESTAMP=20260915-080000 \
   bash "$TEST_DIR/workspace/deploy/k8s/backup.sh" \
     --backup-dir "$TEST_DIR/success" --namespace nexent 2>&1
 )"
@@ -339,11 +354,16 @@ assert_file_exists \
   "$SUCCESS_DIR/nexent-postgresql/data.txt" \
   "PostgreSQL files should be stored under the actual PVC name"
 assert_file_exists \
-  "$SUCCESS_DIR/nexent-workspace/workspace.txt" \
+  "$SUCCESS_DIR/custom-skills/workspace.txt" \
   "workspace files should be stored under the actual PVC name"
+assert_file_exists "$SUCCESS_DIR/custom-project/settings" "the old Web mount should be retained"
+assert_contains "$(cat "$TEST_DIR/success/config/backup-paths.tsv")" $'custom-skills\t/mnt/nexent-data/skills' "actual PVC and role should be recorded"
+assert_path_not_exists "$SUCCESS_DIR/nexent-trajectory" "trajectory must remain in place"
+assert_not_contains "$(cat "$FAKE_KUBECTL_LOG")" "get pvc nexent-logs" "excluded claims must not be inspected"
+assert_contains "$(cat "$FAKE_KUBECTL_LOG")" "pg_basebackup" "PostgreSQL must use its online physical backup"
 assert_path_not_exists "$SUCCESS_DIR/data" "a generic data wrapper should not be created"
 assert_contains "$SUCCESS_OUTPUT" "PVC nexent-postgresql" "PostgreSQL source should be logged"
-assert_contains "$SUCCESS_OUTPUT" "PVC nexent-workspace" "workspace source should be logged"
+assert_contains "$SUCCESS_OUTPUT" "PVC custom-skills" "workspace source should be logged"
 assert_contains "$SUCCESS_OUTPUT" "[PASS] Pre-upgrade space check passed." "space success should precede copying"
 assert_contains "$SUCCESS_OUTPUT" "[WARN] Stop user actions" "business-write warning should be visible"
 assert_not_contains "$SUCCESS_OUTPUT" "Have all business writes stopped" "backup should not prompt for input"
@@ -358,16 +378,16 @@ fi
 : > "$FAKE_KUBECTL_LOG"
 mkdir -p "$TEST_DIR/fallback"
 FALLBACK_OUTPUT="$(
-  NEXENT_BACKUP_TIMESTAMP=20260915-080001 FAKE_CP_FAIL_PVC=nexent-workspace \
+  NEXENT_BACKUP_TIMESTAMP=20260915-080001 FAKE_CP_FAIL_PVC=custom-skills \
   bash "$TEST_DIR/workspace/deploy/k8s/backup.sh" \
     --backup-dir "$TEST_DIR/fallback" 2>&1
 )"
 FALLBACK_DIR="$TEST_DIR/fallback/k8s-20260915-080001"
 assert_file_exists \
-  "$FALLBACK_DIR/nexent-workspace/workspace.txt" \
+  "$FALLBACK_DIR/custom-skills/workspace.txt" \
   "tar fallback should stream and extract workspace files"
-assert_contains "$FALLBACK_OUTPUT" "kubectl cp failed for PVC nexent-workspace" "fallback should be reported"
-assert_contains "$(cat "$FAKE_KUBECTL_LOG")" "tar -C /mnt/nexent -cf - ." "fallback should stream tar from the container"
+assert_contains "$FALLBACK_OUTPUT" "kubectl cp failed for PVC custom-skills" "fallback should be reported"
+assert_contains "$(cat "$FAKE_KUBECTL_LOG")" "tar -C /mnt/nexent-data/skills -cf - ." "fallback should stream tar from the container"
 if find "$FALLBACK_DIR" -type f \( -name '*.tar' -o -name '*.gz' -o -name '*.zip' \) | grep -q .; then
   fail "tar fallback should not retain an archive"
 fi
@@ -376,7 +396,7 @@ fi
 mkdir -p "$TEST_DIR/no-tar-fallback"
 NO_TAR_OUTPUT="$(
   NEXENT_BACKUP_TIMESTAMP=20260915-080005 \
-  FAKE_CP_FAIL_PVC=nexent-workspace \
+  FAKE_CP_FAIL_PVC=custom-skills \
   FAKE_TAR_MISSING=1 \
   FAKE_TAR_FAIL=1 \
   bash "$TEST_DIR/workspace/deploy/k8s/backup.sh" \
@@ -384,31 +404,35 @@ NO_TAR_OUTPUT="$(
 )"
 NO_TAR_DIR="$TEST_DIR/no-tar-fallback/k8s-20260915-080005"
 assert_file_exists \
-  "$NO_TAR_DIR/nexent-workspace/workspace.txt" \
+  "$NO_TAR_DIR/custom-skills/workspace.txt" \
   "a container without tar should fall back to per-file streaming"
 assert_file_exists \
-  "$NO_TAR_DIR/nexent-workspace/nested/file with space.txt" \
+  "$NO_TAR_DIR/custom-skills/nested/file with space.txt" \
   "per-file streaming should preserve nested paths containing spaces"
 assert_file_exists \
-  "$NO_TAR_DIR/nexent-workspace/.hidden" \
+  "$NO_TAR_DIR/custom-skills/.hidden" \
   "per-file streaming should preserve hidden files"
-[ -L "$NO_TAR_DIR/nexent-workspace/workspace-link" ] \
+[ -L "$NO_TAR_DIR/custom-skills/workspace-link" ] \
   || fail "per-file streaming should preserve symbolic links"
-[ "$(readlink "$NO_TAR_DIR/nexent-workspace/workspace-link")" = "workspace.txt" ] \
+[ "$(readlink "$NO_TAR_DIR/custom-skills/workspace-link")" = "workspace.txt" ] \
   || fail "per-file streaming should preserve symbolic-link targets"
 assert_contains \
   "$NO_TAR_OUTPUT" \
-  "tar is unavailable for PVC nexent-workspace" \
+  "tar is unavailable for PVC custom-skills" \
   "the no-tar fallback should be reported"
 assert_contains \
   "$(cat "$FAKE_KUBECTL_LOG")" \
-  "cat /mnt/nexent/workspace.txt" \
+  "cat /mnt/nexent-data/skills/workspace.txt" \
   "the no-tar fallback should stream regular files with kubectl exec"
 if find "$NO_TAR_DIR" -type f \( -name '*.tar' -o -name '*.gz' -o -name '*.zip' \) | grep -q .; then
   fail "per-file fallback should not retain an archive"
 fi
 
 : > "$FAKE_KUBECTL_LOG"
+if FAKE_PG_FAIL=1 bash "$TEST_DIR/workspace/deploy/k8s/backup.sh" --backup-dir "$TEST_DIR/pg-failure" > "$TEST_DIR/pg.out" 2>&1; then
+  fail "a PostgreSQL backup failure must stop the backup"
+fi
+assert_contains "$(cat "$TEST_DIR/pg.out")" "PostgreSQL physical backup failed" "no fallback to live data copying"
 mkdir -p "$TEST_DIR/copy-failure"
 if NEXENT_BACKUP_TIMESTAMP=20260915-080002 \
   FAKE_CP_FAIL=1 FAKE_TAR_FAIL=1 FAKE_PORTABLE_FAIL=1 \
@@ -418,7 +442,7 @@ if NEXENT_BACKUP_TIMESTAMP=20260915-080002 \
   fail "cp and tar failure should fail the backup"
 fi
 COPY_FAILURE_OUTPUT="$(cat "$TEST_DIR/copy-failure.out")"
-assert_contains "$COPY_FAILURE_OUTPUT" "Failed to copy PVC: nexent-postgresql" "copy error should name the PVC"
+assert_contains "$COPY_FAILURE_OUTPUT" "Failed to copy PVC: custom-skills" "copy error should name the PVC"
 assert_contains "$COPY_FAILURE_OUTPUT" "Backup is incomplete" "failure should identify the partial backup"
 assert_path_not_exists \
   "$TEST_DIR/copy-failure/k8s-20260915-080002" \
@@ -464,10 +488,10 @@ assert_contains \
   "English guide should use the Kubernetes backup script"
 assert_contains "$ZH_CONTENT" "备份前必须停止业务写入" "Chinese guide should require stopping business writes"
 assert_contains "$EN_CONTENT" "Business writes must stop" "English guide should require stopping business writes"
-assert_contains "$ZH_CONTENT" "指定 namespace 中的全部 PVC" "Chinese guide should describe the complete PVC scope"
-assert_contains "$EN_CONTENT" "every PVC in the specified namespace" "English guide should describe the complete PVC scope"
-assert_contains "$ZH_CONTENT" "MinIO 等精简镜像不包含" "Chinese guide should document the no-tar fallback"
-assert_contains "$EN_CONTENT" "minimal image such as MinIO" "English guide should document the no-tar fallback"
+assert_contains "$ZH_CONTENT" "实际挂载" "Chinese guide should describe the selected PVC scope"
+assert_contains "$EN_CONTENT" "mounted" "English guide should describe the selected PVC scope"
+assert_contains "$ZH_CONTENT" "不包含 tar" "Chinese guide should document the no-tar fallback"
+assert_contains "$EN_CONTENT" "without tar" "English guide should document the no-tar fallback"
 assert_not_contains "$ZH_CONTENT" "copy_from_app" "Chinese guide should not retain manual component copy commands"
 assert_not_contains "$EN_CONTENT" "copy_from_app" "English guide should not retain manual component copy commands"
 assert_contains "$ZH_CONTENT" "kubectl get pods -n nexent -o wide" "Chinese guide should check Pod status"

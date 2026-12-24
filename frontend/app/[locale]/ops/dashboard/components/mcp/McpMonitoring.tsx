@@ -2,6 +2,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { Alert } from "antd";
 import { Activity, Layers, Puzzle } from "lucide-react";
+import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import {
   getMcpMonitoringSummary,
@@ -17,6 +18,7 @@ import { McpMonitoringDetails } from "./McpMonitoringDetails";
 import { McpMonitoringRankings } from "./McpMonitoringRankings";
 
 export function McpMonitoring({
+  additionalMetrics,
   scope,
   queryKey,
   registeredServices,
@@ -25,6 +27,7 @@ export function McpMonitoring({
   scopeLoading,
   hasRange,
 }: {
+  additionalMetrics?: ReactNode;
   scope: "all" | "service" | "tool";
   queryKey: McpMonitoringQueryKey;
   registeredServices: { count: number | null; loading: boolean };
@@ -67,6 +70,7 @@ export function McpMonitoring({
     loading ? t("common.loading") : value === null ? "—" : number.format(value);
   return (
     <UnavailableMonitoring
+      additionalMetrics={additionalMetrics}
       summaryLabel={t("ops.monitoring.mcp.summary")}
       summaryBusy={
         summaryLoading || summary.isFetching || registeredServices.loading

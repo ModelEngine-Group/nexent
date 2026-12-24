@@ -39,7 +39,8 @@ from management.services.configuration.user.memory import (
     set_dreaming_switch,
     set_external_provider_top_k,
 )
-from management.services.memory.access import tenant_memory_settings, update_tenant_memory
+from management.services.memory.access import set_tenant_memory_switch, tenant_memory_settings
+from permission.authorization.rbac import has_permission
 from management.services.memory.dreaming.preferences import configure_dreaming
 from management.services.memory.records import (
     get_tenant_embedding_status,
@@ -78,8 +79,12 @@ def update_tenant_memory_switch(
     authorization: Optional[str] = Header(None),
 ):
     user_id, tenant_id, roles = get_current_user_context(authorization)
-    if not update_tenant_memory(user_id, tenant_id, roles, request.enabled):
-        raise HTTPException(status_code=HTTPStatus.FORBIDDEN, detail="Tenant memory settings require the ADMIN role")
+    if not has_permission(roles, "mem.tenant:edit"):
+        raise HTTPException(
+            status_code=HTTPStatus.FORBIDDEN,
+            detail="Tenant memory settings require the mem.tenant:edit permission",
+        )
+    set_tenant_memory_switch(tenant_id, request.enabled, user_id)
     return {"enabled": request.enabled, "can_edit": True}
 
 

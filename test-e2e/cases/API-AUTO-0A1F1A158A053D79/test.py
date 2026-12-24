@@ -1,3 +1,4 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 '''D2 契约测试：USER 角色知识库隐私边界。
 
 验证 USER 创建知识库被强制为 PRIVATE 且清空 group_ids；USER 仅能管理
@@ -10,6 +11,7 @@ import uuid
 import pytest
 
 from d3.assets import model_id
+from shared.asset_cleanup import confirm_index_deletion
 from shared.http import assert_status, client
 from shared.factories.ownership import register_owned_http
 from shared.asset_registry import mark_asset_state
@@ -124,7 +126,10 @@ async def test_user_kb_privacy_forced_and_restricted(tenant_a_user, tenant_a_adm
             try:
                 async with client('config', token=token) as api:
                     cleanup = await api.delete(f'/indices/{index_name}')
-                assert_status(cleanup, (200, 404))
+                    if cleanup.status_code == 202:
+                        await confirm_index_deletion(api, f'/indices/{index_name}', cleanup)
+                    else:
+                        assert_status(cleanup, (200, 404))
                 mark_asset_state('owned_indices', str(index_name), 'DELETED')
             except Exception:
                 pass

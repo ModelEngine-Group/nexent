@@ -88,6 +88,9 @@ def test_real_count_retry_sequence_runs_once_during_cooldown(mocker, monkeypatch
     clock, permissions = isolated_catalog
     request = httpx.Request("POST", "https://aidp.example/KnowledgeBases/0/Count")
     client = MagicMock()
+    client.get.return_value = httpx.Response(
+        200, json={"value": []}, request=httpx.Request("GET", "https://aidp.example/KnowledgeBases")
+    )
     client.post.side_effect = [
         httpx.Response(503, request=request), httpx.Response(503, request=request),
         httpx.Response(503, request=request), httpx.Response(200, json={"count": 0}, request=request),
@@ -110,4 +113,4 @@ def test_real_count_retry_sequence_runs_once_during_cooldown(mocker, monkeypatch
     assert resolve().remote_ids == set()
     assert client.post.call_count == 4
     assert permissions.call_count == 2
-    client.get.assert_not_called()
+    assert client.get.call_count == 2

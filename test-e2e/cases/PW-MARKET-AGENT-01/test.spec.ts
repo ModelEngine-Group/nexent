@@ -20,6 +20,7 @@ journey("PW-MARKET-AGENT-01", async (context) => {
   let consumerAgentId = 0;
   let consumerAgentIdsBefore = new Set<number>();
   let reviewId = "";
+  let listingVisible = false;
   let adminContext: Awaited<ReturnType<typeof loginIsolated>>["context"] | undefined;
   let consumerContext: Awaited<ReturnType<typeof loginIsolated>>["context"] | undefined;
   contract.deferCleanup(async () => {
@@ -60,11 +61,11 @@ const card = page.getByRole("button", { name, exact: true }).locator(".."); awai
         await expect(active).toHaveText(valueLabel); await selector.press("Enter"); await page.keyboard.press("Escape"); await tagsDialog.getByRole("button",{name:/保\s*存/}).click(); await expect(tagsDialog).toBeHidden(); const submitted=page.waitForResponse((r)=>r.request().method()==="POST"&&/\/api\/reviews$/.test(new URL(r.url()).pathname)); await dialog.getByRole("button", { name: "提交申请", exact: true }).click(); const response=await submitted; if(!response.ok()) throw new Error("Agent listing application failed"); const review=await response.json(); reviewId=String(review?.review_id||review?.data?.review_id||""); return `author applied published version ${versionName} from the agent management card menu with explicit tag through POST /api/reviews`; },
       async () => { const card = page.getByRole("button", { name, exact: true }).locator(".."); await card.getByRole("button", { name: "更多操作", exact: true }).click(); await page.getByRole("menuitem", { name: "审核中心", exact: true }).click({ timeout: 120_000 }); if (reviewId) await expect(page).toHaveURL(new RegExp(`review_id=${reviewId}`)); const detail=page.locator('[role="dialog"]:visible').filter({ hasText: name }); await expect(detail).toBeVisible({ timeout: 120_000 }); await expect(detail).toContainText("待审核"); return "author confirmed the application entered pending review from the review detail the card menu links to"; },
       async () => { const admin = await loginIsolated(page, setting("NEXENT_TEST_MARKET_ADMIN", "tenant_a_admin")); adminContext=admin.context; await admin.page.goto(appPath("/resource-space?tab=review"),{waitUntil:"domcontentloaded"}); const row=admin.page.locator(".resource-review-table tbody tr").filter({ hasText: name }); await expect(row).toBeVisible({ timeout: 120_000 }); const decided=admin.page.waitForResponse((r)=>r.request().method()==="POST"&&/\/api\/reviews\/[^/]+\/decision$/.test(new URL(r.url()).pathname)); await row.getByRole("button",{name:"通过",exact:true}).click(); const confirm=admin.page.locator('[role="dialog"]:visible').filter({ hasText: "确定通过审核" }); await expect(confirm).toBeVisible(); await confirm.getByRole("button",{name:"确定",exact:true}).click(); const decisionResponse=await decided; if(!decisionResponse.ok()) throw new Error(`Agent approval returned ${decisionResponse.status()}`); await expect(confirm).toBeHidden(); return "tenant administrator approved from the unified review center and the decision POST completed"; },
-      async () => { const consumer=await loginIsolated(page, "tenant_a_admin"); consumerContext=consumer.context; const before=await consumer.page.request.get("/api/agent/list"); expect(before.ok()).toBe(true); consumerAgentIdsBefore=new Set((await before.json()).map((row:any)=>Number(row.agent_id))); await consumer.page.goto(appPath("/resource-space?tab=agent"),{waitUntil:"domcontentloaded"}); await consumer.page.getByPlaceholder("搜索 Agent 名称、描述或标签",{exact:true}).fill(name); await expect(consumer.page.getByRole("heading",{name,exact:true})).toBeVisible({timeout:120_000}); return "same-tenant consumer with Repository access found the approved Agent and captured its pre-copy Agent IDs"; },
+      async () => { const consumer=await loginIsolated(page, "tenant_a_admin"); consumerContext=consumer.context; const before=await consumer.page.request.get("/api/agent/list"); expect(before.ok()).toBe(true); consumerAgentIdsBefore=new Set((await before.json()).map((row:any)=>Number(row.agent_id))); await consumer.page.goto(appPath("/resource-space?tab=agent"),{waitUntil:"domcontentloaded"}); await consumer.page.getByPlaceholder("搜索 Agent 名称、描述或标签",{exact:true}).fill(name); await expect(consumer.page.getByRole("heading",{name,exact:true})).toBeVisible({timeout:120_000}); listingVisible = true; return "same-tenant consumer with Repository access found the approved Agent and captured its pre-copy Agent IDs"; },
       async () => {
         const p=consumerContext!.pages()[0];
         const card=p.getByRole("heading",{name,exact:true}).locator("xpath=ancestor::div[contains(concat(' ', normalize-space(@class), ' '), ' group ')][1]");
-        await card.getByRole("button",{name:/^复制$/}).click();
+        await card.getByRole("button", { name: "从模板创建", exact: true }).click();
         const copy=p.locator('[role="dialog"]:visible').filter({hasText:name});
         await expect(copy).toBeVisible();
         const imported=p.waitForResponse((r)=>r.request().method()==="POST"&&/\/api\/repository\/agent\/\d+\/import$/.test(new URL(r.url()).pathname));
@@ -113,8 +114,16 @@ const card = page.getByRole("button", { name, exact: true }).locator(".."); awai
     ],
     assertions: [
       async () => { expect(adminContext).toBeTruthy(); return "Review action used the admin identity"; },
-      async () => "approval made the listing discoverable in the repository tab of the unified resource repository",
+      async () => {
+        expect(listingVisible).toBe(true);
+        return "The consumer found the approved listing.";
+      },
       async () => { expect(consumerAgentId).toBeGreaterThan(0); expect(consumerAgentId).not.toBe(agentId); const p=consumerContext!.pages()[0]; const listed=await p.request.get("/api/agent/list"); expect(listed.ok()).toBe(true); const rows=await listed.json(); expect(rows.some((row:any)=>Number(row.agent_id)===consumerAgentId)).toBe(false); return "the captured copy belonged to the consumer context and its ID disappeared from the authoritative Agent list after cleanup"; },
+      async () => {
+        await expect(page.getByRole("heading", { name, exact: true })).toHaveCount(0);
+        await expect(page.getByPlaceholder("搜索 Agent 名称、描述或标签", { exact: true })).toHaveValue(name);
+        return "The repository search no longer shows the author's listing after takedown.";
+      },
     ],
   });
 });

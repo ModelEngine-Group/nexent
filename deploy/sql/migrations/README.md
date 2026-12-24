@@ -24,9 +24,13 @@ Cascading re-apply:
   tripped until the end of the deployment. A subsequent deployment with no
   changed files starts with a clean cascade flag.
 - Deployment bootstrap runs `deploy/sql/init.sql` before the version migrations.
-  Config startup checks the recorded checksums for the init file and all version
-  migrations under the migration lock. When they are current, Config skips the
-  entire SQL plan. Otherwise it runs init and the applicable version migrations.
+  For legacy Supabase upgrades the Management worker runs this plan and imports
+  accounts at sections 001 through 010 of the v2.9.0 bundle. Earlier migrations
+  still have access to the original membership fields. The execution copy
+  preserves the order and the ledger uses the original bundle checksum.
+  Workbench bootstrap checks the init and version checksums under the migration
+  lock. When they are current it skips the SQL plan. Otherwise it runs init
+  and the applicable version migrations. Config and Runtime wait for completion.
   The init file does not participate in the cascade. Keep its statements idempotent.
 
 Keep migration SQL idempotent because changing an existing file causes it to run
@@ -87,4 +91,8 @@ take a long time on large merges. Use a new versioned file (for example
 
 The unified Agent prompt migrations are included in `v2.8.0_merged_migrations.sql` in this order: Agent section consolidation, frozen marketplace JSON consolidation, and physical `duty_prompt` to `prompt` rename. Each section is included once, with no separate migration files. The historical `v2.7.0_merged_migrations.sql` remains unchanged.
 
-Before running application SQL against a historical authentication database, follow the [account migration runbook](../tools/supabase_to_postgres/README.md). It owns the Python-before-SQL cutover sequence and troubleshooting.
+For a legacy Supabase database, use the deployment wrapper described in the
+[account migration runbook](../tools/supabase_to_postgres/README.md). It prepares
+the source before running application SQL and imports credentials during the
+v2.9.0 migration. Running the account sections separately on v2.4.0 would drop
+the membership email column before the v2.5.0 index uses it.

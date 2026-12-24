@@ -18,6 +18,11 @@ from .model_profile_helpers import stub_resolved_model_catalog
 from .test_agentos_raw_preparation import ACTOR
 
 
+@pytest.fixture(autouse=True)
+def _prepared_evaluation_config_snapshot(prepared_evaluation_config_snapshot):
+    return prepared_evaluation_config_snapshot
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("debug", [True, False], ids=["debug", "new-conversation"])
 @pytest.mark.parametrize("settings", [None, {}, {"temperature": 0.3, "top_p": 0.7}, {"temperature": None}],

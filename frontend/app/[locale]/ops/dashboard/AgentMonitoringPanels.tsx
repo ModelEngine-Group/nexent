@@ -6,7 +6,7 @@ import {
   ChartNoAxesColumnIncreasing,
   CircleCheck,
 } from "lucide-react";
-import { useId, useState } from "react";
+import { useId, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import {
   Area,
@@ -201,6 +201,7 @@ function AgentTrend({
 }
 
 export function AgentMonitoringPanels({
+  additionalMetrics,
   data,
   tenantLabel,
   inventory,
@@ -208,6 +209,7 @@ export function AgentMonitoringPanels({
   scopeLoading,
   hasRange,
 }: {
+  additionalMetrics?: ReactNode;
   data: ReturnType<typeof useAgentMonitoring>;
   tenantLabel: (id: string) => string;
   inventory: { count: number | null; loading: boolean; failed: boolean };
@@ -326,6 +328,7 @@ export function AgentMonitoringPanels({
       <h2 className={styles.metricsTitle} id={titleId}>
         {t("ops.monitoring.agent.metrics")}
       </h2>
+      {additionalMetrics}
       <div className={styles.charts}>
         <AgentTrend
           trends={data.trends}

@@ -307,11 +307,15 @@ def test_modify_invitation_success(monkeypatch, mock_session):
 
     result = modify_invitation(
         invitation_id=123,
-        updates={"status": "DISABLE", "capacity": 10},
+        updates={"status": "DISABLE", "capacity": 10, "expiry_date": None},
         updated_by="test_user"
     )
 
     assert result is True
+    mock_update.assert_called_once_with(
+        {"status": "DISABLE", "capacity": 10, "expiry_date": None, "updated_by": "test_user"},
+        synchronize_session=False,
+    )
 
 
 def test_remove_invitation_success(monkeypatch, mock_session):

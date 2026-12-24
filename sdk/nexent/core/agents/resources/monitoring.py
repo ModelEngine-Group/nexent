@@ -66,6 +66,8 @@ def _wrap_tool_with_monitoring(tool_obj: Any, agent_name: str, observer=None, *,
 
         local = local_capture_enabled(monitoring_manager)
         tool_input = _build_tool_input(target, args, kwargs, getattr(tool_obj, "inputs", None))
+        if tool_name == "run_sandbox_command":
+            tool_input = {k: v for k, v in tool_input.items() if k in {"command", "args", "mode"}}
         if is_retriever_tool and (retriever_only or not local):
             attributes = {}
             if local:

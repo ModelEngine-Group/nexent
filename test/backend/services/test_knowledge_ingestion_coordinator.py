@@ -346,7 +346,10 @@ async def test_total_deadline_cancels_stalled_model_lookup_without_admission(set
             context=OperationContext("deadline", monotonic() + LOOKUP_TIMEOUT_SECONDS)
         )
     s.client.get_model.assert_awaited_once()
-    assert stalled_model_lookup.is_set()
+    # Cancellation propagates through the event loop; on a loaded CI runner the
+    # stalled coroutine's finally may run a tick after admit() raises, so wait
+    # for the cleanup signal instead of sampling it immediately.
+    await asyncio.wait_for(stalled_model_lookup.wait(), timeout=5)
     assert s.row()["ingestion_request"] is None
 
 

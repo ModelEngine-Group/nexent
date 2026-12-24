@@ -12,6 +12,7 @@ from agentos.protocol import (
     AgentRunReference,
     CompatibilityStop,
     PreparedAgentRun,
+    PreparedTokenOrigin,
     PreparedConversationIngress,
     PreparedConversationScope,
 )
@@ -296,6 +297,7 @@ def _compile_turn(payload, request, reference, actor, *, conversation, boundary,
     scope = PreparedConversationScope(
         **reference.model_dump(), automation_proposal_only=True if confirmation or request.entrypoint == "automation" else None,
         historical_context=history, runtime_metadata=metadata, runtime_metadata_version=metadata_version,
+        token_origin=PreparedTokenOrigin(source="api_key" if northbound else "interactive"),
         workbench_config_version=old_workbench_version + int(workbench_changed) if workbench is not None else None,
     )
     user_query = strip_current_time_prefix(request.query) if request.retry_user_message_id is not None else request.query
@@ -303,7 +305,10 @@ def _compile_turn(payload, request, reference, actor, *, conversation, boundary,
         format_annotations_for_llm(user_query, request.annotations), now.tzinfo if now else None,
         language=payload.language, now=now,
     )
-    resolved_input = build_evaluation_input(query, request.minio_files, input_history, user, tenant)
+    try:
+        resolved_input = build_evaluation_input(query, request.minio_files, input_history, user, tenant)
+    except PermissionError as exc:
+        raise HTTPException(403, detail={"code": "AGENTOS_ATTACHMENT_FORBIDDEN"}) from exc
     if query != request.query:
         resolved_input = resolved_input.model_copy(update={"user_query": user_query})
     options = {
@@ -323,6 +328,18 @@ def _compile_turn(payload, request, reference, actor, *, conversation, boundary,
         snapshot = compile_workbench_snapshot(
             workbench, scope, resolved_input, actor, plan=plan, deny_unavailable_knowledge=False, **options,
         )
+    if resolved_input.attachment_refs:
+        from runtime.agentos import shell_files, shell_session
+
+        if shell_session.grant_for(snapshot, actor):
+            from infrastructure.object_storage.client import minio_client
+
+            try:
+                shell_files.plan_inputs(
+                    snapshot, actor, minio_client, creating=request.conversation_id is None, preflight=True,
+                )
+            except PermissionError as exc:
+                raise HTTPException(403, detail={"code": "AGENTOS_ATTACHMENT_FORBIDDEN"}) from exc
     catalog = prepare_runtime_monitoring_catalog(tenant)
     if catalog is not None:
         snapshot = snapshot.model_copy(update={"monitoring_mcp_servers": catalog})

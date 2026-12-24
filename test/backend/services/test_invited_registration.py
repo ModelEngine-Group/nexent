@@ -46,6 +46,19 @@ def transaction(mocker):
     return invite, session, events
 
 
+def test_deleted_invitation_role_does_not_consume_invitation(transaction):
+    invite, session, events = transaction
+    invite.roles = ["USER", "R10001"]
+    session.scalar.return_value = 0
+    session.scalars.return_value = []
+    with pytest.raises(IncorrectInviteCodeException, match="role is no longer available"):
+        registration.register_invited_account("new@example.test", "encoded", "SHARED")
+    registration.create_account.assert_not_called()
+    session.add.assert_not_called()
+    assert events == ["begin", "rollback"]
+    assert invite.status == "IN_USE"
+
+
 def test_registering_final_member_marks_invitation_exhausted(transaction):
     invite, session, events = transaction
     session.scalar.side_effect = [0, 1]

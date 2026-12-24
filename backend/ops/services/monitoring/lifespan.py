@@ -13,6 +13,7 @@ from contracts.constants.environment import (
 from web.server.monitoring.producer import start_worker
 from infrastructure.rdb.monitoring_store import monitoring_engine
 from ops.services.monitoring.agent import AGENT_MONITORING
+from ops.services.monitoring.compaction import COMPACTION_MONITORING
 from ops.services.monitoring.mcp_tool import MCP_TOOL_MONITORING
 from ops.services.monitoring.model import MODEL_MONITORING, SKILL_MONITORING
 from ops.db.monitoring.index import install_templates
@@ -26,6 +27,7 @@ MONITORING_KINDS = {
     "mcp_tool": MCP_TOOL_MONITORING,
     "agent": AGENT_MONITORING,
     "skill": SKILL_MONITORING,
+    "compaction": COMPACTION_MONITORING,
 }
 
 

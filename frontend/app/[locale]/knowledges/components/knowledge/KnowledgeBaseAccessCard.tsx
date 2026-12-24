@@ -58,14 +58,14 @@ export default function KnowledgeBaseAccessCard({
   const canEditKnowledgeBase =
     Boolean(onChange) &&
     knowledgeBase.permission !== "READ_ONLY" &&
-    can("kb:update");
-  const canEdit = canEditKnowledgeBase && can("kb.groups:update");
+    can("kb:edit");
+  const canEdit = canEditKnowledgeBase && can("kb:edit");
   const canEditSourceCopy =
     canEditKnowledgeBase &&
     (!knowledgeBase.source ||
       knowledgeBase.source === "nexent" ||
       knowledgeBase.source === "elasticsearch");
-  const canViewGroups = can("group:read");
+  const canViewGroups = can("group:view");
   const savedPermission = knowledgeBase.ingroup_permission || "READ_ONLY";
   const savedGroups = knowledgeBase.group_ids ?? [];
   const pendingAccess =

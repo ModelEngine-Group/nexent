@@ -23,6 +23,11 @@ import {
   Steps,
 } from "antd";
 
+import {
+  validKbName,
+  validKbDescription,
+  validTopK,
+} from "@/ext_components/aidp/shared/utils/aidpKnowledgeValidation";
 import type { AidpGraphConfig } from "@/ext_components/aidp/shared/types/management";
 import { useDeployment } from "@/components/providers/deploymentProvider";
 import { ApiError } from "@/services/api";
@@ -129,6 +134,14 @@ const AidpCreateKbPage: React.FC = () => {
     groupsLoading,
     groupsError,
   } = useAidpGroupOptions();
+  const name = Form.useWatch("name", form);
+  const description = Form.useWatch("description", form);
+  const topK = Form.useWatch("topk", form);
+  const invalidInputs =
+    step === 0 &&
+    (!validKbName(name) ||
+      !validKbDescription(description, true) ||
+      !validTopK(topK));
   const ingroupPermission = Form.useWatch("ingroup_permission", form);
 
   const modelsQuery = useAidpModels();
@@ -485,7 +498,10 @@ const AidpCreateKbPage: React.FC = () => {
             </Button>
           )}
           {step < 1 && (
-            <Button disabled={loading} onClick={() => void goNext()}>
+            <Button
+              disabled={loading || invalidInputs}
+              onClick={() => void goNext()}
+            >
               {t("aidpKnowledge.createNext")}
             </Button>
           )}
@@ -493,6 +509,7 @@ const AidpCreateKbPage: React.FC = () => {
             type="primary"
             loading={loading}
             disabled={
+              invalidInputs ||
               modelsQuery.isPending ||
               modelsQuery.isError ||
               (modelsQuery.isSuccess && embeddingModelOptions.length === 0) ||

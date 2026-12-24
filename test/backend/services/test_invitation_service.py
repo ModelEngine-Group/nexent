@@ -856,3 +856,52 @@ def test_get_invitations_list_asset_owner_tenant_admin_forbidden(
             page_size=10,
             user_id="admin_user",
         )
+
+
+@patch('management.services.identity.invitations.role_names_for', return_value={})
+@patch('management.services.identity.invitations.has_permission')
+@patch('management.services.identity.invitations.get_user_tenant_by_user_id')
+@patch('management.services.identity.invitations.query_invitations_with_pagination')
+def test_admin_invitation_code_masked_for_custom_invite_manager(
+    mock_query, mock_get_user, mock_has_permission, _mock_names
+):
+    """A custom role with tenant.invite:view/edit must not read live ADMIN codes."""
+    mock_get_user.return_value = {
+        "user_id": "custom_manager", "tenant_id": "test_tenant", "user_roles": ["R1"],
+    }
+    mock_has_permission.side_effect = lambda roles, permission, tenant_id=None: permission in {
+        "tenant.invite:view", "tenant.invite:edit",
+    }
+    mock_query.return_value = {"items": [
+        {"invitation_id": 1, "invitation_code": "ADMINCODE", "code_type": "ADMIN_INVITE",
+         "roles": ["ADMIN"], "group_ids": [], "capacity": 5, "expiry_date": None, "status": "IN_USE"},
+        {"invitation_id": 2, "invitation_code": "USERCODE", "code_type": "USER_INVITE",
+         "roles": ["USER"], "group_ids": [], "capacity": 5, "expiry_date": None, "status": "IN_USE"},
+    ], "total": 2, "page": 1, "page_size": 10}
+
+    result = get_invitations_list(tenant_id="test_tenant", page=1, page_size=10, user_id="custom_manager")
+
+    items = {item["invitation_id"]: item for item in result["items"]}
+    assert items[1]["invitation_code"] == ""
+    assert items[2]["invitation_code"] == "USERCODE"
+
+
+@patch('management.services.identity.invitations.role_names_for', return_value={})
+@patch('management.services.identity.invitations.has_permission')
+@patch('management.services.identity.invitations.get_user_tenant_by_user_id')
+@patch('management.services.identity.invitations.query_invitations_with_pagination')
+def test_admin_invitation_code_visible_to_builtin_admin(
+    mock_query, mock_get_user, mock_has_permission, _mock_names
+):
+    mock_get_user.return_value = {
+        "user_id": "admin", "tenant_id": "test_tenant", "user_role": "ADMIN",
+    }
+    mock_has_permission.side_effect = lambda roles, permission, tenant_id=None: True
+    mock_query.return_value = {"items": [
+        {"invitation_id": 1, "invitation_code": "ADMINCODE", "code_type": "ADMIN_INVITE",
+         "roles": ["ADMIN"], "group_ids": [], "capacity": 5, "expiry_date": None, "status": "IN_USE"},
+    ], "total": 1, "page": 1, "page_size": 10}
+
+    result = get_invitations_list(tenant_id="test_tenant", page=1, page_size=10, user_id="admin")
+
+    assert result["items"][0]["invitation_code"] == "ADMINCODE"

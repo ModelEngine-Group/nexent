@@ -9,6 +9,8 @@ import { useTranslation } from "react-i18next";
 import ResizableTableHeader, {
   type ResizableTableHeaderProps,
 } from "@/components/table/ResizableTableHeader";
+import { useTablePageSize } from "@/hooks/useTablePageSize";
+import { PAGE_SIZE_OPTIONS } from "@/lib/pagination";
 import { cn } from "@/lib/utils";
 import type { ConfigItem, ConfigValue } from "../systemConfigData";
 import { formatConfigValue } from "../systemConfigFormat";
@@ -43,6 +45,17 @@ interface ConfigDetailProps {
   item: ConfigItem;
 }
 
+function formatConfigRange(item: ConfigItem, t: (key: string) => string) {
+  if (item.kind === "boolean") return t("systemConfig.booleanRange");
+  if (typeof item.minimum === "number" && typeof item.maximum === "number") {
+    const range = `${item.minimum} – ${item.maximum}`;
+    return item.unit_key ? `${range} ${t(item.unit_key)}` : range;
+  }
+  return item.kind === "integer"
+    ? t("systemConfig.integerRange")
+    : t("systemConfig.numberRange");
+}
+
 function ConfigDetail({ item }: ConfigDetailProps) {
   const { t } = useTranslation("common");
   const kindLabel =
@@ -75,6 +88,11 @@ function ConfigDetail({ item }: ConfigDetailProps) {
       key: "kind",
       term: t("systemConfig.detail.kind"),
       description: kindLabel,
+    },
+    {
+      key: "range",
+      term: t("systemConfig.detail.range"),
+      description: formatConfigRange(item, t),
     },
     {
       key: "effect",
@@ -115,7 +133,7 @@ export function ConfigTable({
 }: ConfigTableProps) {
   const { t } = useTranslation("common");
   const [currentPage, setCurrentPage] = useState(1);
-  const [pageSize, setPageSize] = useState(10);
+  const [pageSize, setPageSize] = useTablePageSize("system-config.parameters");
   const [detailItem, setDetailItem] = useState<ConfigItem | null>(null);
   const [columnWidths, setColumnWidths] = useState(DEFAULT_COLUMN_WIDTHS);
 
@@ -190,7 +208,10 @@ export function ConfigTable({
                   id={`config-input-${item.key}`}
                   size="small"
                   value={typeof value === "number" ? value : null}
-                  min={item.kind === "integer" ? 1 : undefined}
+                  min={
+                    item.minimum ?? (item.kind === "integer" ? 1 : undefined)
+                  }
+                  max={item.maximum ?? undefined}
                   step={item.kind === "integer" ? 1 : 0.1}
                   precision={item.kind === "integer" ? 0 : undefined}
                   controls={false}
@@ -213,7 +234,10 @@ export function ConfigTable({
               {errorKey ? (
                 <span className="inline-flex items-center gap-1 text-[var(--color-error)]">
                   <AlertTriangle className="h-3 w-3" />
-                  {t(errorKey)}
+                  {t(errorKey, {
+                    min: item.minimum,
+                    max: item.maximum,
+                  })}
                 </span>
               ) : modified ? (
                 <span className="text-[var(--color-text-secondary)]">
@@ -232,11 +256,7 @@ export function ConfigTable({
       align: "center",
       render: (_, item) => (
         <span className="text-[12px] text-[var(--color-text-secondary)]">
-          {item.kind === "boolean"
-            ? t("systemConfig.booleanRange")
-            : item.kind === "integer"
-              ? t("systemConfig.integerRange")
-              : t("systemConfig.numberRange")}
+          {formatConfigRange(item, t)}
         </span>
       ),
     },
@@ -246,6 +266,7 @@ export function ConfigTable({
       align: "center",
       render: (_, item) => (
         <Button
+          type="link"
           size="small"
           aria-label={t("systemConfig.detail.openFor", {
             name: t(item.label_key),
@@ -301,7 +322,7 @@ export function ConfigTable({
           pageSize,
           total: items.length,
           showSizeChanger: true,
-          pageSizeOptions: [10, 20, 50],
+          pageSizeOptions: PAGE_SIZE_OPTIONS,
           showTotal: (total) => t("common.pagination.total", { total }),
           onChange: (page, nextPageSize) => {
             if (nextPageSize !== pageSize) {
@@ -347,6 +368,7 @@ export function ConfigTable({
           ) : null
         }
         width={720}
+        mask={{ closable: true }}
         destroyOnHidden
       >
         {detailItem ? <ConfigDetail item={detailItem} /> : null}

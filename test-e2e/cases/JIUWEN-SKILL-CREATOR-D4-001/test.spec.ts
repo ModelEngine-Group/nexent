@@ -8,7 +8,7 @@ import { randomUUID } from "node:crypto";
 
 journey("JIUWEN-SKILL-CREATOR-D4-001", async ({ page, expect, contract }) => {
   const config = readFixtureConfig("NEXENT_REAL_SKILL_CREATOR_CONFIG");
-  const container = config.container || "nexent-config";
+  const container = config.container || "nexent-management";
   const target =
     "/tmp/skill_history_" + randomUUID().replaceAll("-", "").slice(0, 12);
   const privateState = join(contract.caseDir, "private-state.json");

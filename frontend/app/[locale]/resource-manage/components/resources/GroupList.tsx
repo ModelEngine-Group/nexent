@@ -44,7 +44,7 @@ import {
   X,
 } from "lucide-react";
 import { useAuthorizationContext } from "@/components/providers/AuthorizationProvider";
-import { hasRole } from "@/lib/roles";
+import { isTenantAdmin } from "@/lib/roles";
 import { useGroupTree } from "@/hooks/group/useGroupTree";
 import {
   getFullNamePath,
@@ -282,7 +282,7 @@ export default function GroupList({
   const { token } = theme.useToken();
   const { user } = useAuthorizationContext();
   const queryClient = useQueryClient();
-  const canManage = !readOnly && hasRole(user, "ADMIN", "SU");
+  const canManage = !readOnly && isTenantAdmin(user);
 
   const { flat, tree, byId, isLoading, refetch } = useGroupTree(tenantId);
 

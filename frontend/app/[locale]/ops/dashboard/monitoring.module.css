@@ -55,6 +55,10 @@
   margin: 16px 0 12px;
 }
 
+.resourceMetrics {
+  margin-block-end: 4px;
+}
+
 .dateLabel {
   margin: 10px 0;
   color: var(--color-text-secondary);

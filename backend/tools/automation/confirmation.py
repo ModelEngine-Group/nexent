@@ -10,9 +10,9 @@ from contracts.agent.automation import (
     AutomationProposalConfirmRequest, AutomationProposalStatus, AutomationSource, AutomationTaskCreateRequest,
     AutomationTaskStatus, CapabilityResolution, ScheduleTrigger,
 )
-from contracts.constants.environment import AGENT_AUTOMATION_DEFAULT_TIMEOUT_SECONDS
 from contracts.errors.exceptions import AutomationCapabilityNotReadyError, AutomationNotFoundError
 from infrastructure.rdb.workbench_mounts import WORKBENCH_EXECUTION_KEY, workbench_execution_config
+from infrastructure.system_configuration.runtime import get_config_snapshot
 from infrastructure.workbench_credentials import conversation_mount_scope, open_workbench_config, protect_workbench_config
 
 
@@ -43,6 +43,8 @@ async def confirm_proposal(
                 task = await read("automation-confirmation-enrich", enrich_task, existing_task, tenant_id, user_id)
                 await read("automation-confirmation-card", update_card, proposal, task, user_id)
                 return task
+    if proposal and proposal["status"] == AutomationProposalStatus.EXPIRED.value:
+        raise AutomationNotFoundError.expired_proposal()
     if not proposal or proposal["status"] != AutomationProposalStatus.PENDING.value:
         raise AutomationNotFoundError("Automation proposal does not exist or is not pending.")
     expires_at = proposal.get("expires_at")
@@ -54,9 +56,11 @@ async def confirm_proposal(
             user_id,
             AutomationProposalStatus.EXPIRED.value,
         )
-        raise AutomationNotFoundError("Automation proposal has expired.")
+        raise AutomationNotFoundError.expired_proposal()
 
     proposed_task = proposal["proposed_task"]
+    trigger = parse_trigger(proposed_task["schedule_trigger"])
+    trigger.ensure_future_once(clock())
     instruction = request.instruction or proposed_task["instruction"]
     resolution = await resolve_capabilities(
         agent_id=proposal["agent_id"],
@@ -76,7 +80,7 @@ async def confirm_proposal(
         agent_id=proposal["agent_id"],
         instruction=instruction,
         original_instruction=proposed_task.get("original_instruction") or instruction,
-        schedule_trigger=parse_trigger(proposed_task["schedule_trigger"]),
+        schedule_trigger=trigger,
         conversation_id=proposal["conversation_id"],
         agent_version_no=proposed_task.get("agent_version_no"),
         model_id=proposed_task.get("model_id"),
@@ -93,6 +97,9 @@ def build_task_record(
     resolution: CapabilityResolution, bindings: list[dict], next_fire_at: datetime | None,
 ) -> dict:
     trigger = request.schedule_trigger
+    default_timeout = int(
+        get_config_snapshot().get("AGENT_AUTOMATION_DEFAULT_TIMEOUT_SECONDS")
+    )
     runtime_snapshot = {
         **resolution.agent_snapshot,
         "display_name": (
@@ -140,7 +147,7 @@ def build_task_record(
         "next_fire_at": next_fire_at,
         "fire_count": 0,
         "consecutive_failures": 0,
-        "timeout_seconds": request.timeout_seconds or AGENT_AUTOMATION_DEFAULT_TIMEOUT_SECONDS,
+        "timeout_seconds": request.timeout_seconds or default_timeout,
         "overlap_policy": "SKIP",
         "misfire_policy": "SKIP" if trigger.mode.value == "RECURRING" else "RUN_ONCE",
     }

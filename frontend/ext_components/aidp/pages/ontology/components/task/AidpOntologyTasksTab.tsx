@@ -64,19 +64,23 @@ const toTaskRow = (task: AidpOntologyTask): TaskRow => ({
   startTime: formatAidpDateTime(task.start_time),
   endTime: task.end_time ? formatAidpDateTime(task.end_time) : null,
   errorReason:
-    typeof task.error_message === "string"
-      ? task.error_message.trim()
+    typeof task.error_message?.message === "string"
+      ? task.error_message.message.trim()
       : undefined,
 });
 
 const TASK_TYPES = [
-  "kg_chunk_orthogonal",
+  "ontology_import",
+  "ontology_edit",
+  "ontology_delete",
+  "ontology_auto_extract",
+  "metadata_import",
   "metadata_edit",
+  "metadata_delete",
   "metadata_index_create",
   "metadata_unbind",
-  "ontology_auto_extract",
-  "ontology_batch_import",
-  "ontology_import",
+  "kg_chunk_orthogonal",
+  "ontology_chunk_unbind",
   "ontology_tag_clear",
 ];
 
@@ -139,12 +143,15 @@ const AidpOntologyTasksTab: React.FC = () => {
       title: t("aidpKnowledge.ontologyTaskColumnName"),
       dataIndex: "name",
       key: "name",
-      filters: TASK_TYPES.map((value) => ({
-        text: taskNameLabel(value),
-        value,
-      })),
+      filters: [
+        { value: "", text: t("aidpKnowledge.taskAll") },
+        ...TASK_TYPES.map((value) => ({
+          text: taskNameLabel(value),
+          value,
+        })),
+      ],
       filterMultiple: false,
-      filteredValue: taskType ? [taskType] : null,
+      filteredValue: [taskType ?? ""],
       render: taskNameLabel,
     },
     {
@@ -268,7 +275,7 @@ const AidpOntologyTasksTab: React.FC = () => {
           columns={resizableColumns}
           onChange={(_, filters) => {
             const type = filters.name?.[0];
-            setTaskType(typeof type === "string" ? type : undefined);
+            setTaskType(typeof type === "string" && type ? type : undefined);
             setPagination({ page: 1 });
           }}
           dataSource={rows}

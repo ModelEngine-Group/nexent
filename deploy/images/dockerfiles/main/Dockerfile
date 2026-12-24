@@ -172,6 +172,7 @@ RUN --mount=type=bind,from=builder,source=/usr/local/bin/uv,target=/tmp/uv \
     --mount=type=bind,from=sdk-source,source=/opt/sdk,target=/opt/sdk,rw \
     --mount=type=cache,id=nexent-main-uv-${TARGETARCH},target=/root/.cache/uv,sharing=locked \
     /tmp/uv pip install --no-deps --link-mode copy /opt/sdk $(test -n "$MIRROR" && echo "--default-index $MIRROR") && \
+    test -s /opt/backend/.venv/lib/python*/site-packages/nexent/core/nlp/baidu_stopwords.txt && \
     python -c "from nexent.core.model_service.profiles.resolver import load_profile_catalog; load_profile_catalog()"
 COPY --link --from=sdk-source /opt/sdk /opt/sdk
 COPY --link --from=backend-common-files /opt/ /opt/
@@ -192,6 +193,7 @@ COPY deploy/sql/init.sql /opt/nexent/sql/init.sql
 COPY deploy/sql/migrations /opt/nexent/sql/migrations
 COPY deploy/sql/migrations/v2.9.0_merged_migrations.sql /opt/deploy/sql/migrations/v2.9.0_merged_migrations.sql
 COPY deploy/sql/migrations/v2.9.2_001_skill_tool_binding.sql /opt/deploy/sql/migrations/
+COPY deploy/sql/migrations/v2.9.2_003_sandbox_network_allowlist.sql /opt/deploy/sql/migrations/
 
 COPY backend/__init__.py /opt/backend/
 COPY deploy/common/bootstrap /opt/deploy/common/bootstrap
@@ -207,12 +209,19 @@ COPY backend/permission /opt/backend/permission
 
 # Runtime target excludes Management business code.
 FROM backend-common AS runtime
+ARG TARGETARCH
+
+RUN --mount=type=cache,id=nexent-main-apt-cache-${TARGETARCH},target=/var/cache/apt,sharing=locked \
+    --mount=type=cache,id=nexent-main-apt-lists-${TARGETARCH},target=/var/lib/apt/lists,sharing=locked \
+    apt-get update --error-on=any && \
+    DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends squid util-linux
 
 COPY --link --from=runtime-deps /opt/backend/.venv /opt/backend/.venv
 RUN --mount=type=bind,from=builder,source=/usr/local/bin/uv,target=/tmp/uv \
     --mount=type=bind,from=runtime-sdk-source,source=/opt/sdk,target=/opt/sdk,rw \
     --mount=type=cache,id=nexent-main-uv-${TARGETARCH},target=/root/.cache/uv,sharing=locked \
     /tmp/uv pip install --no-deps --link-mode copy /opt/sdk $(test -n "$MIRROR" && echo "--default-index $MIRROR") && \
+    test -s /opt/backend/.venv/lib/python*/site-packages/nexent/core/nlp/baidu_stopwords.txt && \
     python -c "from nexent.core.model_service.profiles.resolver import load_profile_catalog; load_profile_catalog()"
 COPY --link --from=runtime-sdk-source /opt/sdk /opt/sdk
 COPY --link --from=backend-common-files /opt/ /opt/

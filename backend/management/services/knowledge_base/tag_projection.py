@@ -7,6 +7,7 @@ import logging
 from datetime import datetime, timedelta, timezone
 from typing import Any, Protocol
 
+from infrastructure.system_configuration.runtime import get_config_snapshot
 from management.db.tag import projection as document_tag_projection_db
 from management.db.tag.repository import TagManagementDB
 from management.services.tag.resources import (
@@ -379,6 +380,11 @@ def retry_pending_document_projections(
     vdb_core: Any = None,
 ) -> dict[str, Any]:
     outcomes: dict[str, Any] = {"attempted": 0, "synced": 0, "failed": 0, "unsupported": 0}
+    enabled = bool(
+        get_config_snapshot().get("TAG_DOCUMENT_PROJECTION_ENABLED")
+    )
+    if not enabled:
+        return outcomes
     for state in document_tag_projection_db.list_due_projection_states(
         tenant_id=tenant_id, limit=limit
     ):
@@ -390,6 +396,7 @@ def retry_pending_document_projections(
                 state["provider_document_id"],
                 "projection:retry",
                 vdb_core=vdb_core,
+                enabled=enabled,
             )
         except Exception as error:  # noqa: BLE001 - retry loop must never halt the batch
             logger.error("Projection retry failed unexpectedly: %s", error)

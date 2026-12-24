@@ -67,7 +67,7 @@ export function useMonitoringDirectories({
   });
   const groups = useQuery({
     queryKey: [...queryKey, "groups", tenant],
-    enabled: tab !== "overview" && tab !== "model" && Boolean(tenant),
+    enabled: tab !== "model" && Boolean(tenant),
     queryFn: () => listGroups(tenant!),
   });
   const inventory = useQuery({
@@ -120,7 +120,7 @@ export function useMonitoringDirectories({
   const fetching =
     scope.isFetching ||
     tenants.isFetching ||
-    (tab !== "overview" && tab !== "model" && groups.isFetching) ||
+    (tab !== "model" && groups.isFetching) ||
     (tab === "skill" ? skills.isFetching : inventory.isFetching) ||
     mcpCatalog.isFetching;
 

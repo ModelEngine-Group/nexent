@@ -36,7 +36,7 @@ def _check_descriptors():
             raise PermissionError("Shared task has an open file or directory")
 
 
-def confine(root: str, *, callback_port=None, network_enabled=False):
+def confine(root: str, *, callback_port=None, network_enabled=False, restricted=False):
     """Constrain this thread and future children. Never grant the shared mount."""
     abi = launcher.check_identity()
     if abi < 4:
@@ -78,11 +78,13 @@ def confine(root: str, *, callback_port=None, network_enabled=False):
                 launcher._protected(fd)
                 rights[fd] = read | launcher._EXECUTE
         ports = () if callback_port is None else (callback_port,)
-        if network_enabled is True:
-            # Web downloads need DNS and CA roots, never the gateway or arbitrary local ports.
-            ports += (80, 443)
-            for path in ("/etc/resolv.conf", "/etc/hosts", "/etc/nsswitch.conf", "/etc/ssl/certs",
-                         "/etc/debian_version"):
+        if restricted or network_enabled is True:
+            # Restricted kernels use the Runtime proxy for DNS and all HTTP(S).
+            ports += (19091,) if restricted else (80, 443)
+            paths = ("/etc/ssl/certs",)
+            if not restricted:
+                paths += ("/etc/resolv.conf", "/etc/hosts", "/etc/nsswitch.conf", "/etc/debian_version")
+            for path in paths:
                 try:
                     fd = os.open(path, os.O_PATH | os.O_CLOEXEC | os.O_NOFOLLOW)
                 except FileNotFoundError:
