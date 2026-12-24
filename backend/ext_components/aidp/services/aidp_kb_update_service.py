@@ -3,6 +3,7 @@
 """Save local KB permissions before optionally synchronizing changed metadata."""
 
 import logging
+from typing import Sequence
 
 from contracts.errors.exceptions import AppException
 from ext_components.aidp.consts.aidp_exceptions import AidpKbNotFoundError
@@ -17,13 +18,12 @@ logger = logging.getLogger(__name__)
 
 
 def save_kb_settings(
-    *, kb_id: str, tenant_id: str, user_id: str, ingroup_permission: str,
-    group_ids: list[int], metadata: dict, server_url: str, api_key: str,
+    *, kb_id: str, tenant_id: str, user_id: str, grants: Sequence[tuple[int, str]],
+    metadata: dict, server_url: str, api_key: str,
 ) -> dict:
-    """Commit permissions first; metadata contains only explicitly changed fields."""
-    if not perms.update_permission(
-        kb_id=kb_id, tenant_id=tenant_id, ingroup_permission=ingroup_permission,
-        group_ids=group_ids, updated_by=user_id,
+    """Commit grants first; metadata contains only explicitly changed fields."""
+    if not perms.replace_grants(
+        kb_id=kb_id, tenant_id=tenant_id, grants=grants, actor_id=user_id,
     ):
         raise AidpKbNotFoundError(kb_id)
 

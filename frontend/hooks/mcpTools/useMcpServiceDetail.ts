@@ -18,9 +18,14 @@ import {
 } from "@/services/mcpToolsService";
 import { refreshToolListWithToast } from "./useRefreshToolListWithToast";
 import { isHttpUrl, isSameStringArray } from "@/lib/mcpTools";
+import {
+  grantQueryKeys,
+  toGrantPayload,
+} from "@/services/resourceGrantService";
 import { McpHealthStatus, McpTransportType } from "@/const/mcpTools";
 import type { McpServiceItem } from "@/types/mcpTools";
 import type { McpTool } from "@/types/agentConfig";
+import type { GrantDraft } from "@/types/resourceGrant";
 import { MCP_TOOLS_QUERY_KEYS } from "@/const/mcpTools";
 import { MCP_SERVERS_QUERY_KEY } from "@/hooks/mcp/useMcpServerList";
 
@@ -59,9 +64,13 @@ export function useMcpServiceDetail({
   const [saving, setSaving] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [tagSaving, setTagSaving] = useState(false);
+  // The grants confirmed in the editor. ``null`` means they were not changed,
+  // and an update that does not carry them leaves the stored grants as they are.
+  const [grant, setGrant] = useState<GrantDraft | null>(null);
 
   /* eslint-disable react-hooks/set-state-in-effect -- Reset the draft when a different saved service is selected. */
   useEffect(() => {
+    setGrant(null);
     if (selectedService) {
       const newDraft = { ...selectedService };
       setDraft(newDraft);
@@ -94,8 +103,6 @@ export function useMcpServiceDetail({
           authorization_token:
             (currentDraft.authorizationToken ?? "").trim() || undefined,
           custom_headers: currentDraft.customHeaders,
-          group_ids: currentDraft.groupIds ?? undefined,
-          ingroup_permission: currentDraft.ingroupPermission ?? undefined,
         });
         // Update local state
         setDraft((prev) => {
@@ -212,6 +219,7 @@ export function useMcpServiceDetail({
   const hasUnsavedChanges = useMemo(() => {
     if (!draft || !selectedService) return false;
     return (
+      grant !== null ||
       draft.name.trim() !== selectedService.name ||
       draft.description !== selectedService.description ||
       draft.serverUrl.trim() !== selectedService.serverUrl ||
@@ -221,7 +229,7 @@ export function useMcpServiceDetail({
       (draft.version ?? "") !== (selectedService.version ?? "") ||
       (draft.sslVerify ?? true) !== (selectedService.sslVerify ?? true)
     );
-  }, [draft, selectedService]);
+  }, [draft, grant, selectedService]);
 
   const save = useCallback(
     async (draftOverride?: McpServiceItem | null): Promise<boolean> => {
@@ -257,13 +265,16 @@ export function useMcpServiceDetail({
           authorization_token: nextToken || undefined,
           custom_headers: currentDraft.customHeaders,
           config_json: currentDraft.configJson,
-          group_ids: currentDraft.groupIds ?? undefined,
-          ingroup_permission: currentDraft.ingroupPermission ?? undefined,
+          // The stored grants change only when the editor confirmed a new grant.
+          ...(grant ? { grant: toGrantPayload(grant) } : {}),
           shared_fields: currentDraft.sharedFields ?? undefined,
           ssl_verify: currentDraft.sslVerify,
         });
         message.success(t("mcpTools.service.saveSuccess"));
         invalidateServices();
+        queryClient.invalidateQueries({
+          queryKey: grantQueryKeys.resource("mcp", String(currentDraft.mcpId)),
+        });
         return true;
       } catch (error) {
         log.error("[useMcpServiceDetail] Failed to save service", { error });
@@ -279,7 +290,7 @@ export function useMcpServiceDetail({
         setSaving(false);
       }
     },
-    [invalidateServices, message, selectedService, t]
+    [grant, invalidateServices, message, queryClient, selectedService, t]
   );
 
   const remove = useCallback(async () => {
@@ -415,6 +426,8 @@ export function useMcpServiceDetail({
     publish,
     saving,
     save,
+    grant,
+    setGrant,
     deleting,
     remove,
   };

@@ -10,7 +10,6 @@ import {
   Form,
   Input,
   InputNumber,
-  Select,
 } from "antd";
 import { useTranslation } from "react-i18next";
 import {
@@ -24,10 +23,11 @@ import { resolveDeploymentType, toPrettyRegistryJson } from "@/lib/mcpTools";
 import { useMcpFormRules } from "@/hooks/mcpTools/useMcpFormRules";
 import { useMcpServerList } from "@/hooks/mcp/useMcpServerList";
 import { useMcpServiceDetail } from "@/hooks/mcpTools/useMcpServiceDetail";
-import { useGroupList } from "@/hooks/group/useGroupList";
+import { ResourceGrantField } from "@/components/common/resource-grant/ResourceGrantField";
+import ResourceGrantTable from "@/components/common/resource-grant/ResourceGrantTable";
 import { useAuthorizationContext } from "@/components/providers/AuthorizationProvider";
+import { hasRole } from "@/lib/roles";
 import { usePermission } from "@/hooks/permission/usePermission";
-import { Can } from "@/components/permission/Can";
 import ResourcePanelTitle from "@/components/resource/ResourcePanelTitle";
 import panel from "@/components/resource/resource-panel.module.css";
 import { Drawer } from "antd";
@@ -35,7 +35,6 @@ import McpHeaderFields from "./McpHeaderFields";
 import RepositoryMcpIcon from "./shared/RepositoryMcpIcon";
 import McpConfigurationSteps from "./shared/McpConfigurationSteps";
 import McpDeploymentCards from "./shared/McpDeploymentCards";
-import McpGroupSelectionTable from "./shared/McpGroupSelectionTable";
 import McpTagField from "./shared/McpTagField";
 import ResourceTagAssignmentModal from "@/components/tag/ResourceTagAssignmentModal";
 import ResourceTagChips from "@/components/tag/ResourceTagChips";
@@ -88,13 +87,15 @@ export default function McpServiceDetailModal({
   const detail = useMcpServiceDetail({ selectedService, onClose });
   const { user } = useAuthorizationContext();
   const { isReady, can } = usePermission();
-  const canSelectGroups = isReady && can("group:view");
+  const isReadOnly = selectedService?.permission === "READ_ONLY";
+  const canSelectGroups =
+    isReady &&
+    can("group:view") &&
+    (!isReadOnly || hasRole(user, "DEV", "ADMIN", "SU", "ASSET_OWNER"));
   const [step, setStep] = useState(0);
   const showGroupStep = canSelectGroups && step === 1;
   const tenantId = user?.tenantId || null;
-  const { data: groupData, isLoading: loadingGroups } = useGroupList(tenantId);
-  const groups = groupData?.groups || [];
-  const { draft, setDraft } = detail;
+  const { draft } = detail;
 
   useEffect(() => {
     if (!selectedService) return;
@@ -127,7 +128,6 @@ export default function McpServiceDetailModal({
   const isContainer = deploymentType === McpDeploymentType.CONTAINER;
   const isApi = deploymentType === McpDeploymentType.API;
   const isLocalImage = deploymentType === McpDeploymentType.LOCAL_IMAGE;
-  const isReadOnly = selectedService.permission === "READ_ONLY";
   const transport = selectedService.transportType;
   const remoteType =
     transport === McpTransportType.HTTP
@@ -327,7 +327,7 @@ export default function McpServiceDetailModal({
           }
         >
           <div className="flex w-full min-w-0 flex-col gap-4 bg-background">
-            {canSelectGroups && <McpConfigurationSteps current={step} />}
+            {canSelectGroups && !isReadOnly && <McpConfigurationSteps current={step} />}
             <Form
               form={form}
               layout="vertical"
@@ -509,78 +509,24 @@ export default function McpServiceDetailModal({
                   />
                 </McpTagField>
               </div>
-              {canSelectGroups && (
-                <div hidden={!showGroupStep}>
-                  <Can permission="kb:view">
-                    <Form.Item
-                      name="ingroup_permission"
-                      label={t("mcpTools.addModal.groupPermission")}
-                    >
-                      <Select
-                        value={draft.ingroupPermission ?? "READ_ONLY"}
-                        disabled={isReadOnly || isApi}
-                        onChange={(value) => {
-                          setDraft((prev) =>
-                            prev
-                              ? {
-                                  ...prev,
-                                  ingroupPermission: value as
-                                    "EDIT" | "READ_ONLY" | "PRIVATE",
-                                }
-                              : prev
-                          );
-                          form.setFieldValue("ingroup_permission", value);
-                        }}
-                        options={[
-                          {
-                            value: "READ_ONLY",
-                            label: t(
-                              "knowledgeBase.ingroup.permission.READ_ONLY"
-                            ),
-                          },
-                          {
-                            value: "EDIT",
-                            label: t("knowledgeBase.ingroup.permission.EDIT"),
-                          },
-                          {
-                            value: "PRIVATE",
-                            label: t(
-                              "knowledgeBase.ingroup.permission.PRIVATE"
-                            ),
-                          },
-                        ]}
-                      />
-                    </Form.Item>
-                  </Can>
-                  <Form.Item
-                    label={t("tenantResources.groups.selectGroup")}
-                    extra={
-                      isApi
-                        ? t("mcpTools.detail.groupPermissionUnsupported")
-                        : undefined
-                    }
-                  >
-                    <McpGroupSelectionTable
-                      groups={groups}
-                      loading={loadingGroups}
-                      selectedGroupIds={
-                        draft.groupIds
-                          ? draft.groupIds
-                              .split(",")
-                              .map(Number)
-                              .filter(Boolean)
-                          : []
-                      }
-                      disabled={isReadOnly || isApi}
-                      onChange={(values) => {
-                        setDraft((prev) =>
-                          prev ? { ...prev, groupIds: values.join(",") } : prev
-                        );
-                        form.setFieldValue("group_ids", values);
-                      }}
-                    />
-                  </Form.Item>
-                </div>
+              {canSelectGroups && isReadOnly && (
+                <ResourceGrantField
+                  resourceType="mcp"
+                  tenantId={tenantId}
+                  resourceId={String(selectedService.mcpId)}
+                  help={t("resourceGrant.mcpHelp")}
+                />
+              )}
+              {showGroupStep && !isReadOnly && (
+                <ResourceGrantTable
+                  resourceType="mcp"
+                  key={selectedService.mcpId}
+                  tenantId={tenantId}
+                  resourceId={String(selectedService.mcpId)}
+                  value={detail.grant}
+                  onChange={detail.setGrant}
+                  disabled={detail.saving}
+                />
               )}
             </Form>
 

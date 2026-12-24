@@ -80,3 +80,4 @@ from infrastructure.rdb.resource_review_model import ResourceReview
 from infrastructure.rdb.account_record import UserAccount
 
 from infrastructure.rdb.trajectory.models import TrajectoryExecution, TrajectoryStatistics
+from infrastructure.rdb.resource_grants import ResourceGrant

@@ -6,21 +6,31 @@ from typing import Any, Dict, List
 from sqlalchemy import text
 
 from infrastructure.system_configuration.runtime import get_config_snapshot
-from contracts.errors.exceptions import TenantResourceLimitError
+from contracts.errors.exceptions import McpNotFoundError, TenantResourceLimitError
 from infrastructure.rdb.orm import as_dict, filter_property
 from infrastructure.rdb.client import get_db_session
+from infrastructure.mcp_access import mcp_grant_summary, replace_mcp_grant, share_mcp_with_tenant
 from management.db.models import McpRecord
+from permission.authorization import grant_storage
+from permission.authorization.grants import GrantScope, ResourceType
 
 logger = logging.getLogger("remote_mcp_db")
 
 
-def create_mcp_record(mcp_data: Dict[str, Any], tenant_id: str, user_id: str) -> int:
+def create_mcp_record(
+    mcp_data: Dict[str, Any], tenant_id: str, user_id: str, grant_items: list | GrantScope | None = None,
+    *, tenant_wide: bool = False,
+) -> int:
     """
     Create new MCP record
 
     :param mcp_data: Dictionary containing MCP information
     :param tenant_id: Tenant ID
     :param user_id: User ID
+    :param grant_items: Group grants written with the record; ``None`` leaves
+        the grant table untouched
+    :param tenant_wide: Give every user of the tenant edit access to the record,
+        for platform-managed services; it wins over ``grant_items``
     :return: ID of the committed MCP record
 
     """
@@ -46,6 +56,9 @@ def create_mcp_record(mcp_data: Dict[str, Any], tenant_id: str, user_id: str) ->
     }
 
     filtered_data = {k: v for k, v in mcp_data.items() if k in allowed_fields and v is not None}
+    if grant_items is not None:
+        # Access is decided from the grant table; the two columns keep a summary for older clients.
+        filtered_data["group_ids"], filtered_data["ingroup_permission"] = mcp_grant_summary(grant_items)
     filtered_data.update(
         {"tenant_id": tenant_id, "user_id": user_id, "created_by": user_id, "updated_by": user_id, "delete_flag": "N"}
     )
@@ -79,7 +92,21 @@ def create_mcp_record(mcp_data: Dict[str, Any], tenant_id: str, user_id: str) ->
         session.add(new_mcp)
         session.flush()
         mcp_id = new_mcp.mcp_id
+        if tenant_wide:
+            # A platform-managed service keeps the access it had before grants existed.
+            share_mcp_with_tenant(session, mcp_id=mcp_id, tenant_id=tenant_id, actor_id=user_id)
+        elif grant_items is not None:
+            replace_mcp_grant(session, mcp_id=mcp_id, tenant_id=tenant_id, actor_id=user_id, items=grant_items)
     return mcp_id
+
+
+def _delete_grants(session, tenant_id: str, mcp_ids: list[int], user_id: str) -> None:
+    """Remove the grants of deleted records in the transaction that deletes them."""
+    for mcp_id in mcp_ids:
+        grant_storage.delete(
+            session, tenant_id=tenant_id, resource_type=ResourceType.MCP, resource_id=str(mcp_id),
+            actor_id=user_id,
+        )
 
 
 def delete_mcp_record_by_name_and_url(mcp_name: str, mcp_server: str, tenant_id: str, user_id: str):
@@ -92,12 +119,19 @@ def delete_mcp_record_by_name_and_url(mcp_name: str, mcp_server: str, tenant_id:
     :param user_id: User ID
     """
     with get_db_session() as session:
+        mcp_ids = [
+            record.mcp_id for record in session.query(McpRecord).filter(
+                McpRecord.mcp_name == mcp_name, McpRecord.mcp_server == mcp_server,
+                McpRecord.tenant_id == tenant_id, McpRecord.delete_flag != "Y",
+            ).all()
+        ]
         session.query(McpRecord).filter(
             McpRecord.mcp_name == mcp_name,
             McpRecord.mcp_server == mcp_server,
             McpRecord.tenant_id == tenant_id,
             McpRecord.delete_flag != "Y",
         ).update({"delete_flag": "Y", "updated_by": user_id})
+        _delete_grants(session, tenant_id, mcp_ids, user_id)
 
 
 def delete_mcp_record_by_container_id(container_id: str, tenant_id: str, user_id: str):
@@ -109,9 +143,16 @@ def delete_mcp_record_by_container_id(container_id: str, tenant_id: str, user_id
     :param user_id: User ID
     """
     with get_db_session() as session:
+        mcp_ids = [
+            record.mcp_id for record in session.query(McpRecord).filter(
+                McpRecord.container_id == container_id, McpRecord.tenant_id == tenant_id,
+                McpRecord.delete_flag != "Y",
+            ).all()
+        ]
         session.query(McpRecord).filter(
             McpRecord.container_id == container_id, McpRecord.tenant_id == tenant_id, McpRecord.delete_flag != "Y"
         ).update({"delete_flag": "Y", "updated_by": user_id})
+        _delete_grants(session, tenant_id, mcp_ids, user_id)
 
 
 def update_mcp_status_by_name_and_url(mcp_name: str, mcp_server: str, tenant_id: str, user_id: str, status: bool):
@@ -170,7 +211,7 @@ def update_mcp_record_manage_fields_by_id(
     mcp_id: int,
     tenant_id: str,
     user_id: str,
-    name: str,
+    name: str | None,
     server_url: str | None,
     description: str | None,
     tags: List[str] | None,
@@ -183,8 +224,33 @@ def update_mcp_record_manage_fields_by_id(
     ingroup_permission: str | None = None,
     shared_fields: dict | None = None,
     ssl_verify: bool | None = None,
+    grant_items: list | GrantScope | None = None,
 ) -> None:
+    """Update the manageable fields of one record.
+
+    ``grant_items`` replaces the record's grants in the same transaction;
+    ``None`` leaves the grants and the two summary columns untouched.
+    """
     with get_db_session() as session:
+        query = session.query(McpRecord).filter(
+            McpRecord.mcp_id == mcp_id, McpRecord.tenant_id == tenant_id, McpRecord.delete_flag != "Y"
+        )
+        summary = None
+        if grant_items is not None:
+            # Lock the row before the grant, the order every grant writer keeps.
+            if query.with_for_update().first() is None:
+                if name is None:
+                    raise McpNotFoundError("MCP record not found")
+                return
+            summary = replace_mcp_grant(
+                session, mcp_id=mcp_id, tenant_id=tenant_id, actor_id=user_id, items=grant_items,
+            )
+        if name is None:
+            # A grant-only request must never overwrite connection settings or credentials.
+            if summary is None:
+                raise ValueError("Missing MCP grant")
+            query.update({"group_ids": summary[0], "ingroup_permission": summary[1], "updated_by": user_id})
+            return
         update_data = {
             "mcp_name": name,
             "mcp_server": server_url,
@@ -205,9 +271,9 @@ def update_mcp_record_manage_fields_by_id(
             update_data["shared_fields"] = shared_fields
         if ssl_verify is not None:
             update_data["ssl_verify"] = ssl_verify
-        session.query(McpRecord).filter(
-            McpRecord.mcp_id == mcp_id, McpRecord.tenant_id == tenant_id, McpRecord.delete_flag != "Y"
-        ).update(update_data)
+        if summary is not None:
+            update_data["group_ids"], update_data["ingroup_permission"] = summary
+        query.update(update_data)
 
 
 def update_mcp_record_market_id_by_id(
@@ -295,6 +361,7 @@ def delete_mcp_record_by_id(
         session.query(McpRecord).filter(
             McpRecord.mcp_id == mcp_id, McpRecord.tenant_id == tenant_id, McpRecord.delete_flag != "Y"
         ).update({"delete_flag": "Y", "updated_by": user_id})
+        _delete_grants(session, tenant_id, [mcp_id], user_id)
 
 
 def get_mcp_server_by_name_and_tenant(mcp_name: str, tenant_id: str) -> str:

@@ -1,0 +1,31 @@
+schema_version: '1.0'
+change:
+  change_id: OPS-GRANT-IMPORT-20261224
+  change_type: bugfix
+  bug_id: OPS-GRANT-IMPORT-20261224
+  requirement_id: OPS-BOOTSTRAP-20261026
+  title: Include the resource grant model in the isolated Ops image
+  description: Copy infrastructure/rdb/resource_grants.py alongside the shared database models used by Ops.
+  observed_behavior: The Ops import graph includes the ResourceGrant model but its Dockerfile omits the module.
+  expected_behavior: The Ops image contains every repository module imported at startup without shipping Management services.
+  escaped_stage: unknown
+  coverage_gap:
+    type: no_gap
+    description: The existing import graph test detected the missing module during PR validation.
+  feature_contract_changed: false
+  affected_features: {existing: [OPS-BOOTSTRAP], added: [], modified: [], retired: []}
+  affected_cases: {existing: [], added: [], modified: [], retired: []}
+  traditional_ut:
+    decision: reuse
+    behaviors:
+    - Compare imports from a fresh Ops process with the Python files copied by the Ops Dockerfile.
+    - Verify that the selected source paths exist and exclude unrelated application launchers.
+    reason: The import graph and image source tests directly check the packaging boundary.
+    test_selectors:
+    - test/backend/deploy/test_ops_image_whitelist.py
+    - test/backend/deploy/test_service_image_sources.py::test_ops_dockerfile_includes_dependencies_without_other_launchers
+  notes: >-
+    OPS-BOOTSTRAP-RULE-01 and the existing Dockerfile define the isolation boundary.
+    OPS-BOOTSTRAP-D1-001 checks deployment selection and chart rendering.
+    OPS-BOOTSTRAP-D5-001 starts from the source tree. Neither inspects the files
+    copied into the image. No launch command, health endpoint or chart changes.

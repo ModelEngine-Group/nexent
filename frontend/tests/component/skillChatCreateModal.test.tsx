@@ -71,6 +71,7 @@ vi.mock("@/components/skill/SkillChatEditor", () => ({
     open,
     running,
     selectedPath,
+    onClose,
     onNew,
     onDraftChange,
     onSaved,
@@ -81,6 +82,7 @@ vi.mock("@/components/skill/SkillChatEditor", () => ({
     open: boolean;
     running: boolean;
     selectedPath: string;
+    onClose: () => void;
     onNew: () => void;
     onDraftChange: (payload: SkillChatPayload) => void;
     onSaved: (payload: SkillChatPayload) => void;
@@ -96,6 +98,7 @@ vi.mock("@/components/skill/SkillChatEditor", () => ({
       <output aria-label="Selected file">{selectedPath}</output>
       <output aria-label="Run status">{String(running)}</output>
       <output aria-label="Editor open">{String(open)}</output>
+      <button onClick={onClose}>Collapse editor</button>
       <button
         disabled={!payload}
         onClick={() =>
@@ -137,7 +140,6 @@ function show() {
     open: true,
     onClose: vi.fn(),
     onSuccess: vi.fn(),
-    onOpenSkill: vi.fn(),
   };
   const result = render(
     <App>
@@ -173,8 +175,11 @@ test("opens an independent dialog and feeds generated content to its editor", as
   expect(screen.getByLabelText("Generated name")).toHaveTextContent(
     "generated-skill"
   );
-  expect(screen.getByText("skillChat.summary")).toBeVisible();
+  expect(screen.queryByText("skillChat.summary")).not.toBeInTheDocument();
+  expect(screen.queryByText("skillChat.open")).not.toBeInTheDocument();
+  fireEvent.click(screen.getByText("Collapse editor"));
   fireEvent.click(screen.getByText("Open reference"));
+  expect(screen.getByLabelText("Editor open")).toHaveTextContent("true");
   expect(screen.getByLabelText("Selected file")).toHaveTextContent(
     "references/guide.txt"
   );
@@ -197,17 +202,16 @@ test("passes manual edits back to the next conversation draft snapshot", () => {
     },
   ]);
 });
-test("refreshes Mine after saving and opens the result without leaving for the workbench", async () => {
+test("closes the drawer and refreshes Mine after saving", async () => {
   const { props } = show();
   fireEvent.click(screen.getByText("Generate skill"));
   fireEvent.click(screen.getByText("Save skill"));
   expect(props.onClose).toHaveBeenCalledTimes(1);
   expect(screen.queryByText("skillChat.discardTitle")).not.toBeInTheDocument();
   await waitFor(() => expect(props.onSuccess).toHaveBeenCalledTimes(1));
-  fireEvent.click(
-    screen.getByRole("button", { name: "skillChat.openRepository" })
-  );
-  expect(props.onOpenSkill).toHaveBeenCalledWith("generated-skill");
+  expect(
+    screen.queryByText("skillChat.openRepository")
+  ).not.toBeInTheDocument();
 });
 
 test("closes after saving even when refreshing the repository fails", async () => {
@@ -258,10 +262,22 @@ test("rolls back a failed continuation to the last usable draft", () => {
   expect(screen.getByLabelText("Run status")).toHaveTextContent("false");
 });
 
-test("accepts manual edits without requiring a generated response", () => {
+test("keeps manual edits when reopening the collapsed editor", () => {
   show();
   expect(screen.getByRole("button", { name: "Edit draft" })).toBeEnabled();
   fireEvent.click(screen.getByRole("button", { name: "Edit draft" }));
+  expect(screen.queryByText("skillChat.summary")).not.toBeInTheDocument();
+  expect(screen.queryByText("skillChat.open")).not.toBeInTheDocument();
+  expect(
+    screen.queryByRole("button", { name: "skillChat.showEditor" })
+  ).not.toBeInTheDocument();
+  fireEvent.click(screen.getByText("Collapse editor"));
+  expect(screen.getByLabelText("Editor open")).toHaveTextContent("false");
+  expect(screen.queryByText("skillChat.open")).not.toBeInTheDocument();
+  const reopen = screen.getByRole("button", { name: "skillChat.showEditor" });
+  fireEvent.click(reopen);
+  expect(screen.getByLabelText("Editor open")).toHaveTextContent("true");
+  expect(reopen).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Read snapshot" }));
   expect(chat.snapshot).toEqual(
     expect.objectContaining({

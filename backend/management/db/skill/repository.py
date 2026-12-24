@@ -17,11 +17,14 @@ from contracts.errors.codes import ErrorCode
 from contracts.agent.tool import ToolSourceEnum
 from contracts.errors.exceptions import AppException
 from infrastructure.rdb.client import get_db_session
+from infrastructure.skill_access import replace_skill_grant, skill_grant_summary
 from management.db.models import SkillInfo, SkillToolRelation, SkillInstance, ToolInfo
 from management.db.skill.catalog import retire_inactive_skill_listings
 from infrastructure.rdb.orm import filter_property, as_dict
 from infrastructure.rdb.serialization import convert_list_to_string, convert_string_to_list
 from management.utils.skill_params import strip_params_comments_for_db
+from permission.authorization import grant_storage
+from permission.authorization.grants import ResourceType
 
 logger = logging.getLogger(__name__)
 
@@ -483,6 +486,8 @@ def list_skill_permission_summaries(tenant_id: str) -> List[Dict[str, Any]]:
             session.query(
                 SkillInfo.skill_id,
                 SkillInfo.created_by,
+                SkillInfo.source,
+                SkillInfo.tenant_id,
                 SkillInfo.group_ids,
                 SkillInfo.ingroup_permission,
             )
@@ -496,6 +501,8 @@ def list_skill_permission_summaries(tenant_id: str) -> List[Dict[str, Any]]:
             {
                 "skill_id": row.skill_id,
                 "created_by": row.created_by,
+                "source": row.source,
+                "tenant_id": row.tenant_id,
                 "group_ids": convert_string_to_list(row.group_ids),
                 "ingroup_permission": row.ingroup_permission,
             }
@@ -503,15 +510,45 @@ def list_skill_permission_summaries(tenant_id: str) -> List[Dict[str, Any]]:
         ]
 
 
+def list_skill_access_summaries(tenant_id: str, skill_ids: List[int]) -> List[Dict[str, Any]]:
+    """List the fields that decide access to skills of a tenant and to global skills."""
+    if not skill_ids:
+        return []
+    with get_db_session() as session:
+        rows = (
+            session.query(
+                SkillInfo.skill_id,
+                SkillInfo.created_by,
+                SkillInfo.source,
+                SkillInfo.tenant_id,
+            )
+            .filter(
+                SkillInfo.skill_id.in_(skill_ids),
+                SkillInfo.delete_flag != "Y",
+                or_(SkillInfo.tenant_id == tenant_id, SkillInfo.tenant_id.is_(None)),
+            )
+            .all()
+        )
+        return [
+            {
+                "skill_id": row.skill_id,
+                "created_by": row.created_by,
+                "source": row.source,
+                "tenant_id": row.tenant_id,
+            }
+            for row in rows
+        ]
+
+
 def get_skill_visibility_metadata(skill_name: str, tenant_id: str) -> Optional[Dict[str, Any]]:
-    """Return only the tenant of an active Skill in the requested scope."""
+    """Load the identity and ownership fields needed for file tree access."""
     with get_db_session() as session:
         row = (
-            session.query(SkillInfo.tenant_id)
+            session.query(SkillInfo.tenant_id, SkillInfo.skill_id, SkillInfo.created_by, SkillInfo.source)
             .filter(SkillInfo.skill_name == skill_name, SkillInfo.tenant_id == tenant_id, SkillInfo.delete_flag != "Y")
             .first()
         )
-        return {"tenant_id": row.tenant_id} if row is not None else None
+        return dict(row._mapping) if row is not None else None
 
 
 def get_skill_by_name(skill_name: str, tenant_id: str) -> Optional[Dict[str, Any]]:
@@ -623,13 +660,19 @@ def list_global_official_skills() -> List[Dict[str, Any]]:
         return [_to_dict(s) for s in skills]
 
 
-def create_skill(skill_data: Dict[str, Any], tenant_id: str, *, from_bundle=False, db_session=None) -> Dict[str, Any]:
+def create_skill(skill_data: Dict[str, Any], tenant_id: str, *, grant_items=None, from_bundle=False, db_session=None) -> Dict[str, Any]:
     """Create a new skill for a tenant.
 
     Args:
         skill_data: Skill data dict
         tenant_id: Tenant ID for the skill
+        grant_items: ``(group_id, action)`` pairs saved as the skill's grants in
+            the same transaction; ``None`` leaves the grant table untouched
     """
+    row_data = dict(skill_data)
+    if grant_items is not None:
+        # Access is decided from the grant table; the two columns keep a summary for older clients.
+        row_data["group_ids"], row_data["ingroup_permission"] = skill_grant_summary(grant_items)
     with get_db_session(db_session) if db_session is not None else get_db_session() as session:
         name = skill_data["name"]
         if is_official_tool_skill(skill_data.get("source"), name) and not from_bundle:
@@ -637,24 +680,24 @@ def create_skill(skill_data: Dict[str, Any], tenant_id: str, *, from_bundle=Fals
         _raise_if_skill_limit_reached(session, tenant_id)
 
         skill = SkillInfo(
-            skill_name=skill_data["name"],
+            skill_name=row_data["name"],
             tenant_id=tenant_id,
-            skill_description=_normalize_skill_description(skill_data.get("description", "")),
-            skill_tags=skill_data.get("tags", []),
-            skill_content=skill_data.get("content", ""),
-            config_schemas=_params_value_for_db(skill_data.get("config_schemas")),
-            config_values=_params_value_for_db(skill_data.get("config_values")),
-            source=skill_data.get("source") or "custom",
-            source_repository_id=skill_data.get("source_repository_id"),
+            skill_description=_normalize_skill_description(row_data.get("description", "")),
+            skill_tags=row_data.get("tags", []),
+            skill_content=row_data.get("content", ""),
+            config_schemas=_params_value_for_db(row_data.get("config_schemas")),
+            config_values=_params_value_for_db(row_data.get("config_values")),
+            source=row_data.get("source") or "custom",
+            source_repository_id=row_data.get("source_repository_id"),
             group_ids=(
-                convert_list_to_string(skill_data.get("group_ids"))
-                if isinstance(skill_data.get("group_ids"), list)
-                else skill_data.get("group_ids")
+                convert_list_to_string(row_data.get("group_ids"))
+                if isinstance(row_data.get("group_ids"), list)
+                else row_data.get("group_ids")
             ),
-            ingroup_permission=skill_data.get("ingroup_permission"),
-            created_by=skill_data.get("created_by"),
+            ingroup_permission=row_data.get("ingroup_permission"),
+            created_by=row_data.get("created_by"),
             create_time=datetime.now(),
-            updated_by=skill_data.get("updated_by"),
+            updated_by=row_data.get("updated_by"),
             update_time=datetime.now(),
         )
         session.add(skill)
@@ -662,10 +705,10 @@ def create_skill(skill_data: Dict[str, Any], tenant_id: str, *, from_bundle=Fals
 
         skill_id = skill.skill_id
 
-        tool_ids = skill_data.get("tool_ids", [])
+        tool_ids = row_data.get("tool_ids", [])
         if tool_ids:
-            relation_created_by = skill_data.get("created_by") or skill_data.get("updated_by")
-            relation_updated_by = skill_data.get("updated_by") or relation_created_by
+            relation_created_by = row_data.get("created_by") or row_data.get("updated_by")
+            relation_updated_by = row_data.get("updated_by") or relation_created_by
             for tool_id in tool_ids:
                 rel = SkillToolRelation(
                     skill_id=skill_id,
@@ -677,8 +720,17 @@ def create_skill(skill_data: Dict[str, Any], tenant_id: str, *, from_bundle=Fals
                 )
                 session.add(rel)
 
-            if db_session is not None:
-                session.flush()
+        if grant_items is not None:
+            replace_skill_grant(
+                session,
+                skill_id=skill_id,
+                tenant_id=tenant_id,
+                actor_id=row_data.get("created_by") or row_data.get("updated_by"),
+                items=grant_items,
+            )
+
+        if db_session is not None:
+            session.flush()
 
         result = _to_dict(skill)
         result["tool_ids"] = tool_ids
@@ -690,7 +742,7 @@ def update_skill(
     skill_data: Dict[str, Any],
     tenant_id: str,
     updated_by: Optional[str] = None,
-    *, from_bundle=False, db_session=None,
+    *, grant_items=None, from_bundle=False, db_session=None,
 ) -> Dict[str, Any]:
     """Update an existing skill for a tenant.
 
@@ -699,6 +751,8 @@ def update_skill(
         skill_data: Business fields to update (description, content, tags, source, params, tool_ids).
         tenant_id: Tenant ID for filtering.
         updated_by: Actor user id from server-side auth; never taken from the HTTP request body.
+        grant_items: ``(group_id, action)`` pairs that replace the skill's grants
+            in the same transaction; ``None`` leaves the grant table untouched
 
     Notes:
         Uses a single Core UPDATE for ag_skill_info_t columns. Mixing ORM attribute assignment
@@ -739,6 +793,8 @@ def update_skill(
                 ).limit(1)
             ) is not None:
                 raise AppException(ErrorCode.COMMON_VALIDATION_ERROR, "An Agent version still uses this Skill dependency")
+        if grant_items is not None:
+            row_values["group_ids"], row_values["ingroup_permission"] = skill_grant_summary(grant_items)
 
         session.execute(
             sa_update(SkillInfo)
@@ -755,6 +811,11 @@ def update_skill(
                 skill_id,
                 skill_data["tool_ids"],
                 updated_by=updated_by,
+            )
+
+        if grant_items is not None:
+            replace_skill_grant(
+                session, skill_id=skill_id, tenant_id=tenant_id, actor_id=updated_by, items=grant_items
             )
 
         session.flush()
@@ -784,8 +845,14 @@ def update_skill_by_id(
     skill_data: Dict[str, Any],
     tenant_id: str,
     updated_by: Optional[str] = None,
+    *,
+    grant_items=None,
 ) -> Dict[str, Any]:
-    """Update an existing skill by ID for a tenant."""
+    """Update an existing skill by ID for a tenant.
+
+    ``grant_items`` replaces the skill's grants in the same transaction;
+    ``None`` leaves the grant table untouched.
+    """
     with get_db_session() as session:
         skill = (
             session.query(SkillInfo)
@@ -806,6 +873,8 @@ def update_skill_by_id(
         ):
             raise AppException(ErrorCode.COMMON_VALIDATION_ERROR, "Use the official Skill installation endpoint")
         row_values = _build_skill_update_values(skill_data, updated_by)
+        if grant_items is not None:
+            row_values["group_ids"], row_values["ingroup_permission"] = skill_grant_summary(grant_items)
 
         if "name" in skill_data:
             new_name = str(skill_data["name"] or "").strip()
@@ -843,6 +912,11 @@ def update_skill_by_id(
                 updated_by=updated_by,
             )
 
+        if grant_items is not None:
+            replace_skill_grant(
+                session, skill_id=skill_id, tenant_id=tenant_id, actor_id=updated_by, items=grant_items
+            )
+
         session.commit()
 
         refreshed = (
@@ -867,6 +941,8 @@ def update_skill_by_id(
 
 def delete_skill(skill_name: str, tenant_id: str, updated_by: Optional[str] = None) -> bool:
     """Soft delete a skill for a tenant (mark as deleted).
+
+    The skill's grants are removed in the same transaction.
 
     Args:
         skill_name: Name of the skill to delete
@@ -896,6 +972,12 @@ def delete_skill(skill_name: str, tenant_id: str, updated_by: Optional[str] = No
         session.query(SkillInstance).filter(
             SkillInstance.skill_id == skill_id, SkillInstance.delete_flag != "Y"
         ).update({SkillInstance.delete_flag: "Y", "updated_by": updated_by})
+
+        # The skill row is locked first; the grant lock follows, the order every grant writer keeps.
+        grant_storage.delete(
+            session, tenant_id=tenant_id, resource_type=ResourceType.SKILL, resource_id=str(skill_id),
+            actor_id=updated_by,
+        )
 
         retire_inactive_skill_listings(
             skill_id, tenant_id, user_id=updated_by, db_session=session, include_pending_review=True

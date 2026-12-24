@@ -1,9 +1,11 @@
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { App, ConfigProvider, Drawer } from "antd";
 import { useState } from "react";
 import { expect, test, vi } from "vitest";
+import type { GrantDraft } from "@/types/resourceGrant";
 import DataConfigWrapper from "@/app/knowledges/KnowledgeBaseConfiguration";
 
 // The root provider disables drawer mask dismissal globally; the create
@@ -64,7 +66,11 @@ vi.mock("@/services/knowledgeBasePollingService", () => ({
   },
 }));
 vi.mock("@/app/knowledges/components/knowledge/KnowledgeBaseList", () => ({
-  default: ({ onCreateNew }: { onCreateNew: () => void }) => {
+  default: function MockKnowledgeBaseList({
+    onCreateNew,
+  }: {
+    onCreateNew: () => void;
+  }) {
     const [sidebarOpen, setSidebarOpen] = useState(true);
     return (
       <div>
@@ -85,20 +91,52 @@ vi.mock("@/app/knowledges/components/knowledge/KnowledgeBaseList", () => ({
 vi.mock("@/app/knowledges/components/document/DocumentList", () => ({
   default: ({
     onEditEmbeddingModel,
+    onEmbeddingModelChange,
+    onFileSelect,
+    onGrantChange,
   }: {
+    onEmbeddingModelChange: (name: string) => void;
+    onFileSelect: (files: File[]) => void;
+    onGrantChange: (value: GrantDraft | undefined) => void;
     onEditEmbeddingModel?: (model: {
       id: number;
       type?: string;
       displayName?: string;
     }) => void;
   }) => (
-    <button
-      onClick={() =>
-        onEditEmbeddingModel?.({ id: 4, type: "embedding", displayName: "M" })
-      }
-    >
-      edit-embedding-model
-    </button>
+    <>
+      <button
+        onClick={() => {
+          onEmbeddingModelChange("Test model::embedding");
+          onFileSelect([new File(["example"], "example.txt")]);
+        }}
+      >
+        set-required-fields
+      </button>
+      <button onClick={() => onGrantChange({ scope: "groups", items: [] })}>
+        select-no-groups
+      </button>
+      <button
+        onClick={() =>
+          onGrantChange({
+            scope: "groups",
+            items: [
+              { group_id: 1, group_name: "A", group_path: "A", action: "view" },
+            ],
+          })
+        }
+      >
+        select-group
+      </button>
+      <button onClick={() => onGrantChange(undefined)}>private</button>
+      <button
+        onClick={() =>
+          onEditEmbeddingModel?.({ id: 4, type: "embedding", displayName: "M" })
+        }
+      >
+        edit-embedding-model
+      </button>
+    </>
   ),
 }));
 vi.mock("@/components/knowledge-base/KnowledgeBaseDeleteNotice", () => ({
@@ -110,11 +148,13 @@ vi.mock("@/components/model/ModelEditDialog", () => ({
 
 function renderKnowledgePage() {
   return render(
-    <ConfigProvider drawer={{ mask: { closable: false } }}>
-      <App>
-        <DataConfigWrapper isActive />
-      </App>
-    </ConfigProvider>
+    <QueryClientProvider client={new QueryClient()}>
+      <ConfigProvider drawer={{ mask: { closable: false } }}>
+        <App>
+          <DataConfigWrapper isActive />
+        </App>
+      </ConfigProvider>
+    </QueryClientProvider>
   );
 }
 
@@ -132,6 +172,32 @@ const maskOf = (title: string) =>
     .getByText(title)
     .closest(".ant-drawer")!
     .querySelector(".ant-drawer-mask")!;
+
+test("requires a selection only in group mode and resets access on reopen", async () => {
+  renderKnowledgePage();
+  await openCreateDrawer();
+  const click = (name: string) =>
+    fireEvent.click(screen.getByRole("button", { name }));
+  const submit = () =>
+    screen.getByRole("button", { name: "knowledgeBase.create.submit" });
+  click("set-required-fields");
+  expect(submit()).toBeEnabled();
+  click("select-no-groups");
+  expect(submit()).toBeDisabled();
+  click("select-group");
+  expect(submit()).toBeEnabled();
+  click("select-no-groups");
+  click("private");
+  expect(submit()).toBeEnabled();
+  click("select-no-groups");
+  click("common.cancel");
+  await waitFor(() =>
+    expect(screen.queryByText("document.title.createNew")).toBeNull()
+  );
+  await openCreateDrawer();
+  click("set-required-fields");
+  expect(submit()).toBeEnabled();
+});
 
 test("keeps the create drawer open on mask click and closes from Cancel", async () => {
   renderKnowledgePage();

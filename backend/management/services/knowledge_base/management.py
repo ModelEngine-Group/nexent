@@ -12,6 +12,7 @@ Main features include:
 4. Health check interface
 """
 
+from contracts.knowledge.scope import KnowledgeBaseGrantRequest
 from typing import Any, Dict, List, Optional
 
 from contracts.constants.constants import (
@@ -68,6 +69,7 @@ class KnowledgeBaseManagementService:
         user_id: Optional[str] = None,
         quota_limit_bytes: Any = _QUOTA_LIMIT_UNSET,
         user_role: Optional[str] = None,
+        grant: KnowledgeBaseGrantRequest | None = None,
         preserve_source_file: Optional[bool] = None,
     ) -> bool:
         """
@@ -81,9 +83,9 @@ class KnowledgeBaseManagementService:
             tenant_id: ID of the tenant (optional, for validation)
             user_id: ID of the user making the update
             quota_limit_bytes: New soft quota in bytes; None removes the quota
-            user_role: Caller role. USER callers may only manage PRIVATE
-                personal knowledge bases and cannot turn them into shared KBs.
-            preserve_source_file: Whether processing should retain original files (optional)
+            grant: Complete replacement when supplied.
+            preserve_source_file: Whether to retain original files.
+            user_role: Caller role.
 
         Returns:
             bool: Whether the update was successful
@@ -100,34 +102,14 @@ class KnowledgeBaseManagementService:
                 f"Invalid ingroup_permission. Must be one of: {valid_permissions}"
             )
 
-        if has_any_role(user_role, {"USER"}) and not has_any_role(user_role, {"DEV", "ADMIN", "SU", "ASSET_OWNER"}):
-            record = get_knowledge_record({"index_name": index_name})
-            if not record:
-                raise ValueError(f"Knowledge base '{index_name}' not found")
-            if (
-                str(record.get("ingroup_permission") or "").upper()
-                != PERMISSION_PRIVATE
-            ):
-                raise PermissionError(
-                    "USER role can only manage PRIVATE personal knowledge bases"
-                )
-            if (
-                ingroup_permission is not None
-                and str(ingroup_permission).upper() != PERMISSION_PRIVATE
-            ):
-                raise PermissionError(
-                    "USER role cannot turn a personal knowledge base into a shared knowledge base"
-                )
-            if group_ids is not None:
-                raise PermissionError(
-                    "USER role cannot assign groups to a personal knowledge base"
-                )
-
-        # Build update data for database
+        # The update route already requires edit access for this user and tenant.
+        # Apply the same patch to the creator and to authorized group editors.
         update_data = {
             "index_name": index_name,
             "updated_by": user_id,
         }
+        if grant is not None:
+            update_data["grant"] = grant
 
         if knowledge_name is not None:
             knowledge_name = knowledge_name.strip()

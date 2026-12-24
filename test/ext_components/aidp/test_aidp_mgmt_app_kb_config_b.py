@@ -20,17 +20,13 @@ pytestmark = pytest.mark.usefixtures("configure_aidp_constants")
 
 
 class TestCreateKnowledgeBaseEdgeCases:
-    def test_user_create_normalizes_shared_permission_to_private(self):
-        from ext_components.aidp.services import aidp_permission_service
-        client = _client()
+    def test_user_create_stores_validated_group_grants(self, aidp_grant_db):
         from ext_components.aidp.apps import aidp_mgmt_app
 
-        with patch.object(aidp_mgmt_app, "get_user_role_by_tenant", return_value="USER"), \
-             patch.object(aidp_mgmt_app, "create_aidp_kb_impl", return_value={"kds_id": "kb-user"}), \
-             patch.object(aidp_permission_service.aidp_permission_db,
-                          "get_permission_by_kb_id", return_value=None), \
-             patch.object(aidp_permission_service, "create_permission", return_value=1) as mock_perm, \
-             patch.object(aidp_permission_service, "update_resource_status", return_value=True):
+        client = _client()
+        aidp_grant_db.role(USER_ID, "USER", tenant_id=TENANT_ID)
+        aidp_grant_db.group(1, tenant_id=TENANT_ID)
+        with patch.object(aidp_mgmt_app, "create_aidp_kb_impl", return_value={"kds_id": "kb-user"}):
             response = client.post(
                 "/aidp-mgmt/knowledge-bases",
                 headers=_bearer(),
@@ -39,9 +35,7 @@ class TestCreateKnowledgeBaseEdgeCases:
             )
 
         assert response.status_code == HTTPStatus.OK
-        perm_kwargs = mock_perm.call_args.kwargs
-        assert perm_kwargs["ingroup_permission"] == "PRIVATE"
-        assert perm_kwargs["group_ids"] == []
+        assert aidp_grant_db.grants("kb-user", TENANT_ID) == [("groups", 1, "edit")]
 
     def test_create_rejects_invalid_ingroup_permission(self):
         client = _client()
@@ -51,7 +45,7 @@ class TestCreateKnowledgeBaseEdgeCases:
             json={"embedding_model": "bge-m3", "name": "KB", "description": "A test knowledge base",
                   "ingroup_permission": "INVALID_VALUE", "group_ids": [1]},
         )
-        assert response.status_code == HTTPStatus.UNPROCESSABLE_ENTITY
+        assert response.status_code == HTTPStatus.BAD_REQUEST
 
     def test_create_with_aidp_group_validation_error(self):
         from ext_components.aidp.services import aidp_permission_service
@@ -80,7 +74,7 @@ class TestCreateKnowledgeBaseEdgeCases:
                     return_value={"kds_id": "kb-priv"}) as mock_create, \
              patch.object(aidp_permission_service.aidp_permission_db,
                           "get_permission_by_kb_id", return_value=None), \
-             patch.object(aidp_permission_service, "create_permission", return_value=1) as mock_perm, \
+             patch.object(aidp_permission_service, "create_permission_with_grants", return_value=1) as mock_perm, \
              patch.object(aidp_permission_service, "update_resource_status", return_value=True):
             response = client.post(
                 "/aidp-mgmt/knowledge-bases",
@@ -91,7 +85,7 @@ class TestCreateKnowledgeBaseEdgeCases:
         assert response.status_code == HTTPStatus.OK
         # No group validation was called
         perm_kwargs = mock_perm.call_args.kwargs
-        assert perm_kwargs["group_ids"] == []
+        assert perm_kwargs["grants"] == []
 
     def test_create_app_exception_from_aidp_reraised(self):
         from ext_components.aidp.services import aidp_permission_service
@@ -125,7 +119,7 @@ class TestCreateKnowledgeBaseEdgeCases:
                           side_effect=lambda g, t: list(g)), \
              patch.object(aidp_permission_service.aidp_permission_db,
                           "get_permission_by_kb_id", return_value=None), \
-             patch.object(aidp_permission_service, "create_permission",
+             patch.object(aidp_permission_service, "create_permission_with_grants",
                           side_effect=IntegrityError("INSERT", {}, Exception("dup"))):
             response = client.post(
                 "/aidp-mgmt/knowledge-bases",
@@ -171,12 +165,17 @@ class TestCreateKnowledgeBaseEdgeCases:
         # AIDP_SERVICE_ERROR maps to 502
         assert response.status_code == 502
 
-    def test_create_rollback_success_returns_500(self):
+    @pytest.mark.parametrize(
+        "invalid_group,expected_status",
+        [(False, HTTPStatus.INTERNAL_SERVER_ERROR), (True, HTTPStatus.BAD_REQUEST)],
+        ids=["storage-failure", "group-removed-during-creation"],
+    )
+    def test_create_rolls_back_remote_kb_when_grant_write_fails(self, invalid_group, expected_status):
         from ext_components.aidp.services import aidp_permission_service
-        """DB fails -> AIDP rollback succeeds -> 500 returned (HTTPException from handler)."""
         client = _client()
         from ext_components.aidp.apps import aidp_mgmt_app
 
+        error = aidp_mgmt_app.ValidationError("Group no longer available") if invalid_group else RuntimeError("db down")
         delete_mock = MagicMock(return_value=True)
         with patch.object(aidp_mgmt_app, "create_aidp_kb_impl",
                     return_value={"kds_id": "kb-new"}), \
@@ -184,8 +183,8 @@ class TestCreateKnowledgeBaseEdgeCases:
                           side_effect=lambda g, t: list(g)), \
              patch.object(aidp_permission_service.aidp_permission_db,
                           "get_permission_by_kb_id", return_value=None), \
-             patch.object(aidp_permission_service, "create_permission",
-                          side_effect=RuntimeError("db down")), \
+             patch.object(aidp_permission_service, "create_permission_with_grants",
+                          side_effect=error), \
              patch.object(aidp_mgmt_app, "delete_aidp_kb_impl", delete_mock):
             response = client.post(
                 "/aidp-mgmt/knowledge-bases",
@@ -193,8 +192,9 @@ class TestCreateKnowledgeBaseEdgeCases:
                 json={"embedding_model": "bge-m3", "name": "KB", "description": "A test knowledge base",
                       "ingroup_permission": "READ_ONLY", "group_ids": [1]},
             )
-        assert response.status_code == HTTPStatus.INTERNAL_SERVER_ERROR
+        assert response.status_code == expected_status
         delete_mock.assert_called_once()
+        assert delete_mock.call_args.args[-1] == "kb-new"
 
     def test_create_rollback_failure_marks_orphaned(self):
         from ext_components.aidp.services import aidp_permission_service
@@ -208,7 +208,7 @@ class TestCreateKnowledgeBaseEdgeCases:
                           side_effect=lambda g, t: list(g)), \
              patch.object(aidp_permission_service.aidp_permission_db,
                           "get_permission_by_kb_id", return_value=None), \
-             patch.object(aidp_permission_service, "create_permission",
+             patch.object(aidp_permission_service, "create_permission_with_grants",
                           side_effect=RuntimeError("db down")), \
              patch.object(aidp_mgmt_app, "delete_aidp_kb_impl",
                           side_effect=RuntimeError("rollback failed")), \
@@ -261,15 +261,14 @@ class TestGetKbFetchFailure:
 
 
 class TestSetPermissionEdgeCases:
-    def test_user_cannot_change_private_kb_to_shared_permission(self):
+    def test_user_without_edit_cannot_share_private_kb(self, aidp_grant_db):
         from ext_components.aidp.services import aidp_permission_service
-        client = _client()
-        from ext_components.aidp.apps import aidp_mgmt_app
 
-        with patch.object(aidp_mgmt_app, "get_user_role_by_tenant", return_value="USER"), \
-             patch.object(aidp_permission_service, "require_permission",
-                          return_value=MagicMock(permission="EDIT")), \
-             patch.object(aidp_permission_service, "update_permission") as mock_update:
+        client = _client()
+        aidp_grant_db.role(USER_ID, "USER", tenant_id=TENANT_ID)
+        aidp_grant_db.group(1, tenant_id=TENANT_ID)
+        aidp_grant_db.register("kb-user", owner="other-user", tenant_id=TENANT_ID)
+        with patch.object(aidp_permission_service, "replace_grants") as mock_update:
             response = client.patch(
                 "/aidp-mgmt/aidp-permissions/kb-user",
                 headers=_bearer(),
@@ -278,6 +277,7 @@ class TestSetPermissionEdgeCases:
 
         assert response.status_code == HTTPStatus.FORBIDDEN
         mock_update.assert_not_called()
+        assert aidp_grant_db.grants("kb-user") == []
 
     def test_set_permission_rejects_unsupported_value(self):
         from ext_components.aidp.services import aidp_permission_service
@@ -290,7 +290,7 @@ class TestSetPermissionEdgeCases:
                 headers=_bearer(),
                 json={"ingroup_permission": "INVALID_VAL", "group_ids": [1]},
             )
-        assert response.status_code == HTTPStatus.UNPROCESSABLE_ENTITY
+        assert response.status_code == HTTPStatus.BAD_REQUEST
 
     def test_set_permission_group_validation_error(self):
         from ext_components.aidp.services import aidp_permission_service
@@ -330,7 +330,7 @@ class TestCreateKnowledgeBaseKdsName:
                     return_value=aidp_result), \
              patch.object(aidp_permission_service.aidp_permission_db,
                           "get_permission_by_kb_id", return_value=None), \
-             patch.object(aidp_permission_service, "create_permission",
+             patch.object(aidp_permission_service, "create_permission_with_grants",
                           return_value=1) as mock_perm, \
              patch.object(aidp_permission_service, "update_resource_status",
                           return_value=True), \
@@ -376,6 +376,22 @@ class TestCreateKnowledgeBaseKdsName:
 
 class TestUpdateKnowledgeBaseKdsNameSync:
     """Covers kds_name sync to permission table on update_knowledge_base."""
+
+    def test_update_stops_before_metadata_write_if_kb_disappears(self):
+        from ext_components.aidp.apps import aidp_mgmt_app as mgmt
+
+        with patch.object(mgmt.perms, "require_permission"), \
+             patch.object(mgmt.perms, "_validate_group_ids_strict", return_value=[1]), \
+             patch.object(mgmt.perms, "replace_grants", return_value=False) as replace, \
+             patch.object(mgmt, "update_aidp_kb_impl") as update:
+            response = _client().put(
+                "/aidp-mgmt/knowledge-bases/kb-1",
+                headers=_bearer(),
+                json={"name": "Renamed", "grant": {"scope": "groups", "items": [{"group_id": 1, "action": "edit"}]}},
+            )
+        assert response.status_code == HTTPStatus.NOT_FOUND
+        assert replace.call_args.kwargs["grants"] == [(1, "edit")]
+        update.assert_not_called()
 
     def test_update_syncs_kds_name_to_database_when_name_changes(self):
         from ext_components.aidp.services import aidp_permission_service

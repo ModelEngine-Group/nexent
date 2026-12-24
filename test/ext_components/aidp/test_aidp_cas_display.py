@@ -23,6 +23,8 @@ def test_detail_optional_cas_creator_preserves_local_owner_contract(monkeypatch,
     monkeypatch.setattr(module, "count_aidp_docs_impl", lambda *a: 7)
     monkeypatch.setattr(module.aidp_permission_db, "get_permission_by_kb_id",
                         lambda *a: {"owner_user_id": "local-owner", "group_ids": [], "creator_name": "owner@test"})
+    monkeypatch.setattr(module.perms, "get_grant_summary",
+                        lambda *a: {"ingroup_permission": "PRIVATE", "group_ids": []})
     lookup = MagicMock(return_value={"local-owner": {"cas_username": "创建人", "email": "owner@test"}})
     if lookup_failed:
         lookup.side_effect = RuntimeError("controlled lookup failure")

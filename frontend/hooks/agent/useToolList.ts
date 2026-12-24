@@ -7,6 +7,17 @@ import type { Tool, ToolGroup, ToolSubGroup } from "@/types/agentConfig";
 import { TOOL_SOURCE_TYPES } from "@/const/agentConfig";
 import { isManagedKnowledgeTool } from "@/lib/managedKnowledgeTools";
 
+export const TOOLS_QUERY_KEY = ["tools"] as const;
+
+/** Read the tool list for react-query: the data, or an error when the request failed. */
+export const fetchToolList = async (): Promise<Tool[]> => {
+  const res = await fetchTools();
+  if (!res || !res.success) {
+    throw new Error(res?.message || "Failed to fetch tools");
+  }
+  return res.data || [];
+};
+
 export function useToolList(options?: {
   enabled?: boolean;
   staleTime?: number;
@@ -14,14 +25,8 @@ export function useToolList(options?: {
   const queryClient = useQueryClient();
 
   const query = useQuery({
-    queryKey: ["tools"],
-    queryFn: async () => {
-      const res = await fetchTools();
-      if (!res || !res.success) {
-        throw new Error(res?.message || "Failed to fetch tools");
-      }
-      return res.data || [];
-    },
+    queryKey: TOOLS_QUERY_KEY,
+    queryFn: fetchToolList,
     staleTime: options?.staleTime ?? 60_000,
     refetchOnMount: "always",
     refetchOnWindowFocus: true,
@@ -46,19 +51,24 @@ export function useToolList(options?: {
       const currentTool = canonicalTool ?? tool;
       return (
         currentTool.is_user_selectable !== false &&
-        !currentTool.blocked_by_denylist
+        !currentTool.blocked_by_denylist &&
+        !currentTool.mcp_grant_missing
       );
     },
     [availableTools]
   );
 
+  // Tools of an MCP service the user holds no grant for are left out. They are
+  // still returned in `availableTools`, so a tool already selected on an
+  // Agent can be shown and removed.
   const selectableTools = useMemo(
     () =>
       availableTools.filter(
         (tool: Tool) =>
           !isManagedKnowledgeTool(tool) &&
           tool.is_user_selectable !== false &&
-          !tool.blocked_by_denylist
+          !tool.blocked_by_denylist &&
+          !tool.mcp_grant_missing
       ),
     [availableTools]
   );
@@ -172,6 +182,7 @@ export function useToolList(options?: {
     isUserSelectable,
     groupedTools,
     allLabels,
-    invalidate: () => queryClient.invalidateQueries({ queryKey: ["tools"] }),
+    invalidate: () =>
+      queryClient.invalidateQueries({ queryKey: TOOLS_QUERY_KEY }),
   };
 }

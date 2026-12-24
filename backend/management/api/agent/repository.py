@@ -1,5 +1,6 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
+from contracts.errors.exceptions import ResourceBindingError
 import json
 import logging
 from http import HTTPStatus
@@ -505,6 +506,14 @@ async def import_agent_from_repository_api(
     except AgentToolImportError as e:
         logger.warning("Agent repository tool validation failed (id=%s): %s", agent_repository_id, e)
         raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=str(e))
+    except ResourceBindingError as exc:
+        # A tool of the listing belongs to an MCP service the installer cannot use.
+        logger.warning(
+            "Agent repository import refused, a tool service is not visible (id=%s, code=%s)",
+            agent_repository_id,
+            exc.code,
+        )
+        raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail={"code": exc.code})
     except ValueError as e:
         logger.warning(f"Agent repository listing not found for import (id={agent_repository_id}): {str(e)}")
         raise HTTPException(status_code=HTTPStatus.NOT_FOUND, detail=str(e))

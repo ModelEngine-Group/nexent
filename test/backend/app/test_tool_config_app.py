@@ -226,6 +226,62 @@ class TestUpdateToolInfoAPI:
             "message": "The requested draft resource cannot be updated.",
         }
 
+    @pytest.mark.asyncio
+    @patch('management.api.tool.configuration.get_current_user_id')
+    @patch('management.api.tool.configuration.update_tool_info_impl')
+    async def test_update_tool_info_hides_a_tool_of_an_invisible_mcp_service(
+        self,
+        mock_update_tool_info,
+        mock_get_user_id,
+    ):
+        """A tool the caller holds no grant for is answered like a tool that does not exist."""
+        mock_get_user_id.return_value = ("user123", "tenant456")
+        mock_update_tool_info.side_effect = tool_config_app.ResourceBindingError(
+            "resource_not_visible"
+        )
+
+        with pytest.raises(tool_config_app.HTTPException) as exc_info:
+            await tool_config_app.update_tool_info_api(
+                tool_config_app.ToolInstanceInfoRequest(
+                    agent_id=123,
+                    tool_id=456,
+                    params={},
+                    enabled=True,
+                ),
+                authorization=None, http_request=None,
+            )
+
+        assert exc_info.value.status_code == HTTPStatus.NOT_FOUND
+        assert exc_info.value.detail["code"] == "resource_not_visible"
+
+    @pytest.mark.asyncio
+    @patch('management.api.tool.configuration.get_current_user_id')
+    @patch('management.api.tool.configuration.update_tool_info_impl')
+    async def test_update_tool_info_keeps_a_denied_tool_as_a_request_error(
+        self,
+        mock_update_tool_info,
+        mock_get_user_id,
+    ):
+        """A tool on the denylist exists; the caller only may not bind it."""
+        mock_get_user_id.return_value = ("user123", "tenant456")
+        mock_update_tool_info.side_effect = tool_config_app.ResourceBindingError(
+            "resource_blocked"
+        )
+
+        with pytest.raises(tool_config_app.HTTPException) as exc_info:
+            await tool_config_app.update_tool_info_api(
+                tool_config_app.ToolInstanceInfoRequest(
+                    agent_id=123,
+                    tool_id=456,
+                    params={},
+                    enabled=True,
+                ),
+                authorization=None, http_request=None,
+            )
+
+        assert exc_info.value.status_code == HTTPStatus.BAD_REQUEST
+        assert exc_info.value.detail["code"] == "resource_blocked"
+
 
 class TestScanAndUpdateToolAPI:
     """Test endpoint for scanning and updating tools"""

@@ -6,18 +6,19 @@ case:
   feature_id: F-185
   business_rule_ids:
   - F-185-RULE-01
-  title: USER 角色创建 KB 强制 PRIVATE 并清空 group_ids、更新仅限个人 KB 不可转共享/分配组｜异常/边界/越权
+  title: 知识库授权按提交内容落库：非本租户用户组拒绝、创建者可授权与撤销、无授权时管理角色不可修改｜异常/边界/越权
   type: API-IT
   priority: P1
   status: active
   automation: automated
-  objective: USER 角色创建 KB 强制 PRIVATE 并清空 group_ids、更新仅限个人 KB 不可转共享/分配组｜异常/边界/越权
+  objective: 知识库授权按提交内容落库：非本租户用户组拒绝、创建者可授权与撤销、无授权时管理角色不可修改｜异常/边界/越权
   preconditions:
   - Nexent 本地测试全栈已启动，health check 通过。
   - 设置 NEXENT_TEST_HOME，目录不位于 Nexent Git 仓库内。
   - 当次 run_id 已生成，所有新建资源名称带 run_id；测试基线固定为 develop 当前批次锁定的产品提交；执行时另记录实际被测commit。
   - 所需本地资产存在且校验通过：${NEXENT_TEST_HOME}/config/users.yaml；${NEXENT_TEST_HOME}/config/secrets.env；${NEXENT_TEST_HOME}/config/models.yaml
-  - users.yaml 中隔离账号（USER 角色 UserA 与可管理共享 KB 的 Admin）可登录，测试租户数据可被清理；models.yaml 提供本用例可用的有效 embedding_model_id。
+  - users.yaml 中隔离账号（同一租户的 USER 角色 UserA 与管理角色 Admin）可登录，测试租户数据可被清理；models.yaml 提供本用例可用的有效 embedding_model_id。
+  - 测试租户至少有一个启用状态的用户组；测试可直接读取授权表 resource_grant_t 核对授权记录。
   - Embedding 健康检查最多三次，每次使用独立连接并记录时间、HTTP 状态和完整尝试结果；持续不连通时记录依赖阻断，不执行或伪造权限验收，不用历史健康缓存掩盖本次失败。
   test_data:
     legacy_asset_declaration: '- ${NEXENT_TEST_HOME}/config/users.yaml
@@ -27,42 +28,56 @@ case:
       - ${NEXENT_TEST_HOME}/config/models.yaml'
   steps:
   - order: 1
-    action: 从 config/users.yaml 读取隔离测试账号（至少一个 USER 角色 UserA 与一个 Admin），密码/Token 仅从 secrets.env 注入；从 config/models.yaml 获取有效
-      embedding_model_id。
-    expected: USER 创建 KB 返回成功，且持久化记录的 ingroup_permission 强制为 PRIVATE、group_ids 清空为 None，不因请求体传入的共享权限/组参数而改变。
+    action: 从 config/users.yaml 读取隔离测试账号（同一租户的 USER 角色 UserA 与管理角色 Admin），密码/Token 仅从
+      secrets.env 注入；从 config/models.yaml 获取有效 embedding_model_id；读取该租户一个启用状态的用户组 group_id。
+    expected: 账号可登录并签发 token，embedding_model_id 与用户组 group_id 可用。
   - order: 2
-    action: USER 角色调用 POST /indices/{index_name}（index_name 作为用户可见 KB 名称，带 RunID 前缀），请求体显式携带 ingroup_permission=EDIT 与 group_ids=[<组ID>]，记录响应状态与返回的
-      index_name。
-    expected: USER 更新自身 PRIVATE 个人 KB 时，将 ingroup_permission 改为 EDIT/READ_ONLY 被拒绝，抛出 PermissionError（"USER role cannot turn
-      a personal knowledge base into a shared knowledge base"），记录仍为 PRIVATE。
+    action: USER 角色调用 POST /indices/{index_name}（index_name 作为用户可见 KB 名称，带 RunID 前缀），请求体携带
+      ingroup_permission=EDIT 与 group_ids=[<不属于本租户的组ID>]。
+    expected: 返回 400，提示 Grant groups must be active and belong to the resource tenant；不产生半写入记录，同一名称随后仍可创建。
   - order: 3
-    action: 重新读取该 KB 记录（GET /indices 列表/详情），断言 ingroup_permission 被强制为 PRIVATE 且 group_ids 被清空为 None。
-    expected: USER 更新时携带 group_ids 被拒绝，抛出 PermissionError（"USER role cannot assign groups to a personal knowledge base"），记录
-      group_ids 不变。
+    action: USER 角色以同一名称、不带任何授权字段再次调用 POST /indices/{index_name}。
+    expected: 返回成功；读取 GET /indices 列表，记录 ingroup_permission=PRIVATE、group_ids 为空，授权表中没有该知识库的授权行。
   - order: 4
-    action: USER 角色调用 PATCH /indices/{index_name} 携带 ingroup_permission=EDIT，试图将 PRIVATE 个人 KB 转为共享，记录响应状态与错误信息。
-    expected: USER 更新非 PRIVATE（共享）KB 被拒绝，抛出 PermissionError（"USER role can only manage PRIVATE personal knowledge bases"）。
+    action: USER 角色调用 PATCH /indices/{index_name}，请求体同时携带 grant 与旧字段 ingroup_permission。
+    expected: 返回 400，提示 Submit either grant or the legacy group fields；授权表中仍没有该知识库的授权行。
   - order: 5
-    action: USER 角色调用 PATCH /indices/{index_name} 携带 group_ids=[<组ID>]，断言被拒绝且 KB 记录 group_ids 仍为 None。
-    expected: 失败路径不产生半写入、重复副作用或跨租户泄露；日志、报告中不出现明文 API Key/Token/Password/模型密钥。
+    action: 管理角色 Admin 调用 PATCH /indices/{index_name} 修改该个人知识库的名称。
+    expected: 请求被拒绝（返回不小于 400 的错误状态，提示 No permission to modify this knowledge base），授权表中仍没有该知识库的授权行。
   - order: 6
-    action: 使用 Admin 账号创建一个 ingroup_permission=EDIT（或 READ_ONLY）的共享 KB，再以 USER 角色 PATCH 该共享 KB，断言被拒绝。
-    expected: 失败路径不产生半写入、重复副作用或跨租户泄露；日志、报告中不出现明文 API Key/Token/Password/模型密钥。
+    action: USER 角色（创建者）调用 PATCH /indices/{index_name}，请求体为 grant={"scope":"groups","items":[{"group_id":<用户组ID>,"action":"view"}]}。
+    expected: 返回成功；授权表中恰有一条 (group_id, view) 授权；列表记录 ingroup_permission=READ_ONLY、group_ids 等于该用户组。
   - order: 7
-    action: 每次被拒绝后重新读取 KB 记录，确认未发生半写入、权限状态未被改变。
-    expected: 失败路径不产生半写入、重复副作用或跨租户泄露；日志、报告中不出现明文 API Key/Token/Password/模型密钥。
+    action: 管理角色 Admin 再次调用 PATCH /indices/{index_name} 修改该知识库的名称。
+    expected: 返回成功；知识库已有授权，同租户管理角色可以修改。
   - order: 8
+    action: USER 角色调用 PATCH /indices/{index_name}，请求体为 grant={"scope":"groups","items":[]}，撤销全部授权；随后管理角色
+      Admin 再次请求修改名称。
+    expected: 撤销返回成功，授权表中不再有该知识库的授权行，列表记录恢复为 ingroup_permission=PRIVATE、group_ids 为空；管理角色随后的修改请求被拒绝（返回不小于
+      400 的错误状态，提示 No permission to modify this knowledge base）。
+  - order: 9
+    action: 管理角色 Admin 创建一个知识库，请求体为 grant={"scope":"groups","items":[{"group_id":<用户组ID>,"action":"view"}]}；再以
+      USER 角色 PATCH 该知识库为 ingroup_permission=EDIT。
+    expected: 创建返回成功且授权表中恰有一条 (group_id, view) 授权；USER 的修改请求被拒绝（返回不小于 400 的错误状态，提示 No permission
+      to modify this knowledge base），授权保持 (group_id, view) 不变，列表记录 ingroup_permission=READ_ONLY。
+  - order: 10
     action: 清理当次创建的 KB 与测试资源，确认无脏状态残留。
-    expected: 失败路径不产生半写入、重复副作用或跨租户泄露；日志、报告中不出现明文 API Key/Token/Password/模型密钥。
+    expected: 删除后授权表中不再有这些知识库的授权行；失败路径不产生半写入、重复副作用或跨租户泄露；日志、报告中不出现明文 API Key/Token/Password/模型密钥。
   expected_results:
-  - USER 创建 KB 返回成功，且持久化记录的 ingroup_permission 强制为 PRIVATE、group_ids 清空为 None，不因请求体传入的共享权限/组参数而改变。
-  - USER 更新自身 PRIVATE 个人 KB 时，将 ingroup_permission 改为 EDIT/READ_ONLY 被拒绝，抛出 PermissionError（"USER role cannot turn a personal
-    knowledge base into a shared knowledge base"），记录仍为 PRIVATE。
-  - USER 更新时携带 group_ids 被拒绝，抛出 PermissionError（"USER role cannot assign groups to a personal knowledge base"），记录 group_ids
-    不变。
-  - USER 更新非 PRIVATE（共享）KB 被拒绝，抛出 PermissionError（"USER role can only manage PRIVATE personal knowledge bases"）。
-  - 失败路径不产生半写入、重复副作用或跨租户泄露；日志、报告中不出现明文 API Key/Token/Password/模型密钥。
-  forbidden_side_effects: []
+  - 账号可登录并签发 token，embedding_model_id 与用户组 group_id 可用。
+  - 返回 400，提示 Grant groups must be active and belong to the resource tenant；不产生半写入记录，同一名称随后仍可创建。
+  - 返回成功；读取 GET /indices 列表，记录 ingroup_permission=PRIVATE、group_ids 为空，授权表中没有该知识库的授权行。
+  - 返回 400，提示 Submit either grant or the legacy group fields；授权表中仍没有该知识库的授权行。
+  - 请求被拒绝（返回不小于 400 的错误状态，提示 No permission to modify this knowledge base），授权表中仍没有该知识库的授权行。
+  - 返回成功；授权表中恰有一条 (group_id, view) 授权；列表记录 ingroup_permission=READ_ONLY、group_ids 等于该用户组。
+  - 返回成功；知识库已有授权，同租户管理角色可以修改。
+  - 撤销返回成功，授权表中不再有该知识库的授权行，列表记录恢复为 ingroup_permission=PRIVATE、group_ids 为空；管理角色随后的修改请求被拒绝（返回不小于
+    400 的错误状态，提示 No permission to modify this knowledge base）。
+  - 创建返回成功且授权表中恰有一条 (group_id, view) 授权；USER 的修改请求被拒绝（返回不小于 400 的错误状态，提示 No permission
+    to modify this knowledge base），授权保持 (group_id, view) 不变，列表记录 ingroup_permission=READ_ONLY。
+  - 删除后授权表中不再有这些知识库的授权行；失败路径不产生半写入、重复副作用或跨租户泄露；日志、报告中不出现明文 API Key/Token/Password/模型密钥。
+  forbidden_side_effects:
+  - 被拒绝的请求（非本租户用户组、同时提交两种授权字段、无修改权限）不得写入或改写知识库记录与授权表。
   source:
     legacy_workbook_sha256: aa4b32414d30f12b3b64e14236268145e556bd7cfc5d3eb8df80731608ebc022
     legacy_sheet: 02_测试用例基线
@@ -70,20 +85,30 @@ case:
   contract:
     protocol: HTTP API
     request_expectations:
-    - 从 config/users.yaml 读取隔离测试账号（至少一个 USER 角色 UserA 与一个 Admin），密码/Token 仅从 secrets.env 注入；从 config/models.yaml 获取有效 embedding_model_id。
-    - USER 角色调用 POST /indices/{index_name}（index_name 作为用户可见 KB 名称，带 RunID 前缀），请求体显式携带 ingroup_permission=EDIT 与 group_ids=[<组ID>]，记录响应状态与返回的
-      index_name。
-    - 重新读取该 KB 记录（GET /indices 列表/详情），断言 ingroup_permission 被强制为 PRIVATE 且 group_ids 被清空为 None。
-    - USER 角色调用 PATCH /indices/{index_name} 携带 ingroup_permission=EDIT，试图将 PRIVATE 个人 KB 转为共享，记录响应状态与错误信息。
-    - USER 角色调用 PATCH /indices/{index_name} 携带 group_ids=[<组ID>]，断言被拒绝且 KB 记录 group_ids 仍为 None。
-    - 使用 Admin 账号创建一个 ingroup_permission=EDIT（或 READ_ONLY）的共享 KB，再以 USER 角色 PATCH 该共享 KB，断言被拒绝。
-    - 每次被拒绝后重新读取 KB 记录，确认未发生半写入、权限状态未被改变。
+    - 从 config/users.yaml 读取隔离测试账号（同一租户的 USER 角色 UserA 与管理角色 Admin），密码/Token 仅从
+      secrets.env 注入；从 config/models.yaml 获取有效 embedding_model_id；读取该租户一个启用状态的用户组 group_id。
+    - USER 角色调用 POST /indices/{index_name}（index_name 作为用户可见 KB 名称，带 RunID 前缀），请求体携带
+      ingroup_permission=EDIT 与 group_ids=[<不属于本租户的组ID>]。
+    - USER 角色以同一名称、不带任何授权字段再次调用 POST /indices/{index_name}。
+    - USER 角色调用 PATCH /indices/{index_name}，请求体同时携带 grant 与旧字段 ingroup_permission。
+    - 管理角色 Admin 调用 PATCH /indices/{index_name} 修改该个人知识库的名称。
+    - USER 角色（创建者）调用 PATCH /indices/{index_name}，请求体为 grant={"scope":"groups","items":[{"group_id":<用户组ID>,"action":"view"}]}。
+    - 管理角色 Admin 再次调用 PATCH /indices/{index_name} 修改该知识库的名称。
+    - USER 角色调用 PATCH /indices/{index_name}，请求体为 grant={"scope":"groups","items":[]}，撤销全部授权；随后管理角色
+      Admin 再次请求修改名称。
+    - 管理角色 Admin 创建一个知识库，请求体为 grant={"scope":"groups","items":[{"group_id":<用户组ID>,"action":"view"}]}；再以
+      USER 角色 PATCH 该知识库为 ingroup_permission=EDIT。
     - 清理当次创建的 KB 与测试资源，确认无脏状态残留。
     response_expectations:
-    - USER 创建 KB 返回成功，且持久化记录的 ingroup_permission 强制为 PRIVATE、group_ids 清空为 None，不因请求体传入的共享权限/组参数而改变。
-    - USER 更新自身 PRIVATE 个人 KB 时，将 ingroup_permission 改为 EDIT/READ_ONLY 被拒绝，抛出 PermissionError（"USER role cannot turn a personal
-      knowledge base into a shared knowledge base"），记录仍为 PRIVATE。
-    - USER 更新时携带 group_ids 被拒绝，抛出 PermissionError（"USER role cannot assign groups to a personal knowledge base"），记录 group_ids
-      不变。
-    - USER 更新非 PRIVATE（共享）KB 被拒绝，抛出 PermissionError（"USER role can only manage PRIVATE personal knowledge bases"）。
-    - 失败路径不产生半写入、重复副作用或跨租户泄露；日志、报告中不出现明文 API Key/Token/Password/模型密钥。
+    - 账号可登录并签发 token，embedding_model_id 与用户组 group_id 可用。
+    - 返回 400，提示 Grant groups must be active and belong to the resource tenant；不产生半写入记录，同一名称随后仍可创建。
+    - 返回成功；读取 GET /indices 列表，记录 ingroup_permission=PRIVATE、group_ids 为空，授权表中没有该知识库的授权行。
+    - 返回 400，提示 Submit either grant or the legacy group fields；授权表中仍没有该知识库的授权行。
+    - 请求被拒绝（返回不小于 400 的错误状态，提示 No permission to modify this knowledge base），授权表中仍没有该知识库的授权行。
+    - 返回成功；授权表中恰有一条 (group_id, view) 授权；列表记录 ingroup_permission=READ_ONLY、group_ids 等于该用户组。
+    - 返回成功；知识库已有授权，同租户管理角色可以修改。
+    - 撤销返回成功，授权表中不再有该知识库的授权行，列表记录恢复为 ingroup_permission=PRIVATE、group_ids 为空；管理角色随后的修改请求被拒绝（返回不小于
+      400 的错误状态，提示 No permission to modify this knowledge base）。
+    - 创建返回成功且授权表中恰有一条 (group_id, view) 授权；USER 的修改请求被拒绝（返回不小于 400 的错误状态，提示 No permission
+      to modify this knowledge base），授权保持 (group_id, view) 不变，列表记录 ingroup_permission=READ_ONLY。
+    - 删除后授权表中不再有这些知识库的授权行；失败路径不产生半写入、重复副作用或跨租户泄露；日志、报告中不出现明文 API Key/Token/Password/模型密钥。

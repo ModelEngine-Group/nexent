@@ -1,0 +1,54 @@
+schema_version: '1.0'
+stage: D5
+module: AUTH-IDENTITY
+case:
+  case_id: SCHEMA-MIGRATION-D5-012
+  feature_id: GRANT-SDK
+  requirement_ids: [RESOURCE-GRANT-CONFIG-20261209]
+  business_rule_ids: [GRANT-SDK-RULE-012]
+  title: Upgrade legacy resource grants safely and replay the migration
+  type: DEPLOYMENT
+  priority: P0
+  status: active
+  automation: automated
+  objective: Verify the resource grant migration against an isolated legacy PostgreSQL schema.
+  preconditions: [Dedicated PostgreSQL test database and permission to create a transactional fixture schema., Bash and awk for the deployment migration runner.]
+  test_data: {profile: mock, fixtures: [five legacy resource types, old public MCP, model, deleted and foreign groups]}
+  steps:
+  - order: 1
+    action: Run a fresh upgrade and a delayed upgrade after changing all five legacy resource types. Include editable agent snapshots with read-only, private or missing drafts, NULL, empty and private MCP groups, duplicate, missing, foreign and deleted group references.
+    expected: Only the agent draft determines group access. Historical snapshots cannot restore editing or sharing. Only valid direct grants and non-private MCPs with NULL groups receive access. Stale grants and erroneous public defaults are soft-deleted with audit values.
+  - order: 2
+    action: Restrict a public MCP to one group before upgrading, then explicitly share it after activation. Make another group-shared MCP private. Replay the permission migration and the increment twice, updating the ledger after each file.
+    expected: Private MCPs remain private. Explicit grants made after activation and later revocations survive replays without duplicates.
+  - order: 3
+    action: Upgrade from develop with restricted, revoked, new and deleted models. Exercise an unknown checksum and a cascade before activation. Revoke transferred, backfilled and global model grants and replay the migrations.
+    expected: Only the new active model receives a default. The restricted grant keeps its group and both revocations survive. The cleanup removes empty-tenant defaults for tenant models and preserves the genuine global model. An earlier default transfers to the owning tenant only once.
+  expected_results:
+  - The resulting grants exactly match the expected migrated records and legacy columns remain available.
+  - Replays do not duplicate migrated rows or restore revoked grants.
+  forbidden_side_effects: ["No pre-existing schema, legacy resource data or shared market rows are modified."]
+  execution:
+    profiles: [{name: mock, required_services: []}]
+  acceptance:
+  - id: AC-01
+    description: Legacy group grants and compatibility defaults migrate safely.
+    steps: [1]
+    expected_results: [1]
+    forbidden_side_effects: [1]
+  - id: AC-02
+    description: Reapplying the migration preserves row counts and revocations.
+    steps: [2]
+    expected_results: [2]
+    forbidden_side_effects: [1]
+  - id: AC-03
+    description: Supplemental model backfill preserves restrictions and revocations.
+    steps: [3]
+    expected_results: [1, 2]
+    forbidden_side_effects: [1]
+  risk: Incorrect exposure or loss of existing permissions during upgrade.
+  metrics: [Exact migrated grant rows and count of replayed grants.]
+  thresholds: [Zero unauthorized grants and zero duplicate or restored grants.]
+  condition: [Isolated legacy fixtures with the same source column types as the product schema.]
+  recovery_expectations: [Rollback the case-owned schema and all fixture data.]
+  risk_type: DEPLOYMENT

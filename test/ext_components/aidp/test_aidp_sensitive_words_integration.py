@@ -120,11 +120,6 @@ def configured_client(aidp_mock_url, monkeypatch):
         "get_current_user_id",
         lambda *_a, **_kw: (USER_ID, TENANT_ID),
     )
-    # Keep the HTTP layer database-free: the integration test only needs the
-    # AIDP mock, so role resolution must not query the permission tables.
-    monkeypatch.setattr(
-        aidp_mgmt_app, "get_user_role_by_tenant", lambda *_a, **_kw: "DEV"
-    )
     # The permission routes import this module directly; patching it here
     # keeps every router database-free.
     from ext_components.aidp.services import aidp_permission_service

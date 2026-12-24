@@ -134,9 +134,10 @@ patch('infrastructure.object_storage.client.minio_client', minio_mock).start()
 patch('elasticsearch.Elasticsearch', return_value=MagicMock()).start()
 
 # Import exception classes
-from contracts.errors.exceptions import MCPConnectionError, MCPNameIllegal, MCPContainerError, McpNotFoundError, McpValidationError, McpNameConflictError, McpPortConflictError
+from contracts.errors.exceptions import MCPConnectionError, MCPNameIllegal, MCPContainerError, McpNotFoundError, McpValidationError, McpNameConflictError, McpPortConflictError, ForbiddenError
 from contracts.constants.constants import PERMISSION_READ, PERMISSION_EDIT
 from contracts.agent.tool import MCPConfigRequest
+from permission.authorization.grants import GrantAction
 
 # Functions to test
 from management.services.mcp.service import (
@@ -179,6 +180,26 @@ bind_import_attribute(remote_service, 'McpNotFoundError', McpNotFoundError)
 bind_import_attribute(remote_service, 'McpValidationError', McpValidationError)
 bind_import_attribute(remote_service, 'McpNameConflictError', McpNameConflictError)
 bind_import_attribute(remote_service, 'McpPortConflictError', McpPortConflictError)
+
+
+def patch_mcp_edit():
+    """Stand in for the grant check that every update and enable passes.
+
+    The yielded mock takes the place of ``require_mcp_edit`` and returns the
+    record the test supplies, the way the record read used to.
+    """
+    return patch_import_context('management.services.mcp.service.require_mcp_edit')
+
+
+def _mcp_record(mcp_id, created_by="other", **overrides):
+    """A record as the table layer returns it."""
+    record = {
+        "mcp_id": mcp_id, "mcp_name": f"svc-{mcp_id}", "mcp_server": "", "status": None, "enabled": False,
+        "created_by": created_by, "source": "local", "update_time": "", "tags": [], "container_port": None,
+        "registry_json": None, "config_json": None, "market_id": None,
+    }
+    record.update(overrides)
+    return record
 
 
 # ============================================================================
@@ -478,106 +499,163 @@ class TestAddMcpServiceApiType(unittest.IsolatedAsyncioTestCase):
 
 
 # ============================================================================
-# get_remote_mcp_server_list - group visibility filtering tests
+# get_remote_mcp_server_list - grant based visibility tests
 # ============================================================================
 
-class TestGetRemoteMcpServerListGroupFilter(unittest.IsolatedAsyncioTestCase):
-    """Test get_remote_mcp_server_list group-based visibility filtering."""
+class TestGetRemoteMcpServerListGrants(unittest.IsolatedAsyncioTestCase):
+    """Visibility and the reported permission come from the grant table alone."""
 
-    @patch_import_context('management.services.mcp.service.get_mcp_records_by_tenant')
-    @patch_import_context('management.services.mcp.service.query_group_ids_by_user')
-    @patch_import_context('management.services.mcp.service.get_user_tenant_by_user_id')
-    @patch_import_context('management.services.mcp.service.MCPContainerManager')
-    async def test_user_sees_only_own_and_group_mcps(
-        self, mock_mgr, mock_tenant, mock_groups, mock_records
-    ):
-        """Non-admin user should only see own MCPs and MCPs shared with their groups."""
-        mock_tenant.return_value = {"user_role": "DEV"}
-        mock_groups.return_value = [2]
-        mock_mgr.return_value.list_mcp_containers.return_value = []
-        mock_records.return_value = [
-            {"mcp_name": "my-mcp", "group_ids": "", "created_by": "uid",
-             "mcp_id": 1, "mcp_server": "", "status": None, "enabled": False,
-             "source": "local", "update_time": "", "tags": [], "container_port": None,
-             "registry_json": None, "config_json": None, "market_id": None},
-            {"mcp_name": "shared-mcp", "group_ids": "2", "created_by": "other",
-             "mcp_id": 2, "mcp_server": "", "status": None, "enabled": False,
-             "source": "local", "update_time": "", "tags": [], "container_port": None,
-             "registry_json": None, "config_json": None, "market_id": None,
-             "ingroup_permission": "READ_ONLY"},
-            {"mcp_name": "private-mcp", "group_ids": "3", "created_by": "other",
-             "mcp_id": 3, "mcp_server": "", "status": None, "enabled": False,
-             "source": "local", "update_time": "", "tags": [], "container_port": None,
-             "registry_json": None, "config_json": None, "market_id": None},
+    def setUp(self):
+        self.records = [_mcp_record(1, "uid"), _mcp_record(2), _mcp_record(3), _mcp_record(4)]
+        self.get_records = self.enterContext(patch_import_context(
+            'management.services.mcp.service.get_mcp_records_by_tenant', return_value=self.records,
+        ))
+        self.get_role = self.enterContext(patch_import_context(
+            'management.services.mcp.service.get_user_role_by_tenant', return_value='USER',
+        ))
+        self.resolve = self.enterContext(patch_import_context(
+            'management.services.mcp.service.resolve_mcp_grants', return_value={},
+        ))
+        manager = self.enterContext(patch_import_context('management.services.mcp.service.MCPContainerManager'))
+        manager.return_value.list_mcp_containers.return_value = []
+
+    async def test_the_list_holds_only_the_services_the_caller_holds_a_grant_for(self):
+        self.resolve.return_value = {1: GrantAction.EDIT, 3: GrantAction.VIEW}
+
+        result = await get_remote_mcp_server_list(tenant_id='tid', user_id='uid')
+
+        self.assertEqual([item['mcp_id'] for item in result], [1, 3])
+
+    async def test_the_reported_permission_follows_the_grant(self):
+        self.resolve.return_value = {1: GrantAction.EDIT, 3: GrantAction.VIEW}
+
+        result = await get_remote_mcp_server_list(tenant_id='tid', user_id='uid')
+
+        permissions = {item['mcp_id']: item['permission'] for item in result}
+        self.assertEqual(permissions, {1: PERMISSION_EDIT, 3: PERMISSION_READ})
+
+    async def test_author_names_are_resolved_only_for_visible_services(self):
+        self.records[0].update(created_by="current-owner", user_id="old-owner")
+        self.records[1].update(created_by=None, user_id="legacy-owner")
+        self.records[2].update(created_by="unknown-owner")
+        self.records[3].update(created_by="hidden-owner")
+        self.resolve.return_value = {1: GrantAction.EDIT, 2: GrantAction.VIEW, 3: GrantAction.VIEW}
+        with patch_import_context(
+            "management.services.mcp.service.get_user_email_map",
+            return_value={"current-owner": "current@example.com", "legacy-owner": "legacy@example.com"},
+        ) as lookup:
+            result = await get_remote_mcp_server_list(tenant_id="tid", user_id="uid", include_author=True)
+
+        self.assertCountEqual(lookup.call_args.args[0], ["current-owner", "legacy-owner", "unknown-owner"])
+        self.assertEqual([entry["author_display_name"] for entry in result], [
+            "current@example.com", "legacy@example.com", None,
+        ])
+
+    async def test_legacy_group_columns_do_not_make_a_service_visible(self):
+        """A service shared through the two old columns, or with no groups at all, needs a grant row."""
+        self.records[1].update(group_ids="2", ingroup_permission=PERMISSION_EDIT)
+        self.records[2].update(group_ids=None)
+
+        result = await get_remote_mcp_server_list(tenant_id='tid', user_id='uid')
+
+        self.assertEqual(result, [])
+
+    async def test_the_role_is_read_in_the_tenant_of_the_request(self):
+        await get_remote_mcp_server_list(tenant_id='tid', user_id='uid')
+
+        self.get_role.assert_called_once_with(user_id='uid', tenant_id='tid')
+        self.resolve.assert_called_once_with(self.records, tenant_id='tid', user_id='uid', user_role='USER')
+
+    async def test_the_inventory_read_lists_every_service_read_only(self):
+        result = await get_remote_mcp_server_list(tenant_id='tid')
+
+        self.assertEqual([item['mcp_id'] for item in result], [1, 2, 3, 4])
+        self.assertTrue(all(item['permission'] == PERMISSION_READ for item in result))
+        self.get_role.assert_not_called()
+        self.resolve.assert_not_called()
+
+    async def test_a_failed_grant_lookup_keeps_only_the_callers_own_services(self):
+        self.resolve.side_effect = RuntimeError("grant table unavailable")
+
+        result = await get_remote_mcp_server_list(tenant_id='tid', user_id='uid')
+
+        self.assertEqual([(item['mcp_id'], item['permission']) for item in result], [(1, PERMISSION_EDIT)])
+
+    async def test_a_strict_reader_sees_the_lookup_failure(self):
+        from management.services.mcp.service import load_visible_mcp_records
+
+        self.resolve.side_effect = RuntimeError("grant table unavailable")
+
+        with self.assertRaisesRegex(RuntimeError, "grant table unavailable"):
+            load_visible_mcp_records('tid', 'uid', strict=True)
+
+    async def test_older_callers_get_the_visible_records_and_no_group_list(self):
+        from management.services.mcp.service import list_visible_mcp_records
+
+        self.resolve.return_value = {2: GrantAction.VIEW}
+
+        records, groups = list_visible_mcp_records('tid', 'uid')
+
+        self.assertEqual([record['mcp_id'] for record in records], [2])
+        self.assertIsNone(groups)
+
+
+class TestAttachMcpContainerPermissionsGrants(unittest.TestCase):
+    """A container is editable only through the grant on its MCP service."""
+
+    def setUp(self):
+        self.records = [
+            _mcp_record(1, container_id="c-edit"), _mcp_record(2, container_id="c-view"),
+            _mcp_record(3, container_id="c-hidden"),
+        ]
+        self.get_records = self.enterContext(patch_import_context(
+            'management.services.mcp.service.get_mcp_records_by_tenant', return_value=self.records,
+        ))
+        self.get_role = self.enterContext(patch_import_context(
+            'management.services.mcp.service.get_user_role_by_tenant', return_value='USER',
+        ))
+        self.resolve = self.enterContext(patch_import_context(
+            'management.services.mcp.service.resolve_mcp_grants', return_value={},
+        ))
+        self.containers = [
+            {"container_id": "c-edit"}, {"container_id": "c-view"}, {"container_id": "c-hidden"},
+            {"container_id": "c-orphan"},
         ]
 
-        result = await get_remote_mcp_server_list(tenant_id='tid', user_id='uid')
+    def permissions(self, **overrides):
+        result = attach_mcp_container_permissions(
+            containers=self.containers, tenant_id='tid', **{"user_id": 'uid', **overrides},
+        )
+        return {container['container_id']: container['permission'] for container in result}
 
-        names = [r['remote_mcp_server_name'] for r in result]
-        self.assertIn("my-mcp", names)      # own MCP
-        self.assertIn("shared-mcp", names)   # shared with group 2
-        self.assertNotIn("private-mcp", names)  # group 3, not visible
+    def test_only_the_container_of_an_editable_service_is_editable(self):
+        self.resolve.return_value = {1: GrantAction.EDIT, 2: GrantAction.VIEW}
 
-    @patch_import_context('management.services.mcp.service.get_mcp_records_by_tenant')
-    @patch_import_context('management.services.mcp.service.query_group_ids_by_user')
-    @patch_import_context('management.services.mcp.service.get_user_tenant_by_user_id')
-    @patch_import_context('management.services.mcp.service.MCPContainerManager')
-    async def test_null_group_ids_visible_to_all(
-        self, mock_mgr, mock_tenant, mock_groups, mock_records
-    ):
-        """MCPs with NULL group_ids should be visible to all users (backward compatible)."""
-        mock_tenant.return_value = {"user_role": "DEV"}
-        mock_groups.return_value = [2]
-        mock_mgr.return_value.list_mcp_containers.return_value = []
-        mock_records.return_value = [
-            {"mcp_name": "public-mcp", "group_ids": None, "created_by": "other",
-             "mcp_id": 1, "mcp_server": "", "status": None, "enabled": False,
-             "source": "local", "update_time": "", "tags": [], "container_port": None,
-             "registry_json": None, "config_json": None, "market_id": None},
-        ]
+        self.assertEqual(self.permissions(), {
+            "c-edit": PERMISSION_EDIT, "c-view": PERMISSION_READ, "c-hidden": PERMISSION_READ,
+            "c-orphan": PERMISSION_READ,
+        })
 
-        result = await get_remote_mcp_server_list(tenant_id='tid', user_id='uid')
-        names = [r['remote_mcp_server_name'] for r in result]
-        self.assertIn("public-mcp", names)
+    def test_the_inventory_read_marks_every_container_read_only(self):
+        self.assertEqual(
+            self.permissions(user_id=None),
+            {container["container_id"]: PERMISSION_READ for container in self.containers},
+        )
+        self.get_role.assert_not_called()
+        self.resolve.assert_not_called()
 
-    @patch_import_context('management.services.mcp.service.query_group_ids_by_user', side_effect=Exception('query failed'))
-    @patch_import_context('management.services.mcp.service.MCPContainerManager')
-    @patch_import_context('management.services.mcp.service.get_mcp_records_by_tenant')
-    @patch_import_context('management.services.mcp.service.get_user_tenant_by_user_id')
-    async def test_group_query_failure_falls_back_gracefully(
-        self, mock_tenant, mock_records, mock_mgr, mock_groups
-    ):
-        """get_remote_mcp_server_list should handle query_group_ids_by_user failure gracefully."""
-        mock_tenant.return_value = {"user_role": "DEV"}
-        mock_mgr.return_value.list_mcp_containers.return_value = []
-        mock_records.return_value = []
+    def test_a_failed_grant_lookup_grants_no_edit_right(self):
+        self.resolve.side_effect = RuntimeError("grant table unavailable")
 
-        result = await get_remote_mcp_server_list(tenant_id='tid', user_id='uid')
-        self.assertEqual(len(result), 0)
+        self.assertEqual(
+            self.permissions(), {container["container_id"]: PERMISSION_READ for container in self.containers}
+        )
 
-    @patch_import_context('management.services.mcp.service.get_mcp_records_by_tenant')
-    @patch_import_context('management.services.mcp.service.query_group_ids_by_user')
-    @patch_import_context('management.services.mcp.service.get_user_tenant_by_user_id')
-    @patch_import_context('management.services.mcp.service.MCPContainerManager')
-    async def test_private_mcp_hidden_from_non_creator(
-        self, mock_mgr, mock_tenant, mock_groups, mock_records
-    ):
-        """PRIVATE MCPs should be hidden from non-creator group members."""
-        mock_tenant.return_value = {"user_role": "DEV"}
-        mock_groups.return_value = [2]
-        mock_mgr.return_value.list_mcp_containers.return_value = []
-        mock_records.return_value = [
-            {"mcp_name": "private-svc", "group_ids": "2", "created_by": "other",
-             "mcp_id": 1, "mcp_server": "", "status": None, "enabled": False,
-             "source": "local", "update_time": "", "tags": [], "container_port": None,
-             "registry_json": None, "config_json": None, "market_id": None,
-             "ingroup_permission": "PRIVATE"},
-        ]
+    def test_an_empty_container_list_reads_no_record(self):
+        result = attach_mcp_container_permissions(containers=[], tenant_id='tid', user_id='uid')
 
-        result = await get_remote_mcp_server_list(tenant_id='tid', user_id='uid')
-
-        names = [r['remote_mcp_server_name'] for r in result]
-        self.assertNotIn("private-svc", names)
+        self.assertEqual(result, [])
+        self.get_records.assert_not_called()
 
 
 # ============================================================================
@@ -611,7 +689,7 @@ class TestUpdateMcpServiceEnabledApiType(unittest.IsolatedAsyncioTestCase):
 
     @patch_import_context('management.services.mcp.service.update_mcp_record_enabled_by_id')
     @patch_import_context('management.services.mcp.service.update_mcp_record_status_by_id')
-    @patch_import_context('management.services.mcp.service.get_mcp_record_by_id_and_tenant')
+    @patch_mcp_edit()
     @patch_import_context('management.services.mcp.service.get_mcp_records_by_tenant')
     async def test_api_enable_skips_health_check(
         self, mock_records, mock_get, mock_status, mock_enabled
@@ -627,60 +705,6 @@ class TestUpdateMcpServiceEnabledApiType(unittest.IsolatedAsyncioTestCase):
             mcp_id=1, tenant_id='tid', user_id='uid', status=True,
         )
         mock_enabled.assert_called_once()
-
-
-# ============================================================================
-# get_remote_mcp_server_list - ingroup_permission tests
-# ============================================================================
-
-class TestGetRemoteMcpServerListPermission(unittest.IsolatedAsyncioTestCase):
-    """Test get_remote_mcp_server_list permission computation with ingroup_permission."""
-
-    @patch_import_context('management.services.mcp.service.get_mcp_records_by_tenant')
-    @patch_import_context('management.services.mcp.service.query_group_ids_by_user')
-    @patch_import_context('management.services.mcp.service.get_user_tenant_by_user_id')
-    @patch_import_context('management.services.mcp.service.MCPContainerManager')
-    async def test_ingroup_edit_grants_edit_permission(
-        self, mock_mgr, mock_tenant, mock_groups, mock_records
-    ):
-        """Group member should get EDIT permission when ingroup_permission is EDIT."""
-        mock_tenant.return_value = {"user_role": "DEV"}
-        mock_groups.return_value = [2]
-        mock_mgr.return_value.list_mcp_containers.return_value = []
-        mock_records.return_value = [
-            {"mcp_name": "editable", "group_ids": "2", "created_by": "other",
-             "mcp_id": 1, "mcp_server": "", "status": None, "enabled": False,
-             "source": "local", "update_time": "", "tags": [], "container_port": None,
-             "registry_json": None, "config_json": None, "market_id": None,
-             "ingroup_permission": "EDIT"},
-        ]
-
-        result = await get_remote_mcp_server_list(tenant_id='tid', user_id='uid')
-
-        self.assertEqual(result[0]['permission'], PERMISSION_EDIT)
-
-    @patch_import_context('management.services.mcp.service.get_mcp_records_by_tenant')
-    @patch_import_context('management.services.mcp.service.query_group_ids_by_user')
-    @patch_import_context('management.services.mcp.service.get_user_tenant_by_user_id')
-    @patch_import_context('management.services.mcp.service.MCPContainerManager')
-    async def test_ingroup_readonly_grants_read_permission(
-        self, mock_mgr, mock_tenant, mock_groups, mock_records
-    ):
-        """Group member should get READ permission when ingroup_permission is READ_ONLY."""
-        mock_tenant.return_value = {"user_role": "DEV"}
-        mock_groups.return_value = [2]
-        mock_mgr.return_value.list_mcp_containers.return_value = []
-        mock_records.return_value = [
-            {"mcp_name": "readonly", "group_ids": "2", "created_by": "other",
-             "mcp_id": 1, "mcp_server": "", "status": None, "enabled": False,
-             "source": "local", "update_time": "", "tags": [], "container_port": None,
-             "registry_json": None, "config_json": None, "market_id": None,
-             "ingroup_permission": "READ_ONLY"},
-        ]
-
-        result = await get_remote_mcp_server_list(tenant_id='tid', user_id='uid')
-
-        self.assertEqual(result[0]['permission'], PERMISSION_READ)
 
 
 # ============================================================================
@@ -750,7 +774,7 @@ class TestUpdateMcpServiceCustomHeaders(unittest.TestCase):
     """Test update_mcp_service with custom_headers parameter."""
 
     @patch_import_context('management.services.mcp.service.update_mcp_record_manage_fields_by_id')
-    @patch_import_context('management.services.mcp.service.get_mcp_record_by_id_and_tenant')
+    @patch_mcp_edit()
     def test_update_preserves_container_url_when_form_sends_blank(self, mock_get, mock_update):
         generated_url = "http://mcp-echo-svc.test.svc.cluster.local:8080/mcp"
         mock_get.return_value = {
@@ -769,7 +793,7 @@ class TestUpdateMcpServiceCustomHeaders(unittest.TestCase):
 
     @patch_import_context('management.services.mcp.service.update_mcp_record_manage_fields_by_id')
     @patch_import_context('management.services.mcp.service.check_mcp_name_exists')
-    @patch_import_context('management.services.mcp.service.get_mcp_record_by_id_and_tenant')
+    @patch_mcp_edit()
     def test_update_with_custom_headers(self, mock_get, mock_check, mock_update):
         """Test update_mcp_service passes custom_headers to database update."""
         mock_get.return_value = {"mcp_id": 1, "mcp_name": "old-name", "source": "local", "config_json": None}
@@ -790,7 +814,7 @@ class TestUpdateMcpServiceCustomHeaders(unittest.TestCase):
 
     @patch_import_context('management.services.mcp.service.update_mcp_record_manage_fields_by_id')
     @patch_import_context('management.services.mcp.service.check_mcp_name_exists')
-    @patch_import_context('management.services.mcp.service.get_mcp_record_by_id_and_tenant')
+    @patch_mcp_edit()
     def test_update_with_none_custom_headers(self, mock_get, mock_check, mock_update):
         """Test update_mcp_service when custom_headers is None."""
         mock_get.return_value = {"mcp_id": 1, "mcp_name": "old-name", "source": "local", "config_json": None}
@@ -810,7 +834,27 @@ class TestUpdateMcpServiceCustomHeaders(unittest.TestCase):
 
     @patch_import_context('management.services.mcp.service.update_mcp_record_manage_fields_by_id')
     @patch_import_context('management.services.mcp.service.check_mcp_name_exists')
-    @patch_import_context('management.services.mcp.service.get_mcp_record_by_id_and_tenant')
+    @patch_mcp_edit()
+    def test_update_with_group_ids(self, mock_get, mock_check, mock_update):
+        """Test update_mcp_service passes group_ids to database update."""
+        mock_get.return_value = {"mcp_id": 1, "mcp_name": "old-name", "source": "local", "config_json": None}
+        mock_check.return_value = False
+
+        update_mcp_service(
+            tenant_id='tid', user_id='uid', mcp_id=1,
+            new_name='n', description='d',
+            server_url='http://srv', authorization_token=None,
+            custom_headers=None, tags=None,
+            config_json=None, market_id=None,
+            group_ids="2,4",
+        )
+
+        call_kwargs = mock_update.call_args[1]
+        self.assertEqual(call_kwargs['group_ids'], "2,4")
+
+    @patch_import_context('management.services.mcp.service.update_mcp_record_manage_fields_by_id')
+    @patch_import_context('management.services.mcp.service.check_mcp_name_exists')
+    @patch_mcp_edit()
     def test_update_with_ingroup_permission(self, mock_get, mock_check, mock_update):
         """Test update_mcp_service passes ingroup_permission to database update."""
         mock_get.return_value = {"mcp_id": 1, "mcp_name": "old-name", "source": "local", "config_json": None}
@@ -828,6 +872,31 @@ class TestUpdateMcpServiceCustomHeaders(unittest.TestCase):
         call_kwargs = mock_update.call_args[1]
         self.assertEqual(call_kwargs['ingroup_permission'], "READ_ONLY")
 
+    @patch_import_context('management.services.mcp.service.update_mcp_record_manage_fields_by_id')
+    @patch_import_context('management.services.mcp.service.check_mcp_name_exists')
+    @patch_mcp_edit()
+    def test_update_with_shared_fields(self, mock_get, mock_check, mock_update):
+        """Test update_mcp_service passes shared_fields to database update."""
+        mock_get.return_value = {"mcp_id": 1, "mcp_name": "old-name", "source": "local", "config_json": None}
+        mock_check.return_value = False
+
+        shared = {"serverUrl": True, "authorizationToken": False}
+        update_mcp_service(
+            tenant_id='tid', user_id='uid', mcp_id=1,
+            new_name='n', description='d',
+            server_url='http://srv', authorization_token=None,
+            custom_headers=None, tags=None,
+            config_json=None, market_id=None,
+            group_ids="2", ingroup_permission="READ_ONLY",
+            shared_fields=shared,
+        )
+
+        call_kwargs = mock_update.call_args[1]
+        self.assertEqual(call_kwargs['group_ids'], "2")
+        self.assertEqual(call_kwargs['ingroup_permission'], "READ_ONLY")
+        self.assertEqual(call_kwargs['shared_fields'], shared)
+
+
 # ============================================================================
 # update_mcp_service - name conflict tests
 # ============================================================================
@@ -837,7 +906,7 @@ class TestUpdateMcpServiceNameConflict(unittest.TestCase):
 
     @patch_import_context('management.services.mcp.service.update_mcp_record_manage_fields_by_id')
     @patch_import_context('management.services.mcp.service.check_mcp_name_exists')
-    @patch_import_context('management.services.mcp.service.get_mcp_record_by_id_and_tenant')
+    @patch_mcp_edit()
     def test_name_conflict_raises_error(self, mock_get, mock_check, mock_update):
         """Renaming to an existing name in same tenant should raise McpNameConflictError."""
         mock_get.return_value = {"mcp_id": 1, "mcp_name": "old-name", "source": "local", "config_json": None}
@@ -852,6 +921,123 @@ class TestUpdateMcpServiceNameConflict(unittest.TestCase):
             )
 
         mock_update.assert_not_called()  # should not proceed to update
+
+    @patch_import_context('management.services.mcp.service.update_mcp_record_manage_fields_by_id')
+    @patch_import_context('management.services.mcp.service.check_mcp_name_exists')
+    @patch_mcp_edit()
+    def test_name_unchanged_skips_check(self, mock_get, mock_check, mock_update):
+        """Not changing the name should skip the uniqueness check."""
+        mock_get.return_value = {"mcp_id": 1, "mcp_name": "same-name", "source": "local", "config_json": None}
+
+        update_mcp_service(
+            tenant_id='tid', user_id='uid', mcp_id=1,
+            new_name='same-name', description='desc',
+            server_url='https://url', authorization_token=None,
+            custom_headers=None, tags=[], config_json=None, market_id=None,
+        )
+
+        mock_check.assert_not_called()
+
+    @patch_import_context('management.services.mcp.service.update_mcp_record_manage_fields_by_id')
+    @patch_import_context('management.services.mcp.service.check_mcp_name_exists')
+    @patch_mcp_edit()
+    def test_name_unique_allows_update(self, mock_get, mock_check, mock_update):
+        """Renaming to a unique name should proceed with the update."""
+        mock_get.return_value = {"mcp_id": 1, "mcp_name": "old-name", "source": "local", "config_json": None}
+        mock_check.return_value = False  # name is available
+
+        update_mcp_service(
+            tenant_id='tid', user_id='uid', mcp_id=1,
+            new_name='new-unique-name', description='desc',
+            server_url='https://url', authorization_token=None,
+            custom_headers=None, tags=[], config_json=None, market_id=None,
+        )
+
+        mock_check.assert_called_once_with(mcp_name='new-unique-name', tenant_id='tid')
+        mock_update.assert_called_once()
+
+
+# ============================================================================
+# update_mcp_service / update_mcp_service_enabled - grant checks and grant writing
+# ============================================================================
+
+class TestUpdateAndEnableGrants(unittest.IsolatedAsyncioTestCase):
+    """Update, enable and disable stop at the grant check before any write."""
+
+    RECORD = {"mcp_id": 1, "mcp_name": "old-name", "source": "local", "config_json": None}
+
+    def update(self, **overrides):
+        arguments = {
+            "tenant_id": 'tid', "user_id": 'uid', "mcp_id": 1, "new_name": 'n', "description": 'd',
+            "server_url": 'http://srv', "authorization_token": None, "custom_headers": None,
+            "config_json": None, "tags": None, "market_id": None,
+        }
+        return update_mcp_service(**{**arguments, **overrides})
+
+    @patch_import_context('management.services.mcp.service.update_mcp_record_manage_fields_by_id')
+    @patch_mcp_edit()
+    def test_a_caller_without_edit_access_updates_nothing(self, mock_edit, mock_update):
+        mock_edit.side_effect = ForbiddenError("No permission to edit this MCP service")
+
+        with self.assertRaises(ForbiddenError):
+            self.update()
+
+        mock_edit.assert_called_once_with(mcp_id=1, tenant_id='tid', user_id='uid')
+        mock_update.assert_not_called()
+
+    @patch_import_context('management.services.mcp.service.update_mcp_record_enabled_by_id')
+    @patch_mcp_edit()
+    async def test_a_caller_without_edit_access_enables_nothing(self, mock_edit, mock_enabled):
+        mock_edit.side_effect = McpNotFoundError("MCP record not found")
+
+        with self.assertRaises(McpNotFoundError):
+            await update_mcp_service_enabled(tenant_id='tid', user_id='uid', mcp_id=1, enabled=True)
+
+        mock_enabled.assert_not_called()
+
+    @patch_import_context('management.services.mcp.service.update_mcp_record_manage_fields_by_id')
+    @patch_import_context('management.services.mcp.service.check_mcp_name_exists', return_value=False)
+    @patch_mcp_edit()
+    def test_an_explicit_grant_wins_over_the_legacy_fields(self, mock_edit, mock_check, mock_update):
+        mock_edit.return_value = dict(self.RECORD)
+
+        self.update(
+            group_ids="2", ingroup_permission="READ_ONLY",
+            grant={"scope": "groups", "items": [{"group_id": 8, "action": "edit"}]},
+        )
+
+        self.assertEqual(mock_update.call_args.kwargs["grant_items"], [(8, "edit")])
+
+    @patch_import_context('management.services.mcp.service.update_mcp_record_manage_fields_by_id')
+    @patch_import_context('management.services.mcp.service.check_mcp_name_exists', return_value=False)
+    @patch_mcp_edit()
+    def test_legacy_fields_alone_are_still_converted(self, mock_edit, mock_check, mock_update):
+        mock_edit.return_value = dict(self.RECORD)
+
+        self.update(group_ids="2,4", ingroup_permission="EDIT")
+
+        self.assertEqual(mock_update.call_args.kwargs["grant_items"], [(2, "edit"), (4, "edit")])
+
+    @patch_import_context('management.services.mcp.service.update_mcp_record_manage_fields_by_id')
+    @patch_import_context('management.services.mcp.service.check_mcp_name_exists', return_value=False)
+    @patch_mcp_edit()
+    def test_an_update_without_grant_fields_keeps_the_stored_grants(self, mock_edit, mock_check, mock_update):
+        mock_edit.return_value = {**self.RECORD, "group_ids": "2", "ingroup_permission": "READ_ONLY"}
+
+        self.update()
+
+        self.assertIsNone(mock_update.call_args.kwargs["grant_items"])
+
+    @patch_import_context('management.services.mcp.service.update_mcp_record_manage_fields_by_id')
+    @patch_import_context('management.services.mcp.service.check_mcp_name_exists', return_value=False)
+    @patch_mcp_edit()
+    def test_an_empty_grant_removes_every_group_grant(self, mock_edit, mock_check, mock_update):
+        mock_edit.return_value = dict(self.RECORD)
+
+        self.update(grant={"scope": "groups", "items": []})
+
+        self.assertEqual(mock_update.call_args.kwargs["grant_items"], [])
+
 
 # ============================================================================
 # update_mcp_service_enabled - custom_headers tests (lines 530, 599, 656)
@@ -872,8 +1058,58 @@ class TestUpdateMcpServiceEnabledCustomHeaders(unittest.IsolatedAsyncioTestCase)
 
     @patch_import_context('management.services.mcp.service.update_mcp_record_enabled_by_id')
     @patch_import_context('management.services.mcp.service.update_mcp_record_status_by_id')
+    @patch_import_context('management.services.mcp.service.mcp_server_health')
+    @patch_mcp_edit()
+    @patch_import_context('management.services.mcp.service.get_mcp_records_by_tenant')
+    async def test_non_container_enable_with_custom_headers(
+        self, mock_records, mock_get, mock_health, mock_status, mock_enabled
+    ):
+        """Test non-container enable with custom_headers from record."""
+        mock_get.return_value = self._make_record(
+            authorization_token='tok',
+            custom_headers={"X-Enabling-Custom": "value"}
+        )
+        mock_records.return_value = []
+        mock_health.return_value = True
+
+        await update_mcp_service_enabled(tenant_id='tid', user_id='uid', mcp_id=1, enabled=True)
+
+        mock_health.assert_called_once_with(
+            remote_mcp_server='https://srv/mcp',
+            authorization_token='tok',
+            custom_headers={"X-Enabling-Custom": "value"},
+            ssl_verify=True,
+        )
+
+    @patch_import_context('management.services.mcp.service.update_mcp_record_enabled_by_id')
+    @patch_import_context('management.services.mcp.service.update_mcp_record_status_by_id')
+    @patch_import_context('management.services.mcp.service.mcp_server_health')
+    @patch_mcp_edit()
+    @patch_import_context('management.services.mcp.service.get_mcp_records_by_tenant')
+    async def test_non_container_enable_without_custom_headers(
+        self, mock_records, mock_get, mock_health, mock_status, mock_enabled
+    ):
+        """Test non-container enable without custom_headers (None in record)."""
+        mock_get.return_value = self._make_record(
+            authorization_token='tok',
+            custom_headers=None
+        )
+        mock_records.return_value = []
+        mock_health.return_value = True
+
+        await update_mcp_service_enabled(tenant_id='tid', user_id='uid', mcp_id=1, enabled=True)
+
+        mock_health.assert_called_once_with(
+            remote_mcp_server='https://srv/mcp',
+            authorization_token='tok',
+            custom_headers=None,
+            ssl_verify=True,
+        )
+
+    @patch_import_context('management.services.mcp.service.update_mcp_record_enabled_by_id')
+    @patch_import_context('management.services.mcp.service.update_mcp_record_status_by_id')
     @patch_import_context('management.services.mcp.service.mcp_server_health', return_value=False)
-    @patch_import_context('management.services.mcp.service.get_mcp_record_by_id_and_tenant')
+    @patch_mcp_edit()
     @patch_import_context('management.services.mcp.service.get_mcp_records_by_tenant')
     async def test_non_container_enable_health_fail_raises_error(
         self, mock_records, mock_get, mock_health, mock_status, mock_enabled
@@ -894,7 +1130,7 @@ class TestUpdateMcpServiceEnabledCustomHeaders(unittest.IsolatedAsyncioTestCase)
     @patch_import_context('management.services.mcp.service.update_mcp_record_container_fields_by_id')
     @patch_import_context('management.services.mcp.service.mcp_server_health')
     @patch_import_context('management.services.mcp.service.MCPContainerManager')
-    @patch_import_context('management.services.mcp.service.get_mcp_record_by_id_and_tenant')
+    @patch_mcp_edit()
     @patch_import_context('management.services.mcp.service.get_mcp_records_by_tenant')
     async def test_container_enable_with_custom_headers(
         self, mock_records, mock_get, mock_mgr_cls, mock_health, mock_cont_fields, mock_enabled, mock_port_check
@@ -958,34 +1194,115 @@ class TestGetRemoteMcpServerListCustomHeaders(unittest.IsolatedAsyncioTestCase):
 class TestGetMcpRecordByIdCustomHeaders(unittest.IsolatedAsyncioTestCase):
     """Test get_mcp_record_by_id includes custom_headers in response."""
 
-    @patch_import_context('management.services.mcp.service.get_remote_mcp_server_list')
     @patch_import_context('management.services.mcp.service.get_mcp_record_by_id_and_tenant')
-    async def test_get_record_hidden_for_non_creator_private_mcp(
-        self, mock_get_record, mock_list
-    ):
-        """PRIVATE MCP detail must be hidden from users who cannot see it in the list."""
+    async def test_get_record_includes_custom_headers(self, mock_get_record):
+        """Test custom_headers is included in get_mcp_record_by_id response."""
         mock_get_record.return_value = {
-            "mcp_name": "private-service",
-            "mcp_server": "https://private.com/mcp",
-            "authorization_token": "Bearer token",
+            "mcp_name": "test-service",
+            "mcp_server": "https://test.com/mcp",
+            "authorization_token": "Bearer token123",
+            "custom_headers": {"X-Record-Custom": "record-value"},
+        }
+
+        result = await get_mcp_record_by_id(mcp_id=1, tenant_id="tenant123")
+
+        self.assertIsNotNone(result)
+        self.assertEqual(result["custom_headers"], {"X-Record-Custom": "record-value"})
+
+    @patch_import_context('management.services.mcp.service.get_mcp_record_by_id_and_tenant')
+    async def test_get_record_custom_headers_none(self, mock_get_record):
+        """Test custom_headers is None when not set in record."""
+        mock_get_record.return_value = {
+            "mcp_name": "test-service",
+            "mcp_server": "https://test.com/mcp",
+            "authorization_token": "Bearer token123",
             "custom_headers": None,
         }
-        # List view applies visibility filtering; an empty result means the
-        # record is invisible to this user (e.g. PRIVATE group MCP).
-        mock_list.return_value = []
+
+        result = await get_mcp_record_by_id(mcp_id=1, tenant_id="tenant123")
+
+        self.assertIsNotNone(result)
+        self.assertIsNone(result["custom_headers"])
+
+    @patch_import_context('management.services.mcp.service.resolve_mcp_grant', return_value=None)
+    @patch_import_context('management.services.mcp.service.get_user_role_by_tenant', return_value='USER')
+    @patch_import_context('management.services.mcp.service.get_mcp_record_by_id_and_tenant')
+    async def test_get_record_hidden_for_user_without_grant(
+        self, mock_get_record, mock_role, mock_resolve
+    ):
+        """A service without a grant for the caller is not found, whoever created it."""
+        record = {
+            "mcp_id": 9, "mcp_name": "other-service", "created_by": "user_b",
+            "mcp_server": "https://private.com/mcp", "authorization_token": "Bearer token",
+            "custom_headers": None, "group_ids": "5", "ingroup_permission": PERMISSION_EDIT,
+        }
+        mock_get_record.return_value = record
 
         result = await get_mcp_record_by_id(
-            mcp_id=1, tenant_id="tenant123", user_id="user_a"
+            mcp_id=9, tenant_id="tenant123", user_id="user_a"
         )
 
         self.assertIsNone(result)
-        mock_list.assert_awaited_once_with(
-            tenant_id="tenant123", user_id="user_a", is_need_auth=False
-        )
+        # The role is read in the tenant of the record and the grant is decided on that one record.
+        mock_role.assert_called_once_with(user_id="user_a", tenant_id="tenant123")
+        mock_resolve.assert_called_once_with(record, user_id="user_a", user_role="USER")
+
+    @patch_import_context('management.services.mcp.service.resolve_mcp_grant', return_value=GrantAction.VIEW)
+    @patch_import_context('management.services.mcp.service.get_user_role_by_tenant', return_value='USER')
+    @patch_import_context('management.services.mcp.service.get_mcp_record_by_id_and_tenant')
+    async def test_get_record_is_read_for_a_viewer(
+        self, mock_get_record, mock_role, mock_resolve
+    ):
+        """Any grant allows the detail read; the record is returned as stored."""
+        mock_get_record.return_value = {
+            "mcp_id": 9, "mcp_name": "shared-service", "created_by": "user_b",
+            "mcp_server": "https://shared.com/mcp", "authorization_token": "Bearer token",
+            "custom_headers": None,
+        }
+
+        result = await get_mcp_record_by_id(mcp_id=9, tenant_id="tenant123", user_id="user_a")
+
+        self.assertEqual(result["mcp_name"], "shared-service")
 
 # ============================================================================
 # ssl_verify preference tests
 # ============================================================================
+
+class TestUpdateMcpServiceSslVerify(unittest.TestCase):
+    """update_mcp_service forwards the TLS verification preference."""
+
+    @patch_import_context('management.services.mcp.service.update_mcp_record_manage_fields_by_id')
+    @patch_import_context('management.services.mcp.service.check_mcp_name_exists')
+    @patch_mcp_edit()
+    def test_explicit_preference_is_persisted(self, mock_get, mock_check, mock_update):
+        mock_get.return_value = {"mcp_id": 1, "mcp_name": "old-name", "source": "local", "config_json": None}
+        mock_check.return_value = False
+
+        update_mcp_service(
+            tenant_id='tid', user_id='uid', mcp_id=1,
+            new_name='new-name', description=None,
+            server_url='https://new.url', authorization_token=None,
+            custom_headers=None, tags=None, config_json=None, market_id=None,
+            ssl_verify=False,
+        )
+
+        self.assertIs(mock_update.call_args.kwargs["ssl_verify"], False)
+
+    @patch_import_context('management.services.mcp.service.update_mcp_record_manage_fields_by_id')
+    @patch_import_context('management.services.mcp.service.check_mcp_name_exists')
+    @patch_mcp_edit()
+    def test_omission_keeps_stored_value(self, mock_get, mock_check, mock_update):
+        mock_get.return_value = {"mcp_id": 1, "mcp_name": "old-name", "source": "local", "config_json": None}
+        mock_check.return_value = False
+
+        update_mcp_service(
+            tenant_id='tid', user_id='uid', mcp_id=1,
+            new_name='new-name', description=None,
+            server_url='https://new.url', authorization_token=None,
+            custom_headers=None, tags=None, config_json=None, market_id=None,
+        )
+
+        self.assertIsNone(mock_update.call_args.kwargs["ssl_verify"])
 
 
 class TestGetRemoteMcpServerListSslVerify(unittest.IsolatedAsyncioTestCase):
@@ -1754,7 +2071,7 @@ class TestUpdateMcpServiceEnabledContainerRebuild(unittest.IsolatedAsyncioTestCa
     @patch_import_context('management.services.mcp.service.mcp_server_health')
     @patch_import_context('management.services.mcp.service.MCPContainerManager')
     @patch_import_context('management.services.mcp.service.check_runtime_host_port_available')
-    @patch_import_context('management.services.mcp.service.get_mcp_record_by_id_and_tenant')
+    @patch_mcp_edit()
     @patch_import_context('management.services.mcp.service.get_mcp_records_by_tenant')
     async def test_container_enable_missing_port_raises(
         self, mock_records, mock_get, mock_port_check, mock_mgr_cls,
@@ -1775,7 +2092,7 @@ class TestUpdateMcpServiceEnabledContainerRebuild(unittest.IsolatedAsyncioTestCa
     @patch_import_context('management.services.mcp.service.mcp_server_health')
     @patch_import_context('management.services.mcp.service.MCPContainerManager')
     @patch_import_context('management.services.mcp.service.check_runtime_host_port_available')
-    @patch_import_context('management.services.mcp.service.get_mcp_record_by_id_and_tenant')
+    @patch_mcp_edit()
     @patch_import_context('management.services.mcp.service.get_mcp_records_by_tenant')
     async def test_container_enable_stops_existing_container_before_rebuild(
         self, mock_records, mock_get, mock_port_check, mock_mgr_cls,
@@ -1800,7 +2117,7 @@ class TestUpdateMcpServiceEnabledContainerRebuild(unittest.IsolatedAsyncioTestCa
     @patch_import_context('management.services.mcp.service.mcp_server_health')
     @patch_import_context('management.services.mcp.service.MCPContainerManager')
     @patch_import_context('management.services.mcp.service.check_runtime_host_port_available')
-    @patch_import_context('management.services.mcp.service.get_mcp_record_by_id_and_tenant')
+    @patch_mcp_edit()
     @patch_import_context('management.services.mcp.service.get_mcp_records_by_tenant')
     async def test_container_enable_stop_existing_failure_continues(
         self, mock_records, mock_get, mock_port_check, mock_mgr_cls,
@@ -1826,7 +2143,7 @@ class TestUpdateMcpServiceEnabledContainerRebuild(unittest.IsolatedAsyncioTestCa
     @patch_import_context('management.services.mcp.service.mcp_server_health')
     @patch_import_context('management.services.mcp.service.MCPContainerManager')
     @patch_import_context('management.services.mcp.service.check_runtime_host_port_available')
-    @patch_import_context('management.services.mcp.service.get_mcp_record_by_id_and_tenant')
+    @patch_mcp_edit()
     @patch_import_context('management.services.mcp.service.get_mcp_records_by_tenant')
     async def test_port_conflict_recovery_stops_orphan_then_succeeds(
         self, mock_records, mock_get, mock_port_check, mock_mgr_cls,
@@ -1853,7 +2170,7 @@ class TestUpdateMcpServiceEnabledContainerRebuild(unittest.IsolatedAsyncioTestCa
     @patch_import_context('management.services.mcp.service.update_mcp_record_enabled_by_id')
     @patch_import_context('management.services.mcp.service.MCPContainerManager')
     @patch_import_context('management.services.mcp.service.check_runtime_host_port_available')
-    @patch_import_context('management.services.mcp.service.get_mcp_record_by_id_and_tenant')
+    @patch_mcp_edit()
     @patch_import_context('management.services.mcp.service.get_mcp_records_by_tenant')
     async def test_port_conflict_no_orphan_raises(
         self, mock_records, mock_get, mock_port_check, mock_mgr_cls, mock_enabled,
@@ -1874,7 +2191,7 @@ class TestUpdateMcpServiceEnabledContainerRebuild(unittest.IsolatedAsyncioTestCa
     @patch_import_context('management.services.mcp.service.update_mcp_record_enabled_by_id')
     @patch_import_context('management.services.mcp.service.MCPContainerManager')
     @patch_import_context('management.services.mcp.service.check_runtime_host_port_available')
-    @patch_import_context('management.services.mcp.service.get_mcp_record_by_id_and_tenant')
+    @patch_mcp_edit()
     @patch_import_context('management.services.mcp.service.get_mcp_records_by_tenant')
     async def test_port_conflict_orphan_scan_failure_raises(
         self, mock_records, mock_get, mock_port_check, mock_mgr_cls, mock_enabled,
@@ -1907,9 +2224,11 @@ class TestUpdateMcpServiceEnabledContainerRebuild(unittest.IsolatedAsyncioTestCa
 @patch_import_context('management.services.mcp.service.mcp_server_health', return_value=True)
 @patch_import_context('management.services.mcp.service.MCPContainerManager')
 @patch_import_context('management.services.mcp.service.get_mcp_records_by_tenant', return_value=[])
+# The delete reads the record itself; enable and disable pass the grant check.
 @patch_import_context('management.services.mcp.service.get_mcp_record_by_id_and_tenant')
+@patch_mcp_edit()
 async def test_uploaded_mcp_remains_deletable_after_disable(
-    mock_get, mock_list, mock_manager, mock_health, mock_fields,
+    mock_edit, mock_get, mock_list, mock_manager, mock_health, mock_fields,
     mock_enabled, mock_status, mock_tools, mock_delete, reenable,
 ):
     target = {"tenant_id": "tid", "user_id": "uid", "mcp_id": 1}
@@ -1918,6 +2237,7 @@ async def test_uploaded_mcp_remains_deletable_after_disable(
         "mcp_name": "echo", "mcp_server": url, "container_id": "pod-uid",
         "container_port": 8080, "config_json": None,
     }
+    mock_edit.return_value = dict(mock_get.return_value)
     mock_stop = mock_manager.return_value.stop_mcp_container = AsyncMock(return_value=True)
 
     await update_mcp_service_enabled(**target, enabled=False)
@@ -1945,7 +2265,7 @@ async def test_uploaded_mcp_remains_deletable_after_disable(
 @patch_import_context('management.services.mcp.service.update_mcp_record_enabled_by_id')
 @patch_import_context('management.services.mcp.service.update_mcp_record_container_fields_by_id')
 @patch_import_context('management.services.mcp.service.MCPContainerManager')
-@patch_import_context('management.services.mcp.service.get_mcp_record_by_id_and_tenant')
+@patch_mcp_edit()
 async def test_configured_mcp_disable_retains_id_if_cleanup_fails(
     mock_get, mock_manager, mock_fields, mock_enabled, stop_result,
 ):

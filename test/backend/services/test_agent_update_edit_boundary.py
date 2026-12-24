@@ -2,15 +2,23 @@
 
 """All Agent updates must enforce edit authorization before mutation."""
 
+from unittest.mock import ANY
+
 import pytest
 
-from contracts.agent.requests import AgentInfoRequest
-from management.services.agent import configuration as service
-from permission.authorization import agent_debug as agent_debug_access
-from management.services.agent import authorization
-from management.services.skill import shared_tool
 from contracts.access.authentication import AuthenticatedIdentity
+from contracts.agent.requests import AgentInfoRequest
 from contracts.errors.exceptions import AgentNotFoundError, AppException, ForbiddenError, ValidationError
+from management.services.agent import authorization
+from management.services.agent import configuration as service
+from management.services.skill import shared_tool
+from permission.authorization import grant_storage
+from permission.authorization.grants import GrantAction, GrantRecord, GrantScope
+
+
+@pytest.fixture(autouse=True)
+def no_full_scope(mocker):
+    mocker.patch("permission.authorization.full_scope.has_permission", return_value=False)
 
 
 @pytest.fixture
@@ -38,9 +46,13 @@ def boundary(mocker):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize('payload', [{'name': 'changed'}, {'related_agent_ids': []}, {'related_external_agent_ids': []}])
-async def test_read_only_update_without_protocol_field_is_denied(boundary, payload):
+async def test_read_only_update_without_protocol_field_is_denied(boundary, payload, mocker):
     lookup, writes, _ = boundary
-    lookup.return_value[0].update(created_by='owner', ingroup_permission='READ_ONLY')
+    lookup.return_value[0].update(created_by='owner', tenant_id='tenant')
+    mocker.patch.object(
+        grant_storage, "list_for_resource", return_value=[GrantRecord(GrantScope.GROUPS, GrantAction.VIEW, 7)],
+    )
+    mocker.patch.object(grant_storage, "groups_of_user", return_value=[7])
     with pytest.raises(ForbiddenError):
         await service.update_agent_info_impl(AgentInfoRequest(agent_id=1, **payload), AuthenticatedIdentity('user', 'tenant'))
     for write in writes:
@@ -83,7 +95,6 @@ async def test_missing_reference_during_persistence_is_not_silently_accepted(bou
 async def test_bulk_tool_save_checks_current_draft_membership_before_writes(mocker, groups, allowed):
     draft = {
         "agent_id": 1, "tenant_id": "tenant", "version_no": 0, "created_by": "owner",
-        "group_ids": "7", "ingroup_permission": "EDIT",
     }
     # The action-level gate reads the actor's roles; these tests exercise the
     # update mechanics as an editor, so grant the action permissions.
@@ -96,7 +107,10 @@ async def test_bulk_tool_save_checks_current_draft_membership_before_writes(mock
     mocker.patch.object(service, "is_system_agent", return_value=False)
     mocker.patch.object(authorization, "query_agent_records_for_nl2agent", return_value=[draft])
     mocker.patch.object(authorization, "get_user_role_by_tenant", return_value="DEV")
-    memberships = mocker.patch.object(agent_debug_access, "query_group_ids_by_user_in_tenant", return_value=groups)
+    mocker.patch.object(
+        grant_storage, "list_for_resource", return_value=[GrantRecord(GrantScope.GROUPS, GrantAction.EDIT, 7)],
+    )
+    memberships = mocker.patch.object(grant_storage, "groups_of_user", return_value=groups)
     mocker.patch.object(service, "build_reasoning_snapshot", return_value=None)
     mocker.patch.object(service, "query_tools_by_ids", return_value=[{"tool_id": 9}])
     mocker.patch.object(service, "query_tool_instances_by_agent_id", return_value=[{"tool_id": 9, "enabled": True}])
@@ -110,7 +124,7 @@ async def test_bulk_tool_save_checks_current_draft_membership_before_writes(mock
 
     if allowed:
         assert await service.update_agent_info_impl(request, identity) == {"agent_id": 1}
-        update.assert_called_once_with(1, request, "developer")
+        update.assert_called_once_with(1, request, "developer", grant_items=None)
         bulk.assert_called_once_with(1, "tenant", "developer", None, None, [9], {9: {"max_results": 3}})
     else:
         with pytest.raises(ForbiddenError):
@@ -118,7 +132,7 @@ async def test_bulk_tool_save_checks_current_draft_membership_before_writes(mock
         update.assert_not_called()
         bulk.assert_not_called()
     tool_write.assert_not_called()
-    memberships.assert_called_once_with("developer", "tenant")
+    memberships.assert_called_once_with(ANY, tenant_id="tenant", user_id="developer")
 
 
 @pytest.mark.asyncio

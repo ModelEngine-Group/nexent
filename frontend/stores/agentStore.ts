@@ -8,6 +8,10 @@ import {
   searchAgentInfo,
   updateAgentInfo,
 } from "@/services/agentConfigService";
+import {
+  grantQueryKeys,
+  toGrantPayload,
+} from "@/services/resourceGrantService";
 import type { Agent, SharedSkillConfigEdits, Skill, Tool } from "@/types/agentConfig";
 import {
   AIDP_NON_PERSISTED_PARAM_NAMES,
@@ -44,8 +48,7 @@ export type AgentDraft = Pick<
   | "sub_agent_id_list"
   | "sub_agent_relations"
   | "external_sub_agent_id_list"
-  | "group_ids"
-  | "ingroup_permission"
+  | "grant"
   | "greeting_message"
   | "example_questions"
   | "icon_url"
@@ -173,8 +176,6 @@ const toDraft = (agent: Agent): AgentDraft => ({
   sub_agent_id_list: agent.sub_agent_id_list || [],
   sub_agent_relations: agent.sub_agent_relations || [],
   external_sub_agent_id_list: agent.external_sub_agent_id_list || [],
-  group_ids: agent.group_ids || [],
-  ingroup_permission: agent.ingroup_permission || "READ_ONLY",
   greeting_message: agent.greeting_message || "",
   example_questions: agent.example_questions || [],
   icon_url: agent.icon_url,
@@ -322,7 +323,6 @@ const toAgentPayload = (
     : {}),
   ...(patch.author !== undefined ? { author: patch.author } : {}),
   ...(patch.icon_url !== undefined ? { icon_url: patch.icon_url } : {}),
-  ...(patch.group_ids !== undefined ? { group_ids: patch.group_ids } : {}),
   ...(patch.model_ids !== undefined ? { model_ids: patch.model_ids } : {}),
   ...(patch.max_step !== undefined ? { max_steps: patch.max_step } : {}),
   ...(patch.requested_output_tokens !== undefined
@@ -398,9 +398,8 @@ const toAgentPayload = (
   ...(patch.external_sub_agent_id_list !== undefined
     ? { related_external_agent_ids: patch.external_sub_agent_id_list }
     : {}),
-  ...(patch.ingroup_permission !== undefined
-    ? { ingroup_permission: patch.ingroup_permission }
-    : {}),
+  // An empty item list is a real change that removes every group grant.
+  ...(patch.grant !== undefined ? { grant: toGrantPayload(patch.grant) } : {}),
   ...(patch.greeting_message !== undefined
     ? { greeting_message: patch.greeting_message }
     : {}),
@@ -522,6 +521,16 @@ async function processSaveQueue(): Promise<void> {
           throw result.error ?? new Error(result.message);
         }
         void queryClient.invalidateQueries({ queryKey: ["agents"] });
+        // Readers of the stored grants, such as the group's resource list, must
+        // not keep the grants that were just replaced.
+        if (task.patch.grant !== undefined) {
+          void queryClient.invalidateQueries({
+            queryKey: grantQueryKeys.resource("agent", String(task.agentId)),
+          });
+          void queryClient.invalidateQueries({
+            queryKey: ["grants-by-group"],
+          });
+        }
 
         const readBackSkills = task.patch.skills !== undefined &&
           [...task.patch.skills, ...(savedAgent?.skills ?? [])].some((skill) => skill.config_source === "tool");

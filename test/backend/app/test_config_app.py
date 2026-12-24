@@ -151,6 +151,7 @@ class TestConfigAppRouterConfiguration:
             "management.api.knowledge_base.knowledge_summary": {"router": APIRouter()},
             "permission.operations.routes": {"router": APIRouter()},
             "management.api.model.management": {"router": APIRouter()},
+            "management.api.permission.grants": {"router": APIRouter()},
             "management.api.identity.oauth": {"router": APIRouter()},
             "management.api.prompt.prompt": {"router": APIRouter()},
             "management.api.mcp.management": {"router": APIRouter()},

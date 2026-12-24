@@ -3,8 +3,13 @@
 "use client";
 
 import { samplingComplete } from "@/lib/modelSamplingParameters";
+import { ModelGrantSettings } from "@/components/model/ModelGrantSettings";
+import { useAuthorizationContext } from "@/components/providers/AuthorizationProvider";
+import { grantQueryKeys, toGrantPayload } from "@/services/resourceGrantService";
+import type { GrantDraft } from "@/types/resourceGrant";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { useQueryClient } from "@tanstack/react-query";
 import { App } from "antd";
 import { Loader2, ChevronDown, ChevronRight, ShieldCheck } from "lucide-react";
 
@@ -83,6 +88,12 @@ export const ModelEditDialog = ({
 }: ModelEditDialogProps) => {
   const { t } = useTranslation();
   const { message } = App.useApp();
+  const { user } = useAuthorizationContext();
+  const queryClient = useQueryClient();
+  const [draftGrant, setGrant] = useState<GrantDraft>();
+  // Tenant resource lists save grants independently through the shield action.
+  const grant = tenantId ? undefined : draftGrant;
+  useEffect(() => setGrant(undefined), [model?.id, tenantId]);
 
   const [displayName, setDisplayName] = useState("");
   const [apiKey, setApiKey] = useState("");
@@ -261,6 +272,7 @@ export const ModelEditDialog = ({
     try {
       const typeChanged = type !== model.type;
       const params: Record<string, any> = {
+        ...(grant ? { grant: toGrantPayload(grant) } : {}),
         currentDisplayName: model.displayName,
         displayName: displayName.trim(),
         url: baseUrl.trim(),
@@ -345,6 +357,13 @@ export const ModelEditDialog = ({
         } as any);
       } else {
         await modelService.updateSingleModel(params as any);
+      }
+      if (grant) {
+        void queryClient.invalidateQueries({
+          queryKey: grantQueryKeys.resource("model", String(model.id)),
+        });
+        void queryClient.invalidateQueries({ queryKey: ["grants-by-group"] });
+        void queryClient.invalidateQueries({ queryKey: ["models"] });
       }
       onSuccess();
       onClose();
@@ -495,6 +514,18 @@ export const ModelEditDialog = ({
             </div>
           </div>
 
+          {!tenantId && (
+            <div className="mt-5">
+              <ModelGrantSettings
+                key={model.id}
+                resourceId={String(model.id)}
+                tenantId={user?.tenantId}
+                value={grant}
+                onChange={setGrant}
+                disabled={saving}
+              />
+            </div>
+          )}
           {/* Advanced config (expandable) */}
           <div className="mt-5">
             <button

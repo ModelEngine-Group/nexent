@@ -1,0 +1,72 @@
+schema_version: '1.0'
+stage: D2
+module: AUTH-IDENTITY
+case:
+  case_id: MCP-GRANT-D2-001
+  feature_id: GRANT-SDK
+  requirement_ids: [RESOURCE-GRANT-CONFIG-20261209]
+  business_rule_ids: [GRANT-SDK-RULE-017]
+  title: MCP service routes accept the grant field and keep their status codes
+  type: API-IT
+  priority: P0
+  status: active
+  automation: automated
+  objective: Verify the MCP service routes through the Gateway, proving that the grant field decides access, that the older fields yield to it, and that the error status codes and bodies are unchanged.
+  preconditions:
+  - Gateway and Management are running, and temporary tenants and accounts can be created.
+  test_data: {profile: mock, identities: [tenant_a_admin, tenant_a_user, tenant_a_dev, tenant_a_user2, tenant_b_admin], groups: [editor group, viewer group, group of another tenant], resources: [MCP services created without a protocol health check]}
+  steps:
+  - order: 1
+    action: Create an MCP service with a grant for an editor group and a viewer group. Then read the service list, the record and the grants of the service as each group member and as a member without a grant, and read its record and its grants as an administrator of another tenant and as the creator for an unknown ID.
+    expected: The creator receives the service with the edit permission and reads the requested grants. The editor group member receives the edit permission and the viewer group member the read-only permission in the list, and both read the record and the stored grants. The member without a grant does not find the service in the list and receives 404 with the unchanged error body on the record and on the grant list. The foreign administrator and the unknown ID receive 404 with the unchanged error body of each route.
+  - order: 2
+    action: Create MCP services with the grant field together with the two older fields, with the older fields only, and with neither. Then read the grants of each service as its creator and the record of each service as a group member.
+    expected: Each creation returns 200 with the ID of the service. Only the grant field is stored when both are present, the older fields are converted to the equivalent grants when they are sent alone, and the service without any grant field has no grant and is not served to other members.
+  - order: 3
+    action: Send update requests that change the service and its grants as a viewer group member, as an editor group member and as a member without a grant. Then create a service and update another with a grant for a group of another tenant, send an update with a grant scope the service does not support and an update for an unknown service as the creator.
+    expected: The viewer receives 403 with the unchanged error body for every change and the member without a grant receives 404. The editor group member replaces the grants and, after downgrading its own group to view, receives 403 as well. A grant for a group of another tenant receives 400 with the unchanged error body on both routes, an unsupported grant scope receives 422 and an update for an unknown service receives 404. Every rejected request changes no grant.
+  - order: 4
+    action: Delete the service as its creator, then read its record, its grants and the service list again as the creator and as a group member.
+    expected: The deletion returns 200 with the unchanged message. Each later read of the record and of the grants receives 404 with the unchanged error body of that route, and the list does not name the service.
+  expected_results:
+  - The grant field is accepted and decides who may edit, who may only view and who is not served, in the list and on the record.
+  - The older fields yield to the grant field, are converted when sent alone, and are no longer required.
+  - Update requests keep their status codes and error bodies, and a rejected request changes nothing.
+  - Deleting an MCP service also removes its grants.
+  forbidden_side_effects:
+  - A denied or rejected request changes no MCP service, no grant and no group.
+  - The case leaves no MCP service and no group in the temporary tenants.
+  contract:
+    protocol: HTTP JSON
+    request_expectations:
+    - Session authentication on every request.
+    - Create and update requests carry the grant field, the two older fields or none of them, and each service is created without a protocol health check.
+    - Grant list requests carry the resource type mcp and the service ID.
+    response_expectations:
+    - 200 with the service ID for a create request, with the success message for an update or delete request, and with the permission of the caller in the list.
+    - 403 with the unchanged message of the update route for a caller who may only view.
+    - 404 with the unchanged message of that route for an unknown service or a service of another tenant.
+    - 400 with the validation error code for a grant naming a group of another tenant, and 422 for a grant scope the service does not support.
+  execution:
+    profiles: [{name: mock, required_services: []}]
+  acceptance:
+  - id: AC-01
+    description: The grant field is accepted and decides access for every kind of caller.
+    steps: [1]
+    expected_results: [1]
+    forbidden_side_effects: [1]
+  - id: AC-02
+    description: The older fields yield to the grant field and an MCP service can be created without any grant.
+    steps: [2]
+    expected_results: [2]
+    forbidden_side_effects: [1, 2]
+  - id: AC-03
+    description: Create and update requests keep their status codes and error bodies.
+    steps: [3]
+    expected_results: [3]
+    forbidden_side_effects: [1]
+  - id: AC-04
+    description: Deleting an MCP service removes its grants and keeps its status codes.
+    steps: [4]
+    expected_results: [4]
+    forbidden_side_effects: [1, 2]

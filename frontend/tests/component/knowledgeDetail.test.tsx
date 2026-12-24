@@ -1,5 +1,6 @@
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { App } from "antd";
 import {
   fireEvent,
@@ -14,6 +15,7 @@ import { describe, expect, it, vi } from "vitest";
 import DocumentList from "@/app/knowledges/components/document/DocumentList";
 import knowledgeBaseService from "@/services/knowledgeBaseService";
 import { tagManagementApi } from "@/services/tagManagementService";
+import type { GrantDraft } from "@/types/resourceGrant";
 import type { Document, KnowledgeBase } from "@/types/knowledgeBase";
 
 const groups = vi.hoisted(() => [
@@ -30,7 +32,7 @@ vi.mock("react-i18next", () => {
   const t = (key: string) => key;
   return {
     initReactI18next: { type: "3rdParty", init: () => undefined },
-    useTranslation: () => ({ t }),
+    useTranslation: () => ({ t, i18n: { language: "zh" } }),
   };
 });
 vi.mock("@/components/permission/Can", () => ({
@@ -50,7 +52,7 @@ vi.mock("@/services/groupService", () => ({
   getTenantDefaultGroupId: groupAccess.getTenantDefaultGroupId,
 }));
 vi.mock("@/hooks/permission/usePermission", () => ({
-  usePermission: () => ({ can: () => true }),
+  usePermission: () => ({ can: (key: string) => key !== "kb:full_scope" }),
 }));
 vi.mock("@/services/knowledgeBasePollingService", () => ({
   default: { triggerKnowledgeBaseListUpdate: vi.fn() },
@@ -58,6 +60,7 @@ vi.mock("@/services/knowledgeBasePollingService", () => ({
 vi.mock("@/components/providers/AuthorizationProvider", () => ({
   useAuthorizationContext: () => ({
     user: { tenantId: "tenant" },
+    groupIds: [1],
     getAccessibleGroupIds: groupAccess.getAccessibleGroupIds,
   }),
 }));
@@ -149,16 +152,56 @@ const documents = [
   create_time: "2026-11-26T03:00:00Z",
 })) as Document[];
 
+const savedGrant: GrantDraft = {
+  scope: "groups",
+  items: [
+    {
+      group_id: 1,
+      group_name: "Default Group",
+      group_path: "Default Group",
+      action: "edit",
+    },
+  ],
+};
+
+function knowledgeClient() {
+  const client = new QueryClient({
+    defaultOptions: { queries: { staleTime: Infinity, retry: false } },
+  });
+  client.setQueryData(["resource-grant-config", "kb"], {
+    default_scope: "groups",
+    default_action: "view",
+    scopes: [],
+    actions: [
+      { code: "view", name_zh: "可查看" },
+      { code: "edit", name_zh: "可编辑" },
+    ],
+  });
+  client.setQueryData(
+    ["resource-grant-group-tree", "tenant"],
+    [...groups, { group_id: 3, group_name: "Outside" }]
+  );
+  return client;
+}
+
 function renderDetail(
   permission = "EDIT",
   onUpload?: (files: File[]) => Promise<void>,
   onCatalogRefresh?: () => void,
-  documentRows = documents
+  documentRows = documents,
+  grant?: GrantDraft,
+  onAccessLost?: () => void
 ) {
+  const client = knowledgeClient();
+  client.setQueryData(
+    ["resource-grant", "kb", "test-kb"],
+    grant ?? { scope: "groups", items: [] }
+  );
   function Detail() {
     const [knowledgeBase, setKnowledgeBase] = useState({
       id: "test-kb",
       name: "Test knowledge base",
+      permission,
       chunkCount: 7,
       ingroup_permission: "READ_ONLY",
       group_ids: [1],
@@ -171,6 +214,7 @@ function renderDetail(
         onDeleteKnowledgeBase={vi.fn()}
         onCatalogKnowledgeBaseChange={setKnowledgeBase}
         onCatalogRefresh={onCatalogRefresh}
+        onAccessLost={onAccessLost}
         onFileSelect={vi.fn()}
         onUpload={onUpload}
         knowledgeBaseId="test-kb"
@@ -181,9 +225,11 @@ function renderDetail(
     );
   }
   return render(
-    <App>
-      <Detail />
-    </App>
+    <QueryClientProvider client={client}>
+      <App>
+        <Detail />
+      </App>
+    </QueryClientProvider>
   );
 }
 
@@ -199,16 +245,19 @@ it("keeps cached document rows visible while refreshing them", () => {
 });
 
 function CreateFields({
+  onGrantChange,
   onQuotaChange,
   onCopyChange,
   onEditEmbeddingModel,
 }: {
+  onGrantChange?: (grant: GrantDraft | undefined) => void;
   onQuotaChange: (bytes: number | null) => void;
   onCopyChange?: (preserve: boolean) => void;
   onEditEmbeddingModel?: (
     model: import("@/types/modelConfig").ModelOption
   ) => void;
 }) {
+  const [grant, setGrant] = useState<GrantDraft>();
   const [copy, setCopy] = useState(true);
   const [permission, setPermission] = useState("READ_ONLY");
   const [groupIds, setGroupIds] = useState<number[]>([]);
@@ -236,6 +285,14 @@ function CreateFields({
         ]}
         onEmbeddingModelChange={vi.fn()}
         onEditEmbeddingModel={onEditEmbeddingModel}
+        grant={grant}
+        onGrantChange={
+          onGrantChange &&
+          ((next) => {
+            setGrant(next);
+            onGrantChange(next);
+          })
+        }
         ingroupPermission={permission}
         onIngroupPermissionChange={setPermission}
         selectedGroupIds={groupIds}
@@ -254,6 +311,50 @@ function CreateFields({
     </App>
   );
 }
+
+it("starts private and submits the group selection with the creation form", () => {
+  const onGrantChange = vi.fn();
+  render(
+    <QueryClientProvider client={knowledgeClient()}>
+      <CreateFields onQuotaChange={vi.fn()} onGrantChange={onGrantChange} />
+    </QueryClientProvider>
+  );
+  const access = screen.getByRole("region", {
+    name: "knowledgeBase.detail.access",
+  });
+  expect(access).toHaveClass("px-6", "py-5", "border-t");
+  const privateMode = () =>
+    within(access).getByRole("radio", {
+      name: "knowledgeBase.create.access.PRIVATE",
+    });
+  expect(privateMode()).toBeChecked();
+  expect(onGrantChange).not.toHaveBeenCalled();
+  const selected = () =>
+    within(access).getByRole("radio", { name: "resourceGrant.specificGroups" });
+  fireEvent.click(selected());
+  expect(
+    within(access).getByText("tenantResources.groups.selectedGroupCount")
+  ).toHaveClass("text-body-1", "text-[var(--color-text-secondary)]");
+  expect(onGrantChange).toHaveBeenLastCalledWith({
+    scope: "groups",
+    items: [],
+  });
+  fireEvent.click(
+    within(access).getByRole("checkbox", { name: "Engineering" })
+  );
+  expect(onGrantChange).toHaveBeenLastCalledWith({
+    scope: "groups",
+    items: [expect.objectContaining({ group_id: 2, action: "view" })],
+  });
+  fireEvent.click(privateMode());
+  expect(onGrantChange).toHaveBeenLastCalledWith(undefined);
+  fireEvent.click(selected());
+  expect(
+    within(access).getByRole("checkbox", { name: "Engineering" })
+  ).toBeChecked();
+  expect(screen.queryByText("resourceGrant.savePermissions")).toBeNull();
+  expect(screen.queryByRole("dialog")).toBeNull();
+});
 
 it("passes the selected embedding model to the editor", () => {
   const onEditEmbeddingModel = vi.fn();
@@ -330,12 +431,8 @@ it("applies the copy setting and restores selected groups after switching back f
   fireEvent.click(
     screen.getByRole("radio", { name: /knowledgeBase.create.access.EDIT/ })
   );
-  expect(
-    screen.getByRole("checkbox", { name: "Engineering" })
-  ).toBeChecked();
-  expect(
-    screen.getByRole("checkbox", { name: "Default Group" })
-  ).toBeChecked();
+  expect(screen.getByRole("checkbox", { name: "Engineering" })).toBeChecked();
+  expect(screen.getByRole("checkbox", { name: "Default Group" })).toBeChecked();
 });
 
 it("highlights selected access options and user groups with the lighter blue row", () => {
@@ -399,35 +496,53 @@ describe("knowledge base detail", () => {
     const getStatus = vi.mocked(tagManagementApi.getDocumentBatchStatus);
     getStatus.mockClear().mockImplementation(async (_, filters) =>
       filters?.length
-        ? [{ document_id: "document-a", assignment_count: 1, projection_status: null }]
+        ? [
+            {
+              document_id: "document-a",
+              assignment_count: 1,
+              projection_status: null,
+            },
+          ]
         : []
     );
     try {
       renderDetail("EDIT", undefined, undefined, [
         {
           ...documents[0],
-          tags: [{
-            definition_id: 7,
-            definition_key: "file",
-            definition_name: "文件",
-            selection_mode: "no_value",
-            value_id: 11,
-            display_value: "文件",
-            value_status: "disabled",
-          }],
+          tags: [
+            {
+              definition_id: 7,
+              definition_key: "file",
+              definition_name: "文件",
+              selection_mode: "no_value",
+              value_id: 11,
+              display_value: "文件",
+              value_status: "disabled",
+            },
+          ],
         },
         documents[1],
       ]);
       expect(screen.getByText("Alpha.pdf")).toBeVisible();
       expect(screen.getByText("Beta.pdf")).toBeVisible();
-      fireEvent.click(screen.getByRole("button", { name: "document.tagFilter.placeholder" }));
-      const search = await screen.findByRole("textbox", { name: "tagManagement.groupedFilter.search" });
+      fireEvent.click(
+        screen.getByRole("button", { name: "document.tagFilter.placeholder" })
+      );
+      const search = await screen.findByRole("textbox", {
+        name: "tagManagement.groupedFilter.search",
+      });
       fireEvent.change(search, { target: { value: "文件" } });
       fireEvent.click(screen.getByRole("checkbox", { name: "文件" }));
-      await waitFor(() => expect(getStatus).toHaveBeenLastCalledWith(
-        { provider: "local", knowledgeBaseId: "test-kb", documentIds: ["document-a", "document-b"] },
-        predicates
-      ));
+      await waitFor(() =>
+        expect(getStatus).toHaveBeenLastCalledWith(
+          {
+            provider: "local",
+            knowledgeBaseId: "test-kb",
+            documentIds: ["document-a", "document-b"],
+          },
+          predicates
+        )
+      );
       await screen.findByText("Alpha.pdf");
       expect(screen.queryByText("Beta.pdf")).not.toBeInTheDocument();
     } finally {
@@ -475,53 +590,36 @@ describe("knowledge base detail", () => {
     );
     expect(name).toHaveValue("Already taken");
     fireEvent.keyDown(name, { key: "Escape" });
-    expect(screen.getByRole("heading", { name: "Test knowledge base" })).toBeVisible();
+    expect(
+      screen.getByRole("heading", { name: "Test knowledge base" })
+    ).toBeVisible();
     expect(update).not.toHaveBeenCalled();
   });
-  it("keeps the menu open for multiple group changes and saves once on close", async () => {
+  it("automatically saves a newly selected group while retaining existing actions", async () => {
     const update = vi.mocked(knowledgeBaseService.updateKnowledgeBase);
     update.mockClear().mockResolvedValueOnce(undefined);
-    renderDetail();
-    await screen.findByDisplayValue("Existing summary");
-    const groups = screen.getByRole("combobox", {
-      name: "knowledgeBase.create.field.groups",
-    });
-    const selection = within(groups.closest(".ant-select") as HTMLElement);
-    expect(selection.getByText("Default Group")).toBeVisible();
-    expect(screen.queryByText("Engineering")).not.toBeInTheDocument();
-    fireEvent.mouseDown(groups);
-    fireEvent.click(
-      await screen.findByText("Engineering", {
-        selector: ".ant-select-item-option-content",
-      })
-    );
-    expect(selection.getByText("Engineering")).toBeVisible();
-    expect(groups).toHaveAttribute("aria-expanded", "true");
-    fireEvent.click(
-      await screen.findByText("Default Group", {
-        selector: ".ant-select-item-option-content",
-      })
-    );
-    expect(selection.queryByText("Default Group")).not.toBeInTheDocument();
-    expect(groups).toHaveAttribute("aria-expanded", "true");
+    renderDetail("EDIT", undefined, undefined, documents, savedGrant);
+    expect(
+      screen.getByRole("checkbox", { name: "Default Group" })
+    ).toBeChecked();
+    expect(screen.queryByRole("checkbox", { name: "Outside" })).toBeNull();
+    expect(screen.queryByText("common.description")).toBeNull();
     expect(update).not.toHaveBeenCalled();
-    fireEvent.mouseDown(document.body);
+    fireEvent.click(screen.getByRole("checkbox", { name: "Engineering" }));
+    expect(screen.queryByText("resourceGrant.savePermissions")).toBeNull();
+    expect(screen.queryByText("common.cancel")).toBeNull();
     await waitFor(() =>
       expect(update).toHaveBeenCalledExactlyOnceWith("test-kb", {
-        group_ids: [2],
+        grant: {
+          scope: "groups",
+          items: [
+            { group_id: 1, action: "edit" },
+            { group_id: 2, action: "view" },
+          ],
+        },
       })
     );
-    expect(
-      screen.queryByRole("button", { name: "common.save" })
-    ).not.toBeInTheDocument();
-    expect(
-      screen.queryByRole("button", { name: "common.cancel" })
-    ).not.toBeInTheDocument();
-    await waitFor(() => expect(groups).toBeEnabled());
-    expect(selection.queryByText("Default Group")).not.toBeInTheDocument();
-    expect(
-      screen.getByRole("checkbox", { name: "knowledgeBase.detail.preserveSource" })
-    ).not.toBeChecked();
+    expect(await screen.findByText("resourceGrant.saveSuccess")).toBeVisible();
   });
 
   it("saves source retention independently and restores it if saving fails", async () => {
@@ -558,73 +656,265 @@ describe("knowledge base detail", () => {
     expect(sourceCopy).not.toBeChecked();
   });
 
-  it("clears assigned groups when private access is selected", async () => {
+  const twoGrants: GrantDraft = {
+    scope: "groups",
+    items: [
+      ...savedGrant.items,
+      {
+        group_id: 2,
+        group_name: "Engineering",
+        group_path: "Engineering",
+        action: "edit",
+      },
+    ],
+  };
+
+  it("keeps both grants when a group editor cancels making the knowledge base private", async () => {
     const update = vi.mocked(knowledgeBaseService.updateKnowledgeBase);
-    update.mockClear().mockResolvedValueOnce(undefined);
-    renderDetail();
-    await screen.findByDisplayValue("Existing summary");
-    fireEvent.mouseDown(
-      screen.getByRole("combobox", {
-        name: "knowledgeBase.create.field.permission",
-      })
-    );
+    update.mockClear();
+    const leave = vi.fn();
+    renderDetail("EDIT", undefined, undefined, documents, twoGrants, leave);
     fireEvent.click(
-      await screen.findByText("knowledgeBase.ingroup.permission.PRIVATE")
+      screen.getByRole("radio", { name: "knowledgeBase.create.access.PRIVATE" })
+    );
+    await screen.findByText("resourceGrant.knowledgePrivateWarning");
+    expect(
+      screen.getByText("resourceGrant.knowledgePrivateTitle", {
+        selector: ".ant-modal-confirm-title",
+      })
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText("resourceGrant.knowledgeMakePrivate")
+    ).toBeInTheDocument();
+    fireEvent.click(screen.getByText("common.cancel"));
+    await waitFor(() =>
+      expect(
+        screen.getByRole("checkbox", { name: "Default Group" })
+      ).toBeEnabled()
     );
     expect(
-      screen.queryByRole("combobox", {
-        name: "knowledgeBase.create.field.groups",
-      })
-    ).not.toBeInTheDocument();
-    expect(update).toHaveBeenCalledExactlyOnceWith("test-kb", {
-      ingroup_permission: "PRIVATE",
-      group_ids: [],
-    });
-    await waitFor(() => {
-      expect(
-        screen.getByRole("combobox", {
-          name: "knowledgeBase.create.field.permission",
-        })
-      ).toBeEnabled();
-      expect(
-        screen.queryByRole("combobox", {
-          name: "knowledgeBase.create.field.groups",
-        })
-      ).not.toBeInTheDocument();
-    });
+      screen.getByRole("checkbox", { name: "Default Group" })
+    ).toBeChecked();
+    expect(screen.getByRole("checkbox", { name: "Engineering" })).toBeChecked();
+    expect(
+      screen.getByRole("radio", { name: "resourceGrant.specificGroups" })
+    ).toBeChecked();
+    expect(update).not.toHaveBeenCalled();
+    expect(leave).not.toHaveBeenCalled();
   });
 
-  it("restores the last saved group selection and reports a failed automatic save", async () => {
+  it("warns about losing access without calling the knowledge base private when another group remains", async () => {
     const update = vi.mocked(knowledgeBaseService.updateKnowledgeBase);
-    update
-      .mockClear()
-      .mockRejectedValueOnce(new Error("Access update rejected"));
-    renderDetail();
-    await screen.findByDisplayValue("Existing summary");
+    renderDetail("EDIT", undefined, undefined, documents, twoGrants);
+    fireEvent.click(screen.getByRole("checkbox", { name: "Default Group" }));
+    await screen.findByText("resourceGrant.knowledgeRevokeWarning");
+    expect(
+      screen.queryByText("resourceGrant.knowledgePrivateTitle")
+    ).toBeNull();
+    expect(update).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByText("common.cancel"));
+  });
 
-    const groups = screen.getByRole("combobox", {
-      name: "knowledgeBase.create.field.groups",
+  it("saves tenant-wide view separately from a private knowledge base", async () => {
+    const update = vi.mocked(knowledgeBaseService.updateKnowledgeBase);
+    update.mockReset().mockResolvedValue(undefined);
+    renderDetail("CREATOR", undefined, undefined, documents, savedGrant);
+    const permissionHeader = () =>
+      screen.getByRole("columnheader", { name: "resourceGrant.permission" });
+    const groupCell = () => screen.getByText("Default Group").closest("td")!;
+    const headerColor = permissionHeader().style.color;
+    const headerBackground = permissionHeader().style.background;
+    const textColor = groupCell().style.color;
+    fireEvent.click(screen.getByRole("radio", { name: "resourceGrant.tenantPublic" }));
+    await screen.findByText("resourceGrant.tenantView");
+    expect(permissionHeader()).toBeVisible();
+    expect(permissionHeader().style.color).toBe(headerColor);
+    expect(permissionHeader().style.background).toBe(headerBackground);
+    expect(groupCell().style.color).toBe(textColor);
+    expect(screen.queryByText("mcpTools.addModal.groupMemberCount")).toBeNull();
+    expect(screen.queryByText("common.description")).toBeNull();
+    for (const name of ["Default Group", "Engineering"]) {
+      const checkbox = await screen.findByRole("checkbox", { name });
+      expect(checkbox).toBeChecked();
+      expect(checkbox).toBeDisabled();
+    }
+    expect(update).toHaveBeenCalledExactlyOnceWith("test-kb", {
+      grant: { scope: "all", items: [] },
     });
-    const selection = within(groups.closest(".ant-select") as HTMLElement);
-    fireEvent.mouseDown(groups);
+    fireEvent.click(screen.getByRole("radio", { name: "knowledgeBase.create.access.PRIVATE" }));
+    await waitFor(() => expect(update).toHaveBeenLastCalledWith("test-kb", {
+      grant: { scope: "groups", items: [] },
+    }));
+  });
+
+  it("autosaves without confirmation when another edit grant still applies", async () => {
+    const update = vi.mocked(knowledgeBaseService.updateKnowledgeBase);
+    update.mockReset().mockResolvedValueOnce(undefined);
+    const leave = vi.fn();
+    renderDetail("EDIT", undefined, undefined, documents, twoGrants, leave);
+    fireEvent.click(screen.getByRole("checkbox", { name: "Engineering" }));
+    await screen.findByText("resourceGrant.saveSuccess");
+    expect(update).toHaveBeenCalledExactlyOnceWith("test-kb", {
+      grant: { scope: "groups", items: [{ group_id: 1, action: "edit" }] },
+    });
+    expect(leave).not.toHaveBeenCalled();
+  });
+
+  it.each(["private", "last group", "downgrade"])(
+    "leaves detail only after the editor confirms and saves %s",
+    async (method) => {
+      const update = vi.mocked(knowledgeBaseService.updateKnowledgeBase);
+      let finish!: () => void;
+      update.mockReset().mockReturnValueOnce(
+        new Promise<void>((resolve) => {
+          finish = resolve;
+        })
+      );
+      const leave = vi.fn();
+      renderDetail("EDIT", undefined, undefined, documents, savedGrant, leave);
+      if (method === "downgrade") {
+        fireEvent.mouseDown(
+          screen.getByRole("combobox", { name: "resourceGrant.permissionFor" })
+        );
+        fireEvent.click(
+          await screen.findByText("可查看", {
+            selector: ".ant-select-item-option-content",
+          })
+        );
+        await screen.findByText("resourceGrant.knowledgeEditWarning");
+      } else {
+        fireEvent.click(
+          method === "private"
+            ? screen.getByRole("radio", {
+                name: "knowledgeBase.create.access.PRIVATE",
+              })
+            : screen.getByRole("checkbox", { name: "Default Group" })
+        );
+        await screen.findByText("resourceGrant.knowledgePrivateWarning");
+      }
+      expect(update).not.toHaveBeenCalled();
+      fireEvent.click(
+        screen.getByText(
+          method === "downgrade"
+            ? "common.confirm"
+            : "resourceGrant.knowledgeMakePrivate"
+        )
+      );
+      await waitFor(() =>
+        expect(update).toHaveBeenCalledExactlyOnceWith("test-kb", {
+          grant: {
+            scope: "groups",
+            items:
+              method === "downgrade" ? [{ group_id: 1, action: "view" }] : [],
+          },
+        })
+      );
+      expect(leave).not.toHaveBeenCalled();
+      finish();
+      await waitFor(() => expect(leave).toHaveBeenCalledOnce());
+    }
+  );
+
+  it("keeps the editor on the original groups after a failed private save", async () => {
+    const update = vi.mocked(knowledgeBaseService.updateKnowledgeBase);
+    update.mockReset().mockRejectedValueOnce(new Error("failed"));
+    const leave = vi.fn();
+    renderDetail("EDIT", undefined, undefined, documents, savedGrant, leave);
     fireEvent.click(
-      await screen.findByText("Default Group", {
+      screen.getByRole("radio", { name: "knowledgeBase.create.access.PRIVATE" })
+    );
+    fireEvent.click(
+      await screen.findByText("resourceGrant.knowledgeMakePrivate")
+    );
+    expect(await screen.findByText("resourceGrant.saveFailed")).toBeVisible();
+    expect(
+      screen.getByRole("checkbox", { name: "Default Group" })
+    ).toBeChecked();
+    expect(leave).not.toHaveBeenCalled();
+  });
+
+  it.each(["private", "last group"])(
+    "automatically clears access via %s and does not restore it by reopening the picker",
+    async (method) => {
+      const update = vi.mocked(knowledgeBaseService.updateKnowledgeBase);
+      update.mockClear().mockResolvedValueOnce(undefined);
+      renderDetail("CREATOR", undefined, undefined, documents, savedGrant);
+      const privateMode = () =>
+        screen.getByRole("radio", {
+          name: "knowledgeBase.create.access.PRIVATE",
+        });
+      fireEvent.click(
+        method === "private"
+          ? privateMode()
+          : screen.getByRole("checkbox", { name: "Default Group" })
+      );
+      expect(
+        await screen.findByText("resourceGrant.saveSuccess")
+      ).toBeVisible();
+      expect(privateMode()).toBeChecked();
+      expect(screen.queryByText("resourceGrant.savePermissions")).toBeNull();
+      fireEvent.click(
+        screen.getByRole("radio", { name: "resourceGrant.specificGroups" })
+      );
+      expect(
+        screen.getByRole("checkbox", { name: "Default Group" })
+      ).not.toBeChecked();
+      fireEvent.click(privateMode());
+      expect(update).toHaveBeenCalledExactlyOnceWith("test-kb", {
+        grant: { scope: "groups", items: [] },
+      });
+    }
+  );
+
+  it("saves a permission change immediately and blocks overlapping writes", async () => {
+    const update = vi.mocked(knowledgeBaseService.updateKnowledgeBase);
+    let finish!: () => void;
+    update.mockReset().mockReturnValueOnce(
+      new Promise<void>((resolve) => {
+        finish = resolve;
+      })
+    );
+    renderDetail("CREATOR", undefined, undefined, documents, savedGrant);
+    fireEvent.mouseDown(
+      screen.getByRole("combobox", { name: "resourceGrant.permissionFor" })
+    );
+    fireEvent.click(
+      await screen.findByText("可查看", {
         selector: ".ant-select-item-option-content",
       })
     );
-    expect(groups).toBeEnabled();
-    expect(selection.queryByText("Default Group")).not.toBeInTheDocument();
-    expect(update).not.toHaveBeenCalled();
-    fireEvent.keyDown(groups, { key: "Escape", keyCode: 27, which: 27 });
-    await waitFor(() => expect(update).toHaveBeenCalledOnce());
-    expect(groups).toHaveAttribute("aria-expanded", "false");
-
+    expect(update).toHaveBeenCalledExactlyOnceWith("test-kb", {
+      grant: { scope: "groups", items: [{ group_id: 1, action: "view" }] },
+    });
+    const privateMode = screen.getByRole("radio", {
+      name: "knowledgeBase.create.access.PRIVATE",
+    });
+    expect(privateMode).toBeDisabled();
     expect(
-      await screen.findByText("tenantResources.knowledgeBase.updateFailed")
-    ).toBeInTheDocument();
-    expect(groups).toBeEnabled();
-    expect(selection.getByText("Default Group")).toBeVisible();
+      screen.getByRole("checkbox", { name: "Engineering" })
+    ).toBeDisabled();
+    finish();
+    await waitFor(() => expect(privateMode).toBeEnabled());
+    expect(
+      screen.getByRole("row", { name: /Default Group/ })
+    ).toHaveTextContent("可查看");
   });
+
+  it("rolls back a failed group change without revoking existing grants", async () => {
+    const update = vi.mocked(knowledgeBaseService.updateKnowledgeBase);
+    update.mockReset().mockRejectedValueOnce(new Error("failed"));
+    renderDetail("EDIT", undefined, undefined, documents, savedGrant);
+    fireEvent.click(screen.getByRole("checkbox", { name: "Engineering" }));
+    expect(await screen.findByText("resourceGrant.saveFailed")).toBeVisible();
+    expect(
+      screen.getByRole("checkbox", { name: "Engineering" })
+    ).not.toBeChecked();
+    expect(
+      screen.getByRole("checkbox", { name: "Default Group" })
+    ).toBeChecked();
+    expect(update).toHaveBeenCalledOnce();
+  });
+
   it("saves a generated summary automatically and refreshes the catalog", async () => {
     const refreshCatalog = vi.fn();
     vi.mocked(knowledgeBaseService.getSummary).mockResolvedValueOnce(
@@ -666,11 +956,13 @@ describe("knowledge base detail", () => {
     const editor = await screen.findByRole("textbox", {
       name: "document.summary.title",
     });
-    expect(window.dispatchEvent(new Event("beforeunload", { cancelable: true })))
-      .toBe(true);
+    expect(
+      window.dispatchEvent(new Event("beforeunload", { cancelable: true }))
+    ).toBe(true);
     fireEvent.change(editor, { target: { value: "Unsaved draft" } });
-    expect(window.dispatchEvent(new Event("beforeunload", { cancelable: true })))
-      .toBe(false);
+    expect(
+      window.dispatchEvent(new Event("beforeunload", { cancelable: true }))
+    ).toBe(false);
   });
 
   it("keeps a generated draft available for manual retry if autosave fails", async () => {
@@ -747,7 +1039,9 @@ describe("knowledge base detail", () => {
     expect(await screen.findByDisplayValue("Existing summary")).toBeVisible();
     expect(screen.getByText("knowledgeBase.detail.access")).toBeVisible();
     expect(
-      screen.getByRole("checkbox", { name: "knowledgeBase.detail.preserveSource" })
+      screen.getByRole("checkbox", {
+        name: "knowledgeBase.detail.preserveSource",
+      })
     ).not.toBeChecked();
     const search = screen.getByRole("textbox", {
       name: "knowledgeBase.detail.documentSearch",
@@ -853,6 +1147,24 @@ describe("knowledge base detail", () => {
     );
   });
 
+  it("shows the saved action for each group instead of the legacy summary", async () => {
+    renderDetail("READ_ONLY", undefined, undefined, documents, {
+      scope: "groups",
+      items: [
+        ...savedGrant.items,
+        { group_id: 2, group_name: "Engineering", group_path: "HQ / Engineering", action: "view" },
+      ],
+    });
+    const table = await screen.findByRole("table", { name: "knowledgeBase.detail.access" });
+    const rows = within(table).getAllByRole("row");
+    expect(rows[1]).toHaveTextContent("Default Group");
+    expect(rows[1]).toHaveTextContent("resourceGrant.actions.edit");
+    expect(rows[2]).toHaveTextContent("HQ / Engineering");
+    expect(rows[2]).toHaveTextContent("resourceGrant.actions.view");
+    expect(within(table).queryByRole("combobox")).toBeNull();
+    expect(screen.queryByText("knowledgeBase.ingroup.permission.READ_ONLY")).toBeNull();
+  });
+
   it("keeps the summary readable without exposing upload, delete or edit for read-only access", async () => {
     const onUpload = vi.fn<(files: File[]) => Promise<void>>();
     renderDetail("READ_ONLY", onUpload);
@@ -861,6 +1173,9 @@ describe("knowledge base detail", () => {
       name: "knowledgeBase.detail.preserveSource",
     });
     expect(sourceCopy).toBeDisabled();
+    expect(
+      screen.queryByRole("radio", { name: "resourceGrant.specificGroups" })
+    ).toBeNull();
     expect(sourceCopy).not.toBeChecked();
     expect(
       screen.queryByRole("button", {
@@ -870,7 +1185,9 @@ describe("knowledge base detail", () => {
     fireEvent.click(
       screen.getByRole("button", { name: "knowledgeBase.action.viewTags" })
     );
-    expect(await screen.findByTestId("tag-assignment")).toHaveTextContent("false");
+    expect(await screen.findByTestId("tag-assignment")).toHaveTextContent(
+      "false"
+    );
     expect(
       screen.queryByRole("combobox", {
         name: "knowledgeBase.create.field.permission",

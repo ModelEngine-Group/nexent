@@ -89,6 +89,7 @@ SQL
 cat > "$SQL_DIR/v2_test.sql" <<'SQL'
 CREATE TABLE IF NOT EXISTS nexent.test_table_v2(id int);
 SQL
+cat "$DEPLOY_ROOT/sql/migrations/v2.9.1_023_permission_evolution.sql" >> "$SQL_DIR/v1_merged_migrations.sql"
 
 SYMLINK_SQL_DIR="$TMP_DIR/sql/migrations-link"
 ln -s "$SQL_DIR" "$SYMLINK_SQL_DIR" 2>/dev/null || cp -R "$SQL_DIR" "$SYMLINK_SQL_DIR"
@@ -166,6 +167,12 @@ NEXENT_APP_VERSION="v-test" \
 [ -f "$PLAN_FILE" ] || fail "migration plan should be captured"
 assert_file_contains "$PLAN_FILE" "pg_advisory_lock" "plan should acquire advisory lock"
 assert_file_contains "$PLAN_FILE" "pg_advisory_unlock" "plan should release advisory lock"
+assert_file_contains "$PLAN_FILE" "WHERE p.resource_type = 'model'" \
+  "only model defaults may be inserted by the legacy bundle"
+assert_file_contains "$PLAN_FILE" "WHERE migration_id = '__once_tenant_resource_grants_v1'" \
+  "a renamed release bundle should protect private MCPs on replay"
+assert_file_contains "$PLAN_FILE" "OR migration_id = 'v2.9.1_023_permission_evolution.sql'" \
+  "a cascade from develop must not regenerate model defaults before activation"
 assert_file_contains "$PLAN_FILE" "status text NOT NULL DEFAULT 'applied'" "plan should create extended migration table status"
 assert_file_contains "$PLAN_FILE" "app_version text" "plan should create app_version field"
 assert_file_contains "$PLAN_FILE" "source_file text" "plan should create source_file field"

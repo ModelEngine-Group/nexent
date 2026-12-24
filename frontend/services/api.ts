@@ -1046,6 +1046,16 @@ export const API_ENDPOINTS = {
     default: (tenantId: string) =>
       `${API_BASE_URL}/groups/tenants/${tenantId}/default`,
   },
+  grants: {
+    config: (type: string) =>
+      `${API_BASE_URL}/grant/config?${new URLSearchParams({ resource_type: type })}`,
+    list: (type: string, id: string, tenantId?: string) =>
+      `${API_BASE_URL}/grant/list?${new URLSearchParams({
+        resource_type: type, resource_id: id, ...(tenantId && { tenant_id: tenantId }),
+      })}`,
+    byGroup: (tenantId: string, groupId: number) =>
+      `${API_BASE_URL}/grant/list_by_group?${new URLSearchParams({ tenant_id: tenantId, group_id: String(groupId) })}`,
+  },
   invitations: {
     list: `${API_BASE_URL}/invitations/list`,
     create: `${API_BASE_URL}/invitations`,
