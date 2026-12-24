@@ -1174,6 +1174,19 @@ def _list_published_agents_sync(tenant_id: str, user_id: str, agent_id: int | No
         enriched_agents, model_cache, user_role, can_edit_all = _collect_published_agents(
             tenant_id, user_id, agent_id=agent_id,
         )
+        published_versions = {
+            entry["raw_agent"]["agent_id"]: entry["raw_agent"]["current_version_no"]
+            for entry in enriched_agents
+        }
+        if agent_id is None:
+            from management.services.knowledge_base.scope import get_published_knowledge_sources
+
+            knowledge_sources = get_published_knowledge_sources(published_versions, tenant_id)
+        else:
+            knowledge_sources = {
+                aid: _published_knowledge_sources(aid, tenant_id, version_no)
+                for aid, version_no in published_versions.items()
+            }
         # Build the final simple agent list
         simple_agent_list: list[dict] = []
         enrich_cas_usernames(
@@ -1226,9 +1239,7 @@ def _list_published_agents_sync(tenant_id: str, user_id: str, agent_id: int | No
                 "group_ids": agent.get("group_ids", []),
                 "permission": permission,
                 "current_version_no": agent.get("current_version_no"),
-                "knowledge_sources": _published_knowledge_sources(
-                    agent["agent_id"], tenant_id, agent["current_version_no"],
-                ),
+                "knowledge_sources": knowledge_sources[agent["agent_id"]],
                 "version_name": agent.get("version_name"),
                 "greeting_message": agent.get("greeting_message"),
                 "example_questions": agent.get("example_questions"),
