@@ -13,7 +13,7 @@ import pytest
 from d3.assets import model_id, get_test_asset, temporary_conversation
 from shared.cases import case_params
 from shared.http import MODEL_TIMEOUT, assert_status, client
-from shared.sse import assert_terminal_event, read_sse
+from shared.sse import assert_terminal_event, ends_with_root_error, read_sse
 from shared.postgres import postgres_scalar, postgres_sql
 from shared.factories.ownership import register_owned_http
 from shared.asset_registry import mark_asset_state
@@ -166,9 +166,7 @@ async def _northbound_chat(api_key: str, identity, mode: str) -> None:
                     model_override=selected_id, agent_name=agent['name'],
                 )
                 assert (await fault_control(nonce))['calls'] >= 1, 'Northbound did not reach the failure provider'
-                payloads = [event.get('data') for event in events if isinstance(event.get('data'), dict)]
-                assert payloads and payloads[-1].get('type') == 'error', 'Missing root provider error terminal'
-                assert_terminal_event(events, allow_error=True)
+                assert ends_with_root_error(events), 'Missing root provider error terminal'
         return
     events, conversation_id = await _nb_run(
         api_key, query="Reply with the exact marker NB_D3_OK.", model_override=await model_id("llm", identity),

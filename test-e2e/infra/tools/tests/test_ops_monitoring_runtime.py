@@ -85,8 +85,7 @@ class SelectionTests(unittest.TestCase):
 
     def test_block_rows_cover_only_monitoring_cases(self):
         records = [{"case_id": case_id} for case_id in
-                   ("OPS-AGENT-FACTS-D3-001", "OPS-MCP-TOOL-MONITORING-D3-001",
-                    "OPS-MODEL-MONITORING-D3-001", "OTHER-D3-001")]
+                   (*sorted(OPS_MONITORING_CASE_IDS), "OTHER-D3-001")]
         self.assertEqual(set(monitoring_block_rows(records, "down")), set(OPS_MONITORING_CASE_IDS))
 
     def test_connection_absent_without_isolated_flag(self):
@@ -163,7 +162,7 @@ class RuntimeLifecycleTests(unittest.TestCase):
                 for case_id in OPS_MONITORING_CASE_IDS:
                     self.assertEqual(runtime.case_environment(case_id, base_env), {**base_env, **env})
                 self.assertEqual(
-                    runtime.case_environment("OPS-MODEL-MONITORING-D5-001", base_env),
+                    runtime.case_environment("OTHER-D5-001", base_env),
                     {"EXISTING": "value"},
                 )
                 self.assertEqual(base_env, {"EXISTING": "value"})
@@ -317,7 +316,7 @@ class RuntimeLifecycleTests(unittest.TestCase):
 
 
 class RunnerIntegrationTests(unittest.TestCase):
-    def test_targeted_mixed_batch_passes_isolation_only_to_d3(self):
+    def test_targeted_monitoring_d3_and_d5_share_disposable_postgres(self):
         import deployment_exceptions
 
         d3 = "OPS-MODEL-MONITORING-D3-001"
@@ -341,7 +340,8 @@ class RunnerIntegrationTests(unittest.TestCase):
                     patch.object(run_cases, "run_one", return_value=(d3, "PASS", home)) as run_one:
                 self.assertEqual(run_cases.main(), 0)
             self.assertEqual(run_one.call_args_list[0].args[3][runtime_module.ENV_POSTGRES_PORT], "32768")
-            self.assertEqual(run_one.call_args_list[1].args[3], machine_env)
+            self.assertEqual(run_one.call_args_list[1].args[3][runtime_module.ENV_POSTGRES_PORT], "32768")
+            self.assertEqual(machine_env[runtime_module.ENV_POSTGRES_PORT], "54321")
 
     def test_targeted_runner_skips_runtime_for_unrelated_cases(self):
         from shared import ops_monitoring_runtime as module
@@ -362,8 +362,7 @@ class RunnerIntegrationTests(unittest.TestCase):
             directory = Path(temporary) / "batch"
             records = [
                 {"case_id": case_id, "status": "active", "execution": {"implementations": []}}
-                for case_id in ("OPS-AGENT-FACTS-D3-001", "OPS-MCP-TOOL-MONITORING-D3-001",
-                                "OPS-MODEL-MONITORING-D3-001", "OTHER-D3-001")
+                for case_id in (*sorted(OPS_MONITORING_CASE_IDS), "OTHER-D3-001")
             ]
             with patch.object(OpsMonitoringRuntime, "start", side_effect=RuntimeError("docker down")), \
                     patch.object(OpsMonitoringRuntime, "cleanup", return_value=True):

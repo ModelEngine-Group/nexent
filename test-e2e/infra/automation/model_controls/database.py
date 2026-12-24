@@ -67,6 +67,14 @@ def database_fixture(monkeypatch, provider, *, base_engine=None):
         if name.startswith(("management.db.", "infrastructure.rdb.")) and getattr(module, "get_db_session", None) is original_session:
             monkeypatch.setattr(module, "get_db_session", sessions)
     monkeypatch.setattr(client, "get_db_session", sessions)
+    # Record-store consumers own a short-lived engine in production. Borrow the
+    # schema-bound fixture connection pool without disposing it after each call.
+    from infrastructure.rdb import model_invocation, model_metadata
+
+    borrowed = engine.execution_options()
+    monkeypatch.setattr(borrowed, "dispose", lambda: None)
+    for module in (model_invocation, model_metadata):
+        monkeypatch.setattr(module, "record_engine", lambda context: borrowed)
     monkeypatch.setattr(agent_model_config, "_resolve_reasoning_capability",
                         lambda model_name, **kwargs: BUDGET if "budget" in model_name else CAPABILITY)
 
@@ -152,7 +160,7 @@ def database_fixture(monkeypatch, provider, *, base_engine=None):
                                                  api_key="fixture-key", connect_status="available",
                                                  created_by=owner, updated_by=owner))
         yield {"schema": schema, "tenant": tenant, "owner": owner, "models": models,
-               "agent_id": agent_id, "sessions": sessions, "engine": engine}
+               "agent_id": agent_id, "sessions": sessions, "engine": engine, "borrowed_engine": borrowed}
     finally:
         # Imports performed during a callback must not retain this schema's session factory.
         for name, module in list(sys.modules.items()):

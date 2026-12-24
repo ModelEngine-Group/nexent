@@ -1,3 +1,4 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Fresh Agent listing for import consumers, never borrow marketplace rows."""
 from shared.factories.agent import _draft_agent, _llm_id
 from shared.asset_registry import register_asset
@@ -21,15 +22,18 @@ async def prepare_agent_listing(author,reviewer):
             listed=await api.post(f'/repository/agent/{agent}/versions/{version}',json={
                 'icon':'automation-agent','tags':['automation'],'content':'Isolated import fixture'})
             assert_status(listed,200)
-            listing=int(listed.json()['agent_repository_id'])
+            review = listed.json()
+            assert int(review['source_resource_id']) == agent and int(review['version_no']) == version
+            assert review['status'] == 'pending_review'
+        async with client('config', token=reviewer.access_token) as api:
+            approval = await api.post(f"/reviews/{int(review['review_id'])}/decision", json={'decision': 'approve'})
+            assert_status(approval, 200)
+            decision = approval.json()
+            assert decision['review_id'] == review['review_id'] and decision['status'] == 'approved'
+            listing = int(decision['repository_id'])
             register_asset('repository','agent_listing_id',listing,owner_case_id=owner,cleanup={
                 'service':'config','identity':reviewer.id,'method':'PATCH',
                 'path':f'/repository/agent/{listing}/status','json':{'status':'not_shared'},'allowed_statuses':[200,404]})
-            submitted=await api.patch(f'/repository/agent/{listing}/status',json={'status':'pending_review'})
-            assert_status(submitted,200)
-        async with client('config',token=reviewer.access_token) as api:
-            approved=await api.patch(f'/repository/agent/{listing}/status',json={'status':'shared'})
-            assert_status(approved,200)
             detail=await api.get(f'/repository/agent/{listing}')
             assert_status(detail,200)
         return listing
