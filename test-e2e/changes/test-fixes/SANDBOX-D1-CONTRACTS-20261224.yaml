@@ -1,0 +1,20 @@
+schema_version: '1.0'
+change:
+  change_id: SANDBOX-D1-CONTRACTS-20261224
+  change_type: test-fix
+  title: Align sandbox error and cancellation assertions with the existing SDK contracts
+  description: >-
+    Check backend-independent isolation errors for unavailable script execution.
+    Distinguish cancellation during workspace initialization from a workspace failure.
+    Retain rejection of local fallback, cleanup, retry and shell guard assertions.
+  affected_features:
+    existing: [F-171, TFP-001]
+    added: []
+    modified: []
+    retired: []
+  affected_cases:
+    existing: []
+    added: []
+    modified: [UT-SDK-018, UT-SDK-AUTO-AA4383E2E3B57AD8, TFP-D1-005]
+    retired: []
+  notes: Daily batch b-4649c85ac337b3f59f. The three D1 repairs do not change SDK behavior.
