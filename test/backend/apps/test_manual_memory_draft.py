@@ -16,7 +16,7 @@ def test_draft_contract(monkeypatch):
     app.include_router(api.router)
     client = TestClient(app)
     monkeypatch.setattr(api, "get_current_user_id", lambda *_: ("u", "t"))
-    monkeypatch.setattr(api, "can_manage_tenant_memory", lambda *_: False)
+    monkeypatch.setattr(api, "holds_tenant_memory_point", lambda *_: False)
     monkeypatch.setattr(service, "try_scope_lock", lambda *_: nullcontext(True))
     draft = {"revision": "r1", "parent_version_id": 1, "content": "new"}
     database = MagicMock()

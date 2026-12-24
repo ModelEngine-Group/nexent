@@ -239,8 +239,8 @@ def test_only_own_group_is_stopped_before_reaping(mode, expected, mocker):
 
 
 @pytest.mark.skipif(task_guard.sys.platform != "linux", reason="Linux syscall and descriptor ABI")
-@pytest.mark.parametrize("online", [False, True])
-def test_task_policy_grants_only_pinned_paths_and_callback(resources, mocker, online):
+@pytest.mark.parametrize("online, restricted", [(False, False), (True, False), (False, True)])
+def test_task_policy_grants_only_pinned_paths_and_callback(resources, mocker, online, restricted):
     import ctypes
     import errno
     import os
@@ -292,13 +292,15 @@ def test_task_policy_grants_only_pinned_paths_and_callback(resources, mocker, on
         return 0
 
     libc.syscall.side_effect = syscall
-    task_guard.confine(str(resources.workspace_mapping.container_root), callback_port=5014, network_enabled=online)
-    assert set(ports) == ({5014, 80, 443} if online else {5014})
+    task_guard.confine(str(resources.workspace_mapping.container_root), callback_port=5014,
+                       network_enabled=online, restricted=restricted)
+    expected = {5014, 19091} if restricted else {5014, 80, 443} if online else {5014}
+    assert set(ports) == expected
     assert rights[paths[b"inputs"]] == launcher._READ_FILE | launcher._READ_DIR
     assert all(rights[paths[name]] & launcher._WRITE_FILE for name in (b"outputs", b"tmp", b".cache"))
     assert rights[21] & launcher._EXECUTE and not rights[21] & launcher._WRITE_FILE
     assert not (set(paths.values()) - {paths[n] for n in (b"inputs", b"outputs", b"tmp", b".cache")}) & rights.keys()
-    network_files = [25, 26, 27, 28] if online else []
+    network_files = [25, 26, 27, 28] if online else [25] if restricted else []
     assert all(not rights[fd] & launcher._WRITE_FILE for fd in network_files)
     assert sorted(c.args[0] for c in fs.close.call_args_list) == sorted([*paths.values(), 21, 22, 23, 24, 60, *network_files])
 
@@ -512,11 +514,13 @@ def test_supervisor_reaps_even_when_group_already_exited(mocker, exit_code):
 
 
 @pytest.mark.parametrize("backend", ["docker", "kubernetes"])
-def test_task_kernel_request_survives_replacement_and_rejects_wrong_policy(resources, mocker, backend):
+@pytest.mark.parametrize("restricted", [False, True])
+def test_task_kernel_request_survives_replacement_and_rejects_wrong_policy(resources, mocker, backend, restricted):
     config = resources.sandbox_config
     config.level = execution.SandboxLevel(backend)
     config.callback_endpoint = "http://callback:5001/invoke"
-    config.network_disabled = False
+    config.network_disabled = restricted
+    config.network_proxy = Mock() if restricted else None
     env = SimpleNamespace(task_workspace=resources.workspace_mapping)
     bridge = mocker.patch.object(execution, "_ToolBridge").return_value
     bridge.port, bridge._endpoint = 5002, None
@@ -531,10 +535,13 @@ def test_task_kernel_request_survives_replacement_and_rejects_wrong_policy(resou
     assert post.call_count == 2 and post.call_args_list[0] == post.call_args_list[1]
     request = post.call_args.kwargs["json"]
     assert request["name"] == "nexent-task"
-    expected = dict(root=str(env.task_workspace.container_root), network_enabled=True,
+    expected = dict(root=str(env.task_workspace.container_root), network_enabled=not restricted,
                     callback_port=5002 if backend == "docker" else 5001)
+    if restricted:
+        expected["restricted"] = True
     assert json.loads(request["env"]["KERNEL_NEXENT_TASK"]) == expected
-    kernel._task_network_enabled = True
+    kernel._task_network_enabled = not restricted
+    kernel._task_restricted = restricted
     kernel._nexent_tool_bridge = SimpleNamespace(port=expected["callback_port"])
     kernel.run_code_raise_errors = Mock()
     kernel._confine_task(env.task_workspace)

@@ -9,7 +9,9 @@ export interface User {
   email: string;
   username?: string | null;
   role: UserRole;
-  roles?: UserRole[];
+  roles?: string[];
+  roleNames?: Record<string, string>;
+  hiddenTabs?: string[];
   avatarUrl?: string;
   tenantId?: string;
   mustChangePassword?: boolean;

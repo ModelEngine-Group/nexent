@@ -11,6 +11,7 @@ export interface User {
   cas_username?: string | null;
   role: string;
   roles?: string[];
+  role_names?: Record<string, string>;
   group_names?: string[];
   group_ids?: number[];
   email?: string;

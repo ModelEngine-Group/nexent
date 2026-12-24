@@ -36,7 +36,7 @@ import {
   Zap,
 } from "lucide-react";
 
-import { hasRole, isOperationsOnly } from "@/lib/roles";
+import { isOperationsOnly, isOperationsOrSuperAdmin } from "@/lib/roles";
 import { AvatarDropdown } from "@/components/auth/avatarDropdown";
 import { useAuthorizationContext } from "@/components/providers/AuthorizationProvider";
 import { useAuthenticationContext } from "@/components/providers/AuthenticationProvider";
@@ -363,7 +363,7 @@ export function SideNavigation({
     return ROUTE_CONFIG.filter(
       (route) =>
         !route.isSection &&
-        (route.path !== "/observability" || hasRole(user, "OPS", "SU")) &&
+        (route.path !== "/observability" || isOperationsOrSuperAdmin(user)) &&
         !(route.path === "/" && hideHomePage) &&
         isRouteAccessible(
           route,

@@ -71,10 +71,14 @@ def test_invalid_execution_identity_is_rejected(run_id):
 
 def test_actual_execution_anchor_retains_its_own_start_date():
     value, wall, elapsed = timing(wall=[BASE_NS, BASE_NS + 2_000_000_000, BASE_NS + 3_000_000_000])
+    assert value.execution_started_at is None
     value.start()
+    assert value.execution_started_at is None
     actual = value.mark_execution_started()
+    assert value.execution_started_at == actual
     assert value.mark_execution_started() == actual
     result = value.finish()
+    assert value.execution_started_at == result.execution_started_at
     assert result.started_at.date().isoformat() == "2026-11-19"
     assert actual == result.execution_started_at == BASE + timedelta(seconds=2)
     assert result.execution_started_at.date().isoformat() == "2026-11-20"

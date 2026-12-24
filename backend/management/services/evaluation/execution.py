@@ -1,6 +1,6 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
-from typing import Any
+from typing import Any, Callable
 
 from agentos.protocol import EvaluationAgentResult, EvaluationAgentRun
 from contracts.errors.codes import ErrorCode
@@ -11,13 +11,13 @@ from agentos.errors import RuntimeUpstreamError
 
 import asyncio
 import json
+import threading
 import uuid
 from collections import defaultdict
 from datetime import datetime
 from statistics import mean
 
-from contracts.constants.constants import MAX_TURNS_PER_SESSION
-from management.db.evaluation.runs import create_agent_evaluation_cases, get_agent_evaluation, list_agent_evaluation_cases, update_agent_evaluation_case_result, update_agent_evaluation_status
+from management.db.evaluation.runs import agent_evaluation_exists, create_agent_evaluation_cases, get_agent_evaluation, list_agent_evaluation_cases, touch_agent_evaluation, update_agent_evaluation_case_result, update_agent_evaluation_status
 from infrastructure.rdb.client import get_db_session
 from management.db.models import ModelRecord
 from management.db.evaluation.sets import get_evaluation_set_cases_all, materialize_virtual_evaluation_set_for_run
@@ -28,7 +28,35 @@ from management.services.evaluation.dispatch import EvaluationSubmissionError
 from management.services.model.runtime_api import invoke_chat_prompt_in_worker
 from nexent.core.agents.prompt.auxiliary import compose_auxiliary_prompt
 
+# Refresh interval for the run heartbeat while cases execute.  Kept well below
+# the maintenance reaper's stale threshold so active runs are never reaped.
+EVALUATION_HEARTBEAT_INTERVAL_SECONDS = 60
+
 # Reason recorded for every evaluator when the agent produced no final answer.
+
+# Message recorded when a turn is skipped because an earlier turn in the same
+# session failed: continuing would send the next turn a history whose
+# assistant reply is missing.
+_PRIOR_TURN_FAILED_REASON = "Skipped: a previous turn in this session failed"
+
+# Observer event shapes that mark an aborted agent run, one per agent core:
+# - smolagents emits ``{"type": "error", "retryable": false, ...}`` right
+#   before a run aborts (model invocation failure, protocol exhaustion).
+# - jiuwen emits ``{"type": "run_terminal", "status": "failed", "error": ...}``
+#   as the run's terminal event.
+_ERROR_EVENT_TYPE = "error"
+_RUN_TERMINAL_EVENT_TYPE = "run_terminal"
+
+
+class AgentRunTerminalError(Exception):
+    """The agent run aborted before producing an answer.
+
+    Raised when the agent produced no final answer AND its event stream ends
+    with a terminal failure event (a smolagents non-retryable error event, or
+    a jiuwen failed ``run_terminal`` event — model invocation failure, model
+    output protocol exhaustion, sandbox failure). This distinguishes a broken
+    agent execution from an agent that legitimately answered nothing.
+    """
 
 
 def _is_llm_related_error(exc: Exception) -> bool:
@@ -82,6 +110,10 @@ def _generate_friendly_error_message(
     # filter never matches "Runtime service returned HTTP 401").
     if isinstance(exc, RuntimeUpstreamError):
         return f"Runtime call failed: {_runtime_upstream_detail(exc)}"
+    if isinstance(exc, AgentRunTerminalError):
+        # The SDK already rendered a user-facing message for this failure;
+        # rephrasing it through the judge model would only blur the cause.
+        return default_msg
     if not model_id or not user_id or not tenant_id or not _is_llm_related_error(exc):
         return default_msg
     try:
@@ -276,6 +308,67 @@ def aggregate_results(results):
             sum(status == EvalPassStatus.FAIL for _, status in valid))
 
 
+def _summarize_judge_failures(score: Any, reason: Any) -> str:
+    """Summarize judge-evaluation failures (``None`` scores) for the case row.
+
+    ``_call_one_llm_evaluator`` records a failed judge evaluation as a ``None``
+    score with a ``"Judge evaluation failed: ..."`` reason.  This helper turns
+    those entries into one explicit ``error_message`` (``"<name> (<reason>)"``
+    per failed evaluator) so a broken judge can be told apart from a genuinely
+    low score.  Returns an empty string when every evaluator produced a
+    numeric score.  The message is clamped to keep the row write small.
+    """
+    if not isinstance(score, dict):
+        return ""
+    reason_map = reason if isinstance(reason, dict) else {}
+    failed = [
+        f"{name} ({reason_map.get(name, 'judge produced no score')})"
+        for name, value in score.items()
+        if value is None
+    ]
+    if not failed:
+        return ""
+    return ("Judge evaluation failed: " + "; ".join(failed))[:2000]
+
+
+def _extract_terminal_agent_error(events: list[dict] | None) -> str | None:
+    """Return the terminal agent-run error message from observer events.
+
+    Two event shapes mark an aborted run, one per agent core:
+
+    * smolagents — ``{"type": "error", ..., "retryable": false}`` emitted
+      right before a run aborts (model invocation failures, model output
+      protocol exhaustion, sandbox failures).  Retryable events (MCP step
+      failures) are ignored because the agent loop keeps running after them
+      and may still produce an answer.
+    * jiuwen — ``{"type": "run_terminal", "status": "failed", "error": ...}``
+      emitted as the run's terminal event, carrying a public error payload.
+
+    When the run also produced no final answer, the LAST terminal signal in
+    stream order carries the run's cause.
+    """
+    failure: str | None = None
+    for data in events or []:
+        if not isinstance(data, dict):
+            continue
+        if data.get("type") == _ERROR_EVENT_TYPE and not data.get("retryable"):
+            content = str(data.get("content") or "").strip()
+            code = str(data.get("error_code") or "").strip()
+            failure = (
+                content
+                or (f"Agent run error ({code})" if code else "Agent run error")
+            )
+        elif data.get("type") == _RUN_TERMINAL_EVENT_TYPE and data.get("status") == "failed":
+            error = data.get("error")
+            message = str(error.get("safe_message") or "").strip() if isinstance(error, dict) else ""
+            end_reason = str(data.get("end_reason") or "").strip()
+            failure = (
+                message
+                or (f"Agent run failed ({end_reason})" if end_reason else "Agent run failed")
+            )
+    return failure
+
+
 def _execute_single_case(
     tenant_id: str,
     user_id: str,
@@ -288,8 +381,13 @@ def _execute_single_case(
     judge_system_prompt: str,
     context_window: int = 4096,
     history: list[dict[str, Any]] | None = None,
-) -> tuple[float | None, str, str | None]:
+    stop_check: Callable[[], bool] | None = None,
+) -> tuple[float, str, list[dict] | None, bool, str]:
     """Run a single evaluation case end-to-end and persist the result.
+
+    ``stop_check`` is polled by the scoring layer (sandbox children and
+    remaining evaluators) so a run deleted mid-case stops scoring early
+    instead of burning the per-evaluator timeouts.
 
     Pipeline
     --------
@@ -302,12 +400,29 @@ def _execute_single_case(
        rows already loaded for this run (one-time map per case, zero DB calls
        here).  Names missing from the map fall back to ``DEFAULT_PASS_THRESHOLD``
        inside ``_is_all_pass``.
-    4. Write COMPLETED + score + pass_status + predict + reason back to the
+    4. Judge-failure guard: when any LLM judge failed to produce a usable
+       verdict (``None`` score), write the case FAILED with an explicit
+       ``error_message`` instead of a fake zero-score COMPLETED row that is
+       indistinguishable from a poor answer.
+    5. Write COMPLETED + score + pass_status + predict + reason back to the
        case row.  The score dict is passed RAW to SQLAlchemy because the
        column type is JSONB – ``json.dumps(score)`` before would store a
        JSON *string* inside JSONB and break every ``isinstance(score, dict)``
        downstream;  that bug is explicitly documented here to prevent regressions.
-    5. Return the valid average, answer and recorded per-case verdict.
+       When the agent produced no answer AND its event stream ends with a
+       non-retryable error event, the case is marked FAILED instead (see
+       ``AgentRunTerminalError``): a broken agent execution must not be
+       recorded as a completed 0-score case.
+    6. Return ``(average_score, answer_text, events, failed, pass_status)`` —
+       the average is consumed by the run-iteration wrapper for multi-turn
+       session history and final overall score; ``failed`` tells that wrapper
+       to stop the session instead of continuing with a missing assistant
+       reply, and the verdict feeds the run-level pass/fail counters so they
+       match per-case pass decisions.
+
+    Logging strategy: DEBUG logs only for per-case success (INFO-level would
+    blow up at 1000+ case runs) and a full exception trace with structured
+    context on any failure.  No logs sit inside per-evaluator loops.
     """
     case_id = case["agent_evaluation_case_id"]
     # Mark the row RUNNING BEFORE the call so a concurrent worker sweep never
@@ -347,19 +462,56 @@ def _execute_single_case(
                 conversation_id=_evaluation_conversation_id(
                     run["agent_evaluation_id"], case_id
                 ),
+                stop_check=stop_check,
             )
         )
-        from math import isfinite
-
-        values = list(score.values()) if isinstance(score, dict) else [score]
-        if not values or not all(type(v) in (int, float) and isfinite(v) for v in values):
-            raise ValueError("unscorable_result")
+        if not str(answer_text or "").strip():
+            terminal_error = _extract_terminal_agent_error(events)
+            if terminal_error:
+                # The agent run aborted (model failure, protocol exhaustion,
+                # sandbox failure) instead of answering.  Raise so the case is
+                # recorded as FAILED with the cause, not as a 0-score answer.
+                raise AgentRunTerminalError(terminal_error)
         predict = {"answer": answer_text, "process": process}
         # Threshold map: build from the per-run evaluator cache (delegated to
         # ``_build_evaluator_thresholds`` so the same map can be reused by the
         # analysis-report path).
         thresholds = _build_evaluator_thresholds(evaluators)
 
+        judge_failure = _summarize_judge_failures(score, reason)
+        if judge_failure:
+            # A failed judge (None score) leaves the case without a
+            # trustworthy verdict; the row must say WHY it failed instead of
+            # storing a silent zero that reads as a bad answer.
+            logger.warning(
+                "Evaluation case judge failure run_id=%s case_id=%s tenant=%s agent_id=%s judge_model=%s: %s",
+                run.get("agent_evaluation_id"),
+                case_id,
+                tenant_id,
+                agent_id,
+                judge_model_id,
+                judge_failure,
+            )
+            update_agent_evaluation_case_result(
+                agent_evaluation_case_id=case_id,
+                tenant_id=tenant_id,
+                status=EvalCaseStatus.FAILED,
+                predict=predict,
+                score=score,
+                pass_status=EvalPassStatus.FAIL,
+                error_message=judge_failure,
+                reason=str(json.dumps(reason) if isinstance(reason, dict) else reason),
+                updated_by=user_id,
+            )
+            # The agent DID answer (judge side failed), so the session may
+            # continue: keep the answer for multi-turn history, failed=False.
+            return 0.0, answer_text, events, False, EvalPassStatus.FAIL
+
+        from math import isfinite
+
+        values = list(score.values()) if isinstance(score, dict) else [score]
+        if not values or not all(type(v) in (int, float) and isfinite(v) for v in values):
+            raise ValueError("unscorable_result")
         # CRITICAL: do NOT json.dumps(score).  agent_evaluation_case_t.score
         # is JSONB and SQLAlchemy serialises Python dicts for us.  Pre-
         # serialising would create a JSON-string-inside-JSONB double-wrap.
@@ -387,7 +539,7 @@ def _execute_single_case(
             len(thresholds),
             len(answer_text or ""),
         )
-        return avg, answer_text, pass_status
+        return avg, answer_text, events, False, pass_status
 
     except Exception as exc:
         # Structured error log so we can group by tenant / run / case in
@@ -419,7 +571,7 @@ def _execute_single_case(
             error_message=friendly_msg,
             updated_by=user_id,
         )
-        return None, "", None
+        return 0.0, "", [], True, EvalPassStatus.FAIL
 
 
 def _setup_no_set_and_execute(
@@ -590,6 +742,90 @@ def _group_cases_by_session(all_cases: list[dict]) -> dict[str, list[dict]]:
     return sessions
 
 
+def _start_heartbeat(agent_evaluation_id: int, tenant_id: str) -> str | None:
+    """Register and start one managed heartbeat service thread for a run.
+
+    Thread creation must go through the ThreadManager (the
+    ``test_thread_creation_gate`` architecture test forbids raw
+    ``threading.Thread`` calls outside ``sdk/nexent/core/concurrency``).
+    ``register_service`` always builds the managed task spec with
+    ``pass_cancel_event=True``, so the manager injects its cancel event as
+    the loop's first argument; ``cancel()`` sets it, stopping the loop.
+
+    The heartbeat only keeps ``update_time`` fresh so the maintenance reaper
+    does not fail an active run; it is auxiliary, never load-bearing.  When
+    the heartbeat lane is full, degrade to running without it (warning
+    logged) instead of failing the evaluation; a run without heartbeat may
+    then be reaped as stale once a single case outlives ``reap_stale_runs``.
+    """
+    from management.thread_management import config_thread_manager
+    from nexent.core.concurrency import ManagedThreadSpec, ThreadCapacityExceeded
+
+    try:
+        execution = config_thread_manager.register_service(
+            ManagedThreadSpec(
+                task_name=f"evaluation-heartbeat-{agent_evaluation_id}",
+                owner="management.services.evaluation.execution",
+                lane="evaluation-heartbeat",
+                daemon=True,
+            ),
+            _heartbeat_loop,
+            agent_evaluation_id,
+            tenant_id,
+        )
+    except ThreadCapacityExceeded as exc:
+        logger.warning(
+            "Evaluation heartbeat lane is full; run %s continues without a "
+            "heartbeat and may be reaped as stale if a single case "
+            "outlives the reaper window: %r",
+            agent_evaluation_id,
+            exc,
+        )
+        return None
+    config_thread_manager.start_service(execution.execution_id)
+    return execution.execution_id
+
+
+def _stop_heartbeat(execution_id: str | None) -> None:
+    """Stop one managed heartbeat thread without blocking the executor.
+
+    ``None`` means the heartbeat never started (its lane was full), so
+    there is nothing to stop.
+    """
+    if execution_id is None:
+        return
+    from management.thread_management import config_thread_manager
+
+    config_thread_manager.cancel(
+        execution_id,
+        reason="evaluation run finished",
+        wait_timeout=5,
+        mark_stuck_on_timeout=False,
+    )
+
+
+def _heartbeat_loop(
+    stop_event: threading.Event,
+    agent_evaluation_id: int,
+    tenant_id: str,
+    interval: float | None = None,
+) -> None:
+    """Refresh the run's ``update_time`` periodically until stopped or deleted."""
+    wait_seconds = (
+        EVALUATION_HEARTBEAT_INTERVAL_SECONDS if interval is None else interval
+    )
+    while not stop_event.wait(wait_seconds):
+        try:
+            if not touch_agent_evaluation(
+                agent_evaluation_id=agent_evaluation_id, tenant_id=tenant_id
+            ):
+                return
+        except Exception as exc:  # noqa: BLE001
+            logger.warning(
+                "Evaluation heartbeat failed run_id=%s: %r", agent_evaluation_id, exc
+            )
+
+
 def execute_agent_evaluation_run(
     tenant_id: str,
     user_id: str,
@@ -636,53 +872,94 @@ def execute_agent_evaluation_run(
         all_cases = _load_all_evaluation_cases(agent_evaluation_id, tenant_id)
         sessions = _group_cases_by_session(all_cases)
 
-        results = []
+        # Mid-case deletion signal: the per-case boundary check alone leaves
+        # the current sandbox child and the remaining evaluators running for
+        # a deleted evaluation; the scoring layer polls this and stops early.
+        def _evaluation_was_deleted() -> bool:
+            return not agent_evaluation_exists(
+                agent_evaluation_id=agent_evaluation_id, tenant_id=tenant_id
+            )
+
+        scores: list[float] = []
+        pass_count = 0
+        fail_count = 0
         done_count = 0
 
-        for sid, session_cases in sorted(sessions.items()):
-            if len(session_cases) > MAX_TURNS_PER_SESSION:
-                logger.warning(
-                    "Session %s has %d turns, exceeding max %d — truncating",
-                    sid,
-                    len(session_cases),
-                    MAX_TURNS_PER_SESSION,
-                )
-                session_cases = session_cases[:MAX_TURNS_PER_SESSION]
-            session_cases.sort(key=lambda c: c.get("turn_order", 0))
-            history: list[dict[str, Any]] = []
-            for c in session_cases:
-                if prefix := (c.get("inputs") or {}).get("context"):
-                    history.append({"role": "user", "content": prefix})
-                case_score, answer_text, verdict = _execute_single_case(
-                    tenant_id=tenant_id,
-                    user_id=user_id,
-                    agent_id=agent_id,
-                    agent_version_no=agent_version_no,
-                    case=c,
-                    run=run,
-                    judge_model_id=judge_model_id,
-                    evaluators=evaluators,
-                    judge_system_prompt=judge_system_prompt,
-                    context_window=context_window,
-                    history=history if history else None,
-                )
-                results.append((case_score, verdict))
-                # Build conversation history for subsequent turns in this session
-                inputs = c.get("inputs") or {}
-                query = inputs.get("query", "")
-                history.append({"role": "user", "content": query})
-                history.append({"role": "assistant", "content": answer_text})
-                done_count += 1
-                update_agent_evaluation_status(
-                    agent_evaluation_id=agent_evaluation_id,
-                    tenant_id=tenant_id,
-                    status=EvalRunStatus.RUNNING,
-                    updated_by=user_id,
-                    progress_done=done_count,
-                    expected_status=EvalRunStatus.RUNNING,
-                )
+        heartbeat_execution_id = _start_heartbeat(agent_evaluation_id, tenant_id)
+        try:
+            for sid in sorted(sessions):
+                session_cases = sessions[sid]
+                # Authoring already caps sessions at MAX_TURNS_PER_SESSION; any
+                # legacy over-limit session is executed in full instead of
+                # silently dropping turns.
+                session_cases.sort(key=lambda c: c.get("turn_order", 0))
+                history: list[dict[str, Any]] = []
+                session_failed = False
+                for c in session_cases:
+                    if not agent_evaluation_exists(
+                        agent_evaluation_id=agent_evaluation_id,
+                        tenant_id=tenant_id,
+                    ):
+                        logger.info(
+                            "Evaluation run %s was deleted; stopping execution",
+                            agent_evaluation_id,
+                        )
+                        return
+                    if session_failed:
+                        # A failed turn leaves the session without its assistant
+                        # reply; running later turns would score the agent against
+                        # broken context.  Mark the remaining turns FAILED and skip
+                        # execution instead of sending history with an empty reply.
+                        update_agent_evaluation_case_result(
+                            agent_evaluation_case_id=c["agent_evaluation_case_id"],
+                            tenant_id=tenant_id,
+                            status=EvalCaseStatus.FAILED,
+                            pass_status=EvalPassStatus.FAIL,
+                            error_message=_PRIOR_TURN_FAILED_REASON,
+                            updated_by=user_id,
+                        )
+                        scores.append(0.0)
+                        fail_count += 1
+                    else:
+                        case_score, answer_text, _events, case_failed, case_pass_status = _execute_single_case(
+                            tenant_id=tenant_id,
+                            user_id=user_id,
+                            agent_id=agent_id,
+                            agent_version_no=agent_version_no,
+                            case=c,
+                            run=run,
+                            judge_model_id=judge_model_id,
+                            evaluators=evaluators,
+                            judge_system_prompt=judge_system_prompt,
+                            context_window=context_window,
+                            history=history if history else None,
+                            stop_check=_evaluation_was_deleted,
+                        )
+                        scores.append(case_score)
+                        if case_failed:
+                            session_failed = True
+                        if case_pass_status == EvalPassStatus.PASS:
+                            pass_count += 1
+                        else:
+                            fail_count += 1
+                        # Build conversation history for subsequent turns in this session
+                        inputs = c.get("inputs") or {}
+                        query = inputs.get("query", "")
+                        history.append({"role": "user", "content": query})
+                        history.append({"role": "assistant", "content": answer_text})
+                    done_count += 1
+                    update_agent_evaluation_status(
+                        agent_evaluation_id=agent_evaluation_id,
+                        tenant_id=tenant_id,
+                        status=EvalRunStatus.RUNNING,
+                        updated_by=user_id,
+                        progress_done=done_count,
+                        expected_status=EvalRunStatus.RUNNING,
+                    )
+        finally:
+            _stop_heartbeat(heartbeat_execution_id)
 
-        overall, pass_count, fail_count = aggregate_results(results)
+        overall = float(mean(scores)) if scores else 0.0
         update_agent_evaluation_status(
             agent_evaluation_id=agent_evaluation_id,
             tenant_id=tenant_id,
@@ -739,8 +1016,15 @@ async def _evaluate_query(
     agent_result: EvaluationAgentResult | None = None,
     process: dict | None = None,
     requirements: list[str] | None = None,
+
+
+    stop_check: Callable[[], bool] | None = None,
 ) -> tuple[str, list[dict] | None, dict, dict]:
-    """Run agent + score with evaluators. Returns (answer, events, scores, reasons)."""
+    """Run agent + score with evaluators. Returns (answer, events, scores, reasons).
+
+    ``stop_check`` is forwarded to the scoring layer so a deleted evaluation
+    aborts sandbox evaluators early (see ``_execute_single_case``).
+    """
     if not evaluators:
         raise AppException(
             ErrorCode.AGENT_EVALUATION_EVALUATOR_REQUIRED,
@@ -772,8 +1056,6 @@ async def _evaluate_query(
             len(query or ""),
             len(events or []),
         )
-        if process is not None:
-            raise ValueError("empty_agent_answer")
         score = {ev["name"]: 0.0 for ev in evaluators.values() if ev.get("name")}
         reason = {ev["name"]: _EMPTY_ANSWER_REASON for ev in evaluators.values() if ev.get("name")}
         return answer_text, events, score, reason
@@ -790,6 +1072,7 @@ async def _evaluate_query(
         context_window=context_window,
         conversation_history=history,
         user_id=user_id,
+        stop_check=stop_check,
     )
     return answer_text, events, score, reason
 

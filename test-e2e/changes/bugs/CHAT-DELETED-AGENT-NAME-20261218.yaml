@@ -1,0 +1,41 @@
+schema_version: '1.0'
+change:
+  change_id: CHAT-DELETED-AGENT-NAME-20261218
+  change_type: bugfix
+  bug_id: CHAT-DELETED-AGENT-NAME-20261218
+  title: Recover historical Agent display names before falling back to internal names
+  description: Resolve missing draft display names from retained version snapshots.
+  observed_behavior: History groups read only the draft, so a missing draft display name exposes the internal name even when a snapshot retains the display name.
+  expected_behavior: Prefer the draft display name, then the newest retained display name in the same tenant, then the draft internal name. Preserve tenant precedence and deletion flags.
+  escaped_stage: unknown
+  coverage_gap:
+    type: missing_assertion
+    description: Existing query UT compile SQL or serialize mocked names but do not execute label selection against distinct internal and display names.
+  feature_contract_changed: false
+  affected_features:
+    existing: [CHAT-SIDEBAR]
+    added: []
+    modified: []
+    retired: []
+  affected_cases:
+    existing: []
+    added: []
+    modified: []
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    behaviors:
+    - Recover missing, empty and whitespace draft display names from retained snapshots.
+    - Preserve draft display names, internal fallback, missing identities and tenant isolation.
+    test_selectors:
+    - test/backend/database/test_conversation_agent_history_db.py
+    reason: The defect is local SQL name selection; execute the actual scalar query in isolated SQL fixtures rather than duplicate unit proof as a new D1.
+  notes: >-
+    Design ../nexent-doc/docs/Developing/chat-deleted-agent-name/design.md.
+    CHAT-SIDEBAR-RULE-011 owns history group labels. Existing D3 paging and
+    D4 scrolling fixtures do not distinguish snapshot names and cannot detect this defect;
+    no formal assets or browser interactions change. Source inspection confirms the
+    sidebar and deleted-history placeholder consume the same agent_name response.
+    The screenshot alone cannot establish the deployed row contents; this repair
+    covers the reproduced missing-draft-name condition. No name is invented when
+    every retained display name is absent.

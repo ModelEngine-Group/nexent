@@ -1155,6 +1155,9 @@ def test_update_agent_info_api_returns_agent_quota_error(mocker, mock_auth_heade
 
 def test_delete_agent_api_success(mocker, mock_auth_header):
     """Test delete_agent_api success case without tenant_id query parameter."""
+    mocker.patch("management.api.agent.configuration.get_current_user_context",
+                 return_value=("test_user", "test_tenant", ("ADMIN",)))
+    mocker.patch("management.api.agent.configuration.has_permission", return_value=True)
     mock_get_user_info = mocker.patch("management.api.agent.configuration.get_current_user_info")
     mock_delete_agent = mocker.patch(
         "management.api.agent.configuration.delete_agent_impl", new_callable=AsyncMock)
@@ -1179,6 +1182,9 @@ def test_delete_agent_api_success(mocker, mock_auth_header):
 def test_delete_agent_api_with_explicit_tenant_id(mocker, mock_auth_header):
     """Test delete_agent_api success case with explicit tenant_id query parameter."""
     mock_get_user_info = mocker.patch("management.api.agent.configuration.get_current_user_info")
+    mocker.patch("management.api.agent.configuration.get_current_user_context",
+                 return_value=("test_user", "auth_tenant", ("ADMIN",)))
+    mocker.patch("management.api.agent.configuration.has_permission", return_value=True)
     mock_delete_agent = mocker.patch(
         "management.api.agent.configuration.delete_agent_impl", new_callable=AsyncMock)
     # Mock return values - auth tenant_id is different from explicit tenant_id
@@ -1199,9 +1205,37 @@ def test_delete_agent_api_with_explicit_tenant_id(mocker, mock_auth_header):
         456, explicit_tenant_id, "test_user")
 
 
+def test_delete_agent_api_requires_delete_permission(mocker, mock_auth_header):
+    """A role without agent:delete is refused before any deletion runs."""
+    from management.api.agent import configuration as agent_module
+
+    mocker.patch.object(agent_module, "get_current_user_info",
+                        return_value=("test_user", "test_tenant", "en"))
+    mocker.patch.object(agent_module, "get_current_user_context",
+                        return_value=("test_user", "test_tenant", ("USER",)))
+    mocker.patch.object(agent_module, "has_permission", return_value=False)
+    mock_delete_agent = mocker.patch.object(
+        agent_module, "delete_agent_impl", new_callable=AsyncMock)
+
+    app = FastAPI()
+    app.include_router(agent_module.agent_config_router)
+    response = TestClient(app).request(
+        "DELETE",
+        "/agent",
+        json={"agent_id": 456},
+        headers=mock_auth_header
+    )
+
+    assert response.status_code == 403
+    mock_delete_agent.assert_not_called()
+
+
 def test_delete_agent_api_exception(mocker, mock_auth_header):
     """Test delete_agent_api exception handling."""
     mock_get_user_info = mocker.patch("management.api.agent.configuration.get_current_user_info")
+    mocker.patch("management.api.agent.configuration.get_current_user_context",
+                 return_value=("test_user", "test_tenant", ("ADMIN",)))
+    mocker.patch("management.api.agent.configuration.has_permission", return_value=True)
     mock_delete_agent = mocker.patch(
         "management.api.agent.configuration.delete_agent_impl", new_callable=AsyncMock)
     mock_logger = mocker.patch("management.api.agent.configuration.logger")
@@ -1222,6 +1256,9 @@ def test_delete_agent_api_exception(mocker, mock_auth_header):
 
 def test_delete_agent_api_exception_with_explicit_tenant_id(mocker, mock_auth_header):
     """Test delete_agent_api exception handling with explicit tenant_id query parameter."""
+    mocker.patch("management.api.agent.configuration.get_current_user_context",
+                 return_value=("test_user", "test_tenant", ("ADMIN",)))
+    mocker.patch("management.api.agent.configuration.has_permission", return_value=True)
     # Setup mocks using pytest-mock
     mock_get_user_info = mocker.patch("management.api.agent.configuration.get_current_user_info")
     mock_delete_agent = mocker.patch(

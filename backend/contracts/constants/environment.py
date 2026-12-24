@@ -83,12 +83,6 @@ ROOT_DIR = os.getenv('ROOT_DIR')
 PER_WAVE_TIMEOUT = int(os.getenv('DP_SPLIT_WAIT_TIMEOUT_PER_WAVE_S', '30'))
 MAX_TIMEOUT = int(os.getenv('DP_SPLIT_WAIT_TIMEOUT_MAX_S', '1800'))
 
-# Document deletion coordination.  The Redis deletion fence itself never
-# expires; these values only bound one drain attempt and background retry
-# cadence while workers finish an in-flight request.
-DOCUMENT_DELETE_DRAIN_TIMEOUT_S = float(os.getenv('DOCUMENT_DELETE_DRAIN_TIMEOUT_S', '30'))
-DOCUMENT_DELETE_RETRY_INTERVAL_S = float(os.getenv('DOCUMENT_DELETE_RETRY_INTERVAL_S', '2'))
-
 # Agent automation runtime configuration
 AGENT_AUTOMATION_ENABLED = os.getenv('AGENT_AUTOMATION_ENABLED', 'true').lower() in ('true', '1', 'yes', 'on')
 AGENT_AUTOMATION_POLL_INTERVAL_SECONDS = int(os.getenv('AGENT_AUTOMATION_POLL_INTERVAL_SECONDS', '5'))
@@ -217,6 +211,13 @@ MAX_SKILL_UPLOAD_SIZE_BYTES = MAX_SKILL_UPLOAD_SIZE_MB * 1024 * 1024
 MAX_EVALUATION_SET_FILE_SIZE_MB = parse_positive_int(os.getenv('MAX_EVALUATION_SET_FILE_SIZE_MB'), 'MAX_EVALUATION_SET_FILE_SIZE_MB', 20)
 MAX_EVALUATION_SET_FILE_SIZE_BYTES = MAX_EVALUATION_SET_FILE_SIZE_MB * 1024 * 1024
 
+# Code-type evaluator execution ceilings (seconds). User-submitted evaluator
+# code runs in an isolated child process that is killed on timeout: the
+# validation value bounds the authoring-time trial exec, the scoring value
+# bounds each evaluator's evaluate() call during a run.
+EVALUATOR_CODE_VALIDATION_TIMEOUT_SECONDS = parse_positive_float(os.getenv('EVALUATOR_CODE_VALIDATION_TIMEOUT_SECONDS'), 'EVALUATOR_CODE_VALIDATION_TIMEOUT_SECONDS', 5.0)
+EVALUATOR_CODE_SCORING_TIMEOUT_SECONDS = parse_positive_float(os.getenv('EVALUATOR_CODE_SCORING_TIMEOUT_SECONDS'), 'EVALUATOR_CODE_SCORING_TIMEOUT_SECONDS', 60.0)
+
 # When false, block ASSET_OWNER invites, registrations, and sign-in.
 ENABLE_ASSET_OWNER_ROLE = os.getenv('ENABLE_ASSET_OWNER_ROLE', 'false').lower() == 'true'
 
@@ -291,7 +292,7 @@ RUNTIME_AGENT_THREAD_QUEUE_TIMEOUT_SECONDS = float(os.getenv('RUNTIME_AGENT_THRE
 _VALIDATED_RUNTIME_AGENT_THREAD_QUEUE_TIMEOUT_SECONDS = _require_positive(RUNTIME_AGENT_THREAD_QUEUE_TIMEOUT_SECONDS, 'RUNTIME_AGENT_THREAD_QUEUE_TIMEOUT_SECONDS must be greater than zero')
 RUNTIME_AGENT_THREAD_CANCEL_GRACE_SECONDS = float(os.getenv('RUNTIME_AGENT_THREAD_CANCEL_GRACE_SECONDS', '5'))
 RUNTIME_MCP_TOOL_TIMEOUT_SECONDS = float(os.getenv('RUNTIME_MCP_TOOL_TIMEOUT_SECONDS', '60'))
-RUNTIME_PARALLEL_EXECUTOR_TIMEOUT_SECONDS = int(os.getenv('RUNTIME_PARALLEL_EXECUTOR_TIMEOUT_SECONDS', '120'))
+RUNTIME_PARALLEL_EXECUTOR_TIMEOUT_SECONDS = parse_positive_float(os.getenv('RUNTIME_PARALLEL_EXECUTOR_TIMEOUT_SECONDS'), 'RUNTIME_PARALLEL_EXECUTOR_TIMEOUT_SECONDS', 120.0)
 _VALIDATED_RUNTIME_PARALLEL_EXECUTOR_TIMEOUT_SECONDS = _require_positive(RUNTIME_PARALLEL_EXECUTOR_TIMEOUT_SECONDS, 'RUNTIME_PARALLEL_EXECUTOR_TIMEOUT_SECONDS must be greater than zero')
 RUNTIME_MCP_CLOSE_TIMEOUT_SECONDS = float(os.getenv('RUNTIME_MCP_CLOSE_TIMEOUT_SECONDS', '5'))
 _VALIDATED_RUNTIME_MCP_TOOL_TIMEOUT_SECONDS = _require_positive(RUNTIME_MCP_TOOL_TIMEOUT_SECONDS, 'RUNTIME_MCP_TOOL_TIMEOUT_SECONDS must be greater than zero')
@@ -363,7 +364,6 @@ DREAMING_SCHEDULER_POLL_SECONDS = float(os.getenv('DREAMING_SCHEDULER_POLL_SECON
 DREAMING_SCHEDULER_LEASE_SECONDS = float(os.getenv('DREAMING_SCHEDULER_LEASE_SECONDS', '120.0'))
 DREAMING_SCHEDULER_MAX_CONCURRENCY = int(os.getenv('DREAMING_SCHEDULER_MAX_CONCURRENCY', '2'))
 DREAMING_SCHEDULER_ENABLED = os.getenv('DREAMING_SCHEDULER_ENABLED', 'true').lower() in ('true', '1', 'yes')
-DREAMING_MAX_AGE_DAYS = int(os.getenv('DREAMING_MAX_AGE_DAYS', '30'))
 
 # External provider retry / timeout
 PROVIDER_RETRY_MAX_ATTEMPTS = int(os.getenv('PROVIDER_RETRY_MAX_ATTEMPTS', '3'))
@@ -501,10 +501,14 @@ NEXENT_SANDBOX_TIMEOUT_S = int(os.getenv('NEXENT_SANDBOX_TIMEOUT_S', '30'))
 _NEXENT_SANDBOX_HOST_TOOL_TIMEOUT_RAW = os.getenv('NEXENT_SANDBOX_HOST_TOOL_TIMEOUT_S', '').strip()
 NEXENT_SANDBOX_HOST_TOOL_TIMEOUT_S = float(_NEXENT_SANDBOX_HOST_TOOL_TIMEOUT_RAW) if _NEXENT_SANDBOX_HOST_TOOL_TIMEOUT_RAW and float(_NEXENT_SANDBOX_HOST_TOOL_TIMEOUT_RAW) > 0 else None
 # Optional Runtime host-tool bridge timeout. Empty or non-positive disables it.
-NEXENT_SANDBOX_NETWORK_DISABLED = os.getenv('NEXENT_SANDBOX_NETWORK', 'disabled').lower() == 'disabled'
+NEXENT_SANDBOX_NETWORK_MODE = _require_choice(os.getenv('NEXENT_SANDBOX_NETWORK', 'disabled').strip().lower(), {'disabled', 'restricted', 'enabled'}, 'NEXENT_SANDBOX_NETWORK must be disabled, restricted or enabled')
+NEXENT_SANDBOX_NETWORK_DISABLED = NEXENT_SANDBOX_NETWORK_MODE != 'enabled'
+NEXENT_SANDBOX_RESTRICTED_VERIFIED = os.getenv('NEXENT_SANDBOX_RESTRICTED_VERIFIED', 'false').lower() == 'true'
+NEXENT_SANDBOX_PROXY_PROTECTED_CIDRS = os.getenv('NEXENT_SANDBOX_PROXY_PROTECTED_CIDRS', '')
 NEXENT_SANDBOX_SHELL_POLICY = os.getenv('NEXENT_SANDBOX_SHELL_POLICY', 'disabled').lower()
 # Shell execution policy: disabled / restricted / boxed.
 #    'disabled' is recommended — blocks subprocess/os shell calls at AST-parse time.
+NEXENT_SANDBOX_SHELL_GRANTS = os.getenv('NEXENT_SANDBOX_SHELL_GRANTS', '').strip()
 NEXENT_SANDBOX_OUTPUT_BUCKET = os.getenv('NEXENT_SANDBOX_OUTPUT_BUCKET', 'nexent-artifacts')
 # MinIO bucket for sandbox output file sync.
 NEXENT_SANDBOX_AUTO_SYNC_OUTPUTS = os.getenv('NEXENT_SANDBOX_AUTO_SYNC_OUTPUTS', 'true').lower() == 'true'

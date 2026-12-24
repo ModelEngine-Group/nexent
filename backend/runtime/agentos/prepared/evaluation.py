@@ -20,9 +20,9 @@ from agentos.protocol import (
     WorkbenchDebugSkillLookup, WorkbenchSkillLookup,
 )
 from contracts.constants.environment import (
-    AGENT_WORKSPACE_ROOT, MCP_REQUEST_TIMEOUT_SECONDS, NEXENT_AGENT_CORE,
+    AGENT_WORKSPACE_ROOT, NEXENT_AGENT_CORE,
     NEXENT_TOOL_FASTPATH_ALLOWED_TOOLS, NEXENT_TOOL_FASTPATH_ENABLED, OPS_MONITORING_ENABLED,
-    RUNTIME_MCP_CLOSE_TIMEOUT_SECONDS, RUNTIME_MCP_TOOL_TIMEOUT_SECONDS,
+    RUNTIME_MCP_CLOSE_TIMEOUT_SECONDS,
 )
 from contracts.errors.exceptions import RunModelControlsError, ValidationError as AgentValidationError
 from tools.snapshot.a2a import (
@@ -36,7 +36,7 @@ from tools.snapshot.generation import (
     apply_run_model_generation, get_provider_body_patch, merge_provider_body, provider_body_revision,
 )
 from nexent.core.agents.orchestration.builtin_tools import (
-    PLAN_TOOL_NAMES, build_parallel_executor_tool_config, build_plan_tool_configs,
+    PLAN_TOOL_NAMES, SANDBOX_COMMAND_TOOL, build_parallel_executor_tool_config, build_plan_tool_configs, build_sandbox_command_tool_config,
 )
 from agentos.identity import ServicePrincipal
 from plugins.memory.io import memory_deadline
@@ -46,6 +46,7 @@ from infrastructure.rdb.a2a_execution_records import read_external_agent_binding
 from infrastructure.rdb.agent_model_overrides import read_agent_model_overrides
 from infrastructure.rdb.execution_models import get_model_by_model_id
 from infrastructure.rdb.workbench_skill_records import read_workbench_derived_tools
+from infrastructure.system_configuration.runtime import get_config_snapshot
 from infrastructure.redis.run_state import runtime_state_service
 from runtime.execution.workspace_paths import create_run_workspace
 from nexent.core.agents.contracts.config import AgentConfig, ToolConfig
@@ -56,6 +57,7 @@ from nexent.core.agents.cores.smolagents.agent import get_local_python_authorize
 from nexent.core.agents.prompt import AgentPromptBundle, AgentPromptComposer
 from nexent.core.agents.prompt.composer import EXECUTOR_CONTEXT_IDS
 from nexent.core.agents.sandbox.config import SandboxLevel
+from nexent.core.agents.sandbox_contracts import SandboxBackendUnavailableError
 from nexent.core.concurrency import run_blocking
 from runtime.adapters.nexent.factory import materialize_run
 from nexent.core.agents.orchestration.entry import agent_run
@@ -251,6 +253,12 @@ def _materialize_agent(
         [binding for binding in resource.tools if binding.tool_id in set(EvaluationAnalysisTool)
          or binding.tool_id.startswith(ANALYSIS_TOOL_BINDING_PREFIX)], actor, run_id=workspace_run_id,
     ))
+    commands = [binding for binding in resource.tools if binding.tool_id == SANDBOX_COMMAND_TOOL]
+    if commands:
+        if (len(commands) != 1 or commands[0].version != "1" or commands[0].parameters
+                or commands[0].credential_ref is not None or SANDBOX_COMMAND_TOOL in local_tools):
+            raise ValueError("Unsupported sandbox command binding")
+        local_tools[SANDBOX_COMMAND_TOOL] = build_sandbox_command_tool_config()
     ordered_tools = {
         "mcp": iter(mcp.materialize(resource, workbench_tools=mounted_tools, **evidence)),
         "langchain": iter(materialize_langchain_tools(resource, actor, workbench_tools=mounted_tools)),
@@ -426,10 +434,18 @@ def prepare_run_snapshot(
     historical_context = (
         _restore_conversation_history(payload.historical_context, actor) if isinstance(payload, PreparedAgentRun) else None
     )
-    query, history, files = materialize_evaluation_input(
-        payload.input, actor, payload.language, include_history_in_query=NEXENT_AGENT_CORE != "jiuwen",
-        **({"attachment_digests": probe.scope.attachment_digests} if probe else {}),
-    )
+    from runtime.agentos import shell_files, shell_session
+
+    grant = shell_session.grant_for(payload, actor) if isinstance(payload, PreparedAgentRun) else None
+    if grant is None:
+        query, history, files = materialize_evaluation_input(
+            payload.input, actor, payload.language, include_history_in_query=NEXENT_AGENT_CORE != "jiuwen",
+            **({"attachment_digests": probe.scope.attachment_digests} if probe else {}),
+        )
+    else:
+        query, history, files = payload.input.query, None, None
+        for turn in (historical_context or {}).get("conversation_turns", []):
+            turn["attachments"] = []
     mcp = PreparedMCP(actor)
     bindings = [payload.models.llm, *payload.models.additional_llms]
     aliases = {binding.alias for binding in bindings}
@@ -474,9 +490,22 @@ def prepare_run_snapshot(
                     probe.scope.workbench_run_id if probe is not None else payload.run_id if workbench_debug else None
                 ), evaluation_probe=probe,
             )
+            command_access = None
+            if grant:
+                from infrastructure.object_storage.client import minio_client
+
+                if sandbox_config is None or (sandbox_config.level == SandboxLevel.KUBERNETES) != (coordinator is not None):
+                    raise ValueError("Missing trusted sandbox deployment")
+                command_access = shell_session.bind_turn(
+                    agent_config, sandbox_config, actor, workspace_run_id, workspace_path, grant,
+                    NEXENT_AGENT_CORE, minio_client,
+                )
             apply_agent_core_policy(agent_config, NEXENT_AGENT_CORE)
             if used_aliases != aliases:
                 raise ValueError("Unused evaluation model binding")
+        except SandboxBackendUnavailableError as exc:
+            logger.warning("Sandbox preparation denied: %s", exc)
+            raise HTTPException(status_code=422, detail={"code": "AGENTOS_RESOURCE_UNSUPPORTED"}) from exc
         except (ValidationError, TypeError, ValueError) as exc:
             raise HTTPException(status_code=422, detail={"code": "AGENTOS_RESOURCE_UNSUPPORTED"}) from exc
 
@@ -494,12 +523,14 @@ def prepare_run_snapshot(
         if mcp.hosts or payload.tool_caller is not None:
             user_context = payload.tool_caller.model_dump() if payload.tool_caller is not None else {}
             user_context.update(user_id=actor.user_id, tenant_id=actor.tenant_id)
+        configuration = get_config_snapshot()
         info = materialize_run(
+            **({"command_access": command_access} if command_access else {}),
             sandbox_config=sandbox_config,
             workspace_root=workspace_root,
             mcp_host=list(mcp.hosts.values()) or None,
-            mcp_request_timeout_seconds=MCP_REQUEST_TIMEOUT_SECONDS,
-            mcp_tool_timeout_seconds=RUNTIME_MCP_TOOL_TIMEOUT_SECONDS,
+            mcp_request_timeout_seconds=configuration.get("MCP_REQUEST_TIMEOUT_SECONDS"),
+            mcp_tool_timeout_seconds=configuration.get("RUNTIME_MCP_TOOL_TIMEOUT_SECONDS"),
             mcp_close_timeout_seconds=RUNTIME_MCP_CLOSE_TIMEOUT_SECONDS,
             user_context=user_context,
             query=query,
@@ -531,6 +562,18 @@ def prepare_run_snapshot(
                     context_config.pending_history_summary_message_id = (
                         payload.historical_context.pending_history_summary_message_id
                     )
+        if grant:
+            from pathlib import Path
+
+            if info._sandbox_commands is not command_access or not command_access.active(info):
+                raise PermissionError("Missing verified command workspace")
+            path = Path(workspace_path)
+            cleanup.callback(shell_session.release_turn, info)
+            info.query += shell_files.stage_inputs(
+                path, actor, minio_client, *shell_files.plan_inputs(payload, actor, minio_client),
+            )
+            if coordinator is not None:
+                workspace.seal_materials(path)
         if lifecycle is not None:
             info.__dict__["_runtime_run_lifecycle"] = lifecycle
         if probe is not None:
@@ -593,7 +636,12 @@ async def load_prepared_run(payload, actor, materialize, *, settle_on_cancel=Fal
 def discard_prepared_workspace(info: AgentRunInfo) -> None:
     def finish(_=None):
         if getattr(info, "_retain_workspace", False) is not True:
-            _remove_skill_files(info.workspace_path)
+            if getattr(info, "_sandbox_commands", None) is None:
+                _remove_skill_files(info.workspace_path)
+            else:
+                from runtime.agentos.shell_session import release_turn
+
+                release_turn(info)
 
     future = info.thread_future
     if future is not None and not future.done():

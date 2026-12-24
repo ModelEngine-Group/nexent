@@ -2,7 +2,6 @@
 "use client";
 import SkillHistory from "./SkillHistory";
 import type { SkillRelease } from "@/services/resourceVersionService";
-import { hasRole } from "@/lib/roles";
 import { describeConversationRunError } from "@/lib/conversationRunError";
 
 import {
@@ -51,7 +50,6 @@ import { normalizeSkillFiles } from "@/lib/skillFileUtils";
 import log from "@/lib/logger";
 import { getTenantResourceLimitMessage } from "@/const/errorMessageI18n";
 import { useAuthorizationContext } from "@/components/providers/AuthorizationProvider";
-import { USER_ROLES } from "@/const/auth";
 import { useGroupDetails, useGroupList } from "@/hooks/group/useGroupList";
 import SkillDraftPanel from "./SkillDraftPanel";
 import SkillPanelTitle from "./SkillPanelTitle";
@@ -70,11 +68,7 @@ import { getExplicitlyDeletedSkillFiles } from "@/lib/skillFileEdit";
 
 const { TextArea } = Input;
 
-const CAN_EDIT_ALL_ROLES: ReadonlySet<string> = new Set([
-  USER_ROLES.SU,
-  USER_ROLES.ADMIN,
-  USER_ROLES.ASSET_OWNER,
-]);
+
 
 interface SkillBuildModalProps {
   repositoryLayout?: boolean;
@@ -162,12 +156,12 @@ export default function SkillBuildModal({
   const [latestId, setLatestId] = useState<number>();
   const isRepositoryEdit = repositoryLayout && isEditMode;
   const { isReady, can } = usePermission();
-  const showGroupSteps = isRepositoryEdit && isReady && can("group:read");
+  const showGroupSteps = isRepositoryEdit && isReady && can("group:view");
   const [groupStep, setGroupStep] = useState(false);
   const showGroupStep = showGroupSteps && groupStep;
   const creationConversationId = useRef<string | undefined>(undefined);
   const savedCreatorSkillId = useRef<number | undefined>(undefined);
-  const isAdmin = hasRole(user, ...CAN_EDIT_ALL_ROLES);
+  const isAdmin = can("skill:full_scope");
   const isCreator =
     !isEditMode ||
     (!!editingSkill?.created_by &&

@@ -14,6 +14,7 @@ import type {
 } from "@/types/mcpMonitoring";
 import styles from "../../agentMonitoring.module.css";
 import { MonitoringColumnSearch } from "../shared/MonitoringColumnSearch";
+import { LatencyListValues } from "../shared/LatencyListColumn";
 import {
   getMcpDrilldownService,
   mcpRowKey,
@@ -54,10 +55,18 @@ export function McpMonitoringDetails({
     if (list.page !== 1) setList({ ...list, page: 1 });
   }
   const request = listScope === scope ? list : { ...list, page: 1 };
+  const requestedLatency =
+    dimension === "services" ? "mcp_duration" : undefined;
   const details = useQuery({
-    queryKey: [...queryKey, "list", dimension, request],
+    queryKey: [...queryKey, "list", dimension, request, requestedLatency],
     queryFn: ({ signal }) =>
-      getMcpMonitoringList(selection!, dimension, request, signal),
+      getMcpMonitoringList(
+        selection!,
+        dimension,
+        request,
+        signal,
+        requestedLatency
+      ),
     enabled: selection !== null,
   });
   const response = details.isError ? undefined : details.data;
@@ -81,10 +90,13 @@ export function McpMonitoringDetails({
     value == null ? "—" : number.format(value);
   const sortableMetric = (
     key: Exclude<McpMonitoringSort, "name">,
-    title: string
+    title: string,
+    width: number
   ): NonNullable<TableProps<McpMonitoringRow>["columns"]>[number] => ({
     title,
     key,
+    width,
+    ellipsis: { showTitle: false },
     sorter: true,
     sortDirections: ["ascend", "descend"],
     sortOrder:
@@ -112,6 +124,8 @@ export function McpMonitoringDetails({
         </span>
       ),
       key: "name",
+      width: 230,
+      ellipsis: true,
       render: (_, row) => {
         const name = mcpRowName(row);
         return (
@@ -127,6 +141,8 @@ export function McpMonitoringDetails({
       {
         title: t("common.source"),
         key: "source",
+        width: 182,
+        ellipsis: true,
         render: (_, row) =>
           row.mcp_server_type && row.mcp_server_type !== "unknown"
             ? label(`source.${row.mcp_server_type}`)
@@ -135,17 +151,30 @@ export function McpMonitoringDetails({
       {
         title: label("activeTools"),
         key: "active_tools",
+        width: 138,
+        ellipsis: true,
         render: (_, row) => format(row.active_tools),
       }
     );
   columns.push(
-    sortableMetric("request_count", label("calls")),
-    sortableMetric("avg_duration_ms", label("latency"))
+    sortableMetric("request_count", label("calls"), 116),
+    sortableMetric("avg_duration_ms", label("latency"), 165)
   );
+  if (services)
+    columns.push({
+      key: "latency_percentiles",
+      width: 250,
+      title: label("latencyPercentiles"),
+      render: (_, row) => (
+        <LatencyListValues values={row.latency_percentiles} />
+      ),
+    });
   if (!singleTool)
     columns.push({
       title: t("common.actions"),
       key: "actions",
+      width: 132,
+      ellipsis: true,
       render: (_, row) =>
         getMcpDrilldownService(row) ? (
           <Button
@@ -200,7 +229,11 @@ export function McpMonitoringDetails({
         <Alert type="error" title={t("ops.loadError")} showIcon />
       )}
       <Table<McpMonitoringRow>
+        tableLayout="fixed"
         columns={columns}
+        scroll={{
+          x: columns.reduce((width, column) => width + Number(column.width), 0),
+        }}
         dataSource={response?.data.items ?? []}
         rowKey={mcpRowKey}
         loading={loading}

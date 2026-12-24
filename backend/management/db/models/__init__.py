@@ -45,12 +45,12 @@ from management.db.memory.models import (
 )
 from infrastructure.rdb.mcp_execution_records import McpRecord, McpMarketRecord
 from management.db.mcp.models import McpCommunityRecord
-from infrastructure.rdb.account_record import UserTenant, TenantGroupInfo, TenantGroupUser, RolePermission
+from infrastructure.rdb.account_record import RolePermission, TenantGroupInfo, TenantGroupUser, UserOAuthAccount, UserTenant
 from management.db.identity.models import (
     PartnerMappingId,
     TenantInvitationCode,
     TenantInvitationRecord,
-    UserOAuthAccount,
+    Role as Role,
 )
 from infrastructure.rdb.credential_records import UserTokenInfo, UserCasSession
 from infrastructure.rdb.token_usage import UserTokenUsageLog

@@ -12,6 +12,7 @@ from infrastructure.rdb.membership import (
 )
 from management.db.identity.roles import replace_member_roles
 from permission.authorization.role_assignment import check_managed_target
+from management.db.identity.custom_role import role_options
 
 logger = logging.getLogger(__name__)
 
@@ -23,7 +24,19 @@ def assignable_roles(actor_id, user_id):
     check_managed_target(actor, target)
     locked = ["ADMIN"] if actor_id == user_id and "ADMIN" in roles_from_record(target) else []
     with get_db_session() as session:
-        grantable = frozenset({"DEV", "USER"}) if api_only_account(session, user_id) else ORDINARY_ROLES
+        api_only = api_only_account(session, user_id)
+    # role_options reads role_tenant_t: the DB is the authority for which
+    # ordinary built-ins and tenant custom roles exist. The contract constant
+    # only bounds the vocabulary; the api-only policy narrows it further.
+    options = role_options(target["tenant_id"])
+    base = {
+        option["role_id"] for option in options
+        if option["is_builtin"] and option["role_id"] in ORDINARY_ROLES
+    }
+    if api_only:
+        base &= {"DEV", "USER"}
+    custom = {option["role_id"] for option in options if not option["is_builtin"]}
+    grantable = base | custom
     return {
         "grantable_roles": sorted(grantable),
         "revocable_roles": sorted(grantable - set(locked)),

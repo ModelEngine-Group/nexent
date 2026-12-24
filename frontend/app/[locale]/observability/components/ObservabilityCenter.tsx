@@ -28,7 +28,7 @@ import utc from "dayjs/plugin/utc";
 import timezone from "dayjs/plugin/timezone";
 import { useTranslation } from "react-i18next";
 import type { User } from "@/types/auth";
-import { effectiveRoles, hasRole } from "@/lib/roles";
+import { effectiveRoles, isSuperAdmin as isSuperAdminRole } from "@/lib/roles";
 import type {
   DirectoryField,
   DirectoryOption,
@@ -60,7 +60,7 @@ dayjs.extend(timezone);
 
 export function ObservabilityCenter({ user }: { user: User }) {
   const { t, i18n } = useTranslation();
-  const isSuperAdmin = hasRole(user, "SU");
+  const isSuperAdmin = isSuperAdminRole(user);
   const scope = JSON.stringify([user.id, user.tenantId, effectiveRoles(user)]);
   const diagnosis = useOptionalDiagnosis();
   const panel = useRef<HTMLElement>(null);

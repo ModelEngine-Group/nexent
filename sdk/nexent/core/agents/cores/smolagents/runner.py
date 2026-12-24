@@ -98,7 +98,11 @@ def _run_with_resources(agent_run_info, tool_collection=None):
                 _log_memory_value_assessment(agent)
         finally:
             if nexent is not None:
-                nexent.close()
+                # Fallback for partial construction or interrupted cleanup. No completed output is owed here.
+                if getattr(agent_run_info, "_sandbox_commands", None) is not None:
+                    nexent.close(publish_outputs=False)
+                else:
+                    nexent.close()
 
 
 def _run_smolagents(agent_run_info):

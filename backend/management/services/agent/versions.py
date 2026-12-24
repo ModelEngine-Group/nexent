@@ -4,6 +4,7 @@ import logging
 from typing import Any, Dict, List, Optional, Tuple
 
 from contracts.agent.requests import AgentUnavailableReason
+from permission.authorization.rbac import has_permission
 from contracts.constants.constants import (
     CAN_EDIT_ALL_USER_ROLES,
     SOURCE_TYPE_NORMAL,
@@ -13,6 +14,7 @@ from contracts.constants.constants import (
 )
 from contracts.errors.exceptions import ValidationError
 from contracts.access.roles import has_any_role, roles_from_record
+from permission.authorization.roles import is_tenant_admin
 from infrastructure.rdb.agent_snapshot_records import query_current_version_no
 from infrastructure.rdb.client import get_db_session
 from management.db.a2a import repository as a2a_repository
@@ -985,11 +987,12 @@ def _collect_published_agents(
     # Get user role for permission check
     user_tenant_record = get_user_tenant_by_user_id(user_id) or {}
     user_role = roles_from_record(user_tenant_record)
-    can_edit_all = has_any_role(user_role, CAN_EDIT_ALL_USER_ROLES)
+    can_edit_all = has_permission(user_role, "agent:full_scope")
+    widen_groups = can_edit_all or has_any_role(user_role, CAN_EDIT_ALL_USER_ROLES)
 
     # Get user's group IDs for filtering
     user_group_ids: set[int] = set()
-    if not can_edit_all:
+    if not widen_groups:
         try:
             user_group_ids = set(query_group_ids_by_user(user_id) or [])
         except Exception as e:
@@ -1015,8 +1018,10 @@ def _collect_published_agents(
         if not agent.get("enabled"):
             continue
 
-        # Apply visibility filter for DEV/USER based on group overlap
-        if not can_edit_all:
+        # Published records stay discoverable within the group range: the
+        # legacy published list never applied the PRIVATE filter, and the
+        # discovery/collaborator surfaces rely on that contract.
+        if not widen_groups:
             agent_group_ids = set(convert_string_to_list(agent.get("group_ids")))
             is_creator = str(agent.get("created_by")) == str(user_id)
             if not is_creator and len(user_group_ids.intersection(agent_group_ids)) == 0:
@@ -1133,7 +1138,7 @@ def _collect_published_agents(
     if not discovery:
         apply_duplicate_name_availability_rules(enriched_agents)
 
-    return enriched_agents, model_cache, user_role, can_edit_all
+    return enriched_agents, model_cache, user_role, widen_groups
 
 
 def _project_published_agent_tags(rows: list[dict], tenant_id: str) -> list[dict]:
@@ -1217,6 +1222,7 @@ def _list_published_agents_sync(tenant_id: str, user_id: str, agent_id: int | No
                 agent=agent,
                 user_id=user_id,
                 can_edit_all=can_edit_all,
+                private_bypass=is_tenant_admin(user_role),
             )
 
             simple_agent_list.append({

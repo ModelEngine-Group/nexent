@@ -17,6 +17,14 @@ def memory_policy(monkeypatch):
     monkeypatch.setattr(dreaming, "dreaming_allowed", lambda *_: True)
     monkeypatch.setattr(dreaming, "source_agent_allows_memory", lambda *_: True)
     monkeypatch.setattr(dreaming, "get_user_configs", lambda *_: {"MEMORY_SWITCH": "Y"})
+    monkeypatch.setattr(
+        dreaming,
+        "get_config_snapshot",
+        lambda: {
+            "RECENCY_HALF_LIFE_DAYS": 14,
+            "DREAMING_SCHEDULER_LEASE_SECONDS": 120.0,
+        },
+    )
     monkeypatch.setattr(dreaming.memory_dreaming_db, "read_evidence_checkpoint", lambda *_: (None, set()))
     monkeypatch.setattr(dreaming.memory_dreaming_db, "try_scope_lock", lambda *_: nullcontext(True))
     monkeypatch.setattr(dreaming.memory_dreaming_db, "update_audit", MagicMock())

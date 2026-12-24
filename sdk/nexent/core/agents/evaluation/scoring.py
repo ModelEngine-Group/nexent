@@ -2,59 +2,231 @@
 
 """Score an Agent response with the published evaluation rules."""
 
-import logging
-from math import isfinite
 import json
+import logging
+import re
+import subprocess
+import sys
+import time
 from concurrent.futures import as_completed
 from contextlib import suppress
-from typing import Any
+from math import isfinite
+from pathlib import Path
+from typing import Any, Callable
 
 from nexent.core.agents.prompt.evaluation import (
     compose_evaluator_run_prompt,
     render_evaluation_section,
 )
 
+# Re-exported for the Management evaluation modules that historically import
+# the whitelist from this module.
+from nexent.core.agents.evaluation.evaluation_sandbox_runner import ALLOWED_BUILTINS  # noqa: F401
 
 logger = logging.getLogger(__name__)
 
-ALLOWED_BUILTINS = {
-    "int": int,
-    "float": float,
-    "str": str,
-    "bool": bool,
-    "list": list,
-    "dict": dict,
-    "tuple": tuple,
-    "set": set,
-    "abs": abs,
-    "round": round,
-    "min": min,
-    "max": max,
-    "sum": sum,
-    "pow": pow,
-    "len": len,
-    "range": range,
-    "sorted": sorted,
-    "reversed": reversed,
-    "enumerate": enumerate,
-    "zip": zip,
-    "map": map,
-    "filter": filter,
-    "any": any,
-    "all": all,
-    "isinstance": isinstance,
-    "True": True,
-    "False": False,
-    "None": None,
-    "Exception": Exception,
-    "ValueError": ValueError,
-    "TypeError": TypeError,
-    "KeyError": KeyError,
-    "IndexError": IndexError,
-    "AttributeError": AttributeError,
-}
-
 _EVALUATOR_FILENAME = "<evaluator>"
+
+# Fallback ceiling for one code evaluator's sandbox child process. Management
+# overrides it via ``_score_with_evaluators(code_timeout_seconds=...)`` from
+# its deployment configuration — the SDK itself never reads environment
+# variables.
+_DEFAULT_CODE_TIMEOUT_SECONDS: float = 60.0
+
+# Standalone child script that executes user code with the same builtins
+# whitelist. Spawned with ``python -I`` so the child cannot import repository
+# or site packages; the parent enforces the timeout by killing the process.
+_SANDBOX_RUNNER_PATH = Path(__file__).with_name("evaluation_sandbox_runner.py")
+
+# Defensive resource ceiling for one sandbox child process (POSIX only —
+# Windows has no ``resource`` module, and deployments run on Linux).  Without
+# it, an evaluator that allocates without bound or spins the CPU would keep
+# consuming host resources until the wall-clock timeout fires.  The SDK never
+# reads environment variables, so callers tune only the timeout; these
+# ceilings are fixed.
+_SANDBOX_MEMORY_LIMIT_BYTES = 512 * 1024 * 1024
+
+# Poll cadence for the stop-aware sandbox wait: balances early-kill latency
+# against stop_check cost (Management's check is a DB point query).
+_SANDBOX_STOP_POLL_SECONDS = 1.0
+
+
+def _sandbox_rlimits(timeout: float) -> dict[str, int]:
+    """Resource ceilings the child applies to itself at process entry.
+
+    The limits travel inside the payload JSON instead of a ``preexec_fn``
+    hook: ``preexec_fn`` runs between ``fork`` and ``exec`` and is documented
+    to be able to deadlock in a multi-threaded parent (the forked child can
+    inherit a lock another thread holds), and the parent's ``Popen`` blocks
+    on the exec error pipe, so the timeout loop would never even start.
+    Applying ``setrlimit`` from the child itself — after ``exec``, when it is
+    a fresh single-threaded interpreter — has no such window; see
+    ``evaluation_sandbox_runner._apply_resource_limits``.
+    """
+    return {
+        "memory_bytes": _SANDBOX_MEMORY_LIMIT_BYTES,
+        "cpu_seconds": max(1, int(timeout) + 1),
+    }
+
+
+def _kill_and_reap(process: subprocess.Popen) -> None:
+    """Kill the sandbox child and reap it so no zombie is left behind."""
+    process.kill()
+    with suppress(Exception):
+        process.communicate(timeout=5)
+
+
+def _run_evaluator_sandbox(
+    payload: dict[str, Any],
+    timeout: float,
+    stop_check: Callable[[], bool] | None = None,
+) -> dict[str, Any]:
+    """Execute one evaluator payload in the sandbox child process.
+
+    Returns the child's result envelope, or a synthesised ``{"ok": False}``
+    envelope for timeout/stop/crash/driver failures — never raises (payload
+    serialisation included, and any unexpected error while the child is
+    alive kills and reaps it first).  ``timeout`` bounds the wait once the
+    child is spawned; on expiry the child is killed, which is the only way
+    to stop non-terminating user code.  On POSIX the child additionally
+    caps its own ``RLIMIT_AS``/``RLIMIT_CPU`` at entry (limits travel in
+    the payload — see ``_sandbox_rlimits``) so runaway allocations or CPU
+    spin are bounded by the kernel, not just by the wall-clock kill.
+
+    ``stop_check`` is polled while the child runs (every
+    ``_SANDBOX_STOP_POLL_SECONDS``): a truthy result kills the child
+    immediately and returns a ``"stopped"`` envelope, so a cancelled
+    evaluation does not wait out the timeout.  A raising ``stop_check``
+    (e.g. a transient DB error behind it) is logged and treated as "not
+    stopped" — the deadline still bounds the wait.  Without ``stop_check``
+    the wait is a single blocking call, exactly like ``subprocess.run``.
+    """
+    try:
+        payload_str = json.dumps({**payload, "rlimits": _sandbox_rlimits(timeout)})
+    except (TypeError, ValueError) as exc:
+        # Serialisation is part of the driver contract: a non-JSON payload
+        # degrades to the driver error envelope instead of raising through
+        # the "never raises" boundary.
+        return {
+            "ok": False,
+            "stage": "driver",
+            "error_type": type(exc).__name__,
+            "message": str(exc),
+        }
+    # No preexec_fn: it runs between fork and exec and can deadlock in a
+    # multi-threaded parent (documented), which would block Popen itself and
+    # prevent the timeout below from ever starting.  The resource ceilings
+    # travel in the payload and are applied by the child at its own entry.
+    try:
+        process = subprocess.Popen(
+            [sys.executable, "-I", str(_SANDBOX_RUNNER_PATH)],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            encoding="utf-8",
+        )
+    except OSError as exc:
+        return {
+            "ok": False,
+            "stage": "driver",
+            "error_type": type(exc).__name__,
+            "message": str(exc),
+        }
+
+    try:
+        deadline = time.monotonic() + timeout
+        pending_input: str | None = payload_str
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                _kill_and_reap(process)
+                return {
+                    "ok": False,
+                    "stage": "timeout",
+                    "error_type": "TimeoutExpired",
+                    "message": "sandbox execution exceeded the configured timeout",
+                }
+            wait = (
+                min(remaining, _SANDBOX_STOP_POLL_SECONDS)
+                if stop_check is not None
+                else remaining
+            )
+            try:
+                # Retrying communicate() after TimeoutExpired is documented-safe
+                # and loses no output; stdin is written only on the first call.
+                stdout, stderr = process.communicate(pending_input, timeout=wait)
+                break
+            except subprocess.TimeoutExpired:
+                pending_input = None
+                if stop_check is None:
+                    # The wait covered the whole remaining budget: this is the
+                    # wall-clock timeout.
+                    _kill_and_reap(process)
+                    return {
+                        "ok": False,
+                        "stage": "timeout",
+                        "error_type": "TimeoutExpired",
+                        "message": "sandbox execution exceeded the configured timeout",
+                    }
+                try:
+                    stopped = bool(stop_check())
+                except Exception:
+                    # A transient probe failure (e.g. a DB hiccup behind the
+                    # caller's stop_check) must neither abort scoring nor
+                    # leak the child: keep polling — the deadline still
+                    # bounds the whole wait.
+                    logger.debug(
+                        "sandbox stop_check raised; continuing to poll",
+                        exc_info=True,
+                    )
+                    stopped = False
+                if stopped:
+                    _kill_and_reap(process)
+                    return {
+                        "ok": False,
+                        "stage": "stopped",
+                        "error_type": "Stopped",
+                        "message": "sandbox execution was stopped by the caller",
+                    }
+    except Exception as exc:  # noqa: BLE001
+        # Last-resort guarantee of the "never raises" contract: whatever else
+        # fails while the child is alive, kill and reap it first so no orphan
+        # escapes the timeout control, then report a driver envelope.
+        _kill_and_reap(process)
+        return {
+            "ok": False,
+            "stage": "driver",
+            "error_type": type(exc).__name__,
+            "message": str(exc),
+        }
+    stdout = (stdout or "").strip()
+    if process.returncode != 0 or not stdout:
+        stderr_tail = (stderr or "").strip()[-500:]
+        return {
+            "ok": False,
+            "stage": "crash",
+            "error_type": "SandboxCrash",
+            "message": f"sandbox exited with code {process.returncode}: {stderr_tail}",
+        }
+    try:
+        outcome = json.loads(stdout)
+    except json.JSONDecodeError as exc:
+        return {
+            "ok": False,
+            "stage": "crash",
+            "error_type": "SandboxCrash",
+            "message": f"sandbox produced invalid output: {exc}",
+        }
+    return outcome if isinstance(outcome, dict) else {
+        "ok": False,
+        "stage": "crash",
+        "error_type": "SandboxCrash",
+        "message": "sandbox produced a non-object result",
+    }
+
+
+def _effective_timeout(requested: float | None, default: float) -> float:
+    return float(requested) if requested is not None else float(default)
 
 _EVENT_LABELS: dict[str, str] = {
     "tool": "runtime_label_tool",
@@ -381,6 +553,102 @@ def _build_evaluator_prompt(
     )
 
 
+def _balanced_brace_fragment(text: str, start: int) -> str | None:
+    """Return the ``{...}`` fragment starting at ``start`` with balanced braces.
+
+    Tracks string literals and escape characters so braces inside quoted
+    values do not break the scan.  Returns ``None`` when the fragment opened
+    at ``start`` never closes.
+    """
+    depth = 0
+    in_string = False
+    escaped = False
+    for index in range(start, len(text)):
+        char = text[index]
+        if in_string:
+            if escaped:
+                escaped = False
+            elif char == "\\":
+                escaped = True
+            elif char == '"':
+                in_string = False
+            continue
+        if char == '"':
+            in_string = True
+        elif char == "{":
+            depth += 1
+        elif char == "}":
+            depth -= 1
+            if depth == 0:
+                return text[start:index + 1]
+    return None
+
+
+def _extract_json_object(text: str | None) -> dict[str, Any] | None:
+    """Best-effort extraction of the first JSON object from an LLM reply.
+
+    Judge and analysis models occasionally wrap the requested JSON object in
+    markdown fences or prose despite the prompt instructions.  The reply is
+    accepted in three increasingly tolerant stages, and the first parsed JSON
+    *object* (dict) is returned; arrays and scalars are rejected:
+
+    1. Direct ``json.loads`` of the whole (stripped) reply.
+    2. Each ``` / ```json fenced code block, in order of appearance.
+    3. A brace-balanced scan for the first ``{...}`` fragment that parses.
+
+    Returns ``None`` when no JSON object can be recovered.
+    """
+    if not isinstance(text, str) or not text.strip():
+        return None
+    candidate = text.strip()
+    try:
+        data = json.loads(candidate)
+        if isinstance(data, dict):
+            return data
+    except (json.JSONDecodeError, ValueError):
+        pass
+    for match in re.finditer(r"```(?:json)?\s*(.*?)```", text, re.IGNORECASE | re.DOTALL):
+        try:
+            data = json.loads(match.group(1).strip())
+            if isinstance(data, dict):
+                return data
+        except (json.JSONDecodeError, ValueError):
+            continue
+    start = candidate.find("{")
+    while start != -1:
+        fragment = _balanced_brace_fragment(candidate, start)
+        if fragment is not None:
+            try:
+                data = json.loads(fragment)
+                if isinstance(data, dict):
+                    return data
+            except (json.JSONDecodeError, ValueError):
+                pass
+        start = candidate.find("{", start + 1)
+    return None
+
+
+def _evaluator_score_range(ev: dict[str, Any]) -> tuple[float, float]:
+    """Resolve an evaluator's valid score range, defaulting to ``[0.0, 1.0]``.
+
+    Legacy rows may carry ``NULL`` bounds; ``None`` or non-numeric values fall
+    back to the same defaults used when the evaluator is created.
+    """
+
+    def _as_float(value: Any) -> float | None:
+        try:
+            return float(value)
+        except (TypeError, ValueError):
+            return None
+
+    range_min = _as_float(ev.get("score_range_min"))
+    range_max = _as_float(ev.get("score_range_max"))
+    return (
+        range_min if range_min is not None else 0.0,
+        range_max if range_max is not None else 1.0,
+    )
+
+
 def _call_one_llm_evaluator(
     eid: int,
     ev: dict[str, Any],
@@ -399,7 +667,12 @@ def _call_one_llm_evaluator(
 ) -> tuple:
     """Call a single LLM evaluator — submitted to the thread pool.
 
-    Returns ``(eid, name, score, reason)``.
+    Returns ``(eid, name, score, reason)``.  ``score`` is ``None`` when the
+    judge evaluation itself failed — no recoverable JSON object, a missing,
+    non-numeric or non-finite ``score``, or a score outside the evaluator's
+    configured range.  The ``reason`` then carries a stable
+    ``"Judge evaluation failed: ..."`` prefix so callers can tell a broken
+    judge apart from a genuinely low score.
     """
     prompt = _build_evaluator_prompt(
         ev,
@@ -417,42 +690,50 @@ def _call_one_llm_evaluator(
         user_id=user_id,
         tenant_id=tenant_id,
     )
-    # Defensive parsing: judge models occasionally return empty or non-JSON
-    # content (e.g. all output inside <think> tags is filtered out). Treat
-    # these as a 0-score evaluator result with an explicit reason instead of
-    # letting json.loads blow up the whole case run.
+    # Defensive parsing: judge models occasionally wrap the requested JSON in
+    # markdown fences or prose, or return content without any usable verdict
+    # (e.g. all output inside think tags is filtered out).  Recover the JSON
+    # object tolerantly, and record a judge-evaluation *failure* (score None)
+    # instead of a fake zero that is indistinguishable from a bad answer.
     if not isinstance(response, str) or not response.strip():
-        return eid, ev["name"], 0.0, "Judge model returned empty response"
+        return eid, ev["name"], None, "Judge evaluation failed: judge model returned an empty response"
+    data = _extract_json_object(response)
+    if data is None:
+        return eid, ev["name"], None, "Judge evaluation failed: no JSON object found in response"
+    if "score" not in data:
+        return eid, ev["name"], None, "Judge evaluation failed: response has no 'score' field"
+    raw_score = data["score"]
+    if isinstance(raw_score, bool):
+        return eid, ev["name"], None, "Judge evaluation failed: 'score' must be a number, not a boolean"
     try:
-        data = json.loads(response)
-    except (json.JSONDecodeError, TypeError) as exc:
-        return eid, ev["name"], 0.0, f"Judge model returned invalid JSON: {exc}"
-    if not isinstance(data, dict):
-        return eid, ev["name"], 0.0, "Judge model response was not a JSON object"
-    try:
-        score = float(data.get("score", 0))
+        score = float(raw_score)
     except (TypeError, ValueError):
-        score = 0.0
+        return eid, ev["name"], None, "Judge evaluation failed: 'score' is not a number"
+    if not isfinite(score):
+        # NaN/Infinity parse cleanly but JSONB cannot persist them; storing one
+        # would crash the case write with a raw SQL error.
+        return eid, ev["name"], None, "Judge evaluation failed: 'score' is not a finite number"
+    range_min, range_max = _evaluator_score_range(ev)
+    if range_min <= range_max and not range_min <= score <= range_max:
+        return (
+            eid,
+            ev["name"],
+            None,
+            f"Judge evaluation failed: score {score} outside evaluator range [{range_min}, {range_max}]",
+        )
     return eid, ev["name"], score, str(data.get("reason", ""))
 
 
-def evaluate_code(ev, query, expected, actual, runtime_events):
+def evaluate_code(ev, query, expected, actual, runtime_events, *, timeout=None):
     """Return the evaluator's original result before legacy zero fallback."""
-    local_vars = {}
-    # Compile first so ``exec`` never receives the raw stored string
-    # directly; authoring-time validation already gated the same source.
-    exec(  # nosec B102  # NOSONAR
-        compile(ev["code"], _EVALUATOR_FILENAME, "exec"),
-        {"__builtins__": ALLOWED_BUILTINS, "json": json},
-        local_vars,
+    outcome = _run_evaluator_sandbox(
+        {"mode": "evaluate", "evolution": True, "code": ev["code"], "query": query or "",
+         "expected": expected or "", "actual": actual or "", "runtime_events": runtime_events or []},
+        _effective_timeout(timeout, _DEFAULT_CODE_TIMEOUT_SECONDS),
     )
-    fn = local_vars.get("evaluate")
-    return fn(
-        query=query,
-        expected=expected,
-        actual=actual,
-        runtime_events=runtime_events or [],
-    )
+    if not outcome.get("ok"):
+        raise ValueError("invalid_evaluator_result")
+    return outcome.get("result")
 
 
 def evaluation_measurement(evaluator: dict, result, *, evidence_ref=None) -> dict:
@@ -475,26 +756,73 @@ def _run_code_evaluators(
     expected: str,
     actual: str,
     runtime_events: list[dict] | None,
+    timeout: float | None = None,
+    stop_check: Callable[[], bool] | None = None,
 ) -> tuple[dict, dict]:
     """Run code-type evaluators serially (pure Python, no I/O).
 
-    Each evaluator code snippet has already been validated at authoring
-    time by ``validate_code_evaluator()`` (4-stage pipeline: compile syntax →
-    AST shell-call scan → sandboxed trial exec → signature inspection).
-    The same ``ALLOWED_BUILTINS`` whitelist is re-applied here for runtime
-    parity with the authoring-validation environment.
+    Each evaluator code snippet runs in its own sandbox child process (the
+    same ``ALLOWED_BUILTINS`` whitelist as authoring-time validation, plus a
+    hard timeout that kills the child).  A timed-out or crashing evaluator
+    records a zero score with an explicit reason so the case keeps running —
+    one bad evaluator must not freeze the evaluation worker.  ``timeout``
+    (seconds, per evaluator) defaults to ``_DEFAULT_CODE_TIMEOUT_SECONDS``;
+    Management passes its deployment configuration through
+    ``_score_with_evaluators(code_timeout_seconds=...)``.
+
+    ``stop_check`` lets the caller cancel a deleted evaluation mid-case:
+    remaining evaluators are recorded as skipped instead of executed, and
+    the sandbox child of the evaluator currently running is killed.
     """
+    effective_timeout = _effective_timeout(timeout, _DEFAULT_CODE_TIMEOUT_SECONDS)
     scores: dict[str, float] = {}
     reasons: dict[str, str] = {}
     for eid, ev in code_evals.items():
         name = ev["name"]
-        try:
-            result = evaluate_code(ev, query, expected, actual, runtime_events)
-            scores[name] = float(result.get("score", 0))
-            reasons[name] = str(result.get("reason", ""))
-        except Exception as exc:
+        if stop_check is not None and stop_check():
             scores[name] = 0.0
-            reasons[name] = f"Code evaluator error: {exc}"
+            reasons[name] = "Code evaluator skipped: evaluation was cancelled"
+            continue
+        outcome = _run_evaluator_sandbox(
+            {
+                "mode": "evaluate",
+                "code": ev["code"],
+                "query": query or "",
+                "expected": expected or "",
+                "actual": actual or "",
+                "runtime_events": runtime_events or [],
+            },
+            effective_timeout,
+            stop_check=stop_check,
+        )
+        if outcome.get("ok"):
+            result = outcome.get("result") or {}
+            score = float(result.get("score", 0))
+            if not isfinite(score):
+                # JSONB cannot persist NaN/Infinity; surface it as a code
+                # evaluator error instead of crashing the case write.
+                scores[name] = 0.0
+                reasons[name] = "Code evaluator error: 'score' is not a finite number"
+            else:
+                scores[name] = score
+                reasons[name] = str(result.get("reason", ""))
+        else:
+            scores[name] = 0.0
+            if outcome.get("stage") == "timeout":
+                reasons[name] = f"Code evaluator timed out after {effective_timeout:g}s"
+                logger.warning(
+                    "Code evaluator timed out and was terminated: "
+                    "evaluator=%s evaluator_id=%s timeout_seconds=%s",
+                    name,
+                    eid,
+                    effective_timeout,
+                )
+            elif outcome.get("stage") == "stopped":
+                reasons[name] = "Code evaluator stopped: evaluation was cancelled"
+            else:
+                reasons[name] = (
+                    f"Code evaluator error: {outcome.get('message') or outcome.get('stage')}"
+                )
     return scores, reasons
 
 
@@ -548,6 +876,8 @@ def _score_with_evaluators(
     submit_judge,
     call_judge,
     requirements: list[str] | None = None,
+    code_timeout_seconds: float | None = None,
+    stop_check: Callable[[], bool] | None = None,
 ) -> tuple:
     """Score one case and submit LLM judges separately from the scoring worker."""
     code_evals = {
@@ -558,8 +888,14 @@ def _score_with_evaluators(
     }
 
     scores, reasons = _run_code_evaluators(
-        code_evals, query, expected, actual, runtime_events
+        code_evals, query, expected, actual, runtime_events,
+        timeout=code_timeout_seconds, stop_check=stop_check,
     )
+
+    if stop_check is not None and stop_check():
+        # Cancelled evaluation: skip judge submission. Already-running judges
+        # finish on their own model timeouts; no new work starts.
+        return scores, reasons
 
     if not llm_evals:
         return scores, reasons

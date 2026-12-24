@@ -6,9 +6,15 @@ import time
 from contextlib import nullcontext
 from dataclasses import replace
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import Mock, call
 
 import pytest
+from nexent.core.agents.resources.workspace import SandboxWorkspace
+from nexent.core.agents.sandbox import command_execution as commands
+from nexent.core.agents.sandbox.commands import LAUNCHER
+from nexent.core.agents.sandbox.config import SandboxConfig, SandboxLevel, SandboxScope, ShellPolicy
+from nexent.core.agents.sandbox.execution import SandboxEnvironmentLease
+from nexent.core.agents.sandbox.run_state import SandboxRunState
 from nexent.core.agents.sandbox_contracts import SandboxOwner, SystemSandboxProfile
 from nexent.core.agents.sandbox_kubernetes import KubernetesSandboxBackend
 from runtime.sandbox.coordination import SandboxRunCoordinator
@@ -68,6 +74,118 @@ def pair(tmp_path, monkeypatch):
     engine = SandboxRuntimeRecovery(new, lambda: nullcontext(api), observer, fail, workspace_root=tmp_path)
     client.reset_mock()
     return SimpleNamespace(**locals())
+
+
+@pytest.mark.parametrize("proof", ["success", "stopped", "delayed", "running", "restart", "bind_failed"])
+def test_lost_write_approval_tracks_original_launcher(pair, monkeypatch, proof):
+    p = pair
+    p.life.finish(p.holder)
+    run = p.life.lease.run_id
+    root = p.workspace.run_path("t", "u", run)
+    (root / "outputs").mkdir()
+    target = root / "outputs" / "report"
+    target.write_text("before")
+    state = SandboxRunState(SimpleNamespace(_retain_workspace=False))
+    mapping = SandboxWorkspace(root, "/mnt/nexent/workdir/user/" + run)
+    config = SandboxConfig(level=SandboxLevel.KUBERNETES, scope=SandboxScope.SYSTEM, task_state=state,
+                           task_verifier=lambda _: mapping, shell_policy=ShellPolicy.RESTRICTED, run_lifecycle=p.life)
+    p.backend.api_factory = lambda: nullcontext(p.api)
+    gateway = SimpleNamespace(backend=p.backend, owner=p.owner, profile=p.profile, tls_client=Mock())
+    gateway.tls_client.ca_file.read_text.return_value = "test"
+    release = Mock()
+    lease = SandboxEnvironmentLease(gateway, "sandbox:cid:1", lambda: None, release, None)
+    lease.task_workspace = mapping
+    pool = commands.SandboxPoolManager()
+    pool._environment_leases[id(lease)] = lease
+    monkeypatch.setattr(pool, "acquire_environment", Mock(return_value=lease))
+    monkeypatch.setattr(commands.SandboxPoolManager, "get_instance", lambda: pool)
+    if proof == "bind_failed":
+        monkeypatch.setattr(p.life, "bind_process", Mock(side_effect=OSError("journal unavailable")))
+
+    ws = Mock()
+    ws.is_open.side_effect = [True, True, False]
+    ws.read_stderr.return_value = b""
+    ws.returncode = 0 if proof == "success" else None
+    approvals = []
+    stopped = proof in ("stopped", "bind_failed")
+
+    def send(data):
+        if data == b"1":
+            approvals.append(p.journal.read_run(run).execution_refs)
+            target.write_text(target.read_text() + "!")
+            if proof != "success":
+                raise ConnectionError("lost approval acknowledgement")
+
+    def connect(*args, command, **kwargs):
+        if LAUNCHER[-1] in command:
+            header = b"PROCESS 31 42\n" if "-c" in command else b""
+            response = b'{"version":3,"abi":5,"method":"controlled","stdout":"","stdout_truncated":false}'
+            ws.read_stdout.side_effect = [header[:7], header[7:] + b"READY\n", response]
+            return ws
+        check = Mock(returncode=0 if stopped else 1)
+        check.is_open.return_value = False
+        check.read_stdout.return_value = check.read_stderr.return_value = b""
+        return check
+
+    ws.write_stdin.side_effect = send
+    stream = Mock(side_effect=connect)
+    monkeypatch.setattr("nexent.core.agents.sandbox_kubernetes_exec.stream", stream)
+    ctx = commands.CommandContext(config, lambda *_: True)
+    result = commands.execute_command(ctx, "write_file", ["outputs/report"], content="!", mode="append")
+    if proof == "bind_failed":
+        assert not approvals and target.read_text() == "before"
+        return
+    assert len(approvals) == 1 and list(approvals[0].values()) == ["31:42"]
+    assert ws.write_stdin.call_args_list == [call(b"!"), call(b"1")]
+    if proof == "success":
+        assert result["mutation"] == "committed" and target.read_text() == "before!"
+        assert not p.journal.read_run(run).execution_refs and state.pending is None
+        stream.assert_called_once()
+        release.assert_called_once()
+        return
+    assert result["status"] == result["mutation"] == "unknown"
+    assert state.pending.prepared.command.content is None and state.root._retain_workspace
+    assert stream.call_count == 2 and stream.call_args.kwargs["command"][-2:] == ["31", "42"]
+    assert target.read_text() == "before!"
+    if proof == "stopped":
+        assert not p.journal.read_run(run).execution_refs
+        assert not state.reconcile_pending(state.pending.execution_id, lambda _: "unknown")
+        assert state.reconcile_pending(state.pending.execution_id,
+                                       lambda _: "committed" if target.read_text() == "before!" else "unknown")
+        release.assert_called_once()
+        assert p.c.finish(p.life.lease)
+    elif proof == "delayed":
+        assert not p.c.finish(p.life.lease)
+        pool._reconcile_executions()
+        assert stream.call_count == 2
+        assert not state.reconcile_pending(state.pending.execution_id, lambda _: "committed")
+        state.close()
+        pool._reconcile_executions()
+        release.assert_not_called()
+        stopped = True
+        pool._reconcile_executions()
+        pool._reconcile_executions()
+        release.assert_called_once()
+        assert state.root._retain_workspace
+        assert p.journal.read_run(run).phase == "TERMINAL"
+        assert p.c.reserve("t", "u", 1, "c" * 32)
+    else:
+        record = p.journal.read_run(run)
+        assert record.phase == "UNKNOWN" and record.execution_refs == approvals[0]
+        release.assert_not_called()
+        assert not p.engine.recover()["recovered_runs"]
+        assert target.read_text() == "before!"
+        if proof == "restart":
+            p.pod["status"]["containerStatuses"][0]["restartCount"] += 1
+        stopped = True
+        assert p.engine.recover()["recovered_runs"] == int(proof != "restart")
+        assert root.exists() == (proof == "restart")
+        if proof != "restart":
+            assert p.journal.read_run(run).phase == "TERMINAL"
+            assert p.new.reserve("t", "u", 1, "c" * 32)
+    assert p.journal.read_run("b" * 32).phase == "ACTIVE"
+    assert (p.path / "marker").read_text() == "b" * 32
+    assert sum(LAUNCHER[-1] in item.kwargs["command"] for item in stream.call_args_list) == 1
 
 
 @pytest.mark.parametrize("proof", ["stopped", "running", "restart", "lost", "live"])

@@ -296,7 +296,7 @@ export default function PublishConfirmModal({
           </p>
         </Form.Item>
 
-        <Can permission="kb.groups:read">
+        <Can permission="kb:view">
           <Form.Item
             name="ingroup_permission"
             label={t("tenantResources.knowledgeBase.permission")}
@@ -322,7 +322,7 @@ export default function PublishConfirmModal({
           </Form.Item>
         </Can>
 
-        <Can permission="group:read">
+        <Can permission="group:view">
           <Form.Item
             name="group_ids"
             label={t("tenantResources.knowledgeBase.groupNames")}

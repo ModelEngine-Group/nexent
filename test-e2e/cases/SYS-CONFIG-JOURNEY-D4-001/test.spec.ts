@@ -23,32 +23,131 @@ const KEYS = [
   "LLM_INCLUDE_LOGPROBS",
   "MAX_SKILLS_PER_TENANT",
   "MAX_SKILL_UPLOAD_SIZE_MB",
+  "AGENT_AUTOMATION_POLL_INTERVAL_SECONDS",
+  "AGENT_AUTOMATION_MAX_CONCURRENT_RUNS",
+  "AGENT_AUTOMATION_LEASE_SECONDS",
+  "AGENT_AUTOMATION_SHUTDOWN_GRACE_SECONDS",
+  "DREAMING_SCHEDULER_POLL_SECONDS",
+  "DREAMING_SCHEDULER_LEASE_SECONDS",
+  "DREAMING_SCHEDULER_MAX_CONCURRENCY",
+  "AGENT_AUTOMATION_DEFAULT_TIMEOUT_SECONDS",
+  "AGENT_AUTOMATION_MIN_INTERVAL_SECONDS",
+  "NORTHBOUND_IDEMPOTENCY_TTL_SECONDS",
+  "MMR_LAMBDA",
+  "MMR_CANDIDATE_TOP_K",
+  "MMR_FINAL_TOP_K",
+  "MMR_DUPLICATE_THRESHOLD",
+  "MEMORY_TOKEN_BUDGET",
+  "RECENCY_HALF_LIFE_DAYS",
+  "HIDE_HOME_PAGE",
+  "TAG_DOCUMENT_PROJECTION_ENABLED",
+  "A2A_AGENT_INVOCATION_TIMEOUT_SECONDS",
 ];
 
-function item(key: string, value: number | boolean = 100) {
-  const kind =
-    key === "LLM_INCLUDE_LOGPROBS"
-      ? "boolean"
-      : key.includes("TIMEOUT")
-        ? "number"
-        : "integer";
-  const group =
-    key.includes("TIMEOUT") || key === "LLM_INCLUDE_LOGPROBS"
-      ? "runtime"
-      : key.includes("SIZE")
-        ? "upload"
-        : key.includes("KNOWLEDGE") ||
-            key === "MAX_MCP_SERVICES_PER_TENANT" ||
-            key === "MAX_SKILLS_PER_TENANT" ||
-            key.includes("CONVERSATION")
-          ? "capacity"
-          : "tenant";
-  const defaultValue =
-    key === "LLM_INCLUDE_LOGPROBS"
-      ? false
-      : key === "MAX_TENANT_COUNT"
-        ? 4
-        : 100;
+const DEFAULT_VALUES: Record<string, number | boolean> = {
+  LLM_INCLUDE_LOGPROBS: false,
+  AGENT_AUTOMATION_POLL_INTERVAL_SECONDS: 5,
+  AGENT_AUTOMATION_MAX_CONCURRENT_RUNS: 2,
+  AGENT_AUTOMATION_LEASE_SECONDS: 120,
+  AGENT_AUTOMATION_SHUTDOWN_GRACE_SECONDS: 30,
+  DREAMING_SCHEDULER_POLL_SECONDS: 5,
+  DREAMING_SCHEDULER_LEASE_SECONDS: 120,
+  DREAMING_SCHEDULER_MAX_CONCURRENCY: 2,
+  AGENT_AUTOMATION_DEFAULT_TIMEOUT_SECONDS: 1800,
+  AGENT_AUTOMATION_MIN_INTERVAL_SECONDS: 5,
+  NORTHBOUND_IDEMPOTENCY_TTL_SECONDS: 600,
+  MMR_LAMBDA: 0.7,
+  MMR_CANDIDATE_TOP_K: 10,
+  MMR_FINAL_TOP_K: 5,
+  MMR_DUPLICATE_THRESHOLD: 0.92,
+  MEMORY_TOKEN_BUDGET: 2000,
+  RECENCY_HALF_LIFE_DAYS: 14,
+  HIDE_HOME_PAGE: true,
+  TAG_DOCUMENT_PROJECTION_ENABLED: true,
+  A2A_AGENT_INVOCATION_TIMEOUT_SECONDS: 900,
+};
+
+const BOOLEAN_KEYS = new Set([
+  "LLM_INCLUDE_LOGPROBS",
+  "HIDE_HOME_PAGE",
+  "TAG_DOCUMENT_PROJECTION_ENABLED",
+]);
+const NUMBER_KEYS = new Set([
+  "MCP_REQUEST_TIMEOUT_SECONDS",
+  "RUNTIME_MCP_TOOL_TIMEOUT_SECONDS",
+  "RUNTIME_PARALLEL_EXECUTOR_TIMEOUT_SECONDS",
+  "DREAMING_SCHEDULER_POLL_SECONDS",
+  "DREAMING_SCHEDULER_LEASE_SECONDS",
+  "MMR_LAMBDA",
+  "MMR_DUPLICATE_THRESHOLD",
+  "A2A_AGENT_INVOCATION_TIMEOUT_SECONDS",
+]);
+const RANGES: Record<string, [number | null, number | null]> = {
+  AGENT_AUTOMATION_POLL_INTERVAL_SECONDS: [1, 60],
+  AGENT_AUTOMATION_MAX_CONCURRENT_RUNS: [1, 16],
+  AGENT_AUTOMATION_LEASE_SECONDS: [30, 3600],
+  AGENT_AUTOMATION_SHUTDOWN_GRACE_SECONDS: [5, 300],
+  DREAMING_SCHEDULER_POLL_SECONDS: [1, 60],
+  DREAMING_SCHEDULER_LEASE_SECONDS: [30, 3600],
+  DREAMING_SCHEDULER_MAX_CONCURRENCY: [1, 8],
+  AGENT_AUTOMATION_DEFAULT_TIMEOUT_SECONDS: [60, 7200],
+  AGENT_AUTOMATION_MIN_INTERVAL_SECONDS: [1, 3600],
+  NORTHBOUND_IDEMPOTENCY_TTL_SECONDS: [60, 86400],
+  MMR_LAMBDA: [0, 1],
+  MMR_CANDIDATE_TOP_K: [1, 200],
+  MMR_FINAL_TOP_K: [1, 200],
+  MMR_DUPLICATE_THRESHOLD: [0, 1],
+  MEMORY_TOKEN_BUDGET: [100, 16000],
+  RECENCY_HALF_LIFE_DAYS: [1, 365],
+  A2A_AGENT_INVOCATION_TIMEOUT_SECONDS: [10, 3600],
+};
+
+function groupFor(key: string) {
+  if (
+    key === "LLM_INCLUDE_LOGPROBS" ||
+    key.startsWith("MCP_") ||
+    key.startsWith("RUNTIME_")
+  )
+    return "runtime";
+  if (
+    key.startsWith("AGENT_AUTOMATION_") ||
+    key.startsWith("DREAMING_SCHEDULER_")
+  )
+    return "scheduler";
+  if (key.startsWith("NORTHBOUND_")) return "northbound";
+  if (
+    key.startsWith("MMR_") ||
+    key.startsWith("MEMORY_") ||
+    key.startsWith("RECENCY_") ||
+    key.startsWith("DREAMING_")
+  )
+    return "memory";
+  if (key === "HIDE_HOME_PAGE" || key === "TAG_DOCUMENT_PROJECTION_ENABLED")
+    return "visibility";
+  if (key.startsWith("A2A_")) return "integration";
+  if (key.includes("SIZE")) return "upload";
+  if (
+    key.includes("KNOWLEDGE") ||
+    key === "MAX_MCP_SERVICES_PER_TENANT" ||
+    key === "MAX_SKILLS_PER_TENANT" ||
+    key.includes("CONVERSATION")
+  )
+    return "capacity";
+  return "tenant";
+}
+
+function item(
+  key: string,
+  value: number | boolean = DEFAULT_VALUES[key] ?? 100,
+) {
+  const kind = BOOLEAN_KEYS.has(key)
+    ? "boolean"
+    : NUMBER_KEYS.has(key)
+      ? "number"
+      : "integer";
+  const group = groupFor(key);
+  const defaultValue = DEFAULT_VALUES[key] ?? 100;
+  const [minimum, maximum] = RANGES[key] ?? [null, null];
   const unitKey = key.includes("TIMEOUT")
     ? "systemConfig.unit.second"
     : key.includes("SIZE")
@@ -65,14 +164,17 @@ function item(key: string, value: number | boolean = 100) {
     unit_key: unitKey,
     effect_key: "systemConfig.effect.nextRun",
     recommendation_available: false,
+    minimum,
+    maximum,
   };
 }
 
 journey("SYS-CONFIG-JOURNEY-D4-001", async ({ page, contract }) => {
   const writes: Record<string, number | boolean>[] = [];
   const savedValues: Record<string, number | boolean> = Object.fromEntries(
-    KEYS.map((key) => [key, key === "LLM_INCLUDE_LOGPROBS" ? false : 100]),
+    KEYS.map((key) => [key, DEFAULT_VALUES[key] ?? 100]),
   );
+  savedValues.MAX_TENANT_COUNT = 50;
   const leaveWarnings: string[] = [];
   let releaseSave: (() => void) | undefined;
   let releaseQuery: (() => void) | undefined;
@@ -106,15 +208,29 @@ journey("SYS-CONFIG-JOURNEY-D4-001", async ({ page, contract }) => {
               user_role: authorized ? actorRole : "USER",
               roles: authorized ? [actorRole] : ["USER"],
               auth_provider: "local",
-              groupIds: [],
+              group_ids: [],
               permissions: authorized
                 ? ["ops.configuration:read", "ops.configuration:update"]
                 : [],
-              accessibleRoutes: authorized
+              accessiblePages: authorized
                 ? ["/ops/configuration"]
                 : ["/newchat"],
             },
           },
+        },
+      });
+    }
+    if (pathname === "/api/system_configurations/sandbox_network_allowlist") {
+      if (!authorized || actorRole !== "SU") {
+        return route.fulfill({ status: 403, json: { detail: "Forbidden" } });
+      }
+      return route.fulfill({
+        json: {
+          rules: [],
+          network_mode: "disabled",
+          desired_version: 0,
+          applied_version: null,
+          status: "inactive",
         },
       });
     }
@@ -135,7 +251,7 @@ journey("SYS-CONFIG-JOURNEY-D4-001", async ({ page, contract }) => {
         return route.fulfill({
           json: {
             items: KEYS.map((key) => item(key, savedValues[key])),
-            total: 19,
+            total: 38,
           },
         });
       }
@@ -252,7 +368,7 @@ journey("SYS-CONFIG-JOURNEY-D4-001", async ({ page, contract }) => {
     await page.getByRole("tab", { name: "系统参数", exact: true }).click();
     await expect(
       page.getByText(
-        "统一管理租户、资源、文件上传、模型与 MCP 的运行时参数。",
+        "统一管理租户、资源、调度、记忆与运行时参数，由 management 与 runtime 按同一快照热更新。",
         { exact: true },
       ),
     ).toBeVisible();
@@ -292,9 +408,9 @@ journey("SYS-CONFIG-JOURNEY-D4-001", async ({ page, contract }) => {
     await expect(
       page.getByTestId("config-row-MAX_TENANT_COUNT"),
     ).not.toContainText("MAX_TENANT_COUNT");
-    await expect(page.getByText("共 19 条", { exact: true })).toBeVisible();
+    await expect(page.getByText("共 38 条", { exact: true })).toBeVisible();
     await page.locator(".ant-pagination-next").click();
-    await expect(page.locator("[data-testid^='config-row-']")).toHaveCount(9);
+    await expect(page.locator("[data-testid^='config-row-']")).toHaveCount(10);
     await expect(
       page.getByTestId("config-row-MAX_MCP_SERVICES_PER_TENANT"),
     ).toBeVisible();
@@ -304,11 +420,20 @@ journey("SYS-CONFIG-JOURNEY-D4-001", async ({ page, contract }) => {
     await expect(page.locator("[data-testid^='config-row-']")).toHaveCount(1);
     await page.getByPlaceholder("搜索参数名称或环境变量键").fill("");
     await expect(page.locator("[data-testid^='config-row-']")).toHaveCount(10);
-    await page.getByText("文件上传 3", { exact: true }).click();
+    const categorySelect = page.getByRole("combobox", {
+      name: "分类",
+      exact: true,
+    });
+    await categorySelect.click();
+    await page.getByRole("option", { name: "文件上传 3", exact: true }).click();
     await expect(page.locator("[data-testid^='config-row-']")).toHaveCount(3);
-    await page.getByText("模型与MCP 4", { exact: true }).click();
+    await categorySelect.click();
+    await page
+      .getByRole("option", { name: "模型与MCP 4", exact: true })
+      .click();
     await expect(page.locator("[data-testid^='config-row-']")).toHaveCount(4);
-    await page.getByText("全部 19", { exact: true }).click();
+    await categorySelect.click();
+    await page.getByRole("option", { name: "全部 38", exact: true }).click();
     await expect(page.locator("[data-testid^='config-row-']")).toHaveCount(10);
 
     await page.goto("/en/ops/configuration");
@@ -391,12 +516,12 @@ journey("SYS-CONFIG-JOURNEY-D4-001", async ({ page, contract }) => {
       page.getByRole("button", { name: "保存修改", exact: true }),
     ).toHaveCount(0);
 
-    await page
-      .getByRole("button", {
-        name: "查看租户数量上限详情",
-        exact: true,
-      })
-      .click();
+    const detailLink = page.getByRole("button", {
+      name: "查看租户数量上限详情",
+      exact: true,
+    });
+    await expect(detailLink).toHaveClass(/ant-btn-link/);
+    await detailLink.click();
     await expect(page.getByRole("dialog")).toBeVisible();
     await expect(
       page.getByTestId("config-detail-MAX_TENANT_COUNT"),
@@ -407,16 +532,16 @@ journey("SYS-CONFIG-JOURNEY-D4-001", async ({ page, contract }) => {
         exact: true,
       })
       .click();
-    await expect(input).toHaveValue("4");
-    await page.getByRole("dialog").locator(".ant-modal-close").click();
+    await expect(input).toHaveValue("100");
+    await page.locator(".ant-modal-wrap").click({ position: { x: 8, y: 8 } });
     await expect(page.getByRole("dialog")).toHaveCount(0);
     await page.getByRole("button", { name: "保存修改", exact: true }).click();
     await page.getByRole("button", { name: "确认保存", exact: true }).click();
     await expect(
       page.getByText("已保存 1 项参数，消费者将自动刷新", { exact: true }),
     ).toBeVisible();
-    expect(writes[0]).toEqual({ MAX_TENANT_COUNT: 4 });
-    await expect(input).toHaveValue("4");
+    expect(writes[0]).toEqual({ MAX_TENANT_COUNT: 100 });
+    await expect(input).toHaveValue("100");
 
     notification = "degraded";
     holdSave = true;
@@ -483,8 +608,7 @@ journey("SYS-CONFIG-JOURNEY-D4-001", async ({ page, contract }) => {
       };
     });
     await page
-      .locator('a[href="/"]')
-      .first()
+      .getByRole("link", { name: "首页", exact: true })
       .evaluate((anchor: HTMLAnchorElement) => anchor.click());
     await expect
       .poll(() =>
@@ -536,7 +660,7 @@ journey("SYS-CONFIG-JOURNEY-D4-001", async ({ page, contract }) => {
     await expect(page.getByText("应用详情", { exact: true })).toHaveCount(0);
   });
   await contract.assertion(assertionIds[1], async () => {
-    expect(writes[0]).toEqual({ MAX_TENANT_COUNT: 4 });
+    expect(writes[0]).toEqual({ MAX_TENANT_COUNT: 100 });
     expect(writes[1]).toEqual({ MAX_TENANT_COUNT: 5 });
     expect(writes[2]).toEqual({ MAX_TENANT_COUNT: 9 });
     expect(

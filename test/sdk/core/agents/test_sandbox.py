@@ -267,7 +267,7 @@ class TestSandboxSkillScriptRunner:
         assert sandbox_module._ensure_sandbox_control_network(client) is network
 
         client.containers.get.assert_called_once_with("runtime-host")
-        network.connect.assert_called_once_with(runtime_container)
+        network.connect.assert_called_once_with(runtime_container, aliases=["nexent-runtime"])
         assert network.reload.call_count == 2
 
     def test_attach_sandbox_reuses_existing_control_network_membership(self, monkeypatch):
@@ -1915,6 +1915,33 @@ class TestDockerIntegration:
         finally:
             sandbox_module.cleanup_executor(ex1, logger, timeout=10)
             sandbox_module.cleanup_executor(ex2, logger, timeout=10)
+
+    def test_online_system_recovers_running_container_with_ordinary_proxy(self, monkeypatch):
+        """A fresh Runtime can take over an online container with an inherited proxy."""
+        from docker.models.containers import ContainerCollection
+
+        original_run = ContainerCollection.run
+
+        def with_proxy(client, image, **options):
+            options["environment"] = {**options.get("environment", {}), "HTTP_PROXY": "http://proxy.invalid:3128"}
+            return original_run(client, image, **options)
+
+        monkeypatch.setattr(ContainerCollection, "run", with_proxy)
+        cfg = SandboxConfig(level=SandboxLevel.DOCKER, scope=SandboxScope.SYSTEM, docker_image=self.IMAGE,
+                            network_disabled=False, failure_policy="error", timeout_seconds=120)
+        logger = sandbox_module.logging.getLogger("test_sandbox")
+        original = SandboxPoolManager.get_instance()._build_docker_executor(cfg, logger)
+        try:
+            original.tls_client.close()
+            recovered = SandboxPoolManager()._recover_docker_container(cfg, logger, False)
+            try:
+                assert recovered.container.id == original.container.id
+                assert recovered.container.labels["com.nexent.sandbox.network"] == "enabled"
+                assert "HTTP_PROXY=http://proxy.invalid:3128" in recovered.container.attrs["Config"]["Env"]
+            finally:
+                recovered.tls_client.close()
+        finally:
+            original.cleanup()
 
     def test_system_scope_shares_container_across_runs(self):
         """SYSTEM: runs receive distinct kernel leases over one container."""

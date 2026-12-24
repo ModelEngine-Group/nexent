@@ -1,0 +1,15 @@
+schema_version: '1.0'
+case_id: INVITATION-EXPIRY-D2-001
+implementations:
+- framework: pytest
+  file: test.py
+  selector: INVITATION-EXPIRY-D2-001
+acceptance_bindings:
+  AC-01: [test_clear_invitation_expiry]
+  AC-02: [test_clear_invitation_expiry]
+preparation:
+  families: []
+  anchors: true
+  special_assets: false
+  d4_groups: []
+notes: The test creates, registers and deletes one invitation, then verifies the detail returns 404.

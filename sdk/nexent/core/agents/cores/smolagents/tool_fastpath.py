@@ -28,6 +28,53 @@ _JSON_FUNCTIONS = {"loads": json.loads, "dumps": json.dumps}
 _MAX_KNOWLEDGE_QUERIES = 8
 
 
+def shell_mutation_feedback(value: str | None) -> str | None:
+    """Only acknowledge a confirmed write. Never infer success from empty stdout."""
+    if not value:
+        return None
+    try:
+        result = json.loads(value)
+    except (ValueError, RecursionError):
+        return None
+    if isinstance(result, dict):
+        if result.get("mutation") == "unknown":
+            return "unknown"
+        if (result.get("mutation") == "committed" and result.get("status") == "success"
+                and type(result.get("exit_code")) is int and result["exit_code"] == 0):
+            return "committed"
+    return None
+
+
+def shell_action_reference(code: str) -> str:
+    """Identify a completed literal action for model recall without replaying private text."""
+    from nexent.core.agents.sandbox.command_spec import prepare_command
+
+    fallback = "[sandbox command]"
+    try:
+        call = ast.parse(code.strip(), mode="eval").body
+        if (not isinstance(call, ast.Call) or not isinstance(call.func, ast.Name)
+                or call.func.id != "run_sandbox_command" or len(call.args) > 2):
+            return fallback
+        args = [ast.literal_eval(arg) for arg in call.args]
+        kwargs = {kw.arg: ast.literal_eval(kw.value) for kw in call.keywords}
+        if None in kwargs or len(kwargs) != len(call.keywords):
+            return fallback
+        try:
+            spec = prepare_command(*args, **kwargs)
+        except PermissionError:
+            # Preserve the attempt in model history without echoing an untrusted path or body.
+            if (args[0] if args else kwargs.get("command")) == "write_file":
+                return "# run_sandbox_command: write_file attempt denied by path policy. Do not retry."
+            return fallback
+    except (SyntaxError, TypeError, ValueError, RecursionError):
+        return fallback
+    # A redaction token in an executable argument can be copied into later writes.
+    if spec.pattern is not None or spec.mode is not None:
+        mode = f" ({spec.mode})" if spec.mode else ""
+        return f"# run_sandbox_command: {spec.command}{mode} on {list(spec.paths)!r}"
+    return f"run_sandbox_command(command={spec.command!r}, args={list(spec.options + spec.paths)!r})"
+
+
 def _json_import_target(value: Any) -> str | None:
     """Identify real JSON functions and the interpreter's safe module copy."""
     if type(value) is ModuleType:
@@ -63,7 +110,12 @@ def is_simple_whitelisted_action(
     parallel_delegation: bool = False,
 ) -> bool:
     """Admit a complete positive grammar before executing any part of an action."""
-    if not isinstance(code, str) or len(code.encode("utf-8")) > 65536:
+    if not isinstance(code, str):
+        return False
+    size = len(code.encode("utf-8"))
+    # A full 64 KiB text body also needs quoting, arguments and the tool name.
+    # Keep the original grammar budget for all other actions.
+    if size > 65536 and (size > 512 * 1024 or "run_sandbox_command" not in allowed_tool_names):
         return False
     try:
         tree = ast.parse(code)
@@ -71,6 +123,15 @@ def is_simple_whitelisted_action(
         return False
     if not tree.body or len(tree.body) > 64 or sum(1 for _ in ast.walk(tree)) > 1000:
         return False
+    if size > 65536:
+        action = tree.body[0]
+        if len(tree.body) != 1 or not isinstance(action, (ast.Assign, ast.Expr)):
+            return False
+        invocation = action.value
+        if (not isinstance(invocation, ast.Call) or not isinstance(invocation.func, ast.Name)
+                or invocation.func.id != "run_sandbox_command"
+                or any(isinstance(node, ast.Call) and node is not invocation for node in ast.walk(invocation))):
+            return False
     knowledge_search_names = knowledge_search_names & allowed_tool_names
     delegate_names = delegate_names & allowed_tool_names
     reserved = allowed_tool_names | {"print", "final_answer"} | _INTERNAL_VARIABLES
@@ -260,6 +321,9 @@ class DeferredToolExecutor:
         stop_event: threading.Event | None = None,
         *, delegates: Mapping[str, Any] | None = None,
         parallel_executor: Any = None,
+        require_bound_call: bool = False,
+        allow_python: bool = True,
+        workspace=None,
     ) -> None:
         self.local = LocalPythonExecutor(additional_authorized_imports=["json"])
         self.remote: Any = None
@@ -272,6 +336,9 @@ class DeferredToolExecutor:
         self.knowledge_search_names = frozenset(
             name for name, tool in allowed_tools.items() if type(tool).__name__ == "KnowledgeBaseSearchTool"
         )
+        self._require_bound_call = require_bound_call
+        self._allow_python = allow_python
+        self._workspace = workspace
         self._tools: dict[str, Any] = {}
         self._variable_names: set[str] = set()
         self._imports: dict[str, str] = {}
@@ -315,7 +382,34 @@ class DeferredToolExecutor:
                 admitted["final_answer"] = final_answer
             self.local.send_tools(admitted)
             if self.remote is not None:
-                self.remote.send_tools(tools)
+                self.remote.send_tools(self._remote_tools())
+
+    def _workspace_action(self, code: str) -> str | None:
+        if self._workspace is None:
+            return None
+        if "run_sandbox_command" in code:
+            return "run_sandbox_command"
+        name = "run_skill_script"
+        if self.remote is None or name not in self._allowed_tools or name not in code:
+            return None
+        # An ordinary Python string or comment mentioning the tool is not a call.
+        try:
+            tree = ast.parse(code)
+        except (SyntaxError, ValueError, RecursionError):
+            return None
+        return name if any(isinstance(node, ast.Name) and node.id == name for node in ast.walk(tree)) else None
+
+    def _remote_tools(self):
+        if self._workspace is None:
+            return self._tools
+        # Calling a bound script via the kernel bridge would reacquire the
+        # Python action's exclusive workspace reservation.
+        return {
+            name: tool for name, tool in self._tools.items()
+            if name != "run_sandbox_command" and not (
+                name == "run_skill_script" and name in self._allowed_tools
+            )
+        }
 
     def send_variables(self, variables: dict[str, Any]) -> None:
         with self._lock:
@@ -372,13 +466,17 @@ class DeferredToolExecutor:
                         and self._tools.get("parallel_executor") is self._parallel_executor
                     ),
                 )
-                if admitted and any(
-                    isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "final_answer"
-                    for node in ast.walk(ast.parse(code))
-                ):
-                    admitted = type(self._tools.get("final_answer")) is FinalAnswerTool
                 if admitted:
-                    statements = ast.parse(code).body
+                    tree = ast.parse(code)
+                    called = {node.func.id for node in ast.walk(tree)
+                              if isinstance(node, ast.Call) and isinstance(node.func, ast.Name)}
+                    terminal = "final_answer" in called and not self._allow_python
+                    if (self._require_bound_call or not self._allow_python) and not terminal and not called.intersection(allowed):
+                        admitted = False
+                    if "final_answer" in called and type(self._tools.get("final_answer")) is not FinalAnswerTool:
+                        admitted = False
+                if admitted:
+                    statements = tree.body
                     self._variable_names.update(
                         node.id for statement in statements for node in ast.walk(statement)
                         if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store)
@@ -387,7 +485,7 @@ class DeferredToolExecutor:
                     for statement in statements:
                         import_names.update(_json_import_bindings(statement))
                     try:
-                        if trace_execution:
+                        if trace_execution and "run_sandbox_command" not in called:
                             return _execute_with_tool_context(
                                 self.local, code, trace_execution=True, **trace_options,
                             )
@@ -398,30 +496,54 @@ class DeferredToolExecutor:
                             name: target for name in import_names
                             if (target := _json_import_target(self.local.state.get(name))) is not None
                         }
-                executor = self._create_executor()
-                try:
+            name = self._workspace_action(code)
+            if name is not None:
+                # After promotion, never resolve a variable against the stale
+                # local namespace or copy the original source into a kernel.
+                if (self.remote is not None and name in self._allowed_tools
+                        and self._tools.get(name) is self._allowed_tools[name]
+                        and is_simple_whitelisted_action(code, {name}, {})):
+                    statements = ast.parse(code).body
+                    if (len(statements) == 1 and isinstance(statements[0], ast.Expr)
+                            and isinstance(statements[0].value, ast.Call)
+                            and isinstance(statements[0].value.func, ast.Name)
+                            and statements[0].value.func.id == name):
+                        return self.local(code)
+                # A rejected tool action must never be sent to the kernel or its code traces.
+                raise ValueError(f"Use a standalone {name} expression with literal arguments")
+            if not self._allow_python:
+                raise PermissionError("This Shell grant does not allow Python actions")
+            # The verified kernel acquires the same task reservation as commands.
+            return self._execute_remote(code, trace_execution, trace_options)
+
+    def _execute_remote(self, code, trace_execution, trace_options):
+        from nexent.core.agents.sandbox.execution import _execute_with_tool_context
+
+        if self.remote is None:
+            executor = self._create_executor()
+            try:
+                self._check_active()
+                executor.send_tools(self._remote_tools())
+                executor.send_variables(self.export_user_variables())
+                self._check_active()
+                imports = self._active_imports()
+                if imports:
+                    source = "\n".join(
+                        f"import json as {name}" if target == "json"
+                        else f"from json import {target.removeprefix('json.')} as {name}"
+                        for name, target in sorted(imports.items())
+                    )
+                    _execute_with_tool_context(executor, source)
                     self._check_active()
-                    executor.send_tools(self._tools)
-                    executor.send_variables(self.export_user_variables())
-                    self._check_active()
-                    imports = self._active_imports()
-                    if imports:
-                        source = "\n".join(
-                            f"import json as {name}" if target == "json"
-                            else f"from json import {target.removeprefix('json.')} as {name}"
-                            for name, target in sorted(imports.items())
-                        )
-                        _execute_with_tool_context(executor, source)
-                        self._check_active()
-                except BaseException:
-                    self._release_executor(executor)
-                    raise
-                self.remote = executor
-            if trace_execution:
-                return _execute_with_tool_context(
-                    self.remote, code, trace_execution=True, **trace_options,
-                )
-            return _execute_with_tool_context(self.remote, code)
+            except BaseException:
+                self._release_executor(executor)
+                raise
+            self.remote = executor
+        if trace_execution:
+            return _execute_with_tool_context(
+                self.remote, code, trace_execution=True, **trace_options,
+            )
+        return _execute_with_tool_context(self.remote, code)
 
     def cleanup(self) -> None:
         """Release initialized resources once; never initialize during cleanup."""

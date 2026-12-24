@@ -38,12 +38,15 @@ def test_health_follows_application_lifetime(monkeypatch):
         assert client.get('/health/live').status_code == 200
         assert client.get('/health/ready').status_code == 200
         assert client.get('/health/ready').json() == {'status': 'ready'}
-        assert set(client.get('/openapi.json').json()['paths']) == {
+        paths = client.get('/openapi.json').json()['paths']
+        assert set(paths) == {
             '/system_configurations', '/system_configurations/recommendations',
             '/system_configurations/resource_denylist',
+            '/system_configurations/sandbox_network_allowlist',
             '/ops/authorization', '/ops/resources', '/ops/scope',
             '/trajectory/imports', '/trajectory/imports/{import_id}',
         }
+        assert set(paths['/system_configurations/sandbox_network_allowlist']) == {'get', 'put'}
         assert client.get('/ops/authorization').status_code == 401
         assert client.get('/docs').status_code == 200
 
@@ -158,7 +161,9 @@ def test_operations_import_does_not_initialize_business_monitoring():
          "assert 'web.server.app_factory' not in sys.modules"],
         cwd=BACKEND, capture_output=True, text=True, timeout=30,
         env={**os.environ, "PYTHONPATH": os.pathsep.join([
-            str(BACKEND.parent), os.environ.get("PYTHONPATH", ""),
+            str(BACKEND.parent / "sdk"),
+            str(BACKEND.parent),
+            os.environ.get("PYTHONPATH", ""),
         ])},
     )
     assert result.returncode == 0, result.stderr

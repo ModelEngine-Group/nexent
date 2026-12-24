@@ -47,7 +47,9 @@ async def _measure(ev, snapshot, case, receipt, events, history, user_id, tenant
     actual = receipt["root_answer"]
     try:
         if ev.get("evaluator_type") == "code":
-            result = evaluate_code(ev, query, expected, actual, events)
+            from contracts.constants.environment import EVALUATOR_CODE_SCORING_TIMEOUT_SECONDS
+
+            result = evaluate_code(ev, query, expected, actual, events, timeout=EVALUATOR_CODE_SCORING_TIMEOUT_SECONDS)
         else:
             expected = judge_reference(expected, label.get("requirements"))
             prompt = _build_evaluator_prompt(

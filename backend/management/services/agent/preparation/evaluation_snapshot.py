@@ -9,6 +9,7 @@ from contracts.conversation.messages import format_annotations_for_llm
 from contracts.agent.requests import AgentRequest, WorkbenchSessionConfig
 from agentos.protocol import (
     AgentRunReference, EvaluationAgentRun, PreparedAgentRun, PreparedConversationHistory, PreparedConversationScope, PreparedEphemeralRun,
+    PreparedTokenOrigin,
 )
 from contracts.errors.codes import ErrorCode
 from agentos.errors import RuntimeMetadataValidationCode
@@ -301,6 +302,7 @@ async def prepare_conversation_snapshot(
     native_knowledge: PreparedNativeKnowledge | None = None, owned_conversation: dict | None = None,
     preserve_shared_reasoning: bool = False, northbound_run: bool = False,
     automation_confirmation: bool = False, automation_execution: bool = False,
+    token_origin: PreparedTokenOrigin | None = None,
 ) -> PreparedAgentRun | None:
     """Compile a conversation bound to an owned row or an internal reserved sequence value."""
     from infrastructure.rdb.agent_snapshot_records import search_agent_info_by_agent_id
@@ -418,6 +420,7 @@ async def prepare_conversation_snapshot(
         metadata = strip_reserved_runtime_metadata_fields(request.metadata)
         metadata_version += 1
     scope = PreparedConversationScope(
+        token_origin=token_origin,
         **reference.model_dump(),
         memory_enabled=True if memory_enabled else None,
         automation_proposal_only=True if automation_proposal_only else None,

@@ -1,0 +1,52 @@
+schema_version: '1.0'
+stage: D4
+module: RUNTIME-SANDBOX
+case:
+  case_id: NSC-ALLOWLIST-D4-001
+  feature_id: NSC-NETWORK
+  business_rule_ids: [NSC-NETWORK-R5]
+  title: Edit sandbox addresses independently of unsaved system parameters
+  type: E2E
+  priority: P1
+  status: active
+  automation: automated
+  objective: Check lazy page requests, row editing, destructive action prompts and policy status using controlled Ops responses.
+  preconditions: [The Chinese configuration page is available to a super administrator with browser-local API fixtures.]
+  test_data:
+    mode: restricted
+    rules: [api.example.com, 10.20.30.40]
+  steps:
+    - order: 1
+      action: Enable the unsaved parameter filter, switch to sandbox management and open the editor.
+      expected: No read precedes opening. Only the requested page is loaded. The filter is absent, rows show text with separate edit and delete actions, and the hint explains empty-list behavior.
+    - order: 2
+      action: Switch each untouched address to the other type and back. Step a port up and down, then enter invalid domain, IP and port values and submit.
+      expected: Switching type immediately shows the correct error and switching back clears it without editing the address. Port controls change only the selected row by one within 1–65535. Invalid input stays visible without shifting the field or submitting data.
+    - order: 3
+      action: Cancel a row edit and bulk deletion, confirm a single deletion, and wait for the policy receipt.
+      expected: Both destructive actions require confirmation. Cancellation keeps the list. The pending indication clears only after confirmation.
+  expected_results:
+    - The independent editor remains accessible and gives stable localized validation feedback.
+    - Only the confirmed deletion writes a versioned operation and only the matching applied policy clears the pending status.
+  forbidden_side_effects:
+    - Invalid and cancelled edits must not send a write or change ordinary system parameters.
+    - No version numbers or stale application confirmations appear in the summary.
+  actor: Super administrator
+  journey: [Filter ordinary parameters, open sandbox settings, validate, cancel, save and refresh]
+  final_business_result: [The selected address is removed and the remaining policy is confirmed.]
+  failure_evidence: [Playwright screenshots and browser-local request assertions]
+  execution:
+    profiles:
+      - name: mock
+        required_services: []
+  acceptance:
+    - id: AC-01
+      description: Sandbox filters and localized validation behave consistently with or without errors.
+      steps: [1, 2]
+      expected_results: [1]
+      forbidden_side_effects: [1]
+    - id: AC-02
+      description: Deletions are confirmed and saved independently and pending policies remain distinguishable.
+      steps: [3]
+      expected_results: [2]
+      forbidden_side_effects: [1, 2]

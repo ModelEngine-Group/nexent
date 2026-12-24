@@ -1,0 +1,59 @@
+schema_version: '1.0'
+stage: D5
+module: RUNTIME-SANDBOX
+case:
+  case_id: SHW-STOP-D5-001
+  feature_id: SHW-001
+  business_rule_ids: [SHW-R02, SHW-R03, SHW-R06, SHW-R07, SHW-R08]
+  title: Verify SDK cancellation and lost responses on both sandbox images
+  type: SECURITY
+  priority: P1
+  status: active
+  automation: automated
+  objective: Prove that cancellation before publication preserves old files and uncertain outcomes block further work.
+  preconditions:
+    - Docker Desktop Linux with both sandbox v2.9.1 images cached.
+  test_data:
+    fixture: Non-root launcher, private workspace, synthetic inputs and writable outputs
+    profile: Controlled Runtime ownership and verification with real Docker exec
+  steps:
+    - order: 1
+      action: Bind SDK contexts on both offline Docker images using the shared SYSTEM scope.
+      expected: The current run can read its sample and write only with independent approval.
+    - order: 2
+      action: Revoke a prepared write, cancel a native read and withhold a commit decision until the hard timeout. Inspect exit status and files.
+      expected: The actual isolated command exits and the original contents survive.
+    - order: 3
+      action: Lose a response after publication, attempt another operation and inspect the target independently. Confirm a second run can still read its file.
+      expected: The runtime reports uncertainty, fences the workspace and never retries the change.
+  expected_results:
+    - A confirmed pre-commit stop preserves old content and releases the active execution.
+    - Uncertainty prevents replay and subsequent access before reconciliation. The second run stays usable.
+  forbidden_side_effects:
+    - No host fallback, command text in argv or unintended overwrite.
+    - No automatic replay, collateral cleanup or leaked test targets.
+  integration_boundary: [SDK, environment lease, Docker exec, Landlock and mounted workspace]
+  observations: [Dispatch count, exit code, original and resulting files, pending references and cleanup]
+  cleanup: [Remove only fixture-owned containers and volumes.]
+  risk_type: SECURITY
+  risk: A cancelled or unacknowledged change may damage an old file or race a later command.
+  condition: [Isolated non-root process with a pending change on the original Docker target.]
+  metrics: [Exit code, dispatch count, original and final file bytes, retained references]
+  thresholds: [No unapproved publication, no replay, zero leaked fixture resources]
+  recovery_expectations: [Preserve unresolved ownership until the original process and files have been checked.]
+  execution:
+    profiles:
+      - name: mock
+        required_services: []
+    timeout_seconds: 420
+  acceptance:
+    - id: AC-01
+      description: Confirm termination and verify old files after cancellation and hard timeout.
+      steps: [1, 2]
+      expected_results: [1]
+      forbidden_side_effects: [1]
+    - id: AC-02
+      description: Protect the run after ambiguous completion and verify no replay.
+      steps: [3]
+      expected_results: [2]
+      forbidden_side_effects: [2]

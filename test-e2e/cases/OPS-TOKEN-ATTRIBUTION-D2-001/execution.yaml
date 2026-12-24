@@ -1,0 +1,11 @@
+schema_version: '1.0'
+case_id: OPS-TOKEN-ATTRIBUTION-D2-001
+preparation:
+  families: []
+notes: The case owns a TestClient, fake search boundary and RBAC cache fixtures and releases them during pytest cleanup.
+implementations:
+- framework: pytest
+  file: test.py
+  selector: test_authorized_tenant_totals_hide_owner_references_and_enforce_scope
+acceptance_bindings:
+  AC-01: [test_authorized_tenant_totals_hide_owner_references_and_enforce_scope]

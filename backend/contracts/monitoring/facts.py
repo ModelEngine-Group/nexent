@@ -6,6 +6,7 @@ from typing import Annotated, Literal
 
 from pydantic import AwareDatetime, Field, model_validator
 
+from contracts.access.identity import UsageOrigin
 from contracts.monitoring.events import MAX_LONG, Fact, McpServerType, Outcome
 
 
@@ -14,6 +15,16 @@ RunId = Annotated[str, Field(min_length=1, max_length=128)]
 
 class ModelFact(Fact):
     fact_kind: Literal["model"] = "model"
+    initiator_source: UsageOrigin | None = None
+    initiator_user_id: str | None = Field(default=None, min_length=1, max_length=100)
+    initiator_source_id: str | None = Field(default=None, min_length=1, max_length=128)
+
+    @model_validator(mode="after")
+    def check_usage_origin(self):
+        if self.initiator_user_id is not None and self.initiator_source != "interactive":
+            raise ValueError("Only verified interactive model usage may carry a user ID")
+        return self
+
     model_id: int | None = Field(default=None, gt=0, le=2147483647)
     model_type: str = Field(min_length=1, max_length=30)
     error_category: str | None = Field(default=None, pattern=r"^[A-Z0-9_]{1,50}$")
@@ -78,9 +89,32 @@ class SkillFact(Fact):
     trigger_kind: Literal["guide_read", "script_started"]
 
 
+class CompactionFact(Fact):
+    """Canonical applied compaction count for one completed root chat run."""
+
+    fact_kind: Literal["compaction"] = "compaction"
+    root_run_id: RunId
+    agent_id: int = Field(gt=0, le=2**31 - 1)
+    outcome: Literal["succeeded"]
+    applied_count: int = Field(ge=0, le=MAX_LONG)
+    before_tokens: int | None = Field(default=None, gt=0, le=MAX_LONG)
+    after_tokens: int | None = Field(default=None, ge=0, le=MAX_LONG)
+
+    @model_validator(mode="after")
+    def check_root(self):
+        if self.fact_id != self.root_run_id or self.call_context_id != self.root_run_id:
+            raise ValueError("Compaction fact must match the completed root run")
+        if self.before_tokens is not None or self.after_tokens is not None:
+            if (self.applied_count == 0 or self.before_tokens is None or self.after_tokens is None
+                    or self.after_tokens >= self.before_tokens):
+                raise ValueError("Compaction estimates require an applied reduction")
+        return self
+
+
 FACT_MODELS = {
     "model": ModelFact,
     "mcp_tool": McpToolFact,
     "agent": AgentFact,
     "skill": SkillFact,
+    "compaction": CompactionFact,
 }

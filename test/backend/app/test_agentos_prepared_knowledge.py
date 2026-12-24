@@ -36,6 +36,11 @@ def metadata_client(mocker):
     return client
 
 
+@pytest.fixture(autouse=True)
+def _prepared_evaluation_config_snapshot(prepared_evaluation_config_snapshot):
+    return prepared_evaluation_config_snapshot
+
+
 @pytest.fixture
 def knowledge_tool(mocker):
     from agentos.knowledge.protocol import KnowledgeFileReference

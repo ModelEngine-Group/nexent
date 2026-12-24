@@ -215,13 +215,18 @@ class NexentAgent(AgentResources):
 
             prompt_tool_policy = getattr(agent_config, "prompt_tool_policy_snapshot", None)
             effective_prompt_tools = None
+            from nexent.core.agents.sandbox.tool_policy import ShellAccess, bound_access, commands_enabled
+
             tool_configs = agent_config.tools
+            commands = getattr(self.core_run_info, "_sandbox_commands", None)
+            if not commands_enabled(self.core_run_info):
+                tool_configs = [tool for tool in tool_configs if tool.class_name != "RunSandboxCommandTool"]
             if prompt_tool_policy is not None:
                 from nexent.core.tools.prompt_registry import PromptToolPolicySnapshot, filter_effective_prompt_tools
 
                 snapshot = PromptToolPolicySnapshot.from_mapping(prompt_tool_policy)
-                registry = {config.name: config for config in agent_config.tools if config.name}
-                if len(registry) != len(agent_config.tools):
+                registry = {config.name: config for config in tool_configs if config.name}
+                if len(registry) != len(tool_configs):
                     raise ValueError("Agent prompt tool registry has duplicate or unnamed entries")
                 effective_prompt_tools = filter_effective_prompt_tools(
                     registry, enabled=set(snapshot.enabled), allowed=set(snapshot.allowed),
@@ -230,6 +235,18 @@ class NexentAgent(AgentResources):
                     tool_schema_version=snapshot.tool_schema_version,
                 )
                 tool_configs = list(effective_prompt_tools.execution_tools.values())
+
+            access = bound_access(self.core_run_info)
+            if access is not None:
+                visible = effective_prompt_tools.tools if effective_prompt_tools is not None else {
+                    item.name for item in tool_configs
+                }
+                if commands is None or "run_sandbox_command" not in visible:
+                    raise ValueError("Shell sessions require an authorized command tool")
+                # Keep output publication outside both the action interpreter and the remote bridge.
+                upload, = [item for item in agent_config.tools if item.name == "upload_to_s3"]
+                self._shell_output_tool = self.create_tool(upload)
+                tool_configs = [item for item in tool_configs if item.name == "run_sandbox_command"]
 
             sandbox_execution = SandboxExecutionFacts()
             try:
@@ -345,6 +362,11 @@ class NexentAgent(AgentResources):
                 and getattr(self.observer, "enable_nl2a_wrapper", False) is not True
                 and getattr(agent_config, "output_protocol", "code_action") == "code_action"
             )
+            if access is not None:
+                from nexent.core.agents.cores.smolagents.prompt import shell_protocol
+                from nexent.core.agents.sandbox.tool_policy import mutations_enabled
+
+                context_items.append(shell_protocol(mutations_enabled(self.core_run_info), access is ShellAccess.PYTHON))
             if enable_clarification and any(item.type == ContextItemType.SYSTEM for item in context_items):
                 tool_name = choose_clarification_tool_name({tool.name for tool in [*tool_list, *worker_agents_list]})
                 context_items.append(ContextItemInput(
@@ -394,7 +416,16 @@ class NexentAgent(AgentResources):
                 from nexent.core.agents.sandbox.config import SandboxConfig, SandboxLevel
                 from nexent.core.agents.sandbox_contracts import SandboxBackendUnavailableError
 
-                deferred = self.tool_fastpath_enabled and self.sandbox_config.level in {
+                command_tools = {}
+                if commands is not None:
+                    from nexent.core.tools.run_sandbox_command_tool import (
+                        RunSandboxCommandTool,
+                        RunWritableSandboxCommandTool,
+                    )
+
+                    trusted_types = (RunSandboxCommandTool, RunWritableSandboxCommandTool)
+                    command_tools = {tool.name: tool for tool in tool_list if type(tool) in trusted_types}
+                deferred = (self.tool_fastpath_enabled or commands is not None) and self.sandbox_config.level in {
                     SandboxLevel.DOCKER, SandboxLevel.KUBERNETES,
                 }
                 self._sandbox_scope = self.sandbox_config.scope.value
@@ -402,7 +433,10 @@ class NexentAgent(AgentResources):
                     SandboxLevel.DOCKER, SandboxLevel.KUBERNETES,
                 }
                 effective_config = replace(self.sandbox_config, failure_policy="error") if protected else self.sandbox_config
-                has_host_tools = _has_host_tools([*tool_list, *worker_agents_list])
+                has_host_tools = _has_host_tools([
+                    *(tool for tool in tool_list if getattr(tool, "name", None) not in command_tools),
+                    *worker_agents_list,
+                ])
                 run_session = self._run_sandbox_session(
                     getattr(self, "core_run_info", None) if not _managed_context else None,
                     _sandbox_tree_context.get("run_session"),
@@ -521,6 +555,7 @@ class NexentAgent(AgentResources):
                                 if container is not None:
                                     self._push_file_workspace_to_sandbox(containers=[container])
                                 self._initialize_sandbox_workspaces(executors=[python_executor])
+                                self._check_sandbox_cancelled()
                             if run_session is not None:
                                 run_session.retain_owner_of(python_executor)
                             return python_executor
@@ -566,17 +601,23 @@ class NexentAgent(AgentResources):
                             tool.name: tool for config, tool in zip(tool_configs, tool_list, strict=True)
                             if config.source == "mcp" and any(tool is binding for binding in collection.tools)
                         })
+                    if not self.tool_fastpath_enabled:
+                        allowed_tools.clear()
+                    allowed_tools.update(command_tools)
                     python_executor = DeferredToolExecutor(
                         create_executor=create_executor,
                         release_executor=release_executor,
                         allowed_tools=allowed_tools,
-                        delegates={worker.name: worker for worker in worker_agents_list},
+                        delegates={worker.name: worker for worker in worker_agents_list} if self.tool_fastpath_enabled else None,
                         parallel_executor=next((
                             tool for config, tool in zip(tool_configs, tool_list, strict=True)
                             if config.source in {"local", "builtin"} and config.class_name == "ParallelExecutorTool"
                             and type(tool) is ParallelExecutorTool and tool.name == "parallel_executor"
-                        ), None),
+                        ), None) if self.tool_fastpath_enabled else None,
                         stop_event=self.stop_event,
+                        require_bound_call=not self.tool_fastpath_enabled,
+                        allow_python=access in (None, ShellAccess.PYTHON),
+                        workspace=commands,
                     )
                     self._tool_fastpath_executors.append(python_executor)
                 else:
@@ -748,6 +789,7 @@ class NexentAgent(AgentResources):
                 step_type="agent_loop",
             ):
                 runtime_state_snapshots = []
+                completed = False
                 try:
                     query = self._prepare_file_workspace(query)
                     runtime_state_snapshots = self._set_runtime_metadata_for_agent_tree(
@@ -891,6 +933,8 @@ class NexentAgent(AgentResources):
                     if self.agent.stop_event.is_set():
                         observer.add_message(self.agent.agent_name, ProcessType.WARNING,
                                              "Agent execution interrupted by external stop signal")
+                    else:
+                        completed = True
                 except ModelOutputProtocolExhaustedError as e:
                     observer.add_message(
                         agent_name=self.agent.agent_name,
@@ -951,7 +995,10 @@ class NexentAgent(AgentResources):
                     self._close_subagent_invocations()
                     self._restore_runtime_metadata_for_agent_tree(runtime_state_snapshots)
                     self._log_step_metrics()
-                    self.close()
+                    if not completed and getattr(self.core_run_info, "_sandbox_commands", None) is not None:
+                        self.close(publish_outputs=False)
+                    else:
+                        self.close()
 
             if final_answer_for_trace is not None:
                 if hasattr(self.agent, "step_metrics"):

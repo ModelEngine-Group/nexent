@@ -14,6 +14,11 @@ from ops.api.application import create_app
 from permission.authorization.models import CurrentUser
 
 
+@pytest.fixture(autouse=True)
+def isolate_metrics_publisher(monkeypatch):
+    monkeypatch.setattr("ops.services.monitoring.lifespan.OPS_MONITORING_ENABLED", False)
+
+
 def _items():
     return [
         {
@@ -58,7 +63,7 @@ def test_catalog_and_authorization_contract():
             response = _request("GET", "/system_configurations", role)
         assert response.status_code == expected_status
         if expected_status == 200:
-            assert response.json()["total"] == 19
+            assert response.json()["total"] == 38
             assert {item["key"] for item in response.json()["items"]} == set(
                 DEFAULT_CATALOG.defaults
             )

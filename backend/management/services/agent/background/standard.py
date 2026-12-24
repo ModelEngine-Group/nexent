@@ -2,7 +2,7 @@
 """Own standard execution for old background callers without an automation source."""
 
 from contracts.agent.requests import AgentRequest
-from agentos.protocol import AgentRunReference, TrackedBackgroundResult
+from agentos.protocol import AgentRunReference, TrackedBackgroundResult, PreparedTokenOrigin
 from contracts.conversation.messages import MessageSource
 from agentos.runtime_metadata import strip_reserved_runtime_metadata_fields
 from contracts.errors.exceptions import (
@@ -53,7 +53,7 @@ async def _prepare(request, reference, actor):
     snapshot = await prepare_conversation_snapshot(
         request, reference, actor.user_id, actor.tenant_id, owned_conversation=conversation,
         workbench=workbench, native_knowledge=knowledge, preserve_shared_reasoning=True,
-        automation_execution=True, **history,
+        automation_execution=True, token_origin=PreparedTokenOrigin(source="system"), **history,
     )
     if snapshot is None:
         return None

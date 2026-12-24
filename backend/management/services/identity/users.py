@@ -9,6 +9,8 @@ from typing import Any, Dict, List, Optional
 
 from contracts.errors.exceptions import ForbiddenError, NotFoundException
 from contracts.access.roles import has_any_role, primary_role, roles_from_record
+from permission.authorization.rbac import has_permission
+from permission.authorization.roles import is_super_admin, is_tenant_admin
 from management.db.conversation.repository import soft_delete_all_conversations_by_user
 from management.db.identity.account import delete_account
 from management.db.identity.cas_session import revoke_cas_sessions_by_account_id
@@ -23,7 +25,8 @@ from management.db.identity.oauth_account import (
 )
 from management.db.identity.token import soft_delete_tokens_by_user
 from infrastructure.rdb.membership import get_user_tenant_by_user_id
-from management.db.identity.user_tenant import get_users_by_tenant_id, soft_delete_user_tenant_by_user_id
+from management.db.identity.user_tenant import soft_delete_user_tenant_by_user_id
+from management.db.identity.user_tenant import get_users_by_tenant_id
 from management.db.identity.user_tenant import mark_user_membership_deleted
 from management.db.memory.config import soft_delete_all_configs_by_user_id
 from management.services.knowledge_base.deprovision import (
@@ -33,6 +36,7 @@ from management.services.knowledge_base.deprovision import (
 )
 from management.services.identity.display import enrich_cas_usernames
 from management.services.identity.roles import replace_roles
+from management.services.identity.display import enrich_role_names
 
 logger = logging.getLogger(__name__)
 
@@ -92,6 +96,7 @@ def get_users(tenant_id: str, page: Optional[int] = 1, page_size: Optional[int] 
         for r in result["users"]
     ]
 
+    enrich_role_names(users)
     enrich_cas_usernames(users, {"cas_username": "id"})
 
     # Calculate pagination info only if pagination is used
@@ -126,9 +131,9 @@ def get_users_for_requester(
     """List users after enforcing role and tenant boundaries."""
     role = requester_role
 
-    if has_any_role(role, {'SU'}):
+    if is_super_admin(role):
         pass
-    elif has_any_role(role, {'ADMIN', 'OPS'}) and tenant_id == requester_tenant_id:
+    elif has_permission(role, "user:view") and tenant_id == requester_tenant_id:
         pass
     else:
         raise ForbiddenError("Not authorized to list users for this tenant")
@@ -178,9 +183,9 @@ async def update_user_for_requester(
     target_tenant_id = target_user.get("tenant_id")
 
 
-    if has_any_role(role, {'SU'}):
+    if is_super_admin(role):
         pass
-    elif has_any_role(role, {'ADMIN'}) and target_tenant_id == requester_tenant_id and not has_any_role(target_role, {'SU'}):
+    elif is_tenant_admin(role) and target_tenant_id == requester_tenant_id and not is_super_admin(target_role):
         pass
     else:
         raise ForbiddenError("Not authorized to update this user")

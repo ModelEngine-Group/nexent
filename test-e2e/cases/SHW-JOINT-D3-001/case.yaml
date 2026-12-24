@@ -1,0 +1,49 @@
+schema_version: '1.0'
+stage: D3
+module: RUNTIME-SANDBOX
+case:
+  case_id: SHW-JOINT-D3-001
+  feature_id: SHW-001
+  business_rule_ids: [SHW-R01, SHW-R02, SHW-R03, SHW-R05, SHW-R08, SHW-R09, SHW-R11, SHW-R12]
+  title: Execute registered commands and persist their receipts in both cores
+  type: INTEGRATION
+  priority: P1
+  status: active
+  automation: automated
+  objective: Verify authorization and receipt projection using the same offline command runner as the SDK.
+  preconditions:
+    - Local Linux Docker engine and preloaded nexent/nexent-sandbox:v2.9.1.
+  test_data:
+    fixture: Two synthetic run directories and a controlled model and lease provider.
+  steps:
+    - order: 1
+      action: Use the registered tool in each core to read a file, then attempt a write.
+      expected: The read succeeds. Only a writable grant changes the file. No kernel starts.
+    - order: 2
+      action: Pass observer events through the stream adapter and assistant message projection.
+      expected: Receipts match their exact tool calls without recording the write body.
+  expected_results:
+    - Both cores respect the same policy.
+    - The command metadata is safe for persistence and linked to the correct invocation.
+  forbidden_side_effects:
+    - No external network, model request, or Python kernel.
+    - No orphan container or volume.
+  integration_boundary: [Published grant, SDK core registry, Docker exec, assistant message projection]
+  observations: [Command outcomes, call identity, stored units]
+  cleanup: [Remove only the test container and its volume.]
+  execution:
+    profiles:
+      - name: mock
+        required_services: []
+    timeout_seconds: 720
+  acceptance:
+    - id: AC-01
+      description: Exercise read and mutation authorization on shared leases.
+      steps: [1]
+      expected_results: [1]
+      forbidden_side_effects: [1, 2]
+    - id: AC-02
+      description: Bind sanitized receipts to the original calls.
+      steps: [2]
+      expected_results: [2]
+      forbidden_side_effects: [1, 2]

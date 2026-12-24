@@ -2,6 +2,7 @@
 """Run current parsing source with cached Linux dependencies and no network."""
 
 import json
+import os
 import subprocess
 from pathlib import Path
 from uuid import uuid4
@@ -13,7 +14,7 @@ import pytest
 @pytest.mark.case_id("DPR-PARSER-D3-001")
 def test_process_owned_parser(record_property):
     root = Path(__file__).resolve().parents[3]
-    image = "nexent/nexent-data-process:latest"
+    image = os.environ.get("NEXENT_CLEANSE_TEST_IMAGE", "nexent/nexent-management:latest")
     image_id = subprocess.check_output(
         ["docker", "image", "inspect", "--format", "{{.Id}}", image],
         text=True,
@@ -34,8 +35,7 @@ def test_process_owned_parser(record_property):
         "PYTHONPATH=/proof:/proof/backend:/proof/sdk",
     ]
     for source, target in (
-        (root / "backend/contracts", "/proof/backend/contracts"),
-        (root / "backend/management", "/proof/backend/management"),
+        (root / "backend", "/proof/backend"),
         (root / "infrastructure", "/proof/infrastructure"),
         (root / "sdk", "/proof/sdk"),
         (Path(__file__).parent, "/proof/case"),

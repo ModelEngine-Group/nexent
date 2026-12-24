@@ -1,6 +1,11 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Preserve numeric timeout semantics through configuration and AgentOS snapshots."""
 
+import os
+import subprocess
+import sys
+from pathlib import Path
+
 import pytest
 from pydantic import ValidationError
 
@@ -10,6 +15,61 @@ from nexent.core.agents.orchestration.builtin_tools import build_parallel_execut
 from deploy.common.bootstrap.environment_values import _parse_environment_value
 from runtime.agentos.prepared.evaluation import _materialize_parallel_executor
 from test.common.local_agent_tools import create_local_tool
+
+REPO_ROOT = Path(__file__).resolve().parents[3]
+
+
+def test_environment_constant_accepts_fractional_parallel_timeout():
+    environment = {
+        **os.environ,
+        "RUNTIME_PARALLEL_EXECUTOR_TIMEOUT_SECONDS": "0.25",
+        "PYTHONPATH": str(REPO_ROOT / "backend"),
+    }
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            (
+                "from contracts.constants.environment import "
+                "RUNTIME_PARALLEL_EXECUTOR_TIMEOUT_SECONDS as value; print(value)"
+            ),
+        ],
+        cwd=REPO_ROOT,
+        env=environment,
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    assert result.returncode == 0, result.stderr
+    assert float(result.stdout.strip()) == 0.25
+
+
+@pytest.mark.parametrize("raw", ["nan", "inf", "-inf"])
+def test_environment_constant_rejects_non_finite_parallel_timeout(raw):
+    environment = {
+        **os.environ,
+        "RUNTIME_PARALLEL_EXECUTOR_TIMEOUT_SECONDS": raw,
+        "PYTHONPATH": str(REPO_ROOT / "backend"),
+    }
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            (
+                "from contracts.constants.environment import "
+                "RUNTIME_PARALLEL_EXECUTOR_TIMEOUT_SECONDS"
+            ),
+        ],
+        cwd=REPO_ROOT,
+        env=environment,
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    assert result.returncode != 0
+    assert "RUNTIME_PARALLEL_EXECUTOR_TIMEOUT_SECONDS must be a positive number" in (
+        result.stderr
+    )
 
 
 @pytest.mark.parametrize("value", [120, 120.0, 0.25])

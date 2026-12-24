@@ -1,0 +1,58 @@
+schema_version: '1.0'
+stage: D3
+module: RUNTIME-SANDBOX
+case:
+  case_id: SHW-FILES-D3-001
+  feature_id: SHW-001
+  business_rule_ids: [SHW-R02, SHW-R03, SHW-R10, SHW-R11]
+  title: Rehydrate conversation files into distinct run directories
+  type: INTEGRATION
+  priority: P1
+  status: active
+  automation: automated
+  objective: Verify Runtime staging through the SDK storage tools and cleanup across turns.
+  preconditions:
+    - Local Python test dependencies and writable temporary storage.
+  test_data:
+    fixture: Synthetic actor and controlled object storage with real file streams.
+  steps:
+    - order: 1
+      action: Start empty and stage an uploaded file. Publish a different version with the same name.
+      expected: The downloaded source and published bytes are distinct.
+    - order: 2
+      action: Load both versions into a new workspace. Attempt an unrelated artifact and close the workspace.
+      expected: Both copies are distinct. The unlinked object is rejected and temporary files are removed.
+    - order: 3
+      action: Resolve the exact publication, change the version and derive two Kubernetes run paths.
+      expected: Only the exact version matches. Two distinct paths share the same owner.
+  expected_results:
+    - A clean directory accepts the upload and exports only the intended output.
+    - Two versions survive without overwriting or sharing run directories.
+    - Only the granted publication may use the registered tool.
+  forbidden_side_effects:
+    - No external network or real credentials.
+    - No unauthorized downloads or leaked run directories.
+  integration_boundary: [Runtime file planning, SDK download and upload, local workspace lifecycle]
+  observations: [Object keys, file bytes, run paths]
+  cleanup: [Only remove temporary paths owned by this test.]
+  execution:
+    profiles:
+      - name: mock
+        required_services: []
+    timeout_seconds: 120
+  acceptance:
+    - id: AC-01
+      description: Exercise the real upload and download logic with a synthetic object store.
+      steps: [1]
+      expected_results: [1]
+      forbidden_side_effects: [1]
+    - id: AC-02
+      description: Preserve two versions and deny another chat's output before storage access.
+      steps: [2]
+      expected_results: [2]
+      forbidden_side_effects: [2]
+    - id: AC-03
+      description: Verify grant identity and distinct task directories under the same owner.
+      steps: [3]
+      expected_results: [3]
+      forbidden_side_effects: [1, 2]

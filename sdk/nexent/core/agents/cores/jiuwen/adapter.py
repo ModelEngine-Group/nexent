@@ -215,7 +215,11 @@ class JiuwenAdapter(AgentCoreAdapter):
                 or self.model_config.url.rstrip("/") != profile.connection.base_url.rstrip("/")):
             raise UnsupportedAgentCoreConfig("Jiuwen model outlet identity mismatch")
         self.text_protocol = not self.artifact_output and profile.capabilities.tools.status != "supported"
+        from nexent.core.agents.sandbox.tool_policy import bound_access, commands_enabled
+
         self.tool_configs = list(config.tools)
+        if not commands_enabled(self.run_info):
+            self.tool_configs = [tool for tool in self.tool_configs if tool.class_name != "RunSandboxCommandTool"]
         if self.native_parallel:
             self.tool_configs = [
                 tool for tool in self.tool_configs if tool.class_name != "ParallelExecutorTool"
@@ -244,6 +248,10 @@ class JiuwenAdapter(AgentCoreAdapter):
             )
             self.tool_configs = list(effective.execution_tools.values())
             self.visible_tool_names = set(effective.tools)
+        if bound_access(self.run_info) is not None:
+            if self.text_protocol or "run_sandbox_command" not in self.visible_tool_names:
+                raise UnsupportedAgentCoreConfig("Shell sessions require a native tool-capable model")
+            self.visible_tool_names.discard("upload_to_s3")
         collaborator_names = [child.invocation_name or child.name for child in config.worker_agents]
         collaborator_names.extend(child.invocation_name for child in self.external_agents)
         all_names = [*registry, *collaborator_names]
@@ -272,6 +280,11 @@ class JiuwenAdapter(AgentCoreAdapter):
             provider_call_id = native_tool_call_id(self.session_id, name)
         call_id = uuid.uuid4().hex
         parent = self._active_resource.get()
+        if name == "run_sandbox_command":
+            arguments = {k: v for k, v in arguments.items() if k in {"command", "args", "mode"}}
+        elif (getattr(self.run_info, "_sandbox_commands", None) is not None and isinstance(arguments.get("code"), str)
+              and "run_sandbox_command" in arguments["code"]):
+            arguments = {"code": "[sandbox command]"}
         provider_id = self.events.tool_call(name, arguments, call_id, parent_call_id=parent[0] if parent else None,
                                             provider_call_id=provider_call_id)
         source = self._resource_source(name)
@@ -485,13 +498,18 @@ class JiuwenAdapter(AgentCoreAdapter):
                     skill_script = config.source == "builtin" and config.class_name == "RunSkillScriptTool"
                     if self.native_parallel and file_tool:
                         resource_accesses[name] = partial(file_accesses, config.class_name, tool, resources=self.resources)
+                    schema = _tool_schema(tool.inputs)
+                    if config.class_name == "RunSandboxCommandTool":
+                        schema["additionalProperties"] = False
                     card = self._tool_card(
                         name=name, description=config.description or tool.description,
-                        input_params=_tool_schema(tool.inputs),
+                        input_params=schema,
                         parallel_safe=self.native_parallel and (file_tool or is_read_only_tool(config)),
                     )
                     handler = self._business_handler(
-                        name, tool.forward, workspace_operation=skill_script or (file_tool and self.native_parallel),
+                        name, tool.forward, workspace_operation=(
+                            skill_script or (file_tool and self.native_parallel) or config.class_name == "RunSandboxCommandTool"
+                        ),
                     )
                     native_tools.append(LocalFunction(card, handler))
             # The actual backend determines whether a child can join the prepared Docker workspace.
@@ -610,7 +628,10 @@ class JiuwenAdapter(AgentCoreAdapter):
         if not (self.native_parallel or self._nl2agent_native) and any(config.class_name == "ParallelExecutorTool" and
                (config.name or "parallel_executor") in self.visible_tool_names for config in self.tool_configs):
             self._bind_parallel_tool()
-        if not (self.artifact_output or self._nl2agent_native) and info.parallel_child_mode != "read_only":
+        from nexent.core.agents.sandbox.tool_policy import ShellAccess, bound_access
+
+        if (not (self.artifact_output or self._nl2agent_native) and info.parallel_child_mode != "read_only"
+                and bound_access(info) in (None, ShellAccess.PYTHON)):
             self._bind_text_executor()
 
     def _remote_handler(self, tool, external, *, parallel=False):
@@ -974,6 +995,16 @@ class JiuwenAdapter(AgentCoreAdapter):
         from nexent.core.agents.sandbox.execution import _execute_with_tool_context
 
         def execute(code):
+            commands = getattr(self.run_info, "_sandbox_commands", None)
+            if commands is None:
+                return run_python(code)
+            if "run_sandbox_command" in code:
+                raise ValueError("Use the sandbox command tool directly")
+            if not commands.allows_python or not commands.active(self.run_info):
+                raise PermissionError("Python access revoked")
+            return run_python(code)
+
+        def run_python(code):
             if self._closed or self.scope.cancelled:
                 raise RunTerminated("Python execution was cancelled")
             executor = self.resources.agent.python_executor
@@ -981,7 +1012,11 @@ class JiuwenAdapter(AgentCoreAdapter):
                 executor = self._allocate_python_executor(self.run_info.sandbox_config or SandboxConfig())
             # The sandbox lane waits on the run loop, never on another sandbox execution.
             # Native and text calls share the exact ability, including MCP deadlines/identity.
-            executor.send_tools(self.resource_bridge.bindings())
+            bindings = self.resource_bridge.bindings()
+            if getattr(self.run_info, "_sandbox_commands", None) is not None:
+                bindings = {key: value for key, value in bindings.items() if key != "run_sandbox_command"}
+                bindings.pop("upload_to_s3", None)
+            executor.send_tools(bindings)
             started = time.time()
             try:
                 output = _execute_with_tool_context(executor, code, trace_execution=True)
@@ -1074,8 +1109,12 @@ class JiuwenAdapter(AgentCoreAdapter):
             options = {}
             if self._sandbox_session is not None:
                 options["session"] = self._sandbox_session.session
+            commands = getattr(self.run_info, "_sandbox_commands", None)
+            host_tools = True
+            if commands is not None:
+                host_tools = bool((set(self.business_tools) | self.visible_tool_names) - {"run_sandbox_command"})
             executor = build_python_executor(
-                effective, logger, host_tools_exist=True, cancellation_scope=self.scope, **options,
+                effective, logger, host_tools_exist=host_tools, cancellation_scope=self.scope, **options,
             )
             try:
                 if protected and getattr(executor, "_nexent_backend", None) != config.level.value:
@@ -1481,14 +1520,19 @@ class JiuwenAdapter(AgentCoreAdapter):
                     or execution.execution_id in self._shared_workspace_executions) and outcome.stuck:
                     self._retain_shared_workspace()
                     raise RuntimeError("Sandbox still has an active operation; retaining its owned resources")
-        if getattr(self.run_info, "_retain_workspace", False):
+        granted = getattr(self.run_info, "_sandbox_commands", None) is not None
+        retained = getattr(self.run_info, "_retain_workspace", False)
+        if retained and not granted:
             raise RuntimeError("A child still has an active workspace operation; retaining owned resources")
+        discard = granted
         try:
             if self.mcp:
                 self.mcp.close()
+            discard = granted and (retained or not self._run_completed or self.events.waiting_for_input
+                                    or self.scope.cancelled or self.run_info.stop_event.is_set())
         finally:
             if self.resources:
-                if (self.run_info.parallel_child_mode is not None or self._interrupted_workspace_executions
+                if (discard or self.run_info.parallel_child_mode is not None or self._interrupted_workspace_executions
                         or (self.scope.cancelled and self._shared_workspace_executions)):
                     self.resources.close(publish_outputs=False)
                 else:
