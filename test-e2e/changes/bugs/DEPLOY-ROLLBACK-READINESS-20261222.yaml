@@ -1,0 +1,35 @@
+schema_version: '1.0'
+change:
+  change_id: DEPLOY-ROLLBACK-READINESS-20261222
+  change_type: bugfix
+  bug_id: DEPLOY-ROLLBACK-READINESS-20261222
+  title: Probe the restored Docker release using its supported HTTP routes
+  description: Check Config and Runtime at startup and final verification using the version in the recovery point.
+  observed_behavior: The v2.4.0 processes started but the wrapper polled an absent readiness route for five minutes and stopped the restored services.
+  expected_behavior: Both legacy applications must respond successfully. Newer releases still require readiness. A timeout identifies the failing check.
+  escaped_stage: production
+  coverage_gap:
+    type: missing_boundary
+    description: The Compose fixture emulated v2.6.0 and accepted any docker exec command. The manual recovery scenario omitted pre-readiness versions and HTTP failures.
+  feature_contract_changed: false
+  affected_features:
+    existing: [F-173]
+    added: []
+    modified: []
+    retired: []
+  affected_cases:
+    existing: []
+    added: []
+    modified: [DEPLOY-UPGRADE-D5-001]
+    retired: []
+  traditional_ut:
+    decision: add
+    behaviors:
+    - Probe Config and Runtime on both sides of the v2.6.0 boundary during startup and verification.
+    - Reject non-success responses and unavailable applications without accepting a fallback on modern versions.
+    - Identify the failing probe in timeout diagnostics.
+    reason: The public wrapper tests cover recovery and retries. Focused tests need controlled HTTP responses and a deterministic timeout.
+    test_selectors:
+    - test/backend/deploy/test_rollback_readiness.py
+    - test/backend/deploy/test_rollback.py
+  notes: nexent-doc/docs/Developing/deploy-unified-upgrade/design.md AC-04 and F-173-RULE-15 cover recovery. Strengthen the existing manual Docker scenario. Kubernetes uses rollout status independently.

@@ -34,6 +34,7 @@ docker compose version
 
 - [在线部署](#在线部署)
 - [离线部署](#离线部署)
+- [升级已有实例](./upgrade-guide) · [回滚到旧版本](./rollback-guide)
 
 ### 在线部署
 
@@ -54,9 +55,21 @@ Docker 和 Kubernetes 共用 `deploy/env/.env`。部署脚本会保留已有值�
 bash deploy.sh docker
 ```
 
+如果没有 `nexent-management`、旧版 `nexent-config` 和项目命名卷，脚本会按安装流程部署，**可以直接复用非空的 `ROOT_DIR`**，默认路径为 `~/nexent-data`。如果上次安装在基础设施启动后中断，修复问题后可直接重跑上述命令，无需先移除其他容器。重新部署时请沿用原 `deploy/env/.env` 中的凭据。安装流程会按需执行数据库迁移，不会自动备份。
+
+已有正常应用时，脚本自动进入升级流程，默认复用已保存的选项。常规升级在初始化和替换前将备份写入执行命令的机器上的 `~/nexent-backups/`，可用 `--backup-dir /mnt/backup/nexent` 更改位置。管理容器未就绪、归属冲突或 Docker 查询失败时，脚本会中止。
+
+**如果升级前的 Management（旧版 Config）镜像标签为 `latest`，脚本按本地开发版本自升级处理，跳过自动备份，本次升级无法一键回退。** 升级前请先暂停业务写入并按[升级指南](./upgrade-guide.md)核对备份方式。
+
+安装器根据端口策略选择 `deploy/docker/compose/docker-compose.yml`（开发）或 `docker-compose.prod.yml`（生产）。两份主配置都包含 Gateway 和 Ops，无需叠加其他文件。可选的外部监控服务仍使用 `docker-compose-monitoring.yml`。
+
+部署脚本用目标 Management 镜像运行一次性容器，检查并应用待执行的 SQL，初始化并发布工作台。成功后才启动或更新应用。容器退出后自动删除，输出保存在部署日志中。常驻的 `nexent-management` 和 `nexent-runtime` 只等待迁移就绪。直接执行 `docker compose up` 无法初始化空库或应用新迁移。
+
+旧部署在其他目录时，可在新源码根目录执行 `bash deploy.sh docker --reuse-from /path/to/previous/nexent`。这会用旧配置覆盖当前目录的对应文件。
+
 安装开始时，终端会显示本次部署日志的路径。日志默认保存在仓库或离线包根目录的 `logs/deploy/deploy-YYYYMMDD-HHMMSS.log`。如果部署失败，打开终端提示的文件，查看镜像加载、拉取或 Compose 启动阶段的具体报错。安装器生成的 Elasticsearch API Key 保存在 `deploy/env/.env` 的 `ELASTICSEARCH_API_KEY` 中。
 
-执行此命令后，系统会通过 Bash TUI 选择部署参数。可使用方向键或 `j/k` 移动，空格切换多选项，回车确认，`b`/Backspace 返回上一步，`q` 退出。
+在线首次安装时，默认通过 Bash TUI 选择部署参数。可使用方向键或 `j/k` 移动，空格切换多选项，回车确认，`b`/Backspace 返回上一步，`q` 退出。
 
 **组件组合**
 
@@ -158,13 +171,13 @@ cd nexent
 bash deploy.sh --load-images docker
 ```
 
-离线包默认跳过配置菜单。包内 `manifest.yaml` 列出了打包时选定的组件和镜像。官方工作流包含基础设施、应用、数据处理和终端工具镜像。需要启用终端工具或重新选择组件时，可以添加 `--config`。离线环境所选组件及沙箱模式所需的镜像须已包含在包内或预先导入服务器。
+离线包默认跳过配置菜单。包内 `manifest.yaml` 列出了打包时选定的组件和镜像。官方工作流包含基础设施、应用和终端工具镜像。需要启用终端工具或重新选择组件时，可以添加 `--config`。离线环境所选组件及沙箱模式所需的镜像须已包含在包内或预先导入服务器。
 
 ```bash
 bash deploy.sh --load-images --config docker
 ```
 
-如果服务器上保留了此前已部署的离线包，可通过 `--reuse-from` 复用其中的环境配置和部署选项：
+如果服务器上保留了旧部署目录，可通过 `--reuse-from` 复用其中的环境配置和部署选项：
 
 ```bash
 bash deploy.sh \
@@ -173,7 +186,7 @@ bash deploy.sh \
   docker
 ```
 
-指定目录必须是已解压的旧部署包根目录，并包含 `deploy/env/.env`。该参数会导入旧 `.env`、保留其已有值，并立即追加当前包 `.env.example` 新增的变量。存在 `monitoring.env` 和 Docker `deploy.options` 时也会复用；Docker 派生配置由新版本脚本重新生成。`--reuse-from` 可与 `--config`、`--defaults` 或 `--push-images` 组合使用。
+指定目录必须是旧版源码仓库或解压后部署包的根目录，并包含 `deploy/env/.env`。该参数会导入旧 `.env`、保留其已有值，并立即追加当前包 `.env.example` 新增的变量。存在 `monitoring.env` 和 Docker `deploy.options` 时也会复用；Docker 派生配置由新版本脚本重新生成。`--reuse-from` 可与 `--config`、`--defaults` 或 `--push-images` 组合使用。
 
 如果需要先将镜像推送到目标环境可访问的内部仓库：
 
@@ -192,22 +205,24 @@ bash deploy.sh \
 2. 使用超级管理员 `suadmin@nexent.com` 及首次安装时的密码登录。在 **租户资源** 中创建租户并邀请租户管理员。
 3. 使用租户管理员账号登录，按需配置模型和资源。具体操作见[用户指南](../user-guide/home-page)。
 
-HTTPS 模式始终为认证 Cookie 设置 `Secure` 属性。HTTP 安装默认使用 `NEXENT_AUTH_COOKIE_SECURE=false`，浏览器可以通过 HTTP 登录。升级时如复用旧配置并继续使用 HTTP，请核对 `deploy/env/.env` 中的设置。
+Docker 部署脚本根据 Web 的 HTTPS 模式设置登录 Cookie。启用 HTTPS 时设置 `Secure`，选择 `--https-mode disabled` 时设置 `NEXENT_AUTH_COOKIE_SECURE=false`。
 
 反向代理应保留浏览器请求的 `Host`。Web 使用 HTTPS 时，会话续期自动支持标准端口 443。若代理终止 TLS 后通过 HTTP 转发到 Web，或浏览器使用自定义端口，请在 `deploy/env/.env` 设置 `NEXENT_WEB_PUBLIC_ORIGIN`，直接使用 Helm 时设置 `global.webPublicOrigin`。值为浏览器访问的协议、主机和可选端口，例如 `https://chat.example.com:8443`。部署前缀另由 `NEXT_PUBLIC_BASE_PATH` 配置。
 
-可在部署主机查看容器状态和 Gateway、Ops 的就绪情况。以下命令使用默认端口。
+在部署主机检查容器状态及 Web、Gateway 和 Ops。下例使用 HTTP 和默认端口。启用 Web HTTPS 时，用证书对应的 HTTPS 地址检查 `/healthz`。若修改了 `OPS_PORT`，将 5016 换成实际端口。
 
 ```bash
 docker ps -a --filter label=com.docker.compose.project=nexent
+curl --fail http://localhost:3000/healthz
 curl --fail http://localhost:5013/health/ready
 curl --fail http://localhost:5016/health/ready
 ```
 
-如果 Web 已经打开，但调用管理接口失败，可以用 Gateway 镜像自带的 `curl` 从容器内检查 Management 是否就绪。以下命令也适用于仅在容器网络内提供 Management 服务的生产端口策略。
+如果 Web 已经打开，但调用管理接口失败，可以用 Gateway 镜像自带的 `curl` 从容器内检查 Management 和 Runtime 是否就绪。以下命令也适用于仅在容器网络内提供 Management 服务的生产端口策略。
 
 ```bash
 docker exec nexent-gateway curl --fail --show-error --silent --noproxy '*' --max-time 5 http://nexent-management:5010/health/ready
+docker exec nexent-gateway curl --fail --show-error --silent --noproxy '*' --max-time 5 http://nexent-runtime:5014/health/ready
 ```
 
 历史账号迁移、管理员账号异常和数据恢复请参阅[统一迁移与排障手册](https://github.com/ModelEngine-Group/nexent/blob/develop/deploy/sql/tools/supabase_to_postgres/README.md)。
@@ -261,8 +276,12 @@ Docker 部署将数据库、对象存储和原始轨迹保存到宿主机目录�
 | Redis | 宿主机目录 `${ROOT_DIR}/redis` |
 | MinIO | 宿主机目录 `${ROOT_DIR}/minio/data` |
 | 会话轨迹 | 宿主机目录 `${ROOT_DIR}/trajectory`，默认挂载到容器内的 `/mnt/nexent-data/trajectory`，供 Management、Runtime 和 Ops 共用 |
-| 服务日志 | 宿主机目录 `${ROOT_DIR}/logs` |
-| 智能体运行工作区 | Docker 命名卷 `nexent-agent-workspace`，通过 `NEXENT_SANDBOX_WORKSPACE_VOLUME` 指定 |
+| 技能和项目配置 | `${ROOT_DIR}/skills` 和 `${ROOT_DIR}/project-config` |
+| Web 证书和自定义路由 | `${ROOT_DIR}/nginx/ssl` 和 `${ROOT_DIR}/nginx/routes.d` |
+| 服务日志 | 宿主机 `${ROOT_DIR}/logs`，容器内固定为 `/mnt/nexent-data/logs` |
+| 官方技能压缩包 | `${ROOT_DIR}/official-skills-zip`，Management 只读挂载到 `/mnt/nexent/official-skills-zip` |
+| 官方智能体 | `${ROOT_DIR}/official-agents`，Management 读写挂载到 `/mnt/nexent/official-agents` |
+| 智能体运行工作区 | `${ROOT_DIR}/agent-workspace`，Runtime 挂载到 `/mnt/nexent/workdir`，与沙箱共享 |
 
 Nginx 将访问日志写入标准输出，将 `crit` 及以上错误写入标准错误。Compose 在宿主机的 `${ROOT_DIR}/logs/web/` 中保存 `nexent_web.log`、`nexent_web_error.log` 和 `nexent_web_crond.log`。crond 诊断和轮转任务输出只写入 `nexent_web_crond.log`。各文件独立轮转，容器重建后仍保留日志、归档和轮转状态。
 
@@ -296,7 +315,7 @@ bash uninstall.sh docker --delete-volumes true
 bash uninstall.sh docker delete-all
 ```
 
-如果后续需要复用已有数据，请选择保留 volumes。选择删除数据时，脚本会移除数据库、对象存储、Skill 等服务目录。`${ROOT_DIR}/trajectory` 和 `${ROOT_DIR}/logs` 会留在宿主机上。
+如果后续需要复用已有数据，请使用 `--keep-volumes`。选择删除数据时，脚本会清理 `${ROOT_DIR}` 下的数据库、对象存储、技能等服务目录，也会删除 `logs`、`trajectory`、`memory-provider-plugins` 和 `nginx`（含证书和私钥）。请事先备份需要保留的文件。脚本会保留根目录和其他非部署目录。
 
 ## 🔌 端口映射
 
@@ -310,7 +329,6 @@ bash uninstall.sh docker delete-all
 | Management API | 5010 | 5010 | 配置与管理服务 |
 | Runtime API | 5014 | 5014 | 智能体运行时服务 |
 | MCP API | 5011/5015 | 5011/5015 | MCP 管理与工具服务 |
-| Gateway API | 5013 | 5013 | 统一 API 入口，包含北向 API |
 | PostgreSQL | 5432 | 5434 | 数据库连接 |
 | Elasticsearch | 9200 | 9210 | 搜索引擎 API |
 | MinIO API | 9000 | 9010 | 对象存储 API |
@@ -322,7 +340,7 @@ bash uninstall.sh docker delete-all
 
 ## 🔧 高级配置
 
-Docker 部署模板默认使用系统级沙箱，可在多次运行之间复用容器。Runtime 通过独立工作区卷交换上传文件和生成文件，运行结束后将需要保留的产物同步到 MinIO。
+Docker 部署模板默认使用系统级沙箱，可在多次运行之间复用容器。Runtime 通过共享工作目录交换上传文件和生成文件，运行结束后将需要保留的产物同步到 MinIO。
 
 常用配置位于 `deploy/env/.env`：
 
@@ -331,7 +349,7 @@ Docker 部署模板默认使用系统级沙箱，可在多次运行之间复用�
 | `NEXENT_SANDBOX_DEFAULT_LEVEL` | `docker` | 隔离级别，可选 `local`、`docker`、`wasm` |
 | `NEXENT_SANDBOX_DEFAULT_SCOPE` | `system` | 容器生命周期，可选 `session` 或 `system` |
 | `NEXENT_SANDBOX_DOCKER_IMAGE` | `nexent/nexent-sandbox:latest` | Docker 沙箱镜像 |
-| `NEXENT_SANDBOX_WORKSPACE_VOLUME` | `nexent-agent-workspace` | Runtime 与沙箱共享的 Docker 卷 |
+| `NEXENT_SANDBOX_DOCKER_WORKSPACE_SOURCE` | `${ROOT_DIR}/agent-workspace` | Compose 自动传入的宿主机路径 |
 | `NEXENT_SANDBOX_MEMORY_LIMIT_MB` | `2048` | 沙箱内存上限，单位为 MiB |
 | `NEXENT_SANDBOX_CPU_QUOTA` | `1.0` | 沙箱 CPU 配额 |
 | `NEXENT_SANDBOX_TIMEOUT_S` | `30` | 单步执行超时，单位为秒 |
@@ -362,7 +380,7 @@ NEXENT_SANDBOX_SHELL_GRANTS=[{"tenant_id":"team","agent_id":7,"version_no":2,"ac
 按默认选项部署 `application` 后，Runtime 会采集智能体会话的执行轨迹，Ops 提供历史查询。只使用 Nexent 自带的可观测中心时，保留默认组件选择即可。
 
 1. 在 `deploy/env/.env` 中确认 `LOCAL_FILE_MONITORING_ENABLED=true`（默认值）。部署脚本会在 `deploy/env/monitoring.env` 中同步采集开关，并写入 `TRAJECTORY_READ_ENABLED=true` 以启用历史查询。
-2. 部署完成后，运行以下命令检查 Ops 容器，正常时输出 `healthy`。默认配置将宿主机的 `${ROOT_DIR}/trajectory` 挂载到 Config、Runtime 和 Ops 容器内的 `/mnt/nexent-data/trajectory`，三个服务需要访问同一份文件。
+2. 部署完成后，运行以下命令检查 Ops 容器，正常时输出 `healthy`。默认配置将宿主机的 `${ROOT_DIR}/trajectory` 挂载到 Management、Runtime 和 Ops 容器内的 `/mnt/nexent-data/trajectory`，三个服务需要访问同一份文件。
 
    ```bash
    docker inspect --format '{{.State.Health.Status}}' nexent-ops
@@ -614,7 +632,7 @@ bash deploy/deploy-official-agents.sh
 
 Docker 部署时，脚本会将选中的 Profile 复制到 `nexent-management` 容器的 `/mnt/nexent/official-agents/`，然后同步到官方智能体仓库。
 
-Kubernetes 环境执行：
+Kubernetes 部署使用本机和 Config Pod 中的 `tar`，通过 `kubectl exec` 将所选 Profile 直接写入工作区 PVC。
 
 ```bash
 bash deploy/deploy-official-agents.sh --kubernetes

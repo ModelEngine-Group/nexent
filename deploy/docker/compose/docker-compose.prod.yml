@@ -66,23 +66,7 @@ services:
     networks:
       - nexent
 
-  nexent-sql-migrate:
-    image: ${NEXENT_RUNTIME_IMAGE:-nexent/nexent-runtime:latest}
-    restart: "no"
-    entrypoint: ["/opt/nexent/scripts/run-sql-migrations.sh", "--migrate"]
-    volumes:
-      - ../../sql:/opt/nexent/sql:ro
-    environment:
-      NEXENT_SQL_SKIP_IF_CURRENT: "true"
-      NEXENT_SQL_FILES_CHECKSUM: ${NEXENT_SQL_FILES_CHECKSUM:-}
-    env_file:
-      - ../../env/.env
-    depends_on:
-      nexent-postgresql:
-        condition: service_started
-    networks:
-      - nexent
-
+  # deploy.sh migrates the application database in a one-off Management container before up.
   nexent-management:
     image: ${NEXENT_MANAGEMENT_IMAGE:-nexent/nexent-management:latest}
     container_name: nexent-management
@@ -95,7 +79,8 @@ services:
       start_period: 10s
     volumes:
       - ${ROOT_DIR}/project-config:/mnt/nexent-data/project-config
-      - ${NEXENT_USER_DIR:-$HOME/nexent}:/mnt/nexent
+      - ${ROOT_DIR}/official-skills-zip:/mnt/nexent/official-skills-zip:ro
+      - ${ROOT_DIR}/official-agents:/mnt/nexent/official-agents
       - ../../sql:/opt/nexent/sql:ro
       - ${ROOT_DIR}/skills:/mnt/nexent-data/skills
       - ${ROOT_DIR}/memory-provider-plugins:/mnt/nexent-data/memory-provider-plugins
@@ -104,7 +89,10 @@ services:
       - ${ROOT_DIR}/openssh-server/ssh-keys:/opt/ssh-keys:ro
       - /var/run/docker.sock:/var/run/docker.sock:ro # Docker socket for MCP container management
     environment:
+      LOG_DIR: "/mnt/nexent-data/logs"
       PROJECT_CONFIG_DIR: "/mnt/nexent-data/project-config"
+      OFFICIAL_AGENTS_PATH: /mnt/nexent/official-agents
+      OFFICIAL_SKILLS_ZIP_PATH: /mnt/nexent/official-skills-zip
       FILE_UPLOAD_SIZE_LIMIT: "${FILE_UPLOAD_SIZE_LIMIT:-10}"
       GATEWAY_AUTH_ENABLED: "true"
       TZ: "${TZ:-Asia/Shanghai}"
@@ -118,7 +106,7 @@ services:
       - ../../env/monitoring.env
     user: root
     depends_on:
-      nexent-sql-migrate:
+      nexent-postgresql:
         condition: service_started
       nexent-elasticsearch:
         condition: service_healthy
@@ -128,7 +116,9 @@ services:
         max-size: "10m"  # Maximum size of a single log file
         max-file: "3"    # Maximum number of log files to keep
     networks:
-      - nexent
+      nexent:
+        # Keep endpoints saved by older deployments (including OpenAPI MCP servers) reachable.
+        aliases: [nexent-config]
     entrypoint: ["/opt/nexent/scripts/start-backend.sh", "python", "-m", "management.launcher"]
 
   nexent-runtime:
@@ -139,7 +129,6 @@ services:
       net.ipv4.ip_forward: "0"
     volumes:
       - ../../sql:/opt/nexent/sql:ro
-      - ${NEXENT_USER_DIR:-$HOME/nexent}:/mnt/nexent
       - ${ROOT_DIR}/agent-workspace:/mnt/nexent/workdir
       - ${ROOT_DIR}/skills:/mnt/nexent-data/skills
       - ${ROOT_DIR}/memory-provider-plugins:/mnt/nexent-data/memory-provider-plugins
@@ -148,6 +137,7 @@ services:
       - ${ROOT_DIR}/openssh-server/ssh-keys:/opt/ssh-keys:ro
       - /var/run/docker.sock:/var/run/docker.sock:ro # Docker socket for sandbox container management
     environment:
+      LOG_DIR: "/mnt/nexent-data/logs"
       GATEWAY_AUTH_ENABLED: "true"
       NEXENT_SANDBOX_DOCKER_WORKSPACE_SOURCE: "${ROOT_DIR}/agent-workspace"
       TZ: "${TZ:-Asia/Shanghai}"
@@ -162,7 +152,7 @@ services:
       - ../../env/monitoring.env
     user: root
     depends_on:
-      nexent-sql-migrate:
+      nexent-postgresql:
         condition: service_started
       nexent-elasticsearch:
         condition: service_healthy
@@ -180,11 +170,11 @@ services:
     container_name: nexent-mcp
     restart: always
     volumes:
-      - ${NEXENT_USER_DIR:-$HOME/nexent}:/mnt/nexent
       - ${ROOT_DIR}/skills:/mnt/nexent-data/skills
       - ${ROOT_DIR}/logs:/mnt/nexent-data/logs
       - ${ROOT_DIR}/openssh-server/ssh-keys:/opt/ssh-keys:ro
     environment:
+      LOG_DIR: "/mnt/nexent-data/logs"
       GATEWAY_AUTH_ENABLED: "true"
       GATEWAY_SERVICE_URL: "http://nexent-gateway:5013"
       TZ: "${TZ:-Asia/Shanghai}"
@@ -391,9 +381,46 @@ services:
       - terminal
 
   nexent-ops:
-    extends:
-      file: docker-compose-ops.yml
-      service: nexent-ops
+    image: ${NEXENT_OPS_IMAGE:-nexent/nexent-ops:latest}
+    container_name: nexent-ops
+    restart: unless-stopped
+    ports:
+      - "${OPS_PORT:-5016}:${OPS_PORT:-5016}"
+    networks:
+      - nexent
+    volumes:
+      - ${ROOT_DIR:?Set ROOT_DIR for persistent ops logs}/logs:/mnt/nexent-data/logs
+      - ${ROOT_DIR}/trajectory:/mnt/nexent-data/trajectory
+    env_file:
+      - ../../env/.env
+      - ../../env/monitoring.env
+    environment:
+      GATEWAY_AUTH_ENABLED: "true"
+      OPS_PORT: "${OPS_PORT:-5016}"
+      LOG_DIR: "/mnt/nexent-data/logs"
+      NEXENT_SQL_STARTUP_MODE: "off"
+      TRAJECTORY_ROOT_DIR: /mnt/nexent-data/trajectory
+      PYTHON_DOTENV_DISABLED: "1"
+    entrypoint:
+      - /opt/nexent/scripts/start-ops.sh
+      - python
+      - -m
+      - ops.launcher
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import os, urllib.request; urllib.request.build_opener(urllib.request.ProxyHandler({})).open('http://127.0.0.1:' + os.environ['OPS_PORT'] + '/health/ready', timeout=2).close()"
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
 
 networks:
   nexent:

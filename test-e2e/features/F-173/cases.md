@@ -8,4 +8,5 @@
 - D5 [DEPLOY-APP-LOG-PERSISTENCE-D5-001](../../cases/DEPLOY-APP-LOG-PERSISTENCE-D5-001/case.yaml) · active
 - D5 [DEPLOY-COLLECTOR-LOGGING-D5-001](../../cases/DEPLOY-COLLECTOR-LOGGING-D5-001/case.yaml) · active
 - D5 [DEPLOY-UNINSTALL-D5-001](../../cases/DEPLOY-UNINSTALL-D5-001/case.yaml) · active
+- D5 [DEPLOY-UPGRADE-D5-001](../../cases/DEPLOY-UPGRADE-D5-001/case.yaml) · manual
 - D5 [DEPLOY-WEB-STATIC-D5-001](../../cases/DEPLOY-WEB-STATIC-D5-001/case.yaml) · active

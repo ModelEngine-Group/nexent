@@ -44,6 +44,37 @@ def test_unmatched_model_automatically_uses_agreed_defaults_and_retains_identity
     assert "controlled-key" not in repr(profile.model_dump()) and original == before
 
 
+@pytest.mark.parametrize("tools_enabled, expected", [(True, "supported"), (False, "unsupported")])
+def test_migration_keeps_explicit_capabilities_and_original_review_revision(tools_enabled, expected):
+    profile = build(row(
+        model_name="deepseek-v4-flash", model_factory="deepseek", base_url="https://api.deepseek.com/v1",
+        config_revision=7, context_window_tokens=8192, reasoning_supported=False,
+        native_tool_call_supported=tools_enabled,
+    ))
+
+    assert profile.config_revision == 7
+    migration = profile.provenance.provider_metadata["migration"]
+    assert migration["migrated_revision"] == 7 and migration["reviewed_revision"] is None
+    assert profile.capabilities.reasoning.status == "unsupported"
+    assert profile.capabilities.reasoning.controls is None
+    assert profile.capabilities.tools.status == expected
+    # Catalog defaults larger than the operator's window cannot be retained.
+    assert profile.capabilities.context.combined_window == 8192
+    assert profile.capabilities.context.output_limit is None
+
+
+@pytest.mark.parametrize("extra, category", [
+    ({"thinking": {"type": "invalid"}}, "LEGACY_THINKING_FORMAT_INVALID"),
+    ({"thinking": {"type": "enabled"}, "chat_template_kwargs": {"enable_thinking": False}},
+     "LEGACY_PARAMETER_BINDING_CONFLICT"),
+])
+def test_migration_rejects_invalid_or_conflicting_thinking_controls(extra, category):
+    with pytest.raises(ModelOutletValidationError) as error:
+        build(row(extra_params={"__custom__": extra}))
+    assert error.value.category == category
+    assert error.value.path == "enable_thinking"
+
+
 def test_old_explicit_window_and_sampling_values_override_atom_suggestions():
     from nexent.core.model_service.profiles.configuration_inputs import ModelOutletPatchRequest
     from management.services.model.profiles import apply_outlet_patch

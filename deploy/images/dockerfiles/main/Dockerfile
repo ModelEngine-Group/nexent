@@ -172,6 +172,7 @@ RUN --mount=type=bind,from=builder,source=/usr/local/bin/uv,target=/tmp/uv \
     --mount=type=bind,from=sdk-source,source=/opt/sdk,target=/opt/sdk,rw \
     --mount=type=cache,id=nexent-main-uv-${TARGETARCH},target=/root/.cache/uv,sharing=locked \
     /tmp/uv pip install --no-deps --link-mode copy /opt/sdk $(test -n "$MIRROR" && echo "--default-index $MIRROR") && \
+    test -s /opt/backend/.venv/lib/python*/site-packages/nexent/core/nlp/baidu_stopwords.txt && \
     python -c "from nexent.core.model_service.profiles.resolver import load_profile_catalog; load_profile_catalog()"
 COPY --link --from=sdk-source /opt/sdk /opt/sdk
 COPY --link --from=backend-common-files /opt/ /opt/
@@ -220,6 +221,7 @@ RUN --mount=type=bind,from=builder,source=/usr/local/bin/uv,target=/tmp/uv \
     --mount=type=bind,from=runtime-sdk-source,source=/opt/sdk,target=/opt/sdk,rw \
     --mount=type=cache,id=nexent-main-uv-${TARGETARCH},target=/root/.cache/uv,sharing=locked \
     /tmp/uv pip install --no-deps --link-mode copy /opt/sdk $(test -n "$MIRROR" && echo "--default-index $MIRROR") && \
+    test -s /opt/backend/.venv/lib/python*/site-packages/nexent/core/nlp/baidu_stopwords.txt && \
     python -c "from nexent.core.model_service.profiles.resolver import load_profile_catalog; load_profile_catalog()"
 COPY --link --from=runtime-sdk-source /opt/sdk /opt/sdk
 COPY --link --from=backend-common-files /opt/ /opt/

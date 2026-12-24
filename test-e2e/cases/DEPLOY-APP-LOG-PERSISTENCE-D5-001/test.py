@@ -49,8 +49,7 @@ def test_rendered_application_log_configuration(tmp_path, compose_filename, comp
         root_dir = directory / "data"
         compose_dir = directory / "deploy/docker/compose"
         compose_dir.mkdir(parents=True)
-        for filename in (compose_filename, "docker-compose-ops.yml"):
-            shutil.copyfile(deploy / "docker/compose" / filename, compose_dir / filename)
+        shutil.copyfile(deploy / "docker/compose" / compose_filename, compose_dir / compose_filename)
         env_dir = directory / "deploy/env"
         env_dir.mkdir()
         env_file = env_dir / ".env"
