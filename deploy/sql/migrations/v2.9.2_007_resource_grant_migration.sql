@@ -63,6 +63,7 @@ BEGIN
             FROM nexent.ag_skill_info_t s
         ), legacy AS (
             SELECT tenant_id, kind, key, COALESCE(owner_id, '') AS owner_id,
+                   data->>'version_no' AS version_no,
                    data->>'delete_flag' AS deleted, data->>'group_ids' AS groups,
                    UPPER(COALESCE(NULLIF(btrim(data->>'ingroup_permission'), ''), 'READ_ONLY')) AS permission
             FROM resources
@@ -77,6 +78,9 @@ BEGIN
                 AND grp.group_id = CASE WHEN btrim(token.value, ' "') ~ '^[0-9]{1,10}$'
                                         THEN btrim(token.value, ' "')::bigint END
             WHERE l.deleted = 'N' AND l.permission IN ('READ_ONLY', 'EDIT')
+              -- Only the draft defines access. Keep snapshots in legacy so
+              -- retired can also revoke grants imported for a missing draft.
+              AND (l.kind <> 'agent' OR l.version_no = '0')
             GROUP BY l.tenant_id, l.kind, l.key, grp.group_id
             UNION ALL
             SELECT tenant_id, kind, key, 'all', NULL, 'edit', owner_id

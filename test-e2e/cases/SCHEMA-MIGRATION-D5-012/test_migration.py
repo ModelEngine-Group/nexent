@@ -47,6 +47,15 @@ def test_resource_grant_upgrade(rollout, permission_sql):
             connection.exec_driver_sql(f"CREATE SCHEMA {schema}")
             connection.exec_driver_sql(f"SET LOCAL search_path TO {schema}")
             _seed_legacy_resources(connection)
+            if rollout == "gap":
+                # The legacy importer combined groups and actions across all versions.
+                connection.exec_driver_sql("""
+                    INSERT INTO ag_tenant_agent_t VALUES
+                        ('a', 21, 'agent-owner', 'EDIT', '1,2', 'N', 1),
+                        ('a', 22, 'agent-owner', 'PRIVATE', '', 'N', 0),
+                        ('a', 22, 'agent-owner', 'EDIT', '2', 'N', 1),
+                        ('a', 23, 'agent-owner', 'EDIT', '2', 'N', 1);
+                """)
             original = BASE.read_text(encoding="utf-8").replace("nexent.", f"{schema}.")
             connection.exec_driver_sql(base if rollout == "fresh" else original)
             if rollout == "fresh":
@@ -156,7 +165,7 @@ def _check_gap(connection, base, increment):
         INSERT INTO knowledge_record_t VALUES ('a', 'new', 'owner', 'READ_ONLY', '1,1,3,4', 'N');
         UPDATE knowledge_record_t SET ingroup_permission = 'PRIVATE' WHERE index_name = 'shared';
         UPDATE aidp_kb_permission_t SET group_ids = '[2]', ingroup_permission = 'EDIT' WHERE kb_id = 'aidp';
-        UPDATE ag_tenant_agent_t SET ingroup_permission = 'READ_ONLY' WHERE agent_id = 21;
+        UPDATE ag_tenant_agent_t SET ingroup_permission = 'READ_ONLY' WHERE agent_id = 21 AND version_no = 0;
         UPDATE ag_skill_info_t SET delete_flag = 'Y' WHERE skill_id = 41;
         UPDATE mcp_record_t SET group_ids = '', ingroup_permission = 'PRIVATE' WHERE mcp_id = 31;
         INSERT INTO mcp_record_t VALUES ('a', 40, 'owner', 'owner', 'READ_ONLY', NULL, 'N');
@@ -170,7 +179,14 @@ def _check_gap(connection, base, increment):
         ("a", "mcp", "40", "all", None, "edit", "owner"),
     ]
     assert [row for row in _grant_rows(connection) if row[1] != "model"] == expected
+    assert connection.exec_driver_sql("""
+        SELECT resource_id, group_id FROM resource_grant_t
+        WHERE resource_type = 'agent' AND delete_flag = 'Y' AND updated_by = 'migration:resource-grants'
+        ORDER BY resource_id, group_id
+    """).all() == [("21", 1), ("21", 2), ("22", 2), ("23", 2)]
     connection.exec_driver_sql("""
+        UPDATE resource_grant_t SET action = 'edit', updated_by = 'admin'
+        WHERE resource_type = 'agent' AND resource_id = '21' AND delete_flag = 'N';
         UPDATE resource_grant_t SET delete_flag = 'Y', updated_by = 'admin'
         WHERE resource_type = 'kb' AND resource_id = 'new';
         UPDATE resource_grant_t SET action = 'view', updated_by = 'admin'
@@ -291,9 +307,10 @@ def _seed_legacy_resources(connection):
             ('a', 'malformed', 'aidp-owner', 'aidp-owner', 'EDIT', '{"group": 1}', 'N');
 
         CREATE TABLE ag_tenant_agent_t (
-            tenant_id text, agent_id integer, created_by text, ingroup_permission text, group_ids text, delete_flag text
+            tenant_id text, agent_id integer, created_by text, ingroup_permission text, group_ids text, delete_flag text,
+            version_no integer NOT NULL DEFAULT 0, PRIMARY KEY (agent_id, version_no)
         );
-        INSERT INTO ag_tenant_agent_t VALUES ('a', 21, 'agent-owner', 'EDIT', '1', 'N');
+        INSERT INTO ag_tenant_agent_t VALUES ('a', 21, 'agent-owner', 'EDIT', '1', 'N', 0);
         CREATE TABLE ag_skill_info_t (
             tenant_id text, skill_id integer, created_by text, ingroup_permission text, group_ids text, delete_flag text
         );

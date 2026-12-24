@@ -16,8 +16,8 @@ case:
   test_data: {profile: mock, fixtures: [five legacy resource types, old public MCP, model, deleted and foreign groups]}
   steps:
   - order: 1
-    action: Run a fresh upgrade and a delayed upgrade after changing all five legacy resource types. Include NULL, empty and private MCP groups, duplicate, missing, foreign and deleted group references.
-    expected: Only valid direct grants and non-private MCPs with NULL groups receive access. Stale grants and erroneous public defaults are soft-deleted with audit values.
+    action: Run a fresh upgrade and a delayed upgrade after changing all five legacy resource types. Include editable agent snapshots with read-only, private or missing drafts, NULL, empty and private MCP groups, duplicate, missing, foreign and deleted group references.
+    expected: Only the agent draft determines group access. Historical snapshots cannot restore editing or sharing. Only valid direct grants and non-private MCPs with NULL groups receive access. Stale grants and erroneous public defaults are soft-deleted with audit values.
   - order: 2
     action: Make a group-shared MCP private, then replay the permission migration and the increment twice. Include an old public MCP and an explicitly shared MCP.
     expected: Private MCPs remain private. Explicit grants made after activation and later revocations survive replays without duplicates.
