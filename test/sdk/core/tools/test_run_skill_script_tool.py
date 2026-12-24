@@ -231,6 +231,19 @@ class TestExecute:
             source="workspace",
         )
 
+    def test_script_checks_pinned_files_before_execution(self, temp_skills_dir):
+        prepare = MagicMock(side_effect=PermissionError("Skill binding changed"))
+        backend = MagicMock()
+        tool = RunSkillScriptTool(
+            local_skills_dir=temp_skills_dir, tenant_id="test-tenant", authorized_skill_names=["docx"],
+            prepare_skill=prepare, execution_backend=backend,
+        )
+
+        prepare.assert_not_called()
+        assert "Skill binding changed" in tool.execute("docx", "script.py")
+        prepare.assert_called_once_with("docx")
+        backend.assert_not_called()
+
     def test_execute_workspace_failure_stops_followup_actions(self, temp_skills_dir):
         backend = MagicMock(return_value=json.dumps({"error": "SyntaxError: bad.js:12", "output": "Starting render\n"}))
         on_complete = MagicMock()

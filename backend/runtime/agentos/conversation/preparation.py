@@ -43,6 +43,7 @@ from agentos.runtime_metadata import (
     validate_runtime_metadata,
 )
 from fastapi import HTTPException
+from pydantic import PrivateAttr
 from nexent.core.concurrency import run_blocking
 from nexent.core.model_service.profiles.outlet_storage import ProfileStorageError
 from nexent.core.model_service.profiles.parameter_schema import ParameterValidationError
@@ -95,7 +96,10 @@ from infrastructure.rdb.conversation_history import (
     read_northbound_input_history,
 )
 from infrastructure.rdb.execution_models import get_model_by_model_id, get_resolved_model_record
-from permission.authorization.workbench_plan import read_shared_workbench_records, resolve_runtime_workbench_plan
+from permission.authorization.workbench_plan import (
+    ResolvedSkillMount, read_shared_workbench_records, resolve_runtime_workbench_plan,
+)
+from tools.skill.versions import capture_cached_skill_files
 
 
 async def _io(name, fn, *args, **kwargs):
@@ -185,6 +189,13 @@ class ConversationSnapshot:
     knowledge: ResolvedKnowledgeScope | None
     workbench: WorkbenchSessionConfig | None
     previous_workbench_version: int
+    workbench_skills: tuple[ResolvedSkillMount, ...] = ()
+
+
+class _LocalPreparedConversationIngress(PreparedConversationIngress):
+    """Carry the captured Skill files only within the owning Runtime process."""
+
+    _workbench_skills: tuple[ResolvedSkillMount, ...] = PrivateAttr(default=())
 
 
 def _validate_explicit_preferences(preferences, tenant_id, *, agent=None):
@@ -262,7 +273,7 @@ def _compile_turn(payload, request, reference, actor, *, conversation, boundary,
             request.workbench.model_dump(mode="json") if request.workbench is not None else None,
             current, credential_scope,
         ))
-        workbench, plan = resolve_runtime_workbench_plan(supplied, actor)
+        workbench, plan = resolve_runtime_workbench_plan(supplied, actor, capture_files=capture_cached_skill_files)
         workbench_changed = workbench.model_dump(mode="json") != open_workbench_config(current, credential_scope)
         root = plan.root.identity
         policy = plan.root.published_snapshot
@@ -313,7 +324,7 @@ def _compile_turn(payload, request, reference, actor, *, conversation, boundary,
         resolved_input = resolved_input.model_copy(update={"user_query": user_query})
     options = {
         "model_id": model_id, "tool_params": request.tool_params, "model_parameter_preferences": preferences,
-        "language": payload.language, "knowledge": knowledge,
+        "language": payload.language, "knowledge": knowledge, "local_skill_versions": True,
         "interactive": InteractiveAgentOptions(
             enable_planning=bool(request.enable_plan), enable_automation_proposal=request.enable_automation_tool and bool(query),
             requested_output_tokens=request.requested_output_tokens, context_policy=request.context_policy,
@@ -347,7 +358,10 @@ def _compile_turn(payload, request, reference, actor, *, conversation, boundary,
         headers = prepare_bound_mcp_header_metadata(request.metadata, snapshot.resource, tenant)
         if headers is not None:
             snapshot = snapshot.model_copy(update={"mcp_header_metadata": headers})
-    return ConversationSnapshot(snapshot, knowledge[0] if knowledge else None, workbench, old_workbench_version)
+    return ConversationSnapshot(
+        snapshot, knowledge[0] if knowledge else None, workbench, old_workbench_version,
+        workbench_skills=plan.root_skills if plan is not None else (),
+    )
 
 
 async def _stage_claimed(payload, request, actor, *, northbound=False, first_job=None):
@@ -431,11 +445,13 @@ async def _stage_claimed(payload, request, actor, *, northbound=False, first_job
             **({"saved_user": saved_user, "retry_user": first_job is None} if saved_user is not None else {}),
             **({"first_lease": first_job.lease, "first_opening_events": opening_events} if first_job is not None else {}),
         )
-        return PreparedConversationIngress(
+        staged = _LocalPreparedConversationIngress(
             snapshot=snapshot, created=created, opening_events=opening_events, workbench_version=snapshot.workbench_config_version,
             source_user_message_id=saved_user.message_id if saved_user else None,
             source_user_message_index=saved_user.message_index if saved_user else None,
         )
+        staged._workbench_skills = prepared.workbench_skills
+        return staged
     except Exception as exc:
         if first_job is None:
             await _io(

@@ -1,0 +1,31 @@
+schema_version: '1.0'
+change:
+  change_id: CHAT-SKILL-FIRST-USE-20261224
+  change_type: requirement
+  requirement_id: CHAT-SKILL-FIRST-USE-20261224
+  title: Defer public conversation Skill file staging to tool invocation
+  description: Reuse verified file versions and supply authorized Skill descriptions to both cores before tool use.
+  affected_features:
+    existing: []
+    added: []
+    modified: [WB-CONTROLS]
+    retired: []
+  affected_cases:
+    existing: []
+    added: []
+    modified: [WB-CONTROLS-D3-001]
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    behaviors:
+    - Unchanged Skill files reuse a bounded immutable capture and edited files establish a fresh version.
+    - Jiuwen builds its Skill prompt from authorized catalog metadata without reading the directory.
+    - SDK Skill tool construction does not stage files and invoking a tool validates its selected Skill.
+    reason: Unit tests isolate caching and SDK behavior. The existing D3 proves both chat entrypoints across catalog checks and the real SDK.
+    test_selectors:
+    - test/backend/runtime/test_skill_file_versions.py::test_unchanged_source_reuses_immutable_capture
+    - test/backend/runtime/test_skill_file_versions.py::test_capture_rejects_a_bundle_changed_during_read
+    - test/backend/runtime/test_conversation_ingress.py::test_admission_preserves_local_skill_files_without_serializing_them
+    - test/sdk/core/agents/test_jiuwen_native_files.py::test_native_skill_prompt_uses_authorized_catalog_without_discovery
+    - test/sdk/core/tools/test_run_skill_script_tool.py::TestExecute::test_script_checks_pinned_files_before_execution
+  notes: See the runtime-agent-startup-optimization SPEC. The existing D3 fixture owns its relational catalog and temporary files.

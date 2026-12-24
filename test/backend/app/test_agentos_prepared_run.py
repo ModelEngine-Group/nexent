@@ -5,7 +5,7 @@ import asyncio
 import json
 from concurrent.futures import Future
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import AsyncMock, Mock, sentinel
 
 import pytest
 from runtime.agentos.stop_monitor import PreparedRunStops
@@ -144,6 +144,37 @@ async def worker_start(mocker):
         yield started
     finally:
         await manager.shutdown(timeout=2)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("succeeds", [True, False])
+async def test_run_releases_workbench_capture_after_materialization(monkeypatch, payload, runtime, succeeds):
+    slot = prepared_run._AdmissionSlot("token", workbench_skills=(sentinel.skill_capture,))
+    identity = SimpleNamespace(conversation_id=payload.conversation_id, run_id=payload.run_id)
+    journal = Mock()
+
+    async def load(snapshot, actor, materialize, **_options):
+        assert snapshot is payload and actor == ACTOR
+        assert materialize.func is prepared_run.prepare_run_snapshot
+        assert materialize.keywords == {"workbench_skills": (sentinel.skill_capture,)}
+        if not succeeds:
+            raise HTTPException(409, detail={"code": "AGENTOS_SKILL_REVISION_MISMATCH"})
+        return runtime.info
+
+    async def run(info, _payload, _actor, _identity, _journal, admitted_slot, _metadata):
+        assert info is runtime.info and admitted_slot is slot
+        assert admitted_slot.workbench_skills == ()
+        return "completed"
+
+    monkeypatch.setattr(prepared_run, "load_prepared_run", load)
+    monkeypatch.setattr(prepared_run, "_run_loaded_snapshot", run)
+    monkeypatch.setattr(prepared_run, "record_preparation_failure", AsyncMock())
+    if succeeds:
+        assert await prepared_run._run_snapshot(payload, ACTOR, identity, journal, slot) == "completed"
+    else:
+        with pytest.raises(HTTPException, match="AGENTOS_SKILL_REVISION_MISMATCH"):
+            await prepared_run._run_snapshot(payload, ACTOR, identity, journal, slot)
+    assert slot.workbench_skills == ()
 
 
 @pytest.mark.asyncio
