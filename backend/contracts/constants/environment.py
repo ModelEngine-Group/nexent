@@ -1,21 +1,8 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 import os
 from pathlib import Path
-
 from dotenv import load_dotenv
-
-from ..system.configuration import (
-    _build_otlp_headers,
-    _require_choice,
-    _require_positive,
-    _resolve_app_version,
-    parse_agent_core,
-    parse_port,
-    parse_positive_float,
-    parse_positive_int,
-    parse_similarity_threshold,
-    validate_deployment_version,
-)
+from ..system.configuration import _build_otlp_headers, _require_choice, _require_positive, _resolve_app_version, parse_agent_core, parse_port, parse_positive_float, parse_positive_int, parse_similarity_threshold, validate_deployment_version
 
 # Environment initialization
 # Repository-root callers import this module through the backend namespace.
@@ -454,9 +441,7 @@ _TRAJECTORY_READ_DEFAULT = 'true' if _LOCAL_FILE_TELEMETRY or LOCAL_FILE_MONITOR
 TRAJECTORY_READ_ENABLED = os.getenv('TRAJECTORY_READ_ENABLED', _TRAJECTORY_READ_DEFAULT).lower() == 'true'
 TRAJECTORY_QUERY_MAX_BYTES = parse_positive_int(os.getenv('TRAJECTORY_QUERY_MAX_BYTES'), 'TRAJECTORY_QUERY_MAX_BYTES', 268435456)
 TRAJECTORY_QUERY_MAX_CANDIDATES = parse_positive_int(os.getenv('TRAJECTORY_QUERY_MAX_CANDIDATES'), 'TRAJECTORY_QUERY_MAX_CANDIDATES', 10000)
-TRAJECTORY_TTFT_BACKFILL_BATCH = parse_positive_int(
-    os.getenv('TRAJECTORY_TTFT_BACKFILL_BATCH'), 'TRAJECTORY_TTFT_BACKFILL_BATCH', 1000
-)
+TRAJECTORY_TTFT_BACKFILL_BATCH = parse_positive_int(os.getenv('TRAJECTORY_TTFT_BACKFILL_BATCH'), 'TRAJECTORY_TTFT_BACKFILL_BATCH', 1000)
 TRAJECTORY_SUMMARY_MAX_BYTES = parse_positive_int(os.getenv('TRAJECTORY_SUMMARY_MAX_BYTES'), 'TRAJECTORY_SUMMARY_MAX_BYTES', 1024**3)
 # ZIP exchange budgets shared by temporary and saved trajectory imports.
 TRAJECTORY_EXCHANGE_MAX_ZIP_BYTES = parse_positive_int(os.getenv('TRAJECTORY_EXCHANGE_MAX_ZIP_BYTES'), 'TRAJECTORY_EXCHANGE_MAX_ZIP_BYTES', 33554432)
