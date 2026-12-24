@@ -520,6 +520,7 @@ def test_subsequent_business_checks_use_refreshed_snapshot():
             "mmr_final_top_k": 5,
             "mmr_duplicate_threshold": 0.92,
             "memory_token_budget": 2000,
+            "mmr_selected_ids": ["1", "2", "3", "4", "5"],
         }
         initial_config = _worker_request(workers["config"], "business")["values"]
         assert initial_config["mcp_request_timeout_seconds"] == 10
@@ -529,6 +530,15 @@ def test_subsequent_business_checks_use_refreshed_snapshot():
         assert initial_config["recency_half_life_days"] == 14
         assert initial_config["hide_home_page"] is True
         assert initial_config["tag_document_projection_enabled"] is True
+        assert initial_config["tag_projection_retry_attempted"] == 1
+        assert 119.5 <= initial_config["dreaming_lease_deadline_seconds"] <= 120.5
+        assert initial_config["dreaming_lane_workers"] >= initial_config["dreaming_max_concurrency"]
+        assert (
+            initial_config["dreaming_model_io_capacity"]
+            >= 3 * initial_config["dreaming_max_concurrency"]
+        )
+        assert initial_config["mmr_candidate_top_k"] == 10
+        assert initial_config["mmr_selected_ids"] == ["1", "2", "3", "4", "5"]
         assert initial_config["a2a_timeout_seconds"] == 900
 
         _save_values(
@@ -577,16 +587,24 @@ def test_subsequent_business_checks_use_refreshed_snapshot():
         assert config["dreaming_poll_interval_seconds"] == 7.0
         assert config["dreaming_lease_seconds"] == 90.0
         assert config["dreaming_max_concurrency"] == 3
+        assert 89.5 <= config["dreaming_lease_deadline_seconds"] <= 90.5
+        assert config["dreaming_lane_workers"] >= config["dreaming_max_concurrency"]
+        assert (
+            config["dreaming_model_io_capacity"]
+            >= 3 * config["dreaming_max_concurrency"]
+        )
         assert config["automation_default_timeout_seconds"] == 123
         assert config["automation_min_interval_seconds"] == 9
         assert config["recency_half_life_days"] == 21
         assert config["hide_home_page"] is False
         assert config["tag_document_projection_enabled"] is False
+        assert config["tag_projection_retry_attempted"] == 0
         assert config["mmr_lambda"] == 0.2
         assert config["mmr_candidate_top_k"] == 12
         assert config["mmr_final_top_k"] == 6
         assert config["mmr_duplicate_threshold"] == 0.8
         assert config["memory_token_budget"] == 4096
+        assert config["mmr_selected_ids"] == ["1", "11", "12", "2", "3", "4"]
         assert config["a2a_timeout_seconds"] == 1234
 
         northbound = _worker_request(workers["northbound"], "business")["values"]
@@ -605,6 +623,7 @@ def test_subsequent_business_checks_use_refreshed_snapshot():
             "mmr_final_top_k": 6,
             "mmr_duplicate_threshold": 0.8,
             "memory_token_budget": 4096,
+            "mmr_selected_ids": ["1", "11", "12", "2", "3", "4"],
         }
         assert initial_run == {
             "parallel_timeout_seconds": 120,
@@ -616,6 +635,7 @@ def test_subsequent_business_checks_use_refreshed_snapshot():
             "mmr_final_top_k": 5,
             "mmr_duplicate_threshold": 0.92,
             "memory_token_budget": 2000,
+            "mmr_selected_ids": ["1", "2", "3", "4", "5"],
         }
 
 
@@ -623,7 +643,6 @@ def test_subsequent_business_checks_use_refreshed_snapshot():
 @pytest.mark.stage("D3")
 @pytest.mark.asyncio
 async def test_database_lock_timeout_preserves_snapshot_and_recovers(monkeypatch):
-    from infrastructure.system_configuration import database as database_module
     from infrastructure.system_configuration.database import ConfigurationDatabase
     from infrastructure.system_configuration.runtime import SystemConfigurationRuntime
 
@@ -635,7 +654,8 @@ async def test_database_lock_timeout_preserves_snapshot_and_recovers(monkeypatch
         "POSTGRES_DB": parameters["dbname"],
         "NEXENT_POSTGRES_PASSWORD": parameters.get("password"),
     }.items():
-        monkeypatch.setattr(database_module, name, value)
+        if value is not None:
+            monkeypatch.setenv(name, str(value))
 
     database = ConfigurationDatabase()
     repository = SystemConfigurationRepository()

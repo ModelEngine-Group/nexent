@@ -5,6 +5,7 @@ import asyncio
 import json
 import os
 import sys
+import time
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -106,6 +107,12 @@ def _dreaming_probe():
     from management.services.memory.dreaming.service import MemoryDreamingService
 
     service = MemoryDreamingService()
+    captured = {}
+
+    def read_cutoff(tenant_id, user_id, deadline=None):
+        captured["deadline"] = deadline
+        return dreaming._utcnow()
+
     decision = SimpleNamespace(
         promote=False,
         candidate=SimpleNamespace(memory_id=1, noise=False),
@@ -137,7 +144,7 @@ def _dreaming_probe():
         patch.object(
             dreaming.memory_dreaming_db,
             "read_evidence_cutoff",
-            return_value=dreaming._utcnow(),
+            read_cutoff,
         ),
         patch.object(
             dreaming.memory_dreaming_db,
@@ -159,6 +166,7 @@ def _dreaming_probe():
             ],
         ),
     ):
+        started = time.monotonic()
         service.run(
             tenant_id="tenant-1",
             user_id="user-1",
@@ -166,7 +174,46 @@ def _dreaming_probe():
             run_id=1,
         )
 
-    return select.call_args.kwargs["recency_half_life_days"]
+    return (
+        select.call_args.kwargs["recency_half_life_days"],
+        captured["deadline"] - started,
+    )
+
+
+def _mmr_probe(pipeline):
+    from nexent.memory.models import MemoryLayer, PipelineMemoryRecord, RetrievalSource
+
+    common = "alpha beta gamma delta epsilon zeta"
+    records = []
+    for index in range(10):
+        score = 1.0 - index * 0.01
+        records.append(
+            PipelineMemoryRecord(
+                record_id=str(index + 1),
+                content=f"{common} unique{index}",
+                score=score,
+                fused_score=score,
+                source=RetrievalSource.AGENT_SHORT_TERM,
+                is_external=False,
+                tenant_id="tenant-1",
+                layer=MemoryLayer.AGENT,
+            )
+        )
+    for index in range(10):
+        score = 0.2 - index * 0.01
+        records.append(
+            PipelineMemoryRecord(
+                record_id=str(index + 11),
+                content=f"disjoint{index} separate{index} token{index}",
+                score=score,
+                fused_score=score,
+                source=RetrievalSource.AGENT_SHORT_TERM,
+                is_external=False,
+                tenant_id="tenant-1",
+                layer=MemoryLayer.AGENT,
+            )
+        )
+    return [record.record_id for record in pipeline._mmr.dedupe(records)]
 
 
 def _visibility_probe():
@@ -229,6 +276,7 @@ async def _mcp_timeout_probe():
 
 
 async def _tag_projection_probe():
+    from management.services.knowledge_base import tag_projection as projection
     from management.services.tag.library import TagManagementService
     from management.services.tag.resources import AuthenticatedCaller
 
@@ -277,7 +325,33 @@ async def _tag_projection_probe():
             provider="local",
             knowledge_base_id="kb-1",
         )
-    return captured["enabled"]
+
+    retry_attempts = []
+
+    def fake_retry_project(*args, **kwargs):
+        retry_attempts.append(kwargs.get("enabled"))
+        return {"status": "synced", "version": 1, "tag_count": 0}
+
+    with (
+        patch.object(
+            projection.document_tag_projection_db,
+            "list_due_projection_states",
+            return_value=[
+                {
+                    "tenant_id": "tenant-1",
+                    "provider": "local",
+                    "knowledge_base_id": "kb-1",
+                    "provider_document_id": "doc-1",
+                }
+            ],
+        ),
+        patch(
+            "management.services.knowledge_base.tag_projection.project_document_assignments",
+            fake_retry_project,
+        ),
+    ):
+        TagManagementService.retry_pending_document_projections("tenant-1", 10)
+    return captured["enabled"], len(retry_attempts)
 
 
 async def _config_probe():
@@ -304,15 +378,25 @@ async def _config_probe():
     pipeline = probes["memory"].pipeline
     automation = probes["automation"]._scheduler.config
     dreaming = probes["dreaming"]._scheduler.config
+    from management.thread_management import config_thread_manager
+
+    lanes = {lane.name: lane for lane in config_thread_manager.snapshot().lanes}
     (
         automation_default_timeout_seconds,
         automation_min_interval_seconds,
     ) = _automation_management_probe()
-    recency_half_life_days = _dreaming_probe()
+    (
+        recency_half_life_days,
+        dreaming_lease_deadline_seconds,
+    ) = _dreaming_probe()
     (
         mcp_request_timeout_seconds,
         mcp_tool_timeout_seconds,
     ) = await _mcp_timeout_probe()
+    (
+        tag_document_projection_enabled,
+        tag_projection_retry_attempted,
+    ) = await _tag_projection_probe()
     return {
         "tenant_limit": tenant_limit,
         "limit_mb": upload.get("limit_mb"),
@@ -327,16 +411,21 @@ async def _config_probe():
         "dreaming_poll_interval_seconds": dreaming.poll_interval_seconds,
         "dreaming_lease_seconds": dreaming.lease_seconds,
         "dreaming_max_concurrency": dreaming.max_concurrency,
+        "dreaming_lease_deadline_seconds": dreaming_lease_deadline_seconds,
+        "dreaming_lane_workers": lanes["dreaming"].max_workers,
+        "dreaming_model_io_capacity": lanes["dreaming-model-io"].capacity,
         "automation_default_timeout_seconds": automation_default_timeout_seconds,
         "automation_min_interval_seconds": automation_min_interval_seconds,
         "recency_half_life_days": recency_half_life_days,
         "hide_home_page": _visibility_probe(),
-        "tag_document_projection_enabled": await _tag_projection_probe(),
+        "tag_document_projection_enabled": tag_document_projection_enabled,
+        "tag_projection_retry_attempted": tag_projection_retry_attempted,
         "mmr_lambda": pipeline._mmr.mmr_lambda,
         "mmr_candidate_top_k": pipeline._mmr.mmr_candidate_top_k,
         "mmr_final_top_k": pipeline._mmr.mmr_final_k,
         "mmr_duplicate_threshold": pipeline._mmr.mmr_duplicate_threshold,
         "memory_token_budget": pipeline._budget.token_budget,
+        "mmr_selected_ids": _mmr_probe(pipeline),
         "a2a_timeout_seconds": A2AHttpClient().timeout.total,
     }
 
@@ -423,6 +512,7 @@ async def _runtime_probe():
         "mmr_final_top_k": pipeline._mmr.mmr_final_k,
         "mmr_duplicate_threshold": pipeline._mmr.mmr_duplicate_threshold,
         "memory_token_budget": pipeline._budget.token_budget,
+        "mmr_selected_ids": _mmr_probe(pipeline),
     }
 
 

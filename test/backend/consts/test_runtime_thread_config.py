@@ -78,6 +78,22 @@ def test_ut_be_tlm_034_platform_defaults_match_deployment_example():
     assert "RUNTIME_AGENT_THREAD_MAX_WORKERS=200" in example
 
 
+def test_dreaming_lanes_cover_catalog_concurrency_maximum():
+    """Dreaming lanes must accept every concurrency value the catalog allows."""
+    from contracts.system.settings_catalog import DEFAULT_CATALOG
+    from management.thread_management import config_thread_manager
+
+    maximum = int(
+        DEFAULT_CATALOG.definition("DREAMING_SCHEDULER_MAX_CONCURRENCY").maximum
+    )
+    lanes = {lane.name: lane for lane in config_thread_manager.snapshot().lanes}
+
+    assert lanes["dreaming"].max_workers >= maximum
+    assert lanes["dreaming"].max_queue_size == 0
+    assert lanes["dreaming-model-io"].max_workers == 3
+    assert lanes["dreaming-model-io"].capacity >= 3 * maximum
+
+
 @pytest.mark.parametrize(
     ("value", "expected"),
     [("startup", "startup"), ("fixed_replicas", "fixed_replicas"), ("maintenance", "fixed_replicas")],
