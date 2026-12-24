@@ -107,12 +107,13 @@ def test_page_statistics_is_authenticated_and_validates_the_exact_batch(public, 
 def test_accepted_base_deletion_returns_202_and_status_is_read_only(public, mocker):
     from nexent.storage.errors import NotFound
 
-    mocker.patch.object(module, 'require_knowledge_base_edit_permission')
+    authorize = mocker.patch.object(module, 'require_knowledge_base_delete_permission')
     remove = mocker.patch.object(module.ElasticSearchService, 'delete_knowledge_base',
                                  return_value={'status': 'pending', 'knowledge_id': 7, 'phase': 'files'})
     read = mocker.patch.object(module.ElasticSearchService, 'knowledge_base_deletion_status',
                               side_effect=[{'status': 'pending', 'phase': 'files'}, {'status': 'success'}, NotFound()])
     submitted = public.client.delete('/indices/kb')
+    authorize.assert_called_once_with('kb', 'reader', 'tenant-a')
     assert submitted.status_code == 202 and submitted.json()['knowledge_id'] == 7
     remove.assert_awaited_once_with('kb', requested_by='reader', tenant_id='tenant-a', defer=True)
     path = '/indices/kb/deletion?knowledge_id=7'

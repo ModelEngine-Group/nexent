@@ -753,8 +753,11 @@ def test_update_knowledge_record_partial_update(monkeypatch, mock_session):
 @pytest.mark.parametrize("previous", ["READ_ONLY", "PRIVATE"])
 def test_update_knowledge_record_revokes_group_grants_only_when_made_private(monkeypatch, mock_session, previous):
     session, query = mock_session
-    record = MockKnowledgeRecord(ingroup_permission=previous)
-    query.filter.return_value.first.return_value = record
+    from management.db.knowledge_base import repository
+
+    record = MockKnowledgeRecord(ingroup_permission=previous, group_ids="1" if previous == "READ_ONLY" else "")
+    query.filter.return_value.with_for_update.return_value.first.return_value = record
+    monkeypatch.setattr(repository, "text", lambda sql: sql)
     mock_ctx = MagicMock()
     mock_ctx.__enter__.return_value = session
     monkeypatch.setattr("management.db.knowledge_base.repository.get_db_session", lambda: mock_ctx)
@@ -764,12 +767,18 @@ def test_update_knowledge_record_revokes_group_grants_only_when_made_private(mon
     })
     assert record.ingroup_permission == "PRIVATE" and record.group_ids == ""
     if previous == "READ_ONLY":
+        repository.grant_storage.replace.assert_called_once_with(
+            session, tenant_id=record.tenant_id, resource_type=repository.ResourceType.KB,
+            resource_id=record.index_name, actor_id="editor", scope=repository.GrantScope.GROUPS, items=[],
+        )
         statement, params = session.execute.call_args.args
         assert "scope = 'groups' AND delete_flag = 'N'" in str(statement)
         assert params == {"tenant_id": record.tenant_id, "resource_id": record.index_name, "actor_id": "editor"}
     else:
         session.execute.assert_not_called()
-    session.commit.assert_called_once()
+        repository.grant_storage.replace.assert_not_called()
+    session.flush.assert_called_once()
+    session.commit.assert_not_called()
 
 
 def test_update_knowledge_record_not_found(monkeypatch, mock_session):

@@ -9,6 +9,7 @@ from fastapi import FastAPI
 from http import HTTPStatus
 
 from contracts.errors.exceptions import ModelProviderError, TokenExpiredError
+from permission.authorization.models import CurrentUser
 
 # Add project root to sys.path so that the top-level `backend` package is importable
 PROJECT_ROOT = os.path.join(os.path.dirname(__file__), "../../..")
@@ -54,7 +55,6 @@ def client(mocker):
     # Import after mocking (only backend path is required by app imports)
     from management.api.model.management import router
     from permission.authentication.session import authenticate
-    from permission.authorization.models import CurrentUser
 
     # Grant all model permissions so existing business-logic tests pass
     # without touching the RBAC database; RBAC behavior is covered by
@@ -721,7 +721,7 @@ async def test_get_model_list_success(client, auth_header, user_credentials, moc
     assert data["data"][1]["model_name"] == "openai/clip"
     assert data["data"][1]["connect_status"] == "not_detected"
     assert "api_key" not in data["data"][0]
-    mock_list.assert_called_once_with(user_credentials[1])
+    mock_list.assert_called_once_with(user_credentials[1], user=CurrentUser(*user_credentials, role="SU"))
 
 
 # Tests for /model/llm_list endpoint
@@ -760,7 +760,7 @@ async def test_get_llm_model_list_success(client, auth_header, user_credentials,
     assert data["data"][0]["connect_status"] == "operational"
     assert data["data"][1]["connect_status"] == "not_detected"
     assert "api_key" not in data["data"][0]
-    mock_list.assert_called_once_with(user_credentials[1])
+    mock_list.assert_called_once_with(user_credentials[1], user=CurrentUser(*user_credentials, role="SU"))
 
 
 @pytest.mark.asyncio
@@ -797,7 +797,7 @@ async def test_get_llm_model_list_empty(client, auth_header, user_credentials, m
     data = response.json()
     assert "Successfully retrieved LLM list" in data["message"]
     assert len(data["data"]) == 0
-    mock_list.assert_called_once_with(user_credentials[1])
+    mock_list.assert_called_once_with(user_credentials[1], user=CurrentUser(*user_credentials, role="SU"))
 
 
 # Tests for /model/healthcheck endpoint
@@ -2046,7 +2046,6 @@ def test_model_endpoints_return_401_on_token_expired(client, auth_header, mocker
         response = getattr(client, method)(url, headers=auth_header, **kwargs)
     finally:
         # Restore the default override for other tests using this client.
-        from permission.authorization.models import CurrentUser
         client.app.dependency_overrides[authenticate] = lambda: CurrentUser(
             user_id="test_user", tenant_id="test_tenant", role="SU")
 

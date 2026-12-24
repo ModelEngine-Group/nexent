@@ -23,7 +23,10 @@ def resources(monkeypatch):
             action = GrantAction.EDIT if row["ingroup_permission"] == "EDIT" else GrantAction.VIEW
             row["knowledge_grants"] = (
                 [GrantRecord(GrantScope.GROUPS, action, 10)]
-                if row["tenant_id"] == "tenant-a" and row["index_name"] == "kb-one" else []
+                if row["tenant_id"] == "tenant-a"
+                and row["index_name"] == "kb-one"
+                and row["ingroup_permission"] in ("EDIT", "READ_ONLY")
+                else []
             )
         return rows
 

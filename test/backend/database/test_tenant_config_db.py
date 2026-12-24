@@ -691,20 +691,24 @@ def test_create_tenant_with_default_group_rejects_platform_tenant_limit(monkeypa
     session.add.assert_not_called()
 
 
-def test_create_tenant_assigns_default_group_root_path(monkeypatch, mock_session):
+def test_create_tenant_creates_default_group_without_parent(monkeypatch, mock_session):
     from management.db.configuration import tenant as module
 
     session, _ = mock_session
     context = MagicMock()
     context.__enter__.return_value = session
-    group = MagicMock(group_id=41)
+    add_group = MagicMock(return_value=41)
     monkeypatch.setattr(module, "get_db_session", lambda: context)
     monkeypatch.setattr(module, "_count_real_tenants", lambda _: 0)
     monkeypatch.setattr(module, "get_config_snapshot", lambda: {"MAX_TENANT_COUNT": 2})
-    monkeypatch.setattr(module, "TenantGroupInfo", lambda **_: group)
+    monkeypatch.setattr(module, "add_group", add_group)
 
     assert create_tenant_with_default_group("tenant-a", "Tenant A", "admin") == 41
-    assert group.group_path == "/41/"
+    add_group.assert_called_once_with(
+        tenant_id="tenant-a", group_name="Default Group",
+        group_description="Default group created automatically for new tenant",
+        created_by="admin", db_session=session,
+    )
 
 
 @pytest.mark.parametrize("already_saved", [False, True])

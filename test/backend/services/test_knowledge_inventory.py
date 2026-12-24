@@ -67,6 +67,10 @@ async def invoke(s, **kwargs):
     (['ASSET_OWNER'],{'kb-1':'CREATOR','kb-3':'EDIT'}), (['OPS'],{})])
 async def test_role_union_creator_group_private_and_datamate_rules(listing, roles, expected):
     s=listing; s.s.roles[:]=roles
+    s.s.mocker.patch(
+        "permission.authorization.dac.get_role_permissions",
+        return_value=set() if roles == ["OPS"] else {"kb:read", "kb:update"},
+    )
     result=await invoke(s)
     assert result=={'indices':list(expected),'count':len(expected),'index_permissions':expected}
     assert all(not c.args[0].include_statistics for c in s.client.describe_knowledge_collections.call_args_list)
@@ -79,12 +83,13 @@ async def test_stats_preserve_full_contract_and_read_model_from_postgres_without
         conn.execute(knowledge.update().where(knowledge.c.knowledge_id == 1).values(knowledge_describe="Saved summary"))
     result=await invoke(s,include_stats=True)
     info=result['indices_info'][0]
-    assert set(info)=={'knowledge_id','tags','name','display_name','permission','group_ids','knowledge_sources',
+    assert set(info)=={'knowledge_id','tags','name','display_name','permission','group_ids','grant_scope','knowledge_sources',
         'ingroup_permission','is_multimodal','tenant_id','embedding_model_name','embedding_model_id','update_time',
         'summary_frequency','last_summary_time','preserve_source_file','stats','description'}
     assert info['description'] == "Saved summary"
     assert info['name']=='kb-1' and info['display_name']=='Name 1' and info['permission']=='CREATOR'
-    assert info['tags']==['Second','First'] and info['group_ids']==[9]
+    assert info['tags']==['Second','First'] and info['group_ids']==[]
+    assert info['grant_scope']=='groups'
     assert info['embedding_model_name']=='Displayed' and info['is_multimodal'] and info['preserve_source_file'] is False
     assert info['stats']=={'base_info':{'doc_count':2,'chunk_count':4,'store_size':'1.00 KB','process_source':'Clean',
         'embedding_model':'Displayed','embedding_dim':1024,'creation_date':100,'update_date':100},
@@ -177,7 +182,7 @@ async def test_optional_stat_error_is_visible_and_keeps_non_stat_fields(listing)
     s.client.describe_knowledge_collections.side_effect=fail_stats
     result=await invoke(s,include_stats=True)
     assert result['indices_info'][0]['stats']=={'error':'unavailable'}
-    assert result['indices_info'][0]['embedding_model_name']=='Displayed' and result['indices_info'][0]['group_ids']==[9]
+    assert result['indices_info'][0]['embedding_model_name']=='Displayed' and result['indices_info'][0]['group_ids']==[]
 
 
 @pytest.mark.asyncio
@@ -235,15 +240,32 @@ async def test_shared_rows_are_read_only_and_keep_actual_actor(listing):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize('group_ids',[None,''])
-async def test_both_empty_groups_preserve_read_only_access_and_default_display(listing,group_ids):
+@pytest.mark.parametrize("public", [False, True])
+async def test_empty_groups_only_grant_access_with_explicit_tenant_scope(listing, group_ids, public):
     from management.services.knowledge_base import inventory_records
+    from permission.authorization.grants import GrantAction, GrantRecord, GrantScope
+
     s=listing
+    if public:
+        def attach_public_grant(rows):
+            for row in rows:
+                row["knowledge_grants"] = (
+                    [GrantRecord(GrantScope.ALL, GrantAction.VIEW)] if row["knowledge_id"] == 3 else []
+                )
+            return rows
+
+        s.s.mocker.patch.object(inventory_records, "attach_knowledge_grants", side_effect=attach_public_grant)
     s.s.mocker.patch.object(inventory_records,'metadata_identity',return_value=({'tenant_id':'tenant-a'},('DEV',),[]))
     with s.s.engine.begin() as conn:
         conn.execute(knowledge.update().where(knowledge.c.knowledge_id==3).values(group_ids=group_ids))
     result=await invoke(s,include_stats=True)
-    row=next(item for item in result['indices_info'] if item['name']=='kb-3')
-    assert row['permission']=='READ_ONLY' and row['group_ids']==[9]
+    rows = [item for item in result['indices_info'] if item['name'] == 'kb-3']
+    if public:
+        row, = rows
+        assert row['permission'] == 'READ_ONLY'
+        assert row['group_ids'] == [] and row['grant_scope'] == 'all'
+    else:
+        assert rows == []
 
 
 @pytest.mark.asyncio
