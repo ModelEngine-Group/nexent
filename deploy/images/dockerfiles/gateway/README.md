@@ -1,8 +1,8 @@
 # Independent Gateway deployment
 
-The default Compose and Helm service `nexent-northbound:5013` now runs `nexent/nexent-gateway`. Gateway handles external session/API-key authentication, authoritative identity lookup, signed downstream identity, fixed HTTP/SSE routing and WebSocket relay. Management owns Northbound/A2A business, recovery and resource authorization. Runtime owns execution. Management and Runtime still use the shared `nexent/nexent` backend image.
+The default Compose and Helm service `nexent-gateway:5013` runs `nexent/nexent-gateway`. Gateway handles external session/API-key authentication, authoritative identity lookup, signed downstream identity, fixed HTTP/SSE routing and WebSocket relay. Management owns Northbound/A2A business, recovery and resource authorization. Runtime owns execution. Management, Runtime and Ops use separate images.
 
-The standalone image listens on 5016. Default deployments override its command and healthcheck/probes to 5013. Gateway inherits the Python base image's default runtime user (root) unless the deployment overrides it. Helm still disables privilege escalation and drops all Linux capabilities. The image contains no Management/Runtime source, Nexent SDK or ORM. It needs no SQL files, storage mounts or Docker socket. Health endpoints report local process readiness; upstream availability needs separate acceptance checks.
+Gateway listens on 5013. Ops defaults to 5016. Gateway inherits the Python base image's default runtime user (root) unless the deployment overrides it. Helm still disables privilege escalation and drops all Linux capabilities. The image contains no Management/Runtime source, Nexent SDK or ORM. Compose mounts the shared log directory. Gateway needs no SQL files or Docker socket. Health endpoints report local process readiness; upstream availability needs separate acceptance checks.
 
 ## 1. Build matching revisions
 
@@ -11,7 +11,7 @@ Run from the repository root using Bash on Linux, WSL or Git Bash. Docker Engine
 ```sh
 release_tag="$(cat VERSION)-gateway.$(git rev-parse --short HEAD)"
 bash deploy/images/build.sh --images gateway --version "$release_tag" --load
-bash deploy/images/build.sh --images main,web,mcp,data-process --version "$release_tag" --load
+bash deploy/images/build.sh --images management,runtime,ops,web,mcp --version "$release_tag" --load
 ```
 
 Rebuild the backend from this revision because it contains the Management migration and downstream signature checks. Keep the same release tag across artifacts and record their digests before deployment. Use `--dry-run` to inspect selection. For a Python index mirror use `--registry mainland` or build Gateway directly.
@@ -28,7 +28,7 @@ Offline selection includes Gateway.
 
 ```sh
 bash deploy/offline/build_offline_package.sh --defaults --target docker \
-  --version "$release_tag" --components infrastructure,application,data-process \
+  --version "$release_tag" --components infrastructure,application \
   --include-sandbox false --dry-run
 ```
 
@@ -41,59 +41,33 @@ For a new installation, complete `deploy/env/.env` from `.env.example`, includin
 - Set the same nonempty `JWT_SECRET` on Gateway, Management and Runtime. Set `JWT_ISSUER` consistently, defaulting to `nexent`.
 - Optionally set the same `GATEWAY_SIGNING_SECRET` on all three services. Otherwise they derive a domain-separated key from `JWT_SECRET`. Rotate keys together.
 - Keep `GATEWAY_AUTH_ENABLED=true`. Set `DEPLOYMENT_VERSION=full` for authenticated deployment. `speed` intentionally uses the existing speed identity behavior.
-- Gateway targets `http://nexent-config:5010` and `http://nexent-runtime:5014`. Northbound also targets Management. Never point an upstream at Gateway itself.
-- Web HTTP, Runtime HTTP and WS targets use `nexent-northbound:5013`. Data Process business API uses `http://nexent-northbound:5013/api`. Management-to-Runtime execution retains its private scoped service credential.
+- In Compose, Gateway targets `nexent-management:5010`, `nexent-runtime:5014` and `nexent-ops:${OPS_PORT:-5016}`. Northbound also targets Management.
+- Web sends API and WebSocket traffic to `nexent-gateway:5013`. Management-to-Runtime execution retains its private scoped service credential.
 
 Restrict Management/Runtime and infrastructure ports to the trusted service network. Development Compose publishes diagnostic ports; configure host/network ingress before public deployment. TLS termination must support streaming and WebSocket upgrade, preserve external Host for callbacks, and disable SSE response buffering. Keep service clocks synchronized for short-lived signatures.
 
 ## 3. Compose cutover
 
-Use the existing deployment initializer for a fresh host to create directories, infrastructure credentials, skills and other required assets. These commands show application cutover after those prerequisites are ready.
+Use `deploy/docker/deploy.sh` for installation and upgrades. It prepares the
+environment, selects images and runs migrations. Both `docker-compose.yml` and
+`docker-compose.prod.yml` include Gateway and Ops on the application network.
+
+To inspect or recreate only Gateway after deployment, select the same Compose
+file used by the installer. The example uses the production configuration.
+Confirm Runtime, Management and Ops are ready before resuming traffic.
 
 ```sh
-cat > deploy/env/gateway-release.env <<EOF
-NEXENT_GATEWAY_IMAGE=nexent/nexent-gateway:$release_tag
-NEXENT_IMAGE=nexent/nexent:$release_tag
-NEXENT_WEB_IMAGE=nexent/nexent-web:$release_tag
-NEXENT_MCP_DOCKER_IMAGE=nexent/nexent-mcp:$release_tag
-NEXENT_DATA_PROCESS_IMAGE=nexent/nexent-data-process:$release_tag
-EOF
-
 compose=(docker compose --env-file deploy/env/.env \
-  --env-file deploy/env/gateway-release.env -p nexent \
+  --env-file deploy/docker/.env.generated -p nexent \
   -f deploy/docker/compose/docker-compose.prod.yml)
 "${compose[@]}" config --quiet
-# Pull when deploying registry images, skip for locally built images.
-# "${compose[@]}" pull
+"${compose[@]}" up -d --no-deps nexent-gateway
+"${compose[@]}" ps nexent-gateway nexent-ops
 ```
-
-Drain external traffic and finish or explicitly interrupt active runs. Stop the old Northbound business owner before new Management recovery starts. Recreate backend services from the same revision in a maintenance window.
-
-```sh
-"${compose[@]}" stop nexent-web nexent-data-process nexent-northbound nexent-config nexent-runtime nexent-mcp
-"${compose[@]}" up -d nexent-postgresql redis nexent-elasticsearch nexent-minio
-# Confirm infrastructure readiness before starting Management.
-"${compose[@]}" up -d --no-deps nexent-config
-# Wait for startup migrations/recovery and Management /health/ready on 5010.
-"${compose[@]}" up -d --no-deps nexent-runtime nexent-mcp
-# Wait for Runtime /health/ready on 5014 and MCP startup.
-"${compose[@]}" up -d --no-deps nexent-northbound
-"${compose[@]}" ps
-```
-
-Management retains single-replica/Recreate ownership. Recovery marks previous-owner tasks interrupted and cleans current and historical Northbound upload records. Do not overlap old Northbound and new Management owners. Gateway `depends_on` controls startup order; health and business checks establish readiness.
-
-After Gateway health and authenticated checks pass, start consumers and resume traffic.
-
-```sh
-"${compose[@]}" up -d --no-deps nexent-web nexent-data-process
-```
-
-The optional `docker-compose.gateway.yml` overlay adds a second Gateway on 5016 for diagnostics. Default deployment already uses the independent image. Configure the same issuer, keys and deployment mode if using the overlay.
 
 ## 4. Helm cutover
 
-Use `deploy/k8s/deploy.sh` to generate infrastructure, storage, environment and image overrides for the target cluster. Image-source resolution now maps Gateway separately, including local-latest and registry-prefix modes. For manual values set `nexent-northbound.images.backend.repository=nexent/nexent-gateway` and a matching release tag. The `images.backend` key remains compatible with existing values files.
+Use `deploy/k8s/deploy.sh` to generate infrastructure, storage, environment and image overrides for the target cluster. Image-source resolution now maps Gateway separately, including local-latest and registry-prefix modes. For manual values set `nexent-gateway.images.backend.repository=nexent/nexent-gateway` and a matching release tag. The `images.backend` key remains compatible with existing values files.
 
 Set backend image tags under `nexent-config`, `nexent-runtime` and `nexent-mcp`. Configure `nexent-common.secrets.jwtSecret`, optional `gatewaySigningSecret` and `nexent-common.config.auth.jwtIssuer` consistently. Supply actual keys through a protected values file or the deployment secret workflow, avoiding command-line secrets and source control.
 
@@ -111,7 +85,7 @@ helm upgrade --install nexent deploy/k8s/helm/nexent \
   --namespace nexent --create-namespace -f deployment-values.yaml --wait --timeout 10m
 kubectl -n nexent rollout status deployment/nexent-config
 kubectl -n nexent rollout status deployment/nexent-runtime
-kubectl -n nexent rollout status deployment/nexent-northbound
+kubectl -n nexent rollout status deployment/nexent-gateway
 ```
 
 Gateway supports multiple replicas and RollingUpdate without shared volumes. Management's recovery constraints remain. Verify storage classes/PVCs, infrastructure and migration backups with the installation procedure. Helm readiness does not prove login or Agent execution. For a failed first migration, use coordinated rollback to avoid overlapping business owners through automatic rollback.

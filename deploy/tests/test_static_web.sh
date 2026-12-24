@@ -206,7 +206,7 @@ done
 grep -q 'GET 200 ' "$log"
 echo "Container logrotate passed with interval=3, max_bytes=$LOG_MAX_BYTES and two retained archives."
 SH
-  docker stop --time 3 "$container_id" >/dev/null
+  docker stop -t 3 "$container_id" >/dev/null
   container_id=""
 done
 container_id=$(docker run --network none -d \

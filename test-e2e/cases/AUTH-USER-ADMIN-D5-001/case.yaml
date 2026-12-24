@@ -28,15 +28,25 @@ case:
       user.
     expected: The flag stays enabled, existing usernames and audit metadata stay
       intact, and grants do not duplicate.
+  - order: 3
+    action: Apply the display-name and email username migrations to accounts with
+      missing names, malformed or absent email, deleted accounts, duplicate prefixes
+      and existing owners. Replay after a user chooses a different name.
+    expected: Only valid, unclaimed and unique email local parts fill missing active
+      usernames. Preserve existing and imported names, credentials and email. Only
+      changed accounts receive new audit values. Replay preserves the user's edits.
   expected_results:
   - Existing accounts default to unrestricted, permissions are preserved and eligible
     grants and usernames are backfilled with audit metadata. Existing group paths
     are preserved.
   - The flag stays enabled, existing usernames and audit metadata stay intact,
     and grants do not duplicate.
+  - Eligible accounts receive the complete email local part. Case-insensitive
+    conflicts remain unnamed and retain their email login.
   forbidden_side_effects:
   - Do not overwrite legacy permission records or grant access to missing and foreign
     groups.
+  - Never overwrite an assigned name or create duplicate active names.
   risk_type: DEPLOYMENT
   risk: Privilege changes or unavailable accounts during schema upgrade.
   condition:
@@ -58,3 +68,8 @@ case:
     - 2
     forbidden_side_effects:
     - 1
+  - id: AC-02
+    description: Backfill remaining usernames without changing login credentials or selecting a collision winner.
+    steps: [3]
+    expected_results: [3]
+    forbidden_side_effects: [2]

@@ -340,6 +340,7 @@ MIGRATED_MODULES = {
     'model/management.py',
     'model/metadata.py',
     'model/media.py',
+    'model/migration_review.py',
     'model/outlet/legacy.py',
     'model/outlet/migration.py',
     'model/outlet/projection.py',

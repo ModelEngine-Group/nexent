@@ -13,7 +13,8 @@ def test_existing_source_only_starts_when_stopped(tmp_path, running):
     starts = [c for c in result.commands if c[1:] == ["start", "supabase-db-mini"]]
     assert bool(starts) is (running == "false")
     create = next(c for c in result.commands if c[1] == "create")
-    assert "--entrypoint" in create and "python" in create and "--container" in create
+    assert create[create.index("--entrypoint") + 1] == "bash"
+    assert any(arg.endswith("/worker.sh") for arg in create) and "python" not in create
     assert "private-source" not in str(result.commands) and "private-target" not in str(result.commands)
 
 

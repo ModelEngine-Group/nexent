@@ -1,8 +1,5 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
-"""Isolated password compatibility and source mapping regressions."""
-
-from datetime import datetime
-from uuid import uuid4
+"""Isolated password compatibility regressions."""
 
 import bcrypt
 import pytest
@@ -12,19 +9,6 @@ from management.utils.account_passwords import (
     password_scheme,
     verify_password,
 )
-from deploy.sql.tools.supabase_to_postgres.migrate_docker import MigrationConflict, map_source_user
-
-
-def source_user(**overrides):
-    return dict(
-        id=str(uuid4()),
-        email="User@Example.com",
-        encrypted_password=hash_password("OldPassword123"),
-        created_at="2020-01-02T03:04:05Z",
-        updated_at="2021-02-03T04:05:06Z",
-        email_confirmed_at="2020-01-02T03:04:05Z",
-        **overrides,
-    )
 
 
 def test_scrypt_salted_and_full_password_verified():

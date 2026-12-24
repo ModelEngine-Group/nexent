@@ -1,0 +1,40 @@
+schema_version: '1.0'
+change:
+  change_id: DEPLOY-COMPOSE-SERVICES-20261223
+  change_type: refactor
+  title: Define Ops and Gateway in both application Compose files
+  description: >-
+    Inline Ops alongside Gateway in the standard and production stacks. Retire
+    the standalone files while keeping the installer-selected services, ports,
+    environment, health checks, volumes and network unchanged.
+  affected_features:
+    existing: [F-172, F-173, CHAT-TRAJECTORY, OPS-BOOTSTRAP]
+    added: []
+    modified: []
+    retired: []
+  affected_cases:
+    existing: []
+    added: []
+    modified:
+    - CHAT-TRAJECTORY-DEPLOYMENT-D5-001
+    - DEPLOY-APP-LOG-PERSISTENCE-D5-001
+    - DEPLOY-COLLECTOR-LOGGING-D5-001
+    - DEPLOY-WORKSPACE-D5-001
+    - OPS-BOOTSTRAP-D5-001
+    retired: []
+  feature_contract_changed: false
+  traditional_ut:
+    decision: strengthen
+    behaviors:
+    - Each application file defines independent images without service inheritance.
+    - Both stacks route Gateway to the selected Ops port and share the trajectory mount.
+    - Gateway continues to consume the shared PostgreSQL configuration.
+    test_selectors:
+    - test/backend/deploy/test_service_image_sources.py::test_compose_uses_independent_service_images
+    - test/backend/deploy/test_ops_chart.py::test_docker_ops_uses_monitoring_configuration_and_same_archive_as_runtime
+    - test/backend/deploy/test_gateway_db_reuse.py::test_compose_passes_only_shared_postgresql_settings
+    reason: Existing checks depended on separate files and did not check both published ports.
+  notes: >-
+    Reuse the existing D5 bindings and isolated cleanup. Each Compose rendering
+    fixture now copies only the selected stack. The trajectory Case remains
+    blocked for shared-volume recovery beyond these mount checks.

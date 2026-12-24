@@ -410,18 +410,21 @@ loads both `deploy/env/.env` and `deploy/env/monitoring.env`, mounts the shared
 logs and trajectory directories, and publishes `${OPS_PORT:-5016}`. Gateway
 uses the corresponding `GATEWAY_OPS_URL`.
 
-Build the local Ops image with `bash build.sh --ops --version latest --load`.
+Build the local Ops image with `bash deploy/images/build.sh --ops --version latest --load`.
 The Ops Dockerfile installs the `ops` dependency group from `backend/pyproject.toml` and declares its copied source paths.
 The deployment uses `NEXENT_OPS_IMAGE` for Ops and `NEXENT_MANAGEMENT_IMAGE`
 for both the Management and MCP backend containers. `NEXENT_MCP_DOCKER_IMAGE`
 selects the image for separately provisioned MCP proxy containers.
 
+To recreate just Ops after deployment, use the same Compose file as the
+installation. For production, substitute `docker-compose.prod.yml` below.
+
 ```shell
-docker compose --env-file deploy/env/.env -p nexent -f deploy/docker/compose/docker-compose-ops.yml up -d nexent-ops
+docker compose --env-file deploy/env/.env --env-file deploy/docker/.env.generated \
+  -p nexent -f deploy/docker/compose/docker-compose.yml up -d --no-deps nexent-ops
 ```
 
-Standalone Compose joins the existing external `nexent_network`. The shared
-network and environment files must already exist. Kubernetes mounts the logs
+Ops joins the application's `nexent_network`. Kubernetes mounts the logs
 PVC and, when trajectories are enabled, the trajectory PVC plus existing shared
 configuration/secrets. Ops reads its database and signature settings from the
 shared ConfigMap and Secret in both modes. The normal deployment generator

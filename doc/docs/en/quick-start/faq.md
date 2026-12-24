@@ -47,14 +47,14 @@ This FAQ addresses common questions and issues you may encounter while installin
     1. Make sure the Docker service is running.
     2. Make sure the Runtime service has read-only access to `/var/run/docker.sock`.
     3. Make sure the image specified by `NEXENT_SANDBOX_DOCKER_IMAGE` in `deploy/env/.env` has been pulled.
-    4. Make sure the workspace volume specified by `NEXENT_SANDBOX_WORKSPACE_VOLUME` exists.
+    4. Check that Runtime mounts `${ROOT_DIR}/agent-workspace` at `/mnt/nexent/workdir`.
     5. Check whether the sandbox resource limits exceed the resources available on the host.
 
     For a Docker deployment, inspect the default resources with:
 
     ```bash
     docker images nexent/nexent-sandbox
-    docker volume inspect nexent-agent-workspace
+    docker inspect nexent-runtime --format '{{range .Mounts}}{{println .Source .Destination}}{{end}}'
     docker logs nexent-runtime --tail 100
     ```
 

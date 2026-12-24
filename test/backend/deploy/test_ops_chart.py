@@ -157,26 +157,23 @@ def test_ops_chart_mounts_trajectory_when_capture_or_reads_are_enabled(
     )
 
 
-def test_docker_ops_uses_monitoring_configuration_and_same_archive_as_runtime():
-    directory = REPO / "deploy/docker/compose"
-    ops = yaml.safe_load((directory / "docker-compose-ops.yml").read_text())[
-        "services"
-    ]["nexent-ops"]
+@pytest.mark.parametrize("filename", ["docker-compose.yml", "docker-compose.prod.yml"])
+def test_docker_ops_uses_monitoring_configuration_and_same_archive_as_runtime(filename):
+    compose = REPO / "deploy/docker/compose" / filename
+    services = yaml.safe_load(compose.read_text(encoding="utf-8"))["services"]
+    ops = services["nexent-ops"]
     assert ops["entrypoint"] == [
         "/opt/nexent/scripts/start-ops.sh", "python", "-m", "ops.launcher",
     ]
     assert ops["env_file"] == ["../../env/.env", "../../env/monitoring.env"]
+    assert ops["ports"] == ["${OPS_PORT:-5016}:${OPS_PORT:-5016}"]
+    assert ops["environment"]["OPS_PORT"] == "${OPS_PORT:-5016}"
+    gateway = services["nexent-gateway"]
+    assert gateway["ports"] == ["5013:5013"]
+    assert gateway["environment"]["GATEWAY_OPS_URL"] == "http://nexent-ops:${OPS_PORT:-5016}"
     archive_target = "/mnt/nexent-data/trajectory"
     archive_mount = f"${{ROOT_DIR}}/trajectory:{archive_target}"
-    assert archive_mount in ops["volumes"]
-    assert ops["environment"].get("TRAJECTORY_ROOT_DIR") == archive_target
-    for filename in ("docker-compose.yml", "docker-compose.prod.yml"):
-        services = yaml.safe_load((directory / filename).read_text())["services"]
-        for name in ("nexent-management", "nexent-runtime"):
-            service = services[name]
-            assert archive_mount in service["volumes"], (filename, name)
-            assert service["environment"].get("TRAJECTORY_ROOT_DIR") == archive_target, (filename, name)
-        assert (
-            services["nexent-gateway"]["environment"]["GATEWAY_OPS_URL"]
-            == "http://nexent-ops:${OPS_PORT:-5016}"
-        )
+    for name in ("nexent-management", "nexent-runtime", "nexent-ops"):
+        service = services[name]
+        assert archive_mount in service["volumes"], name
+        assert service["environment"].get("TRAJECTORY_ROOT_DIR") == archive_target, name
