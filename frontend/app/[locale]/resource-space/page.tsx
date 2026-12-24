@@ -218,7 +218,7 @@ export default function ResourceRepositoryPage() {
           }))}
         />
         {target.tab !== "review" && (
-          <div className="mb-3 flex shrink-0 flex-wrap items-center gap-x-5 gap-y-2">
+          <div className="mb-3 flex min-h-[38px] shrink-0 flex-wrap items-center gap-x-5 gap-y-2">
             {showViewTabs && (
               <>
                 <Tabs
