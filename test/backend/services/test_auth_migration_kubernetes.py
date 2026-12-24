@@ -13,7 +13,7 @@ def test_source_scales_only_stopped_deployment_and_waits(tmp_path, replicas):
     assert any("scale" in c for c in result.commands) is (replicas == "0")
     assert any("rollout" in c and "status" in c for c in result.commands)
     assert "automountServiceAccountToken: false" in result.job
-    assert "backoffLimit: 0" in result.job and "--container" in result.job
+    assert "backoffLimit: 0" in result.job and "worker.sh" in result.job and "python" not in result.job
     assert not list(tmp_path.glob("nexent-account.*"))
     assert any("delete" in c and "secret" in c for c in result.commands)
     assert any("delete" in c and "job" in c for c in result.commands)

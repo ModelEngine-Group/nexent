@@ -112,6 +112,7 @@ from management.services.evaluation.maintenance import (
     start as start_eval_maintenance,
 )
 from management.services.memory.dreaming.scheduler import dreaming_scheduler
+from management.services.model.migration_review import review_pending_migrations
 from management.services.model.outlet.migration import migrate_legacy_outlets
 from nexent.core.concurrency import ManagedTaskSpec
 from permission.operations.routes import router as ops_access_router
@@ -201,7 +202,12 @@ async def config_lifespan(_app):
             ):
                 if NEXENT_RECOVERY_MODE == "fixed_replicas":
                     lease_watcher = asyncio.create_task(watch_creator_execution_leases(config_thread_manager))
-                yield
+                review = asyncio.create_task(review_pending_migrations(), name="model-migration-review")
+                try:
+                    yield
+                finally:
+                    review.cancel()
+                    await asyncio.gather(review, return_exceptions=True)
         finally:
             try:
                 await shutdown_creator_streams(timeout=RUNTIME_THREAD_SHUTDOWN_GRACE_SECONDS)

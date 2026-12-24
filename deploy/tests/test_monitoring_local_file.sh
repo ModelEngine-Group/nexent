@@ -162,13 +162,9 @@ for provider in ('default', 'disabled', 'otlp', 'phoenix', 'langfuse', 'langsmit
         assert mount['mountPath'] == expected
 archive_target = '/mnt/nexent-data/trajectory'
 archive_mount = '${ROOT_DIR}/trajectory:' + archive_target
-for file, names in (
-    ('docker-compose.yml', ('nexent-runtime', 'nexent-config')),
-    ('docker-compose.prod.yml', ('nexent-runtime', 'nexent-config')),
-    ('docker-compose-ops.yml', ('nexent-ops',)),
-):
+for file in ('docker-compose.yml', 'docker-compose.prod.yml'):
     compose = yaml.safe_load((Path(sys.argv[2]) / 'deploy/docker/compose' / file).read_text())
-    for name in names:
+    for name in ('nexent-runtime', 'nexent-management', 'nexent-ops'):
         service = compose['services'][name]
         assert archive_mount in service['volumes'], (file, name)
         assert service['environment'].get('TRAJECTORY_ROOT_DIR') == archive_target, (file, name)

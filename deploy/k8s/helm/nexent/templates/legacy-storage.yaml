@@ -1,0 +1,33 @@
+{{- /* Helm prunes objects absent from the new release. Carry forward only
+       storage that the retiring Supabase chart created for this release.
+       External claims and dynamically provisioned PVs remain unmanaged. */ -}}
+{{- if .Release.IsUpgrade }}
+{{- $claim := lookup "v1" "PersistentVolumeClaim" .Release.Namespace "nexent-supabase-db" }}
+{{- $tags := dig "metadata" "annotations" (dict) $claim }}
+{{- if and (eq (index $tags "meta.helm.sh/release-name") .Release.Name) (eq (index $tags "meta.helm.sh/release-namespace") .Release.Namespace) }}
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: nexent-supabase-db
+  namespace: {{ .Release.Namespace }}
+  annotations:
+    helm.sh/resource-policy: keep
+spec:
+  {{- toYaml $claim.spec | nindent 2 }}
+{{- if eq $claim.spec.volumeName "nexent-supabase-db-pv" }}
+{{- $volume := lookup "v1" "PersistentVolume" "" "nexent-supabase-db-pv" }}
+{{- $pvTags := dig "metadata" "annotations" (dict) $volume }}
+{{- if and (eq (index $pvTags "meta.helm.sh/release-name") .Release.Name) (eq (index $pvTags "meta.helm.sh/release-namespace") .Release.Namespace) }}
+---
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: nexent-supabase-db-pv
+  annotations:
+    helm.sh/resource-policy: keep
+spec:
+  {{- toYaml $volume.spec | nindent 2 }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- end }}

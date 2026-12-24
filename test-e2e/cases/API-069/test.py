@@ -1,3 +1,4 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """D2 agent version and repository state-machine contracts."""
 
 from __future__ import annotations
@@ -54,12 +55,12 @@ async def _delete_agent(identity, agent_id: int) -> None:
 @STAGE
 @pytest.mark.case_id("API-069")
 @pytest.mark.asyncio
-async def test_agent_version_compare_metadata_status_rollback_and_soft_delete(tenant_a_user) -> None:
-    agent_id = await _draft(tenant_a_user)
+async def test_agent_version_compare_metadata_status_rollback_and_soft_delete(tenant_a_dev) -> None:
+    agent_id = await _draft(tenant_a_dev)
     try:
-        first = await _publish(tenant_a_user, agent_id, "baseline")
-        second = await _publish(tenant_a_user, agent_id, "candidate")
-        async with client("config", token=tenant_a_user.access_token) as api:
+        first = await _publish(tenant_a_dev, agent_id, "baseline")
+        second = await _publish(tenant_a_dev, agent_id, "candidate")
+        async with client("config", token=tenant_a_dev.access_token) as api:
             compared = await api.post(f"/agent/{agent_id}/versions/compare", json={
                 "version_no_a": first, "version_no_b": second,
             })
@@ -77,7 +78,7 @@ async def test_agent_version_compare_metadata_status_rollback_and_soft_delete(te
             deleted = await api.delete(f"/agent/{agent_id}/versions/{second}")
             assert_status(deleted, 200)
     finally:
-        await _delete_agent(tenant_a_user, agent_id)
+        await _delete_agent(tenant_a_dev, agent_id)
 
 
 

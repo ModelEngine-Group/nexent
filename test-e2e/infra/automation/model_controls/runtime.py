@@ -5,6 +5,7 @@
 import asyncio
 import importlib
 import json
+import os
 import socket
 import sys
 import threading
@@ -23,6 +24,7 @@ from sqlalchemy.orm import sessionmaker
 from management.api.agent.creator import routes as agent_creator_api
 from management.api.agent.creator import tools_callback as callback_api
 from management.services.agent.nl2agent import callback as nl2agent_callback
+from management.services.agent.creator import draft_commands
 from runtime.agentos.nl2agent import draft_tools as nl2agent_draft_tools
 from contracts.constants import environment
 from management.api.skill import creation as skill_app_creation
@@ -186,14 +188,19 @@ def runtime_fixture(monkeypatch, *, creator_only=False):
             from runtime.agentos.prepared import evaluation as prepared_evaluation
             monkeypatch.setattr(prepared_evaluation, "AGENT_WORKSPACE_ROOT", workspace)
             manager = ThreadManager("model-controls-case", runtime_thread_manager._policies)
+            if redis_url := os.getenv("NEXENT_TEST_NL2AGENT_REDIS_URL"):
+                from infrastructure.redis import run_state
+
+                monkeypatch.setattr(run_state, "RUNTIME_STATE_REDIS_URL", redis_url)
+                monkeypatch.setattr(agent_events, "RUNTIME_STATE_REDIS_URL", redis_url)
+                monkeypatch.setattr(runtime_state_service, "_client", None)
             monkeypatch.setattr(agent_events, "journal_follower", agent_events.JournalFollower())
             monkeypatch.setattr(ephemeral, "runtime_thread_manager", manager)
             monkeypatch.setattr(nl2agent_draft_tools, "runtime_thread_manager", manager)
             if not creator_only:
                 monkeypatch.setattr(prepared_run, "runtime_thread_manager", manager)
-                # Debug authorization and native preparation capture get_db_session
-                # as a default argument, so route its factory to the case schema too.
-                monkeypatch.setattr(db_client, "session_maker", sessionmaker(bind=storage["engine"]))
+            # Session factories captured in default arguments must also use the case schema.
+            monkeypatch.setattr(db_client, "session_maker", sessionmaker(bind=storage["engine"]))
             for name, module in list(sys.modules.items()):
                 if name.startswith(("services.", "management.", "backend.tools.")) and getattr(module, "runtime_thread_manager", None) is runtime_thread_manager:
                     monkeypatch.setattr(module, "runtime_thread_manager", manager)
@@ -209,8 +216,13 @@ def runtime_fixture(monkeypatch, *, creator_only=False):
                     if hasattr(module, "get_current_user_context"):
                         monkeypatch.setattr(module, "get_current_user_context", lambda *a, **k: (owner, tenant, "DEV"))
             from permission.authorization import rbac
-            old_permissions, old_initialized = rbac._ROLE_PERMISSIONS.copy(), rbac._INITIALIZED
-            rbac.init_rbac()
+            from nexent.authz import table
+
+            # Use the real role_permission_t rows from the isolated case schema.
+            # Let pytest restore the preceding process snapshot at teardown.
+            for key in ("_TABLE", "_loaded_version", "_last_probe_at"):
+                monkeypatch.setattr(table, key, getattr(table, key))
+            rbac.refresh()
             # Ordinary Agent preparation resolves MCP through this imported
             # boundary as well. Never fall back to a developer's deployment URL.
             if not creator_only:
@@ -240,12 +252,13 @@ def runtime_fixture(monkeypatch, *, creator_only=False):
 
             provider.responder = respond
             app = FastAPI()
-            install_fixture_gateway_session(app, owner, tenant)
+            install_fixture_gateway_session(app, owner, tenant, role="DEV")
             if not creator_only:
                 app.include_router(conversation_run.router, prefix="/api")
                 app.include_router(conversation_management.router, prefix="/api")
             app.include_router(agent_creator_api.router, prefix="/api")
-            app.include_router(callback_api.router, prefix="/api")
+            callbacks = FastAPI(root_path="/api")
+            callbacks.include_router(callback_api.router)
             grants = {}
             monkeypatch.setattr(nl2agent_callback, "get_db_session", storage["sessions"])
             grant_client = SimpleNamespace(
@@ -253,10 +266,12 @@ def runtime_fixture(monkeypatch, *, creator_only=False):
                 get=grants.get, delete=lambda key: grants.pop(key, None),
             )
             monkeypatch.setattr(nl2agent_callback, "get_redis_client", lambda: grant_client)
-            monkeypatch.setattr(nl2agent_draft_tools, "load_nl2agent_tool_grant", partial(
-                nl2agent_draft_tools.load_nl2agent_tool_grant,
-                redis_client=lambda: grant_client, sessions=storage["sessions"],
-            ))
+            # Both sides of the signed callback read the same scoped grant.
+            for consumer in (draft_commands, nl2agent_draft_tools):
+                monkeypatch.setattr(consumer, "load_nl2agent_tool_grant", partial(
+                    consumer.load_nl2agent_tool_grant,
+                    redis_client=lambda: grant_client, sessions=storage["sessions"],
+                ))
             app.include_router(skill_app_creation.skill_creator_router, prefix="/api")
             runtime = FastAPI(root_path="/api", lifespan=partial(_runtime_lifespan, manager=manager))
             runtime.add_middleware(AgentOSMiddleware)
@@ -265,13 +280,15 @@ def runtime_fixture(monkeypatch, *, creator_only=False):
                 runtime.include_router(prepared_run.create_prepared_run_router())
                 runtime.include_router(resume.create_run_lifecycle_router())
             monkeypatch.setattr(environment, "JWT_SECRET", "model-controls-fixture-agentos-key")
-            with serve_fixture(runtime, lifespan="on") as runtime_url, TestClient(app) as http:
+            with (
+                serve_fixture(callbacks) as callback_url,
+                serve_fixture(runtime, lifespan="on") as runtime_url,
+                TestClient(app) as http,
+            ):
+                monkeypatch.setattr(environment, "MANAGEMENT_AGENTOS_URL", callback_url)
                 monkeypatch.setattr(runtime_client, "_agentos_client", lambda: AgentOSClient(
                     runtime_url, lambda **kwargs: httpx.AsyncClient(trust_env=False, **kwargs),
                 ))
-                try:
-                    yield RuntimeFixture(storage, provider, http, runs)
-                finally:
-                    rbac._ROLE_PERMISSIONS, rbac._INITIALIZED = old_permissions, old_initialized
+                yield RuntimeFixture(storage, provider, http, runs)
     finally:
         provider.close()

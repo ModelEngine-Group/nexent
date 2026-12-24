@@ -1,0 +1,35 @@
+schema_version: '1.0'
+change:
+  change_id: DOCKER-UNINSTALL-DIRS-20261222
+  change_type: bugfix
+  bug_id: DOCKER-UNINSTALL-DIRS-20261222
+  title: Clean all managed Docker bind directories on explicit removal
+  description: Complete the Docker uninstall directory list and document the scope of data deletion.
+  observed_behavior: Explicit deletion leaves logs, trajectory, memory-provider-plugins and nginx under ROOT_DIR.
+  expected_behavior: Successful deletion removes all four directories and preserves unrelated paths. Keep mode and teardown failures retain data.
+  escaped_stage: D5
+  coverage_gap:
+    type: missing_assertion
+    description: Successful teardown assertions omitted four bind roots and incorrectly expected removal of the old home checkout.
+  feature_contract_changed: false
+  affected_features:
+    existing: [F-173]
+    added: []
+    modified: []
+    retired: []
+  affected_cases:
+    existing: [DEPLOY-UNINSTALL-D5-001]
+    added: []
+    modified: []
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    behaviors:
+    - Explicit removal cleans managed bind roots after successful teardown, including repeated cleanup with Docker resources already absent.
+    - Keep mode and failure preserve all directories. Unrelated files and the legacy checkout survive all modes.
+    reason: The shell tests exercise real filesystem deletion using isolated Docker commands. The existing D5 case covers a real Compose configuration error.
+    test_selectors:
+    - test/backend/deploy/test_docker_uninstall.py
+    - test/backend/deploy/test_docker_workspace.py::test_uninstall_only_cleans_managed_data_subdirectories
+  no_case_change_reason: The existing Compose failure contract stays unchanged. The new assertions concern only local directory selection.
+  notes: See nexent-doc/docs/Developing/deploy-docker-uninstall/design.md and F-173-RULE-05.

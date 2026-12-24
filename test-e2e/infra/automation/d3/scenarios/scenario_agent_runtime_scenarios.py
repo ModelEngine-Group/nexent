@@ -433,7 +433,8 @@ async def _metadata(identity, mode: str) -> None:
     metadata = {"project": marker, "nested": {"scope": "runtime"}}
     if mode == "core":
         agent_id = _agent_asset("metadata_id")
-        async with client('config', token=identity.access_token) as api:
+        owner = await sign_in('tenant_a_dev')
+        async with client('config', token=owner.access_token) as api:
             published = await api.post(f'/agent/{agent_id}/publish', json={'version_name': 'metadata-isolation'})
             assert_status(published, 200)
         async with owned_conversation(identity, 'Runtime metadata isolation') as conversation_id:
@@ -559,34 +560,34 @@ async def _attachments(identity, mode: str) -> None:
 
 
 @pytest.mark.asyncio
-async def execute_agent_runtime_scenario(case: dict, tenant_a_user) -> None:
+async def execute_agent_runtime_scenario(case: dict, identity) -> None:
     case_id = case["id"]
     handlers = {
-        "AGT-013": lambda: _basic_stream(tenant_a_user, "core"),
-        "AGT-014": lambda: _basic_stream(tenant_a_user, "boundary"),
-        "AGT-015": lambda: _basic_stream(tenant_a_user, "failure"),
-        "AGT-016": lambda: _resume(tenant_a_user, True),
-        "AGT-017": lambda: _resume(tenant_a_user, False),
-        "AGT-018": lambda: _stop(tenant_a_user, True),
-        "AGT-019": lambda: _stop(tenant_a_user, False),
-        "AGT-020": lambda: _tool_loop(tenant_a_user, "core"),
-        "AGT-021": lambda: _tool_loop(tenant_a_user, "boundary"),
-        "AGT-022": lambda: _tool_loop(tenant_a_user, "failure"),
-        "AGT-023": lambda: _planning(tenant_a_user, "core"),
-        "AGT-024": lambda: _planning(tenant_a_user, "boundary"),
-        "AGT-025": lambda: _planning(tenant_a_user, "failure"),
-        "AGT-026": lambda: _nested(tenant_a_user, "core"),
-        "AGT-027": lambda: _nested(tenant_a_user, "boundary"),
-        "AGT-029": lambda: _parallel(tenant_a_user, "core"),
-        "AGT-030": lambda: _parallel(tenant_a_user, "boundary"),
-        "AGT-031": lambda: _parallel(tenant_a_user, "failure"),
-        "AGT-032": lambda: _metadata(tenant_a_user, "core"),
-        "AGT-033": lambda: _metadata(tenant_a_user, "boundary"),
-        "AGT-034": lambda: _metadata(tenant_a_user, "failure"),
-        "AGT-035": lambda: _tool_params(tenant_a_user, True),
-        "AGT-036": lambda: _tool_params(tenant_a_user, False),
-        "AGT-037": lambda: _attachments(tenant_a_user, "core"),
-        "AGT-038": lambda: _attachments(tenant_a_user, "boundary"),
-        "AGT-039": lambda: _attachments(tenant_a_user, "failure"),
+        "AGT-013": lambda: _basic_stream(identity, "core"),
+        "AGT-014": lambda: _basic_stream(identity, "boundary"),
+        "AGT-015": lambda: _basic_stream(identity, "failure"),
+        "AGT-016": lambda: _resume(identity, True),
+        "AGT-017": lambda: _resume(identity, False),
+        "AGT-018": lambda: _stop(identity, True),
+        "AGT-019": lambda: _stop(identity, False),
+        "AGT-020": lambda: _tool_loop(identity, "core"),
+        "AGT-021": lambda: _tool_loop(identity, "boundary"),
+        "AGT-022": lambda: _tool_loop(identity, "failure"),
+        "AGT-023": lambda: _planning(identity, "core"),
+        "AGT-024": lambda: _planning(identity, "boundary"),
+        "AGT-025": lambda: _planning(identity, "failure"),
+        "AGT-026": lambda: _nested(identity, "core"),
+        "AGT-027": lambda: _nested(identity, "boundary"),
+        "AGT-029": lambda: _parallel(identity, "core"),
+        "AGT-030": lambda: _parallel(identity, "boundary"),
+        "AGT-031": lambda: _parallel(identity, "failure"),
+        "AGT-032": lambda: _metadata(identity, "core"),
+        "AGT-033": lambda: _metadata(identity, "boundary"),
+        "AGT-034": lambda: _metadata(identity, "failure"),
+        "AGT-035": lambda: _tool_params(identity, True),
+        "AGT-036": lambda: _tool_params(identity, False),
+        "AGT-037": lambda: _attachments(identity, "core"),
+        "AGT-038": lambda: _attachments(identity, "boundary"),
+        "AGT-039": lambda: _attachments(identity, "failure"),
     }
     await handlers[case_id]()

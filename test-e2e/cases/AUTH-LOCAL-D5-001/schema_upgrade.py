@@ -7,7 +7,7 @@ import bcrypt
 import psycopg2
 import pytest
 
-from deploy.sql.tools.supabase_to_postgres.migrate_docker import import_users
+from account_fixture import import_users
 from local_auth import disposable_database
 from shared.merged_migrations import merged_migration_sql
 

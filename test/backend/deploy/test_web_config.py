@@ -34,6 +34,16 @@ def render(tmp_path):
     return execute
 
 
+@pytest.mark.parametrize("prefix", ["", "/nexent"])
+def test_pdf_worker_module_has_javascript_type_under_assets(render, prefix):
+    conf = render(NEXT_PUBLIC_BASE_PATH=prefix or "/")
+    assets = conf.split("location ^~ /assets/ {", 1)[1].split("\n    }", 1)[0]
+    assert r"location ~ \.mjs$ {" in assets
+    assert "default_type application/javascript;" in assets
+    assert "immutable" in assets
+    assert "try_files $uri =404;" in assets
+
+
 def test_gateway_and_attachment_proxy_ignore_legacy_environment(render):
     conf = render(
         HTTP_BACKEND="http://gateway.invalid:15013",

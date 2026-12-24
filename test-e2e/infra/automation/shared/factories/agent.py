@@ -69,9 +69,8 @@ async def prepare_metadata_agent(identity):
         return agent_id
 
 
-async def prepare_relationship_agent(identity):
+async def prepare_relationship_agent(identity, *, owner='LOCAL-RELATIONSHIP-PREP'):
     """Own the parent and both children needed by nested/parallel runtime cases."""
-    owner = 'LOCAL-RELATIONSHIP-PREP'
     async with _draft_agent(identity, name_prefix='local-parent', retain_for_batch=True,
                             owner_case_id=owner, registry_role='relationship_parent',
                             cleanup_identity=identity.id) as (parent_id, _):
@@ -118,7 +117,7 @@ async def _draft_agent(
     registry_role: str = "",
     enabled_tool_ids: list[int] | None = None,
     allow_chat_metadata: bool | None = None,
-    cleanup_identity: str = "tenant_a_user",
+    cleanup_identity: str | None = None,
     model_ids: list[int] | None = None,
 ):
     if retain_for_batch and (not owner_case_id or not registry_role):
@@ -162,7 +161,7 @@ async def _draft_agent(
     # product has already persisted the Agent.
     if retain_for_batch:
         register_asset("agents",f"{registry_role}_id",agent_id,owner_case_id=owner_case_id,
-            cleanup={'service':'config','identity':cleanup_identity,'method':'DELETE','path':'/agent',
+            cleanup={'service':'config','identity':cleanup_identity or identity.id,'method':'DELETE','path':'/agent',
                      'json':{'agent_id':agent_id},'allowed_statuses':[200,404]})
     # Clear the new marker before another factory call so parent and child
     # Agents receive distinct IDs and the saved Agent becomes listable.

@@ -1,3 +1,4 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Extracted asset operations; scenario assertions remain in the test modules."""
 from __future__ import annotations
 from shared.http import assert_status, client
@@ -33,7 +34,10 @@ async def cleanup_owned_memory(identity, memory_id: int) -> None:
         raise
 
 
-async def _create_agent_memory(identity, marker: str, *, require_indexed: bool = False) -> int:
+async def _create_agent_memory(identity, marker: str, *, require_indexed: bool = False, manager=None) -> int:
+    manager = manager or identity
+    if manager.tenant_id != identity.tenant_id:
+        raise ValueError("Memory manager and caller must belong to the same tenant")
     async with client("config", token=identity.access_token, timeout=MODEL_TIMEOUT) as api:
         created = await api.post(
             "/memory/records",
@@ -53,12 +57,12 @@ async def _create_agent_memory(identity, marker: str, *, require_indexed: bool =
         try:
             register_asset('owned_memories', str(memory_id), memory_id,
                 owner_case_id='MEMORY-FACTORY', cleanup={
-                    'kind':'delete_owned_memory', 'identity':identity.id,
+                    'kind':'delete_owned_memory', 'identity':manager.id,
                     'memory_id':memory_id,
                 })
         except Exception:
             # Do not leak a newly created record if persisting its journal fails.
-            await delete_owned_memory(identity, memory_id)
+            await delete_owned_memory(manager, memory_id)
             raise
     write_case_evidence('memory-create', {'http_status': created.status_code, 'memory_id': memory_id,
                                         'indexed': body.get('indexed'),
@@ -66,7 +70,7 @@ async def _create_agent_memory(identity, marker: str, *, require_indexed: bool =
     if require_indexed:
         if body.get("indexed") is not True:
             try:
-                await cleanup_owned_memory(identity, memory_id)
+                await cleanup_owned_memory(manager, memory_id)
             except Exception as exc:
                 raise AssertionError('memory record was not indexed; cleanup also failed') from exc
         assert body.get("indexed") is True, 'memory record was not indexed'

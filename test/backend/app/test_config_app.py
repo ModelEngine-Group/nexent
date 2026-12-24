@@ -265,6 +265,9 @@ class TestConfigAppRouterConfiguration:
         monkeypatch.setitem(sys.modules, repository.__name__, repository)
         migration = types.ModuleType("management.services.model.outlet.migration")
         migration.migrate_legacy_outlets = MagicMock(return_value={"migrated": 2, "failed": 1})
+        review = AsyncMock()
+        monkeypatch.setitem(sys.modules, "management.services.model.migration_review",
+                            types.SimpleNamespace(review_pending_migrations=review))
         monkeypatch.setitem(sys.modules, migration.__name__, migration)
         concurrency_module.set_default_thread_manager = MagicMock()
         concurrency_module.clear_default_thread_manager = MagicMock()
@@ -443,6 +446,7 @@ class TestConfigAppRouterConfiguration:
         assert config_app.app.lifespan is config_app.config_lifespan
         assert ingestion_events == ["cleanse-start", "ingestion-start", "summary-start", "summary-stop", "ingestion-stop", "cleanse-stop"]
         migration.migrate_legacy_outlets.assert_called_once_with()
+        review.assert_awaited_once_with()
         if recovery_mode == "startup":
             repository.fail_detecting_models_on_startup.assert_called_once()
         else:

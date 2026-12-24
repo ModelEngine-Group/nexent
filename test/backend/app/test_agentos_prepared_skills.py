@@ -215,6 +215,41 @@ def test_skill_capture_rejects_over_budget_bundle(skill_snapshot, mocker):
         skill_execution.capture_skill_files("tenant-a", "summarize")
 
 
+def test_skill_capture_keeps_nested_file_bytes_and_enforces_file_count(tmp_path, monkeypatch):
+    from tools.skill import execution as skill_execution
+
+    skill = tmp_path.resolve() / "skill"
+    (skill / "scripts").mkdir(parents=True)
+    (skill / "SKILL.md").write_bytes(b"guide")
+    (skill / "scripts" / "data.bin").write_bytes(b"\x00\xff")
+    monkeypatch.setattr(skill_execution, "MAX_SKILL_FILES", 2)
+
+    assert skill_execution.read_skill_directory(skill) == {
+        "SKILL.md": b"guide", "scripts/data.bin": b"\x00\xff",
+    }
+
+    monkeypatch.setattr(skill_execution, "MAX_SKILL_FILES", 1)
+    with pytest.raises(ValueError, match="Unsupported skill bundle"):
+        skill_execution.read_skill_directory(skill)
+
+
+@pytest.mark.parametrize("directory", [False, True])
+def test_skill_capture_refuses_links_inside_bundle(tmp_path, directory):
+    from tools.skill.execution import read_skill_directory
+
+    skill = tmp_path.resolve() / "skill"
+    skill.mkdir()
+    guide = skill / "SKILL.md"
+    guide.write_bytes(b"guide")
+    try:
+        (skill / "link").symlink_to(skill if directory else guide, target_is_directory=directory)
+    except OSError as exc:
+        pytest.skip(f"Host cannot create symlinks: {exc}")
+
+    with pytest.raises(ValueError, match="contains a link"):
+        read_skill_directory(skill)
+
+
 @pytest.mark.asyncio
 async def test_cancellation_during_preparation_removes_staged_skill_files(skill_snapshot, mocker):
     agent, binding, *_ = skill_snapshot
@@ -337,7 +372,9 @@ def test_prepared_skill_tools_only_enable_artifact_publication_for_conversations
 
     calls = []
 
-    def materialize_skills(resource, actor, path, *, publish_artifacts, public_reference, workbench_version, debug_run_id):
+    def materialize_skills(resource, actor, path, *, publish_artifacts, public_reference, workbench_version, debug_run_id,
+                           workbench_skills):
+        assert workbench_skills == ()
         calls.append(publish_artifacts)
         return {}, []
 

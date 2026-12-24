@@ -4,8 +4,8 @@ module: CHAT-WORKBENCH
 case:
   case_id: WB-CONTROLS-D3-001
   feature_id: WB-CONTROLS
-  requirement_ids: [WB-SKILL-PRECEDENCE-20261113]
-  business_rule_ids: [WB-CONTROLS-RULE-008]
+  requirement_ids: [WB-SKILL-PRECEDENCE-20261113, WB-SKILL-RUN-SNAPSHOT-20261224, CHAT-SKILL-FIRST-USE-20261224]
+  business_rule_ids: [WB-CONTROLS-RULE-008, WB-CONTROLS-RULE-011, WB-CONTROLS-RULE-012]
   title: Workbench Skill ownership across snapshot export and Runtime
   type: INTEGRATION
   priority: P0
@@ -22,13 +22,23 @@ case:
     action: Compile and materialize snapshots with no mounts and with an authorized same-name tenant mount.
     expected: Runtime checks each snapshot revision and the SDK guide and configuration tools read the selected skill.
   - order: 2
-    action: Change a selected file, revoke mount access, remove the published Workbench identity or request an unbound platform skill.
-    expected: Runtime rejects the changed revision or missing authorization before it returns usable tools.
+    action: Change a selected file for a portable snapshot, or revoke access, change mount configuration, remove the published Workbench identity or request an unbound platform skill.
+    expected: Runtime rejects stale portable files, changed binding revisions and missing authorization before it returns usable tools.
+  - order: 3
+    action: Capture the authorized bundles for a local turn, edit the source guide after capture, reconstruct the turn, and repeat with a newly captured snapshot.
+    expected: The first turn reads the captured guide and the next turn reads the edited guide. Each turn reads the source bundle once.
+  - order: 4
+    action: Prepare warm Workbench and regular conversation turns, use an authorized Skill, and repeat first use after revoking the mount or changing the bound configuration.
+    expected: Warm preparation reads no source contents and stages no Skill files. First use stages only the authorized pinned bundle and rejects changed mounts or bindings.
   expected_results:
   - A normal tenant uses the platform default or the whole authorized tenant replacement, including the correct bytes and configuration.
-  - Runtime refuses stale files, revoked or foreign-tenant mounts, and defaults without an active published Workbench identity.
+  - Runtime refuses stale portable files, changed binding revisions, revoked or foreign-tenant mounts, and defaults without an active published Workbench identity.
+  - The local turn verifies and stages its captured bytes without a second source read and sees source edits on the next capture.
+  - The two public entrypoints share deferred staging and check current access before exposing the pinned Skill files.
   forbidden_side_effects:
   - Run tools cannot read the shadowed skill, and source files remain unchanged by successful staging and cleanup.
+  - Run tools cannot see source edits from after capture during the current turn, and temporary files are released when the run is discarded.
+  - Unused and denied Skills leave no staged files.
   integration_boundary:
   - Management snapshot export, Runtime catalog and file reconstruction, and SDK skill tools over an isolated relational catalog.
   observations:
@@ -42,6 +52,16 @@ case:
     expected_results: [1]
     forbidden_side_effects: [1]
   - id: AC-02
-    description: File drift and loss of authorization stop preparation.
+    description: Portable file drift, binding drift and loss of authorization stop preparation.
     steps: [2]
     expected_results: [2]
+  - id: AC-03
+    description: One source capture per local turn pins the verified files until the next turn.
+    steps: [3]
+    expected_results: [3]
+    forbidden_side_effects: [2]
+  - id: AC-04
+    description: Public Skill first-use staging works for both conversation entrypoints and fails closed after a binding changes.
+    steps: [4]
+    expected_results: [4]
+    forbidden_side_effects: [3]

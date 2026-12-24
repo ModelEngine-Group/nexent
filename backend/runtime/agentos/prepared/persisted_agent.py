@@ -220,7 +220,7 @@ def compile_workbench_snapshot(
     knowledge: tuple[ResolvedKnowledgeScope, list[dict]] | None = None,
     deny_unavailable_knowledge: bool = True,
     interactive: InteractiveAgentOptions | None = None,
-    debug: bool = False,
+    debug: bool = False, local_skill_versions: bool = False,
 ) -> PreparedAgentRun | PreparedEvaluationRun:
     """Compile pinned Workbench resources for a conversation or a debug run."""
     if not debug and (scope is None or scope.workbench_config_version is None):
@@ -274,7 +274,7 @@ def compile_workbench_snapshot(
         conversation_id=scope.conversation_id if scope else None, run_input=run_input, prepared_conversation=scope,
         agent_model_overrides=overrides, catalog_model_versions=versions, workbench_skills=plan.root_skills,
         workbench_knowledge_tools=knowledge_tools, model_parameter_preferences=preferences,
-        allow_debug_planning=debug, workbench_debug=debug,
+        allow_debug_planning=debug, workbench_debug=debug, local_skill_versions=local_skill_versions,
     )
 
 
@@ -286,6 +286,7 @@ def compile_native_conversation_snapshot(
     knowledge: tuple[ResolvedKnowledgeScope, dict] | None = None,
     debug: bool = False,
     northbound_run: bool = False,
+    local_skill_versions: bool = False,
     authorized_agent: dict | None = None,
 ) -> PreparedAgentRun | PreparedEvaluationRun:
     tenant, user = actor.tenant_id, actor.user_id
@@ -318,7 +319,7 @@ def compile_native_conversation_snapshot(
         conversation_id=scope.conversation_id if scope else None, run_input=run_input, prepared_conversation=scope,
         agent_model_overrides=overrides, catalog_model_versions=versions, model_parameter_preferences=preferences,
         allow_debug_planning=debug,
-        northbound_run=northbound_run,
+        northbound_run=northbound_run, local_skill_versions=local_skill_versions,
     )
 
 

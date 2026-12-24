@@ -195,10 +195,10 @@ resolve_delete_volumes() {
   echo ""
   if [ "$DEPLOYMENT_LANGUAGE" = "zh" ]; then
     echo "🧹 是否删除 Docker volumes 和 Nexent 数据目录？"
-    echo "   这会删除 ROOT_DIR 下的持久化数据，包括 elasticsearch、postgresql、redis、minio、project-config、scripts 和 supabase volumes。"
+    echo "   将删除 ROOT_DIR 下的服务数据，包括数据库、对象存储、技能、记忆插件、日志、轨迹和 Nginx 配置（含证书和私钥）。"
   else
     echo "🧹 Delete Docker volumes and Nexent data directories?"
-    echo "   This removes persistent data under ROOT_DIR, including elasticsearch, postgresql, redis, minio, project-config, scripts, and supabase volumes."
+    echo "   This deletes service data under ROOT_DIR, including databases, object storage, skills, memory plugins, logs, trajectories and Nginx configuration (including certificates and private keys)."
   fi
   local answer
   if [ "$DEPLOYMENT_LANGUAGE" = "zh" ]; then
@@ -329,7 +329,6 @@ docker_compose_down_file() {
 
 remove_nexent_data_dirs() {
   local root_dir="${ROOT_DIR:-$HOME/nexent-data}"
-  local work_dir="$HOME/nexent"
   root_dir="${root_dir%/}"
 
   if [ -z "$root_dir" ] || [ "$root_dir" = "/" ]; then
@@ -352,7 +351,12 @@ remove_nexent_data_dirs() {
     "$root_dir/agent-workspace"
     "$root_dir/scripts"
     "$root_dir/skills"
-    "$work_dir"
+    "$root_dir/official-skills-zip"
+    "$root_dir/official-agents"
+    "$root_dir/logs"
+    "$root_dir/memory-provider-plugins"
+    "$root_dir/nginx"
+    "$root_dir/trajectory"
   )
 
   local dir
@@ -363,9 +367,10 @@ remove_nexent_data_dirs() {
       else
         echo "🧹 Removing data directory: $dir"
       fi
-      rm -rf "$dir"
+      rm -rf -- "$dir"
     fi
   done
+  rm -f -- "$root_dir/.nexent-upgrade.lock"
 }
 
 remove_docker_resources() {

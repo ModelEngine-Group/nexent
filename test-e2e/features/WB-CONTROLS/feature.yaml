@@ -71,12 +71,17 @@ feature:
       Prepared reconstruction uses the same values while leaving the stored Agent version unchanged.
   - rule_id: WB-CONTROLS-RULE-010
     description: Workbench stores mount credentials as authenticated ciphertext and restores them only within an authorized execution scope. Public responses preserve non-sensitive settings and mark configured credentials with a mask.
+  - rule_id: WB-CONTROLS-RULE-011
+    description: A public Workbench turn captures a new Skill file version once and reuses a verified version while its source is unchanged. Runtime rechecks mount access and the signed revision. File updates are visible to the next turn.
+  - rule_id: WB-CONTROLS-RULE-012
+    description: Public Workbench and regular conversations stage only the Skill actually invoked. The model starts with authorized descriptions, and the first use rechecks the binding and its pinned revision.
   required_test_stages:
   - D1
   - D3
   - D4
   source:
     requirement_ids:
+    - WB-SKILL-RUN-SNAPSHOT-20261224
     - OFFICIAL-SKILL-TOOL-BINDING-20261208
     - WB-SKILL-PRECEDENCE-20261113
     - WB-SKILL-SUMMARY-20261113
