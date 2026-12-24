@@ -18,6 +18,7 @@ import { useSkillDiscard } from "./useSkillDiscard";
 import { useTranslation } from "react-i18next";
 import {
   Alert,
+  App,
   Modal,
   Drawer,
   Tabs,
@@ -266,9 +267,10 @@ export default function SkillBuildModal({
     loadedEditSkillId === editingSkill?.skill_id &&
     editingSkill?.permission !== "READ_ONLY" &&
     !editFilesError;
+  const { modal } = App.useApp();
   const restoredVersion = useRef<string | null | undefined>(undefined);
   const restoredFiles = useRef<SkillFileContent[] | null>(null);
-  const editVersion = editingSkill?.updated_at ?? editingSkill?.update_time;
+  const [editVersion, setEditVersion] = useState<string | null>();
   const local = useSkillLocalDraft<EditDraft>(
     canDraft ? skillDraftKey(user, "edit", editingSkill?.skill_id) : null,
     (draft) => {
@@ -508,6 +510,13 @@ export default function SkillBuildModal({
             setAssignmentFailed(tagIds === null);
             form.setFieldValue("tag_value_ids", tagIds ?? []);
           }
+          restoredVersion.current = undefined;
+          setEditVersion(
+            result.data?.updated_at ??
+              result.data?.update_time ??
+              editingSkill.updated_at ??
+              editingSkill.update_time
+          );
           checkpoint(form.getFieldsValue(true), sortedTabs);
           setSkillTabs(sortedTabs);
           setActiveSkillTab(sortedTabs[0]?.path || "SKILL.md");
@@ -711,6 +720,7 @@ export default function SkillBuildModal({
           : { mode: "create", onSaved: bindSavedSkill }
       );
       if (saved && keepOpen) {
+        restoredVersion.current = undefined;
         checkpoint(submittedFields, skillTabs);
         for (const path of deletedPaths) {
           if (!skillTabs.some((tab) => tab.path === path))
@@ -775,37 +785,38 @@ export default function SkillBuildModal({
     restoredFiles.current = null;
     if (!hasChanges(fields, skillTabs) && !saveQueue.saving()) {
       if (saveQueue.hasWork() || restored) {
+        restoredVersion.current = undefined;
         saveQueue.schedule(undefined);
         void clear();
       }
       return;
     }
+    const baseVersion = restoredVersion.current ?? editVersion;
+    const conflict = Boolean(
+      baseVersion && editVersion && baseVersion !== editVersion
+    );
     backup(name, {
       fields,
       files: skillTabs,
       path: activeSkillTab,
       deleted: [...explicitlyDeletedFilePathsRef.current],
-      version: editVersion,
+      version: baseVersion,
     });
-    saveQueue.schedule(
-      {
-        submit: () => handleManualSubmit(true),
-        clearBackup: async () => {
-          const removed = await clear();
-          if (!removed) message.warning(t("skillDraft.clearFailed"));
-          return removed;
-        },
-        backup: flushBackup,
+    saveQueue.schedule({
+      conflict,
+      submit: () => handleManualSubmit(true),
+      clearBackup: async () => {
+        const removed = await clear();
+        if (!removed) message.warning(t("skillDraft.clearFailed"));
+        return removed;
       },
-      !restored ||
-        !editVersion ||
-        !restoredVersion.current ||
-        restoredVersion.current === editVersion
-    );
+      backup: flushBackup,
+    });
     // Only changes to skill data should restart the debounce timer.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
     canDraft,
+    editVersion,
     local.ready,
     fieldRevision,
     skillTabs,
@@ -990,9 +1001,41 @@ export default function SkillBuildModal({
 
   const modalBodyFrame = "min(92vh, 760px)";
   const modalViewportFrame = "calc(100vh - 32px)";
+  const saveFiles = async () => {
+    if (!auto.queue.hasConflict()) return auto.queue.flush();
+    return auto.queue.overwrite(
+      async () =>
+        await modal.confirm({
+          title: t("skillDraft.overwrite"),
+          content: t("skillDraft.versionChanged"),
+          okText: t("skillDraft.overwrite"),
+          cancelText: t("common.cancel"),
+          okButtonProps: { danger: true },
+          focusable: { autoFocusButton: "cancel" },
+          zIndex: zIndex + 100,
+        })
+    );
+  };
+
   const renderEditStatus = () => {
     if (!canDraft) return t("skillManagement.edit.title");
     switch (auto.status) {
+      case "conflict":
+        return (
+          <span className="text-amber-600">
+            {t(
+              local.failed ? "skillChat.localSaveFailed" : "skillDraft.conflict"
+            )}
+            <Button
+              type="link"
+              size="small"
+              style={{ fontSize: "inherit" }}
+              onClick={() => void saveFiles()}
+            >
+              {t("skillDraft.overwrite")}
+            </Button>
+          </span>
+        );
       case "pending":
         return t("skillDraft.unsaved");
       case "saving":
@@ -1233,7 +1276,7 @@ export default function SkillBuildModal({
         Boolean(editFilesError) ||
         !local.ready
       }
-      onSaveFiles={isRepositoryEdit ? auto.queue.flush : undefined}
+      onSaveFiles={isRepositoryEdit ? saveFiles : undefined}
       showRepositoryGroups={showGroupStep}
       repositoryBasicInfo={
         isRepositoryEdit ? (

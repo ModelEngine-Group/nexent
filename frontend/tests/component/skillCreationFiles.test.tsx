@@ -174,3 +174,25 @@ test("opens the file selected from the workbench conversation", () => {
     screen.queryByDisplayValue("Main instructions")
   ).not.toBeInTheDocument();
 });
+
+test.each(["Makefile", "Dockerfile", ".gitignore", "scripts/.env"])(
+  "opens %s as an editable file without a type selector",
+  async (name) => {
+    render(<Editor />);
+    fireEvent.click(
+      screen.getByRole("button", { name: "skillCreation.newFile" })
+    );
+    const input = screen.getByRole("textbox", {
+      name: "skillCreation.filePath",
+    });
+    fireEvent.change(input, { target: { value: name } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(screen.getAllByTitle(name).length).toBeGreaterThan(0);
+    const editor = screen.getByRole("textbox", {
+      name: "skillCreation.fileContent",
+    });
+    expect(editor).toHaveValue("");
+    fireEvent.change(editor, { target: { value: "contents" } });
+    expect(editor).toHaveValue("contents");
+  }
+);

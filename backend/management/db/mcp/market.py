@@ -11,6 +11,7 @@ from sqlalchemy.dialects.postgresql import JSONB
 from infrastructure.rdb.orm import as_dict, filter_property
 from infrastructure.rdb.client import get_db_session
 from management.db.repository.transactions import current_repository_session, lock_repository_source
+from management.db.tag.predicates import assignment_tag_filter
 from management.db.models import McpMarketRecord, ResourceTagAssignment
 
 logger = logging.getLogger("market_mcp_db")
@@ -35,7 +36,7 @@ def _apply_group_permission_filter(query, user_id: str, user_group_ids: List[int
     return query.filter(or_(*conditions))
 
 
-def _apply_tag_predicates(query, predicates: list[TagAssignmentFilter] | None):
+def _apply_tag_predicates(query, predicates: list[TagAssignmentFilter] | None, predicate_tenant_id: str | None = None):
     """Filter by the source MCP's live assignments before counting or paging."""
     for predicate in predicates or ():
         query = query.filter(
@@ -43,8 +44,7 @@ def _apply_tag_predicates(query, predicates: list[TagAssignmentFilter] | None):
                 ResourceTagAssignment.tenant_id == McpMarketRecord.tenant_id,
                 ResourceTagAssignment.resource_type == "mcp_service",
                 ResourceTagAssignment.resource_id == cast(McpMarketRecord.source_mcp_id, String),
-                ResourceTagAssignment.definition_id == predicate.definition_id,
-                ResourceTagAssignment.value_id.in_(predicate.value_ids),
+                assignment_tag_filter(ResourceTagAssignment, predicate, predicate_tenant_id),
                 ResourceTagAssignment.delete_flag == ACTIVE_DELETE_FLAG,
             )
         )
@@ -56,6 +56,7 @@ def get_mcp_market_records(
     tenant_id: str | None = None,
     search: str | None = None,
     tag_predicates: list[TagAssignmentFilter] | None = None,
+    predicate_tenant_id: str | None = None,
     transport_type: str | None = None,
     cursor: str | None = None,
     page: int | None = None,
@@ -89,7 +90,7 @@ def get_mcp_market_records(
             )
             query = query.filter(kind == deployment_type)
 
-        query = _apply_tag_predicates(query, tag_predicates)
+        query = _apply_tag_predicates(query, tag_predicates, predicate_tenant_id)
 
         if search:
             keyword = f"%{search}%"

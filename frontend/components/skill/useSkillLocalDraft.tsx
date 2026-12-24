@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { App, Button, Modal } from "antd";
+import { safeUUID } from "@/lib/utils";
 import { useTranslation } from "react-i18next";
 import { skillLocalDraft, type SkillDraftRecord } from "@/lib/skillLocalDraft";
 
@@ -19,7 +20,7 @@ function createDraftController<T>(
     resumed: (time: string) => void;
   }
 ) {
-  let draftId: string = crypto.randomUUID();
+  let draftId: string = safeUUID();
   let timer: ReturnType<typeof setTimeout> | undefined;
   let latest: { name: string; data: T } | undefined;
   let generation = 0;

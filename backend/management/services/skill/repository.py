@@ -1138,6 +1138,7 @@ def list_skill_repository_listings_impl(
                 "skill",
                 [str(skill_id) for skill_id in dict.fromkeys(publisher_ids)],
                 tag_predicates,
+                predicate_tenant_id=tenant_id if status == STATUS_SHARED else None,
             )
             publisher_skill_ids[publisher_tenant_id] = [
                 int(skill_id) for skill_id in matched_ids

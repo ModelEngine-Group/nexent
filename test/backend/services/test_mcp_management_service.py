@@ -304,6 +304,14 @@ class TestValidateMarketStatusTransition(unittest.TestCase):
 
 class TestListCommunityMcpServices(unittest.IsolatedAsyncioTestCase):
 
+    @patch("management.services.repository.mcp.service.ENABLE_CROSS_TENANT_RESOURCE_REPOSITORY", True)
+    @patch("management.services.repository.mcp.service.get_mcp_market_records")
+    async def test_shared_tags_use_viewer_library_without_restricting_publishers(self, mock_get):
+        mock_get.return_value = {"items": []}
+        await list_community_mcp_services(tenant_id="viewer", user_id="uid", tag_predicates=[object()])
+        self.assertIsNone(mock_get.call_args.kwargs["tenant_id"])
+        self.assertEqual(mock_get.call_args.kwargs["predicate_tenant_id"], "viewer")
+
     @patch('management.services.repository.mcp.service.get_mcp_market_records')
     async def test_list_with_items(self, mock_get):
         mock_get.return_value = {

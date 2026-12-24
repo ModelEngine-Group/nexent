@@ -3,12 +3,19 @@
 import { useEffect, useMemo, useState } from "react";
 
 interface SaveTask {
+  conflict: boolean;
   submit: () => Promise<boolean | undefined>;
   clearBackup: () => Promise<boolean>;
   backup: () => Promise<boolean>;
 }
 
-type SaveStatus = "idle" | "pending" | "saving" | "failed" | "saved";
+type SaveStatus =
+  | "conflict"
+  | "idle"
+  | "pending"
+  | "saving"
+  | "failed"
+  | "saved";
 
 // A newer snapshot replaces pending work. Only one update may reach the
 // server at a time, even when Ctrl+S and closing race a background request.
@@ -21,8 +28,9 @@ function createQueue(notify: (state: SaveStatus) => void) {
   let changed = false;
   let paused = false;
 
-  const flush = async (): Promise<boolean> => {
+  const flush = async (approved?: SaveTask): Promise<boolean> => {
     clearTimeout(timer);
+    if (!active || paused) return false;
     if (running) {
       if (submitting === latest) return running;
       const waiting = latest;
@@ -32,6 +40,8 @@ function createQueue(notify: (state: SaveStatus) => void) {
     }
     if (!latest) return true;
     const task = latest;
+    // Approval applies only to this snapshot, never to subsequent edits.
+    if (task.conflict && approved !== task) return false;
     submitting = task;
     notify("saving");
     const run = async () => {
@@ -42,7 +52,7 @@ function createQueue(notify: (state: SaveStatus) => void) {
       else await task.backup();
       if (!active || latest !== task || paused) return false;
       if (saved) latest = undefined;
-      notify(saved ? "saved" : "failed");
+      notify(saved ? "saved" : task.conflict ? "conflict" : "failed");
       return Boolean(saved);
     };
     running = run().finally(() => {
@@ -52,11 +62,18 @@ function createQueue(notify: (state: SaveStatus) => void) {
     return running;
   };
   return {
-    flush,
+    flush: () => flush(),
+    hasConflict: () => Boolean(latest?.conflict),
+    async overwrite(confirm: () => Promise<boolean>) {
+      const task = latest;
+      if (!task?.conflict || !(await confirm()) || latest !== task)
+        return false;
+      return flush(task);
+    },
     hasWork: () => Boolean(latest || running),
     changed: () => changed,
     saving: () => Boolean(running),
-    schedule(task: SaveTask | undefined, autoStart = true) {
+    schedule(task: SaveTask | undefined) {
       clearTimeout(timer);
       paused = false;
       latest = task;
@@ -64,8 +81,12 @@ function createQueue(notify: (state: SaveStatus) => void) {
         notify(changed ? "saved" : "idle");
         return;
       }
+      if (task.conflict) {
+        notify("conflict");
+        return;
+      }
       notify("pending");
-      if (autoStart) timer = setTimeout(() => void flush(), 1000);
+      timer = setTimeout(() => void flush(), 1000);
     },
     pause() {
       clearTimeout(timer);

@@ -331,6 +331,8 @@ async def list_community_mcp_services(
         user_id=user_id if not has_permission(user_role, "mcp:full_scope") else None,
         user_group_ids=user_group_ids,
     )
+    if ENABLE_CROSS_TENANT_RESOURCE_REPOSITORY and tag_predicates:
+        list_kwargs["predicate_tenant_id"] = tenant_id
     if sort_by_published_time:
         list_kwargs["sort_by_published_time"] = True
     if page is not None:

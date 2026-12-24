@@ -7749,6 +7749,8 @@
   "skillChat.title": "Skill创建",
   "skillChat.untitled": "未命名技能",
   "skillChat.collapse": "收起编辑区",
+  "skillDraft.conflict": "线上版本已更新，已暂停自动提交",
+  "skillDraft.overwrite": "覆盖线上版本",
   "skillDraft.versionChanged": "线上技能已更新，请核对本地草稿后再提交。",
   "skillDraft.serverSaved": "已保存于 {{time}}",
   "skillDraft.unsaved": "有修改待保存",

@@ -1023,7 +1023,8 @@ def test_cross_tenant_repository_list_filters_shared_refs_before_pagination(monk
         "pagination": {"page": 1, "page_size": 1, "total": 1, "total_pages": 1},
     }
 
-    def filter_by_publisher(publisher_tenant_id, resource_type, resource_ids, predicates):
+    def filter_by_publisher(publisher_tenant_id, resource_type, resource_ids, predicates, *, predicate_tenant_id):
+        assert predicate_tenant_id == "tenant-current"
         assert resource_type == "skill"
         assert predicates == tag_predicates
         return ["10"] if publisher_tenant_id == "tenant-a" else ["11"]

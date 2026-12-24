@@ -7762,6 +7762,8 @@
   "skillChat.title": "Skill creation",
   "skillChat.untitled": "Untitled skill",
   "skillChat.collapse": "Collapse editor",
+  "skillDraft.conflict": "Server version changed. Autosave paused.",
+  "skillDraft.overwrite": "Overwrite server version",
   "skillDraft.versionChanged": "This skill has changed on the server. Review your draft before submitting.",
   "skillDraft.serverSaved": "Saved at {{time}}",
   "skillDraft.unsaved": "Unsaved changes",

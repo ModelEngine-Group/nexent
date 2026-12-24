@@ -6,7 +6,7 @@ import { useMemo, useRef, useState, type ReactNode } from "react";
 import { Button, Input, Modal, Tree, type InputRef } from "antd";
 import { Plus, Search } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import { getFileExtension } from "./skillFileLanguage";
+import { isSkillFileName } from "./skillFileLanguage";
 import { buildSkillDetailTree } from "@/lib/skillDetailFiles";
 import { isValidSkillDraftPath } from "@/lib/skillCreationDraft";
 import type { SkillFileContent } from "@/types/skill";
@@ -55,7 +55,7 @@ export default function SkillFileTree({
     if (disabled || prefix === null || !entryName.trim()) return;
     const path = prefix + entryName;
     const lower = path.toLowerCase();
-    const isFile = Boolean(getFileExtension(path));
+    const isFile = isSkillFileName(path);
     if (
       !isValidSkillDraftPath(entryName) ||
       !isValidSkillDraftPath(path) ||

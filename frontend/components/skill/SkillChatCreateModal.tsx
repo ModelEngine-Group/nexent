@@ -4,6 +4,7 @@
 
 import { useCallback, useMemo, useRef, useState } from "react";
 import { App } from "antd";
+import { safeUUID } from "@/lib/utils";
 import { useTranslation } from "react-i18next";
 import { Drawer } from "antd";
 import { useAuthorizationContext } from "@/components/providers/AuthorizationProvider";
@@ -48,7 +49,7 @@ export default function SkillChatCreateModal({
   const { t, i18n } = useTranslation("common");
   const { message, modal } = App.useApp();
   const { user } = useAuthorizationContext();
-  const [sessionId, setSessionId] = useState(() => crypto.randomUUID());
+  const [sessionId, setSessionId] = useState(() => safeUUID());
   const [draft, setDraft] = useState(initialSkillCreationDraft);
   const draftRef = useRef(initialSkillCreationDraft);
   const [edited, setEdited] = useState<SkillChatPayload | null>(null);
@@ -154,7 +155,7 @@ export default function SkillChatCreateModal({
   const newSession = () =>
     confirmDiscard(async () => {
       if (!(await clearCache())) return;
-      setSessionId(crypto.randomUUID());
+      setSessionId(safeUUID());
       draftRef.current = initialSkillCreationDraft;
       checkpoint.current = initialSkillCreationDraft;
       setDraft(initialSkillCreationDraft);

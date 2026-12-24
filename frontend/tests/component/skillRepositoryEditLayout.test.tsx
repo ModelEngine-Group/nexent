@@ -1,6 +1,12 @@
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import { App } from "antd";
 import { beforeEach, expect, test, vi } from "vitest";
 import SkillBuildModal from "@/components/skill/SkillBuildModal";
@@ -27,6 +33,7 @@ beforeEach(() => {
 });
 const skill = {
   skill_id: 7,
+  updated_at: "2026-12-24T12:00:00Z",
   name: "sample-skill",
   description: "Original description",
   source: "custom",
@@ -389,4 +396,88 @@ test("creates folders and nested files through the same naming dialog as creatio
   expect(screen.getByTitle("scripts/helper.md")).toBeVisible();
   expect(screen.getByTitle("Rename")).toBeInTheDocument();
   expect(screen.getByTitle("Delete")).toBeInTheDocument();
+});
+
+const draftKey = JSON.stringify(["tenant", "owner", "edit", 7]);
+const oldVersion = "2026-12-23T10:00:00Z";
+
+async function restoreConflictingDraft() {
+  drafts.set(draftKey, {
+    draftId: "local",
+    name: skill.name,
+    savedAt: oldVersion,
+    data: {
+      fields: { ...skill, tag_value_ids: [20] },
+      files: [{ path: "SKILL.md", content: "# Local draft" }],
+      path: "SKILL.md",
+      deleted: [],
+      version: oldVersion,
+    },
+  });
+  const view = editSkill();
+  fireEvent.click(
+    await screen.findByText("skillDraft.resume", {}, { timeout: 6000 })
+  );
+  await screen.findByText("skillDraft.conflict");
+  return view;
+}
+
+test("closing a stale draft preserves the original version without writing to the server", async () => {
+  const { onCancel } = await restoreConflictingDraft();
+  fireEvent.click(screen.getByRole("button", { name: "common.close" }));
+  fireEvent.click(
+    await screen.findByRole("button", { name: "skillDraft.keep" })
+  );
+  await waitFor(() => expect(onCancel).toHaveBeenCalledOnce());
+  expect(api.save).not.toHaveBeenCalled();
+  expect(drafts.get(draftKey)).toMatchObject({ data: { version: oldVersion } });
+});
+
+test("editing a stale draft stays local until overwrite is explicitly confirmed", async () => {
+  await restoreConflictingDraft();
+  const editor = screen.getByDisplayValue("# Local draft");
+  fireEvent.change(editor, { target: { value: "# Revised" } });
+  await waitFor(
+    () =>
+      expect(drafts.get(draftKey)).toMatchObject({
+        data: { version: oldVersion, files: [{ content: "# Revised" }] },
+      }),
+    { timeout: 5000 }
+  );
+  expect(api.save).not.toHaveBeenCalled();
+  fireEvent.keyDown(editor, { ctrlKey: true, key: "s" });
+  const prompt = await screen.findByText("skillDraft.versionChanged", {
+    selector: ".ant-modal-confirm-content",
+  });
+  fireEvent.click(
+    within(prompt.closest<HTMLElement>(".ant-modal")!).getByRole("button", {
+      name: "common.cancel",
+    })
+  );
+  await waitFor(() => expect(prompt).not.toBeInTheDocument());
+  expect(api.save).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "skillDraft.overwrite" }));
+  const confirm = await screen.findByText("skillDraft.versionChanged", {
+    selector: ".ant-modal-confirm-content",
+  });
+  fireEvent.click(
+    within(confirm.closest<HTMLElement>(".ant-modal")!).getByRole("button", {
+      name: "skillDraft.overwrite",
+    })
+  );
+  await waitFor(() => expect(api.save).toHaveBeenCalledOnce());
+  expect(api.save.mock.calls[0][0].content).toBe("# Revised");
+  await waitFor(() => expect(drafts.size).toBe(0));
+});
+
+test("the editor can mount without crypto.randomUUID on HTTP", async () => {
+  vi.stubGlobal("crypto", {});
+  try {
+    editSkill();
+    expect(
+      await screen.findByDisplayValue("# Skill instructions")
+    ).toBeVisible();
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });

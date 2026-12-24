@@ -12,6 +12,7 @@ from typing import Any
 from contracts.errors.exceptions import TagManagementConflictError, TagManagementNotFoundError, ValidationError
 from infrastructure.rdb.tag_assignments import TagAssignmentRecords, _assignment_data, replace_assignments
 from infrastructure.rdb.client import get_db_session
+from management.db.tag.predicates import assignment_tag_filter
 from management.db.models import ResourceTagAssignment, TagBucket, TagBucketResourceType, TagDefinition, TagValue
 from sqlalchemy import and_, func
 
@@ -664,6 +665,8 @@ class TagManagementDB(TagAssignmentRecords):
         resource_type: str,
         authorized_resource_ids: list[str],
         filters: list,
+        *,
+        predicate_tenant_id: str | None = None,
     ) -> list[str]:
         """Filter only IDs supplied by a resource-specific authorized list flow."""
 
@@ -674,8 +677,6 @@ class TagManagementDB(TagAssignmentRecords):
         matching_ids = set(candidate_ids)
         with get_db_session() as session:
             for tag_filter in filters:
-                definition_id = tag_filter.definition_id
-                value_ids = tag_filter.value_ids
                 matched = {
                     resource_id
                     for (resource_id,) in (
@@ -684,8 +685,7 @@ class TagManagementDB(TagAssignmentRecords):
                             ResourceTagAssignment.tenant_id == tenant_id,
                             ResourceTagAssignment.resource_type == resource_type,
                             ResourceTagAssignment.resource_id.in_(candidate_ids),
-                            ResourceTagAssignment.definition_id == definition_id,
-                            ResourceTagAssignment.value_id.in_(value_ids),
+                            assignment_tag_filter(ResourceTagAssignment, tag_filter, predicate_tenant_id),
                             ResourceTagAssignment.delete_flag == ACTIVE_DELETE_FLAG,
                         )
                         .distinct()
