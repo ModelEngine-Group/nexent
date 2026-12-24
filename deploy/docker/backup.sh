@@ -139,7 +139,7 @@ load_deployment_env() {
 }
 
 validate_backup_base() {
-  mkdir -p -m 700 -- "$BACKUP_BASE" || fail "Cannot create backup directory: $BACKUP_BASE"
+  (umask 077; mkdir -p -- "$BACKUP_BASE") || fail "Cannot create backup directory: $BACKUP_BASE"
   [ -d "$BACKUP_BASE" ] || fail "Backup path is not a directory: $BACKUP_BASE"
   [ -w "$BACKUP_BASE" ] || fail "Backup directory is not writable: $BACKUP_BASE"
   BACKUP_BASE="$(cd "$BACKUP_BASE" && pwd -P)"
@@ -173,6 +173,14 @@ validate_docker() {
     /run/desktop/mnt/host/wsl/docker-desktop-bind-mounts/*)
       mount="/mnt/wsl/${mount#/run/desktop/mnt/host/wsl/}" ;;
   esac
+  if command -v cygpath >/dev/null 2>&1; then
+    # Docker Desktop reports drive mounts through its Linux VM.
+    case "$mount" in
+      /run/desktop/mnt/host/[a-zA-Z]/*) mount="${mount#/run/desktop/mnt/host}" ;;
+      /host_mnt/[a-zA-Z]/*) mount="${mount#/host_mnt}" ;;
+    esac
+    mount="$(cygpath -u "$mount")" || fail "Cannot resolve PostgreSQL mount."
+  fi
   [ -n "$mount" ] && [ "$mount" -ef "$ROOT_DIR/postgresql/data" ] ||
     fail "PostgreSQL mount does not match ROOT_DIR/postgresql/data. Check the original deployment."
 }
@@ -193,7 +201,7 @@ measure_sources() {
     fi
     [ -d "$ROOT_DIR/$name" ] || fail "Invalid backup source: $ROOT_DIR/$name"
     if [ "$name" = postgresql/data ]; then
-      size=$(docker exec nexent-postgresql du -sk /var/lib/postgresql/data) ||
+      size=$(MSYS_NO_PATHCONV=1 docker exec nexent-postgresql du -sk /var/lib/postgresql/data) ||
         fail "Cannot measure PostgreSQL data."
       size=$(read_first_field "$size")
     else
@@ -238,14 +246,14 @@ copy_files() {
   [ ! -e "$final_backup_dir" ] || fail "Backup directory already exists: $final_backup_dir"
   [ ! -e "$PARTIAL_BACKUP_DIR" ] || fail "Partial backup directory already exists: $PARTIAL_BACKUP_DIR"
 
-  mkdir -m 700 "$PARTIAL_BACKUP_DIR" || fail "Cannot create backup directory: $PARTIAL_BACKUP_DIR"
+  (umask 077; mkdir "$PARTIAL_BACKUP_DIR") || fail "Cannot create backup directory: $PARTIAL_BACKUP_DIR"
   BACKUP_STARTED="true"
   local name target
   for name in "${SELECTED_DIRS[@]}"; do
     target="$PARTIAL_BACKUP_DIR/$ROOT_BACKUP_NAME/$name"
     log_info "Backing up $ROOT_BACKUP_NAME/$name..."
     if [ "$name" = postgresql/data ]; then
-      backup_postgresql "$target" docker exec nexent-postgresql ||
+      MSYS_NO_PATHCONV=1 backup_postgresql "$target" docker exec nexent-postgresql ||
         fail "PostgreSQL physical backup failed. Check pg_basebackup, replication access and WAL retention."
     else
       mkdir -p "$target" && cp -a "$ROOT_DIR/$name/." "$target/" ||
@@ -253,8 +261,14 @@ copy_files() {
     fi
   done
   if [ -n "${NEXENT_UPGRADE_DIR:-}" ]; then
+    # Capture the same native spelling as Python's pathlib for restore checks.
+    local original
     for name in "${SELECTED_DIRS[@]}"; do
-      printf '%s\t%s\n' "$ROOT_BACKUP_NAME/$name" "$ROOT_DIR/$name"
+      original="$ROOT_DIR/$name"
+      if command -v cygpath >/dev/null 2>&1; then
+        original="$(cygpath -w "$original")" || fail "Cannot resolve backup path: $original"
+      fi
+      printf '%s\t%s\n' "$ROOT_BACKUP_NAME/$name" "$original"
     done > "$NEXENT_UPGRADE_DIR/config/backup-paths.tsv"
   fi
   mv "$PARTIAL_BACKUP_DIR" "$final_backup_dir" || fail "Cannot publish backup directory."

@@ -2,14 +2,13 @@
 """Compose recovery using recorded bind mounts and local image identities."""
 
 from contextlib import contextmanager
-import fcntl
 import json
 import os
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 import re
-import stat
 import time
 
+import upgrade_lock
 from rollback import OFFICIAL, PG, PROJECT, SKILLS, WORKSPACE, require, run, safe_dir, stream
 
 DATABASE = "nexent-postgresql"
@@ -32,15 +31,12 @@ def identity():
 
 @contextmanager
 def lock(root):
-    path = safe_dir(Path(root)) / ".nexent-upgrade.lock"
-    flags = os.O_CREAT | os.O_WRONLY | os.O_APPEND | os.O_NOFOLLOW | os.O_NONBLOCK
-    with os.fdopen(os.open(path, flags, 0o600), "a") as handle:
-        require(stat.S_ISREG(os.fstat(handle.fileno()).st_mode), f"Invalid upgrade lock file: {path}")
-        try:
-            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError as error:
-            raise RuntimeError("Another Nexent upgrade or rollback is in progress.") from error
+    root = safe_dir(Path(root))
+    token = upgrade_lock.acquire(root, "rollback", os.getpid())
+    try:
         yield
+    finally:
+        upgrade_lock.release(root, token)
 
 
 def containers(all_states=False):
@@ -64,8 +60,23 @@ def mounts(item):
     return {m["Destination"]: m.get("Name") or m["Source"] for m in item["Mounts"]}
 
 
+def bind_path(source):
+    """Translate Docker Desktop drive aliases only on a Windows host."""
+    path = Path(source)
+    if isinstance(path, PureWindowsPath):
+        match = re.fullmatch(r"(?:/run/desktop/mnt/host|/host_mnt)?/([a-zA-Z])/(.+)", source)
+        if match:
+            return Path(f"{match[1]}:/{match[2]}")
+    return path
+
+
+def same_host_path(source, expected):
+    # Keep the original exact comparison for POSIX paths.
+    return bind_path(source) == expected if isinstance(expected, PureWindowsPath) else source == str(expected)
+
+
 def matches_bind(source, expected):
-    if source == str(expected):
+    if same_host_path(source, expected):
         return True
     if not source.startswith(DESKTOP_BIND_PREFIX):
         return False
@@ -105,12 +116,14 @@ def capture(config, root):
     for name in dirs:
         safe_dir(base / name)
     binds = mounts(items[manager])
-    official = binds.get(WORKSPACE + "/" + OFFICIAL) or str(Path(binds[WORKSPACE]) / OFFICIAL)
+    official = binds.get(WORKSPACE + "/" + OFFICIAL) or str(bind_path(binds[WORKSPACE]) / OFFICIAL)
+    if isinstance(base, PureWindowsPath):
+        official = str(bind_path(official))
     supabase = mounts(items["db"]) if "db" in items else {}
     volumes = {}
     for item in items.values():
         for dest, name in mounts(item).items():
-            if dest in ("/etc/postgresql-custom", "/mnt/nexent/workdir") and not name.startswith("/"):
+            if dest in ("/etc/postgresql-custom", "/mnt/nexent/workdir") and not bind_path(name).is_absolute():
                 created = run("docker", "volume", "inspect", "--format", "{{.CreatedAt}}", name)
                 require(created, f"Cannot identify named volume: {name}")
                 volumes[dest] = [name, created]
@@ -151,7 +164,8 @@ def prepare(meta, config, old, sources, work, retry):
     require(len({CONFIG, MANAGEMENT} & services.keys()) == 1 and DATABASE in services, "Incomplete service list")
     if meta["supabase"]:
         db = safe_dir(root / "volumes/db/data")
-        require(str(db) == meta["supabase"][PG] and (db / "PG_VERSION").is_file(), "Missing Supabase database")
+        require(same_host_path(meta["supabase"][PG], db) and (db / "PG_VERSION").is_file(),
+                "Missing Supabase database")
     for name, created in meta["volumes"].values():
         require(run("docker", "volume", "inspect", "--format", "{{.CreatedAt}}", name) == created,
                 f"Named volume changed: {name}")
@@ -166,6 +180,9 @@ def prepare(meta, config, old, sources, work, retry):
     # Use saved interpolation values, not the caller's application environment.
     env = {k: v for k, v in os.environ.items() if k.startswith("DOCKER_") or k in
            {"PATH", "HOME", "XDG_RUNTIME_DIR", "SSH_AUTH_SOCK", "SSH_AGENT_PID"}}
+    if os.name == "nt":
+        # Native process startup and Docker Desktop require the Windows system and profile paths.
+        env.update({key: os.environ[key] for key in ("SYSTEMROOT", "USERPROFILE") if key in os.environ})
     env["ROOT_DIR"] = str(root)
     rendered = json.loads(run(*compose, "config", "--no-env-resolution", "--format", "json", env=env))
     for name, service in services.items():
@@ -186,17 +203,18 @@ def prepare(meta, config, old, sources, work, retry):
                 require(rendered["volumes"][mount["source"]]["name"] == meta["volumes"][dest][0],
                         f"Old Compose named volume mismatch: {dest}")
             if mount.get("type") == "bind" and dest.endswith((".sql", ".py", ".yml")):
-                require(Path(mount["source"]).is_file(), f"Missing old Compose file for {dest}")
+                require(bind_path(mount["source"]).is_file(), f"Missing old Compose file for {dest}")
             if dest == "/opt/nexent/sql":
-                require((Path(mount["source"]) / "init.sql").is_file(), "Missing old SQL package")
+                require((bind_path(mount["source"]) / "init.sql").is_file(), "Missing old SQL package")
             if (dest == PG and name == DATABASE) or dest in (SKILLS, PROJECT):
                 expected = {PG: "postgresql/data", SKILLS: "skills", PROJECT: "project-config"}[dest]
-                require(mount["source"] == str(root / expected), f"Old Compose bind mismatch: {dest}")
+                require(same_host_path(mount["source"], root / expected), f"Old Compose bind mismatch: {dest}")
             if name == "db" and dest == PG:
-                require(mount["source"] == meta["supabase"][PG], "Old Supabase bind mismatch")
+                require(meta["supabase"] and same_host_path(mount["source"], root / "volumes/db/data"),
+                        "Old Supabase bind mismatch")
             if name in (CONFIG, MANAGEMENT) and dest in (WORKSPACE, WORKSPACE + "/" + OFFICIAL):
-                path = Path(mount["source"])
-                require(str(path / OFFICIAL if dest == WORKSPACE else path) == meta["official"],
+                path = bind_path(mount["source"])
+                require(same_host_path(meta["official"], path / OFFICIAL if dest == WORKSPACE else path),
                         "Old official Skills mount mismatch")
     official = Path(meta["official"])
     require(official.name == OFFICIAL and official.parent != Path("/"), "Unsafe official Skills path")

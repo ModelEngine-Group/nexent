@@ -103,6 +103,7 @@ assert_common_package_files() {
   [ -f "$package_dir/manifest.yaml" ] || fail "manifest.yaml should be packaged"
   [ -f "$package_dir/checksums.txt" ] || fail "checksums.txt should be packaged"
   [ -f "$package_dir/deploy/common/postgresql-backup.sh" ] || fail "PostgreSQL backup helper should be packaged"
+  [ -f "$package_dir/deploy/common/upgrade_lock.py" ] || fail "Docker upgrade lock helper should be packaged"
   [ -f "$package_dir/deploy/common/rollback.py" ] || fail "rollback entrypoint should be packaged"
   for platform in docker k8s; do
     if [ -f "$package_dir/deploy/$platform/backup.sh" ]; then

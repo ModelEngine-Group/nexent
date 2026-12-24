@@ -110,6 +110,8 @@ elif args[0] == "compose" and "up" in args:
     assert args[args.index("--pull") + 1] == "never"
     state.write_text(" ".join(active + args[args.index("--force-recreate") + 1:]))
 elif args[0] == "stop":
+    owner = json.loads((data / ".nexent-upgrade.lock.d/owner.json").read_text())
+    assert owner["operation"] == "rollback"
     state.write_text(" ".join(n for n in active if n not in args))
 elif args[0] == "run":
     if "pg_controldata" in str(args):
@@ -213,17 +215,22 @@ def test_rollback_default_latest_preserves_unselected_data(recovery, tmp_path):
 
 
 def test_rollback_blocks_on_busy_upgrade_lock_then_retries(recovery, tmp_path):
-    fcntl = pytest.importorskip("fcntl")
     restore, point, old, data, *_ = recovery
-    with (data / ".nexent-upgrade.lock").open("a") as owner:
-        fcntl.flock(owner, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    command = [sys.executable, "-B", ENTRY.with_name("upgrade_lock.py")]
+    token = subprocess.check_output([*command, "acquire", data, str(os.getpid())], text=True).strip()
+    owner = data / ".nexent-upgrade.lock.d/owner.json"
+    try:
         result = restore("--backup-dir", point)
         assert result.returncode != 0 and "upgrade or rollback" in result.stderr
+        assert json.loads(owner.read_text())["token"] == token
         assert not (point / "rollback.log").exists()
         assert "stop -t" not in (tmp_path / "calls").read_text()
         assert (data / "skills/new").exists() and (old / "deploy/env/.env").read_text() == "current"
+    finally:
+        subprocess.run([*command, "release", data, token], check=True)
     result = restore("--backup-dir", point)
     assert result.returncode == 0, result.stdout + result.stderr
+    assert not owner.parent.exists()
 
 
 @pytest.mark.parametrize("fault", ["corrupt", "retag", "wrong-daemon", "wrong-db", "old", "version",
@@ -255,6 +262,7 @@ def test_preflight_fails_without_stopping_or_overwriting(recovery, tmp_path, fau
         meta = point / "config/rollback.json"
         meta.write_text(json.dumps(dict(json.loads(meta.read_text()), status="incomplete")))
     assert restore(*options).returncode != 0
+    assert not (data / ".nexent-upgrade.lock.d").exists()
     calls = (tmp_path / "calls").read_text()
     assert "stop -t" not in calls and "tar -C" not in calls
     assert (data / "skills/new").exists() and (old / "deploy/env/.env").read_text() == "current"
@@ -269,6 +277,7 @@ def test_failed_acceptance_stops_writers_and_retries_same_point(recovery, tmp_pa
     old.rename(relocated)
     args = ["--backup-dir", point, "--reuse-from", relocated, "--verify-script", verify]
     assert restore(*args).returncode != 0
+    assert not (data / ".nexent-upgrade.lock.d").exists()
     assert (tmp_path / "verified").read_text().strip() == "docker"
     assert (tmp_path / "state").read_text() == "nexent-minio"
     assert json.loads((point / "rollback-state.json").read_text()) == "failed"

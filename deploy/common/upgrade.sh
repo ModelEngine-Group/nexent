@@ -220,7 +220,7 @@ upgrade_begin() {
     deployment_error "Set HOME or provide a nonempty --backup-dir path."
     return 1
   fi
-  mkdir -p -m 700 -- "$base" || return 1
+  (umask 077; mkdir -p -- "$base") || return 1
   base=$(cd "$base" && pwd -P) || return 1
   case "$target" in
     docker)
@@ -232,22 +232,8 @@ upgrade_begin() {
         deployment_error "An active Management container is required."
         return 1
       }
-      UPGRADE_LOCK="$UPGRADE_DATA_DIR/.nexent-upgrade.lock"
-      if [[ -L "$UPGRADE_LOCK" || ( -e "$UPGRADE_LOCK" && ! -f "$UPGRADE_LOCK" ) ]]; then
-        deployment_error "Invalid upgrade lock file: $UPGRADE_LOCK"
-        return 1
-      fi
-      # Python locks the open file description shared with this wrapper.
-      exec 9>>"$UPGRADE_LOCK" || return 1
-      python3 - <<'PY' || return 1
-import fcntl
-import sys
-
-try:
-    fcntl.flock(9, fcntl.LOCK_EX | fcntl.LOCK_NB)
-except BlockingIOError:
-    sys.exit("Another Nexent upgrade or rollback is in progress.")
-PY
+      UPGRADE_LOCK=$("$NEXENT_RECOVERY_PYTHON" -B "$SCRIPT_DIR/deploy/common/upgrade_lock.py" \
+        acquire "$UPGRADE_DATA_DIR" "$$") || return 1
       ;;
     k8s)
       helm status nexent --namespace nexent >/dev/null || return 1
@@ -262,7 +248,7 @@ PY
   deployment_log "Upgrade recovery directory: $NEXENT_UPGRADE_DIR"
   upgrade_stage 1 "Checking the running $target deployment and saving its configuration." || return 1
   local config="$NEXENT_UPGRADE_DIR/config"
-  mkdir -m 700 "$config" || return 1
+  (umask 077; mkdir "$config") || return 1
   for file in "$source/deploy/env/.env" "$source/deploy/env/monitoring.env" "$source/deploy/$target/deploy.options" "$source/VERSION"; do
     if [ -f "$file" ]; then
       cp -p "$file" "$config/" || return 1
@@ -277,7 +263,7 @@ PY
   if [ "$target" = docker ] && [ -f "$source/deploy/docker/.env.generated" ]; then
     cp -p "$source/deploy/docker/.env.generated" "$config/" || return 1
   fi
-  deployment_run_visible python3 -B "$SCRIPT_DIR/deploy/common/rollback.py" capture \
+  deployment_run_visible "$NEXENT_RECOVERY_PYTHON" -B "$SCRIPT_DIR/deploy/common/rollback.py" capture \
     "$target" "$NEXENT_UPGRADE_DIR" "$source" "${UPGRADE_DATA_DIR:-}" || return 1
   UPGRADE_CONFIG_SAVED=true
 }
@@ -306,8 +292,8 @@ upgrade_finish() {
   fi
   if [ -n "${UPGRADE_LOCK:-}" ]; then
     if [ "$DEPLOYMENT_TARGET" = docker ]; then
-      # Keep the inode stable for subsequent contenders.
-      exec 9>&-
+      "$NEXENT_RECOVERY_PYTHON" -B "$SCRIPT_DIR/deploy/common/upgrade_lock.py" \
+        release "$UPGRADE_DATA_DIR" "$UPGRADE_LOCK" || deployment_warn "Check the Docker upgrade lock in $UPGRADE_DATA_DIR."
     else
       kubectl delete "$UPGRADE_LOCK" -n nexent --ignore-not-found >/dev/null || deployment_warn "Check the nexent-upgrade-lock ConfigMap."
     fi
@@ -332,7 +318,7 @@ upgrade_backup() {
     [ "$target" != docker ] || cd "$NEXENT_UPGRADE_COMPOSE_DIR" || exit 1
     NEXENT_BACKUP_ENV_FILE="$dir/config/.env" deployment_run_visible bash "$DEPLOY_ROOT/$target/backup.sh" "${args[@]}"
   ) || return 1
-  deployment_run_visible python3 -B "$DEPLOY_ROOT/common/rollback.py" complete "$target" "$dir" || return 1
+  deployment_run_visible "$NEXENT_RECOVERY_PYTHON" -B "$DEPLOY_ROOT/common/rollback.py" complete "$target" "$dir" || return 1
   upgrade_stage 3 "Checking infrastructure and credentials." || return 1
 }
 

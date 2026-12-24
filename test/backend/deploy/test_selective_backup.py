@@ -13,6 +13,7 @@ from .test_workbench_publication import BASH, REPO, run_shell, shell_function
 
 @pytest.mark.parametrize("failure", [
     "", "legacy", "missing", "stopped", "selected-gone", "stream", "incomplete", "wrong-mount", "wsl", "wsl-wrong-mount",
+    "git-bash", "git-bash-wrong-mount",
 ])
 def test_docker_backup_uses_physical_stream_and_preserves_selected_layout(tmp_path, failure):
     root = tmp_path / "old data"
@@ -50,13 +51,18 @@ case "$*" in
   *Mounts*)
     case "$FAILURE" in
       wsl*) echo /run/desktop/mnt/host/wsl/docker-desktop-bind-mounts/Ubuntu/data ;;
+      git-bash) echo "/run/desktop/mnt/host/c/old data/postgresql/data" ;;
+      git-bash-wrong-mount) echo "/run/desktop/mnt/host/d/old data/postgresql/data" ;;
       wrong-mount) echo /wrong ;;
       *) echo "$ROOT_DIR/postgresql/data" ;;
     esac ;;
   *pg_basebackup*)
+    [[ "$FAILURE" != git-bash || "$MSYS_NO_PATHCONV" == 1 ]] || exit 1
     tar -cf - -C "$PG" .
     [ "$FAILURE" != stream ] ;;
-  *"du -sk"*) printf '8\t/data\n' ;;
+  *"du -sk"*)
+    [[ "$FAILURE" != git-bash || "$MSYS_NO_PATHCONV" == 1 ]] || exit 1
+    printf '8\t/data\n' ;;
   *) echo "Unexpected Docker invocation: $*" >&2; exit 1 ;;
 esac
 """)
@@ -74,11 +80,24 @@ esac
         (tmp_path / "common").symlink_to(REPO / "deploy/common", target_is_directory=True)
         local.write_text(script.read_text().replace('mount="/mnt/wsl/', f'mount="{tmp_path}/wsl/'))
         script = local
+    if failure.startswith("git-bash"):
+        converter = tmp_path / "cygpath"
+        converter.write_text(r"""#!/usr/bin/env bash
+case "$1 $2" in
+  "-u /c/old data/postgresql/data") echo "$ROOT_DIR/postgresql/data" ;;
+  "-u /d/old data/postgresql/data") echo "$ROOT_DIR/skills" ;;
+  "-w $ROOT_DIR/"*) printf '%s\n' "C:\\old data\\${2#"$ROOT_DIR/"}" | tr '/' '\\' ;;
+  *) exit 1 ;;
+esac
+""")
+        converter.chmod(0o755)
+    (archive / "config").mkdir(parents=True)
     manager = "nexent-config" if failure == "selected-gone" else ""
     result = subprocess.run(
         [BASH, str(script), "--backup-dir", str(archive)],
         env=dict(os.environ, PATH=f"{tmp_path}{os.pathsep}{os.environ['PATH']}", PG=str(pg),
-                 NEXENT_BACKUP_ENV_FILE=str(env), FAILURE=failure, UPGRADE_MANAGEMENT_CONTAINER=manager),
+                 NEXENT_BACKUP_ENV_FILE=str(env), NEXENT_UPGRADE_DIR=str(archive),
+                 FAILURE=failure, UPGRADE_MANAGEMENT_CONTAINER=manager),
         capture_output=True, text=True, timeout=15,
     )
     assert (root / "volumes/db/data/.sentinel").is_file()
@@ -86,12 +105,17 @@ esac
         assert result.returncode != 0 and "nexent-" in result.stderr
         assert not list(archive.glob("docker-*"))
         return
-    if failure not in ("", "legacy", "wsl"):
+    if failure not in ("", "legacy", "wsl", "git-bash"):
         assert result.returncode != 0
         assert not [p for p in archive.glob("docker-*") if p.suffix != ".partial"]
         assert ("mount" if failure.endswith("wrong-mount") else "PostgreSQL") in result.stderr
         return
     assert result.returncode == 0, result.stderr
+    mapping = (archive / "config/backup-paths.tsv").read_text(encoding="utf-8").splitlines()
+    if failure == "git-bash":
+        assert mapping[0] == "old data/postgresql/data\t" + r"C:\old data\postgresql\data"
+    else:
+        assert mapping[0] == f"old data/postgresql/data\t{root / 'postgresql/data'}"
     backup, = archive.glob("docker-*")
     assert {p.name for p in backup.iterdir()} == {root.name}
     copied = backup / root.name

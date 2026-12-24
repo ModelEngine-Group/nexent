@@ -108,10 +108,24 @@ if [ "${1:-}" = "--help" ] || [ "${1:-}" = "-h" ] || [ $# -eq 0 ]; then
   exit 0
 fi
 
+# Git Bash can expose a Store alias for python3 alongside a working python.
+recovery_python() {
+  local candidate
+  for candidate in python3 python; do
+    if "$candidate" -c 'import sys; sys.exit(sys.version_info < (3, 9))' >/dev/null 2>&1; then
+      printf '%s' "$candidate"
+      return 0
+    fi
+  done
+  deployment_error "Upgrade and rollback require Python 3.9 or later."
+  return 1
+}
+
 for argument in "$@"; do
   if [ "$argument" = --rollback ]; then
     export DEPLOYMENT_LANGUAGE
-    exec python3 -B "$SCRIPT_DIR/deploy/common/rollback.py" restore "$@"
+    interpreter=$(recovery_python)
+    exec "$interpreter" -B "$SCRIPT_DIR/deploy/common/rollback.py" restore "$@"
   fi
 done
 
@@ -374,6 +388,8 @@ if ! upgrade_detect "$DEPLOYMENT_TARGET" "${REUSE_FROM:-$SCRIPT_DIR}" "${FORWARD
   exit 1
 fi
 if [ "$UPGRADE" = true ]; then
+  NEXENT_RECOVERY_PYTHON=$(recovery_python)
+  export NEXENT_RECOVERY_PYTHON
   upgrade_begin "$DEPLOYMENT_TARGET" "${REUSE_FROM:-$SCRIPT_DIR}" "$UPGRADE_BACKUP_DIR" "${FORWARD_ARGS[@]}"
   DEPLOY_CONFIG_MODE="${DEPLOY_CONFIG_MODE:-defaults}"
 elif [ -n "$UPGRADE_BACKUP_DIR${NEXENT_UPGRADE_VERIFY_SCRIPT:-}" ]; then

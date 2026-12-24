@@ -91,7 +91,9 @@ For releases with the v2.9.2 username migration, existing usernames stay unchang
 
 **Keep writes paused on failure.** Before stage 5, application replacement has not started, but database and shared file changes may already have committed. From stage 5 onward, some or all services may already be updated. If an in-place upgrade fails before activation, the installer attempts to restore saved environment files and deployment options. Data rollback is never automatic. Check `progress.log` and the running services before retrying or [rolling back](./rollback-guide). A retry creates another recovery point. To restore the state before the first attempt, select that original upgrade directory explicitly.
 
-Docker upgrade and rollback share `<ROOT_DIR>/.nexent-upgrade.lock` in the original data directory. Only one operation can run at a time. The system releases the lock when all processes holding it exit. Leave the empty file in place. Deleting it during an operation can allow a second operation to run concurrently.
+Docker upgrade and rollback share the directory lock `<ROOT_DIR>/.nexent-upgrade.lock.d/` in the original data directory. The owner releases it on success, failure or a handled Ctrl+C. Avoid running different versions of the scripts on the same instance at once. Older scripts use an independent `.nexent-upgrade.lock` file.
+
+A power outage or forced termination can leave a lock behind. Check `owner.json` for the operation, host, process ID and UTC start time. Even if the file is missing or damaged, confirm all upgrade, rollback and migration tasks have stopped on the relevant hosts before manually removing the lock directory and retrying. Locks never expire automatically.
 
 Check the health of the containers in the Nexent and optional monitoring projects.
 

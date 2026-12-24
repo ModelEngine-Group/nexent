@@ -113,7 +113,7 @@ esac
         assert list((data / "official-skills-zip").glob("*.zip"))
     assert "stop nexent-config" not in trace and " down " not in trace
     assert "migration psql" in trace and "nexent-upgrade-lock" not in trace
-    assert (data / ".nexent-upgrade.lock").is_file()
+    assert not (data / ".nexent-upgrade.lock.d").exists()
     progress, = archive.glob("upgrade-*/progress.log")
     stages = progress.read_text().splitlines()
     assert stages[-1] == ("result=failed" if fault else "result=verified")

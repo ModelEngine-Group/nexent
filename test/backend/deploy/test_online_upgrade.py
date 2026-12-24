@@ -1,6 +1,8 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Upgrade gates exercised without accessing an installed deployment."""
 
+import importlib
+import json
 import os
 import shutil
 import subprocess
@@ -15,7 +17,8 @@ from .test_workbench_publication import REPO, run_shell, shell_function
 def project(tmp_path):
     root = tmp_path / "target"
     (root / "deploy/common").mkdir(parents=True)
-    for name in ("deploy.sh", "VERSION", "deploy/common/common.sh", "deploy/common/upgrade.sh"):
+    for name in ("deploy.sh", "VERSION", "deploy/common/common.sh", "deploy/common/upgrade.sh",
+                 "deploy/common/upgrade_lock.py"):
         if (REPO / name).is_file():
             shutil.copy2(REPO / name, root / name)
     # The recovery adapter has its own daemon and storage fixtures.
@@ -101,6 +104,7 @@ def test_backup_failure_blocks_migration_and_retry_keeps_original(project, tmp_p
     failed = invoke(project, *args)
     assert failed.returncode != 0 and "application" not in trace.read_text()
     assert "backup" in trace.read_text()
+    assert not (root / "deploy/docker/data/.nexent-upgrade.lock.d").exists()
     first, = folder.glob("upgrade-*/config/.env")
     assert first.read_text() == "ROOT_DIR=../data\n"
     assert (root / "deploy/env/.env").read_text() == first.read_text()
@@ -253,57 +257,76 @@ render_upgrade_job "$3"
     assert "system.initialize && python -m management.services.agent.system.release" in config["command"][-1]
 
 
-def test_existing_upgrade_lock_is_never_released_by_a_contender(project, tmp_path):
-    root, env, trace = project
-    fcntl = pytest.importorskip("fcntl")
+def test_existing_upgrade_lock_is_never_released_by_a_contender(project, tmp_path, monkeypatch):
+    root, _, trace = project
     old = tmp_path / "other checkout"
     shutil.copytree(root, old)
-    lock = old / "deploy/docker/data/.nexent-upgrade.lock"
-    folder = tmp_path / "backup"
-    with lock.open("a") as owner:
-        fcntl.flock(owner, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        for archive in (folder, tmp_path / "different backup"):
+    data = old / "deploy/docker/data"
+    owner = data / ".nexent-upgrade.lock.d/owner.json"
+    monkeypatch.syspath_prepend(str(REPO / "deploy/common"))
+    monkeypatch.syspath_prepend(str(REPO / "deploy/docker"))
+    docker = importlib.import_module("rollback_docker")
+    with docker.lock(data):
+        saved = owner.read_bytes()
+        assert json.loads(saved)["operation"] == "rollback"
+        for archive in (tmp_path / "backup", tmp_path / "different backup"):
             result = invoke(project, "--backup-dir", str(archive), "--reuse-from", str(old))
             assert result.returncode != 0 and "upgrade or rollback" in result.stderr
             assert not list(archive.glob("upgrade-*"))
-            assert lock.stat().st_ino == os.fstat(owner.fileno()).st_ino
+            assert owner.read_bytes() == saved
         assert not trace.read_text()
         assert "NEW_SETTING" not in (root / "deploy/env/.env").read_text()
+    assert not owner.parent.exists()
     assert invoke(project, "--reuse-from", str(old)).returncode == 0
+    assert not owner.parent.exists()
 
 
 def test_upgrade_holds_lock_in_platform_script_then_releases_it(project):
-    fcntl = pytest.importorskip("fcntl")
     root, env, trace = project
-    lock = root / "deploy/docker/data/.nexent-upgrade.lock"
+    data = root / "deploy/docker/data"
+    (data / ".nexent-upgrade.lock").touch()
+    lock = data / ".nexent-upgrade.lock.d"
     env["CHECK_LOCK"] = str(lock)
     with (root / "deploy/deploy.sh").open("a") as script:
-        script.write("""
-python3 - "$CHECK_LOCK" <<'PYTHON' || exit 1
-import fcntl, sys
-with open(sys.argv[1], "r") as handle:
-    try:
-        fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except BlockingIOError:
-        sys.exit(0)
-    sys.exit("Upgrade lock missing")
-PYTHON
-""")
+        script.write('cp "$CHECK_LOCK/owner.json" "$TRACE.owner" || exit 1\n')
     result = invoke(project)
     assert result.returncode == 0, result.stdout + result.stderr
     assert "application" in trace.read_text()
-    with lock.open() as handle:
-        fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    owner = json.loads(trace.with_suffix(".owner").read_text())
+    assert owner["operation"] == "upgrade" and owner["pid"] > 0
+    assert owner["token"] and owner["hostname"] and owner["started_at"]
+    assert not lock.exists()
+
+
+def test_interrupt_releases_upgrade_lock_before_retry(project):
+    root, _, trace = project
+    lock = root / "deploy/docker/data/.nexent-upgrade.lock.d"
+    # Interrupt the wrapper itself just after the recovery snapshot, before starting the platform script.
+    with (root / "deploy/common/common.sh").open("a") as script:
+        script.write("""
+deployment_ensure_root_env() {
+  test -f "$UPGRADE_DATA_DIR/.nexent-upgrade.lock.d/owner.json" || exit 2
+  kill -INT "$$"
+}
+""")
+    result = invoke(project)
+    assert result.returncode == 1 and not trace.read_text()
+    assert not lock.exists()
+    shutil.copy2(REPO / "deploy/common/common.sh", root / "deploy/common/common.sh")
+    assert invoke(project).returncode == 0
 
 
 def test_upgrade_rejects_symlink_lock_before_changing_settings(project, tmp_path):
     root, _, trace = project
     foreign = tmp_path / "unrelated"
-    foreign.write_text("untouched")
-    (root / "deploy/docker/data/.nexent-upgrade.lock").symlink_to(foreign)
+    foreign.mkdir()
+    (foreign / "owner.json").write_text("untouched")
+    lock = root / "deploy/docker/data/.nexent-upgrade.lock.d"
+    lock.symlink_to(foreign, target_is_directory=True)
     result = invoke(project)
     assert result.returncode != 0 and not trace.read_text()
-    assert foreign.read_text() == "untouched"
+    assert "Invalid upgrade lock" in result.stderr
+    assert lock.is_symlink() and (foreign / "owner.json").read_text() == "untouched"
     assert "NEW_SETTING" not in (root / "deploy/env/.env").read_text()
 
 

@@ -8,6 +8,8 @@
 bash deploy.sh --rollback docker
 ```
 
+Upgrade and rollback share a lock in the data directory. If another operation holds it, follow the [upgrade guide](./upgrade-guide) to identify the owner and confirm all related tasks have stopped before clearing a stale lock.
+
 ### Select a recovery point
 
 By default, rollback scans only the current user's `~/nexent-backups/`. It identifies the instance by the Docker daemon ID and selects the latest upgrade by the UTC timestamp in the directory name. Rollback stops if the latest point is incomplete, corrupt or already restored. Select a point explicitly if several match the latest timestamp.

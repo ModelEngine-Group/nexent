@@ -57,7 +57,7 @@ def read(path):
 
 
 def safe_dir(path):
-    require(path.is_absolute() and path != Path("/") and path.resolve(strict=True) == path
+    require(path.is_absolute() and path != Path(path.anchor) and path.resolve(strict=True) == path
             and path.is_dir(), f"Unsafe or missing directory: {path}")
     return path
 
@@ -153,7 +153,7 @@ def capture(adapter, platform, point, source, root):
 def paths(adapter, meta, point):
     config = safe_dir(point / "config")
     expected = adapter.targets(meta)
-    rows = [line.split("\t") for line in (config / "backup-paths.tsv").read_text().splitlines()]
+    rows = [line.split("\t") for line in (config / "backup-paths.tsv").read_text(encoding="utf-8").splitlines()]
     require(all(len(row) == 2 for row in rows) and len(rows) == len(dict(rows))
             and dict(rows) == expected, "Backup paths do not match the recorded storage")
     folders = [p for p in point.iterdir() if p.name.startswith(meta["platform"] + "-")]
@@ -219,7 +219,7 @@ def restore(adapter, args):
 
         def report(message):
             print(message, flush=True)
-            with log.open("a") as output:
+            with log.open("a", encoding="utf-8") as output:
                 print(time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), message, file=output)
 
         started = False
@@ -311,8 +311,10 @@ def main():
 
 
 if __name__ == "__main__":
-    for sig in (signal.SIGHUP, signal.SIGTERM):
-        signal.signal(sig, signal.default_int_handler)
+    for name in ("SIGHUP", "SIGTERM"):
+        sig = getattr(signal, name, None)
+        if sig is not None:
+            signal.signal(sig, signal.default_int_handler)
     try:
         main()
     except (OSError, RuntimeError, ValueError, KeyError, TypeError, ImportError, KeyboardInterrupt) as error:

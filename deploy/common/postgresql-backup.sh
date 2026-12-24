@@ -6,7 +6,7 @@
 backup_postgresql() {
   local destination="$1"
   shift
-  mkdir -p "$destination" && chmod 700 "$destination" || return 1
+  (umask 077; mkdir -p "$destination") || return 1
   (
     set -o pipefail
     "$@" sh -ec '

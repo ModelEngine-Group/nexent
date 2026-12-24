@@ -150,7 +150,7 @@ validate_local_environment() {
   kubectl get namespace "$K8S_NAMESPACE" >/dev/null 2>&1 \
     || fail "Cannot access Kubernetes namespace: $K8S_NAMESPACE"
 
-  mkdir -p -m 700 -- "$BACKUP_BASE" || fail "Cannot create backup directory: $BACKUP_BASE"
+  (umask 077; mkdir -p -- "$BACKUP_BASE") || fail "Cannot create backup directory: $BACKUP_BASE"
   [ -d "$BACKUP_BASE" ] || fail "Backup path is not a directory: $BACKUP_BASE"
   [ -w "$BACKUP_BASE" ] || fail "Backup directory is not writable: $BACKUP_BASE"
   BACKUP_BASE="$(cd "$BACKUP_BASE" && pwd -P)"
@@ -498,7 +498,7 @@ copy_pvc() {
 copy_all_pvcs() {
   local index
 
-  mkdir -m 700 "$PARTIAL_BACKUP_DIR" || fail "Cannot create partial backup directory: $PARTIAL_BACKUP_DIR"
+  (umask 077; mkdir "$PARTIAL_BACKUP_DIR") || fail "Cannot create partial backup directory: $PARTIAL_BACKUP_DIR"
   BACKUP_STARTED="true"
 
   for ((index = 0; index < ${#PVC_NAMES[@]}; index++)); do
