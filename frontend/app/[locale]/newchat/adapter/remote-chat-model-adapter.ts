@@ -2751,6 +2751,19 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
     >();
     const removeContentPart = (index: number) => {
       contentParts.splice(index, 1);
+      for (const [path, partIndex] of nl2SkillFilePartIndices) {
+        if (partIndex === index) nl2SkillFilePartIndices.delete(path);
+        else if (partIndex > index) {
+          nl2SkillFilePartIndices.set(path, partIndex - 1);
+        }
+      }
+      if (nl2SkillSummaryPartIndex === index) nl2SkillSummaryPartIndex = null;
+      else if (
+        nl2SkillSummaryPartIndex !== null &&
+        nl2SkillSummaryPartIndex > index
+      ) {
+        nl2SkillSummaryPartIndex -= 1;
+      }
       for (const slot of invocationSlots.values()) {
         if (slot.reasoningIdx === index) slot.reasoningIdx = null;
         else if (slot.reasoningIdx !== null && slot.reasoningIdx > index) {

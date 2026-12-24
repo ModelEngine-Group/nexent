@@ -1,0 +1,36 @@
+schema_version: '1.0'
+change:
+  change_id: FAF-BUG-004
+  change_type: bugfix
+  bug_id: FAF-BUG-004
+  title: Final answer precedes reasoning after retry
+  description: Discard a superseded step's unconfirmed answer slot from live chat.
+  observed_behavior: The accepted answer reuses an earlier slot and appears above the retry warning and reasoning until refresh.
+  expected_behavior: The retry warning and reasoning appear before the accepted answer in live chat and refreshed history.
+  escaped_stage: production
+  coverage_gap:
+    type: missing_assertion
+    description: Existing attempt coverage only exercises explicit rollback, without a streamed candidate superseded by a new step.
+  feature_contract_changed: false
+  affected_features:
+    existing: [FAF-001]
+    added: []
+    modified: []
+    retired: []
+  affected_cases:
+    existing: [FAF-D4-001]
+    added: []
+    modified: [FAF-D1-002]
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    reason: Stream and history adapters must agree for both tagged and directly reclassified retry answers.
+    behaviors:
+      - Drop the rejected candidate while retaining the warning and placing retry reasoning ahead of the accepted answer.
+      - Preserve same-step completion, explicit rollback and failed partial previews.
+      - Preserve streamed skill file and summary updates when removing a stale answer.
+    test_selectors:
+      - frontend/tests/workbench/UnifiedOutputStream.test.ts
+      - frontend/tests/workbench/CompleteAnswerPreview.test.ts
+      - frontend/tests/workbench/SkillCreationReasoningStream.test.ts
+  notes: Extends FAF-001 AC-004 without changing the persisted message format or the formal Case acceptance contract.
