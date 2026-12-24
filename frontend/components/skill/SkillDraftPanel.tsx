@@ -347,7 +347,7 @@ export default function SkillDraftPanel({
                 >
                   <Select
                     labelRender={({ label, value }) => {
-                      if (value === "official" || value === "官方") {
+                      if (value === "official") {
                         return t("skillPool.group.official");
                       }
                       if (value === "custom" || value === "自定义") {

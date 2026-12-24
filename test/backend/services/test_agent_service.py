@@ -9295,6 +9295,7 @@ async def test_import_agent_with_skills_impl_success():
     assert result == {1: 100}
     mock_import.assert_called_once()
     mock_skill_service.create_skill_from_zip_bytes.assert_called_once()
+    assert mock_skill_service.create_skill_from_zip_bytes.call_args.kwargs["source"] == "import"
     created_skill_info = mock_create_instance.call_args.kwargs['skill_info']
     assert created_skill_info.agent_id == 100
     assert created_skill_info.skill_id == 200

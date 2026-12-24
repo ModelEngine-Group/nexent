@@ -1348,7 +1348,7 @@ class SkillService(SkillArchiveOperations):
         self,
         zip_bytes: bytes,
         skill_name: Optional[str] = None,
-        source: str = "导入",
+        source: str = "import",
         user_id: Optional[str] = None,
         tenant_id: Optional[str] = None,
         skip_duplicate_check: bool = False,
