@@ -3,11 +3,12 @@
 import { hasRole } from "@/lib/roles";
 
 import { useState } from "react";
-import { Alert, Empty, Select, Spin, Button } from "antd";
+import { Alert, Empty, Spin, Button } from "antd";
 import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { useAuthorizationContext } from "@/components/providers/AuthorizationProvider";
 
+import { Boxes, FileText } from "lucide-react";
 import TagDefinitionManagementPanel from "@/components/tag/TagDefinitionManagementPanel";
 import { USER_ROLES } from "@/const/auth";
 import { tagManagementApi } from "@/services/tagManagementService";
@@ -88,26 +89,53 @@ function TenantTagList({
 
   return (
     <div className="h-full min-h-0 overflow-auto pb-4">
-      <div className="mb-4 flex flex-wrap items-center gap-2">
-        <span>{t("tagManagement.library")}</span>
-        <Select
+      <div className="grid items-start gap-4 md:grid-cols-[14rem_minmax(0,1fr)]">
+        <nav
           aria-label={t("tagManagement.library")}
-          className="min-w-48"
-          value={library.bucket_id}
-          options={libraries?.map((item) => ({
-            value: item.bucket_id,
-            label: t(`tagManagement.libraries.${item.bucket_key}`, {
-              defaultValue: item.bucket_name,
-            }),
-          }))}
-          onChange={setSelectedLibraryId}
-        />
+          className="rounded-xl border border-[var(--color-border-separator)] bg-background p-2 md:sticky md:top-0"
+        >
+          <div className="px-2 pb-2 pt-1 text-xs text-[var(--color-text-secondary)]">
+            {t("tagManagement.library")}
+          </div>
+          <div className="flex flex-wrap gap-1 md:flex-col">
+            {libraries?.map((item) => {
+              const active = library.bucket_id === item.bucket_id;
+              const Icon =
+                item.bucket_key === "knowledge_content" ? FileText : Boxes;
+              return (
+                <button
+                  key={item.bucket_id}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => setSelectedLibraryId(item.bucket_id)}
+                  className={`flex min-h-9 items-center gap-2 rounded-lg px-2 text-left text-sm transition-colors ${active ? "bg-primary/10 text-primary" : "hover:bg-muted"}`}
+                >
+                  <Icon size={16} aria-hidden className="shrink-0" />
+                  {t(`tagManagement.libraries.${item.bucket_key}`, {
+                    defaultValue: item.bucket_name,
+                  })}
+                  <span
+                    aria-hidden
+                    className="ml-auto text-xs tabular-nums text-[var(--color-text-secondary)]"
+                  >
+                    {item.definition_count}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </nav>
+        <div className="min-w-0 rounded-xl border border-[var(--color-border-separator)] bg-background">
+          <TagDefinitionManagementPanel
+            key={library.bucket_id}
+            bucketId={library.bucket_id}
+            cardLibrary={library.bucket_key}
+            capacity={library.definition_capacity}
+            onDefinitionCountChange={() => void refetch()}
+            canManage={canManage}
+          />
+        </div>
       </div>
-      <TagDefinitionManagementPanel
-        key={library.bucket_id}
-        bucketId={library.bucket_id}
-        canManage={canManage}
-      />
     </div>
   );
 }

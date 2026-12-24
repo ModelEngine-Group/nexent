@@ -176,7 +176,12 @@ it("manages document tag dimensions and values in the document drawer", async ()
   const dimension = await within(drawer).findByRole("region", {
     name: "关键词",
   });
-  const standalone = within(drawer).getByRole("region", { name: "Region" });
+  const standalone = within(drawer).getByRole("region", {
+    name: "tagManagement.documentDrawer.noValue",
+  });
+  expect(
+    within(standalone).getByRole("group", { name: "Region" })
+  ).toBeVisible();
   expect(
     within(standalone).getByText("tagManagement.documentDrawer.noValue")
   ).toBeVisible();

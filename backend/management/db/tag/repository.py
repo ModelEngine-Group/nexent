@@ -282,8 +282,6 @@ class TagManagementDB(TagAssignmentRecords):
             normalized_values = [NO_VALUE_TAG_NORMALIZED_VALUE]
             stored_values = [definition_name.strip()]
         else:
-            if not initial_values:
-                raise ValidationError("At least one tag value is required")
             normalized_values = [value.strip().lower() for value in initial_values]
             stored_values = initial_values
         if len(set(normalized_values)) != len(normalized_values):

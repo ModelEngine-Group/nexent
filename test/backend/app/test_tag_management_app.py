@@ -120,16 +120,14 @@ def test_management_permission_is_derived_from_auth_and_tenant_cannot_be_overrid
     list_service.assert_called_once_with("tenant-from-auth")
 
 
-def test_tag_definition_requires_at_least_one_initial_value_with_clear_message():
-    with pytest.raises(
-        PydanticValidationError, match="At least one tag value is required"
-    ):
-        TagDefinitionCreateRequest(
-            definition_key="color",
-            definition_name="Color",
-            selection_mode="single_select",
-            initial_values=[],
-        )
+@pytest.mark.parametrize("mode", ["single_select", "multi_select"])
+@pytest.mark.parametrize("payload", [{}, {"initial_values": []}])
+def test_tag_definition_accepts_empty_initial_values(mode, payload):
+    request = TagDefinitionCreateRequest(
+        definition_name="Color", selection_mode=mode, **payload
+    )
+    assert request.initial_values == []
+    assert request.selection_mode == mode
 
 
 def test_no_value_tag_definition_accepts_an_empty_value_list_and_rejects_values():

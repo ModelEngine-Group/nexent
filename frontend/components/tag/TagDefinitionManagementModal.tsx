@@ -31,8 +31,9 @@ export default function TagDefinitionManagementModal({
         key={bucketId}
         bucketId={bucketId}
         canManage={canManage}
+        onClose={documentTags ? onClose : undefined}
         stableTableHeight={!documentTags}
-        documentTags={documentTags}
+        cardLibrary={documentTags ? "knowledge_content" : undefined}
       />
     ) : (
       <div className="py-10 text-center text-sm text-[var(--color-text-secondary)]">
@@ -47,20 +48,8 @@ export default function TagDefinitionManagementModal({
         size="min(100vw, 560px)"
         zIndex={1200}
         destroyOnHidden
-        title={
-          <div>
-            <div className="flex flex-wrap items-center gap-2">
-              <span>{t("tagManagement.title.definitionManagement")}</span>
-              <code className="rounded-md bg-[var(--color-fill)] px-1.5 py-0.5 text-xs font-normal text-[var(--color-text-secondary)]">
-                knowledge_content
-              </code>
-            </div>
-            <p className="mt-1 text-xs font-normal text-[var(--color-text-secondary)]">
-              {t("tagManagement.documentDrawer.description")}
-            </p>
-          </div>
-        }
-        closable={{ placement: "end" }}
+        aria-label={t("tagManagement.groupedFilter.documentTitle")}
+        closable={bucketId > 0 ? false : { placement: "end" }}
         styles={{ body: { padding: 0 } }}
       >
         {content}

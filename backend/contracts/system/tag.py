@@ -51,8 +51,6 @@ class TagDefinitionCreateRequest(BaseModel):
     def validate_selection_mode_values(self):
         if self.selection_mode == "no_value" and self.initial_values:
             raise ValueError("A no-value tag definition cannot contain tag values")
-        if self.selection_mode != "no_value" and not self.initial_values:
-            raise ValueError("At least one tag value is required")
         return self
 
 

@@ -14,14 +14,17 @@ import {
   Modal,
   Popconfirm,
   Progress,
+  Radio,
   Select,
   Space,
   Spin,
   Switch,
   Table,
   Tag,
+  Tooltip,
   Typography,
 } from "antd";
+import type { InputRef } from "antd";
 import type { ColumnsType } from "antd/es/table";
 import {
   ChevronRight,
@@ -32,6 +35,9 @@ import {
   Search,
   SquareCheck,
   Trash2,
+  X,
+  ListChecks,
+  CircleDot,
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
@@ -45,6 +51,7 @@ import HighlightedText from "@/components/common/HighlightedText";
 import { ApiError } from "@/services/api";
 import { tagManagementApi } from "@/services/tagManagementService";
 import type {
+  TagBucketKey,
   TagConflict,
   TagDefinition,
   TagSelectionMode,
@@ -116,7 +123,10 @@ interface TagDefinitionManagementPanelProps {
    * every keystroke that filters rows out.
    */
   stableTableHeight?: boolean;
-  documentTags?: boolean;
+  onClose?: () => void;
+  cardLibrary?: TagBucketKey;
+  capacity?: number;
+  onDefinitionCountChange?: () => void;
 }
 
 interface DefinitionFormValues {
@@ -129,11 +139,223 @@ interface ValueFormValues {
   display_value: string;
 }
 
+function TagValueLabel({ label, keyword }: { label: string; keyword: string }) {
+  return (
+    <div className="flex min-w-0 items-center gap-2">
+      <Hash
+        size={14}
+        className="shrink-0 text-[var(--color-icon-secondary)]"
+        aria-hidden
+      />
+      <HighlightedText text={label} keyword={keyword} />
+    </div>
+  );
+}
+
+function TagLibraryHeading({ library }: { library: TagBucketKey }) {
+  const { t } = useTranslation("common");
+  const documents = library === "knowledge_content";
+  return (
+    <div className="min-w-0 flex-[1_1_14rem]">
+      <div className="flex flex-wrap items-center gap-2 text-sm font-semibold">
+        {t(
+          documents
+            ? "tagManagement.groupedFilter.documentTitle"
+            : "tagManagement.libraries.default_resource"
+        )}
+        <code className="rounded-md bg-[var(--color-fill)] px-1.5 py-0.5 text-xs font-normal text-[var(--color-text-secondary)]">
+          {library}
+        </code>
+      </div>
+      <p className="mt-1 text-xs font-normal text-[var(--color-text-secondary)]">
+        {t(
+          documents
+            ? "tagManagement.documentDrawer.description"
+            : "tagManagement.assignmentPanel.resourceHint"
+        )}
+      </p>
+    </div>
+  );
+}
+
+function InlineDimension({
+  onCancel,
+  onCreate,
+}: {
+  onCancel: () => void;
+  onCreate: (name: string, mode: TagSelectionMode) => Promise<void>;
+}) {
+  const { t } = useTranslation("common");
+  const { message } = App.useApp();
+  const [mode, setMode] = useState<TagSelectionMode>("multi_select");
+  const [name, setName] = useState("");
+  const [saving, setSaving] = useState(false);
+  const submit = async () => {
+    if (saving || !name.trim()) return;
+    setSaving(true);
+    try {
+      await onCreate(name.trim(), mode);
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : String(error));
+    } finally {
+      setSaving(false);
+    }
+  };
+  return (
+    <div
+      className="@container rounded-lg border border-primary/20 bg-primary/[0.025] p-3"
+      onKeyDown={(e) => {
+        if (e.nativeEvent.isComposing) return;
+        if (e.key === "Escape") {
+          e.stopPropagation();
+          if (!saving) onCancel();
+        }
+      }}
+    >
+      <div className={styles.dimensionForm}>
+        <Radio.Group
+          optionType="button"
+          buttonStyle="outline"
+          className={styles.modePicker}
+          aria-label={t("tagManagement.form.selectionMode")}
+          disabled={saving}
+          value={mode}
+          onChange={(event) => setMode(event.target.value)}
+          options={[
+            {
+              value: "multi_select",
+              label: t("tagManagement.form.multiSelect"),
+            },
+            {
+              value: "single_select",
+              label: t("tagManagement.form.singleSelect"),
+            },
+            { value: "no_value", label: t("tagManagement.form.noValue") },
+          ]}
+        />
+        <Input
+          autoFocus
+          className="min-w-0"
+          aria-label={t("tagManagement.form.definitionName")}
+          placeholder={t("tagManagement.inline.name")}
+          maxLength={255}
+          value={name}
+          disabled={saving}
+          onChange={(e) => setName(e.target.value)}
+          onPressEnter={(e) => {
+            e.preventDefault();
+            void submit();
+          }}
+        />
+        <span
+          className={`${styles.modeHint} text-xs text-[var(--color-text-secondary)]`}
+        >
+          {t(`tagManagement.inline.${mode}`)}
+        </span>
+        <div className={styles.dimensionActions}>
+          <Button disabled={saving} onClick={onCancel}>
+            {t("common.cancel")}
+          </Button>
+          <Button
+            type="primary"
+            loading={saving}
+            disabled={!name.trim()}
+            onClick={() => void submit()}
+          >
+            {t("tagManagement.inline.create")}
+          </Button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function InlineValue({
+  name,
+  onAdd,
+}: {
+  name: string;
+  onAdd: (value: string) => Promise<void>;
+}) {
+  const { t } = useTranslation("common");
+  const { message } = App.useApp();
+  const [open, setOpen] = useState(false);
+  const [text, setText] = useState("");
+  const [saving, setSaving] = useState(false);
+  const input = useRef<InputRef>(null);
+  const cancel = () => {
+    setOpen(false);
+    setText("");
+  };
+  const submit = async () => {
+    if (saving || !text.trim()) return;
+    setSaving(true);
+    try {
+      await onAdd(text.trim());
+      setText("");
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : String(error));
+    } finally {
+      setSaving(false);
+      input.current?.focus();
+    }
+  };
+  if (!open)
+    return (
+      <button
+        type="button"
+        className="flex min-h-9 items-center gap-2 px-1 text-primary hover:underline"
+        onClick={() => setOpen(true)}
+      >
+        <Plus size={14} aria-hidden />
+        {t("tagManagement.documentDrawer.addValue")}
+      </button>
+    );
+  return (
+    <div className="flex min-h-10 items-center gap-2 px-1">
+      <Input
+        autoFocus
+        ref={input}
+        aria-label={t("tagManagement.form.displayValue")}
+        placeholder={t("tagManagement.inline.value", { name })}
+        value={text}
+        readOnly={saving}
+        onChange={(e) => setText(e.target.value)}
+        onPressEnter={(e) => {
+          e.preventDefault();
+          void submit();
+        }}
+        onKeyDown={(e) => {
+          if (e.key === "Escape" && !e.nativeEvent.isComposing) {
+            e.stopPropagation();
+            if (!saving) cancel();
+          }
+        }}
+      />
+      <Button type="text" size="small" disabled={saving} onClick={cancel}>
+        {t("common.cancel")}
+      </Button>
+      <Button
+        type="link"
+        size="small"
+        loading={saving}
+        disabled={!text.trim()}
+        onClick={() => void submit()}
+      >
+        {t("tagManagement.inline.add")}
+      </Button>
+    </div>
+  );
+}
+
 export default function TagDefinitionManagementPanel({
   bucketId,
   canManage,
   stableTableHeight = false,
-  documentTags = false,
+  onClose,
+  cardLibrary,
+  capacity = 100,
+  onDefinitionCountChange,
 }: TagDefinitionManagementPanelProps) {
   const { t } = useTranslation("common");
   const { message } = App.useApp();
@@ -143,6 +365,7 @@ export default function TagDefinitionManagementPanel({
     error,
     refresh,
   } = useTagDefinitions(bucketId);
+  const [addingDimension, setAddingDimension] = useState(false);
   const [definitionModalOpen, setDefinitionModalOpen] = useState(false);
   const [editingDefinition, setEditingDefinition] =
     useState<TagDefinition | null>(null);
@@ -170,16 +393,25 @@ export default function TagDefinitionManagementPanel({
       await tagManagementApi.createDefinition(bucketId, {
         definition_name: values.definition_name,
         selection_mode: hasValues ? values.selection_mode : "no_value",
-        initial_values: initialValues,
+        initial_values: hasValues ? initialValues : [],
       });
       message.success(t("tagManagement.message.definitionSaved"));
+      onDefinitionCountChange?.();
       setDefinitionModalOpen(false);
       definitionForm.resetFields();
       void refresh();
     } catch (error) {
       message.error(error instanceof Error ? error.message : String(error));
     }
-  }, [bucketId, definitionForm, hasValues, message, refresh, t]);
+  }, [
+    bucketId,
+    definitionForm,
+    hasValues,
+    message,
+    onDefinitionCountChange,
+    refresh,
+    t,
+  ]);
 
   const handleUpdateDefinition = useCallback(async () => {
     if (!editingDefinition) return;
@@ -288,12 +520,13 @@ export default function TagDefinitionManagementPanel({
           definition.definition_id
         );
         message.success(t("tagManagement.message.definitionDeleted"));
+        onDefinitionCountChange?.();
         void refresh();
       } catch (error) {
         message.error(resolveTagDeleteFailureText(error, t));
       }
     },
-    [bucketId, message, refresh, t]
+    [bucketId, message, onDefinitionCountChange, refresh, t]
   );
 
   const handleSaveValue = useCallback(async () => {
@@ -627,6 +860,7 @@ export default function TagDefinitionManagementPanel({
 
   const changeSearch = (value: string) => {
     setDefinitionSearch(value);
+    setStandaloneOpen(true);
     setDefinitionPage(1);
   };
 
@@ -637,8 +871,110 @@ export default function TagDefinitionManagementPanel({
   );
   const switchClassName = "[&.ant-switch-checked]:!bg-[var(--color-success)]";
 
+  const [standaloneOpen, setStandaloneOpen] = useState(true);
+  const standalone = filteredDefinitions.filter(
+    (item) => item.selection_mode === "no_value"
+  );
+  const dimensions = filteredDefinitions.filter(
+    (item) => item.selection_mode !== "no_value"
+  );
+  const standaloneTitle = t("tagManagement.documentDrawer.noValue");
+
+  function renderDefinitionActions(definition: TagDefinition, name: string) {
+    const active = definition.status === "active";
+    return (
+      <div className="flex shrink-0 items-center gap-1">
+        <Switch
+          size="small"
+          className={switchClassName}
+          checked={active}
+          disabled={!canManage}
+          aria-label={name}
+          onChange={() => void toggleDefinitionStatus(definition)}
+        />
+        <span
+          className={`ml-1 text-xs ${active ? "text-[var(--color-success)]" : "text-[var(--color-text-secondary)]"}`}
+        >
+          {t(active ? "common.enabled" : "common.disabled")}
+        </span>
+        {canManage && (
+          <div className="ml-1 flex items-center border-l border-[var(--color-border-separator)] pl-1">
+            <Button
+              type="text"
+              size="small"
+              title={t("tagManagement.action.moveToTop")}
+              aria-label={t("tagManagement.action.moveToTop")}
+              icon={<Pin size={14} aria-hidden />}
+              disabled={
+                definitions?.[0]?.definition_id === definition.definition_id
+              }
+              onClick={() => void moveDefinitionToTop(definition)}
+            />
+            <Button
+              type="text"
+              size="small"
+              title={t("tagManagement.action.edit")}
+              aria-label={t("tagManagement.action.edit")}
+              icon={<Pencil size={14} aria-hidden />}
+              onClick={() => openEditDefinition(definition)}
+            />
+            <Popconfirm
+              title={
+                definition.active_value_count > 0
+                  ? t("tagManagement.confirm.deleteDefinitionWithValues", {
+                      count: definition.active_value_count,
+                    })
+                  : t("tagManagement.confirm.deleteDefinition")
+              }
+              okText={t("tagManagement.action.confirm")}
+              cancelText={t("common.cancel")}
+              onConfirm={() => deleteDefinition(definition)}
+            >
+              <Button
+                type="text"
+                size="small"
+                title={t("tagManagement.action.delete")}
+                aria-label={t("tagManagement.action.delete")}
+                icon={<Trash2 size={14} aria-hidden />}
+              />
+            </Popconfirm>
+          </div>
+        )}
+      </div>
+    );
+  }
+
   return (
     <div className="min-w-0">
+      {cardLibrary && (
+        <div className="flex items-center gap-3 border-b border-[var(--color-border-separator)] px-5 py-4">
+          <div className="flex min-w-0 flex-1 flex-wrap items-center justify-between gap-x-4 gap-y-1">
+            <TagLibraryHeading library={cardLibrary} />
+            {definitions && (
+              <p className="ml-auto shrink-0 text-right text-xs text-[var(--color-text-secondary)]">
+                {t("tagManagement.documentDrawer.capacity", {
+                  dimensions: definitions?.length ?? 0,
+                  capacity,
+                  values:
+                    definitions?.reduce(
+                      (total, definition) =>
+                        total + (definition.values?.length ?? 0),
+                      0
+                    ) ?? 0,
+                })}
+              </p>
+            )}
+          </div>
+          {onClose && (
+            <Button
+              type="text"
+              aria-label={t("common.close")}
+              icon={<X size={16} />}
+              onClick={onClose}
+            />
+          )}
+        </div>
+      )}
       {error && (
         <Alert
           type="error"
@@ -650,9 +986,9 @@ export default function TagDefinitionManagementPanel({
           }
         />
       )}
-      {documentTags ? (
+      {cardLibrary ? (
         <>
-          <div className="space-y-2 border-b border-[var(--color-border-separator)] px-5 py-3">
+          <div className="border-b border-[var(--color-border-separator)] px-5 py-3">
             <div className="flex items-center gap-2">
               <Input
                 allowClear
@@ -666,40 +1002,53 @@ export default function TagDefinitionManagementPanel({
                 <Button
                   type="primary"
                   icon={<Plus size={16} aria-hidden />}
-                  onClick={openCreateDefinition}
+                  disabled={addingDimension}
+                  onClick={() => setAddingDimension(true)}
                 >
                   {t("tagManagement.documentDrawer.addDimension")}
                 </Button>
               )}
             </div>
-            <p className="text-right text-xs text-[var(--color-text-secondary)]">
-              {t("tagManagement.documentDrawer.capacity", {
-                dimensions: definitions?.length ?? 0,
-                values:
-                  definitions?.reduce(
-                    (total, definition) =>
-                      total + (definition.values?.length ?? 0),
-                    0
-                  ) ?? 0,
-              })}
-            </p>
           </div>
           <Spin spinning={loading}>
-            <div className="space-y-3 p-5">
-              {filteredDefinitions.length === 0 && !loading && (
-                <Empty
-                  image={Empty.PRESENTED_IMAGE_SIMPLE}
-                  description={emptyText}
+            <div className="space-y-3 px-5 py-4 [overflow-wrap:anywhere]">
+              {canManage && addingDimension && (
+                <InlineDimension
+                  onCancel={() => setAddingDimension(false)}
+                  onCreate={async (name, mode) => {
+                    const created = await tagManagementApi.createDefinition(
+                      bucketId,
+                      {
+                        definition_name: name,
+                        selection_mode: mode,
+                        initial_values: [],
+                      }
+                    );
+                    setAddingDimension(false);
+                    changeSearch("");
+                    if (mode !== "no_value") handleExpandToggle(true, created);
+                    onDefinitionCountChange?.();
+                    message.success(t("tagManagement.message.definitionSaved"));
+                    await refresh();
+                  }}
                 />
               )}
-              {filteredDefinitions.map((definition) => {
+              {!addingDimension &&
+                filteredDefinitions.length === 0 &&
+                !loading &&
+                !error && (
+                  <Empty
+                    image={Empty.PRESENTED_IMAGE_SIMPLE}
+                    description={emptyText}
+                  />
+                )}
+              {dimensions.map((definition) => {
                 const name = getTagDefinitionDisplayName(
                   definition.definition_key,
                   definition.definition_name,
                   t
                 );
-                const noValue = definition.selection_mode === "no_value";
-                const active = definition.status === "active";
+
                 const expanded = expandedRowKeys.includes(
                   definition.definition_id
                 );
@@ -718,21 +1067,9 @@ export default function TagDefinitionManagementPanel({
                     aria-label={name}
                     className="overflow-hidden rounded-lg border border-[var(--color-border-separator)]"
                   >
-                    <div className="space-y-2 px-3 py-2.5">
-                      <div className="flex items-center justify-between gap-2">
-                        {noValue ? (
-                          <div className="flex min-w-0 items-center gap-2">
-                            <SquareCheck
-                              size={14}
-                              className="shrink-0 text-[var(--color-warning-bold)]"
-                              aria-hidden
-                            />
-                            <HighlightedText
-                              text={name}
-                              keyword={definitionSearch}
-                            />
-                          </div>
-                        ) : (
+                    <div className="px-3 py-2.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
                           <button
                             type="button"
                             aria-expanded={expanded}
@@ -751,108 +1088,44 @@ export default function TagDefinitionManagementPanel({
                               keyword={definitionSearch}
                             />
                           </button>
-                        )}
-                        <div className="flex shrink-0 items-center gap-1">
-                          <Switch
-                            size="small"
-                            className={switchClassName}
-                            checked={active}
-                            disabled={!canManage}
-                            aria-label={name}
-                            onChange={() =>
-                              void toggleDefinitionStatus(definition)
-                            }
-                          />
-                          <span className="ml-1 text-xs text-[var(--color-text-secondary)]">
-                            {t(active ? "common.enabled" : "common.disabled")}
-                          </span>
-                          {canManage && (
-                            <div className="ml-1 flex items-center border-l border-[var(--color-border-separator)] pl-1">
-                              <Button
-                                type="text"
-                                size="small"
-                                title={t("tagManagement.action.moveToTop")}
-                                aria-label={t("tagManagement.action.moveToTop")}
-                                icon={<Pin size={14} aria-hidden />}
-                                disabled={
-                                  definitions?.[0]?.definition_id ===
-                                  definition.definition_id
-                                }
-                                onClick={() =>
-                                  void moveDefinitionToTop(definition)
-                                }
-                              />
-                              <Button
-                                type="text"
-                                size="small"
-                                title={t("tagManagement.action.edit")}
-                                aria-label={t("tagManagement.action.edit")}
-                                icon={<Pencil size={14} aria-hidden />}
-                                onClick={() => openEditDefinition(definition)}
-                              />
-                              <Popconfirm
-                                title={
-                                  definition.active_value_count > 0
-                                    ? t(
-                                        "tagManagement.confirm.deleteDefinitionWithValues",
-                                        { count: definition.active_value_count }
-                                      )
-                                    : t(
-                                        "tagManagement.confirm.deleteDefinition"
-                                      )
-                                }
-                                okText={t("tagManagement.action.confirm")}
-                                cancelText={t("common.cancel")}
-                                onConfirm={() => deleteDefinition(definition)}
-                              >
-                                <Button
-                                  type="text"
-                                  size="small"
-                                  title={t("tagManagement.action.delete")}
-                                  aria-label={t("tagManagement.action.delete")}
-                                  icon={<Trash2 size={14} aria-hidden />}
-                                />
-                              </Popconfirm>
-                            </div>
-                          )}
-                        </div>
-                      </div>
-                      <div className="ml-5 flex flex-wrap items-center gap-2">
-                        <Tag
-                          color={noValue ? "warning" : "processing"}
-                          className="!me-0"
-                        >
-                          {t(
-                            noValue
-                              ? "tagManagement.documentDrawer.noValue"
-                              : definition.selection_mode === "single_select"
+                          <Tag
+                            color="processing"
+                            className="!me-0 !inline-flex items-center gap-1 !border-0"
+                          >
+                            {definition.selection_mode === "single_select" ? (
+                              <CircleDot size={12} aria-hidden />
+                            ) : (
+                              <ListChecks size={12} aria-hidden />
+                            )}
+                            {t(
+                              definition.selection_mode === "single_select"
                                 ? "tagManagement.form.singleSelect"
                                 : "tagManagement.form.multiSelect"
-                          )}
-                        </Tag>
-                        {noValue ? (
-                          <span className="text-xs text-[var(--color-text-secondary)]">
-                            {t("tagManagement.documentDrawer.noValueHint")}
-                          </span>
-                        ) : (
-                          <div className="ml-auto w-28 text-xs">
-                            <Progress
-                              size="small"
-                              percent={Math.min(
-                                100,
-                                (100 * definition.active_value_count) /
-                                  Math.max(1, definition.value_capacity)
-                              )}
-                              format={() =>
-                                `${definition.active_value_count} / ${definition.value_capacity}`
-                              }
-                            />
-                          </div>
-                        )}
+                            )}
+                          </Tag>
+                          <Tooltip
+                            title={t("tagManagement.valueUsage", {
+                              used: definition.active_value_count,
+                              capacity: definition.value_capacity,
+                            })}
+                          >
+                            <span
+                              className="whitespace-nowrap text-xs tabular-nums text-[var(--color-text-secondary)]"
+                              tabIndex={0}
+                            >
+                              {t("tagManagement.valueCount", {
+                                count:
+                                  definition.values?.length ??
+                                  definition.active_value_count,
+                              })}
+                            </span>
+                          </Tooltip>
+                        </div>
+                        {renderDefinitionActions(definition, name)}
                       </div>
                     </div>
-                    {!noValue && expanded && (
-                      <div className="border-t border-[var(--color-border-separator)] bg-[var(--color-fill)] px-3 py-2">
+                    {expanded && (
+                      <div className="border-t border-[var(--color-border-separator)] bg-primary/[0.025] px-3 py-1.5">
                         {values.map((value) => {
                           const label = getTagValueDisplayName(
                             definition.definition_key,
@@ -862,19 +1135,14 @@ export default function TagDefinitionManagementPanel({
                           return (
                             <div
                               key={value.value_id}
-                              className="flex min-h-9 items-center justify-between gap-2"
+                              role="group"
+                              aria-label={label}
+                              className="flex min-h-9 items-center justify-between gap-2 rounded-md px-1 transition-colors hover:bg-primary/5"
                             >
-                              <div className="flex min-w-0 items-center gap-2">
-                                <Hash
-                                  size={14}
-                                  className="shrink-0 text-[var(--color-icon-secondary)]"
-                                  aria-hidden
-                                />
-                                <HighlightedText
-                                  text={label}
-                                  keyword={definitionSearch}
-                                />
-                              </div>
+                              <TagValueLabel
+                                label={label}
+                                keyword={definitionSearch}
+                              />
                               <div className="flex shrink-0 items-center gap-1">
                                 <Switch
                                   size="small"
@@ -918,20 +1186,81 @@ export default function TagDefinitionManagementPanel({
                           );
                         })}
                         {canManage && (
-                          <Button
-                            type="link"
-                            size="small"
-                            icon={<Plus size={14} aria-hidden />}
-                            onClick={() => openValueEditor(definition, null)}
-                          >
-                            {t("tagManagement.documentDrawer.addValue")}
-                          </Button>
+                          <InlineValue
+                            name={name}
+                            onAdd={async (value) => {
+                              await tagManagementApi.createValue(
+                                bucketId,
+                                definition.definition_id,
+                                { display_value: value }
+                              );
+                              await refresh();
+                            }}
+                          />
                         )}
                       </div>
                     )}
                   </section>
                 );
               })}
+              {standalone.length > 0 && (
+                <section
+                  aria-label={standaloneTitle}
+                  className="overflow-hidden rounded-lg border border-[var(--color-border-separator)]"
+                >
+                  <button
+                    type="button"
+                    aria-label={standaloneTitle}
+                    aria-expanded={standaloneOpen}
+                    onClick={() => setStandaloneOpen((open) => !open)}
+                    className="flex w-full flex-wrap items-center gap-2 px-3 py-2.5 text-left hover:bg-primary/[0.025]"
+                  >
+                    <ChevronRight
+                      size={14}
+                      aria-hidden
+                      className={`text-[var(--color-icon-secondary)] ${standaloneOpen ? "rotate-90" : ""}`}
+                    />
+                    <SquareCheck
+                      size={14}
+                      aria-hidden
+                      className="text-[var(--color-warning-bold)]"
+                    />
+                    <span>{standaloneTitle}</span>
+                    <span className="rounded-md bg-primary/5 px-1.5 text-xs leading-5 tabular-nums text-[var(--color-text-secondary)]">
+                      {standalone.length}
+                    </span>
+                    <span className="text-xs text-[var(--color-text-secondary)]">
+                      {t(
+                        cardLibrary === "knowledge_content"
+                          ? "tagManagement.documentDrawer.noValueHint"
+                          : "tagManagement.resourceNoValueHint"
+                      )}
+                    </span>
+                  </button>
+                  {standaloneOpen &&
+                    standalone.map((definition) => {
+                      const name = getTagDefinitionDisplayName(
+                        definition.definition_key,
+                        definition.definition_name,
+                        t
+                      );
+                      return (
+                        <div
+                          key={definition.definition_id}
+                          role="group"
+                          aria-label={name}
+                          className="flex min-h-11 items-center justify-between gap-2 border-t border-[var(--color-border-separator)] pl-4 pr-3 py-2 hover:bg-primary/[0.025]"
+                        >
+                          <TagValueLabel
+                            label={name}
+                            keyword={definitionSearch}
+                          />
+                          {renderDefinitionActions(definition, name)}
+                        </div>
+                      );
+                    })}
+                </section>
+              )}
             </div>
           </Spin>
         </>
@@ -1101,19 +1430,6 @@ export default function TagDefinitionManagementPanel({
             <Form.Item
               name="initial_values"
               label={t("tagManagement.form.initialValues")}
-              rules={[
-                {
-                  validator: (_, values?: string[]) =>
-                    Array.isArray(values) &&
-                    values.some((value) => value.trim())
-                      ? Promise.resolve()
-                      : Promise.reject(
-                          new Error(
-                            t("tagManagement.validation.initialValuesRequired")
-                          )
-                        ),
-                },
-              ]}
             >
               <Select
                 mode="tags"
