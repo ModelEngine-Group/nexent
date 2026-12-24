@@ -46,6 +46,7 @@ export const API_ENDPOINTS = {
       `${API_BASE_URL}/reviews/${encodeURIComponent(id)}/decision`,
   },
   systemConfigurations: `${API_BASE_URL}/system_configurations`,
+  sandboxNetworkAllowlist: `${API_BASE_URL}/system_configurations/sandbox_network_allowlist`,
   resourceDenylist: {
     global: `${API_BASE_URL}/system_configurations/resource_denylist`,
     tenant: `${API_BASE_URL}/tenant_config/resource_denylist`,
@@ -71,6 +72,9 @@ export const API_ENDPOINTS = {
     authorization: `${API_BASE_URL}/ops/authorization`,
     scope: `${API_BASE_URL}/ops/scope`,
     resources: `${API_BASE_URL}/ops/resources`,
+    tokenUsageUsers: `${API_BASE_URL}/ops/v1/monitoring/token-usage/users`,
+    compactionSummary: `${API_BASE_URL}/ops/v1/monitoring/compaction/summary`,
+    latencyPercentiles: `${API_BASE_URL}/ops/v1/monitoring/latency-percentiles`,
     agentMonitoringList: `${API_BASE_URL}/ops/v1/monitoring/agents`,
     agentMonitoringSummary: `${API_BASE_URL}/ops/v1/monitoring/agents/summary`,
     agentMonitoringTrends: `${API_BASE_URL}/ops/v1/monitoring/agents/trends`,
@@ -807,6 +811,10 @@ export const API_ENDPOINTS = {
     longTerm: {
       active: (scope: "tenant" | "user") =>
         `${API_BASE_URL}/memory/long-term/${scope}`,
+      draft: (scope: "tenant" | "user") =>
+        `${API_BASE_URL}/memory/long-term/${scope}/draft`,
+      publishDraft: (scope: "tenant" | "user") =>
+        `${API_BASE_URL}/memory/long-term/${scope}/draft/publish`,
       versions: (scope: "tenant" | "user") =>
         `${API_BASE_URL}/memory/long-term/${scope}/versions`,
       detail: (scope: "tenant" | "user", versionId: number) =>
@@ -1048,6 +1056,18 @@ export const API_ENDPOINTS = {
     check: (invitationCode: string) =>
       `${API_BASE_URL}/invitations/${invitationCode}/check`,
   },
+  role: {
+    list: `${API_BASE_URL}/roles/list`,
+    create: `${API_BASE_URL}/roles`,
+    options: `${API_BASE_URL}/roles/options`,
+    detail: (roleId: string) =>
+      `${API_BASE_URL}/roles/${encodeURIComponent(roleId)}`,
+    update: (roleId: string) =>
+      `${API_BASE_URL}/roles/${encodeURIComponent(roleId)}`,
+    users: (roleId: string) =>
+      `${API_BASE_URL}/roles/${encodeURIComponent(roleId)}/users`,
+  },
+  permissionCatalog: `${API_BASE_URL}/permission/catalog`,
   monitoring: {
     status: `${API_BASE_URL}/monitoring/status`,
   },

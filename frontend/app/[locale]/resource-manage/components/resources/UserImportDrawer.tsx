@@ -167,7 +167,7 @@ export default function UserImportDrawer({
       .filter(Boolean)
       .map((role) => {
         const key = roleLabelKey(role);
-        return key === "common.unknown" ? role : t(key);
+        return key ? t(key) : role;
       })
       .join(t(prefix + "valueSeparator"));
   const roleColumn = {

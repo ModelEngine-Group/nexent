@@ -1,4 +1,8 @@
+// Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 import React from "react";
+import { agentAutomationService } from "@/services/agentAutomationService";
+import { getAutomationErrorMessage } from "@/features/agentAutomation/errorMessage";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fireEvent, render, screen } from "@testing-library/react";
@@ -67,9 +71,26 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 
 
+vi.mock("@/lib/auth", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@/lib/auth")>(),
+  fetchWithAuth: vi.fn(),
+  getAuthHeaders: () => ({}),
+}));
+
 const t = ((key: string) => key) as any;
 
 describe("D1 frontend functional components and state reducers", () => {
+  it.each(["message", "detail"])("UT-FE-004 preserves the schedule reason from %s through localized feedback", async (key) => {
+    const { fetchWithAuth } = await import("@/lib/auth");
+    const details = { reason: "EXECUTION_TIME_PASSED", start_at: "2030-01-01T10:05:00+08:00" };
+    vi.mocked(fetchWithAuth).mockResolvedValueOnce(new Response(JSON.stringify({
+      [key]: { code: "AUTOMATION_SCHEDULE_INVALID", message: "internal diagnostic", details },
+    }), { status: 400 }));
+    const error = await agentAutomationService.confirmProposal(13).catch((cause: unknown) => cause);
+    expect(error).toMatchObject({ code: "AUTOMATION_SCHEDULE_INVALID", details });
+    expect(getAutomationErrorMessage(error, t, "fallback")).toBe("agentAutomation.errors.executionTimePassed");
+  });
+
   it("UT-FE-004 parses automation proposals and rejects incomplete JSON", () => {
     const valid = { proposal_id: 1, task: { title: "daily" } };
     expect(parseAutomationProposal(JSON.stringify(valid))).toEqual(valid);

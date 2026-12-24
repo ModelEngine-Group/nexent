@@ -94,6 +94,18 @@ def test_legacy_invitation_and_multirole_request_contracts():
         UserUpdateRequest(role="DEV", roles=["OPS"])
 
 
+def test_user_update_role_and_roles_share_one_validator():
+    """The legacy single-role field accepts the same ids as roles."""
+    assert UserUpdateRequest(role="R10001").role == "R10001"
+    assert UserUpdateRequest(roles=["R10001"]).roles == ["R10001"]
+    assert UserUpdateRequest(role=" dev ").role == "DEV"
+    for bad in ("SU", "ASSET_OWNER", "INVALID_ROLE", ""):
+        with pytest.raises(ValueError):
+            UserUpdateRequest(role=bad)
+        with pytest.raises(ValueError):
+            UserUpdateRequest(roles=[bad])
+
+
 def test_special_invites_retain_feature_gate(invitation_state, mocker):
     actor, _, add = invitation_state
     actor["roles"] = ["SU"]

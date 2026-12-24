@@ -40,6 +40,7 @@ Confirm that the current context points to the intended cluster, the API server 
 
 - [Online Deployment](#online-deployment)
 - [Offline Deployment](#offline-deployment)
+- [Upgrade an existing instance](./kubernetes-upgrade-guide) · [Roll back to the previous version](./kubernetes-rollback-guide)
 
 ### Online Deployment
 
@@ -54,13 +55,19 @@ For a new multi-node cluster, choose storage that supports reads and writes from
 
 #### 2. Deployment
 
-Run the deployment script:
+The default chart enables Kubernetes sandboxes. Follow the [sandbox instructions](#use-kubernetes-system-sandboxes) to verify isolation on the target cluster before adding `--sandbox-network-policy-verified` to the application deployment commands on this page. The flag applies only to this invocation.
 
 ```bash
-bash deploy.sh k8s
+bash deploy.sh k8s --sandbox-network-policy-verified
 ```
 
-The script installs two Helm releases in the `nexent` namespace. It installs `nexent-infrastructure` first, waits for Elasticsearch, PostgreSQL, Redis, and MinIO to become ready, and initializes the Elasticsearch API key. It then deploys the `nexent` application release. On first installation, a bootstrap Job runs database migrations and initializes system agents before the application services start. The deployment account needs permission to manage workloads and Jobs in the namespace and run `kubectl exec` in the PostgreSQL and Elasticsearch Pods. Choose the release scope for your deployment.
+The same command detects fresh installations and upgrades. Fresh installations skip backup. For a healthy existing application, the wrapper reuses saved settings by default. Normal upgrades save a backup under `~/nexent-backups/` on the machine running the command before bootstrap and replacement. Use `--backup-dir /mnt/backup/nexent` to change the destination. An unhealthy application, unexpected leftover data or a failed query stops the command. The initial storage check requires permission to list cluster PVs.
+
+**If the current Management image (Config on older releases) is tagged `latest`, the wrapper treats this as a local development upgrade. It skips automatic backup and creates no recovery point for one-command rollback.** Pause writes and review the backup options in the [upgrade guide](./kubernetes-upgrade-guide.md).
+
+If your previous deployment is in another directory, run `bash deploy.sh k8s --reuse-from /path/to/previous/nexent` from the new checkout. This replaces matching local configuration files with the previous settings.
+
+The script installs two Helm releases in the `nexent` namespace. It installs `nexent-infrastructure` first, waits for Elasticsearch, PostgreSQL, Redis, and MinIO to become ready, and initializes the Elasticsearch API key. It then deploys the `nexent` application release. On first installation, the Job labeled `app=nexent-system-bootstrap` uses the Management image to migrate the application database, initialize official Skills and publish Workbench. The deployment account needs permission to manage workloads and Jobs in the namespace and run `kubectl exec` in the PostgreSQL and Elasticsearch Pods. Choose the release scope for your deployment.
 
 ```bash
 bash deploy.sh k8s --release-scope all
@@ -68,9 +75,11 @@ bash deploy.sh k8s --release-scope infrastructure
 bash deploy.sh k8s --release-scope nexent
 ```
 
-Deploying only `nexent` requires the infrastructure release and all four of its services to be ready. Before uninstalling infrastructure on its own, uninstall the `nexent` application release. If a legacy single `nexent` release still owns infrastructure resources, the script stops. The two-release layout requires a fresh installation.
+On upgrade, the installer runs a separate bootstrap Job while existing application Pods are still running. It switches the application after the Job succeeds. The Kubernetes service for Management remains `nexent-config`.
 
-The script opens an interactive Bash menu. Use the arrow keys or `j/k` to move, Space to toggle items, Enter to confirm, `b` or Backspace to return to the previous step, and `q` to quit.
+Deploying only `nexent` requires the infrastructure release and all four of its services to be ready. Before uninstalling infrastructure on its own, uninstall the `nexent` application release. If a legacy single `nexent` release still owns infrastructure resources, the script stops. The installer cannot split a legacy release automatically. For existing two-release deployments, follow the [upgrade guide](./kubernetes-upgrade-guide).
+
+For a fresh online installation, the script opens an interactive Bash menu. Use the arrow keys or `j/k` to move, Space to toggle items, Enter to confirm, `b` or Backspace to return to the previous step, and `q` to quit.
 
 **Deployment components**
 
@@ -122,7 +131,7 @@ A single-node cluster backed by the Docker container runtime can load and deploy
 bash deploy.sh --load-images k8s
 ```
 
-If the management host still has a previously deployed offline package, use `--reuse-from` to reuse its environment configuration and Kubernetes deployment options:
+If the management host still has the previous deployment directory, use `--reuse-from` to reuse its environment configuration and Kubernetes deployment options:
 
 ```bash
 bash deploy.sh \
@@ -131,7 +140,7 @@ bash deploy.sh \
   k8s
 ```
 
-The directory must be the root of the extracted previous package and contain `deploy/env/.env`. The script preserves the old environment values, appends new variables from the current template, and reuses existing `monitoring.env` and Kubernetes deployment options. When reusing settings, run the command from the new package directory. Check that the application version shown in the terminal matches the packaged images. You can combine `--reuse-from` with `--config`, `--defaults`, or `--push-images`.
+The directory must be the root of the previous source checkout or extracted deployment package and contain `deploy/env/.env`. The script preserves the old environment values, appends new variables from the current template, and reuses existing `monitoring.env` and Kubernetes deployment options. When reusing settings, run the command from the new package directory. Check that the application version shown in the terminal matches the packaged images. You can combine `--reuse-from` with `--config`, `--defaults`, or `--push-images`.
 
 For other single-node and multi-node clusters, push images to an internal registry accessible to the cluster, or import them with the container runtime's tooling on every node that may run Nexent Pods:
 
@@ -150,7 +159,8 @@ Check the releases, workloads, and service addresses from the deployment host. B
 
 ```bash
 helm list -n nexent
-kubectl get deployments,svc -n nexent
+kubectl get deployments,svc,pvc -n nexent
+kubectl get pods -n nexent -o wide
 ```
 
 For HTTP, open `http://<node-ip>:30000`. Use the following commands to find a node IP reachable from your browser and confirm that the Web Service shows type `NodePort` with the port mapping `3000:30000/TCP`.
@@ -196,7 +206,7 @@ Helm charts deploy the following Nexent services.
 
 | Service | Description | In-cluster port |
 |---------|-------------|--------------|
-| nexent-config | Configuration and management API | 5010 |
+| nexent-config | Management service for configuration and administration | 5010 |
 | nexent-runtime | Agent runtime API | 5014 |
 | nexent-mcp | MCP management and tool service | 5011 |
 | nexent-gateway | Entry point for the northbound API and Web requests | 5013 |
@@ -278,21 +288,21 @@ For multiple replicas, use a dynamic StorageClass that supports RWX or pre-creat
 | Workspace, skills, logs | `nexent-workspace`, `nexent-skills`, `nexent-logs` |
 | Memory plugins, traces | `nexent-memory-plugins`, `nexent-trajectory` |
 
-To change the replica count on an existing installation, keep its storage settings and run `bash deploy.sh k8s --defaults --release-scope nexent --runtime-replicas 3` during a maintenance window with no active tasks. The standard deployment pauses the application Pods, runs bootstrap, and starts the configured replicas. Runtime uses the `Recreate` strategy and may be briefly unavailable. Set the count to `1` to return to one replica.
+To change the replica count on an existing installation, keep its storage settings and run `bash deploy.sh k8s --defaults --release-scope nexent --runtime-replicas 3` during a maintenance window with no active tasks. The standard upgrade keeps existing application Pods running through bootstrap and applies the new settings after bootstrap succeeds. Runtime uses the `Recreate` strategy and may be briefly unavailable. Set the count to `1` to return to one replica.
 
-For a healthy, initialized application where only the replica count is changing, you can add `--direct-upgrade` to the same command to skip the application-wide pause and bootstrap Job. Use the standard deployment flow for a first installation, a paused application, reinitialization of system agents, or an upgrade with incompatible database changes.
+For a healthy, initialized application where only the replica count is changing, you can add `--direct-upgrade` to the same command to skip automatic backup and the system bootstrap Job. Check and restore a paused application before retrying. Plan a maintenance window for incompatible database changes.
 
 ### Deploy Multiple Web Replicas
 
-Set `nexent-web.replicaCount` in Helm values (default `1`). All replicas use the same image, protocol, and path prefix. Scaling directly with Helm keeps existing Pods serving when the Pod template stays the same. The standard deployment script pauses the application first.
+Set `nexent-web.replicaCount` in Helm values (default `1`). All replicas use the same image, protocol, and path prefix. Scaling directly with Helm keeps existing Pods serving when the Pod template stays the same.
 
 Web uses `Recreate` when its Pod template changes. Schedule a maintenance window. The Web entry point is unavailable between termination of the old Pods and readiness of the new ones, and active SSE and WebSocket connections close. For per-Pod log paths, see [View Logs](#view-logs).
 
 ### Use Kubernetes SYSTEM Sandboxes
 
-The Runtime replica count and sandbox provider are independent settings. The default provider is `docker`. To use Kubernetes Pods for SYSTEM sandbox tasks, first verify that the cluster CNI blocks traffic denied by NetworkPolicy and that the nodes can pull the sandbox image.
+The Runtime replica count and sandbox provider are independent settings. The default provider is `kubernetes`. To use Kubernetes Pods for SYSTEM sandbox tasks, first verify that the cluster CNI blocks traffic denied by NetworkPolicy and that the nodes can pull the sandbox image.
 
-Set `sandboxProvider` to `kubernetes` in the existing `global` section of `deploy/k8s/helm/nexent/values.yaml`. Once you have verified the network policy, set `sandboxNetworkPolicyVerified` to `true` and run the deployment script. Use shared RWX storage for the workspace. For single-node development with a local workspace, you can explicitly set `global.sandboxSingleNodeDevelopment: true`. Multiple Runtime replicas still require the storage described above.
+Set `sandboxProvider` to `kubernetes` in the existing `global` section of `deploy/k8s/helm/nexent/values.yaml`. Verify network isolation on the target cluster, including denial of direct UDP and TCP DNS queries from restricted Pods. Then run `bash deploy.sh k8s --sandbox-network-policy-verified`. The flag applies only to this deployment. Repeat the probes after cluster, CNI or policy changes. Use shared RWX storage for the workspace. For single-node development with a local workspace, you can explicitly set `global.sandboxSingleNodeDevelopment: true`. Multiple Runtime replicas still require the storage described above.
 
 Each Runtime Pod creates its own sandbox Pod the first time it executes a task that needs a SYSTEM sandbox. After running an agent that uses the sandbox, list the Pods it created.
 

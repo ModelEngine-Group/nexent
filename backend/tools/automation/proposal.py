@@ -22,6 +22,7 @@ def _proposal_response_from_row(proposal: dict) -> dict:
     return {
         "proposal_id": proposal["proposal_id"],
         "conversation_id": proposal["conversation_id"],
+        "expires_at": proposal["expires_at"].isoformat() if proposal.get("expires_at") else None,
         "confidence": 1.0,
         "executable": bool(resolution.get("executable", True)),
         "task": public_task,
@@ -61,7 +62,7 @@ async def create_proposal(
     except ValueError as exc:
         raise AutomationScheduleInvalidError(
             f"无法解析任务执行时间：{exc}",
-            details={"input": request.message, "timezone": request.timezone},
+            details={"reason": "SCHEDULE_PARSE_FAILED", "input": request.message, "timezone": request.timezone},
         ) from exc
     if not parsed.get("is_automation_intent"):
         return {
@@ -78,6 +79,7 @@ async def create_proposal(
         raise AutomationScheduleInvalidError(
             parsed.get("schedule_error") or "Unable to determine the automation schedule.",
             details={
+                "reason": "SCHEDULE_PARSE_FAILED",
                 "input": request.message,
                 "timezone": request.timezone,
                 "missing_fields": parsed.get("missing_fields") or [],
@@ -152,6 +154,7 @@ async def create_proposal(
     response = {
         "proposal_id": proposal["proposal_id"],
         "conversation_id": conversation_id,
+        "expires_at": proposal_values["expires_at"].isoformat(),
         "confidence": parsed["confidence"],
         "executable": resolution.executable,
         "task": proposed_task,

@@ -12,7 +12,7 @@ from pydantic import ValidationError
 from nexent.monitor.facts import emit_fact, get_fact_sink, set_fact_sink
 from ops.services.monitoring.agent import AgentFact, accumulate_agent, summarize_agent
 from ops.contracts.monitoring import MonitoringKind
-from ops.services.monitoring.model import accumulate_model
+from ops.services.monitoring.model import accumulate_model_views
 from contracts.monitoring.facts import FACT_MODELS
 from web.server.monitoring.producer import Producer
 from ops.services.monitoring.lifespan import MONITORING_KINDS
@@ -82,7 +82,7 @@ def test_kind_without_a_reducer_does_not_publish():
     service = Monitoring(store, es, ZoneInfo("UTC"), {"agent": MonitoringKind(AgentFact)})
     service.publish("t1", "agent")
     assert store.mock_calls == es.mock_calls == []
-    assert MONITORING_KINDS["model"].aggregate is accumulate_model
+    assert MONITORING_KINDS["model"].aggregate is accumulate_model_views
 
 
 def _document(started, run_id, **overrides):

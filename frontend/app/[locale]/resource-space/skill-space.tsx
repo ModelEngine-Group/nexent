@@ -1,6 +1,6 @@
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 "use client";
-import { hasRole } from "@/lib/roles";
+import { usePermission } from "@/hooks/permission/usePermission";
 import { REPOSITORY_OWNERSHIP_FILTERS } from "@/const/resourceRepository";
 
 import { useRepositoryTagPredicates } from "@/hooks/useRepositoryTagPredicates";
@@ -50,7 +50,8 @@ export function SkillSpace({
   const { t } = useTranslation("common");
   const { message, modal } = App.useApp();
   const { user } = useAuthorizationContext();
-  const isAdmin = hasRole(user, "ADMIN");
+  const { can } = usePermission();
+  const isAdmin = can("skill_market:full_scope");
   const [pageSize, setPageSize] = useRepositoryPageSize();
   const [repositoryPage, setRepositoryPage] = useRepositoryQueryState(
     "page",

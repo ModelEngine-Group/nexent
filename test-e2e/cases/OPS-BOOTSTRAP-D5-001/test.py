@@ -35,7 +35,7 @@ def test_ops_deployed_start_and_restart(tmp_path, deployment):
     """Execute deployment arguments through the real wrapper, then restart."""
     repo = Path(__file__).resolve().parents[3]
     if deployment == 'compose':
-        source = repo / 'deploy/docker/compose/docker-compose-ops.yml'
+        source = repo / 'deploy/docker/compose/docker-compose.yml'
         command = yaml.safe_load(source.read_text(encoding='utf-8'))['services']['nexent-ops']['entrypoint']
     else:
         helm = shutil.which('helm')

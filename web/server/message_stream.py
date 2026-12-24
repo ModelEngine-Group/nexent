@@ -92,32 +92,40 @@ def serialize_stream_unit_content(data: Dict[str, Any], content: Any) -> str:
     return json.dumps(payload, ensure_ascii=False)
 
 
+def _discard_other_step_answers(
+    units: list[dict[str, Any]], invocation: str | None, step_id: str
+) -> None:
+    units[:] = [
+        unit
+        for unit in units
+        if not (
+            unit.get("invocation_id") == invocation
+            and unit["type"] == "final_answer"
+            and unit.get("_step_id") != step_id
+        )
+    ]
+
+
 def resolve_answer_completion(
     units: list[dict[str, Any]], event: dict[str, Any]
 ) -> bool:
     """Remove explicitly reclassified bodies; return whether completion has a body."""
     invocation = event.get("invocation_id")
-    if event.get("answer_phase") == "delta" and event.get("step_id"):
-        units[:] = [
-            unit
-            for unit in units
-            if not (
-                unit.get("invocation_id") == invocation
-                and unit["type"] == "final_answer"
-                and unit.get("_step_id") != event["step_id"]
-            )
-        ]
-    if event.get("reclassify_step") and event.get("step_id"):
+    step_id = event.get("step_id")
+    if event.get("answer_phase") == "delta" and step_id:
+        _discard_other_step_answers(units, invocation, step_id)
+    if event.get("reclassify_step") and step_id:
         original = [
             unit
             for unit in units
             if (
                 unit.get("invocation_id") == invocation
-                and unit.get("_step_id") == event["step_id"]
+                and unit.get("_step_id") == step_id
                 and unit["type"] in {"model_output_thinking", "model_output_code"}
             )
         ]
         if original and not event.get("content"):
+            _discard_other_step_answers(units, invocation, step_id)
             first = original[0]
             fragments = [
                 fragment
@@ -144,7 +152,7 @@ def resolve_answer_completion(
             for unit in units
             if not (
                 unit.get("invocation_id") == invocation
-                and unit.get("_step_id") == event["step_id"]
+                and unit.get("_step_id") == step_id
                 and unit["type"] in {"model_output_thinking", "model_output_code"}
             )
         ]

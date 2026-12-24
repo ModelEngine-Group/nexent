@@ -11,10 +11,12 @@ from contracts.constants.environment import MEMORY_WRITE_TIMEOUT_SECONDS
 from agentos.identity import ServicePrincipal
 from runtime.agentos.memory.extraction import FaMemoryExtractor
 from plugins.memory.io import memory_write_deadline, remaining_time
+from plugins.memory.telemetry import memory_facts, memory_payload, memory_sample, memory_span, memory_text
 from infrastructure.rdb import conversation_memory_completion as queue
 from infrastructure.rdb.conversation_memory_completion import get_units_by_message
 from infrastructure.rdb.memory_store import automatic_memory_allowed, read_memory_model_id
 from nexent.core.concurrency import run_blocking
+from nexent.memory.length import AGENT_MEMORY_MAX_CHARS
 from nexent.memory.models import MemoryIngestUnit
 from nexent.memory.service import MemoryService
 from runtime.agentos.memory.router import get_memory_store_service
@@ -45,7 +47,10 @@ class RuntimeMemoryExtractionModel:
         return content if isinstance(content, str) else ""
 
 
-def build_memory_service_for_fa_extraction(*, agent_version_no: int) -> MemoryService:
+def build_memory_service_for_fa_extraction(
+    *, agent_version_no: int,
+) -> MemoryService:
+
     async def store(payload):
         actor = ServicePrincipal(payload["user_id"], payload["tenant_id"])
         request = AgentMemoryStore(
@@ -88,47 +93,91 @@ async def _ingest_turn(job, source):
         raise RuntimeError("An external Memory provider failed to ingest the completed turn")
 
 
-async def _extract_answer(job, source):
+async def _extract_answer(job, source, span, deadline: float):
     items = job.selected_items
+    memory_facts(span, source_message_id=source.message_id, conversation_id=source.conversation_id,
+                 turn_time=source.turn_time, reused_selection=items is not None)
     extractor = FaMemoryExtractor(
         tenant_id=source.tenant_id, user_id=source.user_id, agent_id=str(job.agent_id),
         conversation_id=str(source.conversation_id), memory_service=build_memory_service_for_fa_extraction(
             agent_version_no=source.agent_version_no,
         ),
     )
-    if items is None:
+    async def select_model():
         model_id = await _io(
             "memory-completion-model", read_memory_model_id, source.tenant_id, "llm",
         )
+        if model_id:
+            extractor.model_client = RuntimeMemoryExtractionModel(int(model_id), source.user_id, source.tenant_id)
+        return model_id
+
+    if items is None:
+        model_id = await select_model()
         if not model_id:
+            memory_facts(span, outcome="no_extraction_model")
             return
-        extractor.model_client = RuntimeMemoryExtractionModel(int(model_id), source.user_id, source.tenant_id)
-        items = list(dict.fromkeys(await extractor.select_items(source.answer, source.query)))
+        with memory_span("memory.extraction.select", **{"memory.model_id": int(model_id)}) as selection_span:
+            memory_payload(selection_span, input_value={"turn_time": source.turn_time,
+                           "user_query": memory_text(source.query), "final_answer": memory_text(source.answer)})
+            items = list(dict.fromkeys(await extractor.select_items(
+                source.answer, source.query, turn_time=source.turn_time, shorten=False,
+            )))
+            selected = [item for item in items if len(item) <= AGENT_MEMORY_MAX_CHARS]
+            memory_facts(selection_span, selected_count=len(selected), oversized_count=len(items) - len(selected))
+            memory_payload(selection_span, output_value={"items": memory_sample(selected, memory_text)})
         if not await _io("memory-completion-checkpoint", queue.checkpoint, job, items):
+            memory_facts(span, outcome="lease_lost")
             return
-    for item in items:
+    memory_facts(span, selected_count=len(items))
+    accepted = [item for item in items if len(item) <= AGENT_MEMORY_MAX_CHARS]
+    for item in accepted:
         await extractor.store_item(item)
+    oversized = [item for item in items if len(item) > AGENT_MEMORY_MAX_CHARS]
+    repaired = []
+    if oversized and (extractor.model_client is not None or await select_model()):
+        # Leave time to checkpoint the repaired items and attempt their writes.
+        cutoff = deadline - 2 * MEMORY_WRITE_TIMEOUT_SECONDS
+        repaired = list(dict.fromkeys(await extractor.shorten_items(oversized, deadline=cutoff, turn_time=source.turn_time)))
+        repaired = [item for item in repaired if item not in accepted]
+        if not await _io("memory-completion-checkpoint", queue.checkpoint, job, accepted + repaired):
+            memory_facts(span, outcome="lease_lost")
+            return
+        for item in repaired:
+            await extractor.store_item(item)
+    memory_facts(span, outcome="stored" if accepted or repaired else "no_memory",
+                 oversized_checkpoint_count=len(oversized), repaired_count=len(repaired))
 
 
 async def process_memory_job(job):
-    retry = False
-    try:
-        async with asyncio.timeout(240):
-            source = await _io("memory-completion-source", queue.read_source, job)
-            if source is not None and await _io(
-                "memory-completion-switch", automatic_memory_allowed,
-                source.tenant_id, source.user_id, job.agent_id, source.agent_version_no,
-            ):
-                if job.job_type == queue.TURN_COMPLETED:
-                    async with asyncio.timeout(MEMORY_WRITE_TIMEOUT_SECONDS):
-                        await _ingest_turn(job, source)
+    with memory_span(f"memory.completion.{job.job_type}", **{
+        "nexent.agent_run_id": job.run_id, "memory.agent_id": job.agent_id, "memory.attempt": job.attempts,
+    }) as span:
+        retry = False
+        try:
+            deadline = asyncio.get_running_loop().time() + 240
+            async with asyncio.timeout_at(deadline):
+                source = await _io("memory-completion-source", queue.read_source, job)
+                if source is not None and await _io(
+                    "memory-completion-switch", automatic_memory_allowed,
+                    source.tenant_id, source.user_id, job.agent_id, source.agent_version_no,
+                ):
+                    if job.job_type == queue.TURN_COMPLETED:
+                        async with asyncio.timeout(MEMORY_WRITE_TIMEOUT_SECONDS):
+                            await _ingest_turn(job, source)
+                        memory_facts(span, outcome="ingested")
+                    else:
+                        await _extract_answer(job, source, span, deadline)
                 else:
-                    await _extract_answer(job, source)
-    except Exception as exc:
-        retry = True
-        logger.warning("Memory completion failed run_id=%s type=%s attempt=%s error=%s",
-                       job.run_id, job.job_type, job.attempts, type(exc).__name__)
-    await _io("memory-completion-settle", queue.settle, job, retry=retry)
+                    memory_facts(span, outcome="source_unavailable" if source is None else "disabled")
+        except Exception as exc:
+            retry = True
+            memory_facts(span, outcome="retry", error_type=type(exc).__name__)
+            logger.warning("Memory completion failed run_id=%s type=%s attempt=%s error=%s",
+                           job.run_id, job.job_type, job.attempts, type(exc).__name__)
+        settled = await _io("memory-completion-settle", queue.settle, job, retry=retry)
+        memory_facts(span, settled=bool(settled), retry=retry)
+        memory_payload(span, input_value={"run_id": job.run_id, "job_type": job.job_type, "attempt": job.attempts},
+                       output_value={"settled": bool(settled), "retry": retry})
 
 
 async def recover_memory_jobs():

@@ -1,0 +1,29 @@
+schema_version: '1.0'
+change:
+  change_id: NSC-ALLOWLIST-001
+  change_type: requirement
+  requirement_id: NET-R02
+  title: Manage the versioned sandbox network allowlist as a system setting
+  description: Exercise address validation, administrative authorization, conditional saves and the visible distinction between saved and confirmed rules.
+  affected_features:
+    existing: [SYSTEM-CONFIGURATION]
+    added: []
+    modified: [NSC-NETWORK]
+    retired: []
+  affected_cases:
+    existing: [SYS-CONFIG-MANAGEMENT-D2-001]
+    added: [NSC-ALLOWLIST-D2-001, NSC-ALLOWLIST-D4-001]
+    modified: []
+    retired: []
+  traditional_ut:
+    decision: add
+    test_selectors: [test/backend/ops/test_sandbox_network_allowlist.py, test/backend/ops/test_system_configurations.py, frontend/tests/component/systemConfiguration.test.tsx, frontend/tests/component/sandboxAllowlistService.test.tsx]
+    behaviors:
+      - Canonicalize exact address and port pairs and reject duplicates and prohibited targets.
+      - Serialize the edit and compare the expected version before persistence.
+      - Report publication failure without claiming the policy has been applied.
+      - Revalidate prefilled addresses on type changes and support port stepping without clamping invalid typed drafts.
+      - Fetch only the requested page on demand and preserve drafts on errors or a conflicting version.
+      - Apply row mutations against the full locked policy and preserve untouched pages and legacy requests.
+    reason: Unit tests cover rule and version branches while D2 proves the independent HTTP authorization and error contract.
+  notes: Sandbox owns the allowlist. D2 substitutes persistence at the Ops router. D4 uses browser-local API fixtures and a fresh context. The general parameter journey does not check paging, row validation or policy status. Live Runtime enforcement belongs to D5.

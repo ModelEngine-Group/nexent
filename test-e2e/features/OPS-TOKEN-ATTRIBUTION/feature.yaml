@@ -1,0 +1,33 @@
+schema_version: '1.0'
+module:
+  id: OPS-PLATFORM
+  name: Operations platform
+feature:
+  feature_id: OPS-TOKEN-ATTRIBUTION
+  name: Ops Token attribution and tenant usage
+  status: active
+  description: Publish daily per-owner Token usage from the latest physical attempt facts, count retries and deduplicate
+    replays, and allow only authorized single-tenant aggregate reads. Count terminal attempts without reported totals
+    toward coverage.
+  business_rules:
+  - rule_id: OPS-TOKEN-ATTRIBUTION-RULE-01
+    description: Classify provider attempts by verified root origin. Session chat belongs to its caller. Scheduled
+      task runs belong to the task, API-key runs to the API-key lane, and recognized system entrypoints to system.
+      Missing origin is unassigned.
+  - rule_id: OPS-TOKEN-ATTRIBUTION-RULE-02
+    description: Publish daily per-owner Token usage from the latest physical attempt facts, count retries and deduplicate
+      replays, and allow only authorized single-tenant aggregate reads. Count terminal attempts without reported
+      totals toward coverage.
+  - rule_id: OPS-TOKEN-ATTRIBUTION-RULE-03
+    description: Show all authorized users in one Token usage panel. Flag partial reporting in the list and
+      show exact reporting counts and rate in the user detail. Display missing values distinctly from zero and offer retry. OPS and SU can page
+      and search the selected tenant and group. Details refresh for the same user when dates change and close on a
+      tenant switch. The user membership group selection is independent from resource ownership group selection. Overview latency and compaction remain tenant/date scoped.
+  required_test_stages:
+  - D2
+  - D3
+  - D4
+  source:
+    requirement_ids:
+    - OPS-TOKEN-ATTRIBUTION-20261215
+    spec_path: nexent/management-platform-monitoring/changes/ops-dashboard-metric-expansion/proposal.md

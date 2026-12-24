@@ -112,10 +112,12 @@ from management.services.evaluation.maintenance import (
     start as start_eval_maintenance,
 )
 from management.services.memory.dreaming.scheduler import dreaming_scheduler
+from management.services.model.migration_review import review_pending_migrations
 from management.services.model.outlet.migration import migrate_legacy_outlets
 from nexent.core.concurrency import ManagedTaskSpec
 from permission.operations.routes import router as ops_access_router
-
+from management.api.permission.catalog import router as permission_catalog_router
+from management.api.identity.role import router as role_router
 
 logger = logging.getLogger("base_app")
 
@@ -198,7 +200,12 @@ async def config_lifespan(_app):
             ):
                 if NEXENT_RECOVERY_MODE == "fixed_replicas":
                     lease_watcher = asyncio.create_task(watch_creator_execution_leases(config_thread_manager))
-                yield
+                review = asyncio.create_task(review_pending_migrations(), name="model-migration-review")
+                try:
+                    yield
+                finally:
+                    review.cancel()
+                    await asyncio.gather(review, return_exceptions=True)
         finally:
             try:
                 await shutdown_creator_streams(timeout=RUNTIME_THREAD_SHUTDOWN_GRACE_SECONDS)
@@ -296,6 +303,7 @@ app.include_router(mcp_management_router)
 app.include_router(remote_mcp_router)
 app.include_router(tenant_router)
 app.include_router(group_router)
+app.include_router(role_router)
 app.include_router(user_router)
 app.include_router(api_key_router)
 app.include_router(invitation_router)
@@ -342,3 +350,4 @@ for _gate_router in nb_capability_routers():
     app.include_router(_gate_router)
 
 app.include_router(ops_access_router)
+app.include_router(permission_catalog_router)

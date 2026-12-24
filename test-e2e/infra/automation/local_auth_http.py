@@ -65,6 +65,8 @@ def native_runtime():
             cursor.execute(merged_migration_sql("v2.9.0_014_su_system_configuration.sql"))
             group_migration = ROOT / "deploy/sql/migrations/v2.9.1_022_group_hierarchy_and_members.sql"
             cursor.execute(group_migration.read_text(encoding="utf-8"))
+            hot_settings = ROOT / "deploy/sql/migrations/v2.9.2_003_system_configuration_hot_batch2.sql"
+            cursor.execute(hot_settings.read_text(encoding="utf-8"))
         load_system_configuration()
         patch.setattr(auth, "init_tool_list_for_tenant", AsyncMock())
         patch.setattr(auth, "init_skill_list_for_tenant", AsyncMock())

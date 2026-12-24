@@ -614,7 +614,8 @@ class WorkspaceResources:
             return
         self._pull_file_workspace_from_sandbox()
         workspace = Path(self.workspace_path)
-        upload_tool = (getattr(self.agent, "tools", {}) or {}).get("upload_to_s3")
+        upload_tool = getattr(self, "_shell_output_tool", None) or (getattr(self.agent, "tools", {}) or {}).get("upload_to_s3")
+        commands = getattr(getattr(self, "core_run_info", None), "_sandbox_commands", None)
         if upload_tool is None:
             logger.error("Run workspace exists but upload_to_s3 is unavailable")
             return
@@ -625,6 +626,8 @@ class WorkspaceResources:
             if not path.is_file():
                 continue
             relative = path.relative_to(workspace)
+            if commands is not None and relative.parts[0] != "outputs":
+                continue
             if not _is_workspace_output(relative):
                 continue
             if path.is_symlink():

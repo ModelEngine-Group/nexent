@@ -252,6 +252,7 @@ def test_agent_marketplace_uses_publisher_tenant_and_resource_manager_role_is_no
         get_agent.return_value,
         "user-1",
         False,
+        private_bypass=False,
     )
 
 
@@ -589,8 +590,8 @@ def test_tenant_scoped_capabilities_variants():
     from management.services.tag.resources import _tenant_scoped_capabilities
 
     admin = caller(role="ADMIN")
-    # can_edit_all path
-    admin_caps = _tenant_scoped_capabilities({"created_by": "someone"}, admin)
+    # Full skill scope grants access even without a group intersection.
+    admin_caps = _tenant_scoped_capabilities({"created_by": "someone", "group_ids": [123]}, admin)
     assert (admin_caps.can_read, admin_caps.can_edit) == (True, True)
 
     regular = caller()
@@ -719,6 +720,7 @@ def test_agent_resolves_and_uses_display_and_permission():
         {"agent_id": 5, "tenant_id": "tenant-a", "display_name": "My Agent", "description": "desc"},
         "user-1",
         False,
+        private_bypass=False,
     )
 
 

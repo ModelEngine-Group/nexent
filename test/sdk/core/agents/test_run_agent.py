@@ -1219,7 +1219,9 @@ def test_agent_run_error_message_exposes_leaf_for_unclassified_group(basic_agent
 
     message = run_agent._agent_run_error_message(basic_agent_run_info, _mcp_host_single(), group)
 
-    assert message == "Run Agent Error: RuntimeError: disk on fire"
+    # The safe identity (exception type) replaces the raw leaf text.
+    assert message == "Run Agent Error: RuntimeError"
+    assert "disk on fire" not in message
 
 
 def test_agent_run_error_message_ignores_hosts_without_usable_url(basic_agent_run_info):
@@ -1244,14 +1246,15 @@ def test_agent_run_error_message_ignores_hosts_without_usable_url(basic_agent_ru
 
 
 def test_agent_run_error_message_falls_back_for_unclassified_plain_error(basic_agent_run_info):
-    """A plain (non-group) unclassified error keeps the raw fallback text."""
+    """A plain (non-group) unclassified error renders only the safe identity."""
     basic_agent_run_info.observer.lang = "en"
 
     message = run_agent._agent_run_error_message(
         basic_agent_run_info, _mcp_host_single(), RuntimeError("boom")
     )
 
-    assert message == "Run Agent Error: boom"
+    assert message == "Run Agent Error: RuntimeError"
+    assert "boom" not in message
 
 
 def test_grouped_mcp_tool_timeout_stays_localized(basic_agent_run_info):

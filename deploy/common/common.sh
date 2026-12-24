@@ -613,9 +613,10 @@ deployment_upgrade_local_accounts() {
   local common_dir env_file config="${4:-nexent-config}"
   common_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
   env_file="${DEPLOYMENT_ROOT_ENV:-${ROOT_ENV_FILE:-$(deployment_env_dir)/.env}}"
-  NEXENT_IMAGE="$NEXENT_MANAGEMENT_IMAGE" bash "$common_dir/../sql/tools/supabase_to_postgres/migrate.sh" \
-    --deployment "$mode" --namespace "$namespace" --database-target "$database" --config-target "$config" \
-    --env-file "$env_file" --review-preflight --apply --wait-timeout 300
+  NEXENT_ACCOUNT_SQL_VALUES="${GENERATED_RUNTIME_VALUES:-}" NEXENT_IMAGE="$NEXENT_MANAGEMENT_IMAGE" \
+    bash "$common_dir/../sql/tools/supabase_to_postgres/migrate.sh" \
+      --deployment "$mode" --namespace "$namespace" --database-target "$database" --config-target "$config" \
+      --env-file "$env_file" --deploy --apply --review-preflight --wait-timeout 300
 }
 
 deployment_env_dir() {
@@ -3085,13 +3086,13 @@ deployment_https_prepare() {
       return 0
       ;;
     self-signed)
-      local ssl_dir="${ROOT_DIR:-$HOME/nexent}/nginx/ssl"
+      local ssl_dir="${ROOT_DIR:-$HOME/nexent-data}/nginx/ssl"
       deployment_https_ensure_self_signed_cert "$ssl_dir" || return 1
       ;;
     custom)
       DEPLOYMENT_HTTPS_CERT_PATH="$(cd "$(dirname "$DEPLOYMENT_HTTPS_CERT_FILE")" && pwd)/$(basename "$DEPLOYMENT_HTTPS_CERT_FILE")"
       DEPLOYMENT_HTTPS_KEY_PATH="$(cd "$(dirname "$DEPLOYMENT_HTTPS_KEY_FILE")" && pwd)/$(basename "$DEPLOYMENT_HTTPS_KEY_FILE")"
-      deployment_https_materialize_custom_cert "${ROOT_DIR:-$HOME/nexent}/nginx/ssl" || return 1
+      deployment_https_materialize_custom_cert "${ROOT_DIR:-$HOME/nexent-data}/nginx/ssl" || return 1
       ;;
   esac
   if [ "$DEPLOYMENT_HTTPS_MODE" != "disabled" ]; then

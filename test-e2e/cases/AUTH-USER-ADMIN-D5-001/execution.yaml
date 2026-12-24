@@ -8,6 +8,8 @@ acceptance_bindings:
   AC-01:
   - test_permission_schema_backfills_legacy_access_and_replays_safely
   - test_username_backfill_audits_only_accounts_updated_and_preserves_replay_state
+  AC-02:
+  - test_email_username_backfill_skips_conflicts_and_preserves_login_and_replay
 preparation:
   families: []
   anchors: false

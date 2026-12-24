@@ -1,0 +1,19 @@
+schema_version: '1.0'
+case_id: NSC-ALLOWLIST-D4-001
+implementations:
+  - framework: playwright
+    file: test.spec.ts
+    selector: NSC-ALLOWLIST-D4-001
+timeout_seconds: 180
+preparation:
+  families: []
+  anchors: false
+  special_assets: false
+  d4_groups: []
+acceptance_bindings:
+  AC-01: [NSC-ALLOWLIST-D4-001]
+  AC-02: [NSC-ALLOWLIST-D4-001]
+notes: >-
+  A fresh Playwright context owns the access cookie and all API fixtures. The
+  browser closes with its context, routes and in-memory responses. This uses the
+  configured frontend and requires no shared users, database or sandbox.

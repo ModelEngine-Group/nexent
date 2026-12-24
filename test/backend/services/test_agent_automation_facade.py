@@ -5,6 +5,7 @@ from infrastructure.rdb import workbench_mounts
 from datetime import datetime, timedelta, timezone
 import sys
 import types
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -16,6 +17,20 @@ from management.services.automation.service import AgentAutomationFacade
 from contracts.agent.automation import AutomationIntentContext
 from contracts.agent.automation import AutomationProposalCreateRequest, AutomationProposalPatchRequest, AutomationProposalConfirmRequest, AutomationProposalStatus, AutomationRunStatus, AutomationTaskCreateRequest, AutomationTaskPatchRequest, CapabilityBinding, CapabilityResolution, CapabilityType, ScheduleMode, ScheduleRuleType, ScheduleTrigger
 from management.services.automation.prompt import AutomationTaskContent
+
+
+@pytest.fixture(autouse=True)
+def _automation_configuration(monkeypatch):
+    values = {
+        "AGENT_AUTOMATION_DEFAULT_TIMEOUT_SECONDS": 1800,
+        "AGENT_AUTOMATION_MIN_INTERVAL_SECONDS": 5,
+    }
+    snapshot = SimpleNamespace(get=lambda key: values[key])
+    for module in (
+        "tools.automation.confirmation",
+        "tools.automation.schedule",
+    ):
+        monkeypatch.setattr(f"{module}.get_config_snapshot", lambda: snapshot)
 
 
 @pytest.fixture
@@ -494,7 +509,8 @@ async def test_create_proposal_uses_llm_structured_content_without_second_prompt
 
 
 @pytest.mark.asyncio
-async def test_confirm_proposal_updates_persisted_conversation_card(monkeypatch):
+@pytest.mark.parametrize("card_available", [True, False])
+async def test_confirm_proposal_updates_persisted_conversation_card(monkeypatch, card_available, caplog):
     captured = {}
 
     async def fake_resolve_agent_capabilities(*args, **kwargs):
@@ -524,14 +540,13 @@ async def test_confirm_proposal_updates_persisted_conversation_card(monkeypatch)
     }
     monkeypatch.setattr(automation_proposal_store, "get_proposal", lambda *args: proposal)
     monkeypatch.setattr(facade_module, "resolve_agent_capabilities", fake_resolve_agent_capabilities)
-    monkeypatch.setattr(
-        facade_module.automation_conversation_adapter,
-        "update_proposal",
-        lambda unit_id, payload, user_id: captured.update({
-            "unit_id": unit_id,
-            "payload": payload,
-        }),
-    )
+
+    def update_card(unit_id, payload, user_id):
+        captured.update(unit_id=unit_id, payload=payload)
+        if not card_available:
+            raise RuntimeError("card unavailable")
+
+    monkeypatch.setattr(facade_module.automation_conversation_adapter, "update_proposal", update_card)
 
     service = AgentAutomationFacade()
 
@@ -555,10 +570,13 @@ async def test_confirm_proposal_updates_persisted_conversation_card(monkeypatch)
     assert captured["unit_id"] == 41
     assert captured["payload"]["confirmed_task_id"] == 99
     assert "_conversation_unit_id" not in captured["payload"]["task"]
+    if not card_available:
+        assert "Failed to persist confirmed automation proposal card" in caplog.text
 
 
 @pytest.mark.asyncio
-async def test_update_proposal_revalidates_and_persists_card(monkeypatch):
+@pytest.mark.parametrize("new_title", ["新标题", None])
+async def test_update_proposal_revalidates_and_persists_card(monkeypatch, new_title):
     captured = {}
     proposal = {
         "proposal_id": 10,
@@ -611,7 +629,7 @@ async def test_update_proposal_revalidates_and_persists_card(monkeypatch):
     result = await AgentAutomationFacade().update_proposal(
         10,
         AutomationProposalPatchRequest(
-            title="新标题",
+            title=new_title,
             instruction="新指令",
             schedule_trigger=trigger,
         ),
@@ -619,7 +637,8 @@ async def test_update_proposal_revalidates_and_persists_card(monkeypatch):
         "user",
     )
 
-    assert result["task"]["title"] == "新标题"
+    assert result["task"]["title"] == (new_title or "旧标题")
+    assert result["expires_at"] == proposal["expires_at"].isoformat()
     assert result["task"]["schedule_trigger"]["cron_expr"] == "0 10 * * *"
     assert captured["resolved_instruction"] == "新指令"
     assert captured["stored_task"]["_conversation_unit_id"] == 41
@@ -727,6 +746,23 @@ async def test_confirm_proposal_rejects_missing_capabilities(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_expired_draft_rejects_edit_and_confirmation_without_rewriting_status(monkeypatch):
+    service = AgentAutomationFacade()
+    proposal = {"proposal_id": 10, "status": AutomationProposalStatus.EXPIRED.value}
+    monkeypatch.setattr(automation_proposal_store, "get_proposal", lambda *args: proposal)
+    write_status = MagicMock()
+    monkeypatch.setattr(automation_proposal_store, "update_proposal_status", write_status)
+    for action, request in (
+        (service.update_proposal, AutomationProposalPatchRequest(title="updated")),
+        (service.confirm_proposal, AutomationProposalConfirmRequest()),
+    ):
+        with pytest.raises(AutomationNotFoundError) as error:
+            await action(10, request, "tenant", "user")
+        assert error.value.details["reason"] == "PROPOSAL_EXPIRED"
+    write_status.assert_not_called()
+
+
+@pytest.mark.asyncio
 async def test_confirm_proposal_rejects_and_marks_expired_proposal(monkeypatch):
     statuses = []
     monkeypatch.setattr(
@@ -744,7 +780,7 @@ async def test_confirm_proposal_rejects_and_marks_expired_proposal(monkeypatch):
         lambda proposal_id, tenant_id, user_id, status: statuses.append(status) or True,
     )
 
-    with pytest.raises(AutomationNotFoundError, match="expired"):
+    with pytest.raises(AutomationNotFoundError, match="expired") as error:
         await AgentAutomationFacade().confirm_proposal(
             10,
             AutomationProposalConfirmRequest(),
@@ -752,6 +788,7 @@ async def test_confirm_proposal_rejects_and_marks_expired_proposal(monkeypatch):
             "user",
         )
 
+    assert error.value.details["reason"] == "PROPOSAL_EXPIRED"
     assert statuses == [AutomationProposalStatus.EXPIRED.value]
 
 
@@ -1224,6 +1261,132 @@ async def test_create_task_rejects_interval_shorter_than_backend_minimum(monkeyp
             "tenant",
             "user",
         )
+
+
+@pytest.mark.asyncio
+async def test_create_task_reads_changed_default_timeout(monkeypatch):
+    values = {
+        "AGENT_AUTOMATION_DEFAULT_TIMEOUT_SECONDS": 1800,
+        "AGENT_AUTOMATION_MIN_INTERVAL_SECONDS": 5,
+    }
+    snapshot = SimpleNamespace(get=lambda key: values[key])
+    monkeypatch.setattr(
+        "tools.automation.confirmation.get_config_snapshot",
+        lambda: snapshot,
+    )
+    monkeypatch.setattr(
+        "tools.automation.schedule.get_config_snapshot",
+        lambda: snapshot,
+    )
+
+    async def fake_resolve_agent_capabilities(*args, **kwargs):
+        return CapabilityResolution(executable=True)
+
+    monkeypatch.setattr(
+        facade_module,
+        "get_conversation",
+        lambda conversation_id, user_id: {"conversation_id": conversation_id},
+    )
+    monkeypatch.setattr(
+        facade_module.automation_execution,
+        "get_task_by_conversation",
+        lambda *args: None,
+    )
+    monkeypatch.setattr(
+        facade_module,
+        "resolve_agent_capabilities",
+        fake_resolve_agent_capabilities,
+    )
+    monkeypatch.setattr(
+        facade_module.agent_identity_adapter,
+        "resolve_agent_identities",
+        lambda references, tenant_id: ({}, set()),
+    )
+    created_timeouts = []
+
+    def fake_create_task(task_data, user_id):
+        created_timeouts.append(task_data["timeout_seconds"])
+        return {"task_id": len(created_timeouts), **task_data}
+
+    monkeypatch.setattr(
+        facade_module.automation_execution,
+        "create_task",
+        fake_create_task,
+    )
+    request = AutomationTaskCreateRequest(
+        title="默认超时",
+        agent_id=3,
+        instruction="检查服务",
+        conversation_id=123,
+        schedule_trigger=ScheduleTrigger(
+            mode=ScheduleMode.ONCE,
+            rule_type=ScheduleRuleType.AT,
+            timezone="Asia/Shanghai",
+            start_at="2030-01-01T09:00:00+08:00",
+        ),
+    )
+
+    await AgentAutomationFacade().create_task(request, "tenant", "user")
+    values["AGENT_AUTOMATION_DEFAULT_TIMEOUT_SECONDS"] = 3600
+    await AgentAutomationFacade().create_task(request, "tenant", "user")
+
+    assert created_timeouts == [1800, 3600]
+
+
+def test_validate_schedule_policy_reads_changed_min_interval(monkeypatch):
+    values = {"AGENT_AUTOMATION_MIN_INTERVAL_SECONDS": 5}
+    snapshot = SimpleNamespace(get=lambda key: values[key])
+    monkeypatch.setattr(
+        "tools.automation.schedule.get_config_snapshot",
+        lambda: snapshot,
+    )
+    trigger = ScheduleTrigger(
+        mode=ScheduleMode.RECURRING,
+        rule_type=ScheduleRuleType.INTERVAL,
+        timezone="Asia/Shanghai",
+        start_at="2030-01-01T09:00:00+08:00",
+        interval_seconds=300,
+    )
+
+    facade_module._validate_schedule_policy(trigger)
+    values["AGENT_AUTOMATION_MIN_INTERVAL_SECONDS"] = 600
+    with pytest.raises(AutomationScheduleInvalidError, match="at least 600") as error:
+        facade_module._validate_schedule_policy(trigger)
+    assert error.value.details["reason"] == "INTERVAL_TOO_SHORT"
+    assert error.value.details["min_interval_seconds"] == 600
+
+
+@pytest.mark.parametrize("delay", [-1, 0, 60])
+async def test_confirmation_checks_original_once_time_without_consuming_draft(monkeypatch, delay):
+    start = datetime(2030, 1, 1, 10, 5, tzinfo=timezone(timedelta(hours=8)))
+    now = start.astimezone(timezone.utc) + timedelta(seconds=delay)
+    trigger = ScheduleTrigger(mode="ONCE", rule_type="AT", timezone="Asia/Shanghai", start_at=start)
+    proposal = {
+        "status": "PENDING", "expires_at": start + timedelta(hours=23), "conversation_id": 42,
+        "proposal_id": 7, "agent_id": 3, "proposed_task": {
+            "instruction": "remind me", "title": "Reminder", "schedule_trigger": trigger.model_dump(mode="json"),
+        },
+    }
+    monkeypatch.setattr(facade_module, "_utcnow", lambda: now)
+    monkeypatch.setattr(automation_proposal_store, "get_proposal", lambda *args: proposal)
+    monkeypatch.setattr(facade_module, "resolve_agent_capabilities", AsyncMock(return_value=CapabilityResolution(executable=True)))
+    service = AgentAutomationFacade()
+    monkeypatch.setattr(service, "_update_confirmed_card", MagicMock())
+    create = AsyncMock(return_value={"task_id": 123})
+    monkeypatch.setattr(service, "create_task", create)
+    confirmation = service.confirm_proposal(7, AutomationProposalConfirmRequest(), "tenant", "user")
+    if delay < 0:
+        assert (await confirmation)["task_id"] == 123
+        assert create.await_args.args[0].schedule_trigger == trigger
+    else:
+        with pytest.raises(AutomationScheduleInvalidError) as error:
+            await confirmation
+        assert error.value.details == {
+            "reason": "EXECUTION_TIME_PASSED", "start_at": start.isoformat(), "timezone": "Asia/Shanghai",
+        }
+        create.assert_not_awaited()
+        service._update_confirmed_card.assert_not_called()
+        assert proposal["status"] == "PENDING"
 
 
 @pytest.mark.asyncio

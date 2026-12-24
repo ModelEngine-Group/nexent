@@ -40,14 +40,14 @@
     1. Docker 服务是否正常运行。
     2. Runtime 是否能够只读访问 `/var/run/docker.sock`。
     3. `deploy/env/.env` 中 `NEXENT_SANDBOX_DOCKER_IMAGE` 指定的镜像是否已拉取。
-    4. `NEXENT_SANDBOX_WORKSPACE_VOLUME` 指定的工作区卷是否存在。
+    4. 检查 `${ROOT_DIR}/agent-workspace` 是否挂载到 Runtime 的 `/mnt/nexent/workdir`。
     5. 沙箱资源限制是否超过当前主机可用资源。
 
     Docker 部署可使用以下命令检查默认资源：
 
     ```bash
     docker images nexent/nexent-sandbox
-    docker volume inspect nexent-agent-workspace
+    docker inspect nexent-runtime --format '{{range .Mounts}}{{println .Source .Destination}}{{end}}'
     docker logs nexent-runtime --tail 100
     ```
 

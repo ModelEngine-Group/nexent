@@ -1,0 +1,27 @@
+schema_version: '1.0'
+change:
+  change_id: AUTH-EMAIL-USERNAME-20261222
+  requirement_id: AUTH-EMAIL-USERNAME-20261222
+  change_type: requirement
+  title: Fill missing usernames from unambiguous email local parts on upgrade
+  description: Preserve existing and imported names. Skip collisions without changing email or credentials.
+  affected_features:
+    existing: []
+    added: []
+    modified: [AUTH-USER-ADMIN]
+    retired: []
+  affected_cases:
+    existing: []
+    added: []
+    modified: [AUTH-USER-ADMIN-D5-001]
+    retired: []
+  traditional_ut:
+    decision: reuse
+    behaviors:
+    - Check active username ownership, case-insensitive matching and account validation.
+    - Retain the email lookup and password authentication contracts.
+    reason: Only PostgreSQL migration behavior changes. The existing account unit tests cover the matching and login contracts. D5 executes the actual migration and replay.
+    test_selectors:
+    - test/backend/database/test_local_account_persistence.py
+    - test/backend/services/test_native_authentication.py
+  notes: AUTH-USER-ADMIN-RULE-04 belongs to user_permissions. The D5 fixture creates and drops a private PostgreSQL database with synthetic accounts. No shared preparation families or new runtime paths.

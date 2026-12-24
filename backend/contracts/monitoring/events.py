@@ -10,7 +10,7 @@ from zoneinfo import ZoneInfo
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, model_validator
 
 
-FactKind = Literal["model", "mcp_tool", "agent", "skill"]
+FactKind = Literal["model", "mcp_tool", "agent", "skill", "compaction"]
 Outcome = Literal["started", "succeeded", "failed", "cancelled", "unknown"]
 McpServerType = Literal["container", "remote", "api_convert", "builtin", "unknown"]
 MAX_LONG = 2**63 - 1

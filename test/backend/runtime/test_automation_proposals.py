@@ -2,6 +2,7 @@
 """Verify Runtime confirmation revalidates the saved proposal before writing."""
 
 from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, call
 
 import pytest
@@ -11,6 +12,17 @@ from runtime.agentos.automation import proposals as automation_proposals
 
 from agentos.identity import ServicePrincipal
 from tools.automation.proposal_tool import AutomationToolRuntimeContext
+
+
+@pytest.fixture(autouse=True)
+def _automation_configuration(monkeypatch):
+    snapshot = SimpleNamespace(
+        get=lambda key: {"AGENT_AUTOMATION_DEFAULT_TIMEOUT_SECONDS": 1800}[key],
+    )
+    monkeypatch.setattr(
+        "tools.automation.confirmation.get_config_snapshot",
+        lambda: snapshot,
+    )
 
 
 @pytest.mark.asyncio

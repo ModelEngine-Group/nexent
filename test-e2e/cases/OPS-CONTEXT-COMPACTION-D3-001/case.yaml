@@ -1,0 +1,61 @@
+schema_version: '1.0'
+stage: D3
+module: OPS-PLATFORM
+case:
+  case_id: OPS-CONTEXT-COMPACTION-D3-001
+  feature_id: OPS-CONTEXT-COMPACTION
+  requirement_ids:
+  - OPS-CONTEXT-COMPACTION-20261215
+  business_rule_ids:
+  - OPS-CONTEXT-COMPACTION-RULE-01
+  title: Publish confirmed chat compaction once with original root identity
+  type: INTEGRATION
+  priority: P1
+  status: active
+  automation: automated
+  objective: Publish confirmed chat compaction once with original root identity
+  preconditions:
+  - Isolated backing stores are available for the runtime path.
+  test_data:
+    profile: mock
+    scenario: Four known counts 1, 2, 0 and 1 across two Agents with an uncovered date.
+  steps:
+  - order: 1
+    action: Finalize four completed chat turns with counts 1, 2, 0 and 1, replay one, and retry an unavailable Ops
+      handoff. Publish through real PostgreSQL and Elasticsearch. Use two root Agents in one conversation.
+    expected: The Ops range shows 3 of 4 compressed and 4 applications, and the original Agent/date filters retain
+      the correct subsets after replay.
+  - order: 2
+    action: Fail the first handoff after Ops commits its batch. Drain subsequent eligible turns for both tenants
+      before making the first turn eligible for replay.
+    expected: The first record stays queued with a future retry time while subsequent eligible records are acknowledged.
+      Replay reuses the original batch ID and does not publish a duplicate.
+  expected_results:
+  - The Ops range shows 3 of 4 compressed and 4 applications, and the original Agent/date filters retain the correct
+    subsets after replay. Two valid latest estimates produce 140 Tokens saved and 14% savings. A range without valid estimates
+    preserves known counts and returns a null savings amount and rate.
+  - A failed handoff leaves a durable deferred row, permits another tenant to make progress, and reuses the original
+    batch when replayed.
+  forbidden_side_effects:
+  - Do not return or process a different tenant's turn.
+  acceptance:
+  - id: AC-01
+    description: The Ops range shows 3 of 4 compressed and 4 applications, and the original Agent/date filters retain
+      the correct subsets after replay. Two estimates produce 140 Tokens saved and 14% savings. Missing estimates give a null amount and rate.
+    steps:
+    - 1
+    expected_results:
+    - 1
+    forbidden_side_effects:
+    - 1
+  - id: AC-02
+    description: Other eligible turns proceed during backoff. Replay acknowledges the first record and keeps the
+      original Ops batch ID.
+    steps: [2]
+    expected_results: [2]
+  integration_boundary:
+  - Runtime confirmation outbox, PostgreSQL ingest, Elasticsearch publication and Ops read
+  observations:
+  - Canonical counts, filtered aggregates and outbox acknowledgment
+  cleanup:
+  - Dispose owned engines and release isolated storage

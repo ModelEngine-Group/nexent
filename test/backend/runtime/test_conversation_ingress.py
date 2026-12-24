@@ -115,12 +115,17 @@ async def test_runtime_does_not_acknowledge_a_turn_without_a_confirmed_user(serv
 
 
 @pytest.mark.asyncio
-async def test_runtime_retry_stages_original_user_and_returns_its_message_headers(services, mocker):
-    request = AgentRequest(query="hello", agent_id=7, conversation_id=42, retry_user_message_id=23, retry_message_index=0)
+@pytest.mark.parametrize("original_time", [None, datetime.fromisoformat("2026-12-21T23:55:00+08:00")])
+async def test_runtime_retry_stages_original_user_and_returns_its_message_headers(services, mocker, original_time):
+    request = AgentRequest(
+        query="hello\n\n[Current time: 2026-12-22 12:00:00]", agent_id=7, conversation_id=42,
+        retry_user_message_id=23, retry_message_index=0,
+    )
     payload = CompatibilityConversationRun(
         request=request.model_dump(mode="json"), claimed_run_id=REFERENCE.run_id, metrics_started_ns=12345,
+        language="en", timezone="America/Los_Angeles",
     )
-    saved_user = SavedUserTurn(23, 0, "CHAT")
+    saved_user = SavedUserTurn(23, 0, "CHAT", memory_turn_time=original_time)
 
     async def inline(_task, fn, *args, **kwargs):
         return fn(*args, **kwargs)
@@ -130,8 +135,12 @@ async def test_runtime_retry_stages_original_user_and_returns_its_message_header
     mocker.patch.object(preparation.store, "read_conversation_preparation_state", return_value={})
     read_retry = mocker.patch.object(preparation, "read_retry_user_turn", return_value=saved_user)
     next_index = mocker.patch.object(preparation.store, "next_message_index")
-    compile_turn = mocker.patch.object(preparation, "_compile_turn", return_value=SimpleNamespace(snapshot=SNAPSHOT))
-    mocker.patch.object(preparation, "prepare_snapshot_memory", return_value=SNAPSHOT)
+    mocker.patch.object(preparation, "resolve_root_version", return_value=2)
+    mocker.patch.object(preparation, "prepare_runtime_monitoring_catalog", return_value=None)
+    mocker.patch.object(preparation, "compile_native_conversation_snapshot", side_effect=(
+        lambda _agent, _version, _scope, run_input, _actor, **_: SNAPSHOT.model_copy(update={"input": run_input})
+    ))
+    mocker.patch.object(preparation, "prepare_snapshot_memory", side_effect=lambda snapshot, _actor, **_: snapshot)
     mocker.patch.object(preparation, "find_active", return_value=SimpleNamespace(run_id=None))
     mocker.patch.object(preparation, "_turn_record", return_value=({"query": "hello"}, []))
     stage = mocker.patch.object(preparation.store, "stage_turn")
@@ -139,10 +148,13 @@ async def test_runtime_retry_stages_original_user_and_returns_its_message_header
     staged = await preparation._stage_claimed(payload, request, ACTOR)
     read_retry.assert_called_once_with(42, "owner", "tenant", 23, 0, "hello", None)
     next_index.assert_not_called()
-    assert compile_turn.call_args.kwargs["saved_user"] is saved_user
-    assert compile_turn.call_args.kwargs["boundary"] == 0
+    assert staged.snapshot.input.query == (
+        "hello\n\n[Current time: 2026-12-21 23:55:00]" if original_time else "hello"
+    )
+    assert staged.snapshot.input.source_turn_time is None
     assert stage.call_args.args[4] == 0
     assert stage.call_args.args[5]["metrics_started_ns"] == 12345
+    assert stage.call_args.args[5].get("memory_turn_time") == (original_time.isoformat() if original_time else None)
     assert payload.model_dump()["metrics_started_ns"] == 12345
     assert stage.call_args.kwargs["saved_user"] is saved_user and stage.call_args.kwargs["retry_user"] is True
 

@@ -2,21 +2,18 @@
 
 from sqlalchemy import (
     TIMESTAMP,
+    Boolean,
     Column,
     Index,
     Integer,
     Sequence,
     String,
-    UniqueConstraint,
 )
 
 
 from sqlalchemy.dialects.postgresql import ARRAY
 
 from infrastructure.rdb.base import SCHEMA, TableBase
-# The usage ledger backs northbound accounting from every exposing service,
-# so the model lives in the shared storage adapter layer. Re-exported here so
-# the existing management call sites keep working.
 
 
 class PartnerMappingId(TableBase):
@@ -78,30 +75,23 @@ class TenantInvitationRecord(TableBase):
     user_id = Column(String(100), nullable=False, doc="User ID")
 
 
-class UserOAuthAccount(TableBase):
-    __tablename__ = "user_oauth_account_t"
+class Role(TableBase):
+    """Role definition: six built-in roles plus tenant custom roles."""
+
+    __tablename__ = "role_tenant_t"
     __table_args__ = (
-        UniqueConstraint("provider", "provider_user_id",
-                         name="uq_oauth_provider_user"),
+        Index("ix_role_tenant_t_tenant_active", "tenant_id", "delete_flag"),
+        Index("ix_role_tenant_t_role_id", "role_id"),
         {"schema": SCHEMA},
     )
 
-    oauth_account_id = Column(
-        Integer,
-        Sequence("user_oauth_account_t_oauth_account_id_seq", schema=SCHEMA),
-        primary_key=True,
-        nullable=False,
-        doc="OAuth account ID, primary key",
-    )
-    user_id = Column(String(100), nullable=False, doc="Platform user UUID")
-    provider = Column(
-        String(30), nullable=False, doc="OAuth provider name: github, wechat, gde, link_app"
-    )
-    provider_user_id = Column(
-        String(200), nullable=False, doc="User ID from the OAuth provider"
-    )
-    provider_email = Column(
-        String(255), doc="Email address from the OAuth provider")
-    provider_username = Column(
-        String(200), doc="Display name from the OAuth provider")
-    tenant_id = Column(String(100), doc="Tenant ID at time of linking")
+    role_record_id = Column(Integer, Sequence("role_tenant_t_role_record_id_seq", schema=SCHEMA),
+                            primary_key=True, nullable=False,
+                            doc="Technical row identity; business code references role_id instead")
+    role_id = Column(String(30), nullable=False,
+                     doc="Role code referenced across the system: built-in code or R<number>")
+    tenant_id = Column(String(100), nullable=False, default="",
+                       doc="Owning tenant; empty string for built-in roles (same marker as role_permission_t)")
+    role_name = Column(String(50), nullable=False, doc="Role name")
+    description = Column(String(200), doc="Role description")
+    is_builtin = Column(Boolean, nullable=False, default=False, doc="Whether this is a built-in role")

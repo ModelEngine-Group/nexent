@@ -1,0 +1,47 @@
+schema_version: '1.0'
+stage: D4
+module: V5-BASELINE
+case:
+  case_id: INVITATION-EXPIRY-D4-001
+  feature_id: F-023
+  business_rule_ids: [F-023-RULE-01]
+  title: 租户管理员将带日期的邀请码改为永久有效
+  type: E2E
+  priority: P1
+  status: active
+  automation: automated
+  objective: 验证租户资源管理页面中清空、保存、刷新和回显整个流程。
+  preconditions:
+  - 以测试租户管理员登录，并打开其租户的资源管理页。
+  test_data:
+    identities: [tenant_a_admin]
+    invitation: 浏览器创建的独占邀请码，配置未来到期日。
+  steps:
+  - order: 1
+    action: 在邀请码页创建带未来到期日的邀请码，打开编辑弹窗。
+    expected: 编辑弹窗回显已保存日期。
+  - order: 2
+    action: 清空到期时间并保存。
+    expected: 更新成功且列表显示永久有效，邀请码仍可用。
+  - order: 3
+    action: 刷新页面并重新打开同一个邀请码的编辑弹窗。
+    expected: 列表仍显示永久有效，编辑框为空。
+  expected_results:
+  - 同一个邀请码在保存和刷新后始终显示永久有效，重新编辑时日期为空。
+  forbidden_side_effects:
+  - 保存后原邀请码仍可用。
+  actor: 测试租户管理员
+  journey:
+  - 创建带日期的邀请码并重新打开编辑。
+  - 清空日期并保存。
+  - 刷新页面并检查列表和编辑框。
+  final_business_result:
+  - 原邀请码的到期限制已移除。
+  failure_evidence:
+  - 本机测试目录保留 D4 断言、失败截图和浏览器 trace。
+  acceptance:
+  - id: AC-01
+    description: 清空后保存的永久有效状态在刷新及重新编辑后可见。
+    steps: [1, 2, 3]
+    expected_results: [1]
+    forbidden_side_effects: [1]

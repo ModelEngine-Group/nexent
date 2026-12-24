@@ -1,11 +1,12 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 from contracts.evaluation.requests import CreateEvaluationRequest, AgentEvaluationTrialRunRequest as TrialRunRequest
 from contracts.constants.constants import _AUTH_REQUIRED_MSG, _UNKNOWN_ID
+from contracts.constants.constants import MODEL_USE_PERMISSION
 import logging
 from http import HTTPStatus
 from typing import Any
 
-from fastapi import APIRouter, Body, Header, Query, Request
+from fastapi import APIRouter, Body, Depends, Header, Query, Request
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 from pydantic import BaseModel, Field, StrictInt, TypeAdapter, ValidationError
 
@@ -15,6 +16,7 @@ from agentos.errors import RuntimeUpstreamError
 
 # AppException is caught by global middleware (maps ErrorCode to HTTP status)
 from management.services.evaluation.runs import set_enabled_annotation_schemas
+from permission.authorization.dependencies import require
 from management.services.evaluation.runs import (
     create_agent_evaluation_run_impl,
     delete_agent_evaluation_run_impl,
@@ -81,7 +83,7 @@ def _parse_agent_ids(raw_agent_ids: str | None) -> list[int]:
 #   summary on success so audit trails are reconstructable.
 
 
-@router.post("")
+@router.post("", dependencies=[Depends(require("evaluation:create")), Depends(require(MODEL_USE_PERMISSION))])
 async def create_agent_evaluation_api(
     payload: CreateEvaluationRequest,
     authorization: str | None = Header(None),

@@ -6,13 +6,15 @@ from typing import Annotated
 
 from fastapi import APIRouter, Header, HTTPException, Query
 
-from contracts.constants.constants import CAN_EDIT_ALL_USER_ROLES
 from contracts.errors.exceptions import (
     TagManagementConflictError,
     TagManagementNotFoundError,
     ValidationError,
 )
+from permission.authorization.rbac import has_permission
 from contracts.access.roles import has_any_role
+from contracts.constants.constants import CAN_EDIT_ALL_USER_ROLES
+from permission.authorization.roles import is_tenant_admin
 from contracts.system.tag import (
     TAG_CONFLICT_RESPONSES,
     AgentTagAssignmentBatchRequest,
@@ -50,12 +52,10 @@ from management.services.tag.resources import AuthenticatedCaller
 router = APIRouter(prefix="/tag-libraries", tags=["tag-libraries"])
 
 
-def _require_manage_context(authorization: str | None) -> tuple[str, str, str]:
+def _require_manage_context(authorization: str | None, action: str) -> tuple[str, str, str]:
     user_id, tenant_id, role = get_current_user_context(authorization)
-    try:
-        require_tag_management(role)
-    except PermissionError as exc:
-        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    if not has_permission(role, f"tag_library:{action}", tenant_id=tenant_id):
+        raise HTTPException(status_code=403, detail="Tag library management permission is required")
     return user_id, tenant_id, role
 
 
@@ -70,7 +70,9 @@ def _assignment_caller(authorization: str | None) -> AuthenticatedCaller:
         user_id=user_id,
         authenticated_tenant_id=tenant_id,
         role=role,
-        can_edit_all=has_any_role(role, CAN_EDIT_ALL_USER_ROLES),
+        can_edit_all=has_permission(role, "agent:full_scope", tenant_id=tenant_id)
+        or has_any_role(role, CAN_EDIT_ALL_USER_ROLES),
+        private_bypass=is_tenant_admin(role),
     )
 
 
@@ -433,7 +435,7 @@ def create_tag_definition(
     request: TagDefinitionCreateRequest,
     authorization: str | None = Header(None),
 ):
-    user_id, tenant_id, _ = _require_manage_context(authorization)
+    user_id, tenant_id, _ = _require_manage_context(authorization, "create")
     try:
         return TagManagementService.create_definition(tenant_id, bucket_id, request, user_id)
     except TagManagementNotFoundError as error:
@@ -458,7 +460,7 @@ def update_tag_definition(
     request: TagDefinitionUpdateRequest,
     authorization: str | None = Header(None),
 ):
-    user_id, tenant_id, _ = _require_manage_context(authorization)
+    user_id, tenant_id, _ = _require_manage_context(authorization, "edit")
     try:
         return TagManagementService.update_definition(tenant_id, bucket_id, definition_id, request, user_id)
     except TagManagementNotFoundError as error:
@@ -483,7 +485,7 @@ def update_tag_definition_status(
     request: TagStatusUpdateRequest,
     authorization: str | None = Header(None),
 ):
-    user_id, tenant_id, _ = _require_manage_context(authorization)
+    user_id, tenant_id, _ = _require_manage_context(authorization, "edit")
     try:
         return TagManagementService.set_definition_status(tenant_id, bucket_id, definition_id, request.status, user_id)
     except TagManagementNotFoundError as error:
@@ -508,7 +510,7 @@ def update_tag_definition_order(
     request: TagOrderUpdateRequest,
     authorization: str | None = Header(None),
 ):
-    user_id, tenant_id, _ = _require_manage_context(authorization)
+    user_id, tenant_id, _ = _require_manage_context(authorization, "edit")
     try:
         return TagManagementService.set_definition_order(
             tenant_id, bucket_id, definition_id, request.sort_order, user_id
@@ -534,7 +536,7 @@ def move_tag_definition_to_top(
     definition_id: int,
     authorization: str | None = Header(None),
 ):
-    user_id, tenant_id, _ = _require_manage_context(authorization)
+    user_id, tenant_id, _ = _require_manage_context(authorization, "edit")
     try:
         return TagManagementService.move_definition_to_top(tenant_id, bucket_id, definition_id, user_id)
     except TagManagementNotFoundError as error:
@@ -553,7 +555,7 @@ def move_tag_definition_to_top(
     response_model=TagDefinitionUsageResponse,
 )
 def get_tag_definition_usage(bucket_id: int, definition_id: int, authorization: str | None = Header(None)):
-    _, tenant_id, _ = _require_manage_context(authorization)
+    _, tenant_id, _ = _require_manage_context(authorization, "edit")
     try:
         return TagManagementService.get_definition_usage(tenant_id, bucket_id, definition_id)
     except TagManagementNotFoundError as error:
@@ -573,7 +575,7 @@ def get_tag_definition_usage(bucket_id: int, definition_id: int, authorization: 
     responses=TAG_CONFLICT_RESPONSES,
 )
 def delete_tag_definition(bucket_id: int, definition_id: int, authorization: str | None = Header(None)):
-    user_id, tenant_id, _ = _require_manage_context(authorization)
+    user_id, tenant_id, _ = _require_manage_context(authorization, "delete")
     try:
         TagManagementService.delete_definition(tenant_id, bucket_id, definition_id, user_id)
     except TagManagementNotFoundError as error:
@@ -599,7 +601,7 @@ def create_tag_value(
     request: TagValueCreateRequest,
     authorization: str | None = Header(None),
 ):
-    user_id, tenant_id, _ = _require_manage_context(authorization)
+    user_id, tenant_id, _ = _require_manage_context(authorization, "create")
     try:
         return TagManagementService.create_value(tenant_id, bucket_id, definition_id, request, user_id)
     except TagManagementNotFoundError as error:
@@ -625,7 +627,7 @@ def update_tag_value(
     request: TagValueUpdateRequest,
     authorization: str | None = Header(None),
 ):
-    user_id, tenant_id, _ = _require_manage_context(authorization)
+    user_id, tenant_id, _ = _require_manage_context(authorization, "edit")
     try:
         return TagManagementService.update_value(tenant_id, bucket_id, definition_id, value_id, request, user_id)
     except TagManagementNotFoundError as error:
@@ -651,7 +653,7 @@ def update_tag_value_status(
     request: TagStatusUpdateRequest,
     authorization: str | None = Header(None),
 ):
-    user_id, tenant_id, _ = _require_manage_context(authorization)
+    user_id, tenant_id, _ = _require_manage_context(authorization, "edit")
     try:
         return TagManagementService.set_value_status(
             tenant_id, bucket_id, definition_id, value_id, request.status, user_id
@@ -679,7 +681,7 @@ def update_tag_value_order(
     request: TagOrderUpdateRequest,
     authorization: str | None = Header(None),
 ):
-    user_id, tenant_id, _ = _require_manage_context(authorization)
+    user_id, tenant_id, _ = _require_manage_context(authorization, "edit")
     try:
         return TagManagementService.set_value_order(
             tenant_id, bucket_id, definition_id, value_id, request.sort_order, user_id
@@ -705,7 +707,7 @@ def get_tag_value_usage(
     value_id: int,
     authorization: str | None = Header(None),
 ):
-    _, tenant_id, _ = _require_manage_context(authorization)
+    _, tenant_id, _ = _require_manage_context(authorization, "edit")
     try:
         return TagManagementService.get_value_usage(tenant_id, bucket_id, definition_id, value_id)
     except TagManagementNotFoundError as error:
@@ -730,7 +732,7 @@ def delete_tag_value(
     value_id: int,
     authorization: str | None = Header(None),
 ):
-    user_id, tenant_id, _ = _require_manage_context(authorization)
+    user_id, tenant_id, _ = _require_manage_context(authorization, "delete")
     try:
         TagManagementService.delete_value(tenant_id, bucket_id, definition_id, value_id, user_id)
     except TagManagementNotFoundError as error:

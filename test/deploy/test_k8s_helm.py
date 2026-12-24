@@ -151,6 +151,15 @@ if [ "$1" = "template" ] && [ "$2" = "nexent-runtime-values" ]; then
 fi
 printf 'helm %s\\n' "$*" >> "$MOCK_LOG"
 case "$1" in
+  list)
+    if [[ "$*" == *--deployed* ]]; then
+      if [ "${MOCK_APP_EXISTS:-false}" = true ]; then echo nexent; fi
+      if [ "${MOCK_INFRA_EXISTS:-false}" = true ]; then echo nexent-infrastructure; fi
+    fi
+    exit 0 ;;
+  template)
+    if [ -n "${MOCK_RENDER_HELM:-}" ]; then exec "$MOCK_RENDER_HELM" "$@"; fi
+    ;;
   status)
     if [ "$2" = "nexent-infrastructure" ] && [ "${MOCK_INFRA_EXISTS:-false}" = "true" ]; then exit 0; fi
     if [ "$2" = "nexent" ] && [ "${MOCK_APP_EXISTS:-false}" = "true" ]; then exit 0; fi
@@ -180,6 +189,20 @@ if [[ "$*" == *"deployment/nexent-postgresql"*"migration psql"* ]]; then
   printf '{"legacy":false}\\n'
   exit 0
 fi
+case "$*" in
+  "create configmap nexent-upgrade-lock "*) echo configmap/nexent-upgrade-lock; exit 0 ;;
+  "get -n nexent namespace nexent -o json") echo '{"metadata":{"uid":"test-namespace"}}'; exit 0 ;;
+  "get deployment nexent-config "*'.spec.template.spec.containers['*'.image'*)
+    if [[ "$*" == *'.status.observedGeneration'*'.status.updatedReplicas'* ]]; then
+      echo "${MOCK_CONFIG_ROLLOUT:-2:2:1:1:1:1}"
+    fi
+    echo "${MOCK_CONFIG_SIDECAR:-sidecar}=registry.test:5000/auxiliary:latest"
+    echo "${MOCK_CONFIG_CONTAINER:-nexent-config}=registry.test:5000/management:${MOCK_CONFIG_TAG:-v2.8.3}"
+    exit 0 ;;
+  "get deployments "*) echo "nexent-config old-image"; exit 0 ;;
+  "delete -n nexent -f "*) [ "${MOCK_FAIL_JOB_CLEANUP:-}" != true ]; exit $? ;;
+  "create -n nexent -f "*) [ "${MOCK_FAIL_JOB_CREATE:-}" != true ]; exit $? ;;
+esac
 if [ "$1" = "get" ] && [ "$2" = "namespace" ]; then exit 1; fi
 if [ "$1" = "get" ] && [ "$2" = "pvc" ]; then
   if [ "${MOCK_RUNTIME_STORAGE:-}" = "missing" ]; then exit 1; fi
@@ -230,6 +253,7 @@ if [ "$1" = "get" ] && [ "$2" = "deployment" ]; then
   if [ "$3" = "nexent-config" ] && [[ "$*" == *"/release-name"*".spec.replicas"* ]]; then
     if [ "${MOCK_MISSING_CONFIG:-false}" = "true" ]; then exit 1; fi
     printf '%s:%s:%s' "${MOCK_CONFIG_OWNER:-nexent}" "${MOCK_CONFIG_NAMESPACE:-nexent}" "${MOCK_CONFIG_REPLICAS:-1}"
+    if [[ "$*" == *readyReplicas* ]]; then printf ':%s' "${MOCK_CONFIG_READY:-1}"; fi
     exit 0
   fi
   if [ "${MOCK_APP_EXISTS:-false}" = "true" ]; then printf 'deployment/%s\\n' "$3"; fi
@@ -237,7 +261,10 @@ if [ "$1" = "get" ] && [ "$2" = "deployment" ]; then
 fi
 if [ "$1" = "scale" ] && [ "${MOCK_FAIL_SCALE:-false}" = "true" ]; then exit 1; fi
 if [ "$1" = "get" ] && [ "$2" = "jobs" ]; then
-  if [[ "$*" == *'app in (nexent-system-bootstrap,nexent-runtime-maintenance)'* ]]; then
+  if [[ "$*" == *'app in (nexent-system-bootstrap,nexent-runtime-maintenance'* ]]; then
+    if [[ "$*" == *'nexent-sql-migrate)'* ]] && [ "${MOCK_FAIL_SQL_WRITER:-false}" = true ]; then
+      echo 'nexent-sql-migrate-prior::'
+    fi
     if [ "${MOCK_FAIL_PREVIOUS_WRITER:-false}" = "true" ]; then printf 'nexent-runtime-maintenance-prior::\\n'; fi
   else
     printf 'nexent-system-bootstrap-test\\n'
@@ -405,6 +432,7 @@ def _infrastructure_existing_args() -> list[str]:
 
 def _template(chart: Path, release: str, args: list[str]) -> subprocess.CompletedProcess[str]:
     baseline = [
+        "--set", "global.sandboxNetworkPolicyVerified=true",
         "--set", "nexent-runtime.replicaCount=1",
         "--set", "nexent-common.secrets.jwtSecret=helm-test-fixture-not-a-deployment-secret",
     ] if chart.name == "nexent" else []
@@ -416,20 +444,17 @@ def _documents(rendered: str) -> list[dict]:
 
 
 @pytest.mark.parametrize("filename", ["docker-compose.yml", "docker-compose.prod.yml"])
-def test_compose_sql_is_migrated_independently_of_management(filename: str) -> None:
+def test_compose_waits_for_sql_applied_by_deployment_bootstrap(filename: str) -> None:
     path = PROJECT_ROOT / "deploy/docker/compose" / filename
     services = yaml.safe_load(path.read_text(encoding="utf-8"))["services"]
-    migrator = services["nexent-sql-migrate"]
-    assert "NEXENT_RUNTIME_IMAGE" in migrator["image"]
-    assert migrator["entrypoint"] == ["/opt/nexent/scripts/run-sql-migrations.sh", "--migrate"]
-    assert migrator["restart"] == "no"
-    assert migrator["environment"]["NEXENT_SQL_SKIP_IF_CURRENT"] == "true"
-    assert "../../sql:/opt/nexent/sql:ro" in migrator["volumes"]
+    assert "nexent-sql-migrate" not in services
+    assert all("nexent-sql-migrate" not in service.get("depends_on", {}) for service in services.values())
     assert "healthcheck" in services["nexent-management"]
     for name in ("nexent-management", "nexent-runtime"):
         service = services[name]
         assert service["environment"]["NEXENT_SQL_STARTUP_MODE"] == "wait"
-        assert service["depends_on"]["nexent-sql-migrate"]["condition"] == "service_started"
+        assert service["depends_on"]["nexent-postgresql"]["condition"] == "service_started"
+        assert service["depends_on"]["nexent-elasticsearch"]["condition"] == "service_healthy"
         assert "../../sql:/opt/nexent/sql:ro" in service["volumes"]
     assert "nexent-management" not in services["nexent-runtime"]["depends_on"]
     assert "nexent-management" not in services["nexent-gateway"]["depends_on"]

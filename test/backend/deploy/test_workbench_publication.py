@@ -43,10 +43,51 @@ publish_shared_workbench
 ''')
     assert result.returncode == (1 if failure else 0), result.stderr
     assert "<run>\n<--rm>\n<--no-deps>\n<--workdir>\n</opt/backend>" in result.stdout
-    assert "<--env>\n<NEXENT_SQL_SKIP_IF_CURRENT=false>" in result.stdout
+    assert "<--env-file>\n</deployment with spaces/.env>" in result.stdout
+    assert "<--env>\n<NEXENT_SQL_STARTUP_MODE=migrate>" in result.stdout
+    assert "<--env>\n<NEXENT_SQL_SKIP_IF_CURRENT=true>" in result.stdout
     assert "<--entrypoint>\n</opt/nexent/scripts/start-backend.sh>\n<nexent-management>" in result.stdout
-    assert "</deployment with spaces/.env>" in result.stdout
     assert "system.initialize && python -m management.services.agent.system.release" in result.stdout
+
+
+@pytest.mark.parametrize("state,failed,removed", [
+    ("absent", False, False),
+    ("exited:0", False, True),
+    ("exited:9", False, False),
+    ("running:0", True, False),
+    ("created:0", True, False),
+    ("list-error", True, False),
+    ("inspect-error", True, False),
+    ("remove-error", True, True),
+])
+def test_legacy_sql_migration_cleanup(state, failed, removed):
+    result = run_shell(shell_function("docker", "cleanup_legacy_sql_migrations") + r'''
+docker() {
+  case "$1" in
+    ps)
+      [[ "$*" == *"--filter label=com.docker.compose.project=nexent "* ]] || return 2
+      [[ " $* " == *" --filter label=com.docker.compose.service=nexent-sql-migrate "* ]] || return 2
+      [ "$STATE" != list-error ] || return 3
+      [ "$STATE" = absent ] || echo old-id
+      ;;
+    inspect)
+      [ "$STATE" != inspect-error ] || return 4
+      if [ "$STATE" = remove-error ]; then echo exited:0; else echo "$STATE"; fi
+      ;;
+    rm) echo "REMOVE $*"; [ "$STATE" != remove-error ] ;;
+    *) echo "UNEXPECTED $*" >&2; return 5 ;;
+  esac
+}
+cleanup_legacy_sql_migrations
+''', env={**os.environ, "STATE": state})
+    output = result.stdout + result.stderr
+    assert bool(result.returncode) == failed, output
+    assert "UNEXPECTED" not in output
+    assert [line for line in output.splitlines() if line.startswith("REMOVE ")] == (
+        ["REMOVE rm old-id"] if removed else []
+    )
+    if state == "exited:9":
+        assert "docker logs old-id" in output
 
 
 @pytest.mark.parametrize("services", ["nexent-web", "nexent-runtime nexent-mcp", ""])
@@ -186,15 +227,16 @@ docker_compose_command="container_command''' + compose_suffix + r'''"
 printf 'AFTER_EXCLUDE=%s\n' "$MSYS2_ARG_CONV_EXCL"
 ''', env=env)
     assert result.returncode == 0, result.stderr
-    received = next(item for line in result.stdout.splitlines() if line.startswith("{")
-                    and "--workdir" in (item := json.loads(line))["args"])
-    args = received["args"]
-    assert args[args.index("--workdir") + 1] == "/opt/backend"
-    expected_entrypoint = "/opt/nexent/scripts/start-backend.sh" if hook == "publish_shared_workbench" else "sh"
-    assert args[args.index("--entrypoint") + 1] == expected_entrypoint
+    args, = [json.loads(line)["args"] for line in result.stdout.splitlines() if line.startswith("{")]
+    expected_exclusion = existing_exclusion
+    if hook == "publish_shared_workbench":
+        assert args[args.index("--workdir") + 1] == "/opt/backend"
+        assert args[args.index("--entrypoint") + 1] == "/opt/nexent/scripts/start-backend.sh"
+        expected_exclusion = (existing_exclusion + ";" if existing_exclusion else "") + "/opt/"
+    else:
+        assert args[-2:] == ["config", "--quiet"]
     assert Path(args[args.index("--env-file") + 1]) == Path(env["HOST_DIRECTORY"]) / ".env"
     assert Path(args[args.index("-f") + 1]) == Path(env["HOST_DIRECTORY"]) / "compose/docker-compose.yml"
-    expected_exclusion = (existing_exclusion + ";" if existing_exclusion else "") + "/opt/"
     assert f"DURING_EXCLUDE={expected_exclusion}\n" in result.stdout
     assert f"AFTER_EXCLUDE={existing_exclusion}\n" in result.stdout
 
@@ -280,7 +322,7 @@ stop_legacy_workbench_writers
         assert "run --rm --no-deps -T --entrypoint sh nexent-management" in result.stderr
         assert "__once_shared_system_agents_v1" in result.stderr
     assert [line for line in result.stdout.splitlines() if line.startswith("STOP:")] == (
-        ["STOP:stop --time 60 legacy-a legacy-b"] if stopped else []
+        ["STOP:stop -t 60 legacy-a legacy-b"] if stopped else []
     )
 
 
@@ -297,7 +339,7 @@ retire_data_process_service
 ''')
     commands = [
         "ps -aq --filter label=com.docker.compose.project=nexent --filter label=com.docker.compose.service=nexent-data-process",
-        "stop --time 30 abc", "rm abc", "stop --time 30 def", "rm def",
+        "stop -t 30 abc", "rm abc", "stop -t 30 def", "rm def",
     ]
     assert result.stderr.splitlines() == commands[:{"absent": 1, "ps": 1, "stop": 2, "rm": 3, "success": 5}[stage]]
     assert result.returncode == (0 if stage in ("success", "absent") else 1)
@@ -319,7 +361,7 @@ retire_renamed_management_service
     assert result.stderr.splitlines() == [
         "DOCKER:ps -a --format {{.Names}} --filter label=com.docker.compose.project=nexent "
         "--filter label=com.docker.compose.service=nexent-config",
-        "DOCKER:stop --time 30 nexent-management",
+        "DOCKER:stop -t 30 nexent-management",
         "DOCKER:rm nexent-management",
     ]
 
@@ -342,8 +384,8 @@ prepare_core_service_deployment
     assert ("WRITE:" in result.stdout) == (old_url != expected)
 
 
-@pytest.mark.parametrize("failed_stage", ["", "config", "pull", "modules", "local_missing"])
-def test_preflight_prepares_images_and_checks_modules_without_migrating(failed_stage):
+@pytest.mark.parametrize("failed_stage", ["", "config", "pull", "local_missing"])
+def test_preflight_prepares_images_without_starting_containers(failed_stage):
     result = run_shell(shell_function("docker", "prepare_core_service_deployment") + r'''
 docker_compose_command=container_command
 ROOT_ENV_FILE=/deployment/.env
@@ -358,11 +400,7 @@ DEPLOYMENT_IMAGE_SOURCE=general
 [ "$failed_stage" != local_missing ] || DEPLOYMENT_IMAGE_SOURCE=local-latest
 container_command() {
   printf 'COMPOSE:%s\n' "$*"
-  if [[ "$*" == *'config --quiet' ]]; then
-    [ "$failed_stage" != config ]
-  else
-    [ "$failed_stage" != modules ]
-  fi
+  [[ "$*" == *'config --quiet' ]] && [ "$failed_stage" != config ]
 }
 docker() {
   if [ "$1 $2" = 'image inspect' ]; then
@@ -378,20 +416,16 @@ docker() {
 prepare_core_service_deployment nexent-management nexent-runtime nexent-web
 ''')
     assert result.returncode == (1 if failed_stage else 0), result.stderr
-    assert "config --quiet" in result.stdout
-    if failed_stage not in ("config", "pull", "local_missing"):
-        assert "--entrypoint sh nexent-management -c test -r management/services/agent/system/initialize.py" in result.stdout
-        assert "system/release.py" in result.stdout
-    else:
-        assert "--entrypoint" not in result.stdout
-    assert "start-backend.sh" not in result.stdout
+    compose, = [line for line in result.stdout.splitlines() if line.startswith("COMPOSE:")]
+    assert compose.endswith("config --quiet")
+    assert "UNEXPECTED_COMMAND" not in result.stdout
     if failed_stage == "pull":
         assert "PULL:management:test" in result.stdout
     else:
         assert "PULL:" not in result.stdout
 
 
-def test_missing_release_image_is_pulled_before_preflight():
+def test_preflight_pulls_each_missing_image_once_without_starting_containers():
     result = run_shell(shell_function("docker", "prepare_core_service_deployment") + r'''
 docker_compose_command=container_command
 ROOT_ENV_FILE=/deployment/.env
@@ -412,7 +446,8 @@ prepare_core_service_deployment nexent-management nexent-runtime nexent-mcp nexe
     assert [line for line in result.stdout.splitlines() if line.startswith("PULL:")] == [
         "PULL:management:test", "PULL:runtime:test", "PULL:ops:test",
     ]
-    assert result.stdout.index("PULL:ops:test") < result.stdout.index("run --rm")
+    assert result.stdout.index("config --quiet") < result.stdout.index("PULL:management:test")
+    assert "run --rm" not in result.stdout
 
 
 def test_web_only_deployment_does_not_stop_or_run_workbench_migration():

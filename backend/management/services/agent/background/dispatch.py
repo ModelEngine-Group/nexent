@@ -9,7 +9,7 @@ from contracts.errors.exceptions import AgentBackgroundError
 from pydantic import ValidationError
 
 from contracts.agent.requests import AgentRequest
-from agentos.protocol import AgentRunReference, AgentStop, BackgroundRun, TrackedBackgroundResult
+from agentos.protocol import AgentRunReference, AgentStop, BackgroundRun, TrackedBackgroundResult, PreparedTokenOrigin
 from agentos.errors import RuntimeServiceTimeoutError, RuntimeServiceUnavailableError, RuntimeUpstreamError
 from agentos.identity import ServicePrincipal
 from infrastructure.rdb.agent_admission import AdmissionScopeError
@@ -135,9 +135,11 @@ async def dispatch_background(payload: BackgroundRun, actor: ServicePrincipal) -
             return await _project(client, reference, record)
 
         request.enable_automation_tool = False
+        task_id = record.get("task_id")
         snapshot = await prepare_conversation_snapshot(
             request, reference, actor.user_id, actor.tenant_id, current_user_message_id=source.message_id,
             automation_execution=True,
+            token_origin=PreparedTokenOrigin(source="scheduled_task", source_id=str(task_id) if task_id is not None else None),
         )
         if snapshot is None:
             return await _legacy_background(client, payload, actor)

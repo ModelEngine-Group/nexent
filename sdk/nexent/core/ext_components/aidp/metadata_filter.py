@@ -12,7 +12,8 @@ from __future__ import annotations
 
 import math
 import re
-from datetime import date
+from datetime import datetime
+from decimal import Decimal, InvalidOperation
 from typing import Annotated, Any, Dict, Literal, Optional
 
 from pydantic import BaseModel, Field, StringConstraints, TypeAdapter, field_validator, model_validator
@@ -42,6 +43,23 @@ FilterText = Annotated[
 ]
 
 
+_INTEGER = re.compile(r"[+-]?[0-9]+")
+
+
+def _validate_number(text: str) -> None:
+    """Accept exact integers and decimals that survive JSON float serialization."""
+    if _INTEGER.fullmatch(text):
+        return
+    if not re.fullmatch(r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?", text):
+        raise ValueError("Expected a finite number")
+    number = float(text)
+    try:
+        if not math.isfinite(number) or Decimal(str(number)) != Decimal(text):
+            raise ValueError("Expected a finite number without precision loss")
+    except InvalidOperation as error:
+        raise ValueError("Invalid decimal number") from error
+
+
 class _Comparison(BaseModel):
     """Shared, strict value rules for both filter entry points."""
 
@@ -66,11 +84,13 @@ class _Comparison(BaseModel):
         if not isinstance(self.value, str):
             raise ValueError("Expected a single comparison value")
         if kind == "number":
-            decimal = r"-?(?:[0-9]+(?:\.[0-9]+)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?"
-            if not re.fullmatch(decimal, self.value) or not math.isfinite(float(self.value)):
-                raise ValueError("Expected a finite number")
-        if kind == "date" and date.fromisoformat(self.value).isoformat() != self.value:
-            raise ValueError("Expected YYYY-MM-DD")
+            _validate_number(self.value)
+        if kind == "date":
+            parsed = datetime.fromisoformat(self.value)
+            if parsed.tzinfo is not None or self.value not in (
+                parsed.date().isoformat(), parsed.isoformat(" ", timespec="seconds")
+            ):
+                raise ValueError("Expected YYYY-MM-DD or YYYY-MM-DD HH:mm:ss")
         return self
 
 
@@ -81,13 +101,13 @@ class AidpFileNameCondition(_Comparison):
 class AidpOntologyCondition(_Comparison):
     """A registered metadata field from the selected knowledge bases."""
 
-    field_name: str = Field(min_length=1, max_length=63)
+    field_name: str = Field(min_length=1, max_length=64)
     field_type: Literal["string", "number", "date"]
 
     @field_validator("field_name")
     @classmethod
     def validate_name(cls, name: str) -> str:
-        if name != name.strip() or name in {
+        if len(name.encode("utf-8")) > 64 or name != name.strip() or name in {
             "original_file_name", "uploader", "source", "upload_time", "last_update_time"
         }:
             raise ValueError("Invalid ontology field name")
@@ -117,7 +137,7 @@ def _normalize_condition(item: Any) -> dict:
         return {**result, "operator": EMPTY_OPERATORS[op]}
     value = condition.value
     if kind == "number":
-        value = int(value) if re.fullmatch(r"-?[0-9]+", value) else float(value)
+        value = int(value) if _INTEGER.fullmatch(value) else float(value)
     return {**result, "operator": FIELD_OPERATORS[kind][op], "value": value}
 
 

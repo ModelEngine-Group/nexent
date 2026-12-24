@@ -43,7 +43,49 @@ import AidpOntologyExportModal from "./components/common/AidpOntologyExportModal
 import AidpOntologyDeleteModal from "./components/common/AidpOntologyDeleteModal";
 import AidpOntologyRulesTab from "./components/rule/AidpOntologyRulesTab";
 import AidpOntologyTasksTab from "./components/task/AidpOntologyTasksTab";
+import {
+  METADATA_FIELD_LIMIT,
+  RULE_LIMIT,
+} from "@/ext_components/aidp/shared/utils/aidpOntologyValidation";
+import AidpOverflowText from "@/ext_components/aidp/shared/components/AidpOverflowText";
 import styles from "./AidpOntologyDetailPage.module.css";
+
+// Only observe imports started here. A completed or unavailable task triggers one refresh.
+function ImportCompletion({
+  taskId,
+  onDone,
+}: {
+  taskId: string;
+  onDone: (id: string) => void;
+}) {
+  const scope = useAidpQueryScope();
+  const task = useQuery({
+    queryKey: [...scope.key, "ontology-import", taskId],
+    queryFn: ({ signal }) => aidpOntologyService.getTask(taskId, signal),
+    enabled: scope.enabled,
+    retry: false,
+    refetchInterval: ({ state }) =>
+      state.data && importPending(state.data.status)
+        ? Math.min(30000, 1000 * 2 ** state.dataUpdateCount)
+        : false,
+  });
+  const done = task.isError || (task.data && !importPending(task.data.status));
+  useEffect(() => {
+    if (done) onDone(taskId);
+  }, [done, taskId, onDone]);
+  return null;
+}
+
+const importPending = (status: string | null) =>
+  ["pending", "queued", "running", "processing"].includes(
+    status?.toLowerCase() ?? ""
+  );
+
+function usage(count: number | null | undefined, limit: number) {
+  return count == null
+    ? "—"
+    : count.toLocaleString("en-US") + " / " + limit.toLocaleString("en-US");
+}
 
 type DetailTab = "metadata" | "entities" | "rules" | "bindings" | "tasks";
 
@@ -71,6 +113,7 @@ const AidpOntologyDetailPage: React.FC<AidpOntologyDetailPageProps> = ({
     createAction ?? null
   );
   const [editOpen, setEditOpen] = useState(false);
+  const [pendingImports, setPendingImports] = useState<string[]>([]);
   const [importOpen, setImportOpen] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
@@ -104,6 +147,14 @@ const AidpOntologyDetailPage: React.FC<AidpOntologyDetailPageProps> = ({
     });
     refreshDetail();
   }, [domainId, queryClient, refreshDetail, scope.key]);
+
+  const finishImport = useCallback(
+    (taskId: string) => {
+      setPendingImports((ids) => ids.filter((id) => id !== taskId));
+      refreshEntities();
+    },
+    [refreshEntities]
+  );
 
   const domain: AidpOntologyDomain | undefined = query.data;
 
@@ -219,24 +270,24 @@ const AidpOntologyDetailPage: React.FC<AidpOntologyDetailPageProps> = ({
               </div>
               <div className={styles.overviewStats}>
                 <div className={styles.statItem}>
-                  <DatabaseOutlined className={styles.statIcon} />
-                  <span className={styles.statText}>
-                    <span className={styles.statLabel}>
-                      {t("aidpKnowledge.ontologyDomainColumnMetadataCount")}
-                    </span>
-                    <span className={styles.statValue}>
-                      {domain.metadata_count ?? "—"}
-                    </span>
-                  </span>
-                </div>
-                <div className={styles.statItem}>
                   <TeamOutlined className={styles.statIcon} />
                   <span className={styles.statText}>
                     <span className={styles.statLabel}>
                       {t("aidpKnowledge.ontologyDomainColumnEntityCount")}
                     </span>
                     <span className={styles.statValue}>
-                      {domain.entity_count ?? "—"}
+                      {usage(domain.entity_count, 100_000)}
+                    </span>
+                  </span>
+                </div>
+                <div className={styles.statItem}>
+                  <DatabaseOutlined className={styles.statIcon} />
+                  <span className={styles.statText}>
+                    <span className={styles.statLabel}>
+                      {t("aidpKnowledge.ontologyDomainColumnMetadataCount")}
+                    </span>
+                    <span className={styles.statValue}>
+                      {usage(domain.metadata_count, METADATA_FIELD_LIMIT)}
                     </span>
                   </span>
                 </div>
@@ -247,7 +298,7 @@ const AidpOntologyDetailPage: React.FC<AidpOntologyDetailPageProps> = ({
                       {t("aidpKnowledge.ontologyTabRules")}
                     </span>
                     <span className={styles.statValue}>
-                      {ruleCountQuery.data?.count ?? "—"}
+                      {usage(ruleCountQuery.data?.count, RULE_LIMIT)}
                     </span>
                   </span>
                 </div>
@@ -269,7 +320,9 @@ const AidpOntologyDetailPage: React.FC<AidpOntologyDetailPageProps> = ({
                       {t("aidpKnowledge.ontologyDomainColumnUpdateTime")}
                     </span>
                     <span className={styles.statValue}>
-                      {formatAidpDateTime(domain.update_time)}
+                      <AidpOverflowText focusable>
+                        {formatAidpDateTime(domain.update_time)}
+                      </AidpOverflowText>
                     </span>
                   </span>
                 </div>
@@ -308,17 +361,22 @@ const AidpOntologyDetailPage: React.FC<AidpOntologyDetailPageProps> = ({
               {activeTab === "entities" && (
                 <AidpOntologyEntityTab
                   domainId={domainId}
+                  onChanged={refreshDetail}
                   autoOpenCreate={pendingCreate === "entity"}
                 />
               )}
               {activeTab === "metadata" && (
                 <AidpOntologyMetadataTab
                   domainId={domainId}
+                  onChanged={refreshDetail}
                   autoOpenCreate={pendingCreate === "metadata"}
                 />
               )}
               {activeTab === "rules" && (
-                <AidpOntologyRulesTab domainId={domainId} />
+                <AidpOntologyRulesTab
+                  domainId={domainId}
+                  onChanged={refreshDetail}
+                />
               )}
               {activeTab === "bindings" && (
                 <AidpOntologyBindingsTab
@@ -346,13 +404,21 @@ const AidpOntologyDetailPage: React.FC<AidpOntologyDetailPageProps> = ({
             }}
           />
         )}
+        {pendingImports.map((id) => (
+          <ImportCompletion key={id} taskId={id} onDone={finishImport} />
+        ))}
         <AidpOntologyImportDrawer
           open={importOpen}
           domainId={domainId}
           domainName={domain?.name ?? ""}
           onClose={() => setImportOpen(false)}
-          onImported={() => {
-            refreshEntities();
+          onImported={(taskId) => {
+            if (taskId != null && String(taskId)) {
+              const id = String(taskId);
+              setPendingImports((ids) =>
+                ids.includes(id) ? ids : [...ids, id]
+              );
+            } else refreshEntities();
           }}
         />
         <AidpOntologyExportModal

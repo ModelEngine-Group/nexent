@@ -1,0 +1,71 @@
+schema_version: '1.0'
+stage: D4
+module: OPS-PLATFORM
+case:
+  case_id: OPS-LATENCY-PERCENTILES-D4-001
+  feature_id: OPS-LATENCY-PERCENTILES
+  requirement_ids:
+  - OPS-LATENCY-PERCENTILES-20261214
+  business_rule_ids:
+  - OPS-LATENCY-PERCENTILES-RULE-DISPLAY
+  title: Change latency metrics and drill into a resource without losing scope
+  type: E2E
+  priority: P1
+  status: active
+  automation: automated
+  objective: Change latency metrics and drill into a resource without losing scope
+  preconditions:
+  - A controlled Ops application and two isolated tenant scopes are available.
+  test_data:
+    scenario: Uneven day populations, a day with no valid measurement and an independent tenant.
+  steps:
+  - order: 1
+    action: Open the overview in a browser as an Ops operator and choose a tenant and date range.
+    expected: Agent execution is the default metric. The range percentile and sample count are visible.
+  - order: 2
+    action: Switch the metric to model first token on the overview, then open the Model tab.
+    expected: The Model tab keeps the tenant and date range and shows request and first-token percentile columns immediately after their respective averages without requesting the trend chart. Long model sources stay accessible. The name and metric columns share the available space on wide screens. Zero requests and absent percentiles are distinct and left-aligned.
+  - order: 3
+    action: Select a model, an Agent, an MCP service and an MCP tool, then clear the resource filters.
+    expected: A selected resource shows scoped percentile cards and a trend. The overview shows percentile values
+      in two columns adjacent to their corresponding averages for Agent and model; MCP keeps a single percentile column. The model trend preserves the date without percentile values. Agent and MCP percentile values, MCP call counts and Skill usage counts are left-aligned.
+  expected_results:
+  - Agent execution is the default metric. The range percentile and sample count are visible.
+  - The Model tab keeps the tenant and date range and shows request and first-token percentile columns immediately after their respective averages without requesting the trend chart. Long model sources stay accessible. The name and metric columns share the available space on wide screens. Zero requests and absent percentiles are distinct and left-aligned.
+  - The selected resources show scoped percentiles. Agent, model and MCP overview lists show row-scoped percentiles
+    in two columns adjacent to their corresponding averages for Agent and model, and one column for MCP. The model trend preserves the date without percentile values. Agent and MCP percentile values, MCP call counts and Skill usage counts are left-aligned.
+  forbidden_side_effects:
+  - The read must not expose another tenant's latency or alter monitoring data.
+  acceptance:
+  - id: AC-01
+    description: Agent execution is the default metric. The range percentile and sample count are visible.
+    steps:
+    - 1
+    expected_results:
+    - 1
+    forbidden_side_effects:
+    - 1
+  - id: AC-02
+    description: The Model tab keeps the tenant and date range and shows request and first-token percentile columns immediately after their respective averages without requesting the trend chart. Long model sources stay accessible. The name and metric columns share the available space on wide screens. Zero requests and absent percentiles are distinct and left-aligned.
+    steps:
+    - 2
+    expected_results:
+    - 2
+    forbidden_side_effects:
+    - 1
+  - id: AC-03
+    description: Opening a specific model, Agent, MCP service or tool requests its scoped trend. Clearing
+      the filter restores percentile values in the resource list. Agent execution and first-answer percentiles sit next to their matching averages. The model trend preserves the date with no percentile values. Agent and MCP percentile values, MCP call counts and Skill usage counts are left-aligned.
+    steps:
+    - 3
+    expected_results:
+    - 3
+    forbidden_side_effects:
+    - 1
+  actor: Operations administrator
+  journey:
+  - Open the dashboard, change the metric, switch to the Model tab and apply the model filter.
+  final_business_result:
+  - The operator can inspect percentiles for the selected scope.
+  failure_evidence:
+  - Browser trace and captured percentile request and response.

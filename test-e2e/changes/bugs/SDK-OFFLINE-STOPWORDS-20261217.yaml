@@ -1,0 +1,35 @@
+schema_version: '1.0'
+change:
+  change_id: SDK-OFFLINE-STOPWORDS-20261217
+  change_type: bugfix
+  bug_id: SDK-OFFLINE-STOPWORDS-20261217
+  title: Load bundled Chinese stopwords offline
+  description: Ship the existing Baidu list as SDK package data for all service images and standalone installations.
+  observed_behavior: NLP initialization downloads a shared temporary file and loses stopwords when GitHub is unavailable.
+  expected_behavior: Load the packaged list without network access or temporary files. Warn and retain existing Jieba dictionaries on invalid input.
+  escaped_stage: D5
+  coverage_gap:
+    type: missing_assertion
+    description: Tests that mock load_stopwords cannot detect an import-time download or absent SDK package data.
+  feature_contract_changed: false
+  affected_features:
+    existing: [F-174, V5-DEP-05]
+    added: []
+    modified: []
+    retired: []
+  affected_cases:
+    existing: []
+    added: []
+    modified: []
+    retired: []
+  traditional_ut:
+    decision: add
+    behaviors:
+      - The installed SDK declares the bundled list and initializes both Jieba extractors without a download.
+      - Missing, unreadable and malformed resources leave the original dictionaries and files intact.
+    reason: Isolate the loader and package declaration, then smoke test the built wheel offline.
+    test_selectors:
+      - test/sdk/core/nlp/test_stopwords.py
+      - test/backend/deploy/test_service_image_sources.py::test_runtime_image_packages_stt_connectivity_sample
+  no_case_change_reason: The catalog excludes offline packaging automation. Initialization is local to the SDK and does not change a service interface or deployment workflow.
+  notes: See nexent-doc/docs/Developing/deploy-offline-stopwords/design.md. The formal asset search found no stopword assertion. AOS-TRANSPORT-D3-001 mocks the loader.

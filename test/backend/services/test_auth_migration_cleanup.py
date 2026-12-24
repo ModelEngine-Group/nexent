@@ -46,3 +46,14 @@ def test_cleanup_error_reports_committed_data_without_driver_values(tmp_path):
     assert result.code == 0
     assert "cleanup incomplete" in result.stderr
     assert "private-source" not in result.stderr and "private-target" not in result.stderr
+
+
+@pytest.mark.parametrize("storage", ["", "tmpfs", "volume"])
+def test_source_cleanup_requires_persistent_postgres_storage(tmp_path, storage):
+    result = run_migration(tmp_path, ["--apply"], {"FAKE_SOURCE_STORAGE": storage})
+    if storage == "volume":
+        assert result.code == 0 and source_removals(result)
+    else:
+        assert result.code != 0 and "persistent PostgreSQL" in result.stderr
+        assert not source_removals(result)
+        assert not any(c[1] == "create" for c in result.commands)

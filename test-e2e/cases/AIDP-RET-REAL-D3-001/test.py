@@ -64,7 +64,7 @@ async def test_graph_fallback_and_normalized_scores_against_authorized_provider(
         "top_k": 10,
         "graph_score_threshold": 0.0,
         "reranking_enable": True,
-        "graph_reranking_enable": True,
+        "graph_reranking_enable": True, "with_logic_chain": True,
     }
     for tool in _tools(graph_only):
         _clear_wire()
@@ -88,7 +88,7 @@ async def test_graph_fallback_and_normalized_scores_against_authorized_provider(
         "vector_score_threshold": 0.0,
         "graph_score_threshold": 0.0,
         "reranking_enable": False,
-        "graph_reranking_enable": False,
+        "graph_reranking_enable": False, "with_logic_chain": True,
         "multi_modal": False,
     }
     for tool in _tools(hybrid_graph):

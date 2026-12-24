@@ -14,6 +14,11 @@ from agentos.identity import ServicePrincipal
 from test.backend.services.model_profile_helpers import stub_resolved_model_catalog
 
 
+@pytest.fixture(autouse=True)
+def _prepared_evaluation_config_snapshot(prepared_evaluation_config_snapshot):
+    return prepared_evaluation_config_snapshot
+
+
 def test_shared_aidp_permissions_import_without_management(monkeypatch):
     monkeypatch.setitem(sys.modules, "management.db.identity", None)
     backend = Path(__file__).resolve().parents[3] / "backend"
@@ -359,7 +364,8 @@ def test_stored_platform_aidp_requires_workbench_run(mocker, platform_allowed, o
     "vector_search|full_text_search|graph_search", "graph_search|vector_search",
 ])
 @pytest.mark.parametrize("platform_binding", [False, True])
-def test_scoped_shared_aidp_exports_migrated_parameters(mocker, method, platform_binding):
+@pytest.mark.parametrize("with_logic_chain", [None, False, True])
+def test_scoped_shared_aidp_exports_migrated_parameters(mocker, method, platform_binding, with_logic_chain):
     from tools.local.execution import build_local_tool
     from tools.local.aidp import SCOPED_SHARED_AIDP_CATALOG_ID
     from tools.snapshot import local_tool
@@ -373,6 +379,8 @@ def test_scoped_shared_aidp_exports_migrated_parameters(mocker, method, platform
         "vector_score_threshold": 0.0, "full_text_score_threshold": 0.0, "graph_score_threshold": 0.0,
         "graph_reranking_enable": True, "query_expansion_enable": False, "kwargs": None,
     }
+    if with_logic_chain is not None:
+        migrated["with_logic_chain"] = with_logic_chain
     row = {
         "tool_id": 7, "name": "aidp_search", "class_name": "AidpSearchTool", "source": "local",
         "description": "AIDP search", "inputs": None, "usage": None, "output_type": "string",

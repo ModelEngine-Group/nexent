@@ -166,11 +166,12 @@ const AidpOntologyRetagModal: React.FC<AidpOntologyRetagModalProps> = ({
             <label className={styles.row} key={binding.kds_id}>
               <Checkbox
                 checked={selectedKeys.has(binding.kds_id)}
-                onChange={(event) =>
-                  toggleOne(binding, event.target.checked)
-                }
+                onChange={(event) => toggleOne(binding, event.target.checked)}
               />
-              <span className={styles.name}>
+              <span
+                className={styles.name}
+                title={binding.kds_name || binding.kds_id}
+              >
                 {binding.kds_name || binding.kds_id}
               </span>
             </label>

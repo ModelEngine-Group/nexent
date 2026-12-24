@@ -3,6 +3,7 @@
 
 from uuid import uuid4
 
+from contracts.constants.constants import MODEL_USE_PERMISSION
 from contracts.errors.codes import ErrorCode
 from contracts.errors.exceptions import AppException
 from agentos.errors import RuntimeServiceTimeoutError, RuntimeServiceUnavailableError
@@ -19,8 +20,18 @@ from starlette.responses import JSONResponse
 
 from web.server.agentos_lifecycle import run_until_disconnect
 from agentos.identity import ServicePrincipal
+from contracts.access.roles import CUSTOM_ROLE_PATTERN, roles_from_record
+from nexent.core.concurrency import run_blocking
+from permission.authorization.rbac import has_permission, refresh
 
 router = APIRouter(prefix="/agent-evaluations")
+
+
+def _can_use_model(roles: tuple[str, ...], tenant_id: str) -> bool:
+    # Management publishes role edits in a separate process.
+    if any(CUSTOM_ROLE_PATTERN.fullmatch(role) for role in roles):
+        refresh()
+    return has_permission(roles, MODEL_USE_PERMISSION, tenant_id=tenant_id)
 
 
 async def _execute_trial(trial: AgentEvaluationTrialRunRequest, actor: ServicePrincipal):
@@ -37,6 +48,11 @@ async def trial_run(trial: AgentEvaluationTrialRunRequest, request: Request):
     identity = trusted_identity()
     if identity is None or identity["kind"] != "session":
         raise HTTPException(status_code=401, detail="Unauthorized")
+    if not await run_blocking(
+        "evaluation-trial-permission", _can_use_model, roles_from_record(identity), identity["tenant_id"],
+        lane="evaluation", owner="runtime",
+    ):
+        raise HTTPException(status_code=403, detail="Missing required permission: model:use")
     actor = ServicePrincipal(identity["user_id"], identity["tenant_id"])
     try:
         return await run_until_disconnect(request, _execute_trial(trial, actor))

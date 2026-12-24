@@ -6,8 +6,11 @@ import time
 
 from sqlalchemy import select
 
+from contracts.constants.environment import OPS_MONITORING_ENABLED
+from contracts.conversation.messages import MessageSource
 from contracts.conversation.metrics import AppliedCompaction, PENDING_TURN_METRICS, TURN_METRICS, TurnMetricsResponse
 from infrastructure.rdb.client import get_db_session
+from infrastructure.rdb.compaction_outbox import compaction_fact, enqueue_compaction
 from infrastructure.rdb.conversation_projection_receipt import ConversationProjectionReceipt
 from infrastructure.rdb.conversation_record import ConversationMessage, ConversationMessageUnit
 
@@ -80,12 +83,17 @@ def finalize_turn_metrics(turn):
             return None
         checkpoint_applied = any(row.unit_type == "history_summary" for row in rows)
         try:
+            payload = json.loads(pending.unit_content)
             metrics = confirm_turn_metrics(
-                json.loads(pending.unit_content), turn.reference.run_id, started_ns, time.time_ns(),
+                payload, turn.reference.run_id, started_ns, time.time_ns(),
                 checkpoint_applied=checkpoint_applied,
             )
         except ValueError:
             return None
+        if OPS_MONITORING_ENABLED and turn.message_source == MessageSource.CHAT and message.status == "completed":
+            fact = compaction_fact(turn, payload, metrics)
+            if fact is not None:
+                enqueue_compaction(session, fact)
         pending.unit_type = TURN_METRICS
         pending.unit_content = json.dumps(metrics, ensure_ascii=False)
         return metrics

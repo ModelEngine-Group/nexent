@@ -119,9 +119,11 @@ describe("the Name column of user tables", () => {
     casEnabled(true);
     renderPanel();
 
+    // The header renders twice: the visible th and antd's hidden width-measure
+    // copy, so assert at least one rather than a single match.
     expect(
-      within(await memberTable()).getByText(NAME_HEADER)
-    ).toBeInTheDocument();
+      within(await memberTable()).getAllByText(NAME_HEADER).length
+    ).toBeGreaterThan(0);
   });
 
   it("is hidden from the member table when CAS sign-in is disabled", async () => {
@@ -151,8 +153,8 @@ describe("the Name column of user tables", () => {
     renderPanel();
     await waitFor(() =>
       expect(
-        within(screen.getByRole("table")).getByText(NAME_HEADER)
-      ).toBeInTheDocument()
+        within(screen.getAllByRole("table")[0]).getAllByText(NAME_HEADER).length
+      ).toBeGreaterThan(0)
     );
     fireEvent.click(
       screen.getByRole("button", { name: "tenantResources.groups.addMember" })
@@ -160,7 +162,9 @@ describe("the Name column of user tables", () => {
     const dialog = await screen.findByRole("dialog");
     await within(dialog).findByText("b@test");
 
-    expect(within(dialog).getByText(NAME_HEADER)).toBeInTheDocument();
+    expect(
+      within(dialog).getAllByText(NAME_HEADER).length
+    ).toBeGreaterThan(0);
   });
 
   it("follows the same rule in the group creation drawer", async () => {

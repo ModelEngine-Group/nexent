@@ -70,7 +70,7 @@ def test_permission_schema_backfills_legacy_access_and_replays_safely():
         assert cursor.fetchall() == [(["ADMIN", "DEV"], False)]
         cursor.execute("SELECT permission_type, permission_subtype, tenant_id FROM nexent.role_permission_t")
         assert cursor.fetchall() == [("KB", "READ", "")]
-        cursor.execute("SELECT to_regclass('nexent.role_t')")
+        cursor.execute("SELECT to_regclass('nexent.role_tenant_t')")
         assert cursor.fetchone() == (None,)
         cursor.execute("""
             SELECT is_identity, data_type, column_default
@@ -142,3 +142,56 @@ def test_username_backfill_audits_only_accounts_updated_and_preserves_replay_sta
         cursor.execute(migration)
         cursor.execute(state)
         assert cursor.fetchall() == first
+
+
+def test_email_username_backfill_skips_conflicts_and_preserves_login_and_replay():
+    with disposable_database() as dsn, psycopg2.connect(dsn) as conn, conn.cursor() as cursor:
+        cursor.execute("""
+            CREATE SCHEMA nexent;
+            CREATE TABLE nexent.user_account_t (
+                account_id int PRIMARY KEY, user_email varchar(255), username varchar(100),
+                source_metadata jsonb, delete_flag char(1) DEFAULT 'N',
+                updated_by text DEFAULT 'owner', update_time timestamp DEFAULT '2020-01-01',
+                password_hash text DEFAULT 'existing', password_login_enabled boolean DEFAULT true
+            );
+            INSERT INTO nexent.user_account_t (account_id, user_email, username) VALUES
+                (1, 'a@a.a', NULL), (2, 'First.Last+tag@example.org', ''),
+                (3, 'space@example.org', '   '), (4, 'owner@example.org', 'Chosen'),
+                (5, 'chosen@example.org', NULL), (6, 'Twin@one.org', NULL),
+                (7, 'twin@two.org', NULL), (8, NULL, NULL), (9, 'no-domain', NULL),
+                (10, 'a@b@c', NULL), (11, '@example.org', NULL), (12, 'missing@', NULL),
+                (13, 'bad name@example.org', NULL), (14, repeat('x', 101) || '@org', NULL),
+                (15, repeat('y', 100) || '@org', NULL), (16, 'gone@org', NULL),
+                (17, 'former@org', 'Available'), (18, 'available@org', NULL);
+            UPDATE nexent.user_account_t SET delete_flag = 'Y' WHERE account_id IN (16, 17);
+            INSERT INTO nexent.user_account_t (account_id, user_email, source_metadata) VALUES
+                (19, 'mail@org', '{"display_name": "Imported"}'),
+                (20, 'imported@org', NULL), (21, 'fallback@org', '{"display_name": "fallback@org"}');
+        """)
+        login = "SELECT account_id, user_email, password_hash, password_login_enabled FROM nexent.user_account_t ORDER BY 1"
+        cursor.execute(login)
+        credentials = cursor.fetchall()
+        cursor.execute(USERNAMES.read_text(encoding="utf-8"))
+        migration = (MIGRATIONS / "v2.9.2_003_email_usernames.sql").read_text(encoding="utf-8")
+        cursor.execute(migration)
+        cursor.execute("""
+            SELECT account_id, username, updated_by, update_time > timestamp '2020-01-01'
+            FROM nexent.user_account_t ORDER BY account_id
+        """)
+        changed = {1: "a", 2: "First.Last+tag", 3: "space", 15: "y" * 100,
+                   18: "available", 19: "Imported", 21: "fallback"}
+        original = {4: "Chosen", 17: "Available"}
+        assert cursor.fetchall() == [
+            (key, changed[key], "system", True) if key in changed else (key, original.get(key), "owner", False)
+            for key in range(1, 22)
+        ]
+        cursor.execute(login)
+        assert cursor.fetchall() == credentials
+        cursor.execute("UPDATE nexent.user_account_t SET username = 'Personal', updated_by = 'user' WHERE account_id = 1")
+        state = "SELECT * FROM nexent.user_account_t ORDER BY account_id"
+        cursor.execute(state)
+        before = cursor.fetchall()
+        conn.commit()
+        cursor.execute(migration)
+        cursor.execute(state)
+        assert cursor.fetchall() == before

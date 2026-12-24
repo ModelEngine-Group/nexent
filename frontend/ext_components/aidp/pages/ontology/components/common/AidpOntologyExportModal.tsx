@@ -6,7 +6,7 @@ import React, { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { App, Button, Modal, Select, Switch } from "antd";
 
-import { getAidpErrorMessage } from "@/ext_components/aidp/shared/utils/aidpErrorUtils";
+import { getAidpPlainMessage } from "@/ext_components/aidp/shared/utils/aidpErrorUtils";
 import aidpOntologyService from "@/ext_components/aidp/shared/services/aidpOntologyService";
 import type { AidpOntologyKind } from "@/ext_components/aidp/shared/types/ontology";
 import styles from "./AidpOntologyExportModal.module.css";
@@ -65,7 +65,7 @@ const AidpOntologyExportModal: React.FC<AidpOntologyExportModalProps> = ({
       resetAndClose();
     } catch (error) {
       setErrorMessage(
-        getAidpErrorMessage(error, t, t("aidpKnowledge.ontologyExportFailed"))
+        getAidpPlainMessage(error, t("aidpKnowledge.ontologyExportFailed"))
       );
     } finally {
       setExporting(false);

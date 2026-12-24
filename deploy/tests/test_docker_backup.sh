@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
 set -euo pipefail
 
@@ -45,14 +46,21 @@ mkdir -p \
   "$TEST_DIR/workspace/deploy/env" \
   "$TEST_DIR/root" \
   "$TEST_DIR/nexent-user"
+mkdir -p "$TEST_DIR/workspace/deploy/common" "$TEST_DIR/physical/global" \
+  "$TEST_DIR/root"/{postgresql/data,skills,trajectory,logs,volumes/db/data,official-skills-zip,official-agents,agent-workspace}
+cp "$SCRIPT_DIR/../common/postgresql-backup.sh" "$TEST_DIR/workspace/deploy/common/"
+export FAKE_PHYSICAL="$TEST_DIR/physical"
+for f in PG_VERSION global/pg_control backup_label backup_manifest; do
+  printf 'pg\n' > "$FAKE_PHYSICAL/$f"
+done
 cp "$BACKUP_SCRIPT" "$TEST_DIR/workspace/deploy/docker/backup.sh"
 {
   printf 'ROOT_DIR="%s"\n' "$TEST_DIR/root"
-  printf 'NEXENT_USER_DIR="%s"\n' "$TEST_DIR/nexent-user"
+  printf 'NEXENT_USER_DIR="%s"\n' "$TEST_DIR/success"
 } > "$TEST_DIR/workspace/deploy/env/.env"
-printf 'root-data\n' > "$TEST_DIR/root/data.txt"
+printf 'root-data\n' > "$TEST_DIR/root/skills/data.txt"
 printf 'user-data\n' > "$TEST_DIR/nexent-user/user-data.txt"
-NEXENT_USER_DIR_REAL="$(cd "$TEST_DIR/nexent-user" && pwd -P)"
+
 
 cat > "$TEST_DIR/bin/docker" <<'FAKE_DOCKER'
 #!/usr/bin/env bash
@@ -68,43 +76,18 @@ case "${1:-}" in
   inspect)
     case "$*" in
       *'{{.State.Running}}'*) printf 'true\n' ;;
-      *'{{.Config.Image}}'*) printf 'fake-backend:latest\n' ;;
+      *Mounts*) printf '%s\n' "$ROOT_DIR/postgresql/data" ;;
       *) exit 1 ;;
     esac
     ;;
-  image)
-    [ "${2:-}" = "inspect" ] || exit 1
-    ;;
-  volume)
-    [ "${2:-}" = "ls" ] || exit 1
+  exec)
     case "$*" in
-      *'com.docker.compose.project=nexent'*)
-        if [ "${FAKE_NO_VOLUMES:-0}" != "1" ]; then
-          printf '%s\n' "${FAKE_VOLUME_NAME:-test-volume}"
-        fi
-        ;;
-    esac
-    ;;
-  run)
-    case "$*" in
-      *'--entrypoint du'*)
-        printf '%s\t/source\n' "${FAKE_VOLUME_SIZE_KIB:-4}"
-        ;;
-      *'--entrypoint cp'*)
+      *'du -sk'*) printf '8\t/data\n' ;;
+      *pg_basebackup*)
         [ "${FAKE_COPY_FAIL:-0}" != "1" ] || exit 9
-        backup_mount=""
-        for argument in "$@"; do
-          case "$argument" in
-            *:/backup) backup_mount="${argument%:/backup}" ;;
-          esac
-        done
-        [ -n "$backup_mount" ] || exit 1
-        mkdir -p "$backup_mount"
-        printf 'volume-data\n' > "$backup_mount/volume.txt"
+        exec tar -cf - -C "$FAKE_PHYSICAL" .
         ;;
-      *)
-        exit 1
-        ;;
+      *) exit 1 ;;
     esac
     ;;
   *)
@@ -120,11 +103,11 @@ cat > "$TEST_DIR/bin/du" <<'FAKE_DU'
 set -euo pipefail
 
 last_argument="${!#}"
-if [ "$last_argument" = "$FAKE_NEXENT_USER_DIR" ]; then
-  size_kib="${FAKE_USER_SIZE_KIB:-6}"
-else
-  size_kib="${FAKE_ROOT_SIZE_KIB:-8}"
-fi
+case "$last_argument" in
+  */skills/) size_kib="${FAKE_ROOT_SIZE_KIB:-8}" ;;
+  */project-config/|*/nginx/) size_kib=1 ;;
+  *) echo "unexpected du $last_argument" >&2; exit 33 ;;
+esac
 printf '%s\t%s\n' "$size_kib" "$last_argument"
 FAKE_DU
 chmod +x "$TEST_DIR/bin/du"
@@ -141,16 +124,20 @@ chmod +x "$TEST_DIR/bin/df"
 
 export PATH="$TEST_DIR/bin:$PATH"
 export FAKE_DOCKER_LOG="$TEST_DIR/docker.log"
-export FAKE_NEXENT_USER_DIR="$NEXENT_USER_DIR_REAL"
+
 
 HELP_OUTPUT="$(bash "$TEST_DIR/workspace/deploy/docker/backup.sh" --help)"
 assert_contains "$HELP_OUTPUT" "--backup-dir PATH" "help should document the backup directory"
 assert_not_contains "$HELP_OUTPUT" "--confirm-writes-stopped" "help should not expose a write-confirmation option"
 
-if bash "$TEST_DIR/workspace/deploy/docker/backup.sh" > "$TEST_DIR/missing.out" 2>&1; then
-  fail "missing --backup-dir should fail"
+if bash "$TEST_DIR/workspace/deploy/docker/backup.sh" --backup-dir > "$TEST_DIR/missing.out" 2>&1; then
+  fail "an explicit --backup-dir must include a path"
 fi
-assert_contains "$(cat "$TEST_DIR/missing.out")" "--backup-dir is required" "missing argument error should be explicit"
+assert_contains "$(cat "$TEST_DIR/missing.out")" "--backup-dir requires a path" "missing path should be explicit"
+
+HOME="$TEST_DIR/default-home" bash "$TEST_DIR/workspace/deploy/docker/backup.sh" > "$TEST_DIR/default.out" 2>&1
+assert_file_exists "$TEST_DIR/default-home/nexent-backups/"docker-*/root/skills/data.txt "default backup should retain data"
+: > "$FAKE_DOCKER_LOG"
 
 if bash "$TEST_DIR/workspace/deploy/docker/backup.sh" --unknown \
   > "$TEST_DIR/unknown.out" 2>&1; then
@@ -175,46 +162,19 @@ if bash "$TEST_DIR/workspace/deploy/docker/backup.sh" \
 fi
 assert_contains "$(cat "$TEST_DIR/nested.out")" "must be outside ROOT_DIR" "nested backup path should be rejected"
 
-if bash "$TEST_DIR/workspace/deploy/docker/backup.sh" \
-  --backup-dir "$TEST_DIR/nexent-user/backup" \
-  > "$TEST_DIR/nested-user.out" 2>&1; then
-  fail "backup directory under NEXENT_USER_DIR should fail"
+# Force a predictable name collision without waiting on the wall clock.
+printf '%s\n' '#!/usr/bin/env bash' 'echo 20261201-000000' > "$TEST_DIR/bin/date"
+chmod +x "$TEST_DIR/bin/date"
+mkdir -p "$TEST_DIR/collision/docker-20261201-000000"
+if bash "$TEST_DIR/workspace/deploy/docker/backup.sh" --backup-dir "$TEST_DIR/collision" \
+  > "$TEST_DIR/collision.out" 2>&1; then
+  fail "a completed backup must not be overwritten"
 fi
-assert_contains \
-  "$(cat "$TEST_DIR/nested-user.out")" \
-  "must be outside NEXENT_USER_DIR" \
-  "backup path under NEXENT_USER_DIR should be rejected"
+assert_contains "$(cat "$TEST_DIR/collision.out")" "Backup directory already exists" "backup collision must be explicit"
+assert_not_contains "$(cat "$FAKE_DOCKER_LOG")" "pg_basebackup" "invalid options and conflicts must not copy data"
 
-mkdir -p "$TEST_DIR/collision/source-a/shared" "$TEST_DIR/collision/source-b/shared" "$TEST_DIR/collision/backup"
-{
-  printf 'ROOT_DIR="%s"\n' "$TEST_DIR/collision/source-a/shared"
-  printf 'NEXENT_USER_DIR="%s"\n' "$TEST_DIR/collision/source-b/shared"
-} > "$TEST_DIR/collision.env"
-if NEXENT_BACKUP_ENV_FILE="$TEST_DIR/collision.env" \
-  bash "$TEST_DIR/workspace/deploy/docker/backup.sh" \
-    --backup-dir "$TEST_DIR/collision/backup" \
-    > "$TEST_DIR/collision.out" 2>&1; then
-  fail "matching source basenames should fail"
-fi
-assert_contains \
-  "$(cat "$TEST_DIR/collision.out")" \
-  "Backup source names collide: shared" \
-  "matching source basenames should report the conflicting name"
-
-mkdir -p "$TEST_DIR/volume-collision"
-if FAKE_VOLUME_NAME=root bash "$TEST_DIR/workspace/deploy/docker/backup.sh" \
-  --backup-dir "$TEST_DIR/volume-collision" \
-  > "$TEST_DIR/volume-collision.out" 2>&1; then
-  fail "volume name matching a source basename should fail"
-fi
-assert_contains \
-  "$(cat "$TEST_DIR/volume-collision.out")" \
-  "Backup source names collide: root" \
-  "volume collision should report the conflicting name"
-
-: > "$FAKE_DOCKER_LOG"
 mkdir -p "$TEST_DIR/insufficient"
-if FAKE_ROOT_SIZE_KIB=100 FAKE_VOLUME_SIZE_KIB=10 FAKE_AVAILABLE_SIZE_KIB=50 \
+if FAKE_ROOT_SIZE_KIB=100 FAKE_AVAILABLE_SIZE_KIB=50 \
   bash "$TEST_DIR/workspace/deploy/docker/backup.sh" \
     --backup-dir "$TEST_DIR/insufficient" \
     > "$TEST_DIR/insufficient.out" 2>&1; then
@@ -222,94 +182,43 @@ if FAKE_ROOT_SIZE_KIB=100 FAKE_VOLUME_SIZE_KIB=10 FAKE_AVAILABLE_SIZE_KIB=50 \
 fi
 INSUFFICIENT_OUTPUT="$(cat "$TEST_DIR/insufficient.out")"
 assert_contains "$INSUFFICIENT_OUTPUT" "[ERROR] Insufficient space" "space failure should be logged"
-assert_not_contains "$(cat "$FAKE_DOCKER_LOG")" "--entrypoint cp" "space failure must occur before copying"
+assert_not_contains "$(cat "$FAKE_DOCKER_LOG")" "pg_basebackup" "space failure must occur before copying"
 
 : > "$FAKE_DOCKER_LOG"
-mkdir -p "$TEST_DIR/user-space-boundary"
-if FAKE_ROOT_SIZE_KIB=100 FAKE_USER_SIZE_KIB=40 FAKE_VOLUME_SIZE_KIB=10 FAKE_AVAILABLE_SIZE_KIB=120 \
-  bash "$TEST_DIR/workspace/deploy/docker/backup.sh" \
-    --backup-dir "$TEST_DIR/user-space-boundary" \
-    > "$TEST_DIR/user-space-boundary.out" 2>&1; then
-  fail "space check should include NEXENT_USER_DIR"
-fi
-USER_SPACE_OUTPUT="$(cat "$TEST_DIR/user-space-boundary.out")"
-assert_contains "$USER_SPACE_OUTPUT" "NEXENT_USER_DIR size" "user directory size should be logged"
-assert_contains "$USER_SPACE_OUTPUT" "150 KiB required" "total size should include NEXENT_USER_DIR"
-assert_not_contains "$(cat "$FAKE_DOCKER_LOG")" "--entrypoint cp" "user directory space failure must occur before copying"
-
-: > "$FAKE_DOCKER_LOG"
+# A stale workspace setting must not restrict backups outside ROOT_DIR.
 mkdir -p "$TEST_DIR/success"
-SUCCESS_OUTPUT="$(bash "$TEST_DIR/workspace/deploy/docker/backup.sh" \
+SUCCESS_OUTPUT="$(FAKE_AVAILABLE_SIZE_KIB=16 bash "$TEST_DIR/workspace/deploy/docker/backup.sh" \
   --backup-dir "$TEST_DIR/success" 2>&1)"
 FINAL_BACKUP_DIR="$(find "$TEST_DIR/success" -mindepth 1 -maxdepth 1 -type d -name 'docker-*' | head -n 1)"
 [ -n "$FINAL_BACKUP_DIR" ] || fail "successful backup should create a final directory"
-assert_file_exists "$FINAL_BACKUP_DIR/root/data.txt" "ROOT_DIR file should use its original directory name"
-assert_file_exists \
-  "$FINAL_BACKUP_DIR/nexent-user/user-data.txt" \
-  "NEXENT_USER_DIR file should use its original directory name"
-assert_file_exists "$FINAL_BACKUP_DIR/test-volume/volume.txt" "named volume should use its original name"
-assert_path_not_exists "$FINAL_BACKUP_DIR/root-dir" "generic root-dir wrapper should not be created"
-assert_path_not_exists \
-  "$FINAL_BACKUP_DIR/nexent-user-dir" \
-  "generic nexent-user-dir wrapper should not be created"
-assert_path_not_exists "$FINAL_BACKUP_DIR/volumes" "generic volumes wrapper should not be created"
-assert_contains "$SUCCESS_OUTPUT" "Persistent user directory: $NEXENT_USER_DIR_REAL" "NEXENT_USER_DIR should be logged"
-assert_contains "$SUCCESS_OUTPUT" "NEXENT_USER_DIR size" "NEXENT_USER_DIR size should be logged"
+assert_file_exists "$FINAL_BACKUP_DIR/root/skills/data.txt" "ROOT_DIR file should use its original directory name"
+assert_file_exists "$FINAL_BACKUP_DIR/root/postgresql/data/backup_label" "original PGDATA layout should be retained"
+assert_path_not_exists "$FINAL_BACKUP_DIR/nexent-user" "user workspace should not be copied"
+for name in trajectory logs volumes project-config nginx official-skills-zip official-agents agent-workspace; do
+  assert_path_not_exists "$FINAL_BACKUP_DIR/root/$name" "excluded and absent directories should not be created"
+done
+assert_not_contains "$(cat "$FAKE_DOCKER_LOG")" "volume ls" "backup must not enumerate Docker volumes"
+assert_contains "$SUCCESS_OUTPUT" "16 KiB" "only selected data should count towards preflight"
 assert_contains "$SUCCESS_OUTPUT" "[PASS] Pre-upgrade space check passed" "space check should pass before copying"
 assert_contains "$SUCCESS_OUTPUT" "[WARN] Stop user actions" "business-write warning should remain visible"
-assert_not_contains "$SUCCESS_OUTPUT" "Have all business writes stopped" "backup should not prompt for input"
 assert_contains "$SUCCESS_OUTPUT" "[PASS] Backup complete:" "success log should include the final path"
-assert_not_contains "$(cat "$FAKE_DOCKER_LOG")" " stop" "backup must not stop containers"
-assert_not_contains "$(cat "$FAKE_DOCKER_LOG")" " down" "backup must not run compose down"
-if find "$FINAL_BACKUP_DIR" -type f \( -name '*.tar' -o -name '*.gz' -o -name '*.zip' -o -name '*.sha256' \) | grep -q .; then
-  fail "successful backup should not create archives or checksum files"
-fi
+assert_not_contains "$(cat "$FAKE_DOCKER_LOG")" "stop " "backup should not stop services"
 
-: > "$FAKE_DOCKER_LOG"
-mkdir -p "$TEST_DIR/no-volumes"
-NO_VOLUMES_OUTPUT="$(FAKE_NO_VOLUMES=1 bash "$TEST_DIR/workspace/deploy/docker/backup.sh" \
-  --backup-dir "$TEST_DIR/no-volumes" 2>&1)"
-assert_contains "$NO_VOLUMES_OUTPUT" "Docker named volumes: none" "empty volume set should be reported"
-NO_VOLUMES_BACKUP="$(find "$TEST_DIR/no-volumes" -mindepth 1 -maxdepth 1 -type d -name 'docker-*' | head -n 1)"
-assert_file_exists "$NO_VOLUMES_BACKUP/root/data.txt" "ROOT_DIR should be copied without named volumes"
-assert_file_exists \
-  "$NO_VOLUMES_BACKUP/nexent-user/user-data.txt" \
-  "NEXENT_USER_DIR should be copied without named volumes"
+mkdir -p "$TEST_DIR/root/project-config" "$TEST_DIR/root/nginx/ssl"
+printf 'brand\n' > "$TEST_DIR/root/project-config/.brand"
+printf 'config\n' > "$TEST_DIR/root/nginx/ssl/example"
+bash "$TEST_DIR/workspace/deploy/docker/backup.sh" --backup-dir "$TEST_DIR/configured" > "$TEST_DIR/configured.out" 2>&1
+assert_file_exists "$TEST_DIR/configured/"docker-*/root/project-config/.brand "hidden configuration should survive"
+assert_file_exists "$TEST_DIR/configured/"docker-*/root/nginx/ssl/example "nested nginx paths should survive"
 
-mkdir -p "$TEST_DIR/default-root" "$TEST_DIR/default-home/nexent" "$TEST_DIR/default-user-dir"
-printf 'default-root-data\n' > "$TEST_DIR/default-root/data.txt"
-printf 'default-user-data\n' > "$TEST_DIR/default-home/nexent/data.txt"
-printf 'ROOT_DIR="%s"\n' "$TEST_DIR/default-root" > "$TEST_DIR/default.env"
-DEFAULT_NEXENT_USER_DIR_REAL="$(cd "$TEST_DIR/default-home/nexent" && pwd -P)"
-DEFAULT_OUTPUT="$(
-  HOME="$TEST_DIR/default-home" \
-  NEXENT_BACKUP_ENV_FILE="$TEST_DIR/default.env" \
-  FAKE_NEXENT_USER_DIR="$DEFAULT_NEXENT_USER_DIR_REAL" \
-  FAKE_NO_VOLUMES=1 \
-  bash "$TEST_DIR/workspace/deploy/docker/backup.sh" \
-    --backup-dir "$TEST_DIR/default-user-dir" 2>&1
-)"
-DEFAULT_BACKUP="$(find "$TEST_DIR/default-user-dir" -mindepth 1 -maxdepth 1 -type d -name 'docker-*' | head -n 1)"
-assert_file_exists \
-  "$DEFAULT_BACKUP/nexent/data.txt" \
-  "unset NEXENT_USER_DIR should default to HOME/nexent"
-assert_file_exists \
-  "$DEFAULT_BACKUP/default-root/data.txt" \
-  "ROOT_DIR should retain its original name with a default user directory"
-assert_contains \
-  "$DEFAULT_OUTPUT" \
-  "Persistent user directory: $DEFAULT_NEXENT_USER_DIR_REAL" \
-  "default NEXENT_USER_DIR should be logged"
-
-: > "$FAKE_DOCKER_LOG"
 mkdir -p "$TEST_DIR/copy-failure"
 if FAKE_COPY_FAIL=1 bash "$TEST_DIR/workspace/deploy/docker/backup.sh" \
   --backup-dir "$TEST_DIR/copy-failure" \
   > "$TEST_DIR/copy-failure.out" 2>&1; then
-  fail "named volume copy failure should fail"
+  fail "PostgreSQL backup failure should fail"
 fi
 COPY_FAILURE_OUTPUT="$(cat "$TEST_DIR/copy-failure.out")"
-assert_contains "$COPY_FAILURE_OUTPUT" "Failed to copy Docker volume: test-volume" "copy failure should name the volume"
+assert_contains "$COPY_FAILURE_OUTPUT" "PostgreSQL physical backup failed" "copy failure should identify the database"
 assert_contains "$COPY_FAILURE_OUTPUT" "Backup is incomplete" "copy failure should identify the partial backup"
 if find "$TEST_DIR/copy-failure" -mindepth 1 -maxdepth 1 -type d -name 'docker-*' ! -name '*.partial' | grep -q .; then
   fail "copy failure should not create a final backup directory"

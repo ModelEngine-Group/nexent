@@ -40,6 +40,13 @@ class AttemptObservation:
             "root_run_id": context.monitoring_root_run_id if context else None,
             "initiator_group_ids": context.monitoring_group_ids if context else None,
         }
+        if context is not None and context.monitoring_initiator_source is not None:
+            source = context.monitoring_initiator_source
+            self.payload["initiator_source"] = source
+            if source == "interactive":
+                self.payload["initiator_user_id"] = context.user_id
+            elif context.monitoring_initiator_source_id is not None:
+                self.payload["initiator_source_id"] = context.monitoring_initiator_source_id
         self.started = None
         self.first_content = None
         self.last_content = None

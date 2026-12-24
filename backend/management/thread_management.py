@@ -6,7 +6,14 @@ from contracts.constants.constants import (
     MAX_CONCURRENT_UPLOADS,
 )
 from contracts.constants.environment import RUNTIME_THREAD_SHUTDOWN_GRACE_SECONDS
+from contracts.system.settings_catalog import DEFAULT_CATALOG
 from nexent.core.concurrency import LanePolicy, ThreadManager
+
+# Size the dreaming lanes for the catalog maximum; the scheduler applies the
+# hot DREAMING_SCHEDULER_MAX_CONCURRENCY value to claimed jobs.
+_DREAMING_MAX_CONCURRENCY = int(
+    DEFAULT_CATALOG.definition("DREAMING_SCHEDULER_MAX_CONCURRENCY").maximum
+)
 
 config_thread_manager = ThreadManager(
     service_name="config",
@@ -59,12 +66,36 @@ config_thread_manager = ThreadManager(
             cancel_grace_seconds=5,
             shutdown_grace_seconds=RUNTIME_THREAD_SHUTDOWN_GRACE_SECONDS,
         ),
+        "dreaming": LanePolicy(
+            name="dreaming", max_workers=_DREAMING_MAX_CONCURRENCY,
+            max_queue_size=0, queue_timeout_seconds=0, cancel_grace_seconds=2,
+            shutdown_grace_seconds=RUNTIME_THREAD_SHUTDOWN_GRACE_SECONDS,
+        ),
+        "dreaming-model-io": LanePolicy(
+            name="dreaming-model-io", max_workers=3,
+            max_queue_size=3 * _DREAMING_MAX_CONCURRENCY,
+            queue_timeout_seconds=None, cancel_grace_seconds=2,
+            shutdown_grace_seconds=RUNTIME_THREAD_SHUTDOWN_GRACE_SECONDS,
+        ),
         "evaluation": LanePolicy(
             name="evaluation",
             max_workers=6,
             max_queue_size=12,
             queue_timeout_seconds=0,
             cancel_grace_seconds=5,
+            shutdown_grace_seconds=RUNTIME_THREAD_SHUTDOWN_GRACE_SECONDS,
+        ),
+        # One update_time heartbeat per concurrent evaluation run (the
+        # "evaluation" lane caps runs at 6), plus slack for slots still
+        # winding down.  Keeping heartbeats off "background-service" means
+        # log-stream/maintenance work and evaluation heartbeats cannot
+        # starve each other.
+        "evaluation-heartbeat": LanePolicy(
+            name="evaluation-heartbeat",
+            max_workers=8,
+            max_queue_size=0,
+            queue_timeout_seconds=0,
+            cancel_grace_seconds=2,
             shutdown_grace_seconds=RUNTIME_THREAD_SHUTDOWN_GRACE_SECONDS,
         ),
         "memory-read": LanePolicy(
