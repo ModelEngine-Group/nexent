@@ -1,0 +1,36 @@
+schema_version: '1.0'
+change:
+  change_id: WEB-PDF-WORKER-20261224
+  change_type: bugfix
+  bug_id: WEB-PDF-WORKER-20261224
+  title: Serve PDF.js worker modules as JavaScript in the static Web image
+  description: Give .mjs files under the existing assets location a JavaScript MIME type.
+  observed_behavior: The PDF downloads but the browser refuses the worker served as application/octet-stream.
+  expected_behavior: The browser loads the worker and renders the same PDF without changing asset caching or missing-file handling.
+  escaped_stage: unknown
+  coverage_gap:
+    type: missing_assertion
+    description: WEB-STATIC-ENTRY-D3-001 checks missing scripts but does not verify the MIME type of an existing worker.
+  feature_contract_changed: false
+  affected_features:
+    existing: [F-173]
+    added: []
+    modified: []
+    retired: []
+  affected_cases:
+    existing: [WEB-STATIC-ENTRY-D3-001]
+    added: []
+    modified: []
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    test_selectors:
+      - test/backend/deploy/test_web_config.py
+    behaviors:
+      - Render root and /nexent configurations and check the module type under assets.
+      - Preserve immutable caching and 404 handling.
+    reason: The browser enforces the module MIME type even when the worker response is HTTP 200.
+  notes: >-
+    See docs/Developing/deploy-nginx-static-web/design.md and F-173-RULE-08.
+    Check the actual bundled worker, CSS, JS and a missing module through Nginx at both entry paths.
+    Reopen the same stored attachment in the browser to distinguish rendering from file delivery.
