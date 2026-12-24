@@ -5530,31 +5530,45 @@ class TestTargetedSandboxCoverage:
         assert result is executor
         lease.assert_called_once_with(ANY, ANY, group)
 
-    def test_system_docker_creates_missing_network(self, monkeypatch):
-        pool = SandboxPoolManager.get_instance()
-        monkeypatch.setattr(sandbox_module, "_is_containerized_runtime", lambda: True)
-        executor = SimpleNamespace(__call__=MagicMock(return_value="ok"))
-        networks = SimpleNamespace(
-            get=MagicMock(side_effect=KeyError("missing")),
-            create=MagicMock(),
-        )
-
+    @pytest.mark.parametrize(
+        ("network_disabled", "expected_network"),
+        [(True, sandbox_module.SANDBOX_NETWORK_NAME), (False, None)],
+        ids=["offline", "online"],
+    )
+    def test_system_docker_creates_missing_network(self, monkeypatch, network_disabled, expected_network):
         class NotFound(KeyError):
             pass
 
-        networks.get.side_effect = NotFound("missing")
+        pool = SandboxPoolManager.get_instance()
+        monkeypatch.setattr(sandbox_module, "_is_containerized_runtime", lambda: True)
+        executor = SimpleNamespace(__call__=MagicMock(return_value="ok"))
+        network = MagicMock(attrs={"Internal": True, "Containers": {}})
+        networks = SimpleNamespace(
+            get=MagicMock(side_effect=NotFound("missing")),
+            create=MagicMock(return_value=network),
+        )
+        runtime = SimpleNamespace(id="runtime-id")
+        client = SimpleNamespace(
+            networks=networks,
+            containers=SimpleNamespace(get=MagicMock(return_value=runtime)),
+        )
         docker_module = SimpleNamespace(
-            from_env=lambda: SimpleNamespace(networks=networks),
+            from_env=lambda: client,
             errors=SimpleNamespace(NotFound=NotFound),
         )
         remote_module = SimpleNamespace(DockerExecutor=MagicMock())
         monkeypatch.setitem(sys.modules, "docker", docker_module)
         monkeypatch.setitem(sys.modules, "smolagents.remote_executors", remote_module)
-        monkeypatch.setattr(pool, "_build_system_docker_executor", MagicMock(return_value=executor))
+        builder = MagicMock(return_value=executor)
+        monkeypatch.setattr(pool, "_build_system_docker_executor", builder)
 
-        result = pool._build_docker_executor(
-            SandboxConfig(level=SandboxLevel.DOCKER, scope=SandboxScope.SYSTEM), MagicMock()
+        config = SandboxConfig(
+            level=SandboxLevel.DOCKER,
+            scope=SandboxScope.SYSTEM,
+            network_disabled=network_disabled,
+            failure_policy="error",
         )
+        result = pool._build_docker_executor(config, MagicMock())
 
         assert result is executor
         networks.create.assert_called_once_with(
@@ -5562,6 +5576,8 @@ class TestTargetedSandboxCoverage:
             driver="bridge",
             internal=True,
         )
+        network.connect.assert_called_once_with(runtime, aliases=["nexent-runtime"])
+        assert builder.call_args.args[2].get("network") == expected_network
 
     def test_online_system_sandbox_uses_bridge_and_package_install_environment(self, monkeypatch):
         pool = SandboxPoolManager.get_instance()
