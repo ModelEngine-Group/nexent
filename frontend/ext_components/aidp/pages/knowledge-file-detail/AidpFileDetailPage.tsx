@@ -141,6 +141,8 @@ const AidpFileDetailPage: React.FC = () => {
           summaryEnabled={detail?.summary_enable === true}
           summaryPreview={detail?.summary_preview === true}
           initialChunkId={initialChunkId}
+          graphChunkId={searchParams?.get("graph_chunk_id") || undefined}
+          graphEnabled={detail?.is_exist_graph === true}
           binding={
             detail
               ? {

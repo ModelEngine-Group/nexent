@@ -21,7 +21,10 @@ import {
 import { formatAidpMetadataValue } from "@/ext_components/aidp/shared/utils/aidpMetadataDate";
 import styles from "./AidpSemanticChunks.module.css";
 
+import ChunkGraphLink from "./ChunkGraphLink";
 interface AidpChunkCardProps {
+  graphKbId?: string;
+  located?: boolean;
   chunk: AidpChunk;
   /** One-based position across the whole file, shown with a human-readable label. */
   index: number;
@@ -44,6 +47,8 @@ interface AidpChunkCardProps {
  */
 const AidpChunkCard: React.FC<AidpChunkCardProps> = ({
   chunk,
+  graphKbId,
+  located,
   index,
   selected,
   canEdit,
@@ -104,7 +109,9 @@ const AidpChunkCard: React.FC<AidpChunkCardProps> = ({
   }, [expanded, text]);
 
   return (
-    <div className={`${styles.card} ${selected ? styles.cardSelected : ""}`}>
+    <div
+      className={`${styles.card} ${selected || located ? styles.cardSelected : ""}`}
+    >
       {canEdit && (
         <span className="pt-0.5">
           <Checkbox
@@ -202,6 +209,9 @@ const AidpChunkCard: React.FC<AidpChunkCardProps> = ({
         )}
       </div>
       <div className={styles.cardActions}>
+        {graphKbId && (
+          <ChunkGraphLink kb={graphKbId} id={chunk.graph_chunk_id} />
+        )}
         {metadataEnabled && (
           <Tooltip title={t("aidpKnowledge.chunkExportMetadata")}>
             <Button

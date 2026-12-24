@@ -1,0 +1,137 @@
+/* Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved. */
+.section {
+  border-top: 1px solid #e6edf6;
+  padding: 8px 0;
+}
+.row {
+  font-size: 12px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.03fr) minmax(0, 1fr);
+  align-items: center;
+  gap: 5px;
+  height: 38px;
+}
+.row + .row {
+  border-top: 1px solid #eef2f7;
+}
+.icon,
+.current {
+  color: #1268d9;
+  background: #eaf4ff;
+}
+.icon[data-type="event"],
+.current[data-type="event"] {
+  color: #a85b00;
+  background: #fff5dc;
+}
+.icon[data-type="original_text"],
+.current[data-type="original_text"] {
+  color: #7246d9;
+  background: #f4efff;
+}
+.icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 21px;
+  height: 21px;
+  border-radius: 7px;
+}
+.current,
+.peer {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 5px;
+  border-radius: 7px;
+  min-width: 0;
+  max-width: 100%;
+  justify-self: start;
+}
+.current {
+  font-weight: 600;
+  justify-self: center;
+}
+.peer:hover {
+  background: #f1f5fb;
+  color: #1268d9;
+}
+.relation {
+  display: flex;
+  position: relative;
+  isolation: isolate;
+  justify-content: center;
+  align-items: center;
+  color: #536886;
+  min-width: 0;
+  padding: 0 13px;
+  height: 30px;
+}
+.relation::before,
+.relation::after {
+  position: absolute;
+  content: "";
+  z-index: -1;
+  right: 1px;
+}
+.relation::before {
+  height: 1px;
+  left: 0;
+  background: #93add0;
+}
+.relation::after {
+  transform: rotate(45deg);
+  width: 7px;
+  height: 7px;
+  border-top: 1px solid #809cc0;
+  border-right: 1px solid #809cc0;
+}
+.relation:hover {
+  color: #1268d9;
+}
+.source {
+  background: #f8f8ff;
+  border: 1px solid #e7e7fa;
+  border-radius: 9px;
+  padding: 7px 10px;
+  margin-top: 6px;
+  color: #415473;
+  font-size: 12px;
+  line-height: 18px;
+  width: 100%;
+  text-align: left;
+  display: block;
+}
+.source:hover {
+  border-color: #b7cafa;
+}
+.source mark {
+  background: #deebff;
+  color: #1268d9;
+}
+.header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: linear-gradient(#f5faff, #fff);
+  padding: 10px 15px 6px;
+}
+.header .icon {
+  height: 28px;
+  width: 28px;
+  border: 1px solid currentColor;
+}
+.body {
+  padding: 0 16px 12px;
+  overflow-wrap: anywhere;
+}
+.compact .row {
+  height: 34px;
+}
+.compact .section {
+  padding: 5px 0;
+}

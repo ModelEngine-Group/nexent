@@ -110,17 +110,6 @@ export function loadedSources(
   return Array.from(sources.values());
 }
 
-// alias_of may be returned in both directions. An arrow alone does not
-// identify a canonical term.
-export function aliasRole(node: AidpGraphNode, other: AidpGraphNode) {
-  const current = node.properties.is_standard === true;
-  const peer = other.properties.is_standard === true;
-  if (current === peer) return undefined;
-  return current
-    ? "aidpKnowledge.graphAliasStandard"
-    : "aidpKnowledge.graphAliasValue";
-}
-
 export function chunkText(node: AidpGraphNode) {
   return (
     nodeText(node.properties.text) ||

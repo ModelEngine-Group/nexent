@@ -11,7 +11,6 @@ import type {
 } from "@/ext_components/aidp/shared/types/graph";
 import { useGraphRelationNames } from "./hooks/useGraphRelationNames";
 import {
-  aliasRole,
   chunkText,
   isChunk,
   nodeSource,
@@ -137,23 +136,17 @@ export default function AidpGraphEdgeDetail({
   const { t } = useTranslation();
   const names = useGraphRelationNames();
   const { relation, properties: p } = edge;
-  const role = (
-    node: AidpGraphNode | undefined,
-    other: AidpGraphNode | undefined,
-    head: boolean
-  ) => {
+  const role = (node: AidpGraphNode | undefined, head: boolean) => {
     const side = t(
       head ? "aidpKnowledge.graphEdgeSource" : "aidpKnowledge.graphEdgeTarget"
     );
     if (!node) return side;
-    if (relation === "is_a")
+    if (relation === "alias_of")
       return t(
-        head ? "aidpKnowledge.graphSubtype" : "aidpKnowledge.graphSupertype"
+        head
+          ? "aidpKnowledge.graphAliasValue"
+          : "aidpKnowledge.graphAliasStandard"
       );
-    if (relation === "alias_of" && other) {
-      const key = aliasRole(node, other);
-      if (key) return t(key);
-    }
     if (relation === "node_2_event" && head)
       return t("aidpKnowledge.graphParticipant");
     // AIDP points from the referenced document to the document that lists it.
@@ -211,7 +204,7 @@ export default function AidpGraphEdgeDetail({
       <section>
         <Endpoint
           node={source}
-          role={role(source, target, true)}
+          role={role(source, true)}
           onNavigate={onNavigate}
         />
         <div className="flex items-center gap-2.5">
@@ -229,7 +222,7 @@ export default function AidpGraphEdgeDetail({
         </div>
         <Endpoint
           node={target}
-          role={role(target, source, false)}
+          role={role(target, false)}
           onNavigate={onNavigate}
         />
         {excerpt && (

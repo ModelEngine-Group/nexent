@@ -75,19 +75,19 @@ def list_aidp_chunks_impl(
     file_uuid: str,
     page: int = 1,
     page_size: int = 20,
+    graph_chunk_id: str | None = None,
 ) -> Dict[str, Any]:
-    """List the chunks AIDP generated for one file of a knowledge base.
-
-    ``file_uuid`` is the only query condition the contract declares: there is
-    no keyword filter, so a content search cannot be forwarded from the page.
-    """
+    """Page through one file or locate the exact graph chunk in that file."""
+    params = {"file_uuid": file_uuid, "page": page, "page_size": page_size}
+    if graph_chunk_id is not None:
+        params["graph_chunk_id"] = graph_chunk_id
     result = _request_aidp_json(
         server_url,
         api_key,
         "GET",
         _get_chunks_path(kds_id),
         context="list-chunks",
-        params={"file_uuid": file_uuid, "page": page, "page_size": page_size},
+        params=params,
     )
     result["value"] = [
         _normalize_aidp_chunk(item) for item in result["value"]

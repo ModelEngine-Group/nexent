@@ -52,12 +52,25 @@ class TestChunkEndpoints:
         mock_perm.assert_called_once()
         assert mock_perm.call_args.kwargs["required"] == "READ"
         list_chunks.assert_called_once_with(
-            SERVER_URL, API_KEY, "kb-1", self.FILE_UUID, 2, 20
+            SERVER_URL, API_KEY, "kb-1", self.FILE_UUID, 2, 20, None
         )
         body = response.json()
         assert body["total_count"] == 21  # (page - 1) * page_size + len(rows)
         assert body["has_more"] is False  # a short page is the last page
         assert body["total_reliable"] is False
+
+    def test_locate_chunk_by_graph_id(self):
+        from ext_components.aidp.services import aidp_permission_service
+
+        with patch.object(aidp_permission_service, "require_permission"), patch.object(
+            aidp_chunk_routes, "list_aidp_chunks_impl", return_value={"value": [{"chunk_id": 2, "graph_chunk_id": "lg123_0"}]}
+        ) as lookup:
+            response = _client().get(
+                "/aidp-mgmt/knowledge-bases/kb-1/chunks?file_uuid=doc_lg123&graph_chunk_id=lg123_0",
+                headers=_bearer(),
+            )
+        lookup.assert_called_once_with(SERVER_URL, API_KEY, "kb-1", "doc_lg123", 1, 20, "lg123_0")
+        assert response.json()["value"][0]["graph_chunk_id"] == "lg123_0"
 
     def test_search_requires_read_and_forwards_file_name(self):
         client = _client()

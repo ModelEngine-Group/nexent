@@ -77,30 +77,9 @@ interface GraphVisit {
   view: GraphView;
 }
 
-const NODE_DETAIL_REQUIRED_KEYS: Record<string, string[]> = {
-  entity: ["chunk_ids"],
-  event: ["chunk_ids"],
-  original_text: ["doc_id", "chunk_id"],
-};
-
-/**
- * A subgraph node normally carries all attrs, but nodes synthesized from an
- * edge endpoint can be bare stubs. Only fetch the node detail endpoint when a
- * contract field is genuinely missing; otherwise the loaded node is enough.
- */
-const needsNodeDetail = (node: AidpGraphNode): boolean => {
-  if (
-    node.type === "entity" &&
-    (node.properties.is_standard !== undefined ||
-      node.properties.term_code != null)
-  )
-    return false;
-  const required = NODE_DETAIL_REQUIRED_KEYS[node.type];
-  if (!required) {
-    return Object.keys(node.properties).length === 0;
-  }
-  return required.some((key) => node.properties[key] === undefined);
-};
+// Only synthesized endpoints need a second request. All node attributes are optional.
+const needsNodeDetail = (node: AidpGraphNode) =>
+  node.name === node.id && !Object.keys(node.properties).length;
 
 /**
  * "Graph canvas" tab: a full-bleed canvas with floating, collapsible panels.
@@ -131,6 +110,7 @@ const AidpGraphCanvasTab: React.FC<AidpGraphCanvasTabProps> = ({
   const statsQuery = useAidpGraphStatistics(knowledgeBaseId, graphEnabled);
 
   const shellRef = useRef<HTMLDivElement | null>(null);
+  const [short, setShort] = useState(false);
   const [compact, setCompact] = useState(false);
   const [stacked, setStacked] = useState(false);
   const [statsRequested, setStatsOpen] = useState(false);
@@ -144,8 +124,9 @@ const AidpGraphCanvasTab: React.FC<AidpGraphCanvasTabProps> = ({
     const observer = new ResizeObserver(([entry]) => {
       const width = entry.contentRect.width;
       if (!width) return;
-      setCompact(width < 980);
-      setStacked(width < 670);
+      setCompact(width < 1060);
+      setShort(entry.contentRect.height < 690);
+      setStacked(width < 730);
     });
     observer.observe(shell);
     return () => observer.disconnect();
@@ -170,7 +151,7 @@ const AidpGraphCanvasTab: React.FC<AidpGraphCanvasTabProps> = ({
   const canvasInsets = useMemo(
     () => ({
       left: stacked ? 38 : statsOpen ? 330 : 98,
-      right: detailOpen && !stacked ? 360 : stacked ? 38 : 106,
+      right: detailOpen && !stacked ? 448 : stacked ? 38 : 106,
       top: 16,
       bottom: stacked && (detailOpen || statsOpen) ? 310 : 56,
     }),
@@ -488,6 +469,19 @@ const AidpGraphCanvasTab: React.FC<AidpGraphCanvasTabProps> = ({
     [detailOpen, mode.kind]
   );
 
+  const located = useRef<string | null>(null);
+  useEffect(() => {
+    if (!initialChunkId || located.current === initialChunkId || !canvas.loaded)
+      return;
+    const match = loaded.chunks.get(initialChunkId)?.[0];
+    if (!match) return;
+    const frame = requestAnimationFrame(() => {
+      located.current = initialChunkId;
+      handleSelectNode(match, true);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [initialChunkId, canvas.loaded, loaded, handleSelectNode]);
+
   const handleSelectEdge = useCallback(
     (edge: AidpGraphEdge) => {
       if (!detailOpen) setFitSignal((value) => value + 1);
@@ -601,7 +595,7 @@ const AidpGraphCanvasTab: React.FC<AidpGraphCanvasTabProps> = ({
             ? "fixed inset-0 z-[1000] h-screen w-screen rounded-none border-0 shadow-none"
             : isFullscreen
               ? "relative h-screen min-h-0"
-              : "relative h-[calc(100vh-330px)] min-h-[600px]"
+              : "relative h-[clamp(600px,calc(100vh-275px),720px)]"
         }`}
       >
         <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-gray-100 bg-white px-3 py-2">
@@ -970,6 +964,7 @@ const AidpGraphCanvasTab: React.FC<AidpGraphCanvasTabProps> = ({
           <GraphPanel
             key={selection ? selection.kind + ":" + selection.id : "empty"}
             side="detail"
+            inspector={!!selectedNode && !selectedGroup}
             open={detailOpen}
             stacked={stacked}
             loading={nodeDetail.isFetching || edgeDetail.isFetching}
@@ -1020,6 +1015,23 @@ const AidpGraphCanvasTab: React.FC<AidpGraphCanvasTabProps> = ({
               />
             ) : selectedNode ? (
               <AidpGraphNodeDetail
+                compact={short || stacked}
+                back={
+                  previous
+                    ? {
+                        label: t(
+                          previous.item.kind === "edge"
+                            ? "aidpKnowledge.graphBackToEdge"
+                            : "aidpKnowledge.graphBackToNode"
+                        ),
+                        onClick: goBack,
+                      }
+                    : undefined
+                }
+                onClose={() => {
+                  setDetailOpen(false);
+                  setFitSignal((v) => v + 1);
+                }}
                 node={selectedNode}
                 typeName={nodeTypeName(selectedNode.type)}
                 knowledgeBaseId={knowledgeBaseId}
@@ -1082,7 +1094,13 @@ const AidpGraphCanvasTab: React.FC<AidpGraphCanvasTabProps> = ({
           {!canvas.loading && canvas.nodes.length === 0 && !graphError && (
             <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center">
               <div className="pointer-events-auto rounded-lg bg-white/90 px-8 py-6 shadow">
-                <Empty description={t("aidpKnowledge.graphCanvasEmpty")} />
+                <Empty
+                  description={t(
+                    initialChunkId
+                      ? "aidpKnowledge.graphChunkMissing"
+                      : "aidpKnowledge.graphCanvasEmpty"
+                  )}
+                />
                 {statsQuery.data?.total_node_count === 0 && emptyActions}
               </div>
             </div>

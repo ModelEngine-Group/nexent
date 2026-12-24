@@ -45,6 +45,8 @@ interface AidpFileDetailViewProps {
   /** KB detail binding, passed to the chunk metadata editors. */
   binding?: AidpKbBindingInput | null;
   /** Chunk to open when this page was reached from a graph node. */
+  graphChunkId?: string;
+  graphEnabled?: boolean;
   initialChunkId?: number | null;
   onBack: () => void;
 }
@@ -63,6 +65,8 @@ const AidpFileDetailView: React.FC<AidpFileDetailViewProps> = ({
   summaryPreview = false,
   binding,
   initialChunkId,
+  graphChunkId,
+  graphEnabled,
   onBack,
 }) => {
   const { aidpPocMode } = useDeployment();
@@ -74,7 +78,7 @@ const AidpFileDetailView: React.FC<AidpFileDetailViewProps> = ({
   // A KB with summaries enabled opens on the summary tab (UCD's first tab);
   // without summaries the chunk tab is the only implemented content tab.
   const [requestedTab, setRequestedTab] = useState<"summary" | "chunks">(
-    initialChunkId ? "chunks" : "summary"
+    initialChunkId || graphChunkId ? "chunks" : "summary"
   );
   const previewEnabled = aidpPocMode && !filePreviewDisabled;
   const summaryEnabled = aidpPocMode && kbSummaryEnabled;
@@ -232,7 +236,10 @@ const AidpFileDetailView: React.FC<AidpFileDetailViewProps> = ({
                 fileName={file.file_name}
                 canEdit={canEdit}
                 binding={binding}
+                key={graphChunkId}
                 initialChunkId={initialChunkId}
+                graphChunkId={graphChunkId}
+                graphEnabled={graphEnabled}
               />
             )}
           </div>

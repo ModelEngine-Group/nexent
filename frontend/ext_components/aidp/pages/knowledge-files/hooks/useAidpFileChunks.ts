@@ -17,11 +17,18 @@ export const useAidpFileChunks = (
   id: string,
   fileUuid: string,
   page: number,
-  pageSize: number
+  pageSize: number,
+  graphChunkId?: string
 ) => {
   const scope = useAidpQueryScope();
   return useQuery({
-    queryKey: [...scope.key, "chunks", id, fileUuid, { page, pageSize }],
+    queryKey: [
+      ...scope.key,
+      "chunks",
+      id,
+      fileUuid,
+      { page, pageSize, graphChunkId },
+    ],
     queryFn: async ({ signal }) => {
       try {
         return await aidpKnowledgeService.listChunks(
@@ -29,7 +36,8 @@ export const useAidpFileChunks = (
           fileUuid,
           page,
           pageSize,
-          signal
+          signal,
+          graphChunkId
         );
       } catch (error) {
         if (!signal.aborted)

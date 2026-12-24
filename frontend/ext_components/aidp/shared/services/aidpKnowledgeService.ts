@@ -929,9 +929,11 @@ class AidpKnowledgeService {
     fileUuid: string,
     page: number = 1,
     pageSize: number = 20,
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    graphChunkId?: string
   ): Promise<AidpChunkListResponse> {
     const url = buildUrl(API_ENDPOINTS.aidpMgmt.kbChunks(id), {
+      ...(graphChunkId ? { graph_chunk_id: graphChunkId } : {}),
       file_uuid: fileUuid,
       page,
       page_size: pageSize,

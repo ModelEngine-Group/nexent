@@ -4,6 +4,7 @@
 export interface AidpChunk {
   /** AIDP chunk identifier; detail, edit and delete all address the chunk by it. */
   chunk_id: number;
+  graph_chunk_id?: string | null;
   chunk_text: string;
   /** AIDP chunk type: text, table, image, caption or multimodal. */
   chunk_type: string;

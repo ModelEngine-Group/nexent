@@ -64,7 +64,7 @@ const mergeSubgraph = (
   let nodeCount = Object.keys(nextNodes).length;
   let droppedNodes = 0;
 
-  const addNode = (node: AidpGraphNode, force: boolean) => {
+  const addNode = (node: AidpGraphNode) => {
     if (nextNodes[node.id]) {
       const previous = nextNodes[node.id];
       nextNodes[node.id] = {
@@ -75,7 +75,7 @@ const mergeSubgraph = (
       };
       return;
     }
-    if (!force && nodeCount >= maxNodes) {
+    if (nodeCount >= maxNodes) {
       droppedNodes += 1;
       return;
     }
@@ -83,8 +83,8 @@ const mergeSubgraph = (
     nodeCount += 1;
   };
 
-  for (const node of requiredNodes) addNode(node, true);
-  for (const node of subgraph.nodes || []) addNode(node, false);
+  for (const node of requiredNodes) addNode(node);
+  for (const node of subgraph.nodes || []) addNode(node);
 
   for (const edge of subgraph.edges || []) {
     if (!nextNodes[edge.source] || !nextNodes[edge.target]) continue;
@@ -133,7 +133,7 @@ export const useAidpGraphCanvas = (
         ...(chunkId ? { chunk_id: chunkId } : {}),
         hop,
         edge_limit_begin: 0,
-        edge_limit_count: SUBGRAPH_EDGE_LIMIT,
+        edge_limit_count: chunkId ? 1000 : SUBGRAPH_EDGE_LIMIT,
       };
       return readGraph(["subgraph", payload], () =>
         aidpKnowledgeService.getGraphSubgraph(knowledgeBaseId, payload)
@@ -279,7 +279,7 @@ export const useAidpGraphCanvas = (
       applyMaps(EMPTY_MAPS);
       const result = mergeSubgraph(
         EMPTY_MAPS,
-        preview,
+        initialChunkId && !target ? { nodes: [], edges: [] } : preview,
         target ? [target] : [],
         limitRef.current
       );

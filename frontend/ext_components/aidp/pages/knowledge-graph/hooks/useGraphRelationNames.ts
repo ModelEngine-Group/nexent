@@ -73,11 +73,7 @@ export function useGraphRelationNames() {
         },
       ],
     ]);
-    // is_a is a display convention, not a reserved triple filter.
-    const displayName = (raw: string) =>
-      raw === "is_a"
-        ? t("aidpKnowledge.graphRelationIsA")
-        : names.get(raw)?.label;
+    const displayName = (raw: string) => names.get(raw)?.label;
     return {
       isBuiltin: (raw: string) => names.has(raw),
       label: (raw: string) => displayName(raw) ?? raw,

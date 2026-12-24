@@ -67,6 +67,8 @@ interface AidpSemanticChunksPanelProps {
   /** KB detail binding passed down from the knowledge-base page. */
   binding?: AidpKbBindingInput | null;
   /** Chunk to open when arriving from a graph node. */
+  graphChunkId?: string;
+  graphEnabled?: boolean;
   initialChunkId?: number | null;
 }
 
@@ -89,6 +91,8 @@ const AidpSemanticChunksPanel: React.FC<AidpSemanticChunksPanelProps> = ({
   canEdit,
   binding,
   initialChunkId,
+  graphChunkId,
+  graphEnabled,
 }) => {
   const { t } = useTranslation();
   const { message } = App.useApp();
@@ -113,7 +117,14 @@ const AidpSemanticChunksPanel: React.FC<AidpSemanticChunksPanelProps> = ({
   const [deleteTargets, setDeleteTargets] = useState<number[] | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
-  const chunksQuery = useAidpFileChunks(kdsId, fileUuid, page, pageSize);
+  const [locatedId, setLocatedId] = useState(graphChunkId);
+  const chunksQuery = useAidpFileChunks(
+    kdsId,
+    fileUuid,
+    page,
+    locatedId ? 20 : pageSize,
+    locatedId
+  );
   const searchQuery = useAidpChunkSearch(
     kdsId,
     fileUuid,
@@ -642,6 +653,7 @@ const AidpSemanticChunksPanel: React.FC<AidpSemanticChunksPanelProps> = ({
 
   const handleSearchChange = (value: string) => {
     setSearch(value);
+    if (value) setLocatedId(undefined);
     setSelectedIds([]);
   };
 
@@ -700,6 +712,22 @@ const AidpSemanticChunksPanel: React.FC<AidpSemanticChunksPanelProps> = ({
         </div>
       </div>
 
+      {locatedId && chunksQuery.isSuccess && (
+        <Alert
+          type="info"
+          className="mb-2"
+          title={t(
+            chunks.length
+              ? "aidpKnowledge.graphChunkLocated"
+              : "aidpKnowledge.graphChunkGone"
+          )}
+          action={
+            <Button size="small" onClick={() => setLocatedId(undefined)}>
+              {t("aidpKnowledge.graphAllChunks")}
+            </Button>
+          }
+        />
+      )}
       {retryMetadata && (
         <Alert
           type="warning"
@@ -745,6 +773,8 @@ const AidpSemanticChunksPanel: React.FC<AidpSemanticChunksPanelProps> = ({
             <AidpChunkCard
               key={chunk.chunk_id}
               chunk={chunk}
+              graphKbId={graphEnabled ? kdsId : undefined}
+              located={!!locatedId && locatedId === chunk.graph_chunk_id}
               index={offset + index + 1}
               selected={selectedIds.includes(chunk.chunk_id)}
               canEdit={canEdit}
@@ -767,20 +797,23 @@ const AidpSemanticChunksPanel: React.FC<AidpSemanticChunksPanelProps> = ({
         )}
       </div>
 
-      {!searchActive && !loadingFirstPage && chunks.length > 0 && (
-        <div className={styles.pagination}>
-          <AidpPagination
-            currentPage={page}
-            pageSize={pageSize}
-            pageSizeOptions={[...AIDP_CHUNK_PAGE_SIZE_OPTIONS]}
-            total={total}
-            totalReliable={totalReliable}
-            hasMore={hasMore}
-            onPageChange={handlePageChange}
-            onPageSizeChange={handlePageSizeChange}
-          />
-        </div>
-      )}
+      {!locatedId &&
+        !searchActive &&
+        !loadingFirstPage &&
+        chunks.length > 0 && (
+          <div className={styles.pagination}>
+            <AidpPagination
+              currentPage={page}
+              pageSize={pageSize}
+              pageSizeOptions={[...AIDP_CHUNK_PAGE_SIZE_OPTIONS]}
+              total={total}
+              totalReliable={totalReliable}
+              hasMore={hasMore}
+              onPageChange={handlePageChange}
+              onPageSizeChange={handlePageSizeChange}
+            />
+          </div>
+        )}
 
       <AidpChunkDrawer
         open={drawer !== null}
@@ -798,6 +831,7 @@ const AidpSemanticChunksPanel: React.FC<AidpSemanticChunksPanelProps> = ({
         kdsId={kdsId}
         chunkId={detailId}
         pageChunks={displayChunks}
+        graphEnabled={graphEnabled}
         offset={offset}
         canEdit={canEdit}
         metadataFields={metadataFields}

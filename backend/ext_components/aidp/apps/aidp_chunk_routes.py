@@ -21,7 +21,6 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 from contracts.errors.codes import ErrorCode
 from contracts.errors.exceptions import AppException
 from ext_components.aidp.apps.aidp_mgmt_common import (
-    AIDP_FILE_UUID_PATTERN,
     AidpFileUuid,
     _auth,
     _credentials,
@@ -162,13 +161,14 @@ class BatchChunkMetadataRequest(BaseModel):
 async def list_chunks(
     request: Request,
     kds_id: Annotated[str, Path(description="Knowledge base ID")],
-    file_uuid: Annotated[str, Query(pattern=AIDP_FILE_UUID_PATTERN, description="AIDP file UUID")],
+    file_uuid: Annotated[str, Query(min_length=1, description="AIDP file identifier")],
     page: Annotated[int, Query(ge=1, description="Page number starting from 1")] = 1,
     page_size: Annotated[int, Query(ge=1, le=100, description="Page size from 1 to 100")] = 20,
+    graph_chunk_id: Annotated[str | None, Query(description="Graph chunk identifier")] = None,
 ) -> JSONResponse:
     """List the chunks AIDP generated for one file.
 
-    AIDP addresses the list by ``file_uuid`` only: the contract has no keyword
+    An optional graph chunk ID selects one row within the file: the contract has no keyword
     filter, so the page cannot offer a content search. Its ``next_link`` is
     returned on every page, including the last, and ``total_count`` is the
     current page's row count rather than a global total (both verified against
@@ -188,6 +188,7 @@ async def list_chunks(
         str(file_uuid),
         page,
         page_size,
+        graph_chunk_id,
         lane="control-io",
         owner="config",
     )

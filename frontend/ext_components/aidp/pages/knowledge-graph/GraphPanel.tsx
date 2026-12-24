@@ -6,6 +6,7 @@ import { Button, Spin } from "antd";
 import { ArrowLeft, ChevronLeft, ChevronRight, X } from "lucide-react";
 
 interface GraphPanelProps {
+  inspector?: boolean;
   side: "stats" | "detail";
   title: string;
   open: boolean;
@@ -19,6 +20,7 @@ interface GraphPanelProps {
 
 export default function GraphPanel({
   side,
+  inspector,
   title,
   open,
   stacked,
@@ -59,37 +61,41 @@ export default function GraphPanel({
   return (
     <aside
       aria-label={title}
-      className={`absolute z-20 flex max-w-[calc(100%-1.5rem)] flex-col overflow-hidden rounded-lg border border-gray-200 bg-white text-sm text-gray-900 shadow-lg ${left ? "left-3" : "right-3"} ${stacked ? "bottom-14 max-h-[min(240px,50%)] w-full" : "top-3 max-h-[calc(100%-4.5rem)]"} ${!stacked ? (left ? "w-[300px]" : "w-[330px]") : ""}`}
+      className={`absolute z-20 flex max-w-[calc(100%-1.5rem)] flex-col overflow-hidden rounded-lg border border-gray-200 bg-white text-sm text-gray-900 shadow-lg ${left ? "left-3" : "right-3"} ${stacked ? "bottom-14 max-h-[min(240px,50%)] w-full" : "top-3 max-h-[calc(100%-1.5rem)]"} ${!stacked ? (left ? "w-[300px]" : inspector ? "w-[418px]" : "w-[330px]") : ""}`}
     >
-      <header className="flex min-h-11 shrink-0 items-center gap-2 border-b border-gray-100 py-2 pl-4 pr-3">
-        {back && (
-          <Button
-            type="text"
-            size="small"
-            aria-label={back.label}
-            title={back.label}
-            icon={<ArrowLeft size={16} />}
-            onClick={back.onClick}
-          />
-        )}
-        <h3 className="min-w-0 truncate text-sm font-semibold">{title}</h3>
-        {badge}
-        <div className="ml-auto flex shrink-0 items-center gap-2">
-          {loading && <Spin size="small" />}
-          <Button
-            type="text"
-            size="small"
-            aria-label={t(
-              left
-                ? "aidpKnowledge.graphCloseStats"
-                : "aidpKnowledge.graphCloseDetail"
-            )}
-            icon={<X size={15} />}
-            onClick={() => onToggle(false)}
-          />
-        </div>
-      </header>
-      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-4 [overflow-wrap:anywhere]">
+      {!inspector && (
+        <header className="flex min-h-11 shrink-0 items-center gap-2 border-b border-gray-100 py-2 pl-4 pr-3">
+          {back && (
+            <Button
+              type="text"
+              size="small"
+              aria-label={back.label}
+              title={back.label}
+              icon={<ArrowLeft size={16} />}
+              onClick={back.onClick}
+            />
+          )}
+          <h3 className="min-w-0 truncate text-sm font-semibold">{title}</h3>
+          {badge}
+          <div className="ml-auto flex shrink-0 items-center gap-2">
+            {loading && <Spin size="small" />}
+            <Button
+              type="text"
+              size="small"
+              aria-label={t(
+                left
+                  ? "aidpKnowledge.graphCloseStats"
+                  : "aidpKnowledge.graphCloseDetail"
+              )}
+              icon={<X size={15} />}
+              onClick={() => onToggle(false)}
+            />
+          </div>
+        </header>
+      )}
+      <div
+        className={`min-h-0 flex-1 overflow-y-auto overscroll-contain [overflow-wrap:anywhere] ${inspector ? "" : "p-4"}`}
+      >
         {children}
       </div>
     </aside>

@@ -3658,15 +3658,18 @@ def _require_chunk(kds_id: str, chunk_id: int) -> Dict[str, Any]:
 @app.get(f"{_KB_PREFIX}/{{kds_id}}/Chunks")
 def list_chunks(
     kds_id: str,
-    file_uuid: uuid.UUID = Query(...),
+    file_uuid: str = Query(...),
     page: int = Query(1, ge=1),
     page_size: int = Query(20, ge=1, le=100),
     authorization: Optional[str] = Header(default=None),
+    graph_chunk_id: Optional[str] = Query(default=None),
 ) -> JSONResponse:
     """Page through the chunks of one file, as the live contract declares."""
     _check_auth(authorization)
     document = _require_file(kds_id, str(file_uuid))
     chunks = _ensure_file_chunks(kds_id, document)
+    if graph_chunk_id is not None:
+        chunks = [row for row in chunks if row.get("graph_chunk_id") == graph_chunk_id]
     start = (page - 1) * page_size
     items = [_public_chunk(chunk) for chunk in chunks[start:start + page_size]]
     # The current contract sends next_link=null on the last page.

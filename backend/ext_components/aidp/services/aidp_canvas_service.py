@@ -466,6 +466,23 @@ def get_graph_subgraph_impl(
     if normalized_chunk:
         payload["chunk_id"] = normalized_chunk
     data = _graph_request(server_url, api_key, "subgraph", kds_id, payload)
+    # AIDP pages edges but can still send the entire neighbourhood in nodes.
+    # Keep the current page and its seeds together before copying large attrs.
+    if isinstance(data, dict) and isinstance(data.get("nodes"), list):
+        edges = data.get("edges") or []
+        nodes = data["nodes"]
+        if edges and (_as_int(data.get("total_edge_count")) > len(edges) or len(nodes) > 1000):
+            visible = set(normalized_ids)
+            for edge in edges:
+                if isinstance(edge, dict):
+                    visible.update((edge.get("source"), edge.get("target")))
+            if len(visible) > len(normalized_ids):
+                data["nodes"] = [
+                    node for node in nodes if isinstance(node, dict)
+                    and (node.get("id") in visible or (
+                        normalized_chunk and (node.get("attrs") or {}).get("chunk_id") == normalized_chunk
+                    ))
+                ]
     return _normalize_graph_payload(data)
 
 

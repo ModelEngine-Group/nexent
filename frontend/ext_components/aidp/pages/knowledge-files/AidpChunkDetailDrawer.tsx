@@ -4,10 +4,9 @@
 
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { useParams, useRouter } from "next/navigation";
+import ChunkGraphLink from "./ChunkGraphLink";
 import { Alert, Button, Drawer, Spin, Tooltip } from "antd";
 import {
-  ApartmentOutlined,
   CloseOutlined,
   DownloadOutlined,
   EditOutlined,
@@ -35,6 +34,7 @@ interface AidpChunkDetailDrawerProps {
   kdsId: string;
   chunkId: number | null;
   /** Chunks on the current page; they only drive previous/next navigation. */
+  graphEnabled?: boolean;
   pageChunks: AidpChunk[];
   offset: number;
   canEdit: boolean;
@@ -85,6 +85,7 @@ const AidpChunkDetailDrawer: React.FC<AidpChunkDetailDrawerProps> = ({
   kdsId,
   chunkId,
   pageChunks,
+  graphEnabled,
   offset,
   canEdit,
   metadataFields,
@@ -93,9 +94,6 @@ const AidpChunkDetailDrawer: React.FC<AidpChunkDetailDrawerProps> = ({
   onEdit,
 }) => {
   const { t } = useTranslation();
-  const router = useRouter();
-  const params = useParams();
-  const locale = (params?.locale as string) || "zh";
   const detailQuery = useAidpChunkDetail(kdsId, open ? chunkId : null);
   const chunk = detailQuery.data;
 
@@ -215,17 +213,6 @@ const AidpChunkDetailDrawer: React.FC<AidpChunkDetailDrawerProps> = ({
     }
   }, [chunk]);
 
-  const handleOpenGraph = useCallback(() => {
-    const targetId = chunk?.chunk_id ?? chunkId;
-    if (targetId === null || targetId === undefined) return;
-    const search = new URLSearchParams({
-      kb: kdsId,
-      tab: "graph",
-      chunk: String(targetId),
-    });
-    router.push(`/${locale}/knowledges/detail?${search.toString()}`);
-  }, [chunk, chunkId, kdsId, locale, router]);
-
   return (
     <Drawer
       open={open}
@@ -247,15 +234,15 @@ const AidpChunkDetailDrawer: React.FC<AidpChunkDetailDrawerProps> = ({
                 : t("aidpKnowledge.chunkDetailTitle")}
             </h2>
             <div className="flex items-center gap-1">
-              <Tooltip title={t("aidpKnowledge.chunkViewGraph")}>
-                <Button
-                  type="text"
-                  icon={<ApartmentOutlined />}
-                  aria-label={t("aidpKnowledge.chunkViewGraph")}
-                  disabled={!chunk}
-                  onClick={handleOpenGraph}
+              {graphEnabled && (
+                <ChunkGraphLink
+                  kb={kdsId}
+                  id={
+                    pageChunks[position]?.graph_chunk_id ??
+                    chunk?.graph_chunk_id
+                  }
                 />
-              </Tooltip>
+              )}
               <Tooltip title={t("aidpKnowledge.chunkExportJson")}>
                 <Button
                   type="text"
