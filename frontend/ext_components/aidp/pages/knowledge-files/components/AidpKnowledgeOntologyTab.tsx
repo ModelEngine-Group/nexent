@@ -2,7 +2,9 @@
 
 "use client";
 
-import React, { useEffect, useState } from "react";
+import { formatAidpDateTime } from "@/ext_components/aidp/shared/utils/aidpTime";
+import { useAidpPagedSearch } from "@/ext_components/aidp/shared/hooks/useAidpPagedSearch";
+import React, { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useQuery } from "@tanstack/react-query";
 import {
@@ -12,12 +14,19 @@ import {
   Skeleton,
   Table,
   Tag,
+  Typography,
   type TableColumnsType,
 } from "antd";
 import { ApartmentOutlined, SearchOutlined } from "@ant-design/icons";
 
+import AidpOverflowText, {
+  aidpTextColumn,
+  aidpTextTooltipProps,
+} from "@/ext_components/aidp/shared/components/AidpOverflowText";
+import { AIDP_METADATA_TYPE_LABEL_KEYS } from "@/ext_components/aidp/pages/ontology/utils/aidpOntologyMetadata";
+import { useAidpMetadataFields } from "@/ext_components/aidp/shared/hooks/useAidpMetadataFields";
 import { useAidpQueryScope } from "@/ext_components/aidp/shared/hooks/useAidpQueryScope";
-import { aidpRelationName } from "@/ext_components/aidp/shared/utils/aidpRelationDisplay";
+import AidpRelationTags from "@/ext_components/aidp/shared/components/AidpRelationTags";
 import AidpPagination from "@/ext_components/aidp/shared/components/AidpPagination";
 import aidpOntologyService from "@/ext_components/aidp/shared/services/aidpOntologyService";
 import type {
@@ -48,22 +57,13 @@ const AidpKnowledgeOntologyTab: React.FC<AidpKnowledgeOntologyTabProps> = ({
 }) => {
   const { t } = useTranslation();
   const scope = useAidpQueryScope();
-  const [view, setView] = useState<ReadonlyView>("metadata");
-  const [searchInput, setSearchInput] = useState("");
-  const [search, setSearch] = useState("");
-  const [page, setPage] = useState(1);
+  const [view, setView] = useState<ReadonlyView>("entities");
+  const { searchInput, setSearchInput, search, page, setPage, resetSearch } =
+    useAidpPagedSearch();
   const pageSize = 10;
 
-  useEffect(() => {
-    const timer = window.setTimeout(
-      () => setSearch(searchInput.trim()),
-      300
-    );
-    return () => window.clearTimeout(timer);
-  }, [searchInput]);
-
-  const domainId =
-    bindingType === "ontology" && bindingId ? String(bindingId) : null;
+  const isOntologyBound = bindingType === "ontology";
+  const domainId = isOntologyBound ? bindingId?.toString() : undefined;
   const isJargonBound = bindingType === "jargon";
 
   const domainQuery = useQuery({
@@ -74,25 +74,9 @@ const AidpKnowledgeOntologyTab: React.FC<AidpKnowledgeOntologyTabProps> = ({
     retry: false,
   });
 
-  const metadataQuery = useQuery({
-    queryKey: [
-      ...scope.key,
-      "ontology-metadata-fields",
-      domainId,
-      page,
-      search,
-    ],
-    queryFn: () =>
-      aidpOntologyService.listMetadataFields(
-        domainId as string,
-        page,
-        pageSize,
-        search
-      ),
-    enabled: scope.enabled && !!domainId && view === "metadata",
-    staleTime: 0,
-    retry: false,
-  });
+  const metadataQuery = useAidpMetadataFields(
+    view === "metadata" ? domainId : null
+  );
   const entitiesQuery = useQuery({
     queryKey: [...scope.key, "kb-ontology-entities", domainId, page, search],
     queryFn: () =>
@@ -107,8 +91,9 @@ const AidpKnowledgeOntologyTab: React.FC<AidpKnowledgeOntologyTabProps> = ({
     retry: false,
   });
   const rulesQuery = useQuery({
+    // AIDP allows at most 100 rules per ontology. Filter and page this list locally.
     queryKey: [...scope.key, "kb-ontology-rules", domainId],
-    queryFn: () => aidpOntologyService.listRules(domainId as string, 1, 200),
+    queryFn: () => aidpOntologyService.listRules(domainId as string, 1, 100),
     enabled: scope.enabled && !!domainId && view === "rules",
     staleTime: 0,
     retry: false,
@@ -120,60 +105,71 @@ const AidpKnowledgeOntologyTab: React.FC<AidpKnowledgeOntologyTabProps> = ({
       dataIndex: "field_name",
       key: "field_name",
       width: 220,
-      render: (value: string) => value,
+      ...aidpTextColumn,
     },
     {
       title: t("aidpKnowledge.ontologyMetadataFieldType"),
       dataIndex: "field_type",
       key: "field_type",
       width: 120,
-      render: (value: string) =>
-        t(
-          value === "string"
-            ? "aidpKnowledge.ontologyMetadataTypeText"
-            : value === "number"
-              ? "aidpKnowledge.ontologyMetadataTypeNumber"
-              : value === "date"
-                ? "aidpKnowledge.ontologyMetadataTypeDate"
-                : value
-        ),
+      render: (value: AidpOntologyMetadataField["field_type"]) =>
+        t(AIDP_METADATA_TYPE_LABEL_KEYS[value]),
     },
   ];
 
   const entityColumns: TableColumnsType<AidpOntologyEntity> = [
     {
-      title: t("aidpKnowledge.ontologyEntityColumnDisplayName"),
+      title: t("aidpKnowledge.ontologyEntityNameLabel"),
       key: "name",
       width: 160,
-      render: (_value, record) => record.display_name || record.api_name,
+      dataIndex: "display_name",
+      ...aidpTextColumn,
+      render: (value: string, record) =>
+        aidpTextColumn.render(value || record.api_name),
     },
     {
-      title: t("aidpKnowledge.ontologyEntityDescription"),
-      dataIndex: "description",
-      key: "description",
-      ellipsis: true,
-      render: (value: string) => value || "—",
+      title: t("aidpKnowledge.ontologyEntityApiName"),
+      dataIndex: "api_name",
+      key: "api_name",
+      width: 160,
+      ...aidpTextColumn,
     },
     {
       title: t("aidpKnowledge.ontologyEntityParent"),
       key: "parent",
       width: 140,
-      render: (_value, record) =>
-        (record.parent_entities ?? []).map((item) => aidpRelationName(item)).join("、") || "—",
+      render: (_value, record) => (
+        <AidpRelationTags relations={record.parent_entities} />
+      ),
     },
     {
       title: t("aidpKnowledge.ontologyEntitySynonym"),
       key: "synonym",
       width: 140,
-      render: (_value, record) =>
-        (record.synonym_entities ?? []).map((item) => aidpRelationName(item)).join("、") || "—",
+      render: (_value, record) => (
+        <AidpRelationTags relations={record.synonym_entities} />
+      ),
     },
     {
       title: t("aidpKnowledge.ontologyEntityChild"),
       key: "child",
       width: 140,
+      render: (_value, record) => (
+        <AidpRelationTags relations={record.child_entities} />
+      ),
+    },
+    {
+      title: t("aidpKnowledge.ontologyMetadataColumnCreateTime"),
+      key: "create_time",
+      width: 170,
       render: (_value, record) =>
-        (record.child_entities ?? []).map((item) => aidpRelationName(item)).join("、") || "—",
+        aidpTextColumn.render(formatAidpDateTime(record.create_time)),
+    },
+    {
+      title: t("aidpKnowledge.ontologyEntityDescription"),
+      dataIndex: "description",
+      key: "description",
+      ...aidpTextColumn,
     },
   ];
 
@@ -182,13 +178,13 @@ const AidpKnowledgeOntologyTab: React.FC<AidpKnowledgeOntologyTabProps> = ({
       title: t("aidpKnowledge.ontologyRulesName"),
       dataIndex: "name",
       key: "name",
+      ...aidpTextColumn,
     },
     {
       title: t("aidpKnowledge.ontologyRulesDescription"),
       dataIndex: "description",
       key: "description",
-      ellipsis: true,
-      render: (value: string) => value || "—",
+      ...aidpTextColumn,
     },
     {
       title: t("aidpKnowledge.ontologyRulesEnabled"),
@@ -208,27 +204,30 @@ const AidpKnowledgeOntologyTab: React.FC<AidpKnowledgeOntologyTabProps> = ({
       dataIndex: "updated_at",
       key: "updated_at",
       width: 180,
-      render: (value: string | null | undefined) => value || "—",
+      render: (value: string | number | null | undefined) =>
+        formatAidpDateTime(value),
     },
   ];
 
-  const metadataRows = metadataQuery.data?.value ?? [];
+  const description = domainQuery.data?.description || "—";
+  const keyword = search.toLowerCase();
+  const metadataRows = (metadataQuery.data?.value ?? []).filter((field) =>
+    field.field_name.toLowerCase().includes(keyword)
+  );
   const entityRows = entitiesQuery.data?.value ?? [];
-  const ruleRows = (rulesQuery.data?.value ?? []).filter((item) =>
-    (item.name ?? "").toLowerCase().includes(search.toLowerCase())
+  const ruleRows = (rulesQuery.data?.value ?? []).filter((rule) =>
+    (rule.name ?? "").toLowerCase().includes(keyword)
   );
   const total =
     view === "metadata"
-      ? (metadataQuery.data?.total_count ?? metadataRows.length)
+      ? metadataRows.length
       : view === "entities"
         ? (entitiesQuery.data?.total_count ?? entityRows.length)
         : ruleRows.length;
   const hasMore =
-    view === "metadata"
-      ? (metadataQuery.data?.has_more ?? page * pageSize < total)
-      : view === "entities"
-        ? (entitiesQuery.data?.has_more ?? page * pageSize < total)
-        : page * pageSize < total;
+    view === "entities"
+      ? (entitiesQuery.data?.has_more ?? page * pageSize < total)
+      : page * pageSize < total;
 
   const renderReadonly = () => {
     if (view === "metadata") {
@@ -240,7 +239,10 @@ const AidpKnowledgeOntologyTab: React.FC<AidpKnowledgeOntologyTabProps> = ({
           size="middle"
           className={tableStyles.table}
           columns={metadataColumns}
-          dataSource={metadataRows}
+          dataSource={metadataRows.slice(
+            (page - 1) * pageSize,
+            page * pageSize
+          )}
           pagination={false}
           scroll={{ x: 760 }}
         />
@@ -254,13 +256,18 @@ const AidpKnowledgeOntologyTab: React.FC<AidpKnowledgeOntologyTabProps> = ({
           rowKey={(record) => record.entity_id ?? record.api_name}
           size="middle"
           className={tableStyles.table}
+          tableLayout="fixed"
           columns={entityColumns}
           dataSource={entityRows}
           pagination={false}
-          scroll={{ x: 760 }}
+          scroll={{ x: 1100 }}
         />
       );
     }
+    if (rulesQuery.isError)
+      return (
+        <div role="alert">{t("aidpKnowledge.ontologyRulesLoadFailed")}</div>
+      );
     if (rulesQuery.isLoading)
       return <Skeleton active paragraph={{ rows: 4 }} />;
     return (
@@ -269,10 +276,7 @@ const AidpKnowledgeOntologyTab: React.FC<AidpKnowledgeOntologyTabProps> = ({
         size="middle"
         className={tableStyles.table}
         columns={ruleColumns}
-        dataSource={ruleRows.slice(
-          (page - 1) * pageSize,
-          page * pageSize
-        )}
+        dataSource={ruleRows.slice((page - 1) * pageSize, page * pageSize)}
         pagination={false}
         scroll={{ x: 760 }}
       />
@@ -301,7 +305,7 @@ const AidpKnowledgeOntologyTab: React.FC<AidpKnowledgeOntologyTabProps> = ({
     );
   }
 
-  if (!domainId) {
+  if (!isOntologyBound) {
     return (
       <div className={styles.emptyBlock}>
         <Empty
@@ -323,13 +327,21 @@ const AidpKnowledgeOntologyTab: React.FC<AidpKnowledgeOntologyTabProps> = ({
         <div className={styles.overviewText}>
           <div className={styles.titleRow}>
             <h2 className={styles.title}>
-              {t("aidpKnowledge.ontologyKbHeaderPrefix")}
-              {bindingName || domainQuery.data?.name || domainId}
+              <AidpOverflowText focusable>
+                {t("aidpKnowledge.ontologyKbHeaderPrefix") +
+                  (bindingName || domainQuery.data?.name || domainId)}
+              </AidpOverflowText>
             </h2>
           </div>
-          <p className={styles.description}>
-            {domainQuery.data?.description || "—"}
-          </p>
+          <Typography.Paragraph
+            className={styles.description}
+            ellipsis={{
+              rows: 2,
+              tooltip: { title: description, ...aidpTextTooltipProps },
+            }}
+          >
+            {description}
+          </Typography.Paragraph>
         </div>
       </section>
 
@@ -337,18 +349,16 @@ const AidpKnowledgeOntologyTab: React.FC<AidpKnowledgeOntologyTabProps> = ({
         value={view}
         onChange={(next) => {
           setView(next);
-          setPage(1);
-          setSearchInput("");
-          setSearch("");
+          resetSearch();
         }}
         options={[
           {
-            value: "metadata",
-            label: t("aidpKnowledge.ontologyTabMetadata"),
-          },
-          {
             value: "entities",
             label: t("aidpKnowledge.ontologyTabEntities"),
+          },
+          {
+            value: "metadata",
+            label: t("aidpKnowledge.ontologyTabMetadata"),
           },
           { value: "rules", label: t("aidpKnowledge.ontologyTabRules") },
         ]}
@@ -358,10 +368,10 @@ const AidpKnowledgeOntologyTab: React.FC<AidpKnowledgeOntologyTabProps> = ({
           allowClear
           className={styles.contentSearch}
           prefix={<SearchOutlined />}
+          maxLength={view === "entities" ? 128 : undefined}
           value={searchInput}
           onChange={(event) => {
             setSearchInput(event.target.value);
-            setPage(1);
           }}
           placeholder={
             view === "metadata"

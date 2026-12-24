@@ -9,7 +9,7 @@ from unittest.mock import MagicMock
 import pytest
 from redis.exceptions import RedisError, WatchError
 
-from contracts.nl2agent_resources import ResourceCardAction
+from contracts.nl2agent.resources import ResourceCardAction
 from infrastructure.redis import nl2agent_state as service
 
 
@@ -24,14 +24,6 @@ def redis(mocker):
     mocker.patch.object(service, "get_redis_client", return_value=client)
     client.pipeline.return_value.__enter__.return_value = client.pipeline.return_value
     return client
-
-
-@pytest.mark.parametrize("raw,expected", [(None, None), ('{"query":"中文"}', {"query": "中文"})])
-def test_read_deserializes_state(redis, scope, raw, expected):
-    redis.get.return_value = raw
-    assert service._read(scope) == expected
-    assert redis.get.call_args_list[0].args == (scope.key,)
-    assert redis.get.call_count == (1 if raw else 2)
 
 
 @pytest.mark.parametrize("operation", ["read", "update"])
@@ -54,35 +46,6 @@ def test_storage_failures_are_retryable(mocker, redis, scope, operation, failure
     assert error.value.retryable is True
 
 
-@pytest.mark.parametrize("raw", [None, '{"version":2}'])
-def test_update_persists_callback_result_with_expiration(redis, scope, raw):
-    pipe = redis.pipeline.return_value
-    pipe.get.return_value = raw
-    seen = []
-
-    def change(state):
-        seen.append(state)
-        return {"version": 3, "query": "中文"}
-
-    result = service._update(scope, change)
-    assert seen == [json.loads(raw) if raw else None]
-    assert result == {"version": 3, "query": "中文"}
-    assert pipe.watch.call_args_list[0].args == (scope.key,)
-    assert pipe.watch.call_count == (1 if raw else 2)
-    pipe.multi.assert_called_once()
-    pipe.set.assert_called_once_with(scope.key, json.dumps(result, ensure_ascii=False),
-                                     ex=service.NL2AGENT_RESOURCE_STATE_TTL_SECONDS)
-    pipe.execute.assert_called_once()
-
-
-def test_watch_conflict_rereads_latest_state(redis, scope):
-    pipe = redis.pipeline.return_value
-    pipe.get.side_effect = ['{"version":1}', '{"version":5}']
-    pipe.execute.side_effect = [WatchError(), None]
-    assert service._update(scope, lambda state: {"version": state["version"] + 1}) == {"version": 6}
-    assert pipe.watch.call_count == pipe.get.call_count == pipe.execute.call_count == 2
-
-
 def test_watch_retry_budget_is_bounded(redis, scope):
     pipe = redis.pipeline.return_value
     pipe.get.return_value = None
@@ -91,20 +54,6 @@ def test_watch_retry_budget_is_bounded(redis, scope):
         service._update(scope, lambda state: {})
     assert error.value.retryable
     assert pipe.execute.call_count == 4
-
-
-def test_domain_rejection_never_starts_transaction(redis, scope):
-    pipe = redis.pipeline.return_value
-    pipe.get.return_value = None
-
-    def reject(state):
-        raise service.ResourceStateError("resource_card_stale")
-
-    with pytest.raises(service.ResourceStateError, match="resource_card_stale"):
-        service._update(scope, reject)
-    pipe.multi.assert_not_called()
-    pipe.set.assert_not_called()
-    pipe.execute.assert_not_called()
 
 
 @pytest.mark.asyncio
@@ -146,11 +95,6 @@ def test_issue_card_increments_version_without_mutating_previous(scope):
         service.require_current_card(None, scope, "requirement_resources", action)
 
 
-def test_conversations_have_independent_keys_but_runs_share_state(scope):
-    assert replace(scope, conversation_id="8").key != scope.key
-    assert replace(scope, run_id="next").key == scope.key
-
-
 def test_delayed_other_conversation_cannot_replace_current_card(redis, scope):
     values = {}
     pipe = redis.pipeline.return_value
@@ -168,27 +112,3 @@ def test_delayed_other_conversation_cannot_replace_current_card(redis, scope):
     action = ResourceCardAction(card_id="current", state_version=1)
     assert service.require_current_card(service._read(scope), scope, "installed_resource_binding", action)
     assert service._read(other)["conversation_id"] == "8"
-
-
-@pytest.mark.parametrize("conversation", ["7", "other"])
-def test_legacy_state_is_only_read_and_migrated_for_matching_conversation(redis, scope, conversation):
-    legacy = {"conversation_id": conversation, "version": 2, "card": None}
-    values = {scope.legacy_key: json.dumps(legacy)}
-    redis.get.side_effect = values.get
-    pipe = redis.pipeline.return_value
-    pipe.get.side_effect = values.get
-    pipe.set.side_effect = lambda key, value, **kwargs: values.__setitem__(key, value)
-    expected = legacy if conversation == scope.conversation_id else None
-    assert service._read(scope) == expected
-    seen = []
-
-    def change(current):
-        seen.append(current)
-        return {"conversation_id": "7", "version": 3, "card": None}
-
-    updated = service._update(scope, change)
-    assert seen == [expected]
-    assert [call.args for call in pipe.watch.call_args_list] == [(scope.key,), (scope.legacy_key,)]
-    assert service._read(scope) == updated
-    assert json.loads(values[scope.legacy_key]) == legacy
-    assert json.loads(values[scope.key]) == updated

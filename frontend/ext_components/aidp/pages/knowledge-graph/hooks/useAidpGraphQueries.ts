@@ -9,10 +9,10 @@ import aidpKnowledgeService from "@/ext_components/aidp/shared/services/aidpKnow
 import { useAidpQueryScope } from "@/ext_components/aidp/shared/hooks/useAidpQueryScope";
 import type {
   AidpGraphEdge,
-  AidpGraphTripleItem,
+  AidpGraphAddTriplesRequest,
   AidpGraphTriplePage,
   AidpGraphAliasChange,
-  AidpGraphTripleType,
+  AidpGraphTerminologyTriple,
 } from "@/ext_components/aidp/shared/types/graph";
 import log from "@/lib/logger";
 import { chunkText, isChunk, nodeSource } from "../utils/graphNodeDetail";
@@ -173,12 +173,18 @@ export const useGraphSource = (
 
 export const useAidpGraphTriples = (
   id: string,
-  enabled: boolean,
-  request: AidpGraphTriplePage
+  request: AidpGraphTriplePage,
+  paused: boolean
 ) => {
   const scope = useAidpQueryScope();
   return useQuery({
-    ...graphReadOptions,
+    gcTime: 0,
+    staleTime: 0,
+    retry: false,
+    refetchInterval: paused ? false : 30000,
+    refetchIntervalInBackground: false,
+    refetchOnWindowFocus: !paused,
+    refetchOnReconnect: !paused,
     queryKey: [...scope.key, "graph", id, "triples", request],
     queryFn: async () => {
       try {
@@ -188,30 +194,22 @@ export const useAidpGraphTriples = (
         throw error;
       }
     },
-    enabled: scope.enabled && enabled && !!id,
+    enabled: scope.enabled && !!id,
   });
 };
 
-// The management page invalidates once per user action, including partial
-// successes, instead of fetching the list after each item of a batch.
 export const useAddAidpGraphTriples = (id: string) => {
   return useMutation({
-    mutationFn: (payload: {
-      type: AidpGraphTripleType;
-      items: AidpGraphTripleItem[];
-    }) => aidpKnowledgeService.addGraphTriples(id, payload.type, payload.items),
+    retry: false,
+    mutationFn: (payload: AidpGraphAddTriplesRequest) =>
+      aidpKnowledgeService.addGraphTriples(id, payload),
   });
 };
 
 export const useDeleteAidpGraphTriples = (id: string) => {
   return useMutation({
-    mutationFn: (
-      items: {
-        source: { term: string };
-        relation: string;
-        target: { term: string };
-      }[]
-    ) => aidpKnowledgeService.deleteGraphTriples(id, items),
+    mutationFn: (items: AidpGraphTerminologyTriple[]) =>
+      aidpKnowledgeService.deleteGraphTriples(id, items),
   });
 };
 

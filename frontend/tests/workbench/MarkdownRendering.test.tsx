@@ -4,6 +4,7 @@ import type { ComponentType, ReactNode } from "react";
 import { beforeEach, expect, it, vi } from "vitest";
 import { act, render as testingRender, screen } from "@testing-library/react";
 import { TooltipProvider } from "@/components/ui/tooltip";
+import { preprocessChatMarkdown } from "@/app/newchat/ui/markdown-plugins";
 import { MarkdownText } from "@/app/newchat/ui/markdown-text";
 import { Reasoning } from "@/app/newchat/ui/reasoning";
 
@@ -247,8 +248,49 @@ it("preserves literal formulas inside code and ordinary currency", () => {
   const { container } = render(<MarkdownText />);
   expect(container.querySelector(".katex")).toBeNull();
   expect(container.textContent).toContain("$20 and $30");
+  expect(container.textContent).toContain(
+    String.raw`Inline code: $\sin\theta$ and \(x\).`
+  );
   expect(container.textContent).toContain(String.raw`$\frac{1}{2}$ and \(x\)`);
 });
+
+it("keeps TeX quotation marks inside math and literal math inside code", () => {
+  fixture.part.text =
+    "Price $20. \\(p=\\Pr(\\text{``yes'' or ``no''})\\) and `\\(x\\)`.";
+  const { container } = render(<MarkdownText />);
+  expect(container.querySelectorAll(".katex")).toHaveLength(1);
+  expect(container.querySelector(".katex-error")).toBeNull();
+  expect(container.querySelectorAll("code")).toHaveLength(1);
+  expect(container.querySelector("code")?.textContent).toBe("\\(x\\)");
+  expect(container.textContent).toContain("Price $20.");
+});
+
+it("does not pair delimiters across separate code spans", () => {
+  const code = "Use `\\(` and `\\)`, `[/inline]` or `[/inline]`, and `$20`.";
+  expect(preprocessChatMarkdown(code)).toBe(code);
+});
+
+it("renders surrounding prose math while preserving embedded code", () => {
+  fixture.part.text =
+    "Price $20. \\(x\\) and ``literal ` \\(z\\)`` then \\(y\\).";
+  const { container } = render(<MarkdownText />);
+  expect(container.textContent).toContain("Price $20.");
+  expect(container.querySelectorAll(".katex")).toHaveLength(2);
+  expect(container.querySelector("code")?.textContent).toBe(
+    "literal ` \\(z\\)"
+  );
+});
+
+it.each([
+  "~~~text\n\\[x\\] $20 and $30\n~~~",
+  "    [/inline]x[/inline] and \\(x\\)",
+  "```text\n\\(x\\) $20 and $30",
+])(
+  "preserves indented and fenced code, including a partial stream: %s",
+  (code) => {
+    expect(preprocessChatMarkdown(`\\(y\\)\n\n${code}`)).toBe(`$y$\n\n${code}`);
+  }
+);
 
 it("preserves common Markdown, citations, images and Mermaid dispatch", () => {
   fixture.sources = [

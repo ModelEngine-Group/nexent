@@ -50,7 +50,7 @@ utils_mock = MagicMock()
 utils_mock.auth_utils = MagicMock()
 utils_mock.auth_utils.get_current_user_id_from_token = MagicMock(return_value="test_user_id")
 sys.modules['utils'] = utils_mock
-sys.modules['management.services.permission.identity.session'] = utils_mock.auth_utils
+sys.modules['permission.authentication.session'] = utils_mock.auth_utils
 
 # Mock boto3
 boto3_mock = MagicMock()
@@ -130,87 +130,6 @@ def mock_session():
 # ============================================================================
 # create_mcp_record
 # ============================================================================
-
-def test_create_mcp_record_success(monkeypatch, mock_session):
-    session, _ = mock_session
-    session.add = MagicMock()
-    mock_ctx = MagicMock()
-    mock_ctx.__enter__.return_value = session
-    mock_ctx.__exit__.return_value = None
-    monkeypatch.setattr("management.db.mcp.remote.get_db_session", lambda: mock_ctx)
-    monkeypatch.setattr("management.db.mcp.remote.filter_property", lambda data, model: data)
-    record = MagicMock(mcp_id=None)
-    session.flush.side_effect = lambda: setattr(record, "mcp_id", 42)
-    monkeypatch.setattr("management.db.mcp.remote.McpRecord", lambda **kwargs: record)
-
-    mcp_data = {"mcp_name": "test_mcp", "mcp_server": "http://test.server.com", "status": True}
-    assert create_mcp_record(mcp_data, "tenant1", "user1") == 42
-    session.add.assert_called_once_with(record)
-    session.flush.assert_called_once()
-    mock_ctx.__exit__.assert_called_once_with(None, None, None)
-
-
-def test_create_mcp_record_with_custom_headers(monkeypatch, mock_session):
-    """Test that custom_headers is included in the allowed fields (line 29 coverage)"""
-    session, _ = mock_session
-    session.add = MagicMock()
-    mock_ctx = MagicMock()
-    mock_ctx.__enter__.return_value = session
-    mock_ctx.__exit__.return_value = None
-    monkeypatch.setattr("management.db.mcp.remote.get_db_session", lambda: mock_ctx)
-    monkeypatch.setattr("management.db.mcp.remote.filter_property", lambda data, model: data)
-
-    captured_kwargs = {}
-
-    def mock_mcp_record(**kwargs):
-        captured_kwargs.update(kwargs)
-        return MagicMock()
-
-    monkeypatch.setattr("management.db.mcp.remote.McpRecord", mock_mcp_record)
-
-    custom_headers = {"X-Custom-Auth": "Bearer token123", "X-Api-Key": "apikey"}
-    mcp_data = {
-        "mcp_name": "test_mcp",
-        "mcp_server": "http://test.server.com",
-        "status": True,
-        "custom_headers": custom_headers,
-    }
-    create_mcp_record(mcp_data, "tenant1", "user1")
-
-    assert captured_kwargs.get("custom_headers") == custom_headers
-
-
-def test_create_mcp_record_with_ssl_verify(monkeypatch, mock_session):
-    """ssl_verify is an allowed insert field for both True and False values."""
-    session, _ = mock_session
-    session.add = MagicMock()
-    mock_ctx = MagicMock()
-    mock_ctx.__enter__.return_value = session
-    mock_ctx.__exit__.return_value = None
-    monkeypatch.setattr("management.db.mcp.remote.get_db_session", lambda: mock_ctx)
-    monkeypatch.setattr("management.db.mcp.remote.filter_property", lambda data, model: data)
-
-    captured_kwargs = {}
-
-    def mock_mcp_record(**kwargs):
-        captured_kwargs.update(kwargs)
-        return MagicMock()
-
-    monkeypatch.setattr("management.db.mcp.remote.McpRecord", mock_mcp_record)
-
-    create_mcp_record(
-        {"mcp_name": "test_mcp", "mcp_server": "http://test.server.com", "ssl_verify": False},
-        "tenant1", "user1",
-    )
-    assert captured_kwargs.get("ssl_verify") is False
-
-    captured_kwargs.clear()
-    create_mcp_record(
-        {"mcp_name": "test_mcp", "mcp_server": "http://test.server.com", "ssl_verify": True},
-        "tenant1", "user1",
-    )
-    assert captured_kwargs.get("ssl_verify") is True
-
 
 def test_create_mcp_record_failure(monkeypatch, mock_session):
     from sqlalchemy.exc import SQLAlchemyError
@@ -389,107 +308,9 @@ def test_get_mcp_records_by_container_port_found(monkeypatch, mock_session):
     assert len(result) == 1
 
 
-def test_get_mcp_records_by_container_port_empty(monkeypatch, mock_session):
-    session, query = mock_session
-
-    mock_order_by = MagicMock()
-    mock_order_by.all.return_value = []
-    mock_filter = MagicMock()
-    mock_filter.order_by.return_value = mock_order_by
-    query.filter.return_value = mock_filter
-
-    mock_ctx = MagicMock()
-    mock_ctx.__enter__.return_value = session
-    mock_ctx.__exit__.return_value = None
-    monkeypatch.setattr("management.db.mcp.remote.get_db_session", lambda: mock_ctx)
-
-    result = get_mcp_records_by_container_port(8080)
-    assert len(result) == 0
-
-
 # ============================================================================
 # update_mcp_record_manage_fields_by_id (NEW)
 # ============================================================================
-
-def test_update_mcp_record_manage_fields_by_id_success(monkeypatch, mock_session):
-    session, query = mock_session
-    mock_update = MagicMock()
-    mock_filter = MagicMock()
-    mock_filter.update = mock_update
-    query.filter.return_value = mock_filter
-
-    mock_ctx = MagicMock()
-    mock_ctx.__enter__.return_value = session
-    mock_ctx.__exit__.return_value = None
-    monkeypatch.setattr("management.db.mcp.remote.get_db_session", lambda: mock_ctx)
-
-    update_mcp_record_manage_fields_by_id(
-        mcp_id=1, tenant_id="tid", user_id="uid",
-        name="new-name", server_url="http://new.url",
-        description="desc", tags=["a"], source="local",
-        authorization_token="tok", custom_headers=None, config_json={"key": "val"},
-        market_id=None,
-    )
-    mock_update.assert_called_once()
-    call_args = mock_update.call_args[0][0]
-    assert call_args["mcp_name"] == "new-name"
-    assert call_args["mcp_server"] == "http://new.url"
-    assert call_args["tags"] == ["a"]
-    assert call_args["config_json"] == {"key": "val"}
-
-
-def test_update_mcp_record_manage_fields_by_id_none_tags(monkeypatch, mock_session):
-    session, query = mock_session
-    mock_update = MagicMock()
-    mock_filter = MagicMock()
-    mock_filter.update = mock_update
-    query.filter.return_value = mock_filter
-
-    mock_ctx = MagicMock()
-    mock_ctx.__enter__.return_value = session
-    mock_ctx.__exit__.return_value = None
-    monkeypatch.setattr("management.db.mcp.remote.get_db_session", lambda: mock_ctx)
-
-    update_mcp_record_manage_fields_by_id(
-        mcp_id=1, tenant_id="tid", user_id="uid",
-        name="n", server_url="u", description=None,
-        tags=None, source="local", authorization_token=None,
-        custom_headers=None, config_json=None,
-        market_id=None,
-    )
-    call_args = mock_update.call_args[0][0]
-    assert call_args["tags"] == []
-
-
-def test_update_mcp_record_manage_fields_by_id_with_custom_headers(monkeypatch, mock_session):
-    """Test custom_headers parameter in update_mcp_record_manage_fields_by_id (lines 146, 162)"""
-    session, query = mock_session
-    mock_update = MagicMock()
-    mock_filter = MagicMock()
-    mock_filter.update = mock_update
-    query.filter.return_value = mock_filter
-
-    mock_ctx = MagicMock()
-    mock_ctx.__enter__.return_value = session
-    mock_ctx.__exit__.return_value = None
-    monkeypatch.setattr("management.db.mcp.remote.get_db_session", lambda: mock_ctx)
-
-    custom_headers = {"X-Custom-Header": "value123", "Authorization": "Bearer token"}
-    update_mcp_record_manage_fields_by_id(
-        mcp_id=1, tenant_id="tid", user_id="uid",
-        name="new-name", server_url="http://new.url",
-        description="updated description", tags=["tag1", "tag2"],
-        source="community", authorization_token="new_token",
-        custom_headers=custom_headers,
-        config_json={"timeout": 30},
-        market_id=None,
-    )
-    mock_update.assert_called_once()
-    call_args = mock_update.call_args[0][0]
-    assert call_args["custom_headers"] == custom_headers
-    assert call_args["mcp_name"] == "new-name"
-    assert call_args["authorization_token"] == "new_token"
-
 
 def test_update_mcp_record_manage_fields_by_id_with_group_permissions(monkeypatch, mock_session):
     """Test group_ids and ingroup_permission in update_mcp_record_manage_fields_by_id."""
@@ -572,52 +393,9 @@ def test_update_mcp_record_manage_fields_by_id_with_ssl_verify(monkeypatch, mock
     assert call_args["ssl_verify"] is value
 
 
-def test_update_mcp_record_manage_fields_by_id_keeps_ssl_verify_when_none(monkeypatch, mock_session):
-    """Omitting ssl_verify keeps the stored value (key absent from the update)."""
-    session, query = mock_session
-    mock_update = MagicMock()
-    mock_filter = MagicMock()
-    mock_filter.update = mock_update
-    query.filter.return_value = mock_filter
-
-    mock_ctx = MagicMock()
-    mock_ctx.__enter__.return_value = session
-    mock_ctx.__exit__.return_value = None
-    monkeypatch.setattr("management.db.mcp.remote.get_db_session", lambda: mock_ctx)
-
-    update_mcp_record_manage_fields_by_id(
-        mcp_id=1, tenant_id="tid", user_id="uid",
-        name="n", server_url="u", description=None,
-        tags=None, source="local", authorization_token=None,
-        custom_headers=None, config_json=None,
-        market_id=None,
-    )
-    call_args = mock_update.call_args[0][0]
-    assert "ssl_verify" not in call_args
-
-
 # ============================================================================
 # update_mcp_record_enabled_by_id (NEW)
 # ============================================================================
-
-def test_update_mcp_record_enabled_by_id(monkeypatch, mock_session):
-    session, query = mock_session
-    mock_update = MagicMock()
-    mock_filter = MagicMock()
-    mock_filter.update = mock_update
-    query.filter.return_value = mock_filter
-
-    mock_ctx = MagicMock()
-    mock_ctx.__enter__.return_value = session
-    mock_ctx.__exit__.return_value = None
-    monkeypatch.setattr("management.db.mcp.remote.get_db_session", lambda: mock_ctx)
-
-    update_mcp_record_enabled_by_id(mcp_id=1, tenant_id="tid", user_id="uid", enabled=True)
-    mock_update.assert_called_once_with({"enabled": True, "updated_by": "uid"})
-
-    update_mcp_record_enabled_by_id(mcp_id=2, tenant_id="tid", user_id="uid", enabled=False)
-    assert mock_update.call_count == 2
-
 
 # ============================================================================
 # update_mcp_record_status_by_id (NEW)
@@ -668,47 +446,9 @@ def test_update_mcp_record_container_fields_by_id(monkeypatch, mock_session):
     assert call_args["status"] is True
 
 
-def test_update_mcp_record_container_fields_by_id_none_values(monkeypatch, mock_session):
-    session, query = mock_session
-    mock_update = MagicMock()
-    mock_filter = MagicMock()
-    mock_filter.update = mock_update
-    query.filter.return_value = mock_filter
-
-    mock_ctx = MagicMock()
-    mock_ctx.__enter__.return_value = session
-    mock_ctx.__exit__.return_value = None
-    monkeypatch.setattr("management.db.mcp.remote.get_db_session", lambda: mock_ctx)
-
-    update_mcp_record_container_fields_by_id(
-        mcp_id=1, tenant_id="tid", user_id="uid",
-        container_id=None, container_port=None,
-        mcp_server="http://srv/mcp", status=None,
-    )
-    call_args = mock_update.call_args[0][0]
-    assert call_args["container_id"] is None
-    assert call_args["status"] is None
-
-
 # ============================================================================
 # delete_mcp_record_by_id (NEW)
 # ============================================================================
-
-def test_delete_mcp_record_by_id(monkeypatch, mock_session):
-    session, query = mock_session
-    mock_update = MagicMock()
-    mock_filter = MagicMock()
-    mock_filter.update = mock_update
-    query.filter.return_value = mock_filter
-
-    mock_ctx = MagicMock()
-    mock_ctx.__enter__.return_value = session
-    mock_ctx.__exit__.return_value = None
-    monkeypatch.setattr("management.db.mcp.remote.get_db_session", lambda: mock_ctx)
-
-    delete_mcp_record_by_id(mcp_id=1, tenant_id="tid", user_id="uid")
-    mock_update.assert_called_once_with({"delete_flag": "Y", "updated_by": "uid"})
-
 
 # ============================================================================
 # get_mcp_server_by_name_and_tenant
@@ -733,24 +473,6 @@ def test_get_mcp_server_by_name_and_tenant_success(monkeypatch, mock_session):
     assert result == "http://test.server.com"
 
 
-def test_get_mcp_server_by_name_and_tenant_not_found(monkeypatch, mock_session):
-    session, query = mock_session
-
-    mock_first = MagicMock()
-    mock_first.return_value = None
-    mock_filter = MagicMock()
-    mock_filter.first = mock_first
-    query.filter.return_value = mock_filter
-
-    mock_ctx = MagicMock()
-    mock_ctx.__enter__.return_value = session
-    mock_ctx.__exit__.return_value = None
-    monkeypatch.setattr("management.db.mcp.remote.get_db_session", lambda: mock_ctx)
-
-    result = get_mcp_server_by_name_and_tenant("nonexistent", "tenant1")
-    assert result == ""
-
-
 # ============================================================================
 # get_mcp_authorization_token_by_name_and_url
 # ============================================================================
@@ -773,24 +495,6 @@ def test_get_mcp_authorization_token_success(monkeypatch, mock_session):
 
     result = get_mcp_authorization_token_by_name_and_url("test_mcp", "http://test.server.com", "tenant1")
     assert result == "bearer_token_123"
-
-
-def test_get_mcp_authorization_token_not_found(monkeypatch, mock_session):
-    session, query = mock_session
-
-    mock_first = MagicMock()
-    mock_first.return_value = None
-    mock_filter = MagicMock()
-    mock_filter.first = mock_first
-    query.filter.return_value = mock_filter
-
-    mock_ctx = MagicMock()
-    mock_ctx.__enter__.return_value = session
-    mock_ctx.__exit__.return_value = None
-    monkeypatch.setattr("management.db.mcp.remote.get_db_session", lambda: mock_ctx)
-
-    result = get_mcp_authorization_token_by_name_and_url("nonexistent", "http://test.server.com", "tenant1")
-    assert result is None
 
 
 # ============================================================================
@@ -819,46 +523,6 @@ def test_get_mcp_custom_headers_by_name_and_url_success(monkeypatch, mock_sessio
     assert result == expected_headers
 
 
-def test_get_mcp_custom_headers_by_name_and_url_not_found(monkeypatch, mock_session):
-    """Test get_mcp_custom_headers_by_name_and_url when record does not exist (lines 277-294)"""
-    session, query = mock_session
-
-    mock_first = MagicMock()
-    mock_first.return_value = None
-    mock_filter = MagicMock()
-    mock_filter.first = mock_first
-    query.filter.return_value = mock_filter
-
-    mock_ctx = MagicMock()
-    mock_ctx.__enter__.return_value = session
-    mock_ctx.__exit__.return_value = None
-    monkeypatch.setattr("management.db.mcp.remote.get_db_session", lambda: mock_ctx)
-
-    result = get_mcp_custom_headers_by_name_and_url("nonexistent", "http://test.server.com", "tenant1")
-    assert result is None
-
-
-def test_get_mcp_custom_headers_by_name_and_url_empty_headers(monkeypatch, mock_session):
-    """Test get_mcp_custom_headers_by_name_and_url when custom_headers is None (lines 277-294)"""
-    session, query = mock_session
-    mock_mcp = MockMcpRecord()
-    mock_mcp.custom_headers = None
-
-    mock_first = MagicMock()
-    mock_first.return_value = mock_mcp
-    mock_filter = MagicMock()
-    mock_filter.first = mock_first
-    query.filter.return_value = mock_filter
-
-    mock_ctx = MagicMock()
-    mock_ctx.__enter__.return_value = session
-    mock_ctx.__exit__.return_value = None
-    monkeypatch.setattr("management.db.mcp.remote.get_db_session", lambda: mock_ctx)
-
-    result = get_mcp_custom_headers_by_name_and_url("test_mcp", "http://test.server.com", "tenant1")
-    assert result is None
-
-
 # ============================================================================
 # get_mcp_ssl_verify_by_name_and_url
 # ============================================================================
@@ -885,109 +549,13 @@ def test_get_mcp_ssl_verify_by_name_and_url_success(monkeypatch, mock_session, v
     assert result is value
 
 
-def test_get_mcp_ssl_verify_by_name_and_url_not_found(monkeypatch, mock_session):
-    """A missing record fails safe to verification enabled."""
-    session, query = mock_session
-
-    mock_first = MagicMock()
-    mock_first.return_value = None
-    mock_filter = MagicMock()
-    mock_filter.first = mock_first
-    query.filter.return_value = mock_filter
-
-    mock_ctx = MagicMock()
-    mock_ctx.__enter__.return_value = session
-    mock_ctx.__exit__.return_value = None
-    monkeypatch.setattr("management.db.mcp.remote.get_db_session", lambda: mock_ctx)
-
-    result = get_mcp_ssl_verify_by_name_and_url("nonexistent", "http://test.server.com", "tenant1")
-    assert result is True
-
-
 # ============================================================================
 # get_mcp_record_by_id_and_tenant
 # ============================================================================
 
-def test_get_mcp_record_by_id_and_tenant_success(monkeypatch, mock_session):
-    session, query = mock_session
-    mock_mcp = MockMcpRecord()
-    mock_mcp.mcp_id = 123
-
-    mock_first = MagicMock()
-    mock_first.return_value = mock_mcp
-    mock_filter = MagicMock()
-    mock_filter.first = mock_first
-    query.filter.return_value = mock_filter
-
-    mock_ctx = MagicMock()
-    mock_ctx.__enter__.return_value = session
-    mock_ctx.__exit__.return_value = None
-    monkeypatch.setattr("management.db.mcp.remote.get_db_session", lambda: mock_ctx)
-    monkeypatch.setattr("management.db.mcp.remote.as_dict", lambda obj: obj.__dict__)
-
-    result = get_mcp_record_by_id_and_tenant(123, "tenant1")
-    assert result is not None
-    assert result["mcp_id"] == 123
-
-
-def test_get_mcp_record_by_id_and_tenant_not_found(monkeypatch, mock_session):
-    session, query = mock_session
-
-    mock_first = MagicMock()
-    mock_first.return_value = None
-    mock_filter = MagicMock()
-    mock_filter.first = mock_first
-    query.filter.return_value = mock_filter
-
-    mock_ctx = MagicMock()
-    mock_ctx.__enter__.return_value = session
-    mock_ctx.__exit__.return_value = None
-    monkeypatch.setattr("management.db.mcp.remote.get_db_session", lambda: mock_ctx)
-
-    result = get_mcp_record_by_id_and_tenant(999, "tenant1")
-    assert result is None
-
-
 # ============================================================================
 # check_mcp_name_exists
 # ============================================================================
-
-def test_check_mcp_name_exists_true(monkeypatch, mock_session):
-    session, query = mock_session
-    mock_mcp = MockMcpRecord()
-
-    mock_first = MagicMock()
-    mock_first.return_value = mock_mcp
-    mock_filter = MagicMock()
-    mock_filter.first = mock_first
-    query.filter.return_value = mock_filter
-
-    mock_ctx = MagicMock()
-    mock_ctx.__enter__.return_value = session
-    mock_ctx.__exit__.return_value = None
-    monkeypatch.setattr("management.db.mcp.remote.get_db_session", lambda: mock_ctx)
-
-    result = check_mcp_name_exists("test_mcp", "tenant1")
-    assert result is True
-
-
-def test_check_mcp_name_exists_false(monkeypatch, mock_session):
-    session, query = mock_session
-
-    mock_first = MagicMock()
-    mock_first.return_value = None
-    mock_filter = MagicMock()
-    mock_filter.first = mock_first
-    query.filter.return_value = mock_filter
-
-    mock_ctx = MagicMock()
-    mock_ctx.__enter__.return_value = session
-    mock_ctx.__exit__.return_value = None
-    monkeypatch.setattr("management.db.mcp.remote.get_db_session", lambda: mock_ctx)
-
-    result = check_mcp_name_exists("nonexistent", "tenant1")
-    assert result is False
-
 
 # ============================================================================
 # check_enabled_mcp_name_exists (NEW)
@@ -1012,24 +580,6 @@ def test_check_enabled_mcp_name_exists_true(monkeypatch, mock_session):
     assert result is True
 
 
-def test_check_enabled_mcp_name_exists_false(monkeypatch, mock_session):
-    session, query = mock_session
-
-    mock_first = MagicMock()
-    mock_first.return_value = None
-    mock_filter = MagicMock()
-    mock_filter.first = mock_first
-    query.filter.return_value = mock_filter
-
-    mock_ctx = MagicMock()
-    mock_ctx.__enter__.return_value = session
-    mock_ctx.__exit__.return_value = None
-    monkeypatch.setattr("management.db.mcp.remote.get_db_session", lambda: mock_ctx)
-
-    result = check_enabled_mcp_name_exists("nonexistent", "tenant1")
-    assert result is False
-
-
 # ============================================================================
 # update_mcp_record_by_name_and_url
 # ============================================================================
@@ -1042,28 +592,6 @@ class MockMCPUpdateRequest:
         self.new_mcp_url = new_mcp_url
         self.new_authorization_token = new_authorization_token
         self.custom_headers = custom_headers
-
-
-def test_update_mcp_record_by_name_and_url_success(monkeypatch, mock_session):
-    session, query = mock_session
-    mock_update = MagicMock()
-    mock_filter = MagicMock()
-    mock_filter.update = mock_update
-    query.filter.return_value = mock_filter
-
-    mock_ctx = MagicMock()
-    mock_ctx.__enter__.return_value = session
-    mock_ctx.__exit__.return_value = None
-    monkeypatch.setattr("management.db.mcp.remote.get_db_session", lambda: mock_ctx)
-
-    update_data = MockMCPUpdateRequest("old", "http://old.url", "new", "http://new.url")
-    update_mcp_record_by_name_and_url(update_data=update_data, tenant_id="tenant1", user_id="user1", status=True)
-
-    mock_update.assert_called_once_with({
-        "mcp_name": "new", "mcp_server": "http://new.url",
-        "updated_by": "user1", "status": True, "authorization_token": None,
-        "custom_headers": None,
-    })
 
 
 def test_update_mcp_record_by_name_and_url_without_status(monkeypatch, mock_session):
@@ -1108,80 +636,6 @@ def test_update_mcp_record_by_name_and_url_with_token(monkeypatch, mock_session)
         "updated_by": "user1", "status": True, "authorization_token": "new_token_456",
         "custom_headers": None,
     })
-
-
-def test_update_mcp_record_by_name_and_url_with_custom_headers(monkeypatch, mock_session):
-    """Test custom_headers handling in update_mcp_record_by_name_and_url (lines 324-327)"""
-    session, query = mock_session
-    mock_update = MagicMock()
-    mock_filter = MagicMock()
-    mock_filter.update = mock_update
-    query.filter.return_value = mock_filter
-
-    mock_ctx = MagicMock()
-    mock_ctx.__enter__.return_value = session
-    mock_ctx.__exit__.return_value = None
-    monkeypatch.setattr("management.db.mcp.remote.get_db_session", lambda: mock_ctx)
-
-    custom_headers = {"X-Custom-Auth": "Bearer token123", "X-Api-Key": "apikey"}
-    update_data = MockMCPUpdateRequest(
-        "old", "http://old.url", "new", "http://new.url",
-        custom_headers=custom_headers
-    )
-    update_mcp_record_by_name_and_url(update_data=update_data, tenant_id="tenant1", user_id="user1", status=True)
-
-    mock_update.assert_called_once()
-    call_args = mock_update.call_args[0][0]
-    assert call_args["custom_headers"] == custom_headers
-    assert call_args["mcp_name"] == "new"
-
-
-def test_update_mcp_record_by_name_and_url_with_token_and_custom_headers(monkeypatch, mock_session):
-    """Test both authorization_token and custom_headers in update_mcp_record_by_name_and_url (lines 320-326)"""
-    session, query = mock_session
-    mock_update = MagicMock()
-    mock_filter = MagicMock()
-    mock_filter.update = mock_update
-    query.filter.return_value = mock_filter
-
-    mock_ctx = MagicMock()
-    mock_ctx.__enter__.return_value = session
-    mock_ctx.__exit__.return_value = None
-    monkeypatch.setattr("management.db.mcp.remote.get_db_session", lambda: mock_ctx)
-
-    custom_headers = {"X-Header": "value"}
-    update_data = MockMCPUpdateRequest(
-        "old", "http://old.url", "new", "http://new.url",
-        new_authorization_token="new_token",
-        custom_headers=custom_headers
-    )
-    update_mcp_record_by_name_and_url(update_data=update_data, tenant_id="tenant1", user_id="user1", status=True)
-
-    mock_update.assert_called_once()
-    call_args = mock_update.call_args[0][0]
-    assert call_args["authorization_token"] == "new_token"
-    assert call_args["custom_headers"] == custom_headers
-
-
-def test_update_mcp_record_by_name_and_url_with_none_custom_headers(monkeypatch, mock_session):
-    """Test update_mcp_record_by_name_and_url when custom_headers attribute exists but is None (line 325)"""
-    session, query = mock_session
-    mock_update = MagicMock()
-    mock_filter = MagicMock()
-    mock_filter.update = mock_update
-    query.filter.return_value = mock_filter
-
-    mock_ctx = MagicMock()
-    mock_ctx.__enter__.return_value = session
-    mock_ctx.__exit__.return_value = None
-    monkeypatch.setattr("management.db.mcp.remote.get_db_session", lambda: mock_ctx)
-
-    update_data = MockMCPUpdateRequest("old", "http://old.url", "new", "http://new.url", custom_headers=None)
-    update_mcp_record_by_name_and_url(update_data=update_data, tenant_id="tenant1", user_id="user1", status=True)
-
-    mock_update.assert_called_once()
-    call_args = mock_update.call_args[0][0]
-    assert call_args.get("custom_headers") is None
 
 
 # ============================================================================

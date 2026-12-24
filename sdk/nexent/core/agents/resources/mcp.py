@@ -24,6 +24,7 @@ from nexent.consts.mcp_errors import (
     MCPToolTimeoutError,
 )
 from nexent.core.agents.contracts.run import AgentRunInfo
+from nexent.core.agents.sandbox.execution_policy import check_remote_isolation
 from nexent.core.concurrency import ManagedExecution, ManagedTaskSpec, RunCancellationScope, ThreadManager
 from nexent.monitor.mcp_fact import observe_mcp_tool_call, resolve_mcp_server_identity
 
@@ -63,6 +64,7 @@ class ManagedMCPToolCollection:
         connect_timeout_seconds: float | None = None,
         session_context_factory: Callable[..., Any] | None = None,
         tool_builder: Callable[..., Any] | None = None,
+        require_remote_isolation: bool = False,
     ):
         if tool_timeout_seconds <= 0:
             raise ValueError("MCP tool timeout must be greater than zero")
@@ -83,6 +85,7 @@ class ManagedMCPToolCollection:
         self.connect_timeout_seconds = connect_timeout_seconds
         self._session_context_factory = session_context_factory
         self._tool_builder = tool_builder
+        self._require_remote_isolation = require_remote_isolation
         # Normalize once so lazy routing works whether callers pass raw
         # strings/dicts or already-normalized entries; entries may carry a
         # server "name" for tool->server routing.
@@ -337,7 +340,22 @@ class ManagedMCPToolCollection:
             raise MCPToolNotFoundError(
                 tool=wire_name, server=str(self._servers[server_key].get("url", "unknown"))
             )
-        return await session.call_tool(wire_name, arguments)
+        try:
+            return await session.call_tool(wire_name, arguments)
+        except Exception as exc:
+            # Wrap internal server errors (JSON-RPC -32603) at the actual
+            # tool-call boundary, mirroring the Jiuwen native client, so the
+            # failure classifies as tool_error with tool/server attribution
+            # instead of a generic protocol error. The SDK type is imported
+            # lazily to keep this module importable without the MCP SDK.
+            from mcp.shared.exceptions import McpError
+
+            if isinstance(exc, McpError) and exc.error.code == -32603:
+                raise MCPToolResultError(
+                    tool=wire_name,
+                    server=str(self._servers[server_key].get("url", "unknown")),
+                ) from exc
+            raise
 
     def call_tool(self, server_key: str, wire_name: str, arguments: dict | None = None) -> Any:
         """Run one MCP tool call, connecting to the server first if needed.
@@ -345,6 +363,7 @@ class ManagedMCPToolCollection:
         Called from tool-execution lanes; the coroutine is bridged onto the
         dedicated session loop and tracked for cancellation on close.
         """
+        check_remote_isolation(self._require_remote_isolation)
         with self._lock:
             loop = self._loop
         if loop is None or self._close_requested.is_set():
@@ -456,8 +475,10 @@ class ManagedMCPToolCollection:
                         result_failed = self._result_errors.pop(token, False)
                 if result_failed:
                     # Record the protocol outcome without altering the
-                    # content the Agent receives.
-                    observation.finish(MCPToolResultError())
+                    # content the Agent receives. The attribution carries the
+                    # sanitized tool name and server URL; the raw protocol
+                    # payload stays out of user-facing messages.
+                    observation.finish(MCPToolResultError(tool=__tool_name, server=__server_url))
                 return result
 
         tool.forward = managed_forward

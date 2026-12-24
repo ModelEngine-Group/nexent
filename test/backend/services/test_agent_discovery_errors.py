@@ -5,7 +5,7 @@
 import pytest
 
 from contracts.errors.exceptions import AgentNotFoundError
-from management.services.agent import management, service
+from management.services.agent import catalog as management, configuration as service
 
 
 @pytest.mark.asyncio

@@ -13,8 +13,8 @@ from typing import Awaitable, Callable
 from fastmcp import Client
 from fastmcp.client.transports import SSETransport, StreamableHttpTransport
 
+from permission.authorization.rbac import has_permission
 from contracts.constants.constants import (
-    CAN_EDIT_ALL_USER_ROLES,
     PERMISSION_EDIT,
     PERMISSION_READ,
 )
@@ -28,12 +28,13 @@ from contracts.errors.exceptions import (
     McpPortConflictError,
     McpValidationError,
 )
-from contracts.roles import has_any_role, roles_from_record
-from contracts.tool import MCPConfigRequest
-from backend.http.client import create_httpx_client
-from infrastructure.mcp_visibility import filter_visible_mcp_records
+from contracts.access.roles import has_any_role, roles_from_record
+from contracts.agent.tool import MCPConfigRequest
+from web.client import create_httpx_client
+from permission.authorization.mcp_visibility import filter_visible_mcp_records
 from management.db.identity.group import query_group_ids_by_user
-from management.db.identity.user_tenant import get_user_email_map, get_user_tenant_by_user_id
+from management.db.identity.user_tenant import get_user_email_map
+from infrastructure.rdb.membership import get_user_tenant_by_user_id
 from management.db.mcp.market import (
     get_mcp_market_record_by_source_mcp_id,
     update_mcp_market_record,
@@ -627,7 +628,7 @@ async def get_remote_mcp_server_list(
     if user_id:
         user_tenant_record = get_user_tenant_by_user_id(user_id) or {}
         user_role = roles_from_record(user_tenant_record)
-        can_edit_all = has_any_role(user_role, CAN_EDIT_ALL_USER_ROLES)
+        can_edit_all = has_permission(user_role, "mcp:full_scope")
     mcp_records, user_groups = list_visible_mcp_records(tenant_id, user_id)
     mcp_records_list = []
 
@@ -754,7 +755,7 @@ def attach_mcp_container_permissions(
     if user_id:
         user_tenant_record = get_user_tenant_by_user_id(user_id) or {}
         user_role = roles_from_record(user_tenant_record)
-        can_edit_all = has_any_role(user_role, CAN_EDIT_ALL_USER_ROLES)
+        can_edit_all = has_permission(user_role, "mcp:full_scope")
 
     created_by_by_container_id = {}
     try:

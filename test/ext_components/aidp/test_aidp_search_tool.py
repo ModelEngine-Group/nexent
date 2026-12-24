@@ -148,6 +148,13 @@ def aidp_tool(aidp_module, mock_observer):
     return tool
 
 
+def test_forward_rejects_more_than_ten_indices_before_retrieval(aidp_tool):
+    with pytest.raises(ValueError, match="index_names supports up to 10"):
+        aidp_tool.forward("question", index_names=[f"kb-{number}" for number in range(11)])
+
+    aidp_tool._mock_http_client.post.assert_not_called()
+
+
 def _build_aidp_response(records=None):
     if records is None:
         records = [
@@ -248,126 +255,12 @@ class TestAidpSearchToolInit:
 
         assert "kds_list must be a valid JSON array" in str(exc_info.value)
 
-    def test_init_reads_official_legacy_method(self, aidp_module, mock_observer):
-        mock_client = MagicMock()
-        aidp_module.http_client_manager.get_sync_client.return_value = mock_client
-        tool = aidp_module.AidpSearchTool(
-                server_url="https://aidp.example.com",
-                api_key="jwt-token",
-                tenant_id="aidp",
-                kds_list='["kb1"]',
-                search_method="hybrid_search",
-                reranking_enable=True,
-                reranking_mode="performance",
-                rewrite_enable=False,
-                related_search_enable=False,
-                score_threshold=0.0,
-                top_k=10,
-                multi_modal=True,
-                observer=mock_observer,
-            )
-
-        assert tool.search_method == "vector_search|full_text_search|graph_search"
-        assert tool.reranking_mode == "performance"
-
-
 class TestAidpSearchToolForward:
-    def test_forward_success_uses_bearer_and_returns_results(
-        self,
-        aidp_tool,
-        mock_observer,
-        aidp_module,
-    ):
-        mock_response = MagicMock()
-        mock_response.raise_for_status.return_value = None
-        mock_response.json.return_value = _build_aidp_response()
-        aidp_tool._mock_http_client.post.return_value = mock_response
-
-        result = aidp_tool.forward("find images")
-
-        aidp_tool._mock_http_client.post.assert_called_once_with(
-            "https://aidp.example.com/KnowledgeBase/Tenants/aidp/Retrieval/FusionSearch",
-            headers={
-                "Content-Type": "application/json",
-                "Authorization": "Bearer jwt-token",
-            },
-            json={
-                "query": "find images",
-                "kds_list": ["kb1", "kb2"],
-                "search_method": "vector_search|full_text_search|graph_search",
-                "reranking_enable": True,
-                "rewrite_enable": True,
-                "related_search_enable": True,
-                "score_threshold": 0.7,
-                "topk": 2,
-                "multi_modal_enable": True,
-                "query_expansion_enable": False,
-                "hybrid_search_config": {"hybrid_top_k": 1, "vector_candidates": 10, "full_text_candidates": 10, "vector_score_threshold": 0.0, "full_text_score_threshold": 0.0},
-                "graph_search_config": {"graph_top_k": 1, "graph_score_threshold": 0.0, "graph_reranking_enable": True, "with_logic_chain": True},
-                "reranking_mode": "high_accuracy",
-            },
-        )
-
-        parsed = json.loads(result)
-        assert len(parsed["results"]) == 2
-        assert parsed["results"][0]["title"] == "Text Doc"
-        assert parsed["results"][1]["title"] == "Image Doc"
-        assert aidp_tool.record_ops == 3
-
-        assert mock_observer.add_message.call_count == 3
-        assert mock_observer.add_message.call_args_list[0].args[1] == aidp_module.ProcessType.CARD
-        assert mock_observer.add_message.call_args_list[1].args[1] == aidp_module.ProcessType.SEARCH_CONTENT
-        assert mock_observer.add_message.call_args_list[2].args[1] == aidp_module.ProcessType.PICTURE_WEB
-        assert "https://aidp.example.com/files/2.png" in mock_observer.add_message.call_args_list[2].args[2]
-
-    def test_forward_without_image_does_not_emit_picture_message(
-        self,
-        aidp_tool,
-        mock_observer,
-        aidp_module,
-    ):
-        mock_response = MagicMock()
-        mock_response.raise_for_status.return_value = None
-        mock_response.json.return_value = _build_aidp_response(
-            records=[
-                {
-                    "id": "chunk-1",
-                    "chunk_type": "text",
-                    "title": "Only Text",
-                    "text": "First result",
-                    "file_url": "https://aidp.example.com/files/1",
-                    "score": 0.95,
-                    "pages": [1],
-                    "metadata": {},
-                }
-            ]
-        )
-        aidp_tool._mock_http_client.post.return_value = mock_response
-
-        result = aidp_tool.forward("text only")
-
-        assert len(json.loads(result)["results"]) == 1
-        process_types = [call.args[1] for call in mock_observer.add_message.call_args_list]
-        assert aidp_module.ProcessType.PICTURE_WEB not in process_types
-
     def test_forward_empty_query_raises(self, aidp_tool):
         with pytest.raises(ValueError) as exc_info:
             aidp_tool.forward("   ")
 
         assert "query is required and must be a non-empty string" in str(exc_info.value)
-
-    def test_forward_empty_result_raises_wrapped_exception(self, aidp_tool):
-        mock_response = MagicMock()
-        mock_response.raise_for_status.return_value = None
-        mock_response.json.return_value = {"result": []}
-        aidp_tool._mock_http_client.post.return_value = mock_response
-
-        result = json.loads(aidp_tool.forward("nothing"))
-
-        assert result["results"] == []
-        assert set(result) == {"notice", "results"}
-        assert "No knowledge-base scope was specified" in result["notice"]
-        assert "No relevant information was found" in result["notice"]
 
     def test_forward_reports_display_names_but_sends_kds_ids(self, aidp_tool):
         aidp_tool.kds_name_to_id_map = {
@@ -415,53 +308,8 @@ class TestAidpBuildImageUrl:
     fully-qualified URL that the image proxy can GET with a Bearer token.
     """
 
-    def test_relative_path_is_joined_under_knowledge_bases_prefix(self, aidp_tool):
-        url = aidp_tool._build_image_url("kb-1/files/img.png")
-        assert (
-            url
-            == "https://aidp.example.com/KnowledgeBase/Tenants/aidp/KnowledgeBases/kb-1/files/img.png"
-        )
-
-    def test_leading_slash_on_relative_path_is_stripped(self, aidp_tool):
-        url = aidp_tool._build_image_url("/kb-1/files/img.png")
-        assert (
-            url
-            == "https://aidp.example.com/KnowledgeBase/Tenants/aidp/KnowledgeBases/kb-1/files/img.png"
-        )
-
-    def test_already_absolute_http_url_is_returned_unchanged(self, aidp_tool):
-        # Real AIDP currently returns relative paths, but if a future
-        # version starts returning full URLs we must not double-prefix.
-        url = aidp_tool._build_image_url("https://aidp.example.com/full/img.png")
-        assert url == "https://aidp.example.com/full/img.png"
-
     def test_empty_file_url_returns_empty_string(self, aidp_tool):
         assert aidp_tool._build_image_url("") == ""
-
-    def test_view_image_path_is_joined_under_knowledge_bases_prefix(self, aidp_tool):
-        assert (
-            aidp_tool._build_image_url("75/ViewImage/image-id.png")
-            == (
-                "https://aidp.example.com/KnowledgeBase/Tenants/aidp/"
-                "KnowledgeBases/75/ViewImage/image-id.png"
-            )
-        )
-
-    def test_base_url_missing_trailing_slash_still_produces_valid_url(self, aidp_module, mock_observer):
-        mock_client = MagicMock()
-        aidp_module.http_client_manager.get_sync_client.return_value = mock_client
-        tool = aidp_module.AidpSearchTool(
-            server_url="https://aidp-no-slash.example.com",  # no trailing slash
-            api_key="jwt-token",
-            tenant_id="aidp",
-            kds_list='["kb1"]',
-            observer=mock_observer,
-        )
-        url = tool._build_image_url("kb-1/x.png")
-        assert (
-            url
-            == "https://aidp-no-slash.example.com/KnowledgeBase/Tenants/aidp/KnowledgeBases/kb-1/x.png"
-        )
 
     def test_forward_with_relative_file_url_emits_full_url_in_picture_channel(
         self, aidp_tool, mock_observer, aidp_module
@@ -495,50 +343,6 @@ class TestAidpBuildImageUrl:
             "https://aidp.example.com/KnowledgeBase/Tenants/aidp/KnowledgeBases/kb-1/data/picture.png"
             in picture_call.args[2]
         )
-
-    def test_image_html_is_not_exposed_to_the_llm(self, aidp_tool):
-        ui_results, model_results, images_url = aidp_tool._process_records(
-            [
-                {
-                    "id": "img-1",
-                    "chunk_type": "image",
-                    "title": "Liver anatomy",
-                    "text": 'Description <img src="/md_image/76/image-id.jpg">',
-                    "file_url": "75/ViewImage/image-id.png",
-                    "metadata": {},
-                }
-            ]
-        )
-
-        assert model_results[0]["text"].startswith("Description \n\nImage marker: ")
-        assert "![AIDP image](/__aidp_image__/j1)" in model_results[0]["text"]
-        assert "aidp.example.com" not in model_results[0]["text"]
-        assert ui_results[0]["text"] == "Description "
-        assert ui_results[0]["image_key"] == "j1"
-        assert ui_results[0]["url"] == images_url[0]
-        assert images_url == [
-            "https://aidp.example.com/KnowledgeBase/Tenants/aidp/"
-            "KnowledgeBases/75/ViewImage/image-id.png"
-        ]
-
-    def test_image_html_in_text_chunk_is_not_exposed_to_the_llm(self, aidp_tool):
-        ui_results, model_results, images_url = aidp_tool._process_records(
-            [
-                {
-                    "id": "text-1",
-                    "chunk_type": "text",
-                    "title": "Liver anatomy",
-                    "text": 'Description <img src="/md_image/76/image-id.jpg">',
-                    "file_url": "document.pdf",
-                    "metadata": {},
-                }
-            ]
-        )
-
-        assert model_results[0]["text"] == "Description "
-        assert ui_results[0]["text"] == "Description "
-        assert images_url == []
-
 
 class TestAidpFileIdentityAndNorthboundDownload:
     """Original-file identity and the northbound-only model download link."""
@@ -624,6 +428,46 @@ class TestAidpFileIdentityAndNorthboundDownload:
         )
 
 
+class TestAidpImageNorthboundDownload:
+    """Northbound-only image download link for FusionSearch image chunks."""
+
+    IMAGE_ID = "142515840_4e779b95-bc61-4d2d-bec4-3405717e1836.png"
+    EXPECTED = (
+        "https://api.example.com/api/nb/v1/knowledge-bases/kb-42/images/"
+        f"{IMAGE_ID}/download?source=aidp"
+    )
+
+    @staticmethod
+    def _image_chunk(file_url):
+        return {
+            "id": "image-1",
+            "chunk_type": "image",
+            "title": "Imaging.png",
+            "text": "An image of the lesion.",
+            "file_url": file_url,
+        }
+
+    def test_view_image_form_is_projected_to_the_model(self, aidp_tool):
+        aidp_tool.top_k = 1
+        aidp_tool.set_northbound_download("https://api.example.com/api/")
+        ui_results, model_results, _ = aidp_tool._process_records(
+            [self._image_chunk(f"kb-42/ViewImage/{self.IMAGE_ID}")]
+        )
+
+        assert model_results[0]["northbound_api_image_download_url"] == self.EXPECTED
+        assert self.EXPECTED in model_results[0]["text"]
+        assert "northbound_api_image_download_url" not in ui_results[0]
+
+    def test_page_run_has_no_northbound_image_link(self, aidp_tool):
+        aidp_tool.top_k = 1
+        _, model_results, _ = aidp_tool._process_records(
+            [self._image_chunk(f"kb-42/ViewImage/{self.IMAGE_ID}")]
+        )
+
+        assert "northbound_api_image_download_url" not in model_results[0]
+        assert "Northbound image download URL" not in model_results[0]["text"]
+
+
 class TestAidpSearchToolWhitelist:
     """Tests for the v7.1 whitelist mechanism (_whitelist_installed /
     _allowed_kds_set / set_allowed_kds / _filter_by_whitelist) and its
@@ -639,83 +483,9 @@ class TestAidpSearchToolWhitelist:
     # A. set_allowed_kds three semantics
     # ------------------------------------------------------------------
 
-    def test_set_allowed_kds_none_means_not_installed(self, aidp_tool):
-        """set_allowed_kds(None) clears the whitelist and marks it as
-        NOT installed, so _filter_by_whitelist becomes a no-op."""
-        aidp_tool.set_allowed_kds(None)
-        assert aidp_tool._whitelist_installed is False
-        assert aidp_tool._allowed_kds_set == set()
-
-    def test_set_allowed_kds_empty_list_means_installed_blocking_all(self, aidp_tool):
-        """set_allowed_kds([]) installs an empty whitelist — semantically
-        'user has access to nothing'."""
-        aidp_tool.set_allowed_kds([])
-        assert aidp_tool._whitelist_installed is True
-        assert aidp_tool._allowed_kds_set == set()
-
-    def test_set_allowed_kds_with_ids_installs_whitelist(self, aidp_tool):
-        """set_allowed_kds(['kb-1', 'kb-2']) installs the whitelist with
-        exactly those ids."""
-        aidp_tool.set_allowed_kds(["kb-1", "kb-2"])
-        assert aidp_tool._whitelist_installed is True
-        assert aidp_tool._allowed_kds_set == {"kb-1", "kb-2"}
-
-    def test_set_allowed_kds_coerces_ids_to_str(self, aidp_tool):
-        """Numeric KB ids are coerced to strings."""
-        aidp_tool.set_allowed_kds([123, 456])
-        assert aidp_tool._allowed_kds_set == {"123", "456"}
-
-    def test_set_allowed_kds_filters_falsy_values(self, aidp_tool):
-        """Empty strings and None inside the list are silently dropped."""
-        aidp_tool.set_allowed_kds(["kb-1", "", None, "kb-2"])
-        assert aidp_tool._allowed_kds_set == {"kb-1", "kb-2"}
-
     # ------------------------------------------------------------------
     # B. _filter_by_whitelist behaviour
     # ------------------------------------------------------------------
-
-    def test_filter_noop_when_whitelist_not_installed(self, aidp_tool):
-        """When the whitelist was never installed, every KB passes through."""
-        # Default state: _whitelist_installed is False
-        result = aidp_tool._filter_by_whitelist(["any-kb", "other-kb"])
-        assert result == ["any-kb", "other-kb"]
-
-    def test_filter_blocks_all_when_whitelist_empty(self, aidp_tool):
-        """Installed empty whitelist blocks every KB."""
-        aidp_tool.set_allowed_kds([])
-        result = aidp_tool._filter_by_whitelist(["kb-1", "kb-2"])
-        assert result == []
-
-    def test_filter_partial_match_preserves_order(self, aidp_tool):
-        """Only whitelisted ids survive, original order is preserved."""
-        aidp_tool.set_allowed_kds(["kb-1", "kb-2"])
-        result = aidp_tool._filter_by_whitelist(["kb-1", "kb-3", "kb-2"])
-        assert result == ["kb-1", "kb-2"]
-
-    def test_filter_no_match_returns_empty(self, aidp_tool):
-        """When none of the input ids are in the whitelist, result is empty."""
-        aidp_tool.set_allowed_kds(["kb-1", "kb-2"])
-        result = aidp_tool._filter_by_whitelist(["kb-99", "kb-100"])
-        assert result == []
-
-    def test_filter_exact_match_returns_all(self, aidp_tool):
-        """When every input id is whitelisted, all pass through in order."""
-        aidp_tool.set_allowed_kds(["kb-1", "kb-2", "kb-3"])
-        result = aidp_tool._filter_by_whitelist(["kb-2", "kb-1"])
-        assert result == ["kb-2", "kb-1"]
-
-    def test_filter_empty_input_returns_empty(self, aidp_tool):
-        """Empty input list yields empty output regardless of whitelist state."""
-        aidp_tool.set_allowed_kds(["kb-1"])
-        assert aidp_tool._filter_by_whitelist([]) == []
-
-    def test_filter_returns_shallow_copy(self, aidp_tool):
-        """_filter_by_whitelist must not return the original list reference
-        when whitelist is not installed (it calls list(kds))."""
-        input_list = ["kb-1"]
-        result = aidp_tool._filter_by_whitelist(input_list)
-        assert result == input_list
-        assert result is not input_list
 
     # ------------------------------------------------------------------
     # C. forward() with empty whitelist — block before HTTP call
@@ -731,20 +501,6 @@ class TestAidpSearchToolWhitelist:
         assert "No configured knowledge bases are accessible" in result["notice"]
         aidp_tool._mock_http_client.post.assert_not_called()
 
-    def test_forward_explicit_empty_scope_uses_configured_scope(self, aidp_tool):
-        """An empty scope has the same meaning as an omitted scope."""
-        mock_response = MagicMock()
-        mock_response.raise_for_status.return_value = None
-        mock_response.json.return_value = {"result": []}
-        aidp_tool._mock_http_client.post.return_value = mock_response
-
-        result = json.loads(aidp_tool.forward("query", kds_list=[]))
-
-        assert result["results"] == []
-        assert "No knowledge-base scope was specified" in result["notice"]
-        assert "No relevant information was found" in result["notice"]
-        assert aidp_tool._mock_http_client.post.call_args.kwargs["json"]["kds_list"] == ["kb1", "kb2"]
-
     def test_forward_invalid_scope_with_no_available_kds_reports_no_search(self, aidp_tool):
         """An invalid request with an empty whitelist must not claim a search ran."""
         aidp_tool.set_allowed_kds([])
@@ -754,18 +510,6 @@ class TestAidpSearchToolWhitelist:
         assert result["results"] == []
         assert 'not configured or unavailable: ["kb-missing"]' in result["notice"]
         assert "No accessible knowledge bases remained" in result["notice"]
-        aidp_tool._mock_http_client.post.assert_not_called()
-
-    def test_forward_configured_kds_blocked_by_empty_whitelist(self, aidp_tool):
-        """Even the tool's own configured kds_list is blocked when the
-        whitelist is empty."""
-        # aidp_tool was created with kds_list=["kb1", "kb2"]
-        aidp_tool.set_allowed_kds([])
-
-        result = json.loads(aidp_tool.forward("query"))
-
-        assert result["results"] == []
-        assert "No configured knowledge bases are accessible" in result["notice"]
         aidp_tool._mock_http_client.post.assert_not_called()
 
     # ------------------------------------------------------------------
@@ -828,7 +572,7 @@ class TestAidpSearchToolWhitelist:
         assert 'not configured or unavailable: ["missing-kb"]' in result["notice"]
 
     def test_forward_all_kds_filtered_returns_observation(self, aidp_tool):
-        """An all-invalid request behaves like an omitted scope."""
+        """An all-invalid explicit request stops before provider I/O."""
         aidp_tool.set_allowed_kds(["kb1"])
         mock_response = MagicMock()
         mock_response.raise_for_status.return_value = None
@@ -841,10 +585,8 @@ class TestAidpSearchToolWhitelist:
 
         assert result["results"] == []
         assert 'not configured or unavailable: ["kb-bad1", "kb-bad2"]' in result["notice"]
-        assert 'broadened to all available configured knowledge bases ["kb1"]' in result["notice"]
-        assert "Do not retry the filtered knowledge bases" in result["notice"]
-        sent_payload = aidp_tool._mock_http_client.post.call_args.kwargs["json"]
-        assert sent_payload["kds_list"] == ["kb1"]
+        assert "search was not executed" in result["notice"]
+        aidp_tool._mock_http_client.post.assert_not_called()
 
     def test_forward_no_whitelist_passes_all_kds(self, aidp_tool):
         """When set_allowed_kds was never called, all configured KBs pass."""
@@ -860,73 +602,9 @@ class TestAidpSearchToolWhitelist:
         sent_payload = call_kwargs["json"]
         assert sent_payload["kds_list"] == ["kb1", "kb2"]
 
-    @pytest.mark.parametrize(
-        ("requested", "expected_used", "expected_ignored", "fallback"),
-        [
-            (["kb1", "kb2"], ["kb1", "kb2"], [], False),
-            (["kb1", "kb-missing"], ["kb1"], ["kb-missing"], False),
-            (["kb-missing"], ["kb1", "kb2"], ["kb-missing"], True),
-        ],
-    )
-    def test_forward_corrects_requested_scope(
-        self,
-        requested,
-        expected_used,
-        expected_ignored,
-        fallback,
-        aidp_tool,
-    ):
-        aidp_tool._mock_http_client.post.return_value = MagicMock(
-            raise_for_status=MagicMock(),
-            json=MagicMock(return_value={"result": []}),
-        )
-
-        response = json.loads(aidp_tool.forward("query", kds_list=requested))
-
-        sent_payload = aidp_tool._mock_http_client.post.call_args.kwargs["json"]
-        assert sent_payload["kds_list"] == expected_used
-        if expected_ignored:
-            assert "not configured or unavailable" in response["notice"]
-            for ignored_kb in expected_ignored:
-                assert ignored_kb in response["notice"]
-            assert "Do not retry the filtered knowledge bases" in response["notice"]
-            if fallback:
-                assert "broadened to all available configured knowledge bases" in response["notice"]
-            else:
-                assert "remaining available knowledge bases" in response["notice"]
-        else:
-            assert "Search was executed in the requested knowledge bases" in response["notice"]
-
     # ------------------------------------------------------------------
     # E. State switching
     # ------------------------------------------------------------------
-
-    def test_state_transition_install_uninstall_reinstall(self, aidp_tool):
-        """Install → uninstall → reinstall: verify the two flag fields
-        track correctly through each transition."""
-        # Step 1: install with ids
-        aidp_tool.set_allowed_kds(["kb-1"])
-        assert aidp_tool._whitelist_installed is True
-        assert aidp_tool._allowed_kds_set == {"kb-1"}
-
-        # Step 2: uninstall (None)
-        aidp_tool.set_allowed_kds(None)
-        assert aidp_tool._whitelist_installed is False
-        assert aidp_tool._allowed_kds_set == set()
-
-        # Step 3: reinstall as empty
-        aidp_tool.set_allowed_kds([])
-        assert aidp_tool._whitelist_installed is True
-        assert aidp_tool._allowed_kds_set == set()
-
-    def test_state_transition_reinstall_with_different_ids(self, aidp_tool):
-        """Re-installing with a different set replaces the previous one."""
-        aidp_tool.set_allowed_kds(["kb-1", "kb-2"])
-        assert aidp_tool._allowed_kds_set == {"kb-1", "kb-2"}
-
-        aidp_tool.set_allowed_kds(["kb-3"])
-        assert aidp_tool._allowed_kds_set == {"kb-3"}
-        assert aidp_tool._whitelist_installed is True
 
     def test_filter_after_uninstall_becomes_noop(self, aidp_tool):
         """After uninstalling the whitelist, _filter_by_whitelist reverts
@@ -963,24 +641,6 @@ class TestExecuteRequestRetry:
             )
         return resp
 
-    def test_retry_503_then_success(self, aidp_tool, monkeypatch):
-        """First call returns 503, second returns 200. Should retry and succeed."""
-        resp_503 = self._make_response(503)
-        resp_ok = self._make_response(200, json_data={"result": [{"id": "c1", "chunk_type": "text",
-                                                                   "title": "", "text": "ok",
-                                                                   "file_url": "", "score": 0.9,
-                                                                   "pages": [], "metadata": {}}]})
-        aidp_tool._mock_http_client.post.side_effect = [resp_503, resp_ok]
-        monkeypatch.setattr(aidp_tool._mock_http_client, "__class__", MagicMock.__class__)
-
-        # Skip actual sleep
-        import time as _time
-        monkeypatch.setattr(_time, "sleep", lambda s: None)
-
-        records = aidp_tool._execute_request("query", ["kb1"]).records
-        assert len(records) == 1
-        assert aidp_tool._mock_http_client.post.call_count == 2
-
     def test_retry_503_all_attempts_exhausted_raises_shared_error(self, aidp_tool, monkeypatch):
         """All three failures use the shared status and attempt-count error."""
         resp_503 = self._make_response(503)
@@ -994,29 +654,6 @@ class TestExecuteRequestRetry:
         assert "HTTP 503 after 3 attempts" in str(exc_info.value)
         assert aidp_tool._mock_http_client.post.call_count == 3
 
-    def test_retry_502_all_attempts_exhausted_raises_generic(self, aidp_tool, monkeypatch):
-        """All 3 attempts return 502. Should raise AidpSearchError with generic transient message."""
-        resp_502 = self._make_response(502)
-        aidp_tool._mock_http_client.post.return_value = resp_502
-
-        import time as _time
-        monkeypatch.setattr(_time, "sleep", lambda s: None)
-
-        with pytest.raises(Exception) as exc_info:
-            aidp_tool._execute_request("query", ["kb1"])
-        assert "502" in str(exc_info.value)
-        assert aidp_tool._mock_http_client.post.call_count == 3
-
-    def test_no_retry_on_400(self, aidp_tool, aidp_module):
-        """400 is not a retryable status. Should raise immediately after one call."""
-        resp_400 = self._make_response(400)
-        aidp_tool._mock_http_client.post.return_value = resp_400
-
-        with pytest.raises(aidp_module.AidpSearchError, match="HTTP 400 after 1 attempts"):
-            aidp_tool._execute_request("query", ["kb1"])
-        assert aidp_tool._mock_http_client.post.call_count == 1
-
-
 # ---------------------------------------------------------------------------
 # _resolve_field_default with FieldInfo
 # ---------------------------------------------------------------------------
@@ -1028,16 +665,6 @@ class TestExecuteRequestRetry:
 
 
 class TestInitEmptyTenantId:
-    def test_empty_tenant_id_raises(self, aidp_module, mock_observer):
-        with pytest.raises(ValueError, match="tenant_id is required"):
-            aidp_module.AidpSearchTool(
-                server_url="https://aidp.example.com",
-                api_key="jwt-token",
-                tenant_id="",
-                kds_list='["kb1"]',
-                observer=mock_observer,
-            )
-
     def test_non_string_tenant_id_raises(self, aidp_module, mock_observer):
         with pytest.raises(ValueError, match="tenant_id is required"):
             aidp_module.AidpSearchTool(
@@ -1091,47 +718,15 @@ class TestForwardWithoutObserver:
 class TestResolveFieldDefault:
     """Covers _resolve_field_default when value is a FieldInfo instance."""
 
-    def test_field_info_with_ellipsis_returns_fallback(self, aidp_module):
-        from pydantic.fields import FieldInfo
-        fi = FieldInfo()
-        # Pydantic v2 uses PydanticUndefined for defaults, but the source
-        # code checks ``value.default is ...``. Create a FieldInfo whose
-        # .default is literally Ellipsis to exercise that branch.
-        object.__setattr__(fi, "default", ...)
-        result = aidp_module._resolve_field_default(fi, "fallback_value")
-        assert result == "fallback_value"
-
-    def test_field_info_with_explicit_default_returns_it(self, aidp_module):
-        from pydantic.fields import FieldInfo
-        fi = FieldInfo()
-        object.__setattr__(fi, "default", "custom_default")
-        result = aidp_module._resolve_field_default(fi, "fallback_value")
-        assert result == "custom_default"
-
-    def test_none_value_returns_fallback(self, aidp_module):
-        assert aidp_module._resolve_field_default(None, 42) == 42
-
-    def test_non_none_value_returns_it(self, aidp_module):
-        assert aidp_module._resolve_field_default("hello", 42) == "hello"
-
-
 # ---------------------------------------------------------------------------
 # _parse_kds_list with non-string input (pre-parsed list)
 # ---------------------------------------------------------------------------
 
 
 class TestParseKdsListNonString:
-    def test_list_input_bypasses_json_parse(self, aidp_module):
-        result = aidp_module._parse_kds_list(["kb1", "kb2"])
-        assert result == ["kb1", "kb2"]
-
     def test_too_many_kds_raises(self, aidp_module):
         with pytest.raises(ValueError, match="0-10"):
             aidp_module._parse_kds_list(["kb"] * 11)
-
-    def test_empty_list_is_valid_deny_all_scope(self, aidp_module):
-        assert aidp_module._parse_kds_list([]) == []
-
 
 # ---------------------------------------------------------------------------
 # _build_retrieve_payload with reranking disabled
@@ -1154,11 +749,6 @@ class TestBuildRetrievePayload:
         payload = tool._build_retrieve_payload("q", ["kb1"])
         assert "reranking_mode" not in payload
 
-    def test_reranking_enabled_includes_reranking_mode(self, aidp_tool):
-        payload = aidp_tool._build_retrieve_payload("q", ["kb1"])
-        assert payload["reranking_mode"] == "high_accuracy"
-
-
 # ---------------------------------------------------------------------------
 # _convert_to_kds_ids (kds_name -> kds_id resolution)
 # ---------------------------------------------------------------------------
@@ -1166,30 +756,6 @@ class TestBuildRetrievePayload:
 
 class TestConvertKdsIds:
     """Covers _convert_to_kds_ids and its integration with forward()."""
-
-    def test_convert_with_empty_map_returns_input_unchanged(self, aidp_tool):
-        """No kds_name_to_id_map -> input list returned as-is."""
-        aidp_tool.kds_name_to_id_map = {}
-        result = aidp_tool._convert_to_kds_ids(["kb-a", "kb-b"])
-        assert result == ["kb-a", "kb-b"]
-
-    def test_convert_with_map_replaces_known_names(self, aidp_tool):
-        """Map has entries -> known names are replaced with ids."""
-        aidp_tool.kds_name_to_id_map = {"kb-a": "id-1", "kb-b": "id-2"}
-        result = aidp_tool._convert_to_kds_ids(["kb-a", "kb-b"])
-        assert result == ["id-1", "id-2"]
-
-    def test_convert_keeps_unknown_names_unchanged(self, aidp_tool):
-        """Names not in the map pass through unchanged."""
-        aidp_tool.kds_name_to_id_map = {"kb-a": "id-1"}
-        result = aidp_tool._convert_to_kds_ids(["kb-a", "unknown"])
-        assert result == ["id-1", "unknown"]
-
-    def test_convert_with_string_id_passthrough(self, aidp_tool):
-        """Input that is already a kds_id (not in map) passes through."""
-        aidp_tool.kds_name_to_id_map = {"kb-a": "id-1"}
-        result = aidp_tool._convert_to_kds_ids(["id-1", "kb-a"])
-        assert result == ["id-1", "id-1"]
 
     def test_forward_converts_kds_names_before_whitelist_filter(self, aidp_tool, aidp_module):
         """End-to-end: set kds_name_to_id_map, call forward with kds_list

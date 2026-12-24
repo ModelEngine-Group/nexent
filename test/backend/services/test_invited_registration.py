@@ -8,7 +8,7 @@ import pytest
 
 from contracts.errors.exceptions import IncorrectInviteCodeException
 from management.db.models import TenantInvitationCode
-from management.services.permission.identity import registration
+from management.services.identity import registration
 
 
 @pytest.fixture
@@ -44,6 +44,19 @@ def transaction(mocker):
     mocker.patch.object(registration, "insert_user_tenant", return_value={"tenant_id": "a", "roles": ["DEV", "OPS"]})
     mocker.patch.object(registration, "add_user_to_group")
     return invite, session, events
+
+
+def test_deleted_invitation_role_does_not_consume_invitation(transaction):
+    invite, session, events = transaction
+    invite.roles = ["USER", "R10001"]
+    session.scalar.return_value = 0
+    session.scalars.return_value = []
+    with pytest.raises(IncorrectInviteCodeException, match="role is no longer available"):
+        registration.register_invited_account("new@example.test", "encoded", "SHARED")
+    registration.create_account.assert_not_called()
+    session.add.assert_not_called()
+    assert events == ["begin", "rollback"]
+    assert invite.status == "IN_USE"
 
 
 def test_registering_final_member_marks_invitation_exhausted(transaction):

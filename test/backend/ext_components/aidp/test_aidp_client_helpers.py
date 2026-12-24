@@ -42,18 +42,53 @@ def test_upstream_error_and_code_extraction(client):
         400,
         json_body={"error": {"code": 1056, "message": " missing "}},
     )
-    assert module._extract_upstream_error(response) == "missing"
-    assert module._extract_upstream_code(response) == 1056
-    assert module._extract_upstream_error(_response(500, content=b"plain", headers={"content-type": "text/plain"})) == "plain"
-    assert module._extract_upstream_code(_response(500, content=b"not json")) is None
+    assert module._response_error(response).reason == "missing"
+    assert module._response_error(response).code == 1056
+    assert module._response_error(_response(500, content=b"plain", headers={"content-type": "text/plain"})).reason == "plain"
+    assert module._response_error(_response(500, content=b"not json")).code is None
+
+
+@pytest.mark.parametrize("payload", [
+    {"code": 1774, "message": "Task 42 is running"},
+    {"error": {"code": 1774, "message": "Task 42 is running"}},
+    {"error_code": 1774, "error_msg": "Task 42 is running"},
+])
+def test_business_error_preserves_code_and_message(client, payload):
+    module, _ = client
+    fields = module._response_error(_response(409, json_body=payload))
+    assert fields.code == 1774
+    assert fields.reason == "Task 42 is running"
+
+
+def test_business_error_preserves_parameter_names(client):
+    module, _ = client
+    message = "Invalid max_token: expected an integer"
+    response = _response(400, json_body={"code": 1002, "message": message})
+    assert module._response_error(response).reason == message
+
+
+def test_validation_errors_keep_only_nonempty_messages_and_paths(client):
+    module, _ = client
+    detail = [
+        None,
+        {"msg": {"info": "not a message"}},
+        {"msg": "  ", "input": "ignored"},
+        {"loc": ["body", "properties", 0, "value"], "msg": " Too long ", "input": "private"},
+        {"msg": "Missing name", "ctx": {"extra": "private"}},
+    ]
+    error = module._response_error(_response(422, json_body={"detail": detail}))
+    assert error.reason == "body.properties.0.value: Too long; Missing name"
 
 
 def test_request_json_success_and_empty(client):
     module, http = client
     http.request.return_value = _response(200, json_body={"ok": True})
     assert module._request_aidp_json("http://aidp.example", "key", "GET", "/x", context="op") == {"ok": True}
+    factory = module.http_client_manager.get_sync_client
+    assert factory.call_args.kwargs["timeout"] == 30.0
     http.request.return_value = _response(204)
-    assert module._request_aidp_json("http://aidp.example", "key", "GET", "/x", context="op") == {}
+    assert module._request_aidp_json("http://aidp.example", "key", "GET", "/x", context="op", timeout=75.0) == {}
+    assert factory.call_args.kwargs["timeout"] == 75.0
 
 
 def test_request_json_error_paths(client):
@@ -125,15 +160,27 @@ def test_path_builders_and_folder_level_params(client, monkeypatch):
 @pytest.mark.parametrize("status", [401, 403, 429, 500])
 def test_http_error_mapping(client, status):
     module, _ = client
-    response = _response(status, json_body={"error": {"message": "bad"}})
+    response = _response(status, json_body={"error": {"code": 1002, "message": "Invalid task"}})
     error = httpx.HTTPStatusError("bad", request=response.request, response=response)
-    with pytest.raises(module.AppException):
+    with pytest.raises(module.AppException) as caught:
         module._raise_aidp_http_error(error, "op")
+    assert caught.value.message == "Invalid task"
+    assert caught.value.details["upstream_code"] == 1002
+
+
+def test_http_error_without_body_omits_request_url(client):
+    module, _ = client
+    response = _response(500, content=b"")
+    with pytest.raises(module.AppException) as caught:
+        module._raise_aidp_http_error(
+            httpx.HTTPStatusError(str(response.request.url), request=response.request, response=response), "op"
+        )
+    assert caught.value.message == "AIDP API HTTP error 500"
 
 
 def test_remaining_path_and_extraction_branches(client):
     module, _ = client
-    assert module._extract_upstream_code(_response(200, json_body=["bad"])) is None
+    assert module._response_error(_response(200, json_body=["bad"])).code is None
     assert module._get_folders_path("kb", "t1").endswith("/Tenants/t1/KnowledgeBases/kb/Folders")
     assert module._get_view_image_path("kb", "f", "t1").endswith("/ViewImage/f")
     assert module._join_folder_path("/a/", "b") == "/a/b"

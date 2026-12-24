@@ -5,10 +5,10 @@
 import pytest
 from smolagents.memory import AgentMemory
 
-from contracts.agentos import PreparedSkillCreatorRun
-from infrastructure.agentos_identity import ServicePrincipal
+from agentos.protocol import PreparedSkillCreatorRun
+from agentos.identity import ServicePrincipal
 from nexent.core.agents.contracts.config import ModelConfig
-from runtime.agentos import prepared_skill_creator as runtime
+from runtime.agentos.prepared import skill_creator as runtime
 from nexent.core.agents.context import ContextManager, ContextManagerConfig
 from nexent.core.agents.orchestration.entry import _get_authorized_history
 

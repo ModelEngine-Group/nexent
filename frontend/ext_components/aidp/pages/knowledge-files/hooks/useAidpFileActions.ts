@@ -13,6 +13,7 @@ import {
   isAidpNameConflictError,
 } from "@/ext_components/aidp/shared/utils/aidpErrorUtils";
 import { getAidpDownloadFilename } from "@/ext_components/aidp/shared/utils/aidpDownloadFilename";
+import { useUploadCenter } from "@/hooks/upload/useUploadCenter";
 import { ApiError } from "@/services/api";
 import log from "@/lib/logger";
 import type { AidpFolderNodeTarget } from "@/ext_components/aidp/pages/knowledge-files/components/AidpFolderTree";
@@ -40,6 +41,7 @@ export const useAidpFileActions = (
   knowledgeBase: AidpKnowledgeFilesPanelProps["knowledgeBase"],
   canEdit: boolean
 ) => {
+  const { store: uploadStore } = useUploadCenter();
   const {
     t,
     i18n,
@@ -47,32 +49,11 @@ export const useAidpFileActions = (
     modal,
     currentPath,
     setCurrentPath,
-    globalKeywordInput,
-    setGlobalKeywordInput,
-    globalKeyword,
-    setGlobalKeyword,
-    folderKeywordInput,
-    setFolderKeywordInput,
-    folderKeyword,
-    setFolderKeyword,
-    folderSearchOpen,
-    setFolderSearchOpen,
-    pageParams,
-    setPageParams,
-    searchPageParams,
-    setSearchPageParams,
-    selectedFileKeys,
+    setActivePage,
     setSelectedFileKeys,
-    columnWidths,
-    setColumnWidths,
-    treeReloadToken,
-    importState,
-    setImportState,
     folderNameDialog,
     setFolderNameDialog,
-    folderNameSaving,
     setFolderNameSaving,
-    folderNameError,
     setFolderNameError,
     folderMoveTarget,
     setFolderMoveTarget,
@@ -80,52 +61,22 @@ export const useAidpFileActions = (
     setFileMoveRequest,
     fileRenameTarget,
     setFileRenameTarget,
-    fileRenameSaving,
     setFileRenameSaving,
-    retryingFileUuid,
-    setRetryingFileUuid,
-    deleteConfirmOpen,
     setDeleteConfirmOpen,
-    metadataFile,
-    setMetadataFile,
-    metadataSubmitting,
-    setMetadataSubmitting,
-    bindingQuery,
-    odId,
-    metadataSchemaQuery,
-    metadataFields,
-    moveFailures,
     setMoveFailures,
-    deleteFailures,
     setDeleteFailures,
     movingFileUuids,
     setMovingFileUuids,
     dragOverFolderKey,
     setDragOverFolderKey,
-    breadcrumbDropPath,
     setBreadcrumbDropPath,
-    dialogOpen,
-    treeQuery,
-    folders,
-    files,
-    fileTotal,
-    loading,
-    fileError,
-    globalSearchActive,
-    searchQuery,
-    searchFiles,
+    flatListActive,
     displayedFiles,
-    displayedTotal,
-    displayedLoading,
-    displayedError,
     refreshAll,
     openFolder,
-    openImport,
-    rows,
     selectedFileUuids,
     fileNameByUuid,
     permissionsForFile,
-    selectedFileItems,
     selectedDeletableUuids,
     selectedMovableUuids,
   } = state;
@@ -157,20 +108,12 @@ export const useAidpFileActions = (
   const deleteFolderMutation = useMutation({
     mutationFn: (folderPath: string) =>
       aidpKnowledgeService.deleteFolder(knowledgeBase.kds_id, folderPath),
+    onSuccess: (_, path) =>
+      uploadStore.updateDirectory(knowledgeBase.kds_id, path),
   });
   const createFolderMutation = useMutation({
-    mutationFn: ({
-      parentPath,
-      name,
-    }: {
-      parentPath: string;
-      name: string;
-    }) =>
-      aidpKnowledgeService.createFolder(
-        knowledgeBase.kds_id,
-        parentPath,
-        name
-      ),
+    mutationFn: ({ parentPath, name }: { parentPath: string; name: string }) =>
+      aidpKnowledgeService.createFolder(knowledgeBase.kds_id, parentPath, name),
   });
   const renameFolderMutation = useMutation({
     mutationFn: ({
@@ -187,6 +130,12 @@ export const useAidpFileActions = (
         parentPath,
         name,
         newName
+      ),
+    onSuccess: (result, { parentPath, name, newName }) =>
+      uploadStore.updateDirectory(
+        knowledgeBase.kds_id,
+        joinFolderPath(parentPath, name),
+        result.folder_path || joinFolderPath(parentPath, newName)
       ),
   });
   const moveFolderMutation = useMutation({
@@ -208,20 +157,22 @@ export const useAidpFileActions = (
         targetFolder,
         mergeOnConflict
       ),
+    onSuccess: (result, { parentPath, name, targetFolder }) =>
+      uploadStore.updateDirectory(
+        knowledgeBase.kds_id,
+        joinFolderPath(parentPath, name),
+        result.folder_path || joinFolderPath(targetFolder, name)
+      ),
   });
   const renameFileMutation = useMutation({
     mutationFn: ({ fileUuid, name }: { fileUuid: string; name: string }) =>
-      aidpKnowledgeService.renameFile(
-        knowledgeBase.kds_id,
-        fileUuid,
-        name
-      ),
+      aidpKnowledgeService.renameFile(knowledgeBase.kds_id, fileUuid, name),
   });
 
   const performFileMove = useCallback(
     async (fileUuids: string[], targetFolder: string) => {
       if (fileUuids.length === 0) return;
-      if (!globalSearchActive && targetFolder === currentPath) {
+      if (!flatListActive && targetFolder === currentPath) {
         message.info(t("aidpKnowledge.fileMoveSameFolder"));
         return;
       }
@@ -306,7 +257,7 @@ export const useAidpFileActions = (
     [
       currentPath,
       fileNameByUuid,
-      globalSearchActive,
+      flatListActive,
       i18n.language,
       knowledgeBase.kds_id,
       message,
@@ -477,17 +428,11 @@ export const useAidpFileActions = (
   const stepBackIfPageEmptied = useCallback(
     (deletedCount: number) => {
       if (deletedCount <= 0 || deletedCount < displayedFiles.length) return;
-      if (globalSearchActive) {
-        setSearchPageParams((current) =>
-          current.page > 1 ? { ...current, page: current.page - 1 } : current
-        );
-      } else {
-        setPageParams((current) =>
-          current.page > 1 ? { ...current, page: current.page - 1 } : current
-        );
-      }
+      setActivePage((current) =>
+        current.page > 1 ? { ...current, page: current.page - 1 } : current
+      );
     },
-    [displayedFiles.length, globalSearchActive]
+    [displayedFiles.length, setActivePage]
   );
 
   const handleDeleteFile = useCallback(
@@ -936,7 +881,6 @@ export const useAidpFileActions = (
     },
     [fileRenameTarget, knowledgeBase.kds_id, message, refreshAll, t]
   );
-
 
   return {
     performFileMove,

@@ -7,6 +7,7 @@ import logging
 from datetime import datetime, timedelta, timezone
 from typing import Any, Protocol
 
+from infrastructure.system_configuration.runtime import get_config_snapshot
 from management.db.tag import projection as document_tag_projection_db
 from management.db.tag.repository import TagManagementDB
 from management.services.tag.resources import (
@@ -93,7 +94,7 @@ class LocalElasticsearchDocumentProjectionProvider:
         )
 
     def clear(self, resource_id: str) -> None:
-        self._core().delete_documents(PROJECTION_INDEX_NAME, resource_id)
+        self._core().delete_documents(PROJECTION_INDEX_NAME, resource_id, ignore_missing_index=True)
 
 
 class AidpDocumentProjectionProvider:
@@ -379,6 +380,11 @@ def retry_pending_document_projections(
     vdb_core: Any = None,
 ) -> dict[str, Any]:
     outcomes: dict[str, Any] = {"attempted": 0, "synced": 0, "failed": 0, "unsupported": 0}
+    enabled = bool(
+        get_config_snapshot().get("TAG_DOCUMENT_PROJECTION_ENABLED")
+    )
+    if not enabled:
+        return outcomes
     for state in document_tag_projection_db.list_due_projection_states(
         tenant_id=tenant_id, limit=limit
     ):
@@ -390,6 +396,7 @@ def retry_pending_document_projections(
                 state["provider_document_id"],
                 "projection:retry",
                 vdb_core=vdb_core,
+                enabled=enabled,
             )
         except Exception as error:  # noqa: BLE001 - retry loop must never halt the batch
             logger.error("Projection retry failed unexpectedly: %s", error)
@@ -398,26 +405,3 @@ def retry_pending_document_projections(
         status = result.get("status", STATUS_FAILED)
         outcomes[status] = outcomes.get(status, 0) + 1
     return outcomes
-
-
-def filter_document_ids_by_predicates(
-    tenant_id: str,
-    provider: str,
-    knowledge_base_id: str,
-    predicates: list[dict[str, Any]],
-) -> list[str]:
-    normalized = (provider or "").strip().lower()
-    merged: dict[int, set[int]] = {}
-    for predicate in predicates:
-        definition_id = int(predicate["definition_id"])
-        merged.setdefault(definition_id, set()).update(
-            int(value_id) for value_id in predicate.get("value_ids", [])
-        )
-    effective = [
-        {"definition_id": definition_id, "value_ids": sorted(values)}
-        for definition_id, values in merged.items()
-        if values
-    ]
-    return document_tag_projection_db.filter_document_ids_by_predicates(
-        tenant_id, normalized, knowledge_base_id, effective
-    )

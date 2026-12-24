@@ -20,13 +20,22 @@ from nexent.core.agent_names import validate_agent_name
 from management.services.agent.preparation.tools import create_tool_config_list
 from contracts.constants.constants import LANGUAGE, MODEL_CONFIG_MAPPING
 from contracts.errors.exceptions import ForbiddenError, SkillDuplicateError
-from contracts.agent import ExportAndImportAgentInfo, ExportAndImportDataFormat, MCPInfo
-from contracts.skill import SkillInstanceInfoRequest, SkillResolution, SkillZipEntry
-from contracts.tool import ToolInstanceInfoRequest
+from contracts.agent.requests import ExportAndImportAgentInfo, ExportAndImportDataFormat, MCPInfo
+from contracts.agent.skill import SkillInstanceInfoRequest, SkillResolution, SkillZipEntry
+from contracts.agent.tool import ToolInstanceInfoRequest
 from management.db.skill import repository as skill_db
-from management.db.agent.repository import create_agent, insert_related_agent, is_system_agent, query_all_agent_info_by_tenant_id, query_sub_agent_relations, query_sub_agents_id_list, resolve_sub_agent_version_no, search_agent_info_by_agent_id
+from management.db.agent.repository import (
+    create_agent,
+    insert_related_agent,
+    is_system_agent,
+    query_all_agent_info_by_tenant_id,
+    query_sub_agent_relations,
+    query_sub_agents_id_list,
+    resolve_sub_agent_version_no,
+)
+from infrastructure.rdb.agent_snapshot_records import search_agent_info_by_agent_id
 from management.db.identity.group import query_group_ids_by_user
-from management.db.model.repository import get_model_by_model_id, get_model_id_by_display_name
+from infrastructure.rdb.model_records import get_model_by_model_id, get_model_id_by_display_name
 from management.db.mcp.remote import get_mcp_server_by_name_and_tenant
 from management.db.tool.repository import create_or_update_tool_by_tool_info, query_all_tools
 from management.services.agent.naming import (
@@ -35,10 +44,10 @@ from management.services.agent.naming import (
 )
 from management.services.skill.service import SkillService
 from management.services.agent.versions import publish_version_impl
-from contracts.authentication import AuthenticatedIdentity
+from contracts.access.authentication import AuthenticatedIdentity
 from management.services.configuration.tenant.settings import tenant_config_manager
 from management.services.skill.naming import build_skill_import_conflicts
-from management.utils.serialization import convert_list_to_string
+from infrastructure.rdb.serialization import convert_list_to_string
 
 logger = logging.getLogger(__name__)
 
@@ -389,6 +398,11 @@ async def export_agent_by_agent_id(
                     skill_names.append(name)
     except Exception as e:
         logger.warning(f"Failed to collect skill instances for agent {agent_id}: {e}")
+
+    if any(tool.source == "local" for tool in tool_list):
+        from management.services.skill.shared_tool import redact_exported_tools
+
+        redact_exported_tools(tenant_id, tool_list)
 
     # Check if any tool is KnowledgeBaseSearchTool and set its metadata to empty dict
     for tool in tool_list:

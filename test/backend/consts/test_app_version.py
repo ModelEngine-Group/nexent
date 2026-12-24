@@ -26,7 +26,7 @@ from pathlib import Path
 
 import pytest
 
-from contracts.configuration import _collect_version_candidates, _read_version_from, _resolve_app_version
+from contracts.system.configuration import _collect_version_candidates, _read_version_from, _resolve_app_version
 
 
 def _str_path(p):
@@ -156,7 +156,7 @@ class TestResolveAppVersion:
             paths = [_FakePath(contents) for _path, contents in string_contents_pairs]
             installed["paths"] = paths
             monkeypatch.setattr(
-                "contracts.configuration._collect_version_candidates",
+                "contracts.system.configuration._collect_version_candidates",
                 lambda version_file=None: paths,
             )
             return paths
@@ -231,7 +231,7 @@ class TestResolveAppVersion:
             return [local_path]
 
         monkeypatch.setattr(
-            "contracts.configuration._collect_version_candidates", _candidate
+            "contracts.system.configuration._collect_version_candidates", _candidate
         )
         monkeypatch.delenv("APP_VERSION_FILE", raising=False)
 

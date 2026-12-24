@@ -1,5 +1,7 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
+import asyncio
+import json
 from datetime import datetime, timezone
 from threading import Event
 from types import SimpleNamespace
@@ -7,16 +9,45 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from fastapi import HTTPException
-from redis.exceptions import ConnectionError
+from redis.exceptions import ConnectionError, ResponseError, TimeoutError as RedisTimeoutError
 from sqlalchemy.exc import SQLAlchemyError
 
-from contracts.agentos import AgentResume, AgentRunLookup, AgentRunReference, AgentStop, CompatibilityStop
-from infrastructure.agentos_identity import ServicePrincipal
+from agentos.protocol import AgentResume, AgentRunLookup, AgentRunReference, AgentStop, CompatibilityStop
+from agentos.identity import ServicePrincipal
+from infrastructure.redis import agent_events
 from infrastructure.redis.agent_events import RunJournal
-from runtime.agentos import resume
+from runtime.agentos.lifecycle import commands as resume
 
 RUN_ID = "a" * 32
 ACTOR = ServicePrincipal("actor", "tenant")
+
+
+@pytest.mark.asyncio
+async def test_async_journal_reads_can_exceed_previous_cap_and_close_cleanly(mocker):
+    blocked = asyncio.Event()
+    async def blocked_read(*_args, **_kwargs):
+        await blocked.wait()
+    client = AsyncMock()
+    client.xread.side_effect = blocked_read
+    client_factory = mocker.patch.object(agent_events.Redis, "from_url", return_value=client)
+    follower = agent_events.JournalFollower()
+    tasks = [asyncio.create_task(follower.wait("stream", "1-0")) for _ in range(201)]
+    try:
+        await asyncio.sleep(0)
+        assert client.xread.await_count == len(tasks)
+        assert "max_connections" not in client_factory.call_args.kwargs
+        tasks[0].cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await tasks[0]
+        client.xread.side_effect = None
+        client.xread.return_value = [("stream", [("2-0", {"kind": "terminal"})])]
+        assert await follower.wait("stream", "1-0") == [("2-0", {"kind": "terminal"})]
+    finally:
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+        await follower.close()
+    client.aclose.assert_awaited_once()
 
 
 @pytest.mark.asyncio
@@ -25,11 +56,11 @@ async def test_legacy_resume_has_a_signed_lifecycle_route_without_startup(mocker
     from fastapi import FastAPI
     from starlette.responses import JSONResponse
 
-    from contracts.agentos import AgentLegacyResume, AgentOperation
+    from agentos.protocol import AgentLegacyResume, AgentOperation
     from contracts.constants import environment
     from contracts.errors.exceptions import ForbiddenError
-    from management.clients.agentos import AgentOSClient
-    from runtime.agentos import legacy_resume
+    from web.agentos_client import AgentOSClient
+    from runtime.agentos.conversation import legacy_replay as legacy_resume
     from runtime.agentos.middleware import AgentOSMiddleware
 
     async def replay(conversation_id, actor, *, workbench):
@@ -64,10 +95,10 @@ async def test_signed_inspect_supports_owned_terminal_message_reference(mocker):
     import httpx
     from fastapi import FastAPI
 
-    from contracts.agentos import AgentMessageRunLookup, AgentOperation
+    from agentos.protocol import AgentMessageRunLookup, AgentOperation
     from contracts.constants import environment
-    from contracts.errors.exceptions import RuntimeUpstreamError
-    from management.clients.agentos import AgentOSClient
+    from agentos.errors import RuntimeUpstreamError
+    from web.agentos_client import AgentOSClient
     from runtime.agentos.middleware import AgentOSMiddleware
 
     def read(conversation_id, assistant_message_id, user_id, tenant_id):
@@ -109,11 +140,11 @@ async def test_scheduler_reads_recovery_cutoff_through_the_signed_route(mocker):
     import httpx
     from fastapi import FastAPI
 
-    from contracts.agentos import AgentOperation
+    from agentos.protocol import AgentOperation
     from contracts.constants import environment
-    from contracts.errors.exceptions import RuntimeUpstreamError
-    from infrastructure.agentos_identity import sign_call
-    from management.clients.agentos import AgentOSClient
+    from agentos.errors import RuntimeUpstreamError
+    from permission.identity.agentos import sign_call
+    from web.agentos_client import AgentOSClient
     from runtime.agentos.middleware import AgentOSMiddleware
 
     mocker.patch.object(environment, "JWT_SECRET", "synthetic-recovery-status-key")
@@ -148,11 +179,11 @@ async def test_standard_stop_dispatches_signed_debug_id_without_conversation_sco
     import httpx
     from fastapi import FastAPI
 
-    from contracts.agentos import AgentOperation
+    from agentos.protocol import AgentOperation
     from contracts.constants import environment
-    from infrastructure.agentos_identity import sign_call
-    from management.clients.agentos import AgentOSClient
-    from runtime.agentos import debug
+    from permission.identity.agentos import sign_call
+    from web.agentos_client import AgentOSClient
+    from runtime.agentos.debug import ownership as debug
     from runtime.agentos.middleware import AgentOSMiddleware
 
     mocker.patch.object(environment, "JWT_SECRET", "synthetic-debug-stop-key")
@@ -185,13 +216,14 @@ async def test_standard_stop_dispatches_signed_debug_id_without_conversation_sco
 @pytest.fixture
 def journal(mocker):
     async def control_io(_task, function, *args, **kwargs):
+        assert _task in {"agentos-run-ownership", "agentos-read-execution", "agentos-active-execution"}
         return function(*args, **kwargs)
 
     mocker.patch.object(resume, "_control_io", side_effect=control_io)
     mocker.patch.object(resume, "conversation_belongs_to", return_value=True)
     mocker.patch.object(resume, "read_execution", return_value=None)
     mocker.patch.object(resume, "runtime_state_service", MagicMock(enabled=True))
-    return mocker.patch.object(resume, "RunJournal").return_value
+    return mocker.patch.object(resume, "AsyncRunJournal", autospec=True).return_value
 
 
 @pytest.mark.parametrize("error,status,code", [
@@ -262,7 +294,7 @@ async def test_replay_rejects_missing_or_discontinuous_snapshot_before_streaming
 @pytest.mark.parametrize("follow,code", [
     (None, "AGENTOS_CURSOR_UNAVAILABLE"),
     ([("2-0", {"kind": "chunk", "data": "data: skipped\n\n"})], "AGENTOS_CURSOR_UNAVAILABLE"),
-    (ConnectionError("unavailable"), "AGENTOS_EVENT_STORE_UNAVAILABLE"),
+    (ResponseError("unavailable"), "AGENTOS_EVENT_STORE_UNAVAILABLE"),
 ])
 async def test_resume_reports_errors_after_an_idle_poll_as_sse(journal, follow, code):
     start = ("0-1", {"kind": "start"})
@@ -274,7 +306,44 @@ async def test_resume_reports_errors_after_an_idle_poll_as_sse(journal, follow, 
     assert [chunk async for chunk in response.body_iterator] == [
         f'event: agentos_error\ndata: {{"code": "{code}"}}\n\n',
     ]
-    assert [call.args for call in journal.wait.call_args_list] == [("0-1",), ("0-1",)]
+    assert [call.args for call in journal.wait.await_args_list] == [("0-1",), ("0-1",)]
+    assert all(call.args[0] != "agentos-resume-follow" for call in resume._control_io.await_args_list)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("error", [
+    ConnectionError("Too many connections"), ConnectionError("max number of clients reached"),
+    RedisTimeoutError("private server diagnostics"),
+])
+async def test_redis_async_connection_failure_has_a_retryable_stream_error(journal, error):
+    start = ("0-1", {"kind": "start"})
+    journal.replay.return_value = ([start], [], [start])
+    journal.wait.side_effect = error
+
+    response = await resume.resume_run(AgentResume(conversation_id=42, run_id=RUN_ID), ACTOR)
+    frame, = [chunk async for chunk in response.body_iterator]
+
+    assert frame.startswith("event: agentos_error\ndata: ")
+    payload = json.loads(frame.split("\ndata: ", 1)[1])
+    assert payload["code"] == "AGENTOS_REDIS_ASYNC_CONNECTION_UNAVAILABLE"
+    assert payload["retryable"] is True
+    assert "asynchronous Redis connection" in payload["message"]
+    assert str(error) not in frame
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("old,new", [
+    ("RUNTIME_CAPACITY_FULL", "THREAD_POOL_CAPACITY_FULL"), ("RUNTIME_QUEUE_TIMEOUT", "THREAD_POOL_QUEUE_TIMEOUT"),
+])
+async def test_replay_normalizes_retained_thread_pool_error_codes(journal, old, new):
+    start = ("0-1", {"kind": "start"})
+    terminal = ("1-0", {"kind": "terminal", "status": "failed", "error_code": old})
+    journal.replay.return_value = ([start], [terminal], [terminal])
+
+    response = await resume.resume_run(AgentResume(conversation_id=42, run_id=RUN_ID), ACTOR)
+
+    frame, = [chunk async for chunk in response.body_iterator]
+    assert json.loads(frame.split("\ndata: ", 1)[1])["error_code"] == new
 
 
 async def test_resume_at_terminal_cursor_does_not_keep_following(journal):
@@ -306,20 +375,8 @@ async def test_resume_replays_after_cursor_then_follows(journal):
         f'id: {RUN_ID}:3\nevent: agentos_terminal\ndata: {{"status": "completed"}}\n\n',
     ]
     journal.replay.assert_called_once_with("1-0")
-    assert [call.args for call in journal.wait.call_args_list] == [("2-0",)] * 3
+    assert [call.args for call in journal.wait.await_args_list] == [("2-0",)] * 3
     resume.conversation_belongs_to.assert_called_once_with(42, user_id="actor", tenant_id="tenant")
-
-
-@pytest.mark.asyncio
-async def test_replay_count_excludes_the_terminal_frame(journal):
-    first = ("1-0", {"kind": "chunk", "data": "data: answer\n\n"})
-    terminal = ("2-0", {"kind": "terminal", "status": "completed"})
-    journal.replay.return_value = ([("0-1", {"kind": "start"})], [first, terminal], [terminal])
-
-    result = await resume.resume_run(AgentResume(conversation_id=42, run_id=RUN_ID), ACTOR)
-
-    assert result.headers["X-AgentOS-Replay-Count"] == "1"
-    assert len([part async for part in result.body_iterator]) == 2
 
 
 @pytest.mark.asyncio
@@ -353,7 +410,7 @@ def test_journal_key_binds_all_scope_fields():
 
 @pytest.mark.asyncio
 async def test_legacy_channel_records_complete_sse_frames(mocker):
-    from infrastructure import agent_stream_channels as channels
+    from web.server import stream_channels as channels
 
     async def control_io(_task, function, *args, **_kwargs):
         return function(*args)
@@ -376,7 +433,7 @@ async def test_legacy_channel_records_complete_sse_frames(mocker):
 
 @pytest.mark.asyncio
 async def test_legacy_channel_marks_gap_and_keeps_serving_when_journal_fails(mocker):
-    from infrastructure import agent_stream_channels as channels
+    from web.server import stream_channels as channels
 
     async def control_io(_task, function, *args, **_kwargs):
         return function(*args)
@@ -413,7 +470,7 @@ async def test_run_state_returns_status_and_exact_cursor(journal, request_stop, 
     assert (result.run_id, result.status, result.latest_event_id, result.cancellation_requested) == (
         RUN_ID, status, cursor, requested,
     )
-    resume.RunJournal.assert_called_once_with("tenant", "actor", 42, RUN_ID)
+    resume.AsyncRunJournal.assert_called_once_with("tenant", "actor", 42, RUN_ID)
     journal.run_state.assert_called_once_with(request_stop=request_stop)
 
 
@@ -439,7 +496,7 @@ async def test_stop_denial_has_no_conversation_wide_fallback(journal, owned, ena
 
 @pytest.mark.asyncio
 async def test_durable_status_returns_resolved_versions_without_redis(journal):
-    from contracts.agentos import AgentRunLookup
+    from agentos.protocol import AgentRunLookup
 
     resume.runtime_state_service.enabled = False
     resume.read_execution.return_value = {

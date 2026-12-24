@@ -2,12 +2,17 @@
 
 "use client";
 
+import { useDeployment } from "@/components/providers/deploymentProvider";
 import React, { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useConfirmModal } from "@/ext_components/aidp/shared/hooks/useConfirmModal";
 import { useQuery } from "@tanstack/react-query";
 
 import { App, Form, Modal, Select, Skeleton, Switch, Tooltip } from "antd";
+import {
+  topKRule,
+  validTopK,
+} from "@/ext_components/aidp/shared/utils/aidpKnowledgeValidation";
 import { QuestionCircleOutlined } from "@ant-design/icons";
 
 import type {
@@ -136,6 +141,7 @@ const AidpKnowledgeInformationTab: React.FC<
   onEditPermissions,
   onRefreshDetail,
 }) => {
+  const { aidpPocMode } = useDeployment();
   const { t } = useTranslation();
   const { message } = App.useApp();
   const confirm = useConfirmModal();
@@ -174,6 +180,7 @@ const AidpKnowledgeInformationTab: React.FC<
   const vlmModelOptions = useMemo(() => {
     return aidpModelOptions(vlmModelsData?.models);
   }, [vlmModelsData]);
+  const settingValue = Form.useWatch("value", settingForm);
   const captionEditEnabled = Form.useWatch("caption_enable", vlmForm);
   const summaryEditEnabled = Form.useWatch("summary_enable", summaryForm);
 
@@ -197,7 +204,7 @@ const AidpKnowledgeInformationTab: React.FC<
       queryKey: ["aidp-models", "summary-llm", "KnowledgeBase"],
       queryFn: () => aidpKnowledgeService.listModels("", "KnowledgeBase"),
       staleTime: 5 * 60 * 1000,
-      enabled: canEdit || Boolean(detail.summary_model),
+      enabled: aidpPocMode && (canEdit || Boolean(detail.summary_model)),
     }
   );
   const summaryModelOptions = useMemo(() => {
@@ -575,6 +582,7 @@ const AidpKnowledgeInformationTab: React.FC<
           summaryModelLabel={summaryModelLabel}
           formatDateTime={formatDetailDateTime}
           onEditPermissions={onEditPermissions}
+          showPocSettings={aidpPocMode}
           onEditGuardrail={openGuardrail}
           onEditSetting={setSettingModal}
           onDisableGraph={disableGraph}
@@ -590,6 +598,9 @@ const AidpKnowledgeInformationTab: React.FC<
         onCancel={() => setSettingModal(null)}
         onOk={() => void saveSetting()}
         confirmLoading={savingSetting}
+        okButtonProps={{
+          disabled: settingModal === "topk" && !validTopK(settingValue),
+        }}
         width={640}
         destroyOnHidden
       >
@@ -808,12 +819,16 @@ const AidpKnowledgeInformationTab: React.FC<
                   ? "aidpKnowledge.detailChunkMode"
                   : "aidpKnowledge.detailVectorTopK"
               )}
-              rules={[{ required: true }]}
+              required
+              rules={
+                settingModal === "topk" ? [topKRule(t)] : [{ required: true }]
+              }
             >
               {settingModal === "chunk_mode" ? (
                 <AidpChunkModeChoices />
               ) : (
                 <AidpSliderNumberField
+                  validateInteger
                   min={1}
                   max={100}
                   step={1}

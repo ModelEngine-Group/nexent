@@ -12,34 +12,45 @@ import pytest
 
 from contracts.constants import environment
 from gateway.application import create_gateway_app
-from gateway.configuration import GatewaySettings
-from gateway.identity.downstream import IDENTITY_HEADER, sign_identity
+from gateway.utils.configuration import GatewaySettings
+from permission.identity.downstream import IDENTITY_HEADER, sign_identity
 from nexent.core.concurrency import ThreadManager
 from shared.http import assert_status, client
 
 RUNTIME_LANES = {
     "agent-run",
-    "automation-proposal",
+    "data-process",
+    "sandbox-policy",
+    "sandbox-source",
     "control-io",
-    "creator-tool",
+    "run-finalization",
+    "memory-write",
+    "memory-read",
     "model-tool-io",
     "model-embedding",
+    "automation-proposal",
+    "creator-tool",
     "mcp-session",
     "sandbox",
     "background-service",
     "evaluation",
     "evaluation-judge",
-    "memory-read",
-    "memory-write",
 }
 
 CONFIG_LANES = {
+    "file-stream",
+    "file-upload",
+    "office-conversion",
+    "data-process",
     "control-io",
     "background-service",
+    "dreaming",
+    "dreaming-model-io",
     "evaluation",
-    "model-tool-io",
+    "evaluation-heartbeat",
     "memory-read",
     "memory-write",
+    "model-tool-io",
 }
 
 
@@ -139,8 +150,8 @@ async def _probe_public_gateway(apps):
 @pytest.mark.asyncio
 async def test_thread_capacity_returns_process_local_snapshot_and_stays_out_of_openapi(monkeypatch):
     # This probe checks a route and a process-local manager, without a file archive.
-    monkeypatch.setattr("runtime.trajectory.configure_runtime_trajectory", lambda: None)
-    from management.api import application as config
+    monkeypatch.setattr("runtime.execution.trajectory.configure_runtime_trajectory", lambda: None)
+    from management.api.system import application as config
     from runtime.api import application as runtime
 
     # Use synthetic signing keys in isolated ASGI apps. The deployed Gateway is

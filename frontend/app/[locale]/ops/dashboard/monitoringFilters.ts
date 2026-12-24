@@ -52,6 +52,7 @@ export function getMonitoringToday(now = new Date()): string {
 interface MonitoringFilters {
   tenant: string;
   group: string;
+  userGroup: string;
   resources: Partial<Record<ResourceTab, string>>;
   tool: string;
   datePreset: DatePreset;
@@ -59,7 +60,7 @@ interface MonitoringFilters {
 }
 
 type FilterAction =
-  | { type: "tenant" | "group" | "tool"; value: string }
+  | { type: "tenant" | "group" | "userGroup" | "tool"; value: string }
   | { type: "resource"; tab: ResourceTab; value: string }
   | { type: "datePreset"; value: DatePreset }
   | { type: "customRange"; value: MonitoringRange | null };
@@ -67,6 +68,7 @@ type FilterAction =
 export const initialMonitoringFilters: MonitoringFilters = {
   tenant: "",
   group: "",
+  userGroup: "",
   resources: {},
   tool: "",
   datePreset: "week",
@@ -85,6 +87,7 @@ export function updateMonitoringFilters(
             ...state,
             tenant: action.value,
             group: "",
+            userGroup: "",
             resources: {},
             tool: "",
           };

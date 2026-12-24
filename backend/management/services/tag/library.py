@@ -2,19 +2,21 @@
 
 """Business operations for fixed tenant tag libraries."""
 
+from infrastructure.rdb.role_permissions import check_role_permission
 import logging
 from uuid import uuid4
 
 from contracts.constants.constants import PERMISSION_EDIT, PERMISSION_READ
-from contracts.constants.environment import TAG_DOCUMENT_PROJECTION_ENABLED
 from contracts.errors.exceptions import TagManagementConflictError, TagManagementNotFoundError, ValidationError
+from infrastructure.system_configuration.runtime import get_config_snapshot
 from management.db.tag.repository import TagManagementDB
 from management.db.agent.repository import query_agent_info_by_ids
 from management.db.tool.repository import query_tenant_tools_by_ids
 from management.db.skill.repository import get_skills_for_tag_read
 from management.db.knowledge_base.repository import get_knowledge_records_for_tag_read
 from management.services.knowledge_base.permission import resolve_knowledge_base_permissions
-from management.services.permission.asset_owner import resolve_agent_list_permission
+from permission.authorization.agent_debug import resolve_agent_list_permission
+from permission.authorization.roles import is_tenant_admin
 from management.services.tag.resources import (
     DEFAULT_RESOURCE_LIBRARY_CODE,
     DEFAULT_TAG_RESOURCE_ADAPTER_REGISTRY,
@@ -333,7 +335,8 @@ class TagManagementService:
             int(agent["agent_id"])
             for agent in agents
             if str(resolve_agent_list_permission(
-                caller.role, agent, caller.user_id, caller.can_edit_all
+                caller.role, agent, caller.user_id, caller.can_edit_all,
+                private_bypass=is_tenant_admin(caller.role),
             )).upper() in {PERMISSION_READ, PERMISSION_EDIT, "CREATOR"}
         }
         resource_ids = [str(agent_id) for agent_id in agent_ids if agent_id in visible_ids]
@@ -451,13 +454,16 @@ class TagManagementService:
                     project_document_assignments,
                 )
 
+                projection_enabled = bool(
+                    get_config_snapshot().get("TAG_DOCUMENT_PROJECTION_ENABLED")
+                )
                 projection_status = project_document_assignments(
                     caller.authenticated_tenant_id,
                     identity.provider,
                     identity.knowledge_base_id,
                     identity.provider_document_id,
                     caller.user_id,
-                    enabled=TAG_DOCUMENT_PROJECTION_ENABLED,
+                    enabled=projection_enabled,
                 )
             except Exception as error:
                 logger.exception("Document tag projection hook failed: %s", error)  # noqa: TRY401
@@ -787,20 +793,6 @@ class TagManagementService:
         }
 
     @classmethod
-    def filter_document_ids_by_predicates(
-        cls,
-        tenant_id: str,
-        provider: str,
-        knowledge_base_id: str,
-        predicates: list[dict],
-    ) -> list[str]:
-        from management.services.knowledge_base.tag_projection import filter_document_ids_by_predicates
-
-        return filter_document_ids_by_predicates(
-            tenant_id, provider, knowledge_base_id, predicates
-        )
-
-    @classmethod
     def retry_pending_document_projections(
         cls,
         tenant_id: str | None = None,
@@ -809,3 +801,8 @@ class TagManagementService:
         from management.services.knowledge_base.tag_projection import retry_pending_document_projections
 
         return retry_pending_document_projections(tenant_id=tenant_id, limit=limit)
+
+
+def require_tag_management(role) -> None:
+    if not check_role_permission(role, "RESOURCE", "TAG_LIBRARY", "MANAGE"):
+        raise PermissionError("Tag library management permission is required")

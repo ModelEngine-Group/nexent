@@ -2,14 +2,15 @@
 
 """Single-prompt persistence and NL2Agent boundary regressions."""
 
+from tools.nl2agent.draft.fields import AgentDraftFields
 import json
 
 import pytest
 from pydantic import ValidationError
 
-from management.services.agent import nl2agent_tools as tools
-from contracts.agent_prompt import normalize_imported_agent_prompt
-from services.nl2agent_prompt_service import build_verified_bound_resources_context
+from management.services.agent.nl2agent import tools as tools
+from contracts.agent.prompt import normalize_imported_agent_prompt
+from management.services.agent.nl2agent.prompt_service import build_verified_bound_resources_context
 
 
 @pytest.mark.parametrize("fields", [
@@ -29,13 +30,13 @@ async def test_invalid_model_payload_never_reaches_authorization_or_storage(mock
 
 
 def test_tool_schema_accepts_only_complete_prompt_and_array_questions():
-    properties = tools.AgentDraftFields.model_json_schema()["properties"]
+    properties = AgentDraftFields.model_json_schema()["properties"]
     assert "constraint_prompt" not in properties
     assert "few_shots_prompt" not in properties
-    fields = tools.AgentDraftFields(prompt="Complete prompt", example_questions=["Q1", "Q2"])
+    fields = AgentDraftFields(prompt="Complete prompt", example_questions=["Q1", "Q2"])
     assert fields.model_dump(exclude_unset=True) == {"prompt": "Complete prompt", "example_questions": ["Q1", "Q2"]}
     with pytest.raises(ValidationError):
-        tools.AgentDraftFields(example_questions=[{"question": "Q"}])
+        AgentDraftFields(example_questions=[{"question": "Q"}])
 
 
 @pytest.mark.parametrize("fields,expected", [
@@ -59,7 +60,7 @@ def test_import_conversion_preserves_content_and_consumes_old_sections_once(fiel
 
 
 def test_current_request_and_export_schemas_expose_only_the_unified_prompt():
-    from contracts.agent import AgentInfoRequest, ExportAndImportAgentInfo
+    from contracts.agent.requests import AgentInfoRequest, ExportAndImportAgentInfo
 
     for model in (AgentInfoRequest, ExportAndImportAgentInfo):
         properties = model.model_json_schema()["properties"]
@@ -69,7 +70,7 @@ def test_current_request_and_export_schemas_expose_only_the_unified_prompt():
 
 
 def test_external_import_consolidates_old_bundle_once_and_exports_only_prompt():
-    from contracts.agent import AgentImportRequest, ExportAndImportAgentInfo
+    from contracts.agent.requests import AgentImportRequest, ExportAndImportAgentInfo
 
     fields = dict(
         agent_id=1, name="test", description="Description", max_steps=5,
@@ -88,7 +89,7 @@ def test_external_import_consolidates_old_bundle_once_and_exports_only_prompt():
 
 @pytest.mark.asyncio
 async def test_verified_draft_context_exposes_only_the_unified_prompt(mocker):
-    from management.services.agent import nl2agent as nl2agent_service
+    from management.services.agent.nl2agent import drafts as nl2agent_service
 
     mocker.patch.object(nl2agent_service, "_load_verified_nl2agent_state", return_value=({
         "prompt": "Complete prompt",
@@ -109,7 +110,7 @@ async def test_verified_draft_context_exposes_only_the_unified_prompt(mocker):
 @pytest.mark.parametrize("field", ["prompt", "constraint_prompt", "few_shots_prompt"])
 @pytest.mark.parametrize("value", [[], {"text": "wrong type"}, 7])
 def test_import_rejects_invalid_prompt_types_with_validation_error(field, value):
-    from contracts.agent import AgentImportRequest, ExportAndImportAgentInfo
+    from contracts.agent.requests import AgentImportRequest, ExportAndImportAgentInfo
 
     data = dict(agent_id=1, name="test", description="Description", max_steps=5,
                 provide_run_summary=False, enabled=True, tools=[], managed_agents=[],

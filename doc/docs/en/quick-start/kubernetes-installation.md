@@ -78,7 +78,6 @@ The script opens an interactive Bash menu. Use the arrow keys or `j/k` to move, 
 | --- | --- | --- |
 | `infrastructure` | Required | Elasticsearch, PostgreSQL, Redis, and MinIO |
 | `application` | Selected | Gateway, Management, Runtime, MCP, Web, and Ops |
-| `data-process` | Selected | Data processing service |
 | `terminal` | Optional | OpenSSH terminal |
 | `monitoring` | Optional | Exports telemetry to the selected provider |
 
@@ -203,7 +202,6 @@ Helm charts deploy the following Nexent services.
 | nexent-gateway | Entry point for the northbound API and Web requests | 5013 |
 | nexent-ops | Operations API for runtime metrics and historical traces | 5016 |
 | nexent-web | Web frontend | 3000 |
-| nexent-data-process | Data processing service | 5012 |
 
 **Infrastructure Services**
 
@@ -294,7 +292,7 @@ Web uses `Recreate` when its Pod template changes. Schedule a maintenance window
 
 The Runtime replica count and sandbox provider are independent settings. The default provider is `docker`. To use Kubernetes Pods for SYSTEM sandbox tasks, first verify that the cluster CNI blocks traffic denied by NetworkPolicy and that the nodes can pull the sandbox image.
 
-Set `sandboxProvider` to `kubernetes` in the existing `global` section of `deploy/k8s/helm/nexent/values.yaml`. Once you have verified the network policy, set `sandboxNetworkPolicyVerified` to `true` and run the deployment script. Use shared RWX storage for the workspace. For single-node development with a local workspace, you can explicitly set `global.sandboxSingleNodeDevelopment: true`. Multiple Runtime replicas still require the storage described above.
+Set `sandboxProvider` to `kubernetes` in the existing `global` section of `deploy/k8s/helm/nexent/values.yaml`. Verify network isolation on the target cluster, including denial of direct UDP and TCP DNS queries from restricted Pods. Then run `bash deploy.sh k8s --sandbox-network-policy-verified`. The flag applies only to this deployment. Repeat the probes after cluster, CNI or policy changes. Use shared RWX storage for the workspace. For single-node development with a local workspace, you can explicitly set `global.sandboxSingleNodeDevelopment: true`. Multiple Runtime replicas still require the storage described above.
 
 Each Runtime Pod creates its own sandbox Pod the first time it executes a task that needs a SYSTEM sandbox. After running an agent that uses the sandbox, list the Pods it created.
 
@@ -331,10 +329,10 @@ bash deploy.sh k8s --release-scope infrastructure
 bash deploy.sh k8s --release-scope nexent
 
 # Non-interactive deployment with the default component set
-bash deploy.sh k8s --defaults --components infrastructure,application,data-process --port-policy development --image-source general
+bash deploy.sh k8s --defaults --components infrastructure,application --port-policy development --image-source general
 
 # Add the terminal tool to the default component set
-bash deploy.sh k8s --components infrastructure,application,data-process,terminal
+bash deploy.sh k8s --components infrastructure,application,terminal
 
 # Deploy with mainland China image sources
 bash deploy.sh k8s --image-source mainland
@@ -375,7 +373,7 @@ To stop capturing new conversations while keeping existing traces available, set
 To also send traces to a third-party platform, add the `monitoring` component and choose a provider. The script generates the Helm configuration and installs the Collector. Local capture retains its own setting. The following example adds Phoenix to the default components.
 
 ```bash
-bash deploy.sh k8s --components infrastructure,application,data-process,monitoring --monitoring-provider phoenix
+bash deploy.sh k8s --components infrastructure,application,monitoring --monitoring-provider phoenix
 ```
 
 | Provider | Where to access the data |

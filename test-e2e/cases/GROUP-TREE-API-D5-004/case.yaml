@@ -1,0 +1,58 @@
+schema_version: '1.0'
+stage: D5
+module: GROUP-TREE
+case:
+  case_id: GROUP-TREE-API-D5-004
+  feature_id: GROUP-TREE-API
+  requirement_ids: [GROUP-HIERARCHY-20261208]
+  business_rule_ids: [GROUP-TREE-API-RULE-005]
+  title: Concurrent moves of same-name groups under one target persist exactly one
+  type: RELIABILITY
+  priority: P1
+  status: blocked
+  automation: automated
+  objective: Prove the tenant advisory lock covers the move sibling-name check so two same-name groups
+    moved under one target concurrently cannot both persist under that target.
+  preconditions:
+  - The deployed Nexent stack and PostgreSQL are running with the 021 hierarchy columns present.
+  - Machine-local test-home supplies the tenant_a_admin identity.
+  test_data:
+    profile: mock
+    identities: [tenant_a_admin]
+    concurrent_moves: 2
+  steps:
+  - order: 1
+    action: Create a target parent and two same-name groups under different parents, then concurrently
+      move both under the target.
+    expected: Exactly one move returns 200 and the other returns 400 sibling-name rejection.
+  - order: 2
+    action: Count the persisted active rows with that name under the target in PostgreSQL.
+    expected: Exactly one row persists under the target.
+  expected_results:
+  - Concurrent moves of same-name groups under one target yield one success and one rejection.
+  - Exactly one active group row with that name persists under the target.
+  observations:
+  - One 200 and one 400 move response.
+  - The PostgreSQL count of active same-name children under the target is one.
+  forbidden_side_effects:
+  - No duplicate same-name child persists under the target; only case-owned disposable groups are created and removed.
+  cleanup:
+  - Delete the target, parents and moved groups through the real endpoint and soft-delete tracked residue.
+  risk_type: RELIABILITY
+  risk: Without the tenant lock covering move, concurrent moves could place two same-name groups under one target.
+  condition:
+  - Concurrently move two same-name groups from different parents under one shared target.
+  metrics:
+  - Number of 200 and 400 move responses and persisted active same-name rows under the target.
+  thresholds:
+  - Exactly one 200, one 400 and one persisted active row under the target.
+  recovery_expectations:
+  - The created groups are removed; no duplicate child residue remains under the target.
+  execution:
+    profiles: [{name: mock, required_services: []}]
+  acceptance:
+  - id: AC-01
+    description: Concurrent moves of same-name groups under one target yield one success and persist one group.
+    steps: [1, 2]
+    expected_results: [1, 2]
+    forbidden_side_effects: [1]

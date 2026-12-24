@@ -42,7 +42,7 @@
 }
 
 @media (min-width: 1024px) {
-  .split {
+  .split[data-preview="true"] {
     grid-template-columns: minmax(0, 1fr) minmax(0, 48.67%);
   }
 
@@ -62,7 +62,7 @@
 }
 
 @media (min-width: 1024px) {
-  .panelPane {
+  .split[data-preview="true"] .panelPane {
     grid-column: 2;
     grid-row: 1 / span 2;
   }

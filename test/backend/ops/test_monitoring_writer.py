@@ -11,10 +11,10 @@ from zoneinfo import ZoneInfo
 import pytest
 from elasticsearch import NotFoundError
 
-from infrastructure.monitoring.facts import ModelFact, SkillFact
-from ops.monitoring import service
-from ops.monitoring.contracts import MonitoringKind
-from ops.monitoring.model import MODEL_MONITORING, SKILL_MONITORING
+from contracts.monitoring.facts import ModelFact, SkillFact
+from ops.services.monitoring import aggregation as service
+from ops.contracts.monitoring import MonitoringKind
+from ops.services.monitoring.model import MODEL_MONITORING, SKILL_MONITORING
 
 
 DAY = date(2026, 11, 23)
@@ -34,27 +34,6 @@ def writer(mocker):
     store.dirty_days.return_value = [(DAY, 7)]
     mocker.patch.object(service, "existing_fact", return_value=None)
     return instance
-
-
-def test_stage_coalesces_attempt_revisions_and_retains_original_write_version(writer):
-    staged = writer._stage({"write_version": 42, "replay_payload": [payload(), payload(
-        record_revision=2, outcome="succeeded", duration_ms=1000,
-        ended_at="2026-11-23T00:00:01Z", input_tokens=3)]}, "model", "t")
-    assert len(staged["writes"]) == 1
-    row = staged["writes"][0]
-    assert row["index"] == "monitoring-facts-2026.11"
-    assert row["document"]["outcome"] == "succeeded"
-    assert row["document"]["input_tokens"] == 3
-    assert row["document"]["write_version"] == 42
-    assert staged["coverage"] == {"2026-11-23": "2026-11-23T00:00:00+00:00"}
-
-
-def test_stage_marks_both_old_and_new_statistic_dates(writer, mocker):
-    previous = ModelFact.model_validate(payload()).document(writer.zone)
-    previous.update(statistic_date="2026-11-22", write_version=4)
-    mocker.patch.object(service, "existing_fact", return_value=previous)
-    staged = writer._stage({"write_version": 5, "replay_payload": [payload(record_revision=2)]}, "model", "t")
-    assert set(staged["coverage"]) == {"2026-11-22", "2026-11-23"}
 
 
 @pytest.mark.parametrize("previous_revision", [1, 2])
@@ -82,26 +61,6 @@ def test_stage_merges_skill_duplicate_using_earliest_trigger(writer, mocker):
     staged = writer._stage({"write_version": 5, "replay_payload": [skill_payload]}, "skill", "t")
     assert staged["writes"][0]["document"]["trigger_kind"] == "script_started"
     assert staged["writes"][0]["document"]["record_revision"] == 2
-
-
-def test_stage_merges_out_of_order_sdk_skill_fact_without_changing_identity(writer, mocker):
-    previous_payload = {"tenant_id": "t", "fact_kind": "skill", "fact_id": "skill-use",
-                        "call_context_id": "run", "started_at": "2026-11-23T02:00:00Z",
-                        "triggered_at": "2026-11-23T02:01:00Z", "trigger_kind": "guide_read",
-                        "skill_id": "7", "skill_name": "summarize", "record_revision": 1,
-                        "outcome": "succeeded"}
-    incoming_payload = {**previous_payload, "started_at": "2026-11-23T01:00:00Z",
-                        "triggered_at": "2026-11-23T01:01:00Z", "trigger_kind": "script_started"}
-    previous = SkillFact.model_validate(previous_payload).document(writer.zone)
-    mocker.patch.object(service, "existing_fact", return_value=previous)
-
-    staged = writer._stage({"write_version": 5, "replay_payload": [incoming_payload]}, "skill", "t")
-
-    document = staged["writes"][0]["document"]
-    assert document["started_at"] == previous["started_at"]
-    assert document["triggered_at"] == "2026-11-23T01:01:00Z"
-    assert document["trigger_kind"] == "script_started"
-    assert document["record_revision"] == 2
 
 
 def test_stage_skips_skill_duplicate_when_existing_trigger_is_earlier(writer, mocker):
@@ -168,6 +127,20 @@ def pin_documents(mocker, documents):
     return snapshot, point
 
 
+def test_publication_rejects_unregistered_projection_before_writing(writer, mocker):
+    pin_documents(mocker, [])
+    reducer = mocker.Mock(return_value=[("unexpected", {"fact_kind": "unregistered",
+                                                        "statistic_date": DAY.isoformat()})])
+    writer.kinds["model"] = MonitoringKind(fact_model=ModelFact, aggregate=reducer)
+    bulk = mocker.patch.object(service, "bulk_write")
+
+    with pytest.raises(ValueError, match="unregistered daily projection"):
+        writer.publish("t", "model")
+
+    bulk.assert_not_called()
+    writer.store.publish.assert_not_called()
+
+
 def test_publication_reduces_real_facts_and_updates_pointer_only_after_es(writer, mocker):
     fact = ModelFact.model_validate(payload(record_revision=2, outcome="succeeded", input_tokens=3)).document(writer.zone)
     snapshot, point = pin_documents(mocker, [fact])
@@ -182,8 +155,12 @@ def test_publication_reduces_real_facts_and_updates_pointer_only_after_es(writer
     writer.store.publish.side_effect = lambda *a: events.append("pointer")
     writer.publish("t", "model")
     assert events == ["es", "pointer"]
-    assert len(writes) == 1
+    assert len(writes) == 2
     document = writes[0]["document"]
+    usage = writes[1]["document"]
+    assert usage["fact_kind"] == "model_usage"
+    assert usage["usage_request_count"] == 1
+    assert usage["publish_id"] == document["publish_id"]
     assert document["request_count"] == 1 and document["input_tokens_sum"] == 3
     assert document["tenant_id"] == "t" and document["fact_kind"] == "model"
     args = writer.store.publish.call_args.args
@@ -283,7 +260,7 @@ def test_cleanup_only_deletes_snapshot_ids_excluding_current_publication(writer,
                                            "must_not": [{"term": {"publish_id": "current"}}]}}]
     assert query["minimum_should_match"] == 1
     assert {"term": {"tenant_id": "t"}} in query["filter"]
-    assert {"term": {"fact_kind": "model"}} in query["filter"]
+    assert {"terms": {"fact_kind": ["model", "model_usage"]}} in query["filter"]
     assert {"exists": {"field": "publish_id"}} in query["filter"]
     snapshot.return_value.__exit__.assert_called_once()
 

@@ -4,17 +4,14 @@
 
 from typing import Any, Dict, Optional
 
-from contracts.constants.constants import CAN_EDIT_ALL_USER_ROLES, PERMISSION_EDIT
+from contracts.constants.constants import PERMISSION_EDIT
 from contracts.errors.exceptions import ForbiddenError
-from infrastructure.workbench_skill_execution import (
-    _to_group_id_set as _to_group_id_set,
-    can_view_skill as can_view_skill,
-    resolve_skill_permission as resolve_skill_permission,
-)
-from contracts.roles import has_any_role, roles_from_record
+from permission.authorization.workbench_skills import _to_group_id_set, resolve_skill_permission
+from contracts.access.roles import has_any_role, roles_from_record
+from permission.authorization.rbac import has_permission
 from management.db.identity.group import query_group_ids_by_user
-from management.db.identity.user_tenant import get_user_tenant_by_user_id
-from management.utils.serialization import convert_list_to_string
+from infrastructure.rdb.membership import get_user_tenant_by_user_id
+from infrastructure.rdb.serialization import convert_list_to_string
 
 _SKILL_ACCESS_UPDATE_FORBIDDEN_MESSAGE = "Not authorized to update skill access"
 
@@ -62,8 +59,8 @@ def _can_edit_skill(skill: Dict[str, Any], user_id: Optional[str]) -> bool:
 def _can_manage_skill_access(skill: Dict[str, Any], user_id: Optional[str]) -> bool:
     if not user_id:
         return False
-    return str(skill.get("created_by")) == str(user_id) or has_any_role(
-        _get_user_role(user_id), CAN_EDIT_ALL_USER_ROLES
+    return str(skill.get("created_by")) == str(user_id) or has_permission(
+        _get_user_role(user_id), "skill:full_scope"
     )
 
 

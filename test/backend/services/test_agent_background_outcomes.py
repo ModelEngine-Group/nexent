@@ -7,11 +7,12 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
-from fastapi import HTTPException
+from contracts.errors.exceptions import AgentBackgroundError
 
-from contracts.conversation import MessageSource
-from contracts.errors.exceptions import RuntimeServiceUnavailableError
-from management.services.agent import background, prepared_projection
+from contracts.conversation.messages import MessageSource
+from agentos.errors import RuntimeServiceUnavailableError
+from management.services.agent.background import dispatch as background
+from management.services.agent.prepared import projection as prepared_projection
 from management.services.automation import runner
 from .test_agentos_conversation_projection import REFERENCE, event, response
 
@@ -61,9 +62,10 @@ async def test_background_requires_completed_and_persisted_terminal_projection(p
         assert result.run_id == REFERENCE.run_id
         assert (result.assistant_message_id, result.chunks) == (123, 1)
     else:
-        with pytest.raises(HTTPException) as error:
+        with pytest.raises(AgentBackgroundError) as error:
             await background._project(transport, REFERENCE, record)
-        assert error.value.detail == {"code": "AGENTOS_BACKGROUND_NOT_COMPLETED"}
+        assert error.value.code == "AGENTOS_BACKGROUND_NOT_COMPLETED"
+        assert error.value.status_code == 409
     persist.assert_called_once()
     if persisted:
         transport.acknowledge_projection.assert_awaited_once_with(REFERENCE, "owner", "tenant")

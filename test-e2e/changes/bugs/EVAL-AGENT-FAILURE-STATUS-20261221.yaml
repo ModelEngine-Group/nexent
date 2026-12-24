@@ -1,0 +1,122 @@
+schema_version: '1.0'
+change:
+  change_id: EVAL-AGENT-FAILURE-STATUS-20261221
+  change_type: bugfix
+  bug_id: EVAL-AGENT-FAILURE-STATUS-20261221
+  title: Record aborted agent runs as FAILED cases and stop the session's later turns
+  description: >-
+    Distinguish a broken agent execution (model unreachable, provider errors after
+    retries, empty model reply) from an agent that legitimately produced no answer —
+    failed executions must land as FAILED cases with the terminal cause, and a failed
+    turn must stop the rest of its multi-turn session instead of sending later turns
+    a history whose assistant reply is empty.
+  observed_behavior: >-
+    When the agent's model failed, _evaluate_query returned an empty answer and the
+    empty-output guard recorded the case as COMPLETED with 0 scores and the reason
+    "Agent produced no final answer (no final_answer events in run)", indistinguishable
+    from a poor answer (verified on the local stack, audit 2026-12-21 round 2, run 79 —
+    turn-1 model HTTP 500 after 3 retries → turn 1 COMPLETED/fail/0 points). The
+    failure never raises in Management because the SDK's agent_run generator consumes
+    the worker exception, so the existing FAILED branch was unreachable for model
+    errors. In multi-turn sessions the next turn's request carried
+    {"role":"assistant","content":""} and was still executed and scored against the
+    broken context (turn 2 ran and passed on the same stack).
+  expected_behavior: >-
+    When the agent produced no final answer AND its event stream ends with a terminal
+    failure signal — a smolagents non-retryable "error" event (model invocation
+    failure, model output protocol exhaustion, sandbox failure) or a jiuwen
+    "run_terminal" event with status "failed" — the case is written FAILED with the
+    run's terminal cause as error_message (AgentRunTerminalError, passed through the
+    friendly-message rephraser unchanged). Later turns in the same session are marked
+    FAILED with "Skipped: a previous turn in this session failed", never executed, and
+    counted toward progress and fail statistics; other sessions are unaffected.
+    Run-level semantics are unchanged — per-case failures do not fail the run. An
+    empty answer without a terminal failure signal (legitimately no final answer)
+    keeps the legacy COMPLETED / 0-score path, and the trial-run endpoint behavior
+    is unchanged.
+  escaped_stage: production
+  coverage_gap:
+    type: missing_assertion
+    description: >-
+      No traditional UT asserted how an agent execution failure is classified versus
+      an empty answer (existing tests only covered the whitespace-answer guard), and
+      no test covered multi-turn continuation after a failed turn.
+  feature_contract_changed: false
+  affected_features:
+    existing: [V5-PW-EVAL-RUN-01]
+    added: []
+    modified: []
+    retired: []
+  affected_cases:
+    existing: []
+    added: []
+    modified: []
+    retired: []
+  traditional_ut:
+    decision: add
+    behaviors:
+    - >-
+      A terminal failure signal with an empty answer records the case FAILED with the
+      terminal cause, in both agent-core event shapes (smolagents non-retryable error
+      event, jiuwen failed run_terminal).
+    - >-
+      A failed turn stops its session — later turns are FAILED with the prior-turn
+      reason and the agent is never called for them, for both the terminal-error path
+      and the existing case-exception path; progress and run status still complete.
+    - >-
+      An empty answer without a terminal failure signal, including one carrying only
+      retryable (MCP step) error events, keeps the legacy COMPLETED / 0-score path.
+    - >-
+      _extract_terminal_agent_error picks the last terminal signal in stream order,
+      ignores retryable and non-error events and non-dict entries, and falls back to
+      error_code / end_reason when the message is empty.
+    - >-
+      _generate_friendly_error_message passes AgentRunTerminalError through without
+      the judge-model rephrase.
+    test_selectors:
+    - test/backend/services/test_agent_evaluation_service.py::test_execute_run_terminal_error_marks_case_failed
+    - test/backend/services/test_agent_evaluation_service.py::test_execute_run_jiuwen_failed_terminal_marks_case_failed
+    - test/backend/services/test_agent_evaluation_service.py::test_execute_run_terminal_error_skips_later_turns_in_session
+    - test/backend/services/test_agent_evaluation_service.py::test_execute_run_case_exception_skips_later_turns_in_session
+    - test/backend/services/test_agent_evaluation_service.py::test_execute_run_empty_answer_without_terminal_error_keeps_completed
+    - test/backend/services/test_agent_evaluation_service.py::TestExtractTerminalAgentError::test_returns_last_non_retryable_error_content
+    - test/backend/services/test_agent_evaluation_service.py::TestExtractTerminalAgentError::test_ignores_retryable_and_non_error_events
+    - test/backend/services/test_agent_evaluation_service.py::TestExtractTerminalAgentError::test_no_events_yields_none
+    - test/backend/services/test_agent_evaluation_service.py::TestExtractTerminalAgentError::test_missing_retryable_treated_as_terminal
+    - test/backend/services/test_agent_evaluation_service.py::TestExtractTerminalAgentError::test_falls_back_to_error_code_when_content_empty
+    - test/backend/services/test_agent_evaluation_service.py::TestExtractTerminalAgentError::test_generic_message_without_code
+    - test/backend/services/test_agent_evaluation_service.py::TestExtractTerminalAgentError::test_jiuwen_failed_run_terminal_returns_safe_message
+    - test/backend/services/test_agent_evaluation_service.py::TestExtractTerminalAgentError::test_jiuwen_completed_run_terminal_is_not_a_failure
+    - test/backend/services/test_agent_evaluation_service.py::TestExtractTerminalAgentError::test_jiuwen_failed_run_terminal_without_error_falls_back_to_end_reason
+    - test/backend/services/test_agent_evaluation_service.py::TestExtractTerminalAgentError::test_last_failure_signal_in_stream_order_wins
+    - test/backend/services/test_agent_evaluation_service.py::TestCasePassStatusHelpers::test_friendly_error_message_passes_agent_terminal_error_through
+    reason: >-
+      The existing suite only asserted the empty-answer guard itself
+      (test_whitespace_answer_skips_judges); no assertion covered failure
+      classification or multi-turn continuation after a failed turn.
+  notes: >-
+    Found in the 2026-12-21 full audit of the agent-evaluation page (develop e3b2ade58,
+    reproduced on the local deployed stack; evidence machine-local under
+    D:\nexent-test-home\reports\2026-12-21-eval-audit). The sibling SPEC checkout is
+    absent, so no lightweight design.md was written; this record carries the
+    reproduction, fix scope and UT evidence. Implementation is Management-only
+    (backend/management/services/evaluation/execution.py): _extract_terminal_agent_error
+    reads the terminal failure signal from the observer events already returned by the
+    runtime, _execute_single_case raises AgentRunTerminalError so the existing FAILED
+    branch persists the case and returns a failure flag, and
+    execute_agent_evaluation_run stops a session after a failed turn. No AgentOS
+    contract or runtime change: the runtime already emits both event shapes (smolagents
+    agent.py except ModelInvocationTerminalError → ProcessType.ERROR; jiuwen events
+    finish → ProcessType.RUN_TERMINAL with status failed), and the SDK's agent_run
+    generator deliberately consumes the worker exception ("agent_run_thread has already
+    converted it into an observer error message") — which is why the failure only
+    exists in the event stream. Hot-verified on the local docker stack (nexent-config
+    patched in place with the fixed module and restarted, NEXENT_AGENT_CORE=jiuwen):
+    turn-1 model HTTP 500 → case 1 FAILED "模型服务原始错误：(500) stub upstream
+    failure", case 2 FAILED "Skipped: a previous turn in this session failed", zero
+    turn-2 model requests (stub request log), run COMPLETED 0/2 with progress 2/2;
+    positive control (healthy model) unchanged COMPLETED/pass. The container was left
+    running the fixed module. Full-file regression: 129 passed / 4 skipped in
+    test_agent_evaluation_service.py; neighbouring suites pass per-file (35+35+25+9);
+    test_agent_runtime_boundaries.py has one pre-existing Windows-only fcntl failure
+    that reproduces identically on pristine develop.

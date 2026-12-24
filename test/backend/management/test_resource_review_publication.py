@@ -9,7 +9,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from contracts.errors.exceptions import ReviewConflictError
-from contracts.review import ReviewSubmissionRequest
+from contracts.system.review import ReviewSubmissionRequest
 from management.services.repository import reviews
 from sqlalchemy.dialects import postgresql
 
@@ -20,7 +20,7 @@ from test.backend.management.test_resource_review_submissions import application
 def session(mocker):
     value = MagicMock()
     mocker.patch.object(reviews, "repository_unit_of_work", return_value=nullcontext(value))
-    mocker.patch.object(reviews, "check_role_permission", return_value=True)
+    mocker.patch.object(reviews, "has_permission", return_value=True)
     mocker.patch.object(reviews, "lock_repository_source")
     mocker.patch.object(reviews, "_names", return_value={})
     mocker.patch.object(reviews, "create_repository_pending_review_notification")
@@ -58,7 +58,7 @@ async def test_submit_dispatches_validated_fields_and_authenticated_identity(ses
     mcp = AsyncMock(return_value={"review_id": "3"})
     handlers = (
         ("management.services.repository.agent.publishing", "create_agent_repository_listing_impl", agent),
-        ("management.services.skill.skill_repository", "create_skill_repository_listing_impl", skill),
+        ("management.services.skill.repository", "create_skill_repository_listing_impl", skill),
         ("management.services.repository.mcp.service", "publish_community_mcp_service", mcp),
     )
     for module_name, handler_name, handler in handlers:

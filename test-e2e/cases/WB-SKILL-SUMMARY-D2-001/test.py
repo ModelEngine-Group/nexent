@@ -18,7 +18,8 @@ REPO = Path(__file__).resolve().parents[3]
 sys.path[:0] = [str(REPO / "backend"), str(REPO / "sdk")]
 
 from management.api.skill import skill as skill_api
-from management.services.configuration import resource_denylist
+from permission.authorization.tool_access import ToolDenylist
+from permission.resources import denylist as resource_denylist
 from management.services.skill import local_config
 from management.services.skill import service as skill_service
 
@@ -63,7 +64,7 @@ def test_skill_mount_summary_http_contract(monkeypatch, tmp_path):
 
     def load_policy(tenant_id):
         assert tenant_id == "tenant-a"
-        return resource_denylist.ToolDenylist(frozenset(), frozenset({"skill:1"}))
+        return ToolDenylist(frozenset(), frozenset({"skill:1"}))
 
     monkeypatch.setattr(skill_api, "get_current_user_id", authorize)
     monkeypatch.setattr(skill_api, "resource_read_tenant", lambda request, shared: None)

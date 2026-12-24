@@ -131,6 +131,12 @@ domains:
     feature_id_patterns: []
 # Explicit exceptions outrank broad categories; ambiguous unmatched work stays unassigned.
 feature_overrides:
+  DPR-WEB-IMAGE: runtime
+  DPR-CLEANSE: knowledge
+  DPR-KNOWLEDGE: runtime
+
+  F-059: runtime
+  UX-FILE-PREVIEW-SWITCH: system
   NEXENT-SERVICE-REPLICAS: deployment
   AOS-MODEL: model
   AOS-TRANSPORT: runtime
@@ -155,6 +161,9 @@ feature_overrides:
   SDK-MODEL-TRANSPORT: model
   AUTH-MULTI-ROLE: user_permissions
   AIDP-UPLOAD-PROGRESS: knowledge
+  GROUP-TREE-API: user_permissions
+  GROUP-TREE-UI: user_permissions
+  GROUP-PICKER: user_permissions
   AGENT-EDITOR-WORKFLOWS: agent_config
   AGENT-COLLABORATOR-VERSIONS: agent_config
   AGENT-LIST-VIEWS: agent_repository
@@ -162,6 +171,8 @@ feature_overrides:
   AGENT-REPO-SORT-MAIN-TAG: agent_repository
   AIDP-RETRIEVAL: aidp
   AUTH-LOCAL: user_permissions
+  AUTH-USER-ADMIN: user_permissions
+  USER-IMPORT: user_permissions
   CAS-USER-DISPLAY: user_permissions
   CHAT-AGENT-DISCOVERY: runtime
   CHAT-CLARIFICATION-HISTORY: runtime
@@ -171,6 +182,7 @@ feature_overrides:
   CHAT-TRAJECTORY: observability
   FAF-001: runtime
   MCP-REMOTE-SSL-VERIFY: mcp
+  MCP-TOOL-DISPLAY-TEXT: mcp
   MSRF-001: model
   NAV-MENU-VISIBILITY: system
   NL2AGENT-PROTOCOL: agent_config
@@ -179,6 +191,9 @@ feature_overrides:
   OPS-AGENT-FACTS: ops_dashboard
   OPS-MODEL-MONITORING: ops_dashboard
   OPS-MONITORING-UI: ops_dashboard
+  OPS-CONTEXT-COMPACTION: ops_dashboard
+  OPS-TOKEN-ATTRIBUTION: ops_dashboard
+  OPS-LATENCY-PERCENTILES: ops_dashboard
   SYSTEM-CONFIGURATION: system_configuration_alerts
   PR-QUALITY-FRONTEND: model
   RESOURCE-TAG-MANAGEMENT: resource_management
@@ -186,6 +201,10 @@ feature_overrides:
   RUNTIME-AUTOSCALING: runtime
   KSM-CONFIG: sandbox
   KSM-SYSTEM: sandbox
+  SBE-001: sandbox
+  NSC-NETWORK: sandbox
+  SBL-001: sandbox
+  SHW-001: sandbox
   SAI-001: collaboration
   SDK-SQL-ROWS: runtime
   SEARCH-DEEPSEEK: runtime
@@ -303,6 +322,7 @@ feature_overrides:
   RESOURCE-CENTER-LIFECYCLE: system
   RESOURCE-CENTER-MANAGE: system
 case_overrides:
+  DPR-CHUNK-D3-001: runtime
   AGENT-CORE-WARMUP-D3-001: runtime
   NEXENT-CONFIG-JOBS-D3-001: system
   NEXENT-CONFIG-STATE-D3-001: system
@@ -319,6 +339,7 @@ case_overrides:
   AIDP-FE-FILES-01: aidp
   AIDP-FE-GRAPH-01: aidp
   AIDP-FE-LIST-01: aidp
+  AIDP-TRIPLES-EDGES-D2-001: aidp
   API-AUTO-0210A73052FA9CE0: aidp
   API-AUTO-22F6CB69A36D094D: aidp
   API-AUTO-3B8A8FB947806F0E: aidp

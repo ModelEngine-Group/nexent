@@ -11,7 +11,7 @@ from unittest.mock import MagicMock
 
 import pytest
 from contracts.errors.exceptions import UnauthorizedError
-from contracts.review import ReviewListQuery
+from contracts.system.review import ReviewListQuery
 from management.services.repository import reviews
 
 from test.backend.management.test_resource_review_submissions import application
@@ -21,12 +21,12 @@ from test.backend.management.test_resource_review_submissions import application
 def session(mocker):
     value = MagicMock()
     mocker.patch.object(reviews, "get_db_session", return_value=nullcontext(value))
-    mocker.patch.object(reviews, "check_role_permission", return_value=True)
+    mocker.patch.object(reviews, "has_permission", return_value=True)
     return value
 
 
-def test_navigation_permission_is_required_before_database_access(session, mocker):
-    mocker.patch.object(reviews, "check_role_permission", return_value=False)
+def test_market_permission_is_required_before_database_access(session, mocker):
+    mocker.patch.object(reviews, "has_permission", return_value=False)
     with pytest.raises(UnauthorizedError, match="repository access"):
         reviews.list_repository_reviews("u", "t", "USER", ReviewListQuery())
     session.connection.assert_not_called()

@@ -12,8 +12,8 @@ from sqlalchemy.exc import SQLAlchemyError
 from starlette.background import BackgroundTask
 from starlette.responses import JSONResponse, StreamingResponse
 
-from contracts.agent import AgentRequest
-from contracts.agentos import (
+from contracts.agent.requests import AgentRequest
+from agentos.protocol import (
     REPLAY_COUNT_HEADER,
     AgentLegacyResume,
     AgentResume,
@@ -26,13 +26,15 @@ from contracts.agentos import (
     PreparedEphemeralRun,
     WorkbenchDebugSkillLookup,
 )
-from contracts.conversation import MessageSource
-from contracts.errors.exceptions import AgentRunConcurrencyExceededError, RuntimeServiceUnavailableError
-from infrastructure.agent_model_config import create_model_config_from_record
-from infrastructure.agentos_identity import ServicePrincipal
+from contracts.conversation.messages import MessageSource
+from contracts.errors.exceptions import AgentRunConcurrencyExceededError
+from agentos.errors import RuntimeServiceUnavailableError
+from tools.snapshot.model_bindings import create_model_config_from_record
+from agentos.identity import ServicePrincipal
 from infrastructure.rdb.conversation_admission_state import PreparedTurn, SavedUserTurn
 from infrastructure.rdb.first_conversation_submission import FirstTurnJob
-from runtime.agentos import conversation_ingress, conversation_preparation, conversation_projection
+from nexent.core.concurrency.errors import ThreadCapacityExceeded
+from runtime.agentos.conversation import ingress as conversation_ingress, preparation as conversation_preparation, projection as conversation_projection
 from test.backend.services.model_profile_helpers import canonical_record, legacy_record
 
 ACTOR = ServicePrincipal("owner", "tenant")
@@ -113,12 +115,17 @@ async def test_runtime_does_not_acknowledge_a_turn_without_a_confirmed_user(serv
 
 
 @pytest.mark.asyncio
-async def test_runtime_retry_stages_original_user_and_returns_its_message_headers(services, mocker):
-    request = AgentRequest(query="hello", agent_id=7, conversation_id=42, retry_user_message_id=23, retry_message_index=0)
+@pytest.mark.parametrize("original_time", [None, datetime.fromisoformat("2026-12-21T23:55:00+08:00")])
+async def test_runtime_retry_stages_original_user_and_returns_its_message_headers(services, mocker, original_time):
+    request = AgentRequest(
+        query="hello\n\n[Current time: 2026-12-22 12:00:00]", agent_id=7, conversation_id=42,
+        retry_user_message_id=23, retry_message_index=0,
+    )
     payload = CompatibilityConversationRun(
         request=request.model_dump(mode="json"), claimed_run_id=REFERENCE.run_id, metrics_started_ns=12345,
+        language="en", timezone="America/Los_Angeles",
     )
-    saved_user = SavedUserTurn(23, 0, "CHAT")
+    saved_user = SavedUserTurn(23, 0, "CHAT", memory_turn_time=original_time)
 
     async def inline(_task, fn, *args, **kwargs):
         return fn(*args, **kwargs)
@@ -128,8 +135,12 @@ async def test_runtime_retry_stages_original_user_and_returns_its_message_header
     mocker.patch.object(preparation.store, "read_conversation_preparation_state", return_value={})
     read_retry = mocker.patch.object(preparation, "read_retry_user_turn", return_value=saved_user)
     next_index = mocker.patch.object(preparation.store, "next_message_index")
-    compile_turn = mocker.patch.object(preparation, "_compile_turn", return_value=SimpleNamespace(snapshot=SNAPSHOT))
-    mocker.patch.object(preparation, "prepare_snapshot_memory", return_value=SNAPSHOT)
+    mocker.patch.object(preparation, "resolve_root_version", return_value=2)
+    mocker.patch.object(preparation, "prepare_runtime_monitoring_catalog", return_value=None)
+    mocker.patch.object(preparation, "compile_native_conversation_snapshot", side_effect=(
+        lambda _agent, _version, _scope, run_input, _actor, **_: SNAPSHOT.model_copy(update={"input": run_input})
+    ))
+    mocker.patch.object(preparation, "prepare_snapshot_memory", side_effect=lambda snapshot, _actor, **_: snapshot)
     mocker.patch.object(preparation, "find_active", return_value=SimpleNamespace(run_id=None))
     mocker.patch.object(preparation, "_turn_record", return_value=({"query": "hello"}, []))
     stage = mocker.patch.object(preparation.store, "stage_turn")
@@ -137,10 +148,13 @@ async def test_runtime_retry_stages_original_user_and_returns_its_message_header
     staged = await preparation._stage_claimed(payload, request, ACTOR)
     read_retry.assert_called_once_with(42, "owner", "tenant", 23, 0, "hello", None)
     next_index.assert_not_called()
-    assert compile_turn.call_args.kwargs["saved_user"] is saved_user
-    assert compile_turn.call_args.kwargs["boundary"] == 0
+    assert staged.snapshot.input.query == (
+        "hello\n\n[Current time: 2026-12-21 23:55:00]" if original_time else "hello"
+    )
+    assert staged.snapshot.input.source_turn_time is None
     assert stage.call_args.args[4] == 0
     assert stage.call_args.args[5]["metrics_started_ns"] == 12345
+    assert stage.call_args.args[5].get("memory_turn_time") == (original_time.isoformat() if original_time else None)
     assert payload.model_dump()["metrics_started_ns"] == 12345
     assert stage.call_args.kwargs["saved_user"] is saved_user and stage.call_args.kwargs["retry_user"] is True
 
@@ -263,6 +277,22 @@ async def test_wrong_confirmed_reference_does_not_open_another_stream(services):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("stage", ["confirm", "replay"])
+async def test_overload_before_opening_sse_returns_429_with_admitted_run_id(services, stage):
+    manager, _, replay = services
+    target = manager.confirm if stage == "confirm" else replay
+    target.side_effect = ThreadCapacityExceeded("control-io", 48, 32)
+
+    response = await conversation_ingress.open_conversation(PAYLOAD, ACTOR)
+
+    assert response.status_code == 429
+    assert response.headers["retry-after"] == "1"
+    assert response.headers["x-agentos-run-id"] == REFERENCE.run_id
+    assert json.loads(response.body)["code"] == "THREAD_POOL_CAPACITY_FULL"
+    manager.project.assert_not_awaited()
+
+
+@pytest.mark.asyncio
 async def test_rejection_releases_staged_turn_without_subscribing(services, monkeypatch):
     manager, admission, resume = services
     cleanup = AsyncMock()
@@ -360,7 +390,8 @@ async def test_capacity_rejection_preserves_response_when_local_cleanup_is_defer
     assert response.headers["x-agentos-run-id"] == REFERENCE.run_id
     cleanup.assert_awaited_once_with(
         "agentos-reject-prepared-turn", conversation_ingress.reject_unconfirmed_turn,
-        REFERENCE, ACTOR.user_id, ACTOR.tenant_id, lane="control-io", owner="runtime",
+        REFERENCE, ACTOR.user_id, ACTOR.tenant_id, lane="run-finalization", owner="runtime",
+        error_code="THREAD_POOL_CAPACITY_FULL",
     )
     manager.confirm.assert_not_awaited()
     replay.assert_not_awaited()
@@ -522,3 +553,35 @@ async def test_cursorless_plan_does_not_subscribe_to_an_unrelated_conversation(s
         assert await conversation_ingress.resume_cursorless_conversation(payload, ACTOR) is sentinel.legacy
         legacy.assert_awaited_once_with(payload, ACTOR)
     read.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_northbound_turn_passes_northbound_run_to_the_native_snapshot(mocker):
+    """Northbound chat must mark the prepared resource for download links."""
+    preparation = conversation_preparation
+    request = AgentRequest(agent_id=7, query="hello")
+    payload = CompatibilityConversationRun(
+        request=request.model_dump(mode="json"), claimed_run_id=REFERENCE.run_id,
+    )
+
+    async def inline(_task, fn, *args, **kwargs):
+        return fn(*args, **kwargs)
+
+    mocker.patch.object(preparation, "_io", side_effect=inline)
+    mocker.patch.object(
+        preparation.store, "allocate_conversation_id", return_value=REFERENCE.conversation_id,
+    )
+    mocker.patch.object(preparation, "resolve_root_version", return_value=2)
+    mocker.patch.object(preparation, "build_evaluation_input", return_value=SNAPSHOT.input)
+    compile_snapshot = mocker.patch.object(
+        preparation, "compile_native_conversation_snapshot", return_value=SNAPSHOT,
+    )
+    mocker.patch.object(preparation, "prepare_runtime_monitoring_catalog", return_value=None)
+    mocker.patch.object(preparation, "prepare_snapshot_memory", return_value=SNAPSHOT)
+    mocker.patch.object(preparation, "_turn_record", return_value=({"query": "hello"}, []))
+    mocker.patch.object(preparation, "set_conversation_admission")
+    mocker.patch.object(preparation.store, "stage_turn")
+
+    await preparation._stage_claimed(payload, request, ACTOR, northbound=True)
+
+    assert compile_snapshot.call_args.kwargs["northbound_run"] is True

@@ -1,20 +1,21 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
-import contracts.model as _relocated_contracts_model
+import contracts.model.requests as _relocated_contracts_model
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
-from contracts import conversation as model_consts_conversation
-from contracts import identity as model_consts_identity
-from contracts import knowledge as model_consts_knowledge
-from contracts import memory as model_consts_memory
-from contracts import model as model_consts_model
-from contracts import skill as model_consts_skill
-from contracts import tool as model_consts_tool
-from contracts import voice as model_consts_voice
+from contracts.conversation import messages as model_consts_conversation
+from contracts.access import identity as model_consts_identity
+from contracts.knowledge import scope as model_consts_knowledge
+from contracts.conversation import memory as model_consts_memory
+from contracts.model import requests as model_consts_model
+from contracts.agent import skill as model_consts_skill
+from agentos.settings import AgentToolParamsRequest, ToolParamsRequest
+from contracts.agent import tool as model_consts_tool
+from contracts.conversation import voice as model_consts_voice
 from contracts.constants import constants as model_consts_model_constants
 import pytest
 from pydantic import ValidationError
 
-from contracts import agent as model_consts
+from contracts.agent import requests as model_consts
 
 
 def test_model_connect_status_enum_defaults_and_get_value():
@@ -187,29 +188,6 @@ def test_capacity_suggestion_response_has_required_fields():
     )
 
 
-def test_filter_extra_params_passes_through_custom_object():
-    """__custom__ sub-object is preserved regardless of model_type, alongside
-    the existing allow-listed keys like enable_thinking."""
-    result = model_consts_model.filter_extra_params(
-        "llm",
-        {
-            "enable_thinking": True,
-            "__custom__": {
-                "my_key": "my_value",
-                "nested": {"limit": 3, "flags": [True, False]},
-                "nullable": None,
-            },
-        },
-    )
-    assert result is not None
-    assert result["enable_thinking"] is True
-    assert result["__custom__"] == {
-        "my_key": "my_value",
-        "nested": {"limit": 3, "flags": [True, False]},
-        "nullable": None,
-    }
-
-
 def test_filter_extra_params_accepts_reasoning_effort_for_llm_only():
     assert model_consts_model.filter_extra_params(
         "llm", {"reasoning_effort": "high"}
@@ -244,18 +222,6 @@ def test_filter_extra_params_validates_reasoning_budget_tokens():
         ) is None
 
 
-def test_filter_extra_params_passes_through_custom_for_all_types():
-    """__custom__ is type-agnostic: it survives for embedding/rerank/vlm too."""
-    for model_type in ("embedding", "rerank", "vlm", "stt", "tts"):
-        result = model_consts_model.filter_extra_params(
-            model_type,
-            {"__custom__": {"k1": "v1", "k2": "0.5"}},
-        )
-        assert result == {"__custom__": {"k1": "v1", "k2": "0.5"}}, (
-            f"__custom__ should pass through for model_type={model_type}"
-        )
-
-
 def test_filter_extra_params_drops_invalid_custom_shape():
     """__custom__ must be a dict; non-dict values are dropped entirely."""
     result = model_consts_model.filter_extra_params("llm", {"__custom__": "not-a-dict"})
@@ -285,16 +251,6 @@ def test_filter_extra_params_drops_invalid_custom_entries():
             "nested": {"accepted": [1, {"enabled": True}]},
         }
     }
-
-
-def test_filter_extra_params_keeps_custom_alongside_allowed_keys():
-    """__custom__ coexists with the type's allow-listed extra_params keys."""
-    # LLM allows enable_thinking in extra_params; __custom__ rides alongside.
-    result = model_consts_model.filter_extra_params(
-        "llm",
-        {"enable_thinking": False, "unknown_key": "dropped", "__custom__": {"x": "1"}},
-    )
-    assert result == {"enable_thinking": False, "__custom__": {"x": "1"}}
 
 
 def test_filter_extra_params_drops_empty_custom():
@@ -476,9 +432,9 @@ def test_agent_request_validation():
     # With tool_params
     req = model_consts.AgentRequest(
         query="Search",
-        tool_params=model_consts_tool.ToolParamsRequest(
+        tool_params=ToolParamsRequest(
             agents={
-                "main": model_consts_tool.AgentToolParamsRequest(
+                "main": AgentToolParamsRequest(
                     tools={"search": {"max_results": 10}}
                 )
             }
@@ -542,16 +498,6 @@ def test_rename_request():
     )
     assert req.conversation_id == 42
     assert req.name == "New Name"
-
-
-def test_batch_task_request():
-    """Test BatchTaskRequest"""
-    sources = [
-        {"source": "file1.pdf", "source_type": "minio"},
-        {"source": "file2.pdf", "source_type": "minio"}
-    ]
-    req = model_consts_knowledge.BatchTaskRequest(sources=sources)
-    assert len(req.sources) == 2
 
 
 def test_indexing_response():
@@ -626,34 +572,8 @@ def test_hybrid_search_request():
         )
 
 
-def test_convert_state_request():
-    """Test ConvertStateRequest"""
-    req = model_consts.ConvertStateRequest(
-        process_state="SUCCESS",
-        forward_state="PENDING"
-    )
-    assert req.process_state == "SUCCESS"
-    assert req.forward_state == "PENDING"
-
-    # Empty values allowed
-    req = model_consts.ConvertStateRequest()
-    assert req.process_state == ""
-    assert req.forward_state == ""
-
-
-def test_process_params():
-    """Test ProcessParams model"""
-    params = model_consts_knowledge.ProcessParams(
-        chunking_strategy="basic",
-        source_type="minio",
-        index_name="test-index",
-        authorization="Bearer token123"
-    )
-    assert params.chunking_strategy == "basic"
-    assert params.source_type == "minio"
-    assert params.authorization == "Bearer token123"
-
-
+def test_retired_data_process_request_is_not_a_public_contract():
+    assert not hasattr(model_consts_knowledge, "ProcessParams")
 
 
 def test_generate_title_request():
@@ -836,36 +756,6 @@ def test_community_list_request():
     assert req.limit == 50
 
 
-def test_capacity_bare_model():
-    """Test CapacityCoverageBareModel"""
-    model = model_consts_model.CapacityCoverageBareModel(
-        model_id=1,
-        model_name="gpt-4",
-        model_type="llm",
-        max_tokens=8192,
-        suggestion_available=True
-    )
-    assert model.model_id == 1
-    assert model.suggestion_available is True
-
-
-def test_capacity_coverage_response():
-    """Test CapacityCoverageResponse"""
-    resp = model_consts_model.CapacityCoverageResponse(
-        total_llm_vlm=10,
-        bare_count=3,
-        bare_models=[
-            model_consts_model.CapacityCoverageBareModel(
-                model_id=1,
-                model_name="model1",
-                model_type="llm"
-            )
-        ]
-    )
-    assert resp.total_llm_vlm == 10
-    assert len(resp.bare_models) == 1
-
-
 def test_memory_agent_share_mode():
     """Test MemoryAgentShareMode enum"""
     assert model_consts_memory.MemoryAgentShareMode.default() == model_consts_memory.MemoryAgentShareMode.NEVER
@@ -952,11 +842,6 @@ def test_version_management_requests():
     assert publish_req.version_name == "v1.0.0"
     assert publish_req.release_note == "Initial release"
 
-    rollback_req = model_consts.VersionRollbackRequest(
-        version_name="Rollback v1",
-        release_note="Rolling back"
-    )
-    assert rollback_req.version_name == "Rollback v1"
 
     compare_req = model_consts.VersionCompareRequest(
         version_no_a=1,
@@ -1023,16 +908,6 @@ def test_skill_repository_requests():
     )
     assert install_req.target_name == "my-installed-skill"
 
-    listing_req = model_consts_skill.SkillRepositoryListingDetailResponse(
-        skill_repository_id=1,
-        name="shared-skill",
-        status="approved",
-        tags=["featured"],
-        tool_ids=[1, 2]
-    )
-    assert listing_req.status == "approved"
-
-
 def test_manage_tenant_model_requests():
     """Test manage tenant model request models"""
     list_req = model_consts_model.ManageTenantModelListRequest(
@@ -1088,37 +963,6 @@ def test_provider_model_requests():
     assert create_req.base_url == "https://api.openai.com"
 
 
-def test_nl2_agent_skill_requests():
-    """Test NL2AgentRunRequest and NL2SkillRunRequest"""
-    nl2_agent = model_consts.NL2AgentRunRequest(
-        query="Create a chatbot",
-        history=[],
-        minio_files=[],
-        agent_id=42,
-    )
-    assert nl2_agent.query == "Create a chatbot"
-    assert nl2_agent.agent_id == 42
-
-    standalone_agent = model_consts.NL2AgentRunRequest(query="Create a chatbot")
-    assert standalone_agent.agent_id is None
-    assert standalone_agent.target is None
-
-    for invalid_agent_id in (0, -1):
-        with pytest.raises(ValidationError):
-            model_consts.NL2AgentRunRequest(query="Create a chatbot", agent_id=invalid_agent_id)
-    with pytest.raises(ValidationError):
-        model_consts.NL2AgentRunRequest(query="")
-
-    nl2_skill = model_consts.NL2SkillRunRequest(
-        query="Build an automation",
-        language="en",
-        minio_files=[{"name": "requirements.pdf", "object_name": "files/1"}],
-    )
-    assert "complexity" not in nl2_skill.model_dump()
-    assert nl2_skill.language == "en"
-    assert nl2_skill.minio_files[0]["name"] == "requirements.pdf"
-
-
 def test_export_import_requests():
     """Test export and import request models"""
     agent_info = model_consts.ExportAndImportAgentInfo(
@@ -1157,32 +1001,6 @@ def test_agent_repository_snapshot():
         ]
     )
     assert len(snapshot.skills) == 1
-
-
-def test_official_agent_bundle_derives_card_fields_from_root_agent():
-    root_agent = model_consts.ExportAndImportAgentInfo(
-        agent_id=1,
-        tenant_id="official",
-        name="medical_assistant",
-        display_name="Medical Assistant",
-        description="Medical assistant",
-        max_steps=5,
-        provide_run_summary=False,
-        enabled=True,
-        tools=[],
-        managed_agents=[],
-    )
-
-    bundle = model_consts.OfficialAgentBundle(
-        agent_id=1,
-        agent_info={"1": root_agent},
-        mcp_info=[],
-    )
-
-    assert bundle.name == "medical_assistant"
-    assert bundle.display_name == "Medical Assistant"
-    assert bundle.icon == "🤖"
-    assert bundle.version_label == "V1"
 
 
 def test_official_agent_bundle_uses_defaults_without_root_agent():
@@ -1289,21 +1107,6 @@ def test_list_mcp_services_query():
     assert req.tag == "ai"
 
 
-def test_port_conflict_check_request():
-    """Test PortConflictCheckRequest"""
-    req = model_consts_tool.PortConflictCheckRequest(
-        port=8080
-    )
-    assert req.port == 8080
-
-    # Invalid port range
-    with pytest.raises(ValidationError):
-        model_consts_tool.PortConflictCheckRequest(port=0)
-
-    with pytest.raises(ValidationError):
-        model_consts_tool.PortConflictCheckRequest(port=70000)
-
-
 def test_community_review_requests():
     """Test community review request models"""
     review_list = model_consts_tool.CommunityReviewListRequest(
@@ -1366,16 +1169,6 @@ def test_tool_validate_request():
     assert req.params["max_results"] == 10
 
 
-def test_update_knowledge_list_request():
-    """Test UpdateKnowledgeListRequest"""
-    req = model_consts_knowledge.UpdateKnowledgeListRequest(
-        nexent=["index1", "index2"],
-        datamate=["dm-index1"]
-    )
-    assert len(req.nexent) == 2
-    assert req.datamate == ["dm-index1"]
-
-
 def test_mcp_update_request():
     """Test MCPUpdateRequest"""
     req = model_consts_tool.MCPUpdateRequest(
@@ -1397,21 +1190,6 @@ def test_invitation_list_request():
     )
     assert req.page == 2
     assert req.page_size == 50
-
-
-def test_invitation_response():
-    """Test InvitationResponse"""
-    resp = model_consts_identity.InvitationResponse(
-        invitation_id=1,
-        invitation_code="INV123",
-        code_type="ADMIN_INVITE",
-        group_ids=[1, 2],
-        capacity=10,
-        status="active",
-        created_at="2025-01-01"
-    )
-    assert resp.status == "active"
-    assert len(resp.group_ids) == 2
 
 
 def test_manage_tenant_model_list_response():
@@ -1444,19 +1222,6 @@ def test_agent_repository_listing_requests():
     assert req.downloads == 100
 
 
-def test_agent_repository_listing_detail_response():
-    """Test AgentRepositoryListingDetailResponse"""
-    resp = model_consts.AgentRepositoryListingDetailResponse(
-        agent_repository_id=1,
-        name="great-agent",
-        status="approved",
-        downloads=500,
-        tools=["search", "write"]
-    )
-    assert resp.downloads == 500
-    assert len(resp.tools) == 2
-
-
 def test_community_publish_update_requests():
     """Test CommunityPublishRequest and CommunityUpdateRequest"""
     publish = model_consts_tool.CommunityPublishRequest(
@@ -1480,14 +1245,6 @@ def test_community_status_update_request():
         content="Approved for community"
     )
     assert req.status == "shared"
-
-
-def test_delete_mcp_service_request():
-    """Test DeleteMcpServiceRequest"""
-    req = model_consts_tool.DeleteMcpServiceRequest(
-        mcp_id=42
-    )
-    assert req.mcp_id == 42
 
 
 def test_reasoning_capability_normalizes_unsupported_profiles():

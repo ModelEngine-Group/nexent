@@ -4,10 +4,62 @@
 import re
 from pathlib import Path
 
+from deploy.common.bootstrap.environment_values import ENV_IMPORT_KEYS
 from test.backend.configuration.test_catalog import EXPECTED_DEFAULTS
 
 ROOT = Path(__file__).resolve().parents[3]
+MIGRATIONS = ROOT / "deploy/sql/migrations"
 MERGED = ROOT / "deploy/sql/migrations/v2.9.0_merged_migrations.sql"
+
+# Catalog keys that were added after the v2.9.0 bundle was frozen. The bundle
+# is immutable, so each of them is seeded by the versioned migration named
+# here; test_group_member_limit_migration.py checks those files.
+
+
+def _migration_containing(key: str) -> str:
+    matches = [
+        path
+        for path in MIGRATIONS.glob("*.sql")
+        if "merged_migrations" not in path.name
+        and f"'{key}'" in path.read_text(encoding="utf-8")
+    ]
+    assert len(matches) == 1, f"expected one migration for {key}, found {matches}"
+    return matches[0].name
+
+
+BATCH2_MIGRATION = _migration_containing("A2A_" "AGENT_INVOCATION_TIMEOUT_SECONDS")
+LATER_SEEDS = {
+    "MAX_GROUP_MEMBERS": "v2.9.1_022_group_hierarchy_and_members.sql",
+    "AGENT_AUTOMATION_POLL_INTERVAL_SECONDS": BATCH2_MIGRATION,
+    "AGENT_AUTOMATION_MAX_CONCURRENT_RUNS": BATCH2_MIGRATION,
+    "AGENT_AUTOMATION_LEASE_SECONDS": BATCH2_MIGRATION,
+    "AGENT_AUTOMATION_SHUTDOWN_GRACE_SECONDS": BATCH2_MIGRATION,
+    "DREAMING_SCHEDULER_POLL_SECONDS": BATCH2_MIGRATION,
+    "DREAMING_SCHEDULER_LEASE_SECONDS": BATCH2_MIGRATION,
+    "DREAMING_SCHEDULER_MAX_CONCURRENCY": BATCH2_MIGRATION,
+    "AGENT_AUTOMATION_DEFAULT_TIMEOUT_SECONDS": BATCH2_MIGRATION,
+    "AGENT_AUTOMATION_MIN_INTERVAL_SECONDS": BATCH2_MIGRATION,
+    "NORTHBOUND_IDEMPOTENCY_TTL_SECONDS": BATCH2_MIGRATION,
+    "MMR_LAMBDA": BATCH2_MIGRATION,
+    "MMR_CANDIDATE_TOP_K": BATCH2_MIGRATION,
+    "MMR_FINAL_TOP_K": BATCH2_MIGRATION,
+    "MMR_DUPLICATE_THRESHOLD": BATCH2_MIGRATION,
+    "MEMORY_TOKEN_BUDGET": BATCH2_MIGRATION,
+    "RECENCY_HALF_LIFE_DAYS": BATCH2_MIGRATION,
+    "HIDE_HOME_PAGE": BATCH2_MIGRATION,
+    "TAG_DOCUMENT_PROJECTION_ENABLED": BATCH2_MIGRATION,
+    "A2A_AGENT_INVOCATION_TIMEOUT_SECONDS": BATCH2_MIGRATION,
+}
+
+
+def test_migrated_keys_are_removed_from_the_deployment_example():
+    """Migrated keys leave the template; legacy .env values still import once."""
+    example = (ROOT / "deploy/env/.env.example").read_text(encoding="utf-8")
+    assignments = set(re.findall(r"(?m)^([A-Z0-9_]+)=", example))
+    assert set(ENV_IMPORT_KEYS).isdisjoint(assignments)
+
+
+SEED_ROW = r"\('([A-Z0-9_]+)',\s*'([^']+)'::jsonb\)"
 
 
 def _section(name: str) -> str:
@@ -31,10 +83,15 @@ def _su_migration() -> str:
 
 def test_sql_seed_matches_the_shared_catalog_exactly():
     sql = _migration()
-    seeds = dict(re.findall(r"\('([A-Z_]+)',\s*'([^']+)'::jsonb\)", sql))
+    seeds = dict(re.findall(SEED_ROW, sql))
+    bundled_defaults = {
+        key: value
+        for key, value in {**EXPECTED_DEFAULTS, "MAX_SUPER_ADMIN_COUNT": 1}.items()
+        if key not in LATER_SEEDS
+    }
     expected = {
         key: str(value).lower() if isinstance(value, bool) else str(value)
-        for key, value in {**EXPECTED_DEFAULTS, "MAX_SUPER_ADMIN_COUNT": 1}.items()
+        for key, value in bundled_defaults.items()
     }
 
     assert seeds == expected
@@ -116,7 +173,7 @@ def _normalized(statement: str) -> str:
 
 def test_import_ddl_is_the_historical_seed_table_verbatim():
     """The import creates the table before the migrations, so the shapes must match."""
-    from infrastructure.system_configuration.env_import import CREATE_TABLE_SQL
+    from deploy.common.bootstrap.environment_values import CREATE_TABLE_SQL
 
     sql = _migration()
     start = sql.index("CREATE TABLE IF NOT EXISTS nexent.sys_configuration_t")
@@ -126,7 +183,7 @@ def test_import_ddl_is_the_historical_seed_table_verbatim():
 
 
 def test_import_creates_the_schema_and_never_replaces_an_existing_table():
-    from infrastructure.system_configuration.env_import import (
+    from deploy.common.bootstrap.environment_values import (
         CREATE_SCHEMA_SQL,
         CREATE_TABLE_SQL,
     )
@@ -157,3 +214,31 @@ def test_no_migration_file_is_added_for_the_environment_import():
     names = sorted(path.name for path in (ROOT / "deploy/sql/migrations").glob("*.sql"))
 
     assert not [name for name in names if "env_import" in name]
+
+
+def test_batch_two_migration_seeds_exactly_the_new_catalog_defaults():
+    batch_keys = set(LATER_SEEDS) - {"MAX_GROUP_MEMBERS"}
+    path = ROOT / "deploy/sql/migrations" / BATCH2_MIGRATION
+    sql = path.read_text(encoding="utf-8")
+    seeds = dict(re.findall(SEED_ROW, sql))
+    expected = {
+        key: str(EXPECTED_DEFAULTS[key]).lower()
+        if isinstance(EXPECTED_DEFAULTS[key], bool)
+        else str(EXPECTED_DEFAULTS[key])
+        for key in batch_keys
+    }
+
+    assert seeds == expected
+    assert sql.count("BEGIN;") == 1
+    assert sql.count("COMMIT;") == 1
+    assert (
+        sql.index("BEGIN;")
+        < sql.index("pg_advisory_xact_lock")
+        < sql.index("INSERT INTO")
+        < sql.index("COMMIT;")
+    )
+    assert "WHERE NOT EXISTS" in sql
+    assert "existing.configuration_key = seed.configuration_key" in sql
+    assert "existing.delete_flag = 'N'" not in sql
+    assert ".env" not in sql
+

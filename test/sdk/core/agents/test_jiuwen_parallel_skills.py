@@ -2,24 +2,27 @@
 
 """Verify native dispatch and a run's shared Skill binding."""
 
+import asyncio
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 from threading import Barrier, Event
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 import pytest
-from openjiuwen.core.foundation.llm import ToolCall
-from openjiuwen.core.foundation.tool import LocalFunction, ToolCard
-from openjiuwen.core.single_agent.ability_manager import AbilityManager
-
 from nexent.core.agents.contracts.config import AgentConfig, ToolConfig
 from nexent.core.agents.contracts.run import AgentRunInfo
 from nexent.core.agents.cores.jiuwen.adapter import JiuwenAdapter, _tool_schema
 from nexent.core.agents.cores.jiuwen.collaboration import _CollaborationAbilityManager
+from nexent.core.agents.cores.jiuwen.parallel import workspace_access
+from nexent.core.agents.sandbox.config import SandboxConfig, SandboxLevel, SandboxScope
 from nexent.core.agents.sandbox.execution import SandboxSkillScriptRunner
 from nexent.core.concurrency import RunCancellationScope
 from nexent.core.tools.run_skill_script_tool import RunSkillScriptTool
 from nexent.core.utils.observer import MessageObserver
+from openjiuwen.core.foundation.llm import ToolCall
+from openjiuwen.core.foundation.tool import LocalFunction, ToolCard
+from openjiuwen.core.single_agent.ability_manager import AbilityManager
 
 
 @pytest.fixture
@@ -28,13 +31,10 @@ def skill_binding(tmp_path):
         query="Run two independent scripts", model_config_list=[], workspace_path=str(tmp_path / "run"),
         agent_config=AgentConfig(name="parent", description="Parent agent", model_name="model", tools=[]),
         observer=MessageObserver(), stop_event=Event(),
+        sandbox_config=SandboxConfig(level=SandboxLevel.DOCKER, scope=SandboxScope.SYSTEM),
     )
     adapter = JiuwenAdapter(info)
-    adapter.resources = SimpleNamespace(
-        workspace_mapping=object(), agent=SimpleNamespace(
-            python_executor=SimpleNamespace(_nexent_backend="docker", container=object()),
-        ),
-    )
+    adapter.resources = SimpleNamespace(workspace_mapping=object(), agent=SimpleNamespace(python_executor=None))
     script = ToolConfig(name="run_skill_script", source="builtin", class_name="RunSkillScriptTool")
     upload = ToolConfig(name="upload_to_s3", source="builtin", class_name="UploadToS3Tool")
     adapter.tool_configs = [script, upload]
@@ -54,7 +54,7 @@ def test_unsupported_parallel_skill_binding_remains_serial(skill_binding, constr
     elif constraint == "no_workspace":
         adapter.run_info.workspace_path = None
     else:
-        adapter.resources.agent.python_executor._nexent_backend = constraint
+        adapter.run_info.sandbox_config = SandboxConfig(level=SandboxLevel(constraint), scope=SandboxScope.SYSTEM)
     original = tools[0]
     adapter._enable_parallel_skill(tools)
     assert tools == [original] and not tools[0].card.parallel_safe
@@ -110,6 +110,60 @@ async def test_skill_binding_uses_owned_dispatch_only_for_parallel_batch(skill_b
         await manager._execute_single_tool_call(calls[0].model_copy(update={"id": ""}), owned)
     assert await tools[0].invoke(args) == "serial"
     assert serial.await_args.kwargs == {"provider_call_id": None}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("level", [SandboxLevel.KUBERNETES, SandboxLevel.DOCKER])
+async def test_script_overlaps_independent_runtime_reads_but_respects_workspace(skill_binding, level):
+    adapter, tools = skill_binding
+    adapter.run_info.sandbox_config = SandboxConfig(
+        level=level, scope=SandboxScope.SYSTEM, workspace_access=object(),
+        workspace_mode="bind", container_workspace_root="/mnt/nexent",
+    )
+    manager = _CollaborationAbilityManager(adapter.owner_id)
+    resolver = adapter._enable_parallel_skill(tools)
+    assert tools[0].card.parallel_safe
+    script = tools[0].card.name
+    manager.resource_accesses[script] = resolver
+    names = [script, "read_skill_md", "read_skill_config"]
+    cards = {name: ToolCard(name=name, parallel_safe=True) for name in names[1:]}
+    cards[script] = tools[0].card
+
+    def call(name, index):
+        return ToolCall(id=str(index), type="function", name=name, arguments="{}")
+
+    calls = [call(name, i) for i, name in enumerate(names)]
+    started = set()
+    ready = asyncio.Event()
+
+    async def run(name):
+        started.add(name)
+        if len(started) == len(names):
+            ready.set()
+        await asyncio.wait_for(ready.wait(), timeout=2)
+        return name
+
+    results = await manager._execute_parallel_tool_tasks(calls, [run(n) for n in names], cards)
+    assert results == names
+    more = calls + [call(script, 3)]
+    assert manager._batch_end(more, 0, cards) == (4 if level == SandboxLevel.DOCKER else 3)
+    cards["read_file"] = ToolCard(name="read_file", parallel_safe=True)
+    manager.resource_accesses["read_file"] = lambda _: (
+        workspace_access(Path(adapter.run_info.workspace_path) / "outputs" / "report.csv"),
+    )
+    assert manager._batch_end(calls + [call("read_file", 4)], 0, cards) == 3
+    assert manager._batch_end([call("read_file", 4), *calls], 0, cards) == 1
+    assert adapter.resources.agent.python_executor is None
+
+
+def test_kubernetes_skill_without_workspace_mapping_remains_serial(skill_binding):
+    adapter, tools = skill_binding
+    adapter.run_info.sandbox_config = SandboxConfig(
+        level=SandboxLevel.KUBERNETES, scope=SandboxScope.SYSTEM, workspace_access=object(),
+    )
+    adapter.resources.workspace_mapping = None
+    assert adapter._enable_parallel_skill(tools) is None
+    assert not tools[0].card.parallel_safe
 
 
 @pytest.fixture

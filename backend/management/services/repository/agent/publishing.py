@@ -2,9 +2,9 @@
 
 
 from typing import Any, Dict, Optional
-from management.db.repository_transactions import repository_transaction, repository_unit_of_work
+from management.db.repository.transactions import repository_transaction, repository_unit_of_work
 
-from contracts.agent import AgentRepositorySnapshot
+from contracts.agent.requests import AgentRepositorySnapshot
 from contracts.constants.constants import (
     EVENT_TYPE_REPOSITORY_REVIEW_PENDING,
     RESOURCE_TYPE_AGENT_REPOSITORY,
@@ -15,7 +15,9 @@ from contracts.constants.constants import (
     VALID_REPOSITORY_STATUSES,
 )
 from contracts.errors.exceptions import UnauthorizedError
-from contracts.roles import has_any_role
+from contracts.access.roles import has_any_role
+from permission.authorization.rbac import has_permission
+from permission.authorization.roles import is_super_admin
 from management.db.agent.catalog import (
     get_agent_repository_by_agent_id,
     get_agent_repository_by_id,
@@ -23,11 +25,11 @@ from management.db.agent.catalog import (
     update_agent_repository_by_id,
     update_agent_repository_status_by_id,
 )
-from management.db.agent.repository import search_agent_info_by_agent_id
+from infrastructure.rdb.agent_snapshot_records import search_agent_info_by_agent_id
 from management.db.agent.version import search_version_by_version_no
-from management.db.identity.user_tenant import get_user_tenant_by_user_id
+from infrastructure.rdb.membership import get_user_tenant_by_user_id
 from management.services.agent.icon import read_icon_image
-from management.services.agent.service import (
+from management.services.agent.transfer import (
     collect_skill_zip_entries,
     export_agent_dict_for_repository_impl,
 )
@@ -36,7 +38,7 @@ from management.services.notification.service import (
     create_repository_review_notification,
     deactivate_notifications,
 )
-from management.services.permission.identity.display import (
+from management.services.identity.display import (
     enrich_repository_identities,
     repository_identity_fields,
 )
@@ -56,6 +58,7 @@ from management.services.repository.agent.common import (
     _validate_card_fields,
     _validate_create_listing_permission,
 )
+from nexent.core.concurrency import run_blocking
 
 
 def _validate_repository_status_transition(
@@ -74,7 +77,7 @@ def _validate_repository_status_transition(
     """
     transition = (current_status, new_status)
 
-    if has_any_role(user_role, {'SU'}):
+    if is_super_admin(user_role):
         if current_status == new_status:
             return None
         if transition not in _SU_STATUS_TRANSITIONS:
@@ -83,14 +86,27 @@ def _validate_repository_status_transition(
             )
         return None
 
-    if has_any_role(user_role, {'ADMIN','DEV'}):
+    # Reviewers only need the audit point; they can approve or reject pending
+    # submissions in their tenant but cannot take down other publishers' work.
+    if has_permission(user_role, "agent_market:audit"):
         if record.get("publisher_tenant_id") != tenant_id:
             raise UnauthorizedError("Not authorized to update this repository listing")
-        if has_any_role(user_role, {'DEV'}) and not has_any_role(user_role, {'ADMIN'}) and record.get("publisher_user_id") != user_id:
+        if transition in _ADMIN_REVIEW_STATUS_TRANSITIONS or (
+            current_status == new_status and new_status in (STATUS_SHARED, STATUS_REJECTED)
+        ):
+            return None
+        if not (
+            has_permission(user_role, "agent_market:edit")
+            or has_permission(user_role, "agent_market:create")
+        ):
+            raise UnauthorizedError("Not authorized to update this repository status")
+
+    if has_permission(user_role, "agent_market:edit") or has_permission(user_role, "agent_market:create"):
+        if record.get("publisher_tenant_id") != tenant_id:
+            raise UnauthorizedError("Not authorized to update this repository listing")
+        if not has_permission(user_role, "agent_market:full_scope") and record.get("publisher_user_id") != user_id:
             raise UnauthorizedError("Not authorized to update this repository listing")
         if current_status == new_status:
-            return None
-        if has_any_role(user_role, {'ADMIN'}) and transition in _ADMIN_REVIEW_STATUS_TRANSITIONS:
             return None
         if transition not in _PUBLISHER_STATUS_TRANSITIONS:
             raise ValueError(
@@ -426,7 +442,7 @@ async def create_agent_repository_listing_impl(
     if version_no < 0:
         raise ValueError("version_no must be >= 0")
 
-    from management.db.repository_transactions import current_repository_session, lock_repository_source
+    from management.db.repository.transactions import current_repository_session, lock_repository_source
     lock_repository_source(current_repository_session(), "agent", tenant_id, agent_id)
     repository_data = await _build_repository_data_from_agent(
         agent_id,
@@ -441,8 +457,10 @@ async def create_agent_repository_listing_impl(
     if icon_url is not None:
         image_id = _repository_image_id(icon_url, agent_id, version_no)
         try:
-            read_icon_image(
-                _repository_icon_object_name(tenant_id, agent_id, version_no, image_id)
+            await run_blocking(
+                "repository-icon-check", read_icon_image,
+                _repository_icon_object_name(tenant_id, agent_id, version_no, image_id),
+                lane="control-io", owner="management.repository",
             )
         except FileNotFoundError as exc:
             raise ValueError("Repository icon upload not found") from exc

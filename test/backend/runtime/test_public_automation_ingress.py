@@ -7,38 +7,36 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
-from contracts.agentos import (
+from contracts.agent.automation import ProjectedRun
+from agentos.protocol import (
     AgentRunReference,
     AgentStop,
     ManagementOperation,
     PreparedAgentRun,
 )
-from contracts.automation import CapabilityResolution
-from contracts.automation_ingress import (
+from contracts.agent.automation import CapabilityResolution
+from agentos.ingress.automation import (
     AutomationManualCompletion,
     AutomationManualPreparation,
     AutomationPreparedSource,
 )
 from contracts.constants import environment
-from contracts.errors.exceptions import RuntimeServiceTimeoutError, RuntimeUpstreamError
+from agentos.errors import RuntimeServiceTimeoutError, RuntimeUpstreamError
 from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
-from gateway.identity.downstream import IDENTITY_HEADER, sign_identity
-from gateway.identity.middleware import GatewayIdentityMiddleware
-from management.api.agent import automation_ingress
-from runtime.agentos import (
-    automation_admission,
-    automation_completion,
-    automation_snapshot,
-)
-from runtime.api import agent_automation
+from permission.identity.downstream import IDENTITY_HEADER, sign_identity
+from permission.identity.middleware import GatewayIdentityMiddleware
+from management.api.agent.ingress import automation as automation_ingress
+from runtime.agentos.automation import admission as automation_admission, completion as automation_completion, snapshot as automation_snapshot
+from runtime.api.agent import automation as agent_automation
 from sqlalchemy import JSON, Integer, MetaData, create_engine
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 from sqlalchemy.pool import StaticPool
 
-from infrastructure.agentos_identity import ServicePrincipal, sign_call
+from agentos.identity import ServicePrincipal
+from permission.identity.agentos import sign_call
 from infrastructure.rdb import automation_execution as store
 from infrastructure.rdb.automation_ownership import (
     AgentAutomationRun,
@@ -48,6 +46,93 @@ from infrastructure.rdb.automation_ownership import (
 PATH = "/api/agent/automations/runs/42/cancel"
 ACTOR = ServicePrincipal("actor", "tenant")
 RUN_ID = "a" * 32
+
+
+@pytest.fixture(autouse=True)
+def _automation_configuration(monkeypatch):
+    snapshot = SimpleNamespace(
+        get=lambda key: {"AGENT_AUTOMATION_DEFAULT_TIMEOUT_SECONDS": 1800}[key]
+    )
+    for module in (automation_admission, automation_completion):
+        monkeypatch.setattr(module, "get_config_snapshot", lambda: snapshot)
+
+
+def test_runtime_default_timeout_reads_changed_snapshot(monkeypatch):
+    values = {"AGENT_AUTOMATION_DEFAULT_TIMEOUT_SECONDS": 1800}
+    snapshot = SimpleNamespace(get=lambda key: values[key])
+    monkeypatch.setattr(
+        automation_completion,
+        "get_config_snapshot",
+        lambda: snapshot,
+    )
+
+    assert automation_completion._timeout_seconds({}) == 1800.0
+    values["AGENT_AUTOMATION_DEFAULT_TIMEOUT_SECONDS"] = 3600
+    assert automation_completion._timeout_seconds({}) == 3600.0
+    assert automation_completion._timeout_seconds({"timeout_seconds": 60}) == 60.0
+
+
+@pytest.mark.asyncio
+async def test_runtime_admission_default_timeout_reads_changed_snapshot(monkeypatch):
+    values = {"AGENT_AUTOMATION_DEFAULT_TIMEOUT_SECONDS": 1800}
+    snapshot = SimpleNamespace(get=lambda key: values[key])
+    monkeypatch.setattr(
+        automation_admission,
+        "get_config_snapshot",
+        lambda: snapshot,
+    )
+    captured = []
+
+    class DeadlineReached(Exception):
+        pass
+
+    def timeout_at(expires_at):
+        captured.append(expires_at)
+        raise DeadlineReached
+
+    monkeypatch.setattr(
+        automation_admission,
+        "asyncio",
+        SimpleNamespace(
+            get_running_loop=lambda: SimpleNamespace(time=lambda: 100.0),
+            timeout_at=timeout_at,
+            CancelledError=asyncio.CancelledError,
+        ),
+    )
+
+    async def inline(_name, function, *args, lane, owner, **kwargs):
+        return function(*args, **kwargs)
+
+    task = {"task_id": 8, "conversation_id": 7, "agent_id": 5}
+    run = {
+        "run_id": 42,
+        "runtime_run_id": RUN_ID,
+        "conversation_id": 7,
+        "status": "RUNNING",
+    }
+    monkeypatch.setattr(automation_admission, "run_blocking", inline)
+    monkeypatch.setattr(automation_admission.store, "get_task", lambda *args: task)
+    monkeypatch.setattr(
+        automation_admission,
+        "find_active",
+        AsyncMock(return_value=SimpleNamespace(run_id=None)),
+    )
+    monkeypatch.setattr(
+        automation_admission.store,
+        "create_manual_run",
+        lambda *args, **kwargs: (task, run),
+    )
+
+    for timeout in (1800, 3600):
+        values["AGENT_AUTOMATION_DEFAULT_TIMEOUT_SECONDS"] = timeout
+        with pytest.raises(DeadlineReached):
+            await automation_admission.prepare_manual_admission(8, ACTOR)
+
+    task["timeout_seconds"] = 60
+    with pytest.raises(DeadlineReached):
+        await automation_admission.prepare_manual_admission(8, ACTOR)
+
+    assert captured == [1900.0, 3700.0, 160.0]
 
 
 @pytest.mark.asyncio
@@ -455,7 +540,7 @@ async def test_local_automation_projection_persists_output_before_acknowledging(
     mocker.patch.object(automation_completion, "persist_prepared_assistant_projection", side_effect=persist)
     mocker.patch.object(automation_completion, "acknowledge_projection", side_effect=ack)
     result = await automation_completion._project(reference, run, ACTOR)
-    assert result == automation_completion.ProjectedRun(44, "completed", 4)
+    assert result == ProjectedRun(44, "completed", 4)
     resume.assert_awaited_once_with(reference, ACTOR)
     assert calls == ["commit", "ack"]
 
@@ -561,7 +646,7 @@ def test_signed_automation_preparation_preserves_legacy_and_rejects_wrong_run(
     application.include_router(automation_ingress.router)
     task = {"task_id": 8, "conversation_id": 7}
     mocker.patch.object(automation_ingress.agent_automation_facade, "_get_owned_task", return_value=task)
-    lookup = mocker.patch.object(automation_ingress, "get_run", return_value=admitted)
+    lookup = mocker.patch("infrastructure.rdb.automation_execution.get_run", return_value=admitted)
     adopted = mocker.patch.object(automation_ingress.agent_automation_runner, "prepare_admitted_manual_run")
     legacy = mocker.patch.object(automation_ingress.agent_automation_runner, "prepare_manual_run",
                                  return_value=({"run_id": 99}, None, 0.0))
@@ -635,7 +720,7 @@ def test_signed_snapshot_callback_rejects_a_stale_task_revision(monkeypatch, moc
     application.include_router(automation_ingress.router)
     task = {"task_id": 8, "conversation_id": 7, "instruction": "requirements changed"}
     mocker.patch.object(automation_ingress.agent_automation_facade, "_get_owned_task", return_value=task)
-    mocker.patch.object(automation_ingress, "get_run", return_value={
+    mocker.patch("infrastructure.rdb.automation_execution.get_run", return_value={
         "trigger_type": "MANUAL", "task_id": 8, "conversation_id": 7, "user_message_id": 21,
     })
     prepare = mocker.patch.object(automation_ingress.agent_automation_runner, "prepare_admitted_manual_run")
@@ -698,6 +783,9 @@ def test_local_automation_compiler_preserves_the_saved_turn_boundary(mocker, wor
     assert scope.runtime_metadata_version == 2
     assert scope.historical_context.conversation_turns[0].assistant_message_id == 11
     assert run_input.trace_query == "scheduled prompt"
+    assert "already scheduled" in run_input.query
+    assert "Do not create, update, or reschedule" in run_input.query
+    assert run_input.query.endswith("scheduled prompt")
     assert [item.content for item in run_input.history] == ["prior", "reply"]
     assert selected.call_args.kwargs["model_id"] == 11
     if workbench:

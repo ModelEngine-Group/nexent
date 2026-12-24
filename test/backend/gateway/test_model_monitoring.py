@@ -7,11 +7,11 @@ import httpx
 import pytest
 
 from gateway.application import create_gateway_app
-from gateway.configuration import GatewaySettings
+from gateway.utils.configuration import GatewaySettings
 from gateway.exposure.registry import default_registry
 from ops.api import application as ops_application
-from ops.api import monitoring
-from permissions import rbac
+from ops.api.monitoring import routes as monitoring
+from permission.authorization import rbac
 
 
 @pytest.mark.asyncio
@@ -19,13 +19,15 @@ from permissions import rbac
 async def test_monitoring_requires_an_ops_session_and_a_signed_gateway_hop(monkeypatch, resource):
     secret = "isolated-ops-model-gateway-signature"
     actor = {"kind": "session", "user_id": "operator", "tenant_id": "tenant", "roles": ["OPS"]}
-    monkeypatch.setattr("gateway.identity.middleware.enabled", lambda: True)
-    monkeypatch.setattr("gateway.identity.middleware.signing_key", lambda: secret)
-    monkeypatch.setattr("gateway.identity.downstream.signing_key", lambda: secret)
+    monkeypatch.setattr("permission.identity.middleware.enabled", lambda: True)
+    monkeypatch.setattr("permission.identity.middleware.signing_key", lambda: secret)
+    monkeypatch.setattr("permission.identity.downstream.signing_key", lambda: secret)
     monkeypatch.setattr(ops_application, "OPS_MONITORING_ENABLED", True)
     monkeypatch.setattr(ops_application, "trajectory_enabled", lambda: False)
-    monkeypatch.setattr(rbac, "_ROLE_PERMISSIONS", {"OPS": {"ops.dashboard:read", "ops.dashboard:update"}})
-    monkeypatch.setattr(rbac, "_INITIALIZED", True)
+    permitted = frozenset({"ops.dashboard:read", "ops.dashboard:update"})
+    monkeypatch.setattr(
+        rbac, "_points_for", lambda roles_arg, tenant_id=None: permitted
+    )
     monkeypatch.setattr(monitoring, "read_models", lambda *args, **kwargs: (
         [], [], [], {"data_as_of": None, "coverage_state": "uncovered", "is_stale": False},
     ))
@@ -84,9 +86,9 @@ async def test_nb_monitoring_reuses_ops_handlers_behind_the_api_key_hop(monkeypa
     """The /nb mirror resolves the signed API-key identity and answers enveloped."""
     secret = "isolated-nb-ops-gateway-signature"
     actor = {"kind": "api_key", "user_id": "partner-user", "tenant_id": "tenantA", "roles": []}
-    monkeypatch.setattr("gateway.identity.middleware.enabled", lambda: True)
-    monkeypatch.setattr("gateway.identity.middleware.signing_key", lambda: secret)
-    monkeypatch.setattr("gateway.identity.downstream.signing_key", lambda: secret)
+    monkeypatch.setattr("permission.identity.middleware.enabled", lambda: True)
+    monkeypatch.setattr("permission.identity.middleware.signing_key", lambda: secret)
+    monkeypatch.setattr("permission.identity.downstream.signing_key", lambda: secret)
     monkeypatch.setattr(ops_application, "OPS_MONITORING_ENABLED", True)
     monkeypatch.setattr(ops_application, "trajectory_enabled", lambda: False)
     monkeypatch.setattr(monitoring, "read_models", lambda *args, **kwargs: (
@@ -131,16 +133,17 @@ async def test_nb_monitoring_reuses_ops_handlers_behind_the_api_key_hop(monkeypa
 @pytest.mark.asyncio
 async def test_nb_monitoring_routes_every_declared_route_through_the_signed_hop(monkeypatch):
     """All 24 /nb/ops routes traverse the gateway API-key hop and answer enveloped."""
-    from unittest.mock import Mock
+    from unittest.mock import AsyncMock, Mock
 
+    monkeypatch.setattr("infrastructure.redis.run_state.runtime_state_service.consume_rate_limit_async", AsyncMock())
     secret = "isolated-nb-ops-gateway-signature"
     actor = {"kind": "api_key", "user_id": "partner-user", "tenant_id": "tenantA", "roles": []}
     day = "2026-11-18"
     coverage = {"data_as_of": None, "coverage_state": "covered", "is_stale": False}
     usage = SimpleNamespace(agents={}, days={}, tokens={}, status=coverage)
-    monkeypatch.setattr("gateway.identity.middleware.enabled", lambda: True)
-    monkeypatch.setattr("gateway.identity.middleware.signing_key", lambda: secret)
-    monkeypatch.setattr("gateway.identity.downstream.signing_key", lambda: secret)
+    monkeypatch.setattr("permission.identity.middleware.enabled", lambda: True)
+    monkeypatch.setattr("permission.identity.middleware.signing_key", lambda: secret)
+    monkeypatch.setattr("permission.identity.downstream.signing_key", lambda: secret)
     monkeypatch.setattr(ops_application, "OPS_MONITORING_ENABLED", True)
     monkeypatch.setattr(ops_application, "trajectory_enabled", lambda: False)
     monkeypatch.setattr(monitoring, "JWT_SECRET", "isolated-nb-ops-integration-jwt-secret")

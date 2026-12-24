@@ -42,7 +42,6 @@ const DEFAULT_VALUES = {
   min_score: 0.75,
   min_recall_count: 3,
   min_unique_queries: 3,
-  source_limit: 10,
   long_term_max_chars: 10000,
   long_term_length_tolerance_percent: 5,
   summarization_max_attempts: 2,
@@ -52,7 +51,6 @@ const INPUT_RANGES = {
   minScore: { min: 0, max: 1 },
   minRecallCount: { min: 0, max: 100 },
   minUniqueQueries: { min: 0, max: 50 },
-  sourceLimit: { min: 1, max: 100 },
   longTermMaxChars: { min: 100, max: 1_000_000 },
   lengthTolerancePercent: { min: 0, max: 100 },
   summarizationMaxAttempts: { min: 0, max: 10 },
@@ -90,7 +88,8 @@ function buildCronExpr(
 
 export function DreamingConfigCards({
   memoryAllowed = true,
-}: { memoryAllowed?: boolean } = {}) {
+  canManage = true,
+}: { memoryAllowed?: boolean; canManage?: boolean } = {}) {
   const { message } = App.useApp();
   const { t } = useTranslation("common");
 
@@ -110,7 +109,6 @@ export function DreamingConfigCards({
   const [minScore, setMinScore] = useState<number | null>(null);
   const [minRecallCount, setMinRecallCount] = useState<number | null>(null);
   const [minUniqueQueries, setMinUniqueQueries] = useState<number | null>(null);
-  const [sourceLimit, setSourceLimit] = useState<number | null>(null);
   const [longTermMaxChars, setLongTermMaxChars] = useState<number | null>(null);
   const [lengthTolerancePercent, setLengthTolerancePercent] = useState<
     number | null
@@ -148,7 +146,6 @@ export function DreamingConfigCards({
         setMinScore(data.min_score ?? null);
         setMinRecallCount(data.min_recall_count ?? null);
         setMinUniqueQueries(data.min_unique_queries ?? null);
-        setSourceLimit(data.source_limit ?? null);
         setLongTermMaxChars(data.long_term_max_chars ?? null);
         setLengthTolerancePercent(
           data.long_term_length_tolerance_percent ?? null
@@ -224,7 +221,6 @@ export function DreamingConfigCards({
       min_score: minScore,
       min_recall_count: minRecallCount,
       min_unique_queries: minUniqueQueries,
-      source_limit: sourceLimit,
       long_term_max_chars: longTermMaxChars,
       long_term_length_tolerance_percent: lengthTolerancePercent,
       summarization_max_attempts: summarizationMaxAttempts,
@@ -239,7 +235,6 @@ export function DreamingConfigCards({
     minScore,
     minRecallCount,
     minUniqueQueries,
-    sourceLimit,
     longTermMaxChars,
     lengthTolerancePercent,
     summarizationMaxAttempts,
@@ -420,28 +415,6 @@ export function DreamingConfigCards({
           </div>
 
           <div>
-            <Text strong>{t("dreaming.thresholds.sourceLimit")}</Text>
-            <InputNumber
-              style={{ width: "100%" }}
-              min={INPUT_RANGES.sourceLimit.min}
-              max={INPUT_RANGES.sourceLimit.max}
-              step={1}
-              value={sourceLimit ?? DEFAULT_VALUES.source_limit}
-              onChange={(val) => setSourceLimit(val)}
-              className="mt-1"
-            />
-            <Text type="secondary" className="block mt-1 text-xs">
-              {t(
-                "dreaming.thresholds.sourceLimitHint",
-                INPUT_RANGES.sourceLimit
-              )}
-            </Text>
-            <Text type="secondary" className="block mt-1 text-xs">
-              {t("dreaming.thresholds.sourceLimitGuide")}
-            </Text>
-          </div>
-
-          <div>
             <Text strong>{t("dreaming.thresholds.longTermMaxChars")}</Text>
             <InputNumber
               style={{ width: "100%" }}
@@ -535,19 +508,21 @@ export function DreamingConfigCards({
             <Text type="secondary" style={{ flex: "1 1 480px" }}>
               {t("dreaming.alwaysOn.description")}
             </Text>
-            <Flex gap={8} wrap="wrap">
-              <Button onClick={() => setAdvancedOpen(true)}>
-                {t("dreaming.advanced.open")}
-              </Button>
-              <Button
-                type="primary"
-                loading={running}
-                disabled={!memoryAllowed}
-                onClick={handleRunNow}
-              >
-                {t("dreaming.run.executeNow")}
-              </Button>
-            </Flex>
+            {canManage && (
+              <Flex gap={8} wrap="wrap">
+                <Button onClick={() => setAdvancedOpen(true)}>
+                  {t("dreaming.advanced.open")}
+                </Button>
+                <Button
+                  type="primary"
+                  loading={running}
+                  disabled={!memoryAllowed}
+                  onClick={handleRunNow}
+                >
+                  {t("dreaming.run.executeNow")}
+                </Button>
+              </Flex>
+            )}
           </Flex>
 
           <Flex
@@ -560,6 +535,7 @@ export function DreamingConfigCards({
             <Switch
               size="small"
               checked={enabled}
+              disabled={!canManage}
               onChange={(checked) => setEnabled(checked)}
             />
           </Flex>
@@ -617,9 +593,11 @@ export function DreamingConfigCards({
                     </Flex>
                   )}
                 </div>
-                <Button loading={saving} onClick={handleSaveSchedule}>
-                  {t("dreaming.schedule.save")}
-                </Button>
+                {canManage && (
+                  <Button loading={saving} onClick={handleSaveSchedule}>
+                    {t("dreaming.schedule.save")}
+                  </Button>
+                )}
               </div>
 
               <Text type="secondary" className="text-xs">

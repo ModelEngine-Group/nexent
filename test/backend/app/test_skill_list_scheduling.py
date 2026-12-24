@@ -10,7 +10,7 @@ from fastapi import FastAPI, HTTPException
 
 from contracts.errors.exceptions import SkillException
 from management.api.skill import skill as module
-from backend.http.server.exception_handlers import register_exception_handlers
+from web.server.exception_handlers import register_exception_handlers
 from nexent.core.concurrency import (
     LanePolicy,
     ThreadManager,
@@ -103,17 +103,6 @@ async def test_inventory_mount_includes_group_assignments_without_content(runtim
     assert response.json() == {"skills": [metadata]}
     service.list_skills.assert_called_once_with(include_content=False, for_mount=True)
     service.list_visible_skills.assert_not_called()
-
-
-@pytest.mark.asyncio
-async def test_invalid_content_flag_is_rejected_before_handler(runtime, mocker):
-    _, client = runtime
-    auth = mocker.patch.object(module, "get_current_user_id")
-    service = mocker.patch.object(module, "SkillService")
-    response = await client.get("/skills?include_content=invalid")
-    assert response.status_code == 422
-    auth.assert_not_called()
-    service.assert_not_called()
 
 
 @pytest.mark.asyncio

@@ -10,6 +10,8 @@ import {
 } from "@/lib/citationDisplay";
 
 import { memo } from "react";
+import { useTranslation } from "react-i18next";
+import type { SandboxExecution } from "@/lib/sandboxExecution";
 import { useSourcesPanelActions } from "./sources-panel-context";
 import type { PanelSourceItem } from "./sources-panel";
 import {
@@ -31,6 +33,7 @@ import {
 } from "@/components/ui/collapsible";
 import { cn } from "@/lib/utils";
 import { SourceIcon, SourceTitle } from "./sources";
+import { useToolDisplayNames } from "@/hooks/agent/useToolDisplayNames";
 
 const statusIconMap: Record<string, typeof LoaderIcon> = {
   running: LoaderIcon,
@@ -214,6 +217,7 @@ function ToolFallbackSearchContent({
   searchContent?: ToolSearchSource[];
 }) {
   const { open } = useSourcesPanelActions();
+  const messageId = useAuiState((s) => s.message.id);
   const content = useAuiState((s) => s.message.content) as readonly {
     type?: string;
     text?: unknown;
@@ -242,6 +246,10 @@ function ToolFallbackSearchContent({
     searchType: item.searchType,
     sourceMetadata: item.sourceMetadata,
     sourceReference: item.sourceReference,
+    fileRef: item.fileRef,
+    imageRef: item.imageRef,
+    legacyImageRef: item.legacyImageRef,
+    sourceLocation: item.sourceLocation,
   }));
   const numberedSources = withCitationDisplayIndices(
     panelSources,
@@ -267,7 +275,7 @@ function ToolFallbackSearchContent({
                 className="inline-flex"
                 onClick={() =>
                   open({
-                    messageId: "tool-search",
+                    messageId,
                     groupId: `tool-search-${index}`,
                     sources: numberedSources,
                     images: [],
@@ -290,6 +298,72 @@ function ToolFallbackSearchContent({
   );
 }
 
+export function SandboxDetails({ receipt }: { receipt: SandboxExecution }) {
+  const { t } = useTranslation();
+  const label = (key: string) => t("chat.sandbox." + key);
+  const rows = [
+    [
+      label("status"),
+      label(
+        receipt.phase === "not_dispatched"
+          ? "not_dispatched"
+          : receipt.phase === "unconfirmed"
+            ? "unconfirmed"
+            : receipt.status
+      ),
+    ],
+    ...(receipt.phase === "not_dispatched"
+      ? [[label("reason"), label(receipt.status)]]
+      : []),
+    ...(receipt.instance
+      ? [
+          [
+            label("target"),
+            [
+              receipt.level === "docker" ? "Docker" : "Kubernetes",
+              receipt.scope?.toUpperCase(),
+              receipt.instance,
+            ].join(" · "),
+          ],
+        ]
+      : []),
+    ...(receipt.command
+      ? [
+          [
+            label("method"),
+            [
+              label(
+                receipt.method === "native"
+                  ? "native"
+                  : receipt.command === "ls"
+                    ? "listing"
+                    : "file"
+              ),
+              receipt.command,
+            ].join(" · "),
+          ],
+        ]
+      : []),
+    ...(receipt.elapsed_ms != null
+      ? [[label("duration"), receipt.elapsed_ms + " ms"]]
+      : []),
+    ...(receipt.exit_code != null
+      ? [[label("exit"), String(receipt.exit_code)]]
+      : []),
+    ...(receipt.mutation ? [[label("mutation"), label(receipt.mutation)]] : []),
+  ];
+  return (
+    <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 px-4 py-2 text-sm">
+      {rows.map(([key, value]) => (
+        <div key={key} className="contents">
+          <dt className="text-muted-foreground">{key}</dt>
+          <dd className="min-w-0 break-words">{value}</dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+
 const ToolFallbackImpl = ({
   toolName,
   argsText,
@@ -297,9 +371,13 @@ const ToolFallbackImpl = ({
   status,
   isError,
   searchContent,
+  sandboxExecution,
 }: ToolCallMessagePartProps & {
+  sandboxExecution?: SandboxExecution;
   searchContent?: ToolSearchSource[];
 }) => {
+  const resolveToolName = useToolDisplayNames();
+  const displayToolName = resolveToolName(toolName);
   const hasErrorDetail =
     status?.type === "incomplete" &&
     status.reason === "error" &&
@@ -326,10 +404,11 @@ const ToolFallbackImpl = ({
 
   return (
     <ToolFallbackRoot>
-      <ToolFallbackTrigger toolName={toolName} status={displayStatus} />
-      {!isCancelled && (
+      <ToolFallbackTrigger toolName={displayToolName} status={displayStatus} />
+      {(!isCancelled || sandboxExecution) && (
         <ToolFallbackContent>
-          <ToolFallbackArgs argsText={argsText} />
+          {sandboxExecution && <SandboxDetails receipt={sandboxExecution} />}
+          {toolName !== "run_sandbox_command" && <ToolFallbackArgs argsText={argsText} />}
           {!resultRepeatsError && <ToolFallbackResult result={result} />}
           <ToolFallbackSearchContent searchContent={searchContent} />
           <ToolFallbackError status={displayStatus} />

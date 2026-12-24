@@ -6,10 +6,10 @@ import json
 from unittest.mock import AsyncMock
 
 import pytest
-from contracts.agent import NL2AgentRunRequest, NL2SkillRunRequest, SystemAgentRef
+from contracts.agent.requests import NL2AgentRunRequest, NL2SkillRunRequest, SystemAgentRef
 from contracts.constants.environment import APP_VERSION
 from management.services.conversation import creation_history
-from management.services.conversation import creator_execution as execution
+from management.services.conversation.creator import execution as execution
 from nexent.monitor import (
     AgentRunMetadata,
     agent_monitoring_context,
@@ -29,7 +29,7 @@ def creator(mocker):
     mocker.patch.object(creation_history, "create_new_conversation", return_value={"conversation_id": 9})
     save = mocker.patch.object(creation_history, "save_message", side_effect=range(10, 50))
     mocker.patch.object(execution, "save_message", save)
-    checkpoints = mocker.patch("management.services.conversation.creator_checkpoints.checkpoint_creator_message")
+    checkpoints = mocker.patch("management.services.conversation.creator.checkpoints.checkpoint_creator_message")
     save.checkpoints = checkpoints
     mocker.patch.object(creation_history, "save_message_unit")
     history = {
@@ -76,10 +76,12 @@ class RuntimeStream:
 @pytest.mark.asyncio
 @pytest.mark.parametrize("kind", ["agent", "skill"])
 @pytest.mark.parametrize("workbench", [False, True])
+@pytest.mark.parametrize("core", ["jiuwen", "smolagents"])
 @pytest.mark.parametrize("turn,source_id,user_index", [("new", "10", 0), ("followup", "12", 2), ("retry", "10", None)])
 async def test_saved_creation_identity_and_receipt_reach_runtime(
-    creator, kind, workbench, turn, source_id, user_index,
+    creator, kind, workbench, turn, source_id, user_index, core, monkeypatch,
 ):
+    monkeypatch.setattr(execution, "NEXENT_AGENT_CORE", core)
     save, history = creator
     if turn == "followup":
         save.side_effect = [12, 13]
@@ -109,7 +111,7 @@ async def test_saved_creation_identity_and_receipt_reach_runtime(
     assert conversation_id == 9 and metadata.query == "build"
     assert metadata.extra_metadata["trajectory_source_message_id"] == source_id
     assert metadata.extra_metadata["app_version"] == APP_VERSION
-    assert metadata.extra_metadata["core_type"] == "smolagents"
+    assert metadata.extra_metadata["core_type"] == core
     assert len(raw.closed) == 1 and raw.closed[0] is metadata
     assert all(context is metadata for context in raw.contexts)
     if user_index is None:
@@ -239,10 +241,10 @@ async def test_managed_worker_receives_creation_context_for_file_capture(creator
     import json
 
     pytest.importorskip("fcntl")
-    from infrastructure.trace.trajectory_processor import (
+    from nexent.monitor.trajectory.processor import (
         LocalTrajectoryProcessor,
     )
-    from infrastructure.trace.trajectory_store import TrajectoryFileStore
+    from nexent.monitor.trajectory.store import TrajectoryFileStore
     from nexent.core.concurrency import (
         LanePolicy,
         ManagedTaskSpec,

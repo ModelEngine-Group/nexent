@@ -2,10 +2,9 @@
 
 "use client";
 
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useState } from "react";
 import { useConfirmModal } from "@/ext_components/aidp/shared/hooks/useConfirmModal";
 import { useTranslation } from "react-i18next";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   App,
   Button,
@@ -19,8 +18,9 @@ import {
 } from "antd";
 import { ReloadOutlined, SearchOutlined } from "@ant-design/icons";
 
+import AidpOverflowText from "@/ext_components/aidp/shared/components/AidpOverflowText";
 import { useAuthorizationContext } from "@/components/providers/AuthorizationProvider";
-import { useAidpQueryScope } from "@/ext_components/aidp/shared/hooks/useAidpQueryScope";
+import { useAidpMetadataFields } from "@/ext_components/aidp/shared/hooks/useAidpMetadataFields";
 import { getAidpErrorMessage } from "@/ext_components/aidp/shared/utils/aidpErrorUtils";
 import { AIDP_ONTOLOGY_MANAGER_ROLES } from "@/ext_components/aidp/shared/utils/aidpOntologyRoles";
 import {
@@ -29,11 +29,7 @@ import {
   AIDP_METADATA_TYPE_LABEL_KEYS,
   aidpMetadataFieldKey,
 } from "@/ext_components/aidp/pages/ontology/utils/aidpOntologyMetadata";
-import AidpOntologyFieldLabel from "@/ext_components/aidp/shared/components/AidpOntologyFieldLabel";
-import {
-  METADATA_FIELD_LIMIT,
-  validateFieldName,
-} from "@/ext_components/aidp/shared/utils/aidpOntologyValidation";
+import { METADATA_FIELD_LIMIT } from "@/ext_components/aidp/shared/utils/aidpOntologyValidation";
 import AidpPagination from "@/ext_components/aidp/shared/components/AidpPagination";
 import AidpResizableTitle, {
   type AidpResizableTitleProps,
@@ -45,7 +41,6 @@ import type {
   AidpMetadataFieldType,
   AidpOntologyMetadataField,
 } from "@/ext_components/aidp/shared/types/ontology";
-import drawerStyles from "@/ext_components/aidp/shared/styles/AidpOntologyDrawer.module.css";
 import tableStyles from "@/ext_components/aidp/shared/styles/AidpOntologyTable.module.css";
 import styles from "./AidpOntologyMetadataFields.module.css";
 import {
@@ -57,19 +52,19 @@ import {
 
 interface AidpOntologyMetadataFieldsProps {
   domainId: string;
+  onChanged: () => void;
   /** Open the create-field dialog once for the list quick action. */
   autoOpenCreate?: boolean;
 }
 
 const AidpOntologyMetadataFields: React.FC<AidpOntologyMetadataFieldsProps> = ({
   domainId,
+  onChanged,
   autoOpenCreate = false,
 }) => {
   const { t } = useTranslation();
   const { message } = App.useApp();
   const confirm = useConfirmModal();
-  const scope = useAidpQueryScope();
-  const queryClient = useQueryClient();
   const { user, isAuthzReady } = useAuthorizationContext();
   const canManage =
     !!user && AIDP_ONTOLOGY_MANAGER_ROLES.has(user.role) && isAuthzReady;
@@ -85,45 +80,28 @@ const AidpOntologyMetadataFields: React.FC<AidpOntologyMetadataFieldsProps> = ({
   const [createError, setCreateError] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [searchInput, setSearchInput] = useState("");
-  const [search, setSearch] = useState("");
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(AIDP_METADATA_DEFAULT_PAGE_SIZE);
   const [selectedKeys, setSelectedKeys] = useState<React.Key[]>([]);
-  useEffect(() => {
-    const timer = window.setTimeout(() => {
-      const next = searchInput.trim();
-      setSearch((current) => (current === next ? current : next));
-      setPage(1);
-    }, 300);
-    return () => window.clearTimeout(timer);
-  }, [searchInput]);
 
-  const query = useQuery({
-    queryKey: [
-      ...scope.key,
-      "ontology-metadata-fields",
-      domainId,
-      { page, pageSize, search },
-    ],
-    queryFn: () =>
-      aidpOntologyService.listMetadataFields(
-        domainId,
-        page,
-        pageSize,
-        search || undefined
-      ),
-    enabled: scope.enabled && !!domainId,
-    staleTime: 0,
-    retry: false,
-  });
-
-  const fields = useMemo(() => query.data?.value ?? [], [query.data?.value]);
+  const query = useAidpMetadataFields(domainId);
+  const refresh = () => {
+    onChanged();
+    return query.refetch();
+  };
+  const allFields = query.data?.value ?? [];
+  const keyword = searchInput.trim().toLowerCase();
+  const filteredFields = allFields.filter((field) =>
+    field.field_name.toLowerCase().includes(keyword)
+  );
+  const total = filteredFields.length;
+  const currentPage = Math.min(page, Math.max(1, Math.ceil(total / pageSize)));
+  const fields = filteredFields.slice(
+    (currentPage - 1) * pageSize,
+    currentPage * pageSize
+  );
   const limit = query.data?.limit ?? METADATA_FIELD_LIMIT;
-  const total = query.data?.total_count ?? 0;
-  const allCount = query.data?.all_count ?? total;
-  const hasMore = query.data?.has_more ?? false;
-  const totalReliable = query.data?.total_reliable !== false;
-  const atLimit = allCount >= limit;
+  const atLimit = allFields.length >= limit;
   const selectedFields = fields.filter((field) =>
     selectedKeys.includes(aidpMetadataFieldKey(field))
   );
@@ -134,20 +112,6 @@ const AidpOntologyMetadataFields: React.FC<AidpOntologyMetadataFieldsProps> = ({
         t("aidpKnowledge.ontologyMetadataFieldsLoadFailed")
       )
     : undefined;
-
-  const refresh = async () => {
-    await Promise.all([
-      queryClient.invalidateQueries({
-        queryKey: [...scope.key, "ontology-metadata-fields", domainId],
-      }),
-      queryClient.invalidateQueries({
-        queryKey: [...scope.key, "ontology-chunks"],
-      }),
-      queryClient.invalidateQueries({
-        queryKey: [...scope.key, "ontology-chunk"],
-      }),
-    ]);
-  };
 
   const openCreate = () => {
     setCreateError(null);
@@ -220,11 +184,8 @@ const AidpOntologyMetadataFields: React.FC<AidpOntologyMetadataFieldsProps> = ({
           values.field_name.trim()
         );
         message.success(t("aidpKnowledge.ontologyMetadataFieldRenamed"));
+        await refresh();
       }
-      message.success(t("aidpKnowledge.ontologyMetadataUpdated"));
-      // Refresh the list before closing so reopening the editor immediately
-      // cannot hydrate from the previous row data.
-      await refresh().catch(() => undefined);
       closeEdit();
     } catch (error) {
       setErrorMessage(
@@ -270,6 +231,9 @@ const AidpOntologyMetadataFields: React.FC<AidpOntologyMetadataFieldsProps> = ({
           } else {
             message.success(t("aidpKnowledge.ontologyMetadataFieldDeleted"));
           }
+          setSelectedKeys((keys) =>
+            keys.filter((key) => key !== aidpMetadataFieldKey(field))
+          );
           void refresh();
         } catch (error) {
           message.error(
@@ -424,7 +388,7 @@ const AidpOntologyMetadataFields: React.FC<AidpOntologyMetadataFieldsProps> = ({
           className={styles.nameLink}
           onClick={() => setDetailField(record)}
         >
-          {value}
+          <AidpOverflowText>{value}</AidpOverflowText>
         </button>
       ),
     },
@@ -536,14 +500,18 @@ const AidpOntologyMetadataFields: React.FC<AidpOntologyMetadataFieldsProps> = ({
           prefix={<SearchOutlined />}
           placeholder={t("aidpKnowledge.ontologyMetadataSearchPlaceholder")}
           value={searchInput}
-          onChange={(event) => setSearchInput(event.target.value)}
+          onChange={(event) => {
+            setSearchInput(event.target.value);
+            setPage(1);
+            setSelectedKeys([]);
+          }}
         />
         <div className={tableStyles.toolbarActions}>
           <Button
             type="text"
             aria-label={t("aidpKnowledge.refresh")}
             icon={<ReloadOutlined spin={query.isFetching} />}
-            onClick={() => void query.refetch()}
+            onClick={() => void refresh()}
           />
           <Button
             loading={saving}
@@ -587,7 +555,7 @@ const AidpOntologyMetadataFields: React.FC<AidpOntologyMetadataFieldsProps> = ({
             <div className={tableStyles.errorText} role="alert">
               {errorMessageFromQuery}
             </div>
-            <Button onClick={() => void query.refetch()}>
+            <Button onClick={() => void refresh()}>
               {t("aidpKnowledge.retry")}
             </Button>
           </div>
@@ -622,21 +590,25 @@ const AidpOntologyMetadataFields: React.FC<AidpOntologyMetadataFieldsProps> = ({
       {fields.length > 0 && (
         <div className={tableStyles.paginationRow}>
           <AidpPagination
-            currentPage={page}
+            currentPage={currentPage}
             pageSize={pageSize}
             pageSizeOptions={AIDP_METADATA_PAGE_SIZE_OPTIONS}
             total={total}
-            totalReliable={totalReliable}
-            hasMore={hasMore}
+            totalReliable
+            hasMore={currentPage * pageSize < total}
             selectionHint={
-              selectedKeys.length
+              selectedFields.length
                 ? t("aidpKnowledge.selectedCount", {
-                    count: selectedKeys.length,
+                    count: selectedFields.length,
                   })
                 : undefined
             }
-            onPageChange={setPage}
+            onPageChange={(nextPage) => {
+              setPage(nextPage);
+              setSelectedKeys([]);
+            }}
             onPageSizeChange={(nextSize) => {
+              setSelectedKeys([]);
               setPageSize(nextSize);
               setPage(1);
             }}
@@ -647,6 +619,7 @@ const AidpOntologyMetadataFields: React.FC<AidpOntologyMetadataFieldsProps> = ({
       <AidpMetadataCreateDrawer
         open={createOpen}
         form={createForm}
+        otherNames={allFields.map((item) => item.field_name)}
         saving={saving}
         errorMessage={createError}
         onClose={() => setCreateOpen(false)}
@@ -656,6 +629,9 @@ const AidpOntologyMetadataFields: React.FC<AidpOntologyMetadataFieldsProps> = ({
       <AidpMetadataEditDrawer
         field={editing}
         form={editForm}
+        otherNames={allFields
+          .filter((item) => item.field_name !== editing?.field_name)
+          .map((item) => item.field_name)}
         saving={saving}
         errorMessage={errorMessage}
         onClose={closeEdit}

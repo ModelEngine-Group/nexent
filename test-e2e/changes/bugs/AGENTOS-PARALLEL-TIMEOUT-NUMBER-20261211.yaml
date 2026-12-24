@@ -1,0 +1,42 @@
+schema_version: '1.0'
+change:
+  change_id: AGENTOS-PARALLEL-TIMEOUT-NUMBER-20261211
+  change_type: bugfix
+  bug_id: AGENTOS-PARALLEL-TIMEOUT-NUMBER-20261211
+  title: Preserve finite positive parallel executor timeouts through AgentOS
+  description: Align the AgentOS timeout binding with the numeric configuration catalog and SDK.
+  observed_behavior: Importing environment value 120 produces float 120.0, rejected by the strict integer resource binding before execution.
+  expected_behavior: Finite positive integer and floating timeouts survive snapshot export and materialization without truncation; invalid values remain rejected.
+  escaped_stage: D3
+  coverage_gap:
+    type: missing_boundary
+    description: Import tests validate persisted configuration, while compiler tests only supplied integer timeouts; neither connected the floating imported value to AgentOS resource validation.
+  feature_contract_changed: false
+  affected_features:
+    existing: [SYSTEM-CONFIGURATION, AOS-TRANSPORT]
+    added: []
+    modified: []
+    retired: []
+  affected_cases:
+    existing: []
+    added: []
+    modified: []
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    test_selectors:
+    - test/backend/app/test_parallel_executor_binding.py
+    - test/backend/app/test_agentos_evaluation_compiler.py
+    - test/backend/configuration/test_env_import.py
+    - test/sdk/core/tools/test_parallel_executor.py
+    behaviors:
+    - Preserve imported 120.0 and fractional timeouts through resource export, JSON and SDK materialization.
+    - Reject booleans, strings, zero, negatives and non-finite numbers before model loading.
+    - Compile root and child resources with fractional configuration snapshots.
+    reason: Strengthen existing compiler UT and add focused binding regressions; existing import and SDK UT cover the retained producer and consumer contracts.
+  notes: >-
+    Design is nexent-doc/docs/Developing/chat-parallel-timeout-binding/design.md.
+    SYS-CONFIG-ENV-IMPORT-D3-001 proves real database import but never consumes AgentOS resources; its contract is unchanged and it is not claimed as executed.
+    No new D1 duplicates the UT collaboration proof. Public API, UI, permissions, configuration persistence and deployment remain unchanged.
+    Synchronize main PR #4631 onto develop at 74131e1e1; adapt the regression exporter import to tools.snapshot.compiler. No planning changes or version bump are included.
+    Current scope is the resource preparation regression, not full model execution or all historical transport acceptance.

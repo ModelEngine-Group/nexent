@@ -1,0 +1,37 @@
+schema_version: '1.0'
+change:
+  change_id: CHAT-TRAJECTORY-CORE-20261214
+  change_type: requirement
+  requirement_id: CHAT-TRAJECTORY-CORE-20261214
+  title: Record and display each Agent's execution core
+  description: Preserve the selected Agent core in local and remote telemetry and display the historical value in online and imported trajectories.
+  affected_features:
+    existing: []
+    added: []
+    modified: [CHAT-TRAJECTORY]
+    retired: []
+  affected_cases:
+    existing: []
+    added: []
+    modified: [CHAT-TRAJECTORY-JIUWEN-IO-D3-001, CHAT-TRAJECTORY-JOURNEY-D4-001]
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    behaviors:
+    - Capture core and package version and isolate missing metadata.
+    - Resolve archived values per Agent in online and imported detail and render only on Agent nodes.
+    reason: Unit tests cover metadata and display boundaries. Real Jiuwen execution and OTLP are covered by D3.
+    test_selectors:
+    - test/backend/services/test_creator_trajectory_capture.py::test_saved_creation_identity_and_receipt_reach_runtime
+    - test/sdk/core/agents/observability/test_agent_display_name.py::test_ut_sdk_trace_019_direct_sdk_execution
+    - test/sdk/core/model_service/test_run_capture.py::test_run_core_package_version
+    - test/sdk/core/agents/observability/test_run_span_context.py::test_worker_records_selected_core_before_setup
+    - test/sdk/core/agents/observability/test_subagent_spans.py::test_child_core_never_inherits_parent
+    - test/backend/utils/test_trajectory_processor.py::test_archive_only_records_known_core
+    - test/backend/services/trajectory/test_nodes.py::test_execution_core_is_scoped_to_the_agent
+    - test/backend/services/trajectory/test_exchange.py::test_online_and_imported_snapshots_use_each_runs_core
+    - frontend/tests/component/trajectoryDisplay.test.tsx
+  notes: >
+    Observability owns both Cases. Reuse the D3 private archive, loopback peers and managed worker teardown.
+    D4 uses private HTTP fixtures and browser context cleanup and retains its existing unrelated blockers.
+    Neither requires shared data preparation.

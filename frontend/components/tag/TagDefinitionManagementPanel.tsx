@@ -42,8 +42,10 @@ import {
   getTagValueDisplayName,
 } from "@/lib/systemTagLabels";
 import HighlightedText from "@/components/common/HighlightedText";
+import { ApiError } from "@/services/api";
 import { tagManagementApi } from "@/services/tagManagementService";
 import type {
+  TagConflict,
   TagDefinition,
   TagSelectionMode,
   TagValue,
@@ -51,9 +53,64 @@ import type {
 
 import styles from "./TagDefinitionManagementPanel.module.css";
 
+const TAG_DEFINITION_CONFLICT_MESSAGE =
+  "Cannot delete a tag definition with values or active assignments";
+const TAG_VALUE_CONFLICT_MESSAGE = "Cannot delete a tag value that is in use";
+
+/**
+ * Tag conflict responses wrap the business message as
+ * {message: {message, details}}, while missing ids surface a plain
+ * {message: string} body. Map the known backend texts to localized copy and
+ * fall back to the raw error text for anything the panel cannot translate.
+ */
+function resolveTagDeleteFailureText(
+  error: unknown,
+  t: (key: string, options?: Record<string, unknown>) => string
+): string {
+  if (!(error instanceof ApiError)) {
+    return error instanceof Error ? error.message : String(error);
+  }
+  const wrapped = error.payload?.message as TagConflict | string | undefined;
+  let backendMessage: string | null = null;
+  let details: Record<string, unknown> = {};
+  if (typeof wrapped === "string") {
+    backendMessage = wrapped;
+  } else if (typeof wrapped === "object" && wrapped !== null) {
+    backendMessage =
+      typeof wrapped.message === "string" ? wrapped.message : null;
+    if (typeof wrapped.details === "object" && wrapped.details !== null) {
+      details = wrapped.details as Record<string, unknown>;
+    }
+  }
+  switch (backendMessage) {
+    case TAG_DEFINITION_CONFLICT_MESSAGE: {
+      // The backend raises this 409 when the definition still has values OR
+      // still has active assignments; the assignments copy only reads right
+      // when a usage count is present.
+      const usageCount = Number(details.active_usage_count ?? 0);
+      if (usageCount > 0) {
+        return t("tagManagement.message.definitionInUse", {
+          count: usageCount,
+        });
+      }
+      return t("tagManagement.message.definitionHasValues");
+    }
+    case TAG_VALUE_CONFLICT_MESSAGE:
+      return t("tagManagement.message.valueInUse");
+    case "Tag definition not found":
+      return t("tagManagement.message.definitionNotFound");
+    case "Tag value not found":
+      return t("tagManagement.message.valueNotFound");
+    default:
+      return error.message;
+  }
+}
+
 interface TagDefinitionManagementPanelProps {
   bucketId: number;
   canManage: boolean;
+  canCreate?: boolean;
+  canDelete?: boolean;
   /**
    * Pins the table's scroll body to the height `scroll.y` already asks for.
    * The body is otherwise only as tall as the rows it currently holds, so a
@@ -77,6 +134,8 @@ interface ValueFormValues {
 export default function TagDefinitionManagementPanel({
   bucketId,
   canManage,
+  canCreate = canManage,
+  canDelete = canManage,
   stableTableHeight = false,
   documentTags = false,
 }: TagDefinitionManagementPanelProps) {
@@ -205,6 +264,29 @@ export default function TagDefinitionManagementPanel({
   const deleteDefinition = useCallback(
     async (definition: TagDefinition) => {
       try {
+        // The backend refuses to delete a definition that still holds values
+        // (even unused ones), so check usage first: a referenced definition is
+        // reported and kept, while an unreferenced one has its values removed
+        // before the definition itself is deleted.
+        const usage = await tagManagementApi.getDefinitionUsage(
+          bucketId,
+          definition.definition_id
+        );
+        if (usage.active_usage_count > 0) {
+          message.warning(
+            t("tagManagement.message.definitionInUse", {
+              count: usage.active_usage_count,
+            })
+          );
+          return;
+        }
+        for (const value of definition.values ?? []) {
+          await tagManagementApi.deleteValue(
+            bucketId,
+            definition.definition_id,
+            value.value_id
+          );
+        }
         await tagManagementApi.deleteDefinition(
           bucketId,
           definition.definition_id
@@ -212,7 +294,7 @@ export default function TagDefinitionManagementPanel({
         message.success(t("tagManagement.message.definitionDeleted"));
         void refresh();
       } catch (error) {
-        message.error(error instanceof Error ? error.message : String(error));
+        message.error(resolveTagDeleteFailureText(error, t));
       }
     },
     [bucketId, message, refresh, t]
@@ -272,7 +354,7 @@ export default function TagDefinitionManagementPanel({
         message.success(t("tagManagement.message.valueDeleted"));
         void refresh();
       } catch (error) {
-        message.error(error instanceof Error ? error.message : String(error));
+        message.error(resolveTagDeleteFailureText(error, t));
       }
     },
     [bucketId, message, refresh, t]
@@ -340,7 +422,7 @@ export default function TagDefinitionManagementPanel({
               cancelText={t("common.cancel")}
               onConfirm={() => deleteValue(definition, tagValue)}
             >
-              <Button size="small" danger disabled={!canManage}>
+              <Button size="small" danger disabled={!canDelete}>
                 {t("tagManagement.action.delete")}
               </Button>
             </Popconfirm>
@@ -348,7 +430,7 @@ export default function TagDefinitionManagementPanel({
         ),
       },
     ],
-    [canManage, definitionSearch, deleteValue, t, toggleValueStatus, valueForm]
+    [canManage, canDelete, definitionSearch, deleteValue, t, toggleValueStatus, valueForm]
   );
 
   const columns: ColumnsType<TagDefinition> = [
@@ -451,12 +533,18 @@ export default function TagDefinitionManagementPanel({
             {t("tagManagement.action.moveToTop")}
           </Button>
           <Popconfirm
-            title={t("tagManagement.confirm.deleteDefinition")}
+            title={
+              definition.active_value_count > 0
+                ? t("tagManagement.confirm.deleteDefinitionWithValues", {
+                    count: definition.active_value_count,
+                  })
+                : t("tagManagement.confirm.deleteDefinition")
+            }
             okText={t("tagManagement.action.confirm")}
             cancelText={t("common.cancel")}
             onConfirm={() => deleteDefinition(definition)}
           >
-            <Button size="small" danger disabled={!canManage}>
+            <Button size="small" danger disabled={!canDelete}>
               {t("tagManagement.action.delete")}
             </Button>
           </Popconfirm>
@@ -578,7 +666,7 @@ export default function TagDefinitionManagementPanel({
                 value={definitionSearch}
                 onChange={(event) => changeSearch(event.target.value)}
               />
-              {canManage && (
+              {canCreate && (
                 <Button
                   type="primary"
                   icon={<Plus size={16} aria-hidden />}
@@ -682,7 +770,7 @@ export default function TagDefinitionManagementPanel({
                           <span className="ml-1 text-xs text-[var(--color-text-secondary)]">
                             {t(active ? "common.enabled" : "common.disabled")}
                           </span>
-                          {canManage && (
+                          {(canManage || canDelete) && (
                             <div className="ml-1 flex items-center border-l border-[var(--color-border-separator)] pl-1">
                               <Button
                                 type="text"
@@ -691,6 +779,7 @@ export default function TagDefinitionManagementPanel({
                                 aria-label={t("tagManagement.action.moveToTop")}
                                 icon={<Pin size={14} aria-hidden />}
                                 disabled={
+                                  !canManage ||
                                   definitions?.[0]?.definition_id ===
                                   definition.definition_id
                                 }
@@ -698,7 +787,7 @@ export default function TagDefinitionManagementPanel({
                                   void moveDefinitionToTop(definition)
                                 }
                               />
-                              <Button
+                              <Button disabled={!canManage}
                                 type="text"
                                 size="small"
                                 title={t("tagManagement.action.edit")}
@@ -707,14 +796,21 @@ export default function TagDefinitionManagementPanel({
                                 onClick={() => openEditDefinition(definition)}
                               />
                               <Popconfirm
-                                title={t(
-                                  "tagManagement.confirm.deleteDefinition"
-                                )}
+                                title={
+                                  definition.active_value_count > 0
+                                    ? t(
+                                        "tagManagement.confirm.deleteDefinitionWithValues",
+                                        { count: definition.active_value_count }
+                                      )
+                                    : t(
+                                        "tagManagement.confirm.deleteDefinition"
+                                      )
+                                }
                                 okText={t("tagManagement.action.confirm")}
                                 cancelText={t("common.cancel")}
                                 onConfirm={() => deleteDefinition(definition)}
                               >
-                                <Button
+                                <Button disabled={!canDelete}
                                   type="text"
                                   size="small"
                                   title={t("tagManagement.action.delete")}
@@ -795,9 +891,9 @@ export default function TagDefinitionManagementPanel({
                                     void toggleValueStatus(definition, value)
                                   }
                                 />
-                                {canManage && (
+                                {(canManage || canDelete) && (
                                   <>
-                                    <Button
+                                    <Button disabled={!canManage}
                                       type="link"
                                       size="small"
                                       onClick={() =>
@@ -816,7 +912,7 @@ export default function TagDefinitionManagementPanel({
                                         deleteValue(definition, value)
                                       }
                                     >
-                                      <Button type="link" size="small" danger>
+                                      <Button disabled={!canDelete} type="link" size="small" danger>
                                         {t("tagManagement.action.delete")}
                                       </Button>
                                     </Popconfirm>
@@ -826,7 +922,7 @@ export default function TagDefinitionManagementPanel({
                             </div>
                           );
                         })}
-                        {canManage && (
+                        {canCreate && (
                           <Button
                             type="link"
                             size="small"
@@ -852,7 +948,7 @@ export default function TagDefinitionManagementPanel({
                 count: definitions?.length ?? 0,
               })}
             </Typography.Text>
-            {canManage && (
+            {canCreate && (
               <Button type="primary" onClick={openCreateDefinition}>
                 {t("tagManagement.action.addDefinition")}
               </Button>
@@ -871,7 +967,7 @@ export default function TagDefinitionManagementPanel({
             <Table
               rowKey="definition_id"
               dataSource={filteredDefinitions}
-              columns={columns}
+              columns={(canManage || canDelete) ? columns : columns.filter((column) => column.key !== "actions")}
               loading={loading}
               locale={{
                 emptyText,
@@ -901,7 +997,7 @@ export default function TagDefinitionManagementPanel({
                             {t("tagManagement.hint.matchedValues")}
                           </Typography.Text>
                         )}
-                        {canManage && (
+                        {canCreate && (
                           <Button
                             className="ml-auto"
                             size="small"
@@ -927,7 +1023,7 @@ export default function TagDefinitionManagementPanel({
                               )
                             : values
                         }
-                        columns={valueColumns(definition)}
+                        columns={(canManage || canDelete) ? valueColumns(definition) : valueColumns(definition).filter((column) => column.key !== "actions")}
                         size="small"
                         pagination={false}
                         scroll={{ x: 650 }}

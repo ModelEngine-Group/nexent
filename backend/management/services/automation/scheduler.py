@@ -6,18 +6,17 @@ import logging
 from datetime import datetime, timezone
 from typing import Any, Dict, Hashable
 
-from contracts.automation import ScheduleTrigger
+from contracts.agent.automation import ScheduleTrigger
 from contracts.constants import environment
-from contracts.constants.environment import (
-    AGENT_AUTOMATION_ENABLED,
-    AGENT_AUTOMATION_LEASE_SECONDS,
-    AGENT_AUTOMATION_MAX_CONCURRENT_RUNS,
-    AGENT_AUTOMATION_POLL_INTERVAL_SECONDS,
-    AGENT_AUTOMATION_SHUTDOWN_GRACE_SECONDS,
+from contracts.constants.environment import AGENT_AUTOMATION_ENABLED
+from contracts.system.settings_catalog import DEFAULT_CATALOG, SystemConfigurationSnapshot
+from infrastructure.system_configuration.runtime import (
+    ConfigurationListenerSubscription,
+    ConfigurationNotReadyError,
 )
-from infrastructure.automation_schedule import compute_next_fire_at as compute_next_fire_at
+from tools.automation.schedule import compute_next_fire_at
 from management.db.automation import repository as agent_automation_db
-from management.services.agent.runtime_client import _agentos_client
+from management.services.agent.runtime.client import _agentos_client
 from management.services.automation.runner import agent_automation_runner
 from nexent.core.concurrency import run_blocking
 from nexent.scheduler import ClaimedJob, ExecutionLease, LeaseScheduler, SchedulerConfig
@@ -225,16 +224,56 @@ class AgentAutomationScheduler:
     def __init__(self) -> None:
         self._store = AgentAutomationLeaseStore()
         self._recovery_task: asyncio.Task | None = None
+        self._configuration_subscription = ConfigurationListenerSubscription(
+            self._apply_configuration
+        )
+        defaults = DEFAULT_CATALOG.defaults
         self._scheduler = LeaseScheduler(
             store=self._store,
             executor=execute_agent_automation,
             config=SchedulerConfig(
-                poll_interval_seconds=AGENT_AUTOMATION_POLL_INTERVAL_SECONDS,
-                lease_seconds=AGENT_AUTOMATION_LEASE_SECONDS,
-                max_concurrency=AGENT_AUTOMATION_MAX_CONCURRENT_RUNS,
-                shutdown_grace_seconds=AGENT_AUTOMATION_SHUTDOWN_GRACE_SECONDS,
+                poll_interval_seconds=float(defaults["AGENT_AUTOMATION_POLL_INTERVAL_SECONDS"]),
+                lease_seconds=float(defaults["AGENT_AUTOMATION_LEASE_SECONDS"]),
+                max_concurrency=int(defaults["AGENT_AUTOMATION_MAX_CONCURRENT_RUNS"]),
+                shutdown_grace_seconds=float(defaults["AGENT_AUTOMATION_SHUTDOWN_GRACE_SECONDS"]),
             ),
         )
+
+    def _apply_configuration(
+        self,
+        _previous: SystemConfigurationSnapshot | None,
+        current: SystemConfigurationSnapshot,
+    ) -> None:
+        config = SchedulerConfig(
+            poll_interval_seconds=float(
+                current.get("AGENT_AUTOMATION_POLL_INTERVAL_SECONDS")
+            ),
+            lease_seconds=float(current.get("AGENT_AUTOMATION_LEASE_SECONDS")),
+            max_concurrency=int(
+                current.get("AGENT_AUTOMATION_MAX_CONCURRENT_RUNS")
+            ),
+            shutdown_grace_seconds=float(
+                current.get("AGENT_AUTOMATION_SHUTDOWN_GRACE_SECONDS")
+            ),
+        )
+        if config != self._scheduler.config:
+            self._scheduler.config = config
+
+    def _subscribe_configuration(self) -> None:
+        try:
+            applied = self._configuration_subscription.subscribe()
+        except ConfigurationNotReadyError:
+            logger.warning(
+                "Automation scheduler started before the configuration runtime was ready"
+            )
+            return
+        if not applied:
+            logger.warning(
+                "Automation scheduler started before the first configuration snapshot was loaded"
+            )
+
+    def _unsubscribe_configuration(self) -> None:
+        self._configuration_subscription.unsubscribe()
 
     @property
     def instance_id(self) -> str:
@@ -247,6 +286,7 @@ class AgentAutomationScheduler:
     async def start(self, *, fixed_replicas: bool = False) -> None:
         if not self._scheduler.is_running:
             self._store.fixed_replicas = fixed_replicas
+        self._subscribe_configuration()
         if AGENT_AUTOMATION_ENABLED:
             await self._scheduler.start()
         else:
@@ -261,9 +301,10 @@ class AgentAutomationScheduler:
                 await self._store.reconcile_pending_projection()
             except Exception:
                 logger.exception("Unable to load pending automation projections")
-            await asyncio.sleep(AGENT_AUTOMATION_POLL_INTERVAL_SECONDS)
+            await asyncio.sleep(self._scheduler.config.poll_interval_seconds)
 
     async def stop(self) -> None:
+        self._unsubscribe_configuration()
         if self._recovery_task is not None:
             self._recovery_task.cancel()
             await asyncio.gather(self._recovery_task, return_exceptions=True)

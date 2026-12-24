@@ -5,6 +5,7 @@ Global test configuration for third-party component environment variables.
 This file sets up environment variables for external services used in tests.
 """
 import os
+import re
 import sys
 import shutil
 import tempfile
@@ -55,16 +56,14 @@ del _finder
 _project_package_paths = {
     "agents": os.path.join(_backend_dir, "agents"),
     "consts": os.path.join(_backend_dir, "consts"),
-    "services": os.path.join(_backend_dir, "services"),
     "utils": os.path.join(_backend_dir, "utils"),
     "nexent": os.path.join(_sdk_dir, "nexent"),
     "backend": _backend_dir,
-    "backend.http": os.path.join(_backend_dir, "http"),
-    "backend.http.server": os.path.join(_backend_dir, "http", "server"),
+    "backend.tools": os.path.join(_backend_dir, "tools"),
     "backend.mcp": os.path.join(_backend_dir, "mcp"),
 }
-for _namespace in ("management", "infrastructure", "runtime", "contracts", "data_process", "gateway"):
-    _namespace_path = Path(_repo_dir if _namespace == "infrastructure" else _backend_dir) / _namespace
+for _namespace in ("management", "infrastructure", "web", "runtime", "contracts", "data_process", "gateway", "permission"):
+    _namespace_path = Path(_repo_dir if _namespace in {"infrastructure", "web"} else _backend_dir) / _namespace
     _project_package_paths[_namespace] = str(_namespace_path)
     for _initializer in _namespace_path.rglob("__init__.py"):
         _relative = _initializer.parent.relative_to(_namespace_path)
@@ -72,6 +71,13 @@ for _namespace in ("management", "infrastructure", "runtime", "contracts", "data
         _project_package_paths[_package_name] = str(_initializer.parent)
 
 _project_package_roots = frozenset(name.partition(".")[0] for name in _project_package_paths)
+
+# Keep a direct reference: some test modules replace the ``nexent`` package in
+# ``sys.modules`` during collection, which would hide ``nexent.authz``.
+try:
+    from nexent.authz import table as _authz_table
+except Exception:  # pragma: no cover - import failures fall back to no fixture
+    _authz_table = None
 
 
 def _restore_project_package_metadata() -> None:
@@ -103,7 +109,8 @@ def _restore_project_package_metadata() -> None:
         )
         package_module.__spec__.submodule_search_locations = [package_path]
 
-    for module_name, module in list(sys.modules.items()):
+    # Managed workers may import modules while pytest repairs package links.
+    for module_name, module in sys.modules.copy().items():
         parent_name, separator, child_name = module_name.rpartition(".")
         if not separator or parent_name not in _project_package_paths:
             continue
@@ -122,6 +129,57 @@ def _restore_project_packages():
     """Repair package links changed during collection before each test runs."""
     _restore_project_package_metadata()
     yield
+
+
+_BUILTIN_PERMISSION_ROW = re.compile(
+    r"\('([A-Z_]+)',\s*'RESOURCE',\s*'([^']*)',\s*'([^']*)',\s*'([^']*)'\)"
+)
+
+
+def _builtin_permission_records():
+    """Read the same built-in grants that a migrated database provides."""
+    migrations = Path(__file__).resolve().parents[1] / "deploy/sql/migrations"
+    records = [
+        {
+            "user_role": role,
+            "permission_category": "RESOURCE",
+            "permission_type": category,
+            "permission_subtype": action,
+            "tenant_id": tenant_id,
+        }
+        for role, category, action, tenant_id in _BUILTIN_PERMISSION_ROW.findall(
+            (migrations / "v2.9.2_005_custom_roles.sql").read_text(encoding="utf-8")
+        )
+    ]
+    # 006 backfills mem.tenant:full_scope through a SELECT/VALUES form that the
+    # tuple regex above cannot see; parse its seed list separately.
+    seed_text = (migrations / "v2.9.2_006_memory_full_scope_seed.sql").read_text(encoding="utf-8")
+    values_clause = seed_text.split("FROM (VALUES", 1)[-1].split(") AS seed", 1)[0]
+    for role in re.findall(r"'([A-Z_]+)'", values_clause):
+        records.append({
+            "user_role": role,
+            "permission_category": "RESOURCE",
+            "permission_type": "mem.tenant",
+            "permission_subtype": "full_scope",
+            "tenant_id": "",
+        })
+    return records
+
+
+@pytest.fixture(autouse=True)
+def _builtin_permission_snapshot():
+    """Publish the built-in permission snapshot without a database connection."""
+    if _authz_table is None:
+        yield
+        return
+    records = _builtin_permission_records()
+    if records:
+        _authz_table.configure(lambda: records)
+        _authz_table.refresh()
+    try:
+        yield
+    finally:
+        _authz_table.reset()
 
 # Some test modules replace the ``consts`` package in ``sys.modules`` with a
 # lightweight stub during collection.  Keep the agent-stream constant
@@ -279,6 +337,18 @@ def mocker():
 
 
 @pytest.fixture
+def prepared_evaluation_config_snapshot(monkeypatch):
+    """Install the managed configuration snapshot read by prepared evaluation."""
+    from contracts.system.settings_catalog import DEFAULT_CATALOG
+    from runtime.agentos.prepared import evaluation as prepared_evaluation
+    from test.backend.configuration.test_catalog import EXPECTED_DEFAULTS
+
+    snapshot = DEFAULT_CATALOG.build_snapshot(EXPECTED_DEFAULTS)
+    monkeypatch.setattr(prepared_evaluation, "get_config_snapshot", lambda: snapshot)
+    return snapshot
+
+
+@pytest.fixture
 def tmp_path():
     """Use a repo-local temp dir instead of pytest's default temp root."""
     path = Path(tempfile.mkdtemp(prefix="tmp-", dir=_tmp_root))
@@ -360,12 +430,12 @@ def _robust_rmtree(root: Path) -> None:
 def install_supabase_mock():
     """Install a structured supabase package mock into ``sys.modules``.
 
-    ``management.services.permission.identity.session`` imports ``from supabase.lib.client_options
+    ``permission.authentication.session`` imports ``from supabase.lib.client_options
     import SyncClientOptions`` at module load time. Test files that simply
     replace ``sys.modules['supabase']`` with a bare ``MagicMock`` cause that
     import to fail (the mock has no ``.lib.client_options`` attribute),
     which in turn makes every test that transitively imports ``auth_utils``
-    (for example anything that imports ``management.services.permission.identity.users``) fail
+    (for example anything that imports ``management.services.identity.users``) fail
     during collection.
 
     This helper installs a package-like mock that exposes the attributes
@@ -404,7 +474,7 @@ def _supabase_mock():
     Module-level ``sys.modules['supabase']`` overrides in test files
     (e.g. ``sys.modules['supabase'] = MagicMock()``) strip out the
     structured attributes (``lib``, ``lib.client_options``,
-    ``SyncClientOptions``) that ``management.services.permission.identity.session`` resolves at
+    ``SyncClientOptions``) that ``permission.authentication.session`` resolves at
     import time. The module-level install below covers collection, but
     any test that re-mocks ``supabase`` after collection needs the
     structured attributes re-installed before its test body runs.
@@ -414,7 +484,7 @@ def _supabase_mock():
 
 
 # Install a sane supabase mock at collection time so test modules that
-# import ``management.services.permission.identity.session`` (directly or transitively) succeed
+# import ``permission.authentication.session`` (directly or transitively) succeed
 # during pytest's collection phase, before any test fixture has had a
 # chance to run. The ``_supabase_mock`` autouse fixture above re-runs the
 # install before each test body in case individual test modules

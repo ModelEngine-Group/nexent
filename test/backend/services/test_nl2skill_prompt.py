@@ -7,8 +7,8 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from contracts.agentos import PreparedSkillCreatorRun
-from infrastructure.agentos_identity import ServicePrincipal
+from agentos.protocol import PreparedSkillCreatorRun
+from agentos.identity import ServicePrincipal
 from nexent.core.agents.contracts.config import ModelConfig
 from nexent.core.agents.contracts.run import AgentRunInfo
 from nexent.core.agents.cores.jiuwen.adapter import JiuwenAdapter
@@ -17,9 +17,9 @@ from nexent.core.agents.cores.smolagents.agent import NexentAgent
 from nexent.core.agents.cores.smolagents.prompt import skill_creator_stage_templates
 from nexent.core.prompts import load_prompt
 from nexent.core.utils.observer import MessageObserver
-from runtime.agentos import prepared_skill_creator as runtime
-from runtime.agentos.prepared_skill_creator import create_nl2skill_agent_config
-from runtime.agentos.prepared_skill_creator import get_nl2skill_prompt_template
+from runtime.agentos.prepared import skill_creator as runtime
+from runtime.agentos.prepared.skill_creator import create_nl2skill_agent_config
+from runtime.agentos.prepared.skill_creator import get_nl2skill_prompt_template
 
 
 @pytest.mark.parametrize("language", ["zh", "en"])
@@ -98,16 +98,6 @@ def test_skill_creator_output_contract_keeps_targeted_and_full_updates_separate(
     assert '<file path="scripts/report.py">' in targeted["system_prompt"]
     only_skill = "只输出 `<skill>` 块" if language == "zh" else "output only the `<skill>` block"
     assert only_skill not in full["user_prompt"]
-
-
-@pytest.mark.parametrize("language", ["zh", "en"])
-def test_skill_creator_language_guidance_respects_requested_artifact_language(language):
-    prompt = get_nl2skill_prompt_template(language)["system_prompt"]
-    expected = (
-        "用户明确指定产物语言时" if language == "zh"
-        else "If the user explicitly requests an artifact language"
-    )
-    assert expected in prompt
 
 
 def test_skill_creator_context_and_templates_are_request_scoped():

@@ -4,41 +4,46 @@
 
 import pytest
 
-from contracts import agent as model
-from infrastructure import agent_prompt_catalog
+from contracts.agent import requests as model
 from management.db.models import AgentInfo, TableBase
-from management.services.agent import naming, prompt
+from management.services.agent import naming
 
 
 @pytest.mark.parametrize("language", ["zh", "en"])
 def test_default_generation_resources_remain_complete(language):
-    resource = prompt.load_default_generation_prompt(language)
+    resource = naming.load_default_generation_prompt(language)
 
-    assert {"duty_system_prompt", "constraint_system_prompt", "few_shots_system_prompt", "user_prompt"} <= resource.keys()
+    assert set(resource) == {
+        "agent_name_regenerate_system_prompt", "agent_name_regenerate_user_prompt",
+        "agent_display_name_regenerate_system_prompt", "agent_display_name_regenerate_user_prompt",
+    }
     assert all(isinstance(value, str) and value.strip() for value in resource.values())
-    assert resource != prompt.load_default_generation_prompt("en" if language == "zh" else "zh")
+    assert resource != naming.load_default_generation_prompt("en" if language == "zh" else "zh")
 
 
 @pytest.mark.parametrize("language", [None, "", "unknown", "en-US"])
 def test_unknown_language_uses_chinese_defaults(language):
-    assert prompt.load_default_generation_prompt(language) == prompt.load_default_generation_prompt("zh")
+    assert naming.load_default_generation_prompt(language) == naming.load_default_generation_prompt("zh")
 
 
 def test_default_generation_keeps_string_fields_without_mutating_resource(mocker):
-    raw = {"DUTY_SYSTEM_PROMPT": "Duty", "USER_PROMPT": "Task", "metadata": {"version": 1}}
-    load = mocker.patch.object(agent_prompt_catalog, "load_generation_template", return_value=raw)
+    raw = {"AGENT_NAME_REGENERATE_SYSTEM_PROMPT": "Name", "AGENT_NAME_REGENERATE_USER_PROMPT": "Task",
+           "metadata": {"version": 1}}
+    load = mocker.patch.object(naming, "load_generation_template", return_value=raw)
 
-    assert prompt.load_default_generation_prompt("en") == {"duty_system_prompt": "Duty", "user_prompt": "Task"}
+    assert naming.load_default_generation_prompt("en") == {
+        "agent_name_regenerate_system_prompt": "Name", "agent_name_regenerate_user_prompt": "Task",
+    }
     load.assert_called_once_with("en")
-    assert raw["DUTY_SYSTEM_PROMPT"] == "Duty"
-    assert "duty_system_prompt" not in raw
+    assert raw["AGENT_NAME_REGENERATE_SYSTEM_PROMPT"] == "Name"
+    assert "agent_name_regenerate_system_prompt" not in raw
 
 
 def test_missing_default_resource_is_reported(mocker):
-    mocker.patch.object(agent_prompt_catalog, "load_generation_template", side_effect=FileNotFoundError("missing default resource"))
+    mocker.patch.object(naming, "load_generation_template", side_effect=FileNotFoundError("missing default resource"))
 
     with pytest.raises(FileNotFoundError, match="missing default resource"):
-        prompt.load_default_generation_prompt("zh")
+        naming.load_default_generation_prompt("zh")
 
 
 @pytest.mark.parametrize("language", ["zh", "en"])
@@ -54,7 +59,9 @@ async def test_naming_renders_default_resources_without_private_lookup(mocker, l
     request = llm.call_args.kwargs
     assert request["user_id"] == "actor"
     assert request["tenant_id"] == "tenant"
-    assert request["system_prompt"].strip()
+    prefix = f"agent_{field}_regenerate"
+    templates = naming.load_default_generation_prompt(language)
+    assert request["system_prompt"] == templates[f"{prefix}_system_prompt"]
     assert "old_name" in request["user_prompt"]
     assert "Find deployment documentation" in request["user_prompt"]
 

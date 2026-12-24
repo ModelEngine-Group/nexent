@@ -8,14 +8,15 @@ from contextlib import contextmanager
 from sqlalchemy import String, cast, func, or_, text
 
 # isort: split
+from permission.authorization.roles import is_super_admin
 from contracts.constants.constants import ASSET_OWNER_TENANT_ID
 from contracts.errors.trajectory import QueryError
 from infrastructure.rdb.client import get_db_session
-from management.db.conversation.classification import is_workbench_history
-from management.db.conversation.models import ConversationMessage, ConversationRecord
-from management.db.agent.models import AgentInfo
-from management.db.configuration.models import TenantConfig
-from management.db.identity.models import UserAccount, UserTenant
+from infrastructure.rdb.conversation_classification import is_workbench_history
+from infrastructure.rdb.conversation_record import ConversationMessage, ConversationRecord
+from infrastructure.rdb.agent_record import AgentInfo
+from infrastructure.rdb.tenant_config_record import TenantConfig
+from infrastructure.rdb.account_record import UserAccount, UserTenant
 
 
 @contextmanager
@@ -27,7 +28,7 @@ def _session():
 
 class TrajectoryCatalog:
     def tenants(self, actor):
-        if actor.role != "SU":
+        if not is_super_admin(actor.role):
             return [actor.tenant_id]
         with _session() as session:
             rows = (
@@ -58,7 +59,7 @@ class TrajectoryCatalog:
                     UserAccount.user_roles.contains([actor.role]),
                 )
             )
-            if actor.role != "SU":
+            if not is_super_admin(actor.role):
                 query = query.filter(UserTenant.tenant_id == actor.tenant_id)
             return query.first() is not None
 
@@ -225,7 +226,7 @@ class TrajectoryCatalog:
     def directory_page(
         self, tenant_id, user_id, category, group_key, after, limit, search
     ):
-        from management.db.identity.conversation_agent_history_db import (
+        from infrastructure.rdb.conversation_agent_history import (
             _agent_group_name,
             _escape_like,
         )
@@ -324,7 +325,7 @@ class TrajectoryCatalog:
             return [self._row(row) for row in rows]
 
     def user_page(self, tenants, search, after, limit):
-        from management.db.identity.conversation_agent_history_db import _escape_like
+        from infrastructure.rdb.conversation_agent_history import _escape_like
         from sqlalchemy import and_
 
         with _session() as session:

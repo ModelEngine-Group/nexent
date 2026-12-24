@@ -33,6 +33,7 @@ def _stub_nexent_openai_model():
             return types.SimpleNamespace(content="The Title")
     mod.OpenAIModel = Stub
     mod.OpenAILongContextModel = Stub
+    mod.__path__ = [str(Path(__file__).resolve().parents[3] / "sdk/nexent/core/models")]
     sys.modules["nexent.core.models"] = mod
 
 _stub_nexent_openai_model()
@@ -40,7 +41,7 @@ _stub_nexent_openai_model()
 # Exercise the real Jinja renderer used by SDK prompt assembly.
 import jinja2
 
-# Stub nexent.core.agents.contracts.config to satisfy imports in contracts.agent and agent_run_manager
+# Stub nexent.core.agents.contracts.config to satisfy imports in contracts.agent.requests and agent_run_manager
 agent_model_mod = types.ModuleType("nexent.core.agents.contracts.config")
 agent_model_mod.ToolConfig = object
 agent_model_mod.AgentRunInfo = object
@@ -73,8 +74,8 @@ embedding_mod.OpenAICompatibleEmbedding = object
 embedding_mod.JinaEmbedding = object
 sys.modules["nexent.core.models.embedding_model"] = embedding_mod
 #
-# Stub contracts.agent to avoid pydantic/email-validator heavy imports during tests.
-consts_model_mod = types.ModuleType("contracts.agent")
+# Stub contracts.agent.requests to avoid pydantic/email-validator heavy imports during tests.
+consts_model_mod = types.ModuleType("contracts.agent.requests")
 class AgentRequest:
     def __init__(self, **kwargs):
         for k, v in kwargs.items():
@@ -115,7 +116,7 @@ consts_model_mod.MessageRequest = MessageRequest
 
 
 def filter_extra_params(model_type, extra_params):
-    """Minimal stub mirroring contracts.model.filter_extra_params for import-chain compat."""
+    """Minimal stub mirroring contracts.model.requests.filter_extra_params for import-chain compat."""
     if not extra_params:
         return extra_params
     return dict(extra_params)
@@ -123,7 +124,7 @@ def filter_extra_params(model_type, extra_params):
 
 consts_model_mod.filter_extra_params = filter_extra_params
 install_business_contract_stubs(consts_model_mod)
-# Also ensure contracts.agent resolves to our stub for tests that import via contracts.agent
+# Also ensure contracts.agent.requests resolves to our stub for tests that import via contracts.agent.requests
 install_business_contract_stubs(consts_model_mod)
 
 
@@ -170,10 +171,10 @@ install_serialization_stub(sys.modules["infrastructure.rdb.client"])
 from test.common.database_stubs import install_serialization_stub
 install_serialization_stub(sys.modules["infrastructure.rdb.client"])
 
-# Stub management.services.agent.prompt to avoid requiring PyYAML
-prompt_mod = types.ModuleType("management.services.agent.prompt")
+# Stub nexent.core.agents.prompt.selection to avoid requiring PyYAML
+prompt_mod = types.ModuleType("nexent.core.agents.prompt.selection")
 prompt_mod.load_prompt = lambda language="zh": {"USER_PROMPT":"{{question}}", "SYSTEM_PROMPT":"SYS"}
-sys.modules["management.services.agent.prompt"] = prompt_mod
+sys.modules["nexent.core.agents.prompt.selection"] = prompt_mod
 
 # Stub storage components
 storage_factory_mod = types.ModuleType("nexent.storage.storage_client_factory")
@@ -201,8 +202,8 @@ backend_database_mod.client = backend_database_client_mod
 
 sys.modules["backend.database"] = backend_database_mod
 
-from contracts.conversation import MessageRequest, MessageUnit
-from contracts.agent import AgentRequest
+from contracts.conversation.messages import MessageRequest, MessageUnit
+from contracts.agent.requests import AgentRequest
 from contracts.errors.exceptions import ValidationError
 import unittest
 import json
@@ -802,6 +803,7 @@ class TestConversationManagementService(unittest.TestCase):
         mock_history = {
             "conversation_id": 123,
             "conversation_title": "AI Chat",
+            "first_turn_pending": True,
             "agent_id": 7,
             "runtime_metadata": {"tenant": {"region": "cn"}},
             "runtime_metadata_version": 3,
@@ -839,6 +841,7 @@ class TestConversationManagementService(unittest.TestCase):
         self.assertEqual(result[0]["conversation_id"],
                          "123")  # Converted to string
         self.assertEqual(result[0]["conversation_title"], "AI Chat")
+        self.assertTrue(result[0]["first_turn_pending"])
         self.assertEqual(result[0]["agent_id"], 7)
         self.assertEqual(
             result[0]["runtime_metadata"],
@@ -2150,7 +2153,7 @@ if __name__ == '__main__':
 
 
 def test_saved_automation_user_keeps_provenance_and_runtime_pair():
-    from contracts.conversation import MessageSource
+    from contracts.conversation.messages import MessageSource
     from management.services.conversation import service
 
     request = AgentRequest(conversation_id=123, query="scheduled task", minio_files=None)

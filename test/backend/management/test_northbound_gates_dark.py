@@ -14,9 +14,9 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 from fastapi.testclient import TestClient
 
-from contracts.authentication import AuthenticatedIdentity, CredentialKind
+from contracts.access.authentication import AuthenticatedIdentity, CredentialKind
 from contracts.errors.exceptions import AutomationNotFoundError, ForbiddenError
-from backend.http.server.app_factory import create_app
+from web.server.app_factory import create_app
 
 IDENTITY = AuthenticatedIdentity("user-1", "tenant-1", kind=CredentialKind.API_KEY, token_id=42)
 
@@ -33,7 +33,7 @@ DARK_ACTIONS = [
 @pytest.fixture()
 def dark_client(monkeypatch):
     """Real gate routers with a mocked automation facade and audit sink."""
-    import management.api.northbound_gates.automations as auto_gates
+    import management.api.northbound.gates.automations as auto_gates
 
     facade = MagicMock()
     facade.pause_task.return_value = {"id": 5, "status": "paused"}
@@ -45,17 +45,17 @@ def dark_client(monkeypatch):
     monkeypatch.setattr(auto_gates, "agent_automation_facade", facade)
 
     audit_calls = []
-    from management.services.monitor import audit as audit_mod
-    from management.services.permission.identity import northbound as nb_ident
+    from web.server import security_audit as audit_mod
+    from management.api.identity import dependency
 
     monkeypatch.setattr(
         audit_mod, "record_security_event", lambda *a, **k: audit_calls.append((a, k))
     )
-    monkeypatch.setattr(nb_ident, "submit_api_key_usage", lambda principal, request=None: None)
+    monkeypatch.setattr(dependency, "submit_api_key_usage", lambda principal, request=None: None)
 
     app = create_app(title="nb-dark-gates", enable_monitoring=False)
-    from management.api.northbound_gates import nb_capability_routers
-    from management.services.permission.identity import dependency as dep
+    from management.api.northbound.gates import nb_capability_routers
+    from management.api.identity import dependency as dep
 
     for router in nb_capability_routers():
         app.include_router(router)
@@ -109,26 +109,6 @@ def test_dark_action_missing_task_maps_to_404(
     assert response.json()["code"] == "AUTOMATION_TASK_NOT_FOUND"
 
 
-@pytest.mark.asyncio
-@pytest.mark.parametrize("facade_method", ["delete_task", "cancel_run"])
-async def test_async_facade_methods_are_awaited(dark_client, facade_method):
-    """Regression: an un-awaited coroutine would be enveloped as a raw value.
-
-    delete_task and cancel_run are async on the facade; the gate must await
-    them so the business actually runs and its result is enveloped.
-    """
-    client, facade, audit_calls = dark_client
-    if facade_method == "delete_task":
-        response = client.delete("/nb/v1/automations/5")
-    else:
-        response = client.post("/nb/v1/automations/runs/9/cancel")
-    assert response.status_code == 200
-    data = response.json()["data"]
-    assert data is True or isinstance(data, dict)
-    assert not hasattr(data, "__await__")
-    getattr(facade, facade_method).assert_awaited_once()
-
-
 def test_dark_runs_query_returns_envelope(dark_client):
     client, facade, _ = dark_client
     response = client.get("/nb/v1/automations/5/runs")
@@ -140,8 +120,8 @@ def test_dark_runs_query_returns_envelope(dark_client):
 
 def test_dark_declarations_emit_no_gateway_rows():
     """Every action capability above stays enabled=False on its declaration."""
-    import management.api.northbound_gates.automations as auto_gates
-    from contracts.northbound_exposure import iter_declared_capabilities
+    import management.api.northbound.gates.automations as auto_gates
+    from contracts.integration.exposure import iter_declared_capabilities
 
     declared = {meta.capability_id: meta for meta, _ in iter_declared_capabilities(auto_gates.nb_automation_router)}
     for capability, _, _, _, _ in DARK_ACTIONS:

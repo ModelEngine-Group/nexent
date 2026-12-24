@@ -3,6 +3,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useFilePreviewDisabled } from "@/hooks/useFilePreviewDisabled";
 import type {
   ArtifactAttachmentLike,
   ConversationArtifact,
@@ -90,6 +91,9 @@ export function useAutoArtifactPreview({
     seen: new Set<string>(),
     pending: null as ConversationArtifact | null,
   });
+  // A deployment that cannot render previews must not open one by itself.
+  const filePreviewDisabled = useFilePreviewDisabled();
+  const autoOpenEnabled = enabled && !filePreviewDisabled;
 
   useEffect(() => {
     if (tracking.current.scope !== scopeKey || isLoading) {
@@ -126,7 +130,7 @@ export function useAutoArtifactPreview({
       if (documentPriority(artifact) === 0) continue;
       state.seen.add(identity);
       if (
-        enabled &&
+        autoOpenEnabled &&
         state.observedRun &&
         documentPriority(artifact) > 0 &&
         documentPriority(artifact) >= state.priority
@@ -135,7 +139,7 @@ export function useAutoArtifactPreview({
         state.priority = documentPriority(artifact);
       }
     }
-    if (enabled && !isRunning && !state.dismissed && state.pending) {
+    if (autoOpenEnabled && !isRunning && !state.dismissed && state.pending) {
       const identity = artifactPreviewIdentity(state.pending);
       state.pending = null;
       // Live run completion is an external runtime event, not derived render state.

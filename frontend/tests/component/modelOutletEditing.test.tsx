@@ -26,7 +26,7 @@ const api = vi.hoisted(() => ({
 }));
 vi.mock("../../services/modelProfileService", () => api);
 vi.mock("../../components/providers/AuthorizationProvider", () => ({
-  useAuthorizationContext: () => ({ user: { role: "ADMIN" } }),
+  useAuthorizationContext: () => ({ user: { role: "ADMIN" }, hasPermission: () => true }),
 }));
 vi.mock("react-i18next", () => ({
   useTranslation: () => ({ t: (key: string) => key }),
@@ -387,7 +387,7 @@ it("keeps a failed preference save open without retrying or changing the model",
   await waitFor(() =>
     expect(
       screen.getByRole("spinbutton", { name: "workbench.controls.temperature" })
-    ).toHaveValue(0)
+    ).toHaveValue("0")
   );
   expect(api.updateModelOutlet).not.toHaveBeenCalled();
 }, 15000);

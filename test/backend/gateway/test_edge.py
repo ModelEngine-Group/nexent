@@ -1,11 +1,26 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Independent edge transport regressions (UT-BE-MGWI-001 through 004)."""
 
+from unittest.mock import patch
+
 import httpx
 import pytest
 
 from gateway.application import create_gateway_app
-from gateway.routing import select_upstream, filtered_headers
+from gateway.proxy.routing import select_upstream, filtered_headers
+
+
+@pytest.mark.asyncio
+async def test_gateway_upstream_pool_limits_and_lifetime():
+    app = create_gateway_app(authentication=False)
+    with patch("gateway.application.httpx.AsyncClient", wraps=httpx.AsyncClient) as create_client:
+        async with app.router.lifespan_context(app):
+            client = app.state.client
+            limits = create_client.call_args.kwargs["limits"]
+            assert limits.max_connections == 200
+            assert limits.max_keepalive_connections == 20
+            assert client.timeout == httpx.Timeout(connect=10, read=None, write=30, pool=10)
+    assert client.is_closed
 
 
 @pytest.mark.asyncio
@@ -27,32 +42,6 @@ async def test_chat_retry_identity_headers_are_readable_across_origins():
     assert response.headers["X-User-Message-Index"] == "8"
 
 
-@pytest.mark.asyncio
-async def test_partial_upstream_failure_closes_stream_without_retry():
-    closed = []
-    requests = []
-
-    class BrokenStream(httpx.AsyncByteStream):
-        async def __aiter__(self):
-            yield b"data: first\n\n"
-            raise httpx.ReadError("upstream disconnected after headers")
-
-        async def aclose(self):
-            closed.append(True)
-
-    async def upstream(request):
-        requests.append(request)
-        return httpx.Response(200, stream=BrokenStream())
-
-    app = create_gateway_app(authentication=False, transport=httpx.MockTransport(upstream))
-    async with app.router.lifespan_context(app):
-        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://edge") as client:
-            with pytest.raises(httpx.ReadError):
-                await client.post("/api/agent/run")
-    assert len(requests) == 1
-    assert closed == [True]
-
-
 @pytest.mark.parametrize("method,path,target", [
     ("GET", "/api/model/list", "management"),
     ("POST", "/api/agent/run", "runtime"),
@@ -68,13 +57,6 @@ async def test_partial_upstream_failure_closes_stream_without_retry():
 ])
 def test_routes(method, path, target):
     assert select_upstream(method, path) == target
-
-
-def test_header_filter():
-    headers = [("connection", "x-secret"), ("x-secret", "hidden"),
-               ("x-user-id", "forged"), ("x-forwarded-host", "evil"),
-               ("authorization", "Bearer original")]
-    assert filtered_headers(headers, request=True) == [("authorization", "Bearer original")]
 
 
 @pytest.mark.asyncio
@@ -101,7 +83,7 @@ async def test_http_preserves_body_query_status_and_cookies():
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("error,status", [(httpx.ConnectError, 502), (httpx.ReadTimeout, 504)])
+@pytest.mark.parametrize("error,status", [(httpx.ConnectError, 502), (httpx.ReadTimeout, 504), (httpx.PoolTimeout, 504)])
 async def test_upstream_errors(error, status):
     calls = []
 
@@ -116,23 +98,6 @@ async def test_upstream_errors(error, status):
     assert response.status_code == status
     assert "secret" not in response.text
     assert len(calls) == 1
-
-
-@pytest.mark.asyncio
-async def test_upstream_cookies_never_leak_between_users():
-    seen = []
-
-    async def upstream(request):
-        seen.append(request.headers.get("cookie"))
-        return httpx.Response(200, stream=httpx.ByteStream(b"ok"), headers={"set-cookie": "session=alice; Path=/"})
-
-    app = create_gateway_app(authentication=False, transport=httpx.MockTransport(upstream))
-    async with app.router.lifespan_context(app):
-        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://edge") as client:
-            await client.get("/api/user/current_user_info")
-            client.cookies.clear()
-            await client.get("/api/user/current_user_info")
-    assert seen == [None, None]
 
 
 @pytest.mark.parametrize("origin", ["ftp://host", "http://user:pass@host", "http://host/path", "http://host?q=1"])

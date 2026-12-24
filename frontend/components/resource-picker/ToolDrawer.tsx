@@ -6,7 +6,6 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { App, Tooltip } from "antd";
 import { Settings } from "lucide-react";
-import i18n from "i18next";
 
 import log from "@/lib/logger";
 import { McpToolGroup } from "./McpToolGroup";
@@ -21,7 +20,7 @@ import { useConfig } from "@/hooks/useConfig";
 import { useConfirmModal } from "@/hooks/useConfirmModal";
 import { TOOL_SOURCE_TYPES } from "@/const/agentConfig";
 import { isManagedKnowledgeTool } from "@/lib/managedKnowledgeTools";
-import { cn } from "@/lib/utils";
+import { cn, getToolDisplayText } from "@/lib/utils";
 import type { Tool, ToolParam } from "@/types/agentConfig";
 import ToolConfigModal from "@/app/agents/components/capability/tool/ToolConfigModal";
 import { useMergedToolParams } from "@/app/agents/[agentId]/components/capability/tool/useMergedToolParams";
@@ -81,14 +80,6 @@ function getToolDisabledTooltipKey(
     return "toolPool.embeddingDisabledTooltip";
   }
   return null;
-}
-
-function getToolDescription(tool: Tool): string {
-  const locale = i18n.language || "en";
-  if (locale === "zh" && tool.description_zh) {
-    return tool.description_zh;
-  }
-  return tool.description || "";
 }
 
 const SOURCE_TABS: { key: string; labelKey: string; sourceValue: string }[] = [
@@ -163,14 +154,19 @@ export function ToolDrawer({ open, onClose, currentAgentId }: ToolDrawerProps) {
     (state) => state.editedAgent?.tools ?? EMPTY_TOOLS
   );
   const updateTools = useAgentStore((state) => state.updateTools);
+  const waitForIdle = useAgentStore((state) => state.waitForIdle);
+  const confirming = useRef(false);
+  const [saving, setSaving] = useState(false);
 
   // Local draft of the selected tools. Changes are only committed to the
   // agent store when the confirm button is clicked.
   const [draftTools, setDraftTools] = useState<Tool[]>([]);
+  const sharedToolEdits = useRef<Record<number, Record<string, unknown>>>({});
 
   useEffect(() => {
-    if (!open) return;
-    setDraftTools(selectedTools);
+    if (!open || confirming.current) return;
+    sharedToolEdits.current = {};
+    setDraftTools(selectedTools.filter((tool) => !tool.is_skill_dependency_only));
   }, [open, selectedTools]);
 
   const [search, setSearch] = useState("");
@@ -227,7 +223,7 @@ export function ToolDrawer({ open, onClose, currentAgentId }: ToolDrawerProps) {
         )
           return false;
         if (kw) {
-          const desc = getToolDescription(tool);
+          const desc = getToolDisplayText(tool).description;
           const server =
             tool.source === TOOL_SOURCE_TYPES.MCP
               ? mcpServersByName.get(tool.usage || "")
@@ -401,7 +397,9 @@ export function ToolDrawer({ open, onClose, currentAgentId }: ToolDrawerProps) {
         ? { ...tool, ...configuredTool, initParams: configuredTool.initParams }
         : tool;
 
-      const mergedParams = await mergeInstanceParams(toolToUse);
+      const mergedParams = configuredTool && sharedToolEdits.current[numericId]
+        ? configuredTool.initParams
+        : await mergeInstanceParams(toolToUse);
       if (!mergedParams) return;
       setConfigTool(toolToUse);
       setConfigParams(mergedParams);
@@ -421,6 +419,7 @@ export function ToolDrawer({ open, onClose, currentAgentId }: ToolDrawerProps) {
       );
 
       if (isCurrentlySelected) {
+        delete sharedToolEdits.current[numericId];
         setDraftTools((prev) =>
           prev.filter((selectedTool) => parseInt(selectedTool.id) !== numericId)
         );
@@ -435,7 +434,7 @@ export function ToolDrawer({ open, onClose, currentAgentId }: ToolDrawerProps) {
         const mergedParams = await mergeInstanceParams(tool);
         if (!mergedParams) return;
         const toolToUse = { ...tool, initParams: mergedParams };
-        if (hasMissingRequired(mergedParams)) {
+        if (tool.config_source === "tool" || hasMissingRequired(mergedParams)) {
           setConfigTool(toolToUse);
           setConfigParams(mergedParams);
           setConfigModalOpen(true);
@@ -594,28 +593,54 @@ export function ToolDrawer({ open, onClose, currentAgentId }: ToolDrawerProps) {
   // Commit a tool configured via ToolConfigModal into the local draft (add or
   // replace). The modal runs in localOnly mode here, so it does not write the
   // agent store directly.
-  const saveToolConfig = useCallback((tool: Tool) => {
+  const saveToolConfig = useCallback((tool: Tool, sharedFields?: Record<string, unknown>) => {
+    const id = Number(tool.id);
+    if (sharedFields) {
+      sharedToolEdits.current[id] = { ...sharedToolEdits.current[id], ...sharedFields };
+    }
+    const selectedTool = tool.config_source === "tool"
+      ? { ...tool, is_skill_dependency_only: false }
+      : tool;
     setDraftTools((prev) => {
       const existingIndex = prev.findIndex(
         (item) => parseInt(item.id) === parseInt(tool.id)
       );
       if (existingIndex >= 0) {
         const next = [...prev];
-        next[existingIndex] = tool;
+        next[existingIndex] = selectedTool;
         return next;
       }
-      return [...prev, tool];
+      return [...prev, selectedTool];
     });
   }, []);
 
-  const handleConfirm = useCallback(() => {
-    updateTools(draftTools);
-    onCloseDialog();
-  }, [draftTools, updateTools, onCloseDialog]);
+  const handleConfirm = useCallback(async () => {
+    if (confirming.current) return;
+    const edits = Object.fromEntries(draftTools.flatMap((tool) => {
+      const id = Number(tool.id);
+      const fields = sharedToolEdits.current[id];
+      return fields ? [[id, fields]] : [];
+    }));
+    confirming.current = true;
+    setSaving(true);
+    try {
+      if (draftTools.some((tool) => tool.config_source === "tool")) updateTools(draftTools, edits);
+      else updateTools(draftTools);
+      if (!(await waitForIdle())) {
+        message.error(t("toolPool.selectionFailed"));
+        return;
+      }
+      onCloseDialog();
+    } finally {
+      confirming.current = false;
+      setSaving(false);
+    }
+  }, [draftTools, updateTools, waitForIdle, message, t, onCloseDialog]);
 
   const renderTool = (tool: Tool) => {
     const isSelected = selectedToolIds.has(parseInt(tool.id));
-    const description = getToolDescription(tool);
+    const display = getToolDisplayText(tool);
+    const description = display.description;
     const disabled = isToolDisabled(
       tool.name,
       isImageUnderstandingAvailable,
@@ -637,7 +662,7 @@ export function ToolDrawer({ open, onClose, currentAgentId }: ToolDrawerProps) {
       <ResourceItem
         item={{
           key: String(tool.id),
-          name: tool.name,
+          name: display.name,
           description,
           tags: getToolLabels(tool),
           raw: tool,
@@ -699,6 +724,7 @@ export function ToolDrawer({ open, onClose, currentAgentId }: ToolDrawerProps) {
           />
         }
         confirmDisabled={
+          saving ||
           isSelectingAll ||
           resourceTags.filtering ||
           !!(resourceTags.predicates.length && resourceTags.error)

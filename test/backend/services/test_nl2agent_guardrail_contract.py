@@ -9,10 +9,10 @@ import pytest
 import yaml
 from pydantic import ValidationError
 
-from contracts.nl2agent_configuration import GuardrailPatch
-from contracts.tag import AuthenticatedCaller
-from services import nl2agent_configuration as service
-from management.services.agent.nl2agent_tools import SAVE_CONFIGURATION_DESCRIPTION
+from contracts.nl2agent.configuration import GuardrailPatch
+from contracts.system.tag import AuthenticatedCaller
+from management.services.agent.nl2agent import configuration as service
+from management.services.agent.nl2agent.tools import SAVE_CONFIGURATION_DESCRIPTION
 
 
 @pytest.mark.parametrize("severity", ["block", "mask", "pass"])
@@ -50,20 +50,3 @@ async def test_invalid_guardrail_rule_never_reads_or_writes(mocker, extra):
         })
     read.assert_not_called()
     write.assert_not_called()
-
-
-def test_creator_contract_documents_actions_and_valid_examples():
-    root = Path(__file__).resolve().parents[3]
-    descriptions = [SAVE_CONFIGURATION_DESCRIPTION]
-    for locale in ("zh", "en"):
-        prompt = root / "sdk/nexent/core/prompts" / locale / "meta/nl2agent.yaml"
-        descriptions.append(str(yaml.safe_load(prompt.read_text(encoding="utf-8"))))
-    for description in descriptions:
-        for token in ("block", "mask", "pass", "severity", "upsert_rules", "enabled", "error/high"):
-            assert token in description
-    example = SAVE_CONFIGURATION_DESCRIPTION.split("Example: ", 1)[1].split(". Only", 1)[0]
-    call = ast.parse(f"save({example})", mode="eval").body
-    arguments = {item.arg: ast.literal_eval(item.value) for item in call.keywords}
-    assert arguments["section"] == "guardrails"
-    validated = GuardrailPatch.model_validate(arguments["changes"])
-    assert validated.enabled and validated.upsert_rules[0].severity == "block"

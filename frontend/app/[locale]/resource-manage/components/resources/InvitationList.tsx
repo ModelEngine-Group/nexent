@@ -3,9 +3,10 @@
 
 import { getRoleColor } from "@/lib/auth";
 import log from "@/lib/logger";
-import { hasRole, roleLabelKey } from "@/lib/roles";
+import { roleLabelKey } from "@/lib/roles";
 import { isSessionExpired } from "@/const/errorCode";
 import { ApiError } from "@/services/api";
+import { getRoleOptions, type RoleSummary } from "@/services/roleService";
 
 import React, { useMemo, useState, useEffect } from "react";
 import { useTranslation } from "react-i18next";
@@ -19,7 +20,6 @@ import {
   Select,
   message,
   Tag,
-  Pagination,
   Collapse,
   DatePicker,
   Progress,
@@ -28,8 +28,13 @@ import {
 import { copyToClipboard } from "@/lib/clipboard";
 import { ColumnsType } from "antd/es/table";
 import { useInvitationList } from "@/hooks/invitation/useInvitationList";
-import { useGroupList } from "@/hooks/group/useGroupList";
+import { useAuthorizationContext } from "@/components/providers/AuthorizationProvider";
+import { useGroupTree } from "@/hooks/group/useGroupTree";
+import { buildDisplayNameMap } from "@/hooks/group/groupDisplay";
+import GroupTreeSelect from "@/components/group/GroupTreeSelect";
 import { useConfirmModal } from "@/hooks/useConfirmModal";
+import { useTablePageSize } from "@/hooks/useTablePageSize";
+import { PAGE_SIZE_OPTIONS, PAGE_SIZE_SELECT_PROPS } from "@/lib/pagination";
 import { getTenantDefaultGroupId } from "@/services/groupService";
 import {
   createInvitation,
@@ -51,13 +56,15 @@ import {
   CircleSlash,
 } from "lucide-react";
 import { formatDate } from "@/lib/date";
-import { useAuthorizationContext } from "@/components/providers/AuthorizationProvider";
 import {
   ASSET_OWNER_INVITE_CODE_TYPE,
   ASSET_OWNER_TENANT_ID,
 } from "@/const/auth";
 
 const { Panel } = Collapse;
+
+/** Stable stand-in for a list that has not been fetched, so memoized dependents do not recompute. */
+const EMPTY_INVITATIONS: Invitation[] = [];
 
 export default function InvitationList({
   tenantId,
@@ -70,19 +77,60 @@ export default function InvitationList({
 }) {
   const { confirm } = useConfirmModal();
   const { t } = useTranslation("common");
-  const { user } = useAuthorizationContext();
-  const userRole = user?.roles ?? user?.role;
-  const isAdminRole = hasRole(userRole, "ADMIN");
-  const isSuperAdmin = hasRole(userRole, "SU");
+  const { hasPermission } = useAuthorizationContext();
+  const canCreateInvitation =
+    !readOnly && hasPermission("tenant.invite:create");
+  const canEditInvitation = !readOnly && hasPermission("tenant.invite:edit");
+  const canDeleteInvitation =
+    !readOnly && hasPermission("tenant.invite:delete");
   const isAssetOwnerInviteContext = tenantId === ASSET_OWNER_TENANT_ID;
   const [currentPage, setCurrentPage] = useState(1);
-  const [pageSize, setPageSize] = useState(10);
+  const [pageSize, setPageSize] = useTablePageSize(
+    "resource-manage.invitations"
+  );
+  // Multi-tenant collapse view: one page per tenant panel, one shared size.
+  const [tenantPages, setTenantPages] = useState<Record<string, number>>({});
+  const [multiPageSize, setMultiPageSize] = useTablePageSize(
+    "resource-manage.invitations-multi"
+  );
   const [editingInvitation, setEditingInvitation] = useState<Invitation | null>(
     null
   );
   const [modalVisible, setModalVisible] = useState(false);
+  const [roleOptionList, setRoleOptionList] = useState<RoleSummary[]>([]);
 
   const [form] = Form.useForm();
+
+  useEffect(() => {
+    if (!tenantId) {
+      setRoleOptionList([]);
+      return;
+    }
+    let cancelled = false;
+    getRoleOptions(tenantId)
+      .then((options) => {
+        if (!cancelled) setRoleOptionList(options);
+      })
+      .catch(() => {
+        if (!cancelled) setRoleOptionList([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [tenantId, refreshKey]);
+
+  const roleNames = useMemo(
+    () => new Map(roleOptionList.map((role) => [role.role_id, role.role_name])),
+    [roleOptionList]
+  );
+  const roleLabel = (role: string) => {
+    const key = roleLabelKey(role);
+    if (key) return t(key);
+    return (
+      roleNames.get(role) ??
+      (/^R\d+$/.test(role) ? t("tenantResources.roles.retired") : role)
+    );
+  };
 
   // Fetch invitations
   const { data, isLoading, refetch } = useInvitationList({
@@ -100,13 +148,14 @@ export default function InvitationList({
     }
   }, [refreshKey, tenantId, refetch]);
 
-  // Fetch groups for group selection
-  const { data: groupData } = useGroupList(
-    isAssetOwnerInviteContext ? null : tenantId
-  );
-  const groups = groupData?.groups || [];
+  // Fetch the group tree for selection and disambiguated display names.
+  const {
+    flat: groups,
+    isSuccess: groupsLoaded,
+    isError: groupsLoadFailed,
+  } = useGroupTree(isAssetOwnerInviteContext ? null : tenantId);
 
-  const invitations = data?.items || [];
+  const invitations = data?.items ?? EMPTY_INVITATIONS;
 
   const openCreate = async () => {
     setEditingInvitation(null);
@@ -155,7 +204,7 @@ export default function InvitationList({
       ],
       capacity: invitation.capacity,
       invitation_code: invitation.invitation_code,
-      group_ids: invitation.group_ids || [],
+      group_ids: toLiveGroupIds(invitation.group_ids),
       expiry_date: invitation.expiry_date
         ? dayjs(invitation.expiry_date)
         : undefined,
@@ -195,12 +244,16 @@ export default function InvitationList({
           : undefined;
 
       if (editingInvitation) {
-        // Update invitation
+        const previousExpiryDate = editingInvitation.expiry_date
+          ? dayjs(editingInvitation.expiry_date).format("YYYY-MM-DD")
+          : undefined;
         const updateData: UpdateInvitationRequest = {
           capacity: values.capacity,
-          expiry_date: formattedExpiryDate,
-          group_ids: values.group_ids || [],
+          group_ids: toLiveGroupIds(values.group_ids),
         };
+        if (formattedExpiryDate !== previousExpiryDate) {
+          updateData.expiry_date = formattedExpiryDate ?? null;
+        }
         await updateInvitation(editingInvitation.invitation_code, updateData);
         message.success(t("tenantResources.invitation.invitationUpdated"));
       } else {
@@ -224,32 +277,63 @@ export default function InvitationList({
       }
       setModalVisible(false);
       refetch();
-    } catch (error: any) {
-      if (error?.errorFields) return;
+    } catch (error: unknown) {
+      // Ant Design rejects with { errorFields } when a form rule fails; the
+      // field messages are already shown next to the inputs.
+      if (
+        typeof error === "object" &&
+        error !== null &&
+        "errorFields" in error
+      ) {
+        return;
+      }
+      const errorCode =
+        typeof error === "object" && error !== null && "code" in error
+          ? Number((error as { code: unknown }).code)
+          : NaN;
       const failureKey = editingInvitation
         ? "tenantResources.invitation.updateFailed"
-        : Number(error?.code) === 409
+        : errorCode === 409
           ? "tenantResources.invitation.alreadyExists"
           : "tenantResources.invitation.createFailed";
       showInvitationError(error, failureKey);
     }
   };
 
-  // Create group name mapping
-  const groupNameMap = useMemo(() => {
-    const map = new Map<number, string>();
-    groups.forEach((group) => {
-      map.set(group.group_id, group.group_name);
-    });
-    return map;
-  }, [groups]);
+  // Disambiguated display names: duplicate names carry their ancestor path.
+  const groupDisplayNameMap = useMemo(
+    () => buildDisplayNameMap(groups),
+    [groups]
+  );
 
-  // Get group names for invitation
+  // IDs of groups that still exist. An invitation issued before a group was
+  // deleted keeps that ID in its row, and the backend rejects the whole update
+  // with 403 when the submitted list names a group it cannot resolve. Both the
+  // form seed and the submitted payload are reduced to live IDs so editing an
+  // unrelated field (capacity, expiry) on such an invitation still succeeds.
+  const liveGroupIds = useMemo(
+    () => new Set(groups.map((group) => group.group_id)),
+    [groups]
+  );
+  // `groups` is also empty while the tree is still loading or when the request
+  // failed, and in those states it says nothing about which groups are alive.
+  // Prune only after the tree was fetched: filtering on an unloaded tree would
+  // strip every group from the invitation without the user asking for it.
+  const toLiveGroupIds = (groupIds?: number[] | null) =>
+    groupsLoaded
+      ? (groupIds ?? []).filter((id) => liveGroupIds.has(id))
+      : (groupIds ?? []);
+
+  // Get group display names for invitation
   const getGroupNames = (groupIds?: number[]) => {
     if (!groupIds || groupIds.length === 0) return [];
+    // An invitation may still carry IDs of groups deleted after it was issued.
+    // Falling back to a raw "Group 28" label would surface an internal
+    // identifier as if it were a real group name, so unresolved IDs are
+    // dropped instead.
     return groupIds
-      .map((id) => groupNameMap.get(id) || `Group ${id}`)
-      .filter(Boolean);
+      .map((id) => groupDisplayNameMap.get(id))
+      .filter((name): name is string => Boolean(name));
   };
 
   const columns: ColumnsType<Invitation> = useMemo(
@@ -259,22 +343,25 @@ export default function InvitationList({
         dataIndex: "invitation_code",
         key: "invitation_code",
         width: 80,
-        render: (code: string) => readOnly ? "—" : (
-          <div className="flex items-center justify-between gap-2">
-            <span className="font-mono font-medium">{code}</span>
-            <Tooltip title={t("common.copy")}>
-              <Button
-                type="text"
-                icon={<Copy className="h-4 w-4" />}
-                onClick={async () => {
-                  await copyToClipboard(code);
-                  message.success(t("common.copied"));
-                }}
-                aria-label={t("common.copy")}
-              />
-            </Tooltip>
-          </div>
-        ),
+        render: (code: string) =>
+          !canEditInvitation ? (
+            "—"
+          ) : (
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-mono font-medium">{code}</span>
+              <Tooltip title={t("common.copy")}>
+                <Button
+                  type="text"
+                  icon={<Copy className="h-4 w-4" />}
+                  onClick={async () => {
+                    await copyToClipboard(code);
+                    message.success(t("common.copied"));
+                  }}
+                  aria-label={t("common.copy")}
+                />
+              </Tooltip>
+            </div>
+          ),
       },
       {
         title: t("tenantResources.invitation.codeType"),
@@ -293,8 +380,11 @@ export default function InvitationList({
                 }[type] ?? type,
               ]
             ).map((role) => (
-              <Tag key={role} color={getRoleColor(role)}>
-                {t(roleLabelKey(role))}
+              <Tag
+                key={role}
+                color={roleLabelKey(role) ? getRoleColor(role) : "blue"}
+              >
+                {record.role_names?.[role] ?? roleLabel(role)}
               </Tag>
             ))}
           </>
@@ -414,44 +504,50 @@ export default function InvitationList({
         fixed: "right",
         render: (_, record: Invitation) => (
           <div className="flex items-center space-x-2">
-            <Tooltip title={t("tenantResources.invitation.editInvitation")}>
-              <Button
-                type="text"
-                icon={<Edit className="h-4 w-4" />}
-                aria-label={t("common.edit")}
-                onClick={() => openEdit(record)}
-                size="small"
-              />
-            </Tooltip>
-            <Tooltip title={t("tenantResources.invitation.deleteInvitation")}>
-              <Button
-                type="text"
-                danger
-                icon={<Trash2 className="h-4 w-4" />}
-                size="small"
-                onClick={() =>
-                  confirm({
-                    title: t(
-                      "tenantResources.invitation.confirmDeleteInvitation",
-                      { code: record.invitation_code }
-                    ),
-                    content: t("common.cannotBeUndone"),
-                    okText: t("common.confirm"),
-                    cancelText: t("common.cancel"),
-                    onOk: () => handleDelete(record.invitation_code),
-                  })
-                }
-              />
-            </Tooltip>
+            {canEditInvitation && (
+              <Tooltip title={t("tenantResources.invitation.editInvitation")}>
+                <Button
+                  type="text"
+                  icon={<Edit className="h-4 w-4" />}
+                  aria-label={t("common.edit")}
+                  onClick={() => openEdit(record)}
+                  size="small"
+                />
+              </Tooltip>
+            )}
+            {canDeleteInvitation && (
+              <Tooltip title={t("tenantResources.invitation.deleteInvitation")}>
+                <Button
+                  type="text"
+                  danger
+                  icon={<Trash2 className="h-4 w-4" />}
+                  size="small"
+                  onClick={() =>
+                    confirm({
+                      title: t(
+                        "tenantResources.invitation.confirmDeleteInvitation",
+                        { code: record.invitation_code }
+                      ),
+                      content: t("common.cannotBeUndone"),
+                      okText: t("common.confirm"),
+                      cancelText: t("common.cancel"),
+                      onOk: () => handleDelete(record.invitation_code),
+                    })
+                  }
+                />
+              </Tooltip>
+            )}
           </div>
         ),
       },
     ],
-    [groupNameMap, readOnly, t]
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [groupDisplayNameMap, canEditInvitation, canDeleteInvitation, roleOptionList, t]
   );
-  const visibleColumns = readOnly
-    ? columns.filter((column) => column.key !== "actions")
-    : columns;
+  const visibleColumns =
+    !canEditInvitation && !canDeleteInvitation
+      ? columns.filter((column) => column.key !== "actions")
+      : columns;
 
   // Group invitations by tenant for collapse view
   const groupedInvitations = useMemo(() => {
@@ -473,7 +569,7 @@ export default function InvitationList({
       <div className="mb-4 flex justify-between items-center flex-shrink-0">
         <div />
         <div>
-          {!readOnly && (
+          {canCreateInvitation && (
             <Button
               type="primary"
               onClick={openCreate}
@@ -496,11 +592,17 @@ export default function InvitationList({
             current: currentPage,
             pageSize: pageSize,
             total: data?.total ?? 0,
-            showSizeChanger: true,
+            showSizeChanger: PAGE_SIZE_SELECT_PROPS,
+            pageSizeOptions: PAGE_SIZE_OPTIONS,
             showTotal: (total) => t("common.pagination.total", { total }),
             onChange: (page, size) => {
-              setCurrentPage(page);
-              setPageSize(size);
+              // A new page size restarts from page 1.
+              if (size !== pageSize) {
+                setPageSize(size);
+                setCurrentPage(1);
+              } else {
+                setCurrentPage(page);
+              }
             },
           }}
           scroll={{ y: "calc(100vh - 560px)" }}
@@ -517,7 +619,9 @@ export default function InvitationList({
                     ? t("tenantResources.invitation.assetOwnerTab")
                     : t("tenantResources.invitation.tenantHeading", {
                         tenant:
-                          tenantId === "unknown" ? t("common.unknown") : tenantId,
+                          tenantId === "unknown"
+                            ? t("common.unknown")
+                            : tenantId,
                       })
                 }
                 key={tenantId}
@@ -527,7 +631,24 @@ export default function InvitationList({
                   dataSource={tenantInvitations}
                   loading={isLoading}
                   rowKey="invitation_id"
-                  pagination={{ pageSize: 10 }}
+                  pagination={{
+                    current: tenantPages[tenantId] ?? 1,
+                    pageSize: multiPageSize,
+                    showSizeChanger: PAGE_SIZE_SELECT_PROPS,
+                    pageSizeOptions: PAGE_SIZE_OPTIONS,
+                    onChange: (nextPage, nextPageSize) => {
+                      // A new page size restarts every panel from page 1.
+                      if (nextPageSize !== multiPageSize) {
+                        setMultiPageSize(nextPageSize);
+                        setTenantPages({});
+                      } else {
+                        setTenantPages((prev) => ({
+                          ...prev,
+                          [tenantId]: nextPage,
+                        }));
+                      }
+                    },
+                  }}
                   size="small"
                   scroll={{ x: 1000 }}
                 />
@@ -568,9 +689,10 @@ export default function InvitationList({
             >
               <Select
                 mode="multiple"
-                options={["ADMIN", "DEV", "USER", "OPS"].map((value) => ({
-                  value,
-                  label: t(roleLabelKey(value)),
+                showSearch={{ optionFilterProp: "label" }}
+                options={roleOptionList.map((item) => ({
+                  value: item.role_id,
+                  label: roleLabel(item.role_id),
                 }))}
               />
             </Form.Item>
@@ -655,15 +777,17 @@ export default function InvitationList({
             <Form.Item
               name="group_ids"
               label={t("tenantResources.invitation.groupNames")}
+              validateStatus={groupsLoadFailed ? "warning" : undefined}
+              help={
+                groupsLoadFailed
+                  ? t("tenantResources.invitation.loadGroupsFailed")
+                  : undefined
+              }
             >
-              <Select
-                mode="multiple"
-                showSearch={{ optionFilterProp: "label" }}
+              <GroupTreeSelect
+                multiple
+                groups={groups}
                 placeholder={t("tenantResources.invitation.groupNames")}
-                options={groups.map((group) => ({
-                  label: group.group_name,
-                  value: group.group_id,
-                }))}
               />
             </Form.Item>
           )}
@@ -671,8 +795,13 @@ export default function InvitationList({
           <Form.Item
             name="expiry_date"
             label={t("tenantResources.invitation.expiryDate")}
+            extra={
+              editingInvitation &&
+              t("tenantResources.invitation.clearExpiryHint")
+            }
           >
             <DatePicker
+              allowClear
               format="YYYY-MM-DD"
               placeholder={t(
                 "tenantResources.invitation.expiryDatePlaceholder"

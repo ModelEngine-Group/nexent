@@ -21,16 +21,16 @@ import type {
   AidpGraphNodeSearchResult,
   AidpGraphStatistics,
   AidpGraphSubgraph,
+  GraphFilterValue,
   AidpGraphTemplate,
-  AidpGraphAliasQuery,
-  AidpGraphAliasQueryResult,
   AidpGraphTripleQueryResult,
   AidpGraphTriplePage,
+  TripleSheetGroup,
+  TripleSheetPreview,
+  TripleSheetExport,
   AidpGraphAliasChange,
-  GraphFilterValue,
-  AidpGraphTripleItem,
+  AidpGraphAddTriplesRequest,
   AidpGraphTripleMutationResult,
-  AidpGraphTripleType,
 } from "@/ext_components/aidp/shared/types/graph";
 import { handleSessionExpired } from "@/lib/session";
 import { ErrorCode, isSessionExpired } from "@/const/errorCode";
@@ -129,16 +129,20 @@ class AidpKnowledgeService {
   async listKbs(
     page: number = 1,
     pageSize: number = 10,
-    keyword?: string
+    keyword?: string,
+    unboundOnly = false,
+    signal?: AbortSignal
   ): Promise<AidpKnowledgeBaseListResponse> {
     const url = buildUrl(API_ENDPOINTS.aidpMgmt.knowledgeBases, {
       page,
       page_size: pageSize,
+      unbound_only: unboundOnly ? "true" : undefined,
       keyword: keyword?.trim() || undefined,
     });
 
     const response = await fetchWithErrorHandling(url, {
       method: "GET",
+      signal,
       headers: getAuthHeaders(),
     });
     const result = await response.json();
@@ -232,10 +236,18 @@ class AidpKnowledgeService {
         "X-User-Timezone",
         Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC"
       );
+      // XHR includes multipart framing. Keep progress in the same file bytes
+      // as the queue, including when the browser omits progress events.
+      const fileBytes = files.reduce((sum, file) => sum + file.size, 0);
       xhr.upload.onprogress = (event) => {
-        if (event.lengthComputable) onProgress(event.loaded, event.total);
+        if (fileBytes > 0 && event.lengthComputable && event.total > 0) {
+          onProgress(
+            Math.floor((event.loaded / event.total) * fileBytes),
+            fileBytes
+          );
+        }
       };
-      xhr.upload.onload = () => onProgress(1, 1);
+      xhr.upload.onload = () => onProgress(fileBytes, fileBytes);
       xhr.onload = () => {
         cleanUp();
         if (xhr.status < 200 || xhr.status >= 300) {
@@ -316,12 +328,6 @@ class AidpKnowledgeService {
     return parseAidpGraphTemplate(await response.json());
   }
 
-  /**
-   * Send one authenticated JSON request to a graph endpoint.
-   *
-   * Every graph operation is a POST except metadata; the backend unwraps the
-   * AIDP envelope, so the caller receives the normalized graph payload.
-   */
   private async postGraph<T>(url: string, body: unknown): Promise<T> {
     const response = await fetchWithErrorHandling(url, {
       method: "POST",
@@ -332,6 +338,89 @@ class AidpKnowledgeService {
       body: JSON.stringify(body),
     });
     return (await response.json()) as T;
+  }
+
+  async queryGraphTriples(
+    id: string,
+    request: AidpGraphTriplePage
+  ): Promise<AidpGraphTripleQueryResult> {
+    return this.postGraph<AidpGraphTripleQueryResult>(
+      API_ENDPOINTS.aidpMgmt.kbGraphTriplesQuery(id),
+      request
+    );
+  }
+
+  async exportGraphTriples(
+    id: string,
+    request: TripleSheetExport
+  ): Promise<Blob> {
+    const response = await fetchWithErrorHandling(
+      API_ENDPOINTS.aidpMgmt.kbGraphTriplesExport(id),
+      {
+        method: "POST",
+        headers: { ...getAuthHeaders(), "Content-Type": "application/json" },
+        body: JSON.stringify(request),
+      }
+    );
+    return response.blob();
+  }
+
+  async previewGraphTriples(
+    id: string,
+    group: TripleSheetGroup,
+    file: File
+  ): Promise<TripleSheetPreview> {
+    const body = new FormData();
+    body.append("file", file);
+    const headers = new Headers(getAuthHeaders());
+    headers.delete("Content-Type");
+    const response = await fetchWithErrorHandling(
+      buildUrl(API_ENDPOINTS.aidpMgmt.kbGraphTriplesPreview(id), { group }),
+      { method: "POST", headers, body }
+    );
+    return response.json();
+  }
+
+  /** Submit a single manual entry or one batch of a validated workbook. */
+  async addGraphTriples(
+    id: string,
+    payload: AidpGraphAddTriplesRequest
+  ): Promise<AidpGraphTripleMutationResult> {
+    return this.postGraph<AidpGraphTripleMutationResult>(
+      API_ENDPOINTS.aidpMgmt.kbGraphTriples(id),
+      payload
+    );
+  }
+
+  /**
+   * Delete terminology triples by exact source term + relation + target term.
+   * Alias mappings are rejected through `updateGraphAliasMapping` instead.
+   */
+  async deleteGraphTriples(
+    id: string,
+    items: {
+      source: { term: string };
+      relation: string;
+      target: { term: string };
+    }[]
+  ): Promise<AidpGraphTripleMutationResult> {
+    return this.postGraph<AidpGraphTripleMutationResult>(
+      API_ENDPOINTS.aidpMgmt.kbGraphTriplesDelete(id),
+      { items }
+    );
+  }
+
+  /**
+   * Map a user action to a single upstream batch.
+   */
+  async updateGraphAliasMapping(
+    id: string,
+    payload: AidpGraphAliasChange
+  ): Promise<AidpGraphTripleMutationResult> {
+    return this.postGraph<AidpGraphTripleMutationResult>(
+      API_ENDPOINTS.aidpMgmt.kbGraphAliasMapping(id),
+      payload
+    );
   }
 
   /**
@@ -429,86 +518,6 @@ class AidpKnowledgeService {
         head_node_id: filters.headNodeId,
         tail_node_id: filters.tailNodeId,
       }
-    );
-  }
-
-  async queryGraphTriples(
-    id: string,
-    { lookup, ...request }: AidpGraphTriplePage
-  ): Promise<AidpGraphTripleQueryResult> {
-    if (lookup && request.group === "mappings") {
-      const result = await this.queryGraphAliasMappings(id, {
-        ...lookup,
-        limit_offset: (request.page - 1) * request.page_size,
-        limit_count: request.page_size,
-      });
-      return {
-        terminology: [],
-        ordinary: [],
-        ...result,
-        has_more: result.mappings.length === request.page_size,
-        source: "mappings",
-      };
-    }
-    return this.postGraph<AidpGraphTripleQueryResult>(
-      API_ENDPOINTS.aidpMgmt.kbGraphTriplesQuery(id),
-      request
-    );
-  }
-
-  /**
-   * Add terminology or alias triples in one atomic batch. The JSON import is
-   * parsed by this frontend and submitted through the same operation.
-   */
-  async addGraphTriples(
-    id: string,
-    type: AidpGraphTripleType,
-    items: AidpGraphTripleItem[]
-  ): Promise<AidpGraphTripleMutationResult> {
-    return this.postGraph<AidpGraphTripleMutationResult>(
-      API_ENDPOINTS.aidpMgmt.kbGraphTriples(id),
-      { type, items }
-    );
-  }
-
-  /**
-   * Delete terminology triples by exact source term + relation + target term.
-   * Alias mappings are rejected through `updateGraphAliasMapping` instead.
-   */
-  async deleteGraphTriples(
-    id: string,
-    items: {
-      source: { term: string };
-      relation: string;
-      target: { term: string };
-    }[]
-  ): Promise<AidpGraphTripleMutationResult> {
-    return this.postGraph<AidpGraphTripleMutationResult>(
-      API_ENDPOINTS.aidpMgmt.kbGraphTriplesDelete(id),
-      { type: "terminology", items }
-    );
-  }
-
-  async queryGraphAliasMappings(
-    id: string,
-    payload: AidpGraphAliasQuery
-  ): Promise<AidpGraphAliasQueryResult> {
-    return this.postGraph<AidpGraphAliasQueryResult>(
-      API_ENDPOINTS.aidpMgmt.kbGraphAliasMappingQuery(id),
-      payload
-    );
-  }
-
-  /**
-   * Map a user action to a single upstream batch.
-   */
-  async updateGraphAliasMapping(
-    id: string,
-    payload: AidpGraphAliasChange
-  ): Promise<AidpGraphTripleMutationResult> {
-    return this.postGraph<AidpGraphTripleMutationResult>(
-      API_ENDPOINTS.aidpMgmt.kbGraphAliasMapping(id),
-      payload
     );
   }
 
@@ -1080,7 +1089,7 @@ class AidpKnowledgeService {
     id: string,
     payload: {
       od_id: number;
-      metadata_json?: Record<string, string | null>;
+      metadata_json?: Record<string, string | number | null>;
       tag?: string[];
       chunk_id_list?: number[];
       file_uuid_list?: string[];
@@ -1129,7 +1138,7 @@ class AidpKnowledgeService {
     domainId: string,
     payload: {
       kds_id: string;
-      metadata_json: Record<string, string>;
+      metadata_json: Record<string, string | number | null>;
       chunk_id_list: number[];
     },
     signal?: AbortSignal

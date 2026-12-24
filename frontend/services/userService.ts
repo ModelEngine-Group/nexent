@@ -7,10 +7,13 @@ import { fetchWithAuth } from "@/lib/auth";
 export interface User {
   id: string;
   username: string;
+  display_name?: string;
   cas_username?: string | null;
   role: string;
   roles?: string[];
+  role_names?: Record<string, string>;
   group_names?: string[];
+  group_ids?: number[];
   email?: string;
   tenant_id?: string;
   created_at?: string;
@@ -163,4 +166,80 @@ export async function getAssignableRoles(
     API_ENDPOINTS.users.assignableRoles(userId)
   );
   return (await response.json()).data;
+}
+
+export interface UserDeletionPreview {
+  user_count: number;
+  personal_kb_owner_count: number | null;
+  personal_kb_count: number | null;
+  personal_knowledge_bases?:
+    | {
+        owner_id: string;
+        knowledge_bases: { id: string; name: string }[];
+      }[]
+    | null;
+}
+
+export async function previewUserDeletion(
+  tenantId: string,
+  userIds: string[]
+): Promise<UserDeletionPreview> {
+  const response = await fetchWithAuth(API_ENDPOINTS.users.batchDeletePreview, {
+    method: "POST",
+    body: JSON.stringify({ tenant_id: tenantId, user_ids: userIds }),
+  });
+  return (await response.json()).data;
+}
+
+export async function deleteUsers(
+  tenantId: string,
+  userIds: string[]
+): Promise<void> {
+  await fetchWithAuth(API_ENDPOINTS.users.batchDelete, {
+    method: "POST",
+    body: JSON.stringify({ tenant_id: tenantId, user_ids: userIds }),
+  });
+}
+
+export async function verifyPasswordReset(
+  userId: string,
+  password: string
+): Promise<string> {
+  const response = await fetchWithAuth(
+    API_ENDPOINTS.users.passwordReset(userId, "verify"),
+    {
+      method: "POST",
+      body: JSON.stringify({ password }),
+    }
+  );
+  return (await response.json()).data.proof;
+}
+
+export async function generateResetPassword(
+  userId: string,
+  proof: string
+): Promise<string> {
+  const response = await fetchWithAuth(
+    API_ENDPOINTS.users.passwordReset(userId, "generate"),
+    {
+      method: "POST",
+      body: JSON.stringify({ proof }),
+    }
+  );
+  return (await response.json()).data.password;
+}
+
+export async function resetUserPassword(
+  userId: string,
+  proof: string,
+  password: string
+): Promise<string> {
+  const response = await fetchWithAuth(
+    API_ENDPOINTS.users.passwordReset(userId),
+    {
+      method: "POST",
+      body: JSON.stringify({ proof, password }),
+    }
+  );
+  return (await response.json()).data.password;
 }

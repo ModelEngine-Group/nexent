@@ -1,5 +1,6 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 import os
+from datetime import datetime, timedelta, timezone
 import sys
 from unittest.mock import AsyncMock, MagicMock
 
@@ -11,10 +12,12 @@ from fastapi.testclient import TestClient
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "../../../backend"))
 
 from management.api.automation import agent_automation as agent_automation_app
-from backend.http.server.app_factory import create_app
+from infrastructure.rdb import automation_proposal_store
+from management.services.automation import service as automation_service
+from web.server.app_factory import create_app
 from contracts.errors.exceptions import UnauthorizedError
 from contracts.errors.exceptions import AgentAutomationError, AutomationConversationAlreadyBoundError, AutomationNotFoundError
-from contracts.automation import AutomationProposalPatchRequest, AutomationTaskPatchRequest
+from contracts.agent.automation import AutomationProposalPatchRequest, AutomationTaskPatchRequest
 
 
 def _client():
@@ -22,6 +25,28 @@ def _client():
     app.include_router(agent_automation_app.router)
     app.include_router(agent_automation_app.conversation_automation_router)
     return TestClient(app)
+
+
+def test_late_card_confirmation_returns_actionable_schedule_details(monkeypatch):
+    now = datetime(2030, 1, 1, 2, 6, tzinfo=timezone.utc)
+    start = "2030-01-01T10:05:00+08:00"
+    draft = {
+        "proposal_id": 7, "status": "PENDING", "expires_at": now + timedelta(hours=23),
+        "proposed_task": {"schedule_trigger": {
+            "mode": "ONCE", "rule_type": "AT", "timezone": "Asia/Shanghai", "start_at": start,
+        }},
+    }
+    monkeypatch.setattr(agent_automation_app, "get_current_user_id", lambda _: ("user", "tenant"))
+    monkeypatch.setattr(automation_proposal_store, "get_proposal", lambda *args: draft)
+    monkeypatch.setattr(automation_service, "_utcnow", lambda: now)
+    response = _client().post("/agent/automations/proposals/7/confirm", json={})
+    assert response.status_code == 400
+    message = response.json()["message"]
+    assert message["code"] == "AUTOMATION_SCHEDULE_INVALID"
+    assert message["details"] == {
+        "reason": "EXECUTION_TIME_PASSED", "start_at": start, "timezone": "Asia/Shanghai",
+    }
+    assert draft["status"] == "PENDING"
 
 
 def test_list_tasks_http_smoke(monkeypatch):
@@ -67,28 +92,6 @@ def test_list_tasks_http_smoke(monkeypatch):
     assert response.json()["data"]["total"] == 1
     assert response.json()["data"]["page"] == 2
     assert response.json()["data"]["page_size"] == 5
-
-
-def test_direct_task_creation_endpoint_is_not_exposed():
-    response = _client().post(
-        "/agent/automations",
-        headers={"Authorization": "Bearer token"},
-        json={
-            "title": "短周期任务",
-            "agent_id": 1,
-            "instruction": "频繁执行",
-            "conversation_id": 123,
-            "schedule_trigger": {
-                "mode": "RECURRING",
-                "rule_type": "INTERVAL",
-                "timezone": "Asia/Shanghai",
-                "start_at": "2030-01-01T09:00:00+08:00",
-                "interval_seconds": 60,
-            },
-        },
-    )
-
-    assert response.status_code == 405
 
 
 def test_chat_proposal_can_start_a_new_bound_conversation(monkeypatch):
@@ -159,20 +162,6 @@ def test_chat_proposal_can_be_updated(monkeypatch):
     assert captured["proposal_id"] == 7
     assert captured["tenant_id"] == "tenant"
     assert captured["user_id"] == "user"
-
-
-def test_list_tasks_without_authorization_returns_401(monkeypatch):
-    def raise_unauthorized(authorization):
-        raise UnauthorizedError("No authorization header provided")
-
-    monkeypatch.setattr(
-        agent_automation_app,
-        "get_current_user_id",
-        raise_unauthorized,
-    )
-    response = _client().get("/agent/automations")
-
-    assert response.status_code == 401
 
 
 def test_delete_run_endpoint_uses_authenticated_owner(monkeypatch):

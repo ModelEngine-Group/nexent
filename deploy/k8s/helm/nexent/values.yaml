@@ -5,10 +5,14 @@ global:
   webPublicOrigin: ""
   # Kubernetes SYSTEM execution is opt-in.
   sandboxProvider: "kubernetes"
+  # Refuse MCP and A2A dispatch when Runtime cannot verify remote isolation.
+  sandboxRequireRemoteIsolation: false
+  # Optional published-agent grants on an existing offline Kubernetes sandbox.
+  sandboxShellGrants: []
   # Only for local verification; sandbox Pods stay on the Runtime node.
   sandboxSingleNodeDevelopment: false
   # Confirm only after the target cluster passes the network-policy negative probe.
-  sandboxNetworkPolicyVerified: true
+  sandboxNetworkPolicyVerified: false
   # Deployment scripts keep business Pods stopped until bootstrap succeeds.
   businessPaused: false
   bootstrapRunId: ""
@@ -53,7 +57,6 @@ global:
   deploymentComponents:
     infrastructure: false
     application: true
-    data-process: true
     terminal: false
     monitoring: false
   portPolicy: "development"
@@ -62,6 +65,7 @@ global:
     enabled: false
     provider: otlp
     localFileEnabled: true
+    exportTrajectoryContent: false
     trajectoryRootDir: "/mnt/nexent-data/trajectory"
     trajectoryReadEnabled: false
     projectName: "nexent"
@@ -142,8 +146,6 @@ nexent-gateway:
 nexent-web:
   enabled: true
   replicaCount: 1
-nexent-data-process:
-  enabled: true
 nexent-openssh:
   enabled: false
 nexent-monitoring:

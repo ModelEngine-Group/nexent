@@ -7,7 +7,7 @@ from __future__ import annotations
 import logging
 import time
 from contextvars import ContextVar
-from typing import Any, Callable, Dict, NoReturn
+from typing import Any, Callable, Dict, NamedTuple, NoReturn
 from urllib.parse import quote, urljoin
 
 import httpx
@@ -86,59 +86,67 @@ def _normalize_upstream_error(value: Any) -> str | None:
     return None
 
 
-def _extract_upstream_error(response: httpx.Response) -> str | None:
-    """Read a bounded error reason from AIDP's fixed error envelope."""
+def _display_reason(value: Any) -> str | None:
+    """Bound the AIDP message without filtering business field names."""
+    if not isinstance(value, str) or not value.strip():
+        return None
+    return value.strip()[:_MAX_UPSTREAM_ERROR_REASON_LENGTH]
+
+
+def _validation_reason(detail: list[Any]) -> str | None:
+    """Keep only field paths and validator messages, never the submitted input."""
+    reasons = []
+    for item in detail:
+        if not isinstance(item, dict) or not isinstance(item.get("msg"), str):
+            continue
+        loc = item.get("loc")
+        field = ".".join(str(part) for part in loc if isinstance(part, (str, int))) if isinstance(loc, list) else ""
+        message = item["msg"].strip()
+        if message:
+            reasons.append(f"{field}: {message}" if field else message)
+    return _display_reason("; ".join(reasons))
+
+
+class _AidpError(NamedTuple):
+    code: int | None = None
+    reason: str | None = None
+
+
+def _response_error(response: httpx.Response) -> _AidpError:
+    """Read the business code and message once from a failed HTTP response."""
     try:
         payload = response.json()
-    except (TypeError, ValueError):
+    except ValueError:
         payload = None
 
-    reason = None
+    code = reason = None
     if isinstance(payload, dict):
         error = payload.get("error")
-        if isinstance(error, dict):
-            message = error.get("message")
-            if isinstance(message, str):
-                reason = _normalize_upstream_error(message)
-
-    if not reason:
-        content_type = response.headers.get("content-type", "").lower()
-        if "text/plain" in content_type:
-            reason = _normalize_upstream_error(response.text)
-
-    if not reason:
-        return None
-    return reason[:_MAX_UPSTREAM_ERROR_REASON_LENGTH]
+        source = error if isinstance(error, dict) else payload
+        code = source.get("code", payload.get("error_code"))
+        if not isinstance(code, int) or isinstance(code, bool):
+            code = None
+        reason = _display_reason(source.get("message")) or _display_reason(payload.get("error_msg"))
+        if not reason:
+            detail = payload.get("detail")
+            reason = _validation_reason(detail) if isinstance(detail, list) else _display_reason(detail)
+    if not reason and "text/plain" in response.headers.get("content-type", "").lower():
+        reason = _display_reason(response.text)
+    return _AidpError(code, reason)
 
 
-def _extract_upstream_code(response: httpx.Response) -> int | None:
-    """Read AIDP's business code from ``{"error": {"code": <int>}}``."""
-    try:
-        payload = response.json()
-    except (TypeError, ValueError):
-        return None
-    if not isinstance(payload, dict):
-        return None
-    error = payload.get("error")
-    if not isinstance(error, dict):
-        return None
-    code = error.get("code")
-    if isinstance(code, bool) or not isinstance(code, int):
-        return None
-    return code
-
-
-def _raise_aidp_http_error(error: httpx.HTTPStatusError, operation: str) -> NoReturn:
+def _raise_aidp_http_error(
+    error: httpx.HTTPStatusError, operation: str, *, fields: _AidpError | None = None
+) -> NoReturn:
     """Map an AIDP HTTP error to the common application exception format."""
     response = error.response
-    upstream_reason = _extract_upstream_error(response)
-    upstream_code = _extract_upstream_code(response)
+    fields = fields or _response_error(response)
+    upstream_code, upstream_reason = fields.code, fields.reason
     logger.exception(
-        "AIDP %s HTTP error: status_code=%s upstream_code=%s upstream_reason=%s",
+        "AIDP %s HTTP error: status_code=%s upstream_code=%s",
         operation,
         response.status_code,
         upstream_code,
-        upstream_reason or "unavailable",
     )
     details = {
         "upstream_status": response.status_code,
@@ -152,11 +160,11 @@ def _raise_aidp_http_error(error: httpx.HTTPStatusError, operation: str) -> NoRe
         429: ErrorCode.AIDP_RATE_LIMIT,
     }.get(response.status_code, ErrorCode.AIDP_SERVICE_ERROR)
     fallback_message = {
-        ErrorCode.AIDP_AUTH_ERROR: f"AIDP authentication failed: {str(error)}",
-        ErrorCode.AIDP_RATE_LIMIT: f"AIDP rate limit exceeded: {str(error)}",
+        ErrorCode.AIDP_AUTH_ERROR: "AIDP authentication failed",
+        ErrorCode.AIDP_RATE_LIMIT: "AIDP rate limit exceeded",
     }.get(
         error_code,
-        f"AIDP API HTTP error {response.status_code}: {str(error)}",
+        f"AIDP API HTTP error {response.status_code}",
     )
     raise AppException(
         error_code,
@@ -370,10 +378,11 @@ def _get_view_image_path(
 ) -> str:
     """Build the ViewImage path that returns a chunk image as PNG bytes.
 
-    AIDP stores each image chunk's picture under
-    ``{kds_id}/{file_ino_no}/{image_uuid}.png`` (the chunk's ``file_url``) and
-    serves it by ``file_id = {file_ino_no}_{image_uuid}.png`` (2026-11-20
-    contract note, verified on five real knowledge bases).
+    The Chunks API reports an image chunk's picture under
+    ``{kds_id}/{file_ino_no}/{image_uuid}.png``. FusionSearch reports the
+    ViewImage locator ``{kds_id}/ViewImage/{file_ino_no}_{image_uuid}.png``.
+    Both address the same picture; this path takes the ViewImage ``file_id``
+    (2026-11-20 contract note, verified on five real knowledge bases).
     """
     return (
         f"/KnowledgeBase/Tenants/{_resolve_tenant_id(tenant_id)}"
@@ -511,6 +520,7 @@ def _request_aidp_json(
     params: Dict[str, Any] | None = None,
     json_body: Dict[str, Any] | None = None,
     retry: bool = True,
+    timeout: float = _AIDP_READ_TIMEOUT_SECONDS,
 ) -> Dict[str, Any]:
     """Run one AIDP JSON request and translate transport/HTTP faults.
 
@@ -528,7 +538,7 @@ def _request_aidp_json(
     try:
         client = http_client_manager.get_sync_client(
             base_url=normalized_url,
-            timeout=_AIDP_READ_TIMEOUT_SECONDS,
+            timeout=timeout,
             verify_ssl=False,
         )
         def request_fn():
@@ -560,7 +570,8 @@ def _request_aidp_json(
         raise AppException(
             ErrorCode.AIDP_CONNECTION_ERROR,
             f"AIDP API request failed: {str(e)}",
-        )
+            details={"reason": "timeout"} if isinstance(e, httpx.TimeoutException) else None,
+        ) from e
     except httpx.HTTPStatusError as e:
         _raise_aidp_http_error(e, context)
     except ValueError as e:

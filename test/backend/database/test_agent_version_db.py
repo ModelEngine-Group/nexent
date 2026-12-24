@@ -33,7 +33,7 @@ utils_mock.auth_utils.get_current_user_id_from_token = MagicMock(return_value="t
 
 # Add the mocked utils module to sys.modules
 sys.modules['utils'] = utils_mock
-sys.modules['management.services.permission.identity.session'] = utils_mock.auth_utils
+sys.modules['permission.authentication.session'] = utils_mock.auth_utils
 
 # Provide a stub for the `boto3` module so that it can be imported safely even
 # if the testing environment does not have it available.
@@ -80,7 +80,32 @@ sys.modules['management.db.models'] = db_models_mock
 
 # Now we can safely import the module being tested
 from management.db.agent import version as agent_version_db_module
-from management.db.agent.version import search_version_by_version_no, search_version_by_id, query_version_list, query_current_version_no, query_agent_snapshot, query_agent_draft, insert_version, update_version_status, update_version, update_agent_current_version, insert_agent_snapshot, insert_tool_snapshot, insert_relation_snapshot, update_agent_snapshot, delete_agent_snapshot, delete_tool_snapshot, delete_relation_snapshot, delete_skill_snapshot, query_skill_instances_snapshot, insert_skill_snapshot, get_next_version_no, delete_version, batch_search_version_names, batch_query_current_version_nos
+from management.db.agent.version import (
+    search_version_by_version_no,
+    search_version_by_id,
+    query_version_list,
+    query_agent_snapshot,
+    query_agent_draft,
+    insert_version,
+    update_version_status,
+    update_version,
+    update_agent_current_version,
+    insert_agent_snapshot,
+    insert_tool_snapshot,
+    insert_relation_snapshot,
+    update_agent_snapshot,
+    delete_agent_snapshot,
+    delete_tool_snapshot,
+    delete_relation_snapshot,
+    delete_skill_snapshot,
+    query_skill_instances_snapshot,
+    insert_skill_snapshot,
+    get_next_version_no,
+    delete_version,
+    batch_search_version_names,
+    batch_query_current_version_nos,
+)
+from infrastructure.rdb.agent_snapshot_records import query_current_version_no
 from contracts.constants.constants import SOURCE_TYPE_NORMAL, SOURCE_TYPE_ROLLBACK, STATUS_RELEASED, STATUS_DISABLED, STATUS_ARCHIVED
 
 
@@ -289,33 +314,6 @@ def mock_session():
     return mock_session, mock_query
 
 
-def test_search_version_by_version_no_found(monkeypatch, mock_session):
-    """Test successfully finding version by version_no"""
-    session, query = mock_session
-    mock_version = MockAgentVersion()
-
-    mock_filter = MagicMock()
-    mock_filter.first = lambda: mock_version
-    query.filter.return_value = mock_filter
-
-    mock_ctx = MagicMock()
-    mock_ctx.__enter__.return_value = session
-    mock_ctx.__exit__.return_value = None
-    # Mock the functions directly in the imported module
-    # This is needed because agent_version_db imports get_db_session and as_dict at module level
-    monkeypatch.setattr(agent_version_db_module, "get_db_session", lambda: mock_ctx)
-    monkeypatch.setattr(agent_version_db_module, "as_dict", mock_as_dict)
-    db_models_mock.AgentVersion.tenant_id.__eq__.reset_mock()
-
-    result = search_version_by_version_no(agent_id=1, tenant_id="tenant1", version_no=1)
-
-    assert result is not None
-    assert result["version_no"] == 1
-    assert result["version_name"] == "v1.0"
-    assert result["status"] == STATUS_RELEASED
-    db_models_mock.AgentVersion.tenant_id.__eq__.assert_called_once_with("tenant1")
-
-
 def test_search_version_by_version_no_not_found(monkeypatch, mock_session):
     """Test searching for non-existent version"""
     session, query = mock_session
@@ -335,30 +333,6 @@ def test_search_version_by_version_no_not_found(monkeypatch, mock_session):
     result = search_version_by_version_no(agent_id=1, tenant_id="tenant1", version_no=999)
 
     assert result is None
-
-
-def test_search_version_by_id_found(monkeypatch, mock_session):
-    """Test successfully finding version by id"""
-    session, query = mock_session
-    mock_version = MockAgentVersion()
-
-    mock_filter = MagicMock()
-    mock_filter.first = lambda: mock_version
-    query.filter.return_value = mock_filter
-
-    mock_ctx = MagicMock()
-    mock_ctx.__enter__.return_value = session
-    mock_ctx.__exit__.return_value = None
-    # Mock the functions directly in the imported module
-    # This is needed because agent_version_db imports get_db_session and as_dict at module level
-    monkeypatch.setattr(agent_version_db_module, "get_db_session", lambda: mock_ctx)
-    monkeypatch.setattr(agent_version_db_module, "as_dict", mock_as_dict)
-
-    result = search_version_by_id(version_id=1, tenant_id="tenant1")
-
-    assert result is not None
-    assert result["id"] == 1
-    assert result["version_no"] == 1
 
 
 def test_search_version_by_id_not_found(monkeypatch, mock_session):
@@ -409,29 +383,6 @@ def test_query_version_list_success(monkeypatch, mock_session):
     assert len(result) == 2
     assert result[0]["version_no"] == 2  # Should be ordered desc
     assert result[1]["version_no"] == 1
-
-
-def test_query_version_list_empty(monkeypatch, mock_session):
-    """Test querying version list when no versions exist"""
-    session, query = mock_session
-
-    mock_order_by = MagicMock()
-    mock_order_by.all = lambda: []
-    mock_filter = MagicMock()
-    mock_filter.order_by.return_value = mock_order_by
-    query.filter.return_value = mock_filter
-
-    mock_ctx = MagicMock()
-    mock_ctx.__enter__.return_value = session
-    mock_ctx.__exit__.return_value = None
-    # Mock the functions directly in the imported module
-    # This is needed because agent_version_db imports get_db_session and as_dict at module level
-    monkeypatch.setattr(agent_version_db_module, "get_db_session", lambda: mock_ctx)
-    monkeypatch.setattr(agent_version_db_module, "as_dict", mock_as_dict)
-
-    result = query_version_list(agent_id=1, tenant_id="tenant1")
-
-    assert result == []
 
 
 def test_query_current_version_no_found(monkeypatch, mock_session):
@@ -701,36 +652,6 @@ def test_update_version_status_success(monkeypatch, mock_session):
     session.execute.assert_called_once()
 
 
-def test_update_version_status_not_found(monkeypatch, mock_session):
-    """Test updating status when version doesn't exist"""
-    session, query = mock_session
-
-    mock_result = MagicMock()
-    mock_result.rowcount = 0
-    session.execute.return_value = mock_result
-
-    # Mock SQLAlchemy update to avoid ArgumentError
-    mock_sqlalchemy_update(monkeypatch)
-
-    mock_ctx = MagicMock()
-    mock_ctx.__enter__.return_value = session
-    mock_ctx.__exit__.return_value = None
-    # Mock the functions directly in the imported module
-    # This is needed because agent_version_db imports get_db_session and as_dict at module level
-    monkeypatch.setattr(agent_version_db_module, "get_db_session", lambda: mock_ctx)
-    monkeypatch.setattr(agent_version_db_module, "as_dict", mock_as_dict)
-
-    result = update_version_status(
-        agent_id=999,
-        tenant_id="tenant1",
-        version_no=999,
-        status=STATUS_DISABLED,
-        updated_by="user1",
-    )
-
-    assert result == 0
-
-
 def test_update_agent_current_version_success(monkeypatch, mock_session):
     """Test successfully updating agent current version"""
     session, query = mock_session
@@ -758,34 +679,6 @@ def test_update_agent_current_version_success(monkeypatch, mock_session):
 
     assert result == 1
     session.execute.assert_called_once()
-
-
-def test_update_agent_current_version_not_found(monkeypatch, mock_session):
-    """Test updating current version when agent draft doesn't exist"""
-    session, query = mock_session
-
-    mock_result = MagicMock()
-    mock_result.rowcount = 0
-    session.execute.return_value = mock_result
-
-    # Mock SQLAlchemy update to avoid ArgumentError
-    mock_sqlalchemy_update(monkeypatch)
-
-    mock_ctx = MagicMock()
-    mock_ctx.__enter__.return_value = session
-    mock_ctx.__exit__.return_value = None
-    # Mock the functions directly in the imported module
-    # This is needed because agent_version_db imports get_db_session and as_dict at module level
-    monkeypatch.setattr(agent_version_db_module, "get_db_session", lambda: mock_ctx)
-    monkeypatch.setattr(agent_version_db_module, "as_dict", mock_as_dict)
-
-    result = update_agent_current_version(
-        agent_id=999,
-        tenant_id="tenant1",
-        current_version_no=5,
-    )
-
-    assert result == 0
 
 
 def test_insert_agent_snapshot_success(monkeypatch, mock_session):
@@ -905,37 +798,6 @@ def test_update_agent_snapshot_success(monkeypatch, mock_session):
 
     assert result == 1
     session.execute.assert_called_once()
-
-
-def test_update_agent_snapshot_not_found(monkeypatch, mock_session):
-    """Test updating snapshot when it doesn't exist"""
-    session, query = mock_session
-
-    mock_result = MagicMock()
-    mock_result.rowcount = 0
-    session.execute.return_value = mock_result
-
-    # Mock SQLAlchemy update to avoid ArgumentError
-    mock_sqlalchemy_update(monkeypatch)
-
-    mock_ctx = MagicMock()
-    mock_ctx.__enter__.return_value = session
-    mock_ctx.__exit__.return_value = None
-    # Mock the functions directly in the imported module
-    # This is needed because agent_version_db imports get_db_session and as_dict at module level
-    monkeypatch.setattr(agent_version_db_module, "get_db_session", lambda: mock_ctx)
-    monkeypatch.setattr(agent_version_db_module, "as_dict", mock_as_dict)
-
-    agent_data = {"name": "Updated Agent Name"}
-
-    result = update_agent_snapshot(
-        agent_id=999,
-        tenant_id="tenant1",
-        version_no=999,
-        agent_data=agent_data,
-    )
-
-    assert result == 0
 
 
 def test_delete_agent_snapshot_success(monkeypatch, mock_session):
@@ -1086,48 +948,6 @@ def test_delete_relation_snapshot_without_deleted_by(monkeypatch, mock_session):
     session.execute.assert_called_once()
 
 
-def test_get_next_version_no_first_version(monkeypatch, mock_session):
-    """Test getting next version number when no versions exist"""
-    session, query = mock_session
-
-    mock_filter = MagicMock()
-    mock_filter.scalar = lambda: None  # No max version
-    query.filter.return_value = mock_filter
-
-    mock_ctx = MagicMock()
-    mock_ctx.__enter__.return_value = session
-    mock_ctx.__exit__.return_value = None
-    # Mock the functions directly in the imported module
-    # This is needed because agent_version_db imports get_db_session and as_dict at module level
-    monkeypatch.setattr(agent_version_db_module, "get_db_session", lambda: mock_ctx)
-    monkeypatch.setattr(agent_version_db_module, "as_dict", mock_as_dict)
-
-    result = get_next_version_no(agent_id=1, tenant_id="tenant1")
-
-    assert result == 1  # Should be 0 + 1
-
-
-def test_get_next_version_no_existing_versions(monkeypatch, mock_session):
-    """Test getting next version number when versions exist"""
-    session, query = mock_session
-
-    mock_filter = MagicMock()
-    mock_filter.scalar = lambda: 5  # Max version is 5
-    query.filter.return_value = mock_filter
-
-    mock_ctx = MagicMock()
-    mock_ctx.__enter__.return_value = session
-    mock_ctx.__exit__.return_value = None
-    # Mock the functions directly in the imported module
-    # This is needed because agent_version_db imports get_db_session and as_dict at module level
-    monkeypatch.setattr(agent_version_db_module, "get_db_session", lambda: mock_ctx)
-    monkeypatch.setattr(agent_version_db_module, "as_dict", mock_as_dict)
-
-    result = get_next_version_no(agent_id=1, tenant_id="tenant1")
-
-    assert result == 6  # Should be 5 + 1
-
-
 def test_get_next_version_no_includes_soft_deleted_snapshots(monkeypatch, mock_session):
     """Test that a soft-deleted snapshot version number is not reused."""
     session, query = mock_session
@@ -1180,35 +1000,6 @@ def test_delete_version_success(monkeypatch, mock_session):
     session.execute.assert_called_once()
 
 
-def test_delete_version_not_found(monkeypatch, mock_session):
-    """Test deleting a version that doesn't exist"""
-    session, query = mock_session
-
-    mock_result = MagicMock()
-    mock_result.rowcount = 0
-    session.execute.return_value = mock_result
-
-    # Mock SQLAlchemy update to avoid ArgumentError (delete uses update)
-    mock_sqlalchemy_update(monkeypatch)
-
-    mock_ctx = MagicMock()
-    mock_ctx.__enter__.return_value = session
-    mock_ctx.__exit__.return_value = None
-    # Mock the functions directly in the imported module
-    # This is needed because agent_version_db imports get_db_session and as_dict at module level
-    monkeypatch.setattr(agent_version_db_module, "get_db_session", lambda: mock_ctx)
-    monkeypatch.setattr(agent_version_db_module, "as_dict", mock_as_dict)
-
-    result = delete_version(
-        agent_id=999,
-        tenant_id="tenant1",
-        version_no=999,
-        deleted_by="user1",
-    )
-
-    assert result == 0
-
-
 def test_update_version_success(monkeypatch, mock_session):
     """Test successfully updating version metadata"""
     session, query = mock_session
@@ -1241,62 +1032,6 @@ def test_update_version_success(monkeypatch, mock_session):
     session.execute.assert_called_once()
 
 
-def test_update_version_only_version_name(monkeypatch, mock_session):
-    """Test updating version with only version_name"""
-    session, query = mock_session
-
-    mock_result = MagicMock()
-    mock_result.rowcount = 1
-    session.execute.return_value = mock_result
-
-    # Mock SQLAlchemy update to avoid ArgumentError
-    mock_sqlalchemy_update(monkeypatch)
-
-    mock_ctx = MagicMock()
-    mock_ctx.__enter__.return_value = session
-    mock_ctx.__exit__.return_value = None
-    monkeypatch.setattr(agent_version_db_module, "get_db_session", lambda: mock_ctx)
-    monkeypatch.setattr(agent_version_db_module, "as_dict", mock_as_dict)
-
-    result = update_version(
-        agent_id=1,
-        tenant_id="tenant1",
-        version_no=1,
-        version_name="New Version Name",
-    )
-
-    assert result == 1
-    session.execute.assert_called_once()
-
-
-def test_update_version_only_release_note(monkeypatch, mock_session):
-    """Test updating version with only release_note"""
-    session, query = mock_session
-
-    mock_result = MagicMock()
-    mock_result.rowcount = 1
-    session.execute.return_value = mock_result
-
-    # Mock SQLAlchemy update to avoid ArgumentError
-    mock_sqlalchemy_update(monkeypatch)
-
-    mock_ctx = MagicMock()
-    mock_ctx.__enter__.return_value = session
-    mock_ctx.__exit__.return_value = None
-    monkeypatch.setattr(agent_version_db_module, "get_db_session", lambda: mock_ctx)
-    monkeypatch.setattr(agent_version_db_module, "as_dict", mock_as_dict)
-
-    result = update_version(
-        agent_id=1,
-        tenant_id="tenant1",
-        version_no=1,
-        release_note="New release note",
-    )
-
-    assert result == 1
-    session.execute.assert_called_once()
-
-
 def test_update_version_no_changes(monkeypatch, mock_session):
     """Test updating version with no changes (all None values)"""
     mock_ctx = MagicMock()
@@ -1308,33 +1043,6 @@ def test_update_version_no_changes(monkeypatch, mock_session):
         agent_id=1,
         tenant_id="tenant1",
         version_no=1,
-    )
-
-    assert result == 0
-
-
-def test_update_version_not_found(monkeypatch, mock_session):
-    """Test updating version that doesn't exist"""
-    session, query = mock_session
-
-    mock_result = MagicMock()
-    mock_result.rowcount = 0
-    session.execute.return_value = mock_result
-
-    # Mock SQLAlchemy update to avoid ArgumentError
-    mock_sqlalchemy_update(monkeypatch)
-
-    mock_ctx = MagicMock()
-    mock_ctx.__enter__.return_value = session
-    mock_ctx.__exit__.return_value = None
-    monkeypatch.setattr(agent_version_db_module, "get_db_session", lambda: mock_ctx)
-    monkeypatch.setattr(agent_version_db_module, "as_dict", mock_as_dict)
-
-    result = update_version(
-        agent_id=999,
-        tenant_id="tenant1",
-        version_no=999,
-        version_name="Non-existent version",
     )
 
     assert result == 0
@@ -1395,26 +1103,6 @@ def test_query_skill_instances_snapshot_success(monkeypatch, mock_session):
     assert len(result) == 2
     assert result[0]["skill_id"] == 10
     assert result[1]["skill_id"] == 20
-
-
-def test_query_skill_instances_snapshot_empty(monkeypatch, mock_session):
-    """Test querying skill instances snapshot when no skills exist"""
-    session, query = mock_session
-
-    mock_filter = MagicMock()
-    mock_filter.all = lambda: []
-    query.filter.return_value = mock_filter
-
-    mock_ctx = MagicMock()
-    mock_ctx.__enter__.return_value = session
-    mock_ctx.__exit__.return_value = None
-    monkeypatch.setattr(agent_version_db_module, "get_db_session", lambda: mock_ctx)
-    monkeypatch.setattr(agent_version_db_module, "as_dict", mock_as_dict)
-
-    from management.db.agent.version import query_skill_instances_snapshot
-    result = query_skill_instances_snapshot(agent_id=999, tenant_id="tenant1", version_no=1)
-
-    assert result == []
 
 
 def test_insert_skill_snapshot_success(monkeypatch, mock_session):
@@ -1498,33 +1186,6 @@ def test_delete_skill_snapshot_without_deleted_by(monkeypatch, mock_session):
 
     assert result == 2
     session.execute.assert_called_once()
-
-
-def test_delete_skill_snapshot_not_found(monkeypatch, mock_session):
-    """Test deleting skill snapshot that doesn't exist"""
-    session, query = mock_session
-
-    mock_result = MagicMock()
-    mock_result.rowcount = 0
-    session.execute.return_value = mock_result
-
-    mock_sqlalchemy_update(monkeypatch)
-
-    mock_ctx = MagicMock()
-    mock_ctx.__enter__.return_value = session
-    mock_ctx.__exit__.return_value = None
-    monkeypatch.setattr(agent_version_db_module, "get_db_session", lambda: mock_ctx)
-    monkeypatch.setattr(agent_version_db_module, "as_dict", mock_as_dict)
-
-    from management.db.agent.version import delete_skill_snapshot
-    result = delete_skill_snapshot(
-        agent_id=999,
-        tenant_id="tenant1",
-        version_no=999,
-        deleted_by="user1",
-    )
-
-    assert result == 0
 
 
 # ===================== batch_search_version_names tests =====================

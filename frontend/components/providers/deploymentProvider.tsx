@@ -17,11 +17,13 @@ type InvitationState = "unknown" | "enabled" | "disabled";
 
 interface DeploymentContextType {
   agentCore: "smolagents" | "jiuwen";
+  supportsPlanning: boolean;
   isSpeedMode: boolean;
   isDeploymentReady: boolean;
   appVersion: string;
   deploymentVersion: string;
   enableAidpKnowledge: boolean;
+  aidpPocMode: boolean;
   enableAgentWorkbench: boolean;
   enableInvitation: boolean;
   invitationState: InvitationState;
@@ -31,11 +33,13 @@ interface DeploymentContextType {
 
 const DeploymentContext = createContext<DeploymentContextType>({
   agentCore: "smolagents",
+  supportsPlanning: false,
   isSpeedMode: false,
   isDeploymentReady: false,
   appVersion: APP_VERSION,
   deploymentVersion: "",
   enableAidpKnowledge: false,
+  aidpPocMode: false,
   enableAgentWorkbench: false,
   enableInvitation: false,
   invitationState: "unknown",
@@ -103,9 +107,8 @@ export function DeploymentProvider({ children }: { children: ReactNode }) {
 
   const isDeploymentReady =
     !isAuthChecking && (!isAuthenticated || deployment !== undefined);
-  // Anonymous visitors never received deployment config before the anonymous
-  // fetch was introduced; keep every pre-existing field at its guest default
-  // and apply only the new enable_invitation flag.
+  // Guests use the app version and invitation state from the public response.
+  // Other deployment settings keep their guest defaults.
   const authenticatedDeployment = isAuthenticated ? deployment : undefined;
   const enableAidpKnowledge =
     authenticatedDeployment?.enable_aidp_knowledge ?? false;
@@ -115,11 +118,16 @@ export function DeploymentProvider({ children }: { children: ReactNode }) {
     <DeploymentContext.Provider
       value={{
         agentCore: authenticatedDeployment?.agent_core ?? "smolagents",
+        supportsPlanning:
+          authenticatedDeployment?.agent_core === "smolagents" ||
+          authenticatedDeployment?.agent_core === "jiuwen",
         isSpeedMode: false,
         isDeploymentReady,
-        appVersion: authenticatedDeployment?.app_version || APP_VERSION,
+        appVersion: deployment?.app_version || APP_VERSION,
         deploymentVersion: authenticatedDeployment?.deployment_version ?? "",
         enableAidpKnowledge,
+        // Keep POC features hidden until AIDP exposes its version API.
+        aidpPocMode: false,
         enableAgentWorkbench:
           authenticatedDeployment?.enable_agent_workbench ?? false,
         enableInvitation: invitationState === "enabled",

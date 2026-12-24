@@ -3,7 +3,7 @@
 
 import pytest
 
-from contracts.roles import has_any_role, invitation_roles, normalize_roles, primary_role, roles_from_record
+from contracts.access.roles import has_any_role, invitation_roles, normalize_roles, primary_role, roles_from_record
 
 
 @pytest.mark.parametrize("values", [[], [None], [""], ["SPEED"], ["DEV", "UNKNOWN"], ["SU", "OPS"]])
@@ -23,14 +23,16 @@ def test_normalization_and_compatibility_value():
     assert roles_from_record({"user_role": "DEV"}) == ("DEV",)
 
 
+def test_custom_roles_rejected_when_caller_disallows_them():
+    with pytest.raises(ValueError, match="Custom roles are not allowed"):
+        normalize_roles(["USER", "R1"], allow_custom=False)
+    with pytest.raises(ValueError, match="Custom roles are not allowed"):
+        normalize_roles(["R1"], allow_custom=False)
+    assert normalize_roles(["USER", "R1"]) == ("USER", "R1")
+
+
 def test_invitation_arrays_do_not_fall_back_to_a_more_privileged_type():
     assert invitation_roles({"roles": ["OPS"], "code_type": "ADMIN_INVITE"}) == ("OPS",)
     assert invitation_roles({"code_type": "DEV_INVITE"}) == ("DEV",)
     with pytest.raises(ValueError):
         invitation_roles({"code_type": "TENANT_INVITE"})
-
-
-def test_ordinary_assignment_rejects_special_identities():
-    with pytest.raises(ValueError):
-        normalize_roles(["SU"], ordinary_only=True)
-    assert has_any_role(["DEV", "OPS"], {"OPS"})

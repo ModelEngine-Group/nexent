@@ -1,6 +1,5 @@
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 "use client";
-import { hasRole } from "@/lib/roles";
 
 import { isCommunityMcpInstalled } from "@/lib/mcpRepositoryInstallation";
 import { useRepositoryPresentation } from "@/hooks/useRepositoryPresentation";
@@ -9,7 +8,6 @@ import { useParams, useRouter, useSearchParams } from "next/navigation";
 import { App, Empty, Spin } from "antd";
 import { useTranslation } from "react-i18next";
 import { parseMcpReviewDeepLinkParams } from "@/lib/notificationNavigation";
-import { useAuthorizationContext } from "@/components/providers/AuthorizationProvider";
 
 import { FILTER_ALL } from "@/const/mcpTools";
 import {
@@ -43,7 +41,6 @@ import { type DeploymentFilter, PlaceholderBox } from "./my-mcp";
 export function McpSpace({
   browser,
   localServices,
-  isAdmin,
   actions,
   onSelect,
   onInstall,
@@ -51,7 +48,6 @@ export function McpSpace({
 }: {
   browser: ReturnType<typeof useMcpCommunityBrowser>;
   localServices: McpServiceItem[];
-  isAdmin: boolean;
   actions: React.ReactNode;
   onSelect: (service: CommunityMcpCard) => void;
   onInstall: (service: CommunityMcpCard) => void;
@@ -126,7 +122,6 @@ export function McpSpace({
               <RepositoryMcpCard
                 key={`${service.communityId || service.name}-${index}`}
                 service={service}
-                isAdmin={isAdmin}
                 installed={isInstalled(service)}
                 onInstall={onInstall}
                 onSelect={onSelect}
@@ -147,15 +142,10 @@ export function useMcpSpaceController(
   const { t } = useTranslation("common");
   const presentation = useRepositoryPresentation();
   const { message, modal } = App.useApp();
-  const { user } = useAuthorizationContext();
   const router = useRouter();
   const params = useParams<{ locale: string }>();
   const locale = params.locale || "en";
   const searchParams = useSearchParams();
-  const isAdmin = useMemo(
-    () => hasRole(user, "ADMIN") || hasRole(user, "SU"),
-    [user?.role, user?.roles]
-  );
 
   const [showAddModal, setShowAddModal] = useState(false);
   const [selectedLocal, setSelectedLocal] = useState<McpServiceItem | null>(
@@ -338,7 +328,6 @@ export function useMcpSpaceController(
     repositoryProps: {
       browser: repositoryBrowser,
       localServices: localList.services,
-      isAdmin,
       actions: null,
       onSelect: setSelectedRepository,
       onInstall: quickAdd.open,

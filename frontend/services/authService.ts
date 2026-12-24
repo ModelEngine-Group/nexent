@@ -8,7 +8,10 @@
  * - expires_at is readable from a non-HttpOnly cookie
  */
 import { API_ENDPOINTS } from "@/services/api";
-import { sessionService, withLocalSessionLock } from "@/services/sessionService";
+import {
+  sessionService,
+  withLocalSessionLock,
+} from "@/services/sessionService";
 
 import { Session, SessionResponse, AuthInfoResponse } from "@/types/auth";
 import { ASSET_OWNER_TENANT_ID, STATUS_CODES, USER_ROLES } from "@/const/auth";
@@ -132,7 +135,11 @@ export const authService = {
     }
   },
 
-  signIn: async (email: string, password: string): Promise<SessionResponse> => {
+  signIn: async (
+    identifier: string,
+    password: string
+  ): Promise<SessionResponse> => {
+    const account = identifier.trim();
     try {
       const response = await fetch(API_ENDPOINTS.user.signin, {
         method: "POST",
@@ -140,7 +147,9 @@ export const authService = {
           "Content-Type": "application/json",
         },
         body: JSON.stringify({
-          email,
+          ...(account.includes("@")
+            ? { email: account }
+            : { username: account }),
           password,
         }),
       });
@@ -157,12 +166,15 @@ export const authService = {
         };
       }
 
-      const avatar_url = generateAvatarUrl(email);
+      const avatar_url = generateAvatarUrl(data.data.user.email);
 
       const user = {
         id: data.data.user.id,
         email: data.data.user.email,
         role: data.data.user.role,
+        roles: data.data.user.roles ?? [data.data.user.role],
+        roleNames: data.data.user.role_names ?? {},
+        mustChangePassword: data.data.user.must_change_password,
         avatarUrl: avatar_url,
       };
 
@@ -197,7 +209,8 @@ export const authService = {
     email: string,
     password: string,
     inviteCode: string,
-    autoLogin: boolean = true
+    autoLogin: boolean = true,
+    username?: string
   ): Promise<SessionResponse> => {
     try {
       const response = await fetch(API_ENDPOINTS.user.signup, {
@@ -210,6 +223,7 @@ export const authService = {
           password,
           invite_code: inviteCode,
           auto_login: autoLogin,
+          username,
         }),
       });
 
@@ -259,6 +273,8 @@ export const authService = {
           id: loginData.data.user.id,
           email: loginData.data.user.email,
           role: loginData.data.user.role,
+          roles: loginData.data.user.roles ?? [loginData.data.user.role],
+          roleNames: loginData.data.user.role_names ?? {},
           avatarUrl: avatar_url,
         };
         saveUserToStorage(user);
@@ -274,6 +290,8 @@ export const authService = {
           id: userData?.id || "",
           email: userData?.email || email,
           role: userData?.role || "USER",
+          roles: userData?.roles ?? [userData?.role || "USER"],
+          roleNames: userData?.role_names ?? {},
           avatarUrl: avatar_url,
         };
         saveUserToStorage(user);
@@ -301,7 +319,10 @@ export const authService = {
     try {
       const response = await withLocalSessionLock(async () => {
         if (getSessionScope() !== scope) return null;
-        return fetch(API_ENDPOINTS.user.logout, { method: "POST", keepalive: true });
+        return fetch(API_ENDPOINTS.user.logout, {
+          method: "POST",
+          keepalive: true,
+        });
       });
       const data = await response?.json().catch(() => null);
       if (getSessionScope() !== scope) {
@@ -376,11 +397,14 @@ export const authService = {
           username: data.data.user.username,
           role: data.data.user.user_role,
           roles: data.data.user.roles ?? [data.data.user.user_role],
+          roleNames: data.data.user.role_names ?? {},
           authProvider: data.data.user.auth_provider,
+          mustChangePassword: data.data.user.must_change_password,
           avatarUrl: data.data.user.avatarUrl,
           permissions: data.data.user.permissions.map((permission: string) =>
             permission.toLowerCase()
           ),
+          hiddenTabs: data.data.user.hiddenTabs ?? [],
           accessiblePages: data.data.user.accessiblePages.map(
             (pageId: string) => pageId.toLowerCase()
           ),
@@ -398,6 +422,13 @@ export const authService = {
 
     const newSession = await sessionService.refreshToken();
     return newSession !== null;
+  },
+
+  updateUsername: async (username: string): Promise<void> => {
+    await fetchWithAuth(API_ENDPOINTS.user.updateUsername, {
+      method: "PUT",
+      body: JSON.stringify({ username }),
+    });
   },
 
   updatePassword: async (

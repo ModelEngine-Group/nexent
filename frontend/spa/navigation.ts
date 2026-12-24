@@ -29,7 +29,7 @@ export function routeHref(href: string, locale: string) {
   if (!href.startsWith("/") || href.startsWith("//")) return href;
   const path = withoutBasePath(href);
   if (/^\/(en|zh)(?:[/?#]|$)/.test(path)) return path;
-  return "/" + locale + (path === "/" ? "" : path);
+  return "/" + (locale === "en" ? "en" : "zh") + (path === "/" ? "" : path);
 }
 
 export function useRouter() {

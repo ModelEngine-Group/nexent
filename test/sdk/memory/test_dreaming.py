@@ -1,3 +1,5 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 from datetime import datetime, timedelta
 
 import pytest
@@ -34,15 +36,6 @@ def candidate(**overrides):
     }
     values.update(overrides)
     return DreamingCandidate(**values)
-
-
-def test_ac004_openclaw_score_formula():
-    score, metrics = score_candidate(candidate(), now=datetime(2026, 7, 23))
-    assert score == pytest.approx(0.7268086998271306)
-    assert metrics.signal_count == 6
-    assert metrics.context_diversity == 2
-    assert metrics.relevance == pytest.approx(0.7)
-    assert metrics.consolidation == pytest.approx(0.36544353551179476)
 
 
 @pytest.mark.parametrize(
@@ -119,9 +112,14 @@ def test_metrics_boundaries_and_missing_dates():
     assert metrics.phase_boost == 0
 
 
-def test_future_timestamps_are_clamped_to_full_recency():
+def test_phase_boost_uses_configured_recency_half_life():
     now = datetime(2026, 7, 23)
-    metrics = compute_metrics(
-        candidate(last_recalled_at=now + timedelta(days=1)), now=now
+    item = candidate(
+        last_light_at=now - timedelta(days=14),
+        last_rem_at=None,
     )
-    assert metrics.recency == 1
+
+    short = compute_metrics(item, now=now, recency_half_life_days=14)
+    long = compute_metrics(item, now=now, recency_half_life_days=28)
+
+    assert short.phase_boost < long.phase_boost

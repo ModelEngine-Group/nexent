@@ -19,6 +19,7 @@ from starlette.middleware.base import BaseHTTPMiddleware
 from contracts.errors.codes import ErrorCode, ERROR_CODE_HTTP_STATUS
 from contracts.errors.messages import ErrorMessage
 from contracts.errors.exceptions import QuotaExceededError
+from runtime.agentos.lifecycle.capacity import THREAD_CAPACITY_ERRORS, runtime_capacity_response
 
 logger = logging.getLogger(__name__)
 
@@ -55,6 +56,8 @@ class ExceptionHandlerMiddleware(BaseHTTPMiddleware):
         try:
             response = await call_next(request)
             return response
+        except THREAD_CAPACITY_ERRORS as exc:
+            return runtime_capacity_response(exc)
         except Exception as exc:
             # Check if it's an AppException by looking for the error_code attribute
             # This handles both import path variations (contracts.errors.exceptions vs contracts.errors.exceptions)
@@ -93,7 +96,7 @@ class ExceptionHandlerMiddleware(BaseHTTPMiddleware):
                     status_code=413,
                     content={
                         "error": "TenantStorageFull",
-                        "message": str(exc),
+                        "message": "Tenant storage quota exceeded",
                         "usage_bytes": exc.usage_bytes,
                         "hard_limit_bytes": exc.hard_limit_bytes,
                         "exceeded_by_bytes": exc.exceeded_by_bytes,

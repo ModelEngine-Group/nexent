@@ -15,17 +15,15 @@ RUN --mount=type=cache,id=nexent-mcp-apt-cache-${TARGETARCH},target=/var/cache/a
     --mount=type=cache,id=nexent-mcp-apt-lists-${TARGETARCH},target=/var/lib/apt/lists,sharing=locked \
     rm -f /etc/apt/apt.conf.d/docker-clean && \
     mkdir -p /var/cache/apt/archives /var/lib/apt/lists/partial && \
+    debian_sources=/etc/apt/sources.list.d/debian.sources && \
+    sed -i 's|^URIs: http://|URIs: https://|' "$debian_sources" && \
     if [ "$APT_MIRROR" = "tsinghua" ]; then \
-        for apt_source in /etc/apt/sources.list /etc/apt/sources.list.d/*.sources /etc/apt/sources.list.d/*.list; do \
-            [ -f "$apt_source" ] || continue; \
-            sed -i \
-                -e 's|https\?://deb.debian.org/debian-security|http://security.debian.org/debian-security|g' \
-                -e 's|https\?://security.debian.org/debian-security|http://security.debian.org/debian-security|g' \
-                -e 's|https\?://deb.debian.org/debian|http://mirrors.tuna.tsinghua.edu.cn/debian|g' \
-                "$apt_source"; \
-        done; \
+        sed -i \
+            -e 's|^URIs: https://deb\.debian\.org/debian-security|URIs: https://security.debian.org/debian-security|' \
+            -e 's|^URIs: https://deb\.debian\.org/debian|URIs: https://mirrors.tuna.tsinghua.edu.cn/debian|' \
+            "$debian_sources"; \
     fi && \
-    apt-get update && \
+    apt-get update --error-on=any && \
     apt-get install -y --no-install-recommends \
         curl \
         vim \

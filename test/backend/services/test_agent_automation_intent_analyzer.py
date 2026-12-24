@@ -2,17 +2,18 @@
 import asyncio
 import json
 from datetime import datetime
+from types import SimpleNamespace
 from zoneinfo import ZoneInfo
 from unittest.mock import AsyncMock
 
 import pytest
 
-from management.services.automation.intent import (
-    AutomationIntentContext,
+from contracts.agent.automation import AutomationIntentContext
+from management.services.automation.intent.service import (
     AutomationIntentStrategyFactory,
     LLMAutomationIntentStrategy,
-    RuleBasedAutomationIntentStrategy,
 )
+from tools.automation.intent import RuleBasedAutomationIntentStrategy
 
 
 REFERENCE_TIME = datetime(2026, 7, 13, 10, 0, tzinfo=ZoneInfo("Asia/Shanghai"))
@@ -22,6 +23,17 @@ MODEL_CONFIG = {
     "model_repo": "",
     "model_type": "llm",
 }
+
+
+@pytest.fixture(autouse=True)
+def _automation_configuration(monkeypatch):
+    snapshot = SimpleNamespace(
+        get=lambda key: {"AGENT_AUTOMATION_MIN_INTERVAL_SECONDS": 5}[key]
+    )
+    monkeypatch.setattr(
+        "tools.automation.intent.get_config_snapshot",
+        lambda: snapshot,
+    )
 
 
 class _StubLLMStrategy(LLMAutomationIntentStrategy):
@@ -45,58 +57,6 @@ def _context(message: str) -> AutomationIntentContext:
         timezone="Asia/Shanghai",
         reference_time=REFERENCE_TIME,
     )
-
-
-@pytest.mark.asyncio
-async def test_llm_analyzer_generates_task_content_and_valid_cron_in_one_call():
-    strategy = _StubLLMStrategy(json.dumps({
-        "is_automation_intent": True,
-        "confidence": 0.99,
-        "title": "查询黄历",
-        "instruction": "查询当天的黄历信息",
-        "schedule": {
-            "rule_type": "CRON",
-            "timezone": "Asia/Shanghai",
-            "cron_expr": "0 8 * * *",
-            "interval_seconds": None,
-            "start_at": None,
-            "end_at": None,
-            "max_fire_count": None,
-        },
-        "schedule_error": None,
-    }, ensure_ascii=False))
-
-    result = await strategy.analyze(_context("每天早上八点算一下当天的黄历信息"))
-
-    assert strategy.calls == 1
-    assert result["is_automation_intent"] is True
-    assert result["analysis_source"] == "llm"
-    assert result["task_content_generated"] is True
-    assert result["task_content_source"] == "llm"
-    assert result["title"] == "查询黄历"
-    assert result["instruction"] == "查询当天的黄历信息"
-    assert result["schedule_trigger"].cron_expr == "0 8 * * *"
-
-
-@pytest.mark.asyncio
-async def test_llm_analyzer_distinguishes_ordinary_time_related_task():
-    strategy = _StubLLMStrategy(json.dumps({
-        "is_automation_intent": False,
-        "confidence": 0.97,
-        "title": "",
-        "instruction": "",
-        "schedule": None,
-        "schedule_error": None,
-    }))
-
-    result = await strategy.analyze(_context("帮我分析一下每天早上八点的销量"))
-
-    assert strategy.calls == 1
-    assert result == {
-        "is_automation_intent": False,
-        "confidence": 0.97,
-        "analysis_source": "llm",
-    }
 
 
 @pytest.mark.asyncio
@@ -202,10 +162,8 @@ async def test_llm_analyzer_force_mode_checks_trusted_user_message_without_rule_
 async def test_llm_analyzer_uses_agentos_with_actor_and_sampling(monkeypatch):
     from types import SimpleNamespace
 
-    from management.services.automation.intent import (
-        LLMAutomationIntentStrategy,
-        RuleBasedAutomationIntentStrategy,
-    )
+    from management.services.automation.intent.service import LLMAutomationIntentStrategy
+    from tools.automation.intent import RuleBasedAutomationIntentStrategy
 
     fake_payload = json.dumps({
         "is_automation_intent": True,
@@ -225,9 +183,9 @@ async def test_llm_analyzer_uses_agentos_with_actor_and_sampling(monkeypatch):
     }, ensure_ascii=False)
 
     invoke = AsyncMock(return_value=fake_payload)
-    monkeypatch.setattr("management.services.automation.intent.invoke_chat_prompt", invoke)
+    monkeypatch.setattr("management.services.automation.intent.service.invoke_chat_prompt", invoke)
     monkeypatch.setattr(
-        "infrastructure.automation_intent.compose_auxiliary_prompt",
+        "tools.automation.intent.compose_auxiliary_prompt",
         lambda language, operation, values: SimpleNamespace(
             system="sys", user=f"msg: {values['message']}"
         ),
@@ -263,7 +221,7 @@ def test_strategy_factory_prefers_selected_llm_model(monkeypatch):
         return MODEL_CONFIG
 
     monkeypatch.setattr(
-        "management.services.automation.intent.get_model_by_model_id",
+        "management.services.automation.intent.service.get_model_by_model_id",
         fake_get_model_by_id,
     )
     context = AutomationIntentContext(

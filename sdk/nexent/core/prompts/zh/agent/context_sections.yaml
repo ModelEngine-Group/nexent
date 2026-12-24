@@ -64,13 +64,13 @@ history:
     next_steps: 后续步骤
     context_to_preserve: 需保留的上下文
 builtin_tools:
-  run_skill_script: 在 Docker 沙箱中执行已启用技能的脚本或本轮生成的工作区脚本。普通智能体代码不得用 Shell 执行系统命令。
+  run_skill_script: 在已配置的沙箱中执行已启用技能的脚本或本轮生成的工作区脚本。后端类型以运行时提供的信息为准。普通智能体代码不得用 Shell 执行系统命令。
   read_skill_md: 读取已启用技能的执行指南及按需附加文件。
   read_skill_config: 读取技能配置并返回工作流变量。
   download_from_s3: 将已授权的 S3/MinIO 对象下载到本轮隔离工作区。当前请求上传的文件会自动下载。
   upload_to_s3: 将本轮隔离工作区生成的文件上传到 MinIO，并返回前端可用的下载元数据。运行结束时会自动上传剩余输出文件。
-  create_plan: 行动前为当前任务创建执行计划，返回计划 id 和步骤数量。
-  update_plan_step: 按执行进度更新单个计划步骤，返回其 id 和新状态。
+  create_plan: 提出计划并结束本轮供用户选择；require_confirmation=False登记本轮已确认计划并继续执行。
+  update_plan: 任何更新前须在本轮先用create_plan(require_confirmation=False)登记；历史计划不等于本轮登记。用step_id/status记录实际进度，或用title/steps修改完整结构；重大变更默认结束本轮重新确认，只有非重大局部变更可显式require_confirmation=False；保留已终结步骤。
   s3_path: 已授权的 S3/MinIO 路径
   local_filename: 相对于本轮工作区的可选路径
   file_path: 本轮工作区内的文件路径

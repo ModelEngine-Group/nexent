@@ -269,7 +269,8 @@ class JiuwenEventAdapter:
             end_reason=("awaiting_input" if self.waiting_for_input else "runner_answer" if status == "completed"
                         else "cancelled" if status == "stopped"
                         else error.category if error else "JIUWEN_EXECUTION_FAILED"),
-            final_content=(self.final_answer or "") if status == "completed" else "", final_block_ids=final_ids,
+            final_content=(self.final_answer or "") if status == "completed" and not self.waiting_for_input else "",
+            final_block_ids=final_ids,
             error=error if status != "completed" else None)
         self._end_artifact_attempt("commit" if status == "completed" else "rollback")
         if status == "completed" and not self.waiting_for_input and not previewed:

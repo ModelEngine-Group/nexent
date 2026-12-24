@@ -64,6 +64,7 @@ spec:
       enableServiceLinks: false
 {{- if eq (default "docker" $global.sandboxProvider) "kubernetes" }}
       serviceAccountName: nexent-runtime-sandbox
+      automountServiceAccountToken: false
 {{- end }}
 {{- if $kubernetesSandbox }}
       initContainers:
@@ -113,7 +114,7 @@ spec:
             - /opt/nexent/scripts/start-backend.sh
             - python
             - -m
-            - backend.http.runtime_service
+            - runtime.launcher
           envFrom:
             - configMapRef:
                 name: nexent-config
@@ -151,12 +152,20 @@ spec:
                   fieldPath: status.podIP
             - name: NEXENT_RUNTIME_CONTAINER_NAME
               value: "nexent-runtime"
+{{- if $global.sandboxShellGrants }}
+            - name: NEXENT_SANDBOX_SHELL_POLICY
+              value: "restricted"
+            - name: NEXENT_SANDBOX_SHELL_GRANTS
+              value: {{ $global.sandboxShellGrants | mustToJson | quote }}
+{{- end }}
             - name: NEXENT_SANDBOX_WORKSPACE_CLAIM
               value: {{ default "nexent-workspace" $workspaceStorage.existingClaim | quote }}
             - name: NEXENT_SANDBOX_WORKSPACE_MOUNT
               value: "/mnt/nexent"
             - name: NEXENT_SANDBOX_SINGLE_NODE_DEVELOPMENT
               value: {{ default false $global.sandboxSingleNodeDevelopment | toString | quote }}
+            - name: NEXENT_SANDBOX_REQUIRE_REMOTE_ISOLATION
+              value: {{ default false $global.sandboxRequireRemoteIsolation | toString | quote }}
             - name: NEXENT_SQL_STARTUP_MODE
               value: "wait"
             - name: NEXENT_RECOVERY_MODE
@@ -176,18 +185,21 @@ spec:
             timeoutSeconds: {{ .Values.probes.startup.timeoutSeconds }}
             failureThreshold: {{ .Values.probes.startup.failureThreshold }}
           livenessProbe:
-            httpGet:
-              path: /health/live
+            tcpSocket:
               port: 5014
             initialDelaySeconds: 10
             periodSeconds: 10
           readinessProbe:
-            httpGet:
-              path: /health/ready
+            tcpSocket:
               port: 5014
             initialDelaySeconds: 5
             periodSeconds: 5
           volumeMounts:
+{{- if eq (default "docker" $global.sandboxProvider) "kubernetes" }}
+            - name: sandbox-controller-identity
+              mountPath: /var/run/secrets/kubernetes.io/serviceaccount
+              readOnly: true
+{{- end }}
             - name: nexent-sql-files
               mountPath: /opt/nexent/sql
               readOnly: true
@@ -214,6 +226,26 @@ spec:
               memory: {{ .Values.resources.backend.limits.memory }}
               cpu: {{ .Values.resources.backend.limits.cpu }}
       volumes:
+{{- if eq (default "docker" $global.sandboxProvider) "kubernetes" }}
+        - name: sandbox-controller-identity
+          projected:
+            # 0400 keeps the controller token private to the root Runtime identity.
+            defaultMode: 256
+            sources:
+              - serviceAccountToken:
+                  path: token
+                  expirationSeconds: 3607
+              - configMap:
+                  name: kube-root-ca.crt
+                  items:
+                    - key: ca.crt
+                      path: ca.crt
+              - downwardAPI:
+                  items:
+                    - path: namespace
+                      fieldRef:
+                        fieldPath: metadata.namespace
+{{- end }}
 {{ include "nexent.sqlManifestVolume" $global | indent 8 }}
         - name: nexent-workspace
           persistentVolumeClaim:

@@ -1,5 +1,6 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
+from infrastructure.rdb import automation_execution
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from unittest.mock import AsyncMock, Mock
@@ -28,10 +29,10 @@ def test_scheduled_completion_uses_database_lease_before_updating_either_row(mon
     update_run = Mock(return_value={**run, "status": "SUCCEEDED"})
     update_task = Mock()
     monkeypatch.setattr(module, "_utcnow", lambda: node_time)
-    monkeypatch.setattr(repository, "task_run_transaction", transaction)
-    monkeypatch.setattr(repository, "lease_is_unexpired", lease_check)
-    monkeypatch.setattr(repository, "update_run", update_run)
-    monkeypatch.setattr(repository, "update_task", update_task)
+    monkeypatch.setattr(automation_execution, "task_run_transaction", transaction)
+    monkeypatch.setattr(automation_execution, "lease_is_unexpired", lease_check)
+    monkeypatch.setattr(automation_execution, "update_run", update_run)
+    monkeypatch.setattr(automation_execution, "update_task", update_task)
 
     result = module.AgentAutomationRunner()._finish_run({**run, "_lease_owner": "scheduler-a"}, task, "SUCCEEDED", {})
 
@@ -59,8 +60,8 @@ async def test_scheduled_admission_refuses_an_expired_database_lease_before_crea
 
     create_run = Mock()
     lease_check = Mock(return_value=False)
-    monkeypatch.setattr(repository, "task_run_transaction", transaction)
-    monkeypatch.setattr(repository, "lease_is_unexpired", lease_check)
+    monkeypatch.setattr(automation_execution, "task_run_transaction", transaction)
+    monkeypatch.setattr(automation_execution, "lease_is_unexpired", lease_check)
     monkeypatch.setattr(repository, "has_active_run_for_conversation", lambda *_args: False)
     monkeypatch.setattr(repository, "create_run", create_run)
 
@@ -96,8 +97,8 @@ async def test_scheduled_admission_fences_a_previously_started_occurrence(
     def transaction(*_args):
         yield session, task, None
 
-    monkeypatch.setattr(repository, "task_run_transaction", transaction)
-    monkeypatch.setattr(repository, "lease_is_unexpired", lambda *_args: True)
+    monkeypatch.setattr(automation_execution, "task_run_transaction", transaction)
+    monkeypatch.setattr(automation_execution, "lease_is_unexpired", lambda *_args: True)
     monkeypatch.setattr(repository, "has_active_run_for_conversation", lambda *_args: False)
     monkeypatch.setattr(repository, "has_started_scheduled_occurrence", find_marker)
     monkeypatch.setattr(repository, "create_run", create_run)

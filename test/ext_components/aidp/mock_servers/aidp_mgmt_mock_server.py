@@ -96,7 +96,7 @@ import random
 import re
 import time
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Literal, Optional
 from urllib.parse import quote
@@ -851,6 +851,7 @@ def _save_state() -> None:
     _STATE_DIR.mkdir(parents=True, exist_ok=True)
     payload = {
         "knowledge_bases": _KNOWLEDGE_BASES,
+        "graphs": _GRAPHS,
         "documents_by_kb": _DOCUMENTS_BY_KB,
         "graphs": _GRAPHS,
         "chunks_by_kb": _DOCUMENT_CHUNKS_BY_KB,
@@ -1624,6 +1625,14 @@ _DERIVED_KB_FIELDS = frozenset(
 )
 
 
+def _kb_binding_fields(kds_id: str) -> Dict[str, Any]:
+    binding = next((row for row in _ONTOLOGY_BINDINGS if row["kds_id"] == kds_id), None)
+    if not binding:
+        return {"bind_lib_id": 0, "bind_lib_type": "none", "bind_lib_name": ""}
+    domain = _ONTOLOGY_DOMAINS.get(str(binding["od_id"]), {})
+    return {"bind_lib_id": binding["od_id"], "bind_lib_type": "ontology", "bind_lib_name": domain.get("name", "")}
+
+
 def _public_kb_detail(kb: Dict[str, Any]) -> Dict[str, Any]:
     """Mirror the live AIDP detail response, not the mock's internal record.
 
@@ -1881,6 +1890,7 @@ def _doc_effective_status(doc: Dict[str, Any]) -> int | str:
         "UPLOADING": 4,
         "QUEUED": 4,
         "GRAPH_INGESTION_FAILED": 5,
+        "GRAPHFAILED": 5,
     }
     if normalized in aliases:
         return aliases[normalized]
@@ -2125,6 +2135,7 @@ class GraphSearchConfig(BaseModel):
     graph_top_k: Optional[int] = Field(None, ge=1, le=100)
     graph_score_threshold: float = Field(0.0, ge=0.0, le=1.0)
     graph_reranking_enable: bool = True
+    with_logic_chain: bool = False
 
 
 class FusionRerankParam(BaseModel):
@@ -2513,7 +2524,7 @@ def list_knowledge_bases(
     # Match AIDP's catalog response: file counts come from the dedicated
     # KnowledgeFiles/Count endpoint, not from each KB row.
     items = [
-        {key: value for key, value in kb.items() if key != "document_count"}
+        {key: value for key, value in kb.items() if key != "document_count"} | _kb_binding_fields(kb["kds_id"])
         for kb in all_items[start:end]
     ]
 
@@ -2521,11 +2532,10 @@ def list_knowledge_bases(
     if end < len(all_items):
         next_link = f"{_KB_PREFIX}?page={page + 1}&page_size={page_size}"
 
-    # Real AIDP returns `total_count` = current page count (len(items)), not
-    # the true total. Use the Count endpoint for the true total.
+    # The list total includes all keyword matches, even on an empty page.
     return JSONResponse(content={
         "value": items,
-        "total_count": len(items),
+        "total_count": len(all_items),
         "next_link": next_link,
     })
 
@@ -2730,19 +2740,7 @@ def get_knowledge_base(
     # Match AIDP's detail response: file counts come from the Count endpoint
     # and configuration fields stay inside kms_config_str / graph_config.
     result = _public_kb_detail(kb)
-    binding = next(
-        (row for row in _ONTOLOGY_BINDINGS if row.get("kds_id") == kds_id),
-        None,
-    )
-    if binding:
-        domain = _ONTOLOGY_DOMAINS.get(str(binding["od_id"])) or {}
-        result["bind_lib_id"] = binding["od_id"]
-        result["bind_lib_type"] = "ontology"
-        result["bind_lib_name"] = domain.get("name") or ""
-    else:
-        result["bind_lib_id"] = 0
-        result["bind_lib_type"] = "none"
-        result["bind_lib_name"] = ""
+    result.update(_kb_binding_fields(kds_id))
 
     logger.info("GET  kds_id=%s", kds_id)
     return JSONResponse(content=result)
@@ -2842,6 +2840,7 @@ def delete_knowledge_base(
 
     del _KNOWLEDGE_BASES[kds_id]
     _DOCUMENTS_BY_KB.pop(kds_id, None)
+    _GRAPHS.pop(kds_id, None)
     _FOLDERS_BY_KB.pop(kds_id, None)
 
     logger.info("DELETE  kds_id=%s", kds_id)
@@ -3601,9 +3600,9 @@ def _ensure_file_chunks(kds_id: str, document: Dict[str, Any]) -> List[Dict[str,
     for index, (text, pages) in enumerate(stubs):
         chunk_type = _DOCUMENT_CHUNK_TYPES[index % len(_DOCUMENT_CHUNK_TYPES)]
         if chunk_type == "IMAGE":
-            # Real AIDP stores each image chunk's picture under
-            # "{kds_id}/{file_ino_no}/{image_uuid}.png" served through
-            # ViewImage; text/table chunks report the literal "null".
+            # The Chunks API reports the picture path as
+            # "{kds_id}/{file_ino_no}/{image_uuid}.png"; FusionSearch exposes
+            # the ViewImage locator derived from it in _retrieval_chunks_for_kb.
             image_file_url = f"{kds_id}/{document.get('file_ino_no')}/{uuid.uuid4()}.png"
         else:
             image_file_url = "null"
@@ -3890,7 +3889,7 @@ def batch_chunk_metadata(
                 if value is None:
                     target.pop(key, None)
                 else:
-                    target[key] = str(value)
+                    target[key] = value
         if tag is not None:
             chunk["tag"] = list(tag)
         success += 1
@@ -4125,7 +4124,8 @@ def knowledge_file_history(
         "total_record_count": len(keyword_items),
         "success_record_count": sum(1 for item in items if item["status"] == 1),
         "processing_record_count": sum(1 for item in items if item["status"] == 2),
-        "failed_record_count": sum(1 for item in items if item["status"] in (3, 5)),
+        "failed_record_count": sum(1 for item in items if item["status"] == 3),
+        "graph_failed_record_count": sum(1 for item in items if item["status"] == 5),
         "waiting_record_count": sum(1 for item in items if item["status"] == 4),
     }
     page = body.page if isinstance(body.page, int) and body.page > 0 else 1
@@ -4198,7 +4198,7 @@ def retry_documents(
 
     success_list: List[Dict[str, str]] = []
     failed_list: List[Dict[str, str]] = []
-    retryable = {3, 5, "3", "5", STATUS_FAILED, "VECTOR_INGESTION_FAILED", "GRAPH_INGESTION_FAILED"}
+    retryable = {3, 5, "3", "5", STATUS_FAILED, "VECTOR_INGESTION_FAILED", "GRAPH_INGESTION_FAILED", "GRAPHFAILED"}
     file_uuids = [entry.file_uuid for entry in body.retry_file_info]
     for file_uuid in dict.fromkeys(file_uuids):
         doc = _find_document(kds_id, file_uuid)
@@ -4228,9 +4228,11 @@ def retry_documents(
 # FusionSearch (preserved from reference mock)
 # =============================================================================
 
-# External online image URLs for multi-modal search results
+# FusionSearch image locators. The first entry uses AIDP's live ViewImage shape
+# so the seeded image chunk can exercise image download paths; the mock serves
+# it through the ViewImage endpoint below.
 _MOCK_IMAGE_URLS = [
-    "https://vcg02.cfp.cn/creative/vcg/nowater800/new/VCG211574918167.jpeg",
+    "aidp-kb-faq/ViewImage/1008_00000000-0000-4000-8000-000000000008.png",
     "https://www.bing.com/th/id/OIP.eAfcHNjS5p2djMc0zAUAXQHaLH?w=193&h=290&c=8&rs=1&qlt=90&o=6&pid=3.1&rm=2",
 ]
 
@@ -4312,7 +4314,8 @@ def _metadata_value(chunk: Dict[str, Any], field: str) -> str:
     Real AIDP stores ``original_file_name`` with the file identity; the static
     chunk fixtures only carry a title, so the title is the local equivalent.
     """
-    value = str(chunk.get("metadata", {}).get(field, ""))
+    raw = chunk.get("metadata", {}).get(field)
+    value = "" if raw is None else str(raw)
     if not value and field in ("original_file_name", "file_name"):
         value = str(chunk.get("title") or "")
     return value
@@ -4353,57 +4356,102 @@ def _chunks_for_kb(kds_id: str) -> List[Dict[str, Any]]:
     return synthetic
 
 
+def _matches_comparison(text: str, op: str, value: Any) -> bool:
+    if op in ("empty", "not empty"):
+        return (text == "") == (op == "empty")
+    if not text:
+        return False
+    if op in ("=", "!=", ">", ">=", "<", "<="):
+        try:
+            a, b = float(text), float(value)
+        except (ValueError, TypeError):
+            return False
+        return {"=": a == b, "!=": a != b, ">": a > b, ">=": a >= b, "<": a < b, "<=": a <= b}[op]
+    if op in ("before", "after"):
+        def seconds(raw: str) -> float:
+            try:
+                return float(raw)
+            except ValueError:
+                zone = timezone(timedelta(hours=8))
+                return datetime.fromisoformat(raw).replace(tzinfo=zone).timestamp()
+
+        return (seconds(text) < seconds(value)) == (op == "before")
+    if op in ("in", "not in"):
+        return (text in value) == (op == "in")
+    if op in ("contains", "not contains"):
+        return (value in text) == (op == "contains")
+    if op in ("is", "is not"):
+        return (text == value) == (op == "is")
+    if op == "start with":
+        return text.startswith(value)
+    if op == "end with":
+        return text.endswith(value)
+    return False
+
+
 def _match_metadata(chunk: Dict[str, Any], condition: Optional[MetadataCondition]) -> bool:
     if not condition or not condition.conditions:
         return True
-    results = []
-    for c in condition.conditions:
-        field = c.get("name", "")
-        op = c.get("comparison_operator", "contains")
-        val = c.get("value", "")
-        cv = _metadata_value(chunk, field)
-        lowered_cv = cv.lower()
-        lowered_val = str(val).lower()
-        if op == "contains":
-            results.append(lowered_val in lowered_cv)
-        elif op in ("equals", "is", "="):
-            results.append(lowered_cv == lowered_val)
-        elif op in ("not_equals", "is not"):
-            results.append(lowered_cv != lowered_val)
-        elif op == "start with":
-            results.append(lowered_cv.startswith(lowered_val))
-        elif op == "end with":
-            results.append(lowered_cv.endswith(lowered_val))
-        elif op == "not contains":
-            results.append(lowered_val not in lowered_cv)
-        elif op == "empty":
-            results.append(cv in ("", "None"))
-        elif op == "not_empty":
-            results.append(cv not in ("", "None"))
-        else:
-            results.append(False)
-    return all(results) if condition.logical_operator == "and" else any(results)
+    combine = all if condition.logical_operator == "and" else any
+    return combine(
+        _matches_comparison(_metadata_value(chunk, item["name"]), item["comparison_operator"], item.get("value"))
+        for item in condition.conditions
+    )
+
+
+def _mock_trace_graph(hits: List[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    """Build fixture edges only from graph hits that survived the filter."""
+    nodes, edges = [], []
+    for hit in hits:
+        if "graph_search" not in hit["retrieval_source"]["methods"]:
+            continue
+        entity, chunk = f"entity:{hit['id']}", f"original_text:{hit['id']}"
+        nodes.extend([
+            {"graph_id": entity, "label": "entity", "text": hit["title"], "score": hit["score"]},
+            {"graph_id": chunk, "label": "chunk", "score": hit["score"]},
+        ])
+        edges.append({
+            "graph_id": f"{entity}__text_conclude__{chunk}", "relation": "text_conclude",
+            "source": entity, "target": chunk, "weight": hit["score"],
+        })
+    return {"nodes": nodes, "edges": edges} if edges else None
+
+
+def _fusion_image_url(file_url: Any) -> str:
+    """Map a Chunks API picture path to the FusionSearch ViewImage locator."""
+    value = str(file_url or "")
+    parts = value.strip("/").split("/")
+    if len(parts) == 3 and parts[1] != "ViewImage":
+        return f"{parts[0]}/ViewImage/{parts[1]}_{parts[2]}"
+    return value
 
 
 def _retrieval_chunks_for_kb(kb_id: str) -> List[Dict[str, Any]]:
     """Use seeded retrieval fixtures, or adapt uploaded document chunks.
 
     The management mock owns the chunks created through the Chunk CRUD
-    endpoints; FusionSearch needs the same data for local demos.
+    endpoints; FusionSearch needs the same data for local demos. FusionSearch
+    exposes image chunks as ``{kds_id}/ViewImage/{ino}_{uuid}.png``, while the
+    Chunks API keeps the raw ``{kds_id}/{ino}/{uuid}.png`` path.
     """
     static_chunks = _CHUNKS_BY_KB.get(kb_id)
     if static_chunks:
         return static_chunks
     chunks = []
     for chunk in _DOCUMENT_CHUNKS_BY_KB.get(kb_id, []):
+        chunk_type = str(chunk.get("chunk_type") or "text")
+        file_url = chunk.get("file_url", "")
+        if chunk_type.upper() == "IMAGE":
+            chunk_type = "image"
+            file_url = _fusion_image_url(file_url)
         chunks.append({
             "id": chunk.get("chunk_id"),
             "score": 0.8,
             "title": chunk.get("file_name", ""),
             "text": chunk.get("chunk_text", ""),
-            "metadata": chunk.get("metadata", {}),
-            "chunk_type": chunk.get("chunk_type", "TEXT"),
-            "file_url": chunk.get("file_url", ""),
+            "metadata": {**(chunk.get("metadata_json") or {}), **(chunk.get("metadata") or {})},
+            "chunk_type": chunk_type,
+            "file_url": file_url,
             "pages": chunk.get("page_ids", []),
             "retrieval_sources": ["vector_search", "full_text_search"],
             "_search_dynamic": True,
@@ -4560,10 +4608,13 @@ def fusion_search(
                 (request.metadata_condition.model_dump(exclude_none=True)
                  if request.metadata_condition is not None else None),
                 request.search_method, len(payload))
-    return JSONResponse(content={"result": payload, "total_return_count": len(payload)})
+    response = {"result": payload, "total_return_count": len(payload)}
+    if graph and graph.with_logic_chain:
+        response["trace_graph"] = _mock_trace_graph(payload)
+    return JSONResponse(content=response)
 
 # =============================================================================
-# Knowledge graph reads and triples operations
+# Triple management and filtered edge reads
 # =============================================================================
 
 _TRIPLES_PREFIX = f"{_KB_PREFIX}/{{kds_id}}/Triples"
@@ -4587,6 +4638,7 @@ def _graph_fail(error_code: int, message: str) -> JSONResponse:
         "error_msg": message,
         "data": None,
     })
+
 
 
 _CLUSTER_CATEGORY = {
@@ -4630,7 +4682,7 @@ def _edge(
     kind: str = "fact",
     **properties: Any,
 ) -> Dict[str, Any]:
-    edge_id = properties.pop("edge_id", None) or f"{head}|{relation}|{tail}"
+    edge_id = properties.pop("edge_id", None) or f"{head}__{relation}__{tail}"
     edge = {
         "edge_id": edge_id,
         "head_node_id": head,
@@ -4983,6 +5035,12 @@ _GRAPH_EDGE_META_KEYS = {
 }
 
 
+def _graph_public_id(node: Dict[str, Any]) -> str:
+    # Keep name-based storage keys internal. The wire ID must not look like a fallback display name.
+    digest = uuid.uuid5(uuid.NAMESPACE_URL, str(node["node_id"])).hex
+    return f"{node['node_type']}:{digest}"
+
+
 def _graph_node_payload(node: Dict[str, Any]) -> Dict[str, Any]:
     attrs = {
         key: value
@@ -4991,7 +5049,7 @@ def _graph_node_payload(node: Dict[str, Any]) -> Dict[str, Any]:
     }
     attrs.setdefault("type", node.get("node_type"))
     return {
-        "id": node.get("node_id"),
+        "id": _graph_public_id(node),
         "node_type": node.get("node_type"),
         "name": node.get("name"),
         "attrs": attrs,
@@ -5005,12 +5063,12 @@ def _graph_edge_payload(edge: Dict[str, Any]) -> Dict[str, Any]:
         if key not in _GRAPH_EDGE_META_KEYS
     }
     attrs.setdefault("weight", 1.0)
-    attrs["is_terminology"] = edge.get("edge_kind") == "terminology"
     if edge.get("edge_kind") == "alias":
-        attrs.setdefault(
-            "confirm_source",
-            "manual" if edge.get("confirmed") else "auto",
-        )
+        confirmed = bool(attrs.pop("confirmed", False))
+        attrs.update(is_confirmed=confirmed, confirm_source="manual" if confirmed else None)
+        attrs.setdefault("score", 1.0 if confirmed else 0.85)
+    else:
+        attrs["is_terminology"] = edge.get("edge_kind") == "terminology"
     return {
         "id": edge.get("edge_id"),
         "relation": edge.get("relation"),
@@ -5021,7 +5079,6 @@ def _graph_edge_payload(edge: Dict[str, Any]) -> Dict[str, Any]:
 def _graph_edge_rows(
     graph: Dict[str, Any],
     edges: List[Dict[str, Any]],
-    total_count: Optional[int] = None,
 ) -> List[Dict[str, Any]]:
     nodes = _graph_nodes_by_id(graph)
     rows = []
@@ -5034,7 +5091,6 @@ def _graph_edge_rows(
             "head": _graph_node_payload(head),
             "edge": _graph_edge_payload(edge),
             "tail": _graph_node_payload(tail),
-            "total_count": total_count,
         })
     return rows
 
@@ -5050,38 +5106,6 @@ class GraphEdgesBody(GraphReadBody):
     edge_limit_begin: int = Field(0, ge=0, le=100000)
     edge_limit_count: int = Field(20, ge=1, le=1000)
     contains_count: bool = False
-
-
-class GraphNodesBody(GraphReadBody):
-    node_ids: Optional[List[str]] = Field(None, min_length=1, max_length=100)
-    name: Optional[str] = Field(None, min_length=1, max_length=256)
-    node_type: Optional[str] = None
-    limit_begin: int = Field(0, ge=0, le=100000)
-    limit_count: int = Field(20, ge=1, le=1000)
-
-    @model_validator(mode="after")
-    def validate_selector(self):
-        if not self.node_ids and not self.name:
-            raise ValueError("either node_ids or name is required")
-        return self
-
-
-class GraphSubgraphBody(GraphReadBody):
-    seed_node_ids: Optional[List[str]] = None
-    chunk_id: Optional[str] = None
-    hop: int = Field(1, ge=1, le=3)
-    edge_limit_begin: int = Field(0, ge=0, le=100000)
-    edge_limit_count: int = Field(100, ge=1, le=1000)
-
-
-class GraphStatsBody(GraphReadBody):
-    node_statistics_topk: int = Field(3, ge=1, le=10)
-    edge_statistics_topk: int = Field(20, ge=1, le=100)
-
-
-class GraphSearchBody(GraphReadBody):
-    topk: int = Field(10, ge=1, le=100)
-    node_name: str = Field(..., min_length=1, max_length=512)
 
 
 class GraphTriplesAddBody(BaseModel):
@@ -5116,189 +5140,6 @@ class GraphMappingsQueryBody(BaseModel):
 _KG_PATH = "/KnowledgeBase/Tenants/{tenant_id}/KnowledgeBases/{kds_id}/KnowledgeGraph"
 
 
-@app.post(_KG_PATH + "/Statistics")
-def graph_statistics(
-    tenant_id: str,
-    kds_id: str,
-    body: GraphStatsBody,
-    authorization: Optional[str] = Header(default=None),
-) -> JSONResponse:
-    _check_auth(authorization)
-    graph = _ensure_graph(kds_id)
-    if graph is None:
-        return _graph_fail(40402, "knowledge graph is not enabled or initialised")
-    node_counts: Dict[str, int] = {}
-    for node in graph.get("nodes", []):
-        node_type = str(node.get("node_type") or "unknown")
-        node_counts[node_type] = node_counts.get(node_type, 0) + 1
-    edge_counts: Dict[str, int] = {}
-    for edge in graph.get("edges", []):
-        relation = str(edge.get("relation") or "related_to")
-        edge_counts[relation] = edge_counts.get(relation, 0) + 1
-    return JSONResponse(content={
-        "total_node_count": len(graph.get("nodes", [])),
-        "total_edge_count": len(graph.get("edges", [])),
-        "node_statistics": dict(sorted(node_counts.items(), key=lambda x: -x[1])[:body.node_statistics_topk]),
-        "edge_statistics": dict(sorted(edge_counts.items(), key=lambda x: -x[1])[:body.edge_statistics_topk]),
-    })
-
-
-@app.post(_KG_PATH + "/Subgraph")
-def graph_subgraph(
-    tenant_id: str,
-    kds_id: str,
-    body: GraphSubgraphBody,
-    authorization: Optional[str] = Header(default=None),
-) -> JSONResponse:
-    """Expand seed nodes; empty seeds/chunk return a random 10-node preview."""
-    _check_auth(authorization)
-    graph = _ensure_graph(kds_id)
-    if graph is None:
-        return _graph_fail(40402, "knowledge graph is not enabled or initialised")
-    all_nodes = graph.get("nodes", [])
-    node_ids = {node["node_id"] for node in all_nodes}
-    seeds = [
-        node_id for node_id in (body.seed_node_ids or []) if node_id in node_ids
-    ]
-    if body.chunk_id:
-        seeds.extend(
-            node["node_id"]
-            for node in all_nodes
-            if node.get("chunk_id") == body.chunk_id
-        )
-    seeds = list(dict.fromkeys(seeds))
-    if not seeds and (body.seed_node_ids or body.chunk_id or not node_ids):
-        return JSONResponse(content={"nodes": [], "edges": []})
-    if not seeds:
-        candidates = [
-            node["node_id"] for node in all_nodes
-            if node.get("node_type") in {"entity", "event"}
-        ] or [node["node_id"] for node in all_nodes]
-        degree: Dict[str, int] = {}
-        for edge in graph.get("edges", []):
-            degree[edge.get("head_node_id")] = (
-                degree.get(edge.get("head_node_id"), 0) + 1
-            )
-            degree[edge.get("tail_node_id")] = (
-                degree.get(edge.get("tail_node_id"), 0) + 1
-            )
-        hubs = [node_id for node_id in candidates if degree.get(node_id, 0) >= 6]
-        # AIDP guarantees the random preview is connected. Start from a hub so
-        # the mock's 1-hop preview is a single connected neighborhood.
-        seeds = [random.choice(hubs or candidates)]
-
-    adjacency: Dict[str, List[Dict[str, Any]]] = {}
-    for edge in graph.get("edges", []):
-        adjacency.setdefault(edge.get("head_node_id"), []).append(edge)
-        adjacency.setdefault(edge.get("tail_node_id"), []).append(edge)
-
-    visited = set(seeds)
-    frontier = list(seeds)
-    selected_edges: Dict[str, Dict[str, Any]] = {}
-    for _ in range(body.hop):
-        next_frontier: List[str] = []
-        for node_id in frontier:
-            for edge in adjacency.get(node_id, []):
-                selected_edges.setdefault(edge["edge_id"], edge)
-                other = (
-                    edge["tail_node_id"]
-                    if edge["head_node_id"] == node_id
-                    else edge["head_node_id"]
-                )
-                if other not in visited:
-                    visited.add(other)
-                    next_frontier.append(other)
-        frontier = next_frontier
-
-    all_edges = list(selected_edges.values())
-    page = all_edges[body.edge_limit_begin:body.edge_limit_begin + body.edge_limit_count]
-    nodes_by_id = _graph_nodes_by_id(graph)
-    return JSONResponse(content={
-        "nodes": [
-            _graph_node_payload(nodes_by_id[node_id])
-            for node_id in visited
-            if node_id in nodes_by_id
-        ],
-        "edges": [
-            {
-                **_graph_edge_payload(edge),
-                "source": edge.get("head_node_id"),
-                "target": edge.get("tail_node_id"),
-            }
-            for edge in page
-        ],
-        "total_edge_count": len(all_edges),
-    })
-
-
-@app.post(_KG_PATH + "/Nodes")
-def graph_get_nodes(
-    tenant_id: str,
-    kds_id: str,
-    body: GraphNodesBody,
-    authorization: Optional[str] = Header(default=None),
-) -> JSONResponse:
-    """Read nodes by ID and/or fuzzy name."""
-    _check_auth(authorization)
-    graph = _ensure_graph(kds_id)
-    if graph is None:
-        return _graph_fail(40402, "knowledge graph is not enabled or initialised")
-    nodes = list(graph.get("nodes", []))
-    if body.node_ids:
-        wanted = set(body.node_ids)
-        nodes = [node for node in nodes if node.get("node_id") in wanted]
-    if body.name:
-        nodes = [node for node in nodes if body.name.casefold() in node.get("name", "").casefold()]
-    if body.node_type:
-        nodes = [node for node in nodes if node.get("node_type") == body.node_type]
-    page = nodes[body.limit_begin:body.limit_begin + body.limit_count]
-    return JSONResponse(content={
-        "nodes": [_graph_node_payload(node) for node in page],
-        "total_count": len(nodes),
-    })
-
-
-@app.post(_KG_PATH + "/EntityNodes")
-def graph_search_nodes(
-    tenant_id: str,
-    kds_id: str,
-    body: GraphSearchBody,
-    authorization: Optional[str] = Header(default=None),
-) -> JSONResponse:
-    """Name similarity search; the real service embeds the name and queries vectors."""
-    _check_auth(authorization)
-    graph = _ensure_graph(kds_id)
-    if graph is None:
-        return _graph_fail(40402, "knowledge graph is not enabled or initialised")
-    query = body.node_name.strip().lower()
-    matches: List[tuple[float, Dict[str, Any]]] = []
-    for node in graph.get("nodes", []):
-        if node.get("node_type") != "entity":
-            continue
-        name = str(node.get("name") or "").lower()
-        term = str(node.get("term") or "").lower()
-        candidates = {name, term}
-        score = 0.0
-        for candidate in candidates:
-            if not candidate:
-                continue
-            if candidate == query:
-                score = max(score, 1.0)
-            elif query in candidate:
-                score = max(score, 0.85 if candidate.startswith(query) else 0.7)
-            elif candidate in query:
-                score = max(score, 0.6)
-        if score > 0:
-            matches.append((score, node))
-    matches.sort(key=lambda item: item[0], reverse=True)
-    return JSONResponse(content={
-        "nodes": [
-            {**_graph_node_payload(node), "score": round(score, 2)}
-            for score, node in matches[:body.topk]
-        ],
-    })
-
-
 @app.post(_KG_PATH + "/Edges")
 def graph_query_edges(
     tenant_id: str,
@@ -5311,23 +5152,51 @@ def graph_query_edges(
     graph = _ensure_graph(kds_id)
     if graph is None:
         return _graph_fail(40402, "knowledge graph is not enabled or initialised")
+
+    nodes = _graph_nodes_by_id(graph)
+    filters = body.relation_filter or {}
+    mapping_query = filters.get("relation") == "alias_of"
+
     def matches(edge):
         fields = {**_graph_edge_payload(edge)["attrs"], "relation": edge["relation"]}
-        return all(
-            fields.get(key) in (value if isinstance(value, list) else [value])
-            for key, value in (body.relation_filter or {}).items()
-        )
+        if mapping_query:
+            fields.update(
+                entity_name=nodes[edge["head_node_id"]]["name"],
+                standard_name=nodes[edge["tail_node_id"]]["name"],
+            )
+        for key, expected in filters.items():
+            if mapping_query and key not in {"relation", "entity_name", "standard_name", "is_confirmed", "confirm_source"}:
+                continue
+            actual = fields.get(key)
+            if isinstance(expected, dict):
+                if set(expected) != {"ne"} or actual == expected["ne"]:
+                    return False
+            elif actual not in (expected if isinstance(expected, list) else [expected]):
+                return False
+        return True
 
-    edges = [
-        edge for edge in graph.get("edges", [])
-        if (not body.head_node_id or edge["head_node_id"] == body.head_node_id)
-        and (not body.tail_node_id or edge["tail_node_id"] == body.tail_node_id)
-        and matches(edge)
-    ]
-    total = len(edges) if body.contains_count else None
+    edges = []
+    for edge in graph.get("edges", []):
+        if (edge.get("edge_kind") == "alias") != mapping_query:
+            continue
+        if mapping_query:
+            # Writes store standard first. Edges exposes one row from alias to standard.
+            alias, standard = edge["tail_node_id"], edge["head_node_id"]
+            edge = {**edge, "head_node_id": alias, "tail_node_id": standard,
+                    "edge_id": f"{_graph_public_id(nodes[alias])}__alias_of__{_graph_public_id(nodes[standard])}"}
+        if body.head_node_id and _graph_public_id(nodes[edge["head_node_id"]]) != body.head_node_id:
+            continue
+        if body.tail_node_id and _graph_public_id(nodes[edge["tail_node_id"]]) != body.tail_node_id:
+            continue
+        if matches(edge):
+            edges.append(edge)
+
     start = body.edge_limit_begin
     page = edges[start:start + body.edge_limit_count]
-    return JSONResponse(content={"edges": _graph_edge_rows(graph, page, total_count=total)})
+    result = {"edges": _graph_edge_rows(graph, page)}
+    if body.contains_count:
+        result["total_count"] = len(edges)
+    return JSONResponse(content=result)
 
 
 def _find_node_by_name(graph: Dict[str, Any], name: str) -> Optional[Dict[str, Any]]:
@@ -5394,7 +5263,8 @@ def graph_add_triples(
                 return _graph_fail(40006, "alias triple cannot map a term to itself")
             if _find_node_by_name(graph, standard) is None:
                 return _graph_fail(40007, f"alias standard term {standard!r} does not exist")
-            prepared.append({"source_term": standard, "target_term": alias, "relation": "alias_of"})
+            prepared.append({"source_term": standard, "target_term": alias, "relation": "alias_of",
+                             "source_code": source.get("term_code"), "group_id": item.get("group_id")})
 
     added = 0
     for item in prepared:
@@ -5402,12 +5272,14 @@ def graph_add_triples(
         tail = _add_entity_node(graph, item["target_term"])
         kind = "terminology" if body.type == "terminology" else "alias"
         head["is_standard"] = True
+        if item["source_code"]:
+            head["term_code"] = item["source_code"]
         if kind == "terminology":
             tail["is_standard"] = True
-            if item["source_code"]:
-                head["term_code"] = item["source_code"]
             if item["target_code"]:
                 tail["term_code"] = item["target_code"]
+        else:
+            tail.setdefault("is_standard", False)
         duplicate = any(
             edge.get("head_node_id") == head["node_id"]
             and edge.get("tail_node_id") == tail["node_id"]
@@ -5420,7 +5292,8 @@ def graph_add_triples(
         graph["edges"].append(_edge(
             head["node_id"], item["relation"], tail["node_id"],
             kind=kind,
-            **({"confirmed": True, "score": 1.0} if kind == "alias" else {"group_id": item["group_id"]}),
+            group_id=item["group_id"],
+            **({"confirmed": True, "score": 1.0} if kind == "alias" else {}),
         ))
         added += 1
     graph["update_time"] = int(time.time())
@@ -5524,6 +5397,7 @@ def graph_update_alias_mapping(
     else:
         for edge, standard in updates:
             edge["head_node_id"] = standard
+            edge["edge_id"] = f"{standard}__alias_of__{edge['tail_node_id']}"
             edge["confirmed"] = True
     graph["update_time"] = int(time.time())
     _save_state()
@@ -5582,6 +5456,222 @@ def graph_query_mappings(
     return _graph_ok({
         "mappings": mappings[body.limit_offset:body.limit_offset + body.limit_count],
         "total": len(mappings),
+    })
+
+
+class GraphNodesBody(GraphReadBody):
+    node_ids: Optional[List[str]] = Field(None, min_length=1, max_length=100)
+    name: Optional[str] = Field(None, min_length=1, max_length=256)
+    node_type: Optional[str] = None
+    limit_begin: int = Field(0, ge=0, le=100000)
+    limit_count: int = Field(20, ge=1, le=1000)
+
+    @model_validator(mode="after")
+    def validate_selector(self):
+        if not self.node_ids and not self.name:
+            raise ValueError("either node_ids or name is required")
+        return self
+
+
+class GraphSubgraphBody(GraphReadBody):
+    seed_node_ids: Optional[List[str]] = None
+    chunk_id: Optional[str] = None
+    hop: int = Field(1, ge=1, le=3)
+    edge_limit_begin: int = Field(0, ge=0, le=100000)
+    edge_limit_count: int = Field(100, ge=1, le=1000)
+
+
+class GraphStatsBody(GraphReadBody):
+    node_statistics_topk: int = Field(3, ge=1, le=10)
+    edge_statistics_topk: int = Field(20, ge=1, le=100)
+
+
+class GraphSearchBody(GraphReadBody):
+    topk: int = Field(10, ge=1, le=100)
+    node_name: str = Field(..., min_length=1, max_length=512)
+
+
+@app.post(_KG_PATH + "/Statistics")
+def graph_statistics(
+    tenant_id: str,
+    kds_id: str,
+    body: GraphStatsBody,
+    authorization: Optional[str] = Header(default=None),
+) -> JSONResponse:
+    _check_auth(authorization)
+    graph = _ensure_graph(kds_id)
+    if graph is None:
+        return _graph_fail(40402, "knowledge graph is not enabled or initialised")
+    node_counts: Dict[str, int] = {}
+    for node in graph.get("nodes", []):
+        node_type = str(node.get("node_type") or "unknown")
+        node_counts[node_type] = node_counts.get(node_type, 0) + 1
+    edge_counts: Dict[str, int] = {}
+    for edge in graph.get("edges", []):
+        relation = str(edge.get("relation") or "related_to")
+        edge_counts[relation] = edge_counts.get(relation, 0) + 1
+    return JSONResponse(content={
+        "total_node_count": len(graph.get("nodes", [])),
+        "total_edge_count": len(graph.get("edges", [])),
+        "node_statistics": dict(sorted(node_counts.items(), key=lambda x: -x[1])[:body.node_statistics_topk]),
+        "edge_statistics": dict(sorted(edge_counts.items(), key=lambda x: -x[1])[:body.edge_statistics_topk]),
+    })
+
+
+@app.post(_KG_PATH + "/Subgraph")
+def graph_subgraph(
+    tenant_id: str,
+    kds_id: str,
+    body: GraphSubgraphBody,
+    authorization: Optional[str] = Header(default=None),
+) -> JSONResponse:
+    """Expand seed nodes; empty seeds/chunk return a random 10-node preview."""
+    _check_auth(authorization)
+    graph = _ensure_graph(kds_id)
+    if graph is None:
+        return _graph_fail(40402, "knowledge graph is not enabled or initialised")
+    all_nodes = graph.get("nodes", [])
+    node_ids = {node["node_id"] for node in all_nodes}
+    public_ids = {_graph_public_id(node): node["node_id"] for node in all_nodes}
+    seeds = [
+        public_ids[node_id] for node_id in (body.seed_node_ids or []) if node_id in public_ids
+    ]
+    if body.chunk_id:
+        seeds.extend(
+            node["node_id"]
+            for node in all_nodes
+            if node.get("chunk_id") == body.chunk_id
+        )
+    seeds = list(dict.fromkeys(seeds))
+    if not seeds and (body.seed_node_ids or body.chunk_id or not node_ids):
+        return JSONResponse(content={"nodes": [], "edges": []})
+    if not seeds:
+        candidates = [
+            node["node_id"] for node in all_nodes
+            if node.get("node_type") in {"entity", "event"}
+        ] or [node["node_id"] for node in all_nodes]
+        degree: Dict[str, int] = {}
+        for edge in graph.get("edges", []):
+            degree[edge.get("head_node_id")] = (
+                degree.get(edge.get("head_node_id"), 0) + 1
+            )
+            degree[edge.get("tail_node_id")] = (
+                degree.get(edge.get("tail_node_id"), 0) + 1
+            )
+        hubs = [node_id for node_id in candidates if degree.get(node_id, 0) >= 6]
+        # AIDP guarantees the random preview is connected. Start from a hub so
+        # the mock's 1-hop preview is a single connected neighborhood.
+        seeds = [random.choice(hubs or candidates)]
+
+    adjacency: Dict[str, List[Dict[str, Any]]] = {}
+    for edge in graph.get("edges", []):
+        adjacency.setdefault(edge.get("head_node_id"), []).append(edge)
+        adjacency.setdefault(edge.get("tail_node_id"), []).append(edge)
+
+    visited = set(seeds)
+    frontier = list(seeds)
+    selected_edges: Dict[str, Dict[str, Any]] = {}
+    for _ in range(body.hop):
+        next_frontier: List[str] = []
+        for node_id in frontier:
+            for edge in adjacency.get(node_id, []):
+                selected_edges.setdefault(edge["edge_id"], edge)
+                other = (
+                    edge["tail_node_id"]
+                    if edge["head_node_id"] == node_id
+                    else edge["head_node_id"]
+                )
+                if other not in visited:
+                    visited.add(other)
+                    next_frontier.append(other)
+        frontier = next_frontier
+
+    all_edges = list(selected_edges.values())
+    page = all_edges[body.edge_limit_begin:body.edge_limit_begin + body.edge_limit_count]
+    nodes_by_id = _graph_nodes_by_id(graph)
+    return JSONResponse(content={
+        "nodes": [
+            _graph_node_payload(nodes_by_id[node_id])
+            for node_id in visited
+            if node_id in nodes_by_id
+        ],
+        "edges": [
+            {
+                **_graph_edge_payload(edge),
+                "source": _graph_public_id(nodes_by_id[edge["head_node_id"]]),
+                "target": _graph_public_id(nodes_by_id[edge["tail_node_id"]]),
+            }
+            for edge in page
+        ],
+        "total_edge_count": len(all_edges),
+    })
+
+
+@app.post(_KG_PATH + "/Nodes")
+def graph_get_nodes(
+    tenant_id: str,
+    kds_id: str,
+    body: GraphNodesBody,
+    authorization: Optional[str] = Header(default=None),
+) -> JSONResponse:
+    """Read nodes by ID and/or fuzzy name."""
+    _check_auth(authorization)
+    graph = _ensure_graph(kds_id)
+    if graph is None:
+        return _graph_fail(40402, "knowledge graph is not enabled or initialised")
+    nodes = list(graph.get("nodes", []))
+    if body.node_ids:
+        wanted = set(body.node_ids)
+        nodes = [node for node in nodes if _graph_public_id(node) in wanted]
+    if body.name:
+        nodes = [node for node in nodes if body.name.casefold() in node.get("name", "").casefold()]
+    if body.node_type:
+        nodes = [node for node in nodes if node.get("node_type") == body.node_type]
+    page = nodes[body.limit_begin:body.limit_begin + body.limit_count]
+    return JSONResponse(content={
+        "nodes": [_graph_node_payload(node) for node in page],
+        "total_count": len(nodes),
+    })
+
+
+@app.post(_KG_PATH + "/EntityNodes")
+def graph_search_nodes(
+    tenant_id: str,
+    kds_id: str,
+    body: GraphSearchBody,
+    authorization: Optional[str] = Header(default=None),
+) -> JSONResponse:
+    """Name similarity search; the real service embeds the name and queries vectors."""
+    _check_auth(authorization)
+    graph = _ensure_graph(kds_id)
+    if graph is None:
+        return _graph_fail(40402, "knowledge graph is not enabled or initialised")
+    query = body.node_name.strip().lower()
+    matches: List[tuple[float, Dict[str, Any]]] = []
+    for node in graph.get("nodes", []):
+        if node.get("node_type") != "entity":
+            continue
+        name = str(node.get("name") or "").lower()
+        term = str(node.get("term") or "").lower()
+        candidates = {name, term}
+        score = 0.0
+        for candidate in candidates:
+            if not candidate:
+                continue
+            if candidate == query:
+                score = max(score, 1.0)
+            elif query in candidate:
+                score = max(score, 0.85 if candidate.startswith(query) else 0.7)
+            elif candidate in query:
+                score = max(score, 0.6)
+        if score > 0:
+            matches.append((score, node))
+    matches.sort(key=lambda item: item[0], reverse=True)
+    return JSONResponse(content={
+        "nodes": [
+            {**_graph_node_payload(node), "score": round(score, 2)}
+            for score, node in matches[:body.topk]
+        ],
     })
 
 
@@ -6714,10 +6804,10 @@ def create_ontology_metadata(
     field_type = str(body.get("fieldType") or "")
     if not field_name:
         raise HTTPException(status_code=400, detail="fieldName is required")
-    if len(field_name) > 63 or len(field_name.encode("utf-8")) > 64:
+    if len(field_name.encode("utf-8")) > 64:
         raise HTTPException(
             status_code=400,
-            detail="fieldName must not exceed 63 characters or 64 UTF-8 bytes",
+            detail="fieldName must not exceed 64 UTF-8 bytes",
         )
     if field_type not in ("string", "number", "date"):
         raise HTTPException(status_code=422, detail="fieldType must be string, number or date")
@@ -6841,10 +6931,10 @@ def rename_ontology_metadata_by_id(
     new_name = str(body.get("fieldName") or "").strip()
     if not new_name:
         raise HTTPException(status_code=400, detail="fieldName is required")
-    if len(new_name) > 63 or len(new_name.encode("utf-8")) > 64:
+    if len(new_name.encode("utf-8")) > 64:
         raise HTTPException(
             status_code=400,
-            detail="fieldName must not exceed 63 characters or 64 UTF-8 bytes",
+            detail="fieldName must not exceed 64 UTF-8 bytes",
         )
     fields = _ONTOLOGY_METADATA.get(domain_id, [])
     current = _mock_metadata_field(domain_id, metadata_id)
@@ -6894,10 +6984,10 @@ def rename_ontology_metadata(
     new_name = str(body.get("newFieldName") or "").strip()
     if not field_name or not new_name:
         raise HTTPException(status_code=400, detail="fieldName and newFieldName are required")
-    if len(new_name) > 63 or len(new_name.encode("utf-8")) > 64:
+    if len(new_name.encode("utf-8")) > 64:
         raise HTTPException(
             status_code=400,
-            detail="newFieldName must not exceed 63 characters or 64 UTF-8 bytes",
+            detail="newFieldName must not exceed 64 UTF-8 bytes",
         )
     fields = _ONTOLOGY_METADATA.get(domain_id, [])
     if any(item["fieldName"] == new_name for item in fields):
@@ -6952,7 +7042,7 @@ _TASK_STORE: List[Dict[str, Any]] = [
         "status": "completed",
         "progress": 100,
         "description": "",
-        "error_message": "",
+        "error_message": None,
         "start_time": 1794901958,
         "end_time": 1794901958,
     },
@@ -6962,9 +7052,30 @@ _TASK_STORE: List[Dict[str, Any]] = [
         "status": "failed",
         "progress": 50,
         "description": "",
-        "error_message": "mock tag clear failure",
+        "error_message": {
+            "code": 1770,
+            "message": "清除切片本体标签失败，请稍后重试。",
+            "detail": {"task_type": "ontology_tag_clear"},
+        },
         "start_time": 1794902000,
         "end_time": 1794902300,
+    },
+    {
+        "id": "3",
+        "task_type": "ontology_import",
+        "status": "partial_success",
+        "progress": 100,
+        "description": "",
+        "error_message": {
+            "code": 1770,
+            "message": "共 300 项，51 项导入失败。",
+            "detail": {
+                "first_error": "覆盖更新实体 'EF051' 失败",
+                "error_code": 1768,
+            },
+        },
+        "start_time": 1794902400,
+        "end_time": 1794902500,
     },
 ]
 
@@ -7327,7 +7438,7 @@ def import_ontology(
         return {
             "execution_mode": "async",
             "task_id": 12345,
-            "task_type": "ontology_batch_import",
+            "task_type": "ontology_import",
             "status": "pending",
             "progress": 0,
             "result": None,

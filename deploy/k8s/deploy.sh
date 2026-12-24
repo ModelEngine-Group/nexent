@@ -69,6 +69,8 @@ EXISTING_CLAIM_PREFIX=""
 RUNTIME_REPLICAS="1"
 SAVED_RUNTIME_CHART_REPLICAS=""
 DIRECT_UPGRADE="false"
+# Confirmation applies only to this invocation and must not follow saved options to another cluster.
+SANDBOX_POLICY_ARGS=()
 K8S_WAIT_TIMEOUT_SECONDS="${NEXENT_K8S_WAIT_TIMEOUT_SECONDS:-600}"
 
 # Parse command line arguments. The optional "apply" command is kept as a deploy alias.
@@ -162,6 +164,10 @@ while [[ $# -gt 0 ]]; do
       RUNTIME_REPLICAS="$2"
       K8S_RUNTIME_REPLICAS_EXPLICIT="true"
       shift 2
+      ;;
+    --sandbox-network-policy-verified)
+      SANDBOX_POLICY_ARGS=(--set global.sandboxNetworkPolicyVerified=true)
+      shift
       ;;
     --direct-upgrade)
       DIRECT_UPGRADE="true"
@@ -355,6 +361,11 @@ read_runtime_chart_replicas() (
     mkdir "$reader_chart/templates" || return 1
     printf 'apiVersion: v2\nname: nexent-runtime-values\nversion: 0.1.0\n' > "$reader_chart/Chart.yaml" || return 1
     cat > "$reader_chart/templates/replicas.yaml" <<'EOF' || return 1
+{{- if and (eq .Values.global.sandboxProvider "kubernetes") (ne .Values.global.sandboxMode "disabled") -}}
+{{- if or (not (kindIs "bool" .Values.global.sandboxNetworkPolicyVerified)) (not .Values.global.sandboxNetworkPolicyVerified) -}}
+{{- fail "Verify NetworkPolicy enforcement on this cluster (including restricted UDP/TCP DNS denial) before passing --sandbox-network-policy-verified" -}}
+{{- end -}}
+{{- end -}}
 {{- $runtime := get .Values "nexent-runtime" -}}
 {{- if not (hasKey .Values "nexent-runtime") }}
 replicaCount: unset
@@ -368,7 +379,8 @@ replicaCount: {{ ternary $count "invalid" (and (regexMatch "^[1-9][0-9]{0,9}$" $
 {{- end }}
 EOF
     local rendered
-    rendered=$(helm template nexent-runtime-values "$reader_chart" -f "$APPLICATION_CHART_DIR/values.yaml") || return 1
+    rendered=$(helm template nexent-runtime-values "$reader_chart" -f "$APPLICATION_CHART_DIR/values.yaml" \
+        --set-string "global.sandboxMode=${DEPLOYMENT_SANDBOX_MODE:-lightweight}" "${SANDBOX_POLICY_ARGS[@]}") || return 1
     sed -n 's/^replicaCount: //p' <<< "$rendered"
 )
 
@@ -522,8 +534,6 @@ render_k8s_runtime_config_values() {
     # These inputs also supply defaults for runtime state and worker concurrency.
     echo "    redis:"
     printf '      url: %s\n' "$(yaml_quote "$(env_or_default REDIS_URL "redis://nexent-redis:6379/0")")"
-    echo "    dataProcess:"
-    printf '      partProcessorCount: %s\n' "$(yaml_quote "$(env_or_default DP_PART_PROCESSOR_COUNT "3")")"
     echo "nexent-web:"
     echo "  config:"
     printf '    authCookieSecure: %s\n' "$(yaml_quote "${NEXENT_AUTH_COOKIE_SECURE:-true}")"
@@ -739,6 +749,7 @@ helm_application_chart() {
         -f "$GENERATED_RUNTIME_VALUES" \
         -f "$GENERATED_PERSISTENCE_VALUES" \
         -f "$GENERATED_SECRETS_VALUES" \
+        "${SANDBOX_POLICY_ARGS[@]}" \
         --set global.businessPaused="$paused" \
         --set-string global.bootstrapRunId="$bootstrap_run_id" \
         --set nexent-runtime.replicaCount="$RUNTIME_REPLICAS" \
@@ -918,7 +929,7 @@ run_system_agent_bootstrap() {
     require_runtime_deploy_lock || return 1
     sync_official_skills_to_workspace "$pod" || { bootstrap_job_failed "$job"; return 1; }
     require_runtime_deploy_lock || return 1
-    deployment_run_visible kubectl exec -n "$NAMESPACE" "$pod" -c nexent-config -- \
+    deployment_run_visible kubectl exec -n "$NAMESPACE" "$pod" -c nexent-management -- \
         sh -c ': > /tmp/nexent-bootstrap-start' || { bootstrap_job_failed "$job"; return 1; }
     elapsed=0
     while true; do
@@ -1039,6 +1050,16 @@ deploy_application_release() {
 }
 
 helm_upgrade_infrastructure_release() {
+    local deployment=nexent-elasticsearch state owner owner_namespace strategy uid patch
+    state=$(kubectl get deployment "$deployment" -n "$NAMESPACE" --ignore-not-found -o \
+        'jsonpath={.metadata.annotations.meta\.helm\.sh/release-name}:{.metadata.annotations.meta\.helm\.sh/release-namespace}:{.spec.strategy.type}:{.metadata.uid}') || return 1
+    IFS=: read -r owner owner_namespace strategy uid <<< "$state"
+    if [[ "$owner" == "$INFRASTRUCTURE_RELEASE_NAME" && "$owner_namespace" == "$NAMESPACE" && "$strategy" == RollingUpdate ]]; then
+        # Server-side apply can retain API-defaulted rollingUpdate fields, which are invalid for Recreate.
+        patch=$(printf '{"metadata":{"uid":"%s"},"spec":{"strategy":{"type":"Recreate","rollingUpdate":null}}}' "$uid")
+        deployment_run_visible kubectl patch deployment "$deployment" -n "$NAMESPACE" \
+            --type=merge --field-manager=helm -p "$patch" || return 1
+    fi
     deployment_run_visible helm upgrade --install "$INFRASTRUCTURE_RELEASE_NAME" "$INFRASTRUCTURE_CHART_DIR" \
         --namespace "$NAMESPACE" \
         -f "$INFRASTRUCTURE_GENERATED_VALUES" \
@@ -1114,8 +1135,8 @@ publish_shared_workbench() {
 
     # A Ready config pod has completed SQL migrations; use its release environment.
     echo "Initializing and publishing shared Workbench..."
-    if ! kubectl exec -n "$NAMESPACE" "$config_pod" -c nexent-config -- sh -c \
-        'cd /opt/backend && python -m management.services.agent.system_initialize && python -m management.services.agent.system_release'; then
+    if ! kubectl exec -n "$NAMESPACE" "$config_pod" -c nexent-management -- sh -c \
+        'cd /opt/backend && python -m management.services.agent.system.initialize && python -m management.services.agent.system.release'; then
         echo "Error: shared Workbench initialization or publication failed." >&2
         return 1
     fi
@@ -1285,9 +1306,6 @@ wait_for_nexent_ready() {
 
     if deployment_csv_contains "$DEPLOYMENT_COMPONENTS" "application"; then
         deployments="nexent-config nexent-runtime nexent-mcp nexent-gateway nexent-web nexent-ops"
-    fi
-    if deployment_csv_contains "$DEPLOYMENT_COMPONENTS" "data-process"; then
-        deployments="$deployments nexent-data-process"
     fi
     if deployment_csv_contains "$DEPLOYMENT_COMPONENTS" "terminal"; then
         deployments="$deployments nexent-openssh"
@@ -1838,6 +1856,7 @@ print_usage() {
         echo "  --deployment-version VER   兼容旧部署版本：speed 或 full"
         echo "  --persistence-mode MODE    dynamic（默认）、local 或 existing"
         echo "  --runtime-replicas COUNT   设置 Runtime 固定副本数"
+        echo "  --sandbox-network-policy-verified  仅在目标集群通过网络隔离验证后使用，本次部署有效"
         echo "  --direct-upgrade           直接更新现有应用，跳过全局缩零和系统初始化 Job"
         echo "  --storage-class NAME       用于 PV/PVC 绑定的 StorageClass（别名：--storageclass、--storage-class-name、--sc）"
         echo "  --local-path PATH          本地 PV 基础路径"
@@ -1874,6 +1893,7 @@ print_usage() {
     echo "  --deployment-version VER   Legacy deployment version: speed or full"
     echo "  --persistence-mode MODE    dynamic (default), local, or existing"
     echo "  --runtime-replicas COUNT   Set the fixed Runtime replica count"
+    echo "  --sandbox-network-policy-verified  Confirm isolation probes passed on this cluster for this deployment"
     echo "  --direct-upgrade           Upgrade an existing application without scaling to zero or running bootstrap"
     echo "  --storage-class NAME       StorageClass for PV/PVC binding (aliases: --storageclass, --storage-class-name, --sc)"
     echo "  --local-path PATH          Base path for local PVs"

@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import logging
 from copy import deepcopy
 from typing import Any, Dict, Iterable, List, Optional
 
@@ -14,34 +15,35 @@ from nexent.core.ext_components.aidp.retrieval_config import (
     prepare_config,
 )
 
-from management.services.agent.preparation.tools import _get_agent_tool_overrides
-from management.services.agent.resource_resolver import _resolve_runtime_tool_records
-from contracts.errors.exceptions import ValidationError
-from contracts.knowledge import ConversationKnowledgeScopeRequest, ResolvedKnowledgeScope
-from contracts.tool import ToolParamsRequest
-from management.db.agent.repository import query_sub_agent_relations, resolve_sub_agent_version_no, search_agent_info_by_agent_id
-from management.db.agent.version import query_current_version_no
+from tools.snapshot.portable import _get_agent_tool_overrides
+from management.services.agent.preparation.config_clone import clone_runtime_config
+from management.services.agent.preparation.resource_resolver import _resolve_runtime_tool_records, load_versioned_tool_reader
+from contracts.errors.exceptions import AgentNotFoundError, ValidationError
+from contracts.knowledge.scope import ConversationKnowledgeScopeRequest, ResolvedKnowledgeScope
+from agentos.settings import ToolParamsRequest
+from management.db.agent.repository import query_sub_agent_relations, resolve_sub_agent_version_no
+from management.db.agent.knowledge import query_knowledge_source_relations
+from management.db.agent.version import batch_query_current_version_nos
+from infrastructure.rdb.agent_snapshot_records import search_agent_info_by_agent_id
+from infrastructure.rdb.agent_snapshot_records import query_current_version_no
 from management.db.knowledge_base.repository import get_knowledge_info_by_ids_and_tenant, get_knowledge_info_by_tenant_id, get_knowledge_name_map_by_index_names
 from management.services.knowledge_base.service import ElasticSearchService
 
 
-from infrastructure import agent_knowledge_scope as runtime_scope
-from infrastructure.agent_knowledge_scope import (
-    AIDP_MAX_SELECT as AIDP_MAX_SELECT,
-    AIDP_RANGE_PARAM as AIDP_RANGE_PARAM,
-    AIDP_TOOL_CLASS as AIDP_TOOL_CLASS,
-    LOCAL_MAX_SELECT as LOCAL_MAX_SELECT,
-    LOCAL_RANGE_PARAM as LOCAL_RANGE_PARAM,
-    LOCAL_TOOL_CLASS as LOCAL_TOOL_CLASS,
-    STATIC_SCOPE_PATTERN as STATIC_SCOPE_PATTERN,
-    _merge_tool_params as _merge_tool_params,
-    _parse_list as _parse_list,
-    _resolve_aidp_override as _resolve_aidp_override,
-    _tool_default as _tool_default,
-    build_runtime_knowledge_policy as build_runtime_knowledge_policy,
-    build_runtime_knowledge_resources as build_runtime_knowledge_resources,
+from permission.authorization import knowledge_scope as runtime_scope
+from permission.authorization.knowledge_scope import (
+    AIDP_MAX_SELECT,
+    AIDP_RANGE_PARAM,
+    AIDP_TOOL_CLASS,
+    LOCAL_MAX_SELECT,
+    LOCAL_RANGE_PARAM,
+    LOCAL_TOOL_CLASS,
+    STATIC_SCOPE_PATTERN,
+    _tool_default,
     resolve_aidp_access_snapshot as _resolve_aidp_access_snapshot,
 )
+
+logger = logging.getLogger(__name__)
 
 
 def resolve_root_version(
@@ -160,6 +162,60 @@ def _tool_scalar_default(tool: Dict[str, Any], param_name: str) -> Any:
 def get_agent_knowledge_sources(agent_id: int, tenant_id: str, version_no: int) -> Dict[str, bool]:
     """Project configured retrieval tools without resolving knowledge catalogs or access."""
     return _knowledge_sources(_walk_agent_tree(agent_id, tenant_id, version_no))
+
+
+def get_published_knowledge_sources(versions: dict[int, int], tenant_id: str) -> dict[int, dict[str, bool]]:
+    """Project source flags for already-selected published snapshots in one batch."""
+    if not versions:
+        return {}
+
+    roots = set(versions.items())
+    frontier = roots
+    graph = {}
+    current_versions = {}
+    while frontier:
+        relations = query_knowledge_source_relations(frontier, tenant_id, roots)
+        unpinned = {
+            child_id for children in relations.values() for child_id, pin in (children or [])
+            if pin is None and child_id not in current_versions
+        }
+        if unpinned:
+            published = batch_query_current_version_nos(list(unpinned), tenant_id)
+            current_versions.update({child_id: published.get(child_id) or 0 for child_id in unpinned})
+        graph.update({
+            key: (
+                [(child_id, current_versions[child_id] if pin is None else pin) for child_id, pin in children]
+                if children is not None else None
+            )
+            for key, children in relations.items()
+        })
+        frontier = {child for key in frontier for child in (graph[key] or [])} - graph.keys()
+
+    read_tools = load_versioned_tool_reader({key for key, children in graph.items() if children is not None}, tenant_id)
+    result = {}
+    for agent_id, version_no in versions.items():
+        pending = [(agent_id, version_no)]
+        seen = set()
+        tree = []
+        try:
+            while pending:
+                key = pending.pop()
+                if key in seen:
+                    continue
+                seen.add(key)
+                children = graph[key]
+                if children is None:
+                    raise AgentNotFoundError("agent not found")
+                tree.append({"tools": read_tools(key)})
+                pending.extend(reversed(children))
+        except ValidationError as exc:
+            logger.warning(
+                "Skipping knowledge source projection for published Agent %s version %s: %s",
+                agent_id, version_no, exc,
+            )
+            tree = []
+        result[agent_id] = _knowledge_sources(tree)
+    return result
 
 
 def get_agent_knowledge_capabilities(
@@ -311,6 +367,62 @@ def resolve_executable_knowledge_scope(
             version_no=None, is_debug=False, runtime_agent_tree=agent_tree,
         )
 
-    return runtime_scope.resolve_executable_knowledge_scope(
-        root, scope, tenant_id=tenant_id, user_id=user_id, resolve_tree_scope=resolve_tree,
-    )
+    compiled = clone_runtime_config(root)
+    nodes: dict[str, AgentConfig] = {}
+    projection: list[dict[str, Any]] = []
+
+    def visit(agent: AgentConfig) -> None:
+        runtime_ref = agent.runtime_ref
+        if not runtime_ref or runtime_ref in nodes:
+            raise ValidationError("Executable Agent runtime references must be present and unique")
+        nodes[runtime_ref] = agent
+        projection.append({
+            "runtime_ref": runtime_ref,
+            "tools": [
+                {
+                    "class_name": tool.class_name,
+                    "name": tool.name,
+                    "params": [
+                        {"name": name, "default": clone_runtime_config(value)}
+                        for name, value in (tool.params or {}).items()
+                        if name in (LOCAL_RANGE_PARAM, AIDP_RANGE_PARAM)
+                    ],
+                }
+                for tool in agent.tools
+                if tool.class_name in (LOCAL_TOOL_CLASS, AIDP_TOOL_CLASS)
+            ],
+        })
+        for child in agent.worker_agents:
+            visit(child)
+
+    visit(compiled)
+    resolved = resolve_tree(scope, tenant_id=tenant_id, user_id=user_id, agent_tree=projection)
+    overrides = resolved.tool_params.model_dump(mode="python")["agents"]
+    for runtime_ref, agent in nodes.items():
+        tool_overrides = overrides.get(runtime_ref, {}).get("tools", {})
+        for tool in agent.tools:
+            params = tool_overrides.get(tool.name or tool.class_name)
+            if params is None:
+                continue
+            tool.params = {**(tool.params or {}), **deepcopy(params)}
+            metadata = dict(tool.metadata or {})
+            if tool.class_name == LOCAL_TOOL_CLASS:
+                allowed = list(params[LOCAL_RANGE_PARAM])
+                metadata["allowed_index_names"] = allowed
+                metadata["display_name_to_index_map"] = {
+                    name: index for name, index in metadata.get("display_name_to_index_map", {}).items()
+                    if index in allowed
+                }
+                metadata["index_name_to_display_map"] = {
+                    index: name for index, name in metadata.get("index_name_to_display_map", {}).items()
+                    if index in allowed
+                }
+            elif tool.class_name == AIDP_TOOL_CLASS:
+                allowed = list(params[AIDP_RANGE_PARAM])
+                metadata["allowed_kds_set"] = allowed
+                metadata["kds_name_to_id_map"] = {
+                    name: value for name, value in metadata.get("kds_name_to_id_map", {}).items()
+                    if value in allowed
+                }
+            tool.metadata = metadata
+    return compiled, resolved

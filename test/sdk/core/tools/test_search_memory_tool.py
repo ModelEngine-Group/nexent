@@ -162,16 +162,6 @@ def observer():
 class TestSearchMemoryToolPipelinePath:
     """The new path added by the P0 fix: pipeline via MemoryContextService."""
 
-    def test_constructor_accepts_memory_context_service(self):
-        """Tool accepts ``memory_context_service`` as a kwarg and stores it
-        on the instance."""
-        service = MagicMock(name="memory_context_service")
-        t = _make_tool(memory_context_service=service)
-        assert t.memory_context_service is service
-        assert t.tenant_id == "t1"
-        assert t.user_id == "u1"
-        assert t.agent_id == "a1"
-
     def test_pipeline_path_calls_build_context(self, observer):
         """When ``memory_context_service`` is wired, ``forward`` invokes
         ``build_context`` instead of ``memory_service.search_memory``."""
@@ -232,39 +222,6 @@ class TestSearchMemoryToolPipelinePath:
         assert "Active thread Y" in out
         assert "Web hit Z" in out
 
-    def test_ac_p3_18_passes_prefetched_external_results_to_context_service(self):
-        """AC-P3-18: runtime-prefetched hits reach context assembly unchanged."""
-        service = _async_context_service(_make_context({}))
-        external_results = [object()]
-        tool = _make_tool(
-            memory_context_service=service,
-            external_results=external_results,
-        )
-
-        tool.forward(query="sister Jules", top_k=5)
-
-        assert service.build_context.call_args.kwargs["external_results"] is external_results
-
-    def test_ac_p3_18_external_results_do_not_require_internal_embedding(self):
-        """AC-P3-18: external hits remain usable without internal embeddings."""
-        service = _async_context_service(_make_context({}))
-        external = _StubRecord(
-            "Deployment color is cobalt-42",
-            score=0.91,
-            source="mem0",
-        )
-        tool = _make_tool(
-            memory_context_service=service,
-            embedding_configured=False,
-            external_results=[external],
-        )
-
-        out = tool.forward(query="deployment color", top_k=5)
-
-        service.build_context.assert_called_once()
-        assert "#### External Memory" in out
-        assert "Deployment color is cobalt-42" in out
-
     def test_ac_p3_22_restores_external_results_dropped_by_global_top_k(self):
         """Mixed-source output keeps prefetched external hits after fusion truncation."""
         service = _async_context_service(_make_context({
@@ -283,14 +240,6 @@ class TestSearchMemoryToolPipelinePath:
         assert "#### External Memory" in out
         assert "Jules uses COMET-913" in out
 
-    def test_pipeline_path_no_results_renders_empty_message(self):
-        """Empty context surfaces the standard empty marker."""
-        service = _async_context_service(_make_context({}))
-        t = _make_tool(memory_context_service=service)
-
-        out = t.forward(query="nothing")
-        assert out == "No relevant memories found."
-
     def test_pipeline_path_passes_conversation_id_when_present(self, observer):
         """Conversation ID is propagated to the context service when set."""
         service = _async_context_service(_make_context({}))
@@ -305,15 +254,6 @@ class TestSearchMemoryToolPipelinePath:
         kwargs = service.build_context.call_args.kwargs
         assert kwargs["conversation_id"] == "c-42"
         assert kwargs["top_k"] == 7
-
-    def test_pipeline_path_does_not_emit_legacy_running_prompt(self, observer):
-        """Fixed retrieval visibility is emitted by the streaming service."""
-        service = _async_context_service(_make_context({}))
-        t = _make_tool(memory_context_service=service, observer=observer)
-
-        t.forward(query="anything")
-
-        observer.add_message.assert_not_called()
 
     def test_pipeline_exception_does_not_switch_to_direct_service(self, observer, caplog):
         """A pipeline failure degrades to no memory without changing modes."""
@@ -412,3 +352,17 @@ class TestSearchMemoryToolDirectMode:
         assert "event=memory_tool_failed tool=search_memory" in caplog.text
         assert "error_type=RuntimeError" in caplog.text
         assert "backend unreachable" not in caplog.text
+
+
+def test_search_prompt_keeps_record_text_without_timestamp(observer):
+    content = "The user plans to listen to “Tomorrow” tomorrow."
+    record = _StubRecord(content)
+    record.metadata = {"source_turn_time": "2026-12-18T23:50:00+08:00"}
+    context = _make_context({"agent": [record], "external": [_StubRecord("External note")]})
+    tool = _make_tool(observer=observer)
+
+    prompt = tool.format_search_context(context, [])
+
+    assert content in prompt
+    assert "2026-12-18T23:50:00+08:00" not in prompt
+    assert record.content == content

@@ -17,7 +17,6 @@ import {
   Bell,
   Activity,
   BookOpen,
-  Blocks,
   Bot,
   Boxes,
   Building2,
@@ -28,6 +27,7 @@ import {
   Globe,
   Home,
   LineChart,
+  MessagesSquare,
   Pin,
   PinOff,
   FolderCog,
@@ -35,7 +35,7 @@ import {
   Zap,
 } from "lucide-react";
 
-import { hasRole, isOperationsOnly } from "@/lib/roles";
+import { isOperationsOnly, isOperationsOrSuperAdmin } from "@/lib/roles";
 import { AvatarDropdown } from "@/components/auth/avatarDropdown";
 import { useAuthorizationContext } from "@/components/providers/AuthorizationProvider";
 import { useAuthenticationContext } from "@/components/providers/AuthenticationProvider";
@@ -90,7 +90,7 @@ const ROUTE_CONFIG: RouteConfig[] = [
   },
   {
     path: "/newchat",
-    Icon: Blocks,
+    Icon: MessagesSquare,
     labelKey: "sidebar.startChat",
     order: 1.5,
     parentKey: null,
@@ -355,7 +355,7 @@ export function SideNavigation({
     return ROUTE_CONFIG.filter(
       (route) =>
         !route.isSection &&
-        (route.path !== "/observability" || hasRole(user, "OPS", "SU")) &&
+        (route.path !== "/observability" || isOperationsOrSuperAdmin(user)) &&
         !(route.path === "/" && hideHomePage) &&
         isRouteAccessible(
           route,

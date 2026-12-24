@@ -31,7 +31,7 @@ def test_helm_gateway_uses_existing_database_config_and_secret(tmp_path, standal
         chart = CHART.parent
     def render(password):
         values = tmp_path / "values.yaml"
-        values.write_text(yaml.safe_dump({"global": {"namespace": "nexent"}, "nexent-common": {
+        values.write_text(yaml.safe_dump({"global": {"namespace": "nexent", "sandboxNetworkPolicyVerified": True}, "nexent-common": {
             "config": {"postgres": dict(host="existing-db", port="5544", db="existing", user="existing-user")},
             "secrets": dict(jwtSecret="fixture-jwt", postgresPassword=password)}}), encoding="utf-8")
         result = subprocess.run(["helm", "template", "fixture", str(chart), "-f", str(values)], capture_output=True, text=True, check=True)
@@ -116,7 +116,7 @@ def test_k8s_runtime_renderer_passes_existing_postgres_values(tmp_path):
     assert result.returncode == 0, result.stderr
     config = yaml.safe_load(output.read_text(encoding="utf-8"))["nexent-common"]["config"]
     assert config["postgres"] == dict(host="existing-db", port="5544", db="existing", user="existing-user")
-    assert set(config) == {"timezone", "postgres", "redis", "dataProcess"}
+    assert set(config) == {"timezone", "postgres", "redis"}
 
 
 @pytest.mark.parametrize(("file_key", "chart_key", "expected"), [
@@ -132,7 +132,7 @@ def test_helm_gateway_and_downstream_share_signing_key(tmp_path, file_key, chart
     if file_key:
         common["envFiles"] = {"rootData": {key: base64.b64encode(file_key.encode()).decode()}}
     values = tmp_path / "values.yaml"
-    values.write_text(yaml.safe_dump({"nexent-common": common}), encoding="utf-8")
+    values.write_text(yaml.safe_dump({"global": {"sandboxNetworkPolicyVerified": True}, "nexent-common": common}), encoding="utf-8")
     result = subprocess.run(
         ["helm", "template", "fixture", str(CHART.parent), "-f", str(values)],
         capture_output=True, text=True, check=True,

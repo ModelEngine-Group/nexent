@@ -7,7 +7,7 @@ from copy import deepcopy
 import pytest
 from contracts.errors.exceptions import ModelOutletValidationError
 from nexent.core.model_service.profiles.parameter_schema import ParameterValidationError
-from management.services.agent.model_parameters import merge_agent_model_parameters
+from management.services.agent.preparation.model_parameters import merge_agent_model_parameters
 from management.services.conversation.model_preferences import merge_model_preferences
 from management.services.model.profiles import build_outlet_draft
 from test.backend.services.test_model_profile_service import draft_request
@@ -51,7 +51,7 @@ def test_invalid_agent_configuration_is_rejected(profile, entry):
 
 
 def test_session_reenables_thinking_with_the_inherited_outlet_budget(profile):
-    from management.services.agent.model_parameters import merge_runtime_model_parameters
+    from management.services.agent.preparation.model_parameters import merge_runtime_model_parameters
 
     result = merge_runtime_model_parameters(profile, {"extra_params": {"enable_thinking": False}},
                                             {"enable_thinking": True})
@@ -62,7 +62,7 @@ def test_session_reenables_thinking_with_the_inherited_outlet_budget(profile):
 
 def test_parent_and_child_keep_their_own_override_when_sharing_one_outlet(profile):
     from types import SimpleNamespace
-    from management.services.agent.model_parameters import bind_agent_model_profiles
+    from tools.snapshot.generation import bind_agent_model_profiles
 
     data = profile.model_dump()
     data["outlet_id"] = 42
@@ -83,7 +83,7 @@ def test_parent_and_child_keep_their_own_override_when_sharing_one_outlet(profil
 
 def test_old_outlet_session_sampling_uses_registered_rules_without_recomposing(profile, monkeypatch):
     """UI-SESSION-15: only missing protocol declarations are added, never persisted."""
-    from management.services.agent.model_parameters import merge_runtime_model_parameters
+    from management.services.agent.preparation.model_parameters import merge_runtime_model_parameters
     from management.services.model import profiles as model_profile_service
     data = profile.model_dump(mode="json")
     data["parameter_rules"] = [rule for rule in data["parameter_rules"] if rule["key"] not in {"temperature", "top_p"}]
@@ -104,7 +104,7 @@ def test_old_outlet_session_sampling_uses_registered_rules_without_recomposing(p
 def test_old_protocol_v1_visibility_is_normalized_without_relaxing_model_rules(profile):
     """UI-SESSION-15: preserve non-protocol visibility and fixed restrictions."""
     from nexent.core.model_service.profiles.protocol_parameters import ensure_outlet_sampling_rules
-    from management.services.agent.model_parameters import merge_runtime_model_parameters
+    from management.services.agent.preparation.model_parameters import merge_runtime_model_parameters
     data = profile.model_dump(mode="json")
     rule = next(item for item in data["parameter_rules"] if item["key"] == "temperature")
     rule.update(source={"ref": "openai_chat_protocol_parameters_v1", "version": 1}, visible=False, allowed_scopes=["outlet"])
@@ -152,7 +152,8 @@ def test_read_historical_entry_is_immutable_and_current_shape_is_unambiguous():
 
 def test_persisted_thinking_omission_is_repaired_for_budget_only_outlets(profile):
     from types import SimpleNamespace
-    from management.services.agent.model_parameters import bind_agent_model_profiles, merge_runtime_model_parameters
+    from tools.snapshot.generation import bind_agent_model_profiles
+    from management.services.agent.preparation.model_parameters import merge_runtime_model_parameters
 
     data = profile.model_dump(mode="json")
     data["parameter_rules"] = [rule for rule in data["parameter_rules"] if rule["key"] != "enable_thinking"]
@@ -180,7 +181,7 @@ def test_persisted_thinking_omission_is_repaired_for_budget_only_outlets(profile
 @pytest.mark.parametrize("values", [{"not_declared": 1}, {"temperature": "bad"},
     {"enable_thinking": False, "reasoning_budget_tokens": 32}])
 def test_current_agent_invalid_values_are_not_hidden_by_session_overrides(profile, values):
-    from management.services.agent.model_parameters import merge_runtime_model_parameters
+    from management.services.agent.preparation.model_parameters import merge_runtime_model_parameters
     with pytest.raises(ParameterValidationError):
         merge_runtime_model_parameters(profile, {"parameter_values": values}, {"temperature": 0.1})
 
@@ -280,7 +281,7 @@ def test_agent_read_projection_keeps_raw_entry_when_refetch_misses(monkeypatch, 
 
 @pytest.mark.parametrize("window", [0, True, 1, 64000])
 def test_scb03_historical_agent_length_values_inherit_outlet(profile, window):
-    from management.services.agent.model_parameters import merge_runtime_model_parameters
+    from management.services.agent.preparation.model_parameters import merge_runtime_model_parameters
     entry={"context_window_tokens":window,"parameter_values":{"temperature":0,"max_output_tokens":999999},"custom_overrides":{"max_tokens":1}}
     result=merge_runtime_model_parameters(profile,entry,{"max_output_tokens":3})
     assert result.parameter_values["max_output_tokens"] == 2048
@@ -291,7 +292,7 @@ def test_scb03_historical_agent_length_values_inherit_outlet(profile, window):
 
 @pytest.mark.parametrize("canonical", [False, True])
 def test_session_off_drops_only_inherited_agent_budget(profile, canonical):
-    from management.services.agent.model_parameters import merge_runtime_model_parameters
+    from management.services.agent.preparation.model_parameters import merge_runtime_model_parameters
     agent_values = {"enable_thinking": True, "reasoning_budget_tokens": 64}
     entry = {"parameter_values": agent_values} if canonical else agent_values
     before, agent_before = deepcopy(profile.model_dump()), deepcopy(entry)
@@ -307,8 +308,8 @@ def test_session_off_drops_only_inherited_agent_budget(profile, canonical):
 
 def test_preflight_applies_agent_thinking_before_session_budget(profile, monkeypatch):
     from types import SimpleNamespace
-    from management.db.model import outlets, repository
-    from management.services.model import run_controls
+    from infrastructure.rdb import outlets, model_records as repository
+    from management.services.model.run import controls as run_controls
     disabled = merge_model_preferences(profile, {"enable_thinking": False})
     monkeypatch.setattr(outlets, "get_resolved_model_record", lambda *args, **kwargs: disabled)
     monkeypatch.setattr(repository, "get_model_by_model_id", lambda *args, **kwargs:

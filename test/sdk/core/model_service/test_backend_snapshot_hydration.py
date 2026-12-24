@@ -1,12 +1,6 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
-"""Actual backend bridge restores one saved row without catalog recomposition."""
-
-import importlib.util
-import sys
-from pathlib import Path
-from types import ModuleType
-from unittest.mock import MagicMock
+"""The SDK restores one saved row without catalog recomposition."""
 
 import pytest
 from nexent.core.concurrency.cancellation import RunCancellationScope
@@ -19,22 +13,9 @@ from nexent.core.model_service.registry import model_service_references
 
 
 @pytest.fixture
-def bridge(monkeypatch):
-    collaborators = {
-        "management.db.model.repository": {"get_model_by_model_id": MagicMock()},
-        "management.services.configuration.tenant.settings": {"get_model_name_from_config": lambda cfg: cfg.get("model_name"),
-                               "tenant_config_manager": MagicMock()},
-        "consts.const": {"MODEL_CONFIG_MAPPING": {"llm": "llm"}},
-    }
-    for name, values in collaborators.items():
-        module = ModuleType(name)
-        module.__dict__.update(values)
-        monkeypatch.setitem(sys.modules, name, module)
-    path = Path(__file__).resolve().parents[4] / "backend/management/services/model/adapter.py"
-    spec = importlib.util.spec_from_file_location("_snapshot_hydration_bridge", path)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
+def bridge():
+    from nexent.core.model_service.adapters import factory
+    return factory
 
 
 @pytest.fixture
@@ -109,10 +90,6 @@ def test_invalid_business_override_is_not_silently_corrected(bridge, saved_row):
     with pytest.raises(ParameterValidationError):
         bridge._config_to_context(row, "llm", "llm", profile.identity.tenant_id, temperature=999)
     assert row["temperature"] == 0.7
-
-
-def test_legacy_row_is_only_a_temporary_draft_path(bridge):
-    assert bridge.restore_model_snapshot({"model_name": "legacy"}, "tenant") is None
 
 
 def test_persisted_unmigrated_llm_requires_migration_but_vlm_stays_legacy(bridge):

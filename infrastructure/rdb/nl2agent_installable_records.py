@@ -4,9 +4,9 @@
 from contextlib import nullcontext
 
 from contracts.constants.constants import CAN_EDIT_ALL_USER_ROLES
-from contracts.roles import has_any_role
+from contracts.access.roles import has_any_role
 
-from infrastructure.mcp_visibility import filter_visible_mcp_records
+from permission.authorization.mcp_visibility import filter_visible_mcp_records
 from sqlalchemy import and_, func, or_, select
 
 from infrastructure.rdb.account_access import (
@@ -17,7 +17,7 @@ from infrastructure.rdb.client import get_db_session
 from infrastructure.rdb.mcp_execution_records import McpMarketRecord, McpRecord
 from infrastructure.rdb.nl2agent_drafts import _owned_editable_draft
 from infrastructure.rdb.skill_execution_records import SkillInfo, SkillRepository
-from infrastructure.resource_denylist import load_tool_denylist
+from permission.authorization.tool_access import load_tool_denylist
 
 
 def mcp_market_visibility(user_id: str, group_ids: list[int]):
@@ -32,7 +32,9 @@ def mcp_market_visibility(user_id: str, group_ids: list[int]):
 def _official_skills(session, tenant_id, archive_names):
     if not archive_names:
         return []
-    rows = session.execute(select(SkillInfo.skill_name, SkillInfo.tenant_id, SkillInfo.skill_description).where(
+    rows = session.execute(select(
+        SkillInfo.skill_name, SkillInfo.tenant_id, SkillInfo.skill_description,
+    ).where(
         SkillInfo.skill_name.in_(archive_names), SkillInfo.delete_flag != "Y",
         or_(SkillInfo.tenant_id == tenant_id, SkillInfo.tenant_id.is_(None)),
     ))

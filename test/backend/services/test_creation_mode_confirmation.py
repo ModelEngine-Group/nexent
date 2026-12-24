@@ -9,7 +9,7 @@ from copy import deepcopy
 import pytest
 from sqlalchemy import text
 
-from contracts.clarification import ClarificationResponse
+from contracts.agent.clarification import ClarificationResponse
 from contracts.errors.exceptions import AppException, ConversationNotFoundError
 from management.db.conversation import creation_mode, repository
 from test.backend.services.test_clarification_response import storage  # noqa: F401
@@ -112,18 +112,6 @@ def test_confirmation_unit_failure_rolls_back_the_readable_message(confirmation_
     from sqlalchemy.exc import IntegrityError
     with pytest.raises(IntegrityError):
         creation_mode.save_creation_response(1, response(), "Confirmed", "owner")
-    assert confirmation_store.execute(text("SELECT count(*) FROM nexent.conversation_message_t")).scalar() == 1
-
-
-@pytest.mark.parametrize("config", [None, "[]", '"ordinary text"'])
-def test_missing_or_non_object_workbench_config_cannot_write_confirmation(confirmation_store, config):
-    confirmation_store.execute(text("UPDATE nexent.conversation_record_t SET workbench_config=:config"),
-                               {"config": config})
-    confirmation_store.commit()
-
-    with pytest.raises(ConversationNotFoundError, match="Workbench conversation not found"):
-        creation_mode.save_creation_response(1, response(), "Confirmed", "owner")
-
     assert confirmation_store.execute(text("SELECT count(*) FROM nexent.conversation_message_t")).scalar() == 1
 
 

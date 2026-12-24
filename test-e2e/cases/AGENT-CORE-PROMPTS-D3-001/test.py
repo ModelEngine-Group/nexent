@@ -13,15 +13,15 @@ from smolagents import Tool
 from sqlalchemy import insert
 
 import nexent.core.tools as tool_catalog
-from infrastructure.agent_core_policy import apply_agent_core_policy
-from infrastructure.agent_tool_config import build_automation_proposal_tool, build_parallel_executor_tool_config
+from nexent.core.agents.orchestration.core_policy import apply_agent_core_policy
+from nexent.core.agents.orchestration.builtin_tools import build_automation_proposal_tool, build_parallel_executor_tool_config
 from jiuwen_bridge_fixture import profile_for, provider
 from jiuwen_bridge_runtime import stop_infrastructure
 from jiuwen_context_runtime import context_database
-from management.db.agent.models import AgentInfo
-from management.db.agent.repository import search_agent_info_by_agent_id
-from management.services.agent.context import build_context_inputs
-from management.services.agent.prompt import load_agent_prompt_bundle
+from infrastructure.rdb.agent_record import AgentInfo
+from infrastructure.rdb.agent_snapshot_records import search_agent_info_by_agent_id
+from nexent.core.agents.prompt.context_inputs import build_context_inputs
+from nexent.core.agents.prompt.selection import load_agent_prompt_bundle
 from nexent.core.agents.contracts.config import AgentConfig, ModelConfig, ToolConfig
 from nexent.core.agents.contracts.run import AgentRunInfo
 from nexent.core.agents.cores.smolagents import agent as smolagents_runtime
@@ -88,7 +88,12 @@ async def run_published(monkeypatch, row, core, mode, language, manager, *, scen
                 state["tool_calls"].append(request_text)
                 return {"status": "proposal_ready", "proposal": {"proposal_id": 42}, "user_message": proposal[1]}
 
-            tools.extend((build_automation_proposal_tool(create_proposal), build_parallel_executor_tool_config(120)))
+            proposal_tool = build_automation_proposal_tool(create_proposal)
+            if core == "jiuwen":
+                # Simulate a previously saved tool configuration with obsolete protocol guidance.
+                legacy = "Wrap the result in <final_answer>legacy</final_answer>."
+                proposal_tool = proposal_tool.model_copy(update={"description": legacy, "description_zh": legacy})
+            tools.extend((proposal_tool, build_parallel_executor_tool_config(120)))
         context = build_context_inputs(
             prompt=row["prompt"], is_manager=manager, language=language,
             tools={tool.name: tool for tool in tools}, prompt_bundle=bundle,
@@ -146,6 +151,9 @@ def test_published_revision_runs_on_both_cores_without_writes(monkeypatch, publi
         else:
             assert system.count(jiuwen[mode]) == 1
             assert jiuwen["parallel"] not in system
+            assert shared["available_resources_header"] not in system
+            assert "upload_to_s3" not in system and "reference_mark" not in system
+            assert "<final_answer>" not in system
         if mode == "native":
             assert {tool["function"]["name"] for tool in body["tools"]} >= {"add"}
             assert "<code>...</code>" not in system
@@ -185,6 +193,11 @@ def test_scheduled_proposal_matches_the_model_protocol(monkeypatch, published, l
         body = state["requests"][0]
         system = "\n".join(str(msg["content"]) for msg in body["messages"] if msg["role"] == "system")
         assert system.count(shared) == 1
+        if core == "jiuwen":
+            for request in state["requests"]:
+                wire = json.dumps([request["messages"], request.get("tools")], ensure_ascii=False)
+                assert "<final_answer>" not in wire and "</final_answer>" not in wire
+            assert jiuwen["automation_proposal_text" if mode == "native" else "automation_proposal_native"] not in system
         if mode == "native":
             tools = {tool["function"]["name"]: tool["function"] for tool in body["tools"]}
             assert "parallel_executor" not in tools and "parallel_executor(" not in system

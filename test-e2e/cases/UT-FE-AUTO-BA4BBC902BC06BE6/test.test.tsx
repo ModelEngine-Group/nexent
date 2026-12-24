@@ -2,7 +2,7 @@
 
 import React from "react";
 import { act, fireEvent, screen, waitFor } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   base,
   chooseFiles,
@@ -30,13 +30,16 @@ const permissionPath = "/api/aidp-mgmt/aidp-permissions/kb-a";
 const submit = () =>
   fireEvent.click(document.querySelector("footer button.ant-btn-primary")!);
 async function createReady() {
-  const view = mount(<AidpCreateKbPage />);
+  mount(<AidpCreateKbPage />);
+  await fillReady();
+}
+async function fillReady() {
+  fillBasic();
   await waitFor(() =>
     expect(
       screen.getByRole("button", { name: t("aidpKnowledge.createSubmit") }),
     ).toBeEnabled(),
   );
-  return view;
 }
 const enableGraph = () =>
   fireEvent.click(document.getElementById("is_exist_graph")!);
@@ -64,14 +67,20 @@ describe("UT-FE-AUTO-BA4BBC902BC06BE6", () => {
     const original = server.handler;
     server.handler = (request) =>
       request.method === "POST" ? pending.promise : original(request);
-    await createReady();
+    mount(<AidpCreateKbPage />);
+    const create = screen.getByRole("button", {
+      name: t("aidpKnowledge.createSubmit"),
+    });
+    expect(create).toBeDisabled();
+    fillBasic("Invalid%");
+    await screen.findByText(t("aidpKnowledge.kbNameInvalid"));
+    expect(create).toBeDisabled();
     submit();
-    await screen.findByText(t("aidpKnowledge.createKbNameRequired"));
     expect(matching(base, "POST")).toHaveLength(0);
     expect(
       screen.queryByText(t("aidpKnowledge.createIngroupPermission")),
     ).toBeNull();
-    fillBasic();
+    await fillReady();
     enableGraph();
     await waitFor(() =>
       expect(document.getElementById("graph_prompt_text")).toHaveValue(
@@ -88,7 +97,10 @@ describe("UT-FE-AUTO-BA4BBC902BC06BE6", () => {
     });
     fireEvent.change(topk, { target: { value: "1.5" } });
     fireEvent.blur(topk);
-    expect(topk).toHaveValue("2");
+    await screen.findByText(t("aidpKnowledge.validation.topK"));
+    expect(create).toBeDisabled();
+    fireEvent.change(topk, { target: { value: "2" } });
+    await waitFor(() => expect(create).toBeEnabled());
     submit();
     submit();
     await waitFor(() => expect(matching(base, "POST")).toHaveLength(1));
@@ -125,7 +137,6 @@ describe("UT-FE-AUTO-BA4BBC902BC06BE6", () => {
       server.handler = (request) =>
         request.method === "POST" ? reply(kb) : original(request);
       await createReady();
-      fillBasic();
       if (permission === "EDIT")
         await select(
           "ingroup_permission",
@@ -148,7 +159,6 @@ describe("UT-FE-AUTO-BA4BBC902BC06BE6", () => {
     server.handler = (request) =>
       request.method === "POST" ? reply(kb) : original(request);
     await createReady();
-    fillBasic();
     enableGraph();
     expandSection("graph");
     await waitFor(() =>
@@ -231,7 +241,6 @@ describe("UT-FE-AUTO-BA4BBC902BC06BE6", () => {
           })
         : original(request);
     await createReady();
-    fillBasic();
     expandSection("vector");
     await enableVlm();
     submit();
@@ -243,7 +252,7 @@ describe("UT-FE-AUTO-BA4BBC902BC06BE6", () => {
     );
     expect(matching(base, "POST")).toHaveLength(0);
   });
-  it("create business error is translated and does not navigate", async () => {
+  it("create business error preserves the message and does not navigate", async () => {
     const original = server.handler;
     server.handler = (request) =>
       request.method === "POST"
@@ -253,9 +262,8 @@ describe("UT-FE-AUTO-BA4BBC902BC06BE6", () => {
           )
         : original(request);
     await createReady();
-    fillBasic();
     submit();
-    await screen.findByText(t("errorCode.130502"));
+    await screen.findByText("upstream configuration error");
     expect(identity.push).not.toHaveBeenCalled();
     expect(matching(base, "POST")).toHaveLength(1);
   });
@@ -274,7 +282,6 @@ describe("UT-FE-AUTO-BA4BBC902BC06BE6", () => {
       if (endpoint === "models") mount(<AidpCreateKbPage />);
       else {
         await createReady();
-        fillBasic();
         enableGraph();
       }
       await screen.findByText(t("errorCode.130503"));
@@ -297,6 +304,9 @@ describe("UT-FE-AUTO-BA4BBC902BC06BE6", () => {
       />
     );
     const view = mount(modal());
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: t("common.confirm") })).toBeEnabled(),
+    );
     fireEvent.click(screen.getByRole("button", { name: t("common.confirm") }));
     await waitFor(() => expect(results).toHaveLength(1));
     expect(matching(permissionPath, "PATCH")).toHaveLength(0);
@@ -305,9 +315,13 @@ describe("UT-FE-AUTO-BA4BBC902BC06BE6", () => {
     server.handler = () =>
       reply({ metadata_status: "failed", permissions_saved: true });
     mount(modal());
-    fireEvent.change(
-      screen.getByPlaceholderText(t("aidpKnowledge.kbNamePlaceholder")),
-      { target: { value: "ChangedName" } },
+    const nameInput = screen.getByPlaceholderText(
+      t("aidpKnowledge.kbNamePlaceholder"),
+    );
+    await waitFor(() => expect(nameInput).toHaveValue(kb.kds_name));
+    fireEvent.change(nameInput, { target: { value: "ChangedName" } });
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: t("common.confirm") })).toBeEnabled(),
     );
     fireEvent.click(screen.getByRole("button", { name: t("common.confirm") }));
     await waitFor(() => expect(results).toHaveLength(2));
@@ -422,7 +436,7 @@ describe("UT-FE-AUTO-BA4BBC902BC06BE6", () => {
     [
       "business-code",
       JSON.stringify({ code: "130502", message: "raw configuration error" }),
-      "errorCode.130502",
+      "raw configuration error",
     ],
     ["raw-text", "Gateway unavailable", "Gateway unavailable"],
     [
@@ -490,24 +504,109 @@ describe("UT-FE-AUTO-BA4BBC902BC06BE6", () => {
     importFiles();
     const files = Array.from(
       { length: 51 },
-      (_, index) => new File(["x"], `file-${index}.txt`),
+      (_, index) => new File(["x".repeat(index === 50 ? 51200 : 1024)], `file-${index}.txt`),
     );
     await chooseFiles(files);
-    fireEvent.click(
-      screen.getByRole("button", { name: t("aidpKnowledge.importAction") }),
-    );
-    await waitFor(() => expect(UploadTransport.sent).toHaveLength(1));
-    expect(UploadTransport.sent[0].body.getAll("files")).toHaveLength(50);
-    await act(async () =>
-      UploadTransport.sent[0].complete({
-        summary: { total: 50, success: 50, failed: 0 },
-        success_list: files
-          .slice(0, 50)
-          .map((file) => ({ file_name: file.name })),
-        failed_list: [],
-      }),
-    );
-    await waitFor(() => expect(UploadTransport.sent).toHaveLength(2));
-    expect(UploadTransport.sent[1].body.getAll("files")).toHaveLength(1);
+    const clock = vi.spyOn(performance, "now").mockReturnValue(1000);
+    const headline = (processed: number, eta: string) =>
+      t("uploadCenter.importingHeadline", { processed, total: 51, eta });
+    try {
+      fireEvent.click(
+        screen.getByRole("button", { name: t("aidpKnowledge.importAction") }),
+      );
+      await waitFor(() => expect(UploadTransport.sent).toHaveLength(1));
+      const first = UploadTransport.sent[0];
+      expect(first.body.getAll("files")).toHaveLength(50);
+
+      // At 1 KiB per 3 seconds, 99 KiB remain to send and 100 KiB to forward.
+      clock.mockReturnValue(3000);
+      await act(async () => first.progress(800, 60000));
+      expect(
+        screen.getByText(headline(0, t("uploadCenter.etaCalculating"))),
+      ).toBeInTheDocument();
+      clock.mockReturnValue(4000);
+      await act(async () => first.progress(1200, 60000));
+      expect(
+        screen.getByText(headline(0, t("uploadCenter.etaMinutes", { minutes: 10 }))),
+      ).toBeInTheDocument();
+      clock.mockReturnValue(151000);
+      await act(async () => first.upload.onload?.());
+      expect(screen.getByText("25%")).toBeInTheDocument();
+      expect(screen.getAllByText(t("uploadCenter.processing"))).toHaveLength(50);
+      expect(
+        screen.getByText(headline(0, t("uploadCenter.etaMinutes", { minutes: 8 }))),
+      ).toBeInTheDocument();
+
+      // The server leg advances without a browser progress event.
+      clock.mockReturnValue(211000);
+      await screen.findByText(
+        headline(0, t("uploadCenter.etaMinutes", { minutes: 7 })),
+        {},
+        { timeout: 2500 },
+      );
+      expect(screen.getByText("35%")).toBeInTheDocument();
+
+      // The first 50 KiB has waited 240 s instead of 150 s. The queue
+      // includes a 15 s extension, 150 s to send and 240 s to forward.
+      clock.mockReturnValue(391000);
+      await screen.findByText("50%", {}, { timeout: 2500 });
+      expect(
+        screen.getByText(headline(0, t("uploadCenter.etaMinutes", { minutes: 7 }))),
+      ).toBeInTheDocument();
+
+      const abort = vi.spyOn(first, "abort");
+      fireEvent.click(
+        screen.getByRole("button", { name: t("uploadCenter.cancelQueued") }),
+      );
+      expect(abort).not.toHaveBeenCalled();
+      expect(screen.queryByText(t("uploadCenter.cancelQueued"))).toBeNull();
+      expect(screen.queryByText(t("uploadCenter.cancelTask"))).toBeNull();
+      expect(screen.getAllByText(t("uploadCenter.statusCancelled")).length).toBeGreaterThan(0);
+      fireEvent.click(screen.getByRole("button", { name: /重试上传失败/ }));
+      expect(UploadTransport.sent).toHaveLength(1);
+
+      // The second batch has the same byte size as the first.
+      await act(async () =>
+        first.complete({
+          summary: { total: 50, success: 50, failed: 0 },
+          success_list: files
+            .slice(0, 50)
+            .map((file) => ({ file_name: file.name })),
+          failed_list: [],
+        }),
+      );
+      await waitFor(() => expect(UploadTransport.sent).toHaveLength(2));
+      const second = UploadTransport.sent[1];
+      expect(second.body.getAll("files")).toEqual([files[50]]);
+      expect(
+        screen.getByText(headline(50, t("uploadCenter.etaMinutes", { minutes: 7 }))),
+      ).toBeInTheDocument();
+      // The browser can finish the request without a final progress event.
+      clock.mockReturnValue(541000);
+      await act(async () => second.upload.onload?.());
+      expect(screen.getByText("75%")).toBeInTheDocument();
+      expect(
+        screen.getByText(headline(50, t("uploadCenter.etaMinutes", { minutes: 4 }))),
+      ).toBeInTheDocument();
+      clock.mockReturnValue(862000);
+      await screen.findByText("99%", {}, { timeout: 2500 });
+      expect(
+        screen.getByText(headline(50, t("uploadCenter.etaLessThanMinute"))),
+      ).toBeInTheDocument();
+      expect(screen.queryByText(t("uploadCenter.cancelTask"))).toBeNull();
+      expect(screen.queryByText(t("uploadCenter.cancelQueued"))).toBeNull();
+      await act(async () =>
+        second.complete({
+          summary: { total: 1, success: 1, failed: 0 },
+          success_list: [{ file_name: files[50].name }],
+          failed_list: [],
+        }),
+      );
+      expect(
+        screen.getByText(t("uploadCenter.successHeadline", { success: 51, total: 51 })),
+      ).toBeInTheDocument();
+    } finally {
+      clock.mockRestore();
+    }
   });
 });

@@ -1,10 +1,22 @@
 clarification: |-
-  只调用一次原生 ask_user 函数，传入 JSON questions 列表。单独发出澄清调用并等待回复。不要使用 Python、代码标签或 nexent_execute_python 发起澄清。
+  使用 ask_user 的原生 JSON 参数，不要使用 Python 或代码标签发起澄清。
   参数示例为 {"questions":[{"id":"topic","type":"text","required":true,"title":"请补充缺少的关键信息"}]}。
 clarification_text_repair: |-
   删除所有 type 为 text 的问题中的 options 和 allow_other，以保留自由文本输入。需要选项的问题使用 single_choice 或 multiple_choice，并提供至少两个选项。按当前执行协议重新发起一次独立的澄清调用，随后等待用户。
 native: |-
-  直接返回面向用户的 Markdown 最终答案。生成文件时，传完整 Python 字符串给 nexent_execute_python 工具。原生模式下，正文或代码标签中的代码不会执行。
+  完成任务时直接返回面向用户的回答。
+native_python: |-
+  需要执行 Python 时，将完整 Python 字符串传给 nexent_execute_python。普通正文或 Markdown 展示示例中的代码不会执行。
+file_delivery: |-
+  回答需要提供生成文件的下载链接时，用 {{upload_tool}} 上传实际文件一次，并使用返回的链接。确认执行成功后再说明文件已生成或上传。
+file_download: |-
+  仅使用 {{download_tool}} 下载实际存在且已授权的上传文件或生成文件。创建新文件无需下载。不得通过该工具下载技能，也不要猜测路径来重试被拒绝或不存在的文件。
+skill_read: |-
+  选择相关的已授权本地技能，使用前调用 {{tool_name}} 阅读其 SKILL.md。不得猜测技能名称或将技能当作外部文件下载。
+skill_config: |-
+  技能需要配置时，使用 {{tool_name}} 读取配置。
+skill_script: |-
+  仅使用 {{tool_name}} 运行技能明确列出的脚本，不编造技能名称或脚本路径。
 text: |-
   当前模型出口使用受控文本执行协议。每个执行动作使用一对完整且不嵌套的 <code>...</code>，其中只写 Python，且只调用列出的已授权工具。不要在执行块中再写代码标签，也不要在执行标签外加 Markdown 围栏。普通正文和 Python 展示示例不会执行。执行后依据实际观察继续任务或回答。可执行块应独占本次动作。完成任务时直接输出最终回答。
 parallel: |-
@@ -21,6 +33,8 @@ automation_proposal_text: |-
 parallel_executor:
   description: 并行执行已授权且相互独立的资源调用，有依赖的操作须分步执行。
   tasks: 每个任务为一个对象，包含已授权的 tool_name、参数对象 arguments 和可选的 result_key。结果键须全部提供或全部省略。
+parallel_skill_kubernetes: |-
+  一次 {{tool_name}} 调用可以与独立的 Runtime 读取操作（如读取技能说明和配置）放在同一响应中。其他脚本和工作区访问须分步执行。
 parallel_skill: |-
   独立的 {{tool_name}} 调用可以放在同一响应中。各脚本使用同一本次运行工作区。并行写入应使用不同输出路径，写入同一路径或依赖前序产物时须分步。
 read_only: |-

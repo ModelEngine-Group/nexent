@@ -1,0 +1,99 @@
+schema_version: '1.0'
+change:
+  change_id: EVAL-RUN-LIFECYCLE-20261221
+  change_type: bugfix
+  bug_id: EVAL-RUN-LIFECYCLE-20261221
+  title: Keep evaluation run lifecycle consistent for long sessions, pass counts, heartbeats and deletion
+  description: Unify the multi-turn session limit on one shared constant, execute every
+    stored case instead of silently dropping turns, derive run-level pass/fail counters
+    from per-case verdicts, heartbeat the run while cases execute so the stale-run reaper
+    only reaps dead workers, and stop executing remaining cases once the run is deleted.
+  observed_behavior: 'execution.py truncated any session longer than the contracts
+    constant MAX_TURNS_PER_SESSION (10) while sets.py defined its own duplicated
+    MAX_TURNS_PER_SESSION (100) for upload validation and generation prompts, so turns
+    11+ stayed PENDING in a COMPLETED run (verified on the local stack). Run-level
+    pass_count/fail_count compared the average case score against DEFAULT_PASS_THRESHOLD
+    (0.5) instead of using the per-case verdict written with each evaluator threshold;
+    the audit run showed pass 3 / fail 0 while every case failed under a 0.9 threshold.
+    The maintenance reaper marks a RUNNING run FAILED ("Server restarted — evaluation
+    was interrupted") once update_time is older than 10 minutes, but a single long case
+    writes no run-level progress while the worker keeps running. Deleting a RUNNING
+    run hard-deletes the row and cases, yet the worker kept calling the model for the
+    remaining loaded cases.'
+  expected_behavior: MAX_TURNS_PER_SESSION is declared once in contracts.constants.constants
+    with value 100 and consumed by set authoring/generation; execution runs every case
+    in a session even when a legacy session exceeds the limit. Run pass_count/fail_count
+    tally the pass_status returned by each case execution so they match per-case verdicts
+    under evaluator-specific thresholds. A worker heartbeats the run's update_time every
+    60 seconds during the case loop (filtering RUNNING and delete_flag N), so the stale
+    reaper reclaims only runs whose heartbeat really stopped. Before each case the worker
+    checks the run row still exists; once deleted it stops without writing a terminal run
+    status. Public API, payload and persisted schema are unchanged.
+  escaped_stage: production
+  coverage_gap:
+    type: missing_assertion
+    description: Existing UT only asserted the truncation behavior and mocked run status
+      updates; no assertion covered per-case verdict aggregation under custom thresholds,
+      heartbeats versus the staleness cutoff, or stopping a worker after run deletion.
+      The turn-limit duplication was never tested against the contracts constant.
+  feature_contract_changed: false
+  affected_features:
+    existing: [V5-PW-EVAL-RUN-01]
+    added: []
+    modified: []
+    retired: []
+  affected_cases:
+    existing: []
+    added: []
+    modified: []
+    retired: []
+  traditional_ut:
+    decision: add
+    behaviors:
+    - Sessions longer than MAX_TURNS_PER_SESSION execute every case without truncation,
+      and the final progress_done equals the full case count.
+    - Run pass_count/fail_count follow each case verdict under evaluator-specific
+      thresholds rather than the default 0.5 average cutoff.
+    - A RUNNING run deleted between cases stops the worker before the next case and
+      writes no COMPLETED/FAILED terminal status.
+    - The heartbeat loop refreshes update_time on the RUNNING run at the configured
+      interval, stops when the touch reports the run deleted, and is running for the
+      whole case loop.
+    - The DB touch/exists helpers filter by run id, tenant, RUNNING status and
+      delete_flag when refreshing or querying the run row.
+    - Set authoring still enforces the unified 100-turn limit and generation prompt.
+    test_selectors:
+    - test/backend/services/test_agent_evaluation_service.py::test_execute_run_keeps_all_turns_beyond_session_limit
+    - test/backend/services/test_agent_evaluation_service.py::test_execute_run_pass_fail_counts_follow_case_verdicts
+    - test/backend/services/test_agent_evaluation_service.py::test_execute_run_stops_before_next_case_when_deleted
+    - test/backend/services/test_agent_evaluation_service.py::test_heartbeat_loop_refreshes_until_stopped
+    - test/backend/services/test_agent_evaluation_service.py::test_heartbeat_loop_stops_when_run_deleted
+    - test/backend/services/test_agent_evaluation_service.py::test_heartbeat_loop_survives_touch_errors
+    - test/backend/services/test_agent_evaluation_service.py::test_execute_run_heartbeats_while_cases_execute
+    - test/backend/database/test_agent_evaluation_db.py::TestRunLivenessHelpers::test_touch_refreshes_update_time_of_running_run
+    - test/backend/database/test_agent_evaluation_db.py::TestRunLivenessHelpers::test_touch_returns_false_when_no_row_updated
+    - test/backend/database/test_agent_evaluation_db.py::TestRunLivenessHelpers::test_exists_true_for_existing_non_deleted_run
+    - test/backend/database/test_agent_evaluation_db.py::TestRunLivenessHelpers::test_exists_false_when_run_missing
+    - test/backend/services/test_evaluation_set_service.py::TestCreateFromCasesValidation::test_rejects_session_with_too_many_turns
+    - test/backend/services/test_evaluation_set_service.py::TestBuildCaseGenUserPrompt::test_appends_instruction_with_sources
+    reason: Existing tests asserted truncation at the duplicated limit and never checked
+      run counters against custom thresholds, long-case heartbeats or deletion mid-run;
+      the new assertions reproduce each defect on the pre-fix code.
+  notes: >-
+    Found in the 2026-12-21 full audit of the agent-evaluation page (develop
+    e3b2ade58, reproduced on the local deployed stack; evidence machine-local
+    under D:\nexent-test-home\reports\2026-12-21-eval-audit). The sibling SPEC
+    checkout is absent, so no lightweight design.md was written; this record
+    carries the reproduction, fix scope and UT evidence. Implementation: unified
+    MAX_TURNS_PER_SESSION (100) in backend/contracts/constants/constants.py and
+    imported it in backend/management/services/evaluation/sets.py; removed the
+    execution-side truncation and aggregated per-case pass_status in
+    backend/management/services/evaluation/execution.py; added the 60-second
+    heartbeat thread and per-case deletion check there; added
+    touch_agent_evaluation and agent_evaluation_exists in
+    backend/management/db/evaluation/runs.py. Behavior change for legacy
+    over-limit sessions is intentional: every stored case runs. Verified UT
+    files individually with the backend venv: test_agent_evaluation_service.py
+    (115 passed, 4 skipped), test_agent_evaluation_db.py (42 passed),
+    test_evaluation_set_service.py (98 passed), plus maintenance/dispatch/
+    pure-logic (33 passed), app/report/recovery suites (153 passed).

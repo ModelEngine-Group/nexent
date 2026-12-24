@@ -9,7 +9,7 @@ from contextlib import asynccontextmanager
 from redis.asyncio import Redis
 
 from contracts.constants.environment import AGENTOS_STREAM_OPEN_TIMEOUT_SECONDS, REDIS_BACKEND_URL, RUNTIME_RUN_TTL_SECONDS
-from contracts.creator_ingress import PREPARED_CREATOR
+from agentos.ingress.creator import PREPARED_CREATOR
 from contracts.errors.exceptions import RuntimeCoordinationUnavailableError
 
 

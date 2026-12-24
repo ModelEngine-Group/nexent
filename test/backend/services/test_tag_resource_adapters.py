@@ -252,6 +252,7 @@ def test_agent_marketplace_uses_publisher_tenant_and_resource_manager_role_is_no
         get_agent.return_value,
         "user-1",
         False,
+        private_bypass=False,
     )
 
 
@@ -362,7 +363,7 @@ def test_document_source_must_prove_the_exact_tenant_scoped_identity(document):
         provider="aidp",
         knowledge_base_id="kb-1",
         provider_document_id="doc-7",
-        tenant_id="tenant-a",
+        tenant_id="tenant-a", user_id="user-1",
     )
 
 
@@ -525,7 +526,7 @@ def test_local_document_uses_path_or_url_with_its_provider_scoped_parent():
         provider="local",
         knowledge_base_id="local-index",
         provider_document_id="knowledge_base/manual.pdf",
-        tenant_id="tenant-a",
+        tenant_id="tenant-a", user_id="user-1",
     )
 
 # ---------- pure helpers ----------
@@ -589,8 +590,8 @@ def test_tenant_scoped_capabilities_variants():
     from management.services.tag.resources import _tenant_scoped_capabilities
 
     admin = caller(role="ADMIN")
-    # can_edit_all path
-    admin_caps = _tenant_scoped_capabilities({"created_by": "someone"}, admin)
+    # Full skill scope grants access even without a group intersection.
+    admin_caps = _tenant_scoped_capabilities({"created_by": "someone", "group_ids": [123]}, admin)
     assert (admin_caps.can_read, admin_caps.can_edit) == (True, True)
 
     regular = caller()
@@ -719,6 +720,7 @@ def test_agent_resolves_and_uses_display_and_permission():
         {"agent_id": 5, "tenant_id": "tenant-a", "display_name": "My Agent", "description": "desc"},
         "user-1",
         False,
+        private_bypass=False,
     )
 
 
@@ -1063,7 +1065,7 @@ def test_provider_document_helpers_for_local_and_aidp_providers(monkeypatch):
     with pytest.raises(ValueError, match="Unsupported document provider"):
         _require_provider_document_edit_permission(provider="unknown", knowledge_base_id="kb", user_id="u", tenant_id="t")
     assert asyncio.run(
-        _resolve_provider_document(provider="unknown", knowledge_base_id="kb", provider_document_id="d", tenant_id="t")
+        _resolve_provider_document(provider="unknown", knowledge_base_id="kb", provider_document_id="d", tenant_id="t", user_id="u")
     ) is None
 
     # local provider uses get_knowledge_record + ES file listing
@@ -1085,7 +1087,10 @@ def test_provider_document_helpers_for_local_and_aidp_providers(monkeypatch):
         }
 
     es_service = MagicMock()
-    es_service.list_files.side_effect = fake_list_files
+    monkeypatch.setattr(
+        "management.services.knowledge_base.file.listing.list_knowledge_files",
+        fake_list_files,
+    )
     es_service.resolve_knowledge_base_permission.return_value = "READ"
     es_service.require_knowledge_base_edit_permission.return_value = None
     monkeypatch.setattr(
@@ -1095,7 +1100,7 @@ def test_provider_document_helpers_for_local_and_aidp_providers(monkeypatch):
     doc = asyncio.run(
         _resolve_provider_document(
             provider="local", knowledge_base_id="kb", provider_document_id="docs/b.pdf", tenant_id="t"
-        )
+        , user_id="u")
     )
     assert doc is not None
     assert doc["document_name"] == "b.pdf"
@@ -1133,7 +1138,7 @@ def test_provider_document_helpers_for_local_and_aidp_providers(monkeypatch):
     aidp_doc = asyncio.run(
         _resolve_provider_document(
             provider="aidp", knowledge_base_id="kb", provider_document_id="f-1", tenant_id="t"
-        )
+        , user_id="u")
     )
     assert aidp_doc is not None
     assert aidp_doc["document_name"] == "one.pdf"

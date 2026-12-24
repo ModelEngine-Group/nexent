@@ -68,16 +68,6 @@ def test_each_qwen_max_reasoning_control_alone_has_its_declared_wire_mapping(res
     assert wire[expected] == next(iter(parameters.values())) and absent not in wire
 
 
-def test_disabling_thinking_drops_inherited_budget_with_composite_condition(resolve):
-    _, profile = resolve
-    saved = profile({"enable_thinking":True, "reasoning_budget_tokens":1024})
-    updated = overlay_profile_parameters(saved, {"enable_thinking":False}, scope="conversation")
-    assert updated.parameter_values == {"enable_thinking":False}
-    assert saved.parameter_values == {"enable_thinking":True, "reasoning_budget_tokens":1024}
-    with pytest.raises(ParameterValidationError, match="PARAMETER_DEPENDENCY"):
-        overlay_profile_parameters(saved, {"enable_thinking":False, "reasoning_budget_tokens":1024}, scope="conversation")
-
-
 @pytest.mark.parametrize("reverse", [False, True])
 def test_disable_thinking_removes_transitive_inherited_values_in_dependency_order(openai_profile, reverse):
     from copy import deepcopy

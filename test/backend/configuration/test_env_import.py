@@ -8,8 +8,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from infrastructure.system_configuration.catalog import DEFAULT_CATALOG
-from infrastructure.system_configuration.env_import import ENV_IMPORT_KEYS
+from contracts.system.settings_catalog import DEFAULT_CATALOG
+from deploy.common.bootstrap.environment_values import ENV_IMPORT_KEYS
 from infrastructure.system_configuration.models import RESOURCE_DENYLIST_KEY
 
 
@@ -55,9 +55,19 @@ SEED_TIME = datetime(2026, 1, 1)
 LATER_TIME = SEED_TIME + timedelta(seconds=1)
 
 
-def _row(key, *, actor="system", touched=False, delete_flag="N"):
+def _row(
+    key,
+    *,
+    actor="system",
+    touched=False,
+    delete_flag="N",
+    value=None,
+):
     return SimpleNamespace(
         configuration_key=key,
+        configuration_value=(
+            DEFAULT_CATALOG.defaults[key] if value is None else value
+        ),
         updated_by=actor,
         create_time=SEED_TIME,
         update_time=LATER_TIME if touched else SEED_TIME,
@@ -65,17 +75,35 @@ def _row(key, *, actor="system", touched=False, delete_flag="N"):
     )
 
 
-def _rows(*, page_saved=(), imported=(), retired=(), missing=(), anonymous=()):
+def _rows(
+    *,
+    page_saved=(),
+    imported=(),
+    retired=(),
+    missing=(),
+    anonymous=(),
+    values=None,
+):
     """Build stored rows; touched rows carry a later update time."""
+    values = values or {}
     rows = []
     for key in ENV_IMPORT_KEYS:
         if key in missing:
             continue
         if key in retired:
-            rows.append(_row(key, delete_flag="Y"))
+            rows.append(
+                _row(key, delete_flag="Y", value=values.get(key))
+            )
             continue
         actor = "ops-user" if key in page_saved else None if key in anonymous else "system"
-        rows.append(_row(key, actor=actor, touched=key in page_saved or key in imported))
+        rows.append(
+            _row(
+                key,
+                actor=actor,
+                touched=key in page_saved or key in imported,
+                value=values.get(key),
+            )
+        )
     return rows
 
 
@@ -97,7 +125,7 @@ def _environment(values):
 
 
 def _import(session, environment):
-    from infrastructure.system_configuration.env_import import import_environment_values
+    from deploy.common.bootstrap.environment_values import import_environment_values
 
     with _environment(environment):
         return import_environment_values(session)
@@ -269,11 +297,12 @@ def test_batch_list_excludes_retired_and_non_scalar_keys():
 
 
 def test_new_batch_key_is_inserted_when_the_table_has_no_row():
-    session = _Session(_rows(missing={"MAX_SKILL_UPLOAD_SIZE_MB"}))
+    key = "A2A_AGENT_INVOCATION_TIMEOUT_SECONDS"
+    session = _Session(_rows(missing={key}))
 
-    written = _import(session, {"MAX_SKILL_UPLOAD_SIZE_MB": "25"})
+    written = _import(session, {key: "1200"})
 
-    assert written["MAX_SKILL_UPLOAD_SIZE_MB"] == 25
+    assert written[key] == 1200.0
     inserts = [sql for sql, _ in session.writes if sql.startswith("INSERT")]
     assert len(inserts) == 1
 
@@ -307,6 +336,74 @@ def test_non_finite_values_fall_back_to_the_default(raw_value):
     assert written["MCP_REQUEST_TIMEOUT_SECONDS"] == DEFAULT_CATALOG.defaults[
         "MCP_REQUEST_TIMEOUT_SECONDS"
     ]
+
+
+def test_conflicting_mmr_environment_values_are_capped_to_the_candidate(caplog):
+    session = _Session(_rows())
+
+    with caplog.at_level("WARNING"):
+        written = _import(
+            session,
+            {"MMR_CANDIDATE_TOP_K": "10", "MMR_FINAL_TOP_K": "20"},
+        )
+
+    assert written["MMR_CANDIDATE_TOP_K"] == 10
+    assert written["MMR_FINAL_TOP_K"] == 10
+    assert "Adjusted conflicting environment values for MMR_FINAL_TOP_K" in caplog.text
+
+
+def test_smaller_mmr_candidate_from_environment_caps_the_default_final():
+    session = _Session(_rows())
+
+    written = _import(session, {"MMR_CANDIDATE_TOP_K": "3"})
+
+    assert written["MMR_CANDIDATE_TOP_K"] == 3
+    assert written["MMR_FINAL_TOP_K"] == 3
+
+
+def test_page_saved_mmr_candidate_wins_over_a_larger_environment_final():
+    session = _Session(
+        _rows(
+            page_saved={"MMR_CANDIDATE_TOP_K"},
+            values={"MMR_CANDIDATE_TOP_K": 3},
+        )
+    )
+
+    written = _import(session, {"MMR_FINAL_TOP_K": "20"})
+
+    assert "MMR_CANDIDATE_TOP_K" not in written
+    assert written["MMR_FINAL_TOP_K"] == 3
+
+
+def test_page_saved_mmr_final_wins_over_a_smaller_environment_candidate():
+    session = _Session(
+        _rows(
+            page_saved={"MMR_FINAL_TOP_K"},
+            values={"MMR_FINAL_TOP_K": 12},
+        )
+    )
+
+    written = _import(session, {"MMR_CANDIDATE_TOP_K": "8"})
+
+    assert "MMR_FINAL_TOP_K" not in written
+    assert written["MMR_CANDIDATE_TOP_K"] == 12
+
+
+def test_existing_valid_mmr_candidate_is_kept_when_the_environment_would_conflict():
+    session = _Session(
+        _rows(
+            page_saved={"MMR_FINAL_TOP_K"},
+            values={
+                "MMR_CANDIDATE_TOP_K": 15,
+                "MMR_FINAL_TOP_K": 12,
+            },
+        )
+    )
+
+    written = _import(session, {"MMR_CANDIDATE_TOP_K": "8"})
+
+    assert written["MMR_CANDIDATE_TOP_K"] == 15
+    assert "MMR_FINAL_TOP_K" not in written
 
 
 def test_decimal_value_for_an_integer_key_falls_back_to_the_default():
@@ -357,10 +454,33 @@ def test_blank_environment_value_is_unset_and_not_reported_as_invalid(caplog):
     ],
 )
 def test_boolean_follows_the_historical_environment_semantics(raw_value, expected):
-    from infrastructure.system_configuration.env_import import environment_value
+    from deploy.common.bootstrap.environment_values import environment_value
 
     with _environment({"LLM_INCLUDE_LOGPROBS": raw_value}):
         assert environment_value("LLM_INCLUDE_LOGPROBS") is expected
+
+
+@pytest.mark.parametrize("key", ["HIDE_HOME_PAGE", "TAG_DOCUMENT_PROJECTION_ENABLED"])
+@pytest.mark.parametrize(
+    "raw_value,expected",
+    [
+        ("true", True),
+        ("TRUE", True),
+        ("1", True),
+        ("yes", True),
+        ("on", True),
+        ("0", False),
+        ("false", False),
+        ("maybe", False),
+    ],
+)
+def test_visibility_flags_preserve_the_extended_environment_semantics(
+    key, raw_value, expected
+):
+    from deploy.common.bootstrap.environment_values import environment_value
+
+    with _environment({key: raw_value}):
+        assert environment_value(key) is expected
 
 
 def test_number_kind_accepts_decimals():
@@ -394,7 +514,7 @@ def test_values_are_written_as_json_scalars():
 
 
 def test_insert_uses_a_transaction_create_time_and_a_clock_update_time():
-    from infrastructure.system_configuration.env_import import INSERT_ROW_SQL
+    from deploy.common.bootstrap.environment_values import INSERT_ROW_SQL
 
     assert "transaction_timestamp()" in INSERT_ROW_SQL
     assert "clock_timestamp()" in INSERT_ROW_SQL
@@ -402,7 +522,7 @@ def test_insert_uses_a_transaction_create_time_and_a_clock_update_time():
 
 
 def test_update_bumps_only_the_update_time():
-    from infrastructure.system_configuration.env_import import UPDATE_ROW_SQL
+    from deploy.common.bootstrap.environment_values import UPDATE_ROW_SQL
 
     assert "update_time = clock_timestamp()" in UPDATE_ROW_SQL
     assert "create_time" not in UPDATE_ROW_SQL
@@ -417,7 +537,7 @@ def test_no_write_statement_when_every_row_is_owned_by_the_page():
 
 
 def test_environment_value_returns_the_default_for_an_unset_key():
-    from infrastructure.system_configuration.env_import import environment_value
+    from deploy.common.bootstrap.environment_values import environment_value
 
     with _environment({}):
         assert environment_value("MAX_TENANT_COUNT") == 100

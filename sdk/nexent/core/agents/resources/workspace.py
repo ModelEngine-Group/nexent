@@ -18,7 +18,9 @@ from typing import Any, Dict, List, Optional
 
 from nexent.core.agents.prompt.user_context import render_user_context
 from nexent.core.agents.resources.compatibility.smolagents_tools import deferred_executor_type
+from nexent.core.agents.sandbox_contracts import SandboxWorkspaceError
 from nexent.core.utils.observer import ProcessType
+from nexent.monitor import get_agent_monitoring_context
 
 
 logger = logging.getLogger(__name__)
@@ -119,8 +121,15 @@ class SandboxWorkspace:
         return DockerWorkspaceMount(str(self.host_root), self.container_root).matches_mount(mount)
 
 
+def _workspace_user(container) -> str:
+    """Honor non-root images and never use an entrypoint's root identity as a probe."""
+    attrs = getattr(container, "attrs", None)
+    user = attrs.get("Config", {}).get("User") if isinstance(attrs, dict) else None
+    return user if user and user.split(":")[0] not in ("", "0", "root") else "sandbox"
+
+
 def probe_workspace(container, workspace: PurePosixPath) -> None:
-    """Verify traversal and real read/write access as the container's configured user."""
+    """Verify traversal and real read/write access as the sandbox user."""
     code = (
         'import os,tempfile; from pathlib import Path; '
         f'p=Path({str(workspace)!r}); '
@@ -131,7 +140,7 @@ def probe_workspace(container, workspace: PurePosixPath) -> None:
         'f.write_text("probe",encoding="utf-8"); '
         'assert f.read_text(encoding="utf-8")=="probe"; t.cleanup()'
     )
-    result = container.exec_run(['python', '-c', code])
+    result = container.exec_run(['python', '-c', code], user=_workspace_user(container))
     if result.exit_code != 0:
         raise RuntimeError(f'Sandbox workspace access failed: {result.output!r}')
 
@@ -180,8 +189,23 @@ _WORKSPACE_UPLOAD_EXCLUDED_DIRS = {
 }
 
 
+def _is_workspace_output(relative: Path) -> bool:
+    """Keep run-private directories out of both automatic and explicit Skill uploads."""
+    return (
+        bool(relative.parts)
+        and relative.parts[0] not in {"inputs", "skills", "tmp"}
+        and not _WORKSPACE_UPLOAD_EXCLUDED_DIRS.intersection(relative.parts[:-1])
+    )
+
+
 class WorkspaceResources:
     """Own workspace and executor cleanup for one run."""
+
+    def _workspace_trace_ids(self):
+        """Children share the run directory but never own its cleanup token."""
+        context = get_agent_monitoring_context()
+        run_id = self.workspace_run_id or Path(self.workspace_path).name
+        return run_id, getattr(context, "monitoring_run_id", None), getattr(context, "agent_id", None)
 
     def _check_sandbox_cancelled(self) -> None:
         """Stop initialization and retries after the owning run is cancelled."""
@@ -200,10 +224,7 @@ class WorkspaceResources:
                 raise ValueError("Skill artifact path must be absolute")
             path = path.resolve(strict=True)
         relative = path.relative_to(workspace)
-        if (
-            not relative.parts or relative.parts[0] in {"inputs", "skills"}
-            or any(part in _WORKSPACE_UPLOAD_EXCLUDED_DIRS for part in relative.parts[:-1])
-        ):
+        if not _is_workspace_output(relative):
             raise ValueError("Skill artifact path is not a run output")
         return str(path)
 
@@ -296,11 +317,14 @@ class WorkspaceResources:
             executor is not root_executor for executor in executors
         ):
             executors.append(root_executor)
-
         containers: List[Any] = []
         seen_keys = set()
-        for executor in executors:
-            container = getattr(executor, "container", None)
+        active_containers = [getattr(executor, "container", None) for executor in executors]
+        active_containers.append(getattr(self, "_sandbox_script_container", None))
+        run = getattr(self, "core_run_info", None)
+        if run is not None:
+            active_containers.extend(getattr(run, "_parallel_workspace_containers", {}).copy().values())
+        for container in active_containers:
             if container is None:
                 continue
             container_id = getattr(container, "id", None)
@@ -363,15 +387,20 @@ class WorkspaceResources:
         """Probe the mounted run directory without copying or changing Windows ACLs."""
         for container in containers:
             try:
-                if not workspace.drive:
+                # Verified tasks use pre-provisioned grants. Recursive group writes
+                # would invalidate the launcher's protected root and inputs.
+                config = getattr(self, "sandbox_config", None)
+                if not workspace.drive and not getattr(config, "task_verifier", None):
                     self._grant_sandbox_output_access(container, mapping.container_root)
                 probe_workspace(container, mapping.container_root)
-            except Exception:
-                logger.exception(
-                    "Sandbox FAILED phase=workspace_access run_id=%s container_id=%s",
-                    self.workspace_run_id, getattr(container, "id", None),
-                )
+            except CancelledError:
                 raise
+            except Exception as exc:
+                logger.exception(
+                    "Sandbox FAILED phase=workspace_access run_id=%s invocation_id=%s agent_id=%s container_id=%s",
+                    *self._workspace_trace_ids(), getattr(container, "id", None),
+                )
+                raise SandboxWorkspaceError("Sandbox workspace access failed. Check the mounted directory permissions.") from exc
 
 
     def _initialize_sandbox_workspaces(self, executors: Optional[List[Any]] = None) -> None:
@@ -391,7 +420,7 @@ class WorkspaceResources:
             phase.set_output({"ready": True})
 
     def _initialize_sandbox_workspaces_impl(self, executors: Optional[List[Any]] = None) -> None:
-        """Set every Docker kernel's cwd and workspace environment for this run."""
+        """Set each remote kernel's cwd and private temporary directory for this run."""
         if not self.workspace_path:
             return
         workspace = Path(self.workspace_path).resolve()
@@ -399,13 +428,28 @@ class WorkspaceResources:
         if mapping is not None:
             workspace = mapping.container_root
         output_dir = workspace / "outputs"
-        bootstrap_code = (
+        bootstrap_body = (
             "import os as _nexent_os\n"
             f"_nexent_workspace = {json.dumps(str(workspace))}\n"
             f"_nexent_output_dir = {json.dumps(str(output_dir))}\n"
             "_nexent_os.environ['NEXENT_WORKSPACE'] = _nexent_workspace\n"
             "_nexent_os.environ['NEXENT_OUTPUT_DIR'] = _nexent_output_dir\n"
             "_nexent_os.chdir(_nexent_output_dir)\n"
+            "import tempfile as _nexent_tempfile\n"
+            "with _nexent_tempfile.TemporaryFile(dir=_nexent_output_dir) as _nexent_probe:\n"
+            "    _nexent_probe.write(b'probe')\n"
+            "if not _nexent_kubernetes: _nexent_os.makedirs(_nexent_cache, exist_ok=True)\n"
+            "if _nexent_os.path.islink(_nexent_cache): raise PermissionError('Invalid workspace cache')\n"
+            "if _nexent_kubernetes:\n"
+            "    with _nexent_tempfile.TemporaryFile(dir=_nexent_cache) as _nexent_probe:\n"
+            "        _nexent_probe.write(b'probe')\n"
+            "_nexent_tempfile.tempdir = _nexent_os.environ['TMPDIR'] = _nexent_cache\n"
+            # Recompute on replay. A replacement kernel has a different connection file.
+            "import sys as _nexent_sys, re as _nexent_re\n"
+            "_nexent_kernel_id = next((m.group(1) for arg in _nexent_sys.argv\n"
+            "    if (m := _nexent_re.fullmatch(r'kernel-([0-9a-fA-F-]{36})\\.json', "
+            "_nexent_os.path.basename(arg)))), '')\n"
+            "_nexent_os.environ['NEXENT_KERNEL_ID'] = _nexent_kernel_id\n"
             "[_nexent_workspace, _nexent_output_dir]"
         )
         seen_executor_ids = set()
@@ -420,6 +464,18 @@ class WorkspaceResources:
                 continue
             if backend not in ("docker", "kubernetes") and getattr(executor, "container", None) is None:
                 continue
+            if (getattr(self.sandbox_config, "task_verifier", None)
+                    and self.sandbox_config.scope == "system"):
+                if mapping is None or getattr(executor, "_task_workspace", None) != mapping:
+                    raise PermissionError("Shared task workspace changed")
+            # Runtime prepares tmp under a run root that the Kubernetes kernel cannot modify.
+            kubernetes = backend == "kubernetes"
+            temp_dir = workspace / ("tmp" if kubernetes else ".cache")
+            bootstrap_code = (
+                f"_nexent_kubernetes = {kubernetes}\n"
+                f"_nexent_cache = {json.dumps(str(temp_dir))}\n"
+                + bootstrap_body
+            )
             register_bootstrap = None
             if (
                 getattr(executor, "_nexent_kernel_recovery_supported", False)
@@ -436,9 +492,9 @@ class WorkspaceResources:
                 execute_bootstrap(bootstrap_code)
                 self._check_sandbox_cancelled()
                 logger.info(
-                    "Sandbox READY run_id=%s actual_backend=%s scope=%s container_id=%s kernel_id=%s "
+                    "Sandbox READY run_id=%s invocation_id=%s agent_id=%s actual_backend=%s scope=%s container_id=%s kernel_id=%s "
                     "host_workspace=%s container_workspace=%s",
-                    self.workspace_run_id, backend, getattr(getattr(self.sandbox_config, "scope", None), "value", None),
+                    *self._workspace_trace_ids(), backend, getattr(getattr(self.sandbox_config, "scope", None), "value", None),
                     getattr(getattr(executor, "container", None), "id", None),
                     getattr(executor, "kernel_id", None), self.workspace_path, workspace,
                 )
@@ -472,10 +528,11 @@ class WorkspaceResources:
                         self._check_sandbox_cancelled()
                         exc = retry_exc
                 logger.exception(
-                    "Sandbox FAILED phase=workspace run_id=%s: %s", self.workspace_run_id, exc,
+                    "Sandbox FAILED phase=workspace run_id=%s invocation_id=%s agent_id=%s: %s",
+                    *self._workspace_trace_ids(), exc,
                     exc_info=(type(exc), exc, exc.__traceback__),
                 )
-                raise RuntimeError(
+                raise SandboxWorkspaceError(
                     f"Failed to initialize sandbox workspace '{workspace}': {exc}"
                 ) from exc
 
@@ -483,7 +540,7 @@ class WorkspaceResources:
     @staticmethod
     def _grant_sandbox_output_access(container: Any, workspace: Path) -> None:
         """Allow sandbox traversal of the user directory and writes in the run workspace."""
-        gid_result = container.exec_run(["id", "-g"])
+        gid_result = container.exec_run(["id", "-g"], user=_workspace_user(container))
         gid_exit_code = getattr(gid_result, "exit_code", None)
         gid_output = getattr(gid_result, "output", b"")
         if gid_exit_code != 0:
@@ -533,6 +590,9 @@ class WorkspaceResources:
                     members = []
                     extraction_root = workspace.parent.resolve()
                     for member in tar.getmembers():
+                        # Dependency trees may contain links. Never materialize or follow them.
+                        if member.type == tarfile.SYMTYPE:
+                            continue
                         if not (member.isfile() or member.isdir()):
                             raise RuntimeError("Sandbox workspace archive contains an unsupported entry")
                         target = (extraction_root / member.name).resolve()
@@ -554,7 +614,8 @@ class WorkspaceResources:
             return
         self._pull_file_workspace_from_sandbox()
         workspace = Path(self.workspace_path)
-        upload_tool = (getattr(self.agent, "tools", {}) or {}).get("upload_to_s3")
+        upload_tool = getattr(self, "_shell_output_tool", None) or (getattr(self.agent, "tools", {}) or {}).get("upload_to_s3")
+        commands = getattr(getattr(self, "core_run_info", None), "_sandbox_commands", None)
         if upload_tool is None:
             logger.error("Run workspace exists but upload_to_s3 is unavailable")
             return
@@ -565,10 +626,15 @@ class WorkspaceResources:
             if not path.is_file():
                 continue
             relative = path.relative_to(workspace)
-            if relative.parts and relative.parts[0] in {"inputs", "skills"}:
+            if commands is not None and relative.parts[0] != "outputs":
                 continue
-            if any(part in _WORKSPACE_UPLOAD_EXCLUDED_DIRS for part in relative.parts[:-1]):
+            if not _is_workspace_output(relative):
                 continue
+            if path.is_symlink():
+                try:
+                    self._resolve_skill_artifact_path(str(path.absolute()))
+                except (OSError, ValueError):
+                    continue
             normalized = os.path.normcase(os.path.abspath(str(path)))
             if normalized in uploaded_paths:
                 continue
@@ -593,6 +659,8 @@ class WorkspaceResources:
 
     def _cleanup_file_workspace(self, *, containers=None) -> None:
         """Delete only the exact run-scoped workspace after upload finalization."""
+        if getattr(getattr(self, "core_run_info", None), "_retain_workspace", False) is True:
+            return
         if not self.workspace_path or not self.workspace_run_id:
             return
         workspace = Path(self.workspace_path).resolve()
@@ -632,7 +700,10 @@ class WorkspaceResources:
     def _release_deferred_executor(self, executor: Any) -> None:
         """Release a deferred executor through its original lifecycle owner."""
         self._sandbox_executors[:] = [item for item in self._sandbox_executors if item is not executor]
-        if getattr(self, "_sandbox_scope", None) == "system":
+        if getattr(self, "_sandbox_scope", None) == "system" or (
+            getattr(executor, "_nexent_backend", None) == "docker"
+            and getattr(executor, "_nexent_kernel_lease", False) is True
+        ):
             from nexent.core.agents.sandbox.execution import release_python_executor
 
             release_python_executor(executor, logger)
@@ -643,6 +714,23 @@ class WorkspaceResources:
 
 
     def _cleanup_sandbox(self) -> None:
+        try:
+            self._cleanup_sandbox_resources()
+        finally:
+            try:
+                environment = getattr(self, "_sandbox_script_environment", None)
+                if environment is not None:
+                    self._sandbox_script_environment = None
+                    self._sandbox_script_container = None
+                    self._sandbox_script_runner = None
+                    environment.close()
+            finally:
+                owner = getattr(self, "_owned_sandbox_session", None)
+                if owner is not None:
+                    self._owned_sandbox_session = None
+                    owner.close()
+
+    def _cleanup_sandbox_resources(self) -> None:
         """
         Clean up the sandbox executor after an agent run.
 
@@ -661,15 +749,17 @@ class WorkspaceResources:
             item is not root_executor for item in executors
         ):
             executors.append(root_executor)
-        if not executors and not wrappers:
+        if not executors and not wrappers and not self._sandbox_skill_runners:
             return
 
         scope = getattr(self, "_sandbox_scope", None)
 
         skill_owner = getattr(self, "_sandbox_skill_cleanup_owner", self)
         if skill_owner is self:
+            # Recovery owns the staged files until the original process exits.
             for runner in self._sandbox_skill_runners:
-                runner.cleanup()
+                if getattr(runner, "execution_pending", False) is not True:
+                    runner.cleanup()
         else:
             # Shared skills remain available until the root drains every child.
             with skill_owner._subagent_invocations_lock:
@@ -711,7 +801,10 @@ class WorkspaceResources:
             if executor_id in seen_executor_ids or executor_id in wrapped_executor_ids:
                 continue
             seen_executor_ids.add(executor_id)
-            if scope == "system":
+            if scope == "system" or (
+                getattr(executor, "_nexent_backend", None) == "docker"
+                and getattr(executor, "_nexent_kernel_lease", False) is True
+            ):
                 # Return every kernel lease to the shared system sandbox.
                 from nexent.core.agents.sandbox.execution import release_python_executor
                 release_python_executor(executor, logger)

@@ -27,7 +27,8 @@ from nexent.memory.models import (
 from nexent.memory.retrieval.pipeline import RetrievalPipeline
 from nexent.memory.policy import MemoryRetrievalPolicy
 
-from contracts.constants.environment import AGENT_SHORT_TERM_HALF_LIFE_DAYS, MMR_CANDIDATE_TOP_K, MMR_DUPLICATE_THRESHOLD, MMR_FINAL_TOP_K, MMR_LAMBDA, MEMORY_TOKEN_BUDGET, W_AGENT_SHORT_TERM, W_EXTERNAL
+from contracts.constants.environment import AGENT_SHORT_TERM_HALF_LIFE_DAYS, W_AGENT_SHORT_TERM, W_EXTERNAL
+from infrastructure.system_configuration.runtime import get_config_snapshot
 
 from management.services.memory.embedding import embed_memory_text
 from management.services.memory.records import _resolve_tenant_embedding_model_info
@@ -38,6 +39,13 @@ from management.services.memory.retrieval import (
 
 
 logger = logging.getLogger("memory_context_service")
+_MANAGED_PIPELINE_KEYS = (
+    "MMR_LAMBDA",
+    "MMR_CANDIDATE_TOP_K",
+    "MMR_FINAL_TOP_K",
+    "MMR_DUPLICATE_THRESHOLD",
+    "MEMORY_TOKEN_BUDGET",
+)
 
 
 async def _prepare_search_embedding(
@@ -62,17 +70,18 @@ async def _prepare_search_embedding(
     return resolved, computed
 
 
-def _build_pipeline_config() -> PipelineConfig:
-    """Build a PipelineConfig from the env vars in const.py."""
+def _build_pipeline_config(snapshot=None) -> PipelineConfig:
+    """Build a complete pipeline config from one immutable snapshot."""
+    snapshot = snapshot or get_config_snapshot()
     return PipelineConfig(
-        mmr_lambda=MMR_LAMBDA,
-        mmr_candidate_top_k=MMR_CANDIDATE_TOP_K,
-        mmr_final_top_k=MMR_FINAL_TOP_K,
-        mmr_duplicate_threshold=MMR_DUPLICATE_THRESHOLD,
+        mmr_lambda=snapshot.get("MMR_LAMBDA"),
+        mmr_candidate_top_k=snapshot.get("MMR_CANDIDATE_TOP_K"),
+        mmr_final_top_k=snapshot.get("MMR_FINAL_TOP_K"),
+        mmr_duplicate_threshold=snapshot.get("MMR_DUPLICATE_THRESHOLD"),
         half_life_days=AGENT_SHORT_TERM_HALF_LIFE_DAYS,
         w_agent_short_term=W_AGENT_SHORT_TERM,
         w_external=W_EXTERNAL,
-        token_budget=MEMORY_TOKEN_BUDGET,
+        token_budget=snapshot.get("MEMORY_TOKEN_BUDGET"),
     )
 
 
@@ -103,13 +112,19 @@ class MemoryContextService:
         self.pipeline_enabled = pipeline_enabled
         self._external_search_hook = external_search_hook
         self._pipeline: Optional[RetrievalPipeline] = None
+        self._pipeline_values: Optional[tuple] = None
 
     @property
     def pipeline(self) -> RetrievalPipeline:
-        """Lazily-built retrieval pipeline instance."""
-        if self._pipeline is None:
-            cfg = _build_pipeline_config()
+        """Rebuild the lazy pipeline only when a managed value changes."""
+        return self._pipeline_for_snapshot(get_config_snapshot())
+
+    def _pipeline_for_snapshot(self, snapshot) -> RetrievalPipeline:
+        values = tuple(snapshot.get(key) for key in _MANAGED_PIPELINE_KEYS)
+        if self._pipeline is None or self._pipeline_values != values:
+            cfg = _build_pipeline_config(snapshot)
             self._pipeline = RetrievalPipeline(cfg)
+            self._pipeline_values = values
         return self._pipeline
 
     async def build_context(
@@ -148,6 +163,7 @@ class MemoryContextService:
             external_results: Optional external provider hits from Phase 3.
             created_at_for_id: Optional mapping of memory_id -> create_time.
         """
+        configuration = get_config_snapshot() if self.pipeline_enabled else None
         if layers:
             target_layers: List[MemoryLayer] = []
             for value in layers:
@@ -221,7 +237,7 @@ class MemoryContextService:
                 )
 
         if self.pipeline_enabled and (results or external_results):
-            pipeline_result = self.pipeline.run(
+            pipeline_result = self._pipeline_for_snapshot(configuration).run(
                 internal_results=results,
                 query=query or "",
                 external_results=external_results,

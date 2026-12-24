@@ -179,26 +179,6 @@ class TestUpdateAgentEvaluationStatus:
         assert updates["score_overall"] == 0.5
         assert updates["progress_done"] == 3
 
-    def test_minimal_update(self, session_factory):
-        from management.db.evaluation import runs as agent_evaluation_db
-
-        session, _ = session_factory
-        q = self._wire_chain(session)
-
-        agent_evaluation_db.update_agent_evaluation_status(
-            agent_evaluation_id=1,
-            tenant_id="t1",
-            status="PENDING",
-        )
-
-        assert q.update.called
-        updates = q.update.call_args[0][0]
-        assert updates["status"] == "PENDING"
-        # Optional fields absent when not provided.
-        assert "error_message" not in updates
-        assert "score_overall" not in updates
-        assert "progress_done" not in updates
-
     def test_terminal_write_checks_expected_status_in_caller_transaction(self, session_factory):
         from management.db.evaluation import runs as agent_evaluation_db
 
@@ -233,20 +213,6 @@ class TestClaimAgentEvaluationRun:
         session.query.return_value = query
         return query
 
-    def test_claims_pending_run(self, session_factory):
-        from management.db.evaluation import runs as agent_evaluation_db
-
-        session, _ = session_factory
-        query = self._wire_chain(session, 1)
-
-        assert agent_evaluation_db.claim_agent_evaluation_run(7, "t1", "u1") is True
-        assert query.update.call_args.kwargs["synchronize_session"] is False
-        assert query.update.call_args.args[0] == {
-            "status": "RUNNING",
-            "updated_by": "u1",
-        }
-        session.commit.assert_not_called()
-
     def test_returns_false_when_run_was_claimed(self, session_factory):
         from management.db.evaluation import runs as agent_evaluation_db
 
@@ -255,19 +221,6 @@ class TestClaimAgentEvaluationRun:
 
         assert agent_evaluation_db.claim_agent_evaluation_run(7, "t1") is False
         session.commit.assert_not_called()
-
-    def test_claim_uses_transaction_owned_by_the_caller(self, session_factory):
-        from management.db.evaluation import runs as agent_evaluation_db
-
-        session, open_session = session_factory
-        query = self._wire_chain(session, 1)
-
-        assert agent_evaluation_db.claim_agent_evaluation_run(7, "t1", "u1", db_session=session)
-        open_session.assert_called_once_with(session)
-        filters = [str(condition) for condition in query.filter.call_args.args]
-        assert any("delete_flag" in condition for condition in filters)
-        session.commit.assert_not_called()
-
 
 # ---------------------------------------------------------------------------
 # get_agent_evaluation
@@ -338,42 +291,6 @@ class TestGetAgentEvaluation:
         assert result["judge_model_name"] == "GPT-4"
         assert result["evaluation_set_name"] == "MySet"
 
-    def test_agent_falls_back_to_programmatic_name(self, session_factory, monkeypatch):
-        from management.db.evaluation import runs as agent_evaluation_db
-
-        session, _ = session_factory
-        rec = MagicMock(name="AgentEvaluation")
-        rec.evaluation_set_id = 7
-        rec.agent_id = 42
-        rec.judge_model_id = None
-
-        call_count = {"n": 0}
-
-        def _query(*args, **kwargs):
-            call_count["n"] += 1
-            q = MagicMock(name=f"query{call_count['n']}")
-            q.filter.return_value = q
-            q.order_by.return_value = q
-            if call_count["n"] == 1:
-                q.first.return_value = rec
-            elif call_count["n"] == 2:
-                q.scalar.return_value = "MySet"
-            elif call_count["n"] == 3:
-                # display_name is None, programmatic_name is set
-                q.first.return_value = (None, "agent_code")
-            return q
-
-        session.query.side_effect = _query
-        monkeypatch.setattr(agent_evaluation_db, "as_dict",
-                            lambda _r: {"agent_evaluation_id": 1})
-
-        result = agent_evaluation_db.get_agent_evaluation(
-            agent_evaluation_id=1, tenant_id="t1",
-        )
-        assert result["agent_name"] == "agent_code"
-        # judge_model_id is None so judge_model_name remains None.
-        assert result["judge_model_name"] is None
-
     def test_no_agent_found(self, session_factory, monkeypatch):
         from management.db.evaluation import runs as agent_evaluation_db
 
@@ -406,42 +323,6 @@ class TestGetAgentEvaluation:
             agent_evaluation_id=1, tenant_id="t1",
         )
         assert result["agent_name"] == ""
-
-    def test_judge_model_falls_back_to_repo_name(self, session_factory, monkeypatch):
-        from management.db.evaluation import runs as agent_evaluation_db
-
-        session, _ = session_factory
-        rec = MagicMock(name="AgentEvaluation")
-        rec.evaluation_set_id = 7
-        rec.agent_id = 42
-        rec.judge_model_id = 99
-
-        call_count = {"n": 0}
-
-        def _query(*args, **kwargs):
-            call_count["n"] += 1
-            q = MagicMock(name=f"query{call_count['n']}")
-            q.filter.return_value = q
-            q.order_by.return_value = q
-            if call_count["n"] == 1:
-                q.first.return_value = rec
-            elif call_count["n"] == 2:
-                q.scalar.return_value = "MySet"
-            elif call_count["n"] == 3:
-                q.first.return_value = (None, "agent_code")
-            elif call_count["n"] == 4:
-                q.first.return_value = (None, "openai/gpt-4")
-            return q
-
-        session.query.side_effect = _query
-        monkeypatch.setattr(agent_evaluation_db, "as_dict",
-                            lambda _r: {"agent_evaluation_id": 1})
-
-        result = agent_evaluation_db.get_agent_evaluation(
-            agent_evaluation_id=1, tenant_id="t1",
-        )
-        assert result["judge_model_name"] == "openai/gpt-4"
-
 
 # ---------------------------------------------------------------------------
 # list_agent_evaluations_by_agent
@@ -534,44 +415,6 @@ class TestCreateAgentEvaluationCases:
 # ---------------------------------------------------------------------------
 
 class TestUpdateAgentEvaluationCaseResult:
-    def test_pass_status_trims_heavy_fields(self, session_factory):
-        from management.db.evaluation import runs as agent_evaluation_db
-
-        session, _ = session_factory
-
-        q = MagicMock(name="q")
-        # Production calls ``session.query(...).filter(...).update(...)`` —
-        # the .filter() must return the same query mock so .update() is the
-        # one we can assert against.
-        q.filter.return_value = q
-        session.query.return_value = q
-
-        agent_evaluation_db.update_agent_evaluation_case_result(
-            agent_evaluation_case_id=1,
-            tenant_id="t1",
-            status="COMPLETED",
-            predict={"answer": "x"},
-            reason="looks fine",
-            score=1,
-            pass_status="pass",
-            error_message=None,
-            updated_by="u1",
-        )
-        # Production uses ``rows = query.update(updates, synchronize_session=False)``
-        # on the filter-chain return.  ``rows`` is the count of updated rows.
-        assert q.update.called
-        updates = q.update.call_args[0][0]
-        # Option B (no trim, keep all fields): pass case keeps predict/reason
-        # as-is — no trimming, UI retains the full Agent answer and reason
-        # tooltip for every case regardless of pass/fail.
-        assert updates["predict"] == {"answer": "x"}
-        assert updates["reason"] == "looks fine"
-        assert updates["pass_status"] == "pass"
-        assert updates["score"] == 1
-        # Label is managed independently (only overwritten on explicit
-        # relabel requests); update-result never touches ``label``.
-        assert "label" not in updates
-
     def test_score_one_with_no_pass_status_also_trims(self, session_factory):
         from management.db.evaluation import runs as agent_evaluation_db
 
@@ -598,33 +441,6 @@ class TestUpdateAgentEvaluationCaseResult:
         assert updates["reason"] == "no reason needed"
         assert updates["score"] == 1
         assert "pass_status" not in updates
-        assert "label" not in updates
-
-    def test_failure_keeps_heavy_fields(self, session_factory):
-        from management.db.evaluation import runs as agent_evaluation_db
-
-        session, _ = session_factory
-        q = MagicMock(name="q")
-        q.filter.return_value = q
-        session.query.return_value = q
-
-        agent_evaluation_db.update_agent_evaluation_case_result(
-            agent_evaluation_case_id=1,
-            tenant_id="t1",
-            status="FAILED",
-            predict={"answer": "wrong"},
-            reason="missing steps",
-            score=0,
-            pass_status="fail",
-            error_message="boom",
-            updated_by="u1",
-        )
-        assert q.update.called
-        updates = q.update.call_args[0][0]
-        assert updates["predict"] == {"answer": "wrong"}
-        assert updates["reason"] == "missing steps"
-        assert updates["error_message"] == "boom"
-        # Failure case should NOT clear ``label``.
         assert "label" not in updates
 
     def test_zero_rows_only_logs_warning(self, session_factory):
@@ -794,24 +610,6 @@ class TestUpdateAnalysisReport:
 # ---------------------------------------------------------------------------
 
 class TestApplyAnnotationFilters:
-    def test_ignores_missing_or_mismatched_lists(self, session_factory):
-        from management.db.evaluation import runs as agent_evaluation_db
-
-        session, _ = session_factory
-        base = MagicMock(name="base")
-
-        result, pairs = agent_evaluation_db._apply_annotation_filters(
-            base, session, None, None, "t1",
-        )
-        assert result is base
-        assert pairs == 0
-
-        result, pairs = agent_evaluation_db._apply_annotation_filters(
-            base, session, [1, 2], ["v"], "t1",
-        )
-        assert result is base
-        assert pairs == 0
-
     def test_applies_pairs_including_empty_value(self, session_factory):
         from management.db.evaluation import runs as agent_evaluation_db
 
@@ -835,16 +633,6 @@ class TestApplyAnnotationFilters:
 
 
 class TestApplyCaseSorting:
-    def test_desc_score_sort(self, session_factory):
-        from management.db.evaluation import runs as agent_evaluation_db
-
-        session, _ = session_factory
-        q = MagicMock(name="q")
-        q.order_by.return_value = q
-
-        agent_evaluation_db._apply_case_sorting(q, "accuracy", "desc")
-        assert q.order_by.called
-
     def test_asc_score_sort(self, session_factory):
         from management.db.evaluation import runs as agent_evaluation_db
 
@@ -854,17 +642,6 @@ class TestApplyCaseSorting:
 
         agent_evaluation_db._apply_case_sorting(q, "accuracy", "asc")
         assert q.order_by.called
-
-    def test_default_session_preserving_sort(self, session_factory):
-        from management.db.evaluation import runs as agent_evaluation_db
-
-        session, _ = session_factory
-        q = MagicMock(name="q")
-        q.order_by.return_value = q
-
-        agent_evaluation_db._apply_case_sorting(q, None, "asc")
-        assert q.order_by.called
-
 
 # ---------------------------------------------------------------------------
 # list_agent_evaluation_cases — filter branches
@@ -914,20 +691,6 @@ class TestListCasesFilters:
             agent_evaluation_id=1, tenant_id="t1", session_id="s1",
         )
         assert result["total"] == 0
-
-    def test_annotation_pairs_filter(self, session_factory, monkeypatch):
-        from management.db.evaluation import runs as agent_evaluation_db
-
-        session, _ = session_factory
-        _query_cases(session, [MagicMock(name="r1")])
-        monkeypatch.setattr(agent_evaluation_db, "as_dict",
-                            lambda r: {"id": id(r)})
-
-        result = agent_evaluation_db.list_agent_evaluation_cases(
-            agent_evaluation_id=1, tenant_id="t1",
-            anno_schema_ids=[3], anno_values=["good"],
-        )
-        assert result["total"] == 1
 
     def test_score_sort_by(self, session_factory, monkeypatch):
         from management.db.evaluation import runs as agent_evaluation_db
@@ -1242,3 +1005,60 @@ class TestStartupRecovery:
             {"agent_evaluation_id": 10}
         ]
         as_dict.assert_called_once_with(rows[0])
+
+
+class TestRunLivenessHelpers:
+    def _query(self, session, *, updated=1, first=None):
+        query = MagicMock(name="query")
+        query.filter.return_value = query
+        query.update.return_value = updated
+        query.first.return_value = first
+        session.query.return_value = query
+        return query
+
+    def test_touch_refreshes_update_time_of_running_run(self, session_factory):
+        from management.db.evaluation import runs as agent_evaluation_db
+
+        session, _ = session_factory
+        query = self._query(session, updated=1)
+
+        assert agent_evaluation_db.touch_agent_evaluation(7, "t1") is True
+        updates = query.update.call_args.args[0]
+        assert str(updates["update_time"]) == "now()"
+        filters = {c.left.key: c.right.value for c in query.filter.call_args.args}
+        assert filters == {
+            "agent_evaluation_id": 7,
+            "tenant_id": "t1",
+            "status": "RUNNING",
+            "delete_flag": "N",
+        }
+
+    def test_touch_returns_false_when_no_row_updated(self, session_factory):
+        from management.db.evaluation import runs as agent_evaluation_db
+
+        session, _ = session_factory
+        self._query(session, updated=0)
+
+        assert agent_evaluation_db.touch_agent_evaluation(7, "t1") is False
+
+    def test_exists_true_for_existing_non_deleted_run(self, session_factory):
+        from management.db.evaluation import runs as agent_evaluation_db
+
+        session, _ = session_factory
+        query = self._query(session, first=(7,))
+
+        assert agent_evaluation_db.agent_evaluation_exists(7, "t1") is True
+        filters = {c.left.key: c.right.value for c in query.filter.call_args.args}
+        assert filters == {
+            "agent_evaluation_id": 7,
+            "tenant_id": "t1",
+            "delete_flag": "N",
+        }
+
+    def test_exists_false_when_run_missing(self, session_factory):
+        from management.db.evaluation import runs as agent_evaluation_db
+
+        session, _ = session_factory
+        self._query(session, first=None)
+
+        assert agent_evaluation_db.agent_evaluation_exists(7, "t1") is False

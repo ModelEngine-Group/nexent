@@ -26,13 +26,17 @@ from ..ext_components.aidp.retrieval_config import (
     build_payload,
     validate_config,
 )
-from ..ext_components.aidp.trace_graph import compact_trace_graph
+from ..ext_components.aidp.trace_graph import compact_trace_graph, emit_trace_graph
 from ..utils.observer import MessageObserver, ProcessType
 from ..utils.tools_common_message import (
     SearchResultTextMessage,
     ToolCategory,
     ToolSign,
     build_knowledge_search_response,
+    accept_legacy_knowledge_arguments,
+    knowledge_search_inputs,
+    parse_knowledge_indices,
+    validate_knowledge_query,
     resolve_knowledge_search_scope,
 )
 
@@ -93,22 +97,7 @@ class IndependentAidpSearchTool(Tool):
         "按已配置的向量、全文、图谱或组合方式检索独立 AIDP 知识库。工具配置提供默认知识库范围，"
         "每次调用也可以传入不同的 kds_list。相关图片需原样引用结果中的安全图片标记。"
     )
-    inputs = {
-        "query": {
-            "type": "string",
-            "description": "The search query string.",
-            "description_zh": "搜索查询词",
-        },
-        "kds_list": {
-            "type": "array",
-            "description": (
-                "Optional knowledge base IDs for this call. When omitted, the "
-                "knowledge bases configured on the tool are used."
-            ),
-            "description_zh": "本次调用使用的知识库 ID；不传时使用工具配置中的知识库",
-            "nullable": True,
-        },
-    }
+    inputs = knowledge_search_inputs()
     init_param_descriptions = {
         "server_url": {
             "description": "Independent AIDP API base URL",
@@ -146,6 +135,7 @@ class IndependentAidpSearchTool(Tool):
         "full_text_score_threshold": {"description_zh": "全文检索分数阈值，范围 0–1"},
         "graph_score_threshold": {"description_zh": "图谱检索分数阈值，范围 0–1"},
         "graph_reranking_enable": {"description_zh": "图谱是否参与统一重排；固定布尔值"},
+        "with_logic_chain": {"description_zh": "返回检索溯源子图"},
         "query_expansion_enable": {"description_zh": "是否启用查询扩展"},
     }
     output_type = "string"
@@ -175,6 +165,7 @@ class IndependentAidpSearchTool(Tool):
         full_text_score_threshold: float = Field(default=0.0, ge=0.0, le=1.0, description="Full-text threshold"),
         graph_score_threshold: float = Field(default=0.0, ge=0.0, le=1.0, description="Graph threshold"),
         graph_reranking_enable: bool = Field(default=True, description="Include graph results in unified reranking"),
+        with_logic_chain: bool = Field(default=False, description="Return the retrieval trace graph"),
         query_expansion_enable: bool = Field(default=False, description="Enable query expansion"),
         observer: MessageObserver = Field(default=None, exclude=True),
         image_url_builder: Optional[Callable[[str], str]] = Field(default=None, exclude=True),
@@ -209,6 +200,7 @@ class IndependentAidpSearchTool(Tool):
             "full_text_score_threshold": full_text_score_threshold,
             "graph_score_threshold": graph_score_threshold,
             "graph_reranking_enable": graph_reranking_enable,
+            "with_logic_chain": with_logic_chain,
             "query_expansion_enable": query_expansion_enable,
         }
         config = {key: _field_default(value, DEFAULTS[key]) for key, value in config.items()}
@@ -329,10 +321,14 @@ class IndependentAidpSearchTool(Tool):
             permission_tracking_enabled=False,
         )
 
-    def forward(self, query: str, kds_list: Optional[List[str]] = None) -> str:
-        if not isinstance(query, str) or not query.strip():
-            raise ValueError("query is required and must be a non-empty string")
-        scope = self._resolve_search_scope(kds_list)
+    @accept_legacy_knowledge_arguments(scope_alias="kds_list", positional_scope=1)
+    def forward(self, query: str, index_names: Optional[List[str]] = None) -> str:
+        validate_knowledge_query(query)
+        if index_names is not None:
+            index_names = parse_knowledge_indices(index_names)
+            if len(index_names) > _MAX_KDS:
+                raise ValueError(f"index_names supports up to {_MAX_KDS} knowledge bases")
+        scope = self._resolve_search_scope(index_names)
         search_kds_list = scope.used_scope
         normalized_query = query.strip()
         if not search_kds_list:
@@ -346,11 +342,13 @@ class IndependentAidpSearchTool(Tool):
             )
         self._emit_running_prompt(normalized_query)
         response = self._execute_request(normalized_query, search_kds_list)
+        trace_graph = compact_trace_graph(response.trace_graph)
         model_results = []
         if response.records:
             ui_results, model_results, image_urls = self._process_records(response.records)
             self.record_ops += len(model_results)
             self._emit_results(ui_results, image_urls)
+        emit_trace_graph(self.observer, trace_graph, model_results, query.strip())
         return build_knowledge_search_response(
             model_results,
             search_kds_list,
@@ -358,5 +356,5 @@ class IndependentAidpSearchTool(Tool):
             scope.unavailable_scope,
             scope.fallback_to_all,
             scope.scope_was_specified,
-            trace_graph=compact_trace_graph(response.trace_graph),
+            trace_graph=trace_graph,
         )

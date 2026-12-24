@@ -1,0 +1,12 @@
+schema_version: '1.0'
+case_id: OPS-TOKEN-ATTRIBUTION-D3-001
+timeout_seconds: 120
+preparation:
+  families: []
+notes: The shared isolated Ops runtime owns PostgreSQL and Elasticsearch. This case restores its SDK sink and closes clients, indexes and templates on cleanup.
+implementations:
+- framework: pytest
+  file: test.py
+  selector: test_attempt_retries_replay_and_source_publication
+acceptance_bindings:
+  AC-01: [test_attempt_retries_replay_and_source_publication]

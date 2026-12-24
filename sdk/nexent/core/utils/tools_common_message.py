@@ -3,7 +3,90 @@
 import json
 from dataclasses import dataclass
 from enum import Enum
+from functools import wraps
 from typing import Any, Dict, List, Optional, Sequence
+
+
+KNOWLEDGE_TOOL_SCOPE_FIELDS = {
+    "knowledge_base_search": "index_names",
+    "datamate_search": "index_names",
+    "aidp_search": "kds_list",
+    "ind_aidp_search": "kds_list",
+    "dify_search": "dataset_ids",
+    "idata_search": "dataset_ids",
+    "haotian_search": "dataset_ids",
+    "ragflow_search": "dataset_ids",
+}
+
+
+def knowledge_search_inputs() -> dict:
+    return {
+        "query": {
+            "type": "string",
+            "description": "The search query to perform.",
+            "description_zh": "要执行的搜索查询词",
+        },
+        "index_names": {
+            "type": "array",
+            "items": {"type": "string"},
+            "description": "Optional knowledge base IDs from the available scope. Omit or pass [] to use the default scope.",
+            "description_zh": "可选。从可用范围中选择知识库标识，省略或传空数组时使用默认范围。",
+            "nullable": True,
+        },
+    }
+
+
+def validate_knowledge_query(query: str) -> None:
+    if not isinstance(query, str) or not query.strip():
+        raise ValueError("query is required and must be a non-empty string")
+
+
+def parse_knowledge_indices(value: Any, *, legacy: bool = False, single_id: bool = False) -> list[str]:
+    if legacy and isinstance(value, str):
+        value = value.strip()
+        if not value:
+            return []
+        if single_id and not value.startswith("["):
+            value = [value]
+        else:
+            try:
+                value = json.loads(value)
+            except json.JSONDecodeError as exc:
+                raise ValueError("index_names must be an array of non-empty strings") from exc
+    if not isinstance(value, list) or any(not isinstance(item, str) or not item.strip() for item in value):
+        raise ValueError("index_names must be an array of non-empty strings")
+    return [item.strip() for item in value]
+
+
+def accept_legacy_knowledge_arguments(*, scope_alias=None, query_alias=None, positional_scope=None, single_id=False):
+    """Accept historical arguments without advertising them in the tool signature."""
+    def decorate(forward):
+        @wraps(forward)
+        def call(self, *args, **kwargs):
+            if query_alias and query_alias in kwargs:
+                old_query = kwargs.pop(query_alias)
+                query = args[0] if args else kwargs.setdefault("query", old_query)
+                if query != old_query:
+                    raise ValueError(f"query conflicts with {query_alias}")
+            if scope_alias and scope_alias in kwargs:
+                old_scope = kwargs.pop(scope_alias)
+                old_scope = None if old_scope is None else parse_knowledge_indices(
+                    old_scope, legacy=True, single_id=single_id,
+                )
+                if len(args) > positional_scope:
+                    new_scope = args[positional_scope]
+                else:
+                    new_scope = kwargs.setdefault("index_names", old_scope)
+                if new_scope is not None:
+                    new_scope = parse_knowledge_indices(new_scope, legacy=True, single_id=single_id)
+                if list(dict.fromkeys(new_scope or [])) != list(dict.fromkeys(old_scope or [])):
+                    raise ValueError(f"index_names conflicts with {scope_alias}")
+            if positional_scope is not None and len(args) > positional_scope and isinstance(args[positional_scope], str):
+                scope = parse_knowledge_indices(args[positional_scope], legacy=True, single_id=single_id)
+                args = (*args[:positional_scope], scope, *args[positional_scope + 1:])
+            return forward(self, *args, **kwargs)
+        return call
+    return decorate
 
 
 class ToolSign(Enum):
@@ -132,8 +215,9 @@ def resolve_knowledge_search_scope(
 ) -> KnowledgeSearchScope:
     """Resolve requested, configured, and permission-filtered knowledge-base scopes."""
     configured = _unique_scope(configured_scope)
-    available_set = set(_unique_scope(available_scope))
-    available = [item for item in configured if item in available_set]
+    permitted = set(_unique_scope(available_scope))
+    available = [item for item in configured if item in permitted]
+    available_set = set(available)
 
     if requested_scope is None or len(requested_scope) == 0:
         return KnowledgeSearchScope(
@@ -153,17 +237,24 @@ def resolve_knowledge_search_scope(
         else []
     )
     unavailable_scope = [item for item in requested if item not in configured_set]
-    fallback_to_all = bool(requested and not used_scope and available)
-    if fallback_to_all:
-        used_scope = available
-
     return KnowledgeSearchScope(
         used_scope=used_scope,
         permission_denied_scope=permission_denied_scope,
         unavailable_scope=unavailable_scope,
-        fallback_to_all=fallback_to_all,
+        fallback_to_all=False,
         scope_was_specified=True,
     )
+
+
+def resolve_external_knowledge_ids(configured: list[str], requested: Optional[list[str]]) -> list[str]:
+    if requested is not None:
+        requested = parse_knowledge_indices(requested)
+    return resolve_knowledge_search_scope(configured, configured, requested).used_scope
+
+
+def empty_knowledge_scope_notice(requested: Optional[list[str]]) -> str:
+    message = "No requested knowledge bases are available." if requested else "No knowledge base selected."
+    return json.dumps(f"{message} No relevant information found.", ensure_ascii=False)
 
 
 def build_knowledge_search_response(
@@ -229,4 +320,5 @@ def build_knowledge_search_response(
     response = {"notice": notice, "results": results}
     if trace_graph and used_scope:
         response["trace_graph"] = trace_graph
+    # Omit repeated whitespace in graph payloads while preserving the original formatting for other callers.
     return json.dumps(response, ensure_ascii=False, separators=(",", ":") if "trace_graph" in response else None)

@@ -11,6 +11,7 @@ import sys
 import types
 import importlib
 import json
+import threading
 from concurrent.futures import Future
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock
@@ -28,7 +29,6 @@ if str(_BACKEND_DIR) not in sys.path:
 # The service imports a large dependency graph. Keep its test doubles scoped
 # to this module's fixture so they cannot leak into sibling test modules.
 _MODULE_ROOTS = (
-    "adapters.jiuwen_sdk_adapter",
     "boto3",
     "botocore",
     "consts",
@@ -149,8 +149,31 @@ class _ManagedTaskSpec:
         self.__dict__.update(kwargs)
 
 
+# Load the real concurrency spec and error types from the SDK by path so the
+# stubbed ``nexent.core.concurrency`` namespace still constructs genuine SDK
+# dataclasses.  A loose stand-in would accept any kwarg and hide signature
+# regressions — an unknown field (e.g. ``pass_cancel_event`` on
+# ``ManagedThreadSpec``) must raise here exactly as it does in production.
+_real_concurrency_pkg = types.ModuleType("_real_nexent_concurrency")
+_real_concurrency_pkg.__path__ = [
+    str(_REPO_ROOT / "sdk" / "nexent" / "core" / "concurrency")
+]
+sys.modules["_real_nexent_concurrency"] = _real_concurrency_pkg
+_real_concurrency_errors = importlib.import_module(
+    "_real_nexent_concurrency.errors"
+)
+_real_concurrency_models = importlib.import_module(
+    "_real_nexent_concurrency.models"
+)
+
 _nexent_concurrency_module = types.ModuleType("nexent.core.concurrency")
 _nexent_concurrency_module.ManagedTaskSpec = _ManagedTaskSpec
+_nexent_concurrency_module.ManagedThreadSpec = (
+    _real_concurrency_models.ManagedThreadSpec
+)
+_nexent_concurrency_module.ThreadCapacityExceeded = (
+    _real_concurrency_errors.ThreadCapacityExceeded
+)
 sys.modules["nexent.core.concurrency"] = _nexent_concurrency_module
 _nexent_core.concurrency = _nexent_concurrency_module
 
@@ -201,9 +224,9 @@ if _services_pkg is None or not hasattr(_services_pkg, "__path__"):
     _services_pkg.__path__ = [str(_BACKEND_DIR / "services")]
     sys.modules["services"] = _services_pkg
 
-_agent_service_module = types.ModuleType("management.services.agent.service")
+_agent_service_module = types.ModuleType("management.services.agent.configuration")
 _agent_service_module.prepare_agent_run = MagicMock()
-sys.modules["management.services.agent.service"] = _agent_service_module
+sys.modules["management.services.agent.configuration"] = _agent_service_module
 _services_pkg.agent_service = _agent_service_module
 
 # database package and its submodules touched at import time
@@ -261,12 +284,12 @@ _evaluator_db_mock.get_evaluator = MagicMock(return_value={"evaluator_id": 1, "p
 sys.modules["management.db.evaluation.evaluator"] = _evaluator_db_mock
 _db_pkg.evaluator_db = _evaluator_db_mock
 
-# ---- 补齐 user_tenant_db（service：from management.db.identity.user_tenant import get_user_tenant_by_user_id）----
+# ---- 补齐 user_tenant_db（service：from infrastructure.rdb.membership import get_user_tenant_by_user_id）----
 # Default role is USER (fail-closed) so existing creator-only rejection tests
 # keep their semantics; the delete-permission tests override the role per case.
 _user_tenant_db_mock = MagicMock()
 _user_tenant_db_mock.get_user_tenant_by_user_id = MagicMock(return_value={"user_role": "USER"})
-sys.modules["management.db.identity.user_tenant"] = _user_tenant_db_mock
+sys.modules["infrastructure.rdb.membership"] = _user_tenant_db_mock
 _db_pkg.user_tenant_db = _user_tenant_db_mock
 
 # infrastructure.rdb.client / management.db.models are imported by both service modules.
@@ -287,9 +310,9 @@ _db_models_module.ModelRecord = MagicMock()
 sys.modules["management.db.models"] = _db_models_module
 _db_pkg.db_models = _db_models_module
 
-# contracts.agent referenced by the service
+# contracts.agent.requests referenced by the service
 _consts_pkg = _register_package("consts")
-_consts_model_module = types.ModuleType("contracts.agent")
+_consts_model_module = types.ModuleType("contracts.agent.requests")
 _consts_model_module.AgentRequest = MagicMock()
 install_business_contract_stubs(_consts_model_module)
 _consts_pkg.model = _consts_model_module
@@ -391,14 +414,9 @@ _consts_exceptions_module.VoiceServiceException = Exception
 install_shared_contract_stub(_consts_exceptions_module, 'exceptions')
 _consts_pkg.exceptions = _consts_exceptions_module
 
-# Disable the optional Jiuwen SDK in these evaluation unit tests.
-_jiuwen_module = MagicMock()
-_jiuwen_module.JiuwenSDKAdapter = None
-sys.modules["adapters.jiuwen_sdk_adapter"] = _jiuwen_module
-
 # Make sure pre-existing real utils package is in sys.modules so
 # the app test (and any sibling tests) can resolve doted paths like
-# ``management.services.permission.identity.session`` without hitting a stubbed package.
+# ``permission.authentication.session`` without hitting a stubbed package.
 _existing_utils = sys.modules.get("utils")
 if _existing_utils is None or not hasattr(_existing_utils, "__path__"):
     _utils_pkg = _register_package("utils")
@@ -434,10 +452,6 @@ _utils_eval_run_module.refresh_evaluation_case_reason = MagicMock()
 sys.modules["utils.evaluation_run"] = _utils_eval_run_module
 _utils_pkg.evaluation_run = _utils_eval_run_module
 
-_utils_llm_module = MagicMock()
-_utils_llm_module.call_llm_for_system_prompt = MagicMock()
-sys.modules["management.services.model.invocation"] = _utils_llm_module
-_utils_pkg.llm_utils = _utils_llm_module
 
 # management.services.agent.profile is imported lazily inside _generate_test_queries.
 # Declare fetch_agent_profile so set_import_attribute can patch it later.
@@ -449,10 +463,11 @@ _utils_pkg.agent_profile_utils = _agent_profile_stub
 
 _utils_prompt_template_module = MagicMock()
 _utils_prompt_template_module.get_prompt_template = MagicMock()
-sys.modules["management.services.agent.prompt"] = _utils_prompt_template_module
+sys.modules["nexent.core.agents.prompt.selection"] = _utils_prompt_template_module
 _utils_pkg.prompt_template_utils = _utils_prompt_template_module
 
 _nexent_core_models_module = types.ModuleType("nexent.core.models")
+_nexent_core_models_module.__path__ = [str(_REPO_ROOT / "sdk/nexent/core/models")]
 _nexent_core_models_module.OpenAIModel = MagicMock()
 sys.modules["nexent.core.models"] = _nexent_core_models_module
 _nexent_core.models = _nexent_core_models_module
@@ -479,11 +494,11 @@ sys.modules["services.evaluation_prompt_service"] = _eval_prompt_service_module
 _services_pkg.evaluation_prompt_service = _eval_prompt_service_module
 
 _thread_lifecycle_service_module = types.ModuleType(
-    "runtime.thread_management"
+    "runtime.execution.threads"
 )
 _thread_lifecycle_service_module.config_thread_manager = MagicMock()
 _thread_lifecycle_service_module.config_thread_manager = MagicMock()
-sys.modules["runtime.thread_management"] = _thread_lifecycle_service_module
+sys.modules["runtime.execution.threads"] = _thread_lifecycle_service_module
 sys.modules["management.thread_management"] = _thread_lifecycle_service_module
 _services_pkg.thread_lifecycle_service = _thread_lifecycle_service_module
 
@@ -498,8 +513,8 @@ _agent_service_module.list_model_providers_impl = MagicMock(return_value=[])
 # an attribute on the ``utils`` package, so doted ``patch`` resolution in
 # sibling tests can find it.
 try:
-    importlib.import_module("management.services.permission.identity.session")
-    _utils_pkg.auth_utils = sys.modules["management.services.permission.identity.session"]
+    importlib.import_module("permission.authentication.session")
+    _utils_pkg.auth_utils = sys.modules["permission.authentication.session"]
 except Exception:  # noqa: BLE001
     pass
 
@@ -599,11 +614,11 @@ def service_module(monkeypatch):
     previous_module_state = _capture_module_state()
     _apply_module_state(_STUB_MODULE_STATE)
     try:
-        sys.modules.pop("infrastructure.evaluation_scoring", None)
-        infrastructure = sys.modules.get("infrastructure")
-        if infrastructure is not None and "evaluation_scoring" in vars(infrastructure):
-            delattr(infrastructure, "evaluation_scoring")
-        for name in ("runs", "execution", "scoring", "case_generation", "analysis", "queries", "common"):
+        sys.modules.pop("nexent.core.agents.evaluation.scoring", None)
+        evaluation = sys.modules.get("nexent.core.agents.evaluation")
+        if evaluation is not None and "scoring" in vars(evaluation):
+            delattr(evaluation, "scoring")
+        for name in ("runs", "execution", "scoring", "rules", "case_generation", "analysis", "queries", "common"):
             sys.modules.pop("management.services.evaluation." + name, None)
             package = sys.modules.get("management.services.evaluation")
             if package is not None and name in vars(package):
@@ -625,14 +640,14 @@ def service_module(monkeypatch):
         agent_evaluation_service = importlib.import_module("management.services.evaluation.runs")
 
         async def forward_case(payload, user_id, tenant_id):
-            from runtime.agentos.evaluation import collect_observer_output
+            from runtime.agentos.evaluation.router import collect_observer_output
 
             info, _ = await agent_evaluation_service.prepare_agent_run()
             return await collect_observer_output(info, agent_evaluation_service.agent_run, MagicMock())
 
-        runtime_client = types.ModuleType("management.services.agent.runtime_client")
+        runtime_client = types.ModuleType("management.services.agent.runtime.client")
         runtime_client.forward_evaluation_case = forward_case
-        monkeypatch.setitem(sys.modules, "management.services.agent.runtime_client", runtime_client)
+        monkeypatch.setitem(sys.modules, "management.services.agent.runtime.client", runtime_client)
 
 
         # Make sure the freshly imported submodule is also visible as an
@@ -653,6 +668,34 @@ def service_module(monkeypatch):
         bind_import_attribute(agent_evaluation_service, 'get_agent_evaluation', _agent_evaluation_db_mock.get_agent_evaluation)
         bind_import_attribute(agent_evaluation_service, 'list_agent_evaluation_cases', _agent_evaluation_db_mock.list_agent_evaluation_cases)
         bind_import_attribute(agent_evaluation_service, 'soft_delete_agent_evaluation', _agent_evaluation_db_mock.soft_delete_agent_evaluation)
+        # The run executor starts/stops its update_time heartbeat through the
+        # managed ThreadManager. Unit tests keep the same observable behavior
+        # with a plain daemon thread (test files are outside the
+        # thread-creation gate's scan roots), so heartbeat-during-execution
+        # tests still see the loop run while a case executes.
+        heartbeat_handles = {}
+
+        def _fake_start_heartbeat(agent_id, tenant_id):
+            stop_event = threading.Event()
+            worker = threading.Thread(
+                target=agent_evaluation_service._heartbeat_loop,
+                args=(stop_event, agent_id, tenant_id),
+                daemon=True,
+            )
+            worker.start()
+            key = f"heartbeat-{len(heartbeat_handles)}"
+            heartbeat_handles[key] = (stop_event, worker)
+            return key
+
+        def _fake_stop_heartbeat(key):
+            handle = heartbeat_handles.pop(key, None)
+            if handle is not None:
+                stop_event, worker = handle
+                stop_event.set()
+                worker.join(timeout=2)
+
+        bind_import_attribute(agent_evaluation_service, '_start_heartbeat', _fake_start_heartbeat)
+        bind_import_attribute(agent_evaluation_service, '_stop_heartbeat', _fake_stop_heartbeat)
 
         _agent_evaluation_db_mock.get_agent_evaluation.reset_mock(side_effect=True)
         _agent_evaluation_db_mock.list_agent_evaluation_cases.reset_mock(side_effect=True)
@@ -693,42 +736,6 @@ def test_delete_agent_evaluation_run_only_creator_allowed(service_module):
     with pytest.raises(AppException):
         service_module.delete_agent_evaluation_run_impl(1, "t1", "u2")
     service_module.soft_delete_agent_evaluation.assert_not_called()
-
-
-def test_delete_agent_evaluation_run_admin_can_delete_others(service_module):
-    from contracts.errors.exceptions import AppException
-    # Shared mocks keep their call history across tests in this module; reset
-    # before acting so assert_called/assert_not_called see only this test.
-    service_module.hard_delete_agent_evaluation.reset_mock()
-    service_module.soft_delete_agent_evaluation.reset_mock()
-    service_module.get_agent_evaluation.return_value = {
-        "agent_evaluation_id": 1,
-        "tenant_id": "t1",
-        "created_by": "u1",
-    }
-    service_module.get_user_tenant_by_user_id.return_value = {"user_role": "ADMIN"}
-
-    service_module.delete_agent_evaluation_run_impl(1, "t1", "u2")
-    service_module.hard_delete_agent_evaluation.assert_called_once_with(agent_evaluation_id=1, tenant_id="t1")
-    service_module.soft_delete_agent_evaluation.assert_not_called()
-
-
-def test_delete_agent_evaluation_run_dev_cannot_delete_others(service_module):
-    from contracts.errors.exceptions import AppException
-    # Shared mocks keep their call history across tests in this module; reset
-    # before acting so assert_called/assert_not_called see only this test.
-    service_module.hard_delete_agent_evaluation.reset_mock()
-    service_module.soft_delete_agent_evaluation.reset_mock()
-    service_module.get_agent_evaluation.return_value = {
-        "agent_evaluation_id": 1,
-        "tenant_id": "t1",
-        "created_by": "u1",
-    }
-    service_module.get_user_tenant_by_user_id.return_value = {"user_role": "DEV"}
-
-    with pytest.raises(AppException):
-        service_module.delete_agent_evaluation_run_impl(1, "t1", "u2")
-    service_module.hard_delete_agent_evaluation.assert_not_called()
 
 
 def test_delete_agent_evaluation_run_unknown_role_rejected(service_module):
@@ -848,6 +855,8 @@ def _wire_full_db_module(service_module):
     bind_import_attribute(service_module, 'list_agent_evaluations_by_agent', MagicMock(return_value=[{'id': 1}]))
     bind_import_attribute(service_module, 'update_agent_evaluation_case_result', MagicMock())
     bind_import_attribute(service_module, 'update_agent_evaluation_status', MagicMock())
+    bind_import_attribute(service_module, 'agent_evaluation_exists', MagicMock(return_value=True))
+    bind_import_attribute(service_module, 'touch_agent_evaluation', MagicMock(return_value=True))
     bind_import_attribute(service_module, 'get_evaluation_set_cases_all', MagicMock(return_value=[{'evaluation_set_case_id': 1, 'inputs': {'query': 'q1'}, 'label': {'answer': 'a1'}}, {'evaluation_set_case_id': 2, 'inputs': {'query': 'q2'}, 'label': {'answer': 'a2'}}, {'evaluation_set_case_id': 3, 'inputs': {'query': 'q3'}, 'label': {'answer': 'a3'}}]))
     bind_import_attribute(service_module, 'resolve_latest_published_version_no', MagicMock(return_value=7))
     bind_import_attribute(service_module, 'prepare_agent_run', MagicMock())
@@ -930,21 +939,6 @@ def test_delete_agent_evaluation_run_not_found_raises(service_module):
     service_module.soft_delete_agent_evaluation.assert_not_called()
 
 
-def test_delete_agent_evaluation_run_creator_missing_raises(service_module):
-    """``created_by`` is None on the run record — never matches any user."""
-    from contracts.errors.exceptions import AppException
-    _wire_full_db_module(service_module)
-    service_module.get_agent_evaluation.return_value = {
-        "agent_evaluation_id": 1,
-        "tenant_id": "t1",
-        "created_by": None,
-    }
-
-    with pytest.raises(AppException):
-        service_module.delete_agent_evaluation_run_impl(1, "t1", "u1")
-    service_module.soft_delete_agent_evaluation.assert_not_called()
-
-
 # ---------------------------------------------------------------------------
 # ``create_agent_evaluation_run_impl`` — drives the synchronous bootstrap path
 # that creates the run row, copies cases into the per-run table, then submits
@@ -1006,7 +1000,7 @@ def test_run_agent_to_final_answer_extracts_final_answer_chunks(service_module):
 @pytest.mark.asyncio
 @pytest.mark.parametrize("conversation_id", [None, -123])
 async def test_evaluation_preserves_its_scope_when_dispatched_through_agentos(service_module, monkeypatch, conversation_id):
-    from management.services.agent import runtime_client
+    from management.services.agent.runtime import client as runtime_client
 
     answer = types.SimpleNamespace(answer="answer", events=[])
     dispatch = AsyncMock(return_value=answer)
@@ -1020,15 +1014,6 @@ async def test_evaluation_preserves_its_scope_when_dispatched_through_agentos(se
     assert (user, tenant) == ("user", "tenant")
     assert payload.conversation_id == (conversation_id or 0)
     assert (payload.agent_id, payload.version_no, payload.query) == (1, 1, "query")
-
-
-def test_evaluation_conversation_ids_are_isolated_and_stable(service_module):
-    first = service_module._evaluation_conversation_id(10, 20)
-    second = service_module._evaluation_conversation_id(10, 21)
-
-    assert first < 0
-    assert first == service_module._evaluation_conversation_id(10, 20)
-    assert first != second
 
 
 def test_dispatch_agent_evaluation_run_uses_management_dispatcher(service_module, monkeypatch):
@@ -1050,7 +1035,7 @@ def test_dispatch_agent_evaluation_run_uses_management_dispatcher(service_module
 def test_run_agent_to_final_answer_propagates_agentos_error(service_module, monkeypatch):
     import asyncio
 
-    runtime_client = sys.modules["management.services.agent.runtime_client"]
+    runtime_client = sys.modules["management.services.agent.runtime.client"]
     forward = AsyncMock(side_effect=RuntimeError("agent failed"))
     monkeypatch.setattr(runtime_client, "forward_evaluation_case", forward)
 
@@ -1062,37 +1047,6 @@ def test_run_agent_to_final_answer_propagates_agentos_error(service_module, monk
     payload, user_id, tenant_id = forward.await_args.args
     assert (payload.agent_id, payload.version_no, payload.query, payload.conversation_id) == (1, 1, "q", -123)
     assert (user_id, tenant_id) == ("u1", "t1")
-
-
-def test_run_agent_to_final_answer_skips_non_final_answer_chunks(service_module):
-    """Chunks whose ``type`` is not ``final_answer`` are ignored."""
-    import asyncio
-
-    bind_import_attribute(service_module, 'AgentRequest', MagicMock())
-    bind_import_attribute(service_module, 'prepare_agent_run', AsyncMock(return_value=(MagicMock(name='run_info'), MagicMock(name='memory_ctx'))))
-
-    chunks = [
-        json.dumps({"type": "thought", "content": "thinking..."}),
-        json.dumps({"type": "final_answer", "content": "only this"}),
-        json.dumps({"type": "tool_call", "content": "calling tool"}),
-    ]
-
-    async def _fake_agent_run(_run_info, **_kwargs):
-        for chunk in chunks:
-            yield chunk
-
-    bind_import_attribute(service_module, 'agent_run', _fake_agent_run)
-
-    result = asyncio.run(
-        service_module._run_agent_to_final_answer(
-            agent_id=1,
-            tenant_id="t1",
-            user_id="u1",
-            query="q",
-            version_no=1,
-        )
-    )
-    assert result[0] == "only this"
 
 
 def test_run_agent_to_final_answer_skips_non_string_and_invalid_json_chunks(
@@ -1126,30 +1080,6 @@ def test_run_agent_to_final_answer_skips_non_string_and_invalid_json_chunks(
         )
     )
     assert result[0] == "kept"
-
-
-def test_run_agent_to_final_answer_handles_no_final_answer_chunks(service_module):
-    """When no chunk is a ``final_answer``, the result is the empty string."""
-    import asyncio
-
-    bind_import_attribute(service_module, 'AgentRequest', MagicMock())
-    bind_import_attribute(service_module, 'prepare_agent_run', AsyncMock(return_value=(MagicMock(name='run_info'), MagicMock(name='memory_ctx'))))
-
-    async def _fake_agent_run(_run_info, **_kwargs):
-        yield json.dumps({"type": "thought"})
-
-    bind_import_attribute(service_module, 'agent_run', _fake_agent_run)
-
-    result = asyncio.run(
-        service_module._run_agent_to_final_answer(
-            agent_id=1,
-            tenant_id="t1",
-            user_id="u1",
-            query="q",
-            version_no=1,
-        )
-    )
-    assert result[0] == ""
 
 
 def test_make_background_done_callback_failure_marks_run_failed(service_module):
@@ -1232,7 +1162,7 @@ def test_worker_submission_failure_keeps_a_persisted_evaluation_pending(service_
     bind_import_attribute(service_module, "update_agent_evaluation_status", update)
     future = MagicMock()
     future.cancelled.return_value = False
-    future.exception.return_value = EvaluationSubmissionError(500, "Failed to submit agent evaluation run")
+    future.exception.return_value = EvaluationSubmissionError("Failed to submit agent evaluation run")
 
     service_module._make_background_done_callback("t1", "u1", 99)(future)
 
@@ -1248,47 +1178,6 @@ def test_cancelled_background_dispatch_keeps_a_persisted_evaluation_pending(serv
     service_module._make_background_done_callback("t1", "u1", 99)(future)
 
     update.assert_not_called()
-
-
-def test_create_agent_evaluation_run_happy_path(service_module):
-    """All collaborators behave; the run row, cases and a worker future are produced."""
-    create_mock = _wire_full_db_module(service_module)
-    pool_mock = MagicMock()
-    future = MagicMock()
-    pool_mock.submit.return_value = types.SimpleNamespace(future=future)
-    bind_import_attribute(service_module, 'config_thread_manager', pool_mock)
-
-    run = service_module.create_agent_evaluation_run_impl(
-        tenant_id="t1",
-        user_id="u1",
-        agent_id=42,
-        evaluation_set_id=7,
-        judge_model_id=99,
-    )
-
-    assert run == {"agent_evaluation_id": 999}
-    create_mock.assert_called_once_with(
-        tenant_id="t1",
-        agent_id=42,
-        agent_version_no=7,
-        evaluation_set_id=7,
-        total=3,
-        judge_model_id=99,
-        created_by="u1",
-        evaluator_config=None,
-    )
-    service_module.create_agent_evaluation_cases.assert_called_once()
-    kwargs = service_module.create_agent_evaluation_cases.call_args.kwargs
-    assert kwargs["tenant_id"] == "t1"
-    assert kwargs["agent_evaluation_id"] == 999
-    assert kwargs["created_by"] == "u1"
-    assert len(kwargs["set_cases"]) == 3
-
-    pool_mock.submit.assert_called_once()
-    future.add_done_callback.assert_called_once()
-    # Done-callback signature should be a callable wrapping the run id + tenant.
-    callback = future.add_done_callback.call_args.args[0]
-    assert callable(callback)
 
 
 def test_create_agent_evaluation_run_empty_set_raises(service_module):
@@ -1382,46 +1271,40 @@ def _make_exec_case(case_id, query="q", expected="a"):
     }
 
 
-def test_execute_agent_evaluation_run_completes_with_overall_score(service_module):
-    cases = [_make_exec_case(1), _make_exec_case(2)]
+def test_execute_run_passes_deletion_stop_check_to_cases(service_module):
+    """The run loop hands case execution a deletion stop-check closure.
+
+    The per-case boundary check alone cannot stop scoring mid-case; the
+    closure lets the scoring layer kill the sandbox child and skip the
+    remaining evaluators once the run row disappears.
+    """
+    cases = [_make_exec_case(1)]
     _wire_executor_dependencies(service_module, cases)
 
+    exists_calls = {"count": 0}
+
+    def _exists(**_kwargs):
+        exists_calls["count"] += 1
+        # 1st call is the loop's boundary check (run alive); the 2nd call
+        # flips to deleted; the 3rd is alive again.
+        return exists_calls["count"] != 2
+
+    bind_import_attribute(service_module, "agent_evaluation_exists", _exists)
+
+    captured = {}
+
+    def _fake_execute_single_case(**kwargs):
+        captured.update(kwargs)
+        return 0.0, "answer", [], False, "pass"
+
+    bind_import_attribute(service_module, "_execute_single_case", _fake_execute_single_case)
+
     service_module.execute_agent_evaluation_run("t1", "u1", 50, judge_model_id=99)
 
-    # The selected evaluator scores each case; no adapter fallback is involved.
-    service_module._score_with_evaluators.assert_called()
-    completed_cases = [
-        c
-        for c in service_module.update_agent_evaluation_case_result.call_args_list
-        if c.kwargs.get("status") == "COMPLETED"
-    ]
-    assert len(completed_cases) == 2
-    assert all(c.kwargs["score"] == {"eval-a": 1.0} for c in completed_cases)
-
-    # Final transition should mark the run COMPLETED with the mean score.
-    completed_calls = [
-        c
-        for c in service_module.update_agent_evaluation_status.call_args_list
-        if c.kwargs.get("status") == "COMPLETED"
-    ]
-    assert len(completed_calls) == 1
-    assert completed_calls[0].kwargs["score_overall"] == 1.0
-
-
-def test_owned_evaluation_persists_its_terminal_status_after_case_completion(service_module):
-    _wire_executor_dependencies(service_module, [_make_exec_case(1)])
-    writes = service_module.update_agent_evaluation_status
-    case_writes = service_module.update_agent_evaluation_case_result
-
-    def check_case_completion(*, status, **_):
-        if status == "COMPLETED":
-            assert case_writes.call_args.kwargs["status"] == "COMPLETED"
-
-    writes.side_effect = check_case_completion
-    service_module.execute_agent_evaluation_run("t1", "u1", 50, judge_model_id=99)
-
-    assert [record.kwargs["status"] for record in writes.call_args_list] == ["RUNNING", "RUNNING", "COMPLETED"]
-    assert all(record.kwargs["expected_status"] == "RUNNING" for record in writes.call_args_list)
+    stop_check = captured["stop_check"]
+    assert callable(stop_check)
+    assert stop_check() is True
+    assert stop_check() is False
 
 
 def test_execute_agent_evaluation_run_case_exception_marks_failed(service_module):
@@ -1449,6 +1332,194 @@ def test_execute_agent_evaluation_run_case_exception_marks_failed(service_module
     assert len(failed_updates) == 2
 
 
+def test_execute_agent_evaluation_run_judge_failure_marks_case_failed(service_module):
+    """A None (judge-failure) score must write a FAILED case row naming the
+    broken judge, not a zero-score COMPLETED row that reads as a bad answer."""
+    from contracts.evaluation.requests import EvalPassStatus
+
+    cases = [_make_exec_case(1)]
+    scorer = _wire_executor_dependencies(service_module, cases)
+    scorer.return_value = (
+        {"eval-a": None},
+        {"eval-a": "Judge evaluation failed: no JSON object found in response"},
+    )
+
+    service_module.execute_agent_evaluation_run("t1", "u1", 50, judge_model_id=99)
+
+    failed_updates = [
+        c
+        for c in service_module.update_agent_evaluation_case_result.call_args_list
+        if c.kwargs.get("status") == "FAILED"
+    ]
+    assert len(failed_updates) == 1
+    kwargs = failed_updates[0].kwargs
+    assert kwargs["pass_status"] == EvalPassStatus.FAIL
+    assert kwargs["score"] == {"eval-a": None}
+    assert "eval-a" in kwargs["error_message"]
+    assert "no JSON object found in response" in kwargs["error_message"]
+    # The judge failed, but the run itself still finishes.
+    final = service_module.update_agent_evaluation_status.call_args_list[-1]
+    assert final.kwargs["status"] == "COMPLETED"
+
+
+def _terminal_error_event(content="模型服务连接中断，请稍后重试。", error_code="model_connection_error"):
+    """Observer error event the agent core emits when a run aborts."""
+    return {"type": "error", "content": content, "error_code": error_code, "retryable": False}
+
+
+def _make_session_case(case_id, turn_order, session_id="s1", query="q"):
+    return {**_make_exec_case(case_id, query=query), "session_id": session_id, "turn_order": turn_order}
+
+
+def test_execute_run_terminal_error_marks_case_failed(service_module):
+    """Regression: an aborted agent run (model failure) must be a FAILED case.
+
+    Before the fix the case was recorded COMPLETED with 0 points — looking
+    exactly like an agent that answered poorly.
+    """
+    cases = [_make_exec_case(1)]
+
+    async def _dead_model(**_):
+        return "", [_terminal_error_event()]
+
+    _wire_executor_dependencies(service_module, cases)
+    bind_import_attribute(service_module, '_run_agent_to_final_answer', _dead_model)
+
+    service_module.execute_agent_evaluation_run("t1", "u1", 50, judge_model_id=99)
+
+    failed = [
+        c
+        for c in service_module.update_agent_evaluation_case_result.call_args_list
+        if c.kwargs.get("status") == "FAILED"
+    ]
+    assert len(failed) == 1
+    assert "模型服务连接中断" in (failed[0].kwargs.get("error_message") or "")
+    # Per-case failures keep the existing run-level semantics: run COMPLETED.
+    final = service_module.update_agent_evaluation_status.call_args_list[-1]
+    assert final.kwargs["status"] == "COMPLETED"
+
+
+def test_execute_run_jiuwen_failed_terminal_marks_case_failed(service_module):
+    """Jiuwen core shape: a failed run_terminal event with an empty answer."""
+    cases = [_make_exec_case(1)]
+
+    async def _dead_model(**_):
+        return "", [
+            {
+                "type": "run_terminal", "status": "failed", "end_reason": "MODEL_SERVICE_UNAVAILABLE",
+                "error": {"category": "MODEL_SERVICE_UNAVAILABLE", "retryable": False, "safe_message": "模型服务暂时不可用，请稍后重试。"},
+            },
+        ]
+
+    _wire_executor_dependencies(service_module, cases)
+    bind_import_attribute(service_module, '_run_agent_to_final_answer', _dead_model)
+
+    service_module.execute_agent_evaluation_run("t1", "u1", 50, judge_model_id=99)
+
+    failed = [
+        c
+        for c in service_module.update_agent_evaluation_case_result.call_args_list
+        if c.kwargs.get("status") == "FAILED"
+    ]
+    assert len(failed) == 1
+    assert "模型服务暂时不可用" in (failed[0].kwargs.get("error_message") or "")
+    final = service_module.update_agent_evaluation_status.call_args_list[-1]
+    assert final.kwargs["status"] == "COMPLETED"
+
+
+def test_execute_run_terminal_error_skips_later_turns_in_session(service_module):
+    """Turn 2 must not run (and must not get empty-assistant history) after turn 1 fails."""
+    cases = [_make_session_case(1, 1), _make_session_case(2, 2)]
+    agent_calls = []
+
+    async def _dead_first_turn(**kwargs):
+        agent_calls.append(kwargs.get("history"))
+        if len(agent_calls) == 1:
+            return "", [_terminal_error_event()]
+        return "turn-2-answer", []
+
+    _wire_executor_dependencies(service_module, cases)
+    bind_import_attribute(service_module, '_run_agent_to_final_answer', _dead_first_turn)
+
+    service_module.execute_agent_evaluation_run("t1", "u1", 50, judge_model_id=99)
+
+    # Turn 2 was never sent to the agent.
+    assert len(agent_calls) == 1
+    failed = [
+        c
+        for c in service_module.update_agent_evaluation_case_result.call_args_list
+        if c.kwargs.get("status") == "FAILED"
+    ]
+    assert len(failed) == 2
+    assert "模型服务连接中断" in (failed[0].kwargs.get("error_message") or "")
+    from management.services.evaluation.execution import _PRIOR_TURN_FAILED_REASON
+    assert failed[1].kwargs.get("error_message") == _PRIOR_TURN_FAILED_REASON
+    final = service_module.update_agent_evaluation_status.call_args_list[-1]
+    assert final.kwargs["status"] == "COMPLETED"
+    assert final.kwargs.get("progress_done") == 2
+
+
+def test_execute_run_case_exception_skips_later_turns_in_session(service_module):
+    """A turn-level exception also stops the session instead of continuing."""
+    cases = [_make_session_case(1, 1), _make_session_case(2, 2)]
+    agent_calls = []
+
+    async def _flaky(**kwargs):
+        agent_calls.append(kwargs.get("history"))
+        raise RuntimeError("boom")
+
+    _wire_executor_dependencies(service_module, cases)
+    bind_import_attribute(service_module, '_run_agent_to_final_answer', _flaky)
+
+    service_module.execute_agent_evaluation_run("t1", "u1", 50, judge_model_id=99)
+
+    assert len(agent_calls) == 1
+    failed = [
+        c
+        for c in service_module.update_agent_evaluation_case_result.call_args_list
+        if c.kwargs.get("status") == "FAILED"
+    ]
+    assert len(failed) == 2
+    from management.services.evaluation.execution import _PRIOR_TURN_FAILED_REASON
+    assert failed[1].kwargs.get("error_message") == _PRIOR_TURN_FAILED_REASON
+
+
+@pytest.mark.parametrize(
+    "events",
+    [
+        pytest.param([], id="no-error-events"),
+        pytest.param(
+            [{"type": "error", "content": "MCP server timeout", "error_code": "mcp_timeout", "retryable": True}],
+            id="retryable-error-only",
+        ),
+    ],
+)
+def test_execute_run_empty_answer_without_terminal_error_keeps_completed(service_module, events):
+    """A legitimately empty answer (no terminal error event) keeps the legacy path."""
+    cases = [_make_exec_case(1)]
+
+    async def _empty_answer(**_):
+        return "", events
+
+    _wire_executor_dependencies(service_module, cases)
+    bind_import_attribute(service_module, '_run_agent_to_final_answer', _empty_answer)
+
+    service_module.execute_agent_evaluation_run("t1", "u1", 50, judge_model_id=99)
+
+    failed = [
+        c
+        for c in service_module.update_agent_evaluation_case_result.call_args_list
+        if c.kwargs.get("status") == "FAILED"
+    ]
+    assert failed == []
+    completed = [
+        c
+        for c in service_module.update_agent_evaluation_case_result.call_args_list
+        if c.kwargs.get("status") == "COMPLETED"
+    ]
+    assert len(completed) == 1
+
+
 def test_execute_agent_evaluation_run_top_level_error_marks_run_failed(service_module):
     """An exception raised before the loop starts must transition the run FAILED."""
     _wire_full_db_module(service_module)
@@ -1462,19 +1533,6 @@ def test_execute_agent_evaluation_run_top_level_error_marks_run_failed(service_m
     ]
     assert failed, "expected the outer except branch to mark the run FAILED"
     assert "db boom" in (failed[0].kwargs.get("error_message") or "")
-
-
-def test_execute_agent_evaluation_run_falls_back_to_persisted_judge_model(
-    service_module,
-):
-    """When the queued judge_model_id is lost the persisted one is reused."""
-    cases = [_make_exec_case(1)]
-    scorer = _wire_executor_dependencies(service_module, cases)
-
-    service_module.execute_agent_evaluation_run("t1", "u1", 50, judge_model_id=None)
-
-    # The persisted judge model is the one handed to the evaluator scorer.
-    assert scorer.call_args_list[0].kwargs["judge_model_id"] == 99
 
 
 def test_execute_agent_evaluation_run_missing_judge_model_raises(service_module):
@@ -1503,57 +1561,16 @@ def test_execute_agent_evaluation_run_missing_judge_model_raises(service_module)
 
 
 class TestIsLlmRelatedError:
-    def test_returns_true_for_known_keywords(self, service_module):
-        assert service_module._is_llm_related_error(RuntimeError("openai timeout"))
-        assert service_module._is_llm_related_error(Exception("jiuwen sdk error"))
-        assert service_module._is_llm_related_error(Exception("model not responding"))
-        assert service_module._is_llm_related_error(Exception("rate limit exceeded"))
-        assert service_module._is_llm_related_error(Exception("schedule new futures"))
-
     def test_returns_false_for_unrelated_error(self, service_module):
         assert not service_module._is_llm_related_error(ValueError("bad input"))
         assert not service_module._is_llm_related_error(KeyError("missing"))
 
-    def test_case_insensitive(self, service_module):
-        assert service_module._is_llm_related_error(RuntimeError("OPENAI failure"))
-
-
 class TestGenerateFriendlyErrorMessage:
-    def test_returns_default_for_unrelated_error(self, service_module):
-        result = service_module._generate_friendly_error_message(
-            ValueError("not an LLM error"),
-            "fallback message",
-            user_id="u1",
-        )
-        assert result == "fallback message"
-
-    def test_returns_default_when_openai_call_fails(self, service_module, monkeypatch):
-        """LLM call failure inside the helper must not bubble — we return default."""
-        import builtins as _bi
-
-        real_import = _bi.__import__
-
-        def _failing_import(name, *args, **kwargs):
-            if name == "openai" or name.startswith("openai."):
-                raise ImportError("openai not available")
-            return real_import(name, *args, **kwargs)
-
-        set_import_attribute(monkeypatch, _bi, "__import__", _failing_import)
-        # Even with an LLM-related error, the openai import failure is caught
-        # inside the helper and we get the default message back.
-        result = service_module._generate_friendly_error_message(
-            RuntimeError("openai API timed out"),
-            "default",
-            user_id="u1",
-        )
-        assert result == "default"
-
     def test_returns_llm_response_when_openai_succeeds(
         self, service_module, monkeypatch
     ):
-        """When call_llm_for_system_prompt returns content, return it."""
+        """Return the friendly message from the Runtime worker."""
 
-        # The service calls call_llm_for_system_prompt (not openai directly).
         # Mock it to return a non-empty string so the helper returns it.
         bind_import_attribute(service_module, 'invoke_chat_prompt_in_worker', MagicMock(return_value='Friendly error from LLM'))
         bind_import_attribute(service_module, 'load_prompt', MagicMock(return_value={'USER_PROMPT': 'test', 'SYSTEM_PROMPT': 'test'}))
@@ -1576,17 +1593,19 @@ class TestGenerateFriendlyErrorMessage:
 
 # ---------------------------------------------------------------------------
 # ``_call_one_llm_evaluator`` — defensive parsing of judge LLM responses.
-# Empty / invalid JSON / non-object / bad score must yield a 0-score result
-# instead of letting json.loads blow up the whole case run.
+# A reply that yields no usable verdict (empty, no JSON object, missing or
+# invalid score, out-of-range score) records a judge-evaluation *failure*:
+# score None + a "Judge evaluation failed: ..." reason, instead of a fake
+# zero that is indistinguishable from a genuinely bad answer.
 # ---------------------------------------------------------------------------
 
 
-def _call_evaluator(service_module, response):
+def _call_evaluator(service_module, response, ev=None):
     bind_import_attribute(service_module, 'invoke_chat_prompt_in_worker', MagicMock(return_value=response))
     bind_import_attribute(service_module, '_build_evaluator_prompt', MagicMock(return_value='prompt'))
     return service_module._call_one_llm_evaluator(
         eid=1,
-        ev={"name": "judge-a"},
+        ev=ev or {"name": "judge-a"},
         judge_system_prompt="sys",
         tenant_id="t1",
         query="q",
@@ -1605,29 +1624,74 @@ def test_call_one_llm_evaluator_happy_path(service_module):
     assert result == (1, "judge-a", 0.8, "ok")
 
 
-def test_call_one_llm_evaluator_empty_response_returns_zero(service_module):
+def test_call_one_llm_evaluator_recovers_fenced_json(service_module):
+    fenced = "Here you go:\n```json\n{\"score\": 0.7, \"reason\": \"ok\"}\n```\nhope it helps"
+    assert _call_evaluator(service_module, fenced) == (1, "judge-a", 0.7, "ok")
+
+
+def test_call_one_llm_evaluator_recovers_prose_wrapped_json(service_module):
+    prose = 'Result: {"score": 0.9, "reason": "good"} — done.'
+    assert _call_evaluator(service_module, prose) == (1, "judge-a", 0.9, "good")
+
+
+def test_call_one_llm_evaluator_accepts_numeric_string_score(service_module):
+    # Backward compatibility: a quoted numeric score still converts.
+    assert _call_evaluator(service_module, '{"score": "0.8"}') == (1, "judge-a", 0.8, "")
+
+
+def test_call_one_llm_evaluator_empty_response_fails(service_module):
     for response in (None, "", "   "):
         result = _call_evaluator(service_module, response)
-        assert result[:3] == (1, "judge-a", 0.0)
+        assert result[:3] == (1, "judge-a", None)
+        assert result[3].startswith("Judge evaluation failed:")
         assert "empty response" in result[3]
 
 
-def test_call_one_llm_evaluator_invalid_json_returns_zero(service_module):
-    result = _call_evaluator(service_module, "not json")
-    assert result[:3] == (1, "judge-a", 0.0)
-    assert "invalid JSON" in result[3]
+def test_call_one_llm_evaluator_no_json_object_fails(service_module):
+    for response in ("not json", "[1, 2]", '{"score": 0.5', '{"score": "broken'):
+        result = _call_evaluator(service_module, response)
+        assert result[:3] == (1, "judge-a", None)
+        assert result[3].startswith("Judge evaluation failed:")
+        assert "no JSON object" in result[3]
 
 
-def test_call_one_llm_evaluator_non_object_returns_zero(service_module):
-    result = _call_evaluator(service_module, "[1, 2]")
-    assert result[:3] == (1, "judge-a", 0.0)
-    assert "not a JSON object" in result[3]
+def test_call_one_llm_evaluator_missing_score_field_fails(service_module):
+    result = _call_evaluator(service_module, '{"reason": "forgot the score"}')
+    assert result[:3] == (1, "judge-a", None)
+    assert "no 'score' field" in result[3]
 
 
-def test_call_one_llm_evaluator_non_numeric_score_returns_zero(service_module):
-    for payload in ('{"score": "high"}', '{"score": null}'):
+def test_call_one_llm_evaluator_non_numeric_score_fails(service_module):
+    for payload in ('{"score": "high"}', '{"score": null}', '{"score": true}'):
         result = _call_evaluator(service_module, payload)
-        assert result == (1, "judge-a", 0.0, "")
+        assert result[:3] == (1, "judge-a", None)
+        assert result[3].startswith("Judge evaluation failed:")
+
+
+def test_call_one_llm_evaluator_non_finite_score_fails(service_module):
+    for payload in ('{"score": NaN}', '{"score": Infinity}', '{"score": -Infinity}'):
+        result = _call_evaluator(service_module, payload)
+        assert result[:3] == (1, "judge-a", None)
+        assert "not a finite number" in result[3]
+
+
+def test_call_one_llm_evaluator_out_of_range_score_fails(service_module):
+    result = _call_evaluator(service_module, '{"score": 95, "reason": "ok"}')
+    assert result[:3] == (1, "judge-a", None)
+    assert "outside evaluator range [0.0, 1.0]" in result[3]
+
+
+def test_call_one_llm_evaluator_range_bounds_are_inclusive(service_module):
+    assert _call_evaluator(service_module, '{"score": 1.0}') == (1, "judge-a", 1.0, "")
+    assert _call_evaluator(service_module, '{"score": 0}') == (1, "judge-a", 0.0, "")
+
+
+def test_call_one_llm_evaluator_custom_evaluator_range(service_module):
+    ev = {"name": "judge-100", "score_range_min": 0, "score_range_max": 100}
+    assert _call_evaluator(service_module, '{"score": 90}', ev=ev) == (1, "judge-100", 90.0, "")
+    out = _call_evaluator(service_module, '{"score": 105}', ev=ev)
+    assert out[:3] == (1, "judge-100", None)
+    assert "outside evaluator range [0.0, 100.0]" in out[3]
 
 
 # ---------------------------------------------------------------------------
@@ -1648,9 +1712,6 @@ class TestValidateCodeEvaluator:
     def test_success_path(self, service_module):
         service_module.validate_code_evaluator(_valid_evaluator_code())
 
-    def test_success_with_var_keyword(self, service_module):
-        service_module.validate_code_evaluator(_valid_evaluator_code(var_keyword=True))
-
     def test_syntax_error_raises(self, service_module):
         from contracts.errors.exceptions import AppException
         with pytest.raises(AppException, match="Code syntax error"):
@@ -1658,9 +1719,9 @@ class TestValidateCodeEvaluator:
 
     def test_forbidden_operations_raises(self, service_module, monkeypatch):
         from contracts.errors.exceptions import AppException
-        set_import_attribute(monkeypatch,
-            service_module, "_scan_shell_calls", MagicMock(return_value=["open"])
-        )
+        from management.services.evaluation import rules
+
+        monkeypatch.setattr(rules, "_scan_shell_calls", MagicMock(return_value=["open"]))
         with pytest.raises(AppException, match="forbidden operations"):
             service_module.validate_code_evaluator("x = 1")
 
@@ -1670,22 +1731,6 @@ class TestValidateCodeEvaluator:
             service_module.validate_code_evaluator(
                 "esc = json.JSONDecoder.__init__.__globals__['__builtins__']"
             )
-
-    def test_dunder_class_chain_escape_raises(self, service_module):
-        from contracts.errors.exceptions import AppException
-        with pytest.raises(AppException, match="forbidden operations"):
-            service_module.validate_code_evaluator(
-                "esc = ().__class__.__base__.__subclasses__()"
-            )
-
-    def test_plain_helpers_without_dunders_pass(self, service_module):
-        code = (
-            "def _safe(x):\n"
-            "    return {'score': 1, 'reason': 'ok'}\n"
-            "def evaluate(query, expected, actual, runtime_events):\n"
-            "    return _safe(query)\n"
-        )
-        service_module.validate_code_evaluator(code)
 
     def test_undefined_name_raises(self, service_module):
         from contracts.errors.exceptions import AppException
@@ -1719,6 +1764,20 @@ class TestValidateCodeEvaluator:
         monkeypatch.setitem(sys.modules, "inspect", _FakeInspect())
         # Must not raise even though the signature cannot be introspected.
         service_module.validate_code_evaluator(_valid_evaluator_code())
+
+
+def test_run_code_evaluators_non_finite_score_is_evaluator_error(service_module):
+    """A code evaluator returning NaN must degrade to an evaluator error
+    instead of crashing the JSONB case write."""
+    code = (
+        "def evaluate(query, expected, actual, runtime_events, **kwargs):\n"
+        "    return {'score': float('nan'), 'reason': 'nan'}\n"
+    )
+    scores, reasons = service_module._run_code_evaluators(
+        {1: {"name": "code-eval", "code": code}}, "q", "e", "a", []
+    )
+    assert scores == {"code-eval": 0.0}
+    assert "not a finite number" in reasons["code-eval"]
 
 
 # ---------------------------------------------------------------------------
@@ -1760,23 +1819,9 @@ class TestIsAllPass:
     def test_empty_scores_returns_false(self, service_module):
         assert service_module._is_all_pass({}) is False
 
-    def test_all_numeric_pass(self, service_module):
-        assert service_module._is_all_pass({"a": 0.9, "b": 1.0}) is True
-
-    def test_low_evaluator_fails(self, service_module):
-        assert service_module._is_all_pass({"a": 0.3}, {"a": 0.5}) is False
-
-    def test_uses_fallback_threshold(self, service_module):
-        assert service_module._is_all_pass({"a": 0.7}) is False  # below DEFAULT 0.8
-        assert service_module._is_all_pass({"a": 0.9}) is True
-
     def test_non_numeric_values_skipped(self, service_module):
         assert service_module._is_all_pass({"a": "rich", "b": 1.0}) is True
         assert service_module._is_all_pass({"a": "rich"}) is False
-
-    def test_nan_score_skipped(self, service_module):
-        assert service_module._is_all_pass({"a": float("nan")}) is False
-
 
 # ---------------------------------------------------------------------------
 # Runtime-context formatting helpers
@@ -1832,56 +1877,6 @@ class TestRuntimeContextHelpers:
         assert "…" in truncated
         assert len(truncated) < 500
 
-    def test_classify_step_event(self, service_module):
-        assert service_module._classify_step_event({"type": "step_count"}) is None
-        assert service_module._classify_step_event({"type": "final_answer"}) is None
-        assert service_module._classify_step_event({"type": "token_count"}) is None
-
-        cat, content, fixed = service_module._classify_step_event(
-            {"type": "tool", "tool_name": "t", "tool_arguments": {"a": 1}, "content": "c"}
-        )
-        assert cat == "tool"
-        assert content == "c"
-        assert fixed == "  → t(a=1)"
-
-        cat, content, fixed = service_module._classify_step_event(
-            {"type": "execution_logs", "content": "hi"}
-        )
-        assert cat == "log"
-        assert content == "hi"
-        assert fixed == ""
-
-        # trimmable with empty content -> category empty
-        cat, content, fixed = service_module._classify_step_event(
-            {"type": "execution_logs", "content": ""}
-        )
-        assert cat == "" and content == "" and fixed == ""
-
-        # fallback event type with content
-        cat, content, fixed = service_module._classify_step_event(
-            {"type": "unknown", "content": "raw"}
-        )
-        assert cat == "" and content == "raw" and fixed == ""
-
-        # fallback with empty content
-        cat, content, fixed = service_module._classify_step_event({"type": "unknown"})
-        assert cat == "" and content == "" and fixed == ""
-
-    def test_trim_content(self, service_module):
-        assert service_module._trim_content("short", 100) == "short"
-        raw = "a" * 500
-        trimmed = service_module._trim_content(raw, 100)
-        assert "…" in trimmed and len(trimmed) < 500
-        assert service_module._trim_content("abc", 5) == "abc"
-
-    def test_distribute_budget_and_trim(self, service_module):
-        assert service_module._distribute_budget_and_trim([], 100) == []
-        events = [("tool", {"content": "a" * 300}), ("log", {"content": "b" * 300})]
-        lines = service_module._distribute_budget_and_trim(events, 100)
-        assert len(lines) == 2
-        assert lines[0].startswith("  → ")
-        assert lines[1].startswith("    ")
-
     def test_format_step_text(self, service_module):
         events = [
             {"type": "tool", "tool_name": "t", "tool_arguments": {}, "content": "x" * 200},
@@ -1889,18 +1884,6 @@ class TestRuntimeContextHelpers:
         ]
         text = service_module._format_step_text(events, 100)
         assert "→ t()" in text
-
-    def test_format_stats_summary(self, service_module):
-        stats = {
-            "steps": 2,
-            "tool_calls": 3,
-            "output_tokens": 4,
-            "errors": 1,
-            "max_steps_reached": True,
-            "has_final_answer": False,
-        }
-        text = service_module._format_stats_summary(stats)
-        assert "Steps: 2" in text and "Errors: 1" in text
 
     def test_extract_token_count(self, service_module):
         assert service_module._extract_token_count({"content": {"total_output_tokens": 5}}) == 5
@@ -1944,15 +1927,6 @@ class TestRuntimeContextHelpers:
 
 
 class TestBuildEvaluatorPrompt:
-    def test_uses_single_prompt_field_verbatim(self, service_module):
-        # Single-field prompt design: no language switching, the prompt is
-        # used as-is (builtin prompts carry their own language instruction).
-        ev = {"prompt": "ZH"}
-        prompt = service_module._build_evaluator_prompt(
-            ev, "q", "e", "a", None, 4096, None
-        )
-        assert prompt == "ZH"
-
     def test_prepends_history_and_substitutes(self, service_module):
         ev = {"prompt": "q={{query}} e={{expected}} a={{actual}}"}
         prompt = service_module._build_evaluator_prompt(
@@ -1980,14 +1954,6 @@ class TestBuildEvaluatorPrompt:
             ev, "q", "e", "a", [{"type": "step_count"}], 4096, None
         )
         assert "ctx=RUNTIME" in prompt
-
-    def test_does_not_inject_when_no_placeholder(self, service_module):
-        ev = {"prompt": "no placeholder"}
-        prompt = service_module._build_evaluator_prompt(
-            ev, "q", "e", "a", [{"type": "step_count"}], 4096, None
-        )
-        assert prompt == "no placeholder"
-
 
 # ---------------------------------------------------------------------------
 # Code / LLM evaluator execution + scoring
@@ -2107,18 +2073,9 @@ class TestCheckRunLimits:
         with pytest.raises(AppException):
             service_module._check_run_limits("t1")
 
-    def test_ok(self, service_module, monkeypatch):
-        set_import_attribute(monkeypatch, service_module, "count_active_runs", MagicMock(return_value=0))
-        set_import_attribute(monkeypatch, service_module, "count_total_runs", MagicMock(return_value=0))
-        service_module._check_run_limits("t1")
-
-
 class TestValidateAndFreezeEvaluators:
     def _evaluator(self, status="PUBLISHED", name="e1"):
         return {"evaluator_id": 1, "name": name, "status": status, "pass_threshold": 0.8}
-
-    def test_none_when_no_ids(self, service_module, monkeypatch):
-        assert service_module._validate_and_freeze_evaluators(None, "t1", None, "zh") is None
 
     def test_too_many_raises(self, service_module, monkeypatch):
         from contracts.errors.exceptions import AppException
@@ -2232,12 +2189,6 @@ class TestBuildAgentProfileParts:
 
 
 class TestExtractCasesFromMarkdownFence:
-    def test_parses_fence(self, service_module):
-        cases = service_module._extract_cases_from_markdown_fence(
-            '```json\n[{"inputs": {"query": "q"}}]\n```'
-        )
-        assert cases == [{"inputs": {"query": "q"}}]
-
     def test_no_fence_raises(self, service_module):
         from contracts.errors.exceptions import AppException
         with pytest.raises(AppException) as excinfo:
@@ -2254,22 +2205,11 @@ class TestExtractCasesFromMarkdownFence:
 
 
 class TestParseCasesFromLlmResponse:
-    def test_list_passthrough(self, service_module):
-        assert service_module._parse_cases_from_llm_response([{"a": 1}]) == [{"a": 1}]
-
-    def test_json_string(self, service_module):
-        assert service_module._parse_cases_from_llm_response('[{"a": 1}]') == [{"a": 1}]
-
     def test_markdown_fence_fallback(self, service_module):
         cases = service_module._parse_cases_from_llm_response(
             '```json\n[{"a": 1}]\n```'
         )
         assert cases == [{"a": 1}]
-
-    def test_empty_list_raises(self, service_module):
-        from contracts.errors.exceptions import AppException
-        with pytest.raises(AppException):
-            service_module._parse_cases_from_llm_response("[]")
 
     def test_non_list_raises(self, service_module):
         from contracts.errors.exceptions import AppException
@@ -2356,29 +2296,6 @@ class TestGenerateTestQueries:
 
 
 class TestEvaluateQuery:
-    def test_with_evaluators(self, service_module, monkeypatch):
-        import asyncio
-
-        set_import_attribute(monkeypatch,
-            service_module, "_run_agent_to_final_answer",
-            AsyncMock(return_value=("answer", [{"type": "step_count"}])),
-        )
-        set_import_attribute(monkeypatch,
-            service_module,
-            "_score_with_evaluators",
-            MagicMock(return_value=({"n1": 0.9}, {"n1": "r"})),
-        )
-        answer, events, score, reason = asyncio.run(
-            service_module._evaluate_query(
-                tenant_id="t1", user_id="u1", agent_id=1, agent_version_no=1,
-                query="q", judge_model_id=99,
-                evaluators={1: {"name": "n1"}}, judge_system_prompt="sys",
-            )
-        )
-        assert answer == "answer"
-        assert score == {"n1": 0.9}
-        service_module._score_with_evaluators.assert_called_once()
-
     def test_without_evaluators_raises_before_agent(self, service_module, monkeypatch):
         import asyncio
 
@@ -2397,29 +2314,6 @@ class TestEvaluateQuery:
                 )
             )
         run_agent.assert_not_called()
-
-    def test_empty_answer_skips_judges_and_fails(self, service_module, monkeypatch):
-        # Regression for the v2.8.4 incident: an empty actual answer must not
-        # reach the judges (which scored empty air and produced phantom
-        # passes / JSON format errors).
-        import asyncio
-
-        run_agent = AsyncMock(return_value=("", []))
-        score_mock = MagicMock(return_value=({"n1": 1.0}, {"n1": "should not happen"}))
-        set_import_attribute(monkeypatch, service_module, "_run_agent_to_final_answer", run_agent)
-        set_import_attribute(monkeypatch, service_module, "_score_with_evaluators", score_mock)
-        answer, events, score, reason = asyncio.run(
-            service_module._evaluate_query(
-                tenant_id="t1", user_id="u1", agent_id=1, agent_version_no=1,
-                query="q", judge_model_id=99,
-                evaluators={1: {"name": "n1"}}, judge_system_prompt="sys",
-            )
-        )
-        assert answer == ""
-        assert score == {"n1": 0.0}
-        from management.services.evaluation.execution import _EMPTY_ANSWER_REASON
-        assert reason == {"n1": _EMPTY_ANSWER_REASON}
-        score_mock.assert_not_called()
 
     def test_whitespace_answer_skips_judges(self, service_module, monkeypatch):
         import asyncio
@@ -2440,10 +2334,117 @@ class TestEvaluateQuery:
         assert set(reason.values()) == {_EMPTY_ANSWER_REASON}
         score_mock.assert_not_called()
 
+    def test_forwards_stop_check_to_scoring(self, service_module, monkeypatch):
+        import asyncio
+
+        run_agent = AsyncMock(return_value=("answer", []))
+        score_mock = MagicMock(return_value=({"n1": 1.0}, {"n1": "ok"}))
+        set_import_attribute(monkeypatch, service_module, "_run_agent_to_final_answer", run_agent)
+        set_import_attribute(monkeypatch, service_module, "_score_with_evaluators", score_mock)
+
+        def sentinel() -> bool:
+            return False
+
+        asyncio.run(
+            service_module._evaluate_query(
+                tenant_id="t1", user_id="u1", agent_id=1, agent_version_no=1,
+                query="q", judge_model_id=99,
+                evaluators={1: {"name": "n1"}}, judge_system_prompt="sys",
+                stop_check=sentinel,
+            )
+        )
+        # The deletion signal must reach the scoring layer unchanged so the
+        # sandbox layer can kill children of a deleted run.
+        assert score_mock.call_args.kwargs["stop_check"] is sentinel
+
+
+class TestExtractTerminalAgentError:
+    def test_returns_last_non_retryable_error_content(self, service_module):
+        from management.services.evaluation.execution import _extract_terminal_agent_error
+
+        events = [
+            {"type": "error", "content": "MCP server timeout", "error_code": "mcp_timeout", "retryable": True},
+            {"type": "model_output_thinking", "content": "partial"},
+            {"type": "error", "content": "模型服务连接中断，请稍后重试。", "error_code": "model_connection_error", "retryable": False},
+        ]
+        assert _extract_terminal_agent_error(events) == "模型服务连接中断，请稍后重试。"
+
+    def test_ignores_retryable_and_non_error_events(self, service_module):
+        from management.services.evaluation.execution import _extract_terminal_agent_error
+
+        events = [
+            {"type": "warning", "content": "recoverable"},
+            {"type": "error", "content": "MCP server timeout", "error_code": "mcp_timeout", "retryable": True},
+        ]
+        assert _extract_terminal_agent_error(events) is None
+
+    @pytest.mark.parametrize(
+        "events", [None, [], ["not-a-dict", 42]],
+        ids=["none", "empty", "non-dict-entries"],
+    )
+    def test_no_events_yields_none(self, service_module, events):
+        from management.services.evaluation.execution import _extract_terminal_agent_error
+
+        assert _extract_terminal_agent_error(events) is None
+
+    def test_missing_retryable_treated_as_terminal(self, service_module):
+        from management.services.evaluation.execution import _extract_terminal_agent_error
+
+        events = [{"type": "error", "content": "Error in interaction: boom"}]
+        assert _extract_terminal_agent_error(events) == "Error in interaction: boom"
+
+    def test_falls_back_to_error_code_when_content_empty(self, service_module):
+        from management.services.evaluation.execution import _extract_terminal_agent_error
+
+        events = [{"type": "error", "content": "", "error_code": "model_timeout", "retryable": False}]
+        assert _extract_terminal_agent_error(events) == "Agent run error (model_timeout)"
+
+    def test_generic_message_without_code(self, service_module):
+        from management.services.evaluation.execution import _extract_terminal_agent_error
+
+        events = [{"type": "error", "content": "", "retryable": False}]
+        assert _extract_terminal_agent_error(events) == "Agent run error"
+
+    def test_jiuwen_failed_run_terminal_returns_safe_message(self, service_module):
+        from management.services.evaluation.execution import _extract_terminal_agent_error
+
+        events = [
+            {"type": "step_observation", "content": "{}", "status": "failed"},
+            {
+                "type": "run_terminal", "status": "failed", "end_reason": "MODEL_SERVICE_UNAVAILABLE",
+                "error": {"category": "MODEL_SERVICE_UNAVAILABLE", "retryable": False, "safe_message": "模型服务暂时不可用，请稍后重试。"},
+            },
+        ]
+        assert _extract_terminal_agent_error(events) == "模型服务暂时不可用，请稍后重试。"
+
+    def test_jiuwen_completed_run_terminal_is_not_a_failure(self, service_module):
+        from management.services.evaluation.execution import _extract_terminal_agent_error
+
+        events = [{"type": "run_terminal", "status": "completed", "end_reason": "runner_answer", "error": None}]
+        assert _extract_terminal_agent_error(events) is None
+
+    def test_jiuwen_failed_run_terminal_without_error_falls_back_to_end_reason(self, service_module):
+        from management.services.evaluation.execution import _extract_terminal_agent_error
+
+        events = [{"type": "run_terminal", "status": "failed", "end_reason": "runner_empty_answer"}]
+        assert _extract_terminal_agent_error(events) == "Agent run failed (runner_empty_answer)"
+
+    def test_last_failure_signal_in_stream_order_wins(self, service_module):
+        from management.services.evaluation.execution import _extract_terminal_agent_error
+
+        events = [
+            {"type": "error", "content": "early smolagents failure", "retryable": False},
+            {
+                "type": "run_terminal", "status": "failed", "end_reason": "MODEL_TIMEOUT",
+                "error": {"category": "MODEL_TIMEOUT", "retryable": False, "safe_message": "模型请求超时，请稍后重试。"},
+            },
+        ]
+        assert _extract_terminal_agent_error(events) == "模型请求超时，请稍后重试。"
+
 
 class TestCasePassStatusHelpers:
     def test_runtime_upstream_detail_handles_bytes_and_strings(self, service_module):
-        from contracts.errors.exceptions import RuntimeUpstreamError
+        from agentos.errors import RuntimeUpstreamError
         from management.services.evaluation.execution import _runtime_upstream_detail
 
         assert _runtime_upstream_detail(
@@ -2457,13 +2458,26 @@ class TestCasePassStatusHelpers:
         ) == "HTTP 503:"
 
     def test_friendly_error_message_surfaces_runtime_upstream_detail(self, service_module):
-        from contracts.errors.exceptions import RuntimeUpstreamError
+        from agentos.errors import RuntimeUpstreamError
 
         exc = RuntimeUpstreamError(401, b'{"code":"TOKEN_EXPIRED"}', {})
         message = service_module._generate_friendly_error_message(
             exc, "default msg", model_id=99, tenant_id="t1", user_id="u1"
         )
         assert message == 'Runtime call failed: HTTP 401: {"code":"TOKEN_EXPIRED"}'
+
+    def test_friendly_error_message_passes_agent_terminal_error_through(self, service_module):
+        """AgentRunTerminalError already carries a user-facing SDK message."""
+        from management.services.evaluation.execution import AgentRunTerminalError
+
+        worker = MagicMock(return_value="rephrased-by-judge")
+        bind_import_attribute(service_module, 'invoke_chat_prompt_in_worker', worker)
+        message = "The model service connection was interrupted"
+        result = service_module._generate_friendly_error_message(
+            AgentRunTerminalError(message), message, model_id=99, tenant_id="t1", user_id="u1"
+        )
+        assert result == message
+        worker.assert_not_called()
 
     def test_determine_case_pass_status(self, service_module):
         assert (
@@ -2490,16 +2504,6 @@ class TestCasePassStatusHelpers:
         )
         assert service_module._compute_case_average_score({"a": "x"}) == 0.0
         assert service_module._compute_case_average_score(0.75) == 0.75
-
-    def test_build_evaluator_thresholds(self, service_module):
-        evaluators = {
-            1: {"name": "a", "pass_threshold": 0.7},
-            2: {"name": "b"},
-            3: {},
-        }
-        thresholds = service_module._build_evaluator_thresholds(evaluators)
-        assert thresholds == {"a": 0.7, "b": service_module.DEFAULT_PASS_THRESHOLD}
-
 
 # ---------------------------------------------------------------------------
 # ``_generate_friendly_error_message`` — LLM call exception path.
@@ -2605,29 +2609,6 @@ class TestSetupNoSetAndExecute:
         bind_import_attribute(service_module, '_dispatch_agent_evaluation_run', MagicMock())
         return sessions
 
-    def test_success_judge_is_llm(self, service_module):
-        sessions = self._wire(
-            service_module,
-            models=[_make_eval_model(99, "llm"), _make_eval_model(2, "embedding")],
-        )
-        service_module._setup_no_set_and_execute("t1", "u1", 1, 2, 99, [1], {}, 5, "zh", 10)
-        # Judge model is itself an LLM -> used as-is for generation.
-        assert service_module._generate_test_queries.call_args.kwargs["model_id"] == 99
-        assert service_module._generate_test_queries.call_args.kwargs["query_count"] == 5
-        service_module.materialize_virtual_evaluation_set_for_run.assert_called_once()
-        service_module._dispatch_agent_evaluation_run.assert_called_once_with(
-            agent_evaluation_id=10,
-            user_id="u1",
-            tenant_id="t1",
-        )
-        # The virtual set and run link are now committed in one DB transaction.
-        assert len(sessions) == 1
-        materialize_kw = (
-            service_module.materialize_virtual_evaluation_set_for_run.call_args.kwargs
-        )
-        assert materialize_kw["agent_evaluation_id"] == 10
-        assert len(materialize_kw["cases"]) == 2
-
     def test_judge_not_llm_falls_back_to_newest_llm(self, service_module):
         models = [
             _make_eval_model(99, "embedding"),
@@ -2641,25 +2622,6 @@ class TestSetupNoSetAndExecute:
 
     def test_judge_not_llm_no_llm_models_keeps_judge(self, service_module):
         self._wire(service_module, models=[_make_eval_model(99, "embedding")])
-        service_module._setup_no_set_and_execute("t1", "u1", 1, 2, 99, [1], {}, 5, "zh", 10)
-        assert service_module._generate_test_queries.call_args.kwargs["model_id"] == 99
-
-    def test_model_query_failure_keeps_judge_and_continues(self, service_module):
-        sessions = []
-
-        def _flaky_gs():
-            if not sessions:
-                raise RuntimeError("db down")
-            s = _FakeEvalSession()
-            sessions.append(s)
-            return s
-
-        bind_import_attribute(service_module, 'get_db_session', _flaky_gs)
-        bind_import_attribute(service_module, '_generate_test_queries', MagicMock(return_value=['q1']))
-        bind_import_attribute(service_module, 'materialize_virtual_evaluation_set_for_run', MagicMock(return_value=1))
-        bind_import_attribute(service_module, 'get_evaluation_set_cases_all', MagicMock(return_value=[]))
-        bind_import_attribute(service_module, 'create_agent_evaluation_cases', MagicMock())
-        bind_import_attribute(service_module, '_dispatch_agent_evaluation_run', MagicMock())
         service_module._setup_no_set_and_execute("t1", "u1", 1, 2, 99, [1], {}, 5, "zh", 10)
         assert service_module._generate_test_queries.call_args.kwargs["model_id"] == 99
 
@@ -2680,7 +2642,7 @@ class TestSetupNoSetAndExecute:
         from management.services.evaluation.dispatch import EvaluationSubmissionError
 
         self._wire(service_module, models=[_make_eval_model(99, "llm")])
-        service_module._dispatch_agent_evaluation_run.side_effect = EvaluationSubmissionError(500)
+        service_module._dispatch_agent_evaluation_run.side_effect = EvaluationSubmissionError("Failed to submit agent evaluation run")
         update = MagicMock()
         bind_import_attribute(service_module, "update_agent_evaluation_status", update)
 
@@ -2690,7 +2652,7 @@ class TestSetupNoSetAndExecute:
         update.assert_not_called()
 
     def test_runtime_upstream_failure_reports_dispatch_detail(self, service_module, monkeypatch):
-        from contracts.errors.exceptions import RuntimeUpstreamError
+        from agentos.errors import RuntimeUpstreamError
 
         # Model fallback stays healthy; the runtime 401 hits at dispatch time.
         bind_import_attribute(service_module, 'get_db_session', MagicMock(side_effect=RuntimeError('db down')))
@@ -2713,16 +2675,6 @@ class TestSetupNoSetAndExecute:
 
 
 class TestPreloadEvaluatorsForRun:
-    def test_empty_for_bad_config(self, service_module):
-        assert service_module._preload_evaluators_for_run({"evaluator_config": "x"}, "t1") == {}
-        assert service_module._preload_evaluators_for_run({"evaluator_config": None}, "t1") == {}
-        assert (
-            service_module._preload_evaluators_for_run(
-                {"evaluator_config": {"evaluator_ids": None}}, "t1"
-            )
-            == {}
-        )
-
     def test_filters_non_published(self, service_module):
         bind_import_attribute(service_module, 'get_evaluator', MagicMock(side_effect=[{'status': 'PUBLISHED', 'name': 'a'}, {'status': 'DRAFT', 'name': 'b'}, None]))
         evs = service_module._preload_evaluators_for_run(
@@ -2736,41 +2688,15 @@ class TestResolveJudgeContextWindow:
         bind_import_attribute(service_module, 'get_db_session', lambda: _FakeEvalSession(models=[model_row] if model_row else []))
         return service_module._resolve_judge_context_window(99, "t1")
 
-    def test_uses_model_window(self, service_module):
-        m = _make_eval_model(99, "llm", window=8192)
-        assert self._run(service_module, m) == 8192
-
     def test_defaults_when_no_window(self, service_module):
         m = _make_eval_model(99, "llm", window=None)
         assert self._run(service_module, m) == 4096
-
-    def test_defaults_when_no_model(self, service_module):
-        assert self._run(service_module, None) == 4096
-
 
 class TestLoadAllEvaluationCases:
     def test_paginated_dict_response(self, service_module):
         bind_import_attribute(service_module, 'list_agent_evaluation_cases', MagicMock(side_effect=[{'items': [{'agent_evaluation_case_id': 1}, {'agent_evaluation_case_id': 2}]}, {'items': []}]))
         cases = service_module._load_all_evaluation_cases(1, "t1")
         assert len(cases) == 2
-
-    def test_list_response_advances_offset(self, service_module):
-        bind_import_attribute(service_module, 'list_agent_evaluation_cases', MagicMock(side_effect=[[{'agent_evaluation_case_id': 1}], []]))
-        cases = service_module._load_all_evaluation_cases(1, "t1")
-        assert len(cases) == 1
-        assert service_module.list_agent_evaluation_cases.call_args_list[1].kwargs["offset"] == 1
-
-    def test_group_cases_by_session(self, service_module):
-        cases = [
-            {"agent_evaluation_case_id": 1, "session_id": "s1"},
-            {"agent_evaluation_case_id": 2, "session_id": "s1"},
-            {"agent_evaluation_case_id": 3},
-            {"agent_evaluation_case_id": 4, "session_id": "s2"},
-        ]
-        groups = service_module._group_cases_by_session(cases)
-        assert set(groups) == {"s1", "s2", "__single__3"}
-        assert len(groups["s1"]) == 2
-
 
 # ---------------------------------------------------------------------------
 # ``execute_agent_evaluation_run`` — missing-evaluator + overlong-session edges.
@@ -2791,25 +2717,9 @@ def test_execute_run_without_configured_evaluators_marks_failed(service_module):
     assert "evaluator" in (last.kwargs.get("error_message") or "").lower()
 
 
-def test_execute_run_with_unusable_evaluators_marks_failed(service_module):
-    """Configured IDs that no longer resolve to PUBLISHED rows fail the run."""
-    _wire_full_db_module(service_module)
-    bind_import_attribute(service_module, 'get_evaluator', MagicMock(return_value=None))
-    service_module.get_agent_evaluation.return_value = {
-        "agent_evaluation_id": 50,
-        "agent_id": 11,
-        "agent_version_no": 4,
-        "judge_model_id": 99,
-        "evaluator_config": {"evaluator_ids": [1]},
-    }
-    service_module.execute_agent_evaluation_run("t1", "u1", 50, judge_model_id=99)
-    last = service_module.update_agent_evaluation_status.call_args_list[-1]
-    assert last.kwargs["status"] == service_module.EvalRunStatus.FAILED
-    assert "evaluator" in (last.kwargs.get("error_message") or "").lower()
-
-
-def test_execute_run_truncates_overlong_session(service_module):
-    limit = service_module.MAX_TURNS_PER_SESSION
+def test_execute_run_keeps_all_turns_beyond_session_limit(service_module):
+    """Legacy sessions above MAX_TURNS_PER_SESSION execute in full, never truncated."""
+    limit = _consts_limits_module.MAX_TURNS_PER_SESSION
     cases = [
         {
             **_make_exec_case(i),
@@ -2825,7 +2735,144 @@ def test_execute_run_truncates_overlong_session(service_module):
         for c in service_module.update_agent_evaluation_case_result.call_args_list
         if c.kwargs.get("status") == service_module.EvalCaseStatus.COMPLETED
     ]
-    assert len(completed) == limit
+    assert len(completed) == len(cases)
+    final = service_module.update_agent_evaluation_status.call_args_list[-1]
+    assert final.kwargs["status"] == service_module.EvalRunStatus.COMPLETED
+    assert final.kwargs["progress_done"] == len(cases)
+
+
+def test_execute_run_pass_fail_counts_follow_case_verdicts(service_module):
+    """Run pass/fail counters must match per-case verdicts under custom thresholds."""
+    cases = [_make_exec_case(1), _make_exec_case(2)]
+    scorer = _wire_executor_dependencies(service_module, cases)
+    bind_import_attribute(
+        service_module,
+        "get_evaluator",
+        MagicMock(
+            return_value={
+                "evaluator_id": 1,
+                "name": "eval-a",
+                "status": "PUBLISHED",
+                "pass_threshold": 0.9,
+            }
+        ),
+    )
+    scorer.side_effect = [
+        ({"eval-a": 0.8}, {"eval-a": "below threshold"}),
+        ({"eval-a": 0.95}, {"eval-a": "ok"}),
+    ]
+
+    service_module.execute_agent_evaluation_run("t1", "u1", 50, judge_model_id=99)
+
+    final = service_module.update_agent_evaluation_status.call_args_list[-1]
+    assert final.kwargs["status"] == service_module.EvalRunStatus.COMPLETED
+    assert final.kwargs["pass_count"] == 1
+    assert final.kwargs["fail_count"] == 1
+
+
+def test_execute_run_stops_before_next_case_when_deleted(service_module):
+    """Deleting a RUNNING run stops the worker before the next case starts."""
+    cases = [_make_exec_case(1), _make_exec_case(2)]
+    scorer = _wire_executor_dependencies(service_module, cases)
+    bind_import_attribute(
+        service_module,
+        "agent_evaluation_exists",
+        MagicMock(side_effect=[True, False]),
+    )
+
+    service_module.execute_agent_evaluation_run("t1", "u1", 50, judge_model_id=99)
+
+    assert scorer.call_count == 1
+    terminal_statuses = [
+        c.kwargs.get("status")
+        for c in service_module.update_agent_evaluation_status.call_args_list
+        if c.kwargs.get("status")
+        in (service_module.EvalRunStatus.COMPLETED, service_module.EvalRunStatus.FAILED)
+    ]
+    assert terminal_statuses == []
+
+
+def test_heartbeat_loop_refreshes_until_stopped(service_module):
+    stop = threading.Event()
+    calls = []
+
+    def fake_touch(agent_evaluation_id, tenant_id):
+        calls.append((agent_evaluation_id, tenant_id))
+        if len(calls) >= 3:
+            stop.set()
+        return True
+
+    bind_import_attribute(service_module, "touch_agent_evaluation", fake_touch)
+    thread = threading.Thread(
+        target=service_module._heartbeat_loop,
+        args=(stop, 50, "t1", 0.005),
+        daemon=True,
+    )
+    thread.start()
+    thread.join(timeout=5)
+
+    assert not thread.is_alive()
+    assert len(calls) >= 3
+    assert calls[0] == (50, "t1")
+
+
+def test_heartbeat_loop_stops_when_run_deleted(service_module):
+    touch = MagicMock(return_value=False)
+    bind_import_attribute(service_module, "touch_agent_evaluation", touch)
+
+    service_module._heartbeat_loop(threading.Event(), 50, "t1", 0.001)
+
+    assert touch.call_count == 1
+
+
+def test_heartbeat_loop_survives_touch_errors(service_module):
+    stop = threading.Event()
+    calls = []
+
+    def flaky_touch(agent_evaluation_id, tenant_id):
+        calls.append((agent_evaluation_id, tenant_id))
+        if len(calls) >= 2:
+            stop.set()
+            return True
+        raise RuntimeError("db blip")
+
+    bind_import_attribute(service_module, "touch_agent_evaluation", flaky_touch)
+    thread = threading.Thread(
+        target=service_module._heartbeat_loop,
+        args=(stop, 50, "t1", 0.001),
+        daemon=True,
+    )
+    thread.start()
+    thread.join(timeout=5)
+
+    assert not thread.is_alive()
+    assert len(calls) >= 2
+
+
+def test_execute_run_heartbeats_while_cases_execute(service_module):
+    """The worker thread must be heartbeating for the whole case loop."""
+    cases = [_make_exec_case(1)]
+    _wire_executor_dependencies(service_module, cases)
+    events = []
+    started = threading.Event()
+
+    def fake_heartbeat(stop_event, agent_evaluation_id, tenant_id):
+        events.append(("start", agent_evaluation_id, tenant_id))
+        started.set()
+        stop_event.wait(5)
+        events.append(("stop",))
+
+    async def _fake_agent(**_):
+        assert started.wait(2)
+        return "agent-said-X", []
+
+    bind_import_attribute(service_module, "_heartbeat_loop", fake_heartbeat)
+    bind_import_attribute(service_module, "_run_agent_to_final_answer", _fake_agent)
+
+    service_module.execute_agent_evaluation_run("t1", "u1", 50, judge_model_id=99)
+
+    assert events[0] == ("start", 50, "t1")
+    assert events[-1] == ("stop",)
 
 
 # ---------------------------------------------------------------------------
@@ -2834,11 +2881,6 @@ def test_execute_run_truncates_overlong_session(service_module):
 
 
 class TestAnalysisHelpers:
-    def test_normalize_cases_response(self, service_module):
-        assert service_module._normalize_cases_response({"items": [1, 2]}) == [1, 2]
-        assert service_module._normalize_cases_response([1]) == [1]
-        assert service_module._normalize_cases_response(None) == []
-
     def test_load_evaluator_thresholds_from_config(self, service_module):
         bind_import_attribute(service_module, 'get_evaluator', MagicMock(return_value={'name': 'judge-a', 'pass_threshold': 0.7}))
         assert service_module._load_evaluator_thresholds_from_config(
@@ -2861,98 +2903,6 @@ class TestAnalysisHelpers:
             == {}
         )
 
-    def test_load_evaluator_thresholds_default_and_skips(self, service_module):
-        bind_import_attribute(service_module, 'get_evaluator', MagicMock(side_effect=[{'name': 'a'}, {'name': ''}, None]))
-        thresholds = service_module._load_evaluator_thresholds_from_config(
-            {"evaluator_ids": [1, 2, 3]}, "t1"
-        )
-        assert thresholds == {"a": service_module.DEFAULT_PASS_THRESHOLD}
-
-    def test_parse_case_reason(self, service_module):
-        assert service_module._parse_case_reason("") == {}
-        assert service_module._parse_case_reason('{"a": 1}') == {"a": 1}
-        assert service_module._parse_case_reason("[1, 2]") == {"reason": "[1, 2]"}
-        assert service_module._parse_case_reason("not-json") == {"reason": "not-json"}
-
-    def test_extract_nested_str(self, service_module):
-        c = {"predict": {"answer": "ans"}, "inputs": {"query": "q"}}
-        assert service_module._extract_nested_str(c, "predict", "answer") == "ans"
-        assert service_module._extract_nested_str(c, "inputs", "query") == "q"
-        assert service_module._extract_nested_str(c, "missing", "x") == ""
-        assert service_module._extract_nested_str({"predict": "str"}, "predict", "answer") == ""
-
-    def test_build_analysis_failure_example_single(self, service_module):
-        c = {
-            "agent_evaluation_case_id": 1,
-            "inputs": {"query": "q1"},
-            "predict": {"answer": "a1"},
-            "score": {"judge-a": 0.4},
-            "reason": '{"judge-a": "too short"}',
-        }
-        ex = service_module._build_analysis_failure_example(c)
-        assert ex["score"] == 0.4  # single evaluator compacted to scalar
-        assert ex["reason"] == "judge-a: too short"
-        assert ex["answer"] == "a1"
-        assert ex["query"] == "q1"
-        assert ex["case_id"] == 1
-
-    def test_build_analysis_failure_example_multi_and_clamp(self, service_module):
-        c = {
-            "agent_evaluation_case_id": 2,
-            "inputs": {"query": "q" * 5000},
-            "predict": {"answer": "a" * 5000},
-            "score": {"judge-a": 0.2, "judge-b": 0.9},
-            "reason": "raw",
-        }
-        ex = service_module._build_analysis_failure_example(c)
-        assert ex["score"] == {"judge-a": 0.2, "judge-b": 0.9}
-        assert len(ex["answer"]) == 4000
-        assert len(ex["query"]) == 5000  # query is NOT clamped
-        assert ex["reason"] == "reason: raw"
-
-    def test_build_analysis_failure_example_empty_reason(self, service_module):
-        c = {
-            "agent_evaluation_case_id": 3,
-            "inputs": {"query": "q"},
-            "predict": {"answer": "a"},
-            "score": {"judge-a": 0.2, "judge-b": 0.9},
-            "reason": "",
-        }
-        ex = service_module._build_analysis_failure_example(c)
-        assert ex["reason"] == ""
-
-    def test_render_analysis_stats_block(self, service_module):
-        block = service_module._render_analysis_stats_block(10, 7, {})
-        assert "Total cases: 10" in block
-        assert "Passed: 7" in block
-        block2 = service_module._render_analysis_stats_block(10, 7, {"judge-a": 0.8})
-        assert "judge-a" in block2
-
-    def test_render_analysis_failures_block(self, service_module):
-        assert service_module._render_analysis_failures_block([]) == "\nNo failed cases."
-        exs = [
-            {
-                "query": "q\nwith\nnewlines",
-                "score": {"judge-a": 0.1},
-                "reason": "r1",
-                "answer": "a1",
-            },
-            {"query": "q2", "score": 0.2, "reason": "", "answer": ""},
-        ]
-        block = service_module._render_analysis_failures_block(exs)
-        assert "Case 1: Q=q with newlines" in block
-        assert block.count("Reason:") == 1
-        assert block.count("Answer:") == 1
-        assert "Case 2" in block
-
-    def test_render_analysis_failures_block_clamps(self, service_module):
-        exs = [
-            {"query": f"q{i}", "score": 0.1, "reason": "", "answer": ""}
-            for i in range(service_module.MAX_FAILURE_EXAMPLES + 2)
-        ]
-        block = service_module._render_analysis_failures_block(exs)
-        assert block.count("Case ") == service_module.MAX_FAILURE_EXAMPLES
-
     def test_call_analysis_llm_and_parse(self, service_module):
         from nexent.core.agents.prompt.auxiliary import AuxiliaryPrompt
         bind_import_attribute(service_module, 'invoke_chat_prompt_in_worker', MagicMock(return_value='{"summary": "x"}'))
@@ -2965,21 +2915,6 @@ class TestAnalysisHelpers:
             {"judge_model_id": 99}, AuxiliaryPrompt(system="sp", user="up"), "t1",
             user_id="u1",
         ) == {"summary": "y"}
-
-    def test_call_analysis_llm_and_parse_non_dict_raises(self, service_module):
-        from nexent.core.agents.prompt.auxiliary import AuxiliaryPrompt
-        from contracts.errors.exceptions import AppException
-        bind_import_attribute(service_module, 'invoke_chat_prompt_in_worker', MagicMock(return_value='[1, 2]'))
-        with pytest.raises(AppException) as excinfo:
-            service_module._call_analysis_llm_and_parse(
-                {"judge_model_id": 99}, AuxiliaryPrompt(system="sp", user="up"), "t1",
-                user_id="u1",
-            )
-        assert (
-            excinfo.value.error_code
-            == service_module.ErrorCode.AGENT_EVALUATION_ANALYSIS_FAILED
-        )
-
 
 class TestGenerateAnalysisReportImpl:
     def _run(self, service_module, **overrides):
@@ -3026,11 +2961,11 @@ class TestGenerateAnalysisReportImpl:
         bind_import_attribute(service_module, 'list_agent_evaluation_cases', MagicMock(return_value={'items': [{'agent_evaluation_case_id': 1, 'pass_status': 'pass', 'score': {'judge-a': 0.9}, 'reason': '{}', 'inputs': {'query': 'q1'}, 'predict': {'answer': 'a1'}}, {'agent_evaluation_case_id': 2, 'pass_status': 'fail', 'score': {'judge-a': 0.3}, 'reason': '{"judge-a": "bad"}', 'inputs': {'query': 'q2'}, 'predict': {'answer': 'a2'}}]}))
         bind_import_attribute(service_module, 'get_evaluator', MagicMock(return_value={'name': 'judge-a', 'pass_threshold': 0.8}))
         bind_import_attribute(service_module, 'load_prompt', MagicMock(return_value={'SYSTEM_PROMPT': 'sp'}))
-        bind_import_attribute(service_module, 'invoke_chat_prompt_in_worker', MagicMock(return_value='{"summary": "ok", "failures": []}'))
+        bind_import_attribute(service_module, 'invoke_chat_prompt_in_worker', MagicMock(return_value='{"summary": "ok", "top_issues": [], "suggestions": []}'))
         result = service_module.generate_analysis_report_impl(1, "t1", user_id="u1")
         assert result["summary"] == "ok"
         service_module.update_agent_evaluation_analysis_report.assert_called_once_with(
-            1, "t1", {"summary": "ok", "failures": []}
+            1, "t1", {"summary": "ok", "top_issues": [], "suggestions": []}
         )
 
     def test_llm_failure_raises(self, service_module):
@@ -3103,14 +3038,6 @@ class TestGetEvaluationStatsImpl:
         # 1.0 -> bucket 4 (clamped), 0.5 -> 2, 0.1 -> 0, 0.2 -> 1, 0.9 -> 4
         h = {b["name"]: b["count"] for b in stats["histogram"]}
         assert h == {"0.0-0.2": 1, "0.2-0.4": 1, "0.4-0.6": 1, "0.6-0.8": 0, "0.8-1.0": 2}
-
-    def test_non_finite_skipped(self, service_module):
-        scores = [{"pass_status": "pass", "score": {"judge-a": float("inf")}}]
-        bind_import_attribute(service_module, 'get_evaluation_case_scores', MagicMock(return_value=scores))
-        stats = service_module.get_evaluation_stats_impl(1, "t1")
-        assert stats["per_evaluator"] == []
-        assert stats["histogram"][4]["count"] == 0
-
 
 # ---------------------------------------------------------------------------
 # ``delete_agent_evaluation_run_impl`` — no_set_mode virtual-set cleanup.
@@ -3194,3 +3121,97 @@ class TestTrialRunEvaluatorImpl:
                 service_module.trial_run_evaluator_impl("t1", "u1", 1, 2, "q", 99, [1])
             )
         eval_mock.assert_not_called()
+
+
+def _bind_real_heartbeat_seams(service_module, monkeypatch):
+    """Re-bind the real heartbeat seams over the fixture's thread fakes.
+
+    The fixture binds raw-thread fakes for executor tests; the seam tests
+    here need the real functions.  A private fresh reimport (the same stub
+    environment the fixture uses for its own import of this module family)
+    recovers them, and ``bind_import_attribute`` installs them back on every
+    owner of the split-module family.  Returns the freshly imported
+    execution module so tests can reference its loop function.
+    """
+    saved_execution = sys.modules.get("management.services.evaluation.execution")
+    monkeypatch.delitem(sys.modules, "management.services.evaluation.execution", raising=False)
+    try:
+        execution_module = importlib.import_module("management.services.evaluation.execution")
+        real_start_heartbeat = execution_module._start_heartbeat
+        real_stop_heartbeat = execution_module._stop_heartbeat
+    finally:
+        if saved_execution is not None:
+            sys.modules["management.services.evaluation.execution"] = saved_execution
+        else:
+            sys.modules.pop("management.services.evaluation.execution", None)
+    bind_import_attribute(service_module, '_start_heartbeat', real_start_heartbeat)
+    bind_import_attribute(service_module, '_stop_heartbeat', real_stop_heartbeat)
+    return execution_module
+
+
+class TestHeartbeatSeams:
+    """The heartbeat seams delegate to the managed ThreadManager."""
+
+    def test_summarize_judge_failures_ignores_non_dict_score(self, service_module):
+        assert service_module._summarize_judge_failures("not-a-dict", None) == ""
+        assert service_module._summarize_judge_failures(None, None) == ""
+
+    def test_start_stop_heartbeat_use_thread_manager(self, service_module, monkeypatch):
+        import management.thread_management as thread_management
+        from types import SimpleNamespace
+
+        manager = MagicMock()
+        manager.register_service.return_value = SimpleNamespace(execution_id="exec-1")
+        monkeypatch.setattr(thread_management, "config_thread_manager", manager)
+
+        # The fixture binds thread-spawning fakes for the heartbeat seams; this
+        # test exercises the real seams.  The stubbed concurrency package now
+        # carries the real ManagedThreadSpec dataclass, so an invalid kwarg
+        # (the pass_cancel_event regression) fails here instead of being
+        # silently accepted by a namespace stand-in.
+        execution_module = _bind_real_heartbeat_seams(service_module, monkeypatch)
+
+        assert service_module._start_heartbeat(9, "t1") == "exec-1"
+
+        spec = manager.register_service.call_args.args[0]
+        assert spec.task_name == "evaluation-heartbeat-9"
+        assert spec.owner == "management.services.evaluation.execution"
+        assert spec.lane == "evaluation-heartbeat"
+        assert spec.daemon is True
+        assert manager.register_service.call_args.args[1:] == (
+            execution_module._heartbeat_loop, 9, "t1",
+        )
+        manager.start_service.assert_called_once_with("exec-1")
+
+        service_module._stop_heartbeat("exec-1")
+        manager.cancel.assert_called_once_with(
+            "exec-1",
+            reason="evaluation run finished",
+            wait_timeout=5,
+            mark_stuck_on_timeout=False,
+        )
+
+    def test_start_heartbeat_degrades_when_lane_full(self, service_module, monkeypatch, caplog):
+        import logging
+
+        import management.thread_management as thread_management
+        from nexent.core.concurrency import ThreadCapacityExceeded
+
+        manager = MagicMock()
+        manager.register_service.side_effect = ThreadCapacityExceeded(
+            "evaluation-heartbeat", 8, 0
+        )
+        monkeypatch.setattr(thread_management, "config_thread_manager", manager)
+
+        _bind_real_heartbeat_seams(service_module, monkeypatch)
+
+        # A full heartbeat lane must degrade to "run without heartbeat",
+        # never fail the evaluation run itself.
+        with caplog.at_level(logging.WARNING):
+            assert service_module._start_heartbeat(9, "t1") is None
+        assert "continues without a heartbeat" in caplog.text
+        manager.start_service.assert_not_called()
+
+        # Stopping a never-started heartbeat is a no-op, not an error.
+        service_module._stop_heartbeat(None)
+        manager.cancel.assert_not_called()

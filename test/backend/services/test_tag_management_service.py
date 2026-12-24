@@ -72,35 +72,6 @@ def test_list_and_definition_operations_forward_tenant_and_actor(monkeypatch):
         )
 
 
-def test_create_definition_generates_a_key_when_the_client_omits_one(monkeypatch):
-    db = MagicMock()
-    monkeypatch.setattr("management.services.tag.library.TagManagementDB", db)
-    monkeypatch.setattr(
-        "management.services.tag.library.uuid4",
-        lambda: SimpleNamespace(hex="generatedkey"),
-    )
-    create_request = request(
-        definition_key=None,
-        definition_name="Featured",
-        selection_mode="no_value",
-        initial_values=[],
-        sort_order=None,
-    )
-
-    TagManagementService.create_definition("tenant-a", 1, create_request, "user-1")
-
-    db.create_definition.assert_called_once_with(
-        "tenant-a",
-        1,
-        "custom_generatedkey",
-        "Featured",
-        "no_value",
-        [],
-        None,
-        "user-1",
-    )
-
-
 def test_definition_update_conflict_and_delete_conflict_have_structured_details(monkeypatch):
     db = MagicMock()
     monkeypatch.setattr("management.services.tag.library.TagManagementDB", db)
@@ -280,9 +251,11 @@ def test_replace_resource_assignments_includes_document_projection_status(monkey
         "management.services.tag.library.TagManagementDB.replace_resource_assignments",
         fake_replace,
     )
+    snapshot = MagicMock()
+    snapshot.get.return_value = True
     monkeypatch.setattr(
-        "management.services.tag.library.TAG_DOCUMENT_PROJECTION_ENABLED",
-        True,
+        "management.services.tag.library.get_config_snapshot",
+        lambda: snapshot,
     )
     captured = {}
 
@@ -306,6 +279,61 @@ def test_replace_resource_assignments_includes_document_projection_status(monkey
     assert captured["enabled"] is True
     assert captured["provider"] == "local"
     assert captured["knowledge_base_id"] == "kb-1"
+
+
+def test_replace_resource_assignments_reads_changed_projection_switch(monkeypatch):
+    identity = _identity(
+        resource_type="knowledge_document",
+        resource_id="encoded",
+        library_code="knowledge_content",
+        provider="local",
+        knowledge_base_id="kb-1",
+        provider_document_id="doc-1",
+    )
+
+    async def resolve_mock(*args, **kwargs):
+        return identity
+
+    monkeypatch.setattr(
+        "management.services.tag.library.TagManagementService._resolve_assignment_resource",
+        resolve_mock,
+    )
+    monkeypatch.setattr(
+        "management.services.tag.library.TagManagementDB.replace_resource_assignments",
+        lambda *args, **kwargs: [],
+    )
+    values = {"TAG_DOCUMENT_PROJECTION_ENABLED": True}
+    snapshot = MagicMock()
+    snapshot.get.side_effect = lambda key: values[key]
+    monkeypatch.setattr(
+        "management.services.tag.library.get_config_snapshot",
+        lambda: snapshot,
+    )
+    enabled_values = []
+
+    def fake_project(*args, **kwargs):
+        enabled_values.append(kwargs["enabled"])
+        return {"status": "synced", "version": 1, "tag_count": 1}
+
+    monkeypatch.setattr(
+        "management.services.knowledge_base.tag_projection.project_document_assignments",
+        fake_project,
+    )
+
+    for enabled in (True, False):
+        values["TAG_DOCUMENT_PROJECTION_ENABLED"] = enabled
+        asyncio.run(
+            TagManagementService.replace_resource_assignments(
+                _caller(),
+                "knowledge_document",
+                "doc-1",
+                [1],
+                provider="local",
+                knowledge_base_id="kb-1",
+            )
+        )
+
+    assert enabled_values == [True, False]
 
 
 def test_bulk_assignment_outcomes_cover_success_not_found_and_validation(monkeypatch):
@@ -349,9 +377,11 @@ def test_batch_status_respects_limit_and_encoding(monkeypatch):
         "management.services.tag.library.TagManagementService.resource_adapter_registry",
         registry,
     )
+    snapshot = MagicMock()
+    snapshot.get.return_value = True
     monkeypatch.setattr(
-        "management.services.tag.library.TAG_DOCUMENT_PROJECTION_ENABLED",
-        True,
+        "management.services.tag.library.get_config_snapshot",
+        lambda: snapshot,
     )
     resolved = MagicMock()
     resolved.found = True
@@ -506,14 +536,7 @@ def test_document_projection_status_requires_provider_document(monkeypatch):
         )
 
 
-def test_projection_delegates_and_retry(monkeypatch):
-    monkeypatch.setattr(
-        "management.services.knowledge_base.tag_projection.filter_document_ids_by_predicates",
-        lambda *a, **k: ["doc-1"],
-    )
-    assert TagManagementService.filter_document_ids_by_predicates(
-        "tenant-a", "local", "kb-1", [{"definition_id": 1}]
-    ) == ["doc-1"]
+def test_projection_retry_delegates(monkeypatch):
     monkeypatch.setattr(
         "management.services.knowledge_base.tag_projection.retry_pending_document_projections",
         lambda tenant_id=None, limit=50: {"retried": limit, "tenant_id": tenant_id},

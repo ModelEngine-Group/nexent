@@ -163,9 +163,9 @@ VALUES (99,'obsolete-pending-skill','{{}}','UEsFBgAAAAAAAAAAAAAAAAAAAAAAAA==','r
         smoke = f"""
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from management.services.permission.identity.session import generate_session_jwt
+from permission.authentication.session import generate_session_jwt
 from management.api.repository.reviews import router
-from management.api.agent.agent_repository import agent_repository_router
+from management.api.agent.repository import agent_repository_router
 app = FastAPI()
 app.include_router(agent_repository_router)
 app.include_router(router)

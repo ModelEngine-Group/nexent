@@ -21,8 +21,12 @@ import {
   TeamOutlined,
 } from "@ant-design/icons";
 
+import AidpOverflowText, {
+  aidpTextColumn,
+} from "@/ext_components/aidp/shared/components/AidpOverflowText";
+import { AIDP_METADATA_TYPE_LABEL_KEYS } from "@/ext_components/aidp/pages/ontology/utils/aidpOntologyMetadata";
+import { useAidpMetadataFields } from "@/ext_components/aidp/shared/hooks/useAidpMetadataFields";
 import { useAidpQueryScope } from "@/ext_components/aidp/shared/hooks/useAidpQueryScope";
-import { aidpRelationName } from "@/ext_components/aidp/shared/utils/aidpRelationDisplay";
 import { formatAidpDateTime } from "@/ext_components/aidp/shared/utils/aidpTime";
 import AidpPagination from "@/ext_components/aidp/shared/components/AidpPagination";
 import aidpOntologyService from "@/ext_components/aidp/shared/services/aidpOntologyService";
@@ -43,12 +47,6 @@ interface AidpOntologyPreviewDrawerProps {
 
 type PreviewView = "metadata" | "entities" | "rules";
 
-const TYPE_LABEL_KEYS: Record<string, string> = {
-  string: "aidpKnowledge.ontologyMetadataTypeText",
-  time: "aidpKnowledge.ontologyMetadataTypeDate",
-  number: "aidpKnowledge.ontologyMetadataTypeNumber",
-};
-
 /**
  * Read-only ontology preview used by the knowledge base creation step.
  *
@@ -62,7 +60,7 @@ const AidpOntologyPreviewDrawer: React.FC<AidpOntologyPreviewDrawerProps> = ({
 }) => {
   const { t } = useTranslation();
   const scope = useAidpQueryScope();
-  const [view, setView] = useState<PreviewView>("metadata");
+  const [view, setView] = useState<PreviewView>("entities");
   const [page, setPage] = useState(1);
   const pageSize = 10;
 
@@ -73,18 +71,9 @@ const AidpOntologyPreviewDrawer: React.FC<AidpOntologyPreviewDrawerProps> = ({
     staleTime: 30_000,
     retry: false,
   });
-  const metadataQuery = useQuery({
-    queryKey: [...scope.key, "ontology-metadata-fields", domainId, page],
-    queryFn: () =>
-      aidpOntologyService.listMetadataFields(
-        domainId as string,
-        page,
-        pageSize
-      ),
-    enabled: scope.enabled && open && !!domainId && view === "metadata",
-    staleTime: 0,
-    retry: false,
-  });
+  const metadataQuery = useAidpMetadataFields(
+    open && view === "metadata" ? domainId : null
+  );
   const entitiesQuery = useQuery({
     queryKey: [...scope.key, "kb-ontology-entities", domainId, page],
     queryFn: () =>
@@ -115,37 +104,38 @@ const AidpOntologyPreviewDrawer: React.FC<AidpOntologyPreviewDrawerProps> = ({
       title: t("aidpKnowledge.ontologyMetadataFieldName"),
       dataIndex: "field_name",
       key: "field_name",
-      ellipsis: true,
+      ...aidpTextColumn,
     },
     {
       title: t("aidpKnowledge.ontologyMetadataFieldType"),
       dataIndex: "field_type",
       key: "field_type",
       width: 140,
-      render: (value: string) => t(TYPE_LABEL_KEYS[value] ?? value),
+      render: (value: AidpOntologyMetadataField["field_type"]) =>
+        t(AIDP_METADATA_TYPE_LABEL_KEYS[value]),
     },
   ];
   const entityColumns: TableColumnsType<AidpOntologyEntity> = [
     {
-      title: t("aidpKnowledge.ontologyEntityColumnDisplayName"),
+      title: t("aidpKnowledge.ontologyEntityNameLabel"),
       key: "name",
       width: 180,
-      ellipsis: true,
-      render: (_value, record) => record.display_name || record.api_name,
+      ...aidpTextColumn,
+      render: (_value, record) =>
+        aidpTextColumn.render(record.display_name || record.api_name),
+    },
+    {
+      title: t("aidpKnowledge.ontologyEntityApiName"),
+      dataIndex: "api_name",
+      key: "api_name",
+      width: 160,
+      ...aidpTextColumn,
     },
     {
       title: t("aidpKnowledge.ontologyEntityDescription"),
       dataIndex: "description",
       key: "description",
-      ellipsis: true,
-      render: (value: string) => value || "—",
-    },
-    {
-      title: t("aidpKnowledge.ontologyEntityParent"),
-      key: "parent",
-      width: 140,
-      render: (_value, record) =>
-        (record.parent_entities ?? []).map((item) => aidpRelationName(item)).join("、") || "—",
+      ...aidpTextColumn,
     },
   ];
   const ruleColumns: TableColumnsType<AidpOntologyRule> = [
@@ -153,7 +143,7 @@ const AidpOntologyPreviewDrawer: React.FC<AidpOntologyPreviewDrawerProps> = ({
       title: t("aidpKnowledge.ontologyRulesName"),
       dataIndex: "name",
       key: "name",
-      ellipsis: true,
+      ...aidpTextColumn,
     },
     {
       title: t("aidpKnowledge.ontologyRulesEnabled"),
@@ -186,13 +176,13 @@ const AidpOntologyPreviewDrawer: React.FC<AidpOntologyPreviewDrawerProps> = ({
         : (rulesQuery.data?.value ?? []);
   const total =
     view === "metadata"
-      ? (metadataQuery.data?.total_count ?? rows.length)
+      ? rows.length
       : view === "entities"
         ? (entitiesQuery.data?.total_count ?? rows.length)
         : (rulesQuery.data?.total_count ?? rows.length);
   const hasMore =
     view === "metadata"
-      ? (metadataQuery.data?.has_more ?? page * pageSize < total)
+      ? page * pageSize < total
       : view === "entities"
         ? (entitiesQuery.data?.has_more ?? page * pageSize < total)
         : (rulesQuery.data?.has_more ?? page * pageSize < total);
@@ -208,7 +198,11 @@ const AidpOntologyPreviewDrawer: React.FC<AidpOntologyPreviewDrawerProps> = ({
       width={760}
       onClose={onClose}
       destroyOnHidden
-      title={domain?.name ?? t("aidpKnowledge.ontologyPreviewTitle")}
+      title={
+        <AidpOverflowText focusable>
+          {domain?.name ?? t("aidpKnowledge.ontologyPreviewTitle")}
+        </AidpOverflowText>
+      }
     >
       {domainQuery.isLoading ? (
         <Skeleton active paragraph={{ rows: 6 }} />
@@ -228,19 +222,6 @@ const AidpOntologyPreviewDrawer: React.FC<AidpOntologyPreviewDrawerProps> = ({
             </div>
             <div className={styles.stats}>
               <div className={styles.statItem}>
-                <DatabaseOutlined className={styles.statIcon} />
-                <span className={styles.statText}>
-                  <span className={styles.statLabel}>
-                    {t("aidpKnowledge.ontologyDomainColumnMetadataCount")}
-                  </span>
-                  <span className={styles.statValue}>
-                    {metadataQuery.data?.total_count ??
-                      domain?.metadata_count ??
-                      "—"}
-                  </span>
-                </span>
-              </div>
-              <div className={styles.statItem}>
                 <TeamOutlined className={styles.statIcon} />
                 <span className={styles.statText}>
                   <span className={styles.statLabel}>
@@ -249,6 +230,19 @@ const AidpOntologyPreviewDrawer: React.FC<AidpOntologyPreviewDrawerProps> = ({
                   <span className={styles.statValue}>
                     {entitiesQuery.data?.total_count ??
                       domain?.entity_count ??
+                      "—"}
+                  </span>
+                </span>
+              </div>
+              <div className={styles.statItem}>
+                <DatabaseOutlined className={styles.statIcon} />
+                <span className={styles.statText}>
+                  <span className={styles.statLabel}>
+                    {t("aidpKnowledge.ontologyDomainColumnMetadataCount")}
+                  </span>
+                  <span className={styles.statValue}>
+                    {metadataQuery.data?.total_count ??
+                      domain?.metadata_count ??
                       "—"}
                   </span>
                 </span>
@@ -271,7 +265,9 @@ const AidpOntologyPreviewDrawer: React.FC<AidpOntologyPreviewDrawerProps> = ({
                     {t("aidpKnowledge.ontologyDomainColumnUpdateTime")}
                   </span>
                   <span className={styles.statValue}>
-                    {formatAidpDateTime(domain?.update_time)}
+                    <AidpOverflowText focusable>
+                      {formatAidpDateTime(domain?.update_time)}
+                    </AidpOverflowText>
                   </span>
                 </span>
               </div>
@@ -286,12 +282,12 @@ const AidpOntologyPreviewDrawer: React.FC<AidpOntologyPreviewDrawerProps> = ({
             }}
             options={[
               {
-                value: "metadata",
-                label: t("aidpKnowledge.ontologyTabMetadata"),
-              },
-              {
                 value: "entities",
                 label: t("aidpKnowledge.ontologyTabEntities"),
+              },
+              {
+                value: "metadata",
+                label: t("aidpKnowledge.ontologyTabMetadata"),
               },
               { value: "rules", label: t("aidpKnowledge.ontologyTabRules") },
             ]}
@@ -306,7 +302,10 @@ const AidpOntologyPreviewDrawer: React.FC<AidpOntologyPreviewDrawerProps> = ({
                 size="middle"
                 className={tableStyles.table}
                 columns={metadataColumns}
-                dataSource={rows as AidpOntologyMetadataField[]}
+                dataSource={(rows as AidpOntologyMetadataField[]).slice(
+                  (page - 1) * pageSize,
+                  page * pageSize
+                )}
                 pagination={false}
                 locale={{ emptyText: t("aidpKnowledge.ontologyTableEmpty") }}
               />

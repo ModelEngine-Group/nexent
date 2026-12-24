@@ -1,24 +1,32 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+from infrastructure.system_configuration.runtime import get_config_snapshot
 
 import inspect
 import json
 from typing import Any, Dict, List, Optional
 
-from contracts.constants.environment import AIDP_API_KEY, AIDP_SERVER_URL, AIDP_TENANT_ID
-from contracts.tool import ToolInfo, ToolSourceEnum
 from contracts.constants.constants import TOOL_PARAM_CONSTRAINT_KEYS
+from contracts.constants.environment import (
+    AIDP_API_KEY,
+    AIDP_SERVER_URL,
+    AIDP_TENANT_ID,
+)
+from contracts.knowledge.tool import knowledge_tool_info
+from contracts.agent.tool import ToolInfo, ToolSourceEnum
+from fastmcp.client.transports import SSETransport, StreamableHttpTransport
+from infrastructure.knowledge_tool_parameters import knowledge_tool_name, project_knowledge_params
 from management.db.mcp.remote import get_mcp_records_by_tenant, get_mcp_ssl_verify_by_name_and_url
 from management.db.tool.repository import query_tool_instances_by_id, query_tools_by_ids
-from fastmcp.client.transports import SSETransport, StreamableHttpTransport
-from backend.http.client import create_httpx_client, create_verified_httpx_client
-from management.services.mcp.addressing import get_tenant_local_mcp_server
-from management.services.tool.catalog import get_local_tools_classes
+from tools.snapshot.mcp import get_tenant_local_mcp_server
+from tools.local.catalog import get_local_tools_classes
 from management.services.tool.common import (
     _ALWAYS_HIDDEN_KNOWLEDGE_TOOLS,
     logger,
 )
 from management.services.tool.langchain import discover_langchain_modules
 from pydantic_core import PydanticUndefined
+
+from web.client import create_httpx_client, create_verified_httpx_client
 
 
 def _get_user_selectability(
@@ -47,7 +55,7 @@ def _is_aidp_search_tool(tool_id: int, tool_name: Any = None) -> bool:
     if isinstance(tool_name, str):
         return tool_name == "aidp_search"
     tools = query_tools_by_ids([tool_id])
-    return bool(tools and tools[0].get("name") == "aidp_search")
+    return bool(tools and knowledge_tool_name(tools[0].get("name"), tools[0].get("class_name")) == "aidp_search")
 
 
 def _resolve_aidp_snapshot(user_id: str, tenant_id: str):
@@ -272,6 +280,7 @@ def get_local_tools() -> List[ToolInfo]:
             origin_name=getattr(tool_class, "name"),
         )
         tools_info.append(tool_info)
+    tools_info.append(knowledge_tool_info())
     return tools_info
 
 
@@ -383,6 +392,8 @@ def search_tool_info_impl(
     tool_id: int,
     tenant_id: str,
     user_id: Optional[str] = None,
+    *,
+    canonical_schema: bool = False,
 ):
     """
     Search for tool configuration information by agent ID and tool ID
@@ -400,9 +411,35 @@ def search_tool_info_impl(
     """
     tool_instance = query_tool_instances_by_id(agent_id, tool_id, tenant_id)
 
+    definitions = query_tools_by_ids([tool_id]) if canonical_schema else []
+    definition = definitions[0] if definitions else {}
+    name = knowledge_tool_name(definition.get("name"), definition.get("class_name"))
+
+    if user_id and not (tool_instance and tool_instance["enabled"]):
+        from management.services.skill.shared_tool import implicit_tool_config
+
+        legacy = implicit_tool_config(agent_id, tool_id, tenant_id, user_id)
+        if legacy:
+            if canonical_schema and definition.get("source") == "local":
+                legacy = {**legacy, "params": project_knowledge_params(name, legacy.get("params"))}
+            return legacy
     if tool_instance:
         params = dict(tool_instance["params"] or {})
-        if user_id and _is_aidp_search_tool(tool_id):
+        is_aidp_search = bool(user_id) and (
+            name == "aidp_search" if canonical_schema else _is_aidp_search_tool(tool_id)
+        )
+        if user_id and not is_aidp_search:
+            from management.services.skill.shared_tool import project_tool_config
+
+            shared = project_tool_config(tool_id, tenant_id, params)
+            if shared is not None:
+                values, fields = shared
+                if canonical_schema and definition.get("source") == "local":
+                    values = project_knowledge_params(name, values)
+                return {"params": values, "enabled": tool_instance["enabled"],
+                        "config_source": "tool", "configured_fields": fields,
+                        "is_skill_dependency_only": tool_instance.get("is_skill_dependency_only", False)}
+        if is_aidp_search:
             snapshot = _resolve_aidp_snapshot(user_id, tenant_id)
             existing_ids = _parse_kds_list(params.get("kds_list"))
             params["kds_list"] = [
@@ -410,6 +447,8 @@ def search_tool_info_impl(
                 for kds_id in existing_ids
                 if kds_id in snapshot.accessible_id_set
             ]
+        if canonical_schema and definition.get("source") == "local":
+            params = project_knowledge_params(name, params)
         return {"params": params, "enabled": tool_instance["enabled"]}
     else:
         return {"params": None, "enabled": False}
@@ -417,16 +456,19 @@ def search_tool_info_impl(
 
 import asyncio
 from contextlib import AsyncExitStack
-from typing import Any, Dict, Optional
 
 import jsonref
-from infrastructure.system_configuration.runtime import get_config_snapshot
-from contracts.constants.environment import NEXENT_MCP_INTERNAL_TOKEN
+from contracts.constants.environment import (
+    MCP_REQUEST_TIMEOUT_SECONDS,
+    NEXENT_MCP_INTERNAL_TOKEN,
+    RUNTIME_MCP_TOOL_TIMEOUT_SECONDS,
+)
 from contracts.errors.exceptions import MCPConnectionError
-from contracts.tool import ToolInfo, ToolSourceEnum
-from management.db.mcp.remote import get_mcp_authorization_token_by_name_and_url, get_mcp_custom_headers_by_name_and_url
 from fastmcp import Client
-from management.services.tool.common import logger
+from management.db.mcp.remote import (
+    get_mcp_authorization_token_by_name_and_url,
+    get_mcp_custom_headers_by_name_and_url,
+)
 from mcpadapt.smolagents_adapter import _sanitize_function_name
 
 
@@ -519,6 +561,11 @@ async def get_tool_from_remote_mcp_server(
 
                 sanitized_tool_name = _sanitize_function_name(tool.name)
                 tool_description = tool.description or ""
+                annotation_title = getattr(getattr(tool, "annotations", None), "title", None)
+                annotation_title = annotation_title.strip() if isinstance(annotation_title, str) else None
+                title_value = getattr(tool, "title", None)
+                title_value = title_value.strip() if isinstance(title_value, str) else None
+                protocol_title = (annotation_title or title_value) or None
                 tool_info = ToolInfo(
                     name=sanitized_tool_name,
                     description=tool_description,
@@ -535,6 +582,7 @@ async def get_tool_from_remote_mcp_server(
                     origin_name=tool.name,
                     category=None,
                     is_user_selectable=True,
+                    protocol_title=protocol_title,
                 )
                 tools_info.append(tool_info)
             return tools_info

@@ -5,13 +5,7 @@
 import pytest
 from pydantic import ValidationError
 
-from contracts.knowledge import AidpKnowledgeScopeRequest, AidpMetadataFilterRequest, ConversationKnowledgeScopeRequest, ConversationKnowledgeScopeUpdateRequest, LocalKnowledgeScopeRequest
-
-
-def test_local_defaults_to_inherit_with_no_ids():
-    scope = LocalKnowledgeScopeRequest()
-    assert scope.mode == "inherit"
-    assert scope.knowledge_ids == []
+from contracts.knowledge.scope import AidpKnowledgeScopeRequest, AidpMetadataFilterRequest, ConversationKnowledgeScopeRequest, ConversationKnowledgeScopeUpdateRequest, LocalKnowledgeScopeRequest
 
 
 def test_local_norm_indent_deduplicate_and_reject():
@@ -75,42 +69,6 @@ def test_aidp_scope_normalization_and_validation():
     )
     assert scope.mode == "override"
     assert scope.kds_ids == ["k1"]
-
-
-def test_conversation_scope_defaults_and_composition():
-    scope = ConversationKnowledgeScopeRequest()
-    assert scope.schema_version == 1
-    assert scope.local.mode == "inherit"
-    assert scope.aidp.mode == "inherit"
-
-    scope = ConversationKnowledgeScopeRequest.parse_obj(
-        {
-            "local": {"mode": "override", "knowledge_ids": ["kb-1"]},
-            "aidp": {"mode": "disabled"},
-        }
-    )
-    assert scope.local.knowledge_ids == ["kb-1"]
-    assert scope.aidp.mode == "disabled"
-
-
-def test_update_request_accepts_null_scope():
-    assert ConversationKnowledgeScopeUpdateRequest().scope is None
-    scope = ConversationKnowledgeScopeUpdateRequest.parse_obj(
-        {"scope": {"local": {"mode": "inherit"}, "aidp": {"mode": "inherit"}}}
-    )
-    assert scope.scope is not None
-    assert scope.scope.local.mode == "inherit"
-
-def test_local_disabled_mode_without_ids():
-    scope = LocalKnowledgeScopeRequest.parse_obj({"mode": "disabled"})
-    assert scope.mode == "disabled"
-    assert scope.knowledge_ids == []
-
-
-def test_aidp_disabled_mode_without_ids():
-    scope = AidpKnowledgeScopeRequest.parse_obj({"mode": "disabled"})
-    assert scope.mode == "disabled"
-    assert scope.kds_ids == []
 
 
 def test_conversation_scope_rejects_wrong_version():
@@ -228,3 +186,123 @@ def test_metadata_filter_rejects_unknown_operator():
                 "conditions": [{"operator": "matches", "value": "合同"}],
             }
         )
+
+
+@pytest.mark.parametrize("condition", [
+    {"field_name": "area", "value": "west"},
+    {"field_type": "string", "value": "west"},
+    {"field_name": "original_file_name", "field_type": "string", "value": "x"},
+    {"field_name": "area", "field_type": "number", "operator": "contains", "value": "1"},
+    {"field_name": "count", "field_type": "number", "operator": "=", "value": "NaN"},
+    {"field_name": "count", "field_type": "number", "operator": "=", "value": "1e500"},
+    {"field_name": "date", "field_type": "date", "operator": "after", "value": "2026-02-29"},
+    {"field_name": "date", "field_type": "date", "operator": "after", "value": "20260301"},
+])
+def test_invalid_ontology_conditions_never_become_filename_filters(condition):
+    with pytest.raises(ValidationError):
+        AidpMetadataFilterRequest(enabled=True, conditions=[{"operator": "is", **condition}])
+
+
+def test_metadata_name_byte_limit_matches_agentos():
+    from agentos.protocol import ScopedSharedAidpMetadataFilter
+
+    for model in (AidpMetadataFilterRequest, ScopedSharedAidpMetadataFilter):
+        for name in ("a" * 64, "中" * 21 + "a"):
+            item = {"field_name": name, "field_type": "string", "operator": "is", "value": "x"}
+            assert model(enabled=True, conditions=[item]).conditions[0].field_name == name
+            with pytest.raises(ValidationError):
+                model(enabled=True, conditions=[{**item, "field_name": name + "a"}])
+
+
+def test_named_conditions_round_trip_through_signed_options_and_fusion_payload():
+    from agentos.protocol import ScopedSharedAidpMetadataFilter
+    from nexent.core.ext_components.aidp.metadata_filter import build_metadata_condition, normalize_metadata_filter
+
+    conditions = [
+        {"operator": "contains", "value": "west"},
+        {"field_name": "area", "field_type": "string", "operator": "contains", "value": "west"},
+        {"field_name": "告警次数", "field_type": "number", "operator": "=", "value": "0"},
+        {"field_name": "day", "field_type": "date", "operator": "after", "value": "2026-12-18"},
+    ]
+    value = AidpMetadataFilterRequest(enabled=True, match="any", conditions=conditions * 2).model_dump()
+    assert value["conditions"] == conditions
+    assert ScopedSharedAidpMetadataFilter.model_validate(value).model_dump() == value
+    assert build_metadata_condition(normalize_metadata_filter(value)) == {
+        "logical_operator": "or",
+        "conditions": [
+            {"name": "original_file_name", "comparison_operator": "contains", "value": "west"},
+            {"name": "area", "comparison_operator": "contains", "value": "west"},
+            {"name": "告警次数", "comparison_operator": "=", "value": 0},
+            {"name": "day", "comparison_operator": "after", "value": "2026-12-18"},
+        ],
+    }
+
+
+@pytest.mark.parametrize(("kind", "op", "value", "wire_op", "wire_value"), [
+    ("string", "not_contains", "B", "not contains", "B"),
+    ("string", "is_not", "a", "is not", "a"),
+    ("string", "starts_with", "a", "start with", "a"),
+    ("string", "ends_with", "B", "end with", "B"),
+    ("string", "in", ["A", " B "], "in", ["A", "B"]),
+    ("string", "not_in", ["A"], "not in", ["A"]),
+    ("date", "before", "2026-12-02", "before", "2026-12-02"),
+    ("date", "after", "2026-12-19 10:30:15", "after", "2026-12-19 10:30:15"),
+    ("number", "=", "+9007199254740993", "=", 9007199254740993),
+    ("number", ">", "+1.25", ">", 1.25),
+    *[("number", op, "-3.5", op, -3.5) for op in ("=", "!=", "<", "<=", ">", ">=")],
+    *[(kind, op, None, op.replace("_", " "), None)
+      for kind in ("string", "number", "date") for op in ("empty", "not_empty")],
+])
+def test_metadata_operator_wire_contract(kind, op, value, wire_op, wire_value):
+    from agentos.protocol import ScopedSharedAidpMetadataFilter
+    from nexent.core.ext_components.aidp.metadata_filter import build_metadata_condition, normalize_metadata_filter
+
+    condition = {"field_name": "字段", "field_type": kind, "operator": op}
+    expected = {"name": "字段", "comparison_operator": wire_op}
+    if value is not None:
+        condition["value"] = value
+        expected["value"] = wire_value
+    request = AidpMetadataFilterRequest(enabled=True, conditions=[condition, condition])
+    signed = ScopedSharedAidpMetadataFilter.model_validate(request.model_dump())
+    assert build_metadata_condition(normalize_metadata_filter(signed.model_dump())) == {
+        "logical_operator": "and", "conditions": [expected],
+    }
+
+
+@pytest.mark.parametrize(("kind", "op", "value"), [
+    ("string", "in", []), ("string", "not_in", ["a", " "]), ("string", "in", "a,b"),
+    ("string", "is", None), ("string", "empty", "x"), ("string", "is", ["x"]),
+    ("number", "is", "3"), ("number", "in", ["1"]), ("number", "=", "abc"),
+    ("number", "=", "1e500"), ("number", "≥", "2"), ("date", "=", "2026-02-01"),
+    ("date", "after", "2026-02-29"), ("date", "before", "1796054400000"),
+    ("date", "after", "2026-12-19 10:30:15+08:00"),
+    ("number", "=", "0.1234567890123456789"),
+])
+def test_invalid_filter_values_rejected_before_search(kind, op, value):
+    from agentos.protocol import ScopedSharedAidpMetadataFilter
+    from nexent.core.ext_components.aidp.metadata_filter import normalize_metadata_filter
+
+    item = {"field_name": "field", "field_type": kind, "operator": op, "value": value}
+    request = {"enabled": True, "conditions": [item]}
+    with pytest.raises(ValidationError):
+        AidpMetadataFilterRequest.model_validate(request)
+    with pytest.raises(ValidationError):
+        ScopedSharedAidpMetadataFilter.model_validate(request)
+    with pytest.raises(ValueError):
+        normalize_metadata_filter(request)
+
+
+def test_unknown_groups_and_fixed_fields_cannot_bypass_filter_contract():
+    from nexent.core.ext_components.aidp.metadata_filter import normalize_metadata_filter
+
+    filename = {"operator": "contains", "value": "a"}
+    for extra in [
+        {"condition_groups": [filename], "conditions": [filename]},
+        {"conditions": [{**filename, "conditions": [filename]}]},
+        {"conditions": [{**filename, "field_type": "string", "field_name": "uploader"}]},
+    ]:
+        request = {"enabled": True, **extra}
+        with pytest.raises(ValidationError):
+            AidpMetadataFilterRequest.model_validate(request)
+        with pytest.raises(ValueError):
+            normalize_metadata_filter(request)

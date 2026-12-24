@@ -11,7 +11,7 @@ import {
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import KnowledgeBaseList from "../../app/[locale]/knowledges/components/knowledge/KnowledgeBaseList";
-const menuPermissions = vi.hoisted(() => new Set(["kb:update", "kb:delete"]));
+const menuPermissions = vi.hoisted(() => new Set(["kb:edit", "kb:delete"]));
 const tagDefinitions = vi.hoisted(() => vi.fn((): unknown[] => []));
 vi.mock("@/hooks/permission/usePermission", () => ({
   usePermission: () => ({
@@ -93,6 +93,18 @@ const baseProps = () => ({
 });
 
 describe("local knowledge catalog", () => {
+  it("shows a usable card before the statistics arrive", () => {
+    const props = baseProps();
+    const row = { ...knowledge(1), statisticsState: "pending" as const };
+    const { rerender } = render(<KnowledgeBaseList {...props} knowledgeBases={[row]} />);
+    expect(screen.getByText("Knowledge 1")).toBeVisible();
+    expect(screen.getByText("knowledgeBase.tag.statisticsPending")).toBeVisible();
+    expect(screen.queryByText("knowledgeBase.tag.documents:0")).toBeNull();
+
+    rerender(<KnowledgeBaseList {...props} knowledgeBases={[knowledge(1)]} />);
+    expect(screen.getByText("knowledgeBase.tag.documents:2")).toBeVisible();
+  });
+
   it("shows each saved summary and uses the default for an empty one", () => {
     const knowledgeBases = [
       { ...knowledge(1), description: "Approval workflow" },
@@ -126,7 +138,9 @@ describe("local knowledge catalog", () => {
     vi.clearAllMocks();
     tagDefinitions.mockReset().mockReturnValue([]);
     menuPermissions.clear();
-    menuPermissions.add("kb:update");
+    menuPermissions.add("kb:create");
+    menuPermissions.add("model:use");
+    menuPermissions.add("kb:edit");
     menuPermissions.add("kb:delete");
     vi.mocked(knowledgeBaseService.previewBoundAgents).mockReset();
     vi.mocked(knowledgeBaseService.deleteKnowledgeBase).mockReset();

@@ -75,7 +75,7 @@ def _run(script_args=()):
 
 
 def _gate_rows(document):
-    return [r for r in document["routes"] if "northbound_gates" in r.get("source", "")]
+    return [r for r in document["routes"] if r.get("source", "").startswith(("management.api.northbound.gates.", "ops.api.northbound_gates."))]
 
 
 def test_committed_snapshot_matches_declarations():
@@ -128,7 +128,7 @@ def test_legacy_northbound_rows_preserved():
     legacy = [
         r
         for r in document["routes"]
-        if r["path"].startswith("/nb/") and "northbound_gates" not in r.get("source", "")
+        if r["path"].startswith("/nb/") and not r.get("source", "").startswith(("management.api.northbound.gates.", "ops.api.northbound_gates."))
     ]
     assert len(legacy) >= 30, f"legacy northbound rows were lost: {len(legacy)}"
 
@@ -153,7 +153,7 @@ def test_emergency_exclusion_removes_capability(monkeypatch):
     """GATEWAY_NB_EXCLUDED_CAPABILITIES drops rows at load time."""
     sys.path.insert(0, str(REPO_ROOT / "backend"))
     sys.path.insert(0, str(REPO_ROOT))
-    import gateway.configuration as configuration
+    import gateway.utils.configuration as configuration
     import gateway.exposure.registry as registry_module
 
     settings = configuration.load_settings(
@@ -175,7 +175,7 @@ def test_emergency_exclusion_warns_on_unknown_id(monkeypatch, caplog):
     sys.path.insert(0, str(REPO_ROOT))
     import logging
 
-    import gateway.configuration as configuration
+    import gateway.utils.configuration as configuration
     import gateway.exposure.registry as registry_module
 
     settings = configuration.load_settings(
@@ -202,7 +202,7 @@ def test_emergency_exclusion_by_raw_path_does_not_warn_unknown(monkeypatch, capl
     sys.path.insert(0, str(REPO_ROOT))
     import logging
 
-    import gateway.configuration as configuration
+    import gateway.utils.configuration as configuration
     import gateway.exposure.registry as registry_module
 
     settings = configuration.load_settings(
@@ -228,7 +228,7 @@ async def test_gateway_app_honors_injected_exclusion_settings():
     import httpx
 
     from gateway.application import create_gateway_app
-    from gateway.configuration import GatewaySettings
+    from gateway.utils.configuration import GatewaySettings
 
     seen = []
 

@@ -21,6 +21,7 @@ import type {
   AidpOntologyRule,
   AidpOntologyRuleListResponse,
   AidpOntologyRulePayload,
+  AidpOntologyTask,
   AidpOntologyTaskListResponse,
 } from "../types/ontology";
 
@@ -215,33 +216,35 @@ class AidpOntologyService {
     });
   }
 
+  getTask(taskId: string, signal: AbortSignal): Promise<AidpOntologyTask> {
+    return jsonRequest<AidpOntologyTask>(
+      API_ENDPOINTS.aidpMgmt.ontology.tasks + "/" + encodeURIComponent(taskId),
+      { signal }
+    );
+  }
+
   listTasks(
     page = 1,
     pageSize = 20,
-    taskType?: string
+    taskType?: string,
+    signal?: AbortSignal
   ): Promise<AidpOntologyTaskListResponse> {
     return jsonRequest<AidpOntologyTaskListResponse>(
       buildUrl(API_ENDPOINTS.aidpMgmt.ontology.tasks, {
         page,
         page_size: pageSize,
         task_type: taskType || undefined,
-      })
+      }),
+      { signal }
     );
   }
 
   listMetadataFields(
     domainId: string,
-    page = 1,
-    pageSize = 10,
-    search?: string,
     signal?: AbortSignal
   ): Promise<AidpOntologyMetadataFieldListResponse> {
     return jsonRequest<AidpOntologyMetadataFieldListResponse>(
-      buildUrl(API_ENDPOINTS.aidpMgmt.ontology.metadataFields(domainId), {
-        page,
-        page_size: pageSize,
-        search: search?.trim() || undefined,
-      }),
+      API_ENDPOINTS.aidpMgmt.ontology.metadataFields(domainId),
       { signal }
     );
   }

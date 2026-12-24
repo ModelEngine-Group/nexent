@@ -14,7 +14,7 @@ session 凭据。本设计将其暴露给北向调用方（API Key 认证）。�
 
 1. **路径**：`/nb/v1/monitoring/*`——进入 `/nb/v1` 规范命名空间（与 Management 的
    `/nb/v1/automations` 等同级）。外层 `/nb` 是网关凭据策略判定前缀
-   （`gateway/exposure/registry.py` 与 `management/services/permission/identity/dependency.py`
+   （`gateway/exposure/registry.py` 与 `management/api/identity/dependency.py`
    的安全不变量，保持不动）。
 2. **门控式**：手写 24 个薄门控函数（Management 门控的正统做法，`@nb_exposed` 声明 →
    生成器编译进快照）。v1 曾用"双挂载复用"（`include_router(ops_router, prefix="/nb")` →
@@ -59,7 +59,7 @@ layer must not import business source"），把传输层原语下沉到共享层
 ### 1.3 /nb 通道身份与记账：零新增 management 依赖
 
 门控的身份依赖复用 v1 已解耦的 `ops_principal`（`ops/api/monitoring.py`）：`/nb` 分支
-直接读网关签名身份 `gateway.identity.context.trusted_identity()`（runtime voice 路由同款
+直接读网关签名身份 `permission.identity.context.trusted_identity()`（runtime voice 路由同款
 先例）。网关凭据策略（`gateway/security/credentials.py`）明确把 `/nb/` 排除在一切旁路
 之外——`/nb` 流量必须在边缘完成真实 API Key 校验并签名；无签名身份或 kind 不符 → 401。
 
@@ -168,7 +168,7 @@ sequenceDiagram
 - **响应契约**：`NorthboundEnvelopeMiddleware` 只对 `/nb` 路径生效：2xx 包成
   `{message, data, requestId}`（data 为内部体原样，零漂移）；≥400 翻译为三段式
   `{code, message, status, requestId}`。session 通道字节不变。
-- **注册表**：生成器扩展为多包导入（`GATE_PACKAGES = ("management.api.northbound_gates",
+- **注册表**：生成器扩展为多包导入（`GATE_PACKAGES = ("management.api.northbound.gates",
   "ops.api.northbound_gates")`），24 行由声明编译产出；v1 的 24 行手工行已删除。
 - **急停**：`GATEWAY_NB_EXCLUDED_CAPABILITIES` 按 capability id（`monitoring.*`）或原始
   路径排除。

@@ -28,15 +28,21 @@ envFiles:
 # ConfigMap data - this will be used by nexent-config ConfigMap
 config:
   timezone: "Asia/Shanghai"
+  fileCleanse:
+    enabled: "true"
+    parseThreadsPerProcess: "2"
+    preloadModels: "unstructured_default"
+  fileStream:
+    timeoutSeconds: "900"
   # Service URLs (internal)
   services:
     gatewayUrl: "http://nexent-gateway:5013"
     configUrl: "http://nexent-gateway:5013"
-    elasticsearchService: "http://nexent-gateway:5013/api"
+    managementAgentosUrl: "http://nexent-config:5010"
     runtimeUrl: "http://nexent-runtime:5014"
     mcpServer: "http://nexent-mcp:5011"
     mcpManagementServer: "http://nexent-mcp:5015"
-    dataProcessService: "http://nexent-data-process:5012/api"
+    northboundServer: "http://nexent-gateway:5013/api"
     northboundExternalUrl: "" # Optional public base URL for Agent Cards and file links. Empty lets cards use the request entry point. Example: https://example.com/team/web
   postgres:
     host: "nexent-postgresql"
@@ -95,25 +101,7 @@ config:
     jwtExpiry: "7200"
     debugJwtExpireSeconds: "0"
     inviteCode: "nexent2025"
-  dataProcess:
-    flowerPort: "5555"
-    partProcessorCount: "3"
-    fileSplitSizeMb: "5"
-    disableCeleryFlower: "true"
-    dockerEnvironment: "false"
-    enableUploadImage: "false"
-    celeryWorkerPrefetchMultiplier: "1"
-    celeryTaskTimeLimit: "3600"
-    elasticsearchRequestTimeout: "30"
-    queues: "process_q,parse_q,forward_q,forward_part_q,forward_aggregate_q"
-    parseMaxProcesses: "3"
-    parseMinProcesses: "1"
-    parseThreadsPerProcess: "2"
-    parseMaxTasksPerChild: "1000"
-    preloadModels: "unstructured_default"
-    parserStartupTimeout: "300"
-    workerName: ""
-    workerConcurrency: ""
+  enableUploadImage: "false"
   telemetry:
     enabled: "false"
     provider: "otlp"
@@ -138,6 +126,7 @@ config:
     dashboardAllowedRoles: "SU,SPEED"
     telemetrySampleRate: "1.0"
     traceContentMode: "full"
+    exportTrajectoryContent: false
     traceMaxChars: "4000"
     traceMaxItems: "20"
   oauth:
@@ -195,7 +184,8 @@ config:
     cpuQuota: "1.0"
     # Sandbox execution timeout per step (seconds).
     timeoutSeconds: "30"
-    # Sandbox network policy: enabled / disabled.
+    # Sandbox network policy: disabled / restricted / enabled.
+    # Restricted tasks require a verified proxy and network isolation.
     network: "disabled"
     # Shell execution policy: disabled / restricted / boxed.
     # 'disabled' is recommended — blocks subprocess/os shell calls at AST-parse time.

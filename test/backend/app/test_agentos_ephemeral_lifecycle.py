@@ -15,12 +15,13 @@ from pydantic import ValidationError
 from redis.exceptions import RedisError
 from starlette.requests import ClientDisconnect
 
-from contracts.agentos import PreparedAgentCreatorRun, PreparedEphemeralRun, PreparedSkillCreatorRun
+from agentos.protocol import PreparedAgentCreatorRun, PreparedEphemeralRun, PreparedSkillCreatorRun
 from contracts.constants.constants import SAFE_AGENT_STREAM_ERROR_MESSAGE
-from infrastructure.agent_output.agentos_events import present_ephemeral_stream
-from infrastructure.agentos_identity import ServicePrincipal
+from web.server.agentos_events import present_ephemeral_stream
+from agentos.identity import ServicePrincipal
 from nexent.core.concurrency import ThreadCapacityExceeded, ThreadQueueTimedOut
-from runtime.agentos import ephemeral, prepared_evaluation
+from runtime.agentos.lifecycle import ephemeral
+from runtime.agentos.prepared import evaluation as prepared_evaluation
 
 ACTOR = ServicePrincipal("actor", "tenant")
 RUN_ID = "a" * 32
@@ -47,8 +48,8 @@ async def test_public_projection_preserves_local_debug_registration_and_release(
 
 
 @pytest.mark.parametrize(("error", "code"), [
-    (ThreadCapacityExceeded("agent-run", 1, 0), "RUNTIME_CAPACITY_FULL"),
-    (ThreadQueueTimedOut("agent-run", 1.0), "RUNTIME_QUEUE_TIMEOUT"),
+    (ThreadCapacityExceeded("agent-run", 1, 0), "THREAD_POOL_CAPACITY_FULL"),
+    (ThreadQueueTimedOut("agent-run", 1.0), "THREAD_POOL_QUEUE_TIMEOUT"),
 ])
 async def test_local_ephemeral_admission_maps_queue_rejection_without_streaming(payload, mocker, error, code):
     submit = mocker.patch.object(ephemeral, "_open_ephemeral", side_effect=error)

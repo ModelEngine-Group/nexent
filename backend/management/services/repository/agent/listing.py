@@ -6,32 +6,35 @@ from typing import Any, Collection, Dict, FrozenSet, List, Optional, Tuple
 
 from contracts.constants.constants import OWNERSHIP_ALL, OWNERSHIP_CREATED, OWNERSHIP_OTHERS, STATUS_NOT_SHARED, STATUS_PENDING_REVIEW, STATUS_REJECTED, STATUS_SHARED, VALID_OWNERSHIP_FILTERS, VALID_REPOSITORY_STATUSES
 from contracts.constants.constants import SYSTEM_TENANT_ID
+from contracts.constants.environment import ENABLE_CROSS_TENANT_RESOURCE_REPOSITORY
 from contracts.errors.exceptions import UnauthorizedError
-from contracts.roles import has_any_role
-from contracts.agent import AgentRepositorySnapshot
-from contracts.knowledge import KnowledgeBaseResolution
-from contracts.skill import SkillResolution
+from contracts.access.roles import has_any_role
+from contracts.agent.requests import AgentRepositorySnapshot
+from contracts.knowledge.scope import KnowledgeBaseResolution
+from contracts.agent.skill import SkillResolution
+from permission.authorization.rbac import has_permission
 from contracts.constants.constants import EVENT_TYPE_REPOSITORY_REVIEW_PENDING, RESOURCE_TYPE_AGENT_REPOSITORY
-from management.db.agent.repository import delete_agent_by_id, search_agent_info_by_agent_id
+from management.db.agent.repository import delete_agent_by_id
+from infrastructure.rdb.agent_snapshot_records import search_agent_info_by_agent_id
 from management.db.agent.catalog import fetch_draft_agent_mine_metadata, get_agent_repository_by_agent_id, get_agent_repository_by_id, increment_agent_repository_downloads, insert_agent_repository_record, list_agent_repository_by_agent_ids, list_agent_repository_summaries, reset_agent_repository_status, soft_delete_agent_repository_record, sum_agent_repository_downloads_by_agent_ids, update_agent_repository_by_id, update_agent_repository_status_by_id
 from management.db.agent.version import search_version_by_version_no
 from management.db.tag.repository import TagManagementDB
 from management.db.identity.user_identity import get_repository_agent_identity_ids
-from management.db.identity.user_tenant import get_user_tenant_by_user_id
+from infrastructure.rdb.membership import get_user_tenant_by_user_id
 from management.services.agent.icon import read_icon_image, upload_icon_image
-from management.services.agent.service import (
+from management.services.agent.transfer import (
     collect_skill_zip_entries,
     export_agent_dict_for_repository_impl,
     import_agent_impl,
     import_agent_with_skills_impl,
-    list_all_agent_info_impl,
 )
+from management.services.agent.catalog import list_all_agent_info_impl
 from management.services.notification.service import (
     create_repository_pending_review_notification,
     create_repository_review_notification,
     deactivate_notifications,
 )
-from management.services.permission.identity.display import (
+from management.services.identity.display import (
     enrich_repository_identities,
     repository_identity_fields,
 )
@@ -111,6 +114,84 @@ def _filter_agent_ids_by_tag_predicates(
     )
 
 
+def _filter_repository_records_by_tag_predicates(
+    records: Collection[Dict[str, Any]],
+    predicates: Collection[Any],
+) -> List[Dict[str, Any]]:
+    """Filter repository records using each record's publisher tenant scope."""
+    if not predicates:
+        return list(records)
+
+    records_by_publisher: Dict[str, List[Dict[str, Any]]] = {}
+    for record in records:
+        publisher_tenant_id = str(record.get("publisher_tenant_id") or "")
+        records_by_publisher.setdefault(publisher_tenant_id, []).append(record)
+
+    filtered_records: List[Dict[str, Any]] = []
+    for publisher_tenant_id, publisher_records in records_by_publisher.items():
+        agent_ids = [
+            str(record["agent_id"])
+            for record in publisher_records
+            if record.get("agent_id") is not None
+        ]
+        matched_agent_ids = _filter_agent_ids_by_tag_predicates(
+            publisher_tenant_id,
+            agent_ids,
+            predicates,
+        )
+        filtered_records.extend(
+            record
+            for record in publisher_records
+            if str(record.get("agent_id")) in matched_agent_ids
+        )
+    return filtered_records
+
+
+def _find_repository_record_keys_matching_any_tag_predicate(
+    records: Collection[Dict[str, Any]],
+    predicates: Collection[Any],
+) -> set[tuple[str, str]]:
+    """Return (publisher tenant, agent ID) keys matching any search predicate."""
+    if not predicates:
+        return set()
+
+    records_by_publisher: Dict[str, List[Dict[str, Any]]] = {}
+    for record in records:
+        publisher_tenant_id = str(record.get("publisher_tenant_id") or "")
+        records_by_publisher.setdefault(publisher_tenant_id, []).append(record)
+
+    matched_keys: set[tuple[str, str]] = set()
+    for publisher_tenant_id, publisher_records in records_by_publisher.items():
+        agent_ids = [
+            int(record["agent_id"])
+            for record in publisher_records
+            if record.get("agent_id") is not None
+        ]
+        matched_agent_ids = _find_agent_ids_matching_any_tag_predicate(
+            publisher_tenant_id,
+            agent_ids,
+            predicates,
+        )
+        matched_keys.update(
+            (publisher_tenant_id, str(record["agent_id"]))
+            for record in publisher_records
+            if str(record.get("agent_id")) in matched_agent_ids
+        )
+    return matched_keys
+
+
+_TENANT_SCOPED_REPOSITORY_STATUSES = frozenset(
+    {STATUS_NOT_SHARED, STATUS_PENDING_REVIEW, STATUS_REJECTED}
+)
+
+
+def _repository_publisher_scope(tenant_id: str, status: Optional[str]) -> str | None:
+    """Return the tenant scope for an agent repository query."""
+    if ENABLE_CROSS_TENANT_RESOURCE_REPOSITORY and status == STATUS_SHARED:
+        return None
+    return tenant_id
+
+
 def list_agent_repository_listings_impl(
     tenant_id: str,
     *,
@@ -135,7 +216,7 @@ def list_agent_repository_listings_impl(
             f"{', '.join(sorted(VALID_REPOSITORY_STATUSES))}"
         )
     records = list_agent_repository_summaries(
-        publisher_tenant_id=tenant_id,
+        publisher_tenant_id=_repository_publisher_scope(tenant_id, status),
         status=status,
         agent_id=agent_id,
     )
@@ -148,7 +229,7 @@ def list_agent_repository_listings_impl(
     # must remain visible after the standalone deployment command finishes;
     # using OFFICIAL_AGENT_PROFILES here would incorrectly couple visibility to
     # the Nexent container's startup environment.
-    if agent_id is None and (status is None or status == STATUS_SHARED):
+    if (not ENABLE_CROSS_TENANT_RESOURCE_REPOSITORY) and agent_id is None and (status is None or status == STATUS_SHARED):
         official_records = list_agent_repository_summaries(
             publisher_tenant_id=SYSTEM_TENANT_ID,
             status=STATUS_SHARED,
@@ -164,28 +245,9 @@ def list_agent_repository_listings_impl(
             unique_records[record.get("agent_repository_id")] = record
         records = list(unique_records.values())
     if tag_predicates:
-        record_agent_ids = [
-            str(record["agent_id"])
-            for record in records
-            if record.get("agent_id") is not None
-        ]
-        matched_agent_ids = _filter_agent_ids_by_tag_predicates(
-            tenant_id,
-            record_agent_ids,
-            tag_predicates,
-        )
-        records = [
-            record
-            for record in records
-            if str(record.get("agent_id")) in matched_agent_ids
-        ]
-    search_matched_agent_ids = _find_agent_ids_matching_any_tag_predicate(
-        tenant_id,
-        [
-            int(record["agent_id"])
-            for record in records
-            if record.get("agent_id") is not None
-        ],
+        records = _filter_repository_records_by_tag_predicates(records, tag_predicates)
+    search_matched_record_keys = _find_repository_record_keys_matching_any_tag_predicate(
+        records,
         search_tag_predicates or [],
     )
     if search and search.strip():
@@ -193,7 +255,11 @@ def list_agent_repository_listings_impl(
             record
             for record in records
             if _matches_repository_listing_search_filter(record, search)
-            or str(record.get("agent_id")) in search_matched_agent_ids
+            or (
+                str(record.get("publisher_tenant_id") or ""),
+                str(record.get("agent_id")),
+            )
+            in search_matched_record_keys
         ]
     if tag and tag.strip():
         records = [
@@ -206,7 +272,7 @@ def list_agent_repository_listings_impl(
         # Order the merged tenant+official set as one list; ordering only in
         # SQL would interleave the two query blocks incorrectly.
         records = _order_listings_by_publish_time(records)
-    if user_id is not None and not has_any_role(_get_user_role(user_id), {"ADMIN"}):
+    if user_id is not None and not has_permission(_get_user_role(user_id), "agent_market:audit"):
         records = [row for row in records if row.get("status") == STATUS_SHARED
                    or row.get("submitted_user_id") == user_id
                    or (row.get("status") == STATUS_NOT_SHARED and row.get("publisher_user_id") == user_id)]
@@ -267,7 +333,9 @@ def list_agent_repository_tag_stats_impl(tenant_id: str) -> List[Dict[str, Any]]
     """Return shared repository tags and their listing counts for one tenant."""
     counts: Dict[str, int] = {}
     for record in list_agent_repository_summaries(
-        publisher_tenant_id=tenant_id,
+        publisher_tenant_id=(
+            None if ENABLE_CROSS_TENANT_RESOURCE_REPOSITORY else tenant_id
+        ),
         status=STATUS_SHARED,
     ):
         for raw_tag in record.get("tags") or []:
@@ -622,14 +690,20 @@ def get_agent_repository_listing_detail_impl(
     """Load a repository listing and return a detail payload for the UI."""
     record = get_agent_repository_by_id(
         agent_repository_id,
-        tenant_id,
+        None if ENABLE_CROSS_TENANT_RESOURCE_REPOSITORY else tenant_id,
     )
-    if not record:
+    if not record and not ENABLE_CROSS_TENANT_RESOURCE_REPOSITORY:
         record = get_agent_repository_by_id(
             agent_repository_id,
             SYSTEM_TENANT_ID,
         )
     if not record:
+        raise ValueError("Repository listing not found")
+    if (
+        ENABLE_CROSS_TENANT_RESOURCE_REPOSITORY
+        and record.get("status") in _TENANT_SCOPED_REPOSITORY_STATUSES
+        and str(record.get("publisher_tenant_id")) != str(tenant_id)
+    ):
         raise ValueError("Repository listing not found")
     enrich_repository_identities([record], "agent")
     root_agent = _extract_root_agent_from_snapshot(record.get("agent_info_json"))

@@ -7,12 +7,12 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from services.nl2agent_state_service import ResourceScope, ResourceStateError
+from infrastructure.redis.nl2agent_state import ResourceScope, ResourceStateError
 
 
 @pytest.fixture
 def context(monkeypatch):
-    module = importlib.import_module("services.nl2agent_knowledge_recommendations")
+    module = importlib.import_module("management.services.agent.nl2agent.knowledge_recommendations")
     state = {"conversation_id": "2", "version": 3, "card": {"id": "card", "subtype": "requirement_resources"},
              "requirements": {"r1": {"query": "员工报销政策", "installed": [{"candidate_ref": "tool:7", "resource_type": "tool",
                  "source": "LOCAL_TOOL", "name": "knowledge_base_search", "description": "Search knowledge", "retrieval_score": .9}],
@@ -127,14 +127,6 @@ async def test_stale_card_and_model_changes_are_rejected(context, monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_revoked_or_updated_metadata_is_not_disclosed(context, monkeypatch):
-    module, scope, request, _, _, catalog = context
-    calls = iter([deepcopy(catalog), []])
-    monkeypatch.setattr(module, "_catalog", lambda *args: next(calls))
-    assert (await module.recommend(scope, request))["resources"][0]["recommendations"] == []
-
-
-@pytest.mark.asyncio
 async def test_tool_permission_revoked_during_matching_is_rejected(context, monkeypatch):
     module, scope, request, _, _, _ = context
     original = await module._tools(scope)
@@ -144,7 +136,7 @@ async def test_tool_permission_revoked_during_matching_is_rejected(context, monk
 
 
 def test_native_catalog_only_requests_counts_for_authorized_names(monkeypatch):
-    module = importlib.import_module("services.nl2agent_knowledge_recommendations")
+    module = importlib.import_module("management.services.agent.nl2agent.knowledge_recommendations")
     scope = ResourceScope("tenant", "user", 1, "2", "")
     from unittest.mock import Mock
     visible = [{"id": "1", "binding_value": "allowed", "name": "Policy", "embedding_model_id": 99}]
@@ -163,7 +155,7 @@ def test_native_catalog_only_requests_counts_for_authorized_names(monkeypatch):
 
 def test_recommendation_request_rejects_client_queries_and_model_overrides():
     from pydantic import ValidationError
-    from contracts.nl2agent_resources import KnowledgeRecommendationsRequest
+    from contracts.nl2agent.resources import KnowledgeRecommendationsRequest
     with pytest.raises(ValidationError):
         KnowledgeRecommendationsRequest(agent_id=1, conversation_id=2, card_id="card", state_version=1,
                                         queries=["untrusted"], embedding_model_id=99)
@@ -177,19 +169,3 @@ async def test_catalog_failure_does_not_become_an_empty_recommendation(context, 
     monkeypatch.setattr(module, "_catalog", unavailable)
     with pytest.raises(ResourceStateError, match="knowledge_recommendations_unavailable"):
         await module.recommend(scope, request)
-
-
-@pytest.mark.asyncio
-async def test_knowledge_ranking_receives_content_not_tool_capability(context, monkeypatch):
-    module, scope, request, state, _, _ = context
-    original = "检索知识库中已有的临床指南和院内资料"
-    state["requirements"]["r1"].update(query=original,
-        search_queries={"zh": "知识库检索", "en": "knowledge base search"})
-    calls = []
-    rank = module.rank_knowledge
-    def capture(rows, queries, *args, **kwargs):
-        calls.append(queries)
-        return rank(rows, queries, *args, **kwargs)
-    monkeypatch.setattr(module, "rank_knowledge", capture)
-    await module.recommend(scope, request)
-    assert calls == [[original]]

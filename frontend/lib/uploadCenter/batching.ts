@@ -3,6 +3,7 @@
 import type {
   UploadBatchRecord,
   UploadCapabilities,
+  UploadCenterSnapshot,
   UploadFileRecord,
 } from "@/types/uploadCenter";
 
@@ -60,7 +61,9 @@ const splitDirectory = (
   return batches;
 };
 
-/** Group by directory before applying the adapter's per-request limits. */
+const directoryDepth = (path: string) => (path ? path.split("/").length : 0);
+
+/** Send parents before descendants, preserving the order within each depth. */
 export const buildUploadBatches = (
   files: UploadFileRecord[],
   capabilities: UploadCapabilities
@@ -76,7 +79,9 @@ export const buildUploadBatches = (
   }
   return Array.from(groups, ([directory, group]) =>
     splitDirectory(group, capabilities, directory)
-  ).flat();
+  )
+    .flat()
+    .sort((a, b) => directoryDepth(a.directory) - directoryDepth(b.directory));
 };
 
 export interface UploadCenterSummary {
@@ -91,14 +96,48 @@ export interface UploadCenterSummary {
   active: number;
   totalBytes: number;
   processedBytes: number;
+  processingFileIds: Set<string>;
+  etaSeconds: number | null;
   percent: number;
+  hasActiveFolder: boolean;
   canClose: boolean;
 }
 
+const INITIAL_SAMPLE_MS = 3000;
+const FIRST_EXTENSION_MS = 15_000;
+const REPEAT_EXTENSION_MS = 30_000;
+
+// Derive the extension from elapsed time so throttled background tabs catch up.
+const remainingWaitMs = (expectedMs: number, elapsedMs: number) => {
+  const overdue = elapsedMs - expectedMs;
+  if (overdue < 0) return -overdue;
+  if (overdue < FIRST_EXTENSION_MS) return FIRST_EXTENSION_MS - overdue;
+  return (
+    REPEAT_EXTENSION_MS - ((overdue - FIRST_EXTENSION_MS) % REPEAT_EXTENSION_MS)
+  );
+};
+
+/** Only one request sends at a time. Weight samples by browser send time. */
+const queueSpeed = (
+  sent: UploadCenterSnapshot["sent"],
+  batch: UploadBatchRecord | undefined,
+  now: number
+) => {
+  let bytes = sent?.bytes ?? 0;
+  let durationMs = sent?.durationMs ?? 0;
+  if (batch?.status === "uploading" && batch.startedAt !== undefined) {
+    const elapsed = now - batch.startedAt;
+    if (elapsed >= INITIAL_SAMPLE_MS && batch.loadedBytes > 0) {
+      bytes += batch.loadedBytes;
+      durationMs += elapsed;
+    }
+  }
+  return durationMs > 0 ? (bytes * 1000) / durationMs : 0;
+};
+
 export const summarizeUploadFiles = (
-  files: Record<string, UploadFileRecord>,
-  fileOrder: string[],
-  batches: Record<string, UploadBatchRecord>
+  { files, fileOrder, batches, sent, forwarded }: UploadCenterSnapshot,
+  now = performance.now()
 ): UploadCenterSummary => {
   const summary: UploadCenterSummary = {
     total: 0,
@@ -112,8 +151,11 @@ export const summarizeUploadFiles = (
     active: 0,
     totalBytes: 0,
     processedBytes: 0,
+    processingFileIds: new Set(),
+    etaSeconds: null,
     percent: 0,
-    canClose: true,
+    hasActiveFolder: false,
+    canClose: false,
   };
 
   for (const id of fileOrder) {
@@ -121,45 +163,67 @@ export const summarizeUploadFiles = (
     if (!file) continue;
     summary.total += 1;
     summary.totalBytes += file.size;
-    switch (file.status) {
-      case "queued":
-        summary.queued += 1;
-        summary.canClose = false;
-        break;
-      case "uploading":
-        summary.uploading += 1;
-        summary.canClose = false;
-        break;
-      case "success":
-        summary.success += 1;
-        summary.processedBytes += file.size;
-        break;
-      case "validation_failed":
-        summary.validationFailed += 1;
-        summary.processedBytes += file.size;
-        break;
-      case "upload_failed":
-        summary.uploadFailed += 1;
-        summary.processedBytes += file.size;
-        if (file.retryable !== false) summary.retryableFailed += 1;
-        break;
-      case "cancelled":
-        summary.cancelled += 1;
-        summary.processedBytes += file.size;
-        if (file.retryable !== false) summary.retryableFailed += 1;
-        break;
-      default:
-        break;
+    if (file.status === "queued" || file.status === "uploading") {
+      summary[file.status] += 1;
+      if (file.context.targetFolder) summary.hasActiveFolder = true;
+      continue;
+    }
+    summary.processedBytes += file.size;
+    if (file.status === "validation_failed") {
+      summary.validationFailed += 1;
+    } else if (file.status === "success") {
+      summary.success += 1;
+    } else {
+      if (file.status === "cancelled") summary.cancelled += 1;
+      else summary.uploadFailed += 1;
+      if (file.retryable !== false) summary.retryableFailed += 1;
     }
   }
 
-  for (const batch of Object.values(batches)) {
-    if (batch.status === "uploading") {
-      summary.processedBytes += Math.min(
-        batch.totalBytes,
-        Math.max(0, batch.loadedBytes)
-      );
+  const requests = Object.values(batches);
+  const speed = queueSpeed(
+    sent,
+    requests.find((batch) => batch.status === "uploading"),
+    now
+  );
+  const sendMsPerByte = speed > 0 ? 1000 / speed : 0;
+  const serverMsPerByte = forwarded
+    ? forwarded.durationMs / forwarded.bytes
+    : sendMsPerByte;
+  let pendingServerBytes = 0;
+  let pendingMsPerByte = serverMsPerByte;
+  let remainingMs = 0;
+  for (const batch of requests) {
+    const { totalBytes, loadedBytes, serverForwardsFiles } = batch;
+    if (batch.status === "pending" || batch.status === "uploading") {
+      remainingMs += (totalBytes - loadedBytes) * sendMsPerByte;
+      if (serverForwardsFiles) pendingServerBytes += totalBytes;
+      summary.processedBytes += serverForwardsFiles
+        ? loadedBytes / 2
+        : loadedBytes;
+      continue;
     }
+    if (batch.status !== "processing") continue;
+    for (const id of batch.fileIds) summary.processingFileIds.add(id);
+    if (!serverForwardsFiles) {
+      summary.processedBytes += loadedBytes;
+      continue;
+    }
+
+    const elapsedMs = Math.max(0, now - (batch.processingStartedAt ?? now));
+    const expectedMs = totalBytes * serverMsPerByte;
+    remainingMs += remainingWaitMs(expectedMs, elapsedMs);
+    // This request is still running. Its wait is a lower bound for the
+    // next batches, not a completed sample or a reason to rewind progress.
+    if (totalBytes > 0 && elapsedMs > expectedMs) {
+      pendingMsPerByte = elapsedMs / totalBytes;
+    }
+    const fraction = expectedMs > 0 ? Math.min(1, elapsedMs / expectedMs) : 0;
+    summary.processedBytes += (loadedBytes + totalBytes * fraction) / 2;
+  }
+  if (speed > 0 && summary.queued + summary.uploading > 0) {
+    summary.etaSeconds =
+      (remainingMs + pendingServerBytes * pendingMsPerByte) / 1000;
   }
 
   summary.active = summary.queued + summary.uploading;
@@ -170,11 +234,11 @@ export const summarizeUploadFiles = (
           Math.round((summary.processedBytes / summary.totalBytes) * 100)
         )
       : 0;
-  if (summary.total === 0) summary.canClose = false;
+  summary.canClose = summary.total > 0 && summary.active === 0;
   // The XHR reaches 100% when the last byte is sent, but the backend may still
   // be parsing or forwarding the batch. Keep the bar short of 100 until every
   // file has a terminal result so "100%" never coexists with "uploading".
-  if (!summary.canClose && summary.total > 0) {
+  if (summary.active > 0) {
     summary.percent = Math.min(summary.percent, 99);
   }
   return summary;

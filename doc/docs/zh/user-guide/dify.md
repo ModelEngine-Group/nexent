@@ -18,7 +18,7 @@ Nexent 支持通过 `dify_search` 工具检索 Dify 平台的知识库（Dataset
 | --- | --- |
 | **server_url** | Dify API 基础 URL，如 `https://api.dify.ai/v1` |
 | **api_key** | Dify API 密钥（以密码框显示） |
-| **dataset_ids** | 点击选择框，从同步的列表中勾选要检索的 Dify 知识库（可多选） |
+| **index_names** | 点击选择框，从同步的列表中勾选要检索的 Dify 知识库（可多选） |
 | **top_k** | 每个知识库返回的搜索结果最大数量，默认 3（1–100） |
 | **search_method** | 搜索方法：关键词搜索、语义搜索（默认）、全文搜索、混合搜索 |
 | **rerank** | 是否对搜索结果启用重排，默认关闭；开启后需选择重排模型 |
@@ -32,6 +32,7 @@ Nexent 支持通过 `dify_search` 工具检索 Dify 平台的知识库（Dataset
 智能体运行时，LLM 只需提供：
 
 - **query**：搜索查询词
+- **index_names**（可选）：从当前可用范围内选择知识库 ID。省略或传空数组时使用有效默认范围。
 
 ## 注意事项
 

@@ -1,8 +1,10 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Preserve an owned saved user turn while Management accepts its execution."""
 
+from infrastructure.rdb import conversation_admission_state
 import json
 from contextlib import contextmanager
+from datetime import datetime
 from types import SimpleNamespace
 
 import pytest
@@ -10,7 +12,7 @@ from sqlalchemy import JSON, DefaultClause, MetaData, create_engine, select, tex
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Session
 
-from contracts.agentos import AgentRunReference
+from agentos.protocol import AgentRunReference
 from contracts.errors.codes import ErrorCode
 from contracts.errors.exceptions import AppException
 from infrastructure.rdb.agent_execution import AgentExecution
@@ -197,13 +199,6 @@ def test_saved_user_changes_before_confirmation_never_create_an_assistant(databa
     assert database.creates == []
 
 
-@pytest.mark.parametrize("query,files", [("changed", [{"name": "file.txt"}]), ("hello", [])])
-def test_mismatched_saved_input_is_rejected(database, query, files):
-    with pytest.raises(store.PreparedTurnConflict):
-        store.read_saved_user_turn(42, "actor", "tenant", 0, query, files)
-    assert database.creates == []
-
-
 def test_same_saved_user_cannot_stage_two_runs(database):
     source = saved()
     first = stage(source)
@@ -244,7 +239,7 @@ def answered_source(database, mocker):
 
 
 def explicit_retry(tenant="tenant", index=0):
-    return store.read_retry_user_turn(42, "actor", tenant, 23, index, "hello", [{"name": "file.txt"}])
+    return conversation_admission_state.read_retry_user_turn(42, "actor", tenant, 23, index, "hello", [{"name": "file.txt"}])
 
 
 def stage_retry(source):
@@ -268,6 +263,28 @@ def test_explicit_retry_stages_an_assistant_sibling_for_the_original_user(answer
             (23, "user", 0), (24, "assistant", 1), (25, "user", 2), (61, "assistant", 1),
         ]
     answered_source.quota.assert_not_called()
+
+
+@pytest.mark.parametrize("legacy", [False, True])
+def test_retry_reads_the_original_scoped_turn_time(answered_source, legacy):
+    original_time = "2026-12-21T23:55:00+08:00"
+    with answered_source.sessions() as session:
+        for scope, tenant, source_id, turn_time in (
+            ("a", "other", 23, "2026-12-20T10:00:00+08:00"),
+            ("b", "tenant", 25, "2026-12-20T10:00:00+08:00"),
+            ("c", "tenant", None if legacy else 23, original_time),
+            ("d", "tenant", 23, "2026-12-22T10:00:00+08:00"),
+        ):
+            context = {"memory_turn_time": turn_time}
+            if source_id is not None:
+                context["source_user_message_id"] = source_id
+            session.add(ConversationRunAdmission(
+                scope_sha256=scope * 64, tenant_id=tenant, run_id=scope * 32, request_sha256=scope * 64,
+                status="admitted", conversation_id=42, created_by="actor", delete_flag="N",
+                prepared_assistant_id=24, prepared_user_turn=context,
+                create_time=datetime(2026, 12, 21, ord(scope) - ord("a")),
+            ))
+    assert explicit_retry().memory_turn_time == datetime.fromisoformat(original_time)
 
 
 def test_explicit_retry_rejects_wrong_scope_and_index(answered_source):

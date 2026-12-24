@@ -10,9 +10,9 @@ import pytest
 from fastapi import HTTPException
 from sqlalchemy.exc import SQLAlchemyError
 
-from infrastructure.agentos_identity import ServicePrincipal
+from agentos.identity import ServicePrincipal
 from infrastructure.rdb import agent_execution
-from runtime.agentos import prepared_run
+from runtime.agentos.prepared import run as prepared_run
 from test.backend.app.test_agentos_prepared_run import payload
 
 
@@ -29,7 +29,7 @@ async def test_prepared_admission_tracks_the_same_identity_as_its_journal(mocker
     mocker.patch.object(prepared_run, "_control_io", side_effect=inline)
     ledger = mocker.patch.object(prepared_run, "begin_execution")
     track = mocker.patch.object(prepared_run, "track_execution")
-    journal = mocker.patch.object(prepared_run, "RunJournal")
+    journal = mocker.patch.object(prepared_run, "AsyncRunJournal", autospec=True)
     producer = mocker.patch.object(prepared_run, "_produce", new_callable=AsyncMock)
     tasks = set()
     mocker.patch.object(prepared_run, "agent_stream_producer_tasks", tasks)
@@ -70,10 +70,15 @@ async def test_journal_start_failure_finishes_the_tracking_record_without_starti
     async def inline(_task, function, *args):
         return function(*args)
 
+    async def inline_finalization(task, function, *args, lane, owner):
+        assert (task, lane, owner) == ("agentos-prepared-reject", "run-finalization", "runtime")
+        return function(*args)
+
     mocker.patch.object(prepared_run, "_control_io", side_effect=inline)
+    mocker.patch.object(prepared_run, "run_blocking", side_effect=inline_finalization)
     mocker.patch.object(prepared_run, "begin_execution")
     mocker.patch.object(prepared_run, "track_execution")
-    journal = mocker.patch.object(prepared_run, "RunJournal")
+    journal = mocker.patch.object(prepared_run, "AsyncRunJournal", autospec=True)
     journal.return_value.start.side_effect = RuntimeError("journal unavailable")
     finish = mocker.patch.object(prepared_run, "finish_execution")
     produce = mocker.patch.object(prepared_run, "_produce")

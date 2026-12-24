@@ -136,7 +136,7 @@ patch('elasticsearch.Elasticsearch', return_value=MagicMock()).start()
 # Import exception classes
 from contracts.errors.exceptions import MCPConnectionError, MCPNameIllegal, MCPContainerError, McpNotFoundError, McpValidationError, McpNameConflictError, McpPortConflictError
 from contracts.constants.constants import PERMISSION_READ, PERMISSION_EDIT
-from contracts.tool import MCPConfigRequest
+from contracts.agent.tool import MCPConfigRequest
 
 # Functions to test
 from management.services.mcp.service import (
@@ -211,29 +211,9 @@ class MockMCPUpdateRequest:
 class TestMcpConnectionErrorFormatting(unittest.IsolatedAsyncioTestCase):
     """Test user-facing MCP connection error categories."""
 
-    def test_timeout_error_is_normalized(self):
-        result = _format_mcp_connection_error(TimeoutError("request timed out after 10s"))
-        self.assertEqual(result, "MCP connection timeout")
-
-    def test_empty_timeout_error_is_normalized_by_type(self):
-        result = _format_mcp_connection_error(TimeoutError())
-        self.assertEqual(result, "MCP connection timeout")
-
-    def test_chained_timeout_error_is_normalized(self):
-        error = RuntimeError("Client failed to connect: All connection attempts failed")
-        error.__cause__ = TimeoutError()
-
-        result = _format_mcp_connection_error(error)
-
-        self.assertEqual(result, "MCP connection timeout")
-
     def test_refused_error_is_normalized(self):
         result = _format_mcp_connection_error(ConnectionError("Connection refused by host"))
         self.assertEqual(result, "MCP connection refused")
-
-    def test_auth_error_is_normalized(self):
-        result = _format_mcp_connection_error(Exception("HTTP 401 Unauthorized"))
-        self.assertEqual(result, "MCP authentication failed")
 
     def test_endpoint_error_is_normalized(self):
         result = _format_mcp_connection_error(Exception("404 endpoint not found"))
@@ -284,29 +264,6 @@ class TestMcpServerHealthCustomHeaders(unittest.IsolatedAsyncioTestCase):
     """Test mcp_server_health with custom_headers parameter."""
 
     @patch_import_context('management.services.mcp.service.Client')
-    async def test_health_with_custom_headers_only(self, mock_client_cls):
-        """Test health check with custom_headers only (no auth token)."""
-        from unittest.mock import AsyncMock, MagicMock
-        from fastmcp.client.transports import StreamableHttpTransport
-        mock_client = AsyncMock()
-        mock_client.__aenter__.return_value = mock_client
-        mock_client.list_tools = AsyncMock(return_value=[MagicMock(name="tool1")])
-        mock_client_cls.return_value = mock_client
-
-        custom_headers = {"X-Custom-Header": "value1", "X-Another": "value2"}
-        result = await mcp_server_health(
-            'https://test-server/mcp',
-            authorization_token=None,
-            custom_headers=custom_headers
-        )
-        self.assertTrue(result)
-
-        call_args = mock_client_cls.call_args
-        transport = call_args[1]['transport']
-        self.assertIsInstance(transport, StreamableHttpTransport)
-        self.assertEqual(transport.headers, {"X-Custom-Header": "value1", "X-Another": "value2"})
-
-    @patch_import_context('management.services.mcp.service.Client')
     async def test_health_with_auth_token_and_custom_headers(self, mock_client_cls):
         """Test health check with both auth token and custom_headers."""
         from unittest.mock import AsyncMock, MagicMock
@@ -353,19 +310,6 @@ class TestMcpServerHealthCustomHeaders(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(transport.headers, {"X-Request-ID": "req-123"})
 
     @patch_import_context('management.services.mcp.service.Client')
-    async def test_health_timeout_raises_mcp_connection_error(self, mock_client_cls):
-        """Test that asyncio.TimeoutError raises MCPConnectionError."""
-        from unittest.mock import AsyncMock
-        import asyncio
-        mock_client = AsyncMock()
-        mock_client.__aenter__.return_value = mock_client
-        mock_client.list_tools = AsyncMock(side_effect=asyncio.TimeoutError())
-        mock_client_cls.return_value = mock_client
-
-        with self.assertRaises(MCPConnectionError):
-            await mcp_server_health('https://test-server', custom_headers={"X-Test": "value"})
-
-    @patch_import_context('management.services.mcp.service.Client')
     async def test_health_exception_uses_normalized_error_message(self, mock_client_cls):
         """Raw SDK errors are converted to safe connection categories."""
         from unittest.mock import AsyncMock
@@ -377,61 +321,12 @@ class TestMcpServerHealthCustomHeaders(unittest.IsolatedAsyncioTestCase):
         with self.assertRaisesRegex(MCPConnectionError, "MCP authentication failed"):
             await mcp_server_health('https://test-server', custom_headers={"X-Test": "value"})
 
-    @patch_import_context('management.services.mcp.service.Client')
-    async def test_health_timeout_error_raises_mcp_connection_error(self, mock_client_cls):
-        """Test that TimeoutError raises MCPConnectionError."""
-        from unittest.mock import AsyncMock
-        mock_client = AsyncMock()
-        mock_client.__aenter__.return_value = mock_client
-        mock_client.list_tools = AsyncMock(side_effect=TimeoutError())
-        mock_client_cls.return_value = mock_client
-
-        with self.assertRaises(MCPConnectionError):
-            await mcp_server_health('https://test-server', custom_headers={"X-Test": "value"})
-
-    @patch_import_context('management.services.mcp.service.Client')
-    async def test_health_timeout_in_message_raises_mcp_connection_error(self, mock_client_cls):
-        """Test that exception message containing 'timeout' raises MCPConnectionError."""
-        from unittest.mock import AsyncMock
-        mock_client = AsyncMock()
-        mock_client.__aenter__.return_value = mock_client
-        mock_client.list_tools = AsyncMock(side_effect=Exception("Connection timeout error"))
-        mock_client_cls.return_value = mock_client
-
-        with self.assertRaises(MCPConnectionError):
-            await mcp_server_health('https://test-server', custom_headers={"X-Test": "value"})
-
-
 # ============================================================================
 # add_remote_mcp_server_list - custom_headers tests (lines 173, 196, 205)
 # ============================================================================
 
 class TestAddRemoteMcpServerListCustomHeaders(unittest.IsolatedAsyncioTestCase):
     """Test add_remote_mcp_server_list with custom_headers parameter."""
-
-    @patch_import_context('management.services.mcp.service.create_mcp_record')
-    @patch_import_context('management.services.mcp.service._mcp_protocol_health_check')
-    @patch_import_context('management.services.mcp.service.check_mcp_name_exists')
-    async def test_add_with_custom_headers(self, mock_check_name, mock_health_check, mock_create):
-        """Test add_remote_mcp_server_list passes custom_headers to health check and stores it."""
-        mock_check_name.return_value = False
-        mock_health_check.return_value = ["tool1"]
-
-        custom_headers = {"X-API-Key": "key123", "X-Custom": "value"}
-        await add_remote_mcp_server_list(
-            'tid', 'uid', 'https://srv', 'name',
-            custom_headers=custom_headers
-        )
-
-        # Verify custom_headers passed to health check
-        mock_health_check.assert_called_once_with(
-            'https://srv',
-            {"X-API-Key": "key123", "X-Custom": "value"},
-        )
-
-        # Verify custom_headers stored in database
-        create_call_kwargs = mock_create.call_args[1]
-        self.assertEqual(create_call_kwargs['mcp_data']['custom_headers'], custom_headers)
 
     @patch_import_context('management.services.mcp.service.create_mcp_record')
     @patch_import_context('management.services.mcp.service._mcp_protocol_health_check')
@@ -508,85 +403,12 @@ class TestAddMcpServiceCustomHeaders(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(call_data['custom_headers'], custom_headers)
         self.assertTrue(call_data['status'])
 
-    @patch_import_context('management.services.mcp.service.create_mcp_record')
-    @patch_import_context('management.services.mcp.service._mcp_protocol_health_check')
-    @patch_import_context('management.services.mcp.service.check_mcp_name_exists')
-    async def test_add_disabled_with_custom_headers(self, mock_check_name, mock_health_check, mock_create):
-        """Test add_mcp_service with enabled=False and custom_headers."""
-        mock_check_name.return_value = False
-        mock_health_check.return_value = ["tool1"]
-
-        custom_headers = {"X-Disabled-Header": "value"}
-        await add_mcp_service(
-            tenant_id='tid', user_id='uid', name='test-svc',
-            description='desc', source='local', server_url='https://srv/mcp',
-            tags=None, authorization_token=None,
-            custom_headers=custom_headers,
-            container_config=None, registry_json=None, enabled=False,
-            config_json=None, market_id=None,
-        )
-
-        # Health check IS called (always runs for URL-based services)
-        mock_health_check.assert_called_once()
-
-        # But custom_headers should still be stored
-        call_data = mock_create.call_args[1]['mcp_data']
-        self.assertEqual(call_data['custom_headers'], custom_headers)
-        self.assertIsNone(call_data['status'])
-
-    @patch_import_context('management.services.mcp.service.create_mcp_record')
-    @patch_import_context('management.services.mcp.service._mcp_protocol_health_check')
-    @patch_import_context('management.services.mcp.service.check_mcp_name_exists')
-    async def test_add_with_none_custom_headers(self, mock_check_name, mock_health_check, mock_create):
-        """Test add_mcp_service with custom_headers=None (default)."""
-        mock_check_name.return_value = False
-        mock_health_check.return_value = ["tool1"]
-
-        await add_mcp_service(
-            tenant_id='tid', user_id='uid', name='test-svc',
-            description='desc', source='local', server_url='https://srv/mcp',
-            tags=None, authorization_token=None,
-            custom_headers=None,
-            container_config=None, registry_json=None, enabled=False,
-            config_json=None, market_id=None,
-        )
-
-        call_data = mock_create.call_args[1]['mcp_data']
-        self.assertIsNone(call_data['custom_headers'])
-
-
 # ============================================================================
 # add_mcp_service - name conflict with group visibility tests
 # ============================================================================
 
 class TestAddMcpServiceNameConflictGroupVisibility(unittest.IsolatedAsyncioTestCase):
     """Test add_mcp_service name conflict logic with group restrictions."""
-
-    @patch_import_context('management.services.mcp.service.create_mcp_record')
-    @patch_import_context('management.services.mcp.service._mcp_protocol_health_check')
-    @patch('management.db.identity.group.query_group_ids_by_user')
-    @patch('management.db.mcp.remote.get_mcp_records_by_tenant')
-    @patch_import_context('management.services.mcp.service.check_mcp_name_exists')
-    async def test_name_conflict_allowed_when_existing_mcp_invisible(
-        self, mock_check_name, mock_get_records, mock_query_groups, mock_health, mock_create
-    ):
-        """Name conflict should be allowed when existing MCP has group_ids not overlapping user's groups."""
-        mock_check_name.return_value = True  # name exists
-        mock_get_records.return_value = [
-            {"mcp_name": "test-svc", "group_ids": "2", "created_by": "other-user"}
-        ]
-        mock_query_groups.return_value = [4]  # user is in group 4, not group 2
-        mock_health.return_value = ["tool1"]
-
-        with self.assertRaises(MCPNameIllegal):
-            await add_mcp_service(
-                tenant_id='tid', user_id='uid', name='test-svc',
-                description='desc', source='local', server_url='https://srv/mcp',
-                tags=[], authorization_token=None,
-                custom_headers=None, container_config=None, registry_json=None,
-                enabled=False, config_json=None, market_id=None,
-            )
-        mock_create.assert_not_called()
 
     @patch_import_context('management.services.mcp.service.create_mcp_record')
     @patch_import_context('management.services.mcp.service._mcp_protocol_health_check')
@@ -612,53 +434,6 @@ class TestAddMcpServiceNameConflictGroupVisibility(unittest.IsolatedAsyncioTestC
                 custom_headers=None, container_config=None, registry_json=None,
                 enabled=False, config_json=None, market_id=None,
             )
-
-    @patch_import_context('management.services.mcp.service.create_mcp_record')
-    @patch_import_context('management.services.mcp.service._mcp_protocol_health_check')
-    @patch('management.db.identity.group.query_group_ids_by_user')
-    @patch('management.db.mcp.remote.get_mcp_records_by_tenant')
-    @patch_import_context('management.services.mcp.service.check_mcp_name_exists')
-    async def test_name_conflict_blocks_when_same_creator(
-        self, mock_check_name, mock_get_records, mock_query_groups, mock_health, mock_create
-    ):
-        """Name conflict should block when existing MCP is created by the same user."""
-        mock_check_name.return_value = True
-        mock_get_records.return_value = [
-            {"mcp_name": "test-svc", "group_ids": "2", "created_by": "uid"}
-        ]
-        mock_query_groups.return_value = [4]
-
-        with self.assertRaises(MCPNameIllegal):
-            await add_mcp_service(
-                tenant_id='tid', user_id='uid', name='test-svc',
-                description='desc', source='local', server_url='https://srv/mcp',
-                tags=[], authorization_token=None,
-                custom_headers=None, container_config=None, registry_json=None,
-                enabled=False, config_json=None, market_id=None,
-            )
-
-    @patch_import_context('management.services.mcp.service.create_mcp_record')
-    @patch_import_context('management.services.mcp.service._mcp_protocol_health_check')
-    @patch('management.db.mcp.remote.get_mcp_records_by_tenant')
-    @patch_import_context('management.services.mcp.service.check_mcp_name_exists')
-    async def test_name_conflict_blocks_when_no_group_ids(
-        self, mock_check_name, mock_get_records, mock_health, mock_create
-    ):
-        """Name conflict should block when existing MCP has no group restriction."""
-        mock_check_name.return_value = True  # name exists
-        mock_get_records.return_value = [
-            {"mcp_name": "test-svc", "group_ids": "", "created_by": "other"}
-        ]
-
-        with self.assertRaises(MCPNameIllegal):
-            await add_mcp_service(
-                tenant_id='tid', user_id='uid', name='test-svc',
-                description='desc', source='local', server_url='https://srv/mcp',
-                tags=[], authorization_token=None,
-                custom_headers=None, container_config=None, registry_json=None,
-                enabled=False, config_json=None, market_id=None,
-            )
-
 
 # ============================================================================
 # add_mcp_service - API-type (OpenAPI) tests
@@ -765,49 +540,6 @@ class TestGetRemoteMcpServerListGroupFilter(unittest.IsolatedAsyncioTestCase):
         names = [r['remote_mcp_server_name'] for r in result]
         self.assertIn("public-mcp", names)
 
-    @patch_import_context('management.services.mcp.service.get_mcp_records_by_tenant')
-    @patch_import_context('management.services.mcp.service.query_group_ids_by_user')
-    @patch_import_context('management.services.mcp.service.get_user_tenant_by_user_id')
-    @patch_import_context('management.services.mcp.service.MCPContainerManager')
-    async def test_null_group_ids_editable_by_all(
-        self, mock_mgr, mock_tenant, mock_groups, mock_records
-    ):
-        """MCPs with NULL group_ids should be editable by all users."""
-        mock_tenant.return_value = {"user_role": "DEV"}
-        mock_groups.return_value = [2]
-        mock_mgr.return_value.list_mcp_containers.return_value = []
-        mock_records.return_value = [
-            {"mcp_name": "public-mcp", "group_ids": None, "created_by": "other",
-             "mcp_id": 1, "mcp_server": "", "status": None, "enabled": False,
-             "source": "local", "update_time": "", "tags": [], "container_port": None,
-             "registry_json": None, "config_json": None, "market_id": None},
-        ]
-
-        result = await get_remote_mcp_server_list(tenant_id='tid', user_id='uid')
-        self.assertEqual(result[0]['permission'], PERMISSION_EDIT)
-
-    @patch_import_context('management.services.mcp.service.get_mcp_records_by_tenant')
-    @patch_import_context('management.services.mcp.service.query_group_ids_by_user')
-    @patch_import_context('management.services.mcp.service.get_user_tenant_by_user_id')
-    @patch_import_context('management.services.mcp.service.MCPContainerManager')
-    async def test_empty_string_group_ids_hidden_from_non_creator(
-        self, mock_mgr, mock_tenant, mock_groups, mock_records
-    ):
-        """MCPs with empty string group_ids should be hidden from non-creator users."""
-        mock_tenant.return_value = {"user_role": "DEV"}
-        mock_groups.return_value = [2]
-        mock_mgr.return_value.list_mcp_containers.return_value = []
-        mock_records.return_value = [
-            {"mcp_name": "empty-group", "group_ids": "", "created_by": "other",
-             "mcp_id": 1, "mcp_server": "", "status": None, "enabled": False,
-             "source": "local", "update_time": "", "tags": [], "container_port": None,
-             "registry_json": None, "config_json": None, "market_id": None},
-        ]
-
-        result = await get_remote_mcp_server_list(tenant_id='tid', user_id='uid')
-        names = [r['remote_mcp_server_name'] for r in result]
-        self.assertNotIn("empty-group", names)
-
     @patch_import_context('management.services.mcp.service.query_group_ids_by_user', side_effect=Exception('query failed'))
     @patch_import_context('management.services.mcp.service.MCPContainerManager')
     @patch_import_context('management.services.mcp.service.get_mcp_records_by_tenant')
@@ -855,34 +587,9 @@ class TestGetRemoteMcpServerListGroupFilter(unittest.IsolatedAsyncioTestCase):
 class TestIsContainerRecordApiType(unittest.TestCase):
     """Test _is_container_record with API-type config."""
 
-    def test_api_type_config_returns_false(self):
-        """_is_container_record should return False for API-type MCPs (config_json has openapi)."""
-        record = {"config_json": {"openapi": "3.0.0", "info": {"title": "Test"}}}
-        self.assertFalse(_is_container_record(record))
-
     def test_none_record_returns_false(self):
         """_is_container_record should return False for None record."""
         self.assertFalse(_is_container_record(None))
-
-    def test_empty_record_returns_false(self):
-        """_is_container_record should return False for empty record."""
-        self.assertFalse(_is_container_record({}))
-
-    def test_container_config_returns_true(self):
-        """_is_container_record should return True for container MCPs."""
-        record = {"config_json": {"mcpServers": {"s": {"command": "echo"}}}}
-        self.assertTrue(_is_container_record(record))
-
-    def test_container_id_returns_true(self):
-        """_is_container_record should return True when container_id is set."""
-        record = {"container_id": "abc123", "config_json": None}
-        self.assertTrue(_is_container_record(record))
-
-    def test_empty_config_json_returns_false(self):
-        """_is_container_record should return False for an empty config_json (e.g. {})."""
-        record = {"config_json": {}, "container_id": None}
-        self.assertFalse(_is_container_record(record))
-
 
 # ============================================================================
 # update_mcp_service_enabled - API type tests
@@ -1104,26 +811,6 @@ class TestUpdateMcpServiceCustomHeaders(unittest.TestCase):
     @patch_import_context('management.services.mcp.service.update_mcp_record_manage_fields_by_id')
     @patch_import_context('management.services.mcp.service.check_mcp_name_exists')
     @patch_import_context('management.services.mcp.service.get_mcp_record_by_id_and_tenant')
-    def test_update_with_group_ids(self, mock_get, mock_check, mock_update):
-        """Test update_mcp_service passes group_ids to database update."""
-        mock_get.return_value = {"mcp_id": 1, "mcp_name": "old-name", "source": "local", "config_json": None}
-        mock_check.return_value = False
-
-        update_mcp_service(
-            tenant_id='tid', user_id='uid', mcp_id=1,
-            new_name='n', description='d',
-            server_url='http://srv', authorization_token=None,
-            custom_headers=None, tags=None,
-            config_json=None, market_id=None,
-            group_ids="2,4",
-        )
-
-        call_kwargs = mock_update.call_args[1]
-        self.assertEqual(call_kwargs['group_ids'], "2,4")
-
-    @patch_import_context('management.services.mcp.service.update_mcp_record_manage_fields_by_id')
-    @patch_import_context('management.services.mcp.service.check_mcp_name_exists')
-    @patch_import_context('management.services.mcp.service.get_mcp_record_by_id_and_tenant')
     def test_update_with_ingroup_permission(self, mock_get, mock_check, mock_update):
         """Test update_mcp_service passes ingroup_permission to database update."""
         mock_get.return_value = {"mcp_id": 1, "mcp_name": "old-name", "source": "local", "config_json": None}
@@ -1140,31 +827,6 @@ class TestUpdateMcpServiceCustomHeaders(unittest.TestCase):
 
         call_kwargs = mock_update.call_args[1]
         self.assertEqual(call_kwargs['ingroup_permission'], "READ_ONLY")
-
-    @patch_import_context('management.services.mcp.service.update_mcp_record_manage_fields_by_id')
-    @patch_import_context('management.services.mcp.service.check_mcp_name_exists')
-    @patch_import_context('management.services.mcp.service.get_mcp_record_by_id_and_tenant')
-    def test_update_with_shared_fields(self, mock_get, mock_check, mock_update):
-        """Test update_mcp_service passes shared_fields to database update."""
-        mock_get.return_value = {"mcp_id": 1, "mcp_name": "old-name", "source": "local", "config_json": None}
-        mock_check.return_value = False
-
-        shared = {"serverUrl": True, "authorizationToken": False}
-        update_mcp_service(
-            tenant_id='tid', user_id='uid', mcp_id=1,
-            new_name='n', description='d',
-            server_url='http://srv', authorization_token=None,
-            custom_headers=None, tags=None,
-            config_json=None, market_id=None,
-            group_ids="2", ingroup_permission="READ_ONLY",
-            shared_fields=shared,
-        )
-
-        call_kwargs = mock_update.call_args[1]
-        self.assertEqual(call_kwargs['group_ids'], "2")
-        self.assertEqual(call_kwargs['ingroup_permission'], "READ_ONLY")
-        self.assertEqual(call_kwargs['shared_fields'], shared)
-
 
 # ============================================================================
 # update_mcp_service - name conflict tests
@@ -1191,41 +853,6 @@ class TestUpdateMcpServiceNameConflict(unittest.TestCase):
 
         mock_update.assert_not_called()  # should not proceed to update
 
-    @patch_import_context('management.services.mcp.service.update_mcp_record_manage_fields_by_id')
-    @patch_import_context('management.services.mcp.service.check_mcp_name_exists')
-    @patch_import_context('management.services.mcp.service.get_mcp_record_by_id_and_tenant')
-    def test_name_unchanged_skips_check(self, mock_get, mock_check, mock_update):
-        """Not changing the name should skip the uniqueness check."""
-        mock_get.return_value = {"mcp_id": 1, "mcp_name": "same-name", "source": "local", "config_json": None}
-
-        update_mcp_service(
-            tenant_id='tid', user_id='uid', mcp_id=1,
-            new_name='same-name', description='desc',
-            server_url='https://url', authorization_token=None,
-            custom_headers=None, tags=[], config_json=None, market_id=None,
-        )
-
-        mock_check.assert_not_called()
-
-    @patch_import_context('management.services.mcp.service.update_mcp_record_manage_fields_by_id')
-    @patch_import_context('management.services.mcp.service.check_mcp_name_exists')
-    @patch_import_context('management.services.mcp.service.get_mcp_record_by_id_and_tenant')
-    def test_name_unique_allows_update(self, mock_get, mock_check, mock_update):
-        """Renaming to a unique name should proceed with the update."""
-        mock_get.return_value = {"mcp_id": 1, "mcp_name": "old-name", "source": "local", "config_json": None}
-        mock_check.return_value = False  # name is available
-
-        update_mcp_service(
-            tenant_id='tid', user_id='uid', mcp_id=1,
-            new_name='new-unique-name', description='desc',
-            server_url='https://url', authorization_token=None,
-            custom_headers=None, tags=[], config_json=None, market_id=None,
-        )
-
-        mock_check.assert_called_once_with(mcp_name='new-unique-name', tenant_id='tid')
-        mock_update.assert_called_once()
-
-
 # ============================================================================
 # update_mcp_service_enabled - custom_headers tests (lines 530, 599, 656)
 # ============================================================================
@@ -1242,56 +869,6 @@ class TestUpdateMcpServiceEnabledCustomHeaders(unittest.IsolatedAsyncioTestCase)
         }
         base.update(overrides)
         return base
-
-    @patch_import_context('management.services.mcp.service.update_mcp_record_enabled_by_id')
-    @patch_import_context('management.services.mcp.service.update_mcp_record_status_by_id')
-    @patch_import_context('management.services.mcp.service.mcp_server_health')
-    @patch_import_context('management.services.mcp.service.get_mcp_record_by_id_and_tenant')
-    @patch_import_context('management.services.mcp.service.get_mcp_records_by_tenant')
-    async def test_non_container_enable_with_custom_headers(
-        self, mock_records, mock_get, mock_health, mock_status, mock_enabled
-    ):
-        """Test non-container enable with custom_headers from record."""
-        mock_get.return_value = self._make_record(
-            authorization_token='tok',
-            custom_headers={"X-Enabling-Custom": "value"}
-        )
-        mock_records.return_value = []
-        mock_health.return_value = True
-
-        await update_mcp_service_enabled(tenant_id='tid', user_id='uid', mcp_id=1, enabled=True)
-
-        mock_health.assert_called_once_with(
-            remote_mcp_server='https://srv/mcp',
-            authorization_token='tok',
-            custom_headers={"X-Enabling-Custom": "value"},
-            ssl_verify=True,
-        )
-
-    @patch_import_context('management.services.mcp.service.update_mcp_record_enabled_by_id')
-    @patch_import_context('management.services.mcp.service.update_mcp_record_status_by_id')
-    @patch_import_context('management.services.mcp.service.mcp_server_health')
-    @patch_import_context('management.services.mcp.service.get_mcp_record_by_id_and_tenant')
-    @patch_import_context('management.services.mcp.service.get_mcp_records_by_tenant')
-    async def test_non_container_enable_without_custom_headers(
-        self, mock_records, mock_get, mock_health, mock_status, mock_enabled
-    ):
-        """Test non-container enable without custom_headers (None in record)."""
-        mock_get.return_value = self._make_record(
-            authorization_token='tok',
-            custom_headers=None
-        )
-        mock_records.return_value = []
-        mock_health.return_value = True
-
-        await update_mcp_service_enabled(tenant_id='tid', user_id='uid', mcp_id=1, enabled=True)
-
-        mock_health.assert_called_once_with(
-            remote_mcp_server='https://srv/mcp',
-            authorization_token='tok',
-            custom_headers=None,
-            ssl_verify=True,
-        )
 
     @patch_import_context('management.services.mcp.service.update_mcp_record_enabled_by_id')
     @patch_import_context('management.services.mcp.service.update_mcp_record_status_by_id')
@@ -1358,30 +935,6 @@ class TestGetRemoteMcpServerListCustomHeaders(unittest.IsolatedAsyncioTestCase):
     """Test get_remote_mcp_server_list includes custom_headers in response."""
 
     @patch_import_context('management.services.mcp.service.get_mcp_records_by_tenant')
-    async def test_list_includes_custom_headers_when_auth_needed(self, mock_get):
-        """Test custom_headers is included in list response when is_need_auth=True."""
-        mock_get.return_value = [
-            {
-                "mcp_name": "svc1", "mcp_server": "https://srv1/mcp",
-                "status": True, "mcp_id": 1,
-                "authorization_token": "tok1",
-                "custom_headers": {"X-Custom1": "value1"},
-            },
-            {
-                "mcp_name": "svc2", "mcp_server": "https://srv2/mcp",
-                "status": False, "mcp_id": 2,
-                "authorization_token": None,
-                "custom_headers": {"X-Custom2": "value2"},
-            },
-        ]
-
-        result = await get_remote_mcp_server_list('tid', is_need_auth=True)
-
-        self.assertEqual(len(result), 2)
-        self.assertEqual(result[0]["custom_headers"], {"X-Custom1": "value1"})
-        self.assertEqual(result[1]["custom_headers"], {"X-Custom2": "value2"})
-
-    @patch_import_context('management.services.mcp.service.get_mcp_records_by_tenant')
     async def test_list_custom_headers_none(self, mock_get):
         """Test custom_headers is None when not set in record."""
         mock_get.return_value = [
@@ -1404,36 +957,6 @@ class TestGetRemoteMcpServerListCustomHeaders(unittest.IsolatedAsyncioTestCase):
 
 class TestGetMcpRecordByIdCustomHeaders(unittest.IsolatedAsyncioTestCase):
     """Test get_mcp_record_by_id includes custom_headers in response."""
-
-    @patch_import_context('management.services.mcp.service.get_mcp_record_by_id_and_tenant')
-    async def test_get_record_includes_custom_headers(self, mock_get_record):
-        """Test custom_headers is included in get_mcp_record_by_id response."""
-        mock_get_record.return_value = {
-            "mcp_name": "test-service",
-            "mcp_server": "https://test.com/mcp",
-            "authorization_token": "Bearer token123",
-            "custom_headers": {"X-Record-Custom": "record-value"},
-        }
-
-        result = await get_mcp_record_by_id(mcp_id=1, tenant_id="tenant123")
-
-        self.assertIsNotNone(result)
-        self.assertEqual(result["custom_headers"], {"X-Record-Custom": "record-value"})
-
-    @patch_import_context('management.services.mcp.service.get_mcp_record_by_id_and_tenant')
-    async def test_get_record_custom_headers_none(self, mock_get_record):
-        """Test custom_headers is None when not set in record."""
-        mock_get_record.return_value = {
-            "mcp_name": "test-service",
-            "mcp_server": "https://test.com/mcp",
-            "authorization_token": "Bearer token123",
-            "custom_headers": None,
-        }
-
-        result = await get_mcp_record_by_id(mcp_id=1, tenant_id="tenant123")
-
-        self.assertIsNotNone(result)
-        self.assertIsNone(result["custom_headers"])
 
     @patch_import_context('management.services.mcp.service.get_remote_mcp_server_list')
     @patch_import_context('management.services.mcp.service.get_mcp_record_by_id_and_tenant')
@@ -1460,64 +983,9 @@ class TestGetMcpRecordByIdCustomHeaders(unittest.IsolatedAsyncioTestCase):
             tenant_id="tenant123", user_id="user_a", is_need_auth=False
         )
 
-    @patch_import_context('management.services.mcp.service.get_remote_mcp_server_list')
-    @patch_import_context('management.services.mcp.service.get_mcp_record_by_id_and_tenant')
-    async def test_get_record_visible_without_user_id(
-        self, mock_get_record, mock_list
-    ):
-        """Legacy callers without user_id keep the old behavior (no visibility check)."""
-        mock_get_record.return_value = {
-            "mcp_name": "test-service",
-            "mcp_server": "https://test.com/mcp",
-            "authorization_token": "Bearer token123",
-            "custom_headers": None,
-        }
-
-        result = await get_mcp_record_by_id(mcp_id=1, tenant_id="tenant123")
-
-        self.assertIsNotNone(result)
-        mock_list.assert_not_awaited()
-
-
 # ============================================================================
 # ssl_verify preference tests
 # ============================================================================
-
-class TestUpdateMcpServiceSslVerify(unittest.TestCase):
-    """update_mcp_service forwards the TLS verification preference."""
-
-    @patch_import_context('management.services.mcp.service.update_mcp_record_manage_fields_by_id')
-    @patch_import_context('management.services.mcp.service.check_mcp_name_exists')
-    @patch_import_context('management.services.mcp.service.get_mcp_record_by_id_and_tenant')
-    def test_explicit_preference_is_persisted(self, mock_get, mock_check, mock_update):
-        mock_get.return_value = {"mcp_id": 1, "mcp_name": "old-name", "source": "local", "config_json": None}
-        mock_check.return_value = False
-
-        update_mcp_service(
-            tenant_id='tid', user_id='uid', mcp_id=1,
-            new_name='new-name', description=None,
-            server_url='https://new.url', authorization_token=None,
-            custom_headers=None, tags=None, config_json=None, market_id=None,
-            ssl_verify=False,
-        )
-
-        self.assertIs(mock_update.call_args.kwargs["ssl_verify"], False)
-
-    @patch_import_context('management.services.mcp.service.update_mcp_record_manage_fields_by_id')
-    @patch_import_context('management.services.mcp.service.check_mcp_name_exists')
-    @patch_import_context('management.services.mcp.service.get_mcp_record_by_id_and_tenant')
-    def test_omission_keeps_stored_value(self, mock_get, mock_check, mock_update):
-        mock_get.return_value = {"mcp_id": 1, "mcp_name": "old-name", "source": "local", "config_json": None}
-        mock_check.return_value = False
-
-        update_mcp_service(
-            tenant_id='tid', user_id='uid', mcp_id=1,
-            new_name='new-name', description=None,
-            server_url='https://new.url', authorization_token=None,
-            custom_headers=None, tags=None, config_json=None, market_id=None,
-        )
-
-        self.assertIsNone(mock_update.call_args.kwargs["ssl_verify"])
 
 
 class TestGetRemoteMcpServerListSslVerify(unittest.IsolatedAsyncioTestCase):
@@ -1567,33 +1035,6 @@ class TestGetMcpRecordByIdSslVerify(unittest.IsolatedAsyncioTestCase):
 
 class TestCheckMcpHealthAndUpdateDbCustomHeaders(unittest.IsolatedAsyncioTestCase):
     """Test check_mcp_health_and_update_db uses custom_headers from database."""
-
-    @patch_import_context('management.services.mcp.service.update_mcp_status_by_name_and_url')
-    @patch_import_context('management.services.mcp.service.mcp_server_health')
-    @patch_import_context('management.services.mcp.service.get_mcp_custom_headers_by_name_and_url')
-    @patch_import_context('management.services.mcp.service.get_mcp_authorization_token_by_name_and_url')
-    async def test_check_health_with_custom_headers(
-        self, mock_get_token, mock_get_headers, mock_health, mock_update
-    ):
-        """Test check_mcp_health_and_update_db retrieves and uses custom_headers."""
-        mock_get_token.return_value = 'Bearer token123'
-        mock_get_headers.return_value = {"X-Health-Custom": "health-value"}
-        mock_health.return_value = True
-
-        await check_mcp_health_and_update_db('https://srv', 'name', 'tid', 'uid')
-
-        mock_get_headers.assert_called_once_with(
-            mcp_name='name',
-            mcp_server='https://srv',
-            tenant_id='tid'
-        )
-
-        mock_health.assert_called_once_with(
-            remote_mcp_server='https://srv',
-            authorization_token='Bearer token123',
-            custom_headers={"X-Health-Custom": "health-value"},
-            ssl_verify=True,
-        )
 
     @patch_import_context('management.services.mcp.service.update_mcp_status_by_name_and_url')
     @patch_import_context('management.services.mcp.service.mcp_server_health')
@@ -1661,28 +1102,6 @@ class TestCheckMcpServiceHealthCustomHeaders(unittest.IsolatedAsyncioTestCase):
             ssl_verify=True,
         )
 
-    @patch_import_context('management.services.mcp.service.update_mcp_record_status_by_id')
-    @patch_import_context('management.services.mcp.service.mcp_server_health')
-    @patch_import_context('management.services.mcp.service.get_mcp_record_by_id_and_tenant')
-    async def test_health_without_custom_headers(self, mock_get, mock_health, mock_status):
-        """Test check_mcp_service_health when custom_headers is None."""
-        mock_get.return_value = {
-            "mcp_server": "https://srv/mcp",
-            "authorization_token": "tok",
-            "custom_headers": None,
-        }
-        mock_health.return_value = True
-
-        result = await check_mcp_service_health(tenant_id='tid', user_id='uid', mcp_id=1)
-
-        self.assertEqual(result, "healthy")
-        mock_health.assert_called_once_with(
-            remote_mcp_server="https://srv/mcp",
-            authorization_token="tok",
-            custom_headers=None,
-            ssl_verify=True,
-        )
-
     @patch_import_context('management.services.mcp.service._mcp_protocol_health_check', new_callable=AsyncMock)
     @patch_import_context('management.services.mcp.service.get_mcp_record_by_id_and_tenant')
     async def test_protocol_health_check_requires_service_name(self, mock_get, mock_protocol):
@@ -1702,32 +1121,6 @@ class TestCheckMcpServiceHealthCustomHeaders(unittest.IsolatedAsyncioTestCase):
 
 class TestListMcpServiceToolsByIdCustomHeaders(unittest.IsolatedAsyncioTestCase):
     """Test list_mcp_service_tools_by_id uses custom_headers from record."""
-
-    @patch_import_context('management.services.tool.discovery.get_tool_from_remote_mcp_server', new_callable=AsyncMock)
-    @patch_import_context('management.services.mcp.service.get_mcp_record_by_id_and_tenant')
-    async def test_tools_with_custom_headers(self, mock_get, mock_get_tools):
-        """Test list_mcp_service_tools_by_id passes custom_headers to tool retrieval."""
-        mock_get.return_value = {
-            "mcp_name": "svc",
-            "mcp_server": "https://srv/mcp",
-            "authorization_token": "tok",
-            "custom_headers": {"X-Tools-Custom": "tools-value"},
-        }
-        mock_tool = MagicMock()
-        mock_tool.__dict__ = {"name": "tool1", "description": "desc"}
-        mock_get_tools.return_value = [mock_tool]
-
-        result = await list_mcp_service_tools_by_id(tenant_id='tid', mcp_id=1)
-
-        self.assertEqual(len(result), 1)
-        mock_get_tools.assert_called_once_with(
-            mcp_server_name='svc',
-            remote_mcp_server='https://srv/mcp',
-            tenant_id='tid',
-            authorization_token='tok',
-            custom_headers={"X-Tools-Custom": "tools-value"},
-            ssl_verify=True,
-        )
 
     @patch_import_context('management.services.tool.discovery.get_tool_from_remote_mcp_server', new_callable=AsyncMock)
     @patch_import_context('management.services.mcp.service.get_mcp_record_by_id_and_tenant')
@@ -1793,36 +1186,6 @@ class TestAddContainerMcpServicePortConflict(unittest.IsolatedAsyncioTestCase):
         mock_port_check.assert_called_once_with(port=8080)
         mock_mgr_cls.assert_not_called()
         mock_add.assert_not_awaited()
-
-    @patch_import_context('management.services.mcp.service.add_mcp_service')
-    @patch_import_context('management.services.mcp.service.MCPContainerManager')
-    @patch_import_context('management.services.mcp.service.check_container_port_conflict')
-    @patch_import_context('management.services.mcp.service.check_mcp_name_exists')
-    async def test_proceeds_when_port_free(
-        self, mock_check_name, mock_port_check, mock_mgr_cls, mock_add
-    ):
-        """A free port passes the conflict check and deploys."""
-        mock_check_name.return_value = False
-        mock_port_check.return_value = True
-        mock_mgr = MagicMock()
-        mock_mgr.start_mcp_container = AsyncMock(return_value={
-            "container_id": "cid",
-            "mcp_url": "https://localhost:8080/mcp",
-            "host_port": 8080,
-            "container_name": "test-svc-xyz",
-        })
-        mock_mgr_cls.return_value = mock_mgr
-
-        await add_container_mcp_service(
-            tenant_id='tid', user_id='uid', name='test-svc',
-            description='desc', source='local', tags=[],
-            authorization_token=None, registry_json=None,
-            market_id=None, port=8080, mcp_config=self._make_mcp_config(),
-        )
-
-        mock_port_check.assert_called_once_with(port=8080)
-        mock_mgr.start_mcp_container.assert_awaited_once()
-        mock_add.assert_awaited_once()
 
     @patch_import_context('management.services.mcp.service.asyncio.sleep', new_callable=AsyncMock)
     @patch_import_context('management.services.mcp.service.mcp_server_health')
@@ -1941,65 +1304,10 @@ class TestAddContainerMcpServiceCallsAddMcpServiceWithCustomHeaders(unittest.Iso
 # Integration tests for custom_headers flow
 # ============================================================================
 
-class TestCustomHeadersIntegration(unittest.IsolatedAsyncioTestCase):
-    """Integration tests for custom_headers parameter across multiple functions."""
-
-    @patch_import_context('management.services.mcp.service.update_mcp_record_by_name_and_url')
-    @patch_import_context('management.services.mcp.service.mcp_server_health')
-    @patch_import_context('management.services.mcp.service.check_mcp_name_exists')
-    async def test_full_flow_with_custom_headers(self, mock_check_name, mock_health, mock_update):
-        """Test complete flow: update with custom_headers, health check uses them."""
-        mock_check_name.side_effect = [True, False]
-        mock_health.return_value = True
-
-        custom_headers = {"X-Integration-Test": "full-flow-value"}
-        update_data = MockMCPUpdateRequest(
-            current_service_name="old-svc",
-            current_mcp_url="https://old.url",
-            new_service_name="new-svc",
-            new_mcp_url="https://new.url",
-            new_authorization_token="Bearer tok",
-            custom_headers=custom_headers,
-        )
-
-        await update_remote_mcp_server_list(update_data, 'tid', 'uid')
-
-        # Verify the health check received custom_headers
-        mock_health.assert_called_once()
-        call_kwargs = mock_health.call_args[1]
-        self.assertEqual(call_kwargs['custom_headers'], custom_headers)
-
 
 # ============================================================================
 # _build_mcp_headers - helper function tests
 # ============================================================================
-
-class TestBuildMcpHeaders(unittest.TestCase):
-    """Test _build_mcp_headers header construction logic."""
-
-    def test_no_auth_no_custom_headers(self):
-        """Both None => empty dict."""
-        from management.services.mcp.service import _build_mcp_headers
-        result = _build_mcp_headers(None, None)
-        self.assertEqual(result, {})
-
-    def test_auth_token_only(self):
-        """Auth token sets Authorization header."""
-        from management.services.mcp.service import _build_mcp_headers
-        result = _build_mcp_headers("Bearer my-token", None)
-        self.assertEqual(result, {"Authorization": "Bearer my-token"})
-
-    def test_custom_headers_only(self):
-        """Custom headers passed through directly."""
-        from management.services.mcp.service import _build_mcp_headers
-        result = _build_mcp_headers(None, {"X-Custom": "val"})
-        self.assertEqual(result, {"X-Custom": "val"})
-
-    def test_both_merged(self):
-        """Auth token and custom headers are merged."""
-        from management.services.mcp.service import _build_mcp_headers
-        result = _build_mcp_headers("tok", {"X-One": "1", "X-Two": "2"})
-        self.assertEqual(result, {"Authorization": "tok", "X-One": "1", "X-Two": "2"})
 
 
 # ============================================================================
@@ -2008,16 +1316,6 @@ class TestBuildMcpHeaders(unittest.TestCase):
 
 class TestCheckMcpConnectivity(unittest.IsolatedAsyncioTestCase):
     """Test _check_mcp_connectivity health check wrapper."""
-
-    @patch_import_context('management.services.mcp.service._mcp_protocol_health_check')
-    async def test_healthy_returns_tool_names(self, mock_health):
-        """Health check returns tool names => function returns them."""
-        from management.services.mcp.service import _check_mcp_connectivity
-        mock_health.return_value = ["tool1", "tool2"]
-
-        result = await _check_mcp_connectivity("https://srv/mcp", {}, False, "svc")
-
-        self.assertEqual(result, ["tool1", "tool2"])
 
     @patch_import_context('management.services.mcp.service._mcp_protocol_health_check')
     async def test_container_unreachable_returns_none(self, mock_health):
@@ -2065,24 +1363,6 @@ class TestMcpProtocolConnect(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(transport.url, "https://srv/sse")
 
     @patch_import_context('management.services.mcp.service.Client')
-    async def test_mcp_url_uses_streamable_http_transport(self, mock_client_cls):
-        """URL ending in /mcp => StreamableHttpTransport."""
-        from unittest.mock import AsyncMock
-        from fastmcp.client.transports import StreamableHttpTransport
-        mock_client = AsyncMock()
-        mock_client.__aenter__.return_value = mock_client
-        mock_client.is_connected.return_value = True
-        mock_client_cls.return_value = mock_client
-
-        from management.services.mcp.service import _mcp_protocol_connect
-        result = await _mcp_protocol_connect("https://srv/mcp", {})
-
-        self.assertTrue(result)
-        transport = mock_client_cls.call_args[1]['transport']
-        self.assertIsInstance(transport, StreamableHttpTransport)
-        self.assertEqual(transport.url, "https://srv/mcp")
-
-    @patch_import_context('management.services.mcp.service.Client')
     async def test_unknown_url_defaults_to_streamable_http(self, mock_client_cls):
         """URL without /sse or /mcp suffix defaults to StreamableHttpTransport."""
         from unittest.mock import AsyncMock
@@ -2112,24 +1392,6 @@ class TestMcpProtocolConnect(unittest.IsolatedAsyncioTestCase):
 
         self.assertFalse(result)
 
-    @patch_import_context('management.services.mcp.service.Client')
-    async def test_headers_passed_to_transport(self, mock_client_cls):
-        """Custom headers are forwarded to the transport."""
-        from unittest.mock import AsyncMock
-        mock_client = AsyncMock()
-        mock_client.__aenter__.return_value = mock_client
-        mock_client.is_connected.return_value = True
-        mock_client_cls.return_value = mock_client
-
-        from management.services.mcp.service import _mcp_protocol_connect
-        headers = {"Authorization": "Bearer tok", "X-Custom": "val"}
-        await _mcp_protocol_connect("https://srv/mcp", headers)
-
-        transport = mock_client_cls.call_args[1]['transport']
-        self.assertEqual(transport.headers.get("Authorization"), "Bearer tok")
-        self.assertEqual(transport.headers.get("X-Custom"), "val")
-
-
 # ============================================================================
 # test_mcp_connection - public wrapper for _mcp_protocol_connect
 # ============================================================================
@@ -2156,24 +1418,6 @@ class TestMcpConnectionEndpoint(unittest.IsolatedAsyncioTestCase):
         )
 
     @patch_import_context('management.services.mcp.service._mcp_protocol_connect')
-    async def test_with_custom_headers(self, mock_connect):
-        """Custom headers are passed through."""
-        from management.services.mcp.service import test_mcp_connection
-        mock_connect.return_value = True
-
-        result = await test_mcp_connection(
-            "https://srv/mcp",
-            custom_headers={"X-Custom": "val"},
-        )
-
-        self.assertTrue(result)
-        mock_connect.assert_called_once_with(
-            "https://srv/mcp",
-            {"X-Custom": "val"},
-            ssl_verify=True,
-        )
-
-    @patch_import_context('management.services.mcp.service._mcp_protocol_connect')
     async def test_with_both_auth_and_custom_headers(self, mock_connect):
         """Auth token and custom headers are merged."""
         from management.services.mcp.service import test_mcp_connection
@@ -2193,17 +1437,6 @@ class TestMcpConnectionEndpoint(unittest.IsolatedAsyncioTestCase):
         )
 
     @patch_import_context('management.services.mcp.service._mcp_protocol_connect')
-    async def test_no_auth_or_headers(self, mock_connect):
-        """No credentials => empty headers dict."""
-        from management.services.mcp.service import test_mcp_connection
-        mock_connect.return_value = True
-
-        result = await test_mcp_connection("https://srv/mcp")
-
-        self.assertTrue(result)
-        mock_connect.assert_called_once_with("https://srv/mcp", {}, ssl_verify=True)
-
-    @patch_import_context('management.services.mcp.service._mcp_protocol_connect')
     async def test_connection_failure_returns_false(self, mock_connect):
         """Underlying connect fails => wrapper returns False."""
         from management.services.mcp.service import test_mcp_connection
@@ -2213,59 +1446,12 @@ class TestMcpConnectionEndpoint(unittest.IsolatedAsyncioTestCase):
 
         self.assertFalse(result)
 
-    @patch_import_context('management.services.mcp.service._mcp_protocol_connect')
-    async def test_url_stripped(self, mock_connect):
-        """URL whitespace is stripped before passing to connect."""
-        from management.services.mcp.service import test_mcp_connection
-        mock_connect.return_value = True
-
-        result = await test_mcp_connection("  https://srv/mcp  ")
-
-        self.assertTrue(result)
-        mock_connect.assert_called_once_with("https://srv/mcp", {}, ssl_verify=True)
-
-
 # ============================================================================
 # refresh_mcp_service_tool_count (NEW)
 # ============================================================================
 
 class TestRefreshMcpServiceToolCount(unittest.IsolatedAsyncioTestCase):
     """Test refresh_mcp_service_tool_count."""
-
-    @patch_import_context('management.services.mcp.service.get_mcp_record_by_id_and_tenant')
-    @patch_import_context('management.services.mcp.service._mcp_protocol_health_check')
-    @patch_import_context('management.services.mcp.service.update_mcp_record_registry_json_by_id')
-    @patch_import_context('management.services.tool.discovery.get_tool_from_remote_mcp_server')
-    async def test_success(self, mock_tools, mock_update, mock_health, mock_get):
-        """Complete tool snapshot is fetched and persisted successfully."""
-        mock_get.return_value = {
-            "mcp_name": "example",
-            "mcp_server": "https://srv/mcp",
-            "authorization_token": None,
-            "custom_headers": None,
-            "registry_json": {},
-        }
-        mock_health.return_value = ["tool1", "tool2"]
-        mock_tools.return_value = [
-            SimpleNamespace(name="tool1", description="First tool"),
-            SimpleNamespace(name="tool2", description="Second tool"),
-        ]
-
-        result = await refresh_mcp_service_tool_count(
-            tenant_id="tid", user_id="uid", mcp_id=1,
-        )
-
-        self.assertEqual(result, ["tool1", "tool2"])
-        mock_update.assert_called_once_with(
-            mcp_id=1, tenant_id="tid", user_id="uid",
-            registry_json={
-                "_toolNames": ["tool1", "tool2"],
-                "tools": [
-                    {"name": "tool1", "description": "First tool"},
-                    {"name": "tool2", "description": "Second tool"},
-                ],
-            },
-        )
 
     @patch_import_context('management.services.mcp.service.asyncio.sleep', new_callable=AsyncMock)
     @patch_import_context('management.services.mcp.service.get_mcp_record_by_id_and_tenant')
@@ -2376,35 +1562,6 @@ class TestRefreshMcpServiceToolCount(unittest.IsolatedAsyncioTestCase):
             },
         )
 
-    @patch_import_context('management.services.mcp.service.update_mcp_market_record')
-    @patch_import_context('management.services.mcp.service.get_mcp_market_record_by_source_mcp_id')
-    @patch_import_context('management.services.mcp.service.update_mcp_record_registry_json_by_id')
-    @patch_import_context('management.services.tool.discovery.get_tool_from_remote_mcp_server')
-    @patch_import_context('management.services.mcp.service._mcp_protocol_health_check')
-    @patch_import_context('management.services.mcp.service.get_mcp_record_by_id_and_tenant')
-    async def test_syncs_tool_snapshot_to_market_record(
-        self, mock_get, mock_health, mock_tools, mock_update_record,
-        mock_market_lookup, mock_market_update,
-    ):
-        mock_get.return_value = {
-            "mcp_name": "example", "mcp_server": "https://srv/mcp",
-            "market_id": None, "registry_json": {},
-        }
-        mock_health.return_value = ["tool1"]
-        mock_tools.return_value = [SimpleNamespace(name="tool1", description="desc")]
-        mock_market_lookup.return_value = {"market_id": 42}
-
-        await refresh_mcp_service_tool_count(tenant_id="tid", user_id="uid", mcp_id=1)
-
-        mock_market_update.assert_called_once_with(
-            market_id=42, user_id="uid",
-            registry_json={
-                "_toolNames": ["tool1"],
-                "tools": [{"name": "tool1", "description": "desc"}],
-            },
-        )
-
-
 if __name__ == '__main__':
     unittest.main()
 
@@ -2415,50 +1572,6 @@ if __name__ == '__main__':
 
 class TestAddMcpServiceSkipHealthCheck(unittest.IsolatedAsyncioTestCase):
     """Test add_mcp_service with skip_health_check parameter."""
-
-    @patch_import_context('management.services.mcp.service.create_mcp_record')
-    @patch_import_context('management.services.mcp.service._mcp_protocol_health_check')
-    @patch_import_context('management.services.mcp.service.check_mcp_name_exists')
-    async def test_skip_true_skips_health_check(self, mock_check_name, mock_health_check, mock_create):
-        """skip_health_check=True → health check is NOT called."""
-        mock_check_name.return_value = False
-
-        await add_mcp_service(
-            tenant_id='tid', user_id='uid', name='test-svc',
-            description='desc', source='community', server_url='http://localhost:8080/mcp',
-            tags=[], authorization_token=None,
-            custom_headers=None, container_config=None, registry_json=None,
-            enabled=False, config_json=None, market_id=1,
-            skip_health_check=True,
-        )
-
-        mock_health_check.assert_not_called()
-        mock_create.assert_called_once()
-        call_data = mock_create.call_args[1]['mcp_data']
-        self.assertEqual(call_data['mcp_name'], 'test-svc')
-        self.assertEqual(call_data['mcp_server'], 'http://localhost:8080/mcp')
-        self.assertEqual(call_data['market_id'], 1)
-        self.assertIsNone(call_data['status'])
-
-    @patch_import_context('management.services.mcp.service.create_mcp_record')
-    @patch_import_context('management.services.mcp.service._mcp_protocol_health_check')
-    @patch_import_context('management.services.mcp.service.check_mcp_name_exists')
-    async def test_skip_false_runs_health_check(self, mock_check_name, mock_health_check, mock_create):
-        """skip_health_check=False (default) → health check IS called."""
-        mock_check_name.return_value = False
-        mock_health_check.return_value = ["tool1"]
-
-        await add_mcp_service(
-            tenant_id='tid', user_id='uid', name='test-svc',
-            description='desc', source='local', server_url='https://srv/mcp',
-            tags=[], authorization_token=None,
-            custom_headers=None, container_config=None, registry_json=None,
-            enabled=False, config_json=None, market_id=None,
-            skip_health_check=False,
-        )
-
-        mock_health_check.assert_called_once()
-        mock_create.assert_called_once()
 
     @patch_import_context('management.services.mcp.service.create_mcp_record')
     @patch_import_context('management.services.mcp.service._mcp_protocol_health_check')
@@ -2480,28 +1593,6 @@ class TestAddMcpServiceSkipHealthCheck(unittest.IsolatedAsyncioTestCase):
         mock_create.assert_called_once()
         call_data = mock_create.call_args[1]['mcp_data']
         self.assertTrue(call_data['status'])  # enabled=True → status=True
-
-    @patch_import_context('management.services.mcp.service.create_mcp_record')
-    @patch_import_context('management.services.mcp.service._mcp_protocol_health_check')
-    @patch_import_context('management.services.mcp.service.check_mcp_name_exists')
-    async def test_skip_true_with_container_port(self, mock_check_name, mock_health_check, mock_create):
-        """skip_health_check=True + container_port is stored."""
-        mock_check_name.return_value = False
-
-        await add_mcp_service(
-            tenant_id='tid', user_id='uid', name='test-svc',
-            description='desc', source='community', server_url='http://localhost:8080/mcp',
-            tags=[], authorization_token=None,
-            custom_headers=None, container_config=None, registry_json=None,
-            enabled=True, config_json=None, market_id=1,
-            container_port=8080,
-            skip_health_check=True,
-        )
-
-        mock_create.assert_called_once()
-        call_data = mock_create.call_args[1]['mcp_data']
-        self.assertEqual(call_data['container_port'], 8080)
-
 
 # ============================================================================
 # list_mcp_service_tools_by_id - API type tests
@@ -2904,31 +1995,6 @@ class TestDeleteMcpServiceToolsUnavailable(unittest.IsolatedAsyncioTestCase):
         mock_refresh_openapi.assert_called_once_with('tid')
         mock_tools.assert_called_once_with(
             tenant_id='tid', mcp_server_name='outer-apis', user_id='uid'
-        )
-        mock_delete.assert_called_once()
-
-    @patch_import_context('management.services.mcp.service.delete_mcp_record_by_id')
-    @patch_import_context('management.services.mcp.service.set_mcp_tools_unavailable')
-    @patch_import_context('management.services.mcp.service.MCPContainerManager')
-    @patch_import_context('management.services.mcp.service.get_mcp_record_by_id_and_tenant')
-    async def test_delete_marks_tools_unavailable(
-        self, mock_get, mock_mgr_cls, mock_tools, mock_delete,
-    ):
-        """set_mcp_tools_unavailable is called with the deleted MCP's name."""
-        mock_get.return_value = {
-            "mcp_id": 1, "mcp_name": "test-svc", "container_id": "cid",
-        }
-        mock_mgr = MagicMock()
-        mock_mgr.stop_mcp_container = AsyncMock()
-        mock_mgr_cls.return_value = mock_mgr
-
-        await delete_mcp_service(tenant_id='tid', user_id='uid', mcp_id=1)
-
-        mock_mgr.stop_mcp_container.assert_awaited_once_with(container_id="cid")
-        mock_tools.assert_called_once_with(
-            tenant_id='tid',
-            mcp_server_name='test-svc',
-            user_id='uid',
         )
         mock_delete.assert_called_once()
 

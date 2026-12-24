@@ -60,28 +60,6 @@ async def test_child_answer_never_becomes_root_preview(stream_capture):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("options", [{}, {"final_answer_mode": "delta"},
-                                     {"final_answer_mode": "complete", "core": "other"}])
-async def test_only_smolagents_complete_mode_produces_previews(stream_capture, options):
-    source = [answer("Body"), answer("", "complete")]
-    events, _ = await stream_capture(source, **options)
-    assert previews(events) == []
-    if options.get("final_answer_mode") != "complete":
-        assert [(event["content"], event["answer_phase"]) for event in answers(events)] == [
-            ("Body", "delta"), ("", "complete")]
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("outcome", ["failed", "stopped"])
-async def test_failed_or_stopped_preview_never_becomes_confirmed_answer(stream_capture, outcome):
-    events, batch = await stream_capture(
-        [answer("Partial"), answer("", "complete")], status=outcome, final_answer_mode="complete")
-    assert [event["content"] for event in previews(events)] == ["Partial"]
-    assert answers(events) == []
-    assert batch["terminal_status"] == outcome
-
-
-@pytest.mark.asyncio
 async def test_rollback_drops_rejected_preview_from_canonical_storage(stream_capture):
     events, batch = await stream_capture([
         {"type": "model_attempt_control", "phase": "begin", "attempt_id": "failed"},

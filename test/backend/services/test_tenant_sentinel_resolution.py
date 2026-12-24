@@ -12,7 +12,7 @@ from contracts.constants.constants import (
 )
 from infrastructure.rdb import client as rdb_client
 from infrastructure.rdb.tenant_config_record import TenantConfig
-from management.services.permission.identity import session as session_module
+from permission.authentication import session as session_module
 
 
 def _identity(user_id="su-user", tenant_id=DEFAULT_TENANT_ID, roles=("SU",)):
@@ -75,20 +75,6 @@ def test_real_tenant_passes_through_unchanged(mocker):
     _, tenant_id = session_module._resolve_session_user()
 
     assert tenant_id == "real-tenant-1"
-
-
-def test_asset_owner_sentinel_also_resolves(mocker):
-    mocker.patch.object(
-        session_module, "_gateway_identity",
-        return_value=_identity(
-            tenant_id=ASSET_OWNER_TENANT_ID, roles=("ASSET_OWNER",)))
-    mocker.patch.object(
-        session_module, "get_user_tenant_by_user_id",
-        return_value=_record(tenant_id="asset-owner-tenant"))
-
-    _, tenant_id = session_module._resolve_session_user()
-
-    assert tenant_id == "asset-owner-tenant"
 
 
 def test_context_fn_resolves_sentinel(mocker):

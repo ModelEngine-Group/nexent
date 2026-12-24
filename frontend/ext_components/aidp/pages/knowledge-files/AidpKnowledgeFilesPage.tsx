@@ -2,6 +2,7 @@
 
 "use client";
 
+import { useDeployment } from "@/components/providers/deploymentProvider";
 import { UserIdentity } from "@/components/auth/UserIdentity";
 
 import React, { useMemo, useState } from "react";
@@ -17,6 +18,7 @@ import {
   UserOutlined,
 } from "@ant-design/icons";
 
+import { aidpTextTooltipProps } from "@/ext_components/aidp/shared/components/AidpOverflowText";
 import type { AidpKnowledgeBaseItem } from "@/ext_components/aidp/shared/types/knowledge";
 import type {
   AidpDocumentItem,
@@ -37,6 +39,7 @@ import { AidpDetailField } from "@/ext_components/aidp/pages/knowledge-files/Aid
 import AidpKnowledgeTasksTab from "@/ext_components/aidp/pages/knowledge-files/AidpKnowledgeTasksTab";
 import AidpKnowledgeInformationTab from "@/ext_components/aidp/pages/knowledge-files/AidpKnowledgeInformationTab";
 import AidpKnowledgeGraphTab from "@/ext_components/aidp/pages/knowledge-graph/AidpKnowledgeGraphTab";
+import AidpGraphManagementTab from "@/ext_components/aidp/pages/knowledge-graph/AidpGraphManagementTab";
 import AidpKnowledgeOntologyTab from "./components/AidpKnowledgeOntologyTab";
 import AidpSensitiveWordsPage from "@/ext_components/aidp/pages/sensitive-words/AidpSensitiveWordsPage";
 import AidpKnowledgeFilesPanel from "@/ext_components/aidp/pages/knowledge-files/components/AidpKnowledgeFilesPanel";
@@ -65,8 +68,9 @@ interface AidpKnowledgeFilesPageProps {
 type DetailTab =
   | "files"
   | "tasks"
-  | "information"
   | "graph"
+  | "triples"
+  | "information"
   | "ontology"
   | "sensitive-words";
 
@@ -84,6 +88,7 @@ const AidpKnowledgeFilesPage: React.FC<AidpKnowledgeFilesPageProps> = ({
   initialFolder = "/",
   initialChunkId,
 }) => {
+  const { aidpPocMode } = useDeployment();
   const { t } = useTranslation();
   const {
     groupOptions,
@@ -155,7 +160,7 @@ const AidpKnowledgeFilesPage: React.FC<AidpKnowledgeFilesPageProps> = ({
             <div className="flex min-w-0 flex-wrap items-start justify-between gap-x-4 gap-y-2">
               <div className="min-w-0 flex-1">
                 <div className="flex min-w-0 items-center gap-2">
-                  <Tooltip title={detail.kds_name}>
+                  <Tooltip {...aidpTextTooltipProps} title={detail.kds_name}>
                     <h1 className="truncate text-lg font-semibold text-gray-800">
                       {detail.kds_name}
                     </h1>
@@ -173,10 +178,7 @@ const AidpKnowledgeFilesPage: React.FC<AidpKnowledgeFilesPageProps> = ({
                     </Tooltip>
                   )}
                 </div>
-                <Tooltip
-                  title={detail.description}
-                  styles={{ root: { maxWidth: 480 } }}
-                >
+                <Tooltip title={detail.description} {...aidpTextTooltipProps}>
                   <p className="mt-1 truncate text-sm leading-6 text-gray-600">
                     {detail.description || t("aidpKnowledge.noDescription")}
                   </p>
@@ -267,21 +269,29 @@ const AidpKnowledgeFilesPage: React.FC<AidpKnowledgeFilesPageProps> = ({
           { key: "tasks", label: t("aidpKnowledge.detailTabTasks") },
           { key: "graph", label: t("aidpKnowledge.detailTabGraph") },
           {
+            key: "triples",
+            label: (
+              <Tooltip title={t("aidpKnowledge.graphTriplesHint")}>
+                <span>{t("aidpKnowledge.detailTabTriples")}</span>
+              </Tooltip>
+            ),
+          },
+          {
             key: "information",
             label: t("aidpKnowledge.detailTabInformation"),
           },
-          ...(detail.bind_lib_id
+          {
+            key: "ontology",
+            label: t("aidpKnowledge.detailTabOntology"),
+          },
+          ...(aidpPocMode
             ? [
                 {
-                  key: "ontology",
-                  label: t("aidpKnowledge.detailTabOntology"),
+                  key: "sensitive-words",
+                  label: t("aidpKnowledge.detailTabSensitiveWords"),
                 },
               ]
             : []),
-          {
-            key: "sensitive-words",
-            label: t("aidpKnowledge.detailTabSensitiveWords"),
-          },
         ]}
       />
 
@@ -292,7 +302,8 @@ const AidpKnowledgeFilesPage: React.FC<AidpKnowledgeFilesPageProps> = ({
           isAvailable={isAvailable}
           onOpenFile={onOpenFile}
           onFolderChange={onFolderChange}
-          initialPath={initialFolder}
+          withFolders={aidpPocMode}
+          initialPath={aidpPocMode ? initialFolder : "/"}
           pollingPaused={pollingPaused || editingKbMode !== null}
           onFilesChanged={() => void detailQuery.refetch()}
         />
@@ -300,6 +311,7 @@ const AidpKnowledgeFilesPage: React.FC<AidpKnowledgeFilesPageProps> = ({
 
       {activeTab === "tasks" && (
         <AidpKnowledgeTasksTab
+          graphEnabled={detail.is_exist_graph === true}
           knowledgeBaseId={knowledgeBase.kds_id}
           canEdit={canEdit}
           // Tab-level dialogs mask the tab bar, so only the page-level edit
@@ -322,6 +334,23 @@ const AidpKnowledgeFilesPage: React.FC<AidpKnowledgeFilesPageProps> = ({
           onUploadFiles={() => setActiveTab("files")}
         />
       )}
+      {activeTab === "triples" &&
+        (detail.is_exist_graph ? (
+          <AidpGraphManagementTab
+            pollingPaused={pollingPaused || editingKbMode !== null}
+            key={knowledgeBase.kds_id}
+            knowledgeBaseName={detail.kds_name}
+            knowledgeBaseId={knowledgeBase.kds_id}
+            canEdit={canEdit}
+          />
+        ) : (
+          <Alert
+            type="info"
+            showIcon
+            title={t("aidpKnowledge.graphDisabledTitle")}
+            description={t("aidpKnowledge.graphDisabledDescription")}
+          />
+        ))}
 
       {activeTab === "information" && (
         <AidpKnowledgeInformationTab
@@ -343,7 +372,7 @@ const AidpKnowledgeFilesPage: React.FC<AidpKnowledgeFilesPageProps> = ({
         />
       )}
 
-      {activeTab === "sensitive-words" && (
+      {aidpPocMode && activeTab === "sensitive-words" && (
         <section className="flex min-h-0 flex-1 flex-col bg-white">
           <AidpSensitiveWordsPage
             key={detail.kds_id}

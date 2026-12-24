@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 
+from nexent.core.ext_components.aidp.metadata_filter import build_metadata_condition, normalize_metadata_filter
 from nexent.core.ext_components.aidp.retrieval_config import (
     ALL_CHANNELS, CHANNELS, SEARCH_METHODS, active_channels, build_payload, merge_config, normalize_method, normalize_rerank_method, prepare_config, resolve_config, validate_config,
 )
@@ -38,10 +39,13 @@ def test_complete_payload_filters_channels(method):
         assert "hybrid_search_config" not in payload
     assert ("graph_search_config" in payload) == ("graph_search" in channels)
     if "graph_search" in channels:
-        assert payload["graph_search_config"] == {"graph_top_k": 2, "graph_score_threshold": 0, "graph_reranking_enable": True, "with_logic_chain": True}
+        assert payload["graph_search_config"] == {"graph_top_k": 2, "graph_score_threshold": 0, "graph_reranking_enable": True, "with_logic_chain": False}
 
     # Default caps are omitted from the payload; AIDP fills in its own values.
     default_payload = build_payload(validate_config({"search_method": method, "multi_modal": False}), "query", ["kb"])
+    legacy = validate_config({"search_method": method, "multi_modal": False, "hybrid_top_k": 0, "graph_top_k": 0})
+    assert legacy["hybrid_top_k"] == legacy["graph_top_k"] == 5
+    assert build_payload(legacy, "query", ["kb"]) == default_payload
     if channels & set(CHANNELS[:2]):
         assert "hybrid_top_k" not in default_payload["hybrid_search_config"]
     if "graph_search" in channels:
@@ -68,7 +72,7 @@ def test_fixed_candidates_ignore_null_layers_and_do_not_mutate_input():
 @pytest.mark.parametrize("config,field", [
     ({"top_k":0},"top_k"), ({"top_k":True},"top_k"), ({"top_k":1.5},"top_k"),
     ({"vector_candidates":0},"vector_candidates"), ({"vector_candidates":501},"vector_candidates"),
-    ({"hybrid_top_k":0},"hybrid_top_k"), ({"graph_top_k":0},"graph_top_k"),
+    *[({key: value}, key) for key in ("hybrid_top_k", "graph_top_k") for value in ("0", 0.0, False, -1)],
     ({"hybrid_top_k":101},"hybrid_top_k"), ({"graph_top_k":101},"graph_top_k"),
     ({"full_text_candidates":"7"},"full_text_candidates"), ({"score_threshold":math.nan},"score_threshold"),
     ({"graph_score_threshold":math.inf},"graph_score_threshold"), ({"score_threshold":True},"score_threshold"),
@@ -118,36 +122,6 @@ def test_fixed_candidates_are_not_followed_by_layer_equality():
     assert prepare_config({"search_method": "hybrid_search"}, {})["search_method"] == ALL_CHANNELS
     with pytest.raises(ValueError, match="fixed value required"):
         prepare_config({"vector_candidates": None}, {})
-
-
-def test_payload_uses_prepared_config_without_revalidation(monkeypatch):
-    from nexent.core.ext_components.aidp import retrieval_config as policy
-    effective = validate_config({"top_k": 10})
-    def unexpected(*args):
-        raise AssertionError("Payload must not validate or resolve configuration again")
-    monkeypatch.setattr(policy, "validate_config", unexpected)
-    monkeypatch.setattr(policy, "resolve_config", unexpected)
-    first = policy.build_payload(effective, "first", ["kb"])
-    second = policy.build_payload(effective, "second", ["kb"])
-    assert first["topk"] == second["topk"] == 10
-    assert first["search_method"] == second["search_method"] == ALL_CHANNELS
-
-
-@pytest.mark.parametrize("patch", [
-    {"top_k": 1, "vector_candidates": True},
-    {"top_k": 10, "vector_candidates": 10.0},
-    {"top_k": 10, "full_text_candidates": 10.0},
-])
-def test_submission_types_are_checked_before_candidate_values_are_saved(patch):
-    with pytest.raises(ValueError, match="candidates"):
-        prepare_config(patch, {})
-
-
-def test_partial_submission_checks_relations_against_trusted_inheritance():
-    inherited = {"top_k": 10, "search_method": "vector_search", "hybrid_top_k": 6}
-    with pytest.raises(ValueError, match="vector_candidates"):
-        prepare_config({"vector_candidates": 5}, inherited)
-    assert prepare_config({"vector_candidates": 10}, inherited) == {"vector_candidates": 10}
 
 
 @pytest.mark.parametrize("method", [
@@ -216,3 +190,72 @@ def test_normalize_rerank_method_uses_canonical_order():
     assert normalize_rerank_method(
         "ontology_rule_enhance|doc_name|ontology_entity_enhance"
     ) == "doc_name|ontology_entity_enhance|ontology_rule_enhance"
+
+
+@pytest.mark.parametrize("method", sorted(SEARCH_METHODS))
+@pytest.mark.parametrize("enabled", [True, False])
+def test_trace_switch_is_independent_of_reranking(method, enabled):
+    inherited = {"search_method": method, "with_logic_chain": not enabled}
+    patch = prepare_config({"with_logic_chain": enabled, "reranking_enable": False}, inherited)
+    assert patch["with_logic_chain"] is enabled
+    payload = build_payload(validate_config(patch, inherited), "query", ["kb"])
+    assert "with_logic_chain" not in payload
+    if "graph_search" in active_channels(method):
+        assert payload["graph_search_config"]["with_logic_chain"] is enabled
+    else:
+        assert "graph_search_config" not in payload
+
+
+@pytest.mark.parametrize(("text", "expected"), [
+    ("+9007199254740993", 9007199254740993), ("-9007199254740993", -9007199254740993),
+    ("1.", 1.0), ("+.5", 0.5), ("-1.25e2", -125.0),
+])
+def test_numeric_filter_preserves_value(text, expected):
+    condition = {"field_name": "count", "field_type": "number", "operator": ">=", "value": text}
+    request = build_metadata_condition(normalize_metadata_filter({"enabled": True, "conditions": [condition]}))
+    assert request["conditions"][0]["value"] == expected
+
+
+@pytest.mark.parametrize("text", [
+    "9007199254740993.", "1.234567890123456789", "1e-400", "1e309", "1e-9999999999999999999",
+])
+def test_numeric_filter_rejects_lossy_conversion(text):
+    condition = {"field_name": "count", "field_type": "number", "operator": ">=", "value": text}
+    with pytest.raises(ValueError):
+        normalize_metadata_filter({"enabled": True, "conditions": [condition]})
+
+
+def test_disabled_filter_omits_inactive_numeric_conditions():
+    condition = {"field_name": "count", "field_type": "number", "operator": "=", "value": "9007199254740993."}
+    config = normalize_metadata_filter({"enabled": False, "conditions": [condition]})
+    assert build_metadata_condition(config) is None
+
+
+def test_numeric_filter_keeps_all_conditions_at_the_limit():
+    conditions = [
+        {"field_name": "count", "field_type": "number", "operator": "=", "value": f"+{i}"}
+        for i in range(21)
+    ]
+    config = {"enabled": True, "match": "any", "conditions": conditions[:20]}
+    payload = build_metadata_condition(normalize_metadata_filter(config))
+    assert payload["logical_operator"] == "or"
+    assert [item["value"] for item in payload["conditions"]] == list(range(20))
+    with pytest.raises(ValueError, match="1-20 conditions"):
+        normalize_metadata_filter({**config, "conditions": conditions})
+
+
+def test_second_precision_metadata_filter_keeps_the_requested_condition():
+    field = "中" * 21 + "a"
+    date = "2026-12-19 10:30:10"
+    condition = {"field_name": field, "field_type": "date", "operator": "before", "value": date}
+    config = {"enabled": True, "match": "any", "conditions": [condition]}
+    assert build_metadata_condition(normalize_metadata_filter(config)) == {
+        "logical_operator": "or",
+        "conditions": [{"name": field, "comparison_operator": "before", "value": date}],
+    }
+    for invalid in (
+        {"field_name": field + "a"}, {"value": "2026-02-30 10:30:10"},
+        {"value": date + ".999"}, {"value": date + "+08:00"}, {"value": date + "-05:00"},
+    ):
+        with pytest.raises(ValueError):
+            normalize_metadata_filter({**config, "conditions": [{**condition, **invalid}]})

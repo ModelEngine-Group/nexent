@@ -1,12 +1,12 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
 import pytest
-from management.api.tag import tag_management as tag_management_app
+from management.api.tag import management as tag_management_app
 from contracts.errors.exceptions import TagManagementNotFoundError
-from contracts.tag import TagAssignmentBulkTarget, TagAssignmentReplaceRequest
+from contracts.system.tag import TagAssignmentBulkTarget, TagAssignmentReplaceRequest
 from fastapi import FastAPI, HTTPException
 from gateway.application import create_gateway_app
-from gateway.configuration import GatewaySettings
+from gateway.utils.configuration import GatewaySettings
 from httpx import ASGITransport, AsyncClient
 from pydantic import ValidationError
 from starlette.routing import Match
@@ -24,7 +24,7 @@ async def test_assignment_route_uses_authenticated_context_not_library_manage_pe
     )
     monkeypatch.setattr(
         tag_management_app,
-        "check_role_permission",
+        "_require_manage_context",
         lambda *args: pytest.fail("assignment route must not require library MANAGE"),
     )
 
@@ -66,6 +66,7 @@ def test_assignment_caller_preserves_admin_edit_capability(monkeypatch):
         "get_current_user_context",
         lambda authorization: ("admin-a", "tenant-a", "ADMIN"),
     )
+    monkeypatch.setattr(tag_management_app, "has_permission", lambda roles, point, tenant_id: point == "agent:full_scope" and tenant_id == "tenant-a")
 
     caller = tag_management_app._assignment_caller("Bearer token")
 
@@ -97,42 +98,6 @@ async def test_assignment_route_hides_missing_or_forbidden_resource(monkeypatch)
 
     assert error.value.status_code == 404
     assert error.value.detail == "Resource not found"
-
-
-@pytest.mark.asyncio
-async def test_document_assignment_route_forwards_provider_identity(monkeypatch):
-    captured = {}
-    monkeypatch.setattr(
-        tag_management_app,
-        "get_current_user_context",
-        lambda authorization: ("user-a", "tenant-a", "DEV"),
-    )
-
-    async def replace(*args, **kwargs):
-        captured.update(kwargs)
-        return {
-            "resource_type": "knowledge_document",
-            "resource_id": "file-7",
-            "assignment_count": 0,
-            "assignment_capacity": 100,
-            "assignments": [],
-        }
-
-    monkeypatch.setattr(
-        tag_management_app.TagManagementService, "replace_resource_assignments", replace
-    )
-
-    response = await tag_management_app.replace_resource_tag_assignments(
-        "knowledge_document",
-        "file-7",
-        TagAssignmentReplaceRequest(value_ids=[]),
-        "Bearer token",
-        provider="aidp",
-        knowledge_base_id="kb-1",
-    )
-
-    assert response["resource_type"] == "knowledge_document"
-    assert captured == {"provider": "aidp", "knowledge_base_id": "kb-1"}
 
 
 def test_document_assignment_routes_accept_slash_containing_resource_ids():

@@ -51,6 +51,18 @@ def post_fusion_search(client, url, api_key, payload) -> FusionSearchResponse:
     except httpx.HTTPStatusError as exc:
         message = f"AIDP FusionSearch returned HTTP {response.status_code} after {attempt + 1} attempts"
         logger.error(message)
+        # Do not retry an invalid metadata condition without the user's filter.
+        try:
+            payload_error = response.json()
+        except ValueError:
+            payload_error = None
+        error = payload_error.get("error") if isinstance(payload_error, dict) else None
+        if isinstance(error, dict) and error.get("message"):
+            code = error.get("code")
+            reason = str(error["message"])
+            if api_key:
+                reason = reason.replace(api_key, "[redacted]")
+            message = f"{message} ({code}): {reason}" if code is not None else f"{message}: {reason}"
         raise AidpRetrievalError(message) from exc
     try:
         data = response.json()

@@ -52,7 +52,7 @@ export interface AidpUploadTaskStage {
   stage_name?: string | null;
   progress_current?: number | string | null;
   progress_total?: number | string | null;
-  /** AIDP-reported stage percentage; the only value used for progress math. */
+  /** AIDP-reported percentage. History can also supply a summary or stage counters. */
   stage_progress_percent?: number | string | null;
   /** AIDP stage state (for example COMPLETED, RUNNING, PENDING). */
   stage_status?: string | null;
@@ -60,8 +60,10 @@ export interface AidpUploadTaskStage {
   start_time?: number | string | null;
   /** Epoch seconds; 0 means the stage has not ended. */
   end_time?: number | string | null;
-  [key: string]: unknown;
+  first_start_time?: number | string | null;
 }
+
+type StageMetrics = string | Record<string, number | string | null> | null;
 
 export interface AidpDocumentItem {
   file_uuid: string;
@@ -82,9 +84,13 @@ export interface AidpDocumentItem {
   /** Failure explanation fields reported by the history endpoint. */
   extraction_failure_reason?: string | null;
   reason?: string | null;
-  first_upload_time?: number | null;
-  /** Per-stage ingestion progress reported by the history endpoint. */
   stages?: AidpUploadTaskStage[] | null;
+  stage_progresses?: StageMetrics;
+  stage_durations?: StageMetrics;
+  total_duration?: number | string | null;
+  start_time?: number | string | null;
+  finished_at?: number | string | null;
+  first_upload_time?: number | null;
   [key: string]: unknown;
 }
 

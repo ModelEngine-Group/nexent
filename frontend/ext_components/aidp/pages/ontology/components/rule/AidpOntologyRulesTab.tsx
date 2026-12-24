@@ -13,7 +13,6 @@ import {
   Dropdown,
   Empty,
   Input,
-  Popover,
   Skeleton,
   Switch,
   Table,
@@ -27,12 +26,20 @@ import {
   SettingOutlined,
 } from "@ant-design/icons";
 
+import AidpOverflowText, {
+  aidpTextColumn,
+  aidpTextTooltipProps,
+} from "@/ext_components/aidp/shared/components/AidpOverflowText";
 import { useAuthorizationContext } from "@/components/providers/AuthorizationProvider";
 import { useAidpQueryScope } from "@/ext_components/aidp/shared/hooks/useAidpQueryScope";
 import { getAidpErrorMessage } from "@/ext_components/aidp/shared/utils/aidpErrorUtils";
 import { AIDP_ONTOLOGY_MANAGER_ROLES } from "@/ext_components/aidp/shared/utils/aidpOntologyRoles";
 import AidpPagination from "@/ext_components/aidp/shared/components/AidpPagination";
-import { ruleOperatorLabel } from "@/ext_components/aidp/shared/utils/aidpOntologyRule";
+import {
+  NO_VALUE_OPERATORS,
+  ruleFieldLabel,
+  ruleOperatorLabel,
+} from "@/ext_components/aidp/shared/utils/aidpOntologyRule";
 import { formatAidpDateTime } from "@/ext_components/aidp/shared/utils/aidpTime";
 import AidpResizableTitle, {
   type AidpResizableTitleProps,
@@ -47,13 +54,13 @@ import type {
 import styles from "@/ext_components/aidp/shared/styles/AidpOntologyTable.module.css";
 import AidpOntologyRuleDrawer from "./AidpOntologyRuleDrawer";
 import AidpOntologyRuleDetailDrawer from "./AidpOntologyRuleDetailDrawer";
+import { RULE_LIMIT } from "@/ext_components/aidp/shared/utils/aidpOntologyValidation";
 import ruleStyles from "./AidpOntologyRulesTab.module.css";
 
 interface AidpOntologyRulesTabProps {
   domainId: string;
+  onChanged: () => void;
 }
-
-const RULE_LIMIT = 100;
 
 const toPayload = (rule: AidpOntologyRule): AidpOntologyRulePayload => ({
   name: rule.name,
@@ -65,6 +72,7 @@ const toPayload = (rule: AidpOntologyRule): AidpOntologyRulePayload => ({
 
 const AidpOntologyRulesTab: React.FC<AidpOntologyRulesTabProps> = ({
   domainId,
+  onChanged,
 }) => {
   const { t } = useTranslation();
   const { message } = App.useApp();
@@ -72,7 +80,8 @@ const AidpOntologyRulesTab: React.FC<AidpOntologyRulesTabProps> = ({
   const scope = useAidpQueryScope();
   const queryClient = useQueryClient();
   const { user, isAuthzReady } = useAuthorizationContext();
-  const canManage = !!user && AIDP_ONTOLOGY_MANAGER_ROLES.has(user.role) && isAuthzReady;
+  const canManage =
+    !!user && AIDP_ONTOLOGY_MANAGER_ROLES.has(user.role) && isAuthzReady;
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(10);
   const [search, setSearch] = useState("");
@@ -117,7 +126,7 @@ const AidpOntologyRulesTab: React.FC<AidpOntologyRulesTabProps> = ({
       filteredRules.slice((currentPage - 1) * pageSize, currentPage * pageSize),
     [currentPage, filteredRules, pageSize]
   );
-  const selectedRules = rules.filter((rule) =>
+  const selectedRules = filteredRules.filter((rule) =>
     selectedKeys.includes(rule.rule_id)
   );
   const errorMessage = query.error
@@ -128,10 +137,16 @@ const AidpOntologyRulesTab: React.FC<AidpOntologyRulesTabProps> = ({
       )
     : undefined;
 
-  const refresh = () => {
-    void queryClient.invalidateQueries({
-      queryKey: [...scope.key, "ontology-rules", domainId],
-    });
+  const refresh = async () => {
+    onChanged();
+    // The rules endpoint returns the unfiltered list for this domain.
+    const countKey = [...scope.key, "ontology-rule-count", domainId];
+    const result = await query.refetch();
+    if (result.isSuccess && result.data.total_reliable) {
+      queryClient.setQueryData(countKey, { count: result.data.total_count });
+    } else {
+      await queryClient.invalidateQueries({ queryKey: countKey });
+    }
   };
 
   const openCreate = () => {
@@ -192,6 +207,7 @@ const AidpOntologyRulesTab: React.FC<AidpOntologyRulesTabProps> = ({
       onOk: async () => {
         try {
           await aidpOntologyService.deleteRule(domainId, rule.rule_id);
+          setSelectedKeys((keys) => keys.filter((key) => key !== rule.rule_id));
           message.success(t("aidpKnowledge.ontologyRulesDeleted"));
           refresh();
         } catch (error) {
@@ -209,16 +225,17 @@ const AidpOntologyRulesTab: React.FC<AidpOntologyRulesTabProps> = ({
   };
 
   const handleBatchDelete = () => {
-    if (selectedRules.length === 0) {
-      message.warning(t("aidpKnowledge.ontologyRulesSelectRequired"));
-      return;
-    }
     confirm({
       title: t("aidpKnowledge.ontologyRulesBatchDeleteTitle", {
         count: selectedRules.length,
       }),
       content: (
         <div className={ruleStyles.confirmBody}>
+          <ul className="m-0 max-h-48 list-disc overflow-y-auto break-all pl-5">
+            {selectedRules.map((rule) => (
+              <li key={rule.rule_id}>{rule.name}</li>
+            ))}
+          </ul>
           <p>{t("aidpKnowledge.ontologyRulesBatchDeleteContent")}</p>
         </div>
       ),
@@ -256,30 +273,32 @@ const AidpOntologyRulesTab: React.FC<AidpOntologyRulesTabProps> = ({
       return <span className={ruleStyles.muted}>—</span>;
     }
     return (
-      <Popover
-        trigger="hover"
-        placement="topLeft"
-        content={
+      <Tooltip
+        trigger={["hover", "focus"]}
+        {...aidpTextTooltipProps}
+        title={
           <div className={ruleStyles.conditionList}>
             {conditions.map((condition, index) => (
               <div key={`${condition.field}-${index}`}>
-                {condition.field}: {ruleOperatorLabel(condition.operator, t)}
-                {condition.value !== undefined &&
+                {ruleFieldLabel(condition.field)}{" "}
+                {ruleOperatorLabel(condition.operator, t)}
+                {!NO_VALUE_OPERATORS.has(condition.operator) &&
+                condition.value !== undefined &&
                 condition.value !== null &&
                 condition.value !== ""
-                  ? `: ${condition.value}`
+                  ? ` ${condition.value}`
                   : ""}
               </div>
             ))}
           </div>
         }
       >
-        <span className={ruleStyles.countTrigger}>
+        <span tabIndex={0} className={ruleStyles.countTrigger}>
           {t("aidpKnowledge.ontologyRulesConditionCount", {
             count: conditions.length,
           })}
         </span>
-      </Popover>
+      </Tooltip>
     );
   };
 
@@ -298,14 +317,14 @@ const AidpOntologyRulesTab: React.FC<AidpOntologyRulesTabProps> = ({
       dataIndex: "name",
       key: "name",
       width: 180,
-      ellipsis: true,
+      ellipsis: { showTitle: false },
       render: (value: string, record) => (
         <button
           type="button"
           className={ruleStyles.nameLink}
           onClick={() => setDetailRule(record)}
         >
-          {value || "—"}
+          <AidpOverflowText>{value || "—"}</AidpOverflowText>
         </button>
       ),
     },
@@ -315,8 +334,7 @@ const AidpOntologyRulesTab: React.FC<AidpOntologyRulesTabProps> = ({
             title: t("aidpKnowledge.ontologyRulesDescription"),
             dataIndex: "description",
             key: "description",
-            ellipsis: true,
-            render: (value: string) => value || "—",
+            ...aidpTextColumn,
           },
         ]
       : []),
@@ -511,6 +529,7 @@ const AidpOntologyRulesTab: React.FC<AidpOntologyRulesTabProps> = ({
           rowSelection={
             canManage
               ? {
+                  preserveSelectedRowKeys: true,
                   selectedRowKeys: selectedKeys,
                   onChange: setSelectedKeys,
                 }
@@ -539,6 +558,7 @@ const AidpOntologyRulesTab: React.FC<AidpOntologyRulesTabProps> = ({
           placeholder={t("aidpKnowledge.ontologyRulesSearchPlaceholder")}
           value={search}
           onChange={(event) => {
+            setSelectedKeys([]);
             setSearch(event.target.value);
             setPage(1);
           }}
@@ -551,14 +571,18 @@ const AidpOntologyRulesTab: React.FC<AidpOntologyRulesTabProps> = ({
             onClick={refresh}
           />
           <Button
-            disabled={!canManage || selectedKeys.length === 0}
+            disabled={!canManage || selectedRules.length === 0}
             onClick={handleBatchDelete}
           >
             {t("aidpKnowledge.ontologyDelete")}
           </Button>
           <Tooltip
             title={
-              atLimit ? t("aidpKnowledge.ontologyRulesLimitReached", { limit: RULE_LIMIT }) : undefined
+              atLimit
+                ? t("aidpKnowledge.ontologyRulesLimitReached", {
+                    limit: RULE_LIMIT,
+                  })
+                : undefined
             }
           >
             <Button
@@ -645,9 +669,9 @@ const AidpOntologyRulesTab: React.FC<AidpOntologyRulesTabProps> = ({
             totalReliable
             hasMore={false}
             selectionHint={
-              selectedKeys.length
+              selectedRules.length
                 ? t("aidpKnowledge.selectedCount", {
-                    count: selectedKeys.length,
+                    count: selectedRules.length,
                   })
                 : undefined
             }
@@ -671,6 +695,7 @@ const AidpOntologyRulesTab: React.FC<AidpOntologyRulesTabProps> = ({
         }}
       />
       <AidpOntologyRuleDetailDrawer
+        domainId={domainId}
         open={!!detailRule}
         rule={detailRule}
         onClose={() => setDetailRule(null)}

@@ -15,26 +15,27 @@ import zipfile
 import zlib
 from dataclasses import dataclass
 
-from infrastructure.trace.trajectory_bodies import body_locations, file_chunks, inline_chunks
-from infrastructure.trace.trajectory_io import (
+from nexent.monitor.trajectory.bodies import body_locations, file_chunks, inline_chunks
+from nexent.monitor.trajectory.io import (
     TrajectoryConflict,
     TrajectoryCorrupt,
 )
-from infrastructure.trace.trajectory_reader import (
+from nexent.monitor.trajectory.reader import (
     JSONReader,
     Text,
     TrajectoryReadBudgetExceeded,
 )
-from infrastructure.trace.trajectory_store import (
+from nexent.monitor.trajectory.store import (
     CaptureIdentity,
     TrajectoryFileStore,
     component,
 )
+from nexent.monitor.agent_core import recorded_core
 
 from .archive import storage_error
 from .nodes import attributes, build_nodes
 from .primitives import Budget, QueryError
-from .service import TrajectoryService
+from .inspection import TrajectoryService
 
 CHUNK = 64 * 1024
 
@@ -390,6 +391,7 @@ def import_archive(stream, *, limits=None):
                     )
                 } | {
                     "round_no": run["turn_no"],
+                    "core_type": recorded_core(run.get("core_type")),
                     "availability": state,
                     "matches_filters": True,
                 }
@@ -418,6 +420,7 @@ def import_archive(stream, *, limits=None):
                             ),
                             conversation_id=meta["conversation_id"],
                             complete=state == "available",
+                            run_core_type=execution["core_type"],
                             check=budget.check,
                             defer_previews=True,
                         )

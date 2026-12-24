@@ -1,4 +1,5 @@
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+import type { LatencyValues } from "./latencyMonitoring";
 import type { MonitoringDateScope, MonitoringPublication } from "./operations";
 
 export type McpCatalogService =
@@ -60,6 +61,7 @@ export type McpMonitoringDimension = "services" | "tools";
 export type McpMonitoringSort = "name" | "request_count" | "avg_duration_ms";
 
 export interface McpMonitoringRow {
+  latency_percentiles?: LatencyValues | null;
   tenant_id: string;
   mcp_server_id: number | null;
   mcp_server_name: string | null;

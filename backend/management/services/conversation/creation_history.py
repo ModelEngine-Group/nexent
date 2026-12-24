@@ -7,10 +7,10 @@ from collections.abc import AsyncIterator
 from contextlib import aclosing
 from typing import Any
 
-from contracts.conversation import MessageRequest, MessageUnit
+from contracts.conversation.messages import MessageRequest, MessageUnit
 from infrastructure.rdb.creator_history import creation_conversation_details, creator_retry_turn
 from management.db.conversation.repository import get_conversation_history
-from management.services.conversation.creator_targets import bind_creator_target
+from management.services.conversation.creator.targets import bind_creator_target
 from management.services.conversation.service import (
     create_new_conversation,
     save_message,

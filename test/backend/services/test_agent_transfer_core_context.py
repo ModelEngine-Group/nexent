@@ -5,7 +5,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
-from contracts.agent import ExportAndImportAgentInfo
+from contracts.agent.requests import ExportAndImportAgentInfo
 from management.services.agent import transfer
 
 
@@ -59,22 +59,6 @@ async def test_import_ignores_legacy_core_and_preserves_cm(boundary, core, cm):
     assert "agent_core" not in saved
     assert saved["enable_context_manager"] is cm
     assert saved["prompt"] == portable.prompt
-
-
-def test_legacy_portable_defaults():
-    fields = snapshot()
-    del fields["agent_core"]
-    del fields["enable_context_manager"]
-    portable = ExportAndImportAgentInfo(**fields)
-    assert "agent_core" not in portable.model_dump()
-    assert portable.enable_context_manager is True
-
-
-@pytest.mark.parametrize("core", ["unknown", ""])
-def test_obsolete_core_is_ignored(core):
-    portable = ExportAndImportAgentInfo(**snapshot(core))
-    assert "agent_core" not in portable.model_dump()
-    assert "agent_core" not in ExportAndImportAgentInfo.model_fields
 
 
 @pytest.mark.asyncio

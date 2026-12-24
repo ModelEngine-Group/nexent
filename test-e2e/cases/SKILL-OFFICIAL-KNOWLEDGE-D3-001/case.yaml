@@ -1,0 +1,58 @@
+schema_version: '1.0'
+stage: D3
+module: V5-BASELINE
+case:
+  case_id: SKILL-OFFICIAL-KNOWLEDGE-D3-001
+  feature_id: F-072
+  requirement_ids: [OFFICIAL-SKILL-TOOL-BINDING-20261208]
+  business_rule_ids: [F-072-RULE-03, F-072-RULE-04, F-072-RULE-05]
+  title: Official Dify, DataMate and iData Skills use the configured retrieval scope in both Cores
+  type: INTEGRATION
+  priority: P0
+  status: active
+  automation: automated
+  objective: Verify the dataset and retrieval parameters consumed by the actual SDK tools in a published conversation and a temporary Workbench mount.
+  preconditions:
+  - Disposable PostgreSQL and Redis and the pinned Jiuwen runtime are available.
+  - The case owns loopback model and knowledge provider endpoints, the schema and the Skill directory.
+  test_data:
+    profile: mock
+    packages: [search-dify, search-datamate, search-idata]
+    cores: [smolagents, jiuwen]
+  steps:
+  - order: 1
+    action: Install the official ZIP, bind its Local Tool by enabling the Skill, publish it with a dataset and result limit, and then edit the draft.
+    expected: The published and draft versions each have one shared binding with their own dataset and limit.
+  - order: 2
+    action: Run the published Agent using a controlled model that invokes only the SDK Tool's declared search argument.
+    expected: The Tool makes one retrieval request for the published dataset, limit and provider-specific settings. The model receives the requested results.
+  - order: 3
+    action: Run Workbench with a temporary Skill mount selecting a different dataset and limit, and inspect both persistent Agent versions.
+    expected: Workbench registers one Tool and uses only its temporary dataset and limit. Draft and published values remain intact, and credentials do not appear in responses or model inputs.
+  expected_results:
+  - Dify sends the selected dataset, search method and result limit with authenticated HTTP requests.
+  - DataMate sends the selected knowledge base, threshold and result limit over its real client protocol.
+  - iData sends the selected dataset and ranking parameters with authenticated HTTP requests.
+  - Both Cores respect the published and temporary configurations and preserve the persisted bindings.
+  forbidden_side_effects:
+  - The tests never use an external knowledge provider, query the draft dataset from the published or Workbench conversation, persist temporary Tool settings, or expose credentials to the model or user.
+  integration_boundary:
+  - Official ZIP install, Skill and Tool transaction, Management publication and conversation APIs, signed AgentOS, real Core executors and the three knowledge provider clients.
+  observations: [Prepared Tool configuration, Provider request, Model result, Persisted draft and release]
+  cleanup: [Drop the owned SQL schema and workspace, and release the local servers and workers.]
+  acceptance:
+  - id: AC-DIFY-WIRE
+    description: Both Cores send the configured Dify dataset, method and limit in each conversation.
+    steps: [1, 2, 3]
+    expected_results: [1, 4]
+    forbidden_side_effects: [1]
+  - id: AC-DATAMATE-WIRE
+    description: Both Cores send the configured DataMate knowledge base, threshold and limit in each conversation.
+    steps: [1, 2, 3]
+    expected_results: [2, 4]
+    forbidden_side_effects: [1]
+  - id: AC-IDATA-WIRE
+    description: Both Cores send the configured iData dataset, ranking options and limit in each conversation.
+    steps: [1, 2, 3]
+    expected_results: [3, 4]
+    forbidden_side_effects: [1]

@@ -19,7 +19,11 @@ import {
   ReloadOutlined,
 } from "@ant-design/icons";
 
-import type { AidpFolderFileItem } from "@/ext_components/aidp/shared/types/management";
+import AidpOverflowText from "@/ext_components/aidp/shared/components/AidpOverflowText";
+import type {
+  AidpDocumentItem,
+  AidpFolderFileItem,
+} from "@/ext_components/aidp/shared/types/management";
 import type { AidpFolderNodeTarget } from "@/ext_components/aidp/pages/knowledge-files/components/AidpFolderTree";
 import aidpKnowledgeService from "@/ext_components/aidp/shared/services/aidpKnowledgeService";
 import { getAidpErrorMessage } from "@/ext_components/aidp/shared/utils/aidpErrorUtils";
@@ -31,14 +35,8 @@ import {
   withResizableHeaders,
 } from "@/ext_components/aidp/pages/knowledge-files/utils/aidpKnowledgeDetailUtils";
 import log from "@/lib/logger";
-import {
-  hasAidpFileMoveDrag,
-  readAidpFileMoveDrag,
-} from "@/ext_components/aidp/pages/knowledge-files/utils/aidpFileDrag";
-import {
-  folderPathSegments,
-  parentFolderPath,
-} from "@/ext_components/aidp/pages/knowledge-files/utils/aidpFolderUtils";
+import { hasAidpFileMoveDrag } from "@/ext_components/aidp/pages/knowledge-files/utils/aidpFileDrag";
+import { folderPathSegments } from "@/ext_components/aidp/pages/knowledge-files/utils/aidpFolderUtils";
 import {
   FILE_COLUMN_MIN_WIDTHS,
   localizedFailureReason,
@@ -61,48 +59,16 @@ export const useAidpFileMenus = (
     t,
     i18n,
     message,
-    modal,
     currentPath,
-    setCurrentPath,
-    globalKeywordInput,
-    setGlobalKeywordInput,
-    globalKeyword,
-    setGlobalKeyword,
-    folderKeywordInput,
-    setFolderKeywordInput,
-    folderKeyword,
-    setFolderKeyword,
-    folderSearchOpen,
-    setFolderSearchOpen,
-    pageParams,
-    setPageParams,
-    searchPageParams,
-    setSearchPageParams,
-    selectedFileKeys,
-    setSelectedFileKeys,
     columnWidths,
     setColumnWidths,
-    treeReloadToken,
-    importState,
-    setImportState,
-    folderNameDialog,
     setFolderNameDialog,
-    folderNameSaving,
-    setFolderNameSaving,
-    folderNameError,
-    setFolderNameError,
-    folderMoveTarget,
     setFolderMoveTarget,
-    fileMoveRequest,
     setFileMoveRequest,
     fileRenameTarget,
     setFileRenameTarget,
-    fileRenameSaving,
-    setFileRenameSaving,
     retryingFileUuid,
     setRetryingFileUuid,
-    deleteConfirmOpen,
-    setDeleteConfirmOpen,
     metadataFile,
     setMetadataFile,
     batchMetadataFiles,
@@ -111,68 +77,22 @@ export const useAidpFileMenus = (
     setMetadataDeleteFiles,
     tagEditFiles,
     setTagEditFiles,
-    metadataSubmitting,
-    setMetadataSubmitting,
-    bindingQuery,
     odId,
-    metadataSchemaQuery,
     metadataFields,
-    tagOptions,
-    moveFailures,
-    setMoveFailures,
-    deleteFailures,
-    setDeleteFailures,
-    movingFileUuids,
-    setMovingFileUuids,
-    dragOverFolderKey,
-    setDragOverFolderKey,
     breadcrumbDropPath,
     setBreadcrumbDropPath,
-    dialogOpen,
-    treeQuery,
-    folders,
-    files,
-    fileTotal,
-    loading,
-    fileError,
-    globalSearchActive,
-    searchQuery,
-    searchFiles,
-    displayedFiles,
-    displayedTotal,
-    displayedLoading,
-    displayedError,
     refreshAll,
     openFolder,
-    openImport,
-    rows,
-    selectedFileUuids,
-    fileNameByUuid,
     permissionsForFile,
-    selectedFileItems,
-    selectedDeletableUuids,
-    selectedMovableUuids,
   } = state;
   const {
-    performFileMove,
-    handleFileDragStart,
-    handleFileDragEnd,
     handleInternalMoveDrop,
-    handleFolderRowDragOver,
-    handleFolderRowDragLeave,
-    getTableRowProps,
     handleDownload,
-    stepBackIfPageEmptied,
     handleDeleteFile,
-    handleBatchDeleteFiles,
     handleDeleteFolder,
-    submitFolderName,
-    handleMoveFolder,
-    handleMoveFile,
-    handleRenameFile,
   } = actions;
 
-  const retryUploadMutation = useMutation({
+  const { mutateAsync: retryUpload } = useMutation({
     mutationFn: ({
       fileUuid,
       onlyRetryGraph,
@@ -184,22 +104,18 @@ export const useAidpFileMenus = (
         { file_uuid: fileUuid, only_retry_graph: onlyRetryGraph },
       ]),
   });
-  const saveMetadataMutation = useMutation({
-    mutationFn: ({
-      odIdValue,
-      metadataJson,
-      fileUuids,
-    }: {
-      odIdValue: number;
-      metadataJson: Record<string, string>;
-      fileUuids: string[];
-    }) =>
-      aidpKnowledgeService.batchUpdateChunkMetadata(knowledgeBase.kds_id, {
-        od_id: odIdValue,
-        metadata_json: metadataJson,
-        file_uuid_list: fileUuids,
-      }),
-  });
+  const { mutateAsync: saveMetadata, isPending: metadataSubmitting } =
+    useMutation({
+      mutationFn: (
+        payload: Parameters<
+          typeof aidpKnowledgeService.batchUpdateChunkMetadata
+        >[1]
+      ) =>
+        aidpKnowledgeService.batchUpdateChunkMetadata(
+          knowledgeBase.kds_id,
+          payload
+        ),
+    });
 
   const folderMenuItems = useCallback((): NonNullable<MenuProps["items"]> => {
     if (!canEdit) return [];
@@ -239,7 +155,7 @@ export const useAidpFileMenus = (
       if (key === "move") setFolderMoveTarget(target);
       if (key === "delete") handleDeleteFolder(target);
     },
-    [handleDeleteFolder]
+    [handleDeleteFolder, setFolderMoveTarget, setFolderNameDialog]
   );
 
   const handleRetryFile = useCallback(
@@ -248,7 +164,7 @@ export const useAidpFileMenus = (
       setRetryingFileUuid(file.file_uuid);
       const onlyRetryGraph = folderTreeStatusMeta(file.status)?.code === 5;
       try {
-        const result = await retryUploadMutation.mutateAsync({
+        const result = await retryUpload({
           fileUuid: file.file_uuid,
           onlyRetryGraph,
         });
@@ -276,7 +192,15 @@ export const useAidpFileMenus = (
         setRetryingFileUuid(null);
       }
     },
-    [i18n.language, knowledgeBase.kds_id, message, refreshAll, t]
+    [
+      i18n.language,
+      knowledgeBase.kds_id,
+      message,
+      refreshAll,
+      retryUpload,
+      setRetryingFileUuid,
+      t,
+    ]
   );
 
   const fileMenuItems = useCallback(
@@ -284,7 +208,7 @@ export const useAidpFileMenus = (
       if (!canEdit) return [];
       const permissions = permissionsForFile(file);
       const items: NonNullable<MenuProps["items"]> = [];
-      if (odId !== null && file.file_uuid) {
+      if (odId !== null && file.file_uuid && permissions?.canEditMetadata) {
         items.push(
           {
             key: "metadata-add",
@@ -302,7 +226,6 @@ export const useAidpFileMenus = (
             key: "metadata-tag",
             icon: <TagsOutlined />,
             label: t("aidpKnowledge.batchTagsTitle"),
-            disabled: tagOptions.length === 0,
           }
         );
       }
@@ -340,7 +263,6 @@ export const useAidpFileMenus = (
       permissionsForFile,
       retryingFileUuid,
       t,
-      tagOptions.length,
     ]
   );
 
@@ -383,7 +305,7 @@ export const useAidpFileMenus = (
       key: "file_name",
       fixed: "left",
       width: 230,
-      ellipsis: true,
+      ellipsis: { showTitle: false },
       render: (_value, record) =>
         record.kind === "folder" ? (
           <button
@@ -392,27 +314,22 @@ export const useAidpFileMenus = (
             onClick={() => openFolder(record.path)}
           >
             <FolderOutlined className="shrink-0 text-[#1677ff]" />
-            <span className="truncate">{record.name}</span>
+            <AidpOverflowText>{record.name}</AidpOverflowText>
           </button>
         ) : (
-          <Tooltip title={t("aidpKnowledge.fileDetailTitle")}>
-            <button
-              type="button"
-              disabled={
-                !record.file.file_uuid ||
-                !folderTreeStatusMeta(record.file.status)?.permissions
-                  .canPreview
-              }
-              data-aidp-file-name="true"
-              className="flex max-w-full items-center gap-2 truncate text-left text-blue-600 hover:text-blue-700 hover:underline disabled:cursor-default disabled:text-gray-500 disabled:no-underline"
-              onClick={() =>
-                onOpenFile(toDocumentItem(record.file), currentPath)
-              }
-            >
-              <FileTextOutlined className="shrink-0 text-blue-500" />
-              <span className="truncate">{record.name || "-"}</span>
-            </button>
-          </Tooltip>
+          <button
+            type="button"
+            disabled={
+              !record.file.file_uuid ||
+              !permissionsForFile(record.file)?.canPreview
+            }
+            data-aidp-file-name="true"
+            className="flex max-w-full items-center gap-2 truncate text-left text-blue-600 hover:text-blue-700 hover:underline disabled:cursor-default disabled:text-gray-500 disabled:no-underline"
+            onClick={() => onOpenFile(toDocumentItem(record.file), currentPath)}
+          >
+            <FileTextOutlined className="shrink-0 text-blue-500" />
+            <AidpOverflowText>{record.name || "-"}</AidpOverflowText>
+          </button>
         ),
     },
     {
@@ -435,25 +352,33 @@ export const useAidpFileMenus = (
       title: t("aidpKnowledge.detailCreatedAt"),
       key: "created_at",
       width: 130,
-      ellipsis: true,
+      ellipsis: { showTitle: false },
       render: (_value, record) =>
-        record.kind === "folder"
-          ? "-"
-          : formatDetailDateTime(
+        record.kind === "folder" ? (
+          "-"
+        ) : (
+          <AidpOverflowText>
+            {formatDetailDateTime(
               record.file.created_at || record.file.first_upload_time
-            ),
+            )}
+          </AidpOverflowText>
+        ),
     },
     {
       title: t("aidpKnowledge.detailUpdateTime"),
       key: "updated_at",
       width: 130,
-      ellipsis: true,
+      ellipsis: { showTitle: false },
       render: (_value, record) =>
-        record.kind === "folder"
-          ? "-"
-          : formatDetailDateTime(
+        record.kind === "folder" ? (
+          "-"
+        ) : (
+          <AidpOverflowText>
+            {formatDetailDateTime(
               record.file.updated_at || record.file.update_time
-            ),
+            )}
+          </AidpOverflowText>
+        ),
     },
     {
       title: t("aidpKnowledge.detailFileStatus"),
@@ -507,9 +432,7 @@ export const useAidpFileMenus = (
             </Button>
           );
         }
-        const permissions = folderTreeStatusMeta(
-          record.file.status
-        )?.permissions;
+        const permissions = permissionsForFile(record.file);
         const menuItems = fileMenuItems(record.file);
         return (
           <div className="flex items-center gap-2 whitespace-nowrap">
@@ -582,159 +505,73 @@ export const useAidpFileMenus = (
       onDrop: (event: React.DragEvent<HTMLButtonElement>) =>
         handleInternalMoveDrop(event, path, () => setBreadcrumbDropPath(null)),
     }),
-    [breadcrumbDropPath, handleInternalMoveDrop]
+    [breadcrumbDropPath, handleInternalMoveDrop, setBreadcrumbDropPath]
   );
 
-  const handleSaveFileMetadata = useCallback(
-    async (metadataJson: Record<string, string>) => {
-      if (!metadataFile || odId === null) return;
-      setMetadataSubmitting(true);
-      try {
-        await saveMetadataMutation.mutateAsync({
-          odIdValue: Number(odId),
-          metadataJson,
-          fileUuids: [metadataFile.file_uuid],
-        });
-        message.success(t("aidpKnowledge.fileMetadataSaved"));
-        setMetadataFile(null);
-        refreshAll();
-      } catch (error) {
-        message.error(
-          getAidpErrorMessage(
-            error,
-            t,
-            t("aidpKnowledge.chunkMetadataSaveFailed")
-          )
-        );
-        throw error;
-      } finally {
-        setMetadataSubmitting(false);
-      }
-    },
-    [knowledgeBase.kds_id, message, metadataFile, odId, refreshAll, t]
-  );
+  const updateFileMetadata = async (
+    files: AidpDocumentItem[] | null,
+    change:
+      | { metadata_json: Record<string, string | number | null> }
+      | { tag: string[] },
+    close: () => void,
+    success: string,
+    failure: string
+  ) => {
+    if (!files?.length || odId === null) return;
+    try {
+      await saveMetadata({
+        od_id: Number(odId),
+        file_uuid_list: files.map((file) => file.file_uuid),
+        ...change,
+      });
+      message.success(success);
+      close();
+      refreshAll();
+    } catch (error) {
+      message.error(getAidpErrorMessage(error, t, failure));
+      throw error;
+    }
+  };
 
-  const handleSaveBatchFileMetadata = useCallback(
-    async (metadataJson: Record<string, string>) => {
-      const fileUuids = (batchMetadataFiles ?? [])
-        .map((file) => file.file_uuid)
-        .filter(Boolean);
-      if (fileUuids.length === 0 || odId === null) return;
-      setMetadataSubmitting(true);
-      try {
-        await saveMetadataMutation.mutateAsync({
-          odIdValue: Number(odId),
-          metadataJson,
-          fileUuids,
-        });
-        message.success(t("aidpKnowledge.batchMetadataSaved"));
-        setBatchMetadataFiles(null);
-        refreshAll();
-      } catch (error) {
-        message.error(
-          getAidpErrorMessage(
-            error,
-            t,
-            t("aidpKnowledge.chunkMetadataSaveFailed")
-          )
-        );
-        throw error;
-      } finally {
-        setMetadataSubmitting(false);
-      }
-    },
-    [
+  const handleSaveFileMetadata = (
+    metadataJson: Record<string, string | number | null>
+  ) =>
+    updateFileMetadata(
+      metadataFile ? [metadataFile] : null,
+      { metadata_json: metadataJson },
+      () => setMetadataFile(null),
+      t("aidpKnowledge.fileMetadataSaved"),
+      t("aidpKnowledge.chunkMetadataSaveFailed")
+    );
+
+  const handleSaveBatchFileMetadata = (
+    metadataJson: Record<string, string | number | null>
+  ) =>
+    updateFileMetadata(
       batchMetadataFiles,
-      knowledgeBase.kds_id,
-      message,
-      odId,
-      refreshAll,
-      setBatchMetadataFiles,
-      t,
-    ]
-  );
+      { metadata_json: metadataJson },
+      () => setBatchMetadataFiles(null),
+      t("aidpKnowledge.batchMetadataSaved"),
+      t("aidpKnowledge.chunkMetadataSaveFailed")
+    );
 
-  const handleDeleteBatchFileMetadata = useCallback(
-    async (keys: string[]) => {
-      const fileUuids = (metadataDeleteFiles ?? [])
-        .map((file) => file.file_uuid)
-        .filter(Boolean);
-      if (fileUuids.length === 0 || odId === null || keys.length === 0) return;
-      setMetadataSubmitting(true);
-      try {
-        await aidpKnowledgeService.batchUpdateChunkMetadata(
-          knowledgeBase.kds_id,
-          {
-            od_id: Number(odId),
-            metadata_json: Object.fromEntries(keys.map((key) => [key, null])),
-            file_uuid_list: fileUuids,
-          }
-        );
-        message.success(t("aidpKnowledge.batchMetadataDeleteSaved"));
-        setMetadataDeleteFiles(null);
-        refreshAll();
-      } catch (error) {
-        message.error(
-          getAidpErrorMessage(
-            error,
-            t,
-            t("aidpKnowledge.batchMetadataDeleteFailed")
-          )
-        );
-        throw error;
-      } finally {
-        setMetadataSubmitting(false);
-      }
-    },
-    [
-      knowledgeBase.kds_id,
-      message,
+  const handleDeleteBatchFileMetadata = (keys: string[]) =>
+    updateFileMetadata(
       metadataDeleteFiles,
-      odId,
-      refreshAll,
-      setMetadataDeleteFiles,
-      t,
-    ]
-  );
+      { metadata_json: Object.fromEntries(keys.map((key) => [key, null])) },
+      () => setMetadataDeleteFiles(null),
+      t("aidpKnowledge.batchMetadataDeleteSaved"),
+      t("aidpKnowledge.batchMetadataDeleteFailed")
+    );
 
-  const handleSaveBatchFileTags = useCallback(
-    async (tags: string[]) => {
-      const fileUuids = (tagEditFiles ?? [])
-        .map((file) => file.file_uuid)
-        .filter(Boolean);
-      if (fileUuids.length === 0 || odId === null) return;
-      setMetadataSubmitting(true);
-      try {
-        await aidpKnowledgeService.batchUpdateChunkMetadata(
-          knowledgeBase.kds_id,
-          {
-            od_id: Number(odId),
-            tag: tags,
-            file_uuid_list: fileUuids,
-          }
-        );
-        message.success(t("aidpKnowledge.batchTagsSaved"));
-        setTagEditFiles(null);
-        refreshAll();
-      } catch (error) {
-        message.error(
-          getAidpErrorMessage(error, t, t("aidpKnowledge.batchTagsFailed"))
-        );
-        throw error;
-      } finally {
-        setMetadataSubmitting(false);
-      }
-    },
-    [
-      knowledgeBase.kds_id,
-      message,
-      odId,
-      refreshAll,
-      setTagEditFiles,
+  const handleSaveBatchFileTags = (tags: string[]) =>
+    updateFileMetadata(
       tagEditFiles,
-      t,
-    ]
-  );
+      { tag: tags },
+      () => setTagEditFiles(null),
+      t("aidpKnowledge.batchTagsSaved"),
+      t("aidpKnowledge.batchTagsFailed")
+    );
 
   const segments = folderPathSegments(currentPath);
   const folderLabel =
@@ -754,6 +591,7 @@ export const useAidpFileMenus = (
     fileMenuItems,
     handleFileMenuClick,
     getBreadcrumbDropProps,
+    metadataSubmitting,
     handleSaveFileMetadata,
     handleSaveBatchFileMetadata,
     handleDeleteBatchFileMetadata,

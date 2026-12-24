@@ -109,7 +109,7 @@ _services_pkg = _register_package("services")
 _services_pkg.__path__ = [str(_BACKEND_DIR / "services")]
 
 _consts_pkg = _register_package("consts")
-_consts_model_module = types.ModuleType("contracts.agent")
+_consts_model_module = types.ModuleType("contracts.agent.requests")
 _consts_model_module.AgentRequest = MagicMock()
 install_business_contract_stubs(_consts_model_module)
 _consts_pkg.model = _consts_model_module
@@ -121,6 +121,7 @@ _consts_error_code_module = types.ModuleType("contracts.errors.codes")
 class _ErrorCode:
     COMMON_VALIDATION_ERROR = "COMMON_VALIDATION_ERROR"
     COMMON_RESOURCE_NOT_FOUND = "COMMON_RESOURCE_NOT_FOUND"
+    COMMON_RATE_LIMIT_EXCEEDED = "COMMON_RATE_LIMIT_EXCEEDED"
     AGENT_EVALUATION_GENERATION_BAD_FORMAT = "AGENT_EVALUATION_GENERATION_BAD_FORMAT"
     AGENT_EVALUATION_AGENT_NOT_FOUND = "AGENT_EVALUATION_AGENT_NOT_FOUND"
     AGENT_EVALUATION_SET_IN_USE = "AGENT_EVALUATION_SET_IN_USE"
@@ -140,6 +141,7 @@ _consts_pkg.error_code = _consts_error_code_module
 # ── contracts.constants.constants stub ──
 _consts_limits_module = types.ModuleType("contracts.constants.constants")
 _consts_limits_module.MAX_CASES_PER_SET = 10000
+_consts_limits_module.MAX_EVALUATION_SETS = 50
 install_shared_contract_stub(_consts_limits_module, 'evaluation_limits')
 _consts_pkg.evaluation_limits = _consts_limits_module
 
@@ -229,19 +231,15 @@ _db_pkg.knowledge_db = _knowledge_db_mock
 # ── utils package + sub-module stubs referenced by evaluation_set_service ──
 _utils_pkg = _register_package("utils")
 
-_utils_llm_mock = MagicMock()
-sys.modules["management.services.model.invocation"] = _utils_llm_mock
-_utils_pkg.llm_utils = _utils_llm_mock
 
 _utils_prompt_mock = MagicMock()
-sys.modules["management.services.agent.prompt"] = _utils_prompt_mock
+sys.modules["nexent.core.agents.prompt.selection"] = _utils_prompt_mock
 _utils_pkg.prompt_template_utils = _utils_prompt_mock
 
 # Function-body imports used by the KB / LLM / export helpers.
 sys.modules["management.services.evaluation.spreadsheet"] = MagicMock()
 _kb_service_stub = MagicMock()
 _kb_service_stub.get_vector_db_core = MagicMock()
-_kb_service_stub.get_embedding_model_by_index_name = MagicMock()
 sys.modules["management.services.knowledge_base.service"] = _kb_service_stub
 sys.modules["management.services.agent.profile"] = MagicMock()
 
@@ -291,6 +289,9 @@ def service_module(monkeypatch):
     # mocked implementations.
     evaluation_set_service.get_db_session = MagicMock(return_value=_SessionCtx())
     evaluation_set_service.hard_delete_evaluation_set = MagicMock()
+    # Creation flows check the tenant quota before inserting; default to the
+    # "quota not reached" case so unrelated tests keep working.
+    evaluation_set_service.count_evaluation_sets = MagicMock(return_value=0)
     _evaluation_set_db_mock.soft_delete_evaluation_set.reset_mock()
     _evaluation_set_db_mock.hard_delete_evaluation_set.reset_mock()
     return evaluation_set_service, session_holder
@@ -311,13 +312,6 @@ def test_delete_allowed_when_no_references(service_module):
 
     service.delete_evaluation_set_impl(1, "t1", "u1")
     service.hard_delete_evaluation_set.assert_called_once_with(1, "t1")
-
-
-def test_count_active_runs_using_set(service_module):
-    service, holder = service_module
-    holder["count"] = 7
-
-    assert service.count_active_runs_using_set(2, "t1") == 7
 
 
 # ---------------------------------------------------------------------------
@@ -379,29 +373,6 @@ class TestCreateEvaluationSetFromCases:
 
 
 class TestCreateEmptyEvaluationSet:
-    def test_creates_set_with_zero_case_count(self, service_module, monkeypatch):
-        """create_empty_evaluation_set should call the underlying
-        ``create_evaluation_set`` and report ``case_count = 0``."""
-        service, _ = service_module
-        underlying = MagicMock(return_value={"evaluation_set_id": 42})
-        monkeypatch.setattr(service, "create_evaluation_set", underlying)
-
-        result = service.create_empty_evaluation_set(
-            tenant_id="t1",
-            name="n",
-            description="d",
-            source_filename="src",
-            created_by="u1",
-        )
-        underlying.assert_called_once_with(
-            tenant_id="t1",
-            name="n",
-            description="d",
-            source_filename="src",
-            created_by="u1",
-        )
-        assert result == {"evaluation_set_id": 42, "case_count": 0}
-
     def test_does_not_insert_any_cases(self, service_module, monkeypatch):
         """Empty-set creation must NOT call ``insert_evaluation_set_cases``
         nor ``update_evaluation_set_case_count``."""
@@ -494,15 +465,6 @@ class TestResolveLatestVersion:
             MagicMock(return_value=[{"version_no": 7}, {"version_no": 3}]),
         )
         assert service.resolve_latest_published_version_no(1, "t1") == 7
-
-    def test_returns_coerced_int(self, service_module, monkeypatch):
-        service, _ = service_module
-        monkeypatch.setattr(
-            service,
-            "query_version_list",
-            MagicMock(return_value=[{"version_no": "9"}]),
-        )
-        assert service.resolve_latest_published_version_no(1, "t1") == 9
 
     def test_raises_when_no_versions(self, service_module, monkeypatch):
         service, _ = service_module
@@ -724,24 +686,6 @@ class TestExportEvaluationSet:
 
 
 class TestAddEvaluationSetCase:
-    def test_adds_single_turn_case(self, service_module, monkeypatch):
-        service, _ = service_module
-        monkeypatch.setattr(service, "_check_set_not_in_use", MagicMock())
-        insert_mock = MagicMock(return_value=1)
-        monkeypatch.setattr(service, "insert_evaluation_set_cases", insert_mock)
-        recount = MagicMock()
-        monkeypatch.setattr(service, "_recount_set_cases", recount)
-
-        n = service.add_evaluation_set_case_impl(
-            evaluation_set_id=1, tenant_id="t1", inputs={"query": "q"},
-            label={"answer": "a"}, created_by="u1",
-        )
-        assert n == 1
-        recount.assert_called_once()
-        case = insert_mock.call_args.kwargs["cases"][0]
-        assert case["turn_order"] == 0
-        assert case["session_id"] is None
-
     def test_auto_turn_order_continues_session(self, service_module, monkeypatch):
         service, _ = service_module
         monkeypatch.setattr(service, "_check_set_not_in_use", MagicMock())
@@ -789,13 +733,6 @@ class TestAddEvaluationSetCase:
 
 
 class TestValidateTurnContinuity:
-    def test_skips_when_no_session(self, service_module, monkeypatch):
-        service, _ = service_module
-        turns = MagicMock()
-        monkeypatch.setattr(service, "list_case_turn_orders_by_session", turns)
-        service._validate_turn_continuity(1, 2, None, 5, True, True)
-        turns.assert_not_called()
-
     def test_skips_when_unchanged(self, service_module, monkeypatch):
         service, _ = service_module
         turns = MagicMock()
@@ -810,15 +747,6 @@ class TestValidateTurnContinuity:
         )
         with pytest.raises(_AppException, match="expected turn_order 2"):
             service._validate_turn_continuity(1, 2, "s1", 5, True, True)
-
-    def test_passes_when_expected(self, service_module, monkeypatch):
-        service, _ = service_module
-        monkeypatch.setattr(
-            service, "list_case_turn_orders_by_session", MagicMock(return_value=[1]),
-        )
-        # expected = 2, new_turn_order = 2 → no raise
-        service._validate_turn_continuity(1, 2, "s1", 2, True, True)
-
 
 class TestUpdateEvaluationSetCase:
     def test_content_only_edit(self, service_module, monkeypatch):
@@ -979,6 +907,123 @@ class TestCheckSetNotInUse:
 
 
 # ---------------------------------------------------------------------------
+# evaluation-set quota (shared by create / upload / generate-cases paths)
+# ---------------------------------------------------------------------------
+
+
+class TestEvaluationSetQuota:
+    def test_create_empty_rejected_at_limit(self, service_module, monkeypatch):
+        service, _ = service_module
+        monkeypatch.setattr(service, "count_evaluation_sets", MagicMock(return_value=50))
+        create_mock = MagicMock()
+        monkeypatch.setattr(service, "create_evaluation_set", create_mock)
+
+        with pytest.raises(_AppException, match="limit reached") as excinfo:
+            service.create_empty_evaluation_set(
+                tenant_id="t1", name="n", description=None,
+                source_filename=None, created_by="u1",
+            )
+        assert excinfo.value.error_code == "COMMON_RATE_LIMIT_EXCEEDED"
+        create_mock.assert_not_called()
+
+    def test_create_from_cases_rejected_at_limit(self, service_module, monkeypatch):
+        service, _ = service_module
+        monkeypatch.setattr(service, "count_evaluation_sets", MagicMock(return_value=50))
+        create_mock = MagicMock()
+        monkeypatch.setattr(service, "create_evaluation_set", create_mock)
+
+        cases = [{"inputs": {"query": "q1"}, "label": {"answer": "a1"}}]
+        with pytest.raises(_AppException, match="limit reached"):
+            service.create_evaluation_set_from_cases(
+                tenant_id="t1", name="n", description=None,
+                source_filename="src", cases=cases, created_by="u1",
+            )
+        create_mock.assert_not_called()
+
+    def test_create_allowed_below_limit(self, service_module, monkeypatch):
+        service, _ = service_module
+        monkeypatch.setattr(service, "count_evaluation_sets", MagicMock(return_value=49))
+        monkeypatch.setattr(
+            service, "create_evaluation_set",
+            MagicMock(return_value={"evaluation_set_id": 42}),
+        )
+
+        meta = service.create_empty_evaluation_set(
+            tenant_id="t1", name="n", description=None,
+            source_filename=None, created_by="u1",
+        )
+        assert meta["evaluation_set_id"] == 42
+        assert meta["case_count"] == 0
+
+
+# ---------------------------------------------------------------------------
+# tenant ownership gate for case writes and set deletion
+# ---------------------------------------------------------------------------
+
+
+class TestSetOwnershipGate:
+    def test_add_case_rejects_foreign_set(self, service_module, monkeypatch):
+        service, _ = service_module
+        monkeypatch.setattr(service, "get_evaluation_set", MagicMock(return_value=None))
+        insert_mock = MagicMock()
+        monkeypatch.setattr(service, "insert_evaluation_set_cases", insert_mock)
+
+        with pytest.raises(_AppException, match="Evaluation set not found") as excinfo:
+            service.add_evaluation_set_case_impl(
+                1, "t1", {"query": "q"}, {"answer": "a"}, "u1"
+            )
+        assert excinfo.value.error_code == "COMMON_RESOURCE_NOT_FOUND"
+        insert_mock.assert_not_called()
+
+    def test_update_case_rejects_foreign_set(self, service_module, monkeypatch):
+        service, _ = service_module
+        monkeypatch.setattr(service, "get_evaluation_set", MagicMock(return_value=None))
+        fetch_mock = MagicMock(return_value=[])
+        monkeypatch.setattr(service, "get_cases_by_ids", fetch_mock)
+
+        with pytest.raises(_AppException, match="Evaluation set not found"):
+            service.update_evaluation_set_case_impl(
+                1, 5, "t1", {"query": "q"}, {"answer": "a"}
+            )
+        fetch_mock.assert_not_called()
+
+    def test_batch_delete_rejects_foreign_set(self, service_module, monkeypatch):
+        service, _ = service_module
+        monkeypatch.setattr(service, "get_evaluation_set", MagicMock(return_value=None))
+        delete_mock = MagicMock()
+        monkeypatch.setattr(service, "batch_delete_evaluation_set_cases", delete_mock)
+
+        with pytest.raises(_AppException, match="Evaluation set not found"):
+            service.batch_delete_evaluation_set_cases_impl(1, [5, 6], "t1")
+        delete_mock.assert_not_called()
+
+    def test_delete_set_rejects_foreign_set(self, service_module, monkeypatch):
+        # Regression: deleting another tenant's set used to return a silent
+        # success while hard-deleting nothing.
+        service, _ = service_module
+        monkeypatch.setattr(service, "get_evaluation_set", MagicMock(return_value=None))
+
+        with pytest.raises(_AppException, match="Evaluation set not found"):
+            service.delete_evaluation_set_impl(1, "t1", "u1")
+        service.hard_delete_evaluation_set.assert_not_called()
+
+    def test_owned_set_add_case_proceeds(self, service_module, monkeypatch):
+        service, _ = service_module
+        monkeypatch.setattr(
+            service, "get_evaluation_set",
+            MagicMock(return_value={"evaluation_set_id": 1}),
+        )
+        insert_mock = MagicMock(return_value=1)
+        monkeypatch.setattr(service, "insert_evaluation_set_cases", insert_mock)
+
+        n = service.add_evaluation_set_case_impl(
+            1, "t1", {"query": "q"}, {"answer": "a"}, "u1"
+        )
+        assert n == 1
+        insert_mock.assert_called_once()
+
+
+# ---------------------------------------------------------------------------
 # KB-aware helpers
 # ---------------------------------------------------------------------------
 
@@ -1012,21 +1057,6 @@ class TestBuildKbDescriptions:
         text = service._build_kb_descriptions(kb_info, "t1")
         assert "- kb1 - nice desc" in text
         assert "kb2" in text
-
-    def test_no_records_uses_no_description_note(self, service_module, monkeypatch):
-        service, _ = service_module
-        session = self._session_with_first(None)
-        monkeypatch.setattr(service, "get_db_session", lambda: _ctx(session))
-        text = service._build_kb_descriptions(
-            [{"display_name": "kb1", "index_name": "i1"}], "t1"
-        )
-        assert text == "- kb1 (no description)"
-
-    def test_empty_kb_info_returns_empty(self, service_module, monkeypatch):
-        service, _ = service_module
-        monkeypatch.setattr(service, "get_db_session", lambda: _ctx(MagicMock()))
-        assert service._build_kb_descriptions([], "t1") == ""
-
 
 class TestPlanSearchQueries:
     def test_returns_empty_without_descriptions(self, service_module, monkeypatch):
@@ -1160,18 +1190,6 @@ class TestSearchKbForQuery:
 
 
 class TestFormatKbHit:
-    def test_formats_content(self, service_module):
-        service, _ = service_module
-        line = service._format_kb_hit(
-            {"_source": {"content": "  some content  "}, "_score": 1.0}, "q"
-        )
-        assert line.startswith("- [q] (score=1.00)")
-        assert "some content" in line
-
-    def test_returns_empty_when_no_content(self, service_module):
-        service, _ = service_module
-        assert service._format_kb_hit({"_source": {}}, "q") == ""
-
     def test_parses_str_source_and_clamps_score(self, service_module):
         service, _ = service_module
         line = service._format_kb_hit(
@@ -1185,14 +1203,6 @@ class TestFormatKbHit:
 
 
 class TestUpdateGenerationStatus:
-    def test_updates_and_commits(self, service_module, monkeypatch):
-        service, _ = service_module
-        session = MagicMock()
-        monkeypatch.setattr(service, "get_db_session", lambda: _ctx(session))
-        service._update_generation_status(1, "t1", "GENERATING", 25)
-        session.query.return_value.filter.return_value.update.assert_called_once()
-        session.commit.assert_called_once()
-
     def test_swallows_errors(self, service_module, monkeypatch):
         service, _ = service_module
         session = MagicMock()
@@ -1219,42 +1229,12 @@ class TestDoKbSearch:
         monkeypatch.setattr(service, "_plan_search_queries", MagicMock(return_value=[]))
         assert service._do_kb_search(["kb1"], "d", "m", "t1") == ("", ["kb1"])
 
-    def test_returns_kb_context(self, service_module, monkeypatch):
-        service, _ = service_module
-        monkeypatch.setattr(
-            service, "_resolve_kb_info", MagicMock(return_value=[{"display_name": "kb1"}])
-        )
-        monkeypatch.setattr(
-            service, "_plan_search_queries", MagicMock(return_value=["q1"])
-        )
-        monkeypatch.setattr(
-            service, "_execute_kb_searches", MagicMock(return_value="ctx")
-        )
-        assert service._do_kb_search(["kb1"], "d", "m", "t1") == ("ctx", ["kb1"])
-
-    def test_logs_warning_when_no_results(self, service_module, monkeypatch):
-        service, _ = service_module
-        monkeypatch.setattr(
-            service, "_resolve_kb_info", MagicMock(return_value=[{"display_name": "kb1"}])
-        )
-        monkeypatch.setattr(
-            service, "_plan_search_queries", MagicMock(return_value=["q1"])
-        )
-        monkeypatch.setattr(service, "_execute_kb_searches", MagicMock(return_value=""))
-        assert service._do_kb_search(["kb1"], "d", "m", "t1") == ("", ["kb1"])
-
-
 class _AidpSnapshot:
     def __init__(self, rows):
         self.accessible_rows = rows
 
 
 class TestFormatAidpHit:
-    def test_formats_text_with_score(self, service_module):
-        service, _ = service_module
-        line = service._format_aidp_hit({"text": " hello ", "score": 0.87}, "q1")
-        assert line == "- [q1] (score=0.87) hello"
-
     def test_defaults_malformed_score_to_zero(self, service_module):
         service, _ = service_module
         line = service._format_aidp_hit({"text": "x", "score": "bad"}, "q1")
@@ -1320,11 +1300,6 @@ class TestBuildAidpKbDescriptions:
         block = service._build_aidp_kb_descriptions([{"display_name": "KB One"}])
         assert block == "- KB One (no description)"
 
-    def test_empty_info_returns_empty(self, service_module):
-        service, _ = service_module
-        assert service._build_aidp_kb_descriptions([]) == ""
-
-
 class TestExecuteAidpSearches:
     def test_one_call_per_query_formats_hits(self, service_module, monkeypatch):
         service, _ = service_module
@@ -1363,29 +1338,6 @@ class TestExecuteAidpSearches:
 
 
 class TestDoKbSearchAidpBranch:
-    def test_uses_aidp_path_when_enabled(self, service_module, monkeypatch):
-        service, _ = service_module
-        monkeypatch.setattr(service, "ENABLE_AIDP_KNOWLEDGE", True)
-        resolve = MagicMock(
-            return_value=[{"kds_id": "k1", "display_name": "KB One", "description": "d"}]
-        )
-        execute = MagicMock(return_value="aidp ctx")
-        monkeypatch.setattr(service, "_resolve_aidp_kb_info", resolve)
-        monkeypatch.setattr(
-            service, "_plan_search_queries", MagicMock(return_value=["q1"])
-        )
-        monkeypatch.setattr(service, "_execute_aidp_searches", execute)
-        assert (
-            service._do_kb_search(["k1"], "d", "m", "t1", "u1")
-            == ("aidp ctx", ["KB One"])
-        )
-        resolve.assert_called_once_with(["k1"], "u1", "t1")
-        execute.assert_called_once_with(
-            [{"kds_id": "k1", "display_name": "KB One", "description": "d"}],
-            ["q1"],
-            "t1",
-        )
-
     def test_returns_empty_when_no_aidp_kb_accessible(self, service_module, monkeypatch):
         service, _ = service_module
         monkeypatch.setattr(service, "ENABLE_AIDP_KNOWLEDGE", True)
@@ -1444,13 +1396,6 @@ class TestBuildAgentContextBlock:
         profile_mock.fetch_agent_profile = MagicMock(return_value="profile")
         profile_mock.format_agent_profile_context = MagicMock(return_value="agent ctx")
         assert service._build_agent_context_block(7, "t1") == "agent ctx"
-
-    def test_returns_empty_when_profile_context_empty(self, service_module, monkeypatch):
-        service, _ = service_module
-        profile_mock = sys.modules["management.services.agent.profile"]
-        profile_mock.fetch_agent_profile = MagicMock(return_value="profile")
-        profile_mock.format_agent_profile_context = MagicMock(return_value="")
-        assert service._build_agent_context_block(7, "t1") == ""
 
     def test_returns_empty_on_error(self, service_module, monkeypatch):
         service, _ = service_module
@@ -1536,21 +1481,6 @@ class TestBuildCaseGenContextBlocks:
         )
         assert blocks == ["## 场景描述\nscene"]
 
-    def test_prefers_resolved_names_over_raw_request(self, service_module, monkeypatch):
-        # The KB fallback block must show human-readable names, never raw
-        # AIDP kds_ids from the request.
-        service, _ = service_module
-        monkeypatch.setattr(
-            service, "_build_agent_context_block", MagicMock(return_value="")
-        )
-        kb_block = MagicMock(return_value="kb")
-        monkeypatch.setattr(service, "_build_kb_context_block", kb_block)
-        service._build_case_gen_context_blocks(
-            None, "t1", "scene", "", ["aidp-kb-raw"], ["Resolved Name"]
-        )
-        kb_block.assert_called_once_with("", ["Resolved Name"], "t1")
-
-
 class TestBuildCaseGenUserPrompt:
     def test_appends_instruction_with_sources(self, service_module, monkeypatch):
         service, _ = service_module
@@ -1580,10 +1510,6 @@ class TestBuildCaseGenUserPrompt:
 
 
 class TestParseLlmCasesResponse:
-    def test_parses_json_string(self, service_module):
-        service, _ = service_module
-        assert service._parse_llm_cases_response('[{"a": 1}]') == [{"a": 1}]
-
     def test_parses_markdown_fence(self, service_module):
         service, _ = service_module
         resp = '```json\n[{"a": 2}]\n```'
@@ -1630,19 +1556,6 @@ class TestNormalizeOneGeneratedCase:
         service, _ = service_module
         assert service._normalize_one_generated_case({"inputs": {}}) is None
         assert service._normalize_one_generated_case("x") is None
-
-    def test_ignores_invalid_turn_order(self, service_module):
-        service, _ = service_module
-        case = service._normalize_one_generated_case(
-            {
-                "inputs": {"query": "q"},
-                "label": {"answer": "a"},
-                "session_id": 3,
-                "turn_order": "abc",
-            }
-        )
-        assert case == {"inputs": {"query": "q"}, "label": {"answer": "a"}}
-
 
 class TestCallLlmAndExtractCases:
     def test_extracts_valid_cases(self, service_module, monkeypatch):

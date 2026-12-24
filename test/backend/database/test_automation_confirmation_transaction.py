@@ -6,10 +6,9 @@ from datetime import datetime, timedelta, timezone
 import pytest
 from sqlalchemy.dialects import postgresql
 
-from contracts.errors.exceptions import AutomationNotFoundError
+from contracts.errors.exceptions import AutomationNotFoundError, AutomationScheduleInvalidError
 from infrastructure.rdb import automation_proposal_store
-from management.db.automation import repository
-from management.db.automation.models import AgentAutomationProposal
+from infrastructure.rdb.automation_proposal import AgentAutomationProposal
 
 
 @pytest.fixture
@@ -42,7 +41,7 @@ def test_confirmation_claims_the_owned_proposal_and_writes_receipt_in_the_task_s
 
     create_task = mocker.patch.object(automation_proposal_store, "create_task", side_effect=create)
 
-    assert repository.create_task_from_proposal(TASK, DRAFT, "user") == task
+    assert automation_proposal_store.create_task_from_proposal(TASK, DRAFT, "user") == task
 
     query = session.scalar.call_args.args[0].compile(dialect=postgresql.dialect())
     assert str(query).endswith("FOR UPDATE")
@@ -62,7 +61,7 @@ def test_duplicate_confirmation_reuses_the_existing_owned_task(confirmation_tran
     get_task = mocker.patch.object(automation_proposal_store, "get_task", return_value=task)
     create_task = mocker.patch.object(automation_proposal_store, "create_task")
 
-    assert repository.create_task_from_proposal(TASK, DRAFT, "user") == task
+    assert automation_proposal_store.create_task_from_proposal(TASK, DRAFT, "user") == task
 
     get_task.assert_called_once_with(19, "tenant", "user", db_session=session)
     create_task.assert_not_called()
@@ -84,8 +83,10 @@ def test_confirmation_rejects_unavailable_or_edited_drafts(confirmation_transact
     create_task = mocker.patch.object(automation_proposal_store, "create_task")
 
     message = "proposal changed" if invalid_draft == "edited" else "no longer pending"
+    if invalid_draft == "expired":
+        message = "proposal has expired"
     with pytest.raises(AutomationNotFoundError, match=message):
-        repository.create_task_from_proposal(TASK, DRAFT, "user")
+        automation_proposal_store.create_task_from_proposal(TASK, DRAFT, "user")
 
     if invalid_draft == "deleted_receipt":
         get_task.assert_called_once_with(19, "tenant", "user", db_session=session)
@@ -95,11 +96,24 @@ def test_confirmation_rejects_unavailable_or_edited_drafts(confirmation_transact
     assert (proposal.status, proposal.confirmed_task_id) == (original_status, original_receipt)
 
 
+def test_deadline_reached_while_waiting_for_proposal_lock(confirmation_transaction, mocker):
+    _, proposal, now = confirmation_transaction
+    create = mocker.patch.object(automation_proposal_store, "create_task")
+    task = {**TASK, "schedule_mode": "ONCE", "schedule_config": {
+        "mode": "ONCE", "rule_type": "AT", "start_at": now.isoformat(), "timezone": "UTC",
+    }}
+    with pytest.raises(AutomationScheduleInvalidError) as error:
+        automation_proposal_store.create_task_from_proposal(task, DRAFT, "user")
+    assert error.value.details["reason"] == "EXECUTION_TIME_PASSED"
+    assert proposal.status == "PENDING"
+    create.assert_not_called()
+
+
 def test_task_insert_failure_leaves_the_proposal_pending(confirmation_transaction, mocker):
     _, proposal, _ = confirmation_transaction
     mocker.patch.object(automation_proposal_store, "create_task", side_effect=RuntimeError("task write failed"))
 
     with pytest.raises(RuntimeError, match="task write failed"):
-        repository.create_task_from_proposal(TASK, DRAFT, "user")
+        automation_proposal_store.create_task_from_proposal(TASK, DRAFT, "user")
 
     assert (proposal.status, proposal.confirmed_task_id) == ("PENDING", None)

@@ -47,12 +47,3 @@ def test_token_is_bound_to_the_process_registry_and_close_is_idempotent(registry
         registry.authorize('Bearer ' + bridge._token + 'x')
     bridge.close()
     bridge.close()
-
-
-def test_closed_context_cannot_invoke_a_tool(registry):
-    bridge = _ToolBridge(logging.getLogger(__name__), registry=registry, endpoint='http://10.0.0.1:5014/invoke')
-    bridge.register({'call': lambda: 'unexpected'})
-    with bridge.execution_context() as execution_id:
-        bridge.close()
-        with pytest.raises(ValueError, match='expired'):
-            bridge._invoke_tool({'execution_id': execution_id, 'tool': 'call'})

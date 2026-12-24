@@ -15,8 +15,8 @@ from fastapi.testclient import TestClient
 from starlette.responses import JSONResponse
 
 from contracts.errors.exceptions import ForbiddenError, TenantResourceLimitError
-from contracts.agent import AgentInfoRequest, ExportAndImportAgentInfo
-from contracts.authentication import AuthenticatedIdentity
+from contracts.agent.requests import AgentInfoRequest, ExportAndImportAgentInfo
+from contracts.access.authentication import AuthenticatedIdentity
 from management.db.models import AgentInfo
 
 
@@ -24,7 +24,7 @@ def test_AGENT_CORE_D2_001_config_route_and_version(monkeypatch):
     # Load the actual route without initializing unrelated external services.
     # The handler and Pydantic schema remain production code at the HTTP boundary.
     root = Path(__file__).resolve().parents[3]
-    source = ast.parse((root / "backend/management/api/agent/agent.py").read_text(encoding="utf-8"))
+    source = ast.parse((root / "backend/management/api/agent/configuration.py").read_text(encoding="utf-8"))
     handler = next(node for node in source.body if isinstance(node, ast.AsyncFunctionDef)
                    and node.name == "update_agent_info_api")
     update = AsyncMock(return_value={"agent_id": 1})
@@ -61,6 +61,9 @@ def test_AGENT_CORE_D2_001_config_route_and_version(monkeypatch):
     # Execute the actual publish function with isolated persistence collaborators.
     source = ast.parse((root / "backend/management/services/agent/versions.py").read_text(encoding="utf-8"))
     publish = next(node for node in source.body if isinstance(node, ast.FunctionDef) and node.name == "publish_version_impl")
+    from contextlib import nullcontext
+    from nexent.core.agent_names import validate_agent_name
+
     snapshot = {}
     from management.db import skill
 
@@ -69,10 +72,16 @@ def test_AGENT_CORE_D2_001_config_route_and_version(monkeypatch):
     monkeypatch.setitem(sys.modules, "management.db.skill.repository", skill_db)
     namespace = {"Optional": __import__("typing").Optional, "SOURCE_TYPE_NORMAL": "NORMAL",
                  "_ensure_system_agent_mutation_allowed": lambda *args: None,
-                 "query_agent_draft": lambda *args: ({"agent_id": 1, "name": "fixture", "version_no": 0}, [], []),
-                 "get_next_version_no": lambda *args: 2, "_remove_audit_fields_for_insert": lambda data: None,
-                 "insert_agent_snapshot": lambda data: snapshot.update(data),
-                 "insert_version": lambda data: 1, "update_agent_current_version": lambda *args: None,
+                 "get_db_session": nullcontext,
+                 "skill_db_module": skill_db,
+                 "validate_agent_name": validate_agent_name,
+                 "lock_agent_versions": lambda *args: None,
+                 "pin_unversioned_draft_collaborators": lambda *args: None,
+                 "require_collaborator_snapshots": lambda *args: None,
+                 "query_agent_draft": lambda *args, **kwargs: ({"agent_id": 1, "name": "fixture", "version_no": 0}, [], []),
+                 "get_next_version_no": lambda *args, **kwargs: 2, "_remove_audit_fields_for_insert": lambda data: None,
+                 "insert_agent_snapshot": lambda data, **kwargs: snapshot.update(data),
+                 "insert_version": lambda data, **kwargs: 1, "update_agent_current_version": lambda *args, **kwargs: None,
                  "STATUS_RELEASED": "RELEASED",
                  "logger": logging.getLogger(__name__)}
     exec(compile(ast.Module(body=[publish], type_ignores=[]), "agent_version_service.py", "exec"), namespace)

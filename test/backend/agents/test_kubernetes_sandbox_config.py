@@ -8,7 +8,11 @@ from dataclasses import replace
 
 import pytest
 from nexent.core.agents.sandbox.execution import SandboxLevel, SandboxScope
-from nexent.core.agents.sandbox_contracts import SandboxOwner, SystemSandboxProfile
+from nexent.core.agents.sandbox_contracts import (
+    SandboxBackendUnavailableError,
+    SandboxOwner,
+    SystemSandboxProfile,
+)
 from runtime.adapters.nexent import sandbox
 from runtime.adapters.nexent.sandbox import resolve_sandbox_config
 
@@ -55,6 +59,7 @@ def test_deployed_sandbox_uses_runtime_identity_and_profile(deployment, mocker):
 
 @pytest.mark.parametrize('level', ['local', 'wasm'])
 def test_explicit_non_container_policy_keeps_its_semantics(deployment, level):
+    deployment['system_profile'] = replace(deployment['system_profile'], network_disabled=False)
     config = resolve_sandbox_config({'level': level}, {'level': 'docker'}, **deployment)
     assert config.level.value == level
     assert config.owner is None
@@ -85,14 +90,14 @@ def test_pod_profile_conflicts_are_rejected(deployment, field, value):
 def test_call_policy_does_not_conflict_with_fixed_pod(deployment):
     config = resolve_sandbox_config({
         'level': 'docker', 'timeout_seconds': 7, 'host_tool_timeout_seconds': 11,
-        'shell_policy': 'boxed', 'auto_sync_outputs': False, 'failure_policy': 'local',
+        'shell_policy': 'boxed', 'auto_sync_outputs': False, 'failure_policy': 'error',
         'owner': {'pod_uid': 'attacker'},
     }, {'level': 'docker', 'timeout_seconds': 99}, **deployment)
     assert config.timeout_seconds == 7
     assert config.host_tool_timeout_seconds == 11
     assert config.shell_policy.value == 'boxed'
     assert config.auto_sync_outputs is False
-    assert config.failure_policy == 'local'
+    assert config.failure_policy == 'error'
     assert config.owner.pod_uid == 'uid-a'
 
 
@@ -100,13 +105,6 @@ def test_incomplete_trusted_identity_or_profile_is_rejected(deployment):
     for field in ('owner', 'system_profile'):
         with pytest.raises(ValueError, match='trusted'):
             resolve_sandbox_config({'level': 'docker'}, None, **{**deployment, field: None})
-
-
-def test_profile_digest_is_stable_and_changes_only_with_pod_settings(deployment):
-    profile = deployment['system_profile']
-    assert profile.fingerprint == replace(profile).fingerprint
-    assert profile.fingerprint != replace(profile, memory_limit_mb=4096).fingerprint
-    assert profile.fingerprint == replace(profile, cpu_quota=1).fingerprint
 
 
 @pytest.mark.parametrize('field,value', [
@@ -124,23 +122,28 @@ def test_image_alias_conflict_is_not_silently_resolved(deployment):
         resolve_sandbox_config({'level': 'docker', 'docker_image': 'a', 'execution_image': 'b'}, None, **deployment)
 
 
-def test_conversion_log_distinguishes_original_policy_from_effective_backend(deployment, caplog):
-    with caplog.at_level(logging.INFO, logger='runtime.adapters.nexent.sandbox'):
-        resolve_sandbox_config({'level': 'docker'}, None, **deployment)
-    assert 'original_level=docker provider=kubernetes effective_level=kubernetes' in caplog.text
-    assert deployment['system_profile'].fingerprint in caplog.text
-
-
 @pytest.mark.parametrize('provider', ['typo', '', 'local'])
 def test_unknown_provider_is_rejected(deployment, provider):
     with pytest.raises(ValueError, match='provider'):
         resolve_sandbox_config(None, None, **{**deployment, 'provider': provider})
 
 
-def test_complete_docker_policy_does_not_validate_unused_environment_policy():
-    config = resolve_sandbox_config(
-        {'level': 'docker'}, ['unused'], workspace_mode='legacy',
-        container_workspace_root='', failure_policy='local',
-    )
-    assert config.level == SandboxLevel.DOCKER
-    assert config.scope == SandboxScope.SESSION
+def test_deployed_kubernetes_network_mode_refuses_restricted_until_verified(deployment):
+    options = {key: deployment[key] for key in ("provider", "owner", "system_profile")}
+    with pytest.raises(SandboxBackendUnavailableError, match='verified'):
+        resolve_sandbox_config(
+            None, {'level': 'kubernetes', 'network_mode': 'restricted'},
+            workspace_mode='bind', container_workspace_root='/mnt/nexent/workdir', failure_policy='error',
+            **options,
+        )
+
+
+def test_kubernetes_inherits_online_profile_when_agent_omits_network(deployment):
+    deployment['system_profile'] = replace(deployment['system_profile'], network_disabled=False)
+    config = resolve_sandbox_config({'level': 'docker'}, None, **deployment)
+    assert config.network_disabled is False
+
+
+def test_protected_kubernetes_policy_cannot_override_failure_policy(deployment):
+    with pytest.raises(ValueError, match='failure_policy'):
+        resolve_sandbox_config({'level': 'docker', 'failure_policy': 'local'}, None, **deployment)

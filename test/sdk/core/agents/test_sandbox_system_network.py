@@ -13,7 +13,7 @@ from nexent.core.agents.sandbox import execution as sb
 
 
 @pytest.fixture
-def system(monkeypatch):
+def system(monkeypatch, docker_system_inspect):
     pool = sb.SandboxPoolManager()
     config = sb.SandboxConfig(level=sb.SandboxLevel.DOCKER, scope=sb.SandboxScope.SYSTEM)
     container = MagicMock()
@@ -24,9 +24,15 @@ def system(monkeypatch):
     container.labels = {"com.nexent.sandbox": "runtime", sb.TLS_LABEL: sb.TLS_VERSION}
     container.name = sb.SANDBOX_CONTAINER_NAME
     container.status = "running"
+    docker_system_inspect(container)
+    container.id = "system-id"
+    container.attrs["State"] = {"StartedAt": "original"}
     run = MagicMock(return_value=container)
     client = SimpleNamespace(
         version=lambda: {"Version": "20.10.24"},
+        networks=SimpleNamespace(get=MagicMock(return_value=MagicMock(
+            attrs={"IPAM": {"Config": [{"Gateway": "172.18.0.1"}]}},
+        ))),
         containers=SimpleNamespace(run=run, list=lambda **kwargs: [container]),
     )
     get = MagicMock(return_value=SimpleNamespace(raise_for_status=lambda: None, json=list))
@@ -37,9 +43,26 @@ def system(monkeypatch):
     monkeypatch.setattr(sb, "_is_containerized_runtime", lambda: False)
     monkeypatch.setattr(sb, "_seed_pnpm_offline_store", lambda container: None)
     return SimpleNamespace(
-        pool=pool, config=config, container=container, run=run, get=get,
+        pool=pool, config=config, client=client, container=container, run=run, get=get,
         logger=logging.getLogger(__name__), scope=sb.RunCancellationScope(),
     )
+
+
+def test_session_attachment_freshness_uses_one_network_inspection_per_check(mocker):
+    container = mocker.Mock()
+    container.attrs = {"HostConfig": {"NetworkMode": "control"}, "NetworkSettings": {
+        "Networks": {"control": {"NetworkID": "net-1"}},
+    }}
+    client = container.client
+    network = client.networks.get.return_value
+    network.id = "net-1"
+    network.attrs = {"Name": "control", "Driver": "bridge", "Internal": True}
+    assert sb._require_docker_attachment(client, container, "control", internal=True) is network
+    network.attrs["Internal"] = False
+    with pytest.raises(sb.SandboxBackendUnavailableError):
+        sb._require_docker_attachment(client, container, "control", internal=True)
+    assert container.reload.call_count == client.networks.get.call_count == 2
+    network.reload.assert_not_called()
 
 
 def test_native_system_uses_actual_dynamic_port(system):
@@ -52,11 +75,360 @@ def test_native_system_uses_actual_dynamic_port(system):
     s.get.assert_called_once_with("https://127.0.0.1:49173/api/kernels", timeout=1)
 
 
+def test_native_session_environment_mounts_legacy_host_workspace_without_kernel(system, tmp_path):
+    root = tmp_path.resolve() / "workspace"
+    config = replace(
+        system.config, scope=sb.SandboxScope.SESSION, extra_kwargs={"workspace_root": str(root)},
+    )
+    system.container.id = "session-id"
+    system.container.attrs["State"] = {"StartedAt": "session-generation"}
+    with system.pool.acquire_environment(config, system.logger) as lease:
+        assert lease.connection.container is system.container
+        assert lease.generation == ("session-id", "session-generation")
+        if not root.drive:
+            assert system.run.call_args.kwargs["extra_hosts"] == {"host.docker.internal": "172.18.0.1"}
+        else:
+            assert "extra_hosts" not in system.run.call_args.kwargs
+        assert root.is_dir()
+        assert system.run.call_args.kwargs["volumes"] == {str(root): {"bind": str(root), "mode": "rw"}}
+        system.container.remove.assert_not_called()
+
+    system.get.assert_called_once_with("https://127.0.0.1:49173/api/kernels", timeout=1)
+    system.container.remove.assert_called_once_with(force=True)
+
+
 def test_recovery_reads_dynamic_mapping_on_bridge(system):
     s = system
     owner = s.pool._recover_docker_container(s.config, s.logger, False)
     assert owner.base_url == "https://127.0.0.1:49173"
     s.run.assert_not_called()
+
+
+@pytest.mark.parametrize("disabled,mode", [(False, "enabled"), (True, "disabled")])
+def test_system_creation_stamps_mode_over_caller_labels(system, disabled, mode):
+    config = replace(system.config, network_disabled=disabled)
+    options = {"labels": {"com.nexent.sandbox.network": "restricted", "com.nexent.workspace": "owned"}}
+    system.pool._build_system_docker_executor(config, system.logger, options)
+    labels = system.run.call_args.kwargs["labels"]
+    assert labels["com.nexent.sandbox.network"] == mode
+    assert labels["com.nexent.workspace"] == "owned"
+    assert labels[sb.TLS_LABEL] == sb.TLS_VERSION
+
+
+@pytest.mark.parametrize("mode", [None, "enabled"])
+@pytest.mark.parametrize("proxy", ["HTTP_PROXY=http://corp.example:3128", "https_proxy=http://proxy:8080",
+                                   "ALL_PROXY=socks5://[2001:db8::1]:1080"])
+def test_online_system_recovers_ordinary_proxy_without_recreation(system, mode, proxy):
+    config = replace(system.config, network_disabled=False)
+    if mode:
+        system.container.labels["com.nexent.sandbox.network"] = mode
+    system.container.attrs["Config"]["Env"] = [proxy, "NO_PROXY=localhost"]
+    owner = system.pool._recover_docker_container(config, system.logger, False)
+    assert owner.base_url == "https://127.0.0.1:49173"
+    system.run.assert_not_called()
+    system.container.remove.assert_not_called()
+
+
+@pytest.mark.parametrize("mode,disabled,proxy", [
+    ("restricted", False, ""),
+    ("disabled", False, ""),
+    ("enabled", True, ""),
+    ("unknown", False, ""),
+    (None, False, "http_proxy=http://172.20.0.2:19091"),
+    (None, False, "ALL_PROXY=http://[fd00::1]:19091"),
+    (None, False, "HTTP_PROXY=host:19091"),
+    (None, False, "HTTPS_PROXY=http://proxy:bad"),
+    (None, False, "HTTPS_PROXY=not a valid proxy"),
+    (None, True, "HTTPS_PROXY=http://proxy:3128"),
+])
+def test_recovery_rejects_conflicting_or_ambiguous_network_without_probing(system, mode, disabled, proxy):
+    if mode:
+        system.container.labels["com.nexent.sandbox.network"] = mode
+    system.container.attrs["Config"]["Env"] = [proxy]
+    config = replace(system.config, network_disabled=disabled)
+    with pytest.raises(sb.SandboxBackendUnavailableError):
+        system.pool._recover_docker_container(config, system.logger, False)
+    system.get.assert_not_called()
+    system.container.remove.assert_not_called()
+
+
+def test_legacy_online_proxy_requires_egress_bridge(system):
+    system.container.attrs["NetworkSettings"]["Networks"] = {sb.SANDBOX_NETWORK_NAME: {}}
+    system.container.attrs["Config"]["Env"] = ["HTTP_PROXY=http://proxy:3128"]
+    with pytest.raises(sb.SandboxBackendUnavailableError):
+        system.pool._recover_docker_container(replace(system.config, network_disabled=False), system.logger, False)
+    system.get.assert_not_called()
+
+
+@pytest.mark.parametrize("mode", ["enabled", "restricted", None])
+def test_restricted_recovery_still_verifies_trusted_network_before_binding(system, mocker, mode):
+    config = replace(system.config, network_proxy=MagicMock(), require_internal_docker_network=True,
+                     failure_policy="error")
+    if mode:
+        system.container.labels["com.nexent.sandbox.network"] = mode
+    verify = mocker.patch.object(sb, "_check_managed_docker_network")
+    bind = mocker.patch.object(sb, "_bind_docker_proxy")
+    if mode == "enabled":
+        with pytest.raises(sb.SandboxBackendUnavailableError, match="network mode"):
+            system.pool._recover_docker_container(config, system.logger, False)
+        verify.assert_not_called()
+        bind.assert_not_called()
+        system.get.assert_not_called()
+    else:
+        owner = system.pool._recover_docker_container(config, system.logger, False)
+        verify.assert_called_once_with(config, system.container)
+        bind.assert_called_once_with(config, system.container)
+        assert owner.container is system.container
+
+
+def test_protected_recovery_preserves_bridge_owner_without_opening_gateway(system, monkeypatch):
+    s = system
+    s.config.require_internal_docker_network = True
+    monkeypatch.setattr(sb, "_is_containerized_runtime", lambda: True)
+    with pytest.raises(sb.SandboxBackendUnavailableError, match="control network"):
+        s.pool._recover_docker_container(s.config, s.logger, False)
+    s.get.assert_not_called()
+    s.container.remove.assert_not_called()
+
+
+@pytest.mark.parametrize("conflict", ["workspace", "image", "memory", "cpu"])
+def test_recovery_rejects_base_conflict_before_network_or_proxy(system, mocker, conflict, tmp_path):
+    config = replace(system.config, network_proxy=MagicMock(), require_internal_docker_network=True,
+                     failure_policy="error")
+    if conflict == "workspace":
+        config.extra_kwargs = {"workspace_root": str(tmp_path)}
+    elif conflict == "image":
+        config.docker_image = "different:tag"
+    elif conflict == "memory":
+        config.memory_limit_mb *= 2
+    else:
+        config.cpu_quota = 0.5
+    check = mocker.patch.object(sb, "_check_managed_docker_network")
+    with pytest.raises(sb.SandboxBackendUnavailableError, match=conflict.upper() if conflict == "cpu" else conflict):
+        system.pool.acquire_environment(config, system.logger)
+    check.assert_not_called()
+    config.network_proxy.attach.assert_not_called()
+    system.get.assert_not_called()
+    system.container.remove.assert_not_called()
+    assert not system.pool._system_containers
+
+
+def test_cancel_after_proxy_binding_detaches_without_removing_system(system, mocker):
+    config = replace(system.config, network_proxy=MagicMock(), require_internal_docker_network=True,
+                     failure_policy="error")
+    detach = MagicMock()
+    check = mocker.patch.object(sb, "_check_managed_docker_network")
+
+    def bind(requested, container):
+        check.assert_called_once_with(requested, container)
+        system.get.assert_called_once()
+        system.scope.cancel()
+        return detach
+
+    mocker.patch.object(sb, "_bind_docker_proxy", side_effect=bind)
+    with pytest.raises(CancelledError):
+        system.pool.acquire_environment(config, system.logger, cancellation_scope=system.scope)
+    detach.assert_called_once_with()
+    system.container.remove.assert_not_called()
+    assert not system.pool._system_containers
+
+
+@pytest.mark.parametrize("network_disabled", [True, False])
+def test_fresh_pool_rejects_previous_restricted_network(system, monkeypatch, network_disabled):
+    system.config.network_disabled = network_disabled
+    system.container.attrs["Config"]["Env"] = ["HTTPS_PROXY=http://192.0.2.1:19091"]
+    system.container.attrs["NetworkSettings"]["Networks"] = {sb.SANDBOX_NETWORK_NAME: {}}
+    monkeypatch.setattr(sb, "_is_containerized_runtime", lambda: True)
+    with pytest.raises(sb.SandboxBackendUnavailableError, match="proxy|egress"):
+        system.pool.acquire_environment(system.config, system.logger)
+    system.get.assert_not_called()
+    system.container.remove.assert_not_called()
+
+
+@pytest.mark.parametrize("scope", [sb.SandboxScope.SYSTEM, sb.SandboxScope.SESSION])
+def test_protected_native_runtime_stops_before_container_creation(system, scope):
+    s = system
+    s.config.scope = scope
+    s.config.require_internal_docker_network = True
+    s.config.failure_policy = "error"
+    with pytest.raises(sb.SandboxBackendUnavailableError, match="host Runtime"):
+        s.pool._build_docker_executor(s.config, s.logger)
+    s.run.assert_not_called()
+
+
+@pytest.mark.parametrize("invalid", [None, "extra", "publication", "unknown", "external", "wrong-id"])
+def test_actual_docker_network_attachment_is_required(system, invalid):
+    net_id = "verified-id"
+    s = system
+    attrs = s.container.attrs
+    attrs["HostConfig"] = {"NetworkMode": sb.SANDBOX_NETWORK_NAME}
+    attrs["NetworkSettings"] = {
+        "Networks": {sb.SANDBOX_NETWORK_NAME: {"NetworkID": net_id}},
+        "Ports": {"8888/tcp": None},
+    }
+    network = MagicMock(id=net_id, attrs={"Name": sb.SANDBOX_NETWORK_NAME, "Driver": "bridge", "Internal": True})
+    lookup = MagicMock(return_value=network)
+    client = SimpleNamespace(networks=SimpleNamespace(get=lookup))
+    if invalid == "extra":
+        attrs["NetworkSettings"]["Networks"]["bridge"] = {"NetworkID": "other"}
+    elif invalid == "publication":
+        attrs["HostConfig"]["PortBindings"] = {"8888/tcp": [{"HostPort": "49173"}]}
+    elif invalid == "unknown":
+        lookup.side_effect = OSError("inspect unavailable")
+    elif invalid == "external":
+        network.attrs["Internal"] = False
+    elif invalid == "wrong-id":
+        network.id = "other"
+    if invalid:
+        with pytest.raises(sb.SandboxBackendUnavailableError, match="control network"):
+            sb._require_docker_attachment(client, s.container, sb.SANDBOX_NETWORK_NAME, internal=True)
+    else:
+        sb._require_docker_attachment(client, s.container, sb.SANDBOX_NETWORK_NAME, internal=True)
+        lookup.assert_called_once_with(net_id)
+
+
+@pytest.mark.parametrize("network_disabled", [False, True])
+@pytest.mark.parametrize("fail_creation", [False, True])
+def test_managed_session_owns_and_cleans_its_specific_network(system, monkeypatch, network_disabled, fail_creation):
+    s = system
+    s.config.scope = sb.SandboxScope.SESSION
+    s.config.network_disabled = network_disabled
+    s.config.require_internal_docker_network = network_disabled
+    s.config.isolate_docker_session_network = True
+    runtime = MagicMock(id="runtime-id")
+    s.client.containers.get = MagicMock(return_value=runtime)
+    network = MagicMock(id="session-network-id")
+    network.attrs = {"Internal": network_disabled, "Driver": "bridge", "Containers": {runtime.id: {}}}
+    s.container.id = "session-id"
+    s.container.client = s.client
+
+    def create_control_network(name, **kwargs):
+        network.name = network.attrs["Name"] = name
+        assert kwargs["internal"] is network_disabled
+        return network
+
+    def run_container(image, **kwargs):
+        if fail_creation:
+            raise OSError("fixture creation failed")
+        s.container.name = kwargs["name"]
+        assert kwargs["network"] == network.name == f"{s.container.name}-control"
+        assert "ports" not in kwargs
+        s.container.attrs = {
+            "HostConfig": {"NetworkMode": network.name},
+            "NetworkSettings": {"Networks": {network.name: {"NetworkID": network.id}}},
+        }
+        network.attrs["Containers"][s.container.id] = {}
+        return s.container
+
+    monkeypatch.setattr(sb, "_is_containerized_runtime", lambda: True)
+    monkeypatch.setattr(sb, "_require_no_runtime_forwarding", lambda: None)
+    s.client.networks = SimpleNamespace(
+        create=MagicMock(side_effect=create_control_network), get=MagicMock(return_value=network),
+    )
+    s.run.side_effect = run_container
+    if fail_creation:
+        with pytest.raises(OSError, match="fixture creation failed"):
+            s.pool._build_session_docker_group(s.config, s.logger, {})
+        s.container.remove.assert_not_called()
+    else:
+        group = s.pool._build_session_docker_group(s.config, s.logger, {})
+        network.remove.assert_not_called()
+        group.close_if_unused()
+        s.container.remove.assert_called_once_with(force=True)
+    network.connect.assert_called_once_with(runtime, aliases=["nexent-runtime"])
+    network.disconnect.assert_called_once_with(runtime)
+    network.remove.assert_called_once()
+
+
+def test_cancel_during_recovery_closes_only_new_transport(system, monkeypatch):
+    tls = MagicMock()
+
+    def cancel_during_probe(*args, **kwargs):
+        system.scope.cancel()
+        return system.get(*args, **kwargs)
+
+    tls.http.get.side_effect = cancel_during_probe
+    monkeypatch.setattr(sb, "load_container_tls", lambda *_: tls)
+    with pytest.raises(CancelledError):
+        system.pool.acquire_environment(system.config, system.logger, cancellation_scope=system.scope)
+    tls.close.assert_called_once()
+    assert not system.pool._system_containers
+    system.container.remove.assert_not_called()
+
+
+def test_stopped_owner_allows_replacement(system, mocker):
+    system.container.status = "exited"
+    replacement = object()
+    build = mocker.patch.object(system.pool, "_build_executor", return_value=replacement)
+    assert system.pool._get_or_create_shared_docker_owner(system.config, system.logger, False) is replacement
+    system.container.remove.assert_called_once_with()
+    build.assert_called_once()
+
+
+@pytest.mark.parametrize("entry", ["acquire_environment", "acquire"])
+@pytest.mark.parametrize("field,value", [
+    ("Memory", 1024**3), ("CpuQuota", 50000), ("CpuPeriod", 200000),
+    ("Memory", None), ("CpuQuota", None), ("CpuPeriod", None),
+    ("Image", "sha256:old"), ("Config.Image", "other:tag"),
+])
+def test_conflicting_recovery_never_publishes_or_replaces_owner(system, mocker, entry, field, value):
+    attrs = system.container.attrs
+    if field == "Config.Image":
+        attrs["Config"]["Image"] = value
+    elif field == "Image":
+        attrs[field] = value
+    elif value is None:
+        del attrs["HostConfig"][field]
+    else:
+        attrs["HostConfig"][field] = value
+    kernel = mocker.patch.object(sb, "_DockerKernelLease")
+    with pytest.raises(sb.SandboxBackendUnavailableError):
+        getattr(system.pool, entry)(system.config, system.logger)
+    assert not system.pool._system_containers
+    system.container.remove.assert_not_called()
+    system.run.assert_not_called()
+    system.get.assert_not_called()
+    kernel.assert_not_called()
+
+
+def test_recovered_owner_rechecks_new_kernel_request(system, mocker):
+    kernel = mocker.patch.object(sb, "_DockerKernelLease")
+    with system.pool.acquire_environment(system.config, system.logger) as lease:
+        owner = lease.connection
+        system.config.memory_limit_mb *= 2
+        with pytest.raises(sb.SandboxBackendUnavailableError):
+            system.pool.acquire(system.config, system.logger)
+        assert system.pool._system_containers[system.config.docker_image] is owner
+    kernel.assert_not_called()
+    system.container.remove.assert_not_called()
+
+
+@pytest.mark.parametrize("status", ["running", "paused", "restarting", "unknown"])
+def test_stale_cleanup_refuses_unconfirmed_stop(system, status):
+    system.container.status = status
+    with pytest.raises(sb.SandboxBackendUnavailableError):
+        system.pool._remove_stale_docker_containers(system.config, system.logger)
+    system.container.remove.assert_not_called()
+
+
+def test_recovery_rejects_unrequested_workspace(system):
+    system.container.attrs["Mounts"] = [{"Type": "volume", "Name": "old", "Destination": "/work", "RW": True}]
+    with pytest.raises(sb.SandboxBackendUnavailableError, match="workspace"):
+        system.pool.acquire_environment(system.config, system.logger)
+    system.container.remove.assert_not_called()
+    system.run.assert_not_called()
+    system.get.assert_not_called()
+
+
+@pytest.mark.parametrize("failure", ["inspect", "image"])
+def test_failed_inspection_preserves_owner(system, failure):
+    operation = system.container.reload if failure == "inspect" else system.container.client.images.get
+    operation.side_effect = OSError("daemon unavailable")
+    with pytest.raises(sb.SandboxBackendUnavailableError):
+        system.pool.acquire_environment(system.config, system.logger)
+    system.container.remove.assert_not_called()
+    system.run.assert_not_called()
+    system.get.assert_not_called()
 
 
 @pytest.mark.parametrize("bindings", [[], [{"HostIp": "0.0.0.0", "HostPort": "49173"}]])
@@ -182,7 +554,8 @@ def test_invalid_published_ports_are_not_used(system, port):
     ]
     with pytest.raises(RuntimeError, match='no effective loopback'):
         sb._published_sandbox_port(system.container)
-    assert system.pool._recover_docker_container(system.config, system.logger, False) is None
+    with pytest.raises(sb.SandboxBackendUnavailableError):
+        system.pool._recover_docker_container(system.config, system.logger, False)
     system.get.assert_not_called()
 
 
@@ -206,12 +579,42 @@ def test_recovery_requires_matching_bind_mount(system, tmp_path, matching_mount)
         'Type': 'bind', 'Source': str(tmp_path if matching_mount else tmp_path / 'wrong'),
         'Destination': '/mnt/work', 'RW': True,
     }]
-    result = system.pool._recover_docker_container(system.config, system.logger, False)
     if matching_mount:
+        result = system.pool._recover_docker_container(system.config, system.logger, False)
         assert result.container is system.container
         system.get.assert_called_once()
     else:
-        assert result is None
+        with pytest.raises(sb.SandboxBackendUnavailableError, match="workspace"):
+            system.pool.acquire_environment(system.config, system.logger)
+        system.run.assert_not_called()
+        system.get.assert_not_called()
+    system.container.remove.assert_not_called()
+
+
+@pytest.mark.parametrize("mismatch", [None, "source", "destination"])
+@pytest.mark.parametrize("mount_type", ["bind", "volume"])
+def test_recovery_checks_legacy_workspace_before_reuse(system, tmp_path, mount_type, mismatch):
+    root = str(tmp_path.resolve())
+    system.config.extra_kwargs = {"workspace_root": root}
+    mount = {
+        "Type": mount_type,
+        "Destination": str(tmp_path / "other") if mismatch == "destination" else root,
+        "RW": True,
+    }
+    if mount_type == "volume":
+        system.config.extra_kwargs["workspace_volume_name"] = "workspace-a"
+        mount["Name"] = "workspace-b" if mismatch == "source" else "workspace-a"
+    else:
+        mount["Source"] = str(tmp_path / "other") if mismatch == "source" else root
+    system.container.attrs["Mounts"] = [mount]
+    if mismatch is None:
+        owner = system.pool._recover_docker_container(system.config, system.logger, False)
+        assert owner.container is system.container
+        system.get.assert_called_once()
+    else:
+        with pytest.raises(sb.SandboxBackendUnavailableError, match="workspace"):
+            system.pool.acquire(system.config, system.logger)
+        system.run.assert_not_called()
         system.get.assert_not_called()
     system.container.remove.assert_not_called()
 
@@ -234,6 +637,8 @@ def test_system_startup_timeout_cleans_created_container(system, monkeypatch, re
 @pytest.mark.parametrize('deployment_bind', [False, True])
 def test_changed_system_workspace_does_not_destroy_active_owner(system, tmp_path, monkeypatch, deployment_bind):
     if deployment_bind:
+        system.config.workspace_mode = 'bind'
+        system.config.container_workspace_root = '/mnt/nexent/workdir'
         system.config.extra_kwargs['workspace_root'] = str(tmp_path)
         system.config.docker_workspace_source = '/srv/nexent-data/agent-workspace'
         original = replace(system.config, docker_workspace_source='/srv/old/agent-workspace')

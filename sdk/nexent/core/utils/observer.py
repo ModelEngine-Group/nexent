@@ -55,6 +55,7 @@ class ProcessType(Enum):
     STEP_COUNT = "step_count"  # current step of agent
     PARSE = "parse"  # code parsing result
     EXECUTION_RESULT = "execution_result"  # internal canonical execution record
+    SANDBOX_EXECUTION = "sandbox_execution"
     EXECUTION_LOGS = "execution_logs"  # code execution result
     AGENT_NEW_RUN = "agent_new_run"  # Agent basic information
     AGENT_FINISH = "agent_finish"  # sub-agent end of run mark, mainly used for front-end display
@@ -66,6 +67,7 @@ class ProcessType(Enum):
     TOKEN_COUNT = "token_count"  # record the number of tokens used in each step
     HISTORY_SUMMARY = "history_summary"  # newly-created context compression checkpoint
 
+    AIDP_TRACE_GRAPH = "aidp_trace_graph"
     SEARCH_CONTENT = "search_content"  # search content in tool
     PICTURE_WEB = "picture_web"  # record the image after联网搜索
 
@@ -313,6 +315,7 @@ class MessageObserver:
             ProcessType.ERROR: default_transformer,
             ProcessType.WARNING: default_transformer,
             ProcessType.OTHER: default_transformer,
+            ProcessType.AIDP_TRACE_GRAPH: default_transformer,
             ProcessType.SEARCH_CONTENT: default_transformer,
             ProcessType.TOKEN_COUNT: TokenCountTransformer(),
             ProcessType.HISTORY_SUMMARY: default_transformer,

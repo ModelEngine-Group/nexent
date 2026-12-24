@@ -9,19 +9,19 @@ from fastmcp import FastMCP
 from mcp.types import Tool
 from pydantic import ValidationError
 
-from management.services.agent import nl2agent as nl2agent_service
+from management.services.agent.nl2agent import drafts as nl2agent_service
 from management.services.tool import configuration as tool_configuration_service
-import management.services.agent.nl2agent_tools as nl2agent_mcp_tools_module
+import management.services.agent.nl2agent.tools as nl2agent_mcp_tools_module
 from contracts.errors.exceptions import AgentDraftEditError
 from management.services.tool.configuration import get_tool_from_remote_mcp_server
-from tool_collection.mcp.local_mcp_service import (
+from backend.tools.mcp.local import (
     LOCAL_MCP_TOOL_NAME_OVERRIDES,
     local_mcp_service,
 )
-from tool_collection.mcp.nl2agent_mcp_service import (
+from backend.tools.mcp.nl2agent.server import (
     nl2agent_mcp_service,
 )
-from management.services.agent.nl2agent_tools import (
+from management.services.agent.nl2agent.tools import (
     NL2AGENT_AGENT_ID_HEADER,
     NL2AGENT_MCP_TOOL_META,
     NL2A_MCP_LOCAL_TOOL_NAMES,
@@ -30,8 +30,6 @@ from management.services.agent.nl2agent_tools import (
     NL2A_WRAPPER_DESCRIPTION,
     NL2A_WRAPPER_LOCAL_NAME,
     NL2A_WRAPPER_NAME,
-    InstalledResourceBindingPayload,
-    RecommendResourcesOutput,
     RECOMMEND_RESOURCES_DESCRIPTION,
     RECOMMEND_RESOURCES_LOCAL_NAME,
     RECOMMEND_RESOURCES_NAME,
@@ -49,15 +47,19 @@ from management.services.agent.nl2agent_tools import (
     SAVE_AGENT_DRAFT_FIELDS_LOCAL_NAME,
     SAVE_AGENT_DRAFT_FIELDS_NAME,
     VALIDATE_AGENT_GENERATION_COMPLETE_NAME,
-    SearchUninstalledResourcesInput,
-    SuggestedResourceInstallationPayload,
-    build_nl2a_wrapper,
     nl2a_wrapper,
     recommend_resources,
     save_agent_draft_fields,
     search_installed_mcp_tools,
     search_installed_resources,
     search_uninstalled_resources,
+)
+from contracts.nl2agent.resource_tools import (
+    InstalledResourceBindingPayload,
+    RecommendResourcesOutput,
+    SearchUninstalledResourcesInput,
+    SuggestedResourceInstallationPayload,
+    build_nl2a_wrapper,
 )
 
 
@@ -69,10 +71,14 @@ def _unwrap_nl2a(result: str) -> dict:
 
 @pytest.mark.asyncio
 async def test_mcp_search_is_tenant_scoped_sorted_and_safe(mocker):
-    from management.services.configuration.resource_denylist import ToolDenylist
+    from permission.authorization.tool_access import ToolDenylist
 
-    mocker.patch("management.services.configuration.resource_denylist.load_tool_denylist",
+    mocker.patch("permission.resources.denylist.load_tool_denylist",
                  return_value=ToolDenylist(frozenset(), frozenset()))
+    mocker.patch(
+        "management.services.tool.display_text.attach_display_text",
+        lambda tools: None,
+    )
     mocker.patch.object(
         nl2agent_mcp_tools_module,
         "get_http_request",
@@ -196,6 +202,7 @@ async def test_mcp_search_is_tenant_scoped_sorted_and_safe(mocker):
             },
         },
         "score": 0.95,
+        "display_text": None,
     }
     safe_fields = {
         "tool_id",
@@ -207,6 +214,7 @@ async def test_mcp_search_is_tenant_scoped_sorted_and_safe(mocker):
         "labels",
         "inputs",
         "score",
+        "display_text",
     }
     assert all(set(item) == safe_fields for item in result["recommendations"])
     assert "must-not-leak" not in json.dumps(result)
@@ -290,11 +298,13 @@ async def test_mcp_search_registration_has_stable_name_schema_and_marker():
     }
     assert set(local_tools) == {
         *NL2A_MCP_TOOL_NAMES,
-        "test_tool_name",
+        "test_tool_name", "plan_create_plan", "plan_update_plan",
     }
+    assert all(local_tools[name].meta == {"nexent_internal": True}
+               for name in ["plan_create_plan", "plan_update_plan"])
     assert set(mounted_tools) == {
         *NL2A_MCP_TOOL_NAMES,
-        "local_test_tool_name",
+        "local_test_tool_name", "local_plan_create_plan", "local_plan_update_plan",
     }
     assert SEARCH_INSTALLED_MCP_TOOLS_LOCAL_NAME not in local_tools
     assert SEARCH_INSTALLED_RESOURCES_LOCAL_NAME not in local_tools
@@ -490,58 +500,6 @@ def test_build_resource_wrapper_requires_result_and_supported_subtype():
             subtype="unsupported",  # type: ignore[arg-type]
             agent_id=42,
         )
-
-
-@pytest.mark.asyncio
-async def test_save_agent_draft_fields_emits_saved_fields_state(
-    mocker,
-):
-    mocker.patch.object(
-        nl2agent_mcp_tools_module,
-        "get_http_request",
-        return_value=SimpleNamespace(headers={"Authorization": "Bearer token"}),
-    )
-    mocker.patch.object(
-        nl2agent_mcp_tools_module,
-        "authenticate_identity",
-        return_value=SimpleNamespace(user_id="user-a", tenant_id="tenant-a"),
-    )
-    save_impl = mocker.patch.object(
-        nl2agent_service,
-        "save_agent_draft_fields_impl",
-        return_value={
-            "status": "success",
-            "agent_id": 1042,
-            "created": False,
-            "updated_fields": [
-                "description",
-            ],
-        },
-    )
-    fields = {
-        "description": "Researches a topic.",
-    }
-
-    result = await save_agent_draft_fields(1042, fields)
-
-    result_json, state_wrapper = result.split("\n", 1)
-    assert json.loads(result_json) == {
-        "status": "success",
-        "agent_id": 1042,
-        "created": False,
-        "updated_fields": [
-            "description",
-        ],
-    }
-    assert json.loads(
-        state_wrapper.removeprefix("<nl2a_state>").removesuffix("</nl2a_state>")
-    ) == {
-        "event": "agent_draft_fields_saved",
-        "agent_id": 1042,
-        "updated_fields": ["description"],
-    }
-    assert "agent_draft_created" not in result
-    save_impl.assert_called_once()
 
 
 @pytest.mark.asyncio
@@ -1262,34 +1220,6 @@ async def test_local_mcp_service_preserves_existing_demo_tool(capsys):
         "tool is called successfully",
         "sample 2",
     ]
-
-
-@pytest.mark.asyncio
-async def test_mcp_search_empty_result_returns_business_payload(mocker):
-    mocker.patch.object(
-        nl2agent_mcp_tools_module,
-        "get_http_request",
-        return_value=SimpleNamespace(headers={"Authorization": "Bearer tenant-token"}),
-    )
-    mocker.patch.object(
-        nl2agent_mcp_tools_module,
-        "authenticate_identity",
-        return_value=SimpleNamespace(user_id="user-a", tenant_id="tenant-a"),
-    )
-    mocker.patch.object(
-        nl2agent_service,
-        "search_installed_mcp_tools_by_query",
-        return_value=[],
-    )
-
-    result = await search_installed_mcp_tools(["weather"])
-
-    assert result == {
-        "subtype": "local_mcp_recommendation",
-        "status": "success",
-        "recommendation_count": 0,
-        "recommendations": [],
-    }
 
 
 @pytest.mark.asyncio

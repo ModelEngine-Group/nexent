@@ -47,12 +47,13 @@ function DeploymentStatus() {
     isDeploymentReady,
     appVersion,
     enableAgentWorkbench,
+    aidpPocMode,
     enableInvitation,
     invitationState,
     hideHomePage,
   } = useDeployment();
   return (
-    <div role="status">
+    <div role="status" data-aidp-poc={aidpPocMode}>
       {isDeploymentReady
         ? `${appVersion} ${enableAgentWorkbench} ${enableInvitation} ${invitationState} ${hideHomePage}`
         : "Loading"}
@@ -98,7 +99,7 @@ describe("deployment configuration authentication", () => {
     // A successful legacy response without the field keeps invitations
     // enabled (compatibility with backends that predate the flag).
     expect(
-      await screen.findByText(`${APP_VERSION} false true enabled false`)
+      await screen.findByText("v-test false true enabled false")
     ).toBeVisible();
 
     setAuthenticated(true);
@@ -106,10 +107,14 @@ describe("deployment configuration authentication", () => {
     expect(
       await screen.findByText("v-test true true enabled false")
     ).toBeVisible();
+    expect(screen.getByRole("status")).toHaveAttribute(
+      "data-aidp-poc",
+      "false"
+    );
     expect(request).toHaveBeenCalledTimes(2);
   });
 
-  it("keeps guest home behavior untouched and applies only enable_invitation", async () => {
+  it("exposes the deployed version to guests while keeping guest home defaults", async () => {
     setAuthenticated(false);
     request.mockResolvedValue(
       deploymentResponse({
@@ -121,11 +126,8 @@ describe("deployment configuration authentication", () => {
     );
     render(<App />);
 
-    // Anonymous visitors keep the guest defaults for every pre-existing
-    // field (no /workbench redirect from hide_home_page) and consume only
-    // the new invitation flag.
     expect(
-      await screen.findByText(`${APP_VERSION} false true enabled false`)
+      await screen.findByText("v-backend false true enabled false")
     ).toBeVisible();
   });
 
@@ -135,7 +137,7 @@ describe("deployment configuration authentication", () => {
     render(<App />);
 
     expect(
-      await screen.findByText(`${APP_VERSION} false false disabled false`)
+      await screen.findByText("v-test false false disabled false")
     ).toBeVisible();
   });
 
@@ -153,7 +155,9 @@ describe("deployment configuration authentication", () => {
 
   it("loads the deployment after session restoration completes", async () => {
     setAuthenticated(true, true);
-    request.mockResolvedValue(deploymentResponse());
+    request.mockResolvedValue(
+      deploymentResponse({ enable_aidp_knowledge: true })
+    );
     const { rerender } = render(<App />);
 
     expect(request).not.toHaveBeenCalled();
@@ -165,6 +169,10 @@ describe("deployment configuration authentication", () => {
     expect(
       await screen.findByText("v-test true true enabled false")
     ).toBeVisible();
+    expect(screen.getByRole("status")).toHaveAttribute(
+      "data-aidp-poc",
+      "false"
+    );
     expect(request).toHaveBeenCalledTimes(1);
   });
 
@@ -183,10 +191,12 @@ describe("deployment configuration authentication", () => {
     expect(signal?.aborted).toBe(true);
     // Logout re-runs the fetch as a guest so pre-login pages stay current.
     expect(request).toHaveBeenCalledTimes(2);
-    await act(async () => completeRequest(deploymentResponse()));
+    await act(async () =>
+      completeRequest(deploymentResponse({ app_version: "v-stale" }))
+    );
     // The aborted response is discarded; the guest fetch result is used.
     expect(
-      await screen.findByText(`${APP_VERSION} false true enabled false`)
+      await screen.findByText("v-test false true enabled false")
     ).toBeVisible();
 
     setAuthenticated(true);

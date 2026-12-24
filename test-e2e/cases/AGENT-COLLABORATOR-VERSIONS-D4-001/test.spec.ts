@@ -18,7 +18,19 @@ journey(caseId, async (context) => {
   const owned: number[] = [];
   const editors: { id: number; url: string; name: string }[] = [];
   const relationWrites: unknown[] = [];
+  const collaboratorReads: string[] = [];
+  // Publication refreshes the catalog independently of collaborator selection.
+  let selectingCollaborators = false;
+  const noticeCounts: number[] = [];
+  let initialCandidates: { agent_id: number; current_version_no: number }[] = [];
   page.on("request", (request) => {
+    const path = new URL(request.url()).pathname;
+    if (
+      selectingCollaborators &&
+      (path === "/api/agent/published_list" || path === "/api/agent/collaborator_candidates")
+    ) {
+      collaboratorReads.push(path);
+    }
     if (
       request.method() !== "POST" ||
       new URL(request.url()).pathname !== "/api/agent/update"
@@ -34,6 +46,11 @@ journey(caseId, async (context) => {
     page.getByRole("dialog", { name: "添加协作智能体", exact: true });
   const notice = () =>
     draft().getByRole("button", { name: "全部更新", exact: true });
+
+  async function closeDrawer() {
+    await draft().getByRole("button", { name: "关闭", exact: true }).last().click();
+    await expect(draft()).toBeHidden();
+  }
 
   async function openEditor(url: string) {
     await page.goto(url, { waitUntil: "domcontentloaded" });
@@ -94,7 +111,26 @@ journey(caseId, async (context) => {
           await openEditor(child.url);
           await agents.publishVersion("Initial", "");
         }
+        selectingCollaborators = true;
         await openEditor(parent.url);
+        expect(collaboratorReads).toEqual([]);
+        const [candidates] = await Promise.all([
+          page.waitForResponse(
+            (response) =>
+              new URL(response.url()).pathname === "/api/agent/collaborator_candidates",
+          ),
+          openDrawer(),
+        ]);
+        expect(candidates.ok()).toBe(true);
+        const rows = await candidates.json();
+        initialCandidates = rows;
+        expect(rows).toEqual(expect.arrayContaining([
+          expect.objectContaining({ agent_id: first.id, current_version_no: 1 }),
+          expect.objectContaining({ agent_id: second.id, current_version_no: 1 }),
+        ]));
+        for (const row of rows) expect(row).not.toHaveProperty("knowledge_sources");
+        expect(collaboratorReads).toEqual(["/api/agent/collaborator_candidates"]);
+        await closeDrawer();
         await agents.bindInternalCollaborator(first.name);
         await agents.bindInternalCollaborator(second.name);
         await openDrawer();
@@ -105,9 +141,9 @@ journey(caseId, async (context) => {
           draft().getByRole("option", { name: second.name }),
         ).toHaveAttribute("aria-selected", "true");
         await expect(notice()).toHaveCount(0);
-        await draft()
-          .getByRole("button", { name: "取消", exact: true })
-          .click();
+        noticeCounts.push(await notice().count());
+        await closeDrawer();
+        selectingCollaborators = false;
         await agents.publishVersion("Initial", "");
         return "The first parent release pins both initial versions.";
       },
@@ -117,12 +153,13 @@ journey(caseId, async (context) => {
           await openEditor(child.url);
           await agents.publishVersion("Updated", "");
         }
+        selectingCollaborators = true;
         await openEditor(parent.url);
         await openDrawer();
         await expect(notice()).toBeVisible();
-        await draft()
-          .getByRole("button", { name: "取消", exact: true })
-          .click();
+        noticeCounts.push(await notice().count());
+        await closeDrawer();
+        selectingCollaborators = false;
         await agents.publishVersion("Retain pins", "");
         for (const version of [1, 2]) {
           expect(await readPins(parent.id, version)).toEqual({
@@ -134,6 +171,7 @@ journey(caseId, async (context) => {
       },
       async () => {
         const [first, second, parent] = editors;
+        selectingCollaborators = true;
         await openEditor(parent.url);
         await openDrawer();
         const before = relationWrites.length;
@@ -166,6 +204,7 @@ journey(caseId, async (context) => {
           ]),
         );
         await expect(draft()).toBeHidden();
+        selectingCollaborators = false;
         await agents.publishVersion("Second collaborator updated", "");
         expect(await readPins(parent.id, 3)).toEqual({
           [first.id]: 1,
@@ -177,29 +216,44 @@ journey(caseId, async (context) => {
             [second.id]: 1,
           });
         }
+        expect(collaboratorReads).not.toContain("/api/agent/published_list");
         return "Only the second collaborator changed after confirmation.";
       },
     ],
     assertions: [
+      async () => {
+        expect(noticeCounts).toEqual([0, 1]);
+        return "Only changed selected versions triggered a notice.";
+      },
       async () => {
         const [first, second, parent] = editors;
         expect(await readPins(parent.id, 1)).toEqual({
           [first.id]: 1,
           [second.id]: 1,
         });
-        return "The original release retains both initial pins.";
-      },
-      async () => {
-        const [first, second, parent] = editors;
         expect(await readPins(parent.id, 2)).toEqual({
           [first.id]: 1,
           [second.id]: 1,
         });
+        return "Republishing alone preserved both pins.";
+      },
+      async () => {
+        const [first, second, parent] = editors;
         expect(await readPins(parent.id, 3)).toEqual({
           [first.id]: 1,
           [second.id]: 2,
         });
-        return "Republish preserved both pins and the confirmed change affected only one collaborator.";
+        return "Only the confirmed change persisted.";
+      },
+      async () => {
+        expect(collaboratorReads).toContain("/api/agent/collaborator_candidates");
+        expect(collaboratorReads).not.toContain("/api/agent/published_list");
+        for (const child of editors.slice(0, 2)) {
+          expect(initialCandidates).toContainEqual(
+            expect.objectContaining({ agent_id: child.id, current_version_no: 1 }),
+          );
+        }
+        return "The drawer loaded both published versions from the candidates endpoint.";
       },
     ],
   });

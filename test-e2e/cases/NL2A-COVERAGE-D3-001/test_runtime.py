@@ -2,7 +2,7 @@
 
 """Exercise versioned resource cards and completion through the real creator runtime."""
 
-from infrastructure import nl2agent_resource_flow as shared_flow
+from tools.nl2agent.resources import flow as shared_flow
 import json
 import socket
 import threading
@@ -17,24 +17,24 @@ import pytest
 from sqlalchemy import inspect, select
 
 from management.db.models import AgentInfo
-from management.db.tool.models import ToolInfo, ToolInstance
+from infrastructure.rdb.mcp_execution_records import ToolInfo, ToolInstance
 from management.services.mcp import service as mcp_service
 from model_controls.nl2agent_services import nl2agent_test_redis
 from model_controls.runtime import runtime_fixture
-from management.services.agent import nl2agent as nl2agent_service
+from management.services.agent.nl2agent import drafts as nl2agent_service
 from infrastructure.redis import nl2agent_state as nl2agent_state_service
-from services.nl2agent_prompt_service import PromptScope
-from services.nl2agent_state_service import ResourceScope
-from nexent.core.tools.knowledge_base_search_tool import KnowledgeBaseSearchTool
-from infrastructure import nl2agent_resource_index as storage
-from management.services.agent.nl2agent_tools import ResourceInstallationOption
+from infrastructure.redis.nl2agent_prompt_state import PromptScope
+from infrastructure.redis.nl2agent_state import ResourceScope
+from runtime.knowledge_base.tools.search_tool import KnowledgeBaseSearchTool
+from infrastructure.vdb import nl2agent_resource_index as storage
+from contracts.nl2agent.resource_tools import ResourceInstallationOption
 
 pytestmark = [pytest.mark.case_id("NL2A-COVERAGE-D3-001"), pytest.mark.stage("D3")]
 PATH = "/api/agent/nl2agent/run"
 
 
 def assessed_check(state, key, accepted):
-    from infrastructure.nl2agent_resource_flow import _candidates_in_batch
+    from tools.nl2agent.resources.flow import _candidates_in_batch
 
     return {"requirement_id": key, "accepted": accepted, "assessments": [
         {"candidate_ref": item["candidate_ref"], "satisfies": item["candidate_ref"] in accepted,
@@ -46,14 +46,14 @@ def assessed_check(state, key, accepted):
 
 def test_tool_denylist_filters_catalog_and_rejects_stale_card(monkeypatch):
     from contracts.errors.exceptions import ResourceBindingError
-    from contracts.nl2agent_resources import ResourceCardAction
-    from contracts.resource_denylist import GlobalDenylistUpdate, TenantDenylistUpdate
-    from contracts.tool import ToolInstanceInfoRequest
+    from contracts.nl2agent.resources import ResourceCardAction
+    from contracts.access.denylist import GlobalDenylistUpdate, TenantDenylistUpdate
+    from contracts.agent.tool import ToolInstanceInfoRequest
     from infrastructure.rdb.mcp_execution_records import ToolInfo
     from management.db.tool.repository import create_or_update_tool_by_tool_info
-    from management.services.configuration import resource_denylist as denylist
+    from permission.resources import denylist
     from management.services.skill.service import SkillService
-    from services import nl2agent_resource_flow as flow
+    from management.services.agent.nl2agent import resource_flow as flow
 
     monkeypatch.setattr(SkillService, "list_visible_skills", lambda *args, **kwargs: [])
     monkeypatch.setattr(nl2agent_service, "_load_internal_uninstalled_resource_catalog", AsyncMock(return_value=[]))
@@ -160,14 +160,14 @@ def test_tool_denylist_filters_catalog_and_rejects_stale_card(monkeypatch):
 
 def test_mcp_and_skill_denylist_persistence_and_binding(monkeypatch):
     from contracts.errors.exceptions import ResourceBindingError
-    from contracts.resource_denylist import GlobalDenylistUpdate, TenantDenylistUpdate
-    from contracts.skill import SkillInstanceInfoRequest
-    from contracts.tool import ToolInstanceInfoRequest
+    from contracts.access.denylist import GlobalDenylistUpdate, TenantDenylistUpdate
+    from contracts.agent.skill import SkillInstanceInfoRequest
+    from contracts.agent.tool import ToolInstanceInfoRequest
     from infrastructure.rdb.mcp_execution_records import McpRecord, ToolInfo
     from infrastructure.rdb.skill_execution_records import SkillInfo
     from management.db.skill.repository import create_or_update_skill_by_skill_info
     from management.db.tool.repository import create_or_update_tool_by_tool_info
-    from management.services.configuration import resource_denylist as denylist
+    from permission.resources import denylist
     from management.services.skill.service import SkillService
 
     with owned_runtime(monkeypatch) as (runtime, redis):
@@ -264,7 +264,7 @@ def test_mcp_and_skill_denylist_persistence_and_binding(monkeypatch):
 
 
 def test_search_alternatives_runtime(monkeypatch):
-    from services import nl2agent_resource_flow as flow
+    from management.services.agent.nl2agent import resource_flow as flow
 
     catalog = [{
         "candidate_ref": f"tool:{index}", "resource_type": "tool", "source": "LOCAL_TOOL",
@@ -289,7 +289,7 @@ def test_search_alternatives_runtime(monkeypatch):
             assert [row["candidate_ref"] for row in snapshot["requirements"]["r1"]["installed"]] == ["tool:701", "tool:702", "tool:703"]
             check = assessed_check(snapshot, "r1", [item["candidate_ref"] for item in offered])
             # A missing assessment must not advance or alter the batch.
-            from contracts.nl2agent_resources import VerificationCheck
+            from contracts.nl2agent.resources import VerificationCheck
             invalid = {**check, "assessments": check["assessments"][:-1]}
             with pytest.raises(flow.ResourceStateError, match="verification_assessments_incomplete"):
                 shared_flow.validate_checks(snapshot, snapshot["batch"]["id"], [VerificationCheck(**invalid)])
@@ -422,7 +422,7 @@ def test_bilingual_recall_and_edited_requirement(monkeypatch):
      ("generate_fishbone_diagram", "Generate a fishbone diagram chart.")),
 ])
 def test_lexical_precision_runtime(monkeypatch, query, pair, correct, unrelated):
-    from infrastructure import nl2agent_semantic_retrieval as semantic
+    from tools.nl2agent.resources import semantic_retrieval as semantic
 
     catalog = [{
         "candidate_ref": f"tool:{index}", "resource_type": "tool", "source": "LOCAL_TOOL",
@@ -473,7 +473,7 @@ def action(card, name, **result):
 
 @contextmanager
 def owned_runtime(monkeypatch):
-    from runtime.agentos import nl2agent_resource_tools
+    from runtime.agentos.nl2agent import resource_tools as nl2agent_resource_tools
 
     loader = nl2agent_service._load_installed_resource_catalog
     if isinstance(loader, AsyncMock) and isinstance(loader.return_value, list):
@@ -496,7 +496,7 @@ def owned_runtime(monkeypatch):
             with runtime_fixture(monkeypatch, creator_only=True) as runtime:
                 with runtime.storage["sessions"]() as session:
                     # This journey tests resource flow, not constrained-context compaction.
-                    from management.db.model.models import ModelRecord
+                    from infrastructure.rdb.model_record import ModelRecord
                     for model in session.scalars(select(ModelRecord).where(ModelRecord.model_type == "llm")):
                         model.context_window_tokens = 128000
                         model.max_input_tokens = 120000
@@ -549,7 +549,7 @@ def post(runtime, query, actions, conversation_id=None, **values):
 
 
 def test_coverage_return_and_generation(monkeypatch):
-    from runtime.agentos import nl2agent_resource_tools
+    from runtime.agentos.nl2agent import resource_tools as nl2agent_resource_tools
 
     installed = {
         "candidate_ref": "tool:9", "resource_type": "tool", "source": "LOCAL_TOOL",
@@ -844,8 +844,9 @@ def embedding_provider(dimension=2, encode=None):
 
 @pytest.mark.parametrize("aidp", [False, True])
 def test_knowledge_priority_runtime(monkeypatch, aidp, owned_resource_es):
-    from management.services.model.resolver import create_embedding_model
-    from infrastructure import nl2agent_semantic_retrieval as semantic
+    from management.services.model import runtime_api
+    from runtime.model.resource_embeddings import create_embedding_model
+    from tools.nl2agent.resources import semantic_retrieval as semantic
 
     name = "aidp_search" if aidp else "knowledge_base_search"
     query = "检索平台知识库中的企业资料"
@@ -867,7 +868,7 @@ def test_knowledge_priority_runtime(monkeypatch, aidp, owned_resource_es):
         config = {"model_id": 7, "model_name": "owned-embedding", "model_type": "embedding",
                   "base_url": url, "api_key": "fixture", "embedding_dim": 2, "model_factory": "OpenAI-API-Compatible"}
         monkeypatch.setattr(semantic, "get_bound_model", lambda _tenant, _slot: config)
-        monkeypatch.setattr(semantic, "create_embedding_model", create_embedding_model)
+        monkeypatch.setattr(runtime_api, "ResourceEmbeddings", lambda scope, config: create_embedding_model(config))
         scope = ResourceScope(runtime.storage["tenant"], runtime.storage["owner"], runtime.agent_id, "", "")
         before = runtime.draft()
         try:
@@ -945,9 +946,10 @@ def test_knowledge_priority_runtime(monkeypatch, aidp, owned_resource_es):
 
 def test_knowledge_recommendation_runtime(monkeypatch, owned_resource_es):
     """Real authorized route/state/ES with controlled metadata and embedding HTTP."""
-    from services import nl2agent_knowledge_recommendations as knowledge
-    from infrastructure import nl2agent_semantic_retrieval as semantic
-    from management.services.model.resolver import create_embedding_model
+    from management.services.agent.nl2agent import knowledge_recommendations as knowledge
+    from tools.nl2agent.resources import semantic_retrieval as semantic
+    from management.services.model import runtime_api
+    from runtime.model.resource_embeddings import create_embedding_model
 
     catalog = [
         {"id": "expense", "binding_value": "fixture-expense", "name": "差旅财务制度", "summary": "员工报销流程", "embedding_model_id": 99, "document_count": 2},
@@ -964,7 +966,7 @@ def test_knowledge_recommendation_runtime(monkeypatch, owned_resource_es):
         monkeypatch.setattr(semantic, "get_bound_model", lambda _tenant, slot: config if slot == "embedding" else {})
         monkeypatch.setattr(knowledge.tenant_config_manager, "get_model_config",
                             lambda *, key, tenant_id: config if key == "EMBEDDING_ID" else {})
-        monkeypatch.setattr(semantic, "create_embedding_model", create_embedding_model)
+        monkeypatch.setattr(runtime_api, "ResourceEmbeddings", lambda scope, config: create_embedding_model(config))
         scope = ResourceScope(runtime.storage["tenant"], runtime.storage["owner"], runtime.agent_id, "777", "")
         state = {"conversation_id": "777", "version": 1, "card": {"id": "knowledge-card", "subtype": "requirement_resources"},
                  "requirements": {"r1": {"query": "员工报销政策", "installed": [{**tool, "retrieval_score": .9}],
@@ -1011,8 +1013,9 @@ def test_knowledge_recommendation_runtime(monkeypatch, owned_resource_es):
 def test_top3_hybrid_uncovered_runtime(monkeypatch, owned_resource_es, empty):
     """Exercise bilingual HTTP vectors, real ES, unique verification and a terminal gap."""
     import math
-    from management.services.model.resolver import create_embedding_model
-    from infrastructure import nl2agent_semantic_retrieval as semantic
+    from management.services.model import runtime_api
+    from runtime.model.resource_embeddings import create_embedding_model
+    from tools.nl2agent.resources import semantic_retrieval as semantic
 
     pair = {"zh": "甲乙丙丁戊", "en": "zzzzzz"}
     vectors = {pair["zh"]: [1., 0., 0.], pair["en"]: [0., 1., 0.]}
@@ -1045,7 +1048,7 @@ def test_top3_hybrid_uncovered_runtime(monkeypatch, owned_resource_es, empty):
         config = {"model_id": 7, "model_name": "owned-embedding", "model_type": "embedding",
                   "base_url": url, "api_key": "fixture", "embedding_dim": 3}
         monkeypatch.setattr(semantic, "get_bound_model", lambda _tenant, _slot: config)
-        monkeypatch.setattr(semantic, "create_embedding_model", create_embedding_model)
+        monkeypatch.setattr(runtime_api, "ResourceEmbeddings", lambda scope, config: create_embedding_model(config))
         scope = ResourceScope(runtime.storage["tenant"], runtime.storage["owner"], runtime.agent_id, "", "")
         before = runtime.draft()
         checked = []
@@ -1082,9 +1085,10 @@ def test_top3_hybrid_uncovered_runtime(monkeypatch, owned_resource_es, empty):
 
 
 def test_semantic_recall_runtime(monkeypatch, owned_resource_es):
-    from infrastructure import nl2agent_semantic_retrieval as semantic
+    from tools.nl2agent.resources import semantic_retrieval as semantic
     from infrastructure.redis import nl2agent_retrieval_progress as progress
-    from management.services.model.resolver import create_embedding_model
+    from management.services.model import runtime_api
+    from runtime.model.resource_embeddings import create_embedding_model
     catalog = [{"candidate_ref": "tool:701", "resource_type": "tool", "source": "LOCAL_TOOL",
                 "name": "deepseek_search", "names": ["deepseek_search"], "description": "检索公开网页",
                 "descriptions": ["Search public webpages"], "labels": ["search"], "interfaces": [],
@@ -1100,9 +1104,9 @@ def test_semantic_recall_runtime(monkeypatch, owned_resource_es):
         config = {"model_id": 7, "model_name": "owned-embedding", "model_type": "embedding",
                   "base_url": url, "api_key": "fixture", "embedding_dim": 2, "model_factory": "OpenAI-API-Compatible"}
         monkeypatch.setattr(semantic, "get_bound_model", lambda _tenant, _slot: config)
-        monkeypatch.setattr(semantic, "create_embedding_model", create_embedding_model)
+        monkeypatch.setattr(runtime_api, "ResourceEmbeddings", lambda scope, config: create_embedding_model(config))
         monkeypatch.setattr(progress, "get_redis_client", lambda: redis)
-        from services.nl2agent_state_service import ResourceScope
+        from infrastructure.redis.nl2agent_state import ResourceScope
         scope = ResourceScope(runtime.storage["tenant"], runtime.storage["owner"], runtime.agent_id, "", "")
         before = runtime.draft()
         def verify():
@@ -1229,8 +1233,9 @@ def test_es_authorized_resources_and_revision_conflicts(owned_resource_es, monke
 
 def test_es_backend_user_scope_before_search(monkeypatch, owned_resource_es):
     from elasticsearch import AsyncElasticsearch
-    from management.services.model.resolver import create_embedding_model
-    from infrastructure import nl2agent_semantic_retrieval as semantic
+    from management.services.model import runtime_api
+    from runtime.model.resource_embeddings import create_embedding_model
+    from tools.nl2agent.resources import semantic_retrieval as semantic
     from management.services.skill.service import SkillService
     from management.services.tool import configuration
 
@@ -1255,11 +1260,11 @@ def test_es_backend_user_scope_before_search(monkeypatch, owned_resource_es):
         config = {"model_id": 7, "model_name": "owned-embedding", "model_type": "embedding",
                   "base_url": url, "api_key": "fixture", "embedding_dim": 2}
         monkeypatch.setattr(semantic, "get_bound_model", lambda _tenant, _slot: config)
-        monkeypatch.setattr(semantic, "create_embedding_model", create_embedding_model)
+        monkeypatch.setattr(runtime_api, "ResourceEmbeddings", lambda scope, config: create_embedding_model(config))
         async def search(user):
             catalog = await nl2agent_service._load_installed_resource_catalog(
                 tenant_id=runtime.storage["tenant"], user_id=user)
-            model = await semantic.resolve_model(runtime.storage["tenant"])
+            model = await semantic.resolve_model(runtime.storage["tenant"], create_embedding_model)
             return await semantic.retrieve(runtime.storage["tenant"], model,
                 {"r1": "search"}, catalog, [], None)
         a = asyncio.run(search("a"))
@@ -1293,8 +1298,9 @@ def test_es_search_concurrency_runtime(monkeypatch, owned_resource_es, record_pr
     import math
     import time
     from elasticsearch import AsyncElasticsearch
-    from infrastructure import nl2agent_semantic_retrieval as semantic
-    from management.services.model.resolver import create_embedding_model
+    from tools.nl2agent.resources import semantic_retrieval as semantic
+    from management.services.model import runtime_api
+    from runtime.model.resource_embeddings import create_embedding_model
 
     owner = ContextVar("recommendation-owner", default="warm")
     catalog = _concurrent_catalog()
@@ -1340,10 +1346,10 @@ def test_es_search_concurrency_runtime(monkeypatch, owned_resource_es, record_pr
         config = {"model_id": 7, "model_name": "owned-embedding", "model_type": "embedding",
                   "base_url": url, "api_key": "fixture", "embedding_dim": 1024}
         monkeypatch.setattr(semantic, "get_bound_model", lambda _tenant, _slot: config)
-        monkeypatch.setattr(semantic, "create_embedding_model", create_embedding_model)
+        monkeypatch.setattr(runtime_api, "ResourceEmbeddings", lambda scope, config: create_embedding_model(config))
 
         async def run():
-            model = await semantic.resolve_model(tenant)
+            model = await semantic.resolve_model(tenant, create_embedding_model)
             await semantic.retrieve(tenant, model, {"warm": "warm"}, catalog, [], None)
             boundary = len(wire)
             queries = {f"r{i}": f"tool_0 search {i}" for i in range(8)}
@@ -1387,7 +1393,7 @@ def test_es_search_concurrency_runtime(monkeypatch, owned_resource_es, record_pr
             record_property("observed_recommendation_peaks", json.dumps(owner_peaks))
             # Exercise simultaneous cold preparation and CAS writes in a new model generation.
             config["model_name"] = "owned-embedding-cold"
-            model = await semantic.resolve_model(tenant)
+            model = await semantic.resolve_model(tenant, create_embedding_model)
             cold = await asyncio.gather(*(recommend(who) for who in scopes))
             assert all(result["r0"] == result["duplicate"] for result in cold)
             assert active == 0 and peak == 8
@@ -1401,8 +1407,9 @@ def test_es_search_concurrency_runtime(monkeypatch, owned_resource_es, record_pr
 
 def test_es_search_cancellation_cleanup(monkeypatch, owned_resource_es):
     from elasticsearch import AsyncElasticsearch
-    from infrastructure import nl2agent_semantic_retrieval as semantic
-    from management.services.model.resolver import create_embedding_model
+    from tools.nl2agent.resources import semantic_retrieval as semantic
+    from management.services.model import runtime_api
+    from runtime.model.resource_embeddings import create_embedding_model
 
     catalog = _concurrent_catalog()[:4]
     clients = []
@@ -1447,11 +1454,11 @@ def test_es_search_cancellation_cleanup(monkeypatch, owned_resource_es):
         config = {"model_id": 7, "model_name": "owned-embedding", "model_type": "embedding",
                   "base_url": url, "api_key": "fixture", "embedding_dim": 2}
         monkeypatch.setattr(semantic, "get_bound_model", lambda _tenant, _slot: config)
-        monkeypatch.setattr(semantic, "create_embedding_model", create_embedding_model)
+        monkeypatch.setattr(runtime_api, "ResourceEmbeddings", lambda scope, config: create_embedding_model(config))
 
         async def run():
             nonlocal mode, started, entered
-            model = await semantic.resolve_model(tenant)
+            model = await semantic.resolve_model(tenant, create_embedding_model)
             async def recommend():
                 return await semantic.retrieve(tenant, model,
                     {f"r{i}": f"search {i}" for i in range(8)}, catalog, [], None)
@@ -1506,3 +1513,161 @@ def test_es_search_cancellation_cleanup(monkeypatch, owned_resource_es):
         entered = None
         asyncio.run(run())
         assert runtime.draft() == before
+
+
+def test_official_skill_replaces_local_tool_until_access_is_revoked(monkeypatch, tmp_path):
+    from pathlib import Path
+    from shutil import copyfile
+
+    from contracts.constants import environment
+    from contracts.nl2agent.resources import ResourceCardAction
+    from contracts.access.denylist import TenantDenylistUpdate
+    from infrastructure.rdb.skill_execution_records import SkillInfo, SkillInstance, SkillToolRelation
+    from management.api.skill import skill as skill_api
+    from permission.resources import denylist as resource_denylist
+    from management.services.skill import service as skill_service, shared_tool, transfer
+    from nexent.skills import SkillManager
+    from runtime.agentos.nl2agent import resource_tools as nl2agent_resource_tools
+
+    root = tmp_path / "skills"
+    bundles = tmp_path / "bundles"
+    bundles.mkdir()
+    package_name = "search-web-tavily"
+    assets = Path(__file__).resolve().parents[3] / "deploy/docker/assets/official-skills-zip"
+    bundle = bundles / f"{package_name}.zip"
+    copyfile(assets / bundle.name, bundle)
+    monkeypatch.setattr(SkillManager, "_instance", None)
+    SkillManager(base_skills_dir=str(root))
+    monkeypatch.setattr(environment, "CONTAINER_SKILLS_PATH", str(root))
+    monkeypatch.setattr(environment, "OFFICIAL_SKILLS_ZIP_PATH", str(bundles))
+    monkeypatch.setattr(transfer, "OFFICIAL_SKILLS_ZIP_PATH", str(bundles))
+    monkeypatch.setattr(shared_flow.semantic, "resolve_model", AsyncMock(return_value=None))
+    requirement = [{"query": "Use tavily_search", "search_queries": {"zh": "tavily_search", "en": "tavily_search"}}]
+
+    with owned_runtime(monkeypatch) as (runtime, redis):
+        tenant, owner = runtime.storage["tenant"], runtime.storage["owner"]
+        sessions = runtime.storage["sessions"]
+        monkeypatch.setattr(resource_denylist.configuration_database, "session", sessions)
+        monkeypatch.setattr(skill_service, "get_db_session", sessions)
+        monkeypatch.setattr(shared_tool, "get_db_session", sessions)
+        monkeypatch.setattr(skill_api, "record_security_event", lambda *args, **kwargs: None)
+        runtime.client.app.include_router(skill_api.router, prefix="/api")
+        auth = {"Authorization": "Bearer fixture-creator"}
+        before = runtime.draft()
+        with sessions() as session:
+            tool = ToolInfo(
+                author=tenant, name="tavily_search", description="Use tavily_search for web search",
+                source="local", is_available=True, inputs='{"query":"string"}', params=[
+                    {"name": "tavily_api_key", "type": "string", "optional": False},
+                    {"name": "max_results", "type": "integer", "default": 3, "optional": True},
+                    {"name": "image_filter", "type": "boolean", "default": True, "optional": True},
+                ],
+            )
+            legacy = SkillInfo(
+                tenant_id=tenant, skill_name="customer-copy", source="custom",
+                skill_description="Unrelated document", skill_content="Keep this content.",
+                created_by=owner, ingroup_permission="PRIVATE",
+            )
+            session.add_all([tool, legacy])
+            session.flush()
+            tool_id = tool.tool_id
+            legacy_id = legacy.skill_id
+
+        def verify(expected_installed, expected_installable):
+            state = json.loads(redis.get(_state_key(runtime)))
+            row = state["requirements"]["r1"]
+            assert [item["candidate_ref"] for item in row["installed"]] == expected_installed
+            assert [item["candidate_ref"] for item in row["installable"]] == expected_installable
+            check = assessed_check(state, "r1", expected_installed + expected_installable)
+            return (f"<code>print(nl2a_verify_requirements(verification_batch_id={state['batch']['id']!r}, "
+                    f"checks={[check]!r}))</code>")
+
+        def discover(expected_installed, expected_installable, purpose="recommend"):
+            cid, events = post(runtime, "Find Tavily search.", [
+                f"<code>print(nl2a_discover_requirements(requirements={requirement!r}, purpose={purpose!r}))</code>",
+                lambda: verify(expected_installed, expected_installable),
+            ])
+            return cid, get_card(events)
+
+        install_ref = f"nexent_official_skill:{package_name}"
+        tool_ref = f"tool:{tool_id}"
+        install_cid, install_card = discover([], [install_ref], purpose="generate")
+        assert install_card["requirements"][0]["coverage_status"] == "installable"
+        assert install_card["requirements"][0]["installable_resources"][0]["source"] == "NEXENT_OFFICIAL_SKILL"
+        link = {
+            "agent_id": runtime.agent_id, "conversation_id": install_cid, "card_id": install_card["card_id"],
+            "state_version": install_card["state_version"], "requirement_id": "r1", "candidate_ref": install_ref,
+        }
+        attempt_url = "/api/agent/nl2agent/resource_installation_attempts"
+        claimed = runtime.client.post(attempt_url, json={**link, "operation": "claim"}, headers=auth)
+        assert claimed.status_code == 200, claimed.text
+        assert claimed.json()["status"] == "claimed" and claimed.json()["target_name"] == package_name
+
+        installed = runtime.client.post("/api/skills/install", json={"skill_names": [package_name]}, headers=auth)
+        assert installed.status_code == 200, installed.text
+        assert installed.json()["installed"] == [package_name]
+        installed_bundle = root / tenant / package_name
+        assert (installed_bundle / "SKILL.md").is_file()
+        with sessions() as session:
+            legacy = session.get(SkillInfo, legacy_id)
+            assert legacy.skill_content == "Keep this content." and legacy.source == "custom"
+            skill = session.scalars(select(SkillInfo).where(SkillInfo.skill_name == package_name)).one()
+            skill_id = skill.skill_id
+            assert skill.source == "official"
+            relation = session.scalars(select(SkillToolRelation).where(SkillToolRelation.skill_id == skill_id)).one()
+            assert relation.tool_id == tool_id
+
+        skill_ref, tool_ref = f"skill:{skill_id}", f"tool:{tool_id}"
+        status = runtime.client.get("/api/skills/official", headers=auth)
+        assert status.status_code == 200, status.text
+        [listing] = status.json()["skills"]
+        assert (listing["name"], listing["status"], listing["skill_id"]) == (package_name, "installed", skill_id)
+        recovered = runtime.client.post(attempt_url, json={**link, "operation": "check"}, headers=auth)
+        assert recovered.status_code == 200, recovered.text
+        assert recovered.json() == {"status": "installed", "resource_type": "skill", "resource_id": skill_id}
+        link_url = "/api/agent/nl2agent/resource_links"
+        legacy_link = runtime.client.post(link_url, json={**link, "resource_type": "skill", "resource_id": legacy_id}, headers=auth)
+        assert legacy_link.status_code == 409 and legacy_link.json()["detail"]["code"] == "invalid_resource_link"
+        linked = runtime.client.post(link_url, json={**link, "resource_type": "skill", "resource_id": skill_id}, headers=auth)
+        assert linked.status_code == 200, linked.text
+        pending = json.loads(redis.get(_state_key(runtime, install_cid)))["requirements"]["r1"]
+        assert pending["accepted"] == [install_ref]
+        assert pending["linked_refs"] == [skill_ref]
+
+        edits = [{name: install_card["requirements"][0][name] for name in ("requirement_id", "query", "required")}]
+        confirmation = action(install_card, "confirm_requirements", requirements=edits)
+        _, events = post(runtime, confirmation, [
+            "<code>print(nl2a_discover_requirements())</code>", lambda: verify([skill_ref], []),
+        ], install_cid)
+        binding_card = get_card(events)
+        assert binding_card["previous_card_id"] == install_card["card_id"]
+        assert binding_card["state_version"] > install_card["state_version"]
+        assert binding_card["requirements"][0]["coverage_status"] == "covered"
+        [candidate] = binding_card["resources"]
+        assert candidate["candidate"]["candidate_ref"] == skill_ref
+        assert candidate["has_config"] is True
+        replay = runtime.post(PATH, query=confirmation, conversation_id=install_cid)
+        assert replay.status_code == 409 and replay.json()["detail"]["code"] == "resource_card_stale"
+        advance = action(binding_card, "continue", selected_resource_refs=[skill_ref])
+        unbound = runtime.post(PATH, query=advance, conversation_id=install_cid)
+        assert unbound.status_code == 409 and unbound.json()["detail"]["code"] == "binding_not_ready"
+
+        cid, installed_card = discover([skill_ref], [])
+        assert [item["candidate"]["candidate_ref"] for item in installed_card["resources"]] == [skill_ref]
+        policy = resource_denylist.read_denylist(tenant)
+        resource_denylist.update_denylist(TenantDenylistUpdate(
+            revision=policy["revision"], resource_refs=[skill_ref],
+        ), owner, tenant)
+
+        scope = ResourceScope(tenant, owner, runtime.agent_id, str(cid), "revoked-check")
+        request = ResourceCardAction(card_id=installed_card["card_id"], state_version=installed_card["state_version"])
+        with pytest.raises(shared_flow.ResourceStateError, match="resource_evidence_changed"):
+            asyncio.run(nl2agent_resource_tools.apply_resource_card(
+                scope, "requirement_resources", "use_recommendation", request,
+            ))
+        _, fallback = discover([tool_ref], [])
+        assert [item["candidate"]["candidate_ref"] for item in fallback["resources"]] == [tool_ref]
+        assert runtime.draft() == before
+        with sessions() as session:
+            assert session.scalars(select(SkillInstance)).all() == []
+            assert session.scalars(select(ToolInstance)).all() == []

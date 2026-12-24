@@ -1,6 +1,5 @@
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 "use client";
-import { hasRole } from "@/lib/roles";
 
 import {
   useState,
@@ -56,7 +55,6 @@ import {
 import { useModelList } from "@/hooks/model/useModelList";
 import { useDeployment } from "@/components/providers/deploymentProvider";
 import { useAuthorizationContext } from "@/components/providers/AuthorizationProvider";
-import { USER_ROLES } from "@/const/auth";
 import { getI18nErrorMessage } from "@/const/errorMessageI18n";
 import {
   buildEvaluationTaskQuery,
@@ -64,16 +62,8 @@ import {
   shouldShowCreatedEvaluationTask,
 } from "@/lib/evaluationTaskFilters";
 import AnnotationLabels from "./components/AnnotationLabels";
+import { usePermission } from "@/hooks/permission/usePermission";
 const { Text, Title } = Typography;
-
-// Roles allowed to delete ANY evaluation run. Mirrors the backend's
-// CAN_EDIT_ALL_USER_ROLES (backend/consts/const.py); all other roles can
-// only delete runs they created themselves.
-const EVALUATION_DELETE_ALL_ROLES = new Set<string>([
-  USER_ROLES.SU,
-  USER_ROLES.ADMIN,
-  USER_ROLES.ASSET_OWNER,
-]);
 
 /**
  * A required `expected` input means the evaluator grades against a reference
@@ -180,9 +170,10 @@ function RunsTab() {
   // roles (error 160208), so hide the delete button for those users
   // instead of letting them hit the rejection.
   const { user } = useAuthorizationContext();
+  const { can } = usePermission();
   const canDeleteRun = (r: any) =>
     (user?.id != null && r?.created_by === user.id) ||
-    hasRole(user, ...EVALUATION_DELETE_ALL_ROLES);
+    can("evaluation:full_scope");
 
   // ── Drawer (create-evaluation form) state ─────────────────────────────
   // Short variable names intentionally match the drawer inputs one-to-one:
@@ -299,26 +290,49 @@ function RunsTab() {
   }, [runs, fetchRuns]);
 
   // Shared create-run POST used by both eval modes (no_set / with_set).
+  // Error bodies come in several shapes — backend AppException JSON
+  // ({code, message}), FastAPI validation 422 ({detail: [{loc, msg}, ...]})
+  // and non-JSON gateway failures — and every one of them must degrade to a
+  // displayable string: rendering the raw 422 detail array as a message child
+  // used to crash the whole page (React #31).
   const submitEvaluation = async (payload: any) => {
-    const r = await fetch(API_ENDPOINTS.agentEvaluations.create, {
-      method: "POST",
-      headers: {
-        ...getAuthHeaders(),
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify(payload),
-    });
-    const d = await r.json();
-    if (r.ok) {
-      const createdRun = d.data || d;
-      setRuns((prev) =>
-        shouldShowCreatedEvaluationTask(filterAgentIds, payload.agent_id)
-          ? [createdRun, ...prev]
-          : prev
+    try {
+      const r = await fetch(API_ENDPOINTS.agentEvaluations.create, {
+        method: "POST",
+        headers: {
+          ...getAuthHeaders(),
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify(payload),
+      });
+      const d = await r.json().catch(() => null);
+      if (r.ok && d) {
+        const createdRun = d.data || d;
+        setRuns((prev) =>
+          shouldShowCreatedEvaluationTask(filterAgentIds, payload.agent_id)
+            ? [createdRun, ...prev]
+            : prev
+        );
+        setDrawer(false);
+        return;
+      }
+      const arrayDetail = Array.isArray(d?.detail)
+        ? d.detail
+            .map(
+              (e: { loc?: Array<string | number>; msg?: string }) =>
+                `${e.loc?.join(".") || ""}: ${e.msg}`
+            )
+            .join("; ")
+        : null;
+      message.error(
+        d?.code
+          ? getI18nErrorMessage(d.code, t)
+          : typeof d?.detail === "string"
+            ? d.detail
+            : d?.message || arrayDetail || t("agentEvaluation.createFailed")
       );
-      setDrawer(false);
-    } else {
-      message.error(d?.detail || t("agentEvaluation.createFailed"));
+    } catch {
+      message.error(t("agentEvaluation.createFailed"));
     }
   };
 
@@ -508,6 +522,7 @@ function RunsTab() {
           />
           <Button icon={<RotateCw className="size-4" />} onClick={fetchRuns} />
         </Space>
+        {can("evaluation:create") && can("model:use") && (
         <Button
           type="primary"
           icon={<Plus className="size-4" />}
@@ -528,6 +543,7 @@ function RunsTab() {
         >
           {t("agentEvaluation.createEval")}
         </Button>
+        )}
       </Flex>
       <Table
         columns={cols}
@@ -801,8 +817,11 @@ function RunsTab() {
                       size="small"
                       min={1}
                       max={50}
+                      precision={0}
                       value={queryCount}
-                      onChange={(v) => setQueryCount(v || 10)}
+                      onChange={(v) =>
+                        setQueryCount(v == null ? 10 : Math.round(v))
+                      }
                       style={{ width: 80 }}
                     />
                     <Text className="text-xs" type="secondary">
@@ -896,6 +915,17 @@ function RunsTab() {
                     setErrors(errs);
                     return;
                   }
+                  let genCount: number | null = null;
+                  if (evalMode === "no_set") {
+                    // Belt-and-braces integer/range check before submit — the
+                    // input already restricts typing, but a stale state must
+                    // not reach the API as a non-integer (422).
+                    genCount = Math.round(Number(queryCount));
+                    if (!(genCount >= 1 && genCount <= 50)) {
+                      message.warning(t("errorCode.160205"));
+                      return;
+                    }
+                  }
                   setCreating(true);
                   try {
                     if (evalMode === "no_set") {
@@ -904,7 +934,7 @@ function RunsTab() {
                         agent_version_no: sAVer,
                         judge_model_id: sM,
                         evaluator_ids: sE,
-                        query_count: queryCount,
+                        query_count: genCount,
                       };
                       await submitEvaluation(b);
                     } else {
@@ -2510,7 +2540,7 @@ function SetsTab() {
       setNewTurn(null);
       loadSetCasesPage(detailSet.evaluation_set_id, setCasePage);
     } catch {
-      message.error("Network error");
+      message.error(t("agentEvaluation.uploadErrorNetwork"));
     }
   };
   const saveEditCase = async () => {
@@ -2544,7 +2574,7 @@ function SetsTab() {
       setEditingCase(null);
       loadSetCasesPage(detailSet.evaluation_set_id, setCasePage);
     } catch {
-      message.error("Network error");
+      message.error(t("agentEvaluation.uploadErrorNetwork"));
     }
   };
   const startEdit = (r: any) => {
@@ -2835,7 +2865,7 @@ function SetsTab() {
                   }
                   loadSetCasesPage(detailSet.evaluation_set_id, setCasePage);
                 } catch {
-                  message.error("Network error");
+                  message.error(t("agentEvaluation.uploadErrorNetwork"));
                 }
               }}
             >
@@ -3364,7 +3394,7 @@ function SetsTab() {
                     setSelKeys([]);
                     loadSetCasesPage(detailSet.evaluation_set_id, setCasePage);
                   } catch {
-                    message.error("Network error");
+                    message.error(t("agentEvaluation.uploadErrorNetwork"));
                   } finally {
                     setBatchDeleting(false);
                   }

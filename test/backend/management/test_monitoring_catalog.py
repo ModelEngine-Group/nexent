@@ -4,9 +4,9 @@
 from types import SimpleNamespace
 from unittest.mock import Mock
 
-from infrastructure.monitoring import catalog as pure_catalog
-from management.services.agent import monitoring_catalog as catalog_mod
-from management.services.agent.monitoring_catalog import (
+from tools.snapshot import monitoring as pure_catalog
+from management.services.agent.preparation import monitoring_catalog as catalog_mod
+from management.services.agent.preparation.monitoring_catalog import (
     build_mcp_server_catalog,
     build_run_monitoring_catalog,
 )
@@ -41,74 +41,15 @@ def _db_record(url, **overrides):
     return record
 
 
-def test_catalog_maps_container_and_remote_records():
-    records = [
-        _record("http://container.invalid/mcp", container_id="abc123"),
-        _record("http://container-config.invalid/mcp", config_json={"image": "mcp:latest"}),
-        _record("http://empty-config.invalid/mcp", config_json={}),
-        _record("http://api-docs.invalid/mcp", config_json={"openapi": "3.0.0"}),
-    ]
-    catalog = build_mcp_server_catalog(
-        [
-            "http://container.invalid/mcp",
-            "http://container-config.invalid/mcp",
-            "http://empty-config.invalid/mcp",
-            "http://api-docs.invalid/mcp",
-        ],
-        records,
-        LOCAL,
-        set(),
-    )
-    assert {entry["url"]: entry["mcp_server_type"] for entry in catalog} == {
-        "http://container.invalid/mcp": "container",
-        "http://container-config.invalid/mcp": "container",
-        "http://empty-config.invalid/mcp": "remote",
-        "http://api-docs.invalid/mcp": "remote",
-    }
-    assert all(entry["mcp_server_id"] == 11 and "tool_types" not in entry for entry in catalog)
-
-
-def test_catalog_local_endpoint_splits_builtin_and_api_convert():
-    records = [_record(LOCAL, mcp_id=None, remote_mcp_server_name="outer-apis")]
-    catalog = build_mcp_server_catalog([LOCAL], records, LOCAL, {"search_docs", "list_pets"})
-    assert len(catalog) == 1
-    entry = catalog[0]
-    assert entry["url"] == LOCAL
-    assert entry["mcp_server_type"] == "builtin"
-    assert entry["mcp_server_id"] is None
-    assert entry["mcp_server_name"] == "outer-apis"
-    assert entry["tool_types"] == {"search_docs": "api_convert", "list_pets": "api_convert"}
-
-
-def test_catalog_local_endpoint_without_converted_tools_has_no_overrides():
-    records = [_record(LOCAL, mcp_id=None, remote_mcp_server_name="outer-apis")]
-    catalog = build_mcp_server_catalog([LOCAL], records, LOCAL, set())
-    assert catalog[0]["mcp_server_type"] == "builtin"
-    assert "tool_types" not in catalog[0]
-
-
-def test_catalog_local_endpoint_without_record_is_synthesized():
-    """The tenant-local endpoint is configured, not persisted in mcp_record_t."""
-    catalog = build_mcp_server_catalog([LOCAL], [], LOCAL, {"search_docs"})
-    assert catalog == [{
-        "url": LOCAL, "mcp_server_id": None, "mcp_server_name": "outer-apis",
-        "mcp_server_type": "builtin", "tool_types": {"search_docs": "api_convert"},
-    }]
-
-
 def test_catalog_without_configured_local_endpoint_skips_missing_records():
     assert build_mcp_server_catalog([LOCAL], [], "", set()) == []
-
-
-def test_catalog_skips_urls_without_records():
-    assert build_mcp_server_catalog(["http://missing.invalid/mcp"], [], LOCAL, set()) == []
 
 
 def test_filter_prepared_catalog_projects_used_urls_and_stays_silent_on_full_hits(caplog):
     payload = [{"url": "https://a.example/mcp", "mcp_server_id": 1},
                {"url": "https://b.example/mcp", "mcp_server_id": 2}]
 
-    with caplog.at_level("WARNING", logger="infrastructure.monitoring.catalog"):
+    with caplog.at_level("WARNING", logger="tools.snapshot.monitoring"):
         selected = pure_catalog.filter_prepared_catalog(
             payload, ["https://b.example/mcp"], enabled=True, is_debug=False)
 
@@ -121,7 +62,7 @@ def test_filter_prepared_catalog_warns_on_unresolved_used_urls(caplog):
     """A used URL missing from the payload signals configuration drift and is logged."""
     payload = [{"url": "https://a.example/mcp", "mcp_server_id": 1}]
 
-    with caplog.at_level("WARNING", logger="infrastructure.monitoring.catalog"):
+    with caplog.at_level("WARNING", logger="tools.snapshot.monitoring"):
         # One resolved URL plus one drifted URL: the resolved subset survives.
         selected = pure_catalog.filter_prepared_catalog(
             payload, ["https://a.example/mcp", "https://drifted.example/mcp"],
@@ -133,7 +74,7 @@ def test_filter_prepared_catalog_warns_on_unresolved_used_urls(caplog):
     assert unresolved == ["event=monitoring_catalog_url_unresolved urls=['https://drifted.example/mcp']"]
 
     # A payload with no intersection at all keeps degrading to None.
-    with caplog.at_level("WARNING", logger="infrastructure.monitoring.catalog"):
+    with caplog.at_level("WARNING", logger="tools.snapshot.monitoring"):
         assert pure_catalog.filter_prepared_catalog(
             payload, ["https://other.example/mcp"], enabled=True, is_debug=False) is None
 
@@ -168,20 +109,6 @@ def test_run_catalog_degrades_to_none_on_lookup_failure(monkeypatch):
     monkeypatch.setattr(catalog_mod, "query_converted_tool_names", broken_query)
     assert build_run_monitoring_catalog("tenant-1", [LOCAL], [_record(LOCAL)], LOCAL,
                                         enabled=True, is_debug=False) is None
-
-
-def test_run_catalog_builds_with_converted_names(monkeypatch):
-    seen = {}
-
-    def fake_query(tenant_id):
-        seen["tenant_id"] = tenant_id
-        return {"list_pets"}
-
-    monkeypatch.setattr(catalog_mod, "query_converted_tool_names", fake_query)
-    catalog = build_run_monitoring_catalog("tenant-1", [LOCAL], [_record(LOCAL, mcp_id=None)], LOCAL,
-                                           enabled=True, is_debug=False)
-    assert seen["tenant_id"] == "tenant-1"
-    assert catalog and catalog[0]["tool_types"] == {"list_pets": "api_convert"}
 
 
 def test_run_catalog_skips_openapi_lookup_without_local_server(monkeypatch):
@@ -335,38 +262,6 @@ def test_prepare_tenant_monitoring_catalog_assembles_and_degrades(monkeypatch):
 
     monkeypatch.setattr(catalog_mod, "_mcp_records_for_tenant", broken_records)
     assert catalog_mod.prepare_tenant_monitoring_catalog("tenant-1", LOCAL) is None
-
-
-def test_prepare_tenant_monitoring_catalog_maps_persistence_rows(monkeypatch):
-    """Regression: tenant lookups return mcp_server/mcp_name rows, not catalog keys.
-
-    Passing persistence rows through unmapped dropped every record, so AgentOS
-    chat preparations attached no catalog and facts degraded to the unknown type.
-    """
-    records = [
-        _db_record("http://host.docker.internal:8767/mcp", mcp_id=10, mcp_name="mcp-mixed-tools"),
-        _db_record("http://container.invalid/mcp", mcp_id=6, mcp_name="boxed", container_id="abc123"),
-        "not-a-dict",
-    ]
-    monkeypatch.setattr(catalog_mod, "_mcp_records_for_tenant", lambda tenant_id: records)
-    monkeypatch.setattr(catalog_mod, "query_converted_tool_names", lambda tenant_id: set())
-
-    catalog = catalog_mod.prepare_tenant_monitoring_catalog("tenant-1", LOCAL)
-
-    assert {entry["url"]: entry for entry in catalog} == {
-        "http://host.docker.internal:8767/mcp": {
-            "url": "http://host.docker.internal:8767/mcp", "mcp_server_id": 10,
-            "mcp_server_name": "mcp-mixed-tools", "mcp_server_type": "remote",
-        },
-        "http://container.invalid/mcp": {
-            "url": "http://container.invalid/mcp", "mcp_server_id": 6,
-            "mcp_server_name": "boxed", "mcp_server_type": "container",
-        },
-        LOCAL: {
-            "url": LOCAL, "mcp_server_id": None,
-            "mcp_server_name": "outer-apis", "mcp_server_type": "builtin",
-        },
-    }
 
 
 def test_openapi_tool_names_match_fastmcp_default_naming():

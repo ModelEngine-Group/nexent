@@ -245,8 +245,8 @@ def search_aidp_chunks_impl(
     model-facing response shaping, while this endpoint needs raw chunk hits
     for the current file only. The wire payload is built with the same SDK
     retrieval policy used by agents, then constrained with an exact
-    ``metadata_condition.original_file_name = <name>`` filter. Only vector and
-    full-text channels consume that filter, so graph retrieval is excluded.
+    ``metadata_condition.original_file_name = <name>`` filter. This file-scoped preview
+    uses vector and full-text retrieval.
     """
     normalized_file_name = file_name.strip()
     normalized_query = query.strip()
@@ -297,13 +297,8 @@ def search_aidp_chunks_impl(
                 "chunk_text": hit["text"],
                 "chunk_type": hit["chunk_type"].upper(),
                 "file_name": hit["title"],
-                "file_url": hit["file_url"],
                 "page_ids": hit["pages"],
-                "metadata": {
-                    key: value
-                    for key, value in hit["metadata"].items()
-                    if not key.startswith("_")
-                },
+                "metadata": hit["metadata"],
                 "score": hit["score"],
             }
         )

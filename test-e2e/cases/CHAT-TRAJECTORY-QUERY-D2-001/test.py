@@ -6,8 +6,9 @@ import os
 from datetime import timedelta
 
 import pytest
-from infrastructure.trace.trajectory_store import parse_time
 from ops.services.trajectory.primitives import QueryError
+
+from nexent.monitor.trajectory.store import parse_time
 
 pytestmark = [
     pytest.mark.case_id("CHAT-TRAJECTORY-QUERY-D2-001"),
@@ -90,6 +91,26 @@ def test_trj_query_complete_subtree_and_static_node_paging(harness):
         ).status_code
         == 422
     )
+
+
+def test_trj_query_multiple_statuses_and_models(harness):
+    path = "/trajectory/records"
+    harness.add_run(agent="8", model="model,b", status="failed")
+    harness.add_conversation("124")
+    harness.add_run("124", model="model-c")
+    harness.add_conversation("125")
+    harness.add_run("125", model="other")
+    filters = {"view": "conversation", "status": ["error", "success"], "model": ["model-a", "model-c", "model-a"]}
+    pages = [data(get(harness, path, **filters, page_size=1, page=page)) for page in (1, 2)]
+    assert all(page["total"] == 2 and len(page["items"]) == 1 for page in pages)
+    rows = {page["items"][0]["conversation_id"]: page["items"][0] for page in pages}
+    assert set(rows) == {"123", "124"}
+    assert rows["123"]["status"] == "error" and rows["123"]["matching_execution_count"] == 1
+    assert rows["123"]["round_count"] == 2
+    assert data(get(harness, path, **filters, agent_id="8"))["total"] == 0
+    assert data(get(harness, path, model=["model,b", "absent"], status=["error", "cancelled"]))["total"] == 1
+    assert get(harness, path, status=["bad", "success"]).status_code == 422
+    assert get(harness, path, status=["expired", "error"]).status_code == 422
 
 
 def test_trj_query_whole_result_metrics_filters_and_fresh_pages(harness):
@@ -231,8 +252,9 @@ def test_trj_query_whole_result_metrics_filters_and_fresh_pages(harness):
 def test_trj_query_keyless_references_remain_scoped_and_can_be_refreshed(harness, writer_locked):
     from contextlib import nullcontext
 
-    from infrastructure.trace.trajectory_store import CaptureIdentity
     from ops.services.trajectory.primitives import ReferenceStore
+
+    from nexent.monitor.trajectory.store import CaptureIdentity
 
     owner = CaptureIdentity("t1", "u1", "123", "7")
     guard = harness.store._session(owner) if writer_locked else nullcontext()
@@ -262,10 +284,10 @@ def test_trj_query_keyless_references_remain_scoped_and_can_be_refreshed(harness
 
 def test_trj_query_shared_references_survive_service_switch(harness, monkeypatch):
     import fakeredis
-    from ops.api import trajectory as api
+    from ops.api.trajectory import routes as api
     from ops.services.trajectory.primitives import ReferenceStore
     from ops.services.trajectory.redis_cache import RedisByteCache
-    from ops.services.trajectory.service import TrajectoryService
+    from ops.services.trajectory.inspection import TrajectoryService
 
     server = fakeredis.FakeServer()
     clients = [fakeredis.FakeRedis(server=server) for _ in range(2)]
@@ -412,7 +434,7 @@ def test_trj_query_conversation_and_message_snapshot_bounds(harness, monkeypatch
 
 
 def test_trj_query_cleanup_fixed_cutoff_revocation_and_expiry(harness, caplog):
-    caplog.set_level("INFO", logger="infrastructure.trace.trajectory_audit")
+    caplog.set_level("INFO", logger="nexent.monitor.trajectory.audit")
     harness.run = harness.add_run(age_days=10)
     view = snapshot(harness)
     body = next(n for n in view["nodes"] if n["kind"] == "tool")["output"]["content_id"]
@@ -782,7 +804,7 @@ def test_trj_query_content_chunk_rechecks_state_after_physical_read(
     monkeypatch,
     transition,
 ):
-    from ops.services.trajectory import service as service_module
+    from ops.services.trajectory import inspection as service_module
 
     secret = "私有正文😀" * 4096
     harness.run = harness.add_run(body=secret, age_days=10)
@@ -1091,7 +1113,7 @@ def test_trj_query_managed_lane_capacity_rejection(harness):
 
 def test_trj_query_unauthorized_identity_is_401_and_private(harness, monkeypatch):
     from contracts.errors.exceptions import UnauthorizedError
-    from ops.api import trajectory as api
+    from ops.api.trajectory import routes as api
 
     def denied(_):
         raise UnauthorizedError("Internal credential reason must remain private")
@@ -1108,7 +1130,7 @@ def test_trj_query_unauthorized_identity_is_401_and_private(harness, monkeypatch
     ((), False), (("SU", "OPS"), False),
 ])
 def test_trj_query_effective_operations_roles(harness, monkeypatch, roles, allowed):
-    from ops.api import trajectory as api
+    from ops.api.trajectory import routes as api
 
     actor = "su" if roles == ("SU",) else "admin"
     monkeypatch.setattr(api, "get_current_user_context", lambda _: (actor, "t1", roles))
@@ -1445,7 +1467,8 @@ def test_trj_query_pg_paginates_before_enriching_matches(harness, monkeypatch, v
     }
     search = {
         "view": view,
-        "model": "fixture-model",
+        "model": ["fixture-model", "model,b"],
+        "status": ["error", "cancelled"],
         "sort_by": "total_tokens",
         "sort_order": "asc",
         "page_size": 1,
@@ -1471,7 +1494,8 @@ def test_trj_query_pg_paginates_before_enriching_matches(harness, monkeypatch, v
     assert item["root_agent_name"] == "Page Agent" and item["root_agent_version_no"] == 1
     assert item["usage"] == {"total": 0} and "_runs" not in item
     tenants, filters = catalog.list_records.call_args.args
-    assert tenants == ["t1", "t2"] and filters["model"] == "fixture-model"
+    assert tenants == ["t1", "t2"] and filters["model"] == search["model"]
+    assert filters["status"] == search["status"]
     assert catalog.list_records.call_args.kwargs == {
         "view": view, "limit": 1, "offset": 1, "sort_by": "total_tokens", "sort_order": "asc",
     }
@@ -1503,7 +1527,7 @@ def test_trj_query_tenant_cleanup_schedule_persists_and_rejects_other_scopes(har
     monkeypatch.setattr(settings.config, "TRAJECTORY_CLEANUP_ENABLED", True)
     monkeypatch.setattr(settings.config, "TRAJECTORY_RETENTION_DAYS", 30)
     # Settings must remain available even when the trajectory file mount is unavailable.
-    from ops.api import trajectory as api
+    from ops.api.trajectory import routes as api
     monkeypatch.setattr(api, "get_service", lambda: (_ for _ in ()).throw(OSError("unmounted")))
     path = "/trajectory/cleanup/schedule"
     assert data(get(harness, path)) == {

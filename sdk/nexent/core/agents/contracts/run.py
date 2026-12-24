@@ -21,12 +21,16 @@ class AgentHistory(BaseModel):
 
 class AgentRunInfo(BaseModel):
     _parallel_workspace_parent: AgentRunInfo | None = PrivateAttr(default=None)
-    _jiuwen_session_container_group: Any = PrivateAttr(default=None)
+    _parallel_workspace_containers: dict[str, Any] = PrivateAttr(default_factory=dict)
+    _sandbox_commands: Any = PrivateAttr(default=None)
+    _sandbox_run_session: Any = PrivateAttr(default=None)
     _retain_workspace: bool = PrivateAttr(default=False)
 
     run_timing: RunTiming | None = Field(default=None, exclude=True, repr=False)
     run_role: RunRole = Field(default="root", exclude=True,
         description="Internal caller-owned run identity; children cannot initiate user clarification")
+    require_remote_isolation: bool = Field(default=False, strict=True, exclude=True,
+        description="Trusted Runtime policy requiring verifiable isolation for remote MCP and delegation")
     parallel_child_mode: Optional[Literal["read_only", "sandbox"]] = Field(default=None, exclude=True,
         description="Internal resource mode for a child in a native parallel tool batch")
     preparation_trace: List[Dict[str, Any]] = Field(
@@ -37,6 +41,8 @@ class AgentRunInfo(BaseModel):
         description="Jiuwen child/A2A queue-plus-execution deadline in seconds, capped by the parent deadline")
     tool_call_timeout_seconds: float = Field(default=300.0, gt=0, allow_inf_nan=False,
         description="Jiuwen outer tool.invoke deadline in seconds, independent of collaboration/A2A/MCP limits")
+    local_tool_context: Optional[Any] = Field(default=None, exclude=True, repr=False,
+        description="Host-owned local tool state and trusted result lifecycle")
     model_service: Optional[Any] = Field(default=None, exclude=True, repr=False)
     turn_metrics: Optional[Any] = Field(default=None, exclude=True, repr=False)
     model_deadline: Optional[float] = Field(default=None, exclude=True)
@@ -124,8 +130,8 @@ class AgentRunInfo(BaseModel):
     )
     enable_planning: bool = Field(description="Whether to enable the planning phase before execution", default=False)
     redis_client: Optional[Any] = Field(
-        description="Redis client for plan persistence. "
-        "If provided, plan_repo will use Redis as primary storage with local fallback.",
+        description="Legacy injected Redis client. "
+        "Product plan persistence is owned by the backend local tool context.",
         default=None,
     )
     sandbox_config: Optional[Any] = Field(

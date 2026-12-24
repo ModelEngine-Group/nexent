@@ -1,22 +1,35 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Validate Runtime's local chat and automation model adapters."""
 
+import json
 from datetime import datetime, timezone
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
 
-from contracts.agentos import AgentRunLookup, AgentRunReference, ChatOptions
-from contracts.automation import AutomationIntentContext, AutomationPromptContext
-from infrastructure.agentos_identity import ServicePrincipal
-from runtime.agentos import automation_context, automation_models
+from agentos.protocol import AgentRunLookup, AgentRunReference, ChatOptions
+from contracts.agent.automation import AutomationIntentContext, AutomationPromptContext
+from agentos.identity import ServicePrincipal
+from nexent.storage.models import OperationContext
+from runtime.agentos.automation import context as automation_context, models as automation_models
 from runtime.model import chat
-from runtime.model.service import ModelAccessError, ModelService
+from runtime.model.inference import ModelAccessError, ModelService
 
 
 def record(model_id, *, tenant="tenant", delete_flag="N", model_type="llm"):
     return {"model_id": model_id, "tenant_id": tenant, "delete_flag": delete_flag, "model_type": model_type}
+
+
+@pytest.fixture(autouse=True)
+def _automation_configuration(monkeypatch):
+    snapshot = SimpleNamespace(
+        get=lambda key: {"AGENT_AUTOMATION_MIN_INTERVAL_SECONDS": 5}[key]
+    )
+    monkeypatch.setattr(
+        "tools.automation.intent.get_config_snapshot",
+        lambda: snapshot,
+    )
 
 
 @pytest.mark.asyncio
@@ -31,7 +44,9 @@ async def test_local_model_chat_invokes_runtime_adapter_in_actor_scope(mocker):
     )
 
     assert await chat.invoke_chat_prompt(**options, model_service=service) == "answer"
-    load.assert_called_once_with(7, "tenant")
+    load.assert_called_once()
+    assert load.call_args.args == (7, ServicePrincipal("actor", "tenant"))
+    assert isinstance(load.call_args.kwargs["context"], OperationContext)
     assert adapter.call_args.kwargs == {"stream": False, "temperature": 0.2, "top_p": 0.9}
     assert invoke.await_args.args[0].messages == [
         {"role": "system", "content": "system"}, {"role": "user", "content": "question"},
@@ -68,6 +83,58 @@ async def test_automation_intent_uses_actor_and_keeps_rule_fallback(mocker):
     payload = invoke.await_args.kwargs
     assert (payload["model_id"], payload["user_id"], payload["tenant_id"]) == (8, "actor", "tenant")
     assert payload["options"].max_output_tokens == 700
+
+
+@pytest.mark.asyncio
+async def test_automation_intent_reads_changed_min_interval(mocker):
+    values = {"AGENT_AUTOMATION_MIN_INTERVAL_SECONDS": 5}
+    snapshot = SimpleNamespace(get=lambda key: values[key])
+    mocker.patch(
+        "tools.automation.intent.get_config_snapshot",
+        lambda: snapshot,
+    )
+    context = AutomationIntentContext(
+        tenant_id="tenant",
+        user_id="actor",
+        model_id=8,
+        timezone="Asia/Shanghai",
+        message="每五分钟检查服务状态",
+        force_llm=True,
+        reference_time=datetime(2026, 12, 3, tzinfo=timezone.utc),
+    )
+    mocker.patch.object(automation_models, "_resolve_model", return_value=8)
+    response = json.dumps(
+        {
+            "is_automation_intent": True,
+            "confidence": 0.98,
+            "title": "检查服务",
+            "instruction": "检查服务状态",
+            "schedule": {
+                "rule_type": "INTERVAL",
+                "timezone": "Asia/Shanghai",
+                "cron_expr": None,
+                "interval_seconds": 300,
+                "start_at": None,
+                "end_at": None,
+                "max_fire_count": None,
+            },
+            "schedule_error": None,
+        },
+        ensure_ascii=False,
+    )
+    mocker.patch.object(
+        automation_models,
+        "invoke_chat_prompt",
+        return_value=response,
+    )
+
+    first = await automation_models.analyze_intent(context)
+    assert first["schedule_trigger"].interval_seconds == 300
+
+    values["AGENT_AUTOMATION_MIN_INTERVAL_SECONDS"] = 600
+    second = await automation_models.analyze_intent(context)
+    assert second["schedule_trigger"] is None
+    assert "600" in second["schedule_error"]
 
 
 @pytest.mark.asyncio

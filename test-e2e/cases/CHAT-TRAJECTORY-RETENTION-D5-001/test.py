@@ -27,10 +27,10 @@ from sqlalchemy import text
 
 # isort: split
 from contracts.constants import environment as product_config
-from gateway.identity.downstream import IDENTITY_HEADER, sign_identity
-from gateway.identity.middleware import GatewayIdentityMiddleware
-from management.db.configuration.models import TenantConfig
-from management.db.conversation.models import (
+from permission.identity.downstream import IDENTITY_HEADER, sign_identity
+from permission.identity.middleware import GatewayIdentityMiddleware
+from infrastructure.rdb.tenant_config_record import TenantConfig
+from infrastructure.rdb.conversation_source import (
     ConversationSourceImage,
     ConversationSourceSearch,
 )
@@ -51,7 +51,7 @@ from infrastructure.rdb.trajectory.models import (
     TrajectoryExecution,
     TrajectoryStatistics,
 )
-from infrastructure.trace.trajectory_store import (
+from nexent.monitor.trajectory.store import (
     CaptureIdentity,
     TrajectoryConflict,
     TrajectoryFileStore,
@@ -667,7 +667,7 @@ def test_pg_restart_preserves_archives_until_enabled_midnight(files, retention_d
 def test_pg_delete_http_rolls_back_on_failure_and_preserves_archives_after_commit(
     files, retention_database, monkeypatch, batch
 ):
-    from management.api.conversation import conversation_management
+    from management.api.conversation import management as conversation_management
     from management.services.automation.service import agent_automation_facade
 
     monkeypatch.setattr(agent_automation_facade, "on_conversation_deleted", AsyncMock())

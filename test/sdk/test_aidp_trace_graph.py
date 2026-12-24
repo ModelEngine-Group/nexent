@@ -6,8 +6,8 @@ from unittest.mock import Mock
 
 import httpx
 import pytest
-from nexent.core.ext_components.aidp.retrieval_client import post_fusion_search
-from nexent.core.ext_components.aidp.trace_graph import compact_trace_graph
+from nexent.core.ext_components.aidp.retrieval_client import AidpRetrievalError, post_fusion_search
+from nexent.core.ext_components.aidp.trace_graph import compact_trace_graph, emit_trace_graph
 from nexent.core.utils.tools_common_message import build_knowledge_search_response
 
 
@@ -119,12 +119,16 @@ def test_only_exact_builtin_relations_get_definitions():
         {
             "edges": [
                 {"source": "entity:a", "target": "entity:b", "relation": key}
-                for key in names + ["chunk_hop", "对比"]
+                for key in names + ["chunk_hop", "is_a", "is-a", "对比"]
             ]
         }
     )
     assert set(trace["relation_definitions"]) == set(names)
     assert all(text.isascii() for text in trace["relation_definitions"].values())
+    assert "target document explicitly cites the source" in trace["relation_definitions"]["cite"]
+    assert "standard term" in trace["relation_definitions"]["CHUNK_HOP"]
+    assert "possible citation" in trace["relation_definitions"]["implicit_cite"]
+    assert [edge[1] for edge in trace["edges"][-3:]] == ["is_a", "is-a", "对比"]
     assert trace["edges"][-1] == ["E1", "对比", "E2", None]
 
 
@@ -140,3 +144,31 @@ def test_unrequested_trace_is_ignored():
         client, url, "fixture", {"search_method": "vector_search"}
     )
     assert response.trace_graph is None
+
+
+def test_metadata_failure_preserves_provider_error_without_unfiltered_retry():
+    reason = "field 'area' is not registered on KDS 'B'"
+    client = Mock()
+    client.post.return_value = httpx.Response(
+        400, json={"error": {"code": 1002, "message": reason}},
+        request=httpx.Request("POST", "https://aidp.invalid"),
+    )
+    payload = {"metadata_condition": {"conditions": [{"name": "area"}]}}
+    with pytest.raises(AidpRetrievalError) as caught:
+        post_fusion_search(client, "https://aidp.invalid", "private-key", payload)
+    assert "1002" in str(caught.value) and reason in str(caught.value)
+    assert client.post.call_count == 1 and client.post.call_args.kwargs["json"] == payload
+
+
+def test_observer_keeps_graph_and_only_actual_citation_keys():
+    from nexent.core.utils.observer import ProcessType
+
+    observer = Mock()
+    emit_trace_graph(observer, None, [], "query")
+    observer.add_message.assert_not_called()
+    graph = {"nodes": {"n1": "UPS", "n2": "Power"}, "edges": [["n1", "alias_of", "n2"]]}
+    emit_trace_graph(observer, graph, [{"index": "j1"}, {}, {"index": "j3"}], "query")
+    observer.add_message.assert_called_once()
+    _, kind, content = observer.add_message.call_args.args
+    assert kind == ProcessType.AIDP_TRACE_GRAPH
+    assert json.loads(content) == {"trace_graph": graph, "query": "query", "citation_keys": ["j1", "j3"]}

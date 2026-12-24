@@ -9,7 +9,7 @@ from unittest.mock import MagicMock
 import pytest
 
 from infrastructure.redis import nl2agent_retrieval_progress as progress
-from services.nl2agent_state_service import ResourceScope
+from infrastructure.redis.nl2agent_state import ResourceScope
 
 
 @pytest.fixture

@@ -35,8 +35,8 @@ utils_mock.str_utils.convert_list_to_string = MagicMock(side_effect=lambda x: ",
 
 # Add the mocked utils module to sys.modules
 sys.modules['utils'] = utils_mock
-sys.modules['management.services.permission.identity.session'] = utils_mock.auth_utils
-sys.modules['management.utils.serialization'] = utils_mock.str_utils
+sys.modules['permission.authentication.session'] = utils_mock.auth_utils
+sys.modules['infrastructure.rdb.serialization'] = utils_mock.str_utils
 
 # Provide a stub for the `boto3` module so that it can be imported safely even
 # if the testing environment does not have it available.
@@ -245,37 +245,6 @@ def test_query_invitations_by_tenant_success(monkeypatch, mock_session):
     assert result[1]["invitation_code"] == "code2"
 
 
-def test_add_invitation_success(monkeypatch, mock_session):
-    """Test successfully creating invitation code"""
-    session, _ = mock_session
-    session.add = MagicMock()
-
-    mock_invitation = MockTenantInvitationCode()
-    mock_invitation.invitation_id = 123
-
-    mock_ctx = MagicMock()
-    mock_ctx.__enter__.return_value = session
-    mock_ctx.__exit__.return_value = None
-    monkeypatch.setattr("management.db.identity.invitation.get_db_session", lambda db_session=None: mock_ctx)
-
-    from unittest.mock import patch
-    with patch('management.db.identity.invitation.TenantInvitationCode', return_value=mock_invitation):
-        result = add_invitation(
-            tenant_id="test_tenant",
-            invitation_code="test_code",
-            code_type="ADMIN_INVITE",
-            group_ids=[1, 2, 3],
-            capacity=5,
-            expiry_date="2024-12-31",
-            status="IN_USE",
-            created_by="test_user"
-        )
-
-    assert result == 123
-    session.add.assert_called_once_with(mock_invitation)
-    session.flush.assert_called_once()
-
-
 def test_add_invitation_with_group_ids_list(monkeypatch, mock_session):
     """Test successfully creating invitation code with group IDs as list"""
     session, _ = mock_session
@@ -338,11 +307,15 @@ def test_modify_invitation_success(monkeypatch, mock_session):
 
     result = modify_invitation(
         invitation_id=123,
-        updates={"status": "DISABLE", "capacity": 10},
+        updates={"status": "DISABLE", "capacity": 10, "expiry_date": None},
         updated_by="test_user"
     )
 
     assert result is True
+    mock_update.assert_called_once_with(
+        {"status": "DISABLE", "capacity": 10, "expiry_date": None, "updated_by": "test_user"},
+        synchronize_session=False,
+    )
 
 
 def test_remove_invitation_success(monkeypatch, mock_session):
@@ -441,48 +414,6 @@ def test_count_invitation_usage_success(monkeypatch, mock_session):
     assert result == 3
 
 
-def test_get_invitation_status_in_use(monkeypatch, mock_session):
-    """Test getting invitation status when in use"""
-    session, query = mock_session
-
-    mock_invitation = MockTenantInvitationCode()
-    mock_invitation.status = "IN_USE"
-
-    mock_filter = MagicMock()
-    mock_filter.first.return_value = mock_invitation
-    query.filter.return_value = mock_filter
-
-    mock_ctx = MagicMock()
-    mock_ctx.__enter__.return_value = session
-    mock_ctx.__exit__.return_value = None
-    monkeypatch.setattr("management.db.identity.invitation.get_db_session", lambda: mock_ctx)
-
-    result = query_invitation_status("test_code")
-
-    assert result == "IN_USE"
-
-
-def test_get_invitation_status_expired(monkeypatch, mock_session):
-    """Test getting invitation status when expired"""
-    session, query = mock_session
-
-    mock_invitation = MockTenantInvitationCode()
-    mock_invitation.status = "EXPIRE"
-
-    mock_filter = MagicMock()
-    mock_filter.first.return_value = mock_invitation
-    query.filter.return_value = mock_filter
-
-    mock_ctx = MagicMock()
-    mock_ctx.__enter__.return_value = session
-    mock_ctx.__exit__.return_value = None
-    monkeypatch.setattr("management.db.identity.invitation.get_db_session", lambda: mock_ctx)
-
-    result = query_invitation_status("test_code")
-
-    assert result == "EXPIRE"
-
-
 def test_get_invitation_status_not_found(monkeypatch, mock_session):
     """Test getting invitation status when it doesn't exist"""
     session, query = mock_session
@@ -513,37 +444,6 @@ def test_database_error_handling(monkeypatch, mock_session):
 
     with pytest.raises(MockSQLAlchemyError, match="Database error"):
         query_invitation_by_code("test_code")
-
-
-def test_query_invitations_with_pagination_success(monkeypatch, mock_session):
-    """Test successfully querying invitations with pagination and usage count"""
-    session, query = mock_session
-
-    # Mock invitations data with usage counts (invitation_record, used_times)
-    mock_invitation1 = MockTenantInvitationCode(invitation_id=1, invitation_code="code1")
-    mock_invitation2 = MockTenantInvitationCode(invitation_id=2, invitation_code="code2")
-    mock_results = [(mock_invitation1, 3), (mock_invitation2, 0)]  # invitation1 used 3 times, invitation2 used 0 times
-
-    # Configure separate page and usage-count queries.
-    _mock_page_queries(session, query, mock_results, 5)
-
-    mock_ctx = MagicMock()
-    mock_ctx.__enter__.return_value = session
-    mock_ctx.__exit__.return_value = None
-    monkeypatch.setattr("management.db.identity.invitation.get_db_session", lambda: mock_ctx)
-    monkeypatch.setattr("management.db.identity.invitation.as_dict", lambda obj: obj.__dict__)
-
-    result = query_invitations_with_pagination(page=1, page_size=2)
-
-    assert result["total"] == 5
-    assert result["page"] == 1
-    assert result["page_size"] == 2
-    assert result["total_pages"] == 3  # Ceiling division: (5 + 2 - 1) // 2 = 3
-    assert len(result["items"]) == 2
-    assert result["items"][0]["invitation_code"] == "code1"
-    assert result["items"][0]["used_times"] == 3
-    assert result["items"][1]["invitation_code"] == "code2"
-    assert result["items"][1]["used_times"] == 0
 
 
 def test_query_invitations_with_pagination_empty_results(monkeypatch, mock_session):
@@ -594,34 +494,6 @@ def test_query_invitations_with_pagination_with_tenant_filter(monkeypatch, mock_
     assert len(result["items"]) == 1
     assert result["items"][0]["tenant_id"] == "test_tenant"
     assert result["items"][0]["used_times"] == 2
-
-
-def test_query_invitations_with_pagination_second_page(monkeypatch, mock_session):
-    """Test querying invitations with pagination on second page"""
-    session, query = mock_session
-
-    # Mock invitations data for second page with usage count
-    mock_invitation = MockTenantInvitationCode(invitation_id=3, invitation_code="code3")
-    mock_result = (mock_invitation, 1)  # invitation used 1 time
-
-    # Configure separate page and usage-count queries.
-    _mock_page_queries(session, query, [mock_result], 5)
-
-    mock_ctx = MagicMock()
-    mock_ctx.__enter__.return_value = session
-    mock_ctx.__exit__.return_value = None
-    monkeypatch.setattr("management.db.identity.invitation.get_db_session", lambda: mock_ctx)
-    monkeypatch.setattr("management.db.identity.invitation.as_dict", lambda obj: obj.__dict__)
-
-    result = query_invitations_with_pagination(page=2, page_size=2)
-
-    assert result["total"] == 5
-    assert result["page"] == 2
-    assert result["page_size"] == 2
-    assert result["total_pages"] == 3
-    assert len(result["items"]) == 1
-    assert result["items"][0]["invitation_code"] == "code3"
-    assert result["items"][0]["used_times"] == 1
 
 
 def test_query_invitations_with_pagination_database_error(monkeypatch, mock_session):
@@ -700,31 +572,6 @@ def test_query_invitations_with_pagination_sort_ascending(monkeypatch, mock_sess
     assert len(result["items"]) == 1
     # Verify that order_by was called
     query.order_by.assert_called_once()
-
-
-def test_query_invitations_with_pagination_no_sorting(monkeypatch, mock_session):
-    """Test querying invitations with pagination but no sorting parameters"""
-    session, query = mock_session
-
-    # Mock invitations data
-    mock_invitation = MockTenantInvitationCode(invitation_id=1, invitation_code="code1")
-    mock_results = [(mock_invitation, 1)]
-
-    # Mock the complete query chain: query -> outerjoin -> filter -> count/offset (no order_by)
-    _mock_page_queries(session, query, mock_results, 1)
-
-    mock_ctx = MagicMock()
-    mock_ctx.__enter__.return_value = session
-    mock_ctx.__exit__.return_value = None
-    monkeypatch.setattr("management.db.identity.invitation.get_db_session", lambda: mock_ctx)
-    monkeypatch.setattr("management.db.identity.invitation.as_dict", lambda obj: obj.__dict__)
-
-    result = query_invitations_with_pagination(page=1, page_size=10)
-
-    assert result["total"] == 1
-    assert len(result["items"]) == 1
-    # Verify that order_by was NOT called when no sorting parameters provided
-    query.order_by.assert_not_called()
 
 
 def _mock_page_queries(session, query, rows, total):

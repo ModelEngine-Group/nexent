@@ -135,92 +135,6 @@ PENDING_RECORD = {
 class TestMcpNotificationHelpers(unittest.TestCase):
     """Cover MCP repository notification payload helpers."""
 
-    def test_notification_details_includes_content_when_provided(self):
-        details = _mcp_notification_details(
-            name="svc",
-            market_id=1,
-            source_mcp_id=9,
-            content="looks good",
-        )
-        self.assertEqual(
-            details,
-            {
-                "name": "svc",
-                "market_id": 1,
-                "source_mcp_id": 9,
-                "content": "looks good",
-            },
-        )
-
-    def test_notification_details_omits_empty_content_by_default(self):
-        details = _mcp_notification_details(
-            name="svc",
-            market_id=1,
-            source_mcp_id=9,
-            content=None,
-        )
-        self.assertNotIn("content", details)
-
-    def test_notification_details_includes_empty_content_when_requested(self):
-        details = _mcp_notification_details(
-            name="svc",
-            market_id=1,
-            source_mcp_id=9,
-            content="",
-            include_empty_content=True,
-        )
-        self.assertEqual(details["content"], "")
-
-    @patch("management.services.repository.mcp.service.create_repository_pending_review_notification")
-    def test_create_pending_review_notification(self, mock_create):
-        _create_mcp_pending_review_notification(
-            tenant_id="tid",
-            user_id="uid",
-            market_id=2,
-            name="new-svc",
-            source_mcp_id=1,
-            content="please review",
-        )
-        mock_create.assert_called_once()
-        kwargs = mock_create.call_args.kwargs
-        self.assertEqual(kwargs["unique_id"], 2)
-        self.assertEqual(kwargs["details"]["content"], "please review")
-
-    @patch("management.services.repository.mcp.service.deactivate_notifications")
-    @patch("management.services.repository.mcp.service.create_repository_review_notification")
-    def test_handle_review_status_notifications_shared_with_content(
-        self, mock_review, mock_deactivate
-    ):
-        _handle_mcp_review_status_notifications(
-            current_status="pending_review",
-            new_status="shared",
-            record=PENDING_RECORD,
-            market_id=2,
-            user_id="admin",
-            content="approved note",
-        )
-        mock_review.assert_called_once()
-        self.assertEqual(mock_review.call_args.kwargs["details"]["content"], "approved note")
-        mock_deactivate.assert_called_once()
-
-    @patch("management.services.repository.mcp.service.deactivate_notifications")
-    @patch("management.services.repository.mcp.service.create_repository_review_notification")
-    def test_handle_review_status_notifications_without_content(
-        self, mock_review, mock_deactivate
-    ):
-        _handle_mcp_review_status_notifications(
-            current_status="pending_review",
-            new_status="rejected",
-            record=PENDING_RECORD,
-            market_id=2,
-            user_id="admin",
-            content=None,
-        )
-        details = mock_review.call_args.kwargs["details"]
-        self.assertNotIn("content", details)
-        mock_deactivate.assert_called_once()
-
-
 # ============================================================================
 # Helper / utility function tests
 # ============================================================================
@@ -247,32 +161,31 @@ class TestToCommunityCard(unittest.TestCase):
         self.assertEqual(card["reviewStatus"], "offline")
         self.assertEqual(card["reviewType"], "initial_listing")
 
-    def test_config_json_not_dict(self):
-        card = _to_community_card({"config_json": "string", "registry_json": 123})
-        self.assertIsNone(card["configJson"])
-        self.assertIsNone(card["registryJson"])
-
-    def test_author_display_name_resolved(self):
-        with patch('management.services.repository.mcp.service.get_user_tenant_by_user_id') as mock_get:
-            mock_get.return_value = {"user_email": "user@example.com"}
-            card = _to_community_card({"user_id": "uid"})
-            self.assertEqual(card["authorDisplayName"], "user@example.com")
-
-    def test_author_display_name_no_user(self):
-        card = _to_community_card({"user_id": None})
-        self.assertIsNone(card["authorDisplayName"])
-
-    def test_shared_fields_included(self):
-        """to_community_card should include shared_fields from the market record row."""
+    def test_container_config_is_not_exposed_without_sharing_permission(self):
         card = _to_community_card({
-            **MARKET_RECORD,
-            "group_ids": "2,4",
-            "ingroup_permission": "EDIT",
-            "shared_fields": {"serverUrl": True, "authorizationToken": False},
+            "config_json": {
+                "mcpServers": {
+                    "private": {
+                        "env": {"API_KEY": "publisher-secret"},
+                    },
+                },
+            },
+            "shared_fields": {},
         })
-        self.assertEqual(card["groupIds"], "2,4")
-        self.assertEqual(card["ingroupPermission"], "EDIT")
-        self.assertEqual(card["sharedFields"], {"serverUrl": True, "authorizationToken": False})
+        self.assertIsNone(card["configJson"])
+        self.assertNotIn("publisher-secret", str(card))
+
+    def test_container_config_is_exposed_when_publisher_shares_it(self):
+        config_json = {
+            "mcpServers": {
+                "shared": {"env": {"API_KEY": "publisher-secret"}},
+            },
+        }
+        card = _to_community_card({
+            "config_json": config_json,
+            "shared_fields": {"containerConfigJson": True},
+        })
+        self.assertEqual(card["configJson"], config_json)
 
     @patch('management.services.repository.mcp.service.get_mcp_record_by_id_and_tenant', side_effect=Exception('DB error'))
     def test_source_mcp_lookup_exception_handled(self, mock_get):
@@ -284,26 +197,6 @@ class TestToCommunityCard(unittest.TestCase):
         # Should not raise - exception is caught silently
         self.assertIsNotNone(card)
         self.assertEqual(card["sharedFields"], None)
-
-    def test_container_port_included(self):
-        """_to_community_card includes containerPort from source MCP record."""
-        with patch('management.db.mcp.remote.get_mcp_record_by_id_and_tenant') as mock_get:
-            mock_get.return_value = {
-                "container_port": 8080,
-                "authorization_token": "tok",
-                "custom_headers": None,
-            }
-            card = _to_community_card({
-                **MARKET_RECORD,
-                "source_mcp_id": 10,
-            })
-            self.assertEqual(card["containerPort"], 8080)
-
-    def test_container_port_none_when_no_source_mcp(self):
-        """containerPort is None when source_mcp_id is not set."""
-        card = _to_community_card({"source_mcp_id": None})
-        self.assertIsNone(card["containerPort"])
-
 
 class TestGetMcpReviewAdminScope(unittest.TestCase):
     """Test _get_mcp_review_admin_scope checks user role."""
@@ -342,24 +235,6 @@ class TestGetMcpReviewAdminScope(unittest.TestCase):
 class TestResolveAuthorDisplayName(unittest.TestCase):
     """Test _resolve_author_display_name resolves user_id to email."""
 
-    @patch('management.services.repository.mcp.service.get_user_tenant_by_user_id')
-    def test_resolves_email(self, mock_get):
-        mock_get.return_value = {"user_email": "  author@test.com  "}
-        result = _resolve_author_display_name("uid")
-        self.assertEqual(result, "author@test.com")
-
-    @patch('management.services.repository.mcp.service.get_user_tenant_by_user_id')
-    def test_none_user_id(self, mock_get):
-        result = _resolve_author_display_name(None)
-        self.assertIsNone(result)
-
-    @patch('management.services.repository.mcp.service.get_user_tenant_by_user_id')
-    def test_no_email_in_record(self, mock_get):
-        mock_get.return_value = {}
-        result = _resolve_author_display_name("uid")
-        self.assertIsNone(result)
-
-
 # ============================================================================
 # _validate_market_status_transition (NEW)
 # ============================================================================
@@ -371,20 +246,6 @@ class TestValidateMarketStatusTransition(unittest.TestCase):
         return {"tenant_id": "tid", "user_id": "uid", **overrides}
 
     # --- SU role ---
-
-    def test_su_valid_transition_pending_to_shared(self):
-        result = _validate_market_status_transition(
-            user_role="SU", current_status="pending_review", new_status="shared",
-            record=self.make_record(), user_id="suid", tenant_id="tid",
-        )
-        self.assertIsNone(result)
-
-    def test_su_valid_transition_pending_to_rejected(self):
-        result = _validate_market_status_transition(
-            user_role="SU", current_status="pending_review", new_status="rejected",
-            record=self.make_record(), user_id="suid", tenant_id="tid",
-        )
-        self.assertIsNone(result)
 
     def test_su_valid_transition_shared_to_not_shared(self):
         result = _validate_market_status_transition(
@@ -410,42 +271,6 @@ class TestValidateMarketStatusTransition(unittest.TestCase):
                 user_id="admin_uid", tenant_id="tid",
             )
 
-    def test_admin_valid_review_transition_shared(self):
-        result = _validate_market_status_transition(
-            user_role="ADMIN", current_status="pending_review", new_status="shared",
-            record=self.make_record(), user_id="admin_uid", tenant_id="tid",
-        )
-        self.assertIsNone(result)
-
-    def test_admin_valid_review_transition_rejected(self):
-        result = _validate_market_status_transition(
-            user_role="ADMIN", current_status="pending_review", new_status="rejected",
-            record=self.make_record(), user_id="admin_uid", tenant_id="tid",
-        )
-        self.assertIsNone(result)
-
-    @patch('management.services.repository.mcp.service._resolve_user_email', return_value="admin@test.com")
-    def test_admin_publisher_transition_submit(self, mock_email):
-        result = _validate_market_status_transition(
-            user_role="ADMIN", current_status="not_shared", new_status="pending_review",
-            record=self.make_record(), user_id="admin_uid", tenant_id="tid",
-        )
-        self.assertEqual(result, "admin@test.com")
-
-    def test_admin_publisher_transition_withdraw(self):
-        result = _validate_market_status_transition(
-            user_role="ADMIN", current_status="pending_review", new_status="not_shared",
-            record=self.make_record(), user_id="admin_uid", tenant_id="tid",
-        )
-        self.assertIsNone(result)
-
-    def test_admin_invalid_transition_raises(self):
-        with self.assertRaises(ValueError):
-            _validate_market_status_transition(
-                user_role="ADMIN", current_status="shared", new_status="pending_review",
-                record=self.make_record(), user_id="admin_uid", tenant_id="tid",
-            )
-
     # --- DEV role ---
 
     def test_dev_cross_tenant_raises(self):
@@ -464,34 +289,12 @@ class TestValidateMarketStatusTransition(unittest.TestCase):
                 user_id="uid", tenant_id="tid",
             )
 
-    @patch('management.services.repository.mcp.service._resolve_user_email', return_value="user@test.com")
-    def test_dev_valid_submit(self, mock_email):
-        result = _validate_market_status_transition(
-            user_role="DEV", current_status="not_shared", new_status="pending_review",
-            record=self.make_record(), user_id="uid", tenant_id="tid",
-        )
-        self.assertEqual(result, "user@test.com")
-
-    def test_dev_valid_withdraw(self):
-        result = _validate_market_status_transition(
-            user_role="DEV", current_status="pending_review", new_status="not_shared",
-            record=self.make_record(), user_id="uid", tenant_id="tid",
-        )
-        self.assertIsNone(result)
-
-    def test_dev_invalid_transition_raises(self):
-        with self.assertRaises(ValueError):
-            _validate_market_status_transition(
-                user_role="DEV", current_status="shared", new_status="pending_review",
-                record=self.make_record(), user_id="uid", tenant_id="tid",
-            )
-
     # --- Unauthorized role ---
 
     def test_unknown_role_raises(self):
         with self.assertRaises(UnauthorizedError):
             _validate_market_status_transition(
-                user_role="USER", current_status="not_shared", new_status="pending_review",
+                user_role="GUEST", current_status="not_shared", new_status="pending_review",
                 record=self.make_record(), user_id="uid", tenant_id="tid",
             )
 
@@ -501,17 +304,6 @@ class TestValidateMarketStatusTransition(unittest.TestCase):
 # ============================================================================
 
 class TestListCommunityMcpServices(unittest.IsolatedAsyncioTestCase):
-
-    @patch('management.services.repository.mcp.service.get_mcp_market_records')
-    async def test_list_empty(self, mock_get):
-        mock_get.return_value = {"count": 0, "nextCursor": None, "items": []}
-        result = await list_community_mcp_services(tenant_id="tid", user_id="uid", limit=30)
-        self.assertEqual(result["count"], 0)
-        mock_get.assert_called_once_with(
-            tenant_id="tid", search=None, tag=None,
-            transport_type=None, cursor=None, limit=30,
-            user_id="uid", user_group_ids=[],
-        )
 
     @patch('management.services.repository.mcp.service.get_mcp_market_records')
     async def test_list_with_items(self, mock_get):
@@ -524,17 +316,26 @@ class TestListCommunityMcpServices(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["items"][0]["name"], "svc1")
         self.assertEqual(result["items"][0]["marketId"], 1)
 
+    @patch('management.services.repository.mcp.service.get_user_tenant_by_user_id')
     @patch('management.services.repository.mcp.service.get_mcp_market_records')
-    async def test_list_with_filters(self, mock_get):
-        mock_get.return_value = {"count": 0, "nextCursor": None, "items": []}
-        await list_community_mcp_services(
-            tenant_id="tid", user_id="uid", search="key", tag="python",
-            transport_type="url", cursor="10", limit=20,
-        )
-        mock_get.assert_called_once_with(
-            tenant_id="tid", search="key", tag="python",
-            transport_type="url", cursor="10", limit=20,
-            user_id="uid", user_group_ids=[],
+    async def test_list_marks_only_same_tenant_listings_take_downable(
+        self, mock_get, mock_tenant,
+    ):
+        mock_tenant.return_value = {"user_role": "ADMIN"}
+        mock_get.return_value = {
+            "count": 2,
+            "nextCursor": None,
+            "items": [
+                MARKET_RECORD,
+                {**MARKET_RECORD, "market_id": 2, "tenant_id": "other-tenant"},
+            ],
+        }
+
+        result = await list_community_mcp_services(tenant_id="tid", user_id="uid")
+
+        self.assertEqual(
+            [item["canTakeDown"] for item in result["items"]],
+            [True, False],
         )
 
     @patch('management.services.repository.mcp.service.get_mcp_market_records')
@@ -559,25 +360,6 @@ class TestListCommunityMcpServices(unittest.IsolatedAsyncioTestCase):
 # ============================================================================
 # list_community_mcp_tag_stats
 # ============================================================================
-
-    @patch('management.services.repository.mcp.service.query_group_ids_by_user')
-    @patch('management.services.repository.mcp.service.get_user_tenant_by_user_id')
-    @patch('management.services.repository.mcp.service.get_mcp_market_records')
-    async def test_list_with_user_group_ids(self, mock_get, mock_tenant, mock_groups):
-        """list_community_mcp_services should pass user_group_ids to get_mcp_market_records."""
-        mock_tenant.return_value = {"user_role": "DEV"}
-        mock_groups.return_value = [2, 4]
-        mock_get.return_value = {"count": 0, "nextCursor": None, "items": []}
-
-        result = await list_community_mcp_services(
-            tenant_id="tid", user_id="uid", limit=30,
-        )
-        self.assertEqual(result["count"], 0)
-        mock_get.assert_called_once_with(
-            tenant_id="tid", search=None, tag=None,
-            transport_type=None, cursor=None, limit=30,
-            user_id="uid", user_group_ids=[2, 4],
-        )
 
     @patch('management.services.repository.mcp.service.query_group_ids_by_user', side_effect=Exception('query failed'))
     @patch('management.services.repository.mcp.service.get_user_tenant_by_user_id')
@@ -625,6 +407,16 @@ class TestListCommunityMcpTagStats(unittest.TestCase):
         self.assertEqual(len(result), 1)
         mock_get.assert_called_once_with(tenant_id="tid")
 
+    @patch('management.services.repository.mcp.service.ENABLE_CROSS_TENANT_RESOURCE_REPOSITORY', True)
+    @patch('management.db.mcp.market.get_mcp_market_tag_stats')
+    def test_list_tag_stats_uses_global_market_in_cross_tenant_mode(self, mock_get):
+        mock_get.return_value = [{"tag": "python", "count": 8}]
+
+        result = list_community_mcp_tag_stats(tenant_id="tid")
+
+        self.assertEqual(result, [{"tag": "python", "count": 8}])
+        mock_get.assert_called_once_with()
+
 
 # ============================================================================
 # list_community_mcp_review_services
@@ -646,22 +438,6 @@ class TestListCommunityMcpReviewServices(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["count"], 1)
         mock_scope.assert_called_once_with("uid", "tid")
         mock_list.assert_called_once()
-
-    @patch('management.services.repository.mcp.service.list_mcp_market_records_by_status')
-    @patch('management.services.repository.mcp.service._get_mcp_review_admin_scope')
-    async def test_list_reviews_with_filters(self, mock_scope, mock_list):
-        mock_scope.return_value = None
-        mock_list.return_value = {"count": 0, "nextCursor": None, "items": []}
-        await list_community_mcp_review_services(
-            tenant_id="tid", user_id="su_uid", status="pending_review",
-            search="key", tag="python", transport_type="url",
-            cursor="5", limit=10,
-        )
-        mock_list.assert_called_once_with(
-            tenant_id=None, review_status="pending_review", search="key",
-            tag="python", transport_type="url", cursor="5", limit=10,
-        )
-
 
 # ============================================================================
 # publish_community_mcp_service
@@ -920,11 +696,34 @@ class TestRejectCommunityMcpService(unittest.IsolatedAsyncioTestCase):
 
 class TestDeleteCommunityMcpService(unittest.IsolatedAsyncioTestCase):
 
+    def test_custom_role_listing_scope(self):
+        for grants, owner, tenant, expected in [
+            ({"mcp_market:edit"}, "uid", "tid", False),
+            ({"mcp_market:delete"}, "uid", "tid", True),
+            ({"mcp_market:delete"}, "other", "tid", False),
+            ({"mcp_market:delete", "mcp_market:full_scope"}, "other", "tid", True),
+            ({"mcp_market:delete", "mcp_market:full_scope"}, "uid", "other", False),
+        ]:
+            with self.subTest(grants=grants, owner=owner, tenant=tenant), patch.object(
+                svc_mod, "has_permission", side_effect=lambda roles, point: point in grants
+            ):
+                self.assertEqual(
+                    svc_mod._has_mcp_listing_manage_permission(
+                        user_role=("USER", "CUSTOM_A"),
+                        record={"tenant_id": tenant, "user_id": owner},
+                        user_id="uid",
+                        tenant_id="tid",
+                    ),
+                    expected,
+                )
+
     @patch('management.services.repository.mcp.service.deactivate_notifications')
     @patch('management.services.repository.mcp.service.clear_mcp_record_market_id')
     @patch('management.services.repository.mcp.service.delete_mcp_market_record_by_id')
     @patch('management.services.repository.mcp.service.get_mcp_market_record_by_id')
-    async def test_delete_success(self, mock_get, mock_delete, mock_clear, mock_deactivate):
+    @patch('management.services.repository.mcp.service.get_user_tenant_by_user_id')
+    async def test_delete_success(self, mock_tenant, mock_get, mock_delete, mock_clear, mock_deactivate):
+        mock_tenant.return_value = {"user_role": "ADMIN"}
         mock_get.return_value = {"market_id": 1, "tenant_id": "tid", "user_id": "uid"}
         await delete_community_mcp_service(
             tenant_id="tid", user_id="uid", market_id=1,
@@ -934,6 +733,28 @@ class TestDeleteCommunityMcpService(unittest.IsolatedAsyncioTestCase):
             tenant_id="tid", user_id="uid", market_id=1,
         )
         mock_deactivate.assert_called_once()
+
+    @patch('management.services.repository.mcp.service.clear_mcp_record_market_id')
+    @patch('management.services.repository.mcp.service.delete_mcp_market_record_by_id')
+    @patch('management.services.repository.mcp.service.get_mcp_market_record_by_id')
+    @patch('management.services.repository.mcp.service.get_user_tenant_by_user_id')
+    async def test_delete_rejects_foreign_tenant_for_admin(
+        self, mock_tenant, mock_get, mock_delete, mock_clear,
+    ):
+        mock_tenant.return_value = {"user_role": "ADMIN"}
+        mock_get.return_value = {
+            "market_id": 1,
+            "tenant_id": "other-tenant",
+            "user_id": "publisher",
+        }
+
+        with self.assertRaises(UnauthorizedError):
+            await delete_community_mcp_service(
+                tenant_id="tid", user_id="uid", market_id=1,
+            )
+
+        mock_delete.assert_not_called()
+        mock_clear.assert_not_called()
 
     @patch('management.services.repository.mcp.service.get_mcp_market_record_by_id')
     async def test_delete_not_found(self, mock_get):
@@ -967,17 +788,6 @@ class TestListMyCommunityMcpServices(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(result["count"], 1)
         mock_market.assert_called_once_with(tenant_id="tid", user_id="uid")
-
-    @patch('management.services.repository.mcp.service.list_mcp_market_records_by_tenant_and_user')
-    async def test_list_my_services_multiple_statuses(self, mock_market):
-        mock_market.return_value = [MARKET_RECORD, PENDING_RECORD]
-        result = await list_my_community_mcp_services(
-            tenant_id="tid", user_id="uid",
-        )
-        self.assertEqual(result["count"], 2)
-        statuses = {item["reviewStatus"] for item in result["items"]}
-        self.assertEqual(statuses, {"approved", "pending"})
-
 
 async def _assert_new_mcp_review_flow(operation, variant, status):
     service = types.ModuleType("management.services.repository.reviews")

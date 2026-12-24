@@ -7,113 +7,121 @@ import os
 import re
 from pathlib import Path
 
+import tomllib
+
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
 BACKEND_ROOT = PROJECT_ROOT / "backend"
 MANAGEMENT_SERVICES = BACKEND_ROOT / "management" / "services"
 
 MIGRATED_MODULES = {
-    'agent/nl2agent_receipts.py',
-    'agent/a2a/adapter.py',
-    'agent/a2a/catalog.py',
-    'agent/a2a/http_client.py',
-    'agent/a2a/nacos.py',
-    'agent/a2a/service.py',
-    'agent/a2a/validation.py',
-    'agent/admission.py',
-    'agent/agentos_events.py',
+    'tool/knowledge_options.py',
+    'tool/display_text.py',
+    'skill/shared_tool.py',
+    'skill/official_archive.py',
+    'identity/user_import_workbook.py',
+    'identity/user_import_cache.py',
+    'identity/user_import.py',
+    'identity/password_reset.py',
+    'identity/managed_deletion.py',
+    'file/processing/conversion.py',
+    'file/processing/isolated.py',
+    'file/processing/local_source.py',
+    'file/processing/parser.py',
+    'file/processing/process.py',
+    'file/processing/root_process.py',
+    'model/provider_url.py',
+    'agent/nl2agent/configuration.py',
+    'agent/nl2agent/knowledge_recommendations.py',
+    'agent/nl2agent/prompt_actions.py',
+    'agent/nl2agent/prompt_service.py',
+    'agent/nl2agent/resource_flow.py',
+    'agent/nl2agent/receipts.py',
+    'a2a/event_parts.py',
+    'a2a/catalog.py',
+    'a2a/registry.py',
+    'a2a/http_client.py',
+    'a2a/nacos.py',
+    'a2a/service.py',
+    'a2a/validation.py',
+    'agent/creator/admission.py',
+    'agent/runtime/events.py',
     'agent/artifacts.py',
     'agent/authorization.py',
-    'agent/background.py',
-    'agent/background_compatibility.py',
-    'agent/context.py',
-    'agent/control.py',
-    'agent/conversation_preparation.py',
-    'agent/conversation_submission.py',
-    'agent/core_policy.py',
-    'agent/creator_run.py',
-    'agent/runtime_inputs.py',
+    'agent/background/dispatch.py',
+    'agent/background/standard.py',
+    'agent/preparation/config_clone.py',
+    'agent/preparation/context.py',
+    'agent/runtime/ownership.py',
+    'agent/conversation/preparation.py',
+    'agent/preparation/core_policy.py',
+    'agent/creator/run.py',
     'agent/icon.py',
-    'agent/management.py',
+    'agent/catalog.py',
     'agent/mcp_passthrough.py',
-    'agent/monitoring_catalog.py',
-    'agent/model_parameters.py',
+    'agent/preparation/monitoring_catalog.py',
+    'agent/preparation/model_parameters.py',
     'agent/naming.py',
-    'agent/nl2agent.py',
-    'agent/nl2agent_callback.py',
-    'agent/nl2agent_tools.py',
-    'agent/persistence.py',
+    'agent/nl2agent/drafts.py',
+    'agent/creator/draft_commands.py',
+    'agent/nl2agent/callback.py',
+    'agent/nl2agent/tools.py',
+    'agent/conversation/projection.py',
     'agent/policy.py',
-    'agent/preparation/analysis.py',
     'agent/preparation/compiler.py',
     'agent/preparation/evaluation_snapshot.py',
     'agent/preparation/inputs.py',
     'agent/preparation/knowledge_search.py',
-    'agent/preparation/langchain_tool.py',
-    'agent/preparation/local_tool.py',
-    'agent/preparation/model_bindings.py',
     'agent/preparation/request.py',
     'agent/preparation/resources.py',
     'agent/preparation/run.py',
     'agent/preparation/tools.py',
-    'agent/prepared_projection.py',
-    'agent/prepared_turn.py',
+    'agent/prepared/projection.py',
+    'agent/prepared/turn.py',
     'agent/preprocessing.py',
     'agent/profile.py',
-    'agent/prompt.py',
     'agent/prompt_generation.py',
     'agent/read.py',
-    'agent/replay.py',
-    'agent/reasoning.py',
-    'agent/resource_resolver.py',
-    'agent/runtime_client.py',
-    'agent/runtime_config.py',
-    'agent/service.py',
-    'agent/stream.py',
-    'agent/system.py',
-    'agent/system_initialize.py',
-    'agent/system_release.py',
-    'agent/tool_identity.py',
+    'agent/preparation/reasoning.py',
+    'agent/preparation/resource_resolver.py',
+    'agent/runtime/client.py',
+    'agent/configuration.py',
+    'agent/system/provider.py',
+    'agent/system/initialize.py',
+    'agent/system/release.py',
     'agent/transfer.py',
     'agent/versions.py',
     'agent/workbench.py',
-    'automation/agent_identity.py',
     'automation/agentos_callback.py',
     'automation/capabilities.py',
     'automation/confirmation.py',
     'automation/conversation.py',
-    'automation/intent.py',
-    'automation/intent_parser.py',
+    'automation/intent/service.py',
     'automation/prompt.py',
     'automation/proposal.py',
     'automation/runner.py',
     'automation/scheduler.py',
     'automation/service.py',
-    'configuration/platform/capacity.py',
-    'configuration/resource_denylist.py',
     'configuration/tenant/public_models.py',
-    'configuration/tenant/quotas.py',
     'configuration/tenant/service.py',
     'configuration/tenant/settings.py',
     'configuration/user/memory.py',
-    'configuration/user/quotas.py',
     'configuration/web_branding.py',
     'conversation/agent_history.py',
     'conversation/creation_history.py',
     'conversation/creation_mode.py',
-    'conversation/creator_checkpoints.py',
-    'conversation/creator_events.py',
-    'conversation/creator_execution.py',
-    'conversation/creator_histories.py',
-    'conversation/creator_replay.py',
-    'conversation/creator_runtime.py',
-    'conversation/creator_targets.py',
+    'conversation/creator/checkpoints.py',
+    'conversation/creator/execution.py',
+    'conversation/creator/histories.py',
+    'conversation/creator/runtime.py',
+    'conversation/creator/targets.py',
     'conversation/model_preferences.py',
-    'conversation/nexent_output.py',
     'conversation/pins.py',
-    'conversation/runtime_output.py',
+    'conversation/skill_history.py',
+    'conversation/history_projection.py',
     'conversation/service.py',
     'conversation/sharing.py',
     'evaluation/analysis.py',
+    'evaluation/annotations.py',
     'evaluation/case_generation.py',
     'evaluation/common.py',
     'evaluation/dispatch.py',
@@ -123,25 +131,143 @@ MIGRATED_MODULES = {
     'evaluation/queries.py',
     'evaluation/reporting/fonts.py',
     'evaluation/reporting/report.py',
+    'evaluation/rules.py',
     'evaluation/runs.py',
     'evaluation/scoring.py',
     'evaluation/sets.py',
     'evaluation/spreadsheet.py',
     'file/access.py',
+    'file/cleanse/projection.py',
+    'file/cleanse/authorization.py',
+    'file/cleanse/cancellation.py',
+    'file/cleanse/consumer.py',
+    'file/cleanse/execution.py',
+    'file/cleanse/executor.py',
+    'file/cleanse/jobs.py',
+    'file/cleanse/lease.py',
+    'file/cleanse/lifespan.py',
+    'file/cleanse/queue.py',
+    'file/cleanse/release.py',
+    'file/cleanse/root.py',
+    'file/cleanse/service.py',
+    'file/cleanse/worker.py',
+    'file/image_content.py',
     'file/image_proxy.py',
+    'file/knowledge/artifact_cleanup.py',
+    'file/knowledge/cleanse_release.py',
+    'file/knowledge/cleanse_service.py',
+    'file/local_knowledge_source.py',
+    'file/local_source_staging.py',
+    'file/office_preview.py',
     'file/preview.py',
+    'file/process_cleanse_executor.py',
+    'file/run_cleanse/authorization.py',
+    'file/run_cleanse/service.py',
     'file/service.py',
-    'file/upload.py',
+    'file/object_deletion.py',
+    'file/preview_storage.py',
+    'file/download.py',
+    'file/streaming.py',
+    'file/source/finalize.py',
+    'file/source/publish.py',
+    'file/source/reconcile.py',
+    'file/source/recovery.py',
+    'file/source/upload.py',
+    'file/staged_local_binding.py',
+    'file/staged_local_source.py',
+    'file/upload/utils.py',
+    'file/upload/admission.py',
+    'file/upload/quota.py',
+    'file/upload/quota_read.py',
+    'file/upload/context.py',
+    'knowledge_base/admission.py',
+    'knowledge_base/catalog_policy.py',
+    'knowledge_base/chunk/browser.py',
+    'knowledge_base/chunk/creation.py',
+    'knowledge_base/chunk/deletion.py',
+    'knowledge_base/chunk/payload.py',
+    'knowledge_base/chunk/update.py',
+    'knowledge_base/chunk/write_authorization.py',
+    'knowledge_base/chunks_authorization.py',
+    'knowledge_base/collection/authorization.py',
+    'knowledge_base/collection/metadata_authorization.py',
+    'knowledge_base/creation.py',
+    'knowledge_base/document_admission.py',
+    'knowledge_base/document_append.py',
+    'knowledge_base/document_images.py',
+    'knowledge_base/documents.py',
+    'knowledge_base/inventory.py',
+    'knowledge_base/inventory_records.py',
+    'knowledge_base/names.py',
+    'knowledge_base/providers/catalog.py',
+    'knowledge_base/providers/configuration.py',
+    'knowledge_base/quota/rules.py',
+    'knowledge_base/quota/read.py',
+    'knowledge_base/quota/allocation_read.py',
+    'knowledge_base/quota/write.py',
+    'knowledge_base/quota/config_records.py',
+    'knowledge_base/personal_quota_configuration.py',
+    'knowledge_base/personal_capacity/access.py',
+    'knowledge_base/personal_capacity/read.py',
+    'knowledge_base/personal_capacity/service.py',
+    'knowledge_base/personal_capacity/management.py',
+    'knowledge_base/personal_capacity/projection.py',
+    'knowledge_base/personal_capacity/display.py',
+    'knowledge_base/collection/statistics.py',
+    'knowledge_base/quota/allocation_rules.py',
+    'knowledge_base/quota/usage_read.py',
+    'knowledge_base/quota/usage.py',
+    'knowledge_base/platform_quota/service.py',
+    'knowledge_base/platform_quota/read.py',
+    'knowledge_base/usage/projection.py',
+    'knowledge_base/quota/authorization.py',
+    'knowledge_base/seed_documents.py',
+    'knowledge_base/source/reference.py',
+    'knowledge_base/summary/metadata.py',
+    'knowledge_base/authorization.py',
+    'knowledge_base/base_deletion/execute.py',
+    'knowledge_base/base_deletion/authorization.py',
+    'knowledge_base/base_deletion/coordinator.py',
+    'knowledge_base/base_deletion/public.py',
+    'knowledge_base/base_metadata.py',
     'knowledge_base/clustering.py',
     'knowledge_base/common.py',
-    'knowledge_base/deletion.py',
-    'knowledge_base/document_tasks.py',
-    'knowledge_base/files.py',
-    'knowledge_base/ingestion.py',
+    'knowledge_base/content.py',
+    'knowledge_base/content_authorization.py',
+    'knowledge_base/deletion/execute.py',
+    'knowledge_base/deletion/coordinator.py',
+    'knowledge_base/deletion/journal.py',
+    'knowledge_base/deletion/public.py',
+    'knowledge_base/deletion/selection.py',
+    'knowledge_base/deprovision.py',
+    'knowledge_base/external_unlink.py',
+    'knowledge_base/file/authorization.py',
+    'knowledge_base/file/projection.py',
+    'knowledge_base/file/reader.py',
+    'knowledge_base/file/listing.py',
+    'knowledge_base/file/source_display.py',
+    'knowledge_base/health.py',
+    'knowledge_base/hybrid.py',
+    'knowledge_base/hybrid_tags.py',
+    'knowledge_base/image_ticket.py',
+    'knowledge_base/ingestion/admission.py',
+    'knowledge_base/ingestion/coordinator.py',
+    'knowledge_base/ingestion/dispatch.py',
+    'knowledge_base/ingestion/journal.py',
+    'knowledge_base/ingestion/selection.py',
+    'knowledge_base/legacy/tasks.py',
+    'knowledge_base/legacy/migration.py',
+    "knowledge_base/legacy/chunk_migration.py",
+    "knowledge_base/legacy/image.py",
+    "knowledge_base/legacy/vector_file_links.py",
+    'knowledge_base/legacy/task_archive.py',
+    'knowledge_base/legacy/vectors.py',
     'knowledge_base/listing.py',
     'knowledge_base/management.py',
     'knowledge_base/mount.py',
+    'knowledge_base/owner_cleanup.py',
     'knowledge_base/permission.py',
+    'knowledge_base/runtime_inspection.py',
     'knowledge_base/providers/aidp.py',
     'knowledge_base/providers/datamate.py',
     'knowledge_base/providers/dify.py',
@@ -149,20 +275,22 @@ MIGRATED_MODULES = {
     'knowledge_base/providers/idata.py',
     'knowledge_base/providers/ragflow.py',
     'knowledge_base/providers/shared_aidp.py',
-    'knowledge_base/quota.py',
-    'knowledge_base/quota_common.py',
-    'knowledge_base/quota_formatting.py',
+    'knowledge_base/quota/formatting.py',
     'knowledge_base/recommendation.py',
-    'knowledge_base/scheduler.py',
     'knowledge_base/scope.py',
+    'knowledge_base/search_authorization.py',
     'knowledge_base/service.py',
-    'knowledge_base/status.py',
-    'knowledge_base/storage.py',
-    'knowledge_base/summary.py',
+    'knowledge_base/source/deletion.py',
+    'knowledge_base/source/inspection.py',
+    'knowledge_base/summary/generate.py',
+    'knowledge_base/summary/coordinator.py',
+    'knowledge_base/summary/dispatch.py',
+    'knowledge_base/summary/schedule.py',
+    'knowledge_base/summary/service.py',
+    'knowledge_base/summary/settings.py',
     'knowledge_base/tag_projection.py',
-    'knowledge_base/task_state.py',
-    'knowledge_base/usage.py',
-    'mcp/addressing.py',
+    'knowledge_base/tool_files.py',
+    'knowledge_base/usage/cache.py',
     'mcp/common.py',
     'mcp/containers.py',
     'mcp/health.py',
@@ -175,6 +303,8 @@ MIGRATED_MODULES = {
     'memory/access.py',
     'memory/agentos_callback.py',
     'memory/context.py',
+    'memory/dreaming/drafts.py',
+    'memory/dreaming/preferences.py',
     'memory/dreaming/scheduler.py',
     'memory/dreaming/service.py',
     'memory/dreaming/summarizer.py',
@@ -185,57 +315,56 @@ MIGRATED_MODULES = {
     'memory/long_term.py',
     'memory/provider.py',
     'memory/providers/configuration.py',
-    'memory/providers/plugins.py',
     'memory/providers/service.py',
     'memory/records.py',
     'memory/retrieval.py',
     'memory/runtime_embedding.py',
-    'model/adapter.py',
-    'model/capacity.py',
+    'model/configuration.py',
+    'model/health.py',
+    'model/probe.py',
+    'model/provider.py',
+    'model/providers/base.py',
+    'model/providers/dashscope_provider.py',
+    'model/providers/modelengine_provider.py',
+    'model/providers/openai_provider.py',
+    'model/providers/silicon_provider.py',
+    'model/providers/tokenpony_provider.py',
     'model/catalog.py',
+    'model/reasoning.py',
+    'model/registry.py',
+    'model/runtime_api.py',
+    'model/capacity.py',
     'model/commands.py',
     'model/creator_snapshot.py',
-    'model/invocation.py',
     'model/legacy_snapshot.py',
     'model/management.py',
+    'model/metadata.py',
     'model/media.py',
-    'model/names.py',
-    'model/outlet_legacy.py',
-    'model/outlet_migration.py',
-    'model/outlet_projection.py',
+    'model/outlet/legacy.py',
+    'model/outlet/migration.py',
+    'model/outlet/projection.py',
     'model/profiles.py',
-    'model/reasoning.py',
     'model/resolver.py',
-    'model/run_bindings.py',
-    'model/run_budget.py',
-    'model/run_controls.py',
+    'model/run/controls.py',
     'model/runtime_options.py',
-    'model/text.py',
-    'monitor/audit.py',
-    'monitor/identity.py',
-    'northbound.py',
+    'monitoring/identity.py',
+    'northbound/service.py',
     'notification/service.py',
     'permission/api_keys.py',
     'permission/asset_owner.py',
-    'permission/identity/authentication.py',
-    'permission/identity/cas.py',
-    'permission/identity/credentials.py',
-    'permission/identity/dependency.py',
-    'permission/identity/display.py',
-    'permission/identity/gate_policies.py',
-    'permission/identity/gateway_lookup.py',
-    'permission/identity/groups.py',
-    'permission/identity/invitations.py',
-    'permission/identity/local_session.py',
-    'permission/identity/northbound.py',
-    'permission/identity/oauth.py',
-    'permission/identity/registration.py',
-    'permission/identity/roles.py',
-    'permission/identity/session.py',
-    'permission/identity/signatures.py',
-    'permission/identity/tenants.py',
-    'permission/identity/users.py',
-    'permission/ops_access.py',
+    'identity/authentication.py',
+    'identity/custom_roles.py',
+    'identity/cas.py',
+    'identity/display.py',
+    'identity/gateway_lookup.py',
+    'identity/groups.py',
+    'identity/invitations.py',
+    'identity/local_session.py',
+    'identity/oauth.py',
+    'identity/registration.py',
+    'identity/roles.py',
+    'identity/tenants.py',
+    'identity/users.py',
     'repository/agent/bundles.py',
     'repository/agent/common.py',
     'repository/agent/icons.py',
@@ -250,28 +379,28 @@ MIGRATED_MODULES = {
     'repository/review_notifications.py',
     'repository/reviews.py',
     'repository/skill_installations.py',
-    'skill/classifier.py',
     'skill/creation.py',
+    'skill/draft_migration.py',
     'skill/files.py',
     'skill/local_config.py',
     'skill/naming.py',
-    'skill/nl2skill.py',
     'skill/params.py',
     'skill/permission.py',
     'skill/service.py',
-    'skill/skill_repository.py',
-    'skill/stream_parser.py',
+    'skill/repository.py',
     'skill/transfer.py',
-    'skill/yaml_cache.py',
     'tag/identity.py',
+    'system/recovery.py',
     'tag/library.py',
     'tag/projection.py',
+    'tag/document_projection.py',
     'tag/resources.py',
-    'tool/catalog.py',
     'tool/common.py',
     'tool/configuration.py',
     'tool/discovery.py',
+    'tool/knowledge_validation.py',
     'tool/langchain.py',
+    'tool/analysis_validation.py',
     'tool/validation.py',
 }
 
@@ -362,7 +491,7 @@ def test_source_and_tests_do_not_reference_legacy_module_paths():
     )
     unexpected_references = []
 
-    for source_root in (BACKEND_ROOT, PROJECT_ROOT / "sdk", PROJECT_ROOT / "test"):
+    for source_root in (BACKEND_ROOT, PROJECT_ROOT / "infrastructure", PROJECT_ROOT / "web", PROJECT_ROOT / "sdk", PROJECT_ROOT / "test"):
         for source_file in _project_python_files(source_root):
             if source_file == Path(__file__):
                 continue
@@ -419,7 +548,7 @@ def test_agent_shared_types_and_utilities_have_canonical_locations():
     shared_types = {
         "AgentModelProjection", "AgentRunContext", "SystemAgentRef", "WorkbenchReleaseManifest",
     }
-    contract = ast.parse((BACKEND_ROOT / "contracts/agent.py").read_text(encoding="utf-8"))
+    contract = ast.parse((BACKEND_ROOT / "contracts/agent/requests.py").read_text(encoding="utf-8"))
     # The business file also owns the API request models after their migration.
     assert shared_types <= {node.name for node in contract.body if isinstance(node, ast.ClassDef)}
     for source in (MANAGEMENT_SERVICES / "agent").glob("*.py"):
@@ -442,3 +571,115 @@ def test_skill_knowledge_utilities_have_canonical_locations():
         for node in ast.walk(tree):
             if isinstance(node, ast.ImportFrom):
                 assert not (node.module or "").startswith("management.services"), source
+
+
+def test_management_image_uses_kombu_without_packaging_the_legacy_worker():
+    manifest = tomllib.loads((BACKEND_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+    extras = manifest["project"]["optional-dependencies"]
+    management = {
+        re.split(r'[<>=\[]', requirement, maxsplit=1)[0]
+        for requirement in extras['management-cleanse']
+    }
+    assert "kombu" in management
+    assert management.isdisjoint({"celery", "flower"})
+
+    dockerfile = PROJECT_ROOT / "deploy/images/dockerfiles/main/Dockerfile"
+    assert "backend/data_process/" not in dockerfile.read_text(encoding="utf-8")
+    assert not (MANAGEMENT_SERVICES / "knowledge_base/task_state.py").exists()
+
+
+def test_shared_agent_execution_and_management_service_boundaries():
+    def check_imports(source, forbidden):
+        for node in ast.walk(ast.parse(source.read_bytes())):
+            if isinstance(node, ast.Import):
+                modules = [item.name for item in node.names]
+            elif isinstance(node, ast.ImportFrom):
+                modules = [f"{node.module}.{item.name}" for item in node.names]
+            else:
+                continue
+            for module in modules:
+                name = module.removeprefix("backend.")
+                assert not name.startswith(forbidden), (source, node.lineno, module)
+
+    assert not (BACKEND_ROOT / "agent_execution").exists()
+    assert not (PROJECT_ROOT / "agent_execution").exists()
+    for pattern in (
+        "backend/tools/*.py", "backend/tools/nl2agent/**/*.py", "backend/contracts/**/*.py",
+        "backend/permission/authorization/*.py", "sdk/nexent/core/agents/**/*.py",
+        "web/server/**/*.py", "infrastructure/rdb/agent*.py", "backend/tools/snapshot/*.py",
+        "backend/tools/automation/*.py", "sdk/nexent/core/models/*.py", "backend/tools/skill/*.py",
+    ):
+        for source in PROJECT_ROOT.glob(pattern):
+            check_imports(source, ("management.", "runtime.", "ops.", "gateway."))
+    for name in ("memory/access.py", "memory/dreaming/preferences.py", "evaluation/annotations.py"):
+        check_imports(MANAGEMENT_SERVICES / name, ("fastapi.", "starlette.", "management.api."))
+    for name in ("config", "dreaming", "record", "long_term"):
+        check_imports(BACKEND_ROOT / "management/api/memory" / f"{name}.py", ("management.db.", "infrastructure.rdb."))
+
+
+def test_business_modules_do_not_reexport_same_name_imports():
+    violations = []
+    for source in BACKEND_ROOT.rglob("*.py"):
+        if source.name == "__init__.py" or any(part.startswith(".") for part in source.relative_to(BACKEND_ROOT).parts):
+            continue
+        for node in ast.parse(source.read_bytes()).body:
+            if isinstance(node, (ast.Import, ast.ImportFrom)):
+                for alias in node.names:
+                    if alias.name == alias.asname:
+                        violations.append((str(source.relative_to(BACKEND_ROOT)), node.lineno, alias.name))
+    assert not violations
+
+
+def test_management_api_does_not_import_database_modules():
+    violations = []
+    for source in (BACKEND_ROOT / "management" / "api").rglob("*.py"):
+        for node in ast.walk(ast.parse(source.read_bytes())):
+            if not isinstance(node, (ast.Import, ast.ImportFrom)):
+                continue
+            prefix = ""
+            if isinstance(node, ast.ImportFrom):
+                if node.level:
+                    package = source.relative_to(BACKEND_ROOT).parts[:-node.level]
+                    prefix = ".".join(package) + "."
+                if node.module:
+                    prefix += node.module + "."
+            for alias in node.names:
+                target = (prefix + alias.name).removeprefix("backend.")
+                if (target + ".").startswith(("management.db.", "infrastructure.rdb.")):
+                    violations.append((str(source.relative_to(BACKEND_ROOT)), node.lineno, target))
+    assert not violations
+
+
+def test_management_services_do_not_import_fastapi():
+    violations = []
+    for source in MANAGEMENT_SERVICES.rglob("*.py"):
+        for node in ast.walk(ast.parse(source.read_bytes())):
+            if isinstance(node, ast.ImportFrom):
+                modules = [node.module or ""]
+            elif isinstance(node, ast.Import):
+                modules = [alias.name for alias in node.names]
+            else:
+                continue
+            if any(module.split(".")[0] == "fastapi" for module in modules):
+                violations.append((source.relative_to(MANAGEMENT_SERVICES), node.lineno))
+    assert not violations
+
+
+def test_shared_execution_engines_are_sdk_only():
+    backend_packages = {
+        "contracts", "agentos", "gateway", "infrastructure", "management", "model",
+        "ops", "permission", "plugins", "runtime", "tools", "web",
+    }
+    for package in ("core/agents/evaluation", "monitor/trajectory", "core/models", "core/model_service/adapters"):
+        sources = list((PROJECT_ROOT / "sdk/nexent" / package).glob("*.py"))
+        assert sources
+        for source in sources:
+            for node in ast.walk(ast.parse(source.read_text(encoding="utf-8"))):
+                if isinstance(node, ast.ImportFrom) and not node.level:
+                    names = [node.module]
+                elif isinstance(node, ast.Import):
+                    names = [alias.name for alias in node.names]
+                else:
+                    continue
+                for name in names:
+                    assert name.split(".")[0] not in backend_packages, (source, name)

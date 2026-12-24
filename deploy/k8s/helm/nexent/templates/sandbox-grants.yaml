@@ -1,0 +1,25 @@
+{{/* Validate the original list before Helm coalesces globals for the Runtime subchart. */}}
+{{- $global := .Values.global -}}
+{{- $kubernetesSandbox := and (eq (default "docker" $global.sandboxProvider) "kubernetes") (ne (default "lightweight" $global.sandboxMode) "disabled") -}}
+{{- if and (hasKey $global "sandboxShellGrants") (not (kindIs "slice" $global.sandboxShellGrants)) -}}
+{{- fail "sandboxShellGrants must be a list" -}}
+{{- end -}}
+{{- if $global.sandboxShellGrants -}}
+{{- if not $kubernetesSandbox -}}
+{{- fail "sandboxShellGrants requires the Kubernetes sandbox" -}}
+{{- end -}}
+{{- $granted := dict }}
+{{- range $grant := $global.sandboxShellGrants }}
+{{- if or (not (kindIs "map" $grant)) (ne (len $grant) 4) (not (kindIs "string" $grant.tenant_id)) (empty $grant.tenant_id)
+          (not (regexMatch "^[1-9][0-9]*$" (mustToJson $grant.agent_id)))
+          (not (regexMatch "^[1-9][0-9]*$" (mustToJson $grant.version_no)))
+          (not (has $grant.access (list "read" "write" "python"))) }}
+{{- fail "sandboxShellGrants requires tenant_id, positive integer agent_id and version_no, and read/write/python access" }}
+{{- end }}
+{{- $key := mustToJson (list $grant.tenant_id $grant.agent_id $grant.version_no) }}
+{{- if hasKey $granted $key }}
+{{- fail "sandboxShellGrants cannot repeat a tenant, agent and version" }}
+{{- end }}
+{{- $_ := set $granted $key true }}
+{{- end }}
+{{- end -}}

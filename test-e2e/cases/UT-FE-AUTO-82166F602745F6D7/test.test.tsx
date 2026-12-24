@@ -58,12 +58,15 @@ vi.mock('@/app/[locale]/newchat/ui/sources-panel-context', () => ({
   useSourcesPanelActions: () => ({ open: h.open }),
 }));
 
-vi.mock('@/app/[locale]/newchat/ui/cite-marker', () => ({
-  CiteMarker: (props: any) => {
-    h.citeMarkerProps.push(props);
-    return null;
-  },
-}));
+vi.mock('@/app/[locale]/newchat/ui/cite-marker', async (importOriginal) => {
+  const { CiteMarker } = await importOriginal<typeof import('@/app/[locale]/newchat/ui/cite-marker')>();
+  return {
+    CiteMarker: (props: React.ComponentProps<typeof CiteMarker>) => {
+      h.citeMarkerProps.push(props);
+      return <CiteMarker {...props} />;
+    },
+  };
+});
 
 vi.mock('@/app/[locale]/newchat/ui/remark-cite', () => ({
   remarkCite: {},
@@ -165,9 +168,20 @@ describe('getCitationLabel', () => {
   });
 });
 
-describe('citation marker resolution via findCiteSource', () => {
+describe('citation marker resolution via findMessageSource', () => {
   const sourceA = { type: 'source', citeIndex: 1, toolSign: 'a', title: 'Source A', url: 'https://a.example.com' };
   const sourceB = { type: 'source', citeIndex: 1, toolSign: 'b', title: 'Source B', url: 'https://b.example.com' };
+
+  function expectResolvedMarker(citekey: string, title: string, selectedKey = citekey) {
+    const marker = screen.getByRole('button');
+    expect(marker.getAttribute('data-citekey')).toBe(citekey);
+    expect(marker.getAttribute('aria-label')).toContain(title);
+    expect((marker as HTMLButtonElement).disabled).toBe(false);
+    h.open.mockClear();
+    fireEvent.click(marker);
+    expect(h.open).toHaveBeenCalledTimes(1);
+    expect(h.open.mock.calls[0][0].selectedCitationKey).toBe(selectedKey);
+  }
 
   it('matches a1 and b1 to their own sources without confusion', () => {
     h.aui.message.content = [
@@ -176,13 +190,10 @@ describe('citation marker resolution via findCiteSource', () => {
       sourceB,
     ];
     const { rerender } = render(<Cite citekey='a1' />);
-    expect(h.citeMarkerProps[0].loading).toBe(false);
-    expect(h.citeMarkerProps[0].title).toBe('Source A');
+    expectResolvedMarker('a1', 'Source A');
 
     rerender(<Cite citekey='b1' />);
-    const b1props = h.citeMarkerProps[h.citeMarkerProps.length - 1];
-    expect(b1props.loading).toBe(false);
-    expect(b1props.title).toBe('Source B');
+    expectResolvedMarker('b1', 'Source B');
   });
 
   it('resolves a numeric-only legacy marker to the source with no toolSign', () => {
@@ -191,8 +202,7 @@ describe('citation marker resolution via findCiteSource', () => {
       { type: 'source', citeIndex: 1, title: 'Legacy Source' },
     ];
     render(<Cite citekey='1' />);
-    expect(h.citeMarkerProps[0].loading).toBe(false);
-    expect(h.citeMarkerProps[0].title).toBe('Legacy Source');
+    expectResolvedMarker('1', 'Legacy Source');
   });
 
   it('resolves a numeric-only marker through the citeIndex fallback branch', () => {
@@ -201,17 +211,26 @@ describe('citation marker resolution via findCiteSource', () => {
       { type: 'source', citeIndex: 1, toolSign: 'a', title: 'Migrated Source' },
     ];
     render(<Cite citekey='1' />);
-    expect(h.citeMarkerProps[0].loading).toBe(false);
-    expect(h.citeMarkerProps[0].title).toBe('Migrated Source');
+    expectResolvedMarker('1', 'Migrated Source', 'a1');
   });
 
-  it('shows loading for an unmatched citekey without throwing', () => {
+  it('hides unmatched citations until their own source arrives', () => {
     h.aui.message.content = [
       { type: 'text', text: 'answer [[q9]]' },
-      { type: 'source', citeIndex: 5, toolSign: 'z', title: 'Unrelated' },
+      { type: 'source', citeIndex: 9, toolSign: 'z', title: 'Unrelated' },
     ];
-    expect(() => render(<Cite citekey='q9' />)).not.toThrow();
-    expect(h.citeMarkerProps[0].loading).toBe(true);
+    const missing = render(<Cite citekey='q9' />);
+    expect(missing.container.childElementCount).toBe(0);
+    expect(h.citeMarkerProps).toHaveLength(0);
+    expect(h.open).not.toHaveBeenCalled();
+    missing.unmount();
+
+    h.aui.message.content = [
+      ...h.aui.message.content,
+      { type: 'source', citeIndex: 9, toolSign: 'q', title: 'Late Source' },
+    ];
+    render(<Cite citekey='q9' />);
+    expectResolvedMarker('q9', 'Late Source');
   });
 });
 

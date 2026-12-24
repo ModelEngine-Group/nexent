@@ -1,0 +1,37 @@
+schema_version: '1.0'
+change:
+  change_id: MCP-LOG-STREAM-CANCELLATION-20261222
+  change_type: bugfix
+  bug_id: MCP-LOG-STREAM-CANCELLATION-20261222
+  title: Close MCP log streams opened after cancellation
+  description: Preserve managed Docker and Kubernetes log consumption and close each acquired stream on completion or cancellation.
+  observed_behavior: The cancellation hook could run before the follow stream was available. The worker then entered its blocking read after cancellation, and time-based UT did not reliably exercise the cancellation branch.
+  expected_behavior: Close a stream acquired after cancellation before its first read, discard chunks returned after cancellation, and release the stream and managed worker on completion, failure, or consumer cancellation.
+  escaped_stage: D5
+  coverage_gap:
+    type: missing_assertion
+    description: The existing lifecycle D5 Case proves managed close-hook and worker cleanup using controlled workers. The original log-stream UT used sleeps and did not assert the actual stream close, worker exit, or cancellation during stream acquisition.
+  feature_contract_changed: false
+  affected_features:
+    existing: [V5-REL-AUTO-D426EB1254C4E6BE]
+    added: []
+    modified: []
+    retired: []
+  affected_cases:
+    existing: [REL-AUTO-D426EB1254C4E6BE]
+    added: []
+    modified: []
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    behaviors:
+      - Close and drain an active Docker or Kubernetes producer after consumer cancellation, including a late chunk or close-induced read error.
+      - Close a late-opened Docker or Kubernetes stream without entering its iterator when cancellation preceded acquisition.
+      - Release the stream and worker after normal completion or a read or close error.
+    reason: Event-controlled UT uses the actual MCPContainerManager and ThreadManager with controlled provider streams. The existing D5 Case retains its independent thread lifecycle assertions; no new formal Case is required.
+    test_selectors:
+      - test/backend/services/test_mcp_container_service.py
+  notes: >-
+    Reuse system-refactor-thread-lifecycle-manager/design.md, cancellation and stream ownership and TC-TLM-013.
+    The D5 Case belongs to the MCP responsibility domain and owns its thread managers with empty preparation families.
+    Its script exercises controlled workers and close hooks; the additional UT supplies the actual log-stream acquisition and cancellation ordering evidence.

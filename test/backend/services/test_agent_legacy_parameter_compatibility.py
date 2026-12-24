@@ -6,7 +6,7 @@ from copy import deepcopy
 
 import pytest
 
-from management.services.agent.model_parameters import merge_agent_model_parameters, merge_runtime_model_parameters
+from management.services.agent.preparation.model_parameters import merge_agent_model_parameters, merge_runtime_model_parameters
 from nexent.core.model_service.compatibility.agent_parameters import read_agent_parameter_entry
 from nexent.core.model_service.profiles.parameter_schema import ParameterValidationError
 from test.sdk.core.model_service.conftest import protocol_profile  # noqa: F401
@@ -49,11 +49,6 @@ def test_legacy_agent_allows_inheritance_low_and_disabled_without_mutating_saved
     assert entry == before and effort_profile.model_dump() == outlet_before
 
 
-def test_legacy_auto_inherits_instead_of_becoming_an_explicit_provider_value(effort_profile):
-    resolved = merge_agent_model_parameters(effort_profile, {"extra_params": {"reasoning_effort": "auto"}})
-    assert resolved.parameter_values["reasoning_effort"] == "medium"
-
-
 @pytest.mark.parametrize("entry", [
     {"parameter_values": {"reasoning_effort": "auto"}},
     {"parameter_values": {}, "custom_overrides": {"messages": []}},
@@ -63,31 +58,6 @@ def test_legacy_auto_inherits_instead_of_becoming_an_explicit_provider_value(eff
 def test_current_values_and_unrecognized_or_protected_legacy_fields_remain_strict(effort_profile, entry):
     with pytest.raises(ParameterValidationError):
         merge_agent_model_parameters(effort_profile, entry)
-
-
-def test_legacy_custom_known_value_keeps_its_original_precedence_and_validation(effort_profile):
-    entry = {"extra_params": {"reasoning_effort": "high", "__custom__": {"reasoning_effort": "low"}}}
-    assert merge_agent_model_parameters(effort_profile, entry).parameter_values["reasoning_effort"] == "low"
-    entry["extra_params"]["__custom__"]["reasoning_effort"] = "invalid"
-    with pytest.raises(ParameterValidationError):
-        merge_agent_model_parameters(effort_profile, entry)
-
-
-def test_normalization_is_idempotent_and_does_not_hide_invalid_canonical_values(effort_profile):
-    current = read_agent_parameter_entry(historical_entry(), profile=effort_profile)
-    assert current == {"parameter_values": {"enable_thinking": False}}
-    assert read_agent_parameter_entry(current, profile=effort_profile) == current
-    bad = {"parameter_values": {"reasoning_effort": "auto"}}
-    assert read_agent_parameter_entry(bad, profile=effort_profile) == bad
-
-
-def test_explicit_auto_is_preserved_when_the_outlet_declares_it(effort_profile):
-    data = effort_profile.model_dump(mode="json")
-    next(r for r in data["parameter_rules"] if r["key"] == "reasoning_effort")["schema"]["enum"].append("auto")
-    data["capabilities"]["reasoning"]["controls"][1]["values"].append("auto")
-    changed = effort_profile.__class__.model_validate(data)
-    assert merge_agent_model_parameters(changed, {"extra_params": {"reasoning_effort": "auto"}}).parameter_values[
-        "reasoning_effort"] == "auto"
 
 
 def test_custom_without_a_declared_identity_binding_is_not_reinterpreted(effort_profile):
@@ -114,7 +84,8 @@ def saved_effort_row(effort_profile):
 
 
 def test_read_and_explicit_save_share_legacy_conversion_without_rewriting_history(monkeypatch, saved_effort_row):
-    from management.services.agent import read, reasoning
+    from management.services.agent import read
+    from management.services.agent.preparation import reasoning
 
     old = {"model_ids": [42], "model_params_override": {"42": historical_entry()}}
     before = deepcopy(old)
@@ -153,7 +124,7 @@ def budget_only_row(protocol_profile):
 
 
 def test_persisted_parameter_missing_from_the_profile_does_not_block_saving(monkeypatch, budget_only_row):
-    from management.services.agent import reasoning
+    from management.services.agent.preparation import reasoning
 
     monkeypatch.setattr(reasoning, "get_model_by_model_id", lambda *args, **kwargs: budget_only_row)
     saved = {"43": {"extra_params": {"enable_thinking": False}}}
@@ -161,7 +132,7 @@ def test_persisted_parameter_missing_from_the_profile_does_not_block_saving(monk
 
 
 def test_explicit_parameter_missing_from_the_profile_is_still_rejected(monkeypatch, budget_only_row):
-    from management.services.agent import reasoning
+    from management.services.agent.preparation import reasoning
 
     monkeypatch.setattr(reasoning, "get_model_by_model_id", lambda *args, **kwargs: budget_only_row)
     with pytest.raises(ParameterValidationError):

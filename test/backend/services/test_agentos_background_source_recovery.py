@@ -2,10 +2,10 @@
 """Adopt an old automation prompt without appending or executing it twice."""
 
 import pytest
-from fastapi import HTTPException
+from contracts.errors.exceptions import AgentBackgroundError
 
-from contracts.agent import AgentRequest
-from management.services.agent import background
+from contracts.agent.requests import AgentRequest
+from management.services.agent.background import dispatch as background
 from management.services.automation.conversation import automation_conversation_adapter
 from .test_agentos_background_dispatch import ACTOR, PAYLOAD, REFERENCE, dispatch
 
@@ -64,8 +64,8 @@ async def test_old_background_pins_owned_source_before_compilation(dispatch, moc
 @pytest.mark.asyncio
 async def test_lost_source_pin_cannot_compile_or_start(dispatch, mocker):
     dispatch.record["generated_prompt"] = None
-    mocker.patch.object(background.runs, "update_run", return_value=None)
-    with pytest.raises(HTTPException) as denied:
+    mocker.patch("infrastructure.rdb.automation_execution.update_run", return_value=None)
+    with pytest.raises(AgentBackgroundError) as denied:
         await background.dispatch_background(PAYLOAD, ACTOR)
     assert denied.value.status_code == 409
     dispatch.compile.assert_not_awaited()
@@ -86,12 +86,12 @@ async def test_recovered_history_must_keep_the_owned_source_boundary(dispatch, m
     else:
         source_history.side_effect = background.AdmissionScopeError
     if reason == "scope":
-        with pytest.raises(HTTPException) as denied:
+        with pytest.raises(AgentBackgroundError) as denied:
             await background.dispatch_background(old_payload(), ACTOR)
         assert denied.value.status_code == 404
         dispatch.client.run_tracked_background.assert_not_awaited()
     else:
-        with pytest.raises(HTTPException) as denied:
+        with pytest.raises(AgentBackgroundError) as denied:
             await background.dispatch_background(old_payload(), ACTOR)
         assert denied.value.status_code == 422
         dispatch.client.run_tracked_background.assert_not_awaited()
@@ -109,7 +109,7 @@ async def test_competing_source_pin_cannot_be_overwritten_or_executed(dispatch, 
         return dispatch.source.return_value
 
     mocker.patch.object(background.turns, "read_saved_user_turn_head", side_effect=changed_head)
-    with pytest.raises(HTTPException) as denied:
+    with pytest.raises(AgentBackgroundError) as denied:
         await background.dispatch_background(old_payload(), ACTOR)
     assert denied.value.status_code == 409
     assert dispatch.record["user_message_id"] == 24 and dispatch.record["generated_prompt"] == "newer source"
@@ -122,7 +122,7 @@ async def test_competing_source_pin_cannot_be_overwritten_or_executed(dispatch, 
 async def test_unprovable_background_source_never_uses_legacy_execution(dispatch, mocker):
     dispatch.record.update(user_message_id=None, generated_prompt=None)
     mocker.patch.object(background.turns, "read_saved_user_turn_head", side_effect=background.turns.PreparedTurnConflict)
-    with pytest.raises(HTTPException) as denied:
+    with pytest.raises(AgentBackgroundError) as denied:
         await background.dispatch_background(old_payload(), ACTOR)
     assert denied.value.status_code == 422
     assert dispatch.writes == []
@@ -141,12 +141,12 @@ async def test_old_source_scope_and_compatibility_boundaries(dispatch, mocker, r
     head = mocker.patch.object(background.turns, "read_saved_user_turn_head", return_value=source)
     if reason == "scope":
         head.side_effect = background.AdmissionScopeError
-        with pytest.raises(HTTPException) as denied:
+        with pytest.raises(AgentBackgroundError) as denied:
             await background.dispatch_background(old_payload(), ACTOR)
         assert denied.value.status_code == 404
         dispatch.client.run_tracked_background.assert_not_awaited()
     else:
-        with pytest.raises(HTTPException) as denied:
+        with pytest.raises(AgentBackgroundError) as denied:
             await background.dispatch_background(old_payload(), ACTOR)
         assert denied.value.status_code == 422
         dispatch.client.run_tracked_background.assert_not_awaited()
@@ -163,7 +163,7 @@ async def test_same_text_in_a_newer_turn_cannot_replace_the_original_history(dis
     mocker.patch.object(background.turns, "read_saved_user_turn_head", return_value=dispatch.source.return_value)
     source_history.return_value["history"] = []
     payload = old_payload()
-    with pytest.raises(HTTPException) as denied:
+    with pytest.raises(AgentBackgroundError) as denied:
         await background.dispatch_background(payload, ACTOR)
     assert denied.value.status_code == 422
     assert dispatch.writes == []

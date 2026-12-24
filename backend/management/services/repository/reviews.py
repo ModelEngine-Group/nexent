@@ -12,39 +12,41 @@ from types import SimpleNamespace
 from urllib.parse import urlsplit, urlunsplit
 
 from contracts.errors.exceptions import ReviewConflictError, UnauthorizedError
-from contracts.review import ReviewListItem, ReviewListResponse, ReviewPagination
-from contracts.roles import has_any_role, roles_from_record
+from contracts.system.review import ReviewListItem, ReviewListResponse, ReviewPagination
+from contracts.access.roles import has_any_role, roles_from_record
 from infrastructure.rdb.client import get_db_session
-from management.db.agent.models import AgentInfo
-from management.db.identity.models import UserTenant
-from management.db.identity.role_permission import check_role_permission
-from management.db.mcp.models import McpRecord
-from management.db.repository_reviews import REVIEW_MODELS, get_review, list_reviews
-from management.db.repository_transactions import (
+from infrastructure.rdb.agent_record import AgentInfo
+from infrastructure.rdb.account_record import UserTenant
+from infrastructure.rdb.role_permissions import check_role_permission
+from infrastructure.rdb.mcp_execution_records import McpRecord
+from management.db.repository.reviews import REVIEW_MODELS, get_review, list_reviews
+from management.db.repository.transactions import (
     lock_repository_source,
     repository_unit_of_work,
 )
-from management.db.resource_review_model import ResourceReview
+from infrastructure.rdb.resource_review_model import ResourceReview
 from management.db.skill.catalog import retire_inactive_skill_listings
-from management.db.skill.models import SkillInfo
+from infrastructure.rdb.skill_execution_records import SkillInfo
 from management.services.repository.review_notifications import (
     create_repository_pending_review_notification,
     create_repository_review_notification,
 )
 from sqlalchemy import select, update
+from permission.authorization.rbac import has_permission
 
 logger = logging.getLogger(__name__)
 
 
-def require_repository_access(role):
-    if not check_role_permission(
-        role, permission_type="LEFT_NAV_MENU", permission_subtype="/resource-space"
+def require_repository_access(role, tenant_id):
+    if not any(
+        has_permission(role, f"{kind}_market:{action}", tenant_id=tenant_id)
+        for kind in REVIEW_MODELS for action in ("view", "create", "edit", "audit", "full_scope")
     ):
         raise UnauthorizedError("Resource repository access is required")
 
 
-def can_decide(resource_type, role):
-    return has_any_role(role, {"ADMIN"}) or (resource_type == "mcp" and has_any_role(role, {"SU", "SUPER_ADMIN"}))
+def can_decide(resource_type, role, tenant_id=None):
+    return has_permission(role, f"{resource_type}_market:audit", tenant_id=tenant_id)
 
 
 def public_item(record, role, names=None):
@@ -78,7 +80,7 @@ def public_item(record, role, names=None):
         published_at=record.reviewed_at if record.review_status == "approved" else None,
         allowed_actions=["approve", "reject"]
         if record.review_status == "pending_review"
-        and can_decide(record.resource_type, role)
+        and can_decide(record.resource_type, role, record.tenant_id)
         else [],
     )
 
@@ -211,7 +213,7 @@ def _public(session, record, role):
 
 
 def list_repository_reviews(user_id, tenant_id, role, query):
-    require_repository_access(role)
+    require_repository_access(role, tenant_id)
     with get_db_session() as session:
         session.connection(execution_options={"isolation_level": "REPEATABLE READ"})
         rows, total = list_reviews(session, user_id, tenant_id, role, query)
@@ -227,7 +229,7 @@ def list_repository_reviews(user_id, tenant_id, role, query):
 
 
 def get_repository_review(review_id, user_id, tenant_id, role):
-    require_repository_access(role)
+    require_repository_access(role, tenant_id)
     with get_db_session() as session:
         record = get_review(session, review_id, user_id, tenant_id, role)
         if record is None:
@@ -330,7 +332,7 @@ def save_submission(
 
 
 async def submit_repository_review(user_id, tenant_id, role, request):
-    require_repository_access(role)
+    require_repository_access(role, tenant_id)
     fields = dict(request.listing_fields)
     allowed = {
         "agent": {"icon_url", "tags"},
@@ -352,9 +354,9 @@ async def submit_repository_review(user_id, tenant_id, role, request):
         raise ValueError("Only Agent submissions require version_no")
     source_id = int(request.source_resource_id)
     fields["content"] = request.submit_description
-    from contracts.agent import AgentRepositoryListingCreateRequest
-    from contracts.skill import SkillRepositoryListingCreateRequest
-    from contracts.tool import CommunityPublishRequest
+    from contracts.agent.requests import AgentRepositoryListingCreateRequest
+    from contracts.agent.skill import SkillRepositoryListingCreateRequest
+    from contracts.agent.tool import CommunityPublishRequest
 
     if request.resource_type == "agent":
         fields = AgentRepositoryListingCreateRequest.model_validate(fields).model_dump(
@@ -379,7 +381,7 @@ async def submit_repository_review(user_id, tenant_id, role, request):
             source_id, tenant_id, user_id, request.version_no, card_fields=fields
         )
     if request.resource_type == "skill":
-        from management.services.skill.skill_repository import (
+        from management.services.skill.repository import (
             create_skill_repository_listing_impl,
         )
 
@@ -509,12 +511,12 @@ def _publish(session, record, user_id):
 
 
 def decide_repository_review(review_id, user_id, tenant_id, role, request):
-    require_repository_access(role)
+    require_repository_access(role, tenant_id)
     with repository_unit_of_work() as session:
         record = get_review(session, review_id, user_id, tenant_id, role)
         if record is None:
             raise LookupError("Review record not found")
-        if not can_decide(record.resource_type, role):
+        if not can_decide(record.resource_type, role, record.tenant_id):
             raise UnauthorizedError("Review decision permission is required")
         lock_repository_source(
             session, record.resource_type, record.tenant_id, record.source_resource_id
@@ -593,9 +595,9 @@ def get_legacy_repository_review(
     resource_type, repository_id, user_id, tenant_id, role
 ):
     """Resolve only a unique visible application for an old repository identity."""
-    from management.db.repository_reviews import scope_conditions
+    from management.db.repository.reviews import scope_conditions
 
-    require_repository_access(role)
+    require_repository_access(role, tenant_id)
     with get_db_session() as session:
         ids = session.scalars(
             select(ResourceReview.review_id).where(
@@ -612,8 +614,8 @@ def get_legacy_repository_review(
 
 def attach_latest_reviews(items, resource_type, source_key, user_id, tenant_id):
     """Batch project application status separately from current repository state."""
-    from management.db.identity.user_tenant import get_user_tenant_by_user_id
-    from management.db.repository_reviews import scope_conditions
+    from infrastructure.rdb.membership import get_user_tenant_by_user_id
+    from management.db.repository.reviews import scope_conditions
 
     source_ids = [
         int(item[source_key]) for item in items if item.get(source_key) is not None

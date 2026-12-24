@@ -1,3 +1,5 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 import json
 import logging
 from typing import Dict, List, Optional, Any
@@ -9,7 +11,16 @@ from smolagents.tools import Tool
 
 from ..utils.observer import MessageObserver, ProcessType
 from ..utils.pydantic_utils import unwrap_field_info
-from ..utils.tools_common_message import SearchResultTextMessage, ToolCategory, ToolSign
+from ..utils.tools_common_message import (
+    SearchResultTextMessage,
+    ToolCategory,
+    ToolSign,
+    accept_legacy_knowledge_arguments,
+    empty_knowledge_scope_notice,
+    knowledge_search_inputs,
+    resolve_external_knowledge_ids,
+    validate_knowledge_query,
+)
 from ...utils.http_client_manager import http_client_manager
 
 
@@ -34,13 +45,7 @@ class IdataSearchTool(Tool):
         "当用户询问与专业知识、技术文档、领域专长或任何已在 iData 知识库中建立索引的信息相关的问题时，请使用此工具。"
         "特别适合需要访问可能无法公开获取的存储知识的查询。"
     )
-    inputs = {
-        "question": {
-            "type": "string",
-            "description": "The search query to perform.",
-            "description_zh": "要执行的搜索查询词"
-        }
-    }
+    inputs = knowledge_search_inputs()
     init_param_descriptions = {
         "server_url": {
             "description": "iData API base URL",
@@ -182,7 +187,7 @@ class IdataSearchTool(Tool):
         self.similarity_threshold = min(float(similarity_threshold if similarity_threshold is not None else -10.0), 1.0)
         self.keyword_similarity_weight = max(0.0, min(float(keyword_similarity_weight if keyword_similarity_weight is not None else 0.10), 1.0))
         self.vector_similarity_weight = max(0.0, min(float(vector_similarity_weight if vector_similarity_weight is not None else 0.3), 1.0))
-        self.observer = observer
+        self.observer = unwrap_field_info(observer)
 
         # Cache HTTP client for reuse (uses shared HttpClientManager internally)
         # Note: ssl_verify is set to False as per requirement (self-signed certificate)
@@ -194,21 +199,24 @@ class IdataSearchTool(Tool):
 
         self.record_ops = 1  # To record serial number
 
-    def forward(
-        self,
-        question: str
-    ) -> str:
+    @accept_legacy_knowledge_arguments(scope_alias="dataset_ids", query_alias="question", positional_scope=1)
+    def forward(self, query: str, index_names: Optional[List[str]] = None) -> str:
+        validate_knowledge_query(query)
+        knowledge_base_ids = resolve_external_knowledge_ids(self.dataset_ids, index_names)
+        if not knowledge_base_ids:
+            return empty_knowledge_scope_notice(index_names)
+
         # Tool running chunk is emitted by the SDK tool-call bridge in
         # core_agent.py so it is consistent across direct and code_action
         # invocations. We only emit the search card from inside the tool.
         if self.observer:
-            card_content = [{"icon": "search", "text": question}]
+            card_content = [{"icon": "search", "text": query}]
             self.observer.add_message("", ProcessType.CARD, json.dumps(
                 card_content, ensure_ascii=False))
 
         # Log the search parameters
         logger.info(
-            f"IdataSearchTool called with question: '{question}', top_k: {self.top_k}"
+            f"IdataSearchTool called with query: '{query}', top_k: {self.top_k}"
         )
 
         search_results_json = []  # Organize search results into a unified format
@@ -217,7 +225,7 @@ class IdataSearchTool(Tool):
         try:
             # Build knowledge base filter
             knowledge_base_filter = []
-            for kb_id in self.dataset_ids:
+            for kb_id in knowledge_base_ids:
                 knowledge_base_filter.append({
                     "knowledgeBaseId": kb_id,
                     "metas": []
@@ -227,7 +235,7 @@ class IdataSearchTool(Tool):
             payload = {
                 "userId": self.user_id,
                 "knowledgeBaseFilter": knowledge_base_filter,
-                "question": question,
+                "question": query,
                 "rankTopN": self.top_k,
                 "rerankModelId": self.rerank_model_id,
                 "similarityThreshold": self.similarity_threshold,
@@ -268,7 +276,7 @@ class IdataSearchTool(Tool):
 
                 # Build download URL
                 download_url = self._build_download_url(
-                    document_id, dataset_id)
+                    document_id, dataset_id, knowledge_base_ids)
 
                 # Build score details
                 score_details = {
@@ -324,12 +332,15 @@ class IdataSearchTool(Tool):
             logger.error(error_msg)
             raise Exception(error_msg)
 
-    def _build_download_url(self, document_id: str, dataset_id: str) -> str:
+    def _build_download_url(
+        self, document_id: str, dataset_id: str, matched_ids: Optional[List[str]] = None,
+    ) -> str:
         """Build download URL for a document from iData API.
 
         Args:
             document_id (str): Document ID from search results
             dataset_id (str): Dataset/Knowledge base ID from chunk
+            matched_ids: Knowledge base IDs searched for this call
 
         Returns:
             str: Download URL for the document
@@ -337,10 +348,12 @@ class IdataSearchTool(Tool):
         if not document_id:
             return ""
 
-        # If dataset_id is empty, try to use the first knowledge base ID as fallback
+        candidate_ids = self.dataset_ids if matched_ids is None else matched_ids
         knowledge_base_id = dataset_id
-        if not knowledge_base_id and self.dataset_ids:
-            knowledge_base_id = self.dataset_ids[0]
+        if not knowledge_base_id and len(candidate_ids) == 1:
+            knowledge_base_id = candidate_ids[0]
+        if matched_ids is not None and knowledge_base_id not in matched_ids:
+            return ""
 
         if not knowledge_base_id:
             return ""

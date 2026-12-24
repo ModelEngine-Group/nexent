@@ -32,11 +32,11 @@ def _tool_service(states, documents=()):
 
 
 def test_read_mcp_tools_scopes_the_query_to_the_requested_tenant_and_kind(monkeypatch):
-    from ops.monitoring.query import read_mcp_tools
+    from ops.services.monitoring.query import read_mcp_tools
 
     registered = [{"tenant_id": "tenant-a", "mcp_server_id": 3, "mcp_server_name": "docs",
                    "mcp_server_type": "container", "group_ids": (1,)}]
-    monkeypatch.setattr("ops.monitoring.query.mcp_server_inventory", lambda tenant: registered)
+    monkeypatch.setattr("ops.services.monitoring.query.mcp_server_inventory", lambda tenant: registered)
     states = [{"tenant_id": "tenant-a", "statistic_date": date(2026, 11, 17), "source_revision": 2,
                "published_source_revision": 2, "publish_id": "pub-1", "source_snapshot_at": "t1"}]
     documents = [{"tenant_id": "tenant-a", "statistic_date": "2026-11-17", "mcp_server_id": 3,
@@ -67,7 +67,7 @@ def test_read_mcp_tools_scopes_the_query_to_the_requested_tenant_and_kind(monkey
 
 
 def test_read_mcp_tools_matches_requested_groups_against_configured_access_groups(monkeypatch):
-    from ops.monitoring.query import read_mcp_tools
+    from ops.services.monitoring.query import read_mcp_tools
 
     registered = [
         {"tenant_id": "tenant-a", "mcp_server_id": 3, "mcp_server_name": "docs",
@@ -80,7 +80,7 @@ def test_read_mcp_tools_matches_requested_groups_against_configured_access_group
         {"tenant_id": "tenant-a", "mcp_server_id": 12, "mcp_server_name": "unassigned",
          "mcp_server_type": "remote", "group_ids": ()},
     ]
-    monkeypatch.setattr("ops.monitoring.query.mcp_server_inventory", lambda tenant: registered)
+    monkeypatch.setattr("ops.services.monitoring.query.mcp_server_inventory", lambda tenant: registered)
     states = [{"tenant_id": "tenant-a", "statistic_date": date(2026, 11, 17), "source_revision": 1,
                "published_source_revision": 1, "publish_id": "pub-1", "source_snapshot_at": None}]
     service, _, captured = _tool_service(states)
@@ -101,9 +101,9 @@ def test_read_mcp_tools_matches_requested_groups_against_configured_access_group
 
 
 def test_local_service_query_includes_only_converted_rows_from_the_synthetic_endpoint(monkeypatch):
-    from ops.monitoring.query import read_mcp_tools
+    from ops.services.monitoring.query import read_mcp_tools
 
-    monkeypatch.setattr("ops.monitoring.query.mcp_server_inventory", lambda tenant: [])
+    monkeypatch.setattr("ops.services.monitoring.query.mcp_server_inventory", lambda tenant: [])
     day = date(2026, 11, 17)
     states = [{"tenant_id": "tenant-a", "statistic_date": day, "source_revision": 1,
                "published_source_revision": 1, "publish_id": "pub-1", "source_snapshot_at": None}]
@@ -128,7 +128,7 @@ def test_local_service_query_includes_only_converted_rows_from_the_synthetic_end
 
 
 def test_read_mcp_tools_applies_resource_filters_to_the_inventory(monkeypatch):
-    from ops.monitoring.query import read_mcp_tools
+    from ops.services.monitoring.query import read_mcp_tools
 
     registered = [
         {"tenant_id": "tenant-a", "mcp_server_id": 3, "mcp_server_name": "docs",
@@ -136,7 +136,7 @@ def test_read_mcp_tools_applies_resource_filters_to_the_inventory(monkeypatch):
         {"tenant_id": "tenant-a", "mcp_server_id": 8, "mcp_server_name": "idle",
          "mcp_server_type": "remote", "group_ids": (5,)},
     ]
-    monkeypatch.setattr("ops.monitoring.query.mcp_server_inventory", lambda tenant: registered)
+    monkeypatch.setattr("ops.services.monitoring.query.mcp_server_inventory", lambda tenant: registered)
     states = [{"tenant_id": "tenant-a", "statistic_date": date(2026, 11, 17), "source_revision": 1,
                "published_source_revision": 1, "publish_id": "pub-1", "source_snapshot_at": None}]
     service, _, _ = _tool_service(states)
@@ -153,9 +153,9 @@ def test_read_mcp_tools_applies_resource_filters_to_the_inventory(monkeypatch):
 
 
 def test_read_mcp_tools_reports_uncovered_days_and_staleness(monkeypatch):
-    from ops.monitoring.query import read_mcp_tools
+    from ops.services.monitoring.query import read_mcp_tools
 
-    monkeypatch.setattr("ops.monitoring.query.mcp_server_inventory", lambda tenant: [])
+    monkeypatch.setattr("ops.services.monitoring.query.mcp_server_inventory", lambda tenant: [])
     states = [
         {"tenant_id": "tenant-a", "statistic_date": date(2026, 11, 17), "source_revision": 3,
          "published_source_revision": 2, "publish_id": "pub-1", "source_snapshot_at": None},
@@ -175,9 +175,9 @@ def test_read_mcp_tools_reports_uncovered_days_and_staleness(monkeypatch):
 
 
 def test_read_mcp_tools_reports_uncovered_window_without_zeroing(monkeypatch):
-    from ops.monitoring.query import read_mcp_tools
+    from ops.services.monitoring.query import read_mcp_tools
 
-    monkeypatch.setattr("ops.monitoring.query.mcp_server_inventory", lambda tenant: [])
+    monkeypatch.setattr("ops.services.monitoring.query.mcp_server_inventory", lambda tenant: [])
     states = [{"tenant_id": "tenant-a", "statistic_date": date(2026, 11, 17), "source_revision": 1,
                "published_source_revision": None, "publish_id": None, "source_snapshot_at": None}]
     service, _, _ = _tool_service(states)
@@ -191,7 +191,7 @@ def test_read_mcp_tools_reports_uncovered_window_without_zeroing(monkeypatch):
 
 
 def test_mcp_tool_rows_group_by_tenant_server_and_tool():
-    from ops.monitoring.query import mcp_tool_rows
+    from ops.services.monitoring.query import mcp_tool_rows
 
     def row(**overrides):
         return {"tenant_id": "tenant-a", "mcp_server_id": 3, "mcp_server_name": "docs",
@@ -220,7 +220,7 @@ def test_mcp_tool_rows_group_by_tenant_server_and_tool():
 
 
 def test_read_mcp_tool_directory_honors_snapshot_precedence_and_tool_filter(monkeypatch):
-    from ops.monitoring import query
+    from ops.services.monitoring import query
 
     day = date(2026, 11, 17)
     records = [
@@ -268,7 +268,7 @@ def test_read_mcp_tool_directory_honors_snapshot_precedence_and_tool_filter(monk
 
 
 def test_mcp_server_rows_aggregate_tools_per_server():
-    from ops.monitoring.query import mcp_server_rows
+    from ops.services.monitoring.query import mcp_server_rows
 
     def doc(**overrides):
         return {"tenant_id": "tenant-a", "mcp_server_id": 3, "mcp_server_name": "docs",
@@ -304,7 +304,7 @@ def test_mcp_server_rows_aggregate_tools_per_server():
 
 
 def test_mcp_server_rows_merges_registered_inventory_with_published_rows():
-    from ops.monitoring.query import mcp_server_rows
+    from ops.services.monitoring.query import mcp_server_rows
 
     inventory = [
         {"tenant_id": "tenant-a", "mcp_server_id": 3, "mcp_server_name": "docs",
@@ -353,7 +353,7 @@ def _fake_db_session(rows, statements):
 
 
 def test_mcp_server_catalog_lists_registered_servers_with_coarse_types(monkeypatch):
-    from ops.monitoring.query import mcp_server_catalog
+    from ops.services.monitoring.query import mcp_server_catalog
 
     rows = [
         {"mcp_id": 3, "mcp_name": "docs", "tenant_id": "tenant-a", "container_id": None, "config_json": None,
@@ -364,8 +364,8 @@ def test_mcp_server_catalog_lists_registered_servers_with_coarse_types(monkeypat
          "config_json": {"openapi": "3.0.0"}, "group_ids": "2, 3", "registry_json": {"tools": []}},
     ]
     statements = []
-    monkeypatch.setattr("ops.monitoring.query.get_db_session", lambda: _fake_db_session(rows, statements))
-    monkeypatch.setattr("ops.monitoring.query.LOCAL_MCP_SERVER", None)
+    monkeypatch.setattr("ops.services.monitoring.query.get_db_session", lambda: _fake_db_session(rows, statements))
+    monkeypatch.setattr("ops.services.monitoring.query.LOCAL_MCP_SERVER", None)
 
     catalog = mcp_server_catalog("tenant-a")
     assert {entry["name"]: entry for entry in catalog} == {
@@ -385,13 +385,13 @@ def test_mcp_server_catalog_lists_registered_servers_with_coarse_types(monkeypat
 
 def test_mcp_server_catalog_appends_the_local_endpoint_when_configured(monkeypatch):
     """The tenant-local endpoint is synthesized without a database record."""
-    from ops.monitoring.query import mcp_server_catalog
+    from ops.services.monitoring.query import mcp_server_catalog
 
     rows = [{"mcp_id": 3, "mcp_name": "docs", "tenant_id": "tenant-a", "container_id": None,
              "config_json": None, "group_ids": None, "registry_json": {"tools": [{"name": "search"}]}}]
     statements = []
-    monkeypatch.setattr("ops.monitoring.query.get_db_session", lambda: _fake_db_session(rows, statements))
-    monkeypatch.setattr("ops.monitoring.query.LOCAL_MCP_SERVER", "http://mcp.internal:8080")
+    monkeypatch.setattr("ops.services.monitoring.query.get_db_session", lambda: _fake_db_session(rows, statements))
+    monkeypatch.setattr("ops.services.monitoring.query.LOCAL_MCP_SERVER", "http://mcp.internal:8080")
 
     catalog = mcp_server_catalog("tenant-a")
     assert catalog == [
@@ -411,7 +411,7 @@ def test_mcp_server_catalog_appends_the_local_endpoint_when_configured(monkeypat
 
 def test_mcp_server_catalog_filters_by_configured_access_groups(monkeypatch):
     """An active group filter keeps only explicitly configured servers selectable."""
-    from ops.monitoring.query import mcp_server_catalog
+    from ops.services.monitoring.query import mcp_server_catalog
 
     rows = [
         {"mcp_id": 3, "mcp_name": "docs", "tenant_id": "tenant-a", "container_id": None,
@@ -421,8 +421,8 @@ def test_mcp_server_catalog_filters_by_configured_access_groups(monkeypatch):
         {"mcp_id": 6, "mcp_name": "unassigned", "tenant_id": "tenant-a", "container_id": None,
          "config_json": None, "group_ids": " ", "registry_json": {"tools": [{"name": "echo"}]}},
     ]
-    monkeypatch.setattr("ops.monitoring.query.get_db_session", lambda: _fake_db_session(rows, []))
-    monkeypatch.setattr("ops.monitoring.query.LOCAL_MCP_SERVER", "http://mcp.internal:8080")
+    monkeypatch.setattr("ops.services.monitoring.query.get_db_session", lambda: _fake_db_session(rows, []))
+    monkeypatch.setattr("ops.services.monitoring.query.LOCAL_MCP_SERVER", "http://mcp.internal:8080")
 
     assert mcp_server_catalog("tenant-a") == [
         {"service_id": 3, "name": "docs", "type": "remote", "group_ids": [5],
@@ -444,7 +444,7 @@ def test_mcp_server_catalog_filters_by_configured_access_groups(monkeypatch):
 
 def test_mcp_server_catalog_falls_back_to_the_tool_table_for_legacy_records(monkeypatch):
     """Snapshot-less records resolve tool names from the tool-table cache, not live servers."""
-    from ops.monitoring.query import mcp_server_catalog
+    from ops.services.monitoring.query import mcp_server_catalog
 
     records = [
         {"mcp_id": 3, "mcp_name": "docs", "tenant_id": "tenant-a", "container_id": None,
@@ -464,8 +464,8 @@ def test_mcp_server_catalog_falls_back_to_the_tool_table_for_legacy_records(monk
 
         yield SimpleNamespace(execute=execute)
 
-    monkeypatch.setattr("ops.monitoring.query.get_db_session", session)
-    monkeypatch.setattr("ops.monitoring.query.LOCAL_MCP_SERVER", None)
+    monkeypatch.setattr("ops.services.monitoring.query.get_db_session", session)
+    monkeypatch.setattr("ops.services.monitoring.query.LOCAL_MCP_SERVER", None)
 
     assert mcp_server_catalog("tenant-a") == [
         {"service_id": 3, "name": "docs", "type": "remote", "group_ids": None,
@@ -479,7 +479,7 @@ def test_mcp_server_catalog_falls_back_to_the_tool_table_for_legacy_records(monk
 
 
 def test_mcp_server_inventory_parses_access_groups_and_synthesizes_the_local_endpoint(monkeypatch):
-    from ops.monitoring.query import mcp_server_inventory
+    from ops.services.monitoring.query import mcp_server_inventory
 
     rows = [
         {"mcp_id": 3, "mcp_name": "docs", "tenant_id": "tenant-a", "container_id": None,
@@ -492,8 +492,8 @@ def test_mcp_server_inventory_parses_access_groups_and_synthesizes_the_local_end
          "config_json": None, "group_ids": " "},
     ]
     statements = []
-    monkeypatch.setattr("ops.monitoring.query.get_db_session", lambda: _fake_db_session(rows, statements))
-    monkeypatch.setattr("ops.monitoring.query.LOCAL_MCP_SERVER", "http://mcp.internal:8080")
+    monkeypatch.setattr("ops.services.monitoring.query.get_db_session", lambda: _fake_db_session(rows, statements))
+    monkeypatch.setattr("ops.services.monitoring.query.LOCAL_MCP_SERVER", "http://mcp.internal:8080")
 
     inventory = mcp_server_inventory("tenant-a")
     # The fake session ignores the WHERE clause; the compiled params prove the tenant filter.
@@ -525,11 +525,11 @@ def test_mcp_server_inventory_parses_access_groups_and_synthesizes_the_local_end
 
 
 def test_mcp_services_by_tenant_counts_registered_servers(monkeypatch):
-    from ops.monitoring.query import mcp_services_by_tenant
+    from ops.services.monitoring.query import mcp_services_by_tenant
 
     rows = [{"tenant_id": "tenant-a", "service_count": 2}, {"tenant_id": "tenant-b", "service_count": 1}]
     statements = []
-    monkeypatch.setattr("ops.monitoring.query.get_db_session", lambda: _fake_db_session(rows, statements))
+    monkeypatch.setattr("ops.services.monitoring.query.get_db_session", lambda: _fake_db_session(rows, statements))
 
     assert mcp_services_by_tenant("tenant-a") == rows
     compiled = str(statements[0])
@@ -541,9 +541,9 @@ def test_mcp_services_by_tenant_counts_registered_servers(monkeypatch):
 
 
 def test_read_mcp_tools_reads_the_whole_platform_without_a_tenant(monkeypatch):
-    from ops.monitoring.query import read_mcp_tools
+    from ops.services.monitoring.query import read_mcp_tools
 
-    monkeypatch.setattr("ops.monitoring.query.mcp_server_inventory", lambda tenant: [])
+    monkeypatch.setattr("ops.services.monitoring.query.mcp_server_inventory", lambda tenant: [])
     states = [{"tenant_id": "tenant-a", "statistic_date": date(2026, 11, 17), "source_revision": 1,
                "published_source_revision": 1, "publish_id": "pub-1", "source_snapshot_at": None}]
     service, store, _ = _tool_service(states)

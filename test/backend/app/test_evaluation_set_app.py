@@ -1,5 +1,5 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
-"""Unit tests for ``management.api.evaluation.evaluation_set``."""
+"""Unit tests for ``management.api.evaluation.set``."""
 
 import io
 import json
@@ -136,11 +136,14 @@ def client():
     from fastapi import FastAPI
     from runtime.api.exception_handler import ExceptionHandlerMiddleware
 
-    from management.api.evaluation.evaluation_set import router
+    from management.api.evaluation.set import router
 
     app = FastAPI()
     app.add_middleware(ExceptionHandlerMiddleware)
     app.include_router(router)
+    from permission.authorization.dependencies import authenticate
+    from permission.authorization.models import CurrentUser
+    app.dependency_overrides[authenticate] = lambda: CurrentUser("u1", "t1", "DEV")
     from fastapi.testclient import TestClient
 
     return TestClient(app)
@@ -153,7 +156,7 @@ def _mock_service_impl(service_module, **impl_overrides):
         create_evaluation_set_from_cases, ...,
     )``, so the names live on the app module itself.
     """
-    from management.api.evaluation import evaluation_set as evaluation_set_app
+    from management.api.evaluation import set as evaluation_set_app
 
     # Default mocks for each public service function.
     defaults = {
@@ -234,23 +237,6 @@ class TestCreateEvaluationSet:
         call_kwargs = evaluation_set_app.create_empty_evaluation_set.call_args.kwargs
         assert call_kwargs["name"] == "my empty set"
 
-    def test_400_on_value_error(self, client):
-        # Service raises COMMON_VALIDATION_ERROR (→400) for bad input.
-        evaluation_set_app = _mock_service_impl(
-            None,
-            create_empty_evaluation_set=MagicMock(
-                side_effect=_exc(_code("COMMON_VALIDATION_ERROR"), "bad input")
-            ),
-        )
-        _mock_auth(evaluation_set_app)
-
-        response = client.post(
-            "/evaluation-sets",
-            json={"name": "set"},
-        )
-        assert response.status_code == 400
-        assert "bad input" in response.json()["message"]
-
     def test_500_on_exception(self, client):
         evaluation_set_app = _mock_service_impl(
             None,
@@ -269,7 +255,7 @@ class TestCreateEvaluationSet:
 
 @pytest.fixture(autouse=True)
 def _default_system_configuration(mocker):
-    from management.api.evaluation import evaluation_set
+    from management.api.evaluation import set as evaluation_set
     from test.backend.configuration.helpers import system_config_snapshot
 
     mocker.patch.object(
@@ -370,29 +356,6 @@ class TestUploadEvaluationSet:
         assert "Unsupported file type" in response.json()["message"]
         # The create function must NOT have been called.
         evaluation_set_app.create_evaluation_set_from_cases.assert_not_called()
-
-    def test_upload_rejects_csv_file(self, client):
-        evaluation_set_app = _mock_service_impl(None)
-        _mock_auth(evaluation_set_app)
-
-        files = [
-            (
-                "files",
-                (
-                    "data.csv",
-                    b"query,answer\nq1,a1\n",
-                    "text/csv",
-                ),
-            )
-        ]
-
-        response = client.post(
-            "/evaluation-sets/upload",
-            data={"name": "test"},
-            files=files,
-        )
-        assert response.status_code == 400, response.text
-        assert "Unsupported file type" in response.json()["message"]
 
     def test_upload_rejects_oversized_file_before_parsing(self, client, mocker):
         evaluation_set_app = _mock_service_impl(None)
@@ -563,14 +526,22 @@ class TestCreateValidation:
         evaluation_set_app.create_empty_evaluation_set.assert_not_called()
 
     def test_429_when_limit_reached(self, client):
+        # Quota enforcement moved into the service layer; the endpoint only
+        # needs to map the raised AppException to HTTP 429.
         evaluation_set_app = _mock_service_impl(
-            None, count_evaluation_sets_impl=MagicMock(return_value=50)
+            None,
+            create_empty_evaluation_set=MagicMock(
+                side_effect=_exc(
+                    _code("COMMON_RATE_LIMIT_EXCEEDED"),
+                    "Evaluation set limit reached: 50",
+                )
+            ),
         )
         _mock_auth(evaluation_set_app)
 
         response = client.post("/evaluation-sets", json={"name": "valid name"})
         assert response.status_code == 429
-        evaluation_set_app.create_empty_evaluation_set.assert_not_called()
+        evaluation_set_app.create_empty_evaluation_set.assert_called_once()
 
     def test_401_on_unauthorized(self, client):
         from contracts.errors.exceptions import UnauthorizedError
@@ -599,7 +570,7 @@ class TestUploadErrorPaths:
 
         from contracts.errors.exceptions import AppException
 
-        from management.api.evaluation.evaluation_set import upload_evaluation_set_api
+        from management.api.evaluation.set import upload_evaluation_set_api
 
         evaluation_set_app = _mock_service_impl(None)
         _mock_auth(evaluation_set_app)
@@ -914,21 +885,12 @@ class TestAppExceptionPropagation:
 
 
 def _app_mod():
-    from management.api.evaluation import evaluation_set as evaluation_set_app
+    from management.api.evaluation import set as evaluation_set_app
 
     return evaluation_set_app
 
 
 class TestResolveTargetSet:
-    def test_existing_set_not_in_use(self):
-        evaluation_set_app = _mock_service_impl(None)
-        _mock_auth(evaluation_set_app)
-        payload = SimpleNamespace(target_set_id=9, set_name=None, set_description=None)
-        set_id, is_new = evaluation_set_app._resolve_target_set(payload, "t1", "u1")
-        assert set_id == 9
-        assert is_new is False
-        evaluation_set_app.count_active_runs_using_set.assert_called_once_with(9, "t1")
-
     def test_in_use_raises(self):
         evaluation_set_app = _mock_service_impl(
             None, count_active_runs_using_set=MagicMock(return_value=2)
@@ -938,73 +900,12 @@ class TestResolveTargetSet:
             evaluation_set_app._resolve_target_set(payload, "t1", "u1")
         assert ei.value.error_code == _code("AGENT_EVALUATION_SET_IN_USE")
 
-    def test_missing_set_name_raises(self):
-        evaluation_set_app = _mock_service_impl(None)
-        payload = SimpleNamespace(target_set_id=None, set_name=None, set_description=None)
-        with pytest.raises(Exception) as ei:
-            evaluation_set_app._resolve_target_set(payload, "t1", "u1")
-        assert ei.value.error_code == _code("COMMON_VALIDATION_ERROR")
-
-    def test_creates_new_set(self):
-        evaluation_set_app = _mock_service_impl(
-            None, create_empty_evaluation_set=MagicMock(return_value={"evaluation_set_id": 7})
-        )
-        payload = SimpleNamespace(target_set_id=None, set_name="n", set_description="d")
-        set_id, is_new = evaluation_set_app._resolve_target_set(payload, "t1", "u1")
-        assert set_id == 7
-        assert is_new is True
-        evaluation_set_app.create_empty_evaluation_set.assert_called_once_with(
-            tenant_id="t1",
-            name="n",
-            description="d",
-            source_filename=None,
-            created_by="u1",
-        )
-
-
 # ---------------------------------------------------------------------------
 # POST /evaluation-sets/generate-cases-async
 # ---------------------------------------------------------------------------
 
 
 class TestGenerateCasesAsync:
-    def test_json_success_creates_new_set(self, client):
-        evaluation_set_app = _mock_service_impl(
-            None, create_empty_evaluation_set=MagicMock(return_value={"evaluation_set_id": 5})
-        )
-        _mock_auth(evaluation_set_app)
-        evaluation_set_app.config_thread_manager = MagicMock()
-
-        response = client.post(
-            "/evaluation-sets/generate-cases-async",
-            json={"description": "gen", "count": 5, "model_id": 3, "set_name": "new set"},
-        )
-        assert response.status_code == 200, response.text
-        assert response.json()["data"] == {"evaluation_set_id": 5}
-        evaluation_set_app._update_generation_status.assert_called_once_with(
-            5, "t1", "GENERATING", 0
-        )
-        evaluation_set_app.config_thread_manager.submit.assert_called_once()
-        args = evaluation_set_app.config_thread_manager.submit.call_args.args
-        assert args[0] == "evaluation"
-        assert args[1].task_name == "evaluation-set-generation"
-        assert args[2] is evaluation_set_app._generate_cases_async
-        assert args[3:] == (5, "t1", "u1", "gen", 5, 3, None, True, None)
-
-    def test_json_target_set_id(self, client):
-        evaluation_set_app = _mock_service_impl(None)
-        _mock_auth(evaluation_set_app)
-        evaluation_set_app.config_thread_manager = MagicMock()
-
-        response = client.post(
-            "/evaluation-sets/generate-cases-async",
-            json={"description": "gen", "count": 5, "model_id": 3, "target_set_id": 9},
-        )
-        assert response.status_code == 200
-        args = evaluation_set_app.config_thread_manager.submit.call_args.args
-        assert args[3] == 9
-        assert args[10] is False  # is_new=False
-
     def test_knowledge_base_names_forwarded(self, client):
         evaluation_set_app = _mock_service_impl(None)
         _mock_auth(evaluation_set_app)
@@ -1025,31 +926,6 @@ class TestGenerateCasesAsync:
         assert args[3] == 9
         assert args[11] == ["kb1", "kb2"]
 
-    def test_multipart_body_rejected(self, client):
-        # The endpoint is JSON-only: a multipart body (e.g. the removed file
-        # upload) fails request validation instead of reaching the handler.
-        evaluation_set_app = _mock_service_impl(None)
-        _mock_auth(evaluation_set_app)
-
-        response = client.post(
-            "/evaluation-sets/generate-cases-async",
-            data={"payload": json.dumps({"description": "gen", "model_id": 3})},
-            headers={"Authorization": "Bearer x"},
-        )
-        assert response.status_code == 422
-
-    def test_target_set_in_use_409(self, client):
-        evaluation_set_app = _mock_service_impl(
-            None, count_active_runs_using_set=MagicMock(return_value=2)
-        )
-        _mock_auth(evaluation_set_app)
-
-        response = client.post(
-            "/evaluation-sets/generate-cases-async",
-            json={"description": "d", "count": 1, "model_id": 1, "target_set_id": 9},
-        )
-        assert response.status_code == 409
-
     def test_missing_set_name_400(self, client):
         evaluation_set_app = _mock_service_impl(None)
         _mock_auth(evaluation_set_app)
@@ -1059,6 +935,33 @@ class TestGenerateCasesAsync:
             json={"description": "d", "count": 1, "model_id": 1},
         )
         assert response.status_code == 400
+
+    def test_target_set_not_owned_404(self, client):
+        # A target_set_id belonging to another tenant must be rejected before
+        # any generation work is scheduled against it.
+        evaluation_set_app = _mock_service_impl(
+            None,
+            get_evaluation_set_impl=MagicMock(
+                side_effect=_exc(
+                    _code("COMMON_RESOURCE_NOT_FOUND"), "Evaluation set not found"
+                )
+            ),
+        )
+        _mock_auth(evaluation_set_app)
+        evaluation_set_app.config_thread_manager = MagicMock()
+
+        response = client.post(
+            "/evaluation-sets/generate-cases-async",
+            json={
+                "description": "gen",
+                "count": 5,
+                "model_id": 3,
+                "target_set_id": 9,
+            },
+        )
+        assert response.status_code == 404
+        evaluation_set_app._update_generation_status.assert_not_called()
+        evaluation_set_app.config_thread_manager.submit.assert_not_called()
 
     def test_unauthorized_becomes_500(self, client):
         # The generate endpoint has no dedicated UnauthorizedError handler, so

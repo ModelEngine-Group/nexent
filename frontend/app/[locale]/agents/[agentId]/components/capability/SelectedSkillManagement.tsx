@@ -5,7 +5,7 @@
 import { SELECTED_RESOURCE_HOVER } from "@/const/selectedResourceStyles";
 import { useMemo, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { Button, Tag, Tooltip } from "antd";
+import { App, Button, Tag, Tooltip } from "antd";
 import {
   ChevronRight,
   Eye,
@@ -18,7 +18,8 @@ import {
 
 import { useSkillList } from "@/hooks/agent/useSkillList";
 import { useConfirmModal } from "@/hooks/useConfirmModal";
-import { useAgentStore } from "@/stores/agentStore";
+import { refreshDraftResourceBindings, useAgentStore } from "@/stores/agentStore";
+import { fetchSkillInstanceConfig, saveSkillInstance } from "@/services/agentConfigService";
 import type { Skill, SkillParam } from "@/types/agentConfig";
 import SkillDetailModal from "@/components/skill/SkillDetailModal";
 import SkillConfigModal from "@/components/skill-config/SkillConfigModal";
@@ -52,6 +53,11 @@ type PersistedSkill = Skill & {
   skill_content?: string;
 };
 
+// A draft summary may redact all inline fields. The dialog fetches the authorized schema.
+function hasConfiguration(skill: Skill) {
+  return skill.config_source === "tool" || Boolean(skill.config_schemas?.length);
+}
+
 function toSourceKey(source?: string): SkillSourceKey {
   return (source || "").trim() === "official" ? "official" : "custom";
 }
@@ -75,6 +81,7 @@ export default function SelectedSkillManagement({
 }: SelectedSkillManagementProps) {
   const { t } = useTranslation("common");
   const { confirm } = useConfirmModal();
+  const { message } = App.useApp();
   const selectedSkills = useAgentStore(
     (state) => state.editedAgent?.skills ?? []
   );
@@ -168,11 +175,33 @@ export default function SelectedSkillManagement({
     } else remove();
   };
 
-  const saveConfig = (skill: Skill, params: SkillParam[]) => {
+  const openConfig = async (skill: Skill) => {
+    if (skill.config_source !== "tool" || !currentAgentId) {
+      setConfigSkill(skill);
+      return;
+    }
+    try {
+      const config = await fetchSkillInstanceConfig(skill.skill_id, currentAgentId);
+      setConfigSkill({ ...skill, ...config });
+    } catch {
+      message.error(t("nl2agent.resourceBinding.loadExistingConfigFailed"));
+    }
+  };
+
+  const saveConfig = async (skill: Skill, params: SkillParam[]) => {
     const configValues: Record<string, unknown> = {};
     params.forEach((param) => {
-      configValues[param.name] = param.value;
+      if (param.changed !== false) configValues[param.name] = param.value;
     });
+    if (skill.config_source === "tool" && currentAgentId) {
+      if (!Object.keys(configValues).length) return;
+      const result = await saveSkillInstance(skill.skill_id, currentAgentId, true, 0, configValues);
+      if (!result.success) throw new Error(result.message);
+      if (!(await refreshDraftResourceBindings(currentAgentId))) {
+        message.warning(t("nl2agent.resourceBinding.syncFailed"));
+      }
+      return;
+    }
     updateSkills(
       selectedSkills.map((selectedSkill) =>
         Number(selectedSkill.skill_id) === Number(skill.skill_id)
@@ -202,7 +231,7 @@ export default function SelectedSkillManagement({
                 !isReadOnly &&
                 skill.permission === "EDIT" &&
                 Boolean(onEditSkill);
-              const canConfigure = (skill.config_schemas || []).length > 0;
+              const canConfigure = hasConfiguration(skill);
               const detailActionLabel = t(
                 canEditSkill
                   ? "skillManagement.edit.title"
@@ -264,7 +293,7 @@ export default function SelectedSkillManagement({
                         icon={<Settings size={14} />}
                         aria-label={`${t("skillPool.configure")} ${skill.name}`}
                         disabled={isReadOnly}
-                        onClick={() => setConfigSkill(skill)}
+                        onClick={() => void openConfig(skill)}
                         className="!size-6 !shrink-0 !p-0 !text-[#777777]"
                       />
                     </Tooltip>
@@ -417,13 +446,13 @@ export default function SelectedSkillManagement({
                               )}
                             </button>
                           </Tooltip>
-                          {(skill.config_schemas || []).length > 0 ? (
+                          {hasConfiguration(skill) ? (
                             <Tooltip title={t("skillPool.configure")}>
                               <button
                                 type="button"
                                 disabled={isReadOnly}
                                 className="flex size-7 items-center justify-center rounded-md text-gray-400 transition-colors hover:bg-gray-100 hover:text-gray-600 disabled:cursor-not-allowed disabled:opacity-50"
-                                onClick={() => setConfigSkill(skill)}
+                                onClick={() => void openConfig(skill)}
                               >
                                 <Settings className="size-4" />
                               </button>

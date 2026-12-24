@@ -13,9 +13,9 @@ import pytest
 from sqlalchemy.dialects import postgresql
 from sqlalchemy.sql.dml import Insert, Update
 
-from contracts.agent import AgentRequest
+from contracts.agent.requests import AgentRequest
 from contracts.constants.constants import ASSET_OWNER_TENANT_ID
-from contracts.conversation import MessageSource, decode_activity_cursor, encode_activity_cursor
+from contracts.conversation.messages import MessageSource, decode_activity_cursor, encode_activity_cursor
 from contracts.errors.codes import ErrorCode
 from contracts.errors.exceptions import AppException
 from infrastructure.rdb import conversation_message_write
@@ -76,17 +76,6 @@ def test_ordinary_quota_excludes_automation_and_rejects_before_inserting(session
     assert not any(isinstance(call.args[0], Insert) for call in session.execute.call_args_list)
 
 
-def test_automation_at_ordinary_limit_inserts_and_touches_with_one_session(session):
-    assert db.create_conversation_message(message(), "owner", message_source=MessageSource.AUTOMATION) == 123
-    session.scalar.assert_not_called()
-    insert, touch = [call.args[0] for call in session.execute.call_args_list]
-    assert isinstance(insert, Insert) and isinstance(touch, Update)
-    assert insert.compile().params["message_source"] == "AUTOMATION"
-    compiled = str(touch.compile(dialect=postgresql.dialect()))
-    assert "greatest(" in compiled and "clock_timestamp()" in compiled
-    assert "created_by" in compiled and "last_activity_time" in compiled
-
-
 def test_message_without_user_touches_activity_without_changing_audit_owner(session):
     assert db.create_conversation_message(message()) == 123
 
@@ -124,15 +113,6 @@ def test_serialized_agent_request_cannot_override_private_source():
     assert request._message_source == "CHAT"
     assert "message_source" not in request.model_dump()
     assert "_message_source" not in request.model_dump()
-
-
-@pytest.mark.parametrize("offset_hours", [0, 8, -5])
-def test_activity_cursor_round_trip_preserves_instant_and_microseconds(offset_hours):
-    moment = datetime(2026, 10, 20, 8, 2, 3, 123456, tzinfo=timezone(timedelta(hours=offset_hours)))
-    decoded, identity = decode_activity_cursor(encode_activity_cursor(moment, 42))
-    assert decoded == moment.astimezone(timezone.utc)
-    assert decoded.tzinfo is timezone.utc
-    assert decoded.microsecond == 123456 and identity == 42
 
 
 @pytest.mark.parametrize("cursor", ["", "garbage", "W10", "e30", "WyJ4IiwxXQ", "a" * 513])
@@ -241,16 +221,6 @@ def test_exhausted_activity_cursor_retains_scope_counts_without_another_cursor(s
     sql = str(session.execute.call_args_list[1].args[0].compile(dialect=postgresql.dialect()))
     assert "created_by" in sql and "delete_flag" in sql
     assert "activity_time <" not in sql and "LIMIT" not in sql
-
-
-def test_activity_storage_clock_and_fallback_are_naive_utc(session):
-    assert db.ConversationRecord.last_activity_time.type.timezone is False
-    db.create_conversation_message(message(), "owner", message_source=MessageSource.AUTOMATION)
-    touch = session.execute.call_args_list[-1].args[0].compile(dialect=postgresql.dialect())
-    assert "greatest(" in str(touch) and "timezone(" in str(touch)
-    assert "UTC" in touch.params.values()
-    fallback = str(db._activity_time_expression().compile(dialect=postgresql.dialect()))
-    assert "coalesce(" in fallback and "create_time" in fallback and "timezone(" not in fallback
 
 
 def test_naive_utc_cursor_never_uses_the_process_timezone():

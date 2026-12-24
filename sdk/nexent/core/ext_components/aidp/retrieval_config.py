@@ -15,7 +15,7 @@ DEFAULTS = {
     "query_expansion_enable": False, "related_search_enable": False, "multi_modal": True,
     "vector_candidates": 10, "full_text_candidates": 10, "hybrid_top_k": 5,
     "graph_top_k": 5, "vector_score_threshold": 0.0, "full_text_score_threshold": 0.0,
-    "graph_score_threshold": 0.0, "graph_reranking_enable": True,
+    "graph_score_threshold": 0.0, "graph_reranking_enable": True, "with_logic_chain": False,
 }
 CONFIG_KEYS = frozenset(DEFAULTS)
 INTEGER_RANGES = {"top_k": (1, 100), "vector_candidates": (1, 500),
@@ -29,6 +29,7 @@ FIELD_CHANNELS = {
     "full_text_score_threshold": ("full_text_search",),
     "graph_score_threshold": ("graph_search",),
     "graph_reranking_enable": ("graph_search",),
+    "with_logic_chain": ("graph_search",),
 }
 
 
@@ -90,7 +91,7 @@ def resolve_config(config):
 
 
 BOOLEAN_KEYS = frozenset({"reranking_enable", "rewrite_enable", "query_expansion_enable",
-                          "related_search_enable", "multi_modal", "graph_reranking_enable"})
+                          "related_search_enable", "multi_modal", "graph_reranking_enable", "with_logic_chain"})
 THRESHOLD_KEYS = frozenset({"score_threshold", "vector_score_threshold",
                             "full_text_score_threshold", "graph_score_threshold"})
 
@@ -131,6 +132,8 @@ def validate_config(config, inherited=None):
             if not _field_active(key, channels):
                 continue
             low, high = INTEGER_RANGES[key]
+            if key in ("hybrid_top_k", "graph_top_k") and type(value) is int and value == 0:
+                continue
             if type(value) is not int or not low <= value <= high:
                 raise ValueError(f"{key}: expected integer {low}-{high}")
         elif key in THRESHOLD_KEYS:
@@ -177,6 +180,7 @@ def build_payload(config, query, kds_list, metadata_condition=None):
     payload = {key: config[key] for key in (
         "search_method", "score_threshold", "reranking_enable", "rewrite_enable",
         "query_expansion_enable", "related_search_enable")}
+    # FusionSearch applies topk. Both AIDP tools keep all returned records aligned with the retrieval trace.
     payload.update(query=query, kds_list=kds_list, topk=config["top_k"], multi_modal_enable=config["multi_modal"])
     if config["reranking_enable"]:
         payload["reranking_mode"] = config["reranking_mode"]
@@ -195,7 +199,7 @@ def build_payload(config, query, kds_list, metadata_condition=None):
         graph = {
             "graph_score_threshold": config["graph_score_threshold"],
             "graph_reranking_enable": config["graph_reranking_enable"],
-            "with_logic_chain": True,
+            "with_logic_chain": config["with_logic_chain"],
         }
         if config["graph_top_k"] != DEFAULTS["graph_top_k"]:
             graph["graph_top_k"] = config["graph_top_k"]

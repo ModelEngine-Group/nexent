@@ -38,7 +38,10 @@ const AidpKnowledgeDetailPage: React.FC = () => {
   const kbId = searchParams?.get("kb") || null;
   const tabParam = searchParams?.get("tab");
   const initialTab =
-    tabParam === "tasks" || tabParam === "information" || tabParam === "graph"
+    tabParam === "tasks" ||
+    tabParam === "information" ||
+    tabParam === "graph" ||
+    tabParam === "triples"
       ? tabParam
       : "files";
   const initialChunkId = searchParams?.get("chunk") || null;

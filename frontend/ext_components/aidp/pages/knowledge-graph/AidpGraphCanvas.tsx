@@ -56,8 +56,8 @@ interface AidpGraphCanvasProps {
   selection: AidpGraphSelection | null;
   onSelectNode: (node: AidpGraphNode) => void;
   onSelectEdge: (edge: AidpGraphEdge) => void;
-  onExpandNextLevel: (node: AidpGraphNode) => void;
-  onCollapseNextLevel: (nodeId: string) => void;
+  onExpandNextLevel?: (node: AidpGraphNode) => void;
+  onCollapseNextLevel?: (nodeId: string) => void;
   /** Nodes that currently have a deeper visible neighbour to collapse. */
   collapsibleNodeIds: string[];
   /** Level-0 anchor nodes. */
@@ -633,11 +633,11 @@ const AidpGraphCanvas: React.FC<AidpGraphCanvasProps> = ({
         }}
         onDoubleClick={(event) => {
           const node = byNode.get(targetMark(event)?.dataset.node || "");
-          if (node && !groups.has(node.id)) onExpandNextLevel(node);
+          if (node && !groups.has(node.id)) onExpandNextLevel?.(node);
         }}
         onContextMenu={(event) => {
           const node = byNode.get(targetMark(event)?.dataset.node || "");
-          if (!node || groups.has(node.id)) return;
+          if (!node || groups.has(node.id) || !onExpandNextLevel) return;
           event.preventDefault();
           markUserInteraction();
           containerRef.current?.focus();
@@ -828,7 +828,7 @@ const AidpGraphCanvas: React.FC<AidpGraphCanvasProps> = ({
             role="menuitem"
             className="block w-full rounded px-2 py-1.5 text-left text-xs text-gray-700 hover:bg-gray-100"
             onClick={() => {
-              onExpandNextLevel(contextMenu.node);
+              onExpandNextLevel?.(contextMenu.node);
               setContextMenu(null);
             }}
           >
@@ -840,7 +840,7 @@ const AidpGraphCanvas: React.FC<AidpGraphCanvasProps> = ({
               role="menuitem"
               className="block w-full rounded px-2 py-1.5 text-left text-xs text-gray-700 hover:bg-gray-100"
               onClick={() => {
-                onCollapseNextLevel(contextMenu.node.id);
+                onCollapseNextLevel?.(contextMenu.node.id);
                 setContextMenu(null);
               }}
             >

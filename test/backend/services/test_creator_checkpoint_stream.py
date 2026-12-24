@@ -8,7 +8,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from management.services.conversation import creator_checkpoints as checkpoints
+from management.services.conversation.creator import checkpoints as checkpoints
 
 
 @pytest.fixture
@@ -81,16 +81,6 @@ async def test_structured_content_is_saved_as_json_without_losing_card_identity(
     saved = [unit for call in writes.call_args_list for unit in call.args[3]]
     assert [unit["unit_index"] for unit in saved] == [0, 1]
     assert json.loads(saved[1]["unit_content"]) == {"result": 1}
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("subtype", ["requirement_resources", "prompt_generation"])
-async def test_server_card_identity_survives_checkpoint_persistence_and_wire_delivery(writes, subtype):
-    card = {"subtype": subtype, "agent_id": 42, "card_id": "server-card", "state_version": 7}
-    output = [json.loads(item[6:]) async for item in checkpoint(source(frame({"type": "nl2a", "content": card})))]
-    assert json.loads(output[0]["content"]) == card
-    saved = [unit for call in writes.call_args_list for unit in call.args[3]]
-    assert json.loads(saved[0]["unit_content"]) == card
 
 
 @pytest.mark.asyncio

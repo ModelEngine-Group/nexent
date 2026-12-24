@@ -2,29 +2,18 @@
 
 from sqlalchemy import (
     TIMESTAMP,
+    Boolean,
     Column,
     Index,
     Integer,
     Sequence,
     String,
-    UniqueConstraint,
 )
 
 
 from sqlalchemy.dialects.postgresql import ARRAY
 
-from management.db.base import SCHEMA, TableBase
-from infrastructure.rdb.account_record import (
-    RolePermission as RolePermission,
-    TenantGroupUser as TenantGroupUser,
-    UserAccount as UserAccount,
-    UserTenant as UserTenant,
-    TenantGroupInfo as TenantGroupInfo,
-)
-# The usage ledger backs northbound accounting from every exposing service,
-# so the model lives in the shared storage adapter layer. Re-exported here so
-# the existing management call sites keep working.
-from infrastructure.rdb.token_usage import UserTokenUsageLog as UserTokenUsageLog
+from infrastructure.rdb.base import SCHEMA, TableBase
 
 
 class PartnerMappingId(TableBase):
@@ -86,73 +75,23 @@ class TenantInvitationRecord(TableBase):
     user_id = Column(String(100), nullable=False, doc="User ID")
 
 
-class UserTokenInfo(TableBase):
-    """
-    User token (AK/SK) information table
-    """
-    __tablename__ = "user_token_info_t"
+class Role(TableBase):
+    """Role definition: six built-in roles plus tenant custom roles."""
+
+    __tablename__ = "role_tenant_t"
     __table_args__ = (
-        Index("ux_user_token_access_key", "access_key", unique=True),
-        Index("ix_user_token_user_active", "user_id", "delete_flag"),
+        Index("ix_role_tenant_t_tenant_active", "tenant_id", "delete_flag"),
+        Index("ix_role_tenant_t_role_id", "role_id"),
         {"schema": SCHEMA},
     )
 
-    token_id = Column(Integer, Sequence("user_token_info_t_token_id_seq", schema=SCHEMA),
-                      primary_key=True, nullable=False, doc="Token ID, unique primary key")
-    access_key = Column(String(100), nullable=False, doc="Access Key (AK)")
-    user_id = Column(String(100), nullable=False,
-                     doc="User ID who owns this token")
-
-
-class UserOAuthAccount(TableBase):
-    __tablename__ = "user_oauth_account_t"
-    __table_args__ = (
-        UniqueConstraint("provider", "provider_user_id",
-                         name="uq_oauth_provider_user"),
-        {"schema": SCHEMA},
-    )
-
-    oauth_account_id = Column(
-        Integer,
-        Sequence("user_oauth_account_t_oauth_account_id_seq", schema=SCHEMA),
-        primary_key=True,
-        nullable=False,
-        doc="OAuth account ID, primary key",
-    )
-    user_id = Column(String(100), nullable=False, doc="Platform user UUID")
-    provider = Column(
-        String(30), nullable=False, doc="OAuth provider name: github, wechat, gde, link_app"
-    )
-    provider_user_id = Column(
-        String(200), nullable=False, doc="User ID from the OAuth provider"
-    )
-    provider_email = Column(
-        String(255), doc="Email address from the OAuth provider")
-    provider_username = Column(
-        String(200), doc="Display name from the OAuth provider")
-    tenant_id = Column(String(100), doc="Tenant ID at time of linking")
-
-
-class UserCasSession(TableBase):
-    __tablename__ = "user_cas_session_t"
-    __table_args__ = (
-        Index("ix_user_cas_session_session_id", "session_id"),
-        Index("ix_user_cas_session_user_id", "user_id"),
-        Index("ix_user_cas_session_cas_user_id", "cas_user_id"),
-        {"schema": SCHEMA},
-    )
-
-    cas_session_id = Column(
-        Integer,
-        Sequence("user_cas_session_t_cas_session_id_seq", schema=SCHEMA),
-        primary_key=True,
-        nullable=False,
-        doc="CAS session record ID",
-    )
-    session_id = Column(String(100), nullable=False, unique=True, doc="JWT session ID")
-    user_id = Column(String(100), nullable=False, doc="Platform user UUID")
-    cas_user_id = Column(String(200), nullable=False, doc="User ID from CAS")
-    cas_session_index = Column(String(500), doc="CAS SessionIndex or service ticket")
-    status = Column(String(30), nullable=False, default="active", doc="active/revoked")
-    expires_at = Column(TIMESTAMP(timezone=False), nullable=False, doc="Session expiration time")
-    revoked_at = Column(TIMESTAMP(timezone=False), doc="Revocation time")
+    role_record_id = Column(Integer, Sequence("role_tenant_t_role_record_id_seq", schema=SCHEMA),
+                            primary_key=True, nullable=False,
+                            doc="Technical row identity; business code references role_id instead")
+    role_id = Column(String(30), nullable=False,
+                     doc="Role code referenced across the system: built-in code or R<number>")
+    tenant_id = Column(String(100), nullable=False, default="",
+                       doc="Owning tenant; empty string for built-in roles (same marker as role_permission_t)")
+    role_name = Column(String(50), nullable=False, doc="Role name")
+    description = Column(String(200), doc="Role description")
+    is_builtin = Column(Boolean, nullable=False, default=False, doc="Whether this is a built-in role")

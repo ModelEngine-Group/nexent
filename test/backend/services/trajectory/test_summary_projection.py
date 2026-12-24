@@ -6,8 +6,8 @@ from uuid import uuid4
 
 import pytest
 
-from infrastructure.trace.trajectory_reader import PREVIEW_BYTES
-from infrastructure.trace.trajectory_store import CaptureIdentity, TrajectoryFileStore
+from nexent.monitor.trajectory.reader import PREVIEW_BYTES
+from nexent.monitor.trajectory.store import CaptureIdentity, TrajectoryFileStore
 from test.backend.services.trajectory.test_nodes import request, span
 
 
@@ -350,7 +350,7 @@ def test_projection_schema_only_has_approved_business_fields():
     assert not any(index.unique for index in TrajectoryExecution.__table__.indexes)
 
 
-@pytest.mark.parametrize("status", ["error", "unarchived"])
+@pytest.mark.parametrize("status", ["error", "unarchived", ["error", "cancelled"]])
 def test_pg_queries_aggregate_nulls_match_same_execution_and_search_conversation_only(
     mocker, status,
 ):
@@ -382,9 +382,10 @@ def test_pg_queries_aggregate_nulls_match_same_execution_and_search_conversation
     statement, params = session.execute.call_args.args
     sql = str(statement)
     assert "CAST(b.conversation_id AS varchar) LIKE :id_query" in sql
-    assert "l.status = :status" in sql and "AND EXISTS" in sql
-    assert params["status"] == status
-    assert "b.agent_id = :agent_id AND b.models @> ARRAY[:model]::varchar(100)[]" in sql
+    assert "l.status = ANY(CAST(:status AS varchar[]))" in sql and "AND EXISTS" in sql
+    assert params["status"] == (status if isinstance(status, list) else [status])
+    assert "b.agent_id = :agent_id AND b.models && CAST(:model AS varchar[])" in sql
+    assert params["model"] == ["m"]
     assert "count(input_tokens) FILTER" in sql and "THEN sum(input_tokens)" in sql
     assert params["id_query"] == "%12%" and "trace" not in params
     assert params["limit"] == 20 and params["offset"] == 40

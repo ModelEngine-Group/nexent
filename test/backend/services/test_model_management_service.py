@@ -17,7 +17,7 @@ if backend_dir not in sys.path:
     sys.path.insert(0, backend_dir)
 
 
-# Stub external modules required by contracts.agent before importing services
+# Stub external modules required by contracts.agent.requests before importing services
 if "nexent" not in sys.modules:
     sys.modules["nexent"] = mock.MagicMock()
 if "nexent.core" not in sys.modules:
@@ -75,8 +75,8 @@ install_serialization_stub(sys.modules["infrastructure.rdb.client"])
 if "database" in sys.modules:
     setattr(sys.modules["database"], "client", database_client_mod)
 
-# Stub contracts.agent to avoid deep dependencies
-consts_model_mod = types.ModuleType("contracts.agent")
+# Stub contracts.agent.requests to avoid deep dependencies
+consts_model_mod = types.ModuleType("contracts.agent.requests")
 
 
 class _EnumItem:
@@ -110,7 +110,7 @@ class _ProcessParams:
 
 
 def _infer_model_type_from_name(model_name: str) -> str:
-    """Mock implementation mirroring the real contracts.model._infer_model_type_from_name."""
+    """Mock implementation mirroring the real contracts.model.requests._infer_model_type_from_name."""
     if not model_name:
         return "llm"
     name = model_name.lower()
@@ -194,6 +194,8 @@ consts_const_mod.ES_HOST = "http://localhost:9200"
 consts_const_mod.ES_API_KEY = ""
 consts_const_mod.ES_USERNAME = ""
 consts_const_mod.ES_PASSWORD = ""
+consts_const_mod.MODEL_CATALOG_JSON_PATH = ""
+consts_const_mod.MODELS_DEV_CATALOG_JSON_PATH = ""
 sys.modules["contracts.constants.environment"] = consts_const_mod
 install_business_constant_stubs(consts_const_mod)
 
@@ -228,8 +230,8 @@ consts_provider_mod.TOKENPONY_BASE_URL = "https://api.tokenpony.cn/v1/"
 consts_provider_mod.MODEL_ENGINE_URL_MARKER = "open/router"
 install_shared_contract_stub(consts_provider_mod, 'provider')
 
-# Stub runtime.model.provider used by service
-services_provider_mod = types.ModuleType("runtime.model.provider")
+# Stub management.services.model.provider used by service
+services_provider_mod = types.ModuleType("management.services.model.provider")
 
 
 async def _prepare_model_dict(**kwargs):
@@ -250,10 +252,10 @@ services_provider_mod.prepare_model_dict = _prepare_model_dict
 services_provider_mod.merge_existing_model_attributes = _merge_existing_model_attributes
 services_provider_mod.merge_existing_model_tokens = _merge_existing_model_tokens
 services_provider_mod.get_provider_models = _get_provider_models
-sys.modules["runtime.model.provider"] = services_provider_mod
+sys.modules["management.services.model.provider"] = services_provider_mod
 
-# Stub runtime.model.health used by service
-services_health_mod = types.ModuleType("runtime.model.health")
+# Stub management.services.model.health used by service
+services_health_mod = types.ModuleType("management.services.model.health")
 
 
 async def _embedding_dimension_check(model_config):
@@ -287,8 +289,7 @@ services_health_mod.embedding_dimension_check = _embedding_dimension_check
 services_health_mod._infer_model_factory = _infer_model_factory
 services_health_mod._normalize_embedding_url = _normalize_embedding_url
 services_health_mod._embedding_url_candidates = _embedding_url_candidates
-sys.modules["management.services.model.adapter"] = mock.MagicMock()
-sys.modules["infrastructure.model_adapter"] = sys.modules["management.services.model.adapter"]
+sys.modules["nexent.core.model_service.adapters.factory"] = mock.MagicMock()
 
 # Stub parent utils package and memory helpers used by service imports. Some
 # test modules replace `utils` with a plain mock during collection, so keep this
@@ -301,8 +302,8 @@ utils_memory_mod = types.ModuleType("utils.memory_utils")
 utils_memory_mod.build_memory_config = lambda *args, **kwargs: {}
 sys.modules["utils.memory_utils"] = utils_memory_mod
 
-# Stub management.services.model.names used by service
-utils_name_mod = types.ModuleType("management.services.model.names")
+# Stub contracts.model.names used by service
+utils_name_mod = types.ModuleType("contracts.model.names")
 utils_name_mod.get_model_name_from_config = lambda cfg: (
     f"{cfg['model_repo']}/{cfg['model_name']}" if cfg.get("model_repo")
     else cfg.get("model_name", cfg.get("modelName", ""))
@@ -311,10 +312,6 @@ utils_name_mod.get_model_name_from_config = lambda cfg: (
 
 def _add_repo_to_name(model_repo, model_name):
     return f"{model_repo}/{model_name}" if model_repo else model_name
-
-
-def _split_display_name(model_name: str):
-    return model_name.split("/")[-1]
 
 
 def _split_repo_name(model_name: str):
@@ -330,14 +327,14 @@ def _sort_models_by_id(model_list):
 
 
 utils_name_mod.add_repo_to_name = _add_repo_to_name
-utils_name_mod.split_display_name = _split_display_name
 utils_name_mod.split_repo_name = _split_repo_name
 utils_name_mod.sort_models_by_id = _sort_models_by_id
-sys.modules["management.services.model.names"] = utils_name_mod
+utils_name_mod._embedding_url_candidates = _embedding_url_candidates
+sys.modules["contracts.model.names"] = utils_name_mod
 
-# Stub management.services.file.upload so file_management_service can be imported
+# Stub management.services.file.upload.utils so file_management_service can be imported
 # by other tests in the same pytest process without pulling auth/database deps.
-utils_file_mgmt_mod = types.ModuleType("management.services.file.upload")
+utils_file_mgmt_mod = types.ModuleType("management.services.file.upload.utils")
 
 
 async def _save_upload_file(*args, **kwargs):
@@ -345,12 +342,12 @@ async def _save_upload_file(*args, **kwargs):
 
 
 utils_file_mgmt_mod.save_upload_file = _save_upload_file
-sys.modules["management.services.file.upload"] = utils_file_mgmt_mod
+sys.modules["management.services.file.upload.utils"] = utils_file_mgmt_mod
 
-# Stub management.db.model.repository to avoid importing heavy DB client
+# Stub infrastructure.rdb.model_records to avoid importing heavy DB client
 database_mod = types.ModuleType("database")
 database_mod.__path__ = []
-db_mm_mod = types.ModuleType("management.db.model.repository")
+db_mm_mod = types.ModuleType("infrastructure.rdb.model_records")
 db_attachment_mod = types.ModuleType("management.db.file.attachment")
 
 
@@ -395,7 +392,7 @@ db_mm_mod.get_models_by_tenant_factory_type = _get_models_by_tenant_factory_type
 
 
 def _get_model_by_model_id(model_id: int, tenant_id: str):
-    # Minimal model config stub for management.services.model.names.get_model_name_from_config usage
+    # Minimal model config stub for contracts.model.names.get_model_name_from_config usage
     return {
         "model_id": model_id,
         "model_repo": "openai",
@@ -409,9 +406,10 @@ def _get_model_by_model_id(model_id: int, tenant_id: str):
 db_mm_mod.get_model_by_model_id = _get_model_by_model_id
 db_mm_mod.update_model_record = _noop
 db_mm_mod.get_created_model_ids = lambda *args: set()
+db_mm_mod.deactivate_tenant_models = _noop
 sys.modules["infrastructure.rdb.model_records"] = db_mm_mod
 sys.modules["database"] = database_mod
-sys.modules["management.db.model.repository"] = db_mm_mod
+sys.modules["infrastructure.rdb.model_records"] = db_mm_mod
 for _attachment_func in [
     "copy_file",
     "delete_file",
@@ -491,8 +489,8 @@ async def _clear_model_memories(**kwargs):
 nexent_memory_mod.clear_model_memories = _clear_model_memories
 sys.modules["nexent.memory.memory_service"] = nexent_memory_mod
 
-# Stub management.services.permission.identity.tenants required by list_models_for_admin BEFORE any imports
-services_tenant_mod = types.ModuleType("management.services.permission.identity.tenants")
+# Stub management.services.identity.tenants required by list_models_for_admin BEFORE any imports
+services_tenant_mod = types.ModuleType("management.services.identity.tenants")
 
 
 def _get_tenant_info(tenant_id):
@@ -504,7 +502,7 @@ def _get_tenant_info(tenant_id):
 
 
 services_tenant_mod.get_tenant_info = _get_tenant_info
-sys.modules["management.services.permission.identity.tenants"] = services_tenant_mod
+sys.modules["management.services.identity.tenants"] = services_tenant_mod
 
 
 def _add_repo_to_name(model_repo, model_name):
@@ -516,7 +514,7 @@ def _add_repo_to_name(model_repo, model_name):
 def isolate_embedding_probe():
     """Keep real URL resolution while isolating external dimension requests."""
     with mock.patch(
-        "runtime.model.probe.embedding_dimension_check",
+        "management.services.model.probe.embedding_dimension_check",
         new=mock.AsyncMock(return_value=0),
     ):
         yield
@@ -526,10 +524,10 @@ def import_svc(module="management", *, isolate_storage=True):
     """Import service under MinioClient patch to avoid real initialization."""
     minio_client_mock = mock.MagicMock()
     sys.modules["database"] = database_mod
-    sys.modules["management.db.model.repository"] = db_mm_mod
+    sys.modules["infrastructure.rdb.model_records"] = db_mm_mod
     setattr(database_mod, "model_management_db", db_mm_mod)
     sys.modules.pop("management.services.model.management", None)
-    sys.modules.pop("runtime.model.registry", None)
+    sys.modules.pop("management.services.model.registry", None)
     # Keep the new pure SDK default resolver real inside the isolated SDK shell.
     sampling_spec = importlib.util.spec_from_file_location(
         "nexent.core.sampling",
@@ -540,7 +538,7 @@ def import_svc(module="management", *, isolate_storage=True):
     sys.modules["nexent.core.sampling"] = sampling_module
     sys.modules["nexent.core.models.sampling"] = sampling_module
     if module == "commands":
-        sys.modules["contracts.constants.environment"].RUNTIME_SERVICE_URL = "http://runtime"
+        sys.modules["management.services.model.health"] = services_health_mod
         concurrency = types.ModuleType("nexent.core.concurrency")
 
         async def run_blocking(task, fn, *args, lane, owner, **kwargs):
@@ -550,9 +548,9 @@ def import_svc(module="management", *, isolate_storage=True):
         sys.modules["nexent.core.concurrency"] = concurrency
     with mock.patch("infrastructure.object_storage.client.MinioClient", return_value=minio_client_mock):
         path = {
-            "registry": "runtime.model.registry",
+            "registry": "management.services.model.registry",
             "commands": "management.services.model.commands",
-            "reasoning": "infrastructure.model_reasoning",
+            "reasoning": "management.services.model.reasoning",
         }.get(module, "management.services.model." + module)
         svc = importlib.import_module(path)
         if module == "registry":
@@ -862,7 +860,7 @@ async def test_create_model_for_tenant_embedding_sets_dimension():
     svc = import_svc("registry")
 
     with mock.patch.object(svc, "get_models_by_display_name", return_value=[]), \
-            mock.patch("runtime.model.probe.embedding_dimension_check", new=mock.AsyncMock(return_value=1536)) as mock_dim, \
+            mock.patch("management.services.model.probe.embedding_dimension_check", new=mock.AsyncMock(return_value=1536)) as mock_dim, \
             mock.patch.object(svc, "create_model_record") as mock_create, \
             mock.patch.object(svc, "split_repo_name", return_value=("openai", "text-embedding-ada-002")):
 
@@ -888,7 +886,7 @@ async def test_create_model_for_tenant_embedding_sets_default_chunk_batch():
     svc = import_svc("registry")
 
     with mock.patch.object(svc, "get_models_by_display_name", return_value=[]), \
-            mock.patch("runtime.model.probe.embedding_dimension_check", new=mock.AsyncMock(return_value=512)) as mock_dim, \
+            mock.patch("management.services.model.probe.embedding_dimension_check", new=mock.AsyncMock(return_value=512)) as mock_dim, \
             mock.patch.object(svc, "create_model_record") as mock_create, \
             mock.patch.object(svc, "split_repo_name", return_value=("openai", "text-embedding-3-small")):
 
@@ -917,7 +915,7 @@ async def test_create_model_for_tenant_multi_embedding_sets_default_chunk_batch(
     svc = import_svc("registry")
 
     with mock.patch.object(svc, "get_models_by_display_name", return_value=[]), \
-            mock.patch("runtime.model.probe.embedding_dimension_check", new=mock.AsyncMock(return_value=512)) as mock_dim, \
+            mock.patch("management.services.model.probe.embedding_dimension_check", new=mock.AsyncMock(return_value=512)) as mock_dim, \
             mock.patch.object(svc, "create_model_record") as mock_create, \
             mock.patch.object(svc, "split_repo_name", return_value=("openai", "clip")):
 
@@ -986,7 +984,7 @@ async def test_create_provider_models_attaches_models_dev_reasoning_capability()
 
     with mock.patch.object(svc, "get_provider_models", new=mock.AsyncMock(return_value=models)), \
             mock.patch.object(svc, "merge_existing_model_attributes", return_value=models), \
-            mock.patch("infrastructure.model_reasoning.resolve_reasoning_capability", return_value=capability), \
+            mock.patch("management.services.model.reasoning.resolve_reasoning_capability", return_value=capability), \
             mock.patch.object(svc, "sort_models_by_id", side_effect=lambda m: m):
         out = await svc.create_provider_models_for_tenant("t1", req)
 
@@ -1761,7 +1759,7 @@ async def test_list_models_for_tenant_type_mapping():
     with mock.patch.object(svc, "get_model_records", return_value=records), \
             mock.patch.object(svc, "add_repo_to_name", side_effect=lambda model_repo, model_name: f"{model_repo}/{model_name}" if model_repo else model_name), \
             mock.patch.object(svc.ModelConnectStatusEnum, "get_value", side_effect=lambda s: s or "not_detected"), \
-            mock.patch("infrastructure.model_reasoning.resolve_reasoning_capability", return_value=None):
+            mock.patch("management.services.model.reasoning.resolve_reasoning_capability", return_value=None):
 
         result = await svc.list_models_for_tenant("t1")
 
@@ -1842,7 +1840,7 @@ async def test_list_models_for_admin_with_pagination():
     ]
 
     with mock.patch.object(svc, "get_model_records", return_value=records), \
-            mock.patch("management.services.model.names.add_repo_to_name", side_effect=_add_repo_to_name), \
+            mock.patch("nexent.core.model_service.compatibility.model_names.add_repo_to_name", side_effect=_add_repo_to_name), \
             mock.patch.object(svc.ModelConnectStatusEnum, "get_value", side_effect=lambda s: s or "not_detected"):
         # Page 1, page_size 10
         out = await svc.list_models_for_admin("t1", page=1, page_size=10)
@@ -1875,7 +1873,7 @@ async def test_list_models_for_admin_with_model_type_filter():
     ]
 
     with mock.patch.object(svc, "get_model_records", return_value=records) as mock_get_records, \
-            mock.patch("management.services.model.names.add_repo_to_name", side_effect=lambda model_repo, model_name: f"{model_repo}/{model_name}" if model_repo else model_name), \
+            mock.patch("nexent.core.model_service.compatibility.model_names.add_repo_to_name", side_effect=lambda model_repo, model_name: f"{model_repo}/{model_name}" if model_repo else model_name), \
             mock.patch.object(svc.ModelConnectStatusEnum, "get_value", side_effect=lambda s: s or "not_detected"):
         # Filter by llm
         out = await svc.list_models_for_admin("t1", model_type="llm")
@@ -1942,7 +1940,7 @@ async def test_create_model_for_tenant_embedding_dimension_none():
     svc = import_svc("registry")
 
     with mock.patch.object(svc, "get_models_by_display_name", return_value=[]), \
-            mock.patch("runtime.model.probe.embedding_dimension_check", new=mock.AsyncMock(return_value=None)), \
+            mock.patch("management.services.model.probe.embedding_dimension_check", new=mock.AsyncMock(return_value=None)), \
             mock.patch.object(svc, "split_repo_name", return_value=("openai", "text-embedding-ada-002")):
 
         model_data = {
@@ -2149,7 +2147,7 @@ async def test_create_model_for_tenant_embedding_with_api_key_sets_ssl_verify_tr
     svc = import_svc("registry")
 
     with mock.patch.object(svc, "get_models_by_display_name", return_value=[]), \
-            mock.patch("runtime.model.probe.embedding_dimension_check", new=mock.AsyncMock(return_value=1536)), \
+            mock.patch("management.services.model.probe.embedding_dimension_check", new=mock.AsyncMock(return_value=1536)), \
             mock.patch.object(svc, "create_model_record") as mock_create, \
             mock.patch.object(svc, "split_repo_name", return_value=("openai", "text-embedding-ada-002")):
 
@@ -2604,7 +2602,7 @@ async def test_cmt_embedding_persists_normalized_endpoint_url():
     mock_dim = mock.AsyncMock(return_value=768)
 
     with mock.patch.object(svc, "get_models_by_display_name", return_value=[]), \
-            mock.patch("runtime.model.probe.embedding_dimension_check", new=mock_dim), \
+            mock.patch("management.services.model.probe.embedding_dimension_check", new=mock_dim), \
             mock.patch.object(svc, "create_model_record") as mock_create, \
             mock.patch.object(svc, "split_repo_name", return_value=("", "test-emb")), \
             mock.patch.object(svc, "_infer_model_factory", return_value=None):
@@ -2628,7 +2626,7 @@ async def test_cmt_embedding_falls_back_to_bare_url_when_endpoint_fails():
     mock_dim = mock.AsyncMock(side_effect=[None, 768])
 
     with mock.patch.object(svc, "get_models_by_display_name", return_value=[]), \
-            mock.patch("runtime.model.probe.embedding_dimension_check", new=mock_dim), \
+            mock.patch("management.services.model.probe.embedding_dimension_check", new=mock_dim), \
             mock.patch.object(svc, "create_model_record") as mock_create, \
             mock.patch.object(svc, "split_repo_name", return_value=("", "test-emb")), \
             mock.patch.object(svc, "_infer_model_factory", return_value=None):
@@ -2651,7 +2649,7 @@ async def test_cmt_embedding_prefers_endpoint_when_both_candidates_work():
     mock_dim = mock.AsyncMock(return_value=768)
 
     with mock.patch.object(svc, "get_models_by_display_name", return_value=[]), \
-            mock.patch("runtime.model.probe.embedding_dimension_check", new=mock_dim), \
+            mock.patch("management.services.model.probe.embedding_dimension_check", new=mock_dim), \
             mock.patch.object(svc, "create_model_record") as mock_create, \
             mock.patch.object(svc, "split_repo_name", return_value=("", "test-emb")), \
             mock.patch.object(svc, "_infer_model_factory", return_value=None):
@@ -2670,7 +2668,7 @@ async def test_cmt_embedding_url_already_has_embeddings_probes_once():
     mock_dim = mock.AsyncMock(return_value=512)
 
     with mock.patch.object(svc, "get_models_by_display_name", return_value=[]), \
-            mock.patch("runtime.model.probe.embedding_dimension_check", new=mock_dim), \
+            mock.patch("management.services.model.probe.embedding_dimension_check", new=mock_dim), \
             mock.patch.object(svc, "create_model_record") as mock_create, \
             mock.patch.object(svc, "split_repo_name", return_value=("", "test-emb")), \
             mock.patch.object(svc, "_infer_model_factory", return_value=None):
@@ -2689,7 +2687,7 @@ async def test_cmt_embedding_all_candidates_fail_raises():
     mock_dim = mock.AsyncMock(return_value=None)
 
     with mock.patch.object(svc, "get_models_by_display_name", return_value=[]), \
-            mock.patch("runtime.model.probe.embedding_dimension_check", new=mock_dim), \
+            mock.patch("management.services.model.probe.embedding_dimension_check", new=mock_dim), \
             mock.patch.object(svc, "create_model_record") as mock_create, \
             mock.patch.object(svc, "split_repo_name", return_value=("", "test-emb")), \
             mock.patch.object(svc, "_infer_model_factory", return_value=None):
@@ -2710,7 +2708,7 @@ async def test_cmt_multi_embedding_persists_resolved_url_on_both_records():
     mock_dim = mock.AsyncMock(return_value=2048)
 
     with mock.patch.object(svc, "get_models_by_display_name", return_value=[]), \
-            mock.patch("runtime.model.probe.embedding_dimension_check", new=mock_dim), \
+            mock.patch("management.services.model.probe.embedding_dimension_check", new=mock_dim), \
             mock.patch.object(svc, "create_model_record") as mock_create, \
             mock.patch.object(svc, "split_repo_name", return_value=("", "clip-emb")), \
             mock.patch.object(svc, "_infer_model_factory", return_value=None):
@@ -2734,7 +2732,7 @@ async def test_cmt_embedding_infers_factory_from_resolved_url():
     mock_dim = mock.AsyncMock(return_value=1536)
 
     with mock.patch.object(svc, "get_models_by_display_name", return_value=[]), \
-            mock.patch("runtime.model.probe.embedding_dimension_check", new=mock_dim), \
+            mock.patch("management.services.model.probe.embedding_dimension_check", new=mock_dim), \
             mock.patch.object(svc, "create_model_record") as mock_create, \
             mock.patch.object(svc, "split_repo_name", return_value=("", "test-emb")), \
             mock.patch.object(svc, "_infer_model_factory", return_value="dashscope") as mock_infer:
@@ -2754,7 +2752,7 @@ async def test_cmt_embedding_localhost_replaced_before_url_resolution():
     mock_dim = mock.AsyncMock(return_value=1024)
 
     with mock.patch.object(svc, "get_models_by_display_name", return_value=[]), \
-            mock.patch("runtime.model.probe.embedding_dimension_check", new=mock_dim), \
+            mock.patch("management.services.model.probe.embedding_dimension_check", new=mock_dim), \
             mock.patch.object(svc, "create_model_record") as mock_create, \
             mock.patch.object(svc, "split_repo_name", return_value=("", "test-emb")), \
             mock.patch.object(svc, "_infer_model_factory", return_value=None):
@@ -2774,7 +2772,7 @@ async def test_usm_embedding_reprobes_changed_base_url():
 
     with mock.patch.object(svc, "get_models_by_display_name",
                            return_value=_existing_embedding_record("https://old.example/v1/embeddings")), \
-            mock.patch("runtime.model.probe.embedding_dimension_check", new=mock_dim), \
+            mock.patch("management.services.model.probe.embedding_dimension_check", new=mock_dim), \
             mock.patch.object(svc, "update_model_record") as mock_update:
 
         await svc.update_single_model_for_tenant(
@@ -2797,7 +2795,7 @@ async def test_usm_embedding_skips_probe_when_url_unchanged():
 
     with mock.patch.object(svc, "get_models_by_display_name",
                            return_value=_existing_embedding_record(stored)), \
-            mock.patch("runtime.model.probe.embedding_dimension_check", new=mock_dim), \
+            mock.patch("management.services.model.probe.embedding_dimension_check", new=mock_dim), \
             mock.patch.object(svc, "update_model_record") as mock_update:
 
         await svc.update_single_model_for_tenant("u1", "t1", "Test Emb", {"base_url": stored})
@@ -2815,7 +2813,7 @@ async def test_usm_embedding_raises_when_new_url_unreachable():
 
     with mock.patch.object(svc, "get_models_by_display_name",
                            return_value=_existing_embedding_record("https://old.example/v1/embeddings")), \
-            mock.patch("runtime.model.probe.embedding_dimension_check", new=mock_dim), \
+            mock.patch("management.services.model.probe.embedding_dimension_check", new=mock_dim), \
             mock.patch.object(svc, "update_model_record") as mock_update:
 
         with pytest.raises(ValueError) as exc:
@@ -2835,7 +2833,7 @@ async def test_usm_non_embedding_base_url_is_not_resolved():
 
     with mock.patch.object(svc, "get_models_by_display_name",
                            return_value=_existing_embedding_record("https://api.openai.com/v1", "llm")), \
-            mock.patch("runtime.model.probe.embedding_dimension_check", new=mock_dim), \
+            mock.patch("management.services.model.probe.embedding_dimension_check", new=mock_dim), \
             mock.patch.object(svc, "update_model_record") as mock_update:
 
         await svc.update_single_model_for_tenant(
@@ -2854,7 +2852,7 @@ async def test_usm_embedding_localhost_replaced_before_url_resolution():
 
     with mock.patch.object(svc, "get_models_by_display_name",
                            return_value=_existing_embedding_record("https://old.example/v1/embeddings")), \
-            mock.patch("runtime.model.probe.embedding_dimension_check", new=mock_dim), \
+            mock.patch("management.services.model.probe.embedding_dimension_check", new=mock_dim), \
             mock.patch.object(svc, "update_model_record") as mock_update:
 
         await svc.update_single_model_for_tenant(
@@ -3071,7 +3069,7 @@ def test_create_model_for_tenant_returns_backfill_result():
         "model_repo": "",
     }
     backfill_result = [{"config_key": "LLM_ID", "model_id": 7, "display_name": "m1", "model_type": "llm"}]
-    with mock.patch.object(svc, "_command", new=mock.AsyncMock(return_value=[7])), \
+    with mock.patch.object(svc.registry, "create_model_for_tenant", new=mock.AsyncMock(return_value=[7])), \
             mock.patch.object(svc, "_backfill_default_model_slots", return_value=backfill_result):
         result = __import__("asyncio").run(
             svc.create_model_for_tenant("u1", "t1", model_data))
@@ -3154,7 +3152,7 @@ def test_create_model_for_tenant_respects_skip_default_backfill():
         "model_repo": "",
     }
     backfill_result = []
-    with mock.patch.object(svc, "_command", new=mock.AsyncMock(return_value=[7])), \
+    with mock.patch.object(svc.registry, "create_model_for_tenant", new=mock.AsyncMock(return_value=[7])), \
             mock.patch.object(svc, "_backfill_default_model_slots", return_value=backfill_result) as mock_backfill:
         result = asyncio.run(svc.create_model_for_tenant(
             "u1", "t1", model_data, skip_default_backfill=True))
@@ -3214,11 +3212,11 @@ def test_backfill_swap_pool_never_resurrects_old_models():
 
 def test_saved_outlet_enrichment_uses_projection_without_legacy_normalization(monkeypatch):
     svc = import_svc("reasoning")
-    projection_module = types.ModuleType("infrastructure.model_adapter")
+    projection_module = types.ModuleType("management.services.model.outlet.projection")
     projection_module.project_saved_outlet = mock.Mock(return_value={
         "extra_params": {"enable_thinking": False}, "migration_status": "migrated",
         "migration_review_required": True})
-    monkeypatch.setitem(sys.modules, "infrastructure.model_adapter", projection_module)
+    monkeypatch.setitem(sys.modules, "management.services.model.outlet.projection", projection_module)
     model = {"model_type": "llm", "profile_schema_version": 1,
              "extra_params": {"parameter_values": {}, "api_parameters": []}}
     with mock.patch.object(svc, "resolve_reasoning_capability") as old_lookup, \

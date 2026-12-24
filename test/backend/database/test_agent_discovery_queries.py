@@ -7,7 +7,7 @@ from sqlalchemy import create_engine, text
 from sqlalchemy.orm import Session
 
 from management.db.agent import repository, version
-from management.db.agent.models import AgentInfo
+from infrastructure.rdb.agent_record import AgentInfo
 
 
 @pytest.fixture

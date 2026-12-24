@@ -1,11 +1,11 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Tenant-scoped chat invocations within Runtime."""
 
-from contracts.agentos import ChatInvocation, ChatMessage, ChatOptions
-from infrastructure.agentos_identity import ServicePrincipal
-from infrastructure.model_adapter import get_adapter_from_config
-from infrastructure.rdb.model_records import get_model_by_model_id
-from runtime.model.service import ModelService
+from agentos.protocol import ChatInvocation, ChatMessage, ChatOptions
+from agentos.identity import ServicePrincipal
+from nexent.core.model_service.adapters.factory import get_adapter_from_config
+from infrastructure.rdb.model_invocation import read_invocation_model
+from runtime.model.inference import ModelService
 
 
 async def invoke_chat_prompt(
@@ -13,7 +13,7 @@ async def invoke_chat_prompt(
     options: ChatOptions | None = None, model_service: ModelService | None = None,
 ) -> str:
     if model_service is None:
-        model_service = ModelService(get_model_by_model_id, get_adapter_from_config)
+        model_service = ModelService(read_invocation_model, get_adapter_from_config)
     payload = ChatInvocation(
         model_id=model_id, input=[ChatMessage(role="system", content=system_prompt),
                                   ChatMessage(role="user", content=user_prompt)], options=options,

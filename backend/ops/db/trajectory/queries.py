@@ -7,10 +7,11 @@ from sqlalchemy import bindparam, text
 
 # isort: split
 from contracts.errors.trajectory import QueryError
-from management.db.agent.models import AgentInfo
+from infrastructure.rdb.agent_record import AgentInfo
+from contracts.system.trajectory import filter_values
+from ops.db.trajectory.catalog import _session
 from infrastructure.rdb.trajectory.models import TrajectoryStatistics
 from infrastructure.rdb.trajectory.repository import scope_uuid
-from ops.db.trajectory.catalog import _session
 
 READABLE = "('success','error','cancelled','partial')"
 METRIC_STATUSES = "('success','error','cancelled','partial','expired')"
@@ -128,15 +129,16 @@ class ExecutionCatalog:
         predicates = []
         for name, expression in (
             ("agent_id", "b.agent_id = :agent_id"),
-            ("model", "b.models @> ARRAY[:model]::varchar(100)[]"),
+            ("model", "b.models && CAST(:model AS varchar[])"),
             ("started_from", "b.started_at >= :started_from"),
             ("started_to", "b.started_at <= :started_to"),
         ):
-            if filters.get(name) is not None:
+            value = filters.get(name)
+            if name == "model":
+                value = filter_values(value)
+            if value:
                 predicates.append(expression)
-                params[name] = (
-                    int(filters[name]) if name == "agent_id" else filters[name]
-                )
+                params[name] = int(value) if name == "agent_id" else value
         match = " AND ".join(predicates) or "TRUE"
         conditions = " AND ".join(where) or "TRUE"
         scope = f"""
@@ -145,12 +147,9 @@ class ExecutionCatalog:
         """
         status = ""
         if filters.get("status"):
-            status = (
-                " AND l.status = :status"
-                if view == "conversation"
-                else " AND b.status = :status"
-            )
-            params["status"] = filters["status"]
+            alias = "l" if view == "conversation" else "b"
+            status = f" AND {alias}.status = ANY(CAST(:status AS varchar[]))"
+            params["status"] = filter_values(filters["status"])
         if view == "conversation":
             candidates, fields, enrichment = _conversation_page(match, status, sort_by)
             if len(tenants) > 1:

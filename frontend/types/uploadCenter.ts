@@ -17,6 +17,8 @@ export type UploadFileStatus =
   | "cancelled";
 
 export interface UploadCapabilities {
+  /** The server forwards each completed body before accepting the next batch. */
+  serverForwardsFiles?: boolean;
   supportsTargetFolder: boolean;
   supportsRelativePaths: boolean;
   maxFilesPerBatch: number;
@@ -71,12 +73,12 @@ export interface UploadBatchResult {
   requestFailed?: boolean;
 }
 
-export type UploadDirectoryState = "unregistered" | "registered" | "blocked";
-
 /** Per-batch hints for adapters with directory-based upload semantics. */
 export interface UploadBatchContext {
   directory: string;
   mode: "create" | "flat";
+  /** Existing prefix of directory, relative to the selected upload target. */
+  relativeRoot: string;
 }
 
 export type UploadProgressHandler = (loaded: number, total: number) => void;
@@ -113,7 +115,12 @@ export interface UploadFileRecord {
 }
 
 export type UploadBatchStatus =
-  "pending" | "uploading" | "success" | "failed" | "cancelled";
+  | "pending"
+  | "uploading"
+  | "processing"
+  | "success"
+  | "failed"
+  | "cancelled";
 
 export interface UploadBatchRecord {
   id: string;
@@ -122,6 +129,9 @@ export interface UploadBatchRecord {
   status: UploadBatchStatus;
   totalBytes: number;
   loadedBytes: number;
+  serverForwardsFiles?: boolean;
+  startedAt?: number;
+  processingStartedAt?: number;
   /** Relative directory for adapters that create folders from upload paths. */
   directory?: string;
 }
@@ -133,10 +143,13 @@ export interface UploadJobRecord {
   fileIds: string[];
   batchIds: string[];
   status: "queued" | "uploading" | "completed";
-  directoryStates?: Record<string, UploadDirectoryState>;
 }
 
 export interface UploadCenterSnapshot {
+  /** Completed browser sends in this active queue, excluding server wait time. */
+  sent?: { bytes: number; durationMs: number };
+  /** Time from browser upload completion to successful server response. */
+  forwarded?: { bytes: number; durationMs: number };
   files: Record<string, UploadFileRecord>;
   fileOrder: string[];
   jobs: Record<string, UploadJobRecord>;

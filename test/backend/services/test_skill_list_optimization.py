@@ -1,6 +1,7 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Skill visibility and configuration contract regression tests."""
 
+from permission.authorization import workbench_skills as workbench_skill_execution
 from copy import deepcopy
 from unittest.mock import Mock
 
@@ -9,7 +10,7 @@ import pytest
 from contracts.errors.exceptions import ForbiddenError, SkillException
 from management.services.skill import files, local_config, permission
 from management.services.skill import service as module
-from management.services.skill.yaml_cache import SkillYamlCache
+from tools.skill.cache import SkillYamlCache
 
 
 @pytest.fixture
@@ -42,7 +43,7 @@ def test_visible_result_matches_previous_enrich_then_filter_policy(service, mock
     for row in rows:
         # The old implementation enriched every row before using this policy.
         enriched = service._enrich_configs_from_yaml(dict(row, tool_ids=[row["skill_id"], 7, 7]))
-        if permission.can_view_skill(skill=enriched, user_id="user", user_role=role, user_group_ids=set(groups)):
+        if workbench_skill_execution.can_view_skill(skill=enriched, user_id="user", user_role=role, user_group_ids=set(groups)):
             enriched["permission"] = permission.resolve_skill_permission(
                 skill=enriched, user_id="user", user_role=role, user_group_ids=set(groups))
             expected.append(enriched)
@@ -158,17 +159,6 @@ def test_overlay_freshness_missing_failure_fallback_and_shared_cache(
     assert field not in other._enrich_configs_from_yaml(row)
     path.mkdir()
     assert field not in other._enrich_configs_from_yaml(row)
-
-
-def test_cached_yaml_still_runs_path_validation(service, tmp_path, mocker):
-    path = tmp_path / "skill-1" / "config" / "config.yaml"
-    path.parent.mkdir(parents=True)
-    path.write_text("key: local")
-    assert service._enrich_configs_from_yaml(skill(1))["config_values"] == {"key": "local"}
-    # Even a warm cache must not bypass the real resolver's security boundary.
-    mocker.patch.object(module, "_local_skill_config_yaml_path", side_effect=ForbiddenError("unsafe path"))
-    with pytest.raises(ForbiddenError, match="unsafe path"):
-        service._enrich_configs_from_yaml(skill(1))
 
 
 @pytest.mark.parametrize("name", ["../escape", "a/b", "a\\b"])

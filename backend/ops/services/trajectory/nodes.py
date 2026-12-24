@@ -4,16 +4,23 @@
 from __future__ import annotations
 
 import json
+import re
 from datetime import UTC, datetime
 
-from infrastructure.trace.trajectory_io import TrajectoryCorrupt
-from infrastructure.trace.trajectory_reader import TEXT_REFERENCE_BYTES, Text
+from agentos.protocol import RUN_ID_PATTERN
+from nexent.monitor.trajectory.bodies import body_locations
+from nexent.monitor.trajectory.io import TrajectoryCorrupt
+from nexent.monitor.trajectory.reader import TEXT_REFERENCE_BYTES, Text
+from nexent.monitor.agent_core import recorded_core
+from nexent.monitor.agent_failure import known_failure, known_mcp_message
 from nexent.monitor.agent_version import valid_agent_version
+from nexent.monitor.tool_arguments import valid_diagnostic_name
 
+from .argument_rejections import attach_argument_rejections
 from .code_nodes import simplify_code_nodes
-from infrastructure.trace.trajectory_bodies import body_locations
-
+from .pre_call import group_call_phases
 from .primitives import finite_number
+from .runtime_preparation import DETAILS
 
 BODY_FIELDS = {
     "input": "input.value",
@@ -27,6 +34,31 @@ DEFERRED_TEXT_ATTRIBUTES = frozenset(BODY_FIELDS.values()) | {
     "nexent.run.snapshot",
 }
 FAILURE_REASON_LIMIT = 1024
+_EXECUTOR_NAMES = {"python_interpreter", "nexent_execute_python", "nexent_execute_block"}
+
+
+def _call_attributes(node, attrs):
+    """Use captured identities only. An execution ID is distinct from a model or provider call ID."""
+    keys = {
+        "nexent.model.request_id": "nexent.logical_request_id" if node["kind"] == "model" else "nexent.model.request_id",
+        "nexent.tool.local_call_id": "nexent.tool.local_call_id",
+        "nexent.tool.parent_call_id": "nexent.tool.parent_call_id",
+        "nexent.tool.provider_call_id": "nexent.tool.provider_call_id",
+    }
+    for field, key in keys.items():
+        value = attrs.get(key)
+        if valid_diagnostic_name(value) and (not isinstance(value, Text) or len(value) == value.char_count):
+            node["attributes"][field] = str(value)
+    if node["kind"] == "tool":
+        source = attrs.get("nexent.tool.source")
+        if source in ("tool", "mcp", "a2a", "subagent", "sandbox"):
+            node["attributes"]["nexent.tool.source"] = source
+        if node["name"] in _EXECUTOR_NAMES and source in (None, "sandbox"):
+            node["attributes"]["nexent.tool.is_executor"] = True
+        if attrs.get("nexent.tool.result.is_error") is True:
+            node["attributes"]["nexent.tool.result.is_error"] = True
+        if "nexent.tool.local_call_id" in node["attributes"]:
+            node["attributes"].setdefault("nexent.call_id", node["attributes"]["nexent.tool.local_call_id"])
 
 
 def any_value(value):
@@ -118,9 +150,29 @@ def _agent_display_name(attrs):
     return value.strip() if isinstance(value, str) else ""
 
 
-def _failure_reason(kind, attrs, span_status):
+def _legacy_agent_reason(span, attrs):
+    """Recognize explicit historical markers without returning arbitrary span text."""
+    lang = "zh" if str(attrs.get("agent.language", "")).lower().startswith("zh") else "en"
+    reason = known_failure(attrs.get("error.type"), lang)
+    if reason:
+        return reason
+    messages = [attrs.get("error.message"), span.get("status", {}).get("message")]
+    for event in span.get("events", []):
+        if event.get("name") in ("agent.run.error", "exception"):
+            fields = attributes(event.get("attributes", []))
+            name = fields.get("exception.type") or fields.get("error.type")
+            if isinstance(name, str) and (reason := known_failure(name.rsplit(".", 1)[-1], lang)):
+                return reason
+            messages.append(fields.get("exception.message") or fields.get("error.message"))
+    for message in messages:
+        if reason := known_mcp_message(message, lang):
+            return reason
+    return None
+
+
+def _failure_reason(kind, attrs, span):
     """Expose a bounded diagnostic independently of input and output bodies."""
-    candidates = []
+    candidates = [span.get("status", {}).get("message"), attrs.get("error.type")]
     if kind == "model":
         encoded = attrs.get("nexent.error")
         if isinstance(encoded, str) and (
@@ -131,23 +183,27 @@ def _failure_reason(kind, attrs, span_status):
             except (ValueError, RecursionError):
                 error = None
             if isinstance(error, dict):
-                candidates.extend(
+                candidates = [
                     error.get(key)
                     for key in ("safe_message", "diagnostic_code", "category")
-                )
+                ] + candidates
+    elif kind == "agent":
+        # Older agent exceptions can contain provider or workspace details.
+        candidates = [attrs.get("nexent.preparation.failure_reason"), attrs.get("nexent.agent.failure_reason")]
     else:
-        candidates.append(attrs.get("error.message"))
-    candidates.extend((span_status.get("message"), attrs.get("error.type")))
+        candidates.insert(0, attrs.get("error.message"))
     for value in candidates:
         if not isinstance(value, str) or not value.strip():
             continue
         reason = value.strip()
+        if kind == "tool" and reason in ("Exception", "builtins.Exception"):
+            continue
         if len(reason) > FAILURE_REASON_LIMIT or (
             isinstance(value, Text) and len(value) < value.char_count
         ):
             return reason[: FAILURE_REASON_LIMIT - 1].rstrip() + "…"
         return reason
-    return None
+    return _legacy_agent_reason(span, attrs) if kind == "agent" else None
 
 
 def _defer_attribute_previews(items):
@@ -169,6 +225,7 @@ def build_nodes(
     check=lambda **_: None,
     defer_previews=False,
     archived_bodies=False,
+    run_core_type=None,
 ):
     spans, fragments, aliases = {}, {}, {}
     capture_gap = False
@@ -247,7 +304,7 @@ def build_nodes(
             display_name = legacy_name.strip()
         if agent_id is not None and display_name:
             captured_names.setdefault(str(agent_id), set()).add(display_name)
-    nodes = {}
+    nodes, runtime_details = {}, []
     for key, (span, attrs) in spans.items():
         identity = str(attrs.get("nexent.record_id") or key)
         if identity in nodes:
@@ -388,7 +445,6 @@ def build_nodes(
                     "nexent.attempt_id",
                     "nexent.attempt_no",
                     "nexent.call_id",
-                    "nexent.core_type",
                     "llm.ttft_basis",
                 )
             },
@@ -408,10 +464,20 @@ def build_nodes(
                 if f"nexent.availability.{slot}" in attrs
             },
         }
-        if kind in ("model", "tool") and status in ("failed", "error"):
-            failure_reason = _failure_reason(kind, attrs, span_status)
+        if kind in ("model", "tool"):
+            _call_attributes(node, attrs)
+        if kind in ("agent", "model", "tool") and status in ("failed", "error"):
+            failure_reason = _failure_reason(kind, attrs, span)
             if failure_reason is not None:
                 node["failure_reason"] = failure_reason
+            if kind in ("agent", "tool"):
+                run_id = attrs.get("nexent.agentos.run_id" if kind == "tool" else "nexent.agent_run_id")
+                if isinstance(run_id, str) and re.fullmatch(RUN_ID_PATTERN, run_id):
+                    if kind == "tool" or attrs.get("nexent.preparation.failure_reason"):
+                        node["attributes"]["nexent.agent_run_id"] = str(run_id)
+                    elif attrs.get("nexent.agent.failure_reason"):
+                        # Only the complete subtree can confirm a failure before the first call.
+                        node["_worker_run_id"] = str(run_id)
         if kind == "phase" and span.get("name") == "memory.prepare":
             if attrs.get("agent.name"):
                 node["attributes"]["agent.name"] = str(attrs["agent.name"])
@@ -421,8 +487,14 @@ def build_nodes(
                 display_name = next(iter(candidates))
             if display_name:
                 node["attributes"]["agent.display_name"] = display_name
+        if core := recorded_core(attrs.get("nexent.core_type")):
+            node["attributes"]["nexent.core_type"] = core
         node["attributes"].update(version_availability)
         nodes[identity] = node
+        if kind == "context" and node["name"] in DETAILS:
+            # Parent IDs are resolved below, before technical nodes leave the public tree.
+            runtime_details.append((node, span))
+    attach_argument_rejections(spans, nodes, aliases)
     # Fold sandbox implementation phases only when an initialization ancestor exists.
     for node in nodes.values():
         if node["kind"] != "phase" or node["name"] not in {"agent.sandbox.warmup", "agent.sandbox.workspace"}:
@@ -481,13 +553,14 @@ def build_nodes(
         node = nodes[identity]
         totals = [0, 0, 0]
         known = [True, True, True]
-        models = tools = 0
+        models = tools = executors = 0
         subtree_complete = complete and not missing
         for child_id in children[identity]:
             aggregate(child_id, depth + 1)
             child = nodes[child_id]
             models += child["_models"]
             tools += child["_tools"]
+            executors += child["_executors"]
             for index in range(3):
                 totals[index] += child["_totals"][index]
                 known[index] &= child["_known"][index]
@@ -499,11 +572,17 @@ def build_nodes(
                 known[index] &= value is not None
         elif node["kind"] == "tool":
             tools += 1
-        node.update(_models=models, _tools=tools, _totals=totals, _known=known)
+            executors += int(node["attributes"].get("nexent.tool.is_executor", False))
+        node.update(_models=models, _tools=tools, _executors=executors, _totals=totals, _known=known)
         node["direct_child_count"] = len(children[identity])
         if node["kind"] == "agent":
+            worker_id = node.pop("_worker_run_id", None)
+            if worker_id and subtree_complete and not node["parent_id"] and not models and not tools:
+                node["attributes"]["nexent.agent_run_id"] = worker_id
             node["model_call_count"] = models if subtree_complete else None
             node["tool_call_count"] = tools if subtree_complete else None
+            node["business_tool_call_count"] = tools - executors if subtree_complete else None
+            node["executor_call_count"] = executors if subtree_complete else None
             node["usage"] = {
                 field: totals[i] if known[i] and subtree_complete else None
                 for i, field in enumerate(("input", "output", "total"))
@@ -521,13 +600,18 @@ def build_nodes(
 
     for identity in nodes:
         aggregate(identity)
-    for node in nodes.values():
-        for field in ("_models", "_tools", "_totals", "_known"):
-            node.pop(field)
-    nodes = simplify_code_nodes(nodes, check=check)
     root_id = roots[0] if len(roots) == 1 else None
     if root_id:
         nodes[root_id]["display_trace_id"] = conversation_id
+        if complete and not missing:
+            nodes = group_call_phases(nodes, root_id, spans, aliases, check, runtime_details)
+        # Earlier SDK snapshots wrote smolagents even for Jiuwen roots.
+        if nodes[root_id]["kind"] == "agent" and (core := recorded_core(run_core_type)):
+            nodes[root_id]["attributes"]["nexent.core_type"] = core
+    for node in nodes.values():
+        for field in ("_models", "_tools", "_executors", "_totals", "_known"):
+            node.pop(field, None)
+    nodes = simplify_code_nodes(nodes, check=check)
     return (
         list(nodes.values()),
         root_id,

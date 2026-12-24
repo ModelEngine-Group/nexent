@@ -140,7 +140,7 @@ async def create_metadata_field(
 async def rename_metadata_field(
     request: Request,
     domain_id: Annotated[str, _domain_id_path()],
-    field_ref: Annotated[str, Path(..., min_length=1, max_length=63)],
+    field_ref: Annotated[str, Path(..., min_length=1, max_length=64)],
     body: OntologyMetadataFieldRenameRequest,
 ) -> JSONResponse:
     user_id, tenant_id = await _auth(request)
@@ -186,7 +186,7 @@ async def rename_metadata_field(
 async def delete_metadata_field(
     request: Request,
     domain_id: Annotated[str, _domain_id_path()],
-    field_ref: Annotated[str, Path(..., min_length=1, max_length=63)],
+    field_ref: Annotated[str, Path(..., min_length=1, max_length=64)],
 ) -> JSONResponse:
     user_id, tenant_id = await _auth(request)
     _require_ontology_manager(user_id, tenant_id)

@@ -6,21 +6,21 @@ from shutil import rmtree
 
 import pytest
 from fastapi import HTTPException
-from sqlalchemy import MetaData, create_engine, insert, select, text, update
+from sqlalchemy import JSON, MetaData, create_engine, insert, select, text, update
 from sqlalchemy.orm import Session
 
-from contracts.agentos import AgentRunReference, EvaluationSkillTool
+from agentos.protocol import AgentRunReference, EvaluationSkillTool
 from contracts.constants import environment
 from contracts.constants.constants import ASSET_OWNER_TENANT_ID
-from infrastructure.agentos_identity import ServicePrincipal
+from agentos.identity import ServicePrincipal
 from infrastructure.rdb import workbench_skill_records
 from infrastructure.rdb.skill_execution_records import SkillInfo, SkillInstance, SkillToolRelation
-from infrastructure.skill_execution import capture_skill_files
+from tools.skill.execution import capture_skill_files
 from management.services.agent import workbench
-from management.services.agent.preparation.evaluation_snapshot import _export_resource
+from tools.snapshot.compiler import _export_resource
 from nexent.core.agents.contracts.config import AgentConfig, ToolConfig
 from nexent.core.agents.cores.smolagents.agent import NexentAgent
-from runtime.agentos import prepared_evaluation, prepared_skills
+from runtime.agentos.prepared import evaluation as prepared_evaluation, skills as prepared_skills
 
 
 pytestmark = [pytest.mark.case_id("WB-CONTROLS-D3-001"), pytest.mark.stage("D3")]
@@ -49,7 +49,10 @@ def catalog(tmp_path, monkeypatch):
             # PostgreSQL's partial uniqueness indexes are outside this read-path fixture.
             skill_table = SkillInfo.__table__.to_metadata(MetaData())
             skill_table.indexes.clear()
-            for table in (skill_table, SkillInstance.__table__, SkillToolRelation.__table__):
+            # Keep PostgreSQL JSONB mappings intact outside this SQLite fixture.
+            instance_table = SkillInstance.__table__.to_metadata(MetaData())
+            instance_table.c.selected_tool_ids.type = JSON()
+            for table in (skill_table, instance_table, SkillToolRelation.__table__):
                 table.create(connection)
             for skill_id, owner, label in (
                 (DEFAULT_ID, ASSET_OWNER_TENANT_ID, "platform"), (OVERRIDE_ID, ACTOR.tenant_id, "tenant"),

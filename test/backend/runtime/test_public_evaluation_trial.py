@@ -6,8 +6,8 @@ from unittest.mock import AsyncMock, call
 from uuid import UUID
 
 import pytest
-from contracts.agent import WorkbenchSessionConfig
-from contracts.agentos import (
+from contracts.agent.requests import WorkbenchSessionConfig
+from agentos.protocol import (
     EvaluationAgentResult,
     ManagementOperation,
     PreparedConversationScope,
@@ -19,33 +19,45 @@ from contracts.errors.codes import ErrorCode
 from contracts.errors.exceptions import (
     AgentNotFoundError,
     AppException,
-    RuntimeServiceUnavailableError,
     SnapshotCompilationError,
     ValidationError,
     WorkbenchError,
 )
-from contracts.evaluation import AgentEvaluationTrialRunRequest
-from fastapi import FastAPI
+from agentos.errors import RuntimeServiceUnavailableError
+from contracts.evaluation.requests import AgentEvaluationTrialRunRequest
+from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
-from gateway.identity.downstream import IDENTITY_HEADER, sign_identity
-from gateway.identity.middleware import GatewayIdentityMiddleware
-from management.api.agent import evaluation_trial_ingress
+from permission.identity.downstream import IDENTITY_HEADER, sign_identity
+from permission.identity.middleware import GatewayIdentityMiddleware
+from management.api.agent.ingress import evaluation_trial as evaluation_trial_ingress
 from management.services.evaluation import runs
+from nexent.authz import table as authz_table
 from nexent.core.concurrency import LanePolicy, ThreadManager, run_blocking
-from runtime.agentos import evaluation_trial_preparation as preparation
-from runtime.agentos import evaluation_trial_scoring as scoring
-from runtime.agentos import persisted_agent_preparation as persisted
-from runtime.api import evaluation_trial
+from runtime.agentos.evaluation import trial_preparation as preparation
+from runtime.agentos.evaluation import trial_scoring as scoring
+from runtime.agentos.prepared import persisted_agent as persisted
+from runtime.api.agent import evaluation as evaluation_trial
 from sqlalchemy import create_engine
 from sqlalchemy import text as sql_text
 from sqlalchemy.orm import Session
 
-from infrastructure.agentos_identity import ServicePrincipal, sign_call
+from agentos.identity import ServicePrincipal
+from permission.identity.agentos import sign_call
 from infrastructure.rdb import trial_evaluators
-from infrastructure.workbench_plan import create_workbench_plan
+from permission.authorization.workbench_plan import create_workbench_plan
 
 PATH = "/api/agent-evaluations/trial-run"
 ACTOR = ServicePrincipal("actor", "tenant")
+
+
+def test_trial_reloads_tenant_role_after_permission_changes(mocker):
+    grant = {"user_role": "R1", "tenant_id": "t1", "permission_category": "RESOURCE",
+             "permission_type": "MODEL", "permission_subtype": "USE"}
+    loader = mocker.Mock(side_effect=[[grant], [grant], []])
+    authz_table.configure(loader)
+    assert evaluation_trial._can_use_model(("R1",), "t1")
+    assert not evaluation_trial._can_use_model(("R1",), "t2")
+    assert not evaluation_trial._can_use_model(("R1",), "t1")
 
 
 def test_runtime_trial_prepares_and_scores_without_management(monkeypatch, mocker):
@@ -71,6 +83,7 @@ def test_runtime_trial_prepares_and_scores_without_management(monkeypatch, mocke
     monkeypatch.setattr(evaluation_trial, "execute_prepared_evaluation", run)
     monkeypatch.setattr(evaluation_trial, "prepare_trial_snapshot", prepare)
     monkeypatch.setattr(scoring, "run_blocking", offload)
+    monkeypatch.setattr(evaluation_trial, "run_blocking", offload)
     evaluator = {
         "name": "judge", "evaluator_type": "code",
         "code": (
@@ -81,7 +94,7 @@ def test_runtime_trial_prepares_and_scores_without_management(monkeypatch, mocke
     lookup = mocker.patch.object(runs, "get_evaluator", return_value={"status": "PUBLISHED", **evaluator})
     local_lookup = mocker.patch.object(scoring, "read_published_trial_evaluators", return_value={5: evaluator})
 
-    identity = {"kind": "session", "user_id": ACTOR.user_id, "tenant_id": ACTOR.tenant_id}
+    identity = {"kind": "session", "roles": ["DEV"], "user_id": ACTOR.user_id, "tenant_id": ACTOR.tenant_id}
     body = {"agent_id": 7, "agent_version_no": 2, "query": "question", "judge_model_id": 9, "evaluator_ids": [4, 5, 5]}
     with TestClient(runtime) as client:
         assert client.post(PATH, json=body).status_code == 401
@@ -162,7 +175,7 @@ async def test_no_published_evaluators_rejects_before_snapshot_or_model_executio
 ])
 async def test_public_trial_preserves_local_preparation_errors_without_executing(mocker, failure, expected):
     mocker.patch.object(evaluation_trial, "trusted_identity",
-                        return_value={"kind": "session", "user_id": ACTOR.user_id, "tenant_id": ACTOR.tenant_id})
+                        return_value={"kind": "session", "roles": ["DEV"], "user_id": ACTOR.user_id, "tenant_id": ACTOR.tenant_id})
     prepare = mocker.patch.object(evaluation_trial, "prepare_trial_snapshot", side_effect=failure)
     mocker.patch.object(evaluation_trial, "resolve_trial_evaluator_ids", return_value=[5])
     execute = mocker.patch.object(evaluation_trial, "execute_prepared_evaluation")
@@ -209,6 +222,20 @@ def test_trial_skips_judges_when_agent_has_no_final_answer(mocker):
     assert scored["scores"] == {"judge": 0.0}
     assert scored["reasons"] == {"judge": scoring.EMPTY_ANSWER_REASON}
     judge.assert_not_called()
+
+
+def test_trial_scoring_passes_configured_code_timeout(mocker):
+    """The trial must honour the deployment timeout, not the SDK default."""
+    mocker.patch.object(scoring, "read_published_trial_evaluators", return_value={5: {"name": "judge"}})
+    mocker.patch.object(
+        scoring, "compose_auxiliary_prompt", return_value=SimpleNamespace(system="sys")
+    )
+    capture = mocker.patch.object(scoring, "_score_with_evaluators", return_value=({}, {}))
+    # Non-default value: the assertion would miss a fallback to 60.0.
+    mocker.patch.object(scoring, "EVALUATOR_CODE_SCORING_TIMEOUT_SECONDS", 33.0)
+    trial = AgentEvaluationTrialRunRequest(agent_id=7, query="question", judge_model_id=9)
+    scoring._score_trial(trial, EvaluationAgentResult(answer="answer", events=[]), [5], ACTOR)
+    assert capture.call_args.kwargs["code_timeout_seconds"] == 33.0
 
 
 def test_trial_judge_uses_runtime_model_and_actor(mocker):
@@ -282,7 +309,7 @@ async def test_snapshot_export_failure_retains_trial_error_contract(mocker):
 
 
 def test_persisted_trial_rejects_child_cycles_before_loading_tools(mocker):
-    mocker.patch.object(persisted, "read_tenant_context_policy", return_value=None)
+    mocker.patch.object(persisted, "read_preparation_catalog", return_value=([], {}, {}))
     mocker.patch.object(persisted, "get_config_snapshot", return_value={})
     agent = mocker.patch.object(persisted, "search_agent_info_by_agent_id", return_value={})
     relations = mocker.patch.object(persisted, "read_child_agent_relations", side_effect=[
@@ -301,14 +328,13 @@ def test_persisted_trial_rejects_child_cycles_before_loading_tools(mocker):
 
 @pytest.mark.parametrize("language", ["en", "zh"])
 def test_persisted_agent_keeps_execution_protocol_out_of_shared_prompt(mocker, language):
-    mocker.patch.object(persisted, "read_tenant_context_policy", return_value=None)
+    mocker.patch.object(persisted, "read_preparation_catalog", return_value=([], {}, {}))
     mocker.patch.object(persisted, "get_config_snapshot", return_value={
         "RUNTIME_PARALLEL_EXECUTOR_TIMEOUT_SECONDS": 30,
     })
     mocker.patch.object(persisted, "read_child_agent_relations", return_value=[])
     mocker.patch.object(persisted, "read_external_agent_bindings", return_value={})
     mocker.patch.object(persisted, "_resolve_input_budget", return_value=(4096, None, None))
-    mocker.patch.object(persisted, "get_bound_model", return_value={})
     business_prompt = "Use the caller's units. The documented token is <code>value</code>."
     info = {"name": "persisted_prompt", "description": "Fixture", "prompt": business_prompt}
 
@@ -374,3 +400,39 @@ def test_workbench_snapshot_rejects_an_unavailable_knowledge_selection(mocker):
         config.knowledge_scope, 7, 2, tenant_id=ACTOR.tenant_id, user_id=ACTOR.user_id, request_tool_params=None,
     )
     compile_snapshot.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_trial_run_rejects_missing_session_identity_before_permission_check(mocker):
+    mocker.patch.object(evaluation_trial, "trusted_identity", return_value=None)
+    permission = mocker.patch.object(evaluation_trial, "_can_use_model")
+    trial = AgentEvaluationTrialRunRequest(agent_id=7, query="question", judge_model_id=9, evaluator_ids=[5])
+
+    with pytest.raises(HTTPException) as exc:
+        await evaluation_trial.trial_run(trial, object())
+
+    assert exc.value.status_code == 401
+    permission.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_trial_run_without_model_use_permission_is_forbidden(mocker):
+    mocker.patch.object(evaluation_trial, "trusted_identity", return_value={
+        "kind": "session", "roles": ["USER"], "user_id": ACTOR.user_id, "tenant_id": ACTOR.tenant_id,
+    })
+
+    async def offload(_task, fn, *args, lane, owner):
+        assert (lane, owner) == ("evaluation", "runtime")
+        return fn(*args)
+
+    mocker.patch.object(evaluation_trial, "run_blocking", side_effect=offload)
+    mocker.patch.object(evaluation_trial, "_can_use_model", return_value=False)
+    execute = mocker.patch.object(evaluation_trial, "_execute_trial")
+    trial = AgentEvaluationTrialRunRequest(agent_id=7, query="question", judge_model_id=9, evaluator_ids=[5])
+
+    with pytest.raises(HTTPException) as exc:
+        await evaluation_trial.trial_run(trial, object())
+
+    assert exc.value.status_code == 403
+    assert "model:use" in exc.value.detail
+    execute.assert_not_awaited()

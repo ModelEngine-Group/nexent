@@ -6,13 +6,19 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from contracts.agent import AgentInfoRequest
-from contracts.authentication import AuthenticatedIdentity
-from management.services.agent import service
+from contracts.agent.requests import AgentInfoRequest
+from contracts.access.authentication import AuthenticatedIdentity
+from management.services.agent import configuration as service
 
 
 @pytest.fixture
 def create_boundary(monkeypatch):
+    # The action-level gate reads the actor's roles; grant creation rights.
+    monkeypatch.setattr(service, "get_user_tenant_by_user_id", lambda *_: {"user_role": "DEV"})
+    monkeypatch.setattr(
+        service, "has_permission",
+        lambda roles, permission, tenant_id=None: permission in {"agent:create", "agent:edit", "model:use"},
+    )
     monkeypatch.setattr(service, "build_reasoning_snapshot", lambda **_: None)
     monkeypatch.setattr(service, "_get_user_group_ids", lambda *_: "")
     monkeypatch.setattr(service, "query_all_agent_info_by_tenant_id", lambda *_: [])
@@ -54,6 +60,6 @@ def test_legacy_core_input_is_ignored_before_creation(create_boundary, legacy_co
 
 
 def test_agent_orm_has_no_core_column():
-    from management.db.agent.models import AgentInfo
+    from infrastructure.rdb.agent_record import AgentInfo
 
     assert "agent_core" not in AgentInfo.__table__.columns

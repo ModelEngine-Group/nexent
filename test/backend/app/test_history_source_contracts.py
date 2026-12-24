@@ -6,7 +6,7 @@ from copy import deepcopy
 import pytest
 from pydantic import ValidationError
 
-from contracts.agentos import PreparedHistoryCheckpoint, PreparedHistoryTurn
+from agentos.protocol import PreparedHistoryCheckpoint, PreparedHistoryTurn
 
 
 def test_legacy_checkpoint_source_extensions_are_not_part_of_the_new_contract():
