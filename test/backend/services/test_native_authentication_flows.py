@@ -91,6 +91,7 @@ async def test_current_user_info_exposes_an_available_display_name(mocker, displ
         "tenant_id": "tenant", "user_role": "USER", "user_email": "user@example.com", "display_name": display_name,
     })
     mocker.patch.object(auth, "query_group_ids_by_user", return_value=[])
+    mocker.patch.object(auth, "role_names_for", return_value={})
     session = MagicMock()
     session.scalar.return_value = False
     session.query.return_value.filter.return_value.all.return_value = []
@@ -131,10 +132,12 @@ async def test_asset_owner_signin_checks_feature_before_minting_jwt(mocker):
     mocker.patch.object(account_passwords, "verify_password", return_value=True)
     mocker.patch.object(auth, "require_active_account")
     mocker.patch.object(auth, "get_user_tenant_by_user_id", return_value={"user_role": auth.ASSET_OWNER_ROLE})
+    names = mocker.patch.object(auth, "role_names_for", return_value={auth.ASSET_OWNER_ROLE: "Asset owner"})
     enabled = mocker.patch.object(auth, "require_asset_owner_enabled")
     mint = mocker.patch.object(auth, "build_token_response", return_value={"access_token": "native"})
     assert (await auth.signin_user("owner@example.com", "Password123"))["data"]["session"]["access_token"] == "native"
     enabled.assert_called_once_with()
+    names.assert_called_once_with([auth.ASSET_OWNER_ROLE])
     mint.reset_mock()
     enabled.side_effect = UnauthorizedError("feature unavailable")
     with pytest.raises(UnauthorizedError):

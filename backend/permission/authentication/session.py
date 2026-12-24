@@ -64,6 +64,7 @@ from permission.identity.token_codec import is_local_session_id
 from infrastructure.rdb.membership import get_user_tenant_by_user_id
 from web.server.language import get_user_language
 from permission.authorization.models import CurrentUser
+from permission.authorization.roles import is_asset_owner
 
 # Module logger
 logger = logging.getLogger(__name__)
@@ -96,7 +97,7 @@ def resolve_tenant_id_from_user_tenant_record(user_tenant: Dict[str, Any]) -> st
         return tenant_id
 
     user_role = roles_from_record(user_tenant)
-    if has_any_role(user_role, {ASSET_OWNER_ROLE}):
+    if is_asset_owner(user_role):
         return ASSET_OWNER_TENANT_ID
 
     # Runtime guard for historical empty-string/null tenant_id rows.

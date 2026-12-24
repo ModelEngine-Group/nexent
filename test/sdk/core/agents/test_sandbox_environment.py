@@ -584,6 +584,145 @@ def test_missing_verified_workspace_never_publishes_kernel(docker_owner, mocker)
     owner.cleanup.assert_not_called()
 
 
+def test_stop_abandoned_kernel_fails_closed_on_generation_error_and_bad_receipts():
+    """Each guard in _stop_abandoned_kernel must reject an unproven stop."""
+    lease = sandbox.SandboxEnvironmentLease
+    owner = SimpleNamespace(base_url="https://fixture", tls_client=Mock())
+    http = owner.tls_client.http
+    url = "https://fixture/api/kernels/k1"
+
+    # Generation assertion raises before any HTTP call -> fail closed.
+    def boom():
+        raise RuntimeError("generation changed")
+
+    assert lease._stop_abandoned_kernel(owner, "k1", boom) is False
+    http.get.assert_not_called()
+
+    # GET not 200 -> reject.
+    http.get.return_value = Mock(status_code=500)
+    assert lease._stop_abandoned_kernel(owner, "k1", lambda: None) is False
+
+    # GET 200 but body id mismatch -> reject.
+    http.get.return_value = Mock(status_code=200, json=lambda: {"id": "other"})
+    assert lease._stop_abandoned_kernel(owner, "k1", lambda: None) is False
+
+    # DELETE not 204 -> reject.
+    http.get.side_effect = [Mock(status_code=200, json=lambda: {"id": "k1"}), Mock(status_code=404)]
+    http.delete.return_value = Mock(status_code=500)
+    assert lease._stop_abandoned_kernel(owner, "k1", lambda: None) is False
+
+    # DELETE 204 but follow-up GET not 404 -> reject.
+    http.get.side_effect = [Mock(status_code=200, json=lambda: {"id": "k1"}), Mock(status_code=200)]
+    http.delete.return_value = Mock(status_code=204)
+    assert lease._stop_abandoned_kernel(owner, "k1", lambda: None) is False
+
+    # Full proven stop -> accept.
+    http.get.side_effect = [Mock(status_code=200, json=lambda: {"id": "k1"}), Mock(status_code=404)]
+    http.delete.return_value = Mock(status_code=204)
+    assert lease._stop_abandoned_kernel(owner, "k1", lambda: None) is True
+
+
+def test_confirm_shared_exec_rejects_unproven_or_mismatched_receipts():
+    """confirm_shared_exec only accepts a fully matching, exited execution."""
+    lease = sandbox.SandboxEnvironmentLease
+    api = Mock()
+    generation = ("container-1", "2026-01-01T00:00:00Z")
+
+    # Empty identity parts -> reject without inspecting.
+    assert lease.confirm_shared_exec(api, ("", "start"), "e1") is False
+    assert lease.confirm_shared_exec(api, ("container-1", ""), "e1") is False
+    assert lease.confirm_shared_exec(api, generation, "") is False
+    api.exec_inspect.assert_not_called()
+
+    def receipt(**overrides):
+        state = {"ID": "e1", "ContainerID": "container-1", "Running": False, "ExitCode": 0}
+        state.update(overrides)
+        return state
+
+    # exec id mismatch.
+    api.exec_inspect.return_value = receipt(ID="other")
+    assert lease.confirm_shared_exec(api, generation, "e1") is False
+    # container mismatch.
+    api.exec_inspect.return_value = receipt(ContainerID="other")
+    assert lease.confirm_shared_exec(api, generation, "e1") is False
+    # still running.
+    api.exec_inspect.return_value = receipt(Running=True)
+    assert lease.confirm_shared_exec(api, generation, "e1") is False
+    # non-int exit code.
+    api.exec_inspect.return_value = receipt(ExitCode=None)
+    assert lease.confirm_shared_exec(api, generation, "e1") is False
+    # out-of-range exit code.
+    api.exec_inspect.return_value = receipt(ExitCode=256)
+    assert lease.confirm_shared_exec(api, generation, "e1") is False
+
+    # Valid exec receipt but container id mismatch.
+    api.exec_inspect.return_value = receipt()
+    api.inspect_container.return_value = {"Id": "other", "State": {"Running": True, "StartedAt": "2026-01-01T00:00:00Z"}}
+    assert lease.confirm_shared_exec(api, generation, "e1") is False
+    # Container not running.
+    api.inspect_container.return_value = {"Id": "container-1", "State": {"Running": False, "StartedAt": "2026-01-01T00:00:00Z"}}
+    assert lease.confirm_shared_exec(api, generation, "e1") is False
+    # Container restarted (StartedAt differs).
+    api.inspect_container.return_value = {"Id": "container-1", "State": {"Running": True, "StartedAt": "later"}}
+    assert lease.confirm_shared_exec(api, generation, "e1") is False
+
+    # Fully matching receipt -> accept.
+    api.inspect_container.return_value = {"Id": "container-1", "State": {"Running": True, "StartedAt": "2026-01-01T00:00:00Z"}}
+    assert lease.confirm_shared_exec(api, generation, "e1") is True
+
+    # Inspect raises -> fail closed.
+    api.exec_inspect.side_effect = OSError("offline")
+    assert lease.confirm_shared_exec(api, generation, "e1") is False
+
+
+def test_verified_environment_without_gateway_fails_closed(docker_owner, mocker):
+    """A verified environment whose connection lost its gateway must not fall back."""
+    pool, config, owner, _, new_kernel = docker_owner
+    environment = SimpleNamespace(connection=SimpleNamespace(base_url=None, container=None))
+    with pytest.raises(SandboxBackendUnavailableError, match="Missing Docker Gateway"):
+        pool._acquire_shared_docker_kernel(config, LOGGER, False, environment=environment)
+    new_kernel.assert_not_called()
+    owner.cleanup.assert_not_called()
+
+
+def test_verified_environment_kernel_failure_never_migrates(docker_owner, mocker):
+    """A kernel handshake failure on an authorized workspace re-raises without rebuild."""
+    pool, config, owner, _, new_kernel = docker_owner
+    discard = mocker.patch.object(pool, "_discard_docker_owner")
+    get_owner = mocker.patch.object(pool, "_get_or_create_shared_docker_owner")
+    new_kernel.side_effect = OSError("kernel handshake failed")
+    environment = SimpleNamespace(connection=owner)
+    with pytest.raises(OSError, match="kernel handshake failed"):
+        pool._acquire_shared_docker_kernel(config, LOGGER, False, environment=environment)
+    discard.assert_not_called()
+    get_owner.assert_not_called()
+    owner.cleanup.assert_not_called()
+
+
+def test_cancelled_kernel_lease_keeps_shared_owner(docker_owner, mocker):
+    """Run cancellation during kernel creation re-raises without discarding the owner."""
+    pool, config, owner, _, new_kernel = docker_owner
+    discard = mocker.patch.object(pool, "_discard_docker_owner")
+    new_kernel.side_effect = CancelledError("run cancelled")
+    with pytest.raises(CancelledError):
+        pool._acquire_shared_docker_kernel(config, LOGGER, False)
+    discard.assert_not_called()
+    owner.cleanup.assert_not_called()
+
+
+def test_stopped_owner_is_rebuilt_once_then_fails(docker_owner, mocker):
+    """A dead owner is discarded and rebuilt once; a second failure surfaces."""
+    pool, config, owner, _, new_kernel = docker_owner
+    mocker.patch.object(pool, "_is_alive", return_value=False)
+    discard = mocker.patch.object(pool, "_discard_docker_owner")
+    get_owner = mocker.patch.object(pool, "_get_or_create_shared_docker_owner", return_value=owner)
+    with pytest.raises(RuntimeError, match="after rebuilding the shared sandbox"):
+        pool._acquire_shared_docker_kernel(config, LOGGER, False)
+    assert get_owner.call_count == 2
+    assert discard.call_count == 2
+    new_kernel.assert_not_called()
+
+
 @pytest.mark.parametrize("denied", [False, True])
 def test_verified_session_confines_kernel_before_use(docker_owner, mocker, tmp_path, denied):
     from pathlib import PurePosixPath

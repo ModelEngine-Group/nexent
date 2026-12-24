@@ -1,68 +1,136 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+"""Role-based access control backed by ``role_permission_t``.
 
-"""Role-based access control backed by role_permission_t."""
+The decision logic lives in ``nexent.authz``; this module registers the
+database loader and adapts the helper signatures used by backend callers.
+"""
+
+from __future__ import annotations
 
 import logging
-import threading
-from typing import Dict, Optional, Set
+from collections.abc import Iterable
+from typing import Set
 
-from contracts.access.roles import normalize_roles, roles_from_record
-from infrastructure.rdb.role_permissions import get_all_role_permissions
+from contracts.access.roles import normalize_roles
+from nexent.authz import Access
+from nexent.authz import access as authz_access
+from nexent.authz.access import permission_code
+from nexent.authz import table as authz_table
+from permission.authorization import store
 
 logger = logging.getLogger(__name__)
 
-_PERMISSION_LOCK = threading.RLock()
-_ROLE_PERMISSIONS: Dict[str, Set[str]] = {}
-_INITIALIZED = False
+# Register the database adapter as soon as the permissions package is imported.
+store.register()
 
 
-def _normalize_permission(permission_type: str, permission_subtype: str) -> str:
-    """Normalize a RESOURCE permission to lower-case type:subtype form."""
-    return f"{permission_type}:{permission_subtype}".lower()
+def _normalize(role) -> tuple[str, ...]:
+    try:
+        return normalize_roles(role, allow_empty=True)
+    except ValueError:
+        return ()
+
+
+def _points_for(roles: Iterable[str], tenant_id: str | None = None) -> frozenset[str]:
+    """Return the permission points for the roles; tests may replace this hook."""
+    return authz_table.permissions_for(roles, tenant_id)
+
+
+def refresh() -> None:
+    """Reload the permission table; refresh errors propagate to the caller."""
+    store.register()
+    authz_table.refresh()
+
+
+def publish_role_change() -> None:
+    """Refresh this process and notify every replica to reload (best effort).
+
+    Role writes call this after committing so other Management replicas and
+    long-lived Runtime/Ops processes drop their stale snapshots on the next
+    throttled version probe instead of serving revoked grants indefinitely.
+    """
+    refresh()
+    store.bump_permission_revision()
 
 
 def init_rbac() -> None:
-    """Load role permissions into the in-memory cache."""
-    global _INITIALIZED
+    """Compatibility wrapper used by existing callers and operations endpoints."""
     try:
-        records = get_all_role_permissions()
-        with _PERMISSION_LOCK:
-            _ROLE_PERMISSIONS.clear()
-            for record in records:
-                role = str(record.get("user_role") or "").upper()
-                if not role:
-                    continue
-                permission_category = str(record.get("permission_category") or "")
-                permission_type = str(record.get("permission_type") or "")
-                permission_subtype = str(record.get("permission_subtype") or "")
-                if permission_category == "RESOURCE" and permission_type and permission_subtype:
-                    _ROLE_PERMISSIONS.setdefault(role, set()).add(
-                        _normalize_permission(permission_type, permission_subtype)
-                    )
-            _INITIALIZED = True
-            logger.info(
-                "RBAC cache loaded: %d roles", len(_ROLE_PERMISSIONS)
-            )
+        refresh()
     except Exception:
-        logger.exception("Failed to load RBAC cache; permission checks will retry lazily")
-        with _PERMISSION_LOCK:
-            _INITIALIZED = False
+        # A failed refresh keeps the previously loaded table; checks then use it.
+        logger.exception("Failed to refresh RBAC cache; keeping the previous snapshot")
 
 
 def _ensure_loaded() -> None:
-    if not _INITIALIZED:
-        init_rbac()
+    authz_table.ensure_loaded()
 
 
-def has_permission(role, permission: str) -> bool:
-    """Return whether the normalized role has the lower-case permission string."""
-    try:
-        roles = normalize_roles(role, allow_empty=True)
-    except ValueError:
+def has_permission(role, permission: str, tenant_id: str | None = None) -> bool:
+    """Return whether the roles hold the lower-case permission point."""
+    roles = _normalize(role)
+    point = permission_code(permission)
+    if not roles or not point:
         return False
-    normalized_permission = (permission or "").lower()
-    if not roles or not normalized_permission:
-        return False
+    if authz_access.is_super_admin(roles):
+        return True
     _ensure_loaded()
-    with _PERMISSION_LOCK:
-        return any(normalized_permission in _ROLE_PERMISSIONS.get(item, set()) for item in roles)
+    return point in _points_for(roles, tenant_id)
+
+
+def check_permission(role, permission: str, tenant_id: str | None = None) -> Access:
+    """Return the three-state outcome (none / scoped / full scope)."""
+    roles = _normalize(role)
+    point = permission_code(permission)
+    if not roles or not point:
+        return Access.NONE
+    if authz_access.is_super_admin(roles):
+        return Access.FULL_SCOPE
+    _ensure_loaded()
+    granted = _points_for(roles, tenant_id)
+    if point not in granted:
+        return Access.NONE
+    resource = point.split(":", 1)[0]
+    if f"{resource}:full_scope" in granted:
+        return Access.FULL_SCOPE
+    return Access.SCOPED
+
+
+# System-reserved operation points live outside the tenant role catalog but
+# are still checked by frontend pages and ops endpoints. SU holds them all;
+# listing them here keeps the SU effective-permission payload consistent with
+# the backend's super-admin bypass.
+SYSTEM_RESERVED_PERMISSIONS = frozenset({
+    "ops.dashboard:read",
+    "ops.dashboard:update",
+    "ops.configuration:read",
+    "ops.configuration:update",
+})
+
+
+def _super_admin_permissions() -> Set[str]:
+    from permission.authorization.catalog import PERMISSION_POINT_CODES
+
+    return set(PERMISSION_POINT_CODES) | set(SYSTEM_RESERVED_PERMISSIONS)
+
+
+def get_role_permissions(role, tenant_id: str | None = None) -> Set[str]:
+    """Return the permission set for a role (or the union for several roles)."""
+    roles = _normalize(role)
+    if not roles:
+        return set()
+    if authz_access.is_super_admin(roles):
+        return _super_admin_permissions()
+    _ensure_loaded()
+    return set(_points_for(roles, tenant_id))
+
+
+def permissions_for_roles(roles, tenant_id: str | None = None) -> Set[str]:
+    """Return the union of permission points for already-normalized roles."""
+    normalized = _normalize(roles)
+    if not normalized:
+        return set()
+    if authz_access.is_super_admin(normalized):
+        return _super_admin_permissions()
+    _ensure_loaded()
+    return set(_points_for(normalized, tenant_id))

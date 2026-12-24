@@ -11,6 +11,7 @@ from contracts.errors.exceptions import AgentNotFoundError
 from infrastructure.rdb.agent_snapshot_records import search_agent_info_by_agent_id
 from infrastructure.rdb.agent_snapshot_records import query_current_version_no
 from contracts.access.roles import has_any_role, roles_from_record
+from permission.authorization.rbac import has_permission
 from infrastructure.rdb.membership import get_user_tenant_by_user_id
 from management.db.configuration.tenant import get_single_config_info, upsert_single_tenant_setting
 from management.services.configuration.user.memory import get_user_configs
@@ -75,3 +76,16 @@ def update_tenant_memory(user_id: str, tenant_id: str, roles, enabled: bool) -> 
         return False
     upsert_single_tenant_setting(tenant_id, TENANT_MEMORY_SWITCH_KEY, "Y" if enabled else "N", user_id)
     return True
+
+
+def holds_tenant_memory_point(user_id: str, action: str) -> bool:
+    """Whether the caller's roles hold the mem.tenant action grant."""
+    roles = roles_from_record(get_user_tenant_by_user_id(user_id) or {})
+    return has_permission(roles, f"mem.tenant:{action}")
+
+
+def set_tenant_memory_switch(tenant_id: str, enabled: bool, user_id: str) -> None:
+    """Persist the tenant memory switch; callers authorize beforehand."""
+    upsert_single_tenant_setting(
+        tenant_id, TENANT_MEMORY_SWITCH_KEY, "Y" if enabled else "N", user_id,
+    )

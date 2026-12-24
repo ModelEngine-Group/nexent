@@ -29,6 +29,7 @@ const user = (id: string, role: string): User =>
   ({
     id,
     username: `${id}@test`,
+    display_name: `${id} name`,
     cas_username: null,
     role,
     group_ids: [],
@@ -142,9 +143,12 @@ describe("member table header presentation", () => {
     const { container } = renderPanel();
     await screen.findAllByText("alice@test");
 
-    // username / role / groups (CAS is disabled in this suite's default mock).
+    // display_name / username / role / groups (CAS is disabled in this suite's default mock).
     const handles = screen.getAllByRole("separator");
-    expect(handles).toHaveLength(3);
+    expect(handles).toHaveLength(4);
+    expect(
+      screen.getByRole("separator", { name: resizeLabel("common.username") })
+    ).toBeInTheDocument();
     expect(
       screen.getByRole("separator", { name: resizeLabel("common.email") })
     ).toBeInTheDocument();
@@ -163,6 +167,9 @@ describe("member table header presentation", () => {
       name: "common.actions",
     });
     expect(actionsHeader.querySelector('[role="separator"]')).toBeNull();
+    // The remove action stays pinned to the right edge so it remains reachable
+    // even when the data columns overflow horizontally.
+    expect(actionsHeader.className).toContain("ant-table-cell-fix-end");
 
     // The batch-mode selection column is not resizable either.
     fireEvent.click(
@@ -171,7 +178,7 @@ describe("member table header presentation", () => {
       })
     );
     await screen.findAllByRole("checkbox", { name: "Select row" });
-    expect(screen.getAllByRole("separator")).toHaveLength(3);
+    expect(screen.getAllByRole("separator")).toHaveLength(4);
     const selectionHeader = container.querySelector(
       "th.ant-table-selection-column"
     );
@@ -184,12 +191,13 @@ describe("member table column resizing", () => {
   it("dragging a handle updates that column and compensates its neighbor", async () => {
     const { container } = renderPanel();
     await screen.findAllByText("alice@test");
-    // Defaults before measurement: username 320 / role 160 / groups 240 /
-    // actions 72.
+    // Defaults before measurement: display_name 180 / username 240 / role 140 /
+    // groups 200 / actions 72.
     expect(columnWidths(container)).toEqual([
-      "320px",
-      "160px",
+      "180px",
       "240px",
+      "140px",
+      "200px",
       "72px",
     ]);
 
@@ -202,9 +210,10 @@ describe("member table column resizing", () => {
 
     await waitFor(() =>
       expect(columnWidths(container)).toEqual([
-        "320px",
-        "220px",
         "180px",
+        "240px",
+        "200px",
+        "140px",
         "72px",
       ])
     );
@@ -223,9 +232,10 @@ describe("member table column resizing", () => {
 
     await waitFor(() =>
       expect(columnWidths(container)).toEqual([
-        "320px",
+        "180px",
+        "240px",
         "80px",
-        "320px",
+        "260px",
         "72px",
       ])
     );
@@ -244,9 +254,10 @@ describe("member table column resizing", () => {
 
     await waitFor(() =>
       expect(columnWidths(container)).toEqual([
-        "320px",
-        "144px",
-        "256px",
+        "180px",
+        "240px",
+        "124px",
+        "216px",
         "72px",
       ])
     );
@@ -285,9 +296,10 @@ describe("member table column resizing", () => {
     pointer(handle, "pointerup", 160);
     await waitFor(() =>
       expect(columnWidths(container)).toEqual([
-        "320px",
-        "220px",
         "180px",
+        "240px",
+        "200px",
+        "140px",
         "72px",
       ])
     );
@@ -311,14 +323,15 @@ describe("member table column resizing", () => {
     );
     await waitFor(() =>
       expect(columnWidths(container)).toEqual([
-        "320px",
-        "120px",
-        "220px",
         "180px",
+        "240px",
+        "120px",
+        "200px",
+        "140px",
         "72px",
       ])
     );
-    expect(screen.getAllByRole("separator")).toHaveLength(4);
+    expect(screen.getAllByRole("separator")).toHaveLength(5);
 
     // Switching groups resets filters but keeps the reader's column widths.
     rerender(
@@ -338,10 +351,11 @@ describe("member table column resizing", () => {
     );
     await screen.findAllByText("dave@test");
     expect(columnWidths(container)).toEqual([
-      "320px",
-      "120px",
-      "220px",
       "180px",
+      "240px",
+      "120px",
+      "200px",
+      "140px",
       "72px",
     ]);
   });

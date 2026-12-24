@@ -46,6 +46,9 @@ def test_update_maps_only_business_errors_to_4xx(mocker, client, error, status, 
 def test_relationship_conflicts_return_structured_409(mocker, client, method, path, payload, handler, code, references):
     mocker.patch.object(api, "get_current_user_id", return_value=("user", "tenant"))
     mocker.patch.object(api, "get_current_user_info", return_value=("user", "tenant", None))
+    # The delete endpoint gates on agent:delete before reaching the handler.
+    mocker.patch.object(api, "get_current_user_context", return_value=("user", "tenant", ("ADMIN",)))
+    mocker.patch.object(api, "has_permission", return_value=True)
     operation = mocker.patch.object(api, handler, side_effect=AgentRelationConflict(code, references))
 
     response = client.request(method, path, json=payload)

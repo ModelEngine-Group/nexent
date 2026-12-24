@@ -14,9 +14,9 @@ from contracts.constants.environment import (
 )
 from contracts.conversation.memory import DreamingScheduleRequest
 from contracts.access.roles import roles_from_record
-from infrastructure.rdb.role_permissions import check_role_permission
 from infrastructure.rdb.membership import get_user_tenant_by_user_id
 from management.services.configuration.user.memory import set_dreaming_switch
+from permission.authorization.rbac import has_permission
 from management.db.memory import dreaming as memory_dreaming_db
 from tools.automation.schedule import compute_next_fire_at
 from management.services.memory.access import dreaming_allowed
@@ -29,12 +29,10 @@ def resolve_target_user(caller_user_id: str, tenant_id: str, target_user_id: Opt
         return caller_user_id, tenant_id
     caller = get_user_tenant_by_user_id(caller_user_id) or {}
     caller_role = roles_from_record(caller)
-    if not check_role_permission(
-        caller_role,
-        permission_category="RESOURCE",
-        permission_type="DREAMING",
-        permission_subtype=tenant_capability,
-    ):
+    required_point = (
+        "mem.tenant:view" if tenant_capability == "VIEW_TENANT" else "mem.tenant:edit"
+    )
+    if not has_permission(caller_role, required_point):
         return None
     target = get_user_tenant_by_user_id(target_user_id) or {}
     if target.get("tenant_id") != tenant_id:

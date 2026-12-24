@@ -36,6 +36,8 @@ from fastapi import (
     Request,
 )
 from fastapi.responses import JSONResponse
+from contracts.constants.constants import MODEL_USE_PERMISSION
+from permission.authorization.dependencies import require
 from management.services.knowledge_base.common import embedding_model_status
 from management.services.file.service import check_file_access
 from management.services.knowledge_base.chunk.browser import KnowledgeChunkBrowser
@@ -144,7 +146,7 @@ async def check_knowledge_base_exist(
         )
 
 
-@router.post("/{index_name}")
+@router.post("/{index_name}", dependencies=[Depends(require(MODEL_USE_PERMISSION))])
 async def create_new_index(
     http_request: Request,
     index_name: str = Path(..., description="Name of the index to create"),
@@ -465,7 +467,7 @@ def _get_embedding_model_status(index_name, authorization):
         )
 
 
-@router.put("/{index_name}/embedding-model")
+@router.put("/{index_name}/embedding-model", dependencies=[Depends(require(MODEL_USE_PERMISSION))])
 async def update_embedding_model(
     http_request: Request,
     index_name: str = Path(..., description="Internal index name of the knowledge base to update"),

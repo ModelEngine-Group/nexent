@@ -13,7 +13,7 @@ from contracts.conversation.memory import (
     SaveLongTermMemoryDraftRequest,
 )
 from permission.authentication.session import get_current_user_id
-from management.services.memory.access import can_manage_tenant_memory
+from management.services.memory.access import holds_tenant_memory_point
 from management.services.memory.long_term import (
     LongTermMemoryConflict,
     LongTermMemoryError,
@@ -24,21 +24,35 @@ router = APIRouter(prefix="/memory/long-term", tags=["long-term-memory"])
 Scope = Literal["tenant", "user"]
 
 
-def _can_edit(scope: Scope, user_id: str) -> bool:
-    return scope == "user" or can_manage_tenant_memory(user_id)
-
-
 def _authorize_mutation(scope: Scope, user_id: str) -> None:
-    if not _can_edit(scope, user_id):
-        raise HTTPException(HTTPStatus.FORBIDDEN, "Tenant memory mutation requires the ADMIN role")
+    if scope == "tenant":
+        if not holds_tenant_memory_point(user_id, "edit"):
+            raise HTTPException(
+                HTTPStatus.FORBIDDEN,
+                "Tenant memory mutation requires the mem.tenant:edit permission",
+            )
+
+
+def _authorize_read(scope: Scope, user_id: str) -> None:
+    """Tenant long-term memory is tenant data: reading it needs the view grant.
+
+    The user scope stays personal and readable by its owner.
+    """
+    if scope == "tenant":
+        if not holds_tenant_memory_point(user_id, "view"):
+            raise HTTPException(
+                HTTPStatus.FORBIDDEN,
+                "Tenant memory read requires the mem.tenant:view permission",
+            )
 
 
 @router.get("/{scope}/draft")
 def get_draft(scope: Scope, response: Response, authorization: Optional[str] = Header(None)):
     response.headers["Cache-Control"] = "no-store"
     user_id, tenant_id = get_current_user_id(authorization)
-    if not _can_edit(scope, user_id):
-        return None
+    if scope == "tenant":
+        if not holds_tenant_memory_point(user_id, "edit"):
+            return None
     return get_memory_long_term_service().get_draft(tenant_id, user_id, scope)
 
 
@@ -72,6 +86,7 @@ def publish_draft(scope: Scope, payload: PublishLongTermMemoryDraftRequest, auth
 def get_active(scope: Scope, response: Response, authorization: Optional[str] = Header(None)):
     response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate"
     user_id, tenant_id = get_current_user_id(authorization)
+    _authorize_read(scope, user_id)
     value = get_memory_long_term_service().get_active(tenant_id, user_id, scope)
     return {"empty": value is None, "version": value}
 
@@ -85,6 +100,7 @@ def list_versions(
 ):
     response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate"
     user_id, tenant_id = get_current_user_id(authorization)
+    _authorize_read(scope, user_id)
     items = get_memory_long_term_service().list_versions(tenant_id, user_id, scope, limit)
     return {"items": items, "count": len(items)}
 
@@ -93,6 +109,7 @@ def list_versions(
 def get_version(scope: Scope, version_id: int, response: Response, authorization: Optional[str] = Header(None)):
     response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate"
     user_id, tenant_id = get_current_user_id(authorization)
+    _authorize_read(scope, user_id)
     value = get_memory_long_term_service().get_version(tenant_id, user_id, scope, version_id)
     if value is None:
         raise HTTPException(HTTPStatus.NOT_FOUND, "Version not found")

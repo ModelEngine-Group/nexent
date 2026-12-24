@@ -43,7 +43,7 @@ from contracts.constants.environment import (
     LOCAL_SESSION_MAX_AGE_SECONDS,
 )
 from contracts.errors.exceptions import AccountConflictError
-from contracts.access.roles import roles_from_record
+from contracts.access.roles import CUSTOM_ROLE_PATTERN, ORDINARY_ROLES, SPECIAL_ROLES, roles_from_record
 from permission.authentication.session import (
     calculate_expires_at,
     generate_session_jwt,
@@ -68,7 +68,10 @@ from management.services.tool.configuration import init_tool_list_for_tenant
 logger = logging.getLogger(__name__)
 
 CAS_PROVIDER = "cas"
-VALID_ROLES = {"SU", "ADMIN", "DEV", "USER"}
+# Built-in roles CAS may map directly. Tenant custom roles (R<number>) are
+# resolved against role_tenant_t after the tenant is known; special identities
+# (SU, ASSET_OWNER) keep their own provisioning rules and are never CAS-mapped.
+VALID_ROLES = frozenset(ORDINARY_ROLES)
 
 
 class CasAuthenticationError(Exception):
@@ -185,9 +188,10 @@ def parse_service_validate_response(xml_text: str, fallback_session_index: str =
 
     email = _attribute_or_default(attrs, CAS_EMAIL_ATTRIBUTE, "")
     username = attrs.get("displayName") or attrs.get("name") or cas_user_id
-    role = _map_role(_attribute_or_default(attrs, CAS_ROLE_ATTRIBUTE, ""))
     default_tenant_id = CAS_DEFAULT_TENANT_ID or DEFAULT_TENANT_ID
     tenant_id = _attribute_or_default(attrs, CAS_TENANT_ATTRIBUTE, default_tenant_id) or default_tenant_id
+    # Resolve the tenant first: custom role ids are only meaningful inside it.
+    role = _map_role(_attribute_or_default(attrs, CAS_ROLE_ATTRIBUTE, ""), str(tenant_id))
     session_index = attrs.get("SessionIndex") or attrs.get("sessionIndex") or fallback_session_index
     expires_at = _resolve_expires_at(attrs)
 
@@ -402,8 +406,17 @@ def _attribute_or_default(attrs: Dict[str, str], key: str, default: str) -> str:
     return default
 
 
-def _map_role(raw_role: str) -> str:
+def _map_role(raw_role: str, tenant_id: str) -> str:
+    """Map a CAS role attribute to a project role inside the resolved tenant.
+
+    Built-in ordinary roles map directly; custom R<number> ids are validated
+    against role_tenant_t for this tenant. An explicit but invalid mapping is
+    rejected loudly instead of silently downgrading the authorization result.
+    Special identities (SU, ASSET_OWNER) are never granted through CAS.
+    """
     configured_default_role = str(CAS_DEFAULT_ROLE or "").strip().upper()
+    if configured_default_role and configured_default_role not in VALID_ROLES:
+        logger.warning("CAS_DEFAULT_ROLE %s is not an ordinary built-in role; using USER", configured_default_role)
     default_role = configured_default_role if configured_default_role in VALID_ROLES else "USER"
     normalized_role = str(raw_role or "").strip()
     if not normalized_role:
@@ -415,7 +428,28 @@ def _map_role(raw_role: str) -> str:
         role = str(role_map.get(normalized_role, role_map.get(role, role))).strip().upper()
     except Exception:
         logger.warning("Invalid CAS_ROLE_MAP_JSON; falling back to raw role")
-    return role if role in VALID_ROLES else default_role
+    if role in VALID_ROLES:
+        return role
+    if role in SPECIAL_ROLES:
+        raise CasAuthenticationError(f"CAS role mapping to special identity {role} is not allowed")
+    if CUSTOM_ROLE_PATTERN.fullmatch(role):
+        if _tenant_custom_role_exists(tenant_id, role):
+            return role
+        raise CasAuthenticationError(f"CAS role {role} does not exist in tenant {tenant_id}")
+    raise CasAuthenticationError(f"Unknown CAS role mapping: {role}")
+
+
+def _tenant_custom_role_exists(tenant_id: str, role_id: str) -> bool:
+    """DB is the authority for custom role validity; fail closed on errors."""
+    from infrastructure.rdb.client import get_db_session
+    from management.db.identity.custom_role import tenant_role_exists
+
+    try:
+        with get_db_session() as session:
+            return tenant_role_exists(session, tenant_id, role_id)
+    except Exception:
+        logger.exception("CAS custom role lookup failed for %s in tenant %s", role_id, tenant_id)
+        raise CasAuthenticationError(f"Cannot verify CAS role {role_id} for tenant {tenant_id}")
 
 
 def _resolve_expires_at(attrs: Dict[str, str]) -> datetime:

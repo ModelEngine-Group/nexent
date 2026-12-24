@@ -1,5 +1,6 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
+from typing import Any, Dict, List, Optional
 from typing import Annotated, Any, Dict, List, Literal, Optional
 
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, SecretStr, StringConstraints, field_validator, model_validator
@@ -76,7 +77,12 @@ class UserUpdateRequest(BaseModel):
 
     username: Optional[str] = Field(None, min_length=1, max_length=50)
     email: Optional[EmailStr] = None
-    role: Optional[str] = Field(None, pattern="^(ADMIN|DEV|USER|OPS)$")
+    role: Optional[str] = Field(
+        None,
+        description="Legacy single-role field; same validation as roles. "
+                    "Kept for old clients: it still refuses to overwrite a "
+                    "multi-role user (use roles for that). Prefer roles.",
+    )
     roles: Optional[List[str]] = None
 
     @model_validator(mode="after")
@@ -85,13 +91,17 @@ class UserUpdateRequest(BaseModel):
             raise ValueError("Use either role or roles, not both")
         if self.roles is not None:
             self.roles = list(normalize_roles(self.roles, ordinary_only=True))
+        if self.role is not None:
+            # One validator for both fields: the legacy field accepts the same
+            # role ids (including tenant custom R<number> roles) as roles.
+            self.role = normalize_roles(self.role, ordinary_only=True)[0]
         return self
 
 
 class ApiUserBatchCreateRequest(BaseModel):
     """Request model for creating API-only users in one transaction."""
 
-    role: Literal["DEV", "USER"] = "USER"
+    role: str = Field("USER", min_length=1, max_length=30)
     group_id: Optional[int] = Field(None, ge=1)
     count: int = Field(1, ge=1, le=100)
 
@@ -471,6 +481,57 @@ class InvitationListRequest(BaseModel):
     sort_order: Optional[str] = Field(None, description="Sort order (asc, desc)")
 
 
+class InvitationUseResponse(BaseModel):
+    """Response model for invitation usage"""
+
+    invitation_record_id: int = Field(..., description="Usage record ID")
+    invitation_code: str = Field(..., description="Used invitation code")
+    user_id: str = Field(..., description="User who used the code")
+    invitation_id: int = Field(..., description="Invitation ID")
+    code_type: str = Field(..., description="Code type")
+    group_ids: Optional[List[int]] = Field(None, description="Associated group IDs")
+
+
+class RoleListRequest(BaseModel):
+    """Request model for listing roles."""
+
+    tenant_id: str = Field(..., min_length=1, description="Tenant ID")
+    search: Optional[str] = Field(None, description="Search by role name")
+    role_type: str = Field("all", pattern="^(all|builtin|custom)$", description="Role type filter")
+    page: Optional[int] = Field(None, ge=1)
+    page_size: Optional[int] = Field(None, ge=1, le=100)
+    sort_by: Optional[str] = Field(None, pattern="^(user_count|create_time|update_time)$")
+    sort_order: str = Field("asc", pattern="^(asc|desc)$")
+
+
+class RoleCreateRequest(BaseModel):
+    """Request model for creating a custom role."""
+
+    tenant_id: str = Field(..., min_length=1)
+    role_name: str = Field(..., max_length=50)
+    description: Optional[str] = Field(None, max_length=200)
+    permissions: List[str] = Field(default_factory=list)
+    menus: List[str] = Field(default_factory=list)
+    hidden_tabs: List[str] = Field(default_factory=list)
+    user_ids: List[str] = Field(default_factory=list)
+
+
+class RoleUpdateRequest(BaseModel):
+    """Request model for updating a custom role."""
+
+    tenant_id: str = Field(..., min_length=1)
+    role_name: Optional[str] = Field(None, max_length=50)
+    description: Optional[str] = Field(None, max_length=200)
+    permissions: Optional[List[str]] = None
+    menus: Optional[List[str]] = None
+    hidden_tabs: Optional[List[str]] = None
+
+
+class RoleUserBindingRequest(BaseModel):
+    """Request model for adding members to a role."""
+
+    tenant_id: str = Field(..., min_length=1)
+    user_ids: List[str] = Field(..., min_length=1)
 MAX_BULK_USERS = 500
 
 

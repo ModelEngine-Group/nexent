@@ -16,6 +16,7 @@ from management.db.skill.repository import get_skills_for_tag_read
 from management.db.knowledge_base.repository import get_knowledge_records_for_tag_read
 from management.services.knowledge_base.permission import resolve_knowledge_base_permissions
 from permission.authorization.agent_debug import resolve_agent_list_permission
+from permission.authorization.roles import is_tenant_admin
 from management.services.tag.resources import (
     DEFAULT_RESOURCE_LIBRARY_CODE,
     DEFAULT_TAG_RESOURCE_ADAPTER_REGISTRY,
@@ -334,7 +335,8 @@ class TagManagementService:
             int(agent["agent_id"])
             for agent in agents
             if str(resolve_agent_list_permission(
-                caller.role, agent, caller.user_id, caller.can_edit_all
+                caller.role, agent, caller.user_id, caller.can_edit_all,
+                private_bypass=is_tenant_admin(caller.role),
             )).upper() in {PERMISSION_READ, PERMISSION_EDIT, "CREATOR"}
         }
         resource_ids = [str(agent_id) for agent_id in agent_ids if agent_id in visible_ids]

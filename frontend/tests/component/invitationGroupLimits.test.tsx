@@ -54,7 +54,13 @@ vi.mock("@/hooks/group/useGroupTree", () => ({
   }),
 }));
 vi.mock("@/components/providers/AuthorizationProvider", () => ({
-  useAuthorizationContext: () => ({ user: { roles: ["ADMIN"] } }),
+  useAuthorizationContext: () => ({
+    user: { roles: ["ADMIN"] },
+    hasPermission: () => true,
+  }),
+}));
+vi.mock("@/services/roleService", () => ({
+  getRoleOptions: vi.fn(async () => [{ role_id: "USER" }]),
 }));
 vi.mock("@/hooks/useConfirmModal", () => ({
   useConfirmModal: () => ({ confirm: vi.fn() }),

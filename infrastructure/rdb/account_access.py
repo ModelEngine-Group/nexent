@@ -108,3 +108,16 @@ def get_user_role_by_tenant(user_id: str, tenant_id: str, *, session_factory=get
         # closes on context-manager exit and lazy-loaded attributes are not
         # reachable after that (would raise DetachedInstanceError).
         return roles_from_record(as_dict(result)) if result is not None else ()
+
+
+def query_group_ids_by_user(user_id: str) -> List[int]:
+    """Return every group ID the user belongs to, across tenants."""
+    if not user_id:
+        return []
+    with get_db_session() as session:
+        result = (
+            session.query(TenantGroupUser.group_id)
+            .filter(TenantGroupUser.user_id == user_id, TenantGroupUser.delete_flag == "N")
+            .all()
+        )
+        return [record[0] for record in result]

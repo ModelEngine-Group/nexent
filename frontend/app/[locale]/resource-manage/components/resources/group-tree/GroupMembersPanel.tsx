@@ -56,7 +56,7 @@ import {
 } from "@/hooks/group/groupDisplay";
 import { getRoleColor } from "@/lib/auth";
 import { PAGE_SIZE_OPTIONS, PAGE_SIZE_SELECT_PROPS } from "@/lib/pagination";
-import { roleLabelKey } from "@/lib/roles";
+import { localizedRoleLabel, roleLabelKey } from "@/lib/roles";
 import {
   addUserToGroups,
   getGroupMembers,
@@ -372,7 +372,7 @@ export default function GroupMembersPanel({
       for (const role of row.user.roles ?? [row.user.role]) values.add(role);
     }
     return Array.from(values).map((value) => ({
-      text: t(roleLabelKey(value)),
+      text: localizedRoleLabel(value, undefined, t),
       value,
     }));
   }, [memberRows, t]);
@@ -625,34 +625,17 @@ export default function GroupMembersPanel({
     (canManage ? ACTIONS_COLUMN_WIDTH : 0) +
     (canManage && selectMode ? SELECTION_COLUMN_WIDTH : 0);
   const memberAvailableWidth = Math.max(0, memberTableWidth - memberFixedWidth);
-  // The email column is the permanent absorber: it takes whatever the other
-  // columns leave, so toggling batch mode or resizing the window never opens
-  // a horizontal scrollbar on its own. Before the container is measured (and
-  // in jsdom, where clientWidth is 0) the defaults keep the table readable.
+  // Every column keeps its share of the container (email included), so no
+  // column dwarfs its neighbours. Before the container is measured (and in
+  // jsdom, where clientWidth is 0) the defaults keep the table readable.
   const memberWidths = useMemo(() => {
-    const base =
+    return (
       memberColumnWidths ??
       (memberAvailableWidth > 0
         ? deriveMemberColumnWidths(memberAvailableWidth, showCasName)
-        : DEFAULT_MEMBER_COLUMN_WIDTHS);
-    if (memberAvailableWidth <= 0) return base;
-    const othersTotal = visibleMemberColumnKeys.reduce(
-      (sum, key) => (key === "username" ? sum : sum + base[key]),
-      0
+        : DEFAULT_MEMBER_COLUMN_WIDTHS)
     );
-    return {
-      ...base,
-      username: Math.max(
-        MIN_MEMBER_COLUMN_WIDTHS.username,
-        memberAvailableWidth - othersTotal
-      ),
-    };
-  }, [
-    memberColumnWidths,
-    memberAvailableWidth,
-    showCasName,
-    visibleMemberColumnKeys,
-  ]);
+  }, [memberColumnWidths, memberAvailableWidth, showCasName]);
   const memberScrollX =
     visibleMemberColumnKeys.reduce((sum, key) => sum + memberWidths[key], 0) +
     memberFixedWidth;
@@ -670,6 +653,20 @@ export default function GroupMembersPanel({
 
   const columns: ColumnsType<MemberRow> = useMemo(
     () => [
+      {
+        // Mirrors the user table: the person's name comes first, then email.
+        title: t("common.username"),
+        key: "display_name",
+        width: memberWidths.display_name,
+        onHeaderCell: () =>
+          memberResizeProps("display_name", t("common.username")),
+        render: (_: unknown, record) => (
+          <span className="font-medium [overflow-wrap:anywhere]">
+            {record.user.display_name?.trim() ||
+              displayName(record.user.cas_username, "-")}
+          </span>
+        ),
+      },
       {
         // The email is the longest value in the table, so its column absorbs
         // whatever the other columns leave and wraps to two lines.
@@ -726,7 +723,8 @@ export default function GroupMembersPanel({
           />
         ),
         onFilter: (value, record) => matchesKeyword(record, String(value)),
-        render: (_: unknown, record) => record.user.username || "-",
+        render: (_: unknown, record) =>
+          record.user.email || record.user.username || "-",
       },
       ...(showCasName
         ? [
@@ -763,7 +761,7 @@ export default function GroupMembersPanel({
           <div className="flex flex-wrap gap-1">
             {(record.user.roles ?? [record.user.role]).map((value) => (
               <Tag key={value} color={getRoleColor(value)}>
-                {t(roleLabelKey(value))}
+                {localizedRoleLabel(value, record.user.role_names, t)}
               </Tag>
             ))}
           </div>
@@ -818,7 +816,10 @@ export default function GroupMembersPanel({
                 <span className="whitespace-nowrap">{t("common.actions")}</span>
               ),
               key: "actions",
-              width: 72,
+              width: ACTIONS_COLUMN_WIDTH,
+              // Pinned to the right edge so the remove action stays reachable
+              // even when the data columns overflow and scroll horizontally.
+              fixed: "right" as const,
               align: "right" as const,
               // Only a direct member can be unbound here: the endpoint acts on
               // this group's own membership rows, so a button next to someone
@@ -913,7 +914,7 @@ export default function GroupMembersPanel({
           <div className="flex flex-wrap gap-1">
             {(record.roles ?? [role]).map((value) => (
               <Tag key={value} color={getRoleColor(value)}>
-                {t(roleLabelKey(value))}
+                {localizedRoleLabel(value, record.role_names, t)}
               </Tag>
             ))}
           </div>
