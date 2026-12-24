@@ -2,9 +2,11 @@
 """ObjectStore adapter for the Runtime workspace upload and download tools."""
 
 import os
+from contextlib import nullcontext
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 from time import monotonic
+from typing import BinaryIO
 from uuid import uuid4
 
 from nexent.storage.errors import InvalidInput, ScopeDenied, StorageError
@@ -28,7 +30,7 @@ def _valid_segment(value: str | None) -> bool:
 
 
 class RunFileStorage:
-    """Expose the SDK tool's three file operations through exact object grants."""
+    """Expose SDK workspace file operations through exact object grants."""
 
     def __init__(self, actor: ServicePrincipal, run_id: str | None):
         self._actor = actor
@@ -98,14 +100,28 @@ class RunFileStorage:
         return True, f"File downloaded successfully to {file_path}"
 
     def upload_file(self, file_path: str, object_name: str) -> tuple[bool, str]:
+        return self._upload(Path(file_path), object_name)
+
+    def upload_fileobj(
+        self, file_obj: BinaryIO, object_name: str, bucket: str | None = None,
+    ) -> tuple[bool, str]:
+        """Upload from the current position of a caller-owned, seekable stream."""
+        return self._upload(file_obj, object_name, bucket)
+
+    def _upload(
+        self, source: Path | BinaryIO, object_name: str, bucket: str | None = None,
+    ) -> tuple[bool, str]:
         context = OperationContext(f"tool-file-put-{uuid4().hex}", monotonic() + 120)
         try:
-            store, ref = self._object(object_name, writable=True)
-            with Path(file_path).open("rb") as stream:
-                size = os.fstat(stream.fileno()).st_size
+            store, ref = self._object(object_name, bucket, writable=True)
+            with (source.open("rb") if isinstance(source, Path) else nullcontext(source)) as stream:
+                start = stream.tell()
+                end = stream.seek(0, os.SEEK_END)
+                stream.seek(start)
+                size = max(0, end - start)
                 if size > _MAX_FILE_BYTES:
                     raise InvalidInput(operation_id=context.operation_id)
                 store.put(ref, stream, size=size, content_type="application/octet-stream", context=context)
-        except (OSError, StorageError) as error:
+        except (OSError, StorageError, ValueError) as error:
             return False, str(error)
         return True, f"/{self.default_bucket}/{object_name}"
