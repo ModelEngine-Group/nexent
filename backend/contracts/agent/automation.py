@@ -1,13 +1,14 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timezone
 from enum import Enum
 from typing import Any, Dict, List, Optional
 from zoneinfo import ZoneInfo
 
 from agentos.ingress.automation import CapabilityBinding, CapabilityResolution, CapabilityType
 from contracts.constants.constants import LANGUAGE
+from contracts.errors.exceptions import AutomationScheduleInvalidError
 from nexent.scheduler import ScheduleMode, ScheduleRuleType
 from pydantic import BaseModel, Field, field_validator, model_validator
 
@@ -55,6 +56,22 @@ class ScheduleTrigger(BaseModel):
     cron_expr: Optional[str] = None
     interval_seconds: Optional[int] = Field(default=None, gt=0)
     max_fire_count: Optional[int] = Field(default=None, gt=0)
+
+    def ensure_future_once(self, now: datetime) -> None:
+        """Check the original instant both at confirmation and after acquiring the draft lock."""
+        if self.mode != ScheduleMode.ONCE:
+            return
+        start = self.start_at if self.start_at.tzinfo else self.start_at.replace(tzinfo=timezone.utc)
+        reference = now if now.tzinfo else now.replace(tzinfo=timezone.utc)
+        if start.astimezone(timezone.utc) <= reference.astimezone(timezone.utc):
+            raise AutomationScheduleInvalidError(
+                "Automation execution time must be in the future.",
+                details={
+                    "reason": "EXECUTION_TIME_PASSED",
+                    "start_at": self.start_at.isoformat(),
+                    "timezone": self.timezone,
+                },
+            )
 
     @field_validator("timezone")
     @classmethod

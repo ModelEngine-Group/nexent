@@ -8,7 +8,7 @@ from ops_roles_http import role_runtime
 pytestmark = [pytest.mark.case_id("AUTH-MULTI-ROLE-D2-001"), pytest.mark.stage("D2")]
 
 
-def test_roles_union_compatibility_and_operations_boundary(role_runtime):
+def test_roles_union_compatibility_and_operations_boundary(role_runtime, monkeypatch):
     r = role_runtime
     assert r.assign("user", ["DEV", "OPS"]).status_code == 200
     profile = r.info("user").json()["data"]["user"]
@@ -85,6 +85,8 @@ def test_roles_union_compatibility_and_operations_boundary(role_runtime):
     # The independent operations process enforces the same real PG-backed identity scope.
     from ops.api.application import create_app
 
+    # Scope checks use real role data, without starting the unrelated ES publisher.
+    monkeypatch.setattr("ops.services.monitoring.lifespan.OPS_MONITORING_ENABLED", False)
     with TestClient(create_app()) as ops_client:
         assert ops_client.get("/health/ready").status_code == 200
         assert ops_client.get("/ops/resources").status_code == 401

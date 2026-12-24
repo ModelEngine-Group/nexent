@@ -24,6 +24,7 @@ import type {
 } from "@/types/uploadCenter";
 
 export const AIDP_UPLOAD_CAPABILITIES: UploadCapabilities = {
+  serverForwardsFiles: true,
   supportsTargetFolder: true,
   supportsRelativePaths: true,
   maxFilesPerBatch: 50,

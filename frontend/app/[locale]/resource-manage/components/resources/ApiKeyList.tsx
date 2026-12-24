@@ -112,7 +112,7 @@ export default function ApiKeyList({
         dataIndex: "owner_role",
         key: "owner_role",
         width: 120,
-        render: (role?: string | null) => {
+        render: (role?: string | null, record?: { owner_role_name?: string | null }) => {
           if (!role) return "-";
           const normalizedRole = role === "SU" ? "SUPER_ADMIN" : role;
           const roleLabels: Record<string, string> = {
@@ -134,7 +134,9 @@ export default function ApiKeyList({
                     : normalizedRole === "ASSET_OWNER"
                       ? "gold"
                       : "gray";
-          return <Tag color={color}>{roleLabels[normalizedRole] || role}</Tag>;
+          const display = roleLabels[normalizedRole] || record?.owner_role_name || role;
+          const finalColor = roleLabels[normalizedRole] ? color : "blue";
+          return <Tag color={finalColor}>{display}</Tag>;
         },
       },
       {

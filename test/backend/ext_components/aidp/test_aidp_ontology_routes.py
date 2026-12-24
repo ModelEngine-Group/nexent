@@ -261,6 +261,35 @@ def test_entity_and_relation_routes(monkeypatch):
     ).status_code == 200
 
 
+@pytest.mark.parametrize("method", ["PATCH", "DELETE"])
+def test_metadata_field_by_max_length_name(monkeypatch, method):
+    from ext_components.aidp.apps import aidp_ontology_metadata_routes as routes
+    from ext_components.aidp.services import aidp_ontology_metadata_service as service
+
+    _allow_manager(monkeypatch)
+    name = "a" * 64
+
+    async def load_fields(*_args, **_kwargs):
+        return [{"id": 42, "field_name": name, "field_type": "string"}]
+
+    monkeypatch.setattr(routes, "_load_metadata_fields", load_fields)
+    upstream = MagicMock(return_value={"fieldName": "renamed"} if method == "PATCH" else {"deleted": True})
+    monkeypatch.setattr(service, "_ontology_request", upstream)
+    path = f"/aidp-mgmt/ontology/domains/1/metadata-fields/{name}"
+    if method == "PATCH":
+        response = _client().patch(path, headers=_bearer(), json={"new_field_name": "renamed"})
+        assert response.status_code == 200
+        assert response.json()["field_name"] == "renamed"
+        assert upstream.call_args.kwargs["json_body"] == {"fieldName": "renamed"}
+    else:
+        response = _client().delete(path, headers=_bearer())
+        assert response.status_code == 200
+        assert response.json()["deleted"] is True
+    upstream.assert_called_once()
+    assert upstream.call_args.args[2] == method
+    assert upstream.call_args.args[3].endswith("/OntologyDomain/1/Metadata/42")
+
+
 def test_metadata_routes(monkeypatch):
     from ext_components.aidp.apps import aidp_ontology_metadata_routes as routes
 
@@ -391,6 +420,39 @@ def test_rule_and_task_routes(monkeypatch):
     assert client.get(
         "/aidp-mgmt/ontology/tasks/1", headers=_bearer()
     ).status_code == 200
+
+
+@pytest.mark.parametrize(("status", "code", "expected"), [
+    (409, 1025, "COMMON_RESOURCE_ALREADY_EXISTS"),
+    (409, 1774, "COMMON_PARAMETER_INVALID"),
+    (500, 1774, "AIDP_SERVICE_ERROR"),
+])
+@pytest.mark.parametrize("nested", [False, True])
+def test_export_preserves_http_error_message(monkeypatch, client, status, code, expected, nested):
+    _allow_manager(monkeypatch)
+    error = {"code": code, "message": "Tagging task 42 is running"}
+    client.request.return_value = _response(status, json_body={"error": error} if nested else error)
+    response = _client().post(
+        "/aidp-mgmt/ontology/domains/1/export",
+        headers=_bearer(),
+        json={"include_properties": True, "include_relations": True},
+    )
+    assert response.is_error
+    assert response.json()["code"] == ontology_common.ErrorCode[expected].value
+    assert response.json()["message"] == error["message"]
+
+
+@pytest.mark.parametrize("name", ["error_message", "error_msg", "error", "code"])
+def test_export_accepts_domain_named_like_error_field(monkeypatch, name):
+    from ext_components.aidp.apps import aidp_ontology_batch_routes as routes
+
+    _allow_manager(monkeypatch)
+    document = {name: {"types": [], "entities": [], "relations": []}}
+    monkeypatch.setattr(routes, "export_ontology_impl", lambda *a, **kw: document)
+    monkeypatch.setattr(routes, "get_ontology_domain_impl", lambda *a, **kw: {"name": name})
+    response = _client().post("/aidp-mgmt/ontology/domains/1/export", headers=_bearer(), json={})
+    assert response.status_code == 200
+    assert name in response.text
 
 
 def test_batch_routes(monkeypatch):
@@ -659,6 +721,15 @@ def test_metadata_json_keeps_number_values_and_strings():
     for invalid in (True, False, float("nan"), float("inf")):
         with pytest.raises(ValidationError):
             adapter.validate_python({"year": invalid})
+
+
+@pytest.mark.parametrize("field_type", ["MetadataFieldName", "MetadataKey"])
+def test_metadata_field_limit_is_inclusive_utf8_bytes(field_type):
+    adapter = TypeAdapter(getattr(ontology_validation, field_type))
+    for name in ("a" * 64, "中" * 21 + "a"):
+        assert adapter.validate_python(name) == name
+        with pytest.raises(ValidationError):
+            adapter.validate_python(name + "a")
 
 
 def test_utf8_byte_validator():

@@ -90,7 +90,8 @@ RUN_RETENTION_DAYS = 30
 # Evaluation sets
 MAX_EVALUATION_SETS = 50
 MAX_CASES_PER_SET = 2000
-MAX_TURNS_PER_SESSION = 10
+# Maximum turns per multi-turn session, shared by set authoring and generation prompts.
+MAX_TURNS_PER_SESSION = 100
 SET_NAME_MIN_LEN = 2
 SET_NAME_MAX_LEN = 64
 # Case content
@@ -174,8 +175,7 @@ SUMMARY_FREQUENCY_OPTIONS_FOR_API = [{'value': 'disabled', 'label': 'Disabled'}]
 SCHEDULER_CHECK_INTERVAL_SECONDS = 30 * 60
 RATE_LIMIT_EXCEEDED_DETAIL = 'Too Many Requests: rate limit exceeded'
 QUOTA_PAYLOAD_DESCRIPTION = 'Quota payload'
-PERSONAL_KB_CAPACITY_READ_PERMISSION = 'kb.capacity:read'
-PERSONAL_KB_CAPACITY_MANAGE_PERMISSION = 'kb.capacity:manage'
+PERSONAL_KB_CAPACITY_PERMISSION = 'kb:full_scope'
 TARGET_TENANT_ID_DESCRIPTION = 'Target tenant ID (SU only)'
 INTERNAL_INDEX_NAME_DESC = 'Internal index_name from knowledge_record_t'
 ACTIVE_STATUSES = ('UPLOADING', 'UPLOADED', 'PROCESSING', 'FORWARDING', 'FAILED', 'COMPLETED')
@@ -260,10 +260,10 @@ TOKENPONY_GET_URL = 'https://api.tokenpony.cn/v1/models'
 # ssl_verify=False on both the create and update paths.
 MODEL_ENGINE_URL_MARKER = 'open/router'
 MODEL_CREATE_PERMISSION = 'model:create'
-MODEL_READ_PERMISSION = 'model:read'
-MODEL_UPDATE_PERMISSION = 'model:update'
+MODEL_READ_PERMISSION = 'model:view'
+MODEL_USE_PERMISSION = 'model:use'
+MODEL_UPDATE_PERMISSION = 'model:edit'
 MODEL_DELETE_PERMISSION = 'model:delete'
-_MANAGE_ALLOWED_ROLES = ('SU', 'ADMIN')
 _AUDIT_SAFE_MODEL_KEYS = ('model_name', 'display_name', 'model_repo', 'model_type', 'model_factory', 'base_url', 'provider', 'type')
 _CATALOG_UNAVAILABLE_MESSAGE = 'catalog unavailable'
 MODEL_CONFIG_MAPPING = {'llm': 'LLM_ID', 'embedding': 'EMBEDDING_ID', 'multiEmbedding': 'MULTI_EMBEDDING_ID', 'rerank': 'RERANK_ID', 'vlm': 'VLM_ID', 'vlm2': 'VLM2_ID', 'vlm3': 'VLM3_ID', 'vlm4': 'VLM4_ID', 'stt': 'STT_ID', 'tts': 'TTS_ID'}
@@ -358,3 +358,14 @@ TOOL_PARAM_CONSTRAINT_RULES = (('ge', lambda v, c: v < c), ('gt', lambda v, c: v
 # Tool Type Mapping (for display normalization)
 TOOL_TYPE_MAPPING = {'mcp': 'MCP', 'langchain': 'LangChain', 'local': 'Local'}
 BUILTIN_LABEL_MAP: dict[str, list[str]] = {**_category_database, **_category_file, **_category_search, **_category_kb, **_category_multimodal, **_category_email, **_category_memory, **_category_terminal}
+
+# Restored after merge: constants required by develop features and role/runtime limits.
+PERSONAL_KB_CAPACITY_MANAGE_PERMISSION = 'kb.capacity:manage'
+PERSONAL_KB_CAPACITY_READ_PERMISSION = 'kb.capacity:read'
+_MANAGE_ALLOWED_ROLES = ('SU', 'ADMIN')
+MAX_RUNTIME_METADATA_ARRAY_ITEMS = 1000
+MAX_RUNTIME_METADATA_BYTES = 64 * 1024
+MAX_RUNTIME_METADATA_DEPTH = 10
+MAX_RUNTIME_METADATA_KEYS = 200
+MAX_RUNTIME_METADATA_KEY_LENGTH = 256
+MAX_TRAJECTORY_CLEANUP_DAYS = 365

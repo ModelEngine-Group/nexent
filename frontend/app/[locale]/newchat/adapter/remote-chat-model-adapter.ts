@@ -2,6 +2,7 @@
 
 "use client";
 
+import { attachSandboxExecution } from "@/lib/sandboxExecution";
 import {
   collectTrace,
   type RetrievalTrace,
@@ -1002,6 +1003,7 @@ export function buildToolCallPart(chunk: SseChunk): any {
     argsText,
     unit_index: chunk.unit_index,
     tool_call_id: chunk.tool_call_id,
+    invocation_id: chunk.invocation_id,
     provider_call_id: chunk.provider_call_id,
   };
 }
@@ -2749,6 +2751,19 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
     >();
     const removeContentPart = (index: number) => {
       contentParts.splice(index, 1);
+      for (const [path, partIndex] of nl2SkillFilePartIndices) {
+        if (partIndex === index) nl2SkillFilePartIndices.delete(path);
+        else if (partIndex > index) {
+          nl2SkillFilePartIndices.set(path, partIndex - 1);
+        }
+      }
+      if (nl2SkillSummaryPartIndex === index) nl2SkillSummaryPartIndex = null;
+      else if (
+        nl2SkillSummaryPartIndex !== null &&
+        nl2SkillSummaryPartIndex > index
+      ) {
+        nl2SkillSummaryPartIndex -= 1;
+      }
       for (const slot of invocationSlots.values()) {
         if (slot.reasoningIdx === index) slot.reasoningIdx = null;
         else if (slot.reasoningIdx !== null && slot.reasoningIdx > index) {
@@ -3359,6 +3374,12 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
           }
           // Attach execution logs to their originating tool call. Ignore
           // uncorrelated logs so internal data is never rendered as chat text.
+          if (chunk.type === "sandbox_execution") {
+            if (attachSandboxExecution(contentParts, chunk)) {
+              yield buildStreamResult(contentParts);
+            }
+            continue;
+          }
           if (chunk.type === "execution_logs") {
             attachExecutionLogsToTool(contentParts, chunk);
             completeTrailingToolCalls(contentParts);
@@ -3872,6 +3893,10 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
           } else if (chunk.type === "aidp_trace_graph") {
             appendTrace(chunk);
             yield buildStreamResult(contentParts);
+          } else if (chunk.type === "sandbox_execution") {
+            if (attachSandboxExecution(contentParts, chunk)) {
+              yield buildStreamResult(contentParts);
+            }
           } else if (chunk.type === "execution_logs") {
             attachExecutionLogsToTool(contentParts, chunk);
             completeTrailingToolCalls(contentParts);

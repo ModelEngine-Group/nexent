@@ -1,9 +1,14 @@
+// Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 import React from "react";
 import { QuestionCircleOutlined } from "@ant-design/icons";
 import { Button, Form, Input, Select, Tooltip } from "antd";
+import {
+  kbNameRule,
+  kbDescriptionRule,
+} from "@/ext_components/aidp/shared/utils/aidpKnowledgeValidation";
 import type { TFunction } from "i18next";
 
-import { AIDP_KNOWLEDGE_BASE_NAME_PATTERN } from "@/ext_components/aidp/shared/const/knowledge";
 import type { AidpGroupOption } from "@/ext_components/aidp/shared/hooks/useAidpGroupOptions";
 
 export const AIDP_MODAL_STYLES = {
@@ -69,27 +74,29 @@ export const AidpKnowledgeBaseModalFooter: React.FC<AidpModalFooterProps> = ({
 );
 
 interface AidpKnowledgeBaseBasicFieldsProps {
+  originalName?: string;
+  originalDescription?: string;
   t: TFunction;
 }
 
 export const AidpKnowledgeBaseBasicFields: React.FC<
   AidpKnowledgeBaseBasicFieldsProps
-> = ({ t }) => (
+> = ({ t, originalName, originalDescription }) => (
   <>
     <Form.Item
       name="name"
       label={t("aidpKnowledge.kbName")}
-      rules={[
-        { required: true, message: t("aidpKnowledge.kbNameRequired") },
-        {
-          pattern: AIDP_KNOWLEDGE_BASE_NAME_PATTERN,
-          message: t("aidpKnowledge.kbNameInvalid"),
-        },
-      ]}
+      required
+      rules={[kbNameRule(t, originalName)]}
     >
       <Input placeholder={t("aidpKnowledge.kbNamePlaceholder")} />
     </Form.Item>
-    <Form.Item name="description" label={t("aidpKnowledge.kbDescription")}>
+    <Form.Item
+      name="description"
+      required
+      rules={[kbDescriptionRule(t, false, originalDescription)]}
+      label={t("aidpKnowledge.kbDescription")}
+    >
       <Input.TextArea
         rows={3}
         placeholder={t("aidpKnowledge.kbDescriptionPlaceholder")}

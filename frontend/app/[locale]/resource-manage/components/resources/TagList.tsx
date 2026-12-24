@@ -1,6 +1,5 @@
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 "use client";
-import { hasRole } from "@/lib/roles";
 
 import { useState } from "react";
 import { Alert, Empty, Spin, Button } from "antd";
@@ -10,7 +9,6 @@ import { useAuthorizationContext } from "@/components/providers/AuthorizationPro
 
 import { Boxes, FileText } from "lucide-react";
 import TagDefinitionManagementPanel from "@/components/tag/TagDefinitionManagementPanel";
-import { USER_ROLES } from "@/const/auth";
 import { tagManagementApi } from "@/services/tagManagementService";
 
 interface TagListProps {
@@ -19,7 +17,7 @@ interface TagListProps {
 
 export default function TagList({ tenantId }: TagListProps) {
   const { t } = useTranslation("common");
-  const { user } = useAuthorizationContext();
+  const { user, hasPermission } = useAuthorizationContext();
 
   // Tag APIs resolve the tenant from authentication, not a request parameter.
   if (!user?.tenantId || user.tenantId !== tenantId) {
@@ -32,21 +30,29 @@ export default function TagList({ tenantId }: TagListProps) {
     );
   }
 
-  const canManage = [
-    USER_ROLES.SU,
-    USER_ROLES.ADMIN,
-    USER_ROLES.ASSET_OWNER,
-  ].some((role) => hasRole(user, role));
+  const canManage = hasPermission("tag_library:edit");
 
   return (
-    <TenantTagList key={tenantId} tenantId={tenantId} canManage={canManage} />
+    <TenantTagList
+      key={tenantId}
+      tenantId={tenantId}
+      canManage={canManage}
+      canCreate={hasPermission("tag_library:create")}
+      canDelete={hasPermission("tag_library:delete")}
+    />
   );
 }
 
 function TenantTagList({
   tenantId,
   canManage,
-}: TagListProps & { canManage: boolean }) {
+  canCreate,
+  canDelete,
+}: TagListProps & {
+  canManage: boolean;
+  canCreate: boolean;
+  canDelete: boolean;
+}) {
   const { t } = useTranslation("common");
   const [selectedLibraryId, setSelectedLibraryId] = useState<number | null>(
     null
@@ -133,6 +139,8 @@ function TenantTagList({
             capacity={library.definition_capacity}
             onDefinitionCountChange={() => void refetch()}
             canManage={canManage}
+            canCreate={canCreate}
+            canDelete={canDelete}
           />
         </div>
       </div>

@@ -7,6 +7,7 @@ import { useTranslation } from "react-i18next";
 import { Button, Descriptions, Drawer, Tag, Tooltip } from "antd";
 import { DeleteOutlined, EditOutlined } from "@ant-design/icons";
 
+import AidpOverflowText from "@/ext_components/aidp/shared/components/AidpOverflowText";
 import type { AidpOntologyEntity } from "@/ext_components/aidp/shared/types/ontology";
 import { aidpRelationName } from "@/ext_components/aidp/shared/utils/aidpRelationDisplay";
 import { formatAidpDateTime } from "@/ext_components/aidp/shared/utils/aidpTime";
@@ -66,11 +67,15 @@ const AidpOntologyEntityDetailDrawer: React.FC<
     <Drawer
       rootClassName={drawerStyles.drawer}
       open={open}
-      width={560}
+      width={properties.length ? 880 : 720}
       onClose={onClose}
       destroyOnHidden
       mask={false}
-      title={entity ? entity.display_name || entity.api_name : ""}
+      title={
+        <AidpOverflowText focusable>
+          {entity ? entity.display_name || entity.api_name : ""}
+        </AidpOverflowText>
+      }
       extra={
         entity ? (
           <div className={styles.headerActions}>
@@ -99,6 +104,7 @@ const AidpOntologyEntityDetailDrawer: React.FC<
       {entity && (
         <>
           <Descriptions
+            className={drawerStyles.details}
             size="small"
             column={1}
             bordered
@@ -152,6 +158,7 @@ const AidpOntologyEntityDetailDrawer: React.FC<
                         <span>
                           {t("aidpKnowledge.ontologyEntityPropertyName")}
                         </span>
+                        <span>{t("aidpKnowledge.ontologyEntityApiName")}</span>
                         <span>
                           {t("aidpKnowledge.ontologyEntityPropertyType")}
                         </span>
@@ -167,14 +174,34 @@ const AidpOntologyEntityDetailDrawer: React.FC<
                           key={`${property.api_name}-${index}`}
                           className={styles.propertyTableRow}
                         >
-                          <span>
-                            {property.display_name || property.api_name}
-                          </span>
+                          {!property.display_name && property.api_name ? (
+                            <Tooltip
+                              title={t(
+                                "aidpKnowledge.ontologyEntityPropertyNameFallback",
+                                {
+                                  apiName: property.api_name,
+                                }
+                              )}
+                            >
+                              <span tabIndex={0}>{property.api_name}</span>
+                            </Tooltip>
+                          ) : (
+                            <AidpOverflowText focusable>
+                              {property.display_name || "—"}
+                            </AidpOverflowText>
+                          )}
+                          <AidpOverflowText focusable>
+                            {property.api_name || "—"}
+                          </AidpOverflowText>
                           <span>
                             {propertyTypeLabel(property.data_type, t)}
                           </span>
-                          <span>{property.value || "—"}</span>
-                          <span>{property.range || "—"}</span>
+                          <AidpOverflowText focusable>
+                            {property.value || "—"}
+                          </AidpOverflowText>
+                          <AidpOverflowText focusable>
+                            {property.range || "—"}
+                          </AidpOverflowText>
                         </div>
                       ))}
                     </div>

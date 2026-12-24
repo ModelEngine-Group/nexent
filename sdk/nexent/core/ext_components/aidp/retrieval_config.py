@@ -15,7 +15,7 @@ DEFAULTS = {
     "query_expansion_enable": False, "related_search_enable": False, "multi_modal": True,
     "vector_candidates": 10, "full_text_candidates": 10, "hybrid_top_k": 5,
     "graph_top_k": 5, "vector_score_threshold": 0.0, "full_text_score_threshold": 0.0,
-    "graph_score_threshold": 0.0, "graph_reranking_enable": True,
+    "graph_score_threshold": 0.0, "graph_reranking_enable": True, "with_logic_chain": False,
 }
 CONFIG_KEYS = frozenset(DEFAULTS)
 INTEGER_RANGES = {"top_k": (1, 100), "vector_candidates": (1, 500),
@@ -29,6 +29,7 @@ FIELD_CHANNELS = {
     "full_text_score_threshold": ("full_text_search",),
     "graph_score_threshold": ("graph_search",),
     "graph_reranking_enable": ("graph_search",),
+    "with_logic_chain": ("graph_search",),
 }
 
 
@@ -90,7 +91,7 @@ def resolve_config(config):
 
 
 BOOLEAN_KEYS = frozenset({"reranking_enable", "rewrite_enable", "query_expansion_enable",
-                          "related_search_enable", "multi_modal", "graph_reranking_enable"})
+                          "related_search_enable", "multi_modal", "graph_reranking_enable", "with_logic_chain"})
 THRESHOLD_KEYS = frozenset({"score_threshold", "vector_score_threshold",
                             "full_text_score_threshold", "graph_score_threshold"})
 
@@ -198,7 +199,7 @@ def build_payload(config, query, kds_list, metadata_condition=None):
         graph = {
             "graph_score_threshold": config["graph_score_threshold"],
             "graph_reranking_enable": config["graph_reranking_enable"],
-            "with_logic_chain": True,
+            "with_logic_chain": config["with_logic_chain"],
         }
         if config["graph_top_k"] != DEFAULTS["graph_top_k"]:
             graph["graph_top_k"] = config["graph_top_k"]

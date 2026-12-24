@@ -10,22 +10,19 @@ import pytest
 from contracts.constants.environment import MAX_KNOWLEDGE_BASES_PER_TENANT, MAX_KNOWLEDGE_BASES_PER_USER, MAX_KNOWLEDGE_FILE_SIZE_MB, MAX_PRIVILEGED_KNOWLEDGE_BASES_PER_USER, RUNTIME_AGENT_ID_MAX_CONCURRENT_RUNS, RUNTIME_AGENT_THREAD_MAX_WORKERS, RUNTIME_MCP_TOOL_TIMEOUT_SECONDS
 
 
-def test_knowledge_resource_defaults_match_deployment_example():
-    """Knowledge resource limits expose the documented production defaults."""
+def test_knowledge_resource_defaults_match_managed_catalog():
+    """Knowledge resource limits expose the managed production defaults."""
+    from contracts.system.settings_catalog import DEFAULT_CATALOG
+
     assert MAX_KNOWLEDGE_BASES_PER_TENANT == 10_000
     assert MAX_KNOWLEDGE_BASES_PER_USER == 10
     assert MAX_PRIVILEGED_KNOWLEDGE_BASES_PER_USER == 1_000
     assert MAX_KNOWLEDGE_FILE_SIZE_MB == 100
 
-    example_path = Path(__file__).resolve().parents[3] / "deploy" / "env" / ".env.example"
-    example = example_path.read_text(encoding="utf-8")
-    for assignment in (
-        "MAX_KNOWLEDGE_BASES_PER_TENANT=10000",
-        "MAX_KNOWLEDGE_BASES_PER_USER=10",
-        "MAX_PRIVILEGED_KNOWLEDGE_BASES_PER_USER=1000",
-        "MAX_KNOWLEDGE_FILE_SIZE_MB=100",
-    ):
-        assert assignment in example
+    assert DEFAULT_CATALOG.defaults["MAX_KNOWLEDGE_BASES_PER_TENANT"] == 10_000
+    assert DEFAULT_CATALOG.defaults["MAX_KNOWLEDGE_BASES_PER_USER"] == 10
+    assert DEFAULT_CATALOG.defaults["MAX_PRIVILEGED_KNOWLEDGE_BASES_PER_USER"] == 1_000
+    assert DEFAULT_CATALOG.defaults["MAX_KNOWLEDGE_FILE_SIZE_MB"] == 100
 
 
 @pytest.mark.parametrize(
@@ -60,9 +57,12 @@ def test_knowledge_resource_env_overrides_defaults(variable, value):
 
 def test_ut_be_tlm_034_platform_defaults_match_deployment_example():
     """UT-BE-TLM-034 keeps runtime defaults aligned with the tracked example."""
+    from contracts.system.settings_catalog import DEFAULT_CATALOG
+
     assert RUNTIME_AGENT_ID_MAX_CONCURRENT_RUNS == 50
     assert RUNTIME_AGENT_THREAD_MAX_WORKERS == 200
     assert RUNTIME_MCP_TOOL_TIMEOUT_SECONDS == 60
+    assert DEFAULT_CATALOG.defaults["RUNTIME_MCP_TOOL_TIMEOUT_SECONDS"] == 60
 
     from runtime.execution.threads import runtime_thread_manager
     lanes = {lane.name: lane for lane in runtime_thread_manager.snapshot().lanes}
@@ -76,7 +76,22 @@ def test_ut_be_tlm_034_platform_defaults_match_deployment_example():
     example = example_path.read_text(encoding="utf-8")
     assert "RUNTIME_AGENT_ID_MAX_CONCURRENT_RUNS=50" in example
     assert "RUNTIME_AGENT_THREAD_MAX_WORKERS=200" in example
-    assert "RUNTIME_MCP_TOOL_TIMEOUT_SECONDS=60" in example
+
+
+def test_dreaming_lanes_cover_catalog_concurrency_maximum():
+    """Dreaming lanes must accept every concurrency value the catalog allows."""
+    from contracts.system.settings_catalog import DEFAULT_CATALOG
+    from management.thread_management import config_thread_manager
+
+    maximum = int(
+        DEFAULT_CATALOG.definition("DREAMING_SCHEDULER_MAX_CONCURRENCY").maximum
+    )
+    lanes = {lane.name: lane for lane in config_thread_manager.snapshot().lanes}
+
+    assert lanes["dreaming"].max_workers >= maximum
+    assert lanes["dreaming"].max_queue_size == 0
+    assert lanes["dreaming-model-io"].max_workers == 3
+    assert lanes["dreaming-model-io"].capacity >= 3 * maximum
 
 
 @pytest.mark.parametrize(

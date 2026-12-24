@@ -13,6 +13,8 @@ import types
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+
+from nexent.memory.length import AgentMemoryLengthError
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sqlalchemy.exc import OperationalError, ProgrammingError
@@ -542,3 +544,44 @@ def test_create_record_missing_authorization_raises(monkeypatch):
     )
     # Starlette maps uncaught server exceptions to a 500 response.
     assert response.status_code == 500
+
+
+@pytest.mark.parametrize(
+    "method,path,kwargs",
+    [
+        ("GET", "/memory/records", {}),
+        ("GET", "/memory/records/1", {}),
+        ("PATCH", "/memory/records/1", {"json": {"content": "x"}}),
+        ("DELETE", "/memory/records/1", {}),
+    ],
+)
+def test_record_endpoints_require_the_matching_permission(
+    client, monkeypatch, method, path, kwargs
+):
+    """Without the mem.tenant grant the manual record APIs refuse with 403."""
+    cli, services = client
+    from management.api.memory import record as app_module
+
+    monkeypatch.setattr(app_module, "holds_tenant_memory_point", lambda *a, **k: False)
+    response = cli.request(
+        method, path, headers={"Authorization": "Bearer test"}, **kwargs
+    )
+    assert response.status_code == 403
+    services["record"].list_memories.assert_not_called()
+    services["record"].get_memory_for_user.assert_not_called()
+    services["record"].update_memory.assert_not_called()
+    services["record"].soft_delete_memory.assert_not_called()
+
+
+@pytest.mark.parametrize("method,path", [("POST", "/memory/records"), ("PATCH", "/memory/records/1")])
+def test_long_agent_memory_reports_a_length_error(client, method, path):
+    http, services = client
+    record_service = services["record"]
+    operation = record_service.create_memory if method == "POST" else record_service.update_memory
+    operation.side_effect = AgentMemoryLengthError("Agent memory must contain at most 1050 characters.")
+    content = {"content": "x" * 1051}
+    if method == "POST":
+        content["layer"] = "agent"
+    response = http.request(method, path, json=content, headers={"Authorization": "Bearer fake"})
+    assert response.status_code == 422
+    assert "1050 characters" in response.json()["detail"]

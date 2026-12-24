@@ -13,6 +13,7 @@ import type {
 } from "@/types/modelMonitoring";
 import { resourceKey } from "../../useMonitoringDirectories";
 import { MonitoringColumnSearch } from "../shared/MonitoringColumnSearch";
+import { LatencyListValues } from "../shared/LatencyListColumn";
 import {
   formatMonitoringTableNumber,
   formatMonitoringTableRate,
@@ -50,13 +51,31 @@ export function ModelMonitoringDetails({
     if (list.page !== 1) setList({ ...list, page: 1 });
   }
   const request = listScope === scope ? list : { ...list, page: 1 };
+  const showLatency = !selection?.modelId;
+  const requestedLatency = showLatency ? "model_duration" : undefined;
   const details = useQuery({
-    queryKey: [...queryKey, "list", request],
+    queryKey: [...queryKey, "list", request, requestedLatency],
     queryFn: ({ signal }) =>
-      getModelMonitoringList(selection!, request, signal),
+      getModelMonitoringList(selection!, request, signal, requestedLatency),
     enabled: selection !== null,
     placeholderData: keepPreviousData,
   });
+  const firstAnswerDetails = useQuery({
+    queryKey: [...queryKey, "list", request, "model_ttft"],
+    queryFn: ({ signal }) =>
+      getModelMonitoringList(selection!, request, signal, "model_ttft"),
+    enabled: selection !== null && showLatency,
+    placeholderData: keepPreviousData,
+  });
+  const firstAnswerRows = firstAnswerDetails.isPlaceholderData
+    ? undefined
+    : firstAnswerDetails.data?.data.items;
+  const firstAnswerLatency = new Map(
+    firstAnswerRows?.map((row) => [
+      resourceKey(row.tenant_id, row.model_id),
+      row.latency_percentiles,
+    ])
+  );
   const response = details.isPlaceholderData ? undefined : details.data;
   const total = response?.data.total;
   const lastPage = Math.max(1, Math.ceil((total ?? 0) / list.pageSize));
@@ -72,23 +91,36 @@ export function ModelMonitoringDetails({
     formatMonitoringTableNumber(value, i18n.language);
   const sortColumn = (
     key: ModelListSort,
-    title: string
+    title: string,
+    width: number
   ): NonNullable<TableProps<ModelMonitoringRow>["columns"]>[number] => ({
     key,
     title,
+    width,
+    ellipsis: { showTitle: false },
     sorter: true,
     sortDirections: ["ascend", "descend"],
     sortOrder:
       list.sortBy === key ? (list.descending ? "descend" : "ascend") : null,
-    align: "right",
   });
   const numericColumns = {
-    request_count: "requests",
-    error_rate: "errorRate",
-    avg_duration_ms: "duration",
-    avg_ttft_ms: "firstToken",
-    avg_generation_rate: "generationRate",
+    request_count: { label: "requests", width: 92 },
+    error_rate: { label: "errorRate", width: 92 },
+    avg_duration_ms: { label: "duration", width: 112 },
+    avg_ttft_ms: { label: "firstToken", width: 126 },
+    avg_generation_rate: { label: "generationRate", width: 124 },
   } as const;
+  const numericColumn = (key: keyof typeof numericColumns) => ({
+    ...sortColumn(
+      key,
+      label(numericColumns[key].label),
+      numericColumns[key].width
+    ),
+    render: (_: unknown, row: ModelMonitoringRow) =>
+      key === "error_rate"
+        ? formatMonitoringTableRate(row.metrics?.error_rate, i18n.language)
+        : number(row.metrics?.[key]),
+  });
   const columns: NonNullable<TableProps<ModelMonitoringRow>["columns"]> = [
     {
       title: (
@@ -109,6 +141,8 @@ export function ModelMonitoringDetails({
         </span>
       ),
       key: "display_name",
+      width: 200,
+      ellipsis: true,
       render: (_, row) => {
         const name = row.display_name || row.model_name || `#${row.model_id}`;
         return (
@@ -117,7 +151,12 @@ export function ModelMonitoringDetails({
               {name}
             </span>
             {row.display_name && row.model_name && row.model_name !== name && (
-              <small className={styles.rowTenant}>{row.model_name}</small>
+              <small
+                className={`${styles.rowTenant} ${styles.displayName}`}
+                title={row.model_name}
+              >
+                {row.model_name}
+              </small>
             )}
           </>
         );
@@ -126,6 +165,8 @@ export function ModelMonitoringDetails({
     {
       title: label("type"),
       key: "model_type",
+      width: 98,
+      ellipsis: true,
       render: (_, row) =>
         row.model_type
           ? t(`tenantResources.models.type.${row.model_type}`, {
@@ -136,6 +177,8 @@ export function ModelMonitoringDetails({
     {
       title: label("status"),
       key: "connect_status",
+      width: 92,
+      ellipsis: true,
       render: (_, row) =>
         row.connect_status
           ? t(`model.status.${row.connect_status}`, {
@@ -146,19 +189,45 @@ export function ModelMonitoringDetails({
     {
       title: label("source"),
       dataIndex: "model_factory",
+      width: 96,
+      ellipsis: true,
       render: (value: string | null) => value || "—",
     },
-    ...(Object.keys(numericColumns) as (keyof typeof numericColumns)[]).map(
-      (key) => ({
-        ...sortColumn(key, label(numericColumns[key])),
-        render: (_: unknown, row: ModelMonitoringRow) =>
-          key === "error_rate"
-            ? formatMonitoringTableRate(row.metrics?.error_rate, i18n.language)
-            : number(row.metrics?.[key]),
-      })
-    ),
+    numericColumn("request_count"),
+    numericColumn("error_rate"),
+    numericColumn("avg_duration_ms"),
+    ...(showLatency
+      ? [
+          {
+            key: "duration_percentiles",
+            width: 230,
+            title: label("durationPercentiles"),
+            render: (_: unknown, row: ModelMonitoringRow) => (
+              <LatencyListValues values={row.latency_percentiles} />
+            ),
+          },
+        ]
+      : []),
+    numericColumn("avg_ttft_ms"),
+    ...(showLatency
+      ? [
+          {
+            key: "ttft_percentiles",
+            width: 230,
+            title: label("firstTokenPercentiles"),
+            render: (_: unknown, row: ModelMonitoringRow) => (
+              <LatencyListValues
+                values={firstAnswerLatency.get(
+                  resourceKey(row.tenant_id, row.model_id)
+                )}
+              />
+            ),
+          },
+        ]
+      : []),
+    numericColumn("avg_generation_rate"),
     {
-      ...sortColumn("total_tokens", label("tokens")),
+      ...sortColumn("total_tokens", label("tokens"), 104),
       render: (_, row) => (
         <MonitoringTokenCell
           className={styles.tokenValue}
@@ -170,6 +239,8 @@ export function ModelMonitoringDetails({
     {
       title: label("action"),
       key: "action",
+      width: 126,
+      ellipsis: true,
       render: (_, row) => (
         <Button
           type="link"
@@ -209,6 +280,8 @@ export function ModelMonitoringDetails({
         <Alert type="error" showIcon title={label("failed")} />
       )}
       <Table<ModelMonitoringRow>
+        className={styles.detailsTable}
+        tableLayout="fixed"
         columns={columns}
         dataSource={response?.data.items ?? []}
         rowKey={(row) => resourceKey(row.tenant_id, row.model_id)}
@@ -232,7 +305,9 @@ export function ModelMonitoringDetails({
               />
             ),
         }}
-        scroll={{ x: 1180 }}
+        scroll={{
+          x: columns.reduce((width, column) => width + Number(column.width), 0),
+        }}
         size="small"
       />
       {total !== undefined && (

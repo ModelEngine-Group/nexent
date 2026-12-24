@@ -4,6 +4,7 @@
 from infrastructure.rdb import conversation_admission_state
 import json
 from contextlib import contextmanager
+from datetime import datetime
 from types import SimpleNamespace
 
 import pytest
@@ -262,6 +263,28 @@ def test_explicit_retry_stages_an_assistant_sibling_for_the_original_user(answer
             (23, "user", 0), (24, "assistant", 1), (25, "user", 2), (61, "assistant", 1),
         ]
     answered_source.quota.assert_not_called()
+
+
+@pytest.mark.parametrize("legacy", [False, True])
+def test_retry_reads_the_original_scoped_turn_time(answered_source, legacy):
+    original_time = "2026-12-21T23:55:00+08:00"
+    with answered_source.sessions() as session:
+        for scope, tenant, source_id, turn_time in (
+            ("a", "other", 23, "2026-12-20T10:00:00+08:00"),
+            ("b", "tenant", 25, "2026-12-20T10:00:00+08:00"),
+            ("c", "tenant", None if legacy else 23, original_time),
+            ("d", "tenant", 23, "2026-12-22T10:00:00+08:00"),
+        ):
+            context = {"memory_turn_time": turn_time}
+            if source_id is not None:
+                context["source_user_message_id"] = source_id
+            session.add(ConversationRunAdmission(
+                scope_sha256=scope * 64, tenant_id=tenant, run_id=scope * 32, request_sha256=scope * 64,
+                status="admitted", conversation_id=42, created_by="actor", delete_flag="N",
+                prepared_assistant_id=24, prepared_user_turn=context,
+                create_time=datetime(2026, 12, 21, ord(scope) - ord("a")),
+            ))
+    assert explicit_retry().memory_turn_time == datetime.fromisoformat(original_time)
 
 
 def test_explicit_retry_rejects_wrong_scope_and_index(answered_source):

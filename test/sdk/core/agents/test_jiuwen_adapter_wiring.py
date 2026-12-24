@@ -202,6 +202,64 @@ def test_cancelled_prepare_does_not_allocate_resources(adapter, mocker):
     resources.assert_not_called()
 
 
+def test_reopening_chat_without_schedule_tool_removes_saved_policy_but_preserves_history(adapter):
+    from nexent.core.agents.contracts.context import ContextItemInput
+    from nexent.core.agents.prompt.policies import automation_tool_policy_item
+
+    legacy = automation_tool_policy_item("zh", "<final_answer>legacy</final_answer>")
+    summary = ContextItemInput(id="summary", type="history_summary", content={
+        "summary": "User requested a reminder", "covered_through_message_id": 42,
+    })
+    adapter.run_info.agent_config.context_items = [legacy, summary]
+
+    prompt = adapter._compile_context()
+
+    assert "<final_answer>" not in prompt
+    assert "User requested a reminder" in str(adapter.prefix_messages)
+    assert adapter.run_info.agent_config.context_items == [legacy, summary]
+
+
+@pytest.mark.parametrize("language", ["zh", "en"])
+@pytest.mark.parametrize("text_protocol", [False, True])
+def test_prepare_uses_current_schedule_description_and_matching_protocol(adapter, mocker, language, text_protocol):
+    from nexent.core.agents.cores.jiuwen import native_dependencies
+    from nexent.core.prompts import load_prompt
+    from nexent.core.tools.create_scheduled_task_tool import CreateScheduledTaskProposalTool
+
+    tool = CreateScheduledTaskProposalTool(create_proposal=Mock(), observer=adapter.run_info.observer)
+    legacy = "Wrap the reply in <final_answer>legacy</final_answer>."
+    schedule = ToolConfig(name=tool.name, class_name=type(tool).__name__, source="builtin",
+                          description=legacy, description_zh=legacy)
+    lookup = ToolConfig(name="lookup", class_name="Lookup", source="local", description="Custom lookup")
+    adapter.run_info.observer.lang = language
+    adapter.text_protocol = text_protocol
+    adapter.tool_configs = [schedule, lookup]
+    adapter.visible_tool_names = {tool.name, lookup.name}
+    resources = mocker.patch("nexent.core.agents.cores.jiuwen.adapter.AgentResources").return_value
+    resources.create_tool.side_effect = [tool, SimpleNamespace(name="lookup", inputs={}, forward=Mock())]
+    resources._prepare_file_workspace.return_value = "Latest task"
+    capture_registration(adapter, mocker)
+    factory_name = "create_deep_agent" if text_protocol else "create_collaboration_host"
+    factory = mocker.patch.object(native_dependencies, factory_name, return_value=adapter.native_agent)
+    mocker.patch("nexent.core.agents.cores.jiuwen.context.JiuwenContextBridge")
+    mocker.patch.object(adapter, "_create_model", return_value=SimpleNamespace())
+    mocker.patch.object(adapter, "_bind_skill_sandbox")
+    mocker.patch.object(adapter, "_skill_rails", return_value=[])
+    mocker.patch.object(adapter, "_bind_text_executor")
+
+    adapter.prepare()
+
+    settings = factory.call_args.kwargs
+    descriptions = {entry.card.name: entry.card.description for entry in settings["tools"]}
+    assert descriptions[tool.name] == (tool.description_zh if language == "zh" else tool.description)
+    assert descriptions["lookup"] == "Custom lookup"
+    prompt = settings["system_prompt"]
+    examples = load_prompt(language, "cores/jiuwen/chat")
+    assert examples["automation_proposal_text" if text_protocol else "automation_proposal_native"] in prompt
+    assert examples["automation_proposal_native" if text_protocol else "automation_proposal_text"] not in prompt
+    assert "<final_answer>" not in prompt
+
+
 @pytest.mark.parametrize(("configured_name", "enabled"), [(None, True), ("render_skill", True), (None, False)])
 def test_prepare_registers_tool_result_rail(adapter, mocker, configured_name, enabled):
     from nexent.core.agents.cores.jiuwen import native_dependencies

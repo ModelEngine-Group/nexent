@@ -108,7 +108,7 @@
 
 .overviewStats {
   display: grid;
-  grid-template-columns: repeat(5, minmax(120px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 194px), 1fr));
   gap: 12px;
   width: 100%;
   padding-left: 90px;
@@ -209,7 +209,7 @@
   }
 
   .overviewStats {
-    grid-template-columns: repeat(2, minmax(120px, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr));
     padding-left: 0;
   }
 

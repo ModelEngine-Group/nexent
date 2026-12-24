@@ -37,8 +37,16 @@ class _Session:
         self.rollback = Mock()
         self.close = Mock()
 
-    def scalars(self, _statement):
-        return _ScalarResult(self.rows)
+    def scalars(self, statement):
+        sql = statement.compile(compile_kwargs={"literal_binds": True})
+        if "configuration_key IN" in str(sql):
+            managed_keys = set(EXPECTED_DEFAULTS)
+            rows = [
+                row for row in self.rows if row.configuration_key in managed_keys
+            ]
+        else:
+            rows = self.rows
+        return _ScalarResult(rows)
 
     def execute(self, statement, parameters=None):
         self.statements.append((str(statement), parameters))
@@ -70,6 +78,20 @@ def test_load_snapshot_rejects_missing_and_duplicate_active_keys():
     duplicated = _rows() + _rows({"MAX_TENANT_COUNT": 5})
     with pytest.raises(_validation_error(), match="MAX_TENANT_COUNT"):
         _repository().load_snapshot(_Session(duplicated))
+
+
+def test_load_snapshot_ignores_active_keys_outside_the_catalog():
+    rows = _rows() + [
+        SimpleNamespace(
+            configuration_id=999,
+            configuration_key="FUTURE_BATCH_KEY",
+            configuration_value=1,
+        )
+    ]
+
+    snapshot = _repository().load_snapshot(_Session(rows))
+
+    assert snapshot.to_dict() == EXPECTED_DEFAULTS
 
 
 def test_consumer_snapshot_uses_the_read_only_database_role():
@@ -111,3 +133,22 @@ def test_invalid_batch_performs_no_updates():
 
     assert not [item for item in session.statements if "UPDATE" in item[0].upper()]
     session.rollback.assert_not_called()
+
+
+def test_runtime_reads_whole_allowlist_and_updates_keep_the_same_row(mocker):
+    repo = _repository()
+    session = mocker.Mock()
+    select_row = session.scalars.return_value.one_or_none
+    select_row.return_value = None
+    assert repo.load_sandbox_allowlist(session).rules == []
+    policy = {"version": 1, "rules": [{"type": "domain", "address": "one.example.org", "port": 443}]}
+    repo.write_sandbox_allowlist(session, None, policy, "owner")
+    row = session.add.call_args.args[0]
+    assert row.created_by == row.updated_by == "owner"
+    select_row.return_value = row
+    updated = {"version": 2, "rules": policy["rules"] + [{"type": "ip", "address": "192.0.2.18", "port": 80}]}
+    repo.write_sandbox_allowlist(session, row, updated, "x" * 120)
+    snapshot = repo.load_sandbox_allowlist(session, read_only=True)
+    assert "SET LOCAL ROLE" in str(session.execute.call_args.args[0])
+    assert snapshot.version == 2 and [r.address for r in snapshot.rules] == ["one.example.org", "192.0.2.18"]
+    assert row.updated_by == "x" * 100 and session.add.call_count == 1

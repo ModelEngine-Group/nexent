@@ -1,5 +1,7 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 import pytest
+from unittest.mock import MagicMock
+
 from management.services.knowledge_base import tag_projection as projection_module
 from management.services.knowledge_base.tag_projection import (
     AIDP_DOCUMENT_PROVIDER,
@@ -309,6 +311,11 @@ def test_status_not_projected_when_ledger_empty(monkeypatch):
 
 def test_retry_pending_projections_attempts_due_rows(monkeypatch):
     monkeypatch.setattr(
+        projection_module,
+        "get_config_snapshot",
+        lambda: {"TAG_DOCUMENT_PROJECTION_ENABLED": True},
+    )
+    monkeypatch.setattr(
         projection_module.document_tag_projection_db,
         "list_due_projection_states",
         lambda *args, **kwargs: [
@@ -339,6 +346,29 @@ def test_retry_pending_projections_attempts_due_rows(monkeypatch):
     assert result == {"attempted": 2, "synced": 1, "failed": 1, "unsupported": 0}
 
 
+def test_retry_pending_projections_skips_when_disabled(monkeypatch):
+    monkeypatch.setattr(
+        projection_module,
+        "get_config_snapshot",
+        lambda: {"TAG_DOCUMENT_PROJECTION_ENABLED": False},
+        raising=False,
+    )
+    list_due = MagicMock()
+    monkeypatch.setattr(
+        projection_module.document_tag_projection_db,
+        "list_due_projection_states",
+        list_due,
+    )
+    project = MagicMock()
+    monkeypatch.setattr(projection_module, "project_document_assignments", project)
+
+    result = retry_pending_document_projections(tenant_id="t1")
+
+    assert result == {"attempted": 0, "synced": 0, "failed": 0, "unsupported": 0}
+    list_due.assert_not_called()
+    project.assert_not_called()
+
+
 
 
 def _document_resource():
@@ -366,7 +396,12 @@ async def test_replace_document_assignments_returns_projection_status(monkeypatc
         "management.services.tag.library.TagManagementDB.replace_resource_assignments",
         lambda *args, **kwargs: [],
     )
-    monkeypatch.setattr("management.services.tag.library.TAG_DOCUMENT_PROJECTION_ENABLED", True)
+    snapshot = MagicMock()
+    snapshot.get.return_value = True
+    monkeypatch.setattr(
+        "management.services.tag.library.get_config_snapshot",
+        lambda: snapshot,
+    )
     called = {}
 
     def fake_project(tenant_id, provider, kb, doc, actor, **kwargs):
@@ -618,6 +653,11 @@ def test_project_unsupported_raised_by_provider_is_recorded(monkeypatch):
 
 
 def test_retry_loop_catches_unexpected_project_exception(monkeypatch):
+    monkeypatch.setattr(
+        projection_module,
+        "get_config_snapshot",
+        lambda: {"TAG_DOCUMENT_PROJECTION_ENABLED": True},
+    )
     monkeypatch.setattr(
         projection_module.document_tag_projection_db,
         "list_due_projection_states",

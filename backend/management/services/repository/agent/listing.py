@@ -12,6 +12,7 @@ from contracts.access.roles import has_any_role
 from contracts.agent.requests import AgentRepositorySnapshot
 from contracts.knowledge.scope import KnowledgeBaseResolution
 from contracts.agent.skill import SkillResolution
+from permission.authorization.rbac import has_permission
 from contracts.constants.constants import EVENT_TYPE_REPOSITORY_REVIEW_PENDING, RESOURCE_TYPE_AGENT_REPOSITORY
 from management.db.agent.repository import delete_agent_by_id
 from infrastructure.rdb.agent_snapshot_records import search_agent_info_by_agent_id
@@ -271,7 +272,7 @@ def list_agent_repository_listings_impl(
         # Order the merged tenant+official set as one list; ordering only in
         # SQL would interleave the two query blocks incorrectly.
         records = _order_listings_by_publish_time(records)
-    if user_id is not None and not has_any_role(_get_user_role(user_id), {"ADMIN"}):
+    if user_id is not None and not has_permission(_get_user_role(user_id), "agent_market:audit"):
         records = [row for row in records if row.get("status") == STATUS_SHARED
                    or row.get("submitted_user_id") == user_id
                    or (row.get("status") == STATUS_NOT_SHARED and row.get("publisher_user_id") == user_id)]

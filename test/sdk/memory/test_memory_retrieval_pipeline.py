@@ -233,6 +233,59 @@ class TestMMRDeduplicator:
         with pytest.raises(ValueError, match="between 0.0 and 1.0"):
             MMRDeduplicator(mmr_duplicate_threshold=1.5)
 
+    def test_candidate_top_k_changes_selected_records(self):
+        records = [
+            self._make_record("1", "alpha beta gamma delta epsilon zeta", 0.95),
+            self._make_record("2", "alpha beta gamma delta epsilon eta", 0.90),
+            self._make_record("3", "alpha beta gamma delta epsilon theta", 0.85),
+            self._make_record("4", "alpha beta gamma delta epsilon iota", 0.80),
+            self._make_record("5", "unique one two three four five", 0.40),
+        ]
+        limited = MMRDeduplicator(
+            mmr_lambda=0.1,
+            mmr_final_k=2,
+            mmr_candidate_top_k=2,
+            mmr_duplicate_threshold=0.92,
+        )
+        full = MMRDeduplicator(
+            mmr_lambda=0.1,
+            mmr_final_k=2,
+            mmr_candidate_top_k=6,
+            mmr_duplicate_threshold=0.92,
+        )
+
+        assert [r.record_id for r in limited.dedupe(records)] == ["1", "2"]
+        assert [r.record_id for r in full.dedupe(records)] == ["1", "5"]
+
+    def test_candidate_top_k_bounds_pool_size(self):
+        records = [
+            self._make_record(str(i), f"unique content {i}", 1.0 - i * 0.01)
+            for i in range(1, 6)
+        ]
+        mmr = MMRDeduplicator(
+            mmr_lambda=0.7,
+            mmr_final_k=5,
+            mmr_candidate_top_k=3,
+            mmr_duplicate_threshold=0.92,
+        )
+
+        assert [r.record_id for r in mmr.dedupe(records)] == ["1", "2", "3"]
+
+    def test_candidate_max_caps_configured_top_k(self):
+        records = [
+            self._make_record(str(i), f"unique content {i}", 1.0 - i * 0.01)
+            for i in range(1, 6)
+        ]
+        mmr = MMRDeduplicator(
+            mmr_lambda=0.7,
+            mmr_final_k=5,
+            mmr_candidate_top_k=5,
+            mmr_candidate_max=2,
+            mmr_duplicate_threshold=0.92,
+        )
+
+        assert [r.record_id for r in mmr.dedupe(records)] == ["1", "2"]
+
 
 # ---------------------------------------------------------------------------
 # token_budget

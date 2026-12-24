@@ -1002,7 +1002,7 @@ class AidpKnowledgeService {
     domainId: string,
     payload: {
       kds_id: string;
-      metadata_json: Record<string, string | number>;
+      metadata_json: Record<string, string | number | null>;
       chunk_id_list: number[];
     },
     signal?: AbortSignal

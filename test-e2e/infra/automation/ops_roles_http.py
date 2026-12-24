@@ -125,13 +125,14 @@ def isolated_runtime():
                 )
             )
             # Fixture setup applies the current additive role upgrade, never modifies historical SQL.
-            upgrades = sorted((ROOT / "deploy/sql/migrations").glob("*_ops_roles.sql"))
-            if len(upgrades) != 1:
-                raise RuntimeError("Expected the versioned operations-role migration")
-            connection.connection.cursor().execute(upgrades[0].read_text(encoding="utf-8"))
-            for pattern in ("*_su_system_configuration.sql", "*_ops_page_identifiers.sql"):
-                for migration in sorted((ROOT / "deploy/sql/migrations").glob(pattern)):
-                    connection.connection.cursor().execute(migration.read_text(encoding="utf-8"))
+            from shared.merged_migrations import merged_migration_sql
+            with connection.connection.cursor() as cursor:
+                for section in ("v2.9.0_010_account_and_ops_roles.sql", "v2.9.0_014_su_system_configuration.sql",
+                                "v2.9.0_015_ops_page_identifiers.sql", "v2.9.0_019_local_session_renewal.sql"):
+                    cursor.execute(merged_migration_sql(section))
+        from managed_user_http import add_bulk_schema
+
+        add_bulk_schema()
         from management.services.identity import authentication as auth
         from management.api.identity import api_key, user_management, user, invitation, group, tenant
         from management.api.configuration import tenant_config
@@ -205,7 +206,10 @@ class Runtime:
                     self.group = group.group_id
                 else:
                     self.foreign_group = group.group_id
-                for key, value in (("TENANT_NAME", "Owned " + tenant), ("DEFAULT_GROUP_ID", str(group.group_id))):
+                for key, value in (
+                    ("TENANT_ID", tenant), ("TENANT_NAME", "Owned " + tenant),
+                    ("DEFAULT_GROUP_ID", str(group.group_id)),
+                ):
                     session.add(
                         self.models.TenantConfig(tenant_id=tenant, config_key=key, config_value=value, delete_flag="N")
                     )

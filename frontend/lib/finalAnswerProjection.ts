@@ -12,6 +12,18 @@ interface AnswerEvent {
   reclassify_step?: boolean;
 }
 
+interface AnswerSlot {
+  part: {
+    type: "text";
+    text: string;
+    isFinalAnswer?: boolean;
+    isAnswerPreview?: boolean;
+    answerStepId?: string;
+    metadata?: object;
+  };
+  pending: boolean;
+}
+
 /** Project one answer slot per invocation, using roles rather than text matching. */
 export function createFinalAnswerProjection(
   parts: any[],
@@ -19,7 +31,7 @@ export function createFinalAnswerProjection(
     parts.splice(index, 1);
   }
 ) {
-  const answers = new Map<string, any>();
+  const answers = new Map<string, AnswerSlot>();
   const labels = new Map<string, string>();
   const reasoning = new Map<
     string,
@@ -29,7 +41,7 @@ export function createFinalAnswerProjection(
     string,
     {
       scope: string;
-      part?: any;
+      answer?: AnswerSlot;
       text: string;
       stepId?: string;
       isFinalAnswer?: boolean;
@@ -50,6 +62,21 @@ export function createFinalAnswerProjection(
     },
     recordStep(event: AnswerEvent) {
       labels.set(step(event), event.content);
+      const key = scope(event);
+      const answer = answers.get(key);
+      const previousStepId = answer?.part.answerStepId;
+      // A rejected answer can have streamed before the next model step starts.
+      // Its slot must not be reused ahead of that step's reasoning.
+      if (
+        answer?.pending &&
+        previousStepId &&
+        event.step_id &&
+        previousStepId !== event.step_id
+      ) {
+        const index = parts.indexOf(answer.part);
+        if (index >= 0) remove(index);
+        answers.delete(key);
+      }
     },
     recordReasoning(event: AnswerEvent, part: any) {
       if (!part) return;
@@ -65,10 +92,11 @@ export function createFinalAnswerProjection(
       if (!event.attempt_id) return;
       const key = scope(event);
       if (event.phase === "begin") {
-        const part = answers.get(key);
+        const answer = answers.get(key);
+        const part = answer?.part;
         attempts.set(event.attempt_id, {
           scope: key,
-          part,
+          answer,
           text: part?.text ?? "",
           stepId: part?.answerStepId,
           isFinalAnswer: part?.isFinalAnswer,
@@ -86,17 +114,18 @@ export function createFinalAnswerProjection(
         }
         for (const [id, entry] of checkpoint.reasoning)
           reasoning.set(id, entry);
-        const part = answers.get(checkpoint.scope);
-        if (part && part !== checkpoint.part) {
+        const part = answers.get(checkpoint.scope)?.part;
+        if (part && part !== checkpoint.answer?.part) {
           const index = parts.indexOf(part);
           if (index >= 0) remove(index);
         }
-        if (checkpoint.part) {
-          checkpoint.part.text = checkpoint.text;
-          checkpoint.part.answerStepId = checkpoint.stepId;
-          checkpoint.part.isFinalAnswer = checkpoint.isFinalAnswer;
-          checkpoint.part.isAnswerPreview = checkpoint.isAnswerPreview;
-          answers.set(checkpoint.scope, checkpoint.part);
+        if (checkpoint.answer) {
+          const { part } = checkpoint.answer;
+          part.text = checkpoint.text;
+          part.answerStepId = checkpoint.stepId;
+          part.isFinalAnswer = checkpoint.isFinalAnswer;
+          part.isAnswerPreview = checkpoint.isAnswerPreview;
+          answers.set(checkpoint.scope, checkpoint.answer);
         } else answers.delete(checkpoint.scope);
       }
     },
@@ -120,7 +149,7 @@ export function createFinalAnswerProjection(
         }
       }
       const key = scope(event);
-      let part = answers.get(key);
+      let part = answers.get(key)?.part;
       if (!part && content) {
         part = {
           type: "text",
@@ -129,9 +158,9 @@ export function createFinalAnswerProjection(
           ...(metadata && { metadata }),
         };
         parts.push(part);
-        answers.set(key, part);
       }
       if (!part) return;
+      answers.set(key, { part, pending: event.answer_phase === "delta" });
       if (isPreview || part.isAnswerPreview) {
         part.isAnswerPreview = isPreview;
         part.isFinalAnswer = !isPreview;

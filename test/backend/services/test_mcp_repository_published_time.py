@@ -43,7 +43,11 @@ async def test_list_community_mcp_preserves_published_timestamp(published_at, ex
         ("ADMIN", "other", "publisher", False),
         ("DEV", "tenant", "viewer", True),
         ("DEV", "tenant", "publisher", False),
-        ("USER", "tenant", "viewer", False),
+        # USER holds mcp_market:delete, scoped to its own tenant and listings.
+        ("USER", "tenant", "viewer", True),
+        ("USER", "tenant", "publisher", False),
+        ("USER", "other", "viewer", False),
+        ("OPS", "tenant", "viewer", False),
     ],
 )
 async def test_list_community_mcp_exposes_listing_permission_and_forwards_deployment_filter(

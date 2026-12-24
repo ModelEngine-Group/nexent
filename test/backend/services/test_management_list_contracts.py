@@ -113,20 +113,21 @@ def test_opt_in_label_changes_only_optional_metadata(mocker, sources):
 
 @pytest.mark.parametrize("role,expected_ids", [("ADMIN", [1, 2, 3, 6]), ("USER", [1, 2, 3])])
 def test_published_list_preserves_fallback_and_its_distinct_visibility(mocker, sources, role, expected_ids):
+    from management.services.knowledge_base import scope
+
     mocker.patch.object(versions, "get_user_tenant_by_user_id", return_value={"user_role": role})
     knowledge_sources = mocker.patch.object(
-        versions,
-        "_published_knowledge_sources",
-        side_effect=lambda agent_id, _tenant_id, _version_no: {"local": agent_id == 1, "aidp": False},
+        scope, "get_published_knowledge_sources",
+        side_effect=lambda selected, _: {
+            agent_id: {"local": agent_id == 1, "aidp": False} for agent_id in selected
+        },
     )
     result = versions._list_published_agents_sync("a", "reader")
     assert [row["agent_id"] for row in result] == expected_ids
     assert [row["knowledge_sources"] for row in result] == [
         {"local": agent_id == 1, "aidp": False} for agent_id in expected_ids
     ]
-    assert knowledge_sources.call_args_list == [
-        mocker.call(agent_id, "a", 3 if agent_id == 1 else 1) for agent_id in expected_ids
-    ]
+    knowledge_sources.assert_called_once_with({aid: 3 if aid == 1 else 1 for aid in expected_ids}, "a")
     assert result[0]["current_version_no"] == 3
     assert result[0]["version_name"] == "Release three"
     assert result[0]["model_ids"] == [1]
@@ -291,10 +292,18 @@ async def test_chat_published_lookup_is_targeted_and_prefers_the_callers_tenant(
     assert [call.args for call in fetch_one.call_args_list] == [(tenant, "reader", 3) for tenant in checked]
 
 
-async def test_chat_published_lookup_checks_visibility_and_resolves_only_the_target(mocker, sources):
+@pytest.mark.parametrize("invalid_dependencies", [False, True], ids=["configured", "invalid-dependencies"])
+async def test_chat_published_lookup_checks_visibility_and_resolves_only_the_target(mocker, sources, invalid_dependencies):
+    from management.services.knowledge_base import scope
+
     agents, batch_versions, batch_snapshots, *_ = sources
     mocker.patch.object(versions, "get_user_tenant_by_user_id", return_value={"user_role": "USER"})
-    mocker.patch.object(versions, "_published_knowledge_sources", return_value={"local": True, "aidp": False})
+    resolve_sources = mocker.patch.object(
+        scope, "get_agent_knowledge_sources",
+        return_value={"local": True, "aidp": False},
+        side_effect=versions.ValidationError("invalid dependency") if invalid_dependencies else None,
+    )
+    resolve_batch = mocker.patch.object(scope, "get_published_knowledge_sources")
     by_ids = mocker.patch.object(versions, "query_agent_info_by_ids", side_effect=lambda tenant, ids: [
         deepcopy(row) for row in agents if row["tenant_id"] == tenant and row["agent_id"] in ids
     ])
@@ -304,8 +313,10 @@ async def test_chat_published_lookup_checks_visibility_and_resolves_only_the_tar
 
     assert visible is not None
     assert visible["current_version_no"] == 3
-    assert visible["knowledge_sources"] == {"local": True, "aidp": False}
+    assert visible["knowledge_sources"] == {"local": not invalid_dependencies, "aidp": False}
     assert hidden is None
+    resolve_sources.assert_called_once_with(1, "a", 3)
+    resolve_batch.assert_not_called()
     assert [call.args for call in by_ids.call_args_list] == [("a", [1]), ("a", [6])]
     assert [call.args for call in batch_versions.call_args_list] == [([1], "a"), ([], "a")]
     assert [call.args for call in batch_snapshots.call_args_list] == [({1: 3}, "a"), ({}, "a")]

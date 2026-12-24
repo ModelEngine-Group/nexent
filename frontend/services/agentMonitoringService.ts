@@ -1,4 +1,5 @@
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+import type { LatencyMetric } from "@/types/latencyMonitoring";
 import { fetchWithAuth } from "@/lib/auth";
 import { API_ENDPOINTS } from "@/services/api";
 import type {
@@ -56,13 +57,15 @@ async function readAgentMonitoring<T>(
 export function getAgentMonitoringList(
   selection: AgentMonitoringSelection,
   list: AgentListRequest,
-  signal: AbortSignal
+  signal: AbortSignal,
+  latencyMetric?: LatencyMetric
 ) {
   return readAgentMonitoring<AgentMonitoringList>(
     API_ENDPOINTS.operations.agentMonitoringList,
     selection,
     signal,
     {
+      ...(latencyMetric ? { latency_metric: latencyMetric } : {}),
       page: String(list.page),
       page_size: String(list.pageSize),
       sort_by: list.sortBy,

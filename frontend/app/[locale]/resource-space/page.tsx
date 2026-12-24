@@ -7,6 +7,7 @@ import { useParams, useRouter, useSearchParams } from "next/navigation";
 import { ConfigProvider, Result, Spin, Tabs } from "antd";
 import antdEnUs from "antd/locale/en_US";
 import antdZhCn from "antd/locale/zh_CN";
+import { getRepositoryTabAccess } from "@/lib/resourceTabs";
 import { Bot, Puzzle, ShieldCheck, Sparkles } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { RepositoryPresentationContext } from "@/hooks/useRepositoryPresentation";
@@ -14,7 +15,6 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useAuthorizationContext } from "@/components/providers/AuthorizationProvider";
 import {
   RESOURCE_REPOSITORY_PERMISSION_ROUTE,
-  RESOURCE_REPOSITORY_TABS,
   REPOSITORY_DEPLOYMENT_FILTERS,
   REPOSITORY_OWNERSHIP_FILTERS,
 } from "@/const/resourceRepository";
@@ -118,7 +118,8 @@ export default function ResourceRepositoryPage() {
     [params, updateQuery]
   );
 
-  const { user, isAuthzReady, canAccessRoute } = useAuthorizationContext();
+  const { user, isAuthzReady, canAccessRoute, hasPermission } =
+    useAuthorizationContext();
   const queryClient = useQueryClient();
   const identity = `${user?.id}:${user?.tenantId}:${user?.roles?.join(",") ?? user?.role}`;
   const [preparedIdentity, setPreparedIdentity] = useState<string | null>(null);
@@ -143,10 +144,21 @@ export default function ResourceRepositoryPage() {
   const parsed = parseResourceRepositoryTarget(params);
   if (!parsed.valid)
     return <Result status="404" title={t("resourceCenter.invalidTarget")} />;
-  const target = parsed.target;
-  const view =
-    target.tab === "agent" ? "repository" : (target.view ?? "repository");
-  const showViewTabs = target.tab === "mcp" || target.tab === "skill";
+  const { availableTabs, canBrowse, canOpenMine } = getRepositoryTabAccess(
+    hasPermission,
+    user?.hiddenTabs
+  );
+  const tab = params.get("tab") ? parsed.target.tab : availableTabs[0];
+  const defaultView = (key: string) =>
+    canOpenMine(key) && !canBrowse(key) ? "mine" : "repository";
+  const view = parsed.target.view ?? defaultView(tab);
+  if (
+    !availableTabs.includes(tab) ||
+    (tab !== "review" && !(view === "mine" ? canOpenMine(tab) : canBrowse(tab)))
+  )
+    return <Result status="403" title={t("resourceCenter.accessDenied")} />;
+  const target = { ...parsed.target, tab };
+  const showViewTabs = canOpenMine(tab) && canBrowse(tab);
   const filterKey = target.tab === "mcp" ? "deployment" : "ownership";
   const filterValues =
     target.tab === "mcp"
@@ -192,10 +204,10 @@ export default function ResourceRepositoryPage() {
           onChange={(tab) =>
             navigate({
               tab: tab as ResourceRepositoryTarget["tab"],
-              view: "repository",
+              view: defaultView(tab),
             })
           }
-          items={RESOURCE_REPOSITORY_TABS.map((tab) => ({
+          items={availableTabs.map((tab) => ({
             key: tab,
             label: (
               <span className="flex items-center gap-1.5">

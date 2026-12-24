@@ -14,10 +14,15 @@ import {
   Skeleton,
   Table,
   Tag,
+  Typography,
   type TableColumnsType,
 } from "antd";
 import { ApartmentOutlined, SearchOutlined } from "@ant-design/icons";
 
+import AidpOverflowText, {
+  aidpTextColumn,
+  aidpTextTooltipProps,
+} from "@/ext_components/aidp/shared/components/AidpOverflowText";
 import { AIDP_METADATA_TYPE_LABEL_KEYS } from "@/ext_components/aidp/pages/ontology/utils/aidpOntologyMetadata";
 import { useAidpMetadataFields } from "@/ext_components/aidp/shared/hooks/useAidpMetadataFields";
 import { useAidpQueryScope } from "@/ext_components/aidp/shared/hooks/useAidpQueryScope";
@@ -52,7 +57,7 @@ const AidpKnowledgeOntologyTab: React.FC<AidpKnowledgeOntologyTabProps> = ({
 }) => {
   const { t } = useTranslation();
   const scope = useAidpQueryScope();
-  const [view, setView] = useState<ReadonlyView>("metadata");
+  const [view, setView] = useState<ReadonlyView>("entities");
   const { searchInput, setSearchInput, search, page, setPage, resetSearch } =
     useAidpPagedSearch();
   const pageSize = 10;
@@ -100,7 +105,7 @@ const AidpKnowledgeOntologyTab: React.FC<AidpKnowledgeOntologyTabProps> = ({
       dataIndex: "field_name",
       key: "field_name",
       width: 220,
-      render: (value: string) => value,
+      ...aidpTextColumn,
     },
     {
       title: t("aidpKnowledge.ontologyMetadataFieldType"),
@@ -114,26 +119,20 @@ const AidpKnowledgeOntologyTab: React.FC<AidpKnowledgeOntologyTabProps> = ({
 
   const entityColumns: TableColumnsType<AidpOntologyEntity> = [
     {
-      title: t("aidpKnowledge.ontologyEntityColumnDisplayName"),
+      title: t("aidpKnowledge.ontologyEntityNameLabel"),
       key: "name",
       width: 160,
-      ellipsis: true,
-      render: (_value, record) => record.display_name || record.api_name,
+      dataIndex: "display_name",
+      ...aidpTextColumn,
+      render: (value: string, record) =>
+        aidpTextColumn.render(value || record.api_name),
     },
     {
       title: t("aidpKnowledge.ontologyEntityApiName"),
       dataIndex: "api_name",
       key: "api_name",
       width: 160,
-      ellipsis: true,
-      render: (value: string) => value || "—",
-    },
-    {
-      title: t("aidpKnowledge.ontologyEntityDescription"),
-      dataIndex: "description",
-      key: "description",
-      ellipsis: true,
-      render: (value: string) => value || "—",
+      ...aidpTextColumn,
     },
     {
       title: t("aidpKnowledge.ontologyEntityParent"),
@@ -159,6 +158,19 @@ const AidpKnowledgeOntologyTab: React.FC<AidpKnowledgeOntologyTabProps> = ({
         <AidpRelationTags relations={record.child_entities} />
       ),
     },
+    {
+      title: t("aidpKnowledge.ontologyMetadataColumnCreateTime"),
+      key: "create_time",
+      width: 170,
+      render: (_value, record) =>
+        aidpTextColumn.render(formatAidpDateTime(record.create_time)),
+    },
+    {
+      title: t("aidpKnowledge.ontologyEntityDescription"),
+      dataIndex: "description",
+      key: "description",
+      ...aidpTextColumn,
+    },
   ];
 
   const ruleColumns: TableColumnsType<AidpOntologyRule> = [
@@ -166,13 +178,13 @@ const AidpKnowledgeOntologyTab: React.FC<AidpKnowledgeOntologyTabProps> = ({
       title: t("aidpKnowledge.ontologyRulesName"),
       dataIndex: "name",
       key: "name",
+      ...aidpTextColumn,
     },
     {
       title: t("aidpKnowledge.ontologyRulesDescription"),
       dataIndex: "description",
       key: "description",
-      ellipsis: true,
-      render: (value: string) => value || "—",
+      ...aidpTextColumn,
     },
     {
       title: t("aidpKnowledge.ontologyRulesEnabled"),
@@ -197,6 +209,7 @@ const AidpKnowledgeOntologyTab: React.FC<AidpKnowledgeOntologyTabProps> = ({
     },
   ];
 
+  const description = domainQuery.data?.description || "—";
   const keyword = search.toLowerCase();
   const metadataRows = (metadataQuery.data?.value ?? []).filter((field) =>
     field.field_name.toLowerCase().includes(keyword)
@@ -247,7 +260,7 @@ const AidpKnowledgeOntologyTab: React.FC<AidpKnowledgeOntologyTabProps> = ({
           columns={entityColumns}
           dataSource={entityRows}
           pagination={false}
-          scroll={{ x: 920 }}
+          scroll={{ x: 1100 }}
         />
       );
     }
@@ -314,13 +327,21 @@ const AidpKnowledgeOntologyTab: React.FC<AidpKnowledgeOntologyTabProps> = ({
         <div className={styles.overviewText}>
           <div className={styles.titleRow}>
             <h2 className={styles.title}>
-              {t("aidpKnowledge.ontologyKbHeaderPrefix")}
-              {bindingName || domainQuery.data?.name || domainId}
+              <AidpOverflowText focusable>
+                {t("aidpKnowledge.ontologyKbHeaderPrefix") +
+                  (bindingName || domainQuery.data?.name || domainId)}
+              </AidpOverflowText>
             </h2>
           </div>
-          <p className={styles.description}>
-            {domainQuery.data?.description || "—"}
-          </p>
+          <Typography.Paragraph
+            className={styles.description}
+            ellipsis={{
+              rows: 2,
+              tooltip: { title: description, ...aidpTextTooltipProps },
+            }}
+          >
+            {description}
+          </Typography.Paragraph>
         </div>
       </section>
 
@@ -332,12 +353,12 @@ const AidpKnowledgeOntologyTab: React.FC<AidpKnowledgeOntologyTabProps> = ({
         }}
         options={[
           {
-            value: "metadata",
-            label: t("aidpKnowledge.ontologyTabMetadata"),
-          },
-          {
             value: "entities",
             label: t("aidpKnowledge.ontologyTabEntities"),
+          },
+          {
+            value: "metadata",
+            label: t("aidpKnowledge.ontologyTabMetadata"),
           },
           { value: "rules", label: t("aidpKnowledge.ontologyTabRules") },
         ]}

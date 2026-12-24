@@ -8,7 +8,11 @@ import { useRouter } from "next/navigation";
 import { useTranslation } from "react-i18next";
 
 import { agentAutomationService } from "@/services/agentAutomationService";
-import { getAutomationErrorMessage } from "../errorMessage";
+import { useProposalDeadline } from "../useProposalDeadline";
+import {
+  getAutomationErrorMessage,
+  getProposalDeadlineError,
+} from "../errorMessage";
 import {
   AUTOMATION_CONFIRMED_EVENT,
   AUTOMATION_LIST_UPDATED_EVENT,
@@ -48,6 +52,9 @@ export default function AutomationProposalMessage({
       ? { ...currentDraft, confirmed_task_id: receipt.task_id }
       : currentDraft;
 
+  const { draftExpired, timePassed, canConfirm, recordDeadlineError } =
+    useProposalDeadline(currentProposal, readOnly);
+
   useEffect(() => {
     if (readOnly) return;
     const onConfirmed = (event: Event) => {
@@ -74,6 +81,10 @@ export default function AutomationProposalMessage({
       setEditorOpen(false);
       message.success(t("agentAutomation.proposal.updated"));
     } catch (error) {
+      if (getProposalDeadlineError(error) === "PROPOSAL_EXPIRED") {
+        recordDeadlineError(error);
+        setEditorOpen(false);
+      }
       message.error(
         getAutomationErrorMessage(
           error,
@@ -87,7 +98,7 @@ export default function AutomationProposalMessage({
   };
 
   const handleConfirm = async () => {
-    if (!currentProposal.proposal_id || readOnly) return;
+    if (!currentProposal.proposal_id || !canConfirm()) return;
     setConfirming(true);
     try {
       const task = await agentAutomationService.confirmProposal(
@@ -100,6 +111,7 @@ export default function AutomationProposalMessage({
       window.dispatchEvent(new Event(AUTOMATION_LIST_UPDATED_EVENT));
       message.success(t("agentAutomation.proposal.created"));
     } catch (error) {
+      if (recordDeadlineError(error)) return;
       message.error(
         getAutomationErrorMessage(
           error,
@@ -126,9 +138,11 @@ export default function AutomationProposalMessage({
       <AutomationProposalCard
         proposal={currentProposal}
         confirming={confirming}
+        draftExpired={draftExpired}
+        timePassed={timePassed}
         onConfirm={readOnly ? undefined : handleConfirm}
         onEdit={
-          readOnly || currentProposal.ui_state === "PREPARING"
+          readOnly || draftExpired || currentProposal.ui_state === "PREPARING"
             ? undefined
             : () => setEditorOpen(true)
         }
@@ -137,7 +151,7 @@ export default function AutomationProposalMessage({
       {currentProposal.task?.schedule_trigger && (
         <AutomationProposalEditor
           proposal={currentProposal}
-          open={editorOpen}
+          open={editorOpen && !draftExpired}
           saving={saving}
           onCancel={() => setEditorOpen(false)}
           onSave={handleSave}

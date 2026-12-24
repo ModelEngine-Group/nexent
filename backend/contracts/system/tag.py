@@ -466,6 +466,7 @@ class AuthenticatedCaller:
     role: str = ""
     group_ids: Collection[str | int] = field(default_factory=tuple)
     can_edit_all: bool = False
+    private_bypass: bool = False
 
     def normalized_group_ids(self) -> frozenset[str]:
         return frozenset(str(group_id) for group_id in self.group_ids)

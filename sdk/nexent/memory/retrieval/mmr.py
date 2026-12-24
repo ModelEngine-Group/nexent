@@ -1,3 +1,5 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 """MMR (Maximal Marginal Relevance) deduplication for the Phase 4 retrieval pipeline."""
 
 from __future__ import annotations
@@ -63,11 +65,8 @@ class MMRDeduplicator:
             return []
 
         sorted_candidates = sorted(candidates, key=lambda r: r.fused_score or 0, reverse=True)
-        max_candidates = self.mmr_candidate_max
-        if len(sorted_candidates) > max_candidates:
-            pool = sorted_candidates[:max_candidates]
-        else:
-            pool = sorted_candidates
+        max_candidates = min(self.mmr_candidate_top_k, self.mmr_candidate_max)
+        pool = sorted_candidates[:max_candidates]
 
         logger.debug(
             "[mmr] input=%d candidate_pool=%d lambda=%.2f final_k=%d threshold=%.2f",

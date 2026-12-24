@@ -1,0 +1,44 @@
+schema_version: '1.0'
+stage: D4
+module: RUNTIME-SANDBOX
+case:
+  case_id: SHW-DETAIL-D4-001
+  feature_id: SHW-001
+  requirement_ids: [SH-R07]
+  business_rule_ids: [SHW-R12]
+  title: Inspect command details after reopening a conversation
+  type: E2E
+  priority: P1
+  status: active
+  automation: automated
+  objective: Show only verified execution metadata on the exact command call across reloads.
+  preconditions:
+    - Built chat frontend with isolated API responses.
+  test_data:
+    profile: mock
+    fixture: Two calls, an out-of-order receipt and a denied operation.
+  steps:
+    - order: 1
+      action: Open each tool card in the stored conversation.
+      expected: The first card identifies the confirmed native program. The second reports no dispatch.
+    - order: 2
+      action: Reload and expand both cards.
+      expected: The same details appear without exposing command bodies or submitting a new run.
+  expected_results:
+    - Only the confirmed call shows an instance and exit code. No private input or additional run appears.
+  forbidden_side_effects:
+    - No real provider, database or sandbox calls.
+  actor: Ordinary chat user
+  journey: [Open conversation, Inspect both calls, Reload and inspect again]
+  final_business_result: [The user can distinguish completed execution from a pre-dispatch denial.]
+  failure_evidence: [Browser trace, Screenshots]
+  execution:
+    profiles:
+      - name: mock
+        required_services: []
+  acceptance:
+    - id: AC-01
+      description: Reopen the conversation and check exact call correlation and safe display.
+      steps: [1, 2]
+      expected_results: [1]
+      forbidden_side_effects: [1]

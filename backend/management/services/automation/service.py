@@ -207,6 +207,8 @@ class AgentAutomationFacade:
             AutomationProposalStatus.PENDING.value,
             AutomationProposalStatus.ACCEPTED.value,
         }
+        if proposal and proposal["status"] == AutomationProposalStatus.EXPIRED.value:
+            raise AutomationNotFoundError.expired_proposal()
         if not proposal or proposal["status"] not in editable_statuses:
             raise AutomationNotFoundError("Automation proposal does not exist or is not editable.")
         expires_at = proposal.get("expires_at")
@@ -221,7 +223,7 @@ class AgentAutomationFacade:
                 user_id,
                 AutomationProposalStatus.EXPIRED.value,
             )
-            raise AutomationNotFoundError("Automation proposal has expired.")
+            raise AutomationNotFoundError.expired_proposal()
 
         proposed_task = dict(proposal["proposed_task"])
         if request.title is not None:
@@ -287,6 +289,7 @@ class AgentAutomationFacade:
         response = {
             "proposal_id": proposal_id,
             "conversation_id": proposal["conversation_id"],
+            "expires_at": _as_utc(expires_at).isoformat() if expires_at else None,
             "executable": executable,
             "task": public_task,
             "capability_resolution": resolution_data,
@@ -535,7 +538,9 @@ class AgentAutomationFacade:
         trigger = _parse_trigger(task["schedule_config"])
         next_fire_at = compute_next_fire_at(trigger, _utcnow(), int(task.get("fire_count") or 0))
         if next_fire_at is None:
-            raise AutomationScheduleInvalidError("Automation task has no future fire time.")
+            raise AutomationScheduleInvalidError(
+                "Automation task has no future fire time.", details={"reason": "NO_FUTURE_FIRE_TIME"},
+            )
         updated = automation_execution.update_task(task_id, tenant_id, user_id, {
             "status": AutomationTaskStatus.ACTIVE.value,
             "next_fire_at": next_fire_at,

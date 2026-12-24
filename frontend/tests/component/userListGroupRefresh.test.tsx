@@ -101,6 +101,30 @@ vi.mock("@/hooks/group/useGroupTree", () => ({
 vi.mock("@/hooks/useConfirmModal", () => ({
   useConfirmModal: () => ({ confirm }),
 }));
+// The row delete opens UserDeletionDialog (#4642); the stub confirms straight
+// away: deleteUser then onDeleted, exactly the real dialog's success path.
+vi.mock(
+  "@/app/resource-manage/components/resources/UserDeletionDialog",
+  () => ({
+    default: ({
+      userIds,
+      onDeleted,
+    }: {
+      userIds: string[];
+      onDeleted: (ids: string[]) => void;
+    }) => (
+      <button
+        type="button"
+        onClick={async () => {
+          await deleteUser(userIds[0]);
+          onDeleted(userIds);
+        }}
+      >
+        confirm-user-deletion
+      </button>
+    ),
+  })
+);
 vi.mock("@/hooks/auth/useCasEnabled", () => ({
   useCasEnabled: () => casEnabled.value,
 }));
@@ -185,15 +209,12 @@ describe("changes made on the Users tab reach the Groups tab", () => {
     const { invalidate } = renderWithClient(<UserList tenantId="tenant" />);
     await screen.findAllByText("a@test");
 
-    // The row action asks for confirmation; confirming performs the delete.
+    // The row action opens the deletion dialog; confirming performs the delete.
     const rows = screen.getAllByRole("row");
-    fireEvent.click(within(rows[1]).getAllByRole("button")[1]);
-    const deletion = confirm.mock.calls.at(-1)?.[0] as {
-      onOk: () => Promise<void>;
-    };
-    await deletion.onOk();
+    fireEvent.click(within(rows[1]).getAllByRole("button")[2]);
+    fireEvent.click(await screen.findByRole("button", { name: "confirm-user-deletion" }));
 
-    expect(deleteUser).toHaveBeenCalledWith("a");
+    await waitFor(() => expect(deleteUser).toHaveBeenCalledWith("a"));
     expect(groupInvalidations(invalidate)).toEqual([
       ["group-tree"],
       ["group-members"],
@@ -262,12 +283,10 @@ describe("changes made on the Users tab reach the Groups tab", () => {
     await screen.findAllByText("a@test");
 
     const rows = screen.getAllByRole("row");
-    fireEvent.click(within(rows[1]).getAllByRole("button")[1]);
-    const deletion = confirm.mock.calls.at(-1)?.[0] as {
-      onOk: () => Promise<void>;
-    };
-    await deletion.onOk();
+    fireEvent.click(within(rows[1]).getAllByRole("button")[2]);
+    fireEvent.click(await screen.findByRole("button", { name: "confirm-user-deletion" }));
 
+    await waitFor(() => expect(deleteUser).toHaveBeenCalledWith("a"));
     expect(groupInvalidations(invalidate)).toEqual([]);
   });
 });

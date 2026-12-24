@@ -7,9 +7,21 @@ from typing import Any, Dict, Iterable, Mapping, Optional
 logger = logging.getLogger(__name__)
 
 
+def enrich_role_names(users: list[Dict[str, Any]]) -> None:
+    """Resolve all custom roles for a page of users or group members in one query."""
+    from contracts.access.roles import CUSTOM_ROLE_PATTERN
+    from management.db.identity.custom_role import role_names_for
+
+    custom_ids = {code for user in users for code in user["roles"] if CUSTOM_ROLE_PATTERN.fullmatch(code)}
+    if custom_ids:
+        names = role_names_for(sorted(custom_ids))
+        for user in users:
+            user["role_names"] = {code: names[code] for code in user["roles"] if code in names}
+
+
 def get_cas_identities(user_ids: Iterable[str]) -> Dict[str, Dict[str, str]]:
     """Load optional storage dependencies only when enrichment is requested."""
-    from management.db.identity.user_identity import get_cas_identities as load
+    from infrastructure.rdb.account_access import get_cas_identities as load
 
     return load(user_ids)
 

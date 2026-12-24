@@ -116,6 +116,8 @@ function resolveTagDeleteFailureText(
 interface TagDefinitionManagementPanelProps {
   bucketId: number;
   canManage: boolean;
+  canCreate?: boolean;
+  canDelete?: boolean;
   /**
    * Pins the table's scroll body to the height `scroll.y` already asks for.
    * The body is otherwise only as tall as the rows it currently holds, so a
@@ -351,6 +353,8 @@ function InlineValue({
 export default function TagDefinitionManagementPanel({
   bucketId,
   canManage,
+  canCreate = canManage,
+  canDelete = canManage,
   stableTableHeight = false,
   onClose,
   cardLibrary,
@@ -651,7 +655,7 @@ export default function TagDefinitionManagementPanel({
               cancelText={t("common.cancel")}
               onConfirm={() => deleteValue(definition, tagValue)}
             >
-              <Button size="small" danger disabled={!canManage}>
+              <Button size="small" danger disabled={!canDelete}>
                 {t("tagManagement.action.delete")}
               </Button>
             </Popconfirm>
@@ -659,7 +663,15 @@ export default function TagDefinitionManagementPanel({
         ),
       },
     ],
-    [canManage, definitionSearch, deleteValue, t, toggleValueStatus, valueForm]
+    [
+      canManage,
+      canDelete,
+      definitionSearch,
+      deleteValue,
+      t,
+      toggleValueStatus,
+      valueForm,
+    ]
   );
 
   const columns: ColumnsType<TagDefinition> = [
@@ -773,7 +785,7 @@ export default function TagDefinitionManagementPanel({
             cancelText={t("common.cancel")}
             onConfirm={() => deleteDefinition(definition)}
           >
-            <Button size="small" danger disabled={!canManage}>
+            <Button size="small" danger disabled={!canDelete}>
               {t("tagManagement.action.delete")}
             </Button>
           </Popconfirm>
@@ -897,7 +909,7 @@ export default function TagDefinitionManagementPanel({
         >
           {t(active ? "common.enabled" : "common.disabled")}
         </span>
-        {canManage && (
+        {(canManage || canDelete) && (
           <div className="ml-1 flex items-center border-l border-[var(--color-border-separator)] pl-1">
             <Button
               type="text"
@@ -906,6 +918,7 @@ export default function TagDefinitionManagementPanel({
               aria-label={t("tagManagement.action.moveToTop")}
               icon={<Pin size={14} aria-hidden />}
               disabled={
+                !canManage ||
                 definitions?.[0]?.definition_id === definition.definition_id
               }
               onClick={() => void moveDefinitionToTop(definition)}
@@ -915,6 +928,7 @@ export default function TagDefinitionManagementPanel({
               size="small"
               title={t("tagManagement.action.edit")}
               aria-label={t("tagManagement.action.edit")}
+              disabled={!canManage}
               icon={<Pencil size={14} aria-hidden />}
               onClick={() => openEditDefinition(definition)}
             />
@@ -935,6 +949,7 @@ export default function TagDefinitionManagementPanel({
                 size="small"
                 title={t("tagManagement.action.delete")}
                 aria-label={t("tagManagement.action.delete")}
+                disabled={!canDelete}
                 icon={<Trash2 size={14} aria-hidden />}
               />
             </Popconfirm>
@@ -998,7 +1013,7 @@ export default function TagDefinitionManagementPanel({
                 value={definitionSearch}
                 onChange={(event) => changeSearch(event.target.value)}
               />
-              {canManage && (
+              {canCreate && (
                 <Button
                   type="primary"
                   icon={<Plus size={16} aria-hidden />}
@@ -1012,7 +1027,7 @@ export default function TagDefinitionManagementPanel({
           </div>
           <Spin spinning={loading}>
             <div className="space-y-3 px-5 py-4 [overflow-wrap:anywhere]">
-              {canManage && addingDimension && (
+              {canCreate && addingDimension && (
                 <InlineDimension
                   onCancel={() => setAddingDimension(false)}
                   onCreate={async (name, mode) => {
@@ -1154,9 +1169,10 @@ export default function TagDefinitionManagementPanel({
                                     void toggleValueStatus(definition, value)
                                   }
                                 />
-                                {canManage && (
+                                {(canManage || canDelete) && (
                                   <>
                                     <Button
+                                      disabled={!canManage}
                                       type="link"
                                       size="small"
                                       onClick={() =>
@@ -1175,7 +1191,12 @@ export default function TagDefinitionManagementPanel({
                                         deleteValue(definition, value)
                                       }
                                     >
-                                      <Button type="link" size="small" danger>
+                                      <Button
+                                        disabled={!canDelete}
+                                        type="link"
+                                        size="small"
+                                        danger
+                                      >
                                         {t("tagManagement.action.delete")}
                                       </Button>
                                     </Popconfirm>
@@ -1185,7 +1206,7 @@ export default function TagDefinitionManagementPanel({
                             </div>
                           );
                         })}
-                        {canManage && (
+                        {canCreate && (
                           <InlineValue
                             name={name}
                             onAdd={async (value) => {
@@ -1272,7 +1293,7 @@ export default function TagDefinitionManagementPanel({
                 count: definitions?.length ?? 0,
               })}
             </Typography.Text>
-            {canManage && (
+            {canCreate && (
               <Button type="primary" onClick={openCreateDefinition}>
                 {t("tagManagement.action.addDefinition")}
               </Button>
@@ -1291,7 +1312,11 @@ export default function TagDefinitionManagementPanel({
             <Table
               rowKey="definition_id"
               dataSource={filteredDefinitions}
-              columns={columns}
+              columns={
+                canManage || canDelete
+                  ? columns
+                  : columns.filter((column) => column.key !== "actions")
+              }
               loading={loading}
               locale={{
                 emptyText,
@@ -1321,7 +1346,7 @@ export default function TagDefinitionManagementPanel({
                             {t("tagManagement.hint.matchedValues")}
                           </Typography.Text>
                         )}
-                        {canManage && (
+                        {canCreate && (
                           <Button
                             className="ml-auto"
                             size="small"
@@ -1347,7 +1372,13 @@ export default function TagDefinitionManagementPanel({
                               )
                             : values
                         }
-                        columns={valueColumns(definition)}
+                        columns={
+                          canManage || canDelete
+                            ? valueColumns(definition)
+                            : valueColumns(definition).filter(
+                                (column) => column.key !== "actions"
+                              )
+                        }
                         size="small"
                         pagination={false}
                         scroll={{ x: 650 }}

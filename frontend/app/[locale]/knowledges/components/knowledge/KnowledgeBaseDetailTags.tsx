@@ -50,7 +50,7 @@ export default function KnowledgeBaseDetailTags({
           className="max-w-full"
           tagClassName="!m-0 !rounded-full !border-[var(--palette-brand-10)] !bg-[var(--color-select)] !px-2.5 !text-[var(--color-brand)]"
         />
-        <Can permission="kb:update">
+        <Can permission="kb:edit">
           <Popover
             trigger="click"
             placement="bottomLeft"

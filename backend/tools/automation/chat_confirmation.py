@@ -12,7 +12,7 @@ from contracts.errors.exceptions import (
     AgentAutomationError, AutomationCapabilityNotReadyError, AutomationConversationAlreadyBoundError,
     AutomationNotFoundError, AutomationScheduleInvalidError,
 )
-from tools.automation.prompt_text import detect_instruction_language
+from tools.automation.prompt_text import detect_instruction_language, schedule_error_message
 from nexent.core.agents.prompt.user_context import CURRENT_TIME_MARKER
 
 
@@ -123,9 +123,17 @@ async def confirm_from_chat(context, *, scoped_proposals, previous_invitation, c
         task = await confirm_proposal(
             proposal_id, AutomationProposalConfirmRequest(), context.tenant_id, context.user_id,
         )
-    except (AutomationNotFoundError, AutomationScheduleInvalidError):
-        return _feedback(zh, "草稿已失效或执行时间不可用，请重新生成草稿。",
-                         "The draft or its schedule is no longer valid. Generate a new draft.")
+    except AutomationScheduleInvalidError as exc:
+        return {
+            "status": "needs_clarification",
+            "user_message": schedule_error_message(exc.details, zh, confirming=True),
+        }
+    except AutomationNotFoundError as exc:
+        if exc.details.get("reason") == "PROPOSAL_EXPIRED":
+            return _feedback(zh, "定时任务草稿已过期，请重新生成草稿。",
+                             "The scheduled-task draft has expired. Generate a new draft.")
+        return _feedback(zh, "草稿已失效，请核对卡片状态。",
+                         "This draft is no longer available. Check the status of its card.")
     except AutomationCapabilityNotReadyError:
         return _feedback(zh, "智能体缺少执行所需的能力，请先配置智能体，再确认创建。",
                          "Configure the required agent capabilities, then confirm creation again.")

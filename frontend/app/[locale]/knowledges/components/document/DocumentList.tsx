@@ -1260,7 +1260,7 @@ const DocumentListContainer = forwardRef<DocumentListRef, DocumentListProps>(
                                 ].filter((group) => group.options.length > 0)}
                               />
                               {onEditEmbeddingModel && (
-                                <Can permission="model:update">
+                                <Can permission="model:edit">
                                   <Button
                                     className="!h-8"
                                     size="middle"

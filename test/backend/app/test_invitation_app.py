@@ -234,6 +234,37 @@ class TestInvitationCreation:
 class TestInvitationUpdate:
     """Test invitation update endpoint"""
 
+    @pytest.mark.parametrize(
+        "request_data,expected_updates",
+        [
+            ({"expiry_date": None}, {"expiry_date": None}),
+            ({"capacity": 3}, {"capacity": 3}),
+        ],
+        ids=["clear-expiry", "omit-expiry"],
+    )
+    def test_update_invitation_distinguishes_cleared_and_omitted_expiry(
+        self, mocker, request_data, expected_updates
+    ):
+        mocker.patch(
+            "management.api.identity.invitation.get_current_user_id",
+            return_value=("user-123", "tenant-123"),
+        )
+        mocker.patch(
+            "management.api.identity.invitation.get_invitation_by_code",
+            return_value={"invitation_id": 1},
+        )
+        update = mocker.patch(
+            "management.api.identity.invitation.update_invitation_code",
+            return_value=True,
+        )
+
+        response = client.put(
+            "/invitations/ABC123", json=request_data, headers={"Authorization": "Bearer token"}
+        )
+
+        assert response.status_code == HTTPStatus.OK
+        update.assert_called_once_with(invitation_id=1, updates=expected_updates, user_id="user-123")
+
     def test_update_invitation_success(self):
         """Test successful invitation update"""
         mock_invitation_info = {

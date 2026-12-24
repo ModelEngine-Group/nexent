@@ -7,7 +7,7 @@ from typing import Any, Dict, Optional
 
 from contracts.agent.automation import AutomationProposalCreateRequest
 from contracts.errors.exceptions import AgentAutomationError, AutomationConversationAlreadyBoundError, AutomationScheduleInvalidError
-from tools.automation.prompt_text import PROPOSAL_CONFIRMATION_QUESTIONS, detect_instruction_language
+from tools.automation.prompt_text import PROPOSAL_CONFIRMATION_QUESTIONS, detect_instruction_language, schedule_error_message
 from nexent.core.agents.prompt.user_context import CURRENT_TIME_MARKER
 
 logger = logging.getLogger("agent_automation.tool_adapter")
@@ -96,7 +96,9 @@ async def propose_from_tool(context: AutomationToolRuntimeContext, create_propos
             force_llm=True,
         )
     except AutomationScheduleInvalidError as exc:
-        question = str(exc.details.get("clarification_question") or exc.message)
+        question = exc.details.get("clarification_question") or schedule_error_message(
+            exc.details, language == "zh", confirming=False,
+        )
         return {
             "status": "needs_clarification",
             "missing_fields": exc.details.get("missing_fields") or [],

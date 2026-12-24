@@ -11,6 +11,8 @@ from nexent.storage.errors import Conflict, DeadlineExceeded, NotFound, Operatio
 from contracts.knowledge.scope import ChangeSummaryRequest, VectorDatabaseType
 from agentos.errors import RuntimeServiceTimeoutError
 from contracts.errors.exceptions import TokenExpiredError
+from contracts.constants.constants import MODEL_USE_PERMISSION
+from permission.authorization.dependencies import require
 from permission.authorization.models import CurrentUser
 from permission.resources.access import resource_read_tenant
 from management.services.knowledge_base.summary.metadata import read_default_summary_model, read_summary, update_summary
@@ -35,7 +37,7 @@ def _summary_response(summary):
     return StreamingResponse(events(), media_type='text/event-stream')
 
 
-@router.post("/{index_name}/auto_summary")
+@router.post("/{index_name}/auto_summary", dependencies=[Depends(require(MODEL_USE_PERMISSION))])
 async def auto_summary(
     http_request: Request,
     index_name: str = Path(..., description="Name of the index to get documents from"),

@@ -64,6 +64,26 @@ def test_file_listing_filters_before_pagination(mock_aidp_server):
     assert last_page.json()["next_link"] is not None
 
 
+@pytest.mark.parametrize(("keyword", "expected"), [("", ["1", "2", "3"]), ("heart", ["1", "3"])])
+def test_kb_listing_counts_all_matches_before_pagination(mock_aidp_server, keyword, expected):
+    server = mock_aidp_server
+    server._KNOWLEDGE_BASES = {
+        key: {"kds_id": key, "kds_name": name}
+        for key, name in [("1", "Heart A"), ("2", "Lung"), ("3", "Heart B")]
+    }
+    client = TestClient(server.app)
+    for page in range(1, len(expected) + 2):
+        response = client.get(
+            "/KnowledgeBase/Tenants/aidp/KnowledgeBases",
+            params={"page": page, "page_size": 1, "keyword": keyword},
+            headers={"Authorization": "Bearer mock-aidp-key"},
+        )
+        assert response.status_code == 200
+        data = response.json()
+        assert data["total_count"] == len(expected)
+        assert [kb["kds_id"] for kb in data["value"]] == expected[page - 1:page]
+
+
 def test_kb_metadata_uses_the_dedicated_document_count_endpoint(mock_aidp_server):
     server = mock_aidp_server
     server._KNOWLEDGE_BASES["kb-1"] = {

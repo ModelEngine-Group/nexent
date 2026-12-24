@@ -3,10 +3,13 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import re
 from dataclasses import dataclass, field
 
+from contracts.constants.environment import PROVIDER_REQUEST_TIMEOUT_SECONDS
+from nexent.memory.length import AGENT_MEMORY_MAX_CHARS, AGENT_MEMORY_TARGET_CHARS
 from nexent.core.agents.prompt.memory import compose_memory_prompt, load_memory_template
 from nexent.memory.models import MemoryLayer, MemoryType
 
@@ -44,10 +47,12 @@ class FaMemoryExtractor:
     def _load_prompt(self) -> dict:
         return load_memory_template("memory_extraction")
 
-    def _build_messages(self, final_answer: str, user_query: str = "") -> list[dict]:
+    def _build_messages(self, final_answer: str, user_query: str = "", *, turn_time: str | None = None) -> list[dict]:
         prompt = compose_memory_prompt(
             "memory_extraction",
-            {"final_answer": final_answer, "user_query": user_query},
+            {
+                "final_answer": final_answer, "user_query": user_query, "turn_time": turn_time or "unknown",
+            },
         )
         return [
             {"role": "system", "content": prompt.system},
@@ -61,9 +66,53 @@ class FaMemoryExtractor:
         matches = re.findall(r"<memory-item>(.*?)</memory-item>", raw, re.DOTALL)
         return [m.strip() for m in matches if m.strip()]
 
-    async def select_items(self, final_answer: str, user_query: str = "") -> list[str]:
-        messages = self._build_messages(final_answer[: self.MAX_INPUT_CHARS], user_query=user_query)
-        return self._parse_items(await self.model_client.chat(messages))
+    async def select_items(
+        self, final_answer: str, user_query: str = "", *, turn_time: str | None = None,
+        shorten: bool = True,
+    ) -> list[str]:
+        messages = self._build_messages(final_answer[: self.MAX_INPUT_CHARS], user_query=user_query,
+                                        turn_time=turn_time)
+        items = self._parse_items(await self.model_client.chat(messages))
+        if not shorten:
+            return items
+        accepted = [item for item in items if len(item) <= AGENT_MEMORY_MAX_CHARS]
+        revised = await self.shorten_items(
+            [item for item in items if len(item) > AGENT_MEMORY_MAX_CHARS], turn_time=turn_time,
+        )
+        return accepted + revised
+
+    async def shorten_items(
+        self, items: list[str], *, deadline: float | None = None, turn_time: str | None = None,
+    ) -> list[str]:
+        loop = asyncio.get_running_loop()
+        cutoff = loop.time() + PROVIDER_REQUEST_TIMEOUT_SECONDS
+        if deadline is not None:
+            cutoff = min(cutoff, deadline)
+        template = self._load_prompt() if items else {}
+        accepted = []
+        for item in items:
+            if loop.time() >= cutoff:
+                break
+            retry = template["retry"].format(
+                content=item, max_chars=AGENT_MEMORY_TARGET_CHARS, turn_time=turn_time or "unknown",
+            )
+            try:
+                async with asyncio.timeout_at(cutoff):
+                    revised = self._parse_items(await self.model_client.chat([
+                        {"role": "system", "content": template["system"]},
+                        {"role": "user", "content": retry},
+                    ]))
+            except TimeoutError:
+                logger.warning("Agent memory shortening budget expired")
+                break
+            except Exception as exc:
+                logger.warning("Agent memory shortening failed: %s", type(exc).__name__)
+                continue
+            within_limit = [value for value in revised if len(value) <= AGENT_MEMORY_MAX_CHARS]
+            if not within_limit or len(within_limit) != len(revised):
+                logger.warning("Agent memory shortening left an unaccepted item")
+            accepted.extend(within_limit)
+        return accepted
 
     async def store_item(self, item: str):
         return await self.memory_service.store_memory(

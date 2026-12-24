@@ -2357,11 +2357,10 @@ def list_knowledge_bases(
     if end < len(all_items):
         next_link = f"{_KB_PREFIX}?page={page + 1}&page_size={page_size}"
 
-    # Real AIDP returns `total_count` = current page count (len(items)), not
-    # the true total. Use the Count endpoint for the true total.
+    # The list total includes all keyword matches, even on an empty page.
     return JSONResponse(content={
         "value": items,
-        "total_count": len(items),
+        "total_count": len(all_items),
         "next_link": next_link,
     })
 
@@ -6059,10 +6058,10 @@ def create_ontology_metadata(
     field_type = str(body.get("fieldType") or "")
     if not field_name:
         raise HTTPException(status_code=400, detail="fieldName is required")
-    if len(field_name) > 63 or len(field_name.encode("utf-8")) > 64:
+    if len(field_name.encode("utf-8")) > 64:
         raise HTTPException(
             status_code=400,
-            detail="fieldName must not exceed 63 characters or 64 UTF-8 bytes",
+            detail="fieldName must not exceed 64 UTF-8 bytes",
         )
     if field_type not in ("string", "number", "date"):
         raise HTTPException(status_code=422, detail="fieldType must be string, number or date")
@@ -6186,10 +6185,10 @@ def rename_ontology_metadata_by_id(
     new_name = str(body.get("fieldName") or "").strip()
     if not new_name:
         raise HTTPException(status_code=400, detail="fieldName is required")
-    if len(new_name) > 63 or len(new_name.encode("utf-8")) > 64:
+    if len(new_name.encode("utf-8")) > 64:
         raise HTTPException(
             status_code=400,
-            detail="fieldName must not exceed 63 characters or 64 UTF-8 bytes",
+            detail="fieldName must not exceed 64 UTF-8 bytes",
         )
     fields = _ONTOLOGY_METADATA.get(domain_id, [])
     current = _mock_metadata_field(domain_id, metadata_id)
@@ -6239,10 +6238,10 @@ def rename_ontology_metadata(
     new_name = str(body.get("newFieldName") or "").strip()
     if not field_name or not new_name:
         raise HTTPException(status_code=400, detail="fieldName and newFieldName are required")
-    if len(new_name) > 63 or len(new_name.encode("utf-8")) > 64:
+    if len(new_name.encode("utf-8")) > 64:
         raise HTTPException(
             status_code=400,
-            detail="newFieldName must not exceed 63 characters or 64 UTF-8 bytes",
+            detail="newFieldName must not exceed 64 UTF-8 bytes",
         )
     fields = _ONTOLOGY_METADATA.get(domain_id, [])
     if any(item["fieldName"] == new_name for item in fields):
@@ -6297,7 +6296,7 @@ _TASK_STORE: List[Dict[str, Any]] = [
         "status": "completed",
         "progress": 100,
         "description": "",
-        "error_message": "",
+        "error_message": None,
         "start_time": 1794901958,
         "end_time": 1794901958,
     },
@@ -6307,9 +6306,30 @@ _TASK_STORE: List[Dict[str, Any]] = [
         "status": "failed",
         "progress": 50,
         "description": "",
-        "error_message": "mock tag clear failure",
+        "error_message": {
+            "code": 1770,
+            "message": "清除切片本体标签失败，请稍后重试。",
+            "detail": {"task_type": "ontology_tag_clear"},
+        },
         "start_time": 1794902000,
         "end_time": 1794902300,
+    },
+    {
+        "id": "3",
+        "task_type": "ontology_import",
+        "status": "partial_success",
+        "progress": 100,
+        "description": "",
+        "error_message": {
+            "code": 1770,
+            "message": "共 300 项，51 项导入失败。",
+            "detail": {
+                "first_error": "覆盖更新实体 'EF051' 失败",
+                "error_code": 1768,
+            },
+        },
+        "start_time": 1794902400,
+        "end_time": 1794902500,
     },
 ]
 
@@ -6672,7 +6692,7 @@ def import_ontology(
         return {
             "execution_mode": "async",
             "task_id": 12345,
-            "task_type": "ontology_batch_import",
+            "task_type": "ontology_import",
             "status": "pending",
             "progress": 0,
             "result": None,

@@ -1,0 +1,53 @@
+schema_version: '1.0'
+stage: D3
+module: RUNTIME-SANDBOX
+case:
+  case_id: SHW-READ-D3-001
+  feature_id: SHW-001
+  business_rule_ids: [SHW-R01, SHW-R03, SHW-R05, SHW-R06]
+  title: Verify SDK reads on both sandbox images
+  type: INTEGRATION
+  priority: P1
+  status: active
+  automation: automated
+  objective: Exercise the SDK on existing controlled sandbox targets without an LLM, Python kernel or application deployment.
+  preconditions:
+    - Docker Desktop Linux with both sandbox v2.9.1 images cached.
+  test_data:
+    fixture: Controlled launcher, synthetic UTF-8 data and isolated run directories
+    profile: Real offline Docker exec, controlled owner allocation and policy verifier
+  steps:
+    - order: 1
+      action: Bind SDK contexts on both offline Docker images using SYSTEM and SESSION scopes.
+      expected: SDK contexts are constructed without starting Python kernels.
+    - order: 2
+      action: Invoke the SDK against each real target. Read data and check grep no-match and a missing file.
+      expected: Bounded results include original stdout, confirmed status, individual call ID and known exit code.
+    - order: 3
+      action: Try a mutation, an invalid path and a revoked policy. Release owned resources.
+      expected: No rejected request launches a command. No file is changed and owned resources are released.
+  expected_results:
+    - Both images and scopes return the expected controlled results without kernel allocation.
+    - Invalid operations and policy rejection are denied before dispatch.
+  forbidden_side_effects:
+    - No fallback to a host command or Python kernel, no file changes and no replay.
+    - No leaked fixture resources or changes to existing workloads.
+  integration_boundary: [SDK dispatch, environment leases, Docker exec, isolated image launcher]
+  observations: [SDK call IDs and statuses, target generation, kernel allocation count, process dispatch count]
+  cleanup: [Close the fixture leases and remove only uniquely owned test resources.]
+  execution:
+    profiles:
+      - name: mock
+        required_services: []
+    timeout_seconds: 420
+  acceptance:
+    - id: AC-01
+      description: Both SDK scopes execute authorized reads without kernel fallback.
+      steps: [1, 2]
+      expected_results: [1]
+      forbidden_side_effects: [1]
+    - id: AC-02
+      description: Refused calls produce no command and fixture cleanup is verified.
+      steps: [3]
+      expected_results: [2]
+      forbidden_side_effects: [2]

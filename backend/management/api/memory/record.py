@@ -39,8 +39,10 @@ from contracts.conversation.memory import (
     UpdateMemoryRequest,
 )
 from permission.authentication.session import get_current_user_id
-from management.services.memory.access import can_manage_tenant_memory
+from management.services.memory.access import holds_tenant_memory_point
 from management.services.memory.context import get_memory_context_service
+from nexent.memory.length import AgentMemoryLengthError
+
 from management.services.memory.records import (
     MemoryRecordError,
     get_memory_record_service,
@@ -53,11 +55,26 @@ router = APIRouter(prefix="/memory")
 
 
 def _require_tenant_admin(user_id: str) -> None:
-    """Reject tenant-memory writes from non-ADMIN users."""
-    if not can_manage_tenant_memory(user_id):
+    """Reject tenant-memory creation without the mem.tenant:create grant."""
+    if not holds_tenant_memory_point(user_id, "create"):
         raise HTTPException(
             status_code=HTTPStatus.FORBIDDEN,
-            detail="Tenant memory creation requires the ADMIN role",
+            detail="Tenant memory creation requires the mem.tenant:create permission",
+        )
+
+
+def _require_memory_point(user_id: str, action: str) -> None:
+    """Gate manual memory management on the mem.tenant action it performs.
+
+    Read endpoints need ``view``; update/delete need ``edit``/``delete``. The
+    page hides the controls without the grant, and the API must agree so a
+    hand-built request cannot bypass the role.
+    """
+    point = f"mem.tenant:{action}"
+    if not holds_tenant_memory_point(user_id, action):
+        raise HTTPException(
+            status_code=HTTPStatus.FORBIDDEN,
+            detail=f"Memory management requires the {point} permission",
         )
 
 
@@ -103,6 +120,8 @@ def create_record(
             created_by=user_id,
             actor="system",
         )
+    except AgentMemoryLengthError as exc:
+        raise HTTPException(status_code=HTTPStatus.UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
     except MemoryRecordError as exc:
         raise HTTPException(status_code=HTTPStatus.NOT_ACCEPTABLE, detail=str(exc))
 
@@ -115,6 +134,7 @@ def read_record(
     authorization: Optional[str] = Header(None),
 ):
     user_id, tenant_id = get_current_user_id(authorization)
+    _require_memory_point(user_id, "view")
     service = get_memory_record_service()
     record = service.get_memory_for_user(memory_id=memory_id, tenant_id=tenant_id, user_id=user_id)
     if record is None:
@@ -134,6 +154,7 @@ def list_records(
     offset: int = Query(default=0, ge=0),
 ):
     user_id, tenant_id = get_current_user_id(authorization)
+    _require_memory_point(user_id, "view")
     normalized_layer = layer.strip().lower() if layer else None
     if normalized_layer in {"tenant", "user"}:
         raise HTTPException(
@@ -176,6 +197,7 @@ def update_record(
     authorization: Optional[str] = Header(None),
 ):
     user_id, tenant_id = get_current_user_id(authorization)
+    _require_memory_point(user_id, "edit")
     update_data: Dict[str, Any] = {"updated_by": user_id}
     if payload.content is not None:
         update_data["content"] = payload.content
@@ -185,7 +207,10 @@ def update_record(
         update_data["concept_tags"] = payload.concept_tags
 
     service = get_memory_record_service()
-    ok = service.update_memory(memory_id, tenant_id, update_data)
+    try:
+        ok = service.update_memory(memory_id, tenant_id, update_data)
+    except AgentMemoryLengthError as exc:
+        raise HTTPException(status_code=HTTPStatus.UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
     if not ok:
         raise HTTPException(
             status_code=HTTPStatus.BAD_REQUEST,
@@ -203,6 +228,7 @@ def delete_record(
     authorization: Optional[str] = Header(None),
 ):
     user_id, tenant_id = get_current_user_id(authorization)
+    _require_memory_point(user_id, "delete")
     service = get_memory_record_service()
     ok = service.soft_delete_memory(memory_id, tenant_id, updated_by=user_id)
     if not ok:

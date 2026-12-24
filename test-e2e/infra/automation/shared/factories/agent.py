@@ -74,7 +74,7 @@ async def prepare_relationship_agent(identity):
     owner = 'LOCAL-RELATIONSHIP-PREP'
     async with _draft_agent(identity, name_prefix='local-parent', retain_for_batch=True,
                             owner_case_id=owner, registry_role='relationship_parent',
-                            cleanup_identity=identity.id) as (parent_id, parent):
+                            cleanup_identity=identity.id) as (parent_id, _):
         async with _draft_agent(identity, name_prefix='local-child-a', retain_for_batch=True,
                                 owner_case_id=owner, registry_role='relationship_child_a',
                                 cleanup_identity=identity.id) as (child_a_id, _):
@@ -82,10 +82,21 @@ async def prepare_relationship_agent(identity):
                                     owner_case_id=owner, registry_role='relationship_child_b',
                                     cleanup_identity=identity.id) as (child_b_id, _):
                 async with client('config', token=identity.access_token) as api:
+                    pins = []
+                    for child_id in (child_a_id, child_b_id):
+                        published = await api.post(
+                            f'/agent/{child_id}/publish',
+                            json={'version_name': 'daily-child', 'release_note': 'batch test asset'},
+                        )
+                        assert_status(published, 200)
+                        version = published.json()['version_no']
+                        if type(version) is not int or version <= 0:
+                            raise AssetDependencyError('agents', 'nested_id', detail='Child publication has no version')
+                        pins.append({'agent_id': child_id, 'version_no': version})
                     updated = await api.post('/agent/update', json={
-                        **parent,
-                        'related_agent_ids': [child_a_id, child_b_id],
-                        'prompt': 'Delegate the user request to both related agents and combine their replies.',
+                        'agent_id': parent_id,
+                        'related_agents': pins,
+                        'expected_related_agents': [],
                     })
                     assert_status(updated, 200)
                     relationship = await api.get(f'/agent/call_relationship/{parent_id}')
@@ -130,6 +141,8 @@ async def _draft_agent(
         "allow_chat_metadata": registry_role == "mcp" if allow_chat_metadata is None else allow_chat_metadata,
         "is_a2a": retain_for_batch and registry_role == "basic",
     }
+    if registry_role == "relationship_parent":
+        payload["prompt"] = "Delegate the user request to both related agents and combine their replies."
     async with client("config", token=identity.access_token) as api:
         updated = await api.post("/agent/update", json=payload)
     assert_status(updated, 200)

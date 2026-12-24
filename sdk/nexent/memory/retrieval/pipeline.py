@@ -1,3 +1,5 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 """Retrieval pipeline orchestrator for Phase 4."""
 
 from __future__ import annotations

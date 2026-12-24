@@ -1,5 +1,5 @@
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
-import { hasRole } from "@/lib/roles";
+import { isOrdinaryUser } from "@/lib/roles";
 
 import React, {
   useCallback,
@@ -310,7 +310,7 @@ const KnowledgeBaseList: React.FC<KnowledgeBaseListProps> = ({
   const { user } = useAuthorizationContext();
   const { isReady: permissionsReady, can } = usePermission();
   const tenantId = user?.tenantId || null;
-  const showPersonalCapacity = hasRole(user, "USER");
+  const showPersonalCapacity = isOrdinaryUser(user);
   const quotaMap = useMemo(() => {
     const map = new Map<string, KBQuotaStatus>();
     quotaUsage?.breakdown?.forEach((quota) => {
@@ -691,13 +691,13 @@ const KnowledgeBaseList: React.FC<KnowledgeBaseListProps> = ({
               {t("knowledgeBase.button.dataMateConfig")}
             </Button>
           )}
-          <Button
+          {permissionsReady && can("kb:create") && can("model:use") && (<Button
             type="primary"
             icon={<Plus className="size-4" aria-hidden />}
             onClick={onCreateNew}
           >
             {t("knowledgeBase.card.create")}
-          </Button>
+          </Button>)}
         </div>
       </div>
       {tagFilterChips.length > 0 && (
@@ -897,7 +897,10 @@ const KnowledgeBaseList: React.FC<KnowledgeBaseListProps> = ({
                         )}
                       </div>
 
-                      <p className="line-clamp-2 min-h-10 text-sm leading-5 text-[var(--color-text-secondary)]">
+                      <p
+                        title={description}
+                        className="line-clamp-2 min-h-10 text-sm leading-5 text-[var(--color-text-secondary)]"
+                      >
                         {description}
                       </p>
 
@@ -965,7 +968,7 @@ const KnowledgeBaseList: React.FC<KnowledgeBaseListProps> = ({
                         ) : (
                           <KnowledgeValueTags values={kb.tags ?? []} />
                         )}
-                        <Can permission="group:read">
+                        <Can permission="group:view">
                           {kb.ingroup_permission !== "PRIVATE" &&
                             groupNames.slice(0, 2).map((groupName) => (
                               <span
@@ -1025,29 +1028,31 @@ const KnowledgeBaseList: React.FC<KnowledgeBaseListProps> = ({
                     </div>
 
                     <div className="flex flex-wrap items-center gap-x-2 gap-y-1 border-t border-[var(--color-border-separator)] px-4 py-3 text-xs leading-5 text-[var(--color-text-secondary)]">
-                    {kb.statisticsState ? (
-                      <span className="whitespace-nowrap">
-                        {t(kb.statisticsState === "pending"
-                          ? "knowledgeBase.tag.statisticsPending"
-                          : "knowledgeBase.tag.statisticsUnavailable")}
-                      </span>
-                    ) : (
-                      <>
+                      {kb.statisticsState ? (
                         <span className="whitespace-nowrap">
-                          {t("knowledgeBase.tag.documents", {
-                            count: kb.documentCount || 0,
-                          })}
+                          {t(
+                            kb.statisticsState === "pending"
+                              ? "knowledgeBase.tag.statisticsPending"
+                              : "knowledgeBase.tag.statisticsUnavailable"
+                          )}
                         </span>
-                        <span aria-hidden="true" className="text-gray-300">
-                          |
-                        </span>
-                        <span className="whitespace-nowrap">
-                          {t("knowledgeBase.tag.chunks", {
-                            count: kb.chunkCount || 0,
-                          })}
-                        </span>
-                      </>
-                    )}
+                      ) : (
+                        <>
+                          <span className="whitespace-nowrap">
+                            {t("knowledgeBase.tag.documents", {
+                              count: kb.documentCount || 0,
+                            })}
+                          </span>
+                          <span aria-hidden="true" className="text-gray-300">
+                            |
+                          </span>
+                          <span className="whitespace-nowrap">
+                            {t("knowledgeBase.tag.chunks", {
+                              count: kb.chunkCount || 0,
+                            })}
+                          </span>
+                        </>
+                      )}
                       <span
                         className="ml-auto inline-flex min-w-0 items-center gap-1"
                         title={updatedDate}

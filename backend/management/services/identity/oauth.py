@@ -45,6 +45,7 @@ from contracts.access.roles import (
     roles_from_record,
 )
 from permission.authentication.session import calculate_expires_at, generate_session_jwt
+from permission.authorization.roles import is_asset_owner
 from management.utils.account_passwords import hash_password
 from infrastructure.rdb.client import get_db_session
 from management.db.identity.account import create_account
@@ -429,7 +430,7 @@ async def complete_pending_oauth_account(
         tenant_id = ASSET_OWNER_TENANT_ID
     assigned_roles = invitation_roles(invitation_info)
     user_role = primary_role(assigned_roles)
-    is_asset_owner_registration = has_any_role(user_role, {ASSET_OWNER_ROLE})
+    is_asset_owner_registration = is_asset_owner(user_role)
 
     username_fields = {"username": username} if username is not None else {}
     account, member = register_invited_account(

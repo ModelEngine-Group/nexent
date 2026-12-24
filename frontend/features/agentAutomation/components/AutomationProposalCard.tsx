@@ -1,6 +1,8 @@
+// Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 "use client";
 
-import { Button, Space } from "antd";
+import { Alert, Button, Space } from "antd";
 import { Bot, CalendarClock, Loader2, Pencil, Settings } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
@@ -66,6 +68,8 @@ interface AutomationProposalCardProps {
   onEdit?: () => void;
   onConfigureAgent?: () => void;
   confirming?: boolean;
+  draftExpired?: boolean;
+  timePassed?: boolean;
 }
 
 export default function AutomationProposalCard({
@@ -74,6 +78,8 @@ export default function AutomationProposalCard({
   onEdit,
   onConfigureAgent,
   confirming = false,
+  draftExpired = false,
+  timePassed = false,
 }: AutomationProposalCardProps) {
   const { t, i18n } = useTranslation("common");
   if (proposal.ui_state === "PREPARING") {
@@ -127,7 +133,11 @@ export default function AutomationProposalCard({
                 icon={<Pencil size={14} />}
                 onClick={onEdit}
               >
-                {t("agentAutomation.proposal.edit")}
+                {t(
+                  timePassed
+                    ? "agentAutomation.proposal.editTime"
+                    : "agentAutomation.proposal.edit"
+                )}
               </Button>
             )}
           </div>
@@ -147,7 +157,19 @@ export default function AutomationProposalCard({
               {t("agentAutomation.proposal.schedule")}: {schedule}
             </div>
           )}
-          {missing.length > 0 && (
+          {(draftExpired || timePassed) && (
+            <Alert
+              className="mt-2"
+              type="warning"
+              showIcon
+              title={t(
+                draftExpired
+                  ? "agentAutomation.errors.proposalExpired"
+                  : "agentAutomation.proposal.timePassed"
+              )}
+            />
+          )}
+          {missing.length > 0 && !draftExpired && (
             <div className="text-xs text-red-500 mt-2">
               {t("agentAutomation.proposal.capabilityHint")}
             </div>
@@ -165,11 +187,12 @@ export default function AutomationProposalCard({
                 type="primary"
                 size="small"
                 loading={confirming}
+                disabled={draftExpired || timePassed || !onConfirm}
                 onClick={onConfirm}
               >
                 {t("agentAutomation.proposal.create")}
               </Button>
-            ) : !proposal.confirmed_task_id ? (
+            ) : !proposal.confirmed_task_id && !draftExpired ? (
               <Button
                 size="small"
                 icon={<Settings size={14} />}

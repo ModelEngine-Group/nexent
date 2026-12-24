@@ -1,4 +1,5 @@
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+import type { LatencyValues } from "./latencyMonitoring";
 import type {
   MonitoringCoverage,
   MonitoringDateScope,
@@ -73,6 +74,7 @@ export interface AgentMonitoringStatus {
 }
 
 export interface AgentMonitoringRow {
+  latency_percentiles?: LatencyValues | null;
   tenant_id: string;
   agent_id: number;
   name?: string | null;

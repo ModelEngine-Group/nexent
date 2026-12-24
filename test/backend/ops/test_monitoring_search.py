@@ -19,6 +19,53 @@ def missing():
     return NotFoundError("missing", meta=MagicMock(status=404), body={})
 
 
+@pytest.mark.parametrize(("missing_ok", "error_type", "allowed_empty"), [
+    (True, "index_not_found_exception", True),
+    (False, "index_not_found_exception", False),
+    (True, "resource_not_found_exception", False),
+])
+def test_snapshot_can_tolerate_missing_fact_indices_only(mocker, missing_ok, error_type, allowed_empty):
+    client = mocker.Mock()
+    error = NotFoundError("missing", meta=mocker.Mock(status=404), body={"error": {"type": error_type}})
+    client.open_point_in_time.side_effect = error
+    if allowed_empty:
+        with search.snapshot(client, "monitoring-facts-*", missing_ok=missing_ok) as point:
+            assert point is None
+    else:
+        with pytest.raises(NotFoundError) as raised:
+            with search.snapshot(client, "monitoring-facts-*", missing_ok=missing_ok):
+                pytest.fail("Unexpected empty snapshot")
+        assert raised.value is error
+    client.close_point_in_time.assert_not_called()
+    assert client.open_point_in_time.call_args.kwargs.get("ignore_unavailable", False) is missing_ok
+
+
+def test_snapshot_closes_a_pit_with_failed_shards(mocker):
+    client = mocker.Mock()
+    client.open_point_in_time.return_value = {"id": "partial", "_shards": {"failed": 1}}
+    with pytest.raises(RuntimeError, match="Incomplete monitoring point in time"):
+        with search.snapshot(client, "monitoring-facts-*", missing_ok=True):
+            pytest.fail("A partial snapshot cannot be used for percentiles")
+    client.close_point_in_time.assert_called_once_with(id="partial")
+
+
+@pytest.mark.parametrize("failed_shards", [0, 1])
+def test_point_aggregation_disallows_partial_results_and_tracks_rotated_id(mocker, failed_shards):
+    client = mocker.Mock()
+    values = {"samples": {"buckets": []}}
+    client.search.return_value = {"pit_id": "rotated", "timed_out": False, "_shards": {"failed": failed_shards},
+                                  "aggregations": values}
+    point = search.PointInTime(client, "initial")
+    if failed_shards:
+        with pytest.raises(RuntimeError, match="Incomplete monitoring aggregation"):
+            point.aggregate({}, {"samples": {}}, "250ms")
+    else:
+        assert point.aggregate({}, {"samples": {}}, "250ms") == values
+    assert point.id == "rotated"
+    assert client.search.call_args.kwargs["allow_partial_search_results"] is False
+    assert client.search.call_args.kwargs["timeout"] == "250ms"
+
+
 @pytest.mark.parametrize("existing", [False, True])
 def test_templates_extend_both_existing_indices_and_future_partitions(existing):
     es = MagicMock()

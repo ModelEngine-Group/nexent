@@ -153,6 +153,44 @@ def release_agent_evaluation_claim(agent_evaluation_id: int, tenant_id: str, use
         ).update({"status": EvalRunStatus.PENDING}, synchronize_session=False)
 
 
+def touch_agent_evaluation(agent_evaluation_id: int, tenant_id: str) -> bool:
+    """Refresh ``update_time`` while a case is executing.
+
+    The stale-run reaper treats a RUNNING evaluation whose ``update_time`` has
+    not moved for ``timeout_minutes`` as interrupted.  A long-running case
+    never writes run-level progress, so the worker heartbeats this timestamp
+    to keep genuinely active runs out of the reaper's reach.  Returns
+    ``False`` once the run is deleted or no longer RUNNING.
+    """
+    with get_db_session() as session:
+        updated = (
+            session.query(AgentEvaluation)
+            .filter(
+                AgentEvaluation.agent_evaluation_id == agent_evaluation_id,
+                AgentEvaluation.tenant_id == tenant_id,
+                AgentEvaluation.status == EvalRunStatus.RUNNING,
+                AgentEvaluation.delete_flag == "N",
+            )
+            .update({"update_time": func.now()}, synchronize_session=False)
+        )
+        return updated == 1
+
+
+def agent_evaluation_exists(agent_evaluation_id: int, tenant_id: str) -> bool:
+    """Return whether the run row still exists (not hard-deleted)."""
+    with get_db_session() as session:
+        row = (
+            session.query(AgentEvaluation.agent_evaluation_id)
+            .filter(
+                AgentEvaluation.agent_evaluation_id == agent_evaluation_id,
+                AgentEvaluation.tenant_id == tenant_id,
+                AgentEvaluation.delete_flag == "N",
+            )
+            .first()
+        )
+        return row is not None
+
+
 def update_agent_evaluation_analysis_report(
     agent_evaluation_id: int,
     tenant_id: str,

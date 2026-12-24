@@ -34,6 +34,7 @@ from contracts.constants.constants import (
     MODEL_DELETE_PERMISSION,
     MODEL_READ_PERMISSION,
     MODEL_UPDATE_PERMISSION,
+    MODEL_USE_PERMISSION,
 )
 from contracts.constants.environment import CAPACITY_SUGGESTION_ENABLED
 from contracts.errors.exceptions import (
@@ -69,6 +70,7 @@ from contracts.model.requests import (
 from nexent.core.model_service.profiles.configuration_inputs import ModelOutletPatchRequest
 from contracts.model.requests import CapacitySuggestionRequestFields as CapacitySuggestionFields
 from contracts.access.roles import has_any_role
+from permission.authorization.rbac import has_permission
 from permission.authentication.session import authenticate, get_current_user_id
 from management.utils.managed_read import managed_read
 from management.utils.model_credentials import sanitize_model_credentials as _sanitize_model_credentials
@@ -141,6 +143,19 @@ def _log_safe(value: Any) -> str:
     return _LOG_UNSAFE_CHARS.sub("", str(value))
 
 
+def _require_admin_manage_scope(current_user: CurrentUser, target_tenant_id: str) -> None:
+    """Migration review stays ADMIN/SU-only even when a custom role holds edit."""
+    if not has_any_role(current_user.effective_roles, _MANAGE_ALLOWED_ROLES):
+        raise HTTPException(
+            status_code=HTTPStatus.FORBIDDEN,
+            detail="This operation requires SU or tenant ADMIN role",
+        )
+    resolve_tenant_scope(
+        current_user, target_tenant_id,
+        denied_detail="Tenant admins may only manage models of their own tenant",
+    )
+
+
 def _require_manage_scope(current_user: CurrentUser, target_tenant_id: str) -> None:
     """Authorize a /manage/* call against the tenant it targets.
 
@@ -151,10 +166,14 @@ def _require_manage_scope(current_user: CurrentUser, target_tenant_id: str) -> N
     other role, or an ADMIN naming a foreign tenant, is rejected.
     """
     role = current_user.effective_roles
-    if not has_any_role(role, _MANAGE_ALLOWED_ROLES):
+    can_manage_models = any(
+        has_permission(role, point)
+        for point in ("model:view", "model:create", "model:edit", "model:delete")
+    )
+    if not can_manage_models:
         raise HTTPException(
             status_code=HTTPStatus.FORBIDDEN,
-            detail="This operation requires SU or tenant ADMIN role",
+            detail="This operation requires a role that can access models",
         )
     resolve_tenant_scope(
         current_user, target_tenant_id, denied_detail="Tenant admins may only manage models of their own tenant",
@@ -662,7 +681,9 @@ async def delete_model(
 
 @router.get("/list")
 async def get_model_list(
-    current_user: CurrentUser = Depends(require(MODEL_READ_PERMISSION)),
+    current_user: CurrentUser = Depends(
+        require(MODEL_READ_PERMISSION, alternative=MODEL_USE_PERMISSION)
+    ),
 ):
     """Get detailed information for all models for the current tenant.
 
@@ -691,7 +712,9 @@ async def get_model_list(
 
 @router.get("/llm_list")
 async def get_llm_model_list(
-    current_user: CurrentUser = Depends(require(MODEL_READ_PERMISSION)),
+    current_user: CurrentUser = Depends(
+        require(MODEL_READ_PERMISSION, alternative=MODEL_USE_PERMISSION)
+    ),
 ):
     """Get list of LLM models for the current tenant."""
     try:
@@ -1592,7 +1615,7 @@ async def confirm_model_outlet_migration_endpoint(
 ):
     """Allow tenant administrators to confirm the displayed outlet revision."""
 
-    _require_manage_scope(current_user, current_user.tenant_id)
+    _require_admin_manage_scope(current_user, current_user.tenant_id)
     try:
         result = await run_blocking("model-migration-review", confirm_outlet_migration,
             model_id, request, current_user.user_id, current_user.tenant_id)

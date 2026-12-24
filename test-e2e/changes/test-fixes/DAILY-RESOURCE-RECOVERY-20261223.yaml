@@ -1,0 +1,62 @@
+schema_version: '1.0'
+change:
+  change_id: DAILY-RESOURCE-RECOVERY-20261223
+  change_type: test-fix
+  title: Repair Daily fixture isolation, scheduled tasks and asynchronous cleanup
+  description: >-
+    Scope missing-ID queries to the application schema, release owned scheduler
+    schemas on setup failures and verify deferred knowledge deletion receipts.
+    Migrate obsolete task cases to Management ingestion and durable deletion
+    fencing. Align isolated auth sessions, browser assertions, image selection
+    and parser fixtures with their current entry points. Preserve assertions on
+    shared resources, concurrent admission and user confirmation.
+  affected_features:
+    existing: [AGENT-COLLABORATOR-VERSIONS, AUTH-MULTI-ROLE, AUTH-USER-ADMIN, DPR-CLEANSE, DPR-KNOWLEDGE, DPR-WEB-IMAGE, F-072, F-096, F-101, F-131, F-146, F-168, F-185, F-186, JIUWEN-MODEL-BRIDGE, JIUWEN-OUTPUT, RUNTIME-REPLICAS, SI-STORAGE, SYSTEM-CONFIGURATION, V5-PW-MARKET-AGENT-01, V5-REL-AUTO-53457E34A331A3FF, V5-SEC-04, WB-CONTROLS]
+    added: []
+    modified: []
+    retired: []
+  affected_cases:
+    existing: []
+    added: []
+    modified:
+      - AGENT-CALLABLE-D3-001
+      - AGENT-COLLABORATOR-VERSIONS-D4-001
+      - API-AUTO-0A1F1A158A053D79
+      - API-AUTO-2B3A078E3CD1B151
+      - API-AUTO-551F4FB10B22BB13
+      - API-AUTO-95BBFF3CC39D73F0
+      - API-AUTO-E6315598A0EBDD6B
+      - API-AUTO-EA69132B4642BB43
+      - AUTH-MULTI-ROLE-D2-001
+      - AUTH-MULTI-ROLE-D5-002
+      - AUTH-USER-ADMIN-D2-002
+      - DPR-CHUNK-D3-001
+      - DPR-CLEANSE-D3-001
+      - DPR-CLEANSE-ROOT-D3-001
+      - DPR-IMAGE-PROXY-D3-001
+      - DPR-INGESTION-JOURNAL-D3-001
+      - DPR-KB-D3-001
+      - DPR-KB-HTTP-D3-001
+      - DPR-KB-IMAGES-D3-001
+      - DPR-KB-MULTIMODAL-D3-001
+      - DPR-KB-WORKER-D3-001
+      - DPR-PARSER-D3-001
+      - DPR-TEXT-CLEANSE-D3-001
+      - JIUWEN-SKILL-CREATOR-D4-001
+      - JIUWEN-WORKBENCH-HITL-D4-001
+      - NB-CHAT-FINAL-ANSWER-D2-001
+      - PW-MARKET-AGENT-01
+      - REL-AUTO-53457E34A331A3FF
+      - SEC-MODEL-HEADERS-D2-001
+      - SI-OBJECT-D3-001
+      - SI-OBJECT-LIST-D3-001
+      - SKILL-OFFICIAL-INSTALL-D2-001
+      - SYS-CONFIG-MANAGEMENT-D2-001
+      - UT-BE-AUTO-A5E5C8329C318684
+      - UT-SDK-004
+      - UT-SDK-005
+      - UT-SDK-AUTO-6951D0D43C14D4A4
+      - RUNTIME-CAPACITY-D3-001
+      - WB-SKILL-CREDENTIALS-D3-001
+      - WB-SKILL-SUMMARY-D2-001
+    retired: []

@@ -3,6 +3,7 @@
 import { expect, it, vi } from "vitest";
 import { ReadableStream } from "node:stream/web";
 import i18next from "i18next";
+import type { ApiConversationDetail } from "@/types/conversation";
 import type { ChatModelRunOptions } from "@assistant-ui/react";
 import { remoteChatModelAdapter } from "@/app/newchat/adapter/remote-chat-model-adapter";
 import { RemoteConversationHistoryAdapter } from "@/app/newchat/adapter/conversation-thread-list-adapter";
@@ -533,4 +534,59 @@ it("keeps concurrent conversation timing counters independent", async () => {
   const [first, second] = await Promise.all([a, b]);
   expect(first.metadata.timing.totalStreamTime).toBe(5000);
   expect(second.metadata.timing.totalStreamTime).toBe(7000);
+});
+
+it("keeps sandbox receipts on the same call across live, resumed and stored conversations", async () => {
+  const tool = {
+    type: "tool",
+    tool_name: "run_sandbox_command",
+    content: "{}",
+    invocation_id: "root",
+  };
+  const receipt = {
+    phase: "unconfirmed",
+    status: "unknown",
+    instance: "abcdef123456",
+    level: "kubernetes",
+    scope: "system",
+    mutation: "unknown",
+    elapsed_ms: 8,
+    exit_code: null,
+  };
+  const events = [
+    { ...tool, tool_call_id: "a" },
+    { ...tool, tool_call_id: "b" },
+    {
+      type: "sandbox_execution",
+      tool_call_id: "a",
+      invocation_id: "root",
+      content: JSON.stringify(receipt),
+    },
+    {
+      type: "execution_logs",
+      tool_call_id: "b",
+      content: JSON.stringify(receipt),
+    },
+  ];
+  const adapter = new RemoteConversationHistoryAdapter(
+    () => "12",
+    async () => ({ remoteId: "12" }),
+    async () =>
+      ({
+        conversation_id: 12,
+        message: [{ role: "assistant", message_id: 2, message: events }],
+      }) as unknown as ApiConversationDetail
+  );
+  const history = (await adapter.load()).messages.at(-1)?.message;
+  const stream = [...events, { status: "completed" }];
+  for (const result of [
+    history,
+    await run(stream),
+    await run(stream, options("12", { resume: true })),
+  ]) {
+    const calls = result?.content?.filter((part) => part.type === "tool-call");
+    expect(calls).toHaveLength(2);
+    expect(calls?.[0]).toMatchObject({ sandboxExecution: receipt });
+    expect(calls?.[1]).not.toHaveProperty("sandboxExecution");
+  }
 });

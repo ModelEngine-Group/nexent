@@ -13,6 +13,7 @@ import type { TagDefinition, TagLibrary } from "@/types/tagManagement";
 
 const auth = vi.hoisted(() => ({
   user: { tenantId: "tenant-a", role: "ADMIN" },
+  hasPermission: () => ["ADMIN", "SU", "ASSET_OWNER"].includes(auth.user.role),
 }));
 vi.mock("@/components/providers/AuthorizationProvider", () => ({
   useAuthorizationContext: () => auth,
