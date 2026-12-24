@@ -7,6 +7,7 @@ import { useTranslation } from "react-i18next";
 import { Alert, App, Button, Drawer, Tooltip, Upload } from "antd";
 import { InboxOutlined, QuestionCircleOutlined } from "@ant-design/icons";
 
+import AidpOverflowText from "@/ext_components/aidp/shared/components/AidpOverflowText";
 import { getAidpErrorMessage } from "@/ext_components/aidp/shared/utils/aidpErrorUtils";
 import {
   parseOntologyJson,
@@ -29,7 +30,7 @@ interface AidpOntologyImportDrawerProps {
   domainId: string;
   domainName: string;
   onClose: () => void;
-  onImported: () => void;
+  onImported: (taskId?: string | null) => void;
 }
 
 const INITIAL_ERRORS = 10;
@@ -149,7 +150,7 @@ const AidpOntologyImportDrawer: React.FC<AidpOntologyImportDrawerProps> = ({
           8
         );
         reset();
-        onImported();
+        onImported(response.task_id);
         onClose();
         return;
       }
@@ -290,7 +291,9 @@ const AidpOntologyImportDrawer: React.FC<AidpOntologyImportDrawerProps> = ({
         {preview && !result && (
           <div className={styles.preview}>
             <div className={styles.previewHeader}>
-              <span className={styles.fileName}>{fileName}</span>
+              <span className={styles.fileName}>
+                <AidpOverflowText>{fileName}</AidpOverflowText>
+              </span>
               <Button
                 type="link"
                 size="small"

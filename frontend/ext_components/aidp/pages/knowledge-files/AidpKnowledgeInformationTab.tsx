@@ -9,6 +9,10 @@ import { useConfirmModal } from "@/ext_components/aidp/shared/hooks/useConfirmMo
 import { useQuery } from "@tanstack/react-query";
 
 import { App, Form, Modal, Select, Skeleton, Switch, Tooltip } from "antd";
+import {
+  topKRule,
+  validTopK,
+} from "@/ext_components/aidp/shared/utils/aidpKnowledgeValidation";
 import { QuestionCircleOutlined } from "@ant-design/icons";
 
 import type {
@@ -174,6 +178,7 @@ const AidpKnowledgeInformationTab: React.FC<
   const vlmModelOptions = useMemo(() => {
     return aidpModelOptions(vlmModelsData?.models);
   }, [vlmModelsData]);
+  const settingValue = Form.useWatch("value", settingForm);
   const captionEditEnabled = Form.useWatch("caption_enable", vlmForm);
   const summaryEditEnabled = Form.useWatch("summary_enable", summaryForm);
 
@@ -590,6 +595,9 @@ const AidpKnowledgeInformationTab: React.FC<
         onCancel={() => setSettingModal(null)}
         onOk={() => void saveSetting()}
         confirmLoading={savingSetting}
+        okButtonProps={{
+          disabled: settingModal === "topk" && !validTopK(settingValue),
+        }}
         width={640}
         destroyOnHidden
       >
@@ -808,12 +816,16 @@ const AidpKnowledgeInformationTab: React.FC<
                   ? "aidpKnowledge.detailChunkMode"
                   : "aidpKnowledge.detailVectorTopK"
               )}
-              rules={[{ required: true }]}
+              required
+              rules={
+                settingModal === "topk" ? [topKRule(t)] : [{ required: true }]
+              }
             >
               {settingModal === "chunk_mode" ? (
                 <AidpChunkModeChoices />
               ) : (
                 <AidpSliderNumberField
+                  validateInteger
                   min={1}
                   max={100}
                   step={1}

@@ -38,15 +38,15 @@ import {
 } from "@ant-design/icons";
 import { Trash2 } from "lucide-react";
 
+import AidpOverflowText, {
+  aidpTextTooltipProps,
+} from "@/ext_components/aidp/shared/components/AidpOverflowText";
 import type { AidpKnowledgeBaseItem } from "@/ext_components/aidp/shared/types/knowledge";
 import {
   AIDP_UNKNOWN_VALUE,
   formatAidpCreator,
 } from "@/ext_components/aidp/shared/utils/aidpKnowledgeDisplay";
-import {
-  formatAidpDate,
-  formatAidpDateTime,
-} from "@/ext_components/aidp/shared/utils/aidpTime";
+import { formatAidpDateTime } from "@/ext_components/aidp/shared/utils/aidpTime";
 import { useAidpGroupOptions } from "@/ext_components/aidp/shared/hooks/useAidpGroupOptions";
 import { usePermission } from "@/hooks/permission/usePermission";
 import { getAidpErrorMessage } from "@/ext_components/aidp/shared/utils/aidpErrorUtils";
@@ -67,11 +67,6 @@ import {
   AIDP_KB_PAGE_SIZE_OPTIONS,
   COLUMN_LABEL_KEYS,
 } from "./constants";
-
-/** Keep the compact card date in the UCD year-month-day format. */
-function formatCardDate(value: unknown): string {
-  return formatAidpDate(value as string | number | null | undefined);
-}
 
 interface AidpKnowledgeListProps {
   kbs: AidpKnowledgeBaseItem[];
@@ -209,7 +204,10 @@ const AidpKnowledgeList: React.FC<AidpKnowledgeListProps> = ({
           <Tag className="mr-0">{scope.groupPermission}</Tag>
         )}
         {scope.groupNames.length > 0 && (
-          <Tooltip title={scope.groupNames.join("、")}>
+          <Tooltip
+            {...aidpTextTooltipProps}
+            title={scope.groupNames.join("、")}
+          >
             <Tag className={`${styles.tableGroup} mr-0`}>
               {t("aidpKnowledge.scopeGroupCount", {
                 count: scope.groupNames.length,
@@ -300,18 +298,17 @@ const AidpKnowledgeList: React.FC<AidpKnowledgeListProps> = ({
               <span className={styles.cardIcon} aria-hidden="true">
                 <DatabaseOutlined />
               </span>
-              <h3 className={styles.cardTitle} title={kb.kds_name}>
-                {kb.kds_name}
+              <h3 className={styles.cardTitle}>
+                <AidpOverflowText>{kb.kds_name}</AidpOverflowText>
               </h3>
               {renderMoreMenu(kb)}
             </div>
 
-            <p
-              className={styles.cardDescription}
-              title={kb.description || undefined}
-            >
-              {kb.description?.trim() || t("aidpKnowledge.noDescription")}
-            </p>
+            <Tooltip {...aidpTextTooltipProps} title={kb.description}>
+              <p className={styles.cardDescription}>
+                {kb.description?.trim() || t("aidpKnowledge.noDescription")}
+              </p>
+            </Tooltip>
           </div>
 
           <div className={styles.cardMetadata}>
@@ -321,7 +318,8 @@ const AidpKnowledgeList: React.FC<AidpKnowledgeListProps> = ({
             >
               <ClockCircleOutlined aria-hidden="true" />
               <span className={styles.metadataValue}>
-                {t("aidpKnowledge.cardCreated")} {formatCardDate(kb.created_at)}
+                {t("aidpKnowledge.cardCreated")}{" "}
+                {formatAidpDateTime(kb.created_at)}
               </span>
             </span>
             <span
@@ -344,7 +342,7 @@ const AidpKnowledgeList: React.FC<AidpKnowledgeListProps> = ({
 
   const renderTable = () => {
     const renderText = (value: string | number) => (
-      <Tooltip title={value}>
+      <Tooltip {...aidpTextTooltipProps} title={value}>
         <span className={styles.tableCellText}>{value}</span>
       </Tooltip>
     );
@@ -384,7 +382,7 @@ const AidpKnowledgeList: React.FC<AidpKnowledgeListProps> = ({
         key: "name",
         fixed: "left",
         render: (_value, kb) => (
-          <Tooltip title={kb.kds_name}>
+          <Tooltip {...aidpTextTooltipProps} title={kb.kds_name}>
             <button
               type="button"
               className={`${styles.tableName} max-w-full truncate text-left`}
@@ -405,7 +403,7 @@ const AidpKnowledgeList: React.FC<AidpKnowledgeListProps> = ({
           columnWidths.type >= 260 ? (
             renderScope(kb)
           ) : (
-            <Tooltip title={scopeText(kb)}>
+            <Tooltip {...aidpTextTooltipProps} title={scopeText(kb)}>
               <span className={styles.tableCellText}>{scopeText(kb)}</span>
             </Tooltip>
           ),
@@ -414,7 +412,6 @@ const AidpKnowledgeList: React.FC<AidpKnowledgeListProps> = ({
         title: t("aidpKnowledge.columnDescription"),
         dataIndex: "description",
         key: "description",
-        ellipsis: true,
         render: (value: string | undefined) =>
           renderText(value?.trim() || AIDP_UNKNOWN_VALUE),
       }),

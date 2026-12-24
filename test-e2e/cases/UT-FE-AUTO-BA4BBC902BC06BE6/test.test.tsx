@@ -33,13 +33,16 @@ const permissionPath = "/api/aidp-mgmt/aidp-permissions/kb-a";
 const submit = () =>
   fireEvent.click(document.querySelector("footer button.ant-btn-primary")!);
 async function createReady() {
-  const view = mount(<AidpCreateKbPage />);
+  mount(<AidpCreateKbPage />);
+  await fillReady();
+}
+async function fillReady() {
+  fillBasic();
   await waitFor(() =>
     expect(
       screen.getByRole("button", { name: t("aidpKnowledge.createSubmit") }),
     ).toBeEnabled(),
   );
-  return view;
 }
 const enableGraph = () =>
   fireEvent.click(document.getElementById("is_exist_graph")!);
@@ -98,22 +101,15 @@ async function choose(combobox: HTMLElement, option: string) {
 }
 async function openGrantDialog() {
   fireEvent.click(screen.getByRole("button", { name: t("resourceGrant.edit") }));
-  return screen.findByRole("tree");
+  return (await screen.findByRole("checkbox", { name: "Group A" }))
+    .closest<HTMLElement>('[role="dialog"]')!;
 }
-function check(tree: HTMLElement, name: string) {
-  fireEvent.click(
-    within(tree)
-      .getByText(name)
-      .closest(".ant-tree-treenode")!
-      .querySelector(".ant-tree-checkbox")!,
-  );
+function check(dialog: HTMLElement, name: string) {
+  fireEvent.click(within(dialog).getByRole("checkbox", { name }));
 }
-// The grant dialog may sit inside another modal, so only its own footer is used.
-function confirmGrantDialog(tree: HTMLElement) {
+function confirmGrantDialog(dialog: HTMLElement) {
   fireEvent.click(
-    within(tree.closest('[role="dialog"]') as HTMLElement).getByRole("button", {
-      name: t("common.confirm"),
-    }),
+    within(dialog).getByRole("button", { name: t("common.confirm") }),
   );
 }
 const updateModal = (
@@ -136,9 +132,15 @@ describe("UT-FE-AUTO-BA4BBC902BC06BE6", () => {
     const original = server.handler;
     server.handler = (request) =>
       request.method === "POST" ? pending.promise : original(request);
-    await createReady();
+    mount(<AidpCreateKbPage />);
+    const create = screen.getByRole("button", {
+      name: t("aidpKnowledge.createSubmit"),
+    });
+    expect(create).toBeDisabled();
+    fillBasic("Invalid%");
+    await screen.findByText(t("aidpKnowledge.kbNameInvalid"));
+    expect(create).toBeDisabled();
     submit();
-    await screen.findByText(t("aidpKnowledge.createKbNameRequired"));
     expect(matching(base, "POST")).toHaveLength(0);
     // The common grant field replaces the former group-permission form items.
     expect(await screen.findByText(t("resourceGrant.empty"))).toBeInTheDocument();
@@ -147,7 +149,7 @@ describe("UT-FE-AUTO-BA4BBC902BC06BE6", () => {
     ).toBeEnabled();
     expect(document.getElementById("ingroup_permission")).toBeNull();
     expect(document.getElementById("group_ids")).toBeNull();
-    fillBasic();
+    await fillReady();
     enableGraph();
     await waitFor(() =>
       expect(document.getElementById("graph_prompt_text")).toHaveValue(
@@ -164,7 +166,10 @@ describe("UT-FE-AUTO-BA4BBC902BC06BE6", () => {
     });
     fireEvent.change(topk, { target: { value: "1.5" } });
     fireEvent.blur(topk);
-    expect(topk).toHaveValue("2");
+    await screen.findByText(t("aidpKnowledge.validation.topK"));
+    expect(create).toBeDisabled();
+    fireEvent.change(topk, { target: { value: "2" } });
+    await waitFor(() => expect(create).toBeEnabled());
     submit();
     submit();
     await waitFor(() => expect(matching(base, "POST")).toHaveLength(1));
@@ -211,13 +216,12 @@ describe("UT-FE-AUTO-BA4BBC902BC06BE6", () => {
           ? reply(kb)
           : original(request);
       await createReady();
-      fillBasic();
-      const tree = await openGrantDialog();
+      const dialog = await openGrantDialog();
       // The groups of the caller's tenant are offered when the dialog opens.
       expect(matching(groupTreePath, "POST")[0].body).toEqual({
         tenant_id: "tenant-a",
       });
-      check(tree, "Group A");
+      check(dialog, "Group A");
       if (action === "edit")
         await choose(
           screen.getByRole("combobox", {
@@ -225,14 +229,14 @@ describe("UT-FE-AUTO-BA4BBC902BC06BE6", () => {
           }),
           t("resourceGrant.actions.edit"),
         );
-      confirmGrantDialog(tree);
+      confirmGrantDialog(dialog);
       // The confirmed grant is summarised at once; nothing is stored yet.
       expect(
         await screen.findByText(
           summary(1, "Group A", action === "edit" ? 1 : 0, action === "edit" ? 0 : 1),
         ),
       ).toBeInTheDocument();
-      expect(screen.queryByRole("tree")).toBeNull();
+      expect(screen.queryByRole("checkbox", { name: "Group A" })).toBeNull();
       expect(matching(base, "POST")).toHaveLength(0);
       submit();
       await waitFor(() => expect(matching(base, "POST")).toHaveLength(1));
@@ -250,7 +254,6 @@ describe("UT-FE-AUTO-BA4BBC902BC06BE6", () => {
     server.handler = (request) =>
       request.method === "POST" ? reply(kb) : original(request);
     await createReady();
-    fillBasic();
     enableGraph();
     expandSection("graph");
     await waitFor(() =>
@@ -333,7 +336,6 @@ describe("UT-FE-AUTO-BA4BBC902BC06BE6", () => {
           })
         : original(request);
     await createReady();
-    fillBasic();
     expandSection("vector");
     await enableVlm();
     submit();
@@ -355,7 +357,6 @@ describe("UT-FE-AUTO-BA4BBC902BC06BE6", () => {
           )
         : original(request);
     await createReady();
-    fillBasic();
     submit();
     await screen.findByText("upstream configuration error");
     expect(identity.push).not.toHaveBeenCalled();
@@ -376,7 +377,6 @@ describe("UT-FE-AUTO-BA4BBC902BC06BE6", () => {
       if (endpoint === "models") mount(<AidpCreateKbPage />);
       else {
         await createReady();
-        fillBasic();
         enableGraph();
       }
       await screen.findByText(t("errorCode.130503"));
@@ -390,6 +390,9 @@ describe("UT-FE-AUTO-BA4BBC902BC06BE6", () => {
   it("update sends nothing when nothing changed and saves a metadata edit alone", async () => {
     const results: (typeof kb)[] = [];
     const view = mount(updateModal("metadata", kb, results));
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: t("common.confirm") })).toBeEnabled(),
+    );
     fireEvent.click(screen.getByRole("button", { name: t("common.confirm") }));
     await waitFor(() => expect(results).toHaveLength(1));
     expect(matching(permissionPath, "PATCH")).toHaveLength(0);
@@ -403,9 +406,13 @@ describe("UT-FE-AUTO-BA4BBC902BC06BE6", () => {
         : original(request);
     mount(updateModal("metadata", kb, results));
     await screen.findByText(t("resourceGrant.empty"));
-    fireEvent.change(
-      screen.getByPlaceholderText(t("aidpKnowledge.kbNamePlaceholder")),
-      { target: { value: "ChangedName" } },
+    const nameInput = screen.getByPlaceholderText(
+      t("aidpKnowledge.kbNamePlaceholder"),
+    );
+    await waitFor(() => expect(nameInput).toHaveValue(kb.kds_name));
+    fireEvent.change(nameInput, { target: { value: "ChangedName" } });
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: t("common.confirm") })).toBeEnabled(),
     );
     fireEvent.click(screen.getByRole("button", { name: t("common.confirm") }));
     await waitFor(() => expect(results).toHaveLength(2));
@@ -441,15 +448,15 @@ describe("UT-FE-AUTO-BA4BBC902BC06BE6", () => {
       screen.getByPlaceholderText(t("aidpKnowledge.kbNamePlaceholder")),
       { target: { value: "ChangedName" } },
     );
-    const tree = await openGrantDialog();
-    check(tree, "Group A");
+    const dialog = await openGrantDialog();
+    check(dialog, "Group A");
     await choose(
       screen.getByRole("combobox", {
         name: t("resourceGrant.permissionFor", { name: "Group A" }),
       }),
       t("resourceGrant.actions.edit"),
     );
-    confirmGrantDialog(tree);
+    confirmGrantDialog(dialog);
     expect(
       await screen.findByText(summary(1, "Group A", 1, 0)),
     ).toBeInTheDocument();
@@ -525,10 +532,10 @@ describe("UT-FE-AUTO-BA4BBC902BC06BE6", () => {
     expect(
       await screen.findByText(summary(1, "Group A", 0, 1)),
     ).toBeInTheDocument();
-    const tree = await openGrantDialog();
-    expect(within(tree).getAllByText("Group A")).toHaveLength(1);
-    fireEvent.click(screen.getByRole("button", { name: t("resourceGrant.remove") }));
-    confirmGrantDialog(tree);
+    const dialog = await openGrantDialog();
+    expect(within(dialog).getAllByText("Group A")).toHaveLength(1);
+    check(dialog, "Group A");
+    confirmGrantDialog(dialog);
     expect(
       await screen.findByText(t("resourceGrant.empty")),
     ).toBeInTheDocument();
@@ -569,13 +576,9 @@ describe("UT-FE-AUTO-BA4BBC902BC06BE6", () => {
       screen.getByRole("button", { name: t("common.confirm") }),
     ).toBeDisabled();
     fireEvent.click(screen.getByRole("button", { name: t("resourceGrant.view") }));
-    const tree = await screen.findByRole("tree");
-    expect(
-      within(tree)
-        .getByText("Group A")
-        .closest(".ant-tree-treenode")!
-        .querySelector(".ant-tree-checkbox"),
-    ).toHaveClass("ant-tree-checkbox-disabled");
+    const group = await screen.findByRole("checkbox", { name: "Group A" });
+    expect(group).toBeChecked();
+    expect(group).toBeDisabled();
     expect(
       screen.getByText(t("resourceGrant.actions.view")),
     ).toBeInTheDocument();
@@ -584,12 +587,12 @@ describe("UT-FE-AUTO-BA4BBC902BC06BE6", () => {
     ).toBeNull();
     expect(screen.queryByRole("combobox")).toBeNull();
     fireEvent.click(
-      within(tree.closest('[role="dialog"]') as HTMLElement).getByRole(
+      within(group.closest<HTMLElement>('[role="dialog"]')!).getByRole(
         "button",
         { name: t("common.close") },
       ),
     );
-    await waitFor(() => expect(screen.queryByRole("tree")).toBeNull());
+    await waitFor(() => expect(screen.queryByRole("checkbox", { name: "Group A" })).toBeNull());
     expect(matching(permissionPath, "PATCH")).toHaveLength(0);
     expect(matching(detailPath, "PUT")).toHaveLength(0);
     expect(results).toHaveLength(0);
@@ -736,7 +739,7 @@ describe("UT-FE-AUTO-BA4BBC902BC06BE6", () => {
     importFiles();
     const files = Array.from(
       { length: 51 },
-      (_, index) => new File(["x".repeat(1024)], `file-${index}.txt`),
+      (_, index) => new File(["x".repeat(index === 50 ? 51200 : 1024)], `file-${index}.txt`),
     );
     await chooseFiles(files);
     const clock = vi.spyOn(performance, "now").mockReturnValue(1000);
@@ -750,16 +753,40 @@ describe("UT-FE-AUTO-BA4BBC902BC06BE6", () => {
       const first = UploadTransport.sent[0];
       expect(first.body.getAll("files")).toHaveLength(50);
 
-      // One fiftieth of the multipart body takes four seconds. There are
-      // 50 KiB left including the next request, or 200 seconds at this rate.
-      clock.mockReturnValue(5000);
+      // At 1 KiB per 3 seconds, 99 KiB remain to send and 100 KiB to forward.
+      clock.mockReturnValue(3000);
+      await act(async () => first.progress(800, 60000));
+      expect(
+        screen.getByText(headline(0, t("uploadCenter.etaCalculating"))),
+      ).toBeInTheDocument();
+      clock.mockReturnValue(4000);
       await act(async () => first.progress(1200, 60000));
       expect(
-        screen.getByText(headline(0, t("uploadCenter.etaMinutes", { minutes: 4 }))),
+        screen.getByText(headline(0, t("uploadCenter.etaMinutes", { minutes: 10 }))),
       ).toBeInTheDocument();
+      clock.mockReturnValue(151000);
       await act(async () => first.upload.onload?.());
+      expect(screen.getByText("25%")).toBeInTheDocument();
+      expect(screen.getAllByText(t("uploadCenter.processing"))).toHaveLength(50);
       expect(
-        screen.getByText(headline(0, t("uploadCenter.processing"))),
+        screen.getByText(headline(0, t("uploadCenter.etaMinutes", { minutes: 8 }))),
+      ).toBeInTheDocument();
+
+      // The server leg advances without a browser progress event.
+      clock.mockReturnValue(211000);
+      await screen.findByText(
+        headline(0, t("uploadCenter.etaMinutes", { minutes: 7 })),
+        {},
+        { timeout: 2500 },
+      );
+      expect(screen.getByText("35%")).toBeInTheDocument();
+
+      // The first 50 KiB has waited 240 s instead of 150 s. The queue
+      // includes a 15 s extension, 150 s to send and 240 s to forward.
+      clock.mockReturnValue(391000);
+      await screen.findByText("50%", {}, { timeout: 2500 });
+      expect(
+        screen.getByText(headline(0, t("uploadCenter.etaMinutes", { minutes: 7 }))),
       ).toBeInTheDocument();
 
       const abort = vi.spyOn(first, "abort");
@@ -773,7 +800,7 @@ describe("UT-FE-AUTO-BA4BBC902BC06BE6", () => {
       fireEvent.click(screen.getByRole("button", { name: /重试上传失败/ }));
       expect(UploadTransport.sent).toHaveLength(1);
 
-      clock.mockReturnValue(125000);
+      // The second batch has the same byte size as the first.
       await act(async () =>
         first.complete({
           summary: { total: 50, success: 50, failed: 0 },
@@ -787,12 +814,19 @@ describe("UT-FE-AUTO-BA4BBC902BC06BE6", () => {
       const second = UploadTransport.sent[1];
       expect(second.body.getAll("files")).toEqual([files[50]]);
       expect(
-        screen.getByText(headline(50, t("uploadCenter.etaCalculating"))),
+        screen.getByText(headline(50, t("uploadCenter.etaMinutes", { minutes: 7 }))),
       ).toBeInTheDocument();
       // The browser can finish the request without a final progress event.
+      clock.mockReturnValue(541000);
       await act(async () => second.upload.onload?.());
+      expect(screen.getByText("75%")).toBeInTheDocument();
       expect(
-        screen.getByText(headline(50, t("uploadCenter.processing"))),
+        screen.getByText(headline(50, t("uploadCenter.etaMinutes", { minutes: 4 }))),
+      ).toBeInTheDocument();
+      clock.mockReturnValue(862000);
+      await screen.findByText("99%", {}, { timeout: 2500 });
+      expect(
+        screen.getByText(headline(50, t("uploadCenter.etaLessThanMinute"))),
       ).toBeInTheDocument();
       expect(screen.queryByText(t("uploadCenter.cancelTask"))).toBeNull();
       expect(screen.queryByText(t("uploadCenter.cancelQueued"))).toBeNull();

@@ -23,9 +23,8 @@ from ext_components.aidp.consts.aidp_exceptions import AidpSensitiveWordError
 from ext_components.aidp.services.aidp_client import (
     _AIDP_READ_TIMEOUT_SECONDS,
     _aidp_headers,
-    _extract_upstream_code,
-    _extract_upstream_error,
     _get_sensitive_words_path,
+    _response_error,
     _validate_params,
 )
 
@@ -103,8 +102,8 @@ def _request(
         )
 
     if response.status_code >= 400:
-        upstream_message = _extract_upstream_error(response)
-        upstream_code = _extract_upstream_code(response)
+        fields = _response_error(response)
+        upstream_code, upstream_message = fields.code, fields.reason
         reason = upstream_message or response.text[:500] or "no response body"
         logger.warning(
             "AIDP sensitive word %s %s failed: http_status=%s business_code=%s reason=%s",

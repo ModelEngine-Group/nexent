@@ -4,7 +4,10 @@ import React from "react";
 import { Button, Form, Input } from "antd";
 import type { TFunction } from "i18next";
 
-import { AIDP_KNOWLEDGE_BASE_NAME_PATTERN } from "@/ext_components/aidp/shared/const/knowledge";
+import {
+  kbNameRule,
+  kbDescriptionRule,
+} from "@/ext_components/aidp/shared/utils/aidpKnowledgeValidation";
 
 export const AIDP_MODAL_STYLES = {
   container: { overflow: "hidden", borderRadius: 16, padding: 0 },
@@ -69,27 +72,29 @@ export const AidpKnowledgeBaseModalFooter: React.FC<AidpModalFooterProps> = ({
 );
 
 interface AidpKnowledgeBaseBasicFieldsProps {
+  originalName?: string;
+  originalDescription?: string;
   t: TFunction;
 }
 
 export const AidpKnowledgeBaseBasicFields: React.FC<
   AidpKnowledgeBaseBasicFieldsProps
-> = ({ t }) => (
+> = ({ t, originalName, originalDescription }) => (
   <>
     <Form.Item
       name="name"
       label={t("aidpKnowledge.kbName")}
-      rules={[
-        { required: true, message: t("aidpKnowledge.kbNameRequired") },
-        {
-          pattern: AIDP_KNOWLEDGE_BASE_NAME_PATTERN,
-          message: t("aidpKnowledge.kbNameInvalid"),
-        },
-      ]}
+      required
+      rules={[kbNameRule(t, originalName)]}
     >
       <Input placeholder={t("aidpKnowledge.kbNamePlaceholder")} />
     </Form.Item>
-    <Form.Item name="description" label={t("aidpKnowledge.kbDescription")}>
+    <Form.Item
+      name="description"
+      required
+      rules={[kbDescriptionRule(t, false, originalDescription)]}
+      label={t("aidpKnowledge.kbDescription")}
+    >
       <Input.TextArea
         rows={3}
         placeholder={t("aidpKnowledge.kbDescriptionPlaceholder")}

@@ -18,6 +18,7 @@ import {
 } from "antd";
 import { ReloadOutlined, SearchOutlined } from "@ant-design/icons";
 
+import AidpOverflowText from "@/ext_components/aidp/shared/components/AidpOverflowText";
 import { useAuthorizationContext } from "@/components/providers/AuthorizationProvider";
 import { useAidpMetadataFields } from "@/ext_components/aidp/shared/hooks/useAidpMetadataFields";
 import { getAidpErrorMessage } from "@/ext_components/aidp/shared/utils/aidpErrorUtils";
@@ -51,12 +52,14 @@ import {
 
 interface AidpOntologyMetadataFieldsProps {
   domainId: string;
+  onChanged: () => void;
   /** Open the create-field dialog once for the list quick action. */
   autoOpenCreate?: boolean;
 }
 
 const AidpOntologyMetadataFields: React.FC<AidpOntologyMetadataFieldsProps> = ({
   domainId,
+  onChanged,
   autoOpenCreate = false,
 }) => {
   const { t } = useTranslation();
@@ -82,6 +85,10 @@ const AidpOntologyMetadataFields: React.FC<AidpOntologyMetadataFieldsProps> = ({
   const [selectedKeys, setSelectedKeys] = useState<React.Key[]>([]);
 
   const query = useAidpMetadataFields(domainId);
+  const refresh = () => {
+    onChanged();
+    return query.refetch();
+  };
   const allFields = query.data?.value ?? [];
   const keyword = searchInput.trim().toLowerCase();
   const filteredFields = allFields.filter((field) =>
@@ -145,7 +152,7 @@ const AidpOntologyMetadataFields: React.FC<AidpOntologyMetadataFieldsProps> = ({
       message.success(t("aidpKnowledge.ontologyMetadataFieldCreated"));
       setCreateOpen(false);
       setPage(1);
-      void query.refetch();
+      void refresh();
     } catch (error) {
       setCreateError(
         getAidpErrorMessage(
@@ -177,7 +184,7 @@ const AidpOntologyMetadataFields: React.FC<AidpOntologyMetadataFieldsProps> = ({
           values.field_name.trim()
         );
         message.success(t("aidpKnowledge.ontologyMetadataFieldRenamed"));
-        await query.refetch();
+        await refresh();
       }
       closeEdit();
     } catch (error) {
@@ -227,7 +234,7 @@ const AidpOntologyMetadataFields: React.FC<AidpOntologyMetadataFieldsProps> = ({
           setSelectedKeys((keys) =>
             keys.filter((key) => key !== aidpMetadataFieldKey(field))
           );
-          void query.refetch();
+          void refresh();
         } catch (error) {
           message.error(
             getAidpErrorMessage(
@@ -282,7 +289,7 @@ const AidpOntologyMetadataFields: React.FC<AidpOntologyMetadataFieldsProps> = ({
             message.success(t("aidpKnowledge.ontologyMetadataUnbindDone"));
           }
           setSelectedKeys([]);
-          void query.refetch();
+          void refresh();
         } catch (error) {
           message.error(
             getAidpErrorMessage(
@@ -358,7 +365,7 @@ const AidpOntologyMetadataFields: React.FC<AidpOntologyMetadataFieldsProps> = ({
             );
           }
           setSelectedKeys([]);
-          void query.refetch();
+          void refresh();
         } finally {
           setSaving(false);
         }
@@ -381,7 +388,7 @@ const AidpOntologyMetadataFields: React.FC<AidpOntologyMetadataFieldsProps> = ({
           className={styles.nameLink}
           onClick={() => setDetailField(record)}
         >
-          {value}
+          <AidpOverflowText>{value}</AidpOverflowText>
         </button>
       ),
     },
@@ -504,7 +511,7 @@ const AidpOntologyMetadataFields: React.FC<AidpOntologyMetadataFieldsProps> = ({
             type="text"
             aria-label={t("aidpKnowledge.refresh")}
             icon={<ReloadOutlined spin={query.isFetching} />}
-            onClick={() => void query.refetch()}
+            onClick={() => void refresh()}
           />
           <Button
             loading={saving}
@@ -548,7 +555,7 @@ const AidpOntologyMetadataFields: React.FC<AidpOntologyMetadataFieldsProps> = ({
             <div className={tableStyles.errorText} role="alert">
               {errorMessageFromQuery}
             </div>
-            <Button onClick={() => void query.refetch()}>
+            <Button onClick={() => void refresh()}>
               {t("aidpKnowledge.retry")}
             </Button>
           </div>
@@ -612,6 +619,7 @@ const AidpOntologyMetadataFields: React.FC<AidpOntologyMetadataFieldsProps> = ({
       <AidpMetadataCreateDrawer
         open={createOpen}
         form={createForm}
+        otherNames={allFields.map((item) => item.field_name)}
         saving={saving}
         errorMessage={createError}
         onClose={() => setCreateOpen(false)}
@@ -621,6 +629,9 @@ const AidpOntologyMetadataFields: React.FC<AidpOntologyMetadataFieldsProps> = ({
       <AidpMetadataEditDrawer
         field={editing}
         form={editForm}
+        otherNames={allFields
+          .filter((item) => item.field_name !== editing?.field_name)
+          .map((item) => item.field_name)}
         saving={saving}
         errorMessage={errorMessage}
         onClose={closeEdit}

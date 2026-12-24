@@ -8,6 +8,11 @@ import { useQueryClient } from "@tanstack/react-query";
 
 import { App, Form, Modal } from "antd";
 
+import {
+  kbFieldChanged,
+  validKbName,
+  validKbDescription,
+} from "@/ext_components/aidp/shared/utils/aidpKnowledgeValidation";
 import log from "@/lib/logger";
 import { hasRole } from "@/lib/roles";
 import { usePermission } from "@/hooks/permission/usePermission";
@@ -84,6 +89,15 @@ const AidpUpdateKbModal: React.FC<AidpUpdateKbModalProps> = ({
   // A user who may edit the knowledge base may also change its grants.
   const canEdit = knowledgeBase?.permission === "EDIT";
 
+  const nameValue = Form.useWatch("name", form);
+  const descriptionValue = Form.useWatch("description", form);
+  const invalidInputs =
+    mode === "metadata" &&
+    ((kbFieldChanged(nameValue, knowledgeBase?.kds_name) &&
+      !validKbName(nameValue)) ||
+      (kbFieldChanged(descriptionValue, knowledgeBase?.description ?? "") &&
+        !validKbDescription(descriptionValue)));
+
   // Pre-fill form when opening.
   useEffect(() => {
     if (!open) return;
@@ -110,10 +124,10 @@ const AidpUpdateKbModal: React.FC<AidpUpdateKbModalProps> = ({
           ? (values.description || "").trim()
           : (knowledgeBase.description || "").trim();
       const nameChanged =
-        mode === "metadata" && name !== knowledgeBase.kds_name.trim();
+        mode === "metadata" && kbFieldChanged(name, knowledgeBase.kds_name);
       const descriptionChanged =
         mode === "metadata" &&
-        description !== (knowledgeBase.description || "").trim();
+        kbFieldChanged(description, knowledgeBase.description ?? "");
       const metadata = {
         ...(nameChanged ? { name } : {}),
         ...(descriptionChanged ? { description } : {}),
@@ -282,7 +296,7 @@ const AidpUpdateKbModal: React.FC<AidpUpdateKbModalProps> = ({
           onCancel={handleCancel}
           onSubmit={handleOk}
           loading={loading}
-          submitDisabled={!canEdit}
+          submitDisabled={!canEdit || invalidInputs}
           cancelText={t("common.cancel")}
           submitText={t("common.confirm")}
         />
@@ -304,7 +318,13 @@ const AidpUpdateKbModal: React.FC<AidpUpdateKbModalProps> = ({
           layout="vertical"
           style={{ padding: "20px 24px 8px" }}
         >
-          {mode === "metadata" && <AidpKnowledgeBaseBasicFields t={t} />}
+          {mode === "metadata" && (
+            <AidpKnowledgeBaseBasicFields
+              t={t}
+              originalName={knowledgeBase?.kds_name}
+              originalDescription={knowledgeBase?.description ?? ""}
+            />
+          )}
           {knowledgeBase && (
             <ResourceGrantField
               key={knowledgeBase.kds_id}

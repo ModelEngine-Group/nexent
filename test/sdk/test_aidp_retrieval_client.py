@@ -124,5 +124,7 @@ def test_wrappers_share_one_error_type_and_complete_parameter_descriptions():
             description = tool.init_param_descriptions[field]["description_zh"]
             assert "1–100" in description and "返回条数上限" in description
         params = inspect.signature(tool.__init__).parameters
+        assert tool.init_param_descriptions["with_logic_chain"]["description_zh"] == "返回检索溯源子图"
+        assert params["with_logic_chain"].default.default is False
         assert "graph_search" in params["search_method"].default.description
         assert "jargon_coverage" in params["reranking_mode"].default.description

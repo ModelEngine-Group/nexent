@@ -19,6 +19,7 @@ import {
   ReloadOutlined,
 } from "@ant-design/icons";
 
+import AidpOverflowText from "@/ext_components/aidp/shared/components/AidpOverflowText";
 import type {
   AidpDocumentItem,
   AidpFolderFileItem,
@@ -304,7 +305,7 @@ export const useAidpFileMenus = (
       key: "file_name",
       fixed: "left",
       width: 230,
-      ellipsis: true,
+      ellipsis: { showTitle: false },
       render: (_value, record) =>
         record.kind === "folder" ? (
           <button
@@ -313,26 +314,22 @@ export const useAidpFileMenus = (
             onClick={() => openFolder(record.path)}
           >
             <FolderOutlined className="shrink-0 text-[#1677ff]" />
-            <span className="truncate">{record.name}</span>
+            <AidpOverflowText>{record.name}</AidpOverflowText>
           </button>
         ) : (
-          <Tooltip title={t("aidpKnowledge.fileDetailTitle")}>
-            <button
-              type="button"
-              disabled={
-                !record.file.file_uuid ||
-                !permissionsForFile(record.file)?.canPreview
-              }
-              data-aidp-file-name="true"
-              className="flex max-w-full items-center gap-2 truncate text-left text-blue-600 hover:text-blue-700 hover:underline disabled:cursor-default disabled:text-gray-500 disabled:no-underline"
-              onClick={() =>
-                onOpenFile(toDocumentItem(record.file), currentPath)
-              }
-            >
-              <FileTextOutlined className="shrink-0 text-blue-500" />
-              <span className="truncate">{record.name || "-"}</span>
-            </button>
-          </Tooltip>
+          <button
+            type="button"
+            disabled={
+              !record.file.file_uuid ||
+              !permissionsForFile(record.file)?.canPreview
+            }
+            data-aidp-file-name="true"
+            className="flex max-w-full items-center gap-2 truncate text-left text-blue-600 hover:text-blue-700 hover:underline disabled:cursor-default disabled:text-gray-500 disabled:no-underline"
+            onClick={() => onOpenFile(toDocumentItem(record.file), currentPath)}
+          >
+            <FileTextOutlined className="shrink-0 text-blue-500" />
+            <AidpOverflowText>{record.name || "-"}</AidpOverflowText>
+          </button>
         ),
     },
     {
@@ -355,25 +352,33 @@ export const useAidpFileMenus = (
       title: t("aidpKnowledge.detailCreatedAt"),
       key: "created_at",
       width: 130,
-      ellipsis: true,
+      ellipsis: { showTitle: false },
       render: (_value, record) =>
-        record.kind === "folder"
-          ? "-"
-          : formatDetailDateTime(
+        record.kind === "folder" ? (
+          "-"
+        ) : (
+          <AidpOverflowText>
+            {formatDetailDateTime(
               record.file.created_at || record.file.first_upload_time
-            ),
+            )}
+          </AidpOverflowText>
+        ),
     },
     {
       title: t("aidpKnowledge.detailUpdateTime"),
       key: "updated_at",
       width: 130,
-      ellipsis: true,
+      ellipsis: { showTitle: false },
       render: (_value, record) =>
-        record.kind === "folder"
-          ? "-"
-          : formatDetailDateTime(
+        record.kind === "folder" ? (
+          "-"
+        ) : (
+          <AidpOverflowText>
+            {formatDetailDateTime(
               record.file.updated_at || record.file.update_time
-            ),
+            )}
+          </AidpOverflowText>
+        ),
     },
     {
       title: t("aidpKnowledge.detailFileStatus"),
@@ -529,7 +534,7 @@ export const useAidpFileMenus = (
   };
 
   const handleSaveFileMetadata = (
-    metadataJson: Record<string, string | number>
+    metadataJson: Record<string, string | number | null>
   ) =>
     updateFileMetadata(
       metadataFile ? [metadataFile] : null,
@@ -540,7 +545,7 @@ export const useAidpFileMenus = (
     );
 
   const handleSaveBatchFileMetadata = (
-    metadataJson: Record<string, string | number>
+    metadataJson: Record<string, string | number | null>
   ) =>
     updateFileMetadata(
       batchMetadataFiles,
