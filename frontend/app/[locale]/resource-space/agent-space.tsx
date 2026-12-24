@@ -27,6 +27,7 @@ import {
 import { useUserDisplayName } from "@/hooks/auth/useUserDisplayName";
 import { useTranslation } from "react-i18next";
 import { useAuthorizationContext } from "@/components/providers/AuthorizationProvider";
+import { canTakeDownAgentListing } from "@/lib/agentRepositoryTakeDown";
 
 import { useTagLibraries, useTagDefinitions } from "@/hooks/useTagManagement";
 import { getTagSearchPredicates } from "@/lib/systemTagLabels";
@@ -61,13 +62,7 @@ export function AgentSpace({ active }: { active: boolean }) {
   const showAdminMenu = can("agent_market:full_scope");
   const isDeveloper = can("agent_market:create") || can("agent_market:edit");
   const canTakeDownListing = (listing: AgentRepositoryListingItem) =>
-    !listing.is_official &&
-    (showAdminMenu ||
-      (isDeveloper &&
-        listing.status === "shared" &&
-        listing.is_publisher === true &&
-        !!user?.tenantId &&
-        user.tenantId === listing.publisher_tenant_id));
+    canTakeDownAgentListing(listing, { user, showAdminMenu, isDeveloper });
   const [searchQuery, setSearchQuery] = useRepositoryQueryState("search", "");
   const [ownership] = useRepositoryQueryState(
     "ownership",

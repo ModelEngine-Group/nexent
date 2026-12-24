@@ -191,6 +191,14 @@ def test_non_reviewer_cannot_decide_own_application(isolated, mocker):
         )
 
 
+def test_decision_cannot_resolve_record_outside_caller_tenant(isolated, mocker):
+    mocker.patch.object(reviews, "get_review", return_value=None)
+    with pytest.raises(LookupError):
+        reviews.decide_repository_review(
+            11, "other_admin", "tenant-1", "ADMIN", ReviewDecisionRequest(decision="approve")
+        )
+
+
 def test_authorized_scope_preserves_existing_role_boundaries():
     compile_sql = lambda conditions: str(
         conditions[-1].compile(dialect=postgresql.dialect())
