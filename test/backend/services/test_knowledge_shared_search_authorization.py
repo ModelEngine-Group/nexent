@@ -8,6 +8,7 @@ from management.services.knowledge_base.search_authorization import (
     authorize_knowledge_search,
 )
 from nexent.storage.errors import ScopeDenied
+from permission.authorization.grants import GrantAction, GrantRecord, GrantScope
 
 from tools.knowledge.search import knowledge_search_revision
 from test.backend.services.test_cleanse_authorization import (
@@ -53,3 +54,17 @@ def test_display_name_is_normalized_without_changing_existing_grant_digest():
     expected = knowledge_search_revision(row)
     assert knowledge_search_revision({**row, "knowledge_name": "Display name"}) == expected
     assert knowledge_search_revision({**row, "tenant_id": ASSET_OWNER_TENANT_ID}) != expected
+
+
+def test_search_revision_tracks_grant_changes_independently_of_group_order():
+    def revision(grants):
+        return knowledge_search_revision({"knowledge_id": 1, "knowledge_grants": grants})
+
+    view = GrantRecord(GrantScope.GROUPS, GrantAction.VIEW, 7)
+    edit = GrantRecord(GrantScope.GROUPS, GrantAction.EDIT, 8)
+    expected = revision([view, edit])
+    assert revision([edit, view]) == expected
+    assert revision([view, GrantRecord(GrantScope.GROUPS, GrantAction.VIEW, 8)]) != expected
+    assert revision([view]) != expected
+    assert revision([GrantRecord(GrantScope.ALL, GrantAction.VIEW)]) != revision([view])
+    assert revision(None) == revision([]) != revision([view])

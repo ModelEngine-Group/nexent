@@ -11,6 +11,7 @@ import pytest
 from pydantic import ValidationError
 
 from contracts.nl2agent.configuration import PermissionPatch
+from permission.authorization.grants import GrantScope
 from tools.nl2agent.configuration_fields import ConfigurationError, permission_grant_items
 from infrastructure.rdb import nl2agent_configuration as creator_configuration
 from infrastructure.rdb.agent_record import AgentInfo
@@ -143,6 +144,7 @@ class TestSavePermissions:
     [
         ({"is_a2a": True}, None),
         ({"grant": None}, None),
+        ({"grant": {"scope": "all", "items": []}}, GrantScope.ALL),
         ({"grant": {"scope": "groups", "items": []}}, []),
         (
             {"grant": {"scope": "groups", "items": [

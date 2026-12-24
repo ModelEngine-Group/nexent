@@ -607,6 +607,9 @@ class TestParseGroupIds:
     def test_comma_separated_string(self):
         assert svc._parse_group_ids("1, 2, 3") == [1, 2, 3]
 
+    def test_json_array_normalizes_string_and_numeric_ids(self):
+        assert svc._parse_group_ids(["7", 8]) == [7, 8]
+
     def test_unsupported_type_raises_value_error(self):
         with pytest.raises(ValueError, match="Unsupported group_ids payload"):
             svc._parse_group_ids(12345)
