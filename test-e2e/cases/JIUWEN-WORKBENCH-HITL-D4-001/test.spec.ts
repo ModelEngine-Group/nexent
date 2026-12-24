@@ -9,7 +9,7 @@ import { journey, observeAgentRunBodies, readFixtureConfig } from "../../infra/a
 journey("JIUWEN-WORKBENCH-HITL-D4-001", async ({ page, expect, contract }) => {
   const config = readFixtureConfig("NEXENT_REAL_WORKBENCH_HITL_CONFIG");
   const readRunBody = await observeAgentRunBodies(page);
-  const container = config.container || "nexent-config";
+  const container = config.container || "nexent-management";
   const base = process.env.NEXENT_BASE_URL!;
   const target =
     "/tmp/workbench_hitl_" + randomUUID().replaceAll("-", "").slice(0, 12);

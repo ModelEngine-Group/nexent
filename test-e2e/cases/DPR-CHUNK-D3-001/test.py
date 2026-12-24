@@ -2,6 +2,7 @@
 """Actual SDK chunk parity in a disposable offline Linux environment."""
 
 import json
+import os
 import subprocess
 from pathlib import Path
 from uuid import uuid4
@@ -28,9 +29,7 @@ def test_structural_chunk_parity(record_property):
         "PYTHONPATH=/proof:/proof/backend:/proof/sdk",
     ]
     for source, target in (
-        (root / "backend/contracts", "/proof/backend/contracts"),
-        (root / "backend/management", "/proof/backend/management"),
-        (root / "backend/runtime", "/proof/backend/runtime"),
+        (root / "backend", "/proof/backend"),
         (root / "infrastructure", "/proof/infrastructure"),
         (root / "sdk", "/proof/sdk"),
         (Path(__file__).parent, "/proof/case"),
@@ -40,7 +39,7 @@ def test_structural_chunk_parity(record_property):
         [
             "--entrypoint",
             "/opt/backend/.venv/bin/python",
-            "nexent/nexent-data-process:latest",
+            os.environ.get("NEXENT_CLEANSE_TEST_IMAGE", "nexent/nexent-management:latest"),
             "/proof/case/probe.py",
         ]
     )

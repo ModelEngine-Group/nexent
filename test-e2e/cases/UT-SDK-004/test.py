@@ -1,3 +1,4 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """D1 SDK unit contracts. All I/O clients are fakes owned by the test."""
 
 from __future__ import annotations
@@ -22,7 +23,7 @@ def _data_process_classes():
     package = types.ModuleType(package_name)
     package.__path__ = [str(repo_root() / "sdk" / "nexent" / "data_process")]
     sys.modules[package_name] = package
-    json_module = importlib.import_module(f"{package_name}.json_chunk_processor")
+    json_module = importlib.import_module("nexent.core.utils.json_chunking")
     excel_module = importlib.import_module(f"{package_name}.openpyxl_processor")
     return json_module.JSONChunkProcessor, excel_module.OpenPyxlProcessor
 

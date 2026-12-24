@@ -25,18 +25,39 @@ from runtime.execution.threads import runtime_thread_manager
 CASE_ID = 'UT-BE-AUTO-A5E5C8329C318684'
 
 RUNTIME_LANES = {
-    'agent-run',
-    'control-io',
-    'model-tool-io',
-    'model-embedding',
-    'mcp-session',
-    'sandbox',
-    'background-service',
-    'evaluation',
-    'evaluation-judge',
-    'memory-write',
+    "agent-run",
+    "data-process",
+    "sandbox-policy",
+    "sandbox-source",
+    "control-io",
+    "run-finalization",
+    "memory-write",
+    "memory-read",
+    "model-tool-io",
+    "model-embedding",
+    "automation-proposal",
+    "creator-tool",
+    "mcp-session",
+    "sandbox",
+    "background-service",
+    "evaluation",
+    "evaluation-judge",
 }
-CONFIG_LANES = {'control-io', 'background-service', 'evaluation', 'model-tool-io', 'memory-read', 'memory-write'}
+CONFIG_LANES = {
+    "file-stream",
+    "file-upload",
+    "office-conversion",
+    "data-process",
+    "control-io",
+    "background-service",
+    "dreaming",
+    "dreaming-model-io",
+    "evaluation",
+    "evaluation-heartbeat",
+    "memory-read",
+    "memory-write",
+    "model-tool-io",
+}
 MCP_LANES = {'control-io', 'background-service', 'model-tool-io'}
 
 

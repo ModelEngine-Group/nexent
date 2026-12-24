@@ -69,18 +69,12 @@ def isolated_migration_database(request, monkeypatch):
     isolated = {'DEP-AUTO-2D0252F1DB402184','DEP-AUTO-6D109C4E590A97BF',
                 'DEP-AUTO-8213435EA30EB371','REL-AUTO-DD1A9CB3B544F39F'}
     ids = {str(mark.args[0]) for mark in request.node.iter_markers('case_id') if mark.args}
-    if ids & {'REL-AUTO-3CE643378A04EF53', 'API-AUTO-2B3A078E3CD1B151'}:
+    if 'REL-AUTO-3CE643378A04EF53' in ids:
         from management.services.knowledge_base import task_state as redis_service
         from shared.factories.redis_target import deployed_redis_urls
         general, backend = deployed_redis_urls()
         monkeypatch.setattr(redis_service, 'REDIS_URL', general)
         monkeypatch.setattr(redis_service, 'REDIS_BACKEND_URL', backend)
-        if 'API-AUTO-2B3A078E3CD1B151' in ids:
-            # The fallback assertion imports the real Celery task module, which
-            # reads canonical constants rather than redis_service's aliases.
-            import contracts.constants.environment as const
-            monkeypatch.setattr(const, 'REDIS_URL', general)
-            monkeypatch.setattr(const, 'REDIS_BACKEND_URL', backend)
         # Single-case processes have no pre-existing service. Refuse to
         # redirect another test's already connected singleton.
         if redis_service._redis_service is not None:
