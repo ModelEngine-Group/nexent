@@ -1658,8 +1658,17 @@ class TestPoolManagerLogic:
             }
         }
 
-    @pytest.mark.parametrize("offline", [True, False])
-    def test_system_docker_uses_one_container_and_distinct_kernel_leases(self, monkeypatch, offline):
+    @pytest.mark.parametrize(
+        "offline, containerized, expected_host",
+        [
+            pytest.param(True, True, "172.20.0.5", id="offline-container-runtime"),
+            pytest.param(True, False, None, id="offline-host-runtime"),
+            pytest.param(False, True, None, id="online-container-runtime"),
+        ],
+    )
+    def test_system_docker_uses_one_container_and_distinct_kernel_leases(
+        self, monkeypatch, offline, containerized, expected_host,
+    ):
         """SYSTEM Docker shares one container while isolating each run by kernel."""
         pm = self._build_pool()
         logger = sandbox_module.logging.getLogger("test_sandbox")
@@ -1686,13 +1695,14 @@ class TestPoolManagerLogic:
         bridge_timeouts = []
         callback_hosts = []
         cfg.network_disabled = offline
-        network = SimpleNamespace(attrs={"Containers": {
-            "runtime": {"IPv4Address": "172.20.0.5/16"},
-            "sandbox": {"IPv4Address": "172.20.0.6/16"},
-        }})
+        members = {"sandbox": {"IPv4Address": "172.20.0.6/16"}}
+        runtime = SimpleNamespace(id="runtime") if containerized else None
+        if runtime:
+            members[runtime.id] = {"IPv4Address": "172.20.0.5/16"}
+        network = SimpleNamespace(attrs={"Containers": members})
         monkeypatch.setattr(
             sandbox_module, "_check_managed_docker_network",
-            lambda config, container: (network, SimpleNamespace(id="runtime")),
+            lambda config, container: (network, runtime),
         )
 
         def install_bridge(
@@ -1726,9 +1736,9 @@ class TestPoolManagerLogic:
         assert ex1 is not ex2
         assert leased_executors == [ex1, ex2]
         assert bridge_timeouts == [600, 600]
-        assert callback_hosts == (["172.20.0.5"] if offline else [None]) * 2
-        if offline:
-            network.attrs["Containers"]["runtime"].clear()
+        assert callback_hosts == [expected_host] * 2
+        if offline and containerized:
+            members["runtime"].clear()
             with pytest.raises(sandbox_module.SandboxBackendUnavailableError, match="no verified IPv4"):
                 pm.acquire(cfg, logger, host_tools_exist=True)
         assert lease_timeouts == [120, 120]
