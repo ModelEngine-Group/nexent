@@ -7,7 +7,7 @@ import logging
 from datetime import datetime
 from typing import Any, Dict, List, Optional
 
-from sqlalchemy import or_, select, update as sa_update
+from sqlalchemy import or_, select, tuple_, update as sa_update
 from sqlalchemy.orm import defer
 
 from infrastructure.official_skill_packages import is_official_tool_skill
@@ -607,6 +607,24 @@ def get_skill_by_id(skill_id: int, tenant_id: str) -> Optional[Dict[str, Any]]:
             _add_knowledge_tool_names(session, tenant_id, [result])
             return result
         return None
+
+
+def query_skill_tool_bindings(keys: set[tuple[str, int]]) -> dict[tuple[str, int], dict]:
+    """Load the fields runtime tool merging uses for the exact Skill bindings."""
+    if not keys:
+        return {}
+    with get_db_session() as session:
+        rows = session.execute(select(
+            SkillInfo.tenant_id, SkillInfo.skill_id, SkillInfo.skill_name.label("name"), SkillInfo.config_values,
+        ).where(
+            tuple_(SkillInfo.tenant_id, SkillInfo.skill_id).in_(keys),
+            SkillInfo.delete_flag != "Y",
+        )).mappings().all()
+        tool_ids = _get_tool_ids_by_skill_ids(session, [row["skill_id"] for row in rows])
+        return {
+            (row["tenant_id"], row["skill_id"]): {**row, "tool_ids": tool_ids[row["skill_id"]]}
+            for row in rows
+        }
 
 
 def get_skill_by_id_global(skill_id: int) -> Optional[Dict[str, Any]]:

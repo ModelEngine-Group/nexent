@@ -14,7 +14,24 @@ from management.services.automation.prompt import (
     LLMAutomationPromptStrategy,
     TemplateAutomationPromptStrategy,
 )
-from tools.automation.prompt_text import detect_instruction_language
+from tools.automation.prompt_text import detect_instruction_language, schedule_error_message
+
+
+@pytest.mark.parametrize(("details", "confirming", "chinese", "english"), [
+    ({"reason": "EXECUTION_TIME_PASSED"}, False, "未来的时间", "future time"),
+    ({"reason": "EXECUTION_TIME_PASSED"}, True, "任务尚未创建", "No task was created"),
+    ({"reason": "INVALID_CRON_EXPRESSION"}, True, "重复规则无效", "recurrence rule is invalid"),
+    ({"reason": "INTERVAL_TOO_SHORT", "min_interval_seconds": 60}, False, "60 秒", "60 seconds"),
+    ({"reason": "NO_FUTURE_FIRE_TIME"}, True, "没有下一次执行时间", "No future run"),
+    ({"reason": "INTERVAL_TOO_SHORT", "min_interval_seconds": 0}, True, "草稿", "draft"),
+    ({"reason": "SCHEDULE_PARSE_FAILED"}, False, "补充具体时间", "Specify a time"),
+    ({"reason": "unknown"}, True, "草稿", "draft"),
+])
+def test_schedule_errors_give_safe_localized_next_steps(details, confirming, chinese, english):
+    for zh, expected in ((True, chinese), (False, english)):
+        message = schedule_error_message({**details, "input": "private input"}, zh, confirming=confirming)
+        assert expected in message
+        assert "private input" not in message
 
 
 @pytest.mark.asyncio

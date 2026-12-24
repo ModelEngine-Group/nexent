@@ -12,6 +12,30 @@ from contracts.constants.constants import LANGUAGE
 logger = logging.getLogger("agent_automation.prompt_generator")
 
 
+def schedule_error_message(details: dict, zh: bool, *, confirming: bool) -> str:
+    """Translate known schedule failures without exposing exception text to chat."""
+    reason = details.get("reason")
+    if reason == "EXECUTION_TIME_PASSED":
+        if confirming:
+            return ("原定执行时间已过，任务尚未创建。请在草稿中修改执行时间后再确认。" if zh else
+                    "The scheduled time has passed. No task was created. Edit the time on the draft and confirm again.")
+        return "执行时间已过，请提供一个未来的时间。" if zh else "That time has passed. Choose a future time."
+    if reason == "INVALID_CRON_EXPRESSION":
+        return "重复规则无效，请重新设置执行周期。" if zh else "The recurrence rule is invalid. Update the schedule."
+    if reason == "INTERVAL_TOO_SHORT":
+        minimum = details.get("min_interval_seconds")
+        if isinstance(minimum, int) and minimum > 0:
+            return (f"执行间隔不能小于 {minimum} 秒，请修改后重试。" if zh else
+                    f"Set an interval of at least {minimum} seconds and try again.")
+    if reason == "NO_FUTURE_FIRE_TIME":
+        return ("没有下一次执行时间，请检查结束时间和重复规则。" if zh else
+                "No future run is scheduled. Check the end time and recurrence rule.")
+    if confirming:
+        return ("执行计划无效，请在草稿中检查时间和重复规则后再确认。" if zh else
+                "Check the time and recurrence rule on the draft, then confirm again.")
+    return "无法识别执行时间，请补充具体时间或周期。" if zh else "Specify a time or recurrence for this task."
+
+
 _ORCHESTRATION_TERMS = (
     "定时任务",
     "自动任务",
