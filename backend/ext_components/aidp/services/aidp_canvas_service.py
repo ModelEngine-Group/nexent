@@ -471,18 +471,20 @@ def get_graph_subgraph_impl(
     if isinstance(data, dict) and isinstance(data.get("nodes"), list):
         edges = data.get("edges") or []
         nodes = data["nodes"]
-        if edges and (_as_int(data.get("total_edge_count")) > len(edges) or len(nodes) > 1000):
+        paged = _as_int(data.get("total_edge_count")) > len(edges)
+        if paged or len(nodes) > MAX_EDGES_LIMIT:
             visible = set(normalized_ids)
             for edge in edges:
                 if isinstance(edge, dict):
-                    visible.update((edge.get("source"), edge.get("target")))
-            if len(visible) > len(normalized_ids):
-                data["nodes"] = [
+                    visible.update(value for value in (edge.get("source"), edge.get("target")) if isinstance(value, str))
+            if visible or normalized_chunk:
+                data = {**data, "nodes": [
                     node for node in nodes if isinstance(node, dict)
                     and (node.get("id") in visible or (
-                        normalized_chunk and (node.get("attrs") or {}).get("chunk_id") == normalized_chunk
+                        normalized_chunk and isinstance(node.get("attrs"), dict)
+                        and node["attrs"].get("chunk_id") == normalized_chunk
                     ))
-                ]
+                ]}
     return _normalize_graph_payload(data)
 
 

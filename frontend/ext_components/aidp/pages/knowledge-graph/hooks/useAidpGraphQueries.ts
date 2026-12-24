@@ -145,15 +145,7 @@ export const useGraphSource = (
     ...graphReadOptions,
     queryKey: [...scope.key, "graph", id, "source", chunkId],
     enabled: enabled && scope.enabled && !!id && !!chunkId,
-    queryFn: async ({ signal }) => {
-      if (
-        /^(0|[1-9]\d*)$/.test(chunkId) &&
-        Number.isSafeInteger(Number(chunkId))
-      ) {
-        const chunk = await aidpKnowledgeService.getChunk(id, chunkId, signal);
-        if (String(chunk.chunk_id) !== chunkId) return null;
-        return { name: chunk.file_name, text: chunk.chunk_text };
-      }
+    queryFn: async () => {
       const result = await aidpKnowledgeService.getGraphSubgraph(id, {
         seed_node_ids: [],
         chunk_id: chunkId,

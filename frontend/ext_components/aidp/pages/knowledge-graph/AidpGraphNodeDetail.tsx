@@ -26,7 +26,8 @@ import {
   type NodeLink,
 } from "./utils/graphNodeDetail";
 
-import { useState, useRef, useEffect, type ReactNode } from "react";
+import { useState, useRef, useMemo, useEffect, type ReactNode } from "react";
+import { sanitizeAidpTableHtml } from "@/ext_components/aidp/shared/utils/aidpTableHtml";
 import styles from "./GraphInspector.module.css";
 interface NodeDetailProps {
   compact: boolean;
@@ -96,6 +97,8 @@ function Highlight({
   term?: string;
   excerpt?: boolean;
 }) {
+  const table = useMemo(() => sanitizeAidpTableHtml(text), [text]);
+  if (table) return <>{table.caption || table.table.textContent}</>;
   const at = term ? text.indexOf(term) : -1;
   if (at < 0 || !term) return <>{text}</>;
   const start = excerpt ? Math.max(0, at - 16) : 0;
@@ -142,6 +145,10 @@ export default function AidpGraphNodeDetail({
     active.type === "entity" ? nodeText(active.properties.term_code) : "";
   const [expanded, setExpanded] = useState(false);
   const full = !!reading || expanded;
+  const table = useMemo(
+    () => (chunk ? sanitizeAidpTableHtml(text) : null),
+    [text, chunk]
+  );
   const goBack = full
     ? () => {
         setReading(undefined);
@@ -258,7 +265,18 @@ export default function AidpGraphNodeDetail({
             {source.name && (
               <h4 className="mb-3 font-semibold">{source.name}</h4>
             )}
-            <div className="whitespace-pre-wrap">{text}</div>
+            {table ? (
+              <div className="overflow-x-auto [&_td]:border [&_th]:border [&_th]:bg-gray-50 [&_td]:p-1 [&_th]:p-1">
+                {table.caption}
+                <div
+                  ref={(el) => {
+                    if (el) el.replaceChildren(table.table.cloneNode(true));
+                  }}
+                />
+              </div>
+            ) : (
+              <div className="whitespace-pre-wrap">{text}</div>
+            )}
           </article>
         )}
         <div hidden={full}>
@@ -290,7 +308,7 @@ export default function AidpGraphNodeDetail({
                   term={highlightedText}
                 />
               </div>
-              {clipped && (
+              {(clipped || table) && (
                 <button
                   type="button"
                   className="text-xs font-normal text-blue-600"

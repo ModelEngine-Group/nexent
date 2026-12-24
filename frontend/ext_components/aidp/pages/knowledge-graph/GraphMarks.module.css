@@ -5,6 +5,16 @@
   transition: opacity 180ms ease-out;
 }
 
+/* The selection ring already identifies pointer focus. Keep the keyboard outline. */
+.mark:focus:not(:focus-visible) {
+  outline: none;
+}
+
+/* Avoid animating thousands of hit areas and nodes on every hover. */
+[data-density="dense"] .mark {
+  transition: none;
+}
+
 .flow {
   stroke: var(--graph-flow-color);
   animation: flow 2.7s linear infinite;

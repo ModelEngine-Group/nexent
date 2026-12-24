@@ -526,6 +526,19 @@ class TestGraphValidation:
         }
         assert len(result["edges"]) == 1 and result["total_edge_count"] == 101
 
+    def test_paged_neighborhood_keeps_seeds_and_visible_endpoints(self, graph_module, monkeypatch):
+        self._capture(graph_module, monkeypatch, {
+            "nodes": [{"id": f"e{i}"} for i in range(5000)] + [
+                {"id": "original_text:source", "node_type": "original_text", "attrs": {"chunk_id": "lg42_0"}}
+            ],
+            "edges": [{"source": "e12", "target": "e4999", "relation": "uses"}],
+            "total_edge_count": 5000,
+        })
+        result = graph_module.get_graph_subgraph_impl("http://aidp", "key", "9", ["e6"], 1, 0, 1, "lg42_0")
+        assert {row["id"] for row in result["nodes"]} == {"e6", "e12", "e4999", "original_text:source"}
+        assert result["total_edge_count"] == 5000
+        assert len(result["edges"]) == 1
+
     def test_subgraph_rejects_too_many_seeds(self, graph_module):
         with pytest.raises(AppException) as exc:
             graph_module.get_graph_subgraph_impl(

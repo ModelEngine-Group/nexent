@@ -616,6 +616,7 @@ const AidpGraphCanvas: React.FC<AidpGraphCanvasProps> = ({
         />
       )}
       <svg
+        data-density={dense ? "dense" : undefined}
         className="relative h-full w-full select-none"
         onPointerOver={showTip}
         onPointerLeave={hideTip}
