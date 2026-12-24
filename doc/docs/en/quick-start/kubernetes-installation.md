@@ -61,7 +61,9 @@ The default chart enables Kubernetes sandboxes. Follow the [sandbox instructions
 bash deploy.sh k8s --sandbox-network-policy-verified
 ```
 
-The same command detects fresh installations and upgrades. Fresh installations skip backup. For a healthy existing application, the wrapper reuses saved settings by default and backs up to `~/nexent-backups/` on the machine running the command before bootstrap and replacement. Use `--backup-dir /mnt/backup/nexent` to change the destination. Pause writes and prepare recovery points as described in the [upgrade guide](./kubernetes-upgrade-guide.md) before upgrading. An unhealthy application, unexpected leftover data or a failed query stops the command. The initial storage check requires permission to list cluster PVs.
+The same command detects fresh installations and upgrades. Fresh installations skip backup. For a healthy existing application, the wrapper reuses saved settings by default. Normal upgrades save a backup under `~/nexent-backups/` on the machine running the command before bootstrap and replacement. Use `--backup-dir /mnt/backup/nexent` to change the destination. An unhealthy application, unexpected leftover data or a failed query stops the command. The initial storage check requires permission to list cluster PVs.
+
+**If the current Management image (Config on older releases) is tagged `latest`, the wrapper treats this as a local development upgrade. It skips automatic backup and creates no recovery point for one-command rollback.** Pause writes and review the backup options in the [upgrade guide](./kubernetes-upgrade-guide.md).
 
 If your previous deployment is in another directory, run `bash deploy.sh k8s --reuse-from /path/to/previous/nexent` from the new checkout. This replaces matching local configuration files with the previous settings.
 

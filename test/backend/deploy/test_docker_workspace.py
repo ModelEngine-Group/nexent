@@ -256,6 +256,13 @@ prepare_directory_and_data
     result = run_shell(script, env)
     assert result.returncode == 0, result.stderr
     assert (root / "official-skills-zip/bundled.zip").read_bytes() == b"v1"
+    protected = [root / name / "PG_VERSION" for name in ("postgresql/data", "volumes/db/data")]
+    for path in protected:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("15")
+        if os.name == "posix":
+            path.parent.chmod(0o700)
+            path.chmod(0o600)
     profile = root / "official-agents/custom"
     profile.write_text("preserve")
     archive.write_bytes(b"v2")
@@ -263,6 +270,11 @@ prepare_directory_and_data
     assert result.returncode == 0, result.stderr
     assert (root / "official-skills-zip/bundled.zip").read_bytes() == b"v2"
     assert profile.read_text() == "preserve"
+    for path in protected:
+        assert path.read_text() == "15"
+        if os.name == "posix":
+            assert stat.S_IMODE(path.parent.stat().st_mode) == 0o700
+            assert stat.S_IMODE(path.stat().st_mode) == 0o600
     assert not (tmp_path / "unused").exists()
     assert not (tmp_path / "nexent").exists()
 

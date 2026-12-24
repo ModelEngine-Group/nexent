@@ -22,6 +22,7 @@ SKILLS = "/mnt/nexent-data/skills"
 PROJECT = "/mnt/nexent-data/project-config"
 WORKSPACE = "/mnt/nexent"
 OFFICIAL = "official-skills-zip"
+UPGRADE_TIMESTAMP = "%Y%m%d-%H%M%S"
 
 
 def require(ok, message):
@@ -110,6 +111,19 @@ def recovery_metadata(point, platform):
     return meta
 
 
+def skip_marker(platform, identity):
+    key = hashlib.sha256(identity.encode()).hexdigest()
+    return Path.home() / "nexent-backups" / f".no-backup-{platform}-{key}.json"
+
+
+def record_skipped_upgrade(platform, identity):
+    """Prevent default rollback from silently selecting a previous upgrade."""
+    marker = skip_marker(platform, identity)
+    marker.parent.mkdir(mode=0o700, exist_ok=True)
+    safe_dir(marker.parent)
+    write(marker, time.strftime(UPGRADE_TIMESTAMP, time.gmtime()))
+
+
 def latest_point(platform, identity):
     base = Path.home() / "nexent-backups"
     zh = os.environ.get("DEPLOYMENT_LANGUAGE") == "zh"
@@ -130,12 +144,35 @@ def latest_point(platform, identity):
                     "同一秒内存在多个恢复点，请用 --backup-dir 指定具体升级目录。" if zh else
                     "Multiple recovery points share the latest timestamp. Select one with --backup-dir.")
             selected = (match[1], point, meta)
+    marker = skip_marker(platform, identity)
+    if marker.exists() or marker.is_symlink():
+        skipped = read(marker)
+        try:
+            stamp = time.strptime(skipped, UPGRADE_TIMESTAMP)
+        except (TypeError, ValueError) as error:
+            raise RuntimeError(f"Invalid upgrade timestamp in {marker}") from error
+        require(time.strftime(UPGRADE_TIMESTAMP, stamp) == skipped, f"Invalid upgrade timestamp in {marker}")
+        require(selected and selected[0] > skipped,
+                "当前实例从 :latest 升级时未备份。若要恢复其他版本，请用 --backup-dir 指定有效恢复点。" if zh else
+                "No backup was created for the :latest upgrade. Select a supported recovery point with --backup-dir.")
     if selected:
         return selected[1], selected[2]
     raise RuntimeError(
         f"在 {base} 未找到当前 {platform} 实例的恢复点。自定义备份请用 --backup-dir 指定包含 config/rollback.json 的升级目录。"
         if zh else f"No recovery point for this {platform} instance in {base}. "
         "For custom backups, use --backup-dir to select the upgrade directory containing config/rollback.json.")
+
+
+def is_latest_image(image):
+    require(isinstance(image, str) and image.strip(), "Missing Management/Config image")
+    return image.partition("@")[0].endswith(":latest")
+
+
+def require_supported_image(image):
+    # Historical manifests may have used the checkout VERSION for a mutable tag.
+    require(not is_latest_image(image),
+            "不支持回退到 :latest 镜像。" if os.environ.get("DEPLOYMENT_LANGUAGE") == "zh" else
+            "Rollback to a :latest image is not supported.")
 
 
 def capture(adapter, platform, point, source, root):
@@ -145,6 +182,7 @@ def capture(adapter, platform, point, source, root):
             "target_version": version(DEPLOY.parent), "status": "incomplete"}
     write(config / "rollback.json", meta)
     meta.update(adapter.capture(config, root))
+    require_supported_image(meta["image"])
     tag = meta["image"].split("@")[0].rsplit(":", 1)[-1]
     meta["version"] = tag if re.fullmatch(r"v?\d+\.\d+\.\d+([-.][\w.-]+)?", tag) else version(config)
     write(config / "rollback.json", meta)
@@ -208,6 +246,7 @@ def restore(adapter, args):
         identity = adapter.identity()
         point, meta = select_point(args, identity)
         require(meta["status"] == "complete", "Incomplete recovery point")
+        require_supported_image(meta["image"])
         if platform == "docker":
             # The recovery point identifies the original data root. Recheck it under the lock.
             locks.enter_context(adapter.lock(meta["root"]))
@@ -279,13 +318,15 @@ def main():
     os.umask(0o077)
     parser = argparse.ArgumentParser(allow_abbrev=False)
     commands = parser.add_subparsers(dest="command", required=True)
-    for name in ("capture", "complete", "restore"):
+    for name in ("capture", "complete", "restore", "skip"):
         sub = commands.add_parser(name, allow_abbrev=False)
         sub.add_argument("platform", choices=("docker", "k8s"))
         if name == "restore":
             sub.add_argument("--rollback", required=True, action="store_true")
             for option in ("--backup-dir", "--reuse-from", "--verify-script"):
                 sub.add_argument(option, type=Path)
+        elif name == "skip":
+            sub.add_argument("root")
         else:
             sub.add_argument("point", type=Path)
             if name == "capture":
@@ -297,6 +338,15 @@ def main():
     adapter = importlib.import_module("rollback_" + args.platform)
     if args.command == "restore":
         restore(adapter, args)
+    elif args.command == "skip":
+        if args.platform == "docker":
+            # Keep the bind-mount checks even when there is no recovery snapshot.
+            items = adapter.containers()
+            managers = [items[name] for name in (adapter.MANAGEMENT, adapter.CONFIG) if name in items]
+            require(len(managers) == 1 and is_latest_image(managers[0]["Config"]["Image"]),
+                    "Management/Config image changed during upgrade. Retry the deployment.")
+            adapter.storage(safe_dir(Path(args.root)), items)
+        record_skipped_upgrade(args.platform, adapter.identity())
     elif args.command == "capture":
         capture(adapter, args.platform, args.point, args.source.resolve(), args.root)
     else:

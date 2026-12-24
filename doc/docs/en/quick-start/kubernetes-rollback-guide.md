@@ -10,6 +10,8 @@ bash deploy.sh --rollback k8s
 
 ### Select a recovery point
 
+**One-command rollback to `latest` is unsupported.** If the pre-upgrade Management image (Config on older releases) was tagged `latest`, the wrapper records the UTC time of the skipped backup in `~/nexent-backups/.no-backup-k8s-*.json` for this instance. If the default directory has no newer recovery point for the instance, default rollback exits before stopping services. Use `--backup-dir` to restore data to another valid point in time. Neither `--backup-dir` nor `--reuse-from` enables one-command rollback to a historical point that records a `latest` image.
+
 By default, rollback scans only the current user's `~/nexent-backups/`. It identifies the instance by the UID of the `nexent` namespace and selects the latest upgrade by the UTC timestamp in the directory name. Rollback stops if the latest point is incomplete, corrupt or already restored. Select a point explicitly if several match the latest timestamp.
 
 **During upgrade, `--backup-dir` selects the parent directory. During rollback, it selects one complete upgrade directory.** If you used a custom location, omitting this option can select an earlier backup under the default path. Replace the example paths with the actual recovery point printed during upgrade and your previous release directory.
@@ -52,7 +54,7 @@ Confirm that `kubectl` points to the original cluster and the intended namespace
 
 ### 2. Restore the backup to the corresponding persistent volumes
 
-Automatic upgrades save files under `~/nexent-backups/upgrade-k8s-*/k8s-<timestamp>/` on the machine running the command. Keep the entire recovery directory with its original configuration, image inventory and progress log. Standalone backups create `k8s-<timestamp>/` directly under `~/nexent-backups/`. Both commands accept `--backup-dir` to change the parent directory. The example below shows a standalone backup with `--backup-dir /mnt/backup/nexent`.
+Normal upgrades save files under `~/nexent-backups/upgrade-k8s-*/k8s-<timestamp>/` on the machine running the command. Keep the entire recovery directory with its original configuration, image inventory and progress log. Standalone backups create `k8s-<timestamp>/` directly under `~/nexent-backups/`. Both commands accept `--backup-dir` to change the parent directory. The example below shows a standalone backup with `--backup-dir /mnt/backup/nexent`.
 
 ```text
 /mnt/backup/nexent/

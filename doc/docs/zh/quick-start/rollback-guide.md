@@ -12,6 +12,8 @@ bash deploy.sh --rollback docker
 
 ### 选择恢复点
 
+**不支持一键回退到 `latest`。** 如果升级前的 Management（旧版 Config）镜像标签为 `latest`，脚本会在 `~/nexent-backups/.no-backup-docker-*.json` 中记录该实例跳过备份的 UTC 时间。如果默认目录中没有比这次记录更新的恢复点，默认回退会在停服前退出，避免误用旧备份。可用 `--backup-dir` 明确选择其他有效恢复点，数据将恢复到所选时间。历史恢复点若记录的是 `latest` 镜像，即使指定 `--backup-dir` 或 `--reuse-from` 也无法一键回退。
+
 脚本默认只扫描当前用户的 `~/nexent-backups/`，用 Docker 守护进程 ID 识别实例，按目录名中的 UTC 时间选择最近一次升级。最新恢复点未完成、损坏或已成功回滚时，脚本会停止。同一秒有多个匹配项时，需手动指定。
 
 **升级时 `--backup-dir` 指定父目录，回滚时必须指定某一次升级的完整目录。** 如果升级时使用了自定义位置，省略该参数可能选中默认目录中的旧备份。请将下例中的 `point` 换成升级日志打印的恢复目录，将 `/opt/nexent/previous` 换成旧部署目录。
@@ -56,7 +58,7 @@ Elasticsearch、MinIO、Redis、日志、轨迹、工作区和旧 Supabase 存�
 
 ### 2. 将备份恢复到原挂载位置
 
-自动升级的文件备份默认位于执行命令机器上的 `~/nexent-backups/upgrade-docker-*/docker-时间戳/`。请完整保留外层恢复目录中的原配置、镜像清单和进度记录。单独运行备份脚本时，`docker-时间戳/` 直接位于 `~/nexent-backups/` 下。两种方式均可用 `--backup-dir` 更改父目录。下例为指定 `--backup-dir /mnt/backup/nexent` 的独立备份。
+常规升级的文件备份默认位于执行命令机器上的 `~/nexent-backups/upgrade-docker-*/docker-时间戳/`。请完整保留外层恢复目录中的原配置、镜像清单和进度记录。单独运行备份脚本时，`docker-时间戳/` 直接位于 `~/nexent-backups/` 下。两种方式均可用 `--backup-dir` 更改父目录。下例为指定 `--backup-dir /mnt/backup/nexent` 的独立备份。
 
 ```text
 /mnt/backup/nexent/

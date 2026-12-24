@@ -61,7 +61,9 @@ cd nexent
 bash deploy.sh k8s --sandbox-network-policy-verified
 ```
 
-同一命令自动识别首次安装和升级。空环境首次安装不备份。已有正常应用时，脚本默认复用已保存的选项，备份到执行命令的机器上的 `~/nexent-backups/`，再进行初始化和替换。可用 `--backup-dir /mnt/backup/nexent` 更改备份位置。升级前请先暂停业务写入并按[升级指南](./kubernetes-upgrade-guide.md)准备恢复点。遇到异常应用、未确认的遗留数据或查询失败时，脚本会中止。首次安装检查存储时需要列出集群 PV 的权限。
+同一命令自动识别首次安装和升级。空环境首次安装不备份。已有正常应用时，脚本默认复用已保存的选项。常规升级在初始化和替换前将备份写入执行命令的机器上的 `~/nexent-backups/`，可用 `--backup-dir /mnt/backup/nexent` 更改位置。遇到异常应用、未确认的遗留数据或查询失败时，脚本会中止。首次安装检查存储时需要列出集群 PV 的权限。
+
+**如果升级前的 Management（旧版 Config）镜像标签为 `latest`，脚本按本地开发版本自升级处理，跳过自动备份，本次升级无法一键回退。** 升级前请先暂停业务写入并按[升级指南](./kubernetes-upgrade-guide.md)核对备份方式。
 
 旧部署在其他目录时，可在新源码根目录执行 `bash deploy.sh k8s --reuse-from /path/to/previous/nexent`。这会用旧配置覆盖当前目录的对应文件。
 

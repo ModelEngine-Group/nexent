@@ -55,7 +55,11 @@ Run the following command to start deployment:
 bash deploy.sh docker
 ```
 
-The same command detects fresh installations and upgrades. Fresh installations skip backup. For a healthy existing application, the wrapper reuses saved settings by default and backs up to `~/nexent-backups/` on the machine running the command before bootstrap and replacement. Use `--backup-dir /mnt/backup/nexent` to change the destination. Pause writes and prepare recovery points as described in the [upgrade guide](./upgrade-guide.md) before upgrading. An unhealthy application, unexpected leftover data or a failed query stops the command.
+If neither `nexent-management` nor the legacy `nexent-config` container exists and the project has no named volumes, the installer can **reuse a nonempty `ROOT_DIR`**. The default is `~/nexent-data`. If installation stopped after starting the infrastructure, fix the problem and rerun the command above. You can leave the other containers in place. Keep the original credentials in `deploy/env/.env` when redeploying. Installation runs pending database migrations without creating an automatic backup.
+
+For a healthy existing application, the wrapper starts an upgrade and reuses saved settings by default. Normal upgrades save a backup under `~/nexent-backups/` on the machine running the command before bootstrap and replacement. Use `--backup-dir /mnt/backup/nexent` to change the destination. The command stops if the management container is not ready, its ownership conflicts, or a Docker query fails.
+
+**If the current Management image (Config on older releases) is tagged `latest`, the wrapper treats this as a local development upgrade. It skips automatic backup and creates no recovery point for one-command rollback.** Pause writes and review the backup options in the [upgrade guide](./upgrade-guide.md).
 
 The installer selects `deploy/docker/compose/docker-compose.yml` for development or `docker-compose.prod.yml` for production. Both files include Gateway and Ops. Optional external monitoring services still use `docker-compose-monitoring.yml`.
 

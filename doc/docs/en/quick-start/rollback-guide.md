@@ -12,6 +12,8 @@ Upgrade and rollback share a lock in the data directory. If another operation ho
 
 ### Select a recovery point
 
+**One-command rollback to `latest` is unsupported.** If the pre-upgrade Management image (Config on older releases) was tagged `latest`, the wrapper records the UTC time of the skipped backup in `~/nexent-backups/.no-backup-docker-*.json` for this instance. If the default directory has no newer recovery point for the instance, default rollback exits before stopping services. Use `--backup-dir` to restore data to another valid point in time. Neither `--backup-dir` nor `--reuse-from` enables one-command rollback to a historical point that records a `latest` image.
+
 By default, rollback scans only the current user's `~/nexent-backups/`. It identifies the instance by the Docker daemon ID and selects the latest upgrade by the UTC timestamp in the directory name. Rollback stops if the latest point is incomplete, corrupt or already restored. Select a point explicitly if several match the latest timestamp.
 
 **During upgrade, `--backup-dir` selects the parent directory. During rollback, it selects one complete upgrade directory.** If you used a custom location, omitting this option can select an earlier backup under the default path. Replace the example paths with the actual recovery point printed during upgrade and your previous release directory.
@@ -56,7 +58,7 @@ Pause user requests and scheduled tasks, wait for work in progress to finish, an
 
 ### 2. Restore the backup to the original mounts
 
-Automatic upgrades save files under `~/nexent-backups/upgrade-docker-*/docker-<timestamp>/` on the machine running the command. Keep the entire recovery directory with its original configuration, image inventory and progress log. Standalone backups create `docker-<timestamp>/` directly under `~/nexent-backups/`. Both commands accept `--backup-dir` to change the parent directory. The example below shows a standalone backup with `--backup-dir /mnt/backup/nexent`.
+Normal upgrades save files under `~/nexent-backups/upgrade-docker-*/docker-<timestamp>/` on the machine running the command. Keep the entire recovery directory with its original configuration, image inventory and progress log. Standalone backups create `docker-<timestamp>/` directly under `~/nexent-backups/`. Both commands accept `--backup-dir` to change the parent directory. The example below shows a standalone backup with `--backup-dir /mnt/backup/nexent`.
 
 ```text
 /mnt/backup/nexent/

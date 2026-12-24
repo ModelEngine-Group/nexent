@@ -55,7 +55,11 @@ Docker 和 Kubernetes 共用 `deploy/env/.env`。部署脚本会保留已有值�
 bash deploy.sh docker
 ```
 
-同一命令自动识别首次安装和升级。空环境首次安装不备份。已有正常应用时，脚本默认复用已保存的选项，备份到执行命令的机器上的 `~/nexent-backups/`，再进行初始化和替换。可用 `--backup-dir /mnt/backup/nexent` 更改备份位置。升级前请先暂停业务写入并按[升级指南](./upgrade-guide.md)准备恢复点。遇到异常应用、未确认的遗留数据或查询失败时，脚本会中止。
+如果没有 `nexent-management`、旧版 `nexent-config` 和项目命名卷，脚本会按安装流程部署，**可以直接复用非空的 `ROOT_DIR`**，默认路径为 `~/nexent-data`。如果上次安装在基础设施启动后中断，修复问题后可直接重跑上述命令，无需先移除其他容器。重新部署时请沿用原 `deploy/env/.env` 中的凭据。安装流程会按需执行数据库迁移，不会自动备份。
+
+已有正常应用时，脚本自动进入升级流程，默认复用已保存的选项。常规升级在初始化和替换前将备份写入执行命令的机器上的 `~/nexent-backups/`，可用 `--backup-dir /mnt/backup/nexent` 更改位置。管理容器未就绪、归属冲突或 Docker 查询失败时，脚本会中止。
+
+**如果升级前的 Management（旧版 Config）镜像标签为 `latest`，脚本按本地开发版本自升级处理，跳过自动备份，本次升级无法一键回退。** 升级前请先暂停业务写入并按[升级指南](./upgrade-guide.md)核对备份方式。
 
 安装器根据端口策略选择 `deploy/docker/compose/docker-compose.yml`（开发）或 `docker-compose.prod.yml`（生产）。两份主配置都包含 Gateway 和 Ops，无需叠加其他文件。可选的外部监控服务仍使用 `docker-compose-monitoring.yml`。
 

@@ -6,25 +6,29 @@
 UPGRADE_ACTIVATION_STAGE=5
 UPGRADE_STAGE_COUNT=6
 
-# Discovery is read-only. Only a successful query with no deployment or
-# residual data permits the first-install path.
+# Platform entrypoints load this file before sourcing the saved deployment
+# settings. Only the wrapper's decision can opt an upgrade out of backup.
+if [ -n "${NEXENT_UPGRADE_DIR:-}" ]; then
+  readonly UPGRADE_SKIP_BACKUP="${NEXENT_UPGRADE_SKIP_BACKUP:-false}"
+fi
+
+# Bind-mounted data can outlive the Compose project. Reuse it in place.
 upgrade_check_directory() {
-  local path="$1" entry
+  local path="$1" lock="$1/.nexent-upgrade.lock.d"
   [ -e "$path" ] || [ -L "$path" ] || return 0
   if [ ! -d "$path" ] || [ ! -r "$path" ] || [ ! -x "$path" ]; then
     deployment_error "Cannot inspect the deployment directory: $path"
     return 1
   fi
-  entry=$(find -H "$path" -mindepth 1 -maxdepth 1 -print -quit) || return 1
-  if [ -n "$entry" ]; then
-    deployment_error "Found files in $path without a running Nexent application. Check the data before installing."
+  if [ -e "$lock" ] || [ -L "$lock" ]; then
+    deployment_error "Found an upgrade or rollback lock at $lock. Check the existing operation before deploying."
     return 1
   fi
 }
 
 upgrade_detect_docker() {
   local source="$1" requested_root="$2" containers name project state volumes
-  local config="" existing=false data env_file="$source/deploy/env/.env"
+  local config="" data env_file="$source/deploy/env/.env"
   containers=$(docker ps -a --format '{{.Names}} {{.Label "com.docker.compose.project"}}') || return 1
   while read -r name project; do
     if [ "$name" = nexent-config ] || [ "$name" = nexent-management ]; then
@@ -38,7 +42,6 @@ upgrade_detect_docker() {
       fi
       config="$name"
     fi
-    if [ "$project" = nexent ]; then existing=true; fi
   done <<< "$containers"
   if [ -n "$config" ]; then
     if [ -n "$requested_root" ]; then
@@ -55,11 +58,8 @@ upgrade_detect_docker() {
       *) deployment_error "$config is not ready ($state). Check the existing deployment."; return 1 ;;
     esac
   fi
-  if [ "$existing" = true ]; then
-    deployment_error "Found Nexent containers without nexent-management or nexent-config. Check the existing deployment."
-    return 1
-  fi
 
+  # An interrupted installation can leave infrastructure running without Management.
   volumes=$(docker volume ls --filter label=com.docker.compose.project=nexent --format '{{.Name}}') || return 1
   if [ -n "$volumes" ]; then
     deployment_error "Found existing Nexent volumes without a deployment. Check the data before installing."
@@ -72,8 +72,15 @@ upgrade_detect_docker() {
   data=$(deployment_get_env_var_file "$env_file" ROOT_DIR || true)
   data="${data:-$HOME/nexent-data}"
   # Relative saved paths follow Compose. CLI paths follow the invoking shell.
-  case "$data" in /*|?:/*) ;; *) data="$source/deploy/docker/compose/$data" ;; esac
-  if [ -n "$requested_root" ]; then data="$requested_root"; fi
+  if [ -n "$requested_root" ]; then
+    data="$requested_root"
+  elif [[ "$data" != /* && "$data" != ?:/* ]]; then
+    data="$source/deploy/docker/compose/$data"
+    # Copying a relative ROOT_DIR to another checkout must not switch storage.
+    if [ -n "${REUSE_FROM:-}" ] && [ -d "$data" ]; then
+      UPGRADE_DATA_DIR=$(cd -- "$data" && pwd -P) || return 1
+    fi
+  fi
   upgrade_check_directory "$data"
 }
 
@@ -175,7 +182,7 @@ upgrade_detect() {
   if [ "$UPGRADE" = true ]; then
     deployment_log "Detected an active Nexent application. Starting upgrade."
   else
-    deployment_log "No existing Nexent application or residual data detected. Starting installation."
+    deployment_log "No existing Nexent application detected. Starting installation."
   fi
 }
 
@@ -188,21 +195,50 @@ upgrade_stage() {
 # Resolve bind mounts against the original Compose file, including when the
 # target is in a different directory.
 upgrade_docker_paths() {
-  local source="$1" base="$2"
+  local source="$1"
   NEXENT_UPGRADE_COMPOSE_DIR="$(cd "$source/deploy/docker/compose" && pwd -P)" || return 1
   export NEXENT_UPGRADE_COMPOSE_DIR
   UPGRADE_DATA_DIR=$(deployment_get_env_var_file "$source/deploy/env/.env" ROOT_DIR) || return 1
   [ -n "$UPGRADE_DATA_DIR" ] || return 1
   UPGRADE_DATA_DIR=$(cd "$NEXENT_UPGRADE_COMPOSE_DIR" && cd -- "$UPGRADE_DATA_DIR" && pwd -P) || return 1
-  case "$base/" in
-    "$UPGRADE_DATA_DIR/"*) deployment_error "Backup directory must be outside $UPGRADE_DATA_DIR"; return 1 ;;
-  esac
+}
+
+# Read the original management image under the upgrade lock, before loading
+# target images or reusing configuration. Ignore unrelated Pod sidecars.
+upgrade_management_image() {
+  local target="$1" containers name image current=""
+  if [ "$target" = docker ]; then
+    current=$(docker inspect --format '{{.Config.Image}}' "$UPGRADE_MANAGEMENT_CONTAINER") || return 1
+  else
+    local query generation observed desired replicas updated ready
+    query='{.metadata.generation}{":"}{.status.observedGeneration}{":"}{.spec.replicas}{":"}'
+    query+='{.status.replicas}{":"}{.status.updatedReplicas}{":"}{.status.readyReplicas}{"\n"}'
+    query+='{range .spec.template.spec.containers[*]}{.name}{"="}{.image}{"\n"}{end}'
+    containers=$(kubectl get deployment nexent-config -n nexent -o "jsonpath=$query") || return 1
+    # The template can already say :latest while the previous Pods are still ready.
+    IFS=: read -r generation observed desired replicas updated ready <<< "$containers"
+    if [[ ! "$generation" =~ ^[1-9][0-9]*$ || "$generation" != "$observed" ||
+          ! "$desired" =~ ^[1-9][0-9]*$ || "$replicas" != "$desired" ||
+          "$updated" != "$desired" || "$ready" != "$desired" ]]; then
+      deployment_error "The nexent-config rollout is incomplete. Wait for the current revision to become ready."
+      return 1
+    fi
+    while IFS='=' read -r name image; do
+      case "$name" in
+        nexent-management|nexent-config)
+          [ -z "$current" ] && [ -n "$image" ] || return 1
+          current="$image" ;;
+      esac
+    done <<< "$containers"
+  fi
+  [[ -n "$current" && "$current" != *[[:space:]]* ]] || return 1
+  printf '%s\n' "$current"
 }
 
 # The root wrapper owns the run directory and platform lock. Backup and
 # activation run in the platform process with its resolved configuration.
 upgrade_begin() {
-  local target="$1" source="$2" base="$3" file
+  local target="$1" source="$2" base="$3" file image
   shift 3
   for file in "$@"; do
     case "$file" in
@@ -215,17 +251,10 @@ upgrade_begin() {
     deployment_error "An existing deployment requires its original deploy/env/.env. If the previous deployment is in another directory, specify --reuse-from DIR."
     return 1
   fi
-  base="${base:-${HOME:+$HOME/nexent-backups}}"
-  if [ -z "$base" ]; then
-    deployment_error "Set HOME or provide a nonempty --backup-dir path."
-    return 1
-  fi
-  (umask 077; mkdir -p -- "$base") || return 1
-  base=$(cd "$base" && pwd -P) || return 1
   case "$target" in
     docker)
-      upgrade_docker_paths "$source" "$base" || {
-        deployment_error "Check the original Docker data path and the backup destination."
+      upgrade_docker_paths "$source" || {
+        deployment_error "Check the original Docker data path."
         return 1
       }
       [ "$(docker inspect --format '{{.State.Running}}' "${UPGRADE_MANAGEMENT_CONTAINER:-nexent-config}")" = true ] || {
@@ -243,6 +272,36 @@ upgrade_begin() {
   [ -n "$UPGRADE_LOCK" ] || return 1
   trap 'upgrade_finish "$?"' EXIT
   trap 'exit 1' HUP INT TERM
+  image=$(upgrade_management_image "$target") || {
+    deployment_error "Cannot identify a single running Management/Config image. Check the existing deployment."
+    return 1
+  }
+  if [[ "${image%%@*}" == *:latest ]]; then
+    export NEXENT_UPGRADE_SKIP_BACKUP=true
+    # A nonempty work directory keeps both platform scripts in upgrade mode.
+    NEXENT_UPGRADE_DIR=$(mktemp -d "${TMPDIR:-/tmp}/nexent-upgrade-$target-XXXXXX") || return 1
+    export NEXENT_UPGRADE_DIR
+    upgrade_stage 1 "Checking the running $target deployment for a :latest development upgrade." || return 1
+    if [ "${DEPLOYMENT_LANGUAGE:-en}" = zh ]; then
+      deployment_warn "当前管理镜像使用 :latest 标签。本地开发版本自升级跳过自动备份，忽略 --backup-dir，无法回退到本次升级前的状态。"
+    else
+      deployment_warn "The current Management image uses :latest. This development upgrade skips automatic backup, ignores --backup-dir and cannot be rolled back."
+    fi
+    deployment_run_visible "$NEXENT_RECOVERY_PYTHON" -B "$SCRIPT_DIR/deploy/common/rollback.py" skip \
+      "$target" "${UPGRADE_DATA_DIR:-}" || return 1
+    return 0
+  fi
+  base="${base:-${HOME:+$HOME/nexent-backups}}"
+  if [ -z "$base" ]; then
+    deployment_error "Set HOME or provide a nonempty --backup-dir path."
+    return 1
+  fi
+  (umask 077; mkdir -p -- "$base") || return 1
+  base=$(cd "$base" && pwd -P) || return 1
+  if [ "$target" = docker ] && [[ "$base/" == "$UPGRADE_DATA_DIR/"* ]]; then
+    deployment_error "Backup directory must be outside $UPGRADE_DATA_DIR"
+    return 1
+  fi
   NEXENT_UPGRADE_DIR=$(mktemp -d "$base/upgrade-$target-$(date -u +%Y%m%d-%H%M%S)-XXXXXX") || return 1
   export NEXENT_UPGRADE_DIR
   deployment_log "Upgrade recovery directory: $NEXENT_UPGRADE_DIR"
@@ -287,7 +346,10 @@ upgrade_finish() {
     result=pending-manual-verification
     deployment_warn "Keep writes paused until manual acceptance checks pass."
   fi
-  if [ -n "${NEXENT_UPGRADE_DIR:-}" ]; then
+  if [ -n "${NEXENT_UPGRADE_DIR:-}" ] && [ "${NEXENT_UPGRADE_SKIP_BACKUP:-}" = true ]; then
+    rm -f -- "$NEXENT_UPGRADE_DIR/progress.log" && rmdir -- "$NEXENT_UPGRADE_DIR" ||
+      deployment_warn "Check the temporary upgrade directory: $NEXENT_UPGRADE_DIR"
+  elif [ -n "${NEXENT_UPGRADE_DIR:-}" ]; then
     printf 'result=%s\n' "$result" >> "$NEXENT_UPGRADE_DIR/progress.log" || deployment_warn "Could not record the upgrade result."
   fi
   if [ -n "${UPGRADE_LOCK:-}" ]; then
@@ -298,13 +360,24 @@ upgrade_finish() {
       kubectl delete "$UPGRADE_LOCK" -n nexent --ignore-not-found >/dev/null || deployment_warn "Check the nexent-upgrade-lock ConfigMap."
     fi
   fi
-  if [ "$status" -ne 0 ]; then
+  if [ "$status" -ne 0 ] && [ "${NEXENT_UPGRADE_SKIP_BACKUP:-}" = true ]; then
+    deployment_error "Development upgrade failed. Keep writes paused. No recovery point was created for :latest. Check the deployment log before retrying."
+  elif [ "$status" -ne 0 ]; then
     deployment_error "Upgrade failed. Keep writes paused. Review the deployment log and recovery data before retry or rollback."
   fi
   deployment_finish_log "$status"
 }
 
 upgrade_backup() {
+  if [ "${UPGRADE_SKIP_BACKUP:-}" = true ]; then
+    upgrade_stage 2 "Skipping automatic backup for the :latest development upgrade." || return 1
+  else
+    upgrade_create_backup "$1" || return 1
+  fi
+  upgrade_stage 3 "Checking infrastructure and credentials."
+}
+
+upgrade_create_backup() {
   local target="$1" dir="$NEXENT_UPGRADE_DIR"
   local args=(--backup-dir "$dir")
   [ "$target" != k8s ] || args+=(--namespace "$NAMESPACE")
@@ -319,7 +392,6 @@ upgrade_backup() {
     NEXENT_BACKUP_ENV_FILE="$dir/config/.env" deployment_run_visible bash "$DEPLOY_ROOT/$target/backup.sh" "${args[@]}"
   ) || return 1
   deployment_run_visible "$NEXENT_RECOVERY_PYTHON" -B "$DEPLOY_ROOT/common/rollback.py" complete "$target" "$dir" || return 1
-  upgrade_stage 3 "Checking infrastructure and credentials." || return 1
 }
 
 upgrade_application() {

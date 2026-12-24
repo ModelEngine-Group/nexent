@@ -1,6 +1,7 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Recovery point lifecycle with disposable storage and a simulated daemon."""
 
+import hashlib
 import importlib
 import json
 import os
@@ -64,7 +65,7 @@ pg = "nexent-postgresql"
 config = "nexent-config"
 services = [pg, config, "db", "nexent-minio", "nexent-gateway"]
 def image(name):
-    return name + (":v2.6.0" if name == config else ":15")
+    return name + (os.environ.get("CONFIG_TAG", ":v2.6.0") if name == config else ":15")
 def mounts(name):
     paths = {
         pg: {"/var/lib/postgresql/data": data / "postgresql/data"},
@@ -212,6 +213,51 @@ def test_rollback_default_latest_preserves_unselected_data(recovery, tmp_path):
     (data / "skills/new").touch()
     assert restore().returncode != 0
     assert (data / "skills/new").exists()
+
+
+def test_historical_latest_image_blocks_rollback_even_with_release_version(recovery, tmp_path):
+    restore, point, old, data, *_ = recovery
+    manifest = point / "config/rollback.json"
+    meta = json.loads(manifest.read_text())
+    assert meta["version"] == "v2.6.0"
+    meta["image"] = "registry:5000/config:latest@sha256:" + "a" * 64
+    manifest.write_text(json.dumps(meta))
+    (point / "rollback.sha256").write_text(json.dumps(hashlib.sha256(manifest.read_bytes()).hexdigest()))
+    for args in ([], ["--backup-dir", point], ["--backup-dir", point, "--reuse-from", old]):
+        result = restore(*args)
+        assert result.returncode != 0 and "latest" in result.stderr
+    assert "stop -t" not in (tmp_path / "calls").read_text()
+    assert not (point / "rollback-state.json").exists()
+    assert (data / "skills/new").exists() and (old / "deploy/env/.env").read_text() == "current"
+
+
+def test_skipped_upgrade_blocks_default_but_allows_explicit_release(recovery, tmp_path, monkeypatch):
+    restore, point, _, data, *_ = recovery
+    monkeypatch.syspath_prepend(str(ENTRY.parent))
+    monkeypatch.setenv("HOME", str(tmp_path))
+    rollback = importlib.import_module("rollback")
+    stamp = rollback.time.strptime("20261222", "%Y%m%d")
+    monkeypatch.setattr(rollback.time, "gmtime", lambda: stamp)
+    rollback.record_skipped_upgrade("docker", "daemon")
+    result = restore()
+    assert result.returncode != 0 and "latest" in result.stderr
+    assert "stop -t" not in (tmp_path / "calls").read_text()
+    assert (data / "skills/new").exists()
+    assert restore("--backup-dir", point).returncode == 0
+
+
+@pytest.mark.parametrize("failure", ["changed-image", "wrong-root"])
+def test_skip_verifies_running_docker_image_and_storage_before_marking(recovery, tmp_path, failure):
+    _, point, old, data, _, env = recovery
+    env["CONFIG_TAG"] = ":latest" if failure == "wrong-root" else ":v2.6.0"
+    result = subprocess.run(
+        [sys.executable, "-B", ENTRY, "skip", "docker", old if failure == "wrong-root" else data],
+        env=env, capture_output=True, text=True, timeout=10,
+    )
+    expected = "PostgreSQL mount mismatch" if failure == "wrong-root" else "image changed"
+    assert result.returncode != 0 and expected in result.stderr
+    assert list(point.parent.iterdir()) == [point]
+    assert "stop -t" not in (tmp_path / "calls").read_text()
 
 
 def test_rollback_blocks_on_busy_upgrade_lock_then_retries(recovery, tmp_path):

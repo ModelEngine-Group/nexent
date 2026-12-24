@@ -191,6 +191,14 @@ if [[ "$*" == *"deployment/nexent-postgresql"*"migration psql"* ]]; then
 fi
 case "$*" in
   "create configmap nexent-upgrade-lock "*) echo configmap/nexent-upgrade-lock; exit 0 ;;
+  "get -n nexent namespace nexent -o json") echo '{"metadata":{"uid":"test-namespace"}}'; exit 0 ;;
+  "get deployment nexent-config "*'.spec.template.spec.containers['*'.image'*)
+    if [[ "$*" == *'.status.observedGeneration'*'.status.updatedReplicas'* ]]; then
+      echo "${MOCK_CONFIG_ROLLOUT:-2:2:1:1:1:1}"
+    fi
+    echo "${MOCK_CONFIG_SIDECAR:-sidecar}=registry.test:5000/auxiliary:latest"
+    echo "${MOCK_CONFIG_CONTAINER:-nexent-config}=registry.test:5000/management:${MOCK_CONFIG_TAG:-v2.8.3}"
+    exit 0 ;;
   "get deployments "*) echo "nexent-config old-image"; exit 0 ;;
   "delete -n nexent -f "*) [ "${MOCK_FAIL_JOB_CLEANUP:-}" != true ]; exit $? ;;
   "create -n nexent -f "*) [ "${MOCK_FAIL_JOB_CREATE:-}" != true ]; exit $? ;;

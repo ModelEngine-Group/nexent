@@ -963,21 +963,14 @@ create_dir_with_permission() {
   fi
 
   # Reused storage must retain its original ownership and access modes.
-  if [ -n "${NEXENT_UPGRADE_DIR:-}" ] && [ -d "$dir_path" ]; then
-    return 0
+  [ ! -d "$dir_path" ] || return 0
+
+  if ! mkdir -p -- "$dir_path"; then
+      echo "   ❌ ERROR Failed to create directory $dir_path." >&2
+      return 1
   fi
 
-  # Create the directory if it does not exist
-  if [ ! -d "$dir_path" ]; then
-      mkdir -p "$dir_path"
-      if [ $? -ne 0 ]; then
-          echo "   ❌ ERROR Failed to create directory $dir_path." >&2
-          return 1
-      fi
-  fi
-
-  # Set directory permissions
-  if chmod -R "$permission" "$dir_path" 2>/dev/null; then
+  if chmod "$permission" "$dir_path" 2>/dev/null; then
       echo "   📁 Directory $dir_path has been created and permissions set to $permission."
   fi
 }
@@ -1015,8 +1008,8 @@ prepare_directory_and_data() {
   create_dir_with_permission "$ROOT_DIR/official-skills-zip" 775 || return 1
   prepare_project_config_dir || return 1
 
-  # Never populate or chmod the retained Supabase cluster during upgrades.
-  if [ -z "${NEXENT_UPGRADE_DIR:-}" ]; then
+  # A retained Supabase cluster must keep its original files and permissions.
+  if [ -z "${NEXENT_UPGRADE_DIR:-}" ] && [ ! -d "$ROOT_DIR/volumes" ]; then
     cp -rn "$DOCKER_ASSETS_DIR/volumes" "$ROOT_DIR"
     chmod -R 775 "$ROOT_DIR/volumes"
     echo "   📁 Directory $ROOT_DIR/volumes has been created and permissions set to 775."

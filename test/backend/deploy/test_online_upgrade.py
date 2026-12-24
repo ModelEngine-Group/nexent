@@ -4,6 +4,7 @@
 import importlib
 import json
 import os
+from pathlib import Path
 import shutil
 import subprocess
 
@@ -52,6 +53,7 @@ case "$*" in
   "volume ls "*) echo "${VOLUMES:-}" ;;
   *State.Status*) echo "${CONFIG_STATE-running:healthy}" ;;
   *Running*) echo true ;;
+  *Config.Image*) [ "${IMAGE_ERROR:-}" != yes ] || exit 2; echo "${MANAGER_IMAGE-old-image}" ;;
   create*|rm*) echo "unexpected container operation" >> "$TRACE"; exit 1 ;;
   *) echo old-image ;;
 esac
@@ -151,6 +153,70 @@ def test_backup_inside_bind_mount_rejected_before_config_copy(project):
     assert result.returncode != 0
     assert not list(archive.glob("upgrade-*"))
     assert not trace.read_text()
+
+
+@pytest.mark.parametrize("fail", [False, True])
+def test_latest_keeps_upgrade_mode_without_saving_config(project, tmp_path, fail):
+    root, env, trace = project
+    old = tmp_path / "original"
+    shutil.copytree(root, old)
+    (root / "deploy/env/.env").unlink()
+    (root / "deploy/common/rollback.py").write_text(
+        "import os, sys\nfrom pathlib import Path\n"
+        "assert sys.argv[1:3] == ['skip', 'docker']\n"
+        "work = Path(os.environ['NEXENT_UPGRADE_DIR'])\n"
+        "assert not (work / 'config').exists()\n"
+        "Path(os.environ['TRACE'] + '.work').write_text(str(work))\n"
+    )
+    if fail:
+        with (root / "deploy/deploy.sh").open("a") as deploy:
+            deploy.write('exit 1\n')
+    env.update(MANAGER_IMAGE="registry:5000/app:latest@sha256:" + "a" * 64, FAIL_BACKUP="1", DEPLOYMENT_LANG="zh")
+    archive = tmp_path / "ignore this destination"
+    result = invoke(project, "--reuse-from", str(old), "--backup-dir", str(archive))
+    assert (result.returncode != 0) == fail, result.stdout + result.stderr
+    assert "latest" in result.stderr and "回退" in result.stderr
+    assert trace.read_text().splitlines() == ["deploy", "application"]
+    assert not archive.exists()
+    assert not Path(trace.with_suffix(".work").read_text()).exists()
+    assert not (old / "deploy/docker/data/.nexent-upgrade.lock.d").exists()
+    assert str(old / "deploy/docker/data") in (root / "deploy/env/.env").read_text()
+
+
+@pytest.mark.parametrize("image", ["app:dev-latest", "registry:5000/app", "app@sha256:abcd", "app:LATEST"])
+def test_only_explicit_latest_skips_backup(project, image):
+    _, env, trace = project
+    env.update(MANAGER_IMAGE=image, NEXENT_UPGRADE_SKIP_BACKUP="true")
+    result = invoke(project)
+    assert result.returncode == 0, result.stderr
+    assert trace.read_text().splitlines() == ["deploy", "backup", "application"]
+
+
+def test_reused_settings_cannot_opt_a_release_out_of_backup(project, tmp_path):
+    root, _, trace = project
+    old = tmp_path / "previous release"
+    shutil.copytree(root, old)
+    with (old / "deploy/env/.env").open("a") as settings:
+        settings.write("NEXENT_UPGRADE_SKIP_BACKUP=true\n")
+    # Platform entrypoints source settings after loading the upgrade helpers.
+    deploy = root / "deploy/deploy.sh"
+    deploy.write_text(deploy.read_text().replace(
+        "upgrade_backup docker", 'source "$DEPLOY_ROOT/env/.env"\nupgrade_backup docker'
+    ))
+    result = invoke(project, "--reuse-from", str(old))
+    assert result.returncode == 0, result.stderr
+    assert trace.read_text().splitlines() == ["deploy", "backup", "application"]
+
+
+@pytest.mark.parametrize("query", [{"IMAGE_ERROR": "yes"}, {"MANAGER_IMAGE": ""}, {"MANAGER_IMAGE": "a:v1\nb:latest"}])
+def test_unknown_management_image_aborts_and_unlocks(project, tmp_path, query):
+    root, env, trace = project
+    env.update(query)
+    result = invoke(project)
+    assert result.returncode != 0 and not trace.read_text()
+    assert not (root / "deploy/docker/data/.nexent-upgrade.lock.d").exists()
+    assert not (tmp_path / "nexent-backups").exists()
+    assert "NEW_SETTING" not in (root / "deploy/env/.env").read_text()
 
 
 def test_upgrade_help_does_not_require_a_running_application(project):
@@ -362,11 +428,11 @@ def test_missing_home_requires_explicit_destination(project):
 
 
 @pytest.mark.parametrize("state", [
-    {"CONTAINERS": "nexent-web nexent"},
     {"CONTAINERS": "nexent-config another-project"},
     {"CONTAINERS": "nexent-management another-project"},
     {"CONTAINERS": "nexent-config nexent\nnexent-management nexent"},
     {"CONTAINERS": "", "VOLUMES": "nexent_pgdata nexent"},
+    {"CONTAINERS": "nexent-postgresql nexent", "VOLUMES": "nexent_pgdata"},
     {"CONFIG_STATE": "exited:"}, {"CONFIG_STATE": "running:unhealthy"},
     {"CONFIG_STATE": "running:starting"}, {"PS_ERROR": "yes"},
 ])
@@ -381,38 +447,78 @@ def test_uncertain_docker_state_blocks_before_loading_images(project, tmp_path, 
     assert "NEW_SETTING" not in (root / "deploy/env/.env").read_text()
 
 
-@pytest.mark.parametrize("source", ["root", "explicit"])
-def test_files_without_containers_require_recovery(project, tmp_path, source):
+@pytest.mark.parametrize(("source", "containers"), [
+    ("default", ""), ("saved", ""), ("explicit", ""), ("legacy", ""), ("reuse", ""),
+    pytest.param("saved", "nexent-web nexent", id="web-only"),
+    pytest.param("saved", "nexent-postgresql nexent\nnexent-redis nexent\n"
+                 "nexent-minio nexent\nnexent-elasticsearch nexent", id="infrastructure-only"),
+])
+def test_docker_install_reuses_retained_directory(project, tmp_path, source, containers):
     root, env, trace = project
-    env["CONTAINERS"] = ""
-    data = {"root": root / "deploy/docker/data", "explicit": tmp_path / "other"}[source]
-    data.mkdir(exist_ok=True)
-    (data / ".retained").write_text("original")
-    args = ["--root-dir", str(data)] if source == "explicit" else []
+    env["CONTAINERS"] = containers
+    settings = root / "deploy/env/.env"
+    data = root / "deploy/docker/data"
+    args = []
+    if source == "default":
+        settings.unlink()
+        data = tmp_path / "nexent-data"
+    elif source == "explicit":
+        data = tmp_path / "custom data"
+        args = ["--root-dir", str(data)]
+    elif source == "legacy":
+        (root / "docker").mkdir()
+        settings.rename(root / "docker/.env")
+    elif source == "reuse":
+        old = tmp_path / "previous release"
+        shutil.copytree(root, old)
+        data = old / "deploy/docker/data"
+        args = ["--reuse-from", str(old)]
+    marker = data / "postgresql/data/PG_VERSION"
+    marker.parent.mkdir(parents=True)
+    marker.write_text("15")
     result = invoke(project, *args)
-    assert result.returncode != 0 and not trace.read_text()
-    assert (data / ".retained").read_text() == "original"
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert trace.read_text() == "install\n"
+    assert "or residual data" not in result.stdout
+    assert marker.read_text() == "15"
+    assert not (tmp_path / "nexent-backups").exists()
+    if source == "reuse":
+        assert str(data) in settings.read_text()
+        assert (old / "deploy/env/.env").read_text() == "ROOT_DIR=../data\n"
+    elif source == "legacy":
+        assert "ROOT_DIR=../data" in settings.read_text()
 
 
-def test_fresh_install_checks_data_from_legacy_environment(project):
+@pytest.mark.parametrize("conflict", ["file", "dangling-link", "upgrade-lock"])
+def test_docker_install_rejects_invalid_or_busy_directory(project, tmp_path, conflict):
     root, env, trace = project
-    env["CONTAINERS"] = ""
-    (root / "deploy/env/.env").unlink()
-    (root / "docker").mkdir()
-    (root / "docker/.env").write_text("ROOT_DIR=../data\n")
-    (root / "deploy/docker/data/.retained").touch()
-    result = invoke(project)
+    env["CONTAINERS"] = "nexent-postgresql nexent" if conflict == "upgrade-lock" else ""
+    data = tmp_path / "old data"
+    if conflict == "file":
+        data.write_text("keep")
+    elif conflict == "dangling-link":
+        data.symlink_to(tmp_path / "absent")
+    else:
+        lock = data / ".nexent-upgrade.lock.d"
+        lock.mkdir(parents=True)
+        (lock / "owner.json").write_text("keep")
+    result = invoke(project, "--root-dir", str(data))
     assert result.returncode != 0 and not trace.read_text()
-    assert not (root / "deploy/env/.env").exists()
+    assert (root / "deploy/env/.env").read_text() == "ROOT_DIR=../data\n"
+    if conflict == "upgrade-lock":
+        assert "lock" in result.stderr and (lock / "owner.json").read_text() == "keep"
 
 
-@pytest.mark.parametrize("retained", [True, False])
-def test_interactive_data_directory_is_checked_before_persisting(project, retained):
+@pytest.mark.parametrize("state", ["empty", "retained", "file"])
+def test_interactive_data_directory_is_checked_before_persisting(project, state):
     root, env, _ = project
     data = root / "selected"
-    data.mkdir()
-    if retained:
-        (data / ".retained").touch()
+    if state == "file":
+        data.touch()
+    else:
+        data.mkdir()
+    if state == "retained":
+        (data / ".retained").write_text("keep")
     env_file = root / "deploy/env/.env"
     env_file.write_text("")
     env.update(DEPLOY_ROOT=str(root / "deploy"), ROOT_ENV_FILE=str(env_file), DOCKER_DEPLOY_CALLER_DIR=str(root))
@@ -424,8 +530,10 @@ persist_log_dir() { :; }
 prepare_log_dir_on_host() { :; }
 configure_root_dir_from_env <<< "selected"
 ''', env)
-    assert (result.returncode == 0) == (not retained), result.stderr
-    assert ("ROOT_DIR=" in env_file.read_text()) == (not retained)
+    assert (result.returncode == 0) == (state != "file"), result.stderr
+    assert (str(data) in env_file.read_text()) == (state != "file")
+    if state == "retained":
+        assert (data / ".retained").read_text() == "keep"
 
 
 @pytest.fixture()

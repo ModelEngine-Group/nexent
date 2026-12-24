@@ -44,6 +44,7 @@ USAGE
   --rollback       默认从 ~/nexent-backups 查找当前实例最近的升级备份，直接覆盖，不另存新版数据。
                    自定义位置需用 --backup-dir 指定包含 config/rollback.json 的具体升级目录。
   --backup-dir PATH  可选，升级备份目录默认为 ~/nexent-backups。首次安装不备份。
+                   升级前的 Management/Config 镜像为 :latest 时跳过自动备份，不支持回退到 :latest。
                    升级前请暂停写入。仅备份 PostgreSQL、技能和必要配置，其他存储原地保留。
   --verify-script PATH  使用可执行脚本验收升级，默认由运维手动验收。
   --load-images    部署前从 ./images 加载 Docker 镜像 tar 文件。
@@ -87,6 +88,7 @@ Options:
   --rollback       Restore this instance's latest upgrade in ~/nexent-backups without saving new data.
                    For custom locations, pass the exact directory containing config/rollback.json to --backup-dir.
   --backup-dir PATH  Optional upgrade backup directory (default: ~/nexent-backups). Fresh installs skip backup.
+                   Upgrades from Management/Config :latest skip automatic backup. Rollback to :latest is unsupported.
                    Pause writes. Only PostgreSQL, Skills and selected configuration are backed up.
   --verify-script PATH  Executable acceptance check for upgrades (default: manual verification).
   --load-images    Load Docker image tar files from ./images before deploying.
@@ -131,7 +133,8 @@ done
 
 UPGRADE=false
 UPGRADE_BACKUP_DIR=""
-unset NEXENT_UPGRADE_DIR NEXENT_UPGRADE_VERIFY_SCRIPT
+UPGRADE_DATA_DIR=""
+unset NEXENT_UPGRADE_DIR NEXENT_UPGRADE_VERIFY_SCRIPT NEXENT_UPGRADE_SKIP_BACKUP UPGRADE_CONFIG_SAVED
 LOAD_IMAGES="false"
 PUSH_IMAGES="false"
 REUSE_FROM=""
@@ -401,7 +404,7 @@ if [ -n "$REUSE_FROM" ]; then
 fi
 
 deployment_ensure_root_env "$SCRIPT_DIR" "$SCRIPT_DIR/docker" || exit 1
-if [ "$UPGRADE" = true ] && [ "$DEPLOYMENT_TARGET" = docker ]; then
+if [ "$DEPLOYMENT_TARGET" = docker ] && [ -n "$UPGRADE_DATA_DIR" ]; then
   deployment_update_env_var_file "$SCRIPT_DIR/deploy/env/.env" ROOT_DIR "$UPGRADE_DATA_DIR"
 fi
 
