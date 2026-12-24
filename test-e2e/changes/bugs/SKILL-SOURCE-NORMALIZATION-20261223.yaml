@@ -28,9 +28,11 @@ change:
     - test/backend/database/test_skill_source_migration.py::test_migration_normalizes_only_exact_legacy_skill_sources
     - test/backend/services/test_agent_service.py::test_import_agent_with_skills_impl_success
     - test/backend/services/test_skill_service.py::TestUploadZipFilesWithZipError::test_create_zip_with_name_override_extracts_updated_skill_md
+    - test/backend/services/test_repository_skill_upload_cleanup.py::test_zip_import_preserves_explicit_repository_source
     behaviors:
     - Verify all three exact source mappings across tenants and deleted records, preserve unrelated values, and verify a zero-write replay.
     - Verify the Agent import request and the default ZIP creation path both persist import for new Skills.
+    - Verify an explicit repository install keeps its repository source and listing ID through the same ZIP importer.
     reason: Check the Agent import handoff, ZIP persistence and mixed legacy rows independently. A separate isolated PostgreSQL replay checks the deployment database behavior.
   notes: >-
     API-074 and API-075 cover conflict resolution and tree import, without checking persisted sources.
