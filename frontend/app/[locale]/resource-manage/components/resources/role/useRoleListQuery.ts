@@ -94,7 +94,7 @@ export function useRoleListQuery(
   const [params, setParams] = useState<RoleListParams>(
     INITIAL_ROLE_LIST_PARAMS
   );
-  const [search, setSearch] = useState("");
+  const [search, setSearchValue] = useState("");
 
   // Switching tenant restarts from the first page without keyword or type.
   useEffect(() => {
@@ -200,12 +200,21 @@ export function useRoleListQuery(
 
   /** The clear icon drops the applied keyword instead of only the input text. */
   const clearSearch = () => {
-    setSearch("");
+    setSearchValue("");
     setParams((previous) =>
       previous.keyword === "" && previous.page === 1
         ? previous
         : { ...previous, page: 1, keyword: "" }
     );
+  };
+
+  /** Emptying the box (for example with Backspace) behaves like its clear icon. */
+  const setSearch = (value: string) => {
+    if (value === "") {
+      clearSearch();
+      return;
+    }
+    setSearchValue(value);
   };
 
   return {

@@ -1374,6 +1374,38 @@ describe("RoleList", () => {
     expect(searchInput).toHaveValue("");
   });
 
+  it("clears the applied keyword when keyboard deletion empties the search box", async () => {
+    renderRoleList();
+    await screen.findByText("审计员");
+    const searchInput = screen.getByPlaceholderText(
+      "tenantResources.roles.search"
+    );
+    fireEvent.change(searchInput, { target: { value: "审计" } });
+    fireEvent.keyDown(searchInput, { key: "Enter" });
+    await waitFor(() =>
+      expect(
+        vi
+          .mocked(roleService.listRoles)
+          .mock.calls.some(([, options]) => options?.search === "审计")
+      ).toBe(true)
+    );
+
+    fireEvent.change(searchInput, { target: { value: "审" } });
+    fireEvent.keyDown(searchInput, { key: "Backspace" });
+    expect(
+      vi.mocked(roleService.listRoles).mock.calls.at(-1)?.[1]?.search
+    ).toBe("审计");
+
+    fireEvent.change(searchInput, { target: { value: "" } });
+    await waitFor(() => {
+      const calls = vi.mocked(roleService.listRoles).mock.calls;
+      const last = calls[calls.length - 1];
+      expect(last?.[1]?.search).toBeUndefined();
+      expect(last?.[1]?.page).toBe(1);
+    });
+    expect(searchInput).toHaveValue("");
+  });
+
   it("requires a role name before opening the bind step", async () => {
     renderRoleList();
     fireEvent.click(await findButton({ name: "tenantResources.roles.create" }));
