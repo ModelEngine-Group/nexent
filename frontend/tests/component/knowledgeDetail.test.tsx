@@ -719,11 +719,18 @@ describe("knowledge base detail", () => {
     const update = vi.mocked(knowledgeBaseService.updateKnowledgeBase);
     update.mockReset().mockResolvedValue(undefined);
     renderDetail("CREATOR", undefined, undefined, documents, savedGrant);
+    const permissionHeader = () =>
+      screen.getByRole("columnheader", { name: "resourceGrant.permission" });
+    const groupCell = () => screen.getByText("Default Group").closest("td")!;
+    const headerColor = permissionHeader().style.color;
+    const headerBackground = permissionHeader().style.background;
+    const textColor = groupCell().style.color;
     fireEvent.click(screen.getByRole("radio", { name: "resourceGrant.tenantPublic" }));
     await screen.findByText("resourceGrant.tenantView");
-    expect(
-      screen.getByRole("columnheader", { name: "resourceGrant.permission" })
-    ).toBeVisible();
+    expect(permissionHeader()).toBeVisible();
+    expect(permissionHeader().style.color).toBe(headerColor);
+    expect(permissionHeader().style.background).toBe(headerBackground);
+    expect(groupCell().style.color).toBe(textColor);
     expect(screen.queryByText("mcpTools.addModal.groupMemberCount")).toBeNull();
     expect(screen.queryByText("common.description")).toBeNull();
     for (const name of ["Default Group", "Engineering"]) {

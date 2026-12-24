@@ -93,6 +93,7 @@ export default function GrantGroupTable({
   const { actions, default_action } = config;
   const isModel = resourceType === "model";
   const everyone = draft.scope === "all";
+  const compactPreview = compact && everyone;
   const locked = everyone || readOnly;
   const canSetAction = !locked && !isModel && actions.length > 1;
   const fixedAction = draft.action ?? default_action;
@@ -274,10 +275,17 @@ export default function GrantGroupTable({
       locale={{ emptyText: t("resourceGrant.noGroups") }}
       tableLayout="fixed"
       size="small"
-      classNames={{ section: "overflow-hidden rounded-lg border" }}
+      classNames={{
+        section: "overflow-hidden rounded-lg border",
+        header: compactPreview ? { wrapper: "sticky top-0 z-10" } : undefined,
+      }}
       styles={{
         section: { borderColor: token.colorBorderSecondary },
-        header: everyone
+        // Keep the section's border shadows outside the scrollable area.
+        content: compactPreview
+          ? { maxHeight: "min(340px, 42vh)", overflowY: "auto" }
+          : undefined,
+        header: everyone && !compact
           ? {
               cell: {
                 background: token.colorBgContainer,
@@ -289,15 +297,13 @@ export default function GrantGroupTable({
           ? {
               cell: {
                 background: token.colorBgContainer,
-                color: token.colorTextSecondary,
+                color: compact ? undefined : token.colorTextSecondary,
               },
             }
           : undefined,
       }}
       scroll={
-        summary || (compact && !everyone)
-          ? undefined
-          : { x: compact ? undefined : 580, y: "min(340px, 42vh)" }
+        summary || compact ? undefined : { x: 580, y: "min(340px, 42vh)" }
       }
       pagination={
         !paginated
@@ -415,7 +421,7 @@ export default function GrantGroupTable({
         },
         {
           title: t("resourceGrant.permission"),
-          width: canSetAction || (compact && everyone) ? 142 : 110,
+          width: canSetAction || compactPreview ? 142 : 110,
           render: (_, group) => {
             if (everyone) return actionLabel(fixedAction);
             const item = selected.get(group.group_id);
