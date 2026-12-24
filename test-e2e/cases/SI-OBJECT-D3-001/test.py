@@ -1,6 +1,7 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """SI-OBJECT-D3-001: real image/MinIO/LibreOffice collaboration, isolated from deployments."""
 
+import os
 import hashlib
 import json
 import subprocess
@@ -10,7 +11,7 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parents[3]
-MINIO_IMAGE = "quay.io/minio/minio:RELEASE.2023-12-20T01-00-02Z"
+MINIO_IMAGE = os.environ.get("NEXENT_MINIO_TEST_IMAGE", "quay.io/minio/minio:RELEASE.2023-12-20T01-00-02Z")
 
 
 def docker(*args, timeout=30):

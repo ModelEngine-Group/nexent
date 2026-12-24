@@ -17,7 +17,8 @@ from fastapi import FastAPI
 
 from agentos.protocol import AgentOperation
 from contracts.constants import environment
-from agentos.identity import ServicePrincipal, sign_call
+from agentos.identity import ServicePrincipal
+from permission.identity.agentos import sign_call
 from tools.local.registry import LocalExecutionRegistry
 from infrastructure.redis import agent_events
 from nexent.core.agents.orchestration import entry

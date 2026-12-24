@@ -13,7 +13,7 @@ case:
   automation: automated
   objective: Prove the actual Linux fork and SDK parsing boundary without old task or repository imports.
   preconditions:
-  - Docker and cached nexent/nexent-data-process:latest dependencies image are available.
+  - Docker and cached Management dependencies image are available.
   - The image contains libmagic, OpenPyXL, Unstructured and NLTK data at /opt/models/nltk_data.
   test_data:
     resources: Synthetic text and spreadsheet bytes, controlled in-memory ObjectStore capability.

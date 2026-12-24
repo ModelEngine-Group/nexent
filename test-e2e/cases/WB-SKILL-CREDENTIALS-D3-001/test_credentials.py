@@ -12,7 +12,8 @@ from sqlalchemy import inspect
 
 from contracts.agent.requests import AgentRequest, WorkbenchSessionConfig
 from agentos.protocol import AgentRunReference, CompatibilityConversationRun, ManagementOperation, WorkbenchSkillLookup
-from agentos.identity import ServicePrincipal, sign_call
+from agentos.identity import ServicePrincipal
+from permission.identity.agentos import sign_call
 from infrastructure.rdb import (
     agent_admission, conversation_admission_state, conversation_staging, first_conversation_submission,
 )

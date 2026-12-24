@@ -1,6 +1,7 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Two signed HTTP directions and real PG/MinIO; parser/model are controlled ports."""
 
+import os
 import asyncio
 import io
 import json
@@ -12,6 +13,8 @@ from contextlib import nullcontext
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
+
+MINIO_IMAGE = os.environ.get("NEXENT_MINIO_TEST_IMAGE", "quay.io/minio/minio:RELEASE.2023-12-20T01-00-02Z")
 
 root = Path(__file__).resolve().parents[3]
 sys.path[:0] = [str(root), str(root / "backend"), str(root / "sdk")]
@@ -153,7 +156,7 @@ def main(run_id):
             "postgres:15-alpine", 5432, "-e", "POSTGRES_PASSWORD=fixture-password"
         )
         minio, minio_id = start(
-            "quay.io/minio/minio:RELEASE.2023-12-20T01-00-02Z",
+            MINIO_IMAGE,
             9000,
             "-e",
             "MINIO_ROOT_USER=fixture-user",
