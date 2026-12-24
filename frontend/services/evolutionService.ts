@@ -107,7 +107,11 @@ export const evolutionService = {
       signal
     ),
   analyze: (params: DiagnosisRequest, signal?: AbortSignal) =>
-    request<DiagnosisReport>(routes.analyze, params, signal),
+    request<DiagnosisReport>(
+      routes.analyze + "?background=true",
+      params,
+      signal
+    ),
   tasks: (params: TaskFilters) => request<TaskList>(routes.tasks(params)),
   task: (id: number) => request<EvolutionTask>(routes.task(id)),
   preview: (params: StartValues, signal?: AbortSignal) =>

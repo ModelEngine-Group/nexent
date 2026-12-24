@@ -11,6 +11,11 @@ journey("AGENT-EVOLUTION-D4-003", async ({ page, contract }) => {
   }));
   const previews: unknown[] = [];
   let saved: unknown;
+  let running = true;
+  const inProgress = {
+    request: { sources, mode: "auto", objective: "" },
+    report: { history_id: 1, job_status: "running", processed: 1, items: [], title: "后台调查" },
+  };
   const writes: string[] = [];
   const issue = {
     id: "1.1",
@@ -85,10 +90,19 @@ journey("AGENT-EVOLUTION-D4-003", async ({ page, contract }) => {
         if(path.endsWith("/attribution/history/2"))return route.fulfill({json:evaluation});
         if(path.endsWith("/attribution/history") && new URL(req.url()).searchParams.get("keyword")==="免邮")
           return route.fulfill({json:{total:1,items:[{history_id:2,title:"免邮门槛",create_time:evaluation.report.create_time,summary:{cases:2,findings:2}}]}});
-        if (path.endsWith("/attribution/history"))
-          return route.fulfill({json: {total: saved ? 1 : 0,items: saved ? [{ history_id:1,create_time:"2026-12-18T12:00:00Z",summary:{executions:2,failed:1,findings:1}}] : []}});
+        if (path.endsWith("/attribution/history")) {
+          const items = saved ? [
+            {
+              history_id: 1, create_time: "2026-12-18T12:00:00Z",
+              ...(running ? { job_status: "running", title: "后台调查", summary: { executions: 2 } }
+                : { summary: { executions: 2, failed: 1, findings: 1 } }),
+            },
+            { history_id: 2, title: "旧报告", create_time: evaluation.report.create_time, summary: { cases: 2, findings: 2 } },
+          ] : [];
+          return route.fulfill({ json: { total: items.length, items } });
+        }
         if (path.endsWith("/attribution/history/1"))
-          return route.fulfill({json:saved});
+          return route.fulfill({ json: running ? inProgress : saved });
         const stats = {mean_ms:10,p50_ms:10,p90_ms:10,p99_ms:10,sample_count:2};
         if (path.endsWith("/trajectory/records") && !new URL(req.url()).searchParams.has("facet"))
           return route.fulfill({
@@ -143,11 +157,12 @@ journey("AGENT-EVOLUTION-D4-003", async ({ page, contract }) => {
                 status: i ? "failed" : "findings",
                 segments: [{...source,agent_id:"42",agent_version_no:7,complete:true}],
                 findings: i ? [] : [issue],
-                missing: i ? ["analysis_failed"] : [],
+                missing: i ? ["analysis_failed"] : ["E3 执行记录缺少输出"],
               })),
             };
           saved = {report,request:req.postDataJSON()};
-          return route.fulfill({json:report});
+          expect(new URL(req.url()).searchParams.get("background")).toBe("true");
+          return route.fulfill({status: 202, json: inProgress.report});
         }
         return route.fallback();
       });
@@ -178,6 +193,16 @@ journey("AGENT-EVOLUTION-D4-003", async ({ page, contract }) => {
     await expect(page.getByRole("link", { name: "从评测报告选择" })).toHaveCount(0);
     expect(writes).toEqual([]);
     await page.getByRole("button", { name: "开始分析" }).click();
+    await expect(page.getByText("已处理 1 / 2 条记录")).toBeVisible();
+    await page.reload();
+    await expect(page.getByText("已处理 1 / 2 条记录")).toBeVisible();
+    await page.getByRole("button", { name: /旧报告/ }).click();
+    await expect(page.getByRole("heading", { name: "免邮门槛" })).toBeVisible();
+    running = false;
+    const finished = page.getByRole("button", { name: /查看报告/ });
+    await expect(finished).toBeVisible();
+    await expect(page.getByRole("heading", { name: "免邮门槛" })).toBeVisible();
+    await finished.click();
     await expect(page.getByText("未能完成调查，请重试")).toBeVisible();
     await expect(page.getByText("服务超时").first()).toBeVisible();
     await page.getByRole("checkbox", { name: "首次查询失败" }).check();
@@ -201,7 +226,11 @@ journey("AGENT-EVOLUTION-D4-003", async ({ page, contract }) => {
     await page.getByRole("button",{name:/查看报告/}).click();
     await expect(page.getByText("服务超时").first()).toBeVisible();
     await expect(page.getByText("分析来源", {exact:false})).toHaveCount(0);
-    await expect(page.getByRole("button", { name: /查看依据.*查询/ }).first()).toBeVisible();
+    await expect(page.getByText("预期结果（AI 推断）")).toBeVisible();
+    await expect(page.getByText("E3 执行记录缺少输出")).toBeHidden();
+    await page.getByText("查看依据",{exact:true}).first().click();
+    await expect(page.getByText("E3 执行记录缺少输出")).toBeVisible();
+    await expect(page.getByRole("button", { name: /查看原始记录.*查询/ }).first()).toBeVisible();
     await expect(page.getByText("技术详情")).toHaveCount(0);
     await expect(page.getByText("更多分析与验证建议")).toHaveCount(0);
     await expect(page.getByText(/总耗时.*500/)).toHaveCount(0);
@@ -231,14 +260,15 @@ journey("AGENT-EVOLUTION-D4-003", async ({ page, contract }) => {
     await expect(page.getByText("member_harness")).toHaveCount(0);
     const local = await page.evaluate(() => new Date("2026-12-18T02:54:33Z").toLocaleString());
     await expect(page.getByText(local, {exact:false})).toBeVisible();
-    for (const name of ["用户问题", "实际回答", "预期结果", "失败原因"]) {
+    for (const name of ["用户问题", "实际回答", "参考答案", "失败原因"]) {
       await expect(page.getByText(name, {exact:true})).toHaveCount(2);
     }
     await expect(page.getByText("第2题",{exact:true})).toHaveCount(1);
     await expect(page.getByText("基数错误",{exact:true})).toBeVisible();
     await expect(page.getByText(/分析来源/)).toHaveCount(0);
     await page.getByRole("checkbox",{name:"门槛错误"}).check();
-    await expect(page.getByRole("button",{name:/查看依据.*评测题/})).toHaveCount(2);
+    for (const summary of await page.getByText("查看依据",{exact:true}).all()) await summary.click();
+    await expect(page.getByRole("button",{name:/查看原始记录.*评测题/})).toHaveCount(2);
     await expect(page.getByRole("checkbox",{name:"门槛错误"})).toBeChecked();
     await page.getByRole("checkbox",{name:"基数错误"}).check();
     await expect(page.getByText("已选问题 2")).toBeVisible();

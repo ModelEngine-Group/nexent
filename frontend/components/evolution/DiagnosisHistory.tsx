@@ -29,12 +29,10 @@ export function DiagnosisHistory({
   active,
   auto,
   open,
-  disabled,
 }: {
   active?: number;
   auto: boolean;
   open: (id: number) => void;
-  disabled: boolean;
 }) {
   const { scope } = useEvolutionAccess();
   const t = useEvolutionText();
@@ -67,6 +65,8 @@ export function DiagnosisHistory({
     queryKey: ["diagnosisHistory", ...scope, page, filters],
     queryFn: ({ signal }) =>
       evolutionService.diagnosisHistory(page, signal, filters),
+    refetchInterval: (query) =>
+      query.state.data?.items.some((row) => row.job_status) ? 3000 : false,
     retry: false,
     gcTime: 0,
   });
@@ -168,6 +168,7 @@ export function DiagnosisHistory({
               aria-label={label("result")}
               placeholder={label("result")}
               options={options([
+                "running",
                 "findings",
                 "no_findings",
                 "insufficient_evidence",
@@ -211,36 +212,34 @@ export function DiagnosisHistory({
             )}
           />
         )}
-        {data?.items.map((row, i) => {
+        {data?.items.map((row) => {
           const m = dayjs(row.create_time);
           const status =
+            row.job_status ||
             ["findings", "failed", "insufficient_evidence"].find(
               (k) => row.summary[k]
-            ) || "no_findings";
+            ) ||
+            "no_findings";
           return (
             <div key={row.history_id}>
-              {(!i ||
-                !m.isSame(dayjs(data.items[i - 1].create_time), "day")) && (
-                <div className="mb-1 mt-2 text-xs text-[var(--color-text-secondary)]">
-                  {m.format("YYYY-MM-DD")}
-                </div>
-              )}
               <button
                 type="button"
-                disabled={disabled || row.unavailable}
+                disabled={row.unavailable}
                 aria-current={active === row.history_id}
                 onClick={() => open(row.history_id)}
                 className="mb-1 w-full rounded-lg border border-transparent p-3 text-start hover:bg-[var(--color-hover)] aria-[current=true]:border-[var(--color-brand)] aria-[current=true]:bg-[var(--color-info-subtler)] disabled:cursor-not-allowed"
               >
                 <Flex justify="space-between" align="center">
-                  <span>{m.format("HH:mm:ss")}</span>
+                  <span>{m.format("YYYY-MM-DD HH:mm:ss")}</span>
                   <Tag
                     color={
-                      status === "findings"
-                        ? "orange"
-                        : status === "failed"
-                          ? "red"
-                          : "default"
+                      row.job_status
+                        ? "processing"
+                        : status === "findings"
+                          ? "orange"
+                          : status === "failed"
+                            ? "red"
+                            : "default"
                     }
                   >
                     {label(status)}
@@ -249,7 +248,8 @@ export function DiagnosisHistory({
                 <strong className="my-1 line-clamp-2 break-words">
                   {row.unavailable
                     ? label("source_unavailable")
-                    : readable(row.title) || label("viewReport")}
+                    : readable(row.title) ||
+                      label(row.job_status ? "title" : "viewReport")}
                 </strong>
                 <Typography.Text type="secondary" className="text-xs">
                   {[

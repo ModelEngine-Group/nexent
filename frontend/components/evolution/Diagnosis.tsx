@@ -32,7 +32,7 @@ import type {
   StepReference,
   DiagnosisReport,
 } from "@/types/evolution";
-import { problems, readable, selectedSeed } from "@/lib/diagnosis";
+import { expectation, problems, readable, selectedSeed } from "@/lib/diagnosis";
 import { DiagnosisHistory } from "./DiagnosisHistory";
 import { StartTask } from "./StartTask";
 import { evolutionService } from "@/services/evolutionService";
@@ -104,23 +104,17 @@ type Item = DiagnosisReport["items"][number];
 function RecordComparison({
   item,
   issue,
-  ids,
   title,
-  locate,
 }: {
   item: Item;
   issue?: DiagnosisFinding;
-  ids: string[];
   title?: string;
-  locate: (ref: StepReference) => void;
 }) {
   const t = useEvolutionText();
   const label = (key: string) => t("diagnosis." + key);
-  const access = useEvolutionAccess();
-  const evaluation = "agent_evaluation_id" in item.source;
   const question = readable(item.question);
   const answer = readable(item.answer);
-  const expected = readable(item.reference) || readable(issue?.expected);
+  const expected = issue && expectation(item, issue);
   return (
     <Flex vertical gap={8} className="min-w-0 break-words">
       {!question && (item.title || title) && (
@@ -132,7 +126,7 @@ function RecordComparison({
           <span className="whitespace-pre-wrap">{question}</span>
         </div>
       )}
-      {issue && (
+      {expected && (
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <div className="min-w-0 rounded-base bg-[var(--color-error-subtler)] px-3 py-2">
             <strong className="text-[var(--color-error)]">
@@ -142,61 +136,131 @@ function RecordComparison({
               {answer || label("notRecorded")}
             </p>
           </div>
-          <div className="min-w-0 rounded-base bg-[var(--color-success-subtler)] px-3 py-2">
-            <strong className="text-[var(--color-success-bold)]">
-              {label("expected")}
+          <div
+            className={
+              "min-w-0 rounded-base px-3 py-2 " +
+              (expected.answer
+                ? "bg-[var(--color-success-subtler)]"
+                : "bg-[var(--color-hover)]")
+            }
+          >
+            <strong
+              className={
+                expected.answer ? "text-[var(--color-success-bold)]" : undefined
+              }
+            >
+              {label(expected.label)}
             </strong>
-            <p className="mt-1 whitespace-pre-wrap">
-              {expected || label("notRecorded")}
-            </p>
+            {expected.answer && (
+              <p className="mt-1 whitespace-pre-wrap">{expected.answer}</p>
+            )}
           </div>
         </div>
       )}
-      {(!issue || !!item.missing.length) && (
-        <Flex wrap gap="small">
-          {!issue && <Tag>{label(item.status)}</Tag>}
-          {item.missing.map((m) => (
-            <Typography.Text key={m}>
-              {[
-                "evaluation_material",
-                "execution_steps",
-                "incomplete_capture",
-                "analysis_failed",
-                "invalid_conclusion",
-                "inconsistent_conclusion",
-                "invalid_inspection",
-                "unknown_configuration",
-                "unknown_evidence",
-                "missing_evidence_required",
-                "source_unavailable",
-              ].includes(m)
-                ? label(m)
-                : m}
-            </Typography.Text>
-          ))}
-        </Flex>
+      {!issue && (
+        <Tag className="self-start">
+          {label(
+            item.status === "insufficient_evidence"
+              ? "needsConfirmation"
+              : item.status
+          )}
+        </Tag>
       )}
-      {item.findings
-        .filter((f) => ids.includes(f.id))
-        .flatMap((finding) =>
-          [finding.evidence, finding.counterevidence].flatMap((refs, k) =>
-            refs.map((ref, i) => (
-              <Button
-                key={[finding.id, k, i].join("-")}
-                className="self-start !px-0"
-                size="small"
-                type="link"
-                disabled={evaluation ? !access.evaluation : !access.observe}
-                onClick={() => locate(ref)}
-              >
-                {label(k ? "counterevidence" : "evidence")} ·{" "}
-                {ref.name || label(evaluation ? "caseLabel" : "executions")}
-                {refs.length > 1 && " " + (i + 1)}
-                {ref.recovered_by && " · " + label("recovered")}
-              </Button>
-            ))
-          )
-        )}
+    </Flex>
+  );
+}
+
+function RecordEvidence({
+  item,
+  ids,
+  locate,
+}: {
+  item: Item;
+  ids: string[];
+  locate: (ref: StepReference) => void;
+}) {
+  const t = useEvolutionText();
+  const label = (key: string) => t("diagnosis." + key);
+  const access = useEvolutionAccess();
+  const evaluation = "agent_evaluation_id" in item.source;
+  const { objective } = useDiagnosis();
+  const findings = item.findings.filter((f) => ids.includes(f.id));
+  const missing = [
+    ...new Set([...item.missing, ...findings.flatMap((f) => f.missing ?? [])]),
+  ];
+  function field(key: string, value?: string) {
+    return (
+      value && (
+        <div className="whitespace-pre-wrap break-words">
+          <strong className="me-2">{label(key)}</strong>
+          {value}
+        </div>
+      )
+    );
+  }
+  return (
+    <Flex vertical gap={6} className="min-w-0">
+      {field(
+        objective && item.feedback?.trim() === objective.trim()
+          ? "feedbackAndGoal"
+          : "feedback",
+        item.feedback
+      )}
+      {findings.map((f) => (
+        <div key={f.id} className="space-y-1">
+          {!evaluation && field("observed", readable(f.phenomenon))}
+          {!evaluation &&
+            readable(f.expected) !== expectation(item, f).answer &&
+            field("basis", readable(f.expected))}
+          {field("alternative", readable(f.alternative))}
+        </div>
+      ))}
+      {!!missing.length && (
+        <div>
+          <strong>{label("missingEvidence")}</strong>
+          <ul className="list-disc ps-5">
+            {missing.map((m) => (
+              <li key={m}>
+                {[
+                  "evaluation_material",
+                  "execution_steps",
+                  "incomplete_capture",
+                  "analysis_failed",
+                  "invalid_conclusion",
+                  "inconsistent_conclusion",
+                  "invalid_inspection",
+                  "unknown_configuration",
+                  "unknown_evidence",
+                  "missing_evidence_required",
+                  "source_unavailable",
+                  "effective_configuration",
+                ].includes(m)
+                  ? label(m)
+                  : m}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+      {findings.flatMap((finding) =>
+        [finding.evidence, finding.counterevidence].flatMap((refs, k) =>
+          refs.map((ref, i) => (
+            <Button
+              key={[finding.id, k, i].join("-")}
+              className="self-start !px-0"
+              size="small"
+              type="link"
+              disabled={evaluation ? !access.evaluation : !access.observe}
+              onClick={() => locate(ref)}
+            >
+              {label(k ? "counterevidence" : "originalRecord")} ·{" "}
+              {ref.name || label(evaluation ? "caseLabel" : "executions")}
+              {refs.length > 1 && " " + (i + 1)}
+              {ref.recovered_by && " · " + label("recovered")}
+            </Button>
+          ))
+        )
+      )}
     </Flex>
   );
 }
@@ -356,9 +420,7 @@ export function DiagnosisResults({
           const evaluation = "agent_evaluation_id" in items[0].source;
           const reason = evaluation
             ? phenomenon
-            : [
-                ...new Set([phenomenon, readable(issue.cause)].filter(Boolean)),
-              ].join("\n");
+            : readable(issue.cause) || phenomenon;
           const proposal =
             issue.suggestion || (evaluation && issue.verification);
           const name =
@@ -425,10 +487,8 @@ export function DiagnosisResults({
                   <RecordComparison
                     key={sourceName(item.source)}
                     item={item}
-                    issue={issue}
-                    ids={ids}
+                    issue={item.findings.find((f) => ids.includes(f.id))}
                     title={titles?.get(sourceName(item.source))}
-                    locate={onLocate}
                   />
                 ))}
                 <div className="border-t border-[var(--color-border)] pt-2">
@@ -440,16 +500,50 @@ export function DiagnosisResults({
                 {proposal && title === phenomenon && (
                   <div>
                     <strong>{label("suggestion")}</strong>
-                    <p className="mt-1 whitespace-pre-wrap">
+                    <Typography.Paragraph
+                      className="mt-1 !mb-0 whitespace-pre-wrap"
+                      ellipsis={{ rows: 2, expandable: "collapsible" }}
+                    >
                       {readable(proposal)}
-                    </p>
+                    </Typography.Paragraph>
                   </div>
                 )}
                 {issue.blocked === "manual" && (
                   <Typography.Text type="secondary">
-                    {label("manualReason")}
+                    {label(
+                      !issue.evidence?.length ||
+                        (!evaluation && !issue.expected?.trim())
+                        ? "needsConfirmation"
+                        : "manualReason"
+                    )}
                   </Typography.Text>
                 )}
+                <details className="border-t border-[var(--color-border)] pt-2">
+                  <summary className="cursor-pointer text-[var(--color-brand)]">
+                    {label("evidence")}
+                  </summary>
+                  {state.objective &&
+                    !items.every(
+                      (item) => item.feedback?.trim() === state.objective.trim()
+                    ) && (
+                      <p className="mt-2 whitespace-pre-wrap">
+                        <strong className="me-2">
+                          {label("analysisGoal")}
+                        </strong>
+                        {state.objective}
+                      </p>
+                    )}
+                  {items.map((item, i) => (
+                    <div className="mt-2" key={sourceName(item.source)}>
+                      {items.length > 1 && (
+                        <strong>
+                          {titles?.get(sourceName(item.source)) || i + 1}
+                        </strong>
+                      )}
+                      <RecordEvidence item={item} ids={ids} locate={onLocate} />
+                    </div>
+                  ))}
+                </details>
               </Flex>
             </Card>
           );
@@ -460,10 +554,19 @@ export function DiagnosisResults({
             <Card key={sourceName(item.source)} size="small">
               <RecordComparison
                 item={item}
-                ids={[]}
                 title={titles?.get(sourceName(item.source))}
-                locate={onLocate}
               />
+              {!!item.missing.length &&
+                (item.status === "failed" ? (
+                  <RecordEvidence item={item} ids={[]} locate={onLocate} />
+                ) : (
+                  <details className="mt-2">
+                    <summary className="cursor-pointer text-[var(--color-brand)]">
+                      {label("evidence")}
+                    </summary>
+                    <RecordEvidence item={item} ids={[]} locate={onLocate} />
+                  </details>
+                ))}
             </Card>
           ))}
       </div>
@@ -528,6 +631,22 @@ export function Diagnosis() {
   const qc = useQueryClient();
   const [step, setStep] = useState<StepReference>();
   const saved = state.report;
+  const running =
+    saved?.job_status === "queued" || saved?.job_status === "running";
+  const jobId = running ? saved.history_id : undefined;
+  const progress = useQuery({
+    queryKey: ["diagnosisProgress", ...access.scope, jobId],
+    enabled: !!jobId,
+    queryFn: ({ signal }) => evolutionService.diagnosisDetail(jobId!, signal),
+    refetchInterval: 3000,
+    gcTime: 0,
+    retry: false,
+  });
+  const { refreshReport } = state;
+  useEffect(() => {
+    if (jobId && progress.data)
+      refreshReport({ ...progress.data.report, history_id: jobId });
+  }, [jobId, progress.data, refreshReport]);
   const evaluation = state.sources.some((s) => "agent_evaluation_id" in s);
   const names = new Map(
     state.origin?.chosen.map((entry) => [sourceName(entry.source), entry])
@@ -594,8 +713,7 @@ export function Diagnosis() {
       <DiagnosisHistory
         key={state.scope}
         active={state.opening ?? saved?.history_id}
-        disabled={state.loading && !state.opening}
-        auto={!state.sources.length && !state.loading && !state.error}
+        auto={!saved && !state.sources.length && !state.loading && !state.error}
         open={open}
       />
       <section className="flex min-h-0 min-w-0 flex-col gap-3 max-md:max-h-[85dvh]">
@@ -604,12 +722,50 @@ export function Diagnosis() {
         )}
         {state.opening ? (
           <Spin />
+        ) : saved && running ? (
+          <Card>
+            <Flex vertical gap="middle" role="status">
+              <Flex align="center" gap="small">
+                <Spin size="small" />
+                <strong>{t("diagnosis." + saved.job_status)}</strong>
+              </Flex>
+              {saved.title && (
+                <strong className="break-words">{saved.title}</strong>
+              )}
+              <span>
+                {evaluation
+                  ? t("diagnosis.batchProgress", {
+                      count: state.sources.length,
+                    })
+                  : t("diagnosis.sourceProgress", {
+                      done: saved.processed ?? 0,
+                      total: state.sources.length,
+                    })}
+              </span>
+              <Typography.Text type="secondary">
+                {t("diagnosis.inBackground")}
+              </Typography.Text>
+              {progress.isError && (
+                <Alert
+                  type="warning"
+                  title={t("diagnosis.unavailable")}
+                  action={
+                    <Button onClick={() => progress.refetch()}>
+                      {t("load")}
+                    </Button>
+                  }
+                />
+              )}
+            </Flex>
+          </Card>
         ) : saved ? (
           <>
             <Flex align="start" justify="space-between" wrap gap="small">
               <div className="min-w-0 flex-1">
                 <Typography.Title level={4} className="!mb-1 break-words">
-                  {heading}
+                  {heading && heading.length >= 60 && saved.history_id
+                    ? t("diagnosis.reportTitle") + " #" + saved.history_id
+                    : heading}
                 </Typography.Title>
                 <Typography.Text type="secondary">
                   {[

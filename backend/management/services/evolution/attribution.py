@@ -62,7 +62,7 @@ def _prior_context(record):
         return previous_turns(session, record)
 
 
-def authorize_history(snapshot, user, tenant):
+def authorize_history(snapshot, user, tenant, *, submitting=False):
     """Recheck the original sources without rereading archive bodies or invoking a model."""
     from contracts.constants import environment
     from contracts.access.roles import has_any_role
@@ -73,13 +73,25 @@ def authorize_history(snapshot, user, tenant):
     sources = Analysis.model_validate(snapshot["request"]).sources
     items = snapshot["report"]["items"]
     records = []
+
+    def unavailable(item, exc):
+        # One stale source must not prevent the rest of a batch from running.
+        # Reading an existing report still requires authorization for every saved result.
+        if not submitting or len(sources) == 1 or exc.http_status not in (404, 409):
+            raise exc
+        item["missing"] = ["source_unavailable"]
+        return {}
+
     if isinstance(sources[0], Evaluation):
         run = get_agent_evaluation(sources[0].agent_evaluation_id, tenant)
         for source, item in zip(sources, items, strict=True):
             if "source_unavailable" not in item["missing"]:
-                case = get_agent_evaluation_case(source.agent_evaluation_case_id, tenant)
-                if case["agent_evaluation_id"] != source.agent_evaluation_id:
-                    raise AppException(ErrorCode.COMMON_RESOURCE_NOT_FOUND)
+                try:
+                    case = get_agent_evaluation_case(source.agent_evaluation_case_id, tenant)
+                    if case["agent_evaluation_id"] != source.agent_evaluation_id:
+                        raise AppException(ErrorCode.COMMON_RESOURCE_NOT_FOUND)
+                except AppException as exc:
+                    case = unavailable(item, exc)
                 records.append(case)
             else:
                 records.append({})
@@ -92,10 +104,13 @@ def authorize_history(snapshot, user, tenant):
             if "source_unavailable" in item["missing"] and not item.get("segments"):
                 records.append({})
                 continue
-            if isinstance(source, Execution):
-                record = resolve_execution(session, source.model_dump(mode="json"), tenant)
-            else:
-                record = resolve_source(session, source.model_dump(), user, tenant, roles)
+            try:
+                if isinstance(source, Execution):
+                    record = resolve_execution(session, source.model_dump(mode="json"), tenant)
+                else:
+                    record = resolve_source(session, source.model_dump(), user, tenant, roles)
+            except AppException as exc:
+                record = unavailable(item, exc)
             records.append(record)
             if item.get("context_digest"):
                 from management.db.conversation.trace_source import previous_turns
@@ -151,7 +166,7 @@ def _report(items):
     return result
 
 
-async def analyze(body, user, tenant):
+async def analyze(body, user, tenant, *, progress=None):
     if isinstance(body.sources[0], Evaluation):
         from management.services.evolution.evaluation_diagnosis import analyze_cases
 
@@ -188,4 +203,6 @@ async def analyze(body, user, tenant):
             reason = str(exc) if isinstance(exc, ValueError) and str(exc) in INVALID_CONCLUSIONS else "analysis_failed"
             item["missing"] = [reason]
         items.append(item)
+        if progress and len(items) < len(body.sources):
+            await progress(len(items))
     return _report(items)

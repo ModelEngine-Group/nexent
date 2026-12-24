@@ -64,7 +64,7 @@ def _metadata(snapshot, run, rows, tenant):
         question = next((w for w in words if isinstance(w, str) and re.search(r"[一-龥]", w)), None)
         title = question or title
     title = title or next((i["title"] for i in items if i.get("title")), None)
-    if run and not title:
+    if (run or snapshot["report"].get("job_status") in diagnosis.ACTIVE) and not title:
         title = next((w for w in words[1:] if w), None)
     title = title or (run or {}).get("name") or words[0] or ""
     title = re.split(r"[。！？\n]", title.strip(), 1)[0]
@@ -86,6 +86,9 @@ def history(user, tenant, offset, limit, *, since, until, source, result, keywor
                     page.append(dict(entry, unavailable=True))
                 continue
             meta, words = _metadata(snapshot, run, records, tenant)
+            report = snapshot["report"]
+            if report.get("job_status") in diagnosis.ACTIVE:
+                entry.update(job_status=report["job_status"], processed=report["processed"], total=len(report["items"]))
             if agent and not any(agent.casefold() in name.casefold() for name in meta["agents"]):
                 continue
             if keyword and not any(keyword.casefold() in str(word).casefold() for word in words if word):
@@ -120,6 +123,19 @@ def _progress(history_id, user, tenant):
     return links
 
 
+def _explicit_expectation(*texts):
+    """Only a clearly labelled answer is user-supplied. Rules alone require inference."""
+    answers = set()
+    for text in texts:
+        match = re.fullmatch(
+            r"(?:正确答案|期望答案|期望输出|预期答案|预期输出|用户期望|correct answer|expected (?:answer|output))"
+            r"\s*(?:[：:]|是|为|is\s+)\s*(\S[^\n]*)", (text or "").strip(), re.I,
+        )
+        if match:
+            answers.add(match[1].strip())
+    return answers.pop() if len(answers) == 1 else None
+
+
 def decorate(snapshot, user, tenant, *, progress=True):
     run, rows = authorize_history(snapshot, user, tenant)
     report = snapshot["report"]
@@ -137,6 +153,14 @@ def decorate(snapshot, user, tenant, *, progress=True):
             report["evaluation"]["evaluation_set_id"] = None
     allowed = {}
     for item, row in zip(report["items"], rows, strict=True):
+        if not run:
+            feedback = _excerpt(row.get("comment"))
+            if feedback:
+                item["feedback"] = feedback
+            objective = snapshot["request"].get("objective") if len(rows) == 1 else None
+            answer = _explicit_expectation(feedback, _excerpt(objective))
+            if answer:
+                item["user_expectation"] = answer
         if not item["findings"]:
             continue
         if run:
@@ -163,7 +187,7 @@ def decorate(snapshot, user, tenant, *, progress=True):
                         allowed[agent_id] = False
                 if not allowed[agent_id]:
                     finding["blocked"] = "readOnly"
-    if progress:
+    if progress and report.get("job_status") not in diagnosis.ACTIVE:
         report["tasks"] = _progress(report["history_id"], user, tenant)
     return snapshot
 

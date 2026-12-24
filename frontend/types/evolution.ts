@@ -476,6 +476,9 @@ export interface DiagnosisFilters {
   keyword?: string;
 }
 export interface DiagnosisHistoryRow {
+  job_status?: "queued" | "running";
+  processed?: number;
+  total?: number;
   history_id: number;
   create_time: string;
   title?: string;
@@ -493,6 +496,7 @@ export interface DiagnosisFinding {
   cause: string;
   alternative: string;
   expected: string;
+  expected_answer?: string;
   verification: string;
   suggestion?: string;
   owner?: string;
@@ -501,6 +505,8 @@ export interface DiagnosisFinding {
   counterevidence: StepReference[];
 }
 export interface DiagnosisReport {
+  job_status?: "queued" | "running" | "completed" | "failed";
+  processed?: number;
   create_time?: string;
   title?: string;
   agents?: string[];
@@ -528,9 +534,16 @@ export interface DiagnosisReport {
     question?: string;
     answer?: string;
     reference?: string;
+    feedback?: string;
+    user_expectation?: string;
     agent_name?: string;
     title?: string;
-    status: "findings" | "no_findings" | "insufficient_evidence" | "failed";
+    status:
+      | "running"
+      | "findings"
+      | "no_findings"
+      | "insufficient_evidence"
+      | "failed";
     model_calls?: number;
     statistics?: Record<string, number | null>;
     process?: {

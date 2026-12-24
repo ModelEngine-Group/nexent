@@ -2,14 +2,22 @@
 """A diagnosis refers to its own authorized sources and tasks only."""
 
 import json
+from concurrent.futures import Future
 from contextlib import nullcontext
+from datetime import timedelta
+from threading import Event
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
 from pydantic import ValidationError
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
 
+from contracts.errors.codes import ErrorCode
 from contracts.errors.exceptions import AgentDraftEditError, AppException
+from management.db.evolution import diagnosis as db
+from management.services.evolution import attribution, diagnosis_jobs
 from management.services.evolution import context, diagnosis_history as service, execution, jiuwen, material, runner
 from management.services.evolution.preflight import TaskInput, TraceInput, TraceStart
 
@@ -186,3 +194,156 @@ def test_progress_marks_rejected_review_and_never_exposes_another_users_link(mon
     assert service._progress(5, "another", "tenant") == {}
     monkeypatch.setattr(service.access, "authorized", lambda *_: True)
     assert service._progress(5, "owner", "tenant")["1.1"][0]["status"] == "REJECTED"
+
+@pytest.fixture
+def job_store(monkeypatch, tmp_path):
+    engine = create_engine(f"sqlite:///{(tmp_path / 'jobs.db').as_posix()}",
+                           execution_options={"schema_translate_map": {"nexent": None}})
+    with engine.begin() as conn:
+        conn.exec_driver_sql("CREATE TABLE diagnosis_history_t (history_id INTEGER PRIMARY KEY, "
+                             "summary TEXT, snapshot TEXT, created_by TEXT, updated_by TEXT, tenant_id TEXT, "
+                             "delete_flag TEXT, create_time TIMESTAMP, update_time TIMESTAMP)")
+    monkeypatch.setattr(db, "get_db_session", sessionmaker(engine).begin)
+    monkeypatch.setattr(attribution, "authorize_history", lambda *args, **kwargs: (None, []))
+    monkeypatch.setattr(attribution, "_load", AsyncMock(return_value=dict(segments=[], agent_name="Demo")))
+    body = attribution.Analysis(sources=[dict(conversation_id=1, assistant_message_id=i,
+                                             reply_revision=1, feedback_revision=0) for i in (7, 8)])
+    yield body
+    engine.dispose()
+
+
+@pytest.fixture
+def submitted(monkeypatch, job_store):
+    jobs = []
+
+    def schedule(lane, spec, fn, *args):
+        assert lane == "evaluation"
+        handle = SimpleNamespace(future=Future(), run=lambda: fn(*args))
+        jobs.append(handle)
+        return handle
+
+    monkeypatch.setattr(diagnosis_jobs.config_thread_manager, "submit", schedule)
+    return job_store, jobs
+
+
+def test_submission_rechecks_permission_before_saving(submitted, monkeypatch):
+    body, jobs = submitted
+
+    def deny(*args, **kwargs):
+        raise AppException(ErrorCode.COMMON_FORBIDDEN)
+
+    monkeypatch.setattr(attribution, "authorize_history", deny)
+    with pytest.raises(AppException):
+        diagnosis_jobs.submit(body, "u", "t")
+    assert not jobs
+    assert db.history("u", "t", 0, 10, None, None, None, None)[0] == 0
+
+
+@pytest.mark.asyncio
+async def test_api_returns_while_worker_is_running(job_store, monkeypatch):
+    from fastapi import Response
+    from management.api.evolution.attribution import analyze_source
+
+    from nexent.core.concurrency import LanePolicy, ThreadManager
+
+    started, release = Event(), Event()
+    manager = ThreadManager("diagnosis-test", {
+        name: LanePolicy(name=name, max_workers=1, max_queue_size=1, queue_timeout_seconds=0,
+                         cancel_grace_seconds=1, shutdown_grace_seconds=2)
+        for name in ("evaluation", "control-io")
+    })
+    manager.start()
+    monkeypatch.setattr(diagnosis_jobs, "config_thread_manager", manager)
+    submit = manager.submit
+    futures = []
+
+    def observe(lane, *args, **kwargs):
+        task = submit(lane, *args, **kwargs)
+        if lane == "evaluation":
+            futures.append(task.future)
+        return task
+
+    async def process(*args, **kwargs):
+        started.set()
+        assert release.wait(10)
+        return dict(status="no_findings", findings=[], missing=[])
+
+    monkeypatch.setattr(manager, "submit", observe)
+    monkeypatch.setattr(attribution, "analyze_trace", process)
+    response = Response()
+    try:
+        pending = await analyze_source(job_store, ("u", "t"), response, background=True)
+        assert response.status_code == 202 and response.headers["Cache-Control"] == "no-store"
+        hid = pending["history_id"]
+        assert started.wait(5)
+        assert db.detail(hid, "u", "t")["report"]["job_status"] == "running"
+    finally:
+        release.set()
+        try:
+            for future in futures:
+                future.result(timeout=10)
+        finally:
+            await manager.shutdown(timeout=10)
+    assert db.detail(hid, "u", "t")["report"]["job_status"] == "completed"
+
+
+def test_background_history_claim_progress_and_terminal_state(submitted, monkeypatch):
+    body, jobs = submitted
+    pending = diagnosis_jobs.submit(body, "u", "t")
+    hid = pending["history_id"]
+    assert pending["job_status"] == "queued"
+    assert db.detail(hid, "u", "t")["report"]["processed"] == 0
+    for identity in [("other", "t"), ("u", "other")]:
+        with pytest.raises(AppException):
+            db.detail(hid, *identity)
+        assert not db.advance(hid, *identity, processed=0)
+    observed = []
+
+    async def process(*args, **kwargs):
+        state = db.detail(hid, "u", "t")["report"]
+        observed.append((state["job_status"], state["processed"]))
+        return dict(status="no_findings", findings=[], missing=[])
+
+    monkeypatch.setattr(attribution, "analyze_trace", process)
+    jobs[0].run()
+    jobs[0].run()
+    assert observed == [("running", 0), ("running", 1)]
+    assert not db.advance(hid, "u", "t")
+    final = db.detail(hid, "u", "t")["report"]
+    assert final["job_status"] == "completed" and final["history_id"] == hid
+    assert final["create_time"] == pending["create_time"]
+    assert [item["status"] for item in final["items"]] == ["no_findings", "no_findings"]
+    assert db.history("u", "t", 0, 10, None, None, None, "running")[0] == 0
+
+
+@pytest.mark.parametrize("reason", ["exception", "cancel", "stalled", "capacity"])
+def test_background_failure_is_saved_and_retry_is_independent(submitted, reason, monkeypatch):
+    body, jobs = submitted
+    with monkeypatch.context() as patch:
+        if reason == "capacity":
+            def full(*args):
+                raise RuntimeError("queue full")
+            patch.setattr(diagnosis_jobs.config_thread_manager, "submit", full)
+        hid = diagnosis_jobs.submit(body, "u", "t")["history_id"]
+        if reason == "exception":
+            jobs[0].future.set_exception(RuntimeError("secret"))
+        elif reason == "cancel":
+            jobs[0].future.cancel()
+        elif reason == "stalled":
+            assert db.advance(hid, "u", "t", processed=0)
+            later = db.utcnow() + timedelta(minutes=31)
+            patch.setattr(db, "utcnow", lambda: later)
+        saved = db.detail(hid, "u", "t")
+        assert saved["report"]["job_status"] == "failed"
+        assert all(item["missing"] == ["analysis_failed"] for item in saved["report"]["items"])
+    retry = diagnosis_jobs.submit(attribution.Analysis.model_validate(saved["request"]), "u", "t")
+    assert retry["history_id"] != hid
+    assert db.detail(hid, "u", "t")["report"]["job_status"] == "failed"
+    assert db.history("u", "t", 0, 10, None, None, None, "running")[0] == 1
+
+
+def test_user_expectation_requires_explicit_answer():
+    assert service._explicit_expectation("正确答案：50", "按规则核实") == "50"
+    assert service._explicit_expectation(None, "Expected output: 0") == "0"
+    assert service._explicit_expectation("冷链每仓加一个箱，每箱10元") is None
+    assert service._explicit_expectation("正确答案：50", "期望输出：30") is None

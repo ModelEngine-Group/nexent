@@ -30,7 +30,11 @@ read {"inspect":["E1","E2"]} of relevant listed steps and their recorded configu
 feedback from original requirements. Examine successful recovery, paging, parameter changes and justified
 rechecks. Incomplete or truncated results cannot establish repetition. For logging gaps or infrastructure problems use owner platform, for upstream failures external,
 for a correctable agent decision agent. Keep phenomenon a short business title in the user language.
-Include observed and expected outcomes in impact and expected. Do not propose edits in free text. Only after inspection, if a recorded configuration
+Include observed and expected outcomes in impact and expected. For a concrete answer, include an optional
+"expected_answer" string with only the final answer for this input, quoted exactly from expected. Put calculations
+and supporting rules in expected. If the evidence cannot establish an expectation, leave expected empty.
+Keep cause and suggestion concise, with no repeated question, step IDs or outcome. Do not propose edits in free text.
+Only after inspection, if a recorded configuration
 caused a problem, optionally add "configuration":"E1","suggestion":"change and why" to that finding.
 Earlier turns, if provided, are authorized conversation context only, never proof of model input or
 steps in this execution. Use them to check follow-up requirements, quantities and calculations.
@@ -46,6 +50,7 @@ class Finding(StrictBody):
     cause: str = Field(min_length=1)
     alternative: str
     expected: str
+    expected_answer: str | None = None
     verification: str
     evidence: list[str] = Field(min_length=1)
     counterevidence: list[str] = []
@@ -210,7 +215,9 @@ def _conclude(answer, report, ledger, inspected, record, online, complete):
     if bool(conclusion.findings) != (conclusion.status == "findings"):
         raise ValueError("inconsistent_conclusion")
     for finding in conclusion.findings:
-        item = finding.model_dump(exclude={"configuration", "suggestion"})
+        item = finding.model_dump(exclude={"configuration", "suggestion", "expected_answer"})
+        if finding.expected_answer and finding.expected_answer in finding.expected:
+            item["expected_answer"] = finding.expected_answer
         for field in ("evidence", "counterevidence"):
             if not all(k in ledger for k in item[field]):
                 raise ValueError("unknown_evidence")

@@ -38,6 +38,28 @@ export function readable(value: unknown): string {
 }
 
 type Item = DiagnosisReport["items"][number];
+export function expectation(item: Item, finding: DiagnosisFinding) {
+  if ("agent_evaluation_id" in item.source) {
+    const answer = readable(item.reference);
+    return { label: answer ? "referenceAnswer" : "noExpectation", answer };
+  }
+  if (item.user_expectation?.trim())
+    return { label: "userExpectation", answer: item.user_expectation };
+  const full = readable(finding.expected);
+  if (!full || item.status === "insufficient_evidence")
+    return { label: "noExpectation", answer: "" };
+  // Older reports can include several worked examples. Only shorten an explicit, unique output.
+  const outputs = [
+    ...full.matchAll(
+      /(?:^|[，。；;、,]\s*)(?:仅|只|最终)输出(?:整数|数字)?\s*(?:为|是|[：:])?\s*(-?\d+(?:\.\d+)?)(?=\s*(?:[。；;，,]|$))/g
+    ),
+  ];
+  const answer =
+    finding.expected_answer?.trim() ||
+    (outputs.length === 1 ? outputs[0][1] : full);
+  return { label: "aiExpectation", answer };
+}
+
 interface Problem {
   issue: DiagnosisFinding;
   target: string;

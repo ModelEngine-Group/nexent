@@ -2,6 +2,7 @@
 
 import {
   createContext,
+  useCallback,
   useContext,
   useState,
   useRef,
@@ -31,11 +32,17 @@ function initial(scope: string) {
 
 function useInvestigation(scope: string) {
   const [state, set] = useState(() => initial(scope));
-  const pending = useRef<AbortController | null>(null);
+  const detailRequest = useRef<AbortController | null>(null);
+  const submission = useRef<AbortController | null>(null);
+  function leaveView() {
+    detailRequest.current?.abort();
+    // Detach from submission without cancelling the server job.
+    submission.current = null;
+  }
   if (state.scope !== scope) set(initial(scope));
-  useEffect(() => () => pending.current?.abort(), [scope]);
+  useEffect(() => leaveView, [scope]);
   function select(sources: DiagnosisSource[], origin?: TrajectoryListState) {
-    pending.current?.abort();
+    leaveView();
     set({ ...initial(scope), sources, origin, lastViewed: state.lastViewed });
   }
   function cancel() {
@@ -66,9 +73,9 @@ function useInvestigation(scope: string) {
     );
   }
   async function openHistory(id: number) {
-    pending.current?.abort();
+    leaveView();
     const request = new AbortController();
-    pending.current = request;
+    detailRequest.current = request;
     set({ ...initial(scope), opening: id, loading: true });
     try {
       const saved = await evolutionService.diagnosisDetail(id, request.signal);
@@ -86,9 +93,10 @@ function useInvestigation(scope: string) {
     }
   }
   async function start() {
-    pending.current?.abort();
+    if (submission.current) return;
+    leaveView();
     const request = new AbortController();
-    pending.current = request;
+    submission.current = request;
     edit({
       loading: true,
       error: false,
@@ -104,14 +112,38 @@ function useInvestigation(scope: string) {
         },
         request.signal
       );
-      if (!request.signal.aborted)
+      if (submission.current === request)
         edit({ report, lastViewed: report.history_id, loading: false });
     } catch {
-      if (!request.signal.aborted)
+      if (submission.current === request)
         edit({ error: true, loading: false, opening: undefined });
+    } finally {
+      if (submission.current === request) submission.current = null;
     }
   }
-  return { ...state, select, edit, start, openHistory, cancel, retryFailed };
+  const refreshReport = useCallback(
+    (report: DiagnosisReport) => {
+      set((previous) =>
+        previous.scope === scope &&
+        previous.report?.history_id === report.history_id &&
+        (previous.report?.job_status === "queued" ||
+          previous.report?.job_status === "running")
+          ? { ...previous, report }
+          : previous
+      );
+    },
+    [scope]
+  );
+  return {
+    ...state,
+    select,
+    edit,
+    start,
+    openHistory,
+    cancel,
+    retryFailed,
+    refreshReport,
+  };
 }
 
 const Investigation = createContext<ReturnType<typeof useInvestigation> | null>(

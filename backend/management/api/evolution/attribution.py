@@ -10,7 +10,7 @@ from pydantic import AwareDatetime
 
 from management.api.evolution.tasks import Identity
 from management.db.evolution import diagnosis
-from management.services.evolution import diagnosis_history
+from management.services.evolution import diagnosis_history, diagnosis_jobs
 from management.services.evolution.attribution import Analysis, analyze
 from nexent.core.concurrency import run_blocking
 
@@ -18,8 +18,12 @@ router = APIRouter(prefix="/attribution")
 
 
 @router.post("/analyze")
-async def analyze_source(body: Analysis, caller: Identity, response: Response):
+async def analyze_source(body: Analysis, caller: Identity, response: Response, background: bool = False):
     response.headers["Cache-Control"] = "no-store"
+    if background:
+        response.status_code = 202
+        return await run_blocking("submit-diagnosis", diagnosis_jobs.submit, body, *caller,
+                                  lane="control-io", owner="management")
     report = await analyze(body, *caller)
 
     def save():
@@ -37,7 +41,7 @@ def list_history(caller: Identity, response: Response, offset: int = Query(0, ge
                  until: AwareDatetime | None = None, agent: str = Query("", max_length=100),
                  keyword: str = Query("", max_length=200),
                  source: Literal["reply", "execution", "evaluation"] | None = None,
-                 result: Literal["findings", "no_findings", "failed", "insufficient_evidence"] | None = None):
+                 result: Literal["running", "findings", "no_findings", "failed", "insufficient_evidence"] | None = None):
     response.headers["Cache-Control"] = "no-store"
     return diagnosis_history.history(*caller, offset, limit, since=since, until=until, agent=agent.strip(),
                                      keyword=keyword.strip(), source=source, result=result)

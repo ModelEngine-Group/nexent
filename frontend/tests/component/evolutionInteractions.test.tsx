@@ -13,7 +13,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { App, ConfigProvider } from "antd";
 import { vi, expect, it, beforeEach } from "vitest";
 import { Diagnosis, DiagnosisResults } from "@/components/evolution/Diagnosis";
-import { selectedSeed, readable } from "@/lib/diagnosis";
+import { expectation, selectedSeed, readable } from "@/lib/diagnosis";
 import { formRequest } from "@/lib/evolution";
 import { DiagnosisProvider, useDiagnosis } from "@/hooks/evolution/diagnosis";
 import EvolutionPage from "@/app/evolution/page";
@@ -1900,6 +1900,86 @@ it.each([true, false])(
   }
 );
 
+it("lets readers change reports before submission returns without cancelling it or losing selection", async () => {
+  api.canAccessRoute.mockReturnValue(true);
+  const saved = savedReport();
+  const older = {
+    history_id: 3,
+    title: "Older",
+    summary: { cases: 4, findings: 4 },
+  };
+  api.diagnosisHistory.mockResolvedValue({ total: 1, items: [older] });
+  api.diagnosisDetail.mockResolvedValue(saved);
+  let submitted!: (value: unknown) => void;
+  api.analyze.mockReturnValueOnce(
+    new Promise((resolve) => {
+      submitted = resolve;
+    })
+  );
+  mount(
+    <DiagnosisProvider scope="owner">
+      <Investigation />
+    </DiagnosisProvider>
+  );
+  await screen.findByLabelText("boxes");
+  fireEvent.click(screen.getByText("passed case"));
+  fireEvent.click(button("diagnosis.start"));
+  const request = api.analyze.mock.calls[0][1];
+  const oldButton = screen.getByRole("button", { name: /Older/ });
+  expect(oldButton).toBeEnabled();
+  fireEvent.click(oldButton);
+  fireEvent.click(await screen.findByLabelText("boxes"));
+  expect(request.aborted).toBe(false);
+  api.diagnosisHistory.mockResolvedValue({
+    total: 2,
+    items: [
+      {
+        history_id: 4,
+        job_status: "queued",
+        title: "Newest",
+        summary: { cases: 1 },
+      },
+      older,
+    ],
+  });
+  submitted({ history_id: 4, job_status: "queued" });
+  await screen.findByText("Newest");
+  expect(screen.getByLabelText("boxes")).toBeChecked();
+  expect(oldButton).toHaveAttribute("aria-current", "true");
+  expect(api.analyze).toHaveBeenCalledTimes(1);
+});
+
+it("restores pending history on mount and loads its result without another submission", async () => {
+  api.canAccessRoute.mockReturnValue(true);
+  const saved = savedReport();
+  api.diagnosisHistory.mockResolvedValue({
+    total: 1,
+    items: [{ history_id: 3, job_status: "running", summary: { cases: 4 } }],
+  });
+  let finish!: (value: unknown) => void;
+  api.diagnosisDetail
+    .mockResolvedValueOnce({
+      ...saved,
+      report: { history_id: 3, job_status: "running", processed: 0, items: [] },
+    })
+    .mockReturnValueOnce(
+      new Promise((resolve) => {
+        finish = resolve;
+      })
+    );
+  mount(
+    <DiagnosisProvider scope="owner">
+      <Investigation />
+    </DiagnosisProvider>
+  );
+  expect(await screen.findByText("diagnosis.inBackground")).toBeVisible();
+  expect(screen.queryByText("diagnosis.conclusion")).toBeNull();
+  expect(screen.queryByText("traceStart")).toBeNull();
+  finish(saved);
+  expect(await screen.findByLabelText("boxes")).toBeEnabled();
+  expect(api.analyze).not.toHaveBeenCalled();
+});
+
 it("returns to the last viewed report when cancelling new sources and retries only failures", async () => {
   const saved = savedReport();
   const source = saved.request.sources[0];
@@ -1973,9 +2053,10 @@ it("keeps diagnosis separate from task creation and clears private results on id
   fireEvent.click(screen.getByText("passed case"));
   expect(api.analyze).not.toHaveBeenCalled();
   fireEvent.click(button("diagnosis.start"));
-  expect(
-    await screen.findByText("diagnosis.evaluation_material")
-  ).toBeVisible();
+  expect(await screen.findByText("diagnosis.needsConfirmation")).toBeVisible();
+  expect(screen.getByText("diagnosis.evaluation_material")).not.toBeVisible();
+  fireEvent.click(screen.getByText("diagnosis.evidence"));
+  expect(screen.getByText("diagnosis.evaluation_material")).toBeVisible();
   expect(screen.queryByText("diagnosis.again")).toBeNull();
   expect(screen.queryByText("diagnosis.close")).toBeNull();
   expect(screen.queryByText("diagnosis.more")).toBeNull();
@@ -2134,6 +2215,90 @@ it("shows one latest task per problem and keeps earlier tasks accessible without
   ).toHaveAttribute("href", "/evolution/10");
 });
 
+it("distinguishes reference, explicit user answer, inferred output and unknown expectations", () => {
+  const item = savedReport().report.items[0];
+  const finding = {
+    ...item.findings[0],
+    expected: "冷链 5 箱×10 元=50，仅输出整数 50；普通配送 3 箱=30。",
+  };
+  expect(expectation(item, finding)).toEqual({
+    label: "referenceAnswer",
+    answer: "50",
+  });
+  expect(expectation({ ...item, reference: "" }, finding).label).toBe(
+    "noExpectation"
+  );
+  const trace = {
+    ...item,
+    source: { conversation_id: 1, trajectory_id: "abc" },
+    reference: undefined,
+  };
+  expect(expectation(trace, finding)).toEqual({
+    label: "aiExpectation",
+    answer: "50",
+  });
+  expect(expectation({ ...trace, user_expectation: "0" }, finding)).toEqual({
+    label: "userExpectation",
+    answer: "0",
+  });
+  expect(expectation(trace, { ...finding, expected: "" }).label).toBe(
+    "noExpectation"
+  );
+  const ambiguous = "仅输出整数 3；仅输出整数 5";
+  expect(expectation(trace, { ...finding, expected: ambiguous }).answer).toBe(
+    ambiguous
+  );
+});
+
+it("keeps evidence gaps and duplicate feedback out of the main result", async () => {
+  const saved = savedReport();
+  const source = { conversation_id: 1, trajectory_id: "trace" };
+  const finding = {
+    ...saved.report.items[0].findings[0],
+    cause: "Missed insulated box",
+    expected: "仅输出整数 50",
+    alternative: "Check data",
+    missing: ["E3 missing"],
+  };
+  api.diagnosisHistory.mockResolvedValue({
+    total: 1,
+    items: [{ history_id: 25, summary: { executions: 1 } }],
+  });
+  api.diagnosisDetail.mockResolvedValue({
+    request: { sources: [source], objective: "Use cold chain rules" },
+    report: {
+      history_id: 25,
+      title: "x".repeat(60),
+      counts: { executions: 1 },
+      items: [
+        {
+          source,
+          status: "findings",
+          feedback: "Use cold chain rules",
+          answer: "30",
+          missing: ["E2 missing"],
+          findings: [finding],
+        },
+      ],
+    },
+  });
+  mount(
+    <DiagnosisProvider scope="owner">
+      <Diagnosis />
+    </DiagnosisProvider>
+  );
+  expect(await screen.findByText("diagnosis.aiExpectation")).toBeVisible();
+  expect(screen.getByText("diagnosis.reportTitle #25")).toBeVisible();
+  expect(screen.getByText("50")).toBeVisible();
+  for (const message of ["E2 missing", "E3 missing"])
+    expect(screen.getByText(message)).not.toBeVisible();
+  fireEvent.click(screen.getByText("diagnosis.evidence"));
+  expect(screen.getByText("diagnosis.feedbackAndGoal")).toBeVisible();
+  expect(screen.getAllByText(/Use cold chain rules/)).toHaveLength(1);
+  for (const message of ["E2 missing", "E3 missing"])
+    expect(screen.getByText(message)).toBeVisible();
+});
+
 it("opens recent history, keeps page and scroll, groups duplicate problems and separates versions", async () => {
   api.canAccessRoute.mockReturnValue(true);
   api.diagnosisHistory.mockImplementation(async (page: number) => ({
@@ -2162,11 +2327,13 @@ it("opens recent history, keeps page and scroll, groups duplicate problems and s
   expect(screen.getByText("diagnosis.affected 2")).toBeVisible();
   expect(screen.queryByText(/diagnosis.sources/)).toBeNull();
   expect(screen.getAllByText("diagnosis.actual")).toHaveLength(4);
-  expect(screen.getAllByText("diagnosis.expected")).toHaveLength(4);
+  expect(screen.getAllByText("diagnosis.referenceAnswer")).toHaveLength(4);
   expect(screen.getAllByText("diagnosis.cause")).toHaveLength(3);
   for (const index of [2, 4]) {
     expect(screen.getByText("Delivery fee " + index)).toBeVisible();
-    fireEvent.click(screen.getAllByText(/diagnosis.evidence ·/)[index - 1]);
+    const link = screen.getAllByText(/diagnosis.originalRecord ·/)[index - 1];
+    fireEvent.click(link.closest("details")!.querySelector("summary")!);
+    fireEvent.click(link);
     const drawer = await screen.findByRole("dialog");
     expect(
       await within(drawer).findByText("Look up delivery fee")

@@ -1,5 +1,7 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
+from concurrent.futures import Future
+from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
@@ -8,7 +10,7 @@ from fastapi.testclient import TestClient
 from jiuwen_context_runtime import context_database
 from sqlalchemy import select
 
-from backend.http.server.exception_handlers import register_exception_handlers
+from web.server.exception_handlers import register_exception_handlers
 from contracts.constants import environment
 from infrastructure.rdb.account_record import UserAccount, UserTenant
 from infrastructure.rdb.agent_admission import ConversationRunAdmission
@@ -119,7 +121,35 @@ def test_diagnosis_access(monkeypatch):
         assert all(r["unavailable"] and "title" not in r and "agents" not in r for r in denied)
         monkeypatch.setattr(environment, "TRAJECTORY_READ_ENABLED", True)
 
-        from management.services.evolution import runner
+        # Keep the worker pending while the API returns and readers switch reports.
+        from management.services.evolution import diagnosis_jobs, runner
+
+        pending = []
+
+        def schedule(lane, spec, fn, *args):
+            pending.append(lambda: fn(*args))
+            return SimpleNamespace(future=Future())
+
+        monkeypatch.setattr(diagnosis_jobs.config_thread_manager, "submit", schedule)
+        async_url = "/api/attribution/analyze?background=true"
+        payload = {"sources": [reply, dict(execution, conversation_id=62)], "objective": "Count tool calls"}
+        assert client.post(async_url, headers=other, json=payload).status_code == 403
+        accepted = client.post(async_url, headers=mine, json=payload)
+        assert accepted.status_code == 202 and len(pending) == 1
+        hid = accepted.json()["history_id"]
+        queued = client.get(history, params={"result": "running"}, headers=mine).json()
+        assert queued["total"] == 1 and queued["items"][0]["history_id"] == hid
+        assert queued["items"][0]["job_status"] == "queued"
+        assert client.get(path, headers=mine).status_code == 200
+        assert client.get(f"{history}/{hid}", headers=other).status_code == 404
+        assert len(reads) == 3
+        pending.pop()()
+        completed = client.get(f"{history}/{hid}", headers=mine).json()["report"]
+        assert completed["job_status"] == "completed" and completed["history_id"] == hid
+        assert completed["counts"]["failed"] == 1
+        assert completed["items"][1]["missing"] == ["source_unavailable"]
+        assert len(reads) == 4 and not calls
+        assert client.get(history, params={"result": "running"}, headers=mine).json()["total"] == 0
 
         queue = []
         monkeypatch.setattr(runner, "dispatch", lambda *args: queue.append(args))
