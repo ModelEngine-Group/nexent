@@ -83,17 +83,6 @@ export interface TaskTracePreview {
   drafts: TaskTraceDraft[];
   missing: { source: TraceSource; reason: string }[];
 }
-export interface TaskTraceReview {
-  cases: (Omit<TraceCase, "source"> & {
-    source: TraceSource;
-    review: "human_verified";
-    reference: Pick<
-      TaskTraceDraft,
-      "answer" | "opinion_flag" | "comment" | "inputs"
-    >;
-  })[];
-  missing: TaskTracePreview["missing"];
-}
 export type EvolutionScope =
   | {
       scope_mode: "auto";
@@ -114,7 +103,8 @@ export interface StartValues extends Partial<EvaluationParams> {
     evidence: StepReference[];
     counterevidence?: StepReference[];
   }[];
-  review_first?: boolean;
+  cases?: PrivateCase[];
+  matched_cases?: PrivateCase[];
   target_case_ids?: number[];
   title?: string;
   objective?: string;
@@ -224,6 +214,16 @@ export interface Change {
   origin?: EvolutionAttempt;
 }
 export interface EvolutionAttempt {
+  failure?: {
+    case_id?: number;
+    question?: string;
+    step: string;
+    total: number;
+    completed: number;
+    prefix?: boolean;
+    turn?: number;
+    execution_id?: string;
+  };
   rule_warning?: string | null;
   attempt_id: number;
   attempt_no: number;
@@ -337,6 +337,7 @@ export interface EvolutionCandidate {
 export interface TaskRow {
   display_candidate_id?: number | null;
   latest_attempt_id?: number;
+  latest_phase?: string;
   task_id: number;
   title: string;
   kind: "online" | "offline";
@@ -375,6 +376,7 @@ export interface TaskRow {
   release?: Release;
 }
 export interface EvolutionTask extends TaskRow {
+  diagnosis?: StartValues["diagnosis"];
   trace_sources?: TraceSource[];
   validation_input?: CandidateInput;
   review_reason?: string;
@@ -415,6 +417,7 @@ export type CaseGroups = Record<
   number[]
 >;
 export interface PrivateCase {
+  set_ref?: { evaluation_set_id: number; evaluation_set_case_id: number };
   inputs: TraceCase["inputs"];
   label: { answer?: string; requirements?: string[] };
   review: "human_verified";
@@ -430,6 +433,7 @@ export interface CandidateInput extends Partial<EvaluationParams> {
   reason?: string;
   value?: FieldValue;
   case_groups?: CaseGroups;
+  matched_cases?: PrivateCase[];
   target_case_ids?: number[];
 }
 export interface ReportInput {

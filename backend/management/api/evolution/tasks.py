@@ -72,6 +72,7 @@ class Destination(CandidateInput):
 
 
 class Validation(Destination):
+    matched_cases: list[TaskCase] | None = Field(default=None, min_length=1)
     cases: list[TaskCase] | None = Field(default=None, min_length=1)
     evaluation_set_id: PositiveInt | None = None
     primary_evaluator_id: PositiveInt | None = None

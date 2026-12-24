@@ -261,11 +261,26 @@ async def execute_phase(*, task_id: int, attempt_id: int, phase: str, snapshot: 
     report, report_cases = _open_report(snapshot, metadata, scored, user_id, tenant_id)
     rows = []
     agent_runs = 0
+    current = None
+    step = "prepare"
+    scored_count = 0
+
+    def persist(row):
+        nonlocal scored_count
+        _write_case(row, report_cases[row["case_id"]], tenant_id, user_id)
+        rows.append(row)
+        scored_count += int(row["status"] == "VALID")
+        runs.update_agent_evaluation_status(report, tenant_id, EvalRunStatus.RUNNING,
+                                            updated_by=user_id, progress_done=scored_count)
+
     client = _agentos_client()
     try:
         for session in plan:
             history = []
             for index, case in enumerate(session):
+                current = case
+                step = "prepare"
+                execution_id = None
                 # Shared cases may supply a distinct note for each turn. Private
                 # trace drafts carry the preceding conversation on every row.
                 private = (case.get("source_ref") or {}).get("task_id")
@@ -277,7 +292,7 @@ async def execute_phase(*, task_id: int, attempt_id: int, phase: str, snapshot: 
                 previous = completed.get(str(case_id))
                 if previous:
                     if case_id in ids:
-                        rows.append(previous)
+                        persist(previous)
                     history.extend(_history(case["inputs"], previous["answer"]))
                     continue
                 query = case["inputs"]["query"]
@@ -295,43 +310,69 @@ async def execute_phase(*, task_id: int, attempt_id: int, phase: str, snapshot: 
                 payload = baseline.model_copy(update={
                     "input": model_input, "conversation_id": -((report << 64) | case_id), "evolution_scope": scope,
                 })
+                step = "execute"
                 agent_runs += 1
                 result = await _run_case(client, payload, snapshot.get("workbench"), user_id, tenant_id)
                 if is_cancelled and is_cancelled():
                     raise ValueError("cancelled")
+                step = "receipt"
                 receipt = verified_receipt(result, scope)
+                execution_id = receipt.get("execution_id")
                 answer = receipt["root_answer"]
                 if case_id in ids:
+                    step = "score"
                     row = await assess_case(
                         snapshot, case, receipt, result.events, history, user_id, tenant_id,
                     )
-                    rows.append(row)
+                    persist(row)
                 else:
                     row = dict(case_id=case_id, status="VALID", answer=answer)
+                current = None
+                step = "checkpoint"
                 if checkpoint and row["status"] == "VALID":
                     checkpoint(row, report)
                 history.extend(_history(case["inputs"], answer))
+        current = None
+        step = "effects"
+        statuses = [row["status"] for row in rows]
         check_effects(rows, changes, set(target_ids or ids), delta=delta, full=phase == "FULL_EVAL")
         if new_skill:
             check_joint_skill(rows, new_skill, snapshot["case_groups"])
-        for row in rows:
-            _write_case(row, report_cases[row["case_id"]], tenant_id, user_id)
+        # Phase-wide evidence can invalidate a previously scored case.
+        for old, row in zip(statuses, rows, strict=True):
+            if old != row["status"]:
+                _write_case(row, report_cases[row["case_id"]], tenant_id, user_id)
     except BaseException as exc:
         exc.agent_runs = agent_runs
         exc.report_ref = report
         exc.attempt_id = attempt_id
         exc.phase = phase
+        code = execution_error(exc)
+        failure = dict(step=step, completed=scored_count, total=len(scored))
+        if current is not None and code != "cancelled":
+            cid = current["evaluation_set_case_id"]
+            failure.update(case_id=cid, prefix=cid not in ids, turn=current.get("turn_order"))
+            execution_id = execution_id or getattr(exc, "execution_id", None)
+            if execution_id:
+                failure["execution_id"] = execution_id
+            if cid in ids:
+                runs.update_agent_evaluation_case_result(
+                    report_cases[cid], tenant_id, EvalCaseStatus.FAILED, error_message=code, updated_by=user_id,
+                )
+        exc.failure = failure
+        passed = sum(row["passed"] for row in rows)
         runs.update_agent_evaluation_status(
-            report, tenant_id, EvalRunStatus.FAILED, updated_by=user_id,
-            error_message="runtime_mismatch" if is_runtime_mismatch(exc) else type(exc).__name__,
+            report, tenant_id, EvalRunStatus.FAILED, updated_by=user_id, progress_done=scored_count,
+            pass_count=passed, fail_count=scored_count - passed, error_message=code,
         )
         raise
     status = next((row["status"] for row in rows if row["status"] != "VALID"), "VALID")
     total = len(rows)
+    scored_count = sum(row["status"] == "VALID" for row in rows)
     passed = sum(row["passed"] for row in rows)
     runs.update_agent_evaluation_status(
         report, tenant_id, EvalRunStatus.COMPLETED if status == "VALID" else EvalRunStatus.FAILED,
-        updated_by=user_id, progress_done=total, pass_count=passed, fail_count=total - passed,
+        updated_by=user_id, progress_done=scored_count, pass_count=passed, fail_count=scored_count - passed,
         score_overall=sum(row["quality_score"] for row in rows) / total if status == "VALID" else None,
     )
     return {"report_ref": report, "cases": rows, "agent_runs": agent_runs, "status": status}
@@ -353,6 +394,20 @@ def script_grants(targets, changes, draft, candidate_id):
     return grants
 
 
+def execution_error(exc):
+    if is_runtime_mismatch(exc):
+        return "runtime_mismatch"
+    if isinstance(exc, TimeoutError):
+        return "execution_timeout"
+    if isinstance(exc, ValueError) and str(exc) in {
+        "candidate_not_effective", "invalid_report", "root_answer_missing", "model_request_missing", "replay_blocked", "cancelled",
+        "tool_service_unavailable", "script_sandbox_required", "invalid_case_selection", "session_gap",
+        "runtime_mismatch", "input_unavailable", "attachment_unavailable", "asset_changed",
+    }:
+        return str(exc)
+    return "execution_failed"
+
+
 def verified_receipt(result, scope):
     receipt = result.receipt
     if not receipt or any(receipt.get(key) != value for key, value in {
@@ -365,7 +420,9 @@ def verified_receipt(result, scope):
     if receipt["blocked"]:
         raise ValueError("replay_blocked")
     if not answer:
-        raise ValueError("root_answer_missing")
+        error = ValueError("root_answer_missing")
+        error.execution_id = receipt.get("execution_id")
+        raise error
     if not receipt["requests"]:
         raise ValueError("model_request_missing")
     return receipt

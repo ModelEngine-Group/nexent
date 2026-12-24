@@ -119,11 +119,14 @@ def _record_phase_usage(task, attempt, user, report_ref, count):
 
 
 def on_error(task_id, user, tenant, exc):
-    from management.services.evolution.execution import is_runtime_mismatch
+    from management.services.evolution.execution import execution_error, is_runtime_mismatch
 
     reason = str(exc) if isinstance(exc, ValueError) and str(exc).isidentifier() else "execution_failed"
     if is_runtime_mismatch(exc):
         reason = "runtime_mismatch"
+    failure = getattr(exc, "failure", None)
+    if failure:
+        reason = execution_error(exc)
     with db.locked(task_id, tenant) as (session, task):
         count = getattr(exc, "agent_runs", 0)
         if task.status == "CANCELLED":
@@ -152,7 +155,7 @@ def on_error(task_id, user, tenant, exc):
                     a,
                     user,
                     result="INCONCLUSIVE",
-                    decision={**(a.decision or {}), "reason": reason},
+                    decision={**(a.decision or {}), "reason": reason, **({"failure": failure} if failure else {})},
                     report_refs=refs,
                     end_time=db.utcnow(),
                     run_count=a.run_count + count,
@@ -222,7 +225,8 @@ def retry(session, task, attempt_id, user):
     if draft:
         if draft.status != "DRAFT":
             conflict("candidate_state_changed")
-        db.touch(current, user, result=None, end_time=None)
+        decision = {k: v for k, v in current.decision.items() if k not in ("reason", "failure")}
+        db.touch(current, user, result=None, end_time=None, decision=decision)
         db.touch(task, user, status="QUEUED", stop_reason=None)
         return current.attempt_id
     trace = (current.decision or {}).get("operation") == "trace_first"
@@ -375,7 +379,13 @@ class Experiment:
             raise ValueError("cancelled")
         if report["status"] != "VALID":
             ineffective = any(str(r.get("reason")).startswith("missing_effect:") for r in report["cases"])
-            raise ValueError("candidate_not_effective" if ineffective else "invalid_report")
+            error = ValueError("candidate_not_effective" if ineffective else "invalid_report")
+            invalid = [r for r in report["cases"] if r["status"] != "VALID"]
+            error.failure = dict(step="effects" if ineffective else "score", total=len(report["cases"]),
+                                 completed=len(report["cases"]) - len(invalid))
+            if len(invalid) == 1:
+                error.failure["case_id"] = invalid[0]["case_id"]
+            raise error
         return report
 
     async def baseline(self):

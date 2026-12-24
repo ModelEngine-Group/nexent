@@ -57,6 +57,9 @@ journey("AGENT-EVOLUTION-D4-003", async ({ page, contract }) => {
           path = new URL(req.url()).pathname;
         if(path==="/api/agent/42/versions") return route.fulfill({json:{items:[{version_no:7,status:"PUBLISHED"}]}});
         if(path==="/api/agent/published_list") return route.fulfill({json:{items:[{agent_id:42,name:"Audit0"}]}});
+        if(path==="/api/evaluation-sets/trace-preview") return route.fulfill({json:{
+          drafts:[{source:sources[0],inputs:{query:"首次查询失败"},label:{answer:""}}],missing:[]
+        }});
         if(path==="/api/evolution/tasks/preview"){
           previews.push(req.postDataJSON());
           return route.fulfill({json:{can_start:true,reasons:[],validation_missing:req.postDataJSON().trace_sources?["target_and_control"]:[],resolved_components:["prompt"],component_options:[{component:"prompt",available:true,target_count:1}],config_digest:"preview"}});
@@ -211,8 +214,10 @@ journey("AGENT-EVOLUTION-D4-003", async ({ page, contract }) => {
   });
   await contract.step(contract.expectedIds("steps")[1],async()=>{
     await page.getByRole("button",{name:"发起离线演进"}).click();
-    await expect(page.getByText("正式验证还需目标题和独立对照题。")).toBeVisible();
-    await expect(page.getByRole("button",{name:"生成演进草稿"})).toBeEnabled();
+    await expect(page.getByText("请至少添加一条不同的回归用例，检查其他场景是否受影响。")).toBeVisible();
+    await expect(page.getByRole("button",{name:"生成演进草稿"})).toHaveCount(0);
+    await expect(page.getByRole("button",{name:"开始演进"})).toBeDisabled();
+    await expect(page.getByRole("button",{name:"从历史对话选择"})).toBeVisible();
     await page.getByRole("button",{name:"取消",exact:true}).click();
     await expect(page.getByRole("button", { name: /更多操作|关闭并清空/ })).toHaveCount(0);
     await page.getByRole("button", { name: "重新分析" }).click();

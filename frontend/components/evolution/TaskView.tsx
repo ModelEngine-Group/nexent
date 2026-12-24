@@ -16,7 +16,7 @@ import {
 } from "antd";
 import Link from "next/link";
 import { useQuery } from "@tanstack/react-query";
-import { readable } from "@/lib/diagnosis";
+import { readable, selectedSeed } from "@/lib/diagnosis";
 import { MessageSquare } from "lucide-react";
 import {
   inProgress,
@@ -75,7 +75,17 @@ export function TaskBadge({ task }: { task: TaskRow }) {
               : "default"
       }
     >
-      {e(status === "failed" ? "failedState" : status)}
+      {e(
+        status === "failed"
+          ? task.kind === "offline" &&
+            task.latest_phase &&
+            ["BASELINE", "TARGET_EVAL", "FULL_EVAL", "VALIDATING"].includes(
+              task.latest_phase
+            )
+            ? "runInterrupted"
+            : "failedState"
+          : status
+      )}
       {task.release?.agent_version_no && " v" + task.release.agent_version_no}
     </Tag>
   );
@@ -360,6 +370,34 @@ function TaskDetail({
           },
         }
       : undefined;
+  const failed = t.kind === "offline" && t.status === "FAILED";
+  const recovery = useQuery({
+    queryKey: ["recoverEvolution", ...access.scope, t.task_id, t.diagnosis],
+    enabled: start && failed && !!t.diagnosis,
+    retry: false,
+    queryFn: async ({ signal }) => {
+      const { report } = await evolutionService.diagnosisDetail(
+        t.diagnosis!.history_id,
+        signal
+      );
+      const seed = selectedSeed(report, t.diagnosis!.finding_ids, t.title, "");
+      return { ...seed, objective: t.objective };
+    },
+  });
+  const problem = latest?.failure;
+  const reason = t.stop_reason ?? "execution_failed";
+  const hint =
+    reason === "root_answer_missing"
+      ? "checkAnswer"
+      : reason === "tool_service_unavailable"
+        ? "checkTool"
+        : reason === "candidate_not_effective"
+          ? "checkBinding"
+          : reason === "runtime_mismatch"
+            ? "runtime_mismatch"
+            : problem?.step === "score"
+              ? "checkEvaluator"
+              : "checkExecution";
   const rebuild = t.kind === "offline" && t.stop_reason === "runtime_mismatch";
   return (
     <Flex vertical gap={16}>
@@ -403,6 +441,64 @@ function TaskDetail({
             )}
         </Space>
       </Flex>
+      {failed && (
+        <Alert
+          type="warning"
+          showIcon
+          title={[e("runInterrupted"), latest && e(latest.phase.toLowerCase())]
+            .filter(Boolean)
+            .join(" · ")}
+          description={
+            <Flex vertical gap={6}>
+              {source?.evaluation_set_name && (
+                <span>
+                  {e("set")} · {source.evaluation_set_name}
+                </span>
+              )}
+              {problem?.case_id && (
+                <div>
+                  <strong>
+                    {e(problem.prefix ? "prefixFailed" : "failedCase")} #
+                    {problem.case_id}
+                  </strong>
+                  {problem.turn
+                    ? " · " + e("turnNumber", { count: problem.turn })
+                    : ""}
+                  <div className="break-words">{problem.question}</div>
+                </div>
+              )}
+              {problem && (
+                <span>
+                  {e("failedStep." + problem.step)} · {e("scored")}{" "}
+                  {problem.completed}/{problem.total}
+                </span>
+              )}
+              <span>{e(reason)}</span>
+              {hint !== reason && <span>{e(hint)}</span>}
+              <Flex align="center" wrap gap={10}>
+                {t.actions?.includes("retry") && (
+                  <Button onClick={() => setStart(true)}>
+                    {e("adjustAndRestart")}
+                  </Button>
+                )}
+                {latest?.report_evaluation_id && access.evaluation && (
+                  <Report id={latest.report_evaluation_id} />
+                )}
+              </Flex>
+              <details>
+                <summary className="cursor-pointer">
+                  {e("technicalDetails")}
+                </summary>
+                <code className="break-all">
+                  {[reason, latest?.phase, problem?.execution_id]
+                    .filter(Boolean)
+                    .join(" · ")}
+                </code>
+              </details>
+            </Flex>
+          }
+        />
+      )}
       {t.review_reason && (
         <Alert
           type="info"
@@ -413,7 +509,8 @@ function TaskDetail({
       {t.validation_missing?.map((k) => (
         <Alert key={k} type="info" title={e(k)} />
       ))}
-      {!step &&
+      {!failed &&
+        !step &&
         !t.review_reason &&
         t.stop_reason &&
         (!release ||
@@ -553,42 +650,43 @@ function TaskDetail({
           <Typography.Text type="secondary">{e("noChange")}</Typography.Text>
         )}
       </Card>
-      {!!(
-        validation ||
-        c?.reason ||
-        a?.report_evaluation_id ||
-        uncovered > 0
-      ) && (
-        <Card title={e("effect")} size="small">
-          <Flex vertical gap={8}>
-            {validation?.rule_warning && (
-              <Alert
-                type="warning"
-                showIcon
-                title={e("ruleReview")}
-                description={validation.rule_warning}
+      {!failed &&
+        !!(
+          validation ||
+          c?.reason ||
+          a?.report_evaluation_id ||
+          uncovered > 0
+        ) && (
+          <Card title={e("effect")} size="small">
+            <Flex vertical gap={8}>
+              {validation?.rule_warning && (
+                <Alert
+                  type="warning"
+                  showIcon
+                  title={e("ruleReview")}
+                  description={validation.rule_warning}
+                />
+              )}
+              {uncovered > 0 && (
+                <Flex wrap gap={6}>
+                  <Tag color="warning">
+                    {e("frozenOutside", { count: uncovered })}
+                  </Tag>
+                  <Typography.Text type="secondary">
+                    {e("notCoveredHint")}
+                  </Typography.Text>
+                </Flex>
+              )}
+              <Verification
+                overview
+                validation={validation}
+                candidateStatus={c?.status ?? t.candidate_status}
+                reason={c?.reason}
+                reportId={a?.report_evaluation_id}
               />
-            )}
-            {uncovered > 0 && (
-              <Flex wrap gap={6}>
-                <Tag color="warning">
-                  {e("frozenOutside", { count: uncovered })}
-                </Tag>
-                <Typography.Text type="secondary">
-                  {e("notCoveredHint")}
-                </Typography.Text>
-              </Flex>
-            )}
-            <Verification
-              overview
-              validation={validation}
-              candidateStatus={c?.status ?? t.candidate_status}
-              reason={c?.reason}
-              reportId={a?.report_evaluation_id}
-            />
-          </Flex>
-        </Card>
-      )}
+            </Flex>
+          </Card>
+        )}
       {(release || (access.observe && source?.conversation_id)) && (
         <Flex gap={12} align="center" wrap justify="space-between">
           {release && (
@@ -681,7 +779,7 @@ function TaskDetail({
               <Report id={validation.target.report_evaluation_id} />
             </Space>
           )}
-          {(step || release) && t.stop_reason && !stopInResults && (
+          {!failed && (step || release) && t.stop_reason && !stopInResults && (
             <Typography.Text type="secondary">
               {e(t.stop_reason)}
             </Typography.Text>
@@ -750,6 +848,7 @@ function TaskDetail({
                     </Tag>
                   )}
                   {r.reason &&
+                    !(failed && r === latest) &&
                     !identified &&
                     r.result !== "ACCEPTED" &&
                     r.reason !== validation?.reason &&
@@ -846,7 +945,17 @@ function TaskDetail({
             />
           </Flex>
         )}
-      {start && (
+      {start && recovery.isLoading && <Spin />}
+      {start && recovery.error && (
+        <Alert
+          type="error"
+          title={e("validation_changed")}
+          action={
+            <Button onClick={() => setStart(false)}>{e("cancel")}</Button>
+          }
+        />
+      )}
+      {start && (!failed || !t.diagnosis || recovery.data) && (
         <StartTask
           seed={{
             title: t.title,
@@ -858,6 +967,7 @@ function TaskDetail({
             objective: t.objective,
             scope_mode: t.scope_mode,
             components: t.resolved_components,
+            ...recovery.data,
           }}
           onClose={() => setStart(false)}
         />

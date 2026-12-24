@@ -66,6 +66,7 @@ def attempt_view(a, candidate, can_edit):
     if can_edit:
         fields.extend(
             [
+                "failure",
                 "rule_warning",
                 "issue_id",
                 "hypothesis_id",
@@ -163,6 +164,19 @@ def task_view(session, task, user, *, detail=False):
             consumed_runs=task.consumed_runs,
             objective=task.objective,
         )
+        if can_edit and task.kind == "offline":
+            result["diagnosis"] = snapshot.get("diagnosis")
+            if task.status == "FAILED" and rows:
+                failure = result["attempts"][-1].get("failure")
+                if failure and failure.get("case_id") and snapshot.get("dataset_ref"):
+                    try:
+                        cases = material.read(task.tenant_id, snapshot["dataset_ref"])["cases"]
+                    except (ValueError, OSError, KeyError):
+                        cases = []  # Keep failure and retry available when the snapshot is missing.
+                    case = next((c for c in cases if c["evaluation_set_case_id"] == failure["case_id"]), None)
+                    if case:
+                        failure = dict(failure, question=case["inputs"]["query"][:300])
+                        result["attempts"][-1]["failure"] = failure
         if snapshot.get("origin") == "trace" and not snapshot.get("case_ids") and can_edit:
             result["trace_sources"] = snapshot.get("trace_sources", [])
             result["validation_input"] = material.read(task.tenant_id, snapshot["asset_ref"])["validation_input"]

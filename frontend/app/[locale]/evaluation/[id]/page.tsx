@@ -798,6 +798,18 @@ export default function EvaluationDetailPage() {
         ellipsis: true,
         width: 150,
         render: (_: any, r: any) => {
+          if (origin && run?.status === "FAILED" && r.status === "PENDING")
+            return <Tag>{t("evolution.notExecuted")}</Tag>;
+          if (origin && r.status === "FAILED")
+            return (
+              <Tooltip
+                title={t("evolution." + r.error_message, {
+                  defaultValue: t("evolution.execution_failed"),
+                })}
+              >
+                <Tag color="error">{t("evolution.runInterrupted")}</Tag>
+              </Tooltip>
+            );
           const p = r.predict;
           if (!p) return "-";
           let text = "";
@@ -1225,7 +1237,12 @@ export default function EvaluationDetailPage() {
               type="danger"
               style={{ whiteSpace: "pre-wrap", wordBreak: "break-word" }}
             >
-              {t("agentEvaluation.runFailureReason")}: {run.error_message}
+              {t("agentEvaluation.runFailureReason")}:{" "}
+              {origin
+                ? t("evolution." + run.error_message, {
+                    defaultValue: t("evolution.execution_failed"),
+                  })
+                : run.error_message}
             </Text>
           )}
           <Space>

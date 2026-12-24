@@ -15,7 +15,6 @@ import {
   Modal,
   Radio,
   Space,
-  Tag,
   Typography,
 } from "antd";
 import {
@@ -25,22 +24,12 @@ import {
   useEvolutionMutation,
 } from "@/hooks/evolution/useEvolution";
 import { evolutionService } from "@/services/evolutionService";
-import {
-  canPublish,
-  validGroups,
-  unboundSkill,
-  sourceKey,
-  orderedTaskCases,
-  taskInputKey,
-  mergeTaskMaterial,
-} from "@/lib/evolution";
+import { canPublish, validGroups, unboundSkill } from "@/lib/evolution";
 import { VALIDATION_GROUPS } from "@/const/evolution";
 
 import { skillDraftValue } from "@/lib/skillCreationDraft";
 import type { SkillFormData, SkillFileContent } from "@/types/skill";
 import type {
-  PrivateCase,
-  TraceSource,
   CaseGroups,
   CandidateInput,
   EvolutionCandidate,
@@ -56,8 +45,7 @@ import {
   CaseInput,
   useSetCases,
 } from "./Inputs";
-import { TraceTaskEditor } from "./TraceImport";
-import { TracePicker, sourceName } from "./TracePicker";
+import { useValidationSettings } from "./ValidationSettings";
 import { passRate } from "./Evidence";
 
 const SkillDraftPanel = lazy(
@@ -192,34 +180,8 @@ function ValidationForm({
   const workbench = isNew ? chooseWorkbench : !!mount;
   const unfrozen =
     offline && source?.origin === "trace" && !task.evaluation_scope;
-  const [own, setOwn] = useState(!!saved?.cases?.length);
-  const blank = (is_target: boolean): PrivateCase => ({
-    inputs: { query: "" },
-    label: { answer: "" },
-    review: "human_verified",
-    is_target,
-  });
-  const [rows, setRows] = useState(saved?.cases ?? [blank(true), blank(false)]);
-  const [confirmed, confirm] = useState(false);
-  const [reviewing, setReviewing] = useState(false);
-  const [sources, setSources] = useState<TraceSource[]>(
-    task.trace_sources ?? []
-  );
-  const inputKey = (r: PrivateCase) => taskInputKey(r.inputs);
-  const targetInputs = new Set(
-    rows.filter((row) => row.is_target).map(inputKey)
-  );
-  const independent = rows.some(
-    (row) => !row.is_target && !targetInputs.has(inputKey(row))
-  );
-  const patchRow = (index: number, patch: Partial<PrivateCase>) => {
-    confirm(false);
-    setRows(rows.map((r, i) => (index === i ? { ...r, ...patch } : r)));
-  };
   const cases = useSetCases(
-    (offline && !unfrozen) || own || (isNew && !manual)
-      ? undefined
-      : values.evaluation_set_id
+    offline || (isNew && !manual) ? undefined : values.evaluation_set_id
   );
   const limit = Math.max(0, (cases.data?.length ?? 0) - 1);
   const target: Target | undefined = offline
@@ -237,29 +199,6 @@ function ValidationForm({
           base_version: values.agent_version_no,
           binding_id: c.delta.binding_id,
         };
-  const ready =
-    !!target &&
-    (unfrozen
-      ? !!values.primary_evaluator_id &&
-        (own
-          ? confirmed &&
-            rows.some((r) => r.is_target) &&
-            independent &&
-            rows.every(
-              (r) =>
-                r.inputs.query.trim() &&
-                (r.label.answer?.trim() || r.label.requirements?.length)
-            )
-          : !!values.evaluation_set_id &&
-            !!targetCases.length &&
-            targetCases.length <= limit)
-      : offline ||
-        ((workbench || !!(target.agent_id && target.base_version)) &&
-          !!values.primary_evaluator_id &&
-          !!values.evaluation_set_id &&
-          (isNew
-            ? !manual || validGroups(groups)
-            : !!targetCases.length && targetCases.length <= limit)));
   const change = (patch: StartValues) => {
     if ("evaluation_set_id" in patch) {
       setGroups({});
@@ -267,183 +206,27 @@ function ValidationForm({
     }
     setValues((v) => ({ ...v, ...patch }));
   };
+  const validation = useValidationSettings(
+    unfrozen,
+    { ...values, trace_sources: task.trace_sources, diagnosis: task.diagnosis },
+    change,
+    saved?.cases
+  );
+  const ready =
+    !!target &&
+    (unfrozen
+      ? validation.ready
+      : offline ||
+        ((workbench || !!(target.agent_id && target.base_version)) &&
+          !!values.primary_evaluator_id &&
+          !!values.evaluation_set_id &&
+          (isNew
+            ? !manual || validGroups(groups)
+            : !!targetCases.length && targetCases.length <= limit)));
   return (
     <Flex vertical gap={14}>
       <Alert type="info" title={e("validateHint")} />
-      {unfrozen && (
-        <>
-          <Radio.Group
-            value={own}
-            onChange={(ev) => setOwn(ev.target.value)}
-            options={[
-              { label: e("existingSet"), value: false },
-              { label: e("privateCases"), value: true },
-            ]}
-          />
-          <EvaluationInputs hideSet={own} value={values} change={change} />
-          {own ? (
-            <>
-              {access.observe && (
-                <>
-                  <TracePicker
-                    sources={sources}
-                    select={setSources}
-                    loading={pending}
-                  />
-                  <Flex gap="small" wrap align="center">
-                    {sources.map((source) => (
-                      <Tag
-                        key={sourceKey(source)}
-                        closable
-                        onClose={() =>
-                          setSources(sources.filter((s) => s !== source))
-                        }
-                      >
-                        {sourceName(source)}
-                      </Tag>
-                    ))}
-                    <Button
-                      disabled={!sources.length || pending}
-                      onClick={() => setReviewing(true)}
-                    >
-                      {e("reviewTaskTraces")}
-                    </Button>
-                  </Flex>
-                  {reviewing && (
-                    <TraceTaskEditor
-                      sources={sources}
-                      onClose={() => setReviewing(false)}
-                      onReview={(review) => {
-                        const next = mergeTaskMaterial(
-                          rows,
-                          review.cases,
-                          task.trace_sources ?? []
-                        );
-                        if (!next.some((r) => r.is_target))
-                          next.push(blank(true));
-                        if (!next.some((r) => !r.is_target))
-                          next.push(blank(false));
-                        confirm(false);
-                        setRows(next);
-                      }}
-                    />
-                  )}
-                </>
-              )}
-              {rows.map((row, i) => (
-                <Flex key={i} vertical gap={6}>
-                  <Flex justify="space-between">
-                    <Checkbox
-                      checked={row.is_target}
-                      onChange={(ev) =>
-                        patchRow(i, { is_target: ev.target.checked })
-                      }
-                    >
-                      {e("targetCases")} #{i + 1}
-                    </Checkbox>
-                    {rows.length > 2 && (
-                      <Button
-                        type="text"
-                        onClick={() => {
-                          confirm(false);
-                          setRows(rows.filter((_, n) => n !== i));
-                        }}
-                      >
-                        {e("removeRow")}
-                      </Button>
-                    )}
-                  </Flex>
-                  {row.source && (
-                    <Typography.Text type="secondary">
-                      {sourceName(row.source)}{" "}
-                      {row.session_id &&
-                        " · " + row.session_id + " · " + row.turn_order}
-                    </Typography.Text>
-                  )}
-                  {row.inputs.context && (
-                    <Typography.Paragraph
-                      ellipsis={{ rows: 2, expandable: true }}
-                    >
-                      {row.inputs.context}
-                    </Typography.Paragraph>
-                  )}
-                  <Input.TextArea
-                    placeholder={e("trialQuery")}
-                    value={row.inputs.query}
-                    onChange={(ev) =>
-                      patchRow(i, {
-                        inputs: { ...row.inputs, query: ev.target.value },
-                      })
-                    }
-                  />
-                  <Input.TextArea
-                    placeholder={e("attachmentRefs")}
-                    value={row.inputs.attachment_refs?.join("\n") ?? ""}
-                    onChange={(ev) =>
-                      patchRow(i, {
-                        inputs: {
-                          ...row.inputs,
-                          attachment_refs: ev.target.value.split("\n"),
-                        },
-                      })
-                    }
-                  />
-                  <Input.TextArea
-                    placeholder={e("expected")}
-                    value={row.label.answer}
-                    onChange={(ev) =>
-                      patchRow(i, {
-                        label: { ...row.label, answer: ev.target.value },
-                      })
-                    }
-                  />
-                  <Input.TextArea
-                    value={row.label.requirements?.join("\n") ?? ""}
-                    placeholder={e("processChecks")}
-                    onChange={(ev) =>
-                      patchRow(i, {
-                        label: {
-                          ...row.label,
-                          requirements: ev.target.value
-                            .split("\n")
-                            .map((s) => s.trim())
-                            .filter(Boolean),
-                        },
-                      })
-                    }
-                  />
-                </Flex>
-              ))}
-              <Button
-                onClick={() => {
-                  confirm(false);
-                  setRows([...rows, blank(false)]);
-                }}
-              >
-                {e("addCase")}
-              </Button>
-              {!independent && rows.every((r) => r.inputs.query.trim()) && (
-                <Alert type="warning" title={e("duplicateMaterial")} />
-              )}
-              <Checkbox
-                checked={confirmed}
-                onChange={(ev) => confirm(ev.target.checked)}
-              >
-                {e("confirmPrivate")}
-              </Checkbox>
-            </>
-          ) : (
-            <CaseInput
-              cases={cases}
-              label={e("targetCases")}
-              value={targetCases}
-              maxCount={limit}
-              onChange={setTargetCases}
-            />
-          )}
-          <span>{e("controlHint")}</span>
-        </>
-      )}
+      {validation.view}
       {!offline && (
         <>
           <strong>{e("approvalTarget")}</strong>
@@ -548,18 +331,10 @@ function ValidationForm({
         loading={pending}
         onClick={() =>
           submit(
-            unfrozen && own
+            unfrozen
               ? {
                   target,
-                  cases: orderedTaskCases(rows).map((row) => ({
-                    ...row,
-                    inputs: {
-                      ...row.inputs,
-                      attachment_refs: row.inputs.attachment_refs
-                        ?.map((ref) => ref.trim())
-                        .filter(Boolean),
-                    },
-                  })),
+                  ...validation.material,
                   primary_evaluator_id: values.primary_evaluator_id,
                   required_evaluator_ids: values.required_evaluator_ids ?? [],
                 }

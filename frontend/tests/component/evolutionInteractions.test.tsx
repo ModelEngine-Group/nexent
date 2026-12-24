@@ -1,6 +1,6 @@
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
-import { TraceTaskEditor } from "@/components/evolution/TraceImport";
+import { useValidationSettings } from "@/components/evolution/ValidationSettings";
 import { useState, type ReactNode } from "react";
 import {
   fireEvent,
@@ -1850,6 +1850,8 @@ it("keeps task title links and offers one permission-aware next step", async () 
     ],
   });
   mount(<EvolutionPage />);
+  fireEvent.click(button("pickTraceCases"));
+  expect(api.push).toHaveBeenCalledWith("/observability?replies=1");
   expect(
     await screen.findByRole("link", { name: "goReview" }, { timeout: 6000 })
   ).toHaveAttribute("href", expect.stringContaining("/evolution/9"));
@@ -2436,79 +2438,69 @@ it("opens a read-only diagnosis with mixed sources without starting analysis or 
   expect(api.start).not.toHaveBeenCalled();
 });
 
-it("returns edited inputs and independent controls without writing shared cases", async () => {
+it("keeps the actual problem and asks before adding unrelated set cases as controls", async () => {
   api.canAccessRoute.mockReturnValue(true);
-  const save = vi.fn(),
-    close = vi.fn();
-  const sources = [
-    traceSources[0],
-    { conversation_id: 3, trajectory_id: "other" },
-  ];
-  api.tracePreview.mockResolvedValueOnce({
-    drafts: sources.map((source, i) => ({
-      source,
-      inputs: {
-        query: "same",
-        context: "prior",
-        attachment_refs: ["s3://allowed/a"],
+  const source = traceSources[0];
+  api.tracePreview.mockResolvedValue({
+    drafts: [
+      {
+        source,
+        inputs: { query: "cold" },
+        label: { answer: "" },
+        answer: "30",
       },
-      answer: "old answer",
-      label: { answer: "" },
-      missing: [],
-      ...(i ? {} : { session_id: "s", turn_order: 1 }),
-    })),
+    ],
     missing: [],
   });
-  mount(<TraceTaskEditor sources={sources} onClose={close} onReview={save} />);
-  await screen.findAllByText("old answer", { exact: false });
-  expect(screen.getAllByRole("textbox", { name: "expected" })[0]).toHaveValue(
-    ""
-  );
-  const submit = button("useMaterial");
-  expect(submit).toBeDisabled();
-  for (const input of screen.getAllByRole("textbox", { name: "requirements" }))
-    fireEvent.change(input, { target: { value: "check call order" } });
-  for (const check of screen.getAllByRole("checkbox", {
-    name: "confirmMaterial",
-  }))
-    fireEvent.click(check);
-  expect(submit).toBeDisabled();
-  fireEvent.change(screen.getAllByRole("textbox", { name: "taskQuery" })[1], {
-    target: { value: "alternate" },
-  });
-  expect(
-    screen.getAllByRole("checkbox", { name: "confirmMaterial" })[1]
-  ).not.toBeChecked();
-  fireEvent.click(
-    screen.getAllByRole("checkbox", { name: "confirmMaterial" })[1]
-  );
-  fireEvent.click(submit);
-  expect(save).toHaveBeenCalledOnce();
-  expect(save.mock.calls[0][0].cases).toMatchObject([
+  api.sets.mockResolvedValue([{ evaluation_set_id: 50, name: "archives" }]);
+  api.evaluators.mockResolvedValue([
+    { evaluator_id: 7, name: "quality", status: "PUBLISHED" },
+  ]);
+  api.cases.mockResolvedValue([
     {
-      source: sources[0],
-      inputs: {
-        query: "same",
-        context: "prior",
-        attachment_refs: ["s3://allowed/a"],
-      },
-      session_id: "s",
-      turn_order: 1,
-      review: "human_verified",
-      label: { answer: "", requirements: ["check call order"] },
-    },
-    {
-      source: sources[1],
-      inputs: { query: "alternate" },
-      review: "human_verified",
+      evaluation_set_case_id: 151,
+      inputs: { query: "archive" },
+      label: { answer: "A" },
     },
   ]);
-  expect(save.mock.calls[0][0].cases[1]).not.toHaveProperty("is_target");
-  expect(save.mock.calls[0][0].cases[1].source).not.toHaveProperty(
-    "assistant_message_id"
-  );
+  function Review() {
+    const { view, ready, material } = useValidationSettings(
+      true,
+      {
+        trace_sources: [source],
+        evaluation_set_id: 50,
+        primary_evaluator_id: 7,
+      },
+      vi.fn()
+    );
+    return (
+      <>
+        {view}
+        <output>{ready ? JSON.stringify(material) : "blocked"}</output>
+      </>
+    );
+  }
+  mount(<Review />);
+  fireEvent.change(await screen.findByRole("textbox", { name: "expected" }), {
+    target: { value: "50" },
+  });
+  expect(await screen.findByText("noCoverage")).toBeVisible();
+  expect(screen.getByText("blocked")).toBeVisible();
+  fireEvent.click(button("includeSource"));
+  const result = JSON.parse(screen.getByRole("status").textContent!);
+  expect(result.cases).toMatchObject([
+    {
+      source,
+      is_target: true,
+      inputs: { query: "cold" },
+      label: { answer: "50" },
+    },
+    {
+      is_target: false,
+      set_ref: { evaluation_set_id: 50, evaluation_set_case_id: 151 },
+    },
+  ]);
   expect(api.traceImport).not.toHaveBeenCalled();
-  expect(api.start).not.toHaveBeenCalled();
 });
 
 it("passes reviewed trace material and a distinct control to the current candidate only", async () => {
@@ -2518,9 +2510,16 @@ it("passes reviewed trace material and a distinct control to the current candida
     ...task,
     source_summary: { origin: "trace" },
     trace_sources: [source],
-    validation_input: { primary_evaluator_id: 7 },
+    validation_input: { primary_evaluator_id: 7, evaluation_set_id: 34 },
   });
-  api.sets.mockResolvedValue([]);
+  api.sets.mockResolvedValue([{ evaluation_set_id: 34, name: "fees" }]);
+  api.cases.mockResolvedValue([
+    {
+      evaluation_set_case_id: 8,
+      inputs: { query: "distinct" },
+      label: { answer: "other answer" },
+    },
+  ]);
   api.evaluators.mockResolvedValue([
     { evaluator_id: 7, name: "quality", status: "PUBLISHED" },
   ]);
@@ -2555,27 +2554,14 @@ it("passes reviewed trace material and a distinct control to the current candida
       '[role="dialog"]'
     )!
   );
-  fireEvent.click(dialog.getByRole("radio", { name: "privateCases" }));
-  fireEvent.click(dialog.getByRole("button", { name: "reviewTaskTraces" }));
+  expect(dialog.queryByRole("radio", { name: "privateCases" })).toBeNull();
   const field = await screen.findByRole("textbox", { name: "expected" });
+  const submit = dialog.getByRole("button", { name: "validate" });
+  expect(submit).toBeDisabled();
   fireEvent.change(field, { target: { value: "approved answer" } });
-  fireEvent.click(checkbox("confirmMaterial"));
-  fireEvent.click(button("useMaterial"));
   expect(api.traceImport).not.toHaveBeenCalled();
   expect(api.candidateAction).not.toHaveBeenCalled();
-  const submit = dialog.getByRole("button", { name: "validate" });
-  const control = dialog.getAllByPlaceholderText("trialQuery")[1];
-  fireEvent.change(control, { target: { value: " REPEAT " } });
-  fireEvent.change(dialog.getAllByPlaceholderText("attachmentRefs")[1], {
-    target: { value: "s3://allowed/a" },
-  });
-  fireEvent.change(dialog.getAllByPlaceholderText("expected")[1], {
-    target: { value: "other answer" },
-  });
-  fireEvent.click(dialog.getByRole("checkbox", { name: "confirmPrivate" }));
-  expect(submit).toBeDisabled();
-  fireEvent.change(control, { target: { value: "distinct" } });
-  fireEvent.click(dialog.getByRole("checkbox", { name: "confirmPrivate" }));
+  fireEvent.click(await screen.findByRole("button", { name: "includeSource" }));
   await waitFor(() => expect(submit).toBeEnabled());
   fireEvent.click(submit);
   await waitFor(() => expect(api.candidateAction).toHaveBeenCalledOnce());
@@ -2709,3 +2695,95 @@ it.each(["restricted", "multiple", "unavailable", "missing", "localized"])(
     expect(screen.queryByRole("button", { name: "approve" })).toBeNull();
   }
 );
+
+it("identifies the interrupted case and preserves the retry and report actions", async () => {
+  api.canAccessRoute.mockReturnValue(true);
+  api.task.mockResolvedValue({
+    ...task,
+    status: "FAILED",
+    display_status: "failed",
+    stop_reason: "root_answer_missing",
+    selected_candidate_id: null,
+    candidate_count: 0,
+    actions: ["retry"],
+    attempts: [
+      {
+        attempt_id: 1,
+        attempt_no: 0,
+        phase: "BASELINE",
+        result: "INCONCLUSIVE",
+        report_evaluation_id: 396,
+        failure: {
+          step: "receipt",
+          case_id: 79,
+          question: "cold shipment",
+          completed: 1,
+          total: 4,
+        },
+      },
+    ],
+  });
+  mount(<TaskView id={5} />);
+  expect(await screen.findByText("cold shipment")).toBeVisible();
+  expect(screen.getByText("failedCase #79")).toBeVisible();
+  expect(screen.getByText("checkAnswer")).toBeVisible();
+  expect(screen.getByText("report #396")).toHaveAttribute(
+    "href",
+    "/evaluation/396"
+  );
+  expect(button("retry")).toBeEnabled();
+  expect(button("adjustAndRestart")).toBeEnabled();
+});
+
+it("reuses only an exact match, and never silently replaces a conflicting answer", async () => {
+  api.canAccessRoute.mockReturnValue(true);
+  const source = traceSources[0];
+  api.tracePreview.mockResolvedValue({
+    drafts: [{ source, inputs: { query: "cold" }, answer: "30" }],
+    missing: [],
+  });
+  api.sets.mockResolvedValue([{ evaluation_set_id: 34, name: "fees" }]);
+  api.evaluators.mockResolvedValue([
+    { evaluator_id: 7, name: "quality", status: "PUBLISHED" },
+  ]);
+  api.cases.mockResolvedValue([
+    {
+      evaluation_set_case_id: 79,
+      inputs: { query: "cold" },
+      label: { answer: "50" },
+    },
+    {
+      evaluation_set_case_id: 80,
+      inputs: { query: "normal" },
+      label: { answer: "30" },
+    },
+  ]);
+  function Review() {
+    const { view, ready, material } = useValidationSettings(
+      true,
+      {
+        trace_sources: [source],
+        evaluation_set_id: 34,
+        primary_evaluator_id: 7,
+      },
+      vi.fn()
+    );
+    return (
+      <>
+        {view}
+        <output>{ready ? JSON.stringify(material) : "blocked"}</output>
+      </>
+    );
+  }
+  mount(<Review />);
+  const answer = await screen.findByRole("textbox", { name: "expected" });
+  fireEvent.change(answer, { target: { value: "60" } });
+  expect(await screen.findByText("answerConflict")).toBeVisible();
+  expect(screen.getByText("blocked")).toBeVisible();
+  fireEvent.change(answer, { target: { value: "50" } });
+  expect(JSON.parse(screen.getByRole("status").textContent!)).toMatchObject({
+    evaluation_set_id: 34,
+    target_case_ids: [79],
+    matched_cases: [{ source, label: { answer: "50" } }],
+  });
+});

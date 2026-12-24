@@ -1,7 +1,7 @@
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
 import { useState } from "react";
-import { Flex, Input, Select } from "antd";
+import { Flex, Input, Select, Pagination } from "antd";
 import { useQuery } from "@tanstack/react-query";
 import {
   useEvolutionText,
@@ -32,25 +32,33 @@ export function TracePicker({
   sources,
   select,
   loading,
+  forValidation = false,
+  agentId,
 }: {
+  forValidation?: boolean;
+  agentId?: number;
   sources: DiagnosisSource[];
   select: (sources: TraceSource[]) => void;
   loading: boolean;
 }) {
   const t = useEvolutionText();
   const { scope } = useEvolutionAccess();
-  const [kind, setKind] = useState<"execution" | "conversation">("execution");
+  const [kind, setKind] = useState<"execution" | "conversation">(
+    forValidation ? "conversation" : "execution"
+  );
+  const [page, setPage] = useState(1);
   const [opened, setOpened] = useState(false);
   const [conversation, setConversation] = useState("");
   const records = useQuery({
-    queryKey: ["diagnosisSources", ...scope, kind, conversation],
+    queryKey: ["diagnosisSources", ...scope, kind, conversation, page, agentId],
     enabled: opened,
     queryFn: ({ signal }) =>
       trajectoryService.records(
         {
           view: kind,
           include_replies: kind === "conversation",
-          page: 1,
+          agent_id: agentId ? String(agentId) : undefined,
+          page,
           page_size: 50,
           conversation_id: conversation || undefined,
           tenant_id: scope[0],
@@ -74,7 +82,8 @@ export function TracePicker({
             " · v" +
             (r.agent_version_no ?? "?") +
             " · " +
-            r.question_preview,
+            r.question_preview +
+            (forValidation ? " · " + r.answer_preview : ""),
         }));
       return row.trajectory_id
         ? [
@@ -107,19 +116,25 @@ export function TracePicker({
       <Select
         disabled={loading}
         value={kind}
-        onChange={setKind}
+        onChange={(v) => {
+          setKind(v);
+          setPage(1);
+        }}
         options={["execution", "conversation"].map((value) => ({
           value,
           label: t("diagnosis." + value),
         }))}
       />
-      <Input
-        className="!w-40"
-        placeholder={t("diagnosis.filter")}
-        value={conversation}
-        onChange={(e) => setConversation(e.target.value.replace(/\D/g, ""))}
-      />
+      {!forValidation && (
+        <Input
+          className="!w-40"
+          placeholder={t("diagnosis.filter")}
+          value={conversation}
+          onChange={(e) => setConversation(e.target.value.replace(/\D/g, ""))}
+        />
+      )}
       <Select
+        aria-label={t("diagnosis.pick")}
         className="min-w-64 flex-1"
         disabled={loading}
         placeholder={t("diagnosis.pick")}
@@ -133,7 +148,7 @@ export function TracePicker({
         }
         options={options.map(({ source, label }, value) => ({
           value,
-          label: sourceName(source) + " · " + label,
+          label: forValidation ? label : sourceName(source) + " · " + label,
         }))}
         onChange={(i) =>
           select([
@@ -142,6 +157,17 @@ export function TracePicker({
           ])
         }
       />
+      {forValidation && records.data && (
+        <Pagination
+          size="small"
+          current={page}
+          total={records.data.total}
+          pageSize={50}
+          showSizeChanger={false}
+          onChange={setPage}
+          hideOnSinglePage
+        />
+      )}
     </Flex>
   );
 }

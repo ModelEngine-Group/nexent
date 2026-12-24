@@ -90,7 +90,9 @@ function Tasks() {
         </div>
         <Flex gap={8} align="center">
           {observe && evaluation && (
-            <Link href="/observability?replies=1">{e("pickTraceCases")}</Link>
+            <Button onClick={() => router.push("/observability?replies=1")}>
+              {e("pickTraceCases")}
+            </Button>
           )}
           <Button
             type="primary"

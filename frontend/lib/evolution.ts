@@ -9,7 +9,6 @@ import type {
   ReportInput,
   TaskRow,
   TraceSource,
-  TaskTraceReview,
   PrivateCase,
   StartValues,
   TraceDraft,
@@ -168,36 +167,6 @@ export function taskInputKey(inputs: PrivateCase["inputs"]) {
       .filter(Boolean)
       .sort(),
   ]);
-}
-
-export function mergeTaskMaterial(
-  rows: PrivateCase[],
-  reviewed: TaskTraceReview["cases"],
-  targets: TraceSource[]
-) {
-  const ids = new Set(reviewed.map((r) => sourceKey(r.source)));
-  const keep = rows.filter((r) =>
-    r.source
-      ? !ids.has(sourceKey(r.source))
-      : r.inputs.query.trim() ||
-        r.label.answer?.trim() ||
-        r.label.requirements?.length ||
-        r.inputs.attachment_refs?.length ||
-        r.inputs.context?.trim()
-  );
-  const original = new Set(targets.map(sourceKey));
-  const added = reviewed.map(
-    ({ source, inputs, label, session_id, turn_order, review }) => ({
-      source,
-      inputs,
-      label,
-      session_id,
-      turn_order,
-      review,
-      is_target: original.has(sourceKey(source)),
-    })
-  );
-  return [...keep, ...added];
 }
 
 export function reviewedCases(drafts: TraceDraft[]) {

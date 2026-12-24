@@ -75,7 +75,7 @@ class CommonInput(BaseModel):
         fields = self.model_dump(mode="json", exclude=set() if self.components else {"components"})
         if self.diagnosis is None:
             fields.pop("diagnosis")
-        return {key: sorted(value) if isinstance(value, list) and key not in ("trace_sources", "issues", "cases")
+        return {key: sorted(value) if isinstance(value, list) and key not in ("trace_sources", "issues", "cases", "matched_cases")
                 else value for key, value in fields.items()}
 
 
@@ -129,7 +129,13 @@ class TaskInputs(TraceInputs):
     context: str | None = Field(default=None, max_length=12000)
 
 
+class SetReference(StrictBody):
+    evaluation_set_id: PositiveInt
+    evaluation_set_case_id: PositiveInt
+
+
 class TaskCase(StrictBody):
+    set_ref: SetReference | None = None
     inputs: TaskInputs
     label: PrivateLabel
     source: ReplySource | Execution | None = None
@@ -140,6 +146,8 @@ class TaskCase(StrictBody):
 
     @model_validator(mode="after")
     def ordered(self):
+        if self.set_ref and (self.source or self.is_target):
+            raise ValueError("invalid_case_selection")
         if (self.session_id is None) != (self.turn_order is None):
             raise ValueError("session_gap")
         return self
@@ -152,6 +160,7 @@ class TraceInput(CommonInput):
     evaluation_set_id: PositiveInt | None = None
     primary_evaluator_id: PositiveInt | None = None
     target_case_ids: list[PositiveInt] | None = Field(default=None, min_length=1)
+    matched_cases: list[TaskCase] | None = Field(default=None, min_length=1, max_length=MAX_CASES_PER_SET)
     cases: list[TaskCase] | None = Field(default=None, min_length=1, max_length=MAX_CASES_PER_SET)
 
     @model_validator(mode="after")
@@ -162,6 +171,8 @@ class TraceInput(CommonInput):
                 raise ValueError("invalid_case_selection")
         elif not self.issues:
             raise ValueError("missing_issues")
+        if self.matched_cases and not (self.evaluation_set_id and self.target_case_ids):
+            raise ValueError("invalid_case_selection")
         if self.cases and (self.evaluation_set_id or self.target_case_ids):
             raise ValueError("ambiguous_dataset")
         return self
@@ -203,7 +214,7 @@ def compile_plan(request: TaskInput | TraceInput, cases, targets, execution, rea
     trace = isinstance(request, TraceInput)
     if trace:
         execution = dict(execution, validation_input={k: args.pop(k) for k in (
-            "cases", "target_case_ids", "evaluation_set_id", "primary_evaluator_id", "required_evaluator_ids"
+            "cases", "matched_cases", "target_case_ids", "evaluation_set_id", "primary_evaluator_id", "required_evaluator_ids"
         )})
         args.update(case_ids=[], focus_case_ids=[], source_evaluation_id=None)
     args["origin"] = "trace" if trace else ("evaluation" if request.source_evaluation_id else "set")

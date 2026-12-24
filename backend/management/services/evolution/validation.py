@@ -12,6 +12,62 @@ from management.services.evolution.context import conflict, fail
 from management.services.evolution.preflight import digest, expand_cases
 
 
+def _content(item):
+    inputs = item["inputs"]
+    label = item.get("label") or {}
+    return (inputs["query"].strip(), inputs.get("context") or "", inputs.get("attachment_refs") or [],
+            str(label.get("answer") or "").strip(), label.get("requirements") or [],
+            item.get("session_id") or None, item.get("turn_order") or 0)
+
+
+def check_material(pending, sources, user, tenant):
+    """Re-read references before accepting a mixed selection. Never write to the source set."""
+    from contracts.reply_trace import TracePreview
+    from management.services.evaluation.trace_cases import preview_cases
+
+    references = [item for item in pending if item.get("set_ref")]
+    if references:
+        set_ids = {item["set_ref"]["evaluation_set_id"] for item in references}
+        if len(set_ids) != 1:
+            fail("invalid_case_selection")
+        dataset = set_ids.pop()
+        if not context.get_evaluation_set(dataset, tenant):
+            fail("evaluation_set_unavailable")
+        original = {c["evaluation_set_case_id"]: c for c in context.get_evaluation_set_cases_all(dataset, tenant)}
+        selected = set()
+        for item in references:
+            cid = item["set_ref"]["evaluation_set_case_id"]
+            if cid in selected or cid not in original or _content(item) != _content(original[cid]):
+                fail("validation_changed")
+            selected.add(cid)
+        if any(c["evaluation_set_case_id"] not in selected for c in expand_cases(list(original.values()), selected)):
+            fail("session_gap")
+    traces = [item for item in pending if item.get("source")]
+    if traces:
+        preview = preview_cases(TracePreview(purpose="task", sources=[item["source"] for item in traces]), user, tenant)
+        if preview["missing"] or len(preview["drafts"]) != len(traces):
+            fail("validation_changed")
+        for item, original in zip(traces, preview["drafts"], strict=True):
+            if (item["source"] != original["source"] or _content(item)[:2] != _content(original)[:2]
+                    or _content(item)[2] != _content(original)[2]
+                    or _content(item)[5:] != _content(original)[5:]):
+                fail("validation_changed")
+    if sources and (references or traces):
+        actual = [item["source"] for item in traces if item["is_target"]]
+        if any(source not in actual for source in sources):
+            fail("source_not_covered")
+
+
+def check_match(cases, targets, matched, sources, user, tenant):
+    if not matched:  # Earlier drafts carry only the set and target IDs.
+        return
+    check_material(matched, sources, user, tenant)
+    expected = [_content(item) for item in matched]
+    observed = [_content(item) for item in cases if item["evaluation_set_case_id"] in targets]
+    if len(observed) != len(expected) or sorted(map(digest, observed)) != sorted(map(digest, expected)):
+        fail("validation_changed")
+
+
 def _check_coverage(cases, target_ids):
     targets = set(target_ids)
     if not targets or len(targets) != len(target_ids) or not targets <= {c["evaluation_set_case_id"] for c in cases}:
@@ -47,10 +103,12 @@ async def freeze_validation(session, task, attempt, body, user, tenant):
     reasons = []
     if dataset:
         cases, settings, reasons = context.load_evaluation(request, tenant)
+        check_match(cases, targets, body.get("matched_cases"), draft.get("trace_sources"), user, tenant)
     else:
         if len(pending) > MAX_CASES_PER_SET:
             fail("invalid_case_selection")
         settings = dict(evaluators=context.load_evaluators(request, tenant, reasons))
+        check_material(pending, draft.get("trace_sources"), user, tenant)
         cases = []
         for index, item in enumerate(pending, 1):
             source = item.get("source")
@@ -59,7 +117,7 @@ async def freeze_validation(session, task, attempt, body, user, tenant):
                 await _load(model.model_validate(source), user, tenant)
             cases.append(dict(evaluation_set_case_id=index, inputs=item["inputs"], label=item["label"],
                               session_id=item.get("session_id"), turn_order=item.get("turn_order") or 0,
-                              source_ref=dict(source=source, reviewed_by=user, reviewed_at=db.utcnow().isoformat(),
+                              source_ref=dict(source=source, set_ref=item.get("set_ref"), reviewed_by=user, reviewed_at=db.utcnow().isoformat(),
                                               task_id=task.task_id, is_target=item["is_target"])))
             if item["is_target"]:
                 targets.append(index)

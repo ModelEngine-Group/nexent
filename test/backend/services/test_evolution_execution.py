@@ -176,6 +176,7 @@ async def test_execution_reuses_prefix_and_never_sends_private_labels(monkeypatc
     from management.services.evolution import execution
     from runtime.agentos.evolution import EvaluationProbe, runtime_profile
 
+    fail_at = None
     received = []
     report = MagicMock()
     report.create_agent_evaluation.return_value = {"agent_evaluation_id": 53}
@@ -196,7 +197,7 @@ async def test_execution_reuses_prefix_and_never_sends_private_labels(monkeypatc
         probe = EvaluationProbe(payload.evolution_scope, payload.resource)
         probe.model_request([{"role": "system", "content": "Duty: real instructions"}])
         receipt = probe.receipt(str(len(received)), [])
-        receipt["root_answer"] = "root" + str(len(received))
+        receipt["root_answer"] = "" if len(received) == fail_at else "root" + str(len(received))
         return EvaluationAgentResult(answer="child", events=[], receipt=receipt)
 
     client.run_prepared_evaluation = run
@@ -240,6 +241,28 @@ async def test_execution_reuses_prefix_and_never_sends_private_labels(monkeypatc
     assert received[-1].input.history == received[2].input.history
     assert [row["answer"] for row in resumed["cases"]] == ["root2", "root4"]
     assert all("private" not in r.model_dump_json() and "child" not in r.model_dump_json() for r in received)
+
+    for fail_at in (3, 1):
+        received.clear()
+        report.reset_mock()
+        with pytest.raises(ValueError, match="root_answer_missing") as caught:
+            await execution.execute_phase(
+                task_id=13, attempt_id=3, phase="BASELINE", user_id="u", tenant_id="t", snapshot=snapshot,
+            )
+        failure = caught.value.failure
+        assert failure["step"] == "receipt" and failure["case_id"] == fail_at
+        assert failure["execution_id"] == str(fail_at)
+        assert failure["prefix"] is (fail_at == 1)
+        assert failure["completed"] == int(fail_at == 3) and failure["total"] == 2
+        calls = report.update_agent_evaluation_case_result.call_args_list
+        if fail_at == 3:
+            assert [c.args[0] for c in calls] == [102, 103]
+            assert calls[0].args[2] == execution.EvalCaseStatus.COMPLETED
+            assert calls[1].args[2] == execution.EvalCaseStatus.FAILED
+            assert calls[1].kwargs["error_message"] == "root_answer_missing"
+            assert not calls[1].kwargs.get("pass_status")
+        else:
+            assert not calls
 
 
 def test_new_skill_is_staged_only_in_the_disposable_execution(monkeypatch, tmp_path):
@@ -656,3 +679,25 @@ async def test_runtime_profile_reports_discovery_failure_without_transport_detai
     assert await route.endpoint(request) == {
         "core": "jiuwen", "replayable": False, "reason": "tool_service_unavailable",
     }
+
+
+def test_mixed_selection_rechecks_references_and_shared_answers(monkeypatch):
+    from contracts.errors.exceptions import AppException
+    from management.services.evolution import validation
+
+    original = dict(evaluation_set_case_id=4, inputs={"query": "cold"}, label={"answer": "50"})
+    chosen = dict(original, set_ref={"evaluation_set_id": 34, "evaluation_set_case_id": 4})
+    monkeypatch.setattr(validation.context, "get_evaluation_set", lambda *_: {"name": "fees"})
+    monkeypatch.setattr(validation.context, "get_evaluation_set_cases_all", lambda *_: [original])
+    validation.check_material([chosen], [], "u", "t")
+    validation.check_match([original], [4], [original], [], "u", "t")
+    stale = dict(chosen, label={"answer": "30"})
+    with pytest.raises(AppException) as error:
+        validation.check_material([stale], [], "u", "t")
+    assert error.value.details["reason"] == "validation_changed"
+    with pytest.raises(AppException) as error:
+        validation.check_match([original], [4], [dict(original, inputs={"query": "other"})], [], "u", "t")
+    assert error.value.details["reason"] == "validation_changed"
+    with pytest.raises(AppException) as error:
+        validation.check_material([chosen], [{"conversation_id": 7}], "u", "t")
+    assert error.value.details["reason"] == "source_not_covered"

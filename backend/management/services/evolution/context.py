@@ -407,6 +407,30 @@ async def trace_plan(request, agent, tools, user, tenant, evaluation=()):
         missing.append("evaluator_required")
     if not ((request.evaluation_set_id and request.target_case_ids) or request.cases):
         missing.append("target_and_control")
+    if request.matched_cases and not missing:
+        from management.services.evolution.validation import _check_coverage, check_match
+
+        selection = SimpleNamespace(evaluation_set_id=request.evaluation_set_id, source_evaluation_id=None,
+                                    primary_evaluator_id=request.primary_evaluator_id,
+                                    required_evaluator_ids=request.required_evaluator_ids)
+        cases, _, reasons = load_evaluation(selection, tenant)
+        missing.extend(reasons)
+        check_match(cases, request.target_case_ids, [item.model_dump(mode="json") for item in request.matched_cases],
+                    sources, user, tenant)
+        _check_coverage(cases, request.target_case_ids)
+    if request.cases and not missing:
+        from management.services.evaluation.standards import case_issue
+        from management.services.evolution.validation import _check_coverage, check_material
+
+        rows = [dict(item.model_dump(mode="json"), evaluation_set_case_id=i)
+                for i, item in enumerate(request.cases, 1)]
+        check_material(rows, sources, user, tenant)
+        _check_coverage(rows, [row["evaluation_set_case_id"] for row in rows if row["is_target"]])
+        evaluators = load_evaluators(request, tenant, missing)
+        for row in rows:
+            issue = case_issue(row, evaluators, private=True, require_answer=True)
+            if issue and issue not in missing:
+                missing.append(issue)
     settings = dict(agent_name=agent.get("display_name") or agent["name"], unavailable=unavailable,
                     prepared=payload, attachments={}, model_ref={"model_id": prepared.models.llm.model_id},
                     resource_digest=digest(payload), evidence=list(evidence.values()),

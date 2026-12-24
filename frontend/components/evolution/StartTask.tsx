@@ -27,12 +27,8 @@ import {
 import { formRequest, groupComponents } from "@/lib/evolution";
 import { evolutionService as service } from "@/services/evolutionService";
 import type { ComponentId, Preview, StartValues } from "@/types/evolution";
-import {
-  AgentInputs,
-  EvaluationInputs,
-  useSetCases,
-  CaseInput,
-} from "./Inputs";
+import { AgentInputs, EvaluationInputs } from "./Inputs";
+import { useValidationSettings } from "./ValidationSettings";
 import { CoverageInput, FocusInput } from "./CaseSelection";
 
 export function ScopePicker({
@@ -120,11 +116,8 @@ export function ScopePicker({
                   </div>
                 );
               })}
-              {group === "skill" && (
+              {group === "skill" && !!scripts?.targets?.length && (
                 <Flex vertical gap={4} className="col-span-3 col-start-2 mt-3">
-                  <Typography.Text type="secondary">
-                    {e("scriptHint")}
-                  </Typography.Text>
                   {scripts?.targets?.map((item) => (
                     <span key={item.binding_id + item.field_path}>
                       {item.name} #{item.binding_id} · {item.field_path}
@@ -132,11 +125,8 @@ export function ScopePicker({
                   ))}
                 </Flex>
               )}
-              {group === "tool" && (
+              {group === "tool" && !!preset?.targets?.length && (
                 <Flex vertical gap={4} className="col-span-3 col-start-2 mt-3">
-                  <Typography.Text type="secondary" className="text-body-1">
-                    {e("toolConfigHint")}
-                  </Typography.Text>
                   {preset?.targets?.map((item) => (
                     <Flex key={item.binding_id + item.field_path} gap={12} wrap>
                       <span>
@@ -203,8 +193,17 @@ export function StartTask({
     return () => clearTimeout(id);
   }, [value]);
   const trace = !!value.trace_sources;
-  const cases = useSetCases(trace ? value.evaluation_set_id : undefined);
-  const request = formRequest(value);
+  const validation = useValidationSettings(trace, value, change);
+  const request = formRequest(
+    trace
+      ? {
+          ...value,
+          evaluation_set_id: undefined,
+          target_case_ids: undefined,
+          ...validation.material,
+        }
+      : value
+  );
   const preview = useQuery({
     queryKey: ["evolution", ...scope, "preview", request],
     queryFn: ({ signal }) => service.preview(request!, signal),
@@ -220,8 +219,12 @@ export function StartTask({
     onClose();
     router.push("/evolution/" + task_id);
   });
+  const ready =
+    current?.can_start &&
+    validation.ready &&
+    !current.validation_missing?.length;
   const submit = () => {
-    if (request && current?.can_start && !create.isPending)
+    if (request && ready && !create.isPending)
       create.mutate({ ...request, config_digest: current.config_digest });
   };
   const uncovered =
@@ -260,16 +263,9 @@ export function StartTask({
             type="primary"
             onClick={submit}
             loading={create.isPending}
-            disabled={!current?.can_start}
+            disabled={!ready}
           >
-            {e(
-              trace &&
-                (value.review_first ||
-                  !current ||
-                  current.validation_missing?.length)
-                ? "diagnosis.draft"
-                : "start"
-            )}
+            {e(trace ? "startValidation" : "start")}
           </Button>
         </Flex>
       }
@@ -296,53 +292,7 @@ export function StartTask({
             ))}
           </div>
         )}
-        {trace ? (
-          <Flex vertical gap={10}>
-            <strong>
-              {e("diagnosis.sources")} · {value.trace_sources?.length}
-            </strong>
-            {!findingTitles &&
-              value.issues?.map((issue, i) => (
-                <div key={i}>
-                  {issue.cause} → {issue.expected} · {issue.verification}
-                </div>
-              ))}
-            <Checkbox
-              checked={value.review_first}
-              onChange={(ev) => change({ review_first: ev.target.checked })}
-            >
-              {e("reviewFirst")}
-            </Checkbox>
-            <Collapse
-              size="small"
-              items={[
-                {
-                  key: "validation",
-                  label: e("optionalValidation"),
-                  children: (
-                    <EvaluationInputs
-                      value={value}
-                      change={change}
-                      focusSelector={
-                        <CaseInput
-                          cases={cases}
-                          label={e("targetCases")}
-                          value={value.target_case_ids}
-                          onChange={(ids) =>
-                            change({
-                              target_case_ids: ids.length ? ids : undefined,
-                            })
-                          }
-                          maxCount={Math.max(0, (cases.data?.length ?? 0) - 1)}
-                        />
-                      }
-                    />
-                  ),
-                },
-              ]}
-            />
-          </Flex>
-        ) : (
+        {!trace && (
           <EvaluationInputs
             value={value}
             change={change}
@@ -370,6 +320,7 @@ export function StartTask({
             rows={2}
           />
         </label>
+        {validation.view}
         <Collapse
           size="small"
           items={[
@@ -389,119 +340,122 @@ export function StartTask({
             }
           />
         )}
-        {current && (
-          <Alert
-            type={current.can_start ? "success" : "warning"}
-            showIcon
-            title={e("preview")}
-            description={
-              <Flex vertical gap={4}>
-                {trace ? (
-                  <>
-                    {current.matched_rule && (
-                      <span>
-                        {e("matchedRule")} · {current.matched_rule}
-                      </span>
-                    )}
-                    {current.validation_missing?.map((k) => (
-                      <span key={k}>{e(k)}</span>
-                    ))}
-                    {!!current.editable_targets?.length && (
-                      <Collapse
-                        size="small"
-                        items={current.editable_targets.map((x, i) => ({
-                          key: i,
-                          label: [
-                            e(x.component),
-                            x.name,
-                            x.binding_id,
-                            x.field_path,
-                          ]
-                            .filter(Boolean)
-                            .join(" · "),
-                          children: (
-                            <pre className="whitespace-pre-wrap break-words">
-                              {x.value ?? "—"}
-                            </pre>
-                          ),
-                        }))}
-                      />
-                    )}
-                  </>
-                ) : (
-                  <>
-                    <Space wrap size={[16, 2]}>
-                      {current.source_case_count != null && (
+        {current &&
+          (!trace ||
+            !current.can_start ||
+            (validation.ready && !!current.validation_missing?.length)) && (
+            <Alert
+              type={ready ? "success" : "warning"}
+              showIcon
+              title={e("preview")}
+              description={
+                <Flex vertical gap={4}>
+                  {trace ? (
+                    <>
+                      {current.matched_rule && (
                         <span>
-                          {e("sourceCases")} {current.source_case_count}
+                          {e("matchedRule")} · {current.matched_rule}
                         </span>
                       )}
-                      {current.available_case_count != null && (
+                      {current.validation_missing?.map((k) => (
+                        <span key={k}>{e(k)}</span>
+                      ))}
+                      {!!current.editable_targets?.length && (
+                        <Collapse
+                          size="small"
+                          items={current.editable_targets.map((x, i) => ({
+                            key: i,
+                            label: [
+                              e(x.component),
+                              x.name,
+                              x.binding_id,
+                              x.field_path,
+                            ]
+                              .filter(Boolean)
+                              .join(" · "),
+                            children: (
+                              <pre className="whitespace-pre-wrap break-words">
+                                {x.value ?? "—"}
+                              </pre>
+                            ),
+                          }))}
+                        />
+                      )}
+                    </>
+                  ) : (
+                    <>
+                      <Space wrap size={[16, 2]}>
+                        {current.source_case_count != null && (
+                          <span>
+                            {e("sourceCases")} {current.source_case_count}
+                          </span>
+                        )}
+                        {current.available_case_count != null && (
+                          <span>
+                            {e("availableCases")} {current.available_case_count}
+                          </span>
+                        )}
                         <span>
-                          {e("availableCases")} {current.available_case_count}
+                          {e("coveredCases")} {current.case_count}
                         </span>
+                        {uncovered != null && (
+                          <span>{e("notCovered", { count: uncovered })}</span>
+                        )}
+                      </Space>
+                      {!!uncovered && (
+                        <Typography.Text type="warning">
+                          {e("notCoveredHint")}
+                        </Typography.Text>
                       )}
-                      <span>
-                        {e("coveredCases")} {current.case_count}
-                      </span>
-                      {uncovered != null && (
-                        <span>{e("notCovered", { count: uncovered })}</span>
+                      {!!current.prefix_case_ids?.length && (
+                        <Typography.Paragraph
+                          className="!mb-0"
+                          ellipsis={{ rows: 2, expandable: true }}
+                        >
+                          {e("prefixCases")}{" "}
+                          {current.prefix_case_ids
+                            .map((id) => "#" + id)
+                            .join(", ")}
+                        </Typography.Paragraph>
                       )}
-                    </Space>
-                    {!!uncovered && (
-                      <Typography.Text type="warning">
-                        {e("notCoveredHint")}
-                      </Typography.Text>
-                    )}
-                    {!!current.prefix_case_ids?.length && (
-                      <Typography.Paragraph
-                        className="!mb-0"
-                        ellipsis={{ rows: 2, expandable: true }}
-                      >
-                        {e("prefixCases")}{" "}
-                        {current.prefix_case_ids
-                          .map((id) => "#" + id)
-                          .join(", ")}
-                      </Typography.Paragraph>
-                    )}
-                    <Space wrap size={[16, 2]}>
-                      <span>
-                        {e("baselineRuns")}{" "}
-                        {current.baseline_runs ?? current.case_count}
-                      </span>
-                      {current.min_agent_runs != null && (
+                      <Space wrap size={[16, 2]}>
                         <span>
-                          {e("minimumRuns")} {current.min_agent_runs}
+                          {e("baselineRuns")}{" "}
+                          {current.baseline_runs ?? current.case_count}
                         </span>
-                      )}
+                        {current.min_agent_runs != null && (
+                          <span>
+                            {e("minimumRuns")} {current.min_agent_runs}
+                          </span>
+                        )}
+                        <span>
+                          {e("estimatedRuns")} {current.run_estimate}
+                        </span>
+                        <strong>
+                          {e("budgetLimit")}{" "}
+                          {value.max_agent_runs ?? e("unlimited")}
+                        </strong>
+                      </Space>
                       <span>
-                        {e("estimatedRuns")} {current.run_estimate}
+                        Core · {current.core} · {current.runtime_build}
                       </span>
-                      <strong>
-                        {e("budgetLimit")}{" "}
-                        {value.max_agent_runs ?? e("unlimited")}
-                      </strong>
-                    </Space>
-                    <span>
-                      Core · {current.core} · {current.runtime_build}
-                    </span>
-                  </>
-                )}
-                <Space wrap>
-                  {e("available")}
-                  {current.resolved_components.length
-                    ? current.resolved_components.map((c) => (
-                        <Tag key={c}>{e(c)}</Tag>
-                      ))
-                    : e("none")}
-                </Space>
-                {current.reasons.map((r) => (
-                  <span key={r}>{e(r)}</span>
-                ))}
-              </Flex>
-            }
-          />
-        )}
+                    </>
+                  )}
+                  <Space wrap>
+                    {e("available")}
+                    {current.resolved_components.length
+                      ? current.resolved_components.map((c) => (
+                          <Tag key={c}>{e(c)}</Tag>
+                        ))
+                      : e("none")}
+                  </Space>
+                  {current.reasons.map((r) => (
+                    <span key={r}>{e(r)}</span>
+                  ))}
+                </Flex>
+              }
+            />
+          )}
       </Flex>
     </Drawer>
   );

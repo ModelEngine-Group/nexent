@@ -363,6 +363,8 @@ def update_agent_evaluation_case_result(
         **{k: v for k, v in optional_fields.items() if v is not None},
     }
 
+    if status == "FAILED" and pass_status is None:
+        updates["pass_status"] = None
     with get_db_session() as session:
         rows = (
             session.query(AgentEvaluationCase)
