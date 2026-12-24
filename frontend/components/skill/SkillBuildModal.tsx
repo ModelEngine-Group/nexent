@@ -67,7 +67,7 @@ import SkillGroupSelection from "./SkillGroupSelection";
 import { usePermission } from "@/hooks/permission/usePermission";
 import resourcePanel from "@/components/resource/resource-panel.module.css";
 import { RESOURCE_REPOSITORY_EDIT_DRAWER_WIDTH } from "@/const/resourceRepository";
-import ResourceTagAssignmentModal from "@/components/tag/ResourceTagAssignmentModal";
+import ResourceTagPicker from "@/components/tag/ResourceTagPicker";
 import TagDefinitionManagementModal from "@/components/tag/TagDefinitionManagementModal";
 import { useTagDefinitions, useTagLibraries } from "@/hooks/useTagManagement";
 import { Nl2SkillChatPanel } from "@/app/newchat/assistant-ui/nl2skill-chat-panel";
@@ -1309,8 +1309,7 @@ export default function SkillBuildModal({
       canEditGroupSettings={canEditGroupSettings}
       tagEditor={
         isEditMode && editingSkill?.skill_id ? (
-          <ResourceTagAssignmentModal
-            inline
+          <ResourceTagPicker
             open
             resourceType="skill"
             resourceId={String(editingSkill?.skill_id ?? "")}
@@ -1616,7 +1615,7 @@ export default function SkillBuildModal({
           void refreshTagDefinitions();
         }}
         bucketId={defaultTagLibrary?.bucket_id ?? 0}
-        bucketName={defaultTagLibrary?.bucket_name ?? ""}
+        capacity={defaultTagLibrary?.definition_capacity}
         canManage={editingSkill?.permission !== "READ_ONLY"}
       />
     </>

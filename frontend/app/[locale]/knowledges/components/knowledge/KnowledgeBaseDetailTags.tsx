@@ -4,7 +4,7 @@ import { Tag } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
 import { Can } from "@/components/permission/Can";
-import ResourceTagAssignmentModal from "@/components/tag/ResourceTagAssignmentModal";
+import ResourceTagPicker from "@/components/tag/ResourceTagPicker";
 import ResourceTagChips from "@/components/tag/ResourceTagChips";
 import { useTagDefinitions, useTagLibraries } from "@/hooks/useTagManagement";
 
@@ -44,9 +44,8 @@ export default function KnowledgeBaseDetailTags({
             />
           }
         >
-          <ResourceTagAssignmentModal
+          <ResourceTagPicker
             open
-            inline
             resourceType="knowledge_base"
             resourceId={knowledgeBaseId}
             definitions={definitions ?? []}

@@ -36,7 +36,7 @@ import RepositoryMcpIcon from "./shared/RepositoryMcpIcon";
 import McpConfigurationSteps from "./shared/McpConfigurationSteps";
 import McpDeploymentCards from "./shared/McpDeploymentCards";
 import McpGroupSelectionTable from "./shared/McpGroupSelectionTable";
-import ResourceTagAssignmentModal from "@/components/tag/ResourceTagAssignmentModal";
+import ResourceTagPicker from "@/components/tag/ResourceTagPicker";
 import TagDefinitionManagementModal from "@/components/tag/TagDefinitionManagementModal";
 import { useTagDefinitions, useTagLibraries } from "@/hooks/useTagManagement";
 import McpEditInspection from "./McpEditInspection";
@@ -490,8 +490,7 @@ export default function McpServiceDetailModal({
                   </Form.Item>
                 )}
                 <Form.Item label={t("mcpTools.form.tagsOptional")}>
-                  <ResourceTagAssignmentModal
-                    inline
+                  <ResourceTagPicker
                     open
                     onSaved={() => onTagsChanged?.(selectedService.mcpId)}
                     resourceType="mcp_service"
@@ -607,7 +606,7 @@ export default function McpServiceDetailModal({
           void refreshAssignDefinitions();
         }}
         bucketId={defaultLibrary?.bucket_id ?? 0}
-        bucketName={defaultLibrary?.bucket_name ?? ""}
+        capacity={defaultLibrary?.definition_capacity}
         canManage={!isReadOnly}
       />
     </>

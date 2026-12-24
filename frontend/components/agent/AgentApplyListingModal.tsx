@@ -29,7 +29,7 @@ import {
   useTagDefinitions,
   useTagLibraries,
 } from "@/hooks/useTagManagement";
-import ResourceTagAssignmentModal from "@/components/tag/ResourceTagAssignmentModal";
+import ResourceTagPicker from "@/components/tag/ResourceTagPicker";
 import {
   buildApplyListingFormPrefill,
   getListingTagsFromAssignments,
@@ -398,8 +398,7 @@ export function AgentApplyListingModal({
               <p className="text-sm font-medium text-slate-700 dark:text-slate-200">
                 {t("agentRepository.mine.applyModal.tags")}
               </p>
-              <ResourceTagAssignmentModal
-                inline
+              <ResourceTagPicker
                 open={open && agentId != null}
                 resourceType="agent"
                 resourceId={String(agentId ?? "")}

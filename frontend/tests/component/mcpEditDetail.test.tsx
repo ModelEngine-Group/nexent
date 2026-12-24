@@ -69,9 +69,9 @@ vi.mock("@/hooks/useTagManagement", () => ({
   useTagDefinitions: () => ({ refresh: vi.fn() }),
 }));
 vi.mock("@/components/tag/ResourceTagChips", () => ({ default: () => null }));
-vi.mock("@/components/tag/ResourceTagAssignmentModal", () => ({
-  default: ({ inline }: { inline?: boolean }) =>
-    inline ? <button>tagManagement.action.addTags</button> : null,
+vi.mock("@/components/tag/ResourceTagPicker", () => ({
+  default: ({ open }: { open: boolean }) =>
+    open ? <button>tagManagement.action.addTags</button> : null,
 }));
 vi.mock("@/components/tag/TagDefinitionManagementModal", () => ({
   default: () => null,

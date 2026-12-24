@@ -1,11 +1,10 @@
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
-import { Button, ConfigProvider, Popover, Spin, Tag } from "antd";
+import { Button, ConfigProvider, Popover, Tag } from "antd";
 import { Plus } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import TagSelectionPanel, {
-  TagPanelHeader,
   type TagSelection,
 } from "@/components/tag/TagSelectionPanel";
 import {
@@ -45,36 +44,27 @@ export default function TagPicker({
   const selected: TagSelection = {};
   const labels = new Map<number, string>();
   const disabled = componentDisabled || readOnly || saving || loading;
-  for (const item of assignments ?? []) {
-    if (!value.includes(item.value_id)) continue;
+  const chosen = new Set(value);
+  const addLabel = (
+    definition: TagDefinition | TagAssignmentValue,
+    item: Pick<TagAssignmentValue, "value_id" | "display_value">
+  ) => {
+    if (!chosen.has(item.value_id) || labels.has(item.value_id)) return;
+    const { definition_id, definition_key, definition_name, selection_mode } =
+      definition;
+    (selected[definition_id] ??= []).push(item.value_id);
     labels.set(
       item.value_id,
-      item.selection_mode === "no_value" || !item.display_value
-        ? getTagDefinitionDisplayName(
-            item.definition_key,
-            item.definition_name,
-            t
-          )
-        : getTagValueDisplayName(item.definition_key, item.display_value, t)
+      selection_mode === "no_value" || !item.display_value
+        ? getTagDefinitionDisplayName(definition_key, definition_name, t)
+        : getTagValueDisplayName(definition_key, item.display_value, t)
     );
-    (selected[item.definition_id] ??= []).push(item.value_id);
-  }
+  };
   for (const def of definitions) {
-    for (const item of def.values ?? []) {
-      if (!value.includes(item.value_id) || labels.has(item.value_id)) continue;
-      (selected[def.definition_id] ??= []).push(item.value_id);
-      labels.set(
-        item.value_id,
-        def.selection_mode === "no_value" || !item.display_value
-          ? getTagDefinitionDisplayName(
-              def.definition_key,
-              def.definition_name,
-              t
-            )
-          : getTagValueDisplayName(def.definition_key, item.display_value, t)
-      );
-    }
+    for (const item of def.values ?? []) addLabel(def, item);
   }
+  // Preserve assignments even when a definition has been disabled.
+  for (const item of assignments ?? []) addLabel(item, item);
   const change = (next: TagSelection) => {
     if (disabled) return;
     if (onSelectionChange) onSelectionChange(next);
@@ -125,31 +115,16 @@ export default function TagPicker({
           destroyOnHidden
           styles={{ container: { padding: 0 } }}
           content={
-            <div
-              role="dialog"
-              aria-label={t("resourceCenter.tags")}
-              className="max-h-[80dvh] w-[min(480px,calc(100vw-32px))] overflow-y-auto"
-              onKeyDown={(event) => {
-                if (event.key === "Escape") {
-                  event.stopPropagation();
-                  setOpen(false);
-                }
-              }}
+            <TagSelectionPanel
+              title={t("resourceCenter.tags")}
+              definitions={definitions}
+              selected={selected}
+              readOnly={readOnly}
+              disabled={saving}
+              loading={loading}
+              onClose={() => setOpen(false)}
+              onChange={change}
             >
-              <TagPanelHeader title={t("resourceCenter.tags")} />
-              {loading ? (
-                <div className="p-6 text-center">
-                  <Spin size="small" />
-                </div>
-              ) : (
-                <TagSelectionPanel
-                  definitions={definitions}
-                  selected={selected}
-                  readOnly={readOnly}
-                  disabled={saving}
-                  onChange={change}
-                />
-              )}
               {onManageDefinitions && (
                 <Button
                   type="link"
@@ -163,7 +138,7 @@ export default function TagPicker({
                   {t("tagManagement.action.manageDefinitions")}
                 </Button>
               )}
-            </div>
+            </TagSelectionPanel>
           }
         >
           <Button

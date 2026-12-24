@@ -35,7 +35,6 @@ vi.mock('@/services/tagManagementService', () => ({
     getKnowledgeAssignmentsBatch: vi.fn().mockResolvedValue([]),
     getAssignments: vi.fn(),
     replaceAssignments: vi.fn(),
-    replaceAssignmentsBulk: vi.fn(),
   },
   buildDocumentPredicate: vi.fn(),
   buildResourcePredicate: vi.fn(),
@@ -75,7 +74,7 @@ vi.mock('@/components/tag/ResourceTagChips', () => ({
   ),
 }));
 
-vi.mock('@/components/tag/ResourceTagAssignmentModal', () => ({
+vi.mock('@/components/tag/ResourceTagPicker', () => ({
   default: ({ open, canEdit, resourceId, onManageDefinitions }: any) =>
     open ? (
       <div data-testid='resource-tag-assignment-modal' data-can-edit={String(canEdit)} data-resource-id={resourceId}>

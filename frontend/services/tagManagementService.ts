@@ -20,8 +20,6 @@ import {
 } from "@/services/tagAssignmentCache";
 import type {
   TagAssignment,
-  TagAssignmentBulkOutcome,
-  TagAssignmentBulkReplacePayload,
   TagAssignmentReplacePayload,
   TagDefinition,
   TagDefinitionCreatePayload,
@@ -30,7 +28,6 @@ import type {
   TagDeleteResult,
   TagDocumentPredicate,
   TagDocumentBatchStatusEntry,
-  TagDocumentProvider,
   TagLegacyFlatTagsProjection,
   TagLibrary,
   TagOrderUpdatePayload,
@@ -255,15 +252,6 @@ export const tagManagementApi = {
       return result;
     });
   },
-
-  replaceAssignmentsBulk: (
-    resourceType: string,
-    payload: TagAssignmentBulkReplacePayload
-  ) =>
-    requestJson<TagAssignmentBulkOutcome[]>(
-      `${TAG_ENDPOINT}/assignments/${resourceType}/bulk`,
-      { method: "PUT", ...jsonBody(payload) }
-    ),
 
   getProjectionStatus: (
     resourceType: string,

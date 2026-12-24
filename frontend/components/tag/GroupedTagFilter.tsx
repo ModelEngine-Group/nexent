@@ -2,13 +2,17 @@
 
 "use client";
 
-import { Button, Popover, Spin } from "antd";
+import { Button, Popover, theme } from "antd";
 import type { ButtonProps } from "antd";
-import { useState, type KeyboardEvent, type ReactNode } from "react";
-import { useTranslation } from "react-i18next";
+import {
+  useState,
+  type KeyboardEvent,
+  type ReactNode,
+  type RefAttributes,
+} from "react";
+import { FilterOutlined } from "@ant-design/icons";
 
-import TagSelectionPanel, { TagPanelHeader } from "./TagSelectionPanel";
-import TagFilterTriggerButton from "@/components/tag/TagFilterTriggerButton";
+import TagSelectionPanel from "./TagSelectionPanel";
 
 import type {
   TagAssignmentValue,
@@ -68,7 +72,6 @@ export default function GroupedTagFilter({
   className,
   ...rest
 }: GroupedTagFilterProps) {
-  const { t } = useTranslation("common");
   const [open, setOpen] = useState(false);
   const selectedCount = value.reduce(
     (total, predicate) => total + predicate.value_ids.length,
@@ -95,45 +98,30 @@ export default function GroupedTagFilter({
       onOpenChange={changeOpen}
       styles={{ container: { padding: 0 } }}
       content={
-        <div
-          className="max-h-[80dvh] w-[min(480px,calc(100vw-32px))] overflow-y-auto"
-          onKeyDown={closeOnEscape}
-        >
-          <TagPanelHeader
-            title={title}
-            extra={titleExtra}
-            document={documentTags}
-            description={description}
-          />
-          {error ? (
-            <div className="px-3 pb-3">
-              <Button size="small" onClick={onRetry}>
-                {t("repository.common.retry")}
-              </Button>
-            </div>
-          ) : loading ? (
-            <div className="flex justify-center p-3">
-              <Spin size="small" />
-            </div>
-          ) : (
-            <TagSelectionPanel
-              filter
-              definitions={definitions}
-              assignedTags={assignedTags}
-              selected={Object.fromEntries(
-                value.map((item) => [item.definition_id, item.value_ids])
-              )}
-              onChange={(next) =>
-                onChange(
-                  Object.entries(next).map(([id, value_ids]) => ({
-                    definition_id: Number(id),
-                    value_ids,
-                  }))
-                )
-              }
-            />
+        <TagSelectionPanel
+          title={title}
+          extra={titleExtra}
+          document={documentTags}
+          description={description}
+          loading={loading}
+          error={error}
+          onRetry={onRetry}
+          onClose={() => changeOpen(false)}
+          filter
+          definitions={definitions}
+          assignedTags={assignedTags}
+          selected={Object.fromEntries(
+            value.map((item) => [item.definition_id, item.value_ids])
           )}
-        </div>
+          onChange={(next) =>
+            onChange(
+              Object.entries(next).map(([id, value_ids]) => ({
+                definition_id: Number(id),
+                value_ids,
+              }))
+            )
+          }
+        />
       }
     >
       <TagFilterTriggerButton
@@ -145,5 +133,64 @@ export default function GroupedTagFilter({
         {...rest}
       />
     </Popover>
+  );
+}
+
+type TagFilterTriggerButtonProps = ButtonProps & {
+  /** Total number of selected tag values across all predicates. */
+  selectedCount: number;
+  /** Popover open state, mirrored to aria-expanded for assistive tech. */
+  open: boolean;
+  /** Localized button label. */
+  label: string;
+} & RefAttributes<HTMLButtonElement>;
+
+/**
+ * Shared trigger button for grouped tag filter popovers. Active state is a
+ * light brand-filled button carrying a solid brand count pill, matching the
+ * resource tag filter design.
+ *
+ * Must stay props-transparent: Popover clones its child and injects the
+ * anchoring ref plus trigger event handlers, so every unrecognized prop is
+ * forwarded to the underlying Button untouched.
+ */
+export function TagFilterTriggerButton({
+  selectedCount,
+  open,
+  label,
+  className,
+  style,
+  ...rest
+}: TagFilterTriggerButtonProps) {
+  const { token } = theme.useToken();
+  const active = selectedCount > 0;
+  return (
+    <Button
+      className={className}
+      style={
+        active ? { borderColor: token.colorPrimaryBorder, ...style } : style
+      }
+      icon={<FilterOutlined aria-hidden />}
+      aria-expanded={open}
+      color={active ? "primary" : "default"}
+      variant={active ? "filled" : "outlined"}
+      {...rest}
+    >
+      <span className="inline-flex items-center gap-1.5">
+        {label}
+        {active && (
+          // Static pill on purpose: antd Badge animates count changes.
+          <span
+            className="inline-flex min-w-5 items-center justify-center rounded-full px-1.5 text-xs font-medium leading-5 tabular-nums"
+            style={{
+              backgroundColor: token.colorPrimary,
+              color: token.colorTextLightSolid,
+            }}
+          >
+            {selectedCount > 99 ? "99+" : selectedCount}
+          </span>
+        )}
+      </span>
+    </Button>
   );
 }

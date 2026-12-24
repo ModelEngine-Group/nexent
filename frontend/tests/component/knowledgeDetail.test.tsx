@@ -105,21 +105,19 @@ vi.mock("@/app/knowledges/components/document/DocumentStatus", () => ({
 vi.mock("@/components/tag/ResourceTagChips", () => ({
   default: () => null,
 }));
-vi.mock("@/components/tag/ResourceTagAssignmentModal", () => ({
+vi.mock("@/components/tag/ResourceTagPicker", () => ({
   default: ({
     open,
     canEdit,
     resourceId,
     panelHeading,
-    inline,
   }: {
-    inline?: boolean;
     open: boolean;
     canEdit: boolean;
     resourceId: string;
     panelHeading?: { title: string };
   }) =>
-    open && inline ? (
+    open && !panelHeading ? (
       <div data-testid="tag-assignment" data-resource-id={resourceId}>
         {String(canEdit)}
       </div>

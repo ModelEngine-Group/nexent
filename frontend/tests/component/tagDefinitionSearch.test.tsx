@@ -141,15 +141,13 @@ beforeEach(() => {
 
 let view: ReturnType<typeof render>;
 
-function renderPanel({
-  stableTableHeight = false,
-}: { stableTableHeight?: boolean } = {}) {
+function renderPanel() {
   view = render(
     <App>
       <TagDefinitionManagementPanel
         bucketId={1}
         canManage
-        stableTableHeight={stableTableHeight}
+        library="default_resource"
       />
     </App>
   );
@@ -164,7 +162,6 @@ it("manages document tag dimensions and values in the document drawer", async ()
         open
         onClose={vi.fn()}
         bucketId={1}
-        bucketName="Documents"
         documentTags
         canManage
       />
@@ -211,7 +208,9 @@ it("manages document tag dimensions and values in the document drawer", async ()
 
 async function searchFor(keyword: string) {
   const user = userEvent.setup();
-  const input = screen.getByPlaceholderText("tagManagement.form.searchTags");
+  const input = screen.getByPlaceholderText(
+    "tagManagement.documentDrawer.search"
+  );
   await user.clear(input);
   if (keyword) await user.type(input, keyword);
   return input;
@@ -441,34 +440,35 @@ it("lets the user collapse a row the search opened", async () => {
 
   const user = userEvent.setup();
   const expandIcon = view.container.querySelector(
-    ".ant-table-row-expand-icon"
+    'button[aria-expanded="true"]'
   ) as HTMLElement;
   await user.click(expandIcon);
 
   await waitFor(() => expect(renderedText()).not.toContain("Cache"));
 });
 
-it("pins the table body a dialog sizes itself against", async () => {
-  renderPanel({ stableTableHeight: true });
-  await screen.findByText("关键词");
-
-  // The scroll body is only as tall as the rows it currently holds, so a search
-  // that filters rows out would otherwise shrink the whole dialog on every
-  // keystroke. jsdom does not lay the table out, so this pins the wiring: the
-  // panel carries the class whose rule fixes the body at the 500px scroll.y
-  // already asks for.
-  const region = view.container.querySelector('[class*="stableTableHeight"]');
-  expect(region).not.toBeNull();
-  expect(region?.querySelector(".ant-table-body")).toBeInTheDocument();
-});
-
-it("leaves an embedded panel its natural height", async () => {
-  renderPanel();
-  await screen.findByText("关键词");
-
-  // The resource management page embeds the same panel without a dialog around
-  // it, and there the table keeps growing with its rows.
+it("uses the same cards and inline creation in the resource drawer", async () => {
+  const user = userEvent.setup();
+  render(
+    <App>
+      <TagDefinitionManagementModal
+        open
+        onClose={vi.fn()}
+        bucketId={1}
+        canManage
+      />
+    </App>
+  );
+  const drawer = within(await screen.findByRole("dialog"));
+  expect(drawer.getByText("default_resource")).toBeVisible();
   expect(
-    view.container.querySelector('[class*="stableTableHeight"]')
-  ).toBeNull();
+    await drawer.findByRole("region", { name: "Department" })
+  ).toBeVisible();
+  expect(drawer.queryByRole("table")).toBeNull();
+  await user.click(
+    drawer.getByRole("button", {
+      name: "tagManagement.documentDrawer.addDimension",
+    })
+  );
+  expect(drawer.getByRole("radiogroup")).toBeVisible();
 });

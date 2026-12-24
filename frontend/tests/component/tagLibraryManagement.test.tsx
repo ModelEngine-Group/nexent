@@ -380,13 +380,12 @@ it("reports definition failures and retries without showing a false empty succes
   expect(await screen.findByText("Department")).toBeInTheDocument();
 });
 
-it("keeps existing modal callers working and resets nested forms on close", async () => {
+it("closes the nested dimension editor when the resource drawer closes", async () => {
   const user = userEvent.setup();
   const props = {
     open: true,
     onClose: vi.fn(),
     bucketId: 1,
-    bucketName: "Resources",
     canManage: true,
   };
   const view = render(
@@ -394,9 +393,9 @@ it("keeps existing modal callers working and resets nested forms on close", asyn
       <TagDefinitionManagementModal {...props} />
     </App>
   );
-  await screen.findByText("Department");
+  const card = await screen.findByRole("region", { name: "Department" });
   await user.click(
-    screen.getByRole("button", { name: "tagManagement.action.addDefinition" })
+    within(card).getByRole("button", { name: "tagManagement.action.edit" })
   );
   expect(screen.getAllByRole("dialog")).toHaveLength(2);
   view.rerender(

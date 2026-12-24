@@ -82,7 +82,7 @@ import DocumentStatus from "./DocumentStatus";
 import DocumentChunk from "./DocumentChunk";
 import UploadArea, { type UploadAreaRef } from "../upload/UploadArea";
 import UploadFormatsPopover from "../upload/UploadFormatsPopover";
-import ResourceTagAssignmentModal from "@/components/tag/ResourceTagAssignmentModal";
+import ResourceTagPicker from "@/components/tag/ResourceTagPicker";
 import TagChips from "@/components/tag/TagChips";
 import TagDefinitionManagementModal from "@/components/tag/TagDefinitionManagementModal";
 import GroupedTagFilter from "@/components/tag/GroupedTagFilter";
@@ -1602,7 +1602,7 @@ const DocumentListContainer = forwardRef<DocumentListRef, DocumentListProps>(
                                     content={
                                       <>
                                         {assignDocId === doc.id && (
-                                          <ResourceTagAssignmentModal
+                                          <ResourceTagPicker
                                             open
                                             onClose={() =>
                                               setAssignDocId((current) =>
@@ -1910,7 +1910,7 @@ const DocumentListContainer = forwardRef<DocumentListRef, DocumentListProps>(
             void refreshAssignDefinitions();
           }}
           bucketId={documentLibrary?.bucket_id ?? 0}
-          bucketName={documentLibrary?.bucket_name ?? ""}
+          capacity={documentLibrary?.definition_capacity}
           canManage={!isReadOnlyMode}
           documentTags
         />

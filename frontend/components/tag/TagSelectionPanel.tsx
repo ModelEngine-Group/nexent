@@ -2,7 +2,7 @@
 
 "use client";
 
-import { Button, Checkbox, Input, Radio } from "antd";
+import { Alert, Button, Checkbox, Input, Radio, Spin } from "antd";
 import { ChevronRight, Search } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
@@ -23,7 +23,7 @@ type Group = {
   values: Map<number, string>;
 };
 
-export function TagPanelHeader({
+function TagPanelHeader({
   title,
   description,
   extra,
@@ -62,15 +62,7 @@ export function TagPanelHeader({
   );
 }
 
-export default function TagSelectionPanel({
-  definitions,
-  assignedTags = [],
-  selected,
-  onChange,
-  filter = false,
-  disabled = false,
-  readOnly = false,
-}: {
+interface SelectionProps {
   definitions: TagDefinition[];
   assignedTags?: TagAssignmentValue[];
   selected: TagSelection;
@@ -78,7 +70,85 @@ export default function TagSelectionPanel({
   filter?: boolean;
   disabled?: boolean;
   readOnly?: boolean;
-}) {
+}
+
+interface PanelProps extends SelectionProps {
+  title: ReactNode;
+  description?: ReactNode;
+  extra?: ReactNode;
+  document?: boolean;
+  loading?: boolean;
+  error?: string | null;
+  onRetry?: () => void;
+  onClose?: () => void;
+  children?: ReactNode;
+}
+
+export default function TagSelectionPanel({
+  title,
+  description,
+  extra,
+  document,
+  loading,
+  error,
+  onRetry,
+  onClose,
+  children,
+  ...selection
+}: PanelProps) {
+  const { t } = useTranslation("common");
+  return (
+    <section
+      role="dialog"
+      aria-label={typeof title === "string" ? title : undefined}
+      className="max-h-[80dvh] w-[min(480px,calc(100vw-32px))] overflow-y-auto rounded-lg bg-background"
+      onKeyDown={(event) => {
+        if (event.key === "Escape" && onClose) {
+          event.stopPropagation();
+          onClose();
+        }
+      }}
+    >
+      <TagPanelHeader
+        title={title}
+        description={description}
+        extra={extra}
+        document={document}
+      />
+      {error ? (
+        <Alert
+          className="m-3"
+          type="error"
+          title={error}
+          action={
+            onRetry && (
+              <Button size="small" onClick={onRetry}>
+                {t("repository.common.retry")}
+              </Button>
+            )
+          }
+        />
+      ) : loading ? (
+        <div className="p-6 text-center">
+          <Spin size="small" />
+        </div>
+      ) : (
+        <TagChoices {...selection} />
+      )}
+      {children}
+    </section>
+  );
+}
+
+function TagChoices({
+  definitions,
+  assignedTags = [],
+  selected,
+  onChange,
+  filter = false,
+  disabled = false,
+  readOnly = false,
+}: SelectionProps) {
   const { t } = useTranslation("common");
   const [search, setSearch] = useState("");
   const [activeId, setActiveId] = useState<number | null>(null);

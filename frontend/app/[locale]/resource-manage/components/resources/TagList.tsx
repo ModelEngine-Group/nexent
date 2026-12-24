@@ -135,7 +135,7 @@ function TenantTagList({
           <TagDefinitionManagementPanel
             key={library.bucket_id}
             bucketId={library.bucket_id}
-            cardLibrary={library.bucket_key}
+            library={library.bucket_key}
             capacity={library.definition_capacity}
             onDefinitionCountChange={() => void refetch()}
             canManage={canManage}

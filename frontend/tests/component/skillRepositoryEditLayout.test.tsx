@@ -86,7 +86,7 @@ vi.mock("@/services/tagManagementService", () => ({
   },
 }));
 vi.mock("@/components/tag/ResourceTagChips", () => ({ default: () => null }));
-vi.mock("@/components/tag/ResourceTagAssignmentModal", () => ({
+vi.mock("@/components/tag/ResourceTagPicker", () => ({
   default: () => null,
 }));
 vi.mock("@/components/tag/TagDefinitionManagementModal", () => ({

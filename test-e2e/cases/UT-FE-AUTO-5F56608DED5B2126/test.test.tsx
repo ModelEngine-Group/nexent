@@ -67,7 +67,7 @@ vi.mock('@/services/tagManagementService', () => ({
   },
 }));
 
-vi.mock('@/components/tag/ResourceTagAssignmentModal', () => ({
+vi.mock('@/components/tag/ResourceTagPicker', () => ({
   default: (props: any) => (props.open ? (
     <div data-testid='assign-modal' data-resource-type={props.resourceType} data-resource-id={props.resourceId} data-can-edit={String(props.canEdit)} />
   ) : null),
@@ -222,7 +222,7 @@ describe(' 文档列表标签筛选、投影状态徽标、标签分配及 datam
     expect(mocks.logError).not.toHaveBeenCalled();
   });
 
-  it(' 用例6：点击分配标签打开 ResourceTagAssignmentModal 且契约正确', async () => {
+  it(' 用例6：点击分配标签打开 ResourceTagPicker 且契约正确', async () => {
     renderList();
     const assignBtns = screen.getAllByText('document.action.assignTags');
     fireEvent.click(assignBtns[0]);
@@ -245,8 +245,8 @@ describe(' 文档列表标签筛选、投影状态徽标、标签分配及 datam
     const ai = await screen.findByRole('checkbox', { name: 'AI' });
     expect(screen.getByText('knowledge_content')).toBeInTheDocument();
     const legal = screen.getByRole('checkbox', { name: 'Legal' });
-    expect(within(ai.closest('label')!).getByText('1')).toBeInTheDocument();
-    expect(within(legal.closest('label')!).getByText('0')).toBeInTheDocument();
+    expect(within(ai.closest('label')!).queryByText('1')).toBeNull();
+    expect(within(legal.closest('label')!).queryByText('0')).toBeNull();
     fireEvent.click(ai);
     await waitFor(() => {
       expect(screen.queryByText('Beta.pdf')).toBeNull();

@@ -1,7 +1,8 @@
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
 // @vitest-environment jsdom
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { useState } from 'react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { Form } from 'antd';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -84,26 +85,17 @@ vi.mock('@/hooks/useTagManagement', () => ({
   }),
 }));
 
-vi.mock('@/components/tag/ResourceTagChips', () => ({
-  default: function MockResourceTagChips(props: any) {
-    return (
-      <div
-        data-testid='resource-tag-chips'
-        data-resource-type={props.resourceType}
-        data-resource-id={props.resourceId}
-        data-max={String(props.max)}
-        data-single-line={String(props.singleLine)}
-        data-refresh-key={String(props.refreshKey)}
-      >
-        {props.emptyText}
+vi.mock('@/components/tag/ResourceTagPicker', () => ({
+  default: function MockResourceTagPicker(props: any) {
+    const [visible, setVisible] = useState(false);
+    if (!props.open) return null;
+    if (!visible) return (
+      <div data-testid='resource-tag-picker' data-resource-type={props.resourceType} data-resource-id={props.resourceId}>
+        <button type='button' disabled={!props.canEdit} onClick={() => setVisible(true)}>
+          tagManagement.action.addTags
+        </button>
       </div>
     );
-  },
-}));
-
-vi.mock('@/components/tag/ResourceTagAssignmentModal', () => ({
-  default: function MockResourceTagAssignmentModal(props: any) {
-    if (!props.open) return null;
     return (
       <div
         data-testid='assignment-modal'
@@ -114,11 +106,11 @@ vi.mock('@/components/tag/ResourceTagAssignmentModal', () => ({
       >
         <button type='button' onClick={() => {
           props.onSaved?.();
-          props.onClose();
+          setVisible(false);
         }} data-testid='assignment-confirm'>
           confirm
         </button>
-        <button type='button' onClick={props.onClose} data-testid='assignment-cancel'>
+        <button type='button' onClick={() => setVisible(false)} data-testid='assignment-cancel'>
           cancel
         </button>
         {props.onManageDefinitions ? (
@@ -138,7 +130,6 @@ vi.mock('@/components/tag/TagDefinitionManagementModal', () => ({
       <div
         data-testid='management-modal'
         data-bucket-id={String(props.bucketId)}
-        data-bucket-name={props.bucketName}
         data-can-manage={String(props.canManage)}
       >
         <button type='button' onClick={props.onClose} data-testid='management-close'>
@@ -220,7 +211,7 @@ function renderAgentInfo(
 }
 
 function editButton() {
-  return screen.getByRole('button', { name: 'tagManagement.action.editTags' }) as HTMLButtonElement;
+  return screen.getByRole('button', { name: 'tagManagement.action.addTags' }) as HTMLButtonElement;
 }
 
 describe('AgentInfo 资源标签集成 (F-054 / PW-AGENT-01)', () => {
@@ -251,15 +242,12 @@ describe('AgentInfo 资源标签集成 (F-054 / PW-AGENT-01)', () => {
     expect(loadAgents).toHaveBeenCalledTimes(2);
   });
 
-  it('UT-FE-AUTO-3D13A0DB24D58E7C 渲染“分配标签”标签区并按契约渲染 ResourceTagChips', () => {
+  it('UT-FE-AUTO-3D13A0DB24D58E7C 渲染“分配标签”标签区并按契约渲染 ResourceTagPicker', () => {
     renderAgentInfo();
     expect(screen.getByText('tagManagement.title.assignTags')).toBeTruthy();
-    const chips = screen.getByTestId('resource-tag-chips');
+    const chips = screen.getByTestId('resource-tag-picker');
     expect(chips.getAttribute('data-resource-type')).toBe('agent');
     expect(chips.getAttribute('data-resource-id')).toBe('123');
-    expect(chips.getAttribute('data-max')).toBe('4');
-    expect(chips.getAttribute('data-single-line')).toBe('true');
-    expect(within(chips).getByText('—')).toBeTruthy();
   });
 
   it('agentId 有效且非只读时编辑入口可用', () => {
@@ -267,11 +255,10 @@ describe('AgentInfo 资源标签集成 (F-054 / PW-AGENT-01)', () => {
     expect(editButton().disabled).toBe(false);
   });
 
-  it('agentId=null 时编辑入口禁用且不渲染 chips，展示空态', () => {
+  it('agentId=null 时不渲染标签选择器，展示空态', () => {
     hoisted.storeState = { ...hoisted.storeState, agentId: null };
     renderAgentInfo();
-    expect(editButton().disabled).toBe(true);
-    expect(screen.queryByTestId('resource-tag-chips')).toBeNull();
+    expect(screen.queryByTestId('resource-tag-picker')).toBeNull();
     expect(screen.getByText('—')).toBeTruthy();
   });
 
@@ -281,7 +268,7 @@ describe('AgentInfo 资源标签集成 (F-054 / PW-AGENT-01)', () => {
     expect(editButton().disabled).toBe(true);
   });
 
-  it('点击“编辑标签”按契约打开分配弹窗', async () => {
+  it('点击“添加标签”按契约打开分配弹窗', async () => {
     const user = userEvent.setup();
     renderAgentInfo();
     await user.click(editButton());
@@ -293,22 +280,6 @@ describe('AgentInfo 资源标签集成 (F-054 / PW-AGENT-01)', () => {
     expect(screen.getByTestId('assignment-manage')).toBeTruthy();
   });
 
-  it('新增/移除后关闭弹窗递增 tagPreviewRefreshKey 并刷新预览', async () => {
-    const user = userEvent.setup();
-    renderAgentInfo();
-    expect(screen.getByTestId('resource-tag-chips').getAttribute('data-refresh-key')).toBe('0');
-
-    await user.click(editButton());
-    await user.click(screen.getByTestId('assignment-confirm'));
-
-    expect(screen.queryByTestId('assignment-modal')).toBeNull();
-    expect(screen.getByTestId('resource-tag-chips').getAttribute('data-refresh-key')).toBe('1');
-
-    await user.click(editButton());
-    await user.click(screen.getByTestId('assignment-confirm'));
-    expect(screen.getByTestId('resource-tag-chips').getAttribute('data-refresh-key')).toBe('2');
-  });
-
   it('通过 onManageDefinitions 打开定义管理弹窗并在关闭时刷新定义', async () => {
     const user = userEvent.setup();
     renderAgentInfo();
@@ -317,7 +288,6 @@ describe('AgentInfo 资源标签集成 (F-054 / PW-AGENT-01)', () => {
 
     const mgmt = screen.getByTestId('management-modal');
     expect(mgmt.getAttribute('data-bucket-id')).toBe('10');
-    expect(mgmt.getAttribute('data-bucket-name')).toBe('资源标签');
     expect(mgmt.getAttribute('data-can-manage')).toBe('true');
 
     await user.click(screen.getByTestId('management-close'));
@@ -341,7 +311,7 @@ describe('AgentInfo 资源标签集成 (F-054 / PW-AGENT-01)', () => {
     const user = userEvent.setup();
     renderAgentInfo();
 
-    expect(within(screen.getByTestId('resource-tag-chips')).getByText('—')).toBeTruthy();
+    expect(screen.getByTestId('resource-tag-picker')).toBeTruthy();
 
     await user.click(editButton());
     expect(screen.getByTestId('assignment-modal').getAttribute('data-definitions-count')).toBe('0');
@@ -349,7 +319,6 @@ describe('AgentInfo 资源标签集成 (F-054 / PW-AGENT-01)', () => {
     await user.click(screen.getByTestId('assignment-manage'));
     const mgmt = screen.getByTestId('management-modal');
     expect(mgmt.getAttribute('data-bucket-id')).toBe('0');
-    expect(mgmt.getAttribute('data-bucket-name')).toBe('');
     expect(hoisted.refreshTagDefinitions).not.toHaveBeenCalled();
   });
 });

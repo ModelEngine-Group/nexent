@@ -37,7 +37,7 @@ import {
   getAgentUploadedIconRevision,
 } from "@/lib/chat/agentIconUtils";
 import { useAgentReadOnly } from "@/hooks/agent/useAgentReadOnly";
-import ResourceTagAssignmentModal from "@/components/tag/ResourceTagAssignmentModal";
+import ResourceTagPicker from "@/components/tag/ResourceTagPicker";
 import TagDefinitionManagementModal from "@/components/tag/TagDefinitionManagementModal";
 import { useTagDefinitions, useTagLibraries } from "@/hooks/useTagManagement";
 import HighFidelityTextArea from "./HighFidelityTextArea";
@@ -386,8 +386,7 @@ export default function AgentInfo({ highFidelity = false }: AgentInfoProps) {
       className="mb-0 mt-3"
     >
       {agentId !== null ? (
-        <ResourceTagAssignmentModal
-          inline
+        <ResourceTagPicker
           open
           resourceType="agent"
           resourceId={String(agentId ?? "")}
@@ -505,7 +504,7 @@ export default function AgentInfo({ highFidelity = false }: AgentInfoProps) {
           void refreshTagDefinitions();
         }}
         bucketId={defaultTagLibrary?.bucket_id ?? 0}
-        bucketName={defaultTagLibrary?.bucket_name ?? ""}
+        capacity={defaultTagLibrary?.definition_capacity}
         canManage={!isReadOnly}
       />
     </div>
