@@ -360,29 +360,6 @@ def list_skill_repository_skill_refs(
     ]
 
 
-def list_skill_repository_tag_stats(publisher_tenant_id: Optional[str] = None) -> List[Dict[str, Any]]:
-    """Return shared repository tags and their listing counts for one tenant."""
-    with get_db_session() as session:
-        rows = (
-            session.query(
-                func.unnest(SkillRepository.tags).label("tag"),
-                func.count(SkillRepository.skill_repository_id).label("count"),
-            )
-            .filter(
-                SkillRepository.delete_flag != "Y",
-                or_(
-                    publisher_tenant_id is None,
-                    SkillRepository.publisher_tenant_id == publisher_tenant_id,
-                ),
-                SkillRepository.status == "shared",
-            )
-            .group_by("tag")
-            .order_by("tag")
-            .all()
-        )
-    return [{"tag": str(row.tag), "count": int(row.count)} for row in rows if row.tag]
-
-
 def update_skill_repository_by_id(
     *,
     repository_id: int,

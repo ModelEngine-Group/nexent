@@ -145,45 +145,16 @@ def test_list_skill_repository_listings_api_passes_tag_predicates(
     ]
 
 
-def test_list_skill_repository_tag_stats_api(mocker, mock_auth_header):
-    mocker.patch(
-        "management.api.skill.repository.get_current_user_id",
-        return_value=("user-1", "tenant-1"),
-    )
-    mocker.patch("management.api.skill.repository.ensure_skill_repository_access")
-    mock_stats = mocker.patch(
-        "management.api.skill.repository.list_skill_repository_tag_stats_impl",
-        return_value=[{"tag": "operations", "count": 2}],
-    )
+def test_repository_routes_expose_list_and_mine_without_tag_statistics():
+    routes = {route.path for route in skill_repository_router.routes if "GET" in route.methods}
+    assert "/repository/skill" in routes
+    assert "/repository/skill/mine" in routes
+    assert "/repository/skill/tags" not in routes
 
-    response = client.get("/repository/skill/tags", headers=mock_auth_header)
-
-    assert response.status_code == 200
-    assert response.json() == {"items": [{"tag": "operations", "count": 2}]}
-    mock_stats.assert_called_once_with("tenant-1")
-
-
-@pytest.mark.asyncio
-async def test_list_skill_repository_tag_stats_api_converts_unexpected_errors_to_http_500(
-    mocker, mock_auth_header
-):
-    mocker.patch(
-        "management.api.skill.repository.get_current_user_id",
-        return_value=("user-1", "tenant-1"),
-    )
-    mocker.patch("management.api.skill.repository.ensure_skill_repository_access")
-    mocker.patch(
-        "management.api.skill.repository.list_skill_repository_tag_stats_impl",
-        side_effect=RuntimeError("database unavailable"),
-    )
-
-    with pytest.raises(app_module.HTTPException) as error:
-        await app_module.list_skill_repository_tag_stats_api(
-            mock_auth_header["Authorization"]
-        )
-
-    assert error.value.status_code == 500
-    assert error.value.detail == "Failed to list skill repository tag statistics"
+    # The detail route may reject the retired path as a non-integer ID.
+    response = client.get("/repository/skill/tags")
+    assert response.status_code in (404, 422)
+    assert "items" not in response.json()
 
 
 def test_list_my_editable_skills_api_passes_filters(mocker, mock_auth_header):

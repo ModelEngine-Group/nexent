@@ -487,3 +487,12 @@ def test_presigned_file_proxy_only_allows_anonymous_get(prefix):
     assert is_public_request("GET", path)
     assert not is_public_request("POST", path)
     assert not is_public_request("GET", prefix + "/nb/v1/file/download")
+
+
+@pytest.mark.parametrize("resource", ["agent", "skill"])
+def test_repository_exposes_list_and_detail_without_tag_statistics(resource):
+    registry = default_registry()
+    path = f"/api/repository/{resource}"
+    assert registry.match("GET", path).target == "management"
+    assert registry.match("GET", f"{path}/7").target == "management"
+    assert not any(route.method == "GET" and route.path == f"{path}/tags" for route in registry.routes)

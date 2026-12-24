@@ -25,8 +25,8 @@ case:
     action: 先关闭临时 Management 并请求 Repository，再启动它。接着关闭临时 Gateway，请求 Market 与 Repository，再启动 Gateway 并重试。
     expected: Management 断开时 Repository 返回 502 和 Upstream unavailable。Gateway 断开时两类请求都返回 502。恢复后 Repository 返回原有 200 及正文，未注册 Market 再次返回 404。
   - order: 3
-    action: 使用同一隔离管理员账号，分别直连已部署 Gateway 并经 Web 请求 Repository 列表、标签及合法和非法过滤，再比较旧 Market 接口。
-    expected: 列表、标签及合法过滤返回 200，缺少 definition_id/value_ids 的谓词返回 400。每次 Web 响应与 Gateway 的状态、JSON 正文一致，响应中没有会话凭据。
+    action: 使用同一隔离管理员账号，分别直连已部署 Gateway 并经 Web 请求 Repository 列表及合法和非法结构化标签过滤，再比较旧 Market 接口。
+    expected: 列表及合法过滤返回 200，缺少 definition_id/value_ids 的谓词返回 400。每次 Web 响应与 Gateway 的状态、JSON 正文一致，响应中没有会话凭据。
   - order: 4
     action: 释放本用例的监听端口和容器并核对清理结果。
     expected: 独占 HTTP 服务已退出、容器已移除，共享部署继续提供服务。

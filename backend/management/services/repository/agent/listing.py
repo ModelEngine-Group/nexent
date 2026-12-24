@@ -324,25 +324,6 @@ def list_agent_repository_listings_impl(
     }
 
 
-def list_agent_repository_tag_stats_impl(tenant_id: str) -> List[Dict[str, Any]]:
-    """Return shared repository tags and their listing counts for one tenant."""
-    counts: Dict[str, int] = {}
-    for record in list_agent_repository_summaries(
-        publisher_tenant_id=(
-            None if ENABLE_CROSS_TENANT_RESOURCE_REPOSITORY else tenant_id
-        ),
-        status=STATUS_SHARED,
-    ):
-        for raw_tag in record.get("tags") or []:
-            tag = str(raw_tag).strip()
-            if tag:
-                counts[tag] = counts.get(tag, 0) + 1
-    return [
-        {"tag": tag, "count": count}
-        for tag, count in sorted(counts.items(), key=lambda item: item[0].lower())
-    ]
-
-
 def _to_repository_info_item(record: Dict[str, Any]) -> Dict[str, Any]:
     """Map a repository DB row to a my-agents repository_info entry."""
     return {

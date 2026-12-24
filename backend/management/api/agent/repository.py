@@ -40,7 +40,6 @@ from management.services.repository.agent.listing import (
     get_agent_repository_listing_detail_impl,
     import_agent_from_repository_impl,
     list_agent_repository_listings_impl,
-    list_agent_repository_tag_stats_impl,
     list_my_editable_agents_impl,
     list_official_agent_management_impl,
     update_agent_repository_status_impl,
@@ -223,20 +222,6 @@ async def list_agent_repository_listings_api(
     except ValueError as e:
         logger.warning(f"Invalid agent repository listings request parameters: {str(e)}")
         raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=str(e))
-
-
-@agent_repository_router.get("/tags")
-async def list_agent_repository_tag_stats_api(authorization: str = Header(None)):
-    """List shared repository tag values with counts for the caller tenant."""
-    try:
-        _, tenant_id = get_current_user_id(authorization)
-        return JSONResponse(
-            status_code=HTTPStatus.OK,
-            content={"items": list_agent_repository_tag_stats_impl(tenant_id)},
-        )
-    except UnauthorizedError as e:
-        logger.warning(f"Unauthorized agent repository tag-stat access: {str(e)}")
-        raise HTTPException(status_code=HTTPStatus.UNAUTHORIZED, detail=str(e))
 
 
 @agent_repository_router.get("/mine")

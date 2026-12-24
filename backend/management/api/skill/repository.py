@@ -18,7 +18,6 @@ from management.services.skill.repository import (
     install_skill_from_repository_impl,
     list_my_editable_skills_impl,
     list_skill_repository_listings_impl,
-    list_skill_repository_tag_stats_impl,
     update_skill_repository_status_impl,
 )
 from permission.authentication.session import get_current_user_id, get_current_user_info
@@ -94,33 +93,6 @@ async def list_skill_repository_listings_api(
     except ValueError as e:
         logger.warning(f"Invalid skill repository listings request parameters: {str(e)}")
         raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=str(e))
-
-
-@skill_repository_router.get("/tags")
-async def list_skill_repository_tag_stats_api(authorization: str = Header(None)):
-    """List shared repository tag values with counts for the caller tenant."""
-    try:
-        user_id, tenant_id = get_current_user_id(authorization)
-        ensure_skill_repository_access(user_id)
-        return JSONResponse(
-            status_code=HTTPStatus.OK,
-            content={"items": list_skill_repository_tag_stats_impl(tenant_id)},
-        )
-    except UnauthorizedError as e:
-        logger.warning(f"Unauthorized skill repository tag-stat access: {str(e)}")
-        raise HTTPException(status_code=HTTPStatus.UNAUTHORIZED, detail=str(e))
-    except ForbiddenError as e:
-        logger.warning(f"Forbidden skill repository tag-stat access: {str(e)}")
-        raise HTTPException(status_code=HTTPStatus.FORBIDDEN, detail=str(e))
-    except Exception as e:
-        logger.error(
-            "Failed to list skill repository tag statistics: %s",
-            e,
-        )
-        raise HTTPException(
-            status_code=HTTPStatus.INTERNAL_SERVER_ERROR,
-            detail="Failed to list skill repository tag statistics",
-        ) from e
 
 
 @skill_repository_router.get("/mine")

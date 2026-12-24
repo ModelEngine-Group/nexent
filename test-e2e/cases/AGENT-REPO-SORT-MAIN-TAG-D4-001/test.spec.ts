@@ -60,7 +60,6 @@ const TAG_VALUE_ID = 311;
 const TAG_BUCKET_ID = 7;
 /** The historical defect: a tag array persisted as a Python-style string. */
 const STRINGIFIED_TAG_PAYLOAD = "['d4_value', 'd4_extra']";
-/** Accessible name of the tag filter's value selector for the fixture tag. */
 
 /** POST endpoints that only read data; every other non-GET is a write. */
 const READ_ONLY_POST_ENDPOINTS = new Set(["/agent/search_info", "/groups/list"]);
@@ -276,7 +275,6 @@ async function mockNexent(page) {
           ],
         },
       ]);
-    if (endpoint === "/repository/agent/tags") return json(route, { items: [] });
     if (endpoint === "/repository/agent") {
       const items = defaultOrderedListings();
       const current = Number(url.searchParams.get("page") ?? 1);

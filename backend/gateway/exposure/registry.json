@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "revision": "generated-789-rows",
+  "revision": "generated-786-rows",
   "routes": [
     {
       "method": "GET",
@@ -5550,17 +5550,6 @@
       ]
     },
     {
-      "method": "GET",
-      "path": "/api/repository/agent/tags",
-      "transport": "http",
-      "target": "management",
-      "source": "backend/management/api/agent/repository.py",
-      "route_id": "route-1e8e1a0358765337",
-      "credential_kinds": [
-        "session"
-      ]
-    },
-    {
       "method": "POST",
       "path": "/api/repository/agent/{agent_id}/versions/{version_no}",
       "transport": "http",
@@ -5666,17 +5655,6 @@
       "target": "management",
       "source": "backend/management/api/skill/repository.py",
       "route_id": "route-5acb7ca014aa404c",
-      "credential_kinds": [
-        "session"
-      ]
-    },
-    {
-      "method": "GET",
-      "path": "/api/repository/skill/tags",
-      "transport": "http",
-      "target": "management",
-      "source": "backend/management/api/skill/repository.py",
-      "route_id": "route-edafbdcd0cd3c78e",
       "credential_kinds": [
         "session"
       ]

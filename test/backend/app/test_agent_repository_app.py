@@ -435,22 +435,16 @@ def test_list_agent_repository_listings_api_returns_main_agent_flag(
     assert response.json()["items"][0]["is_main_agent"] is False
 
 
-def test_list_agent_repository_tag_stats_api(mocker, mock_auth_header):
-    """Test tag-stat endpoint returns the service result for the caller tenant."""
-    mocker.patch(
-        "management.api.agent.repository.get_current_user_id",
-        return_value=("test_user_id", "test_tenant_id"),
-    )
-    mock_stats = mocker.patch(
-        "management.api.agent.repository.list_agent_repository_tag_stats_impl",
-        return_value=[{"tag": "operations", "count": 2}],
-    )
+def test_repository_routes_expose_list_and_mine_without_tag_statistics():
+    routes = {route.path for route in agent_repository_router.routes if "GET" in route.methods}
+    assert "/repository/agent" in routes
+    assert "/repository/agent/mine" in routes
+    assert "/repository/agent/tags" not in routes
 
-    response = client.get("/repository/agent/tags", headers=mock_auth_header)
-
-    assert response.status_code == 200
-    assert response.json() == {"items": [{"tag": "operations", "count": 2}]}
-    mock_stats.assert_called_once_with("test_tenant_id")
+    # The detail route may reject the retired path as a non-integer ID.
+    response = client.get("/repository/agent/tags")
+    assert response.status_code in (404, 422)
+    assert "items" not in response.json()
 
 
 def test_create_agent_repository_listing_api_success(mocker, mock_auth_header):
