@@ -1,3 +1,5 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 """D2 Remote MCP contracts using an optional controlled local MCP endpoint."""
 
 from __future__ import annotations
