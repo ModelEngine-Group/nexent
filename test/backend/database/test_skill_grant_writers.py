@@ -235,7 +235,8 @@ class TestDeleteSkill:
         assert repository.delete_skill("skill", TENANT, updated_by) is True
 
         erase.assert_called_once_with(
-            session.session, tenant_id=TENANT, resource_type=ResourceType.SKILL, resource_id="7"
+            session.session, tenant_id=TENANT, resource_type=ResourceType.SKILL, resource_id="7",
+            actor_id=updated_by,
         )
         assert row.updated_by == updated_by
 

@@ -97,6 +97,16 @@ def assert_permissions(index_name, expected):
 
 
 def test_knowledge_grant_lifecycle(knowledge_database):
+    with get_db_session() as session:
+        session.execute(insert(KnowledgeRecord), {
+            "index_name": "legacy", "knowledge_name": "Legacy", "created_by": "owner",
+            "tenant_id": "a", "ingroup_permission": "READ_ONLY", "group_ids": "", "delete_flag": "N",
+        })
+    assert_permissions("legacy", {"owner": "CREATOR", "admin": "EDIT", "member": None})
+    assert permission.list_knowledge_grants("legacy", "admin", "a")["items"] == []
+    assert repository.update_knowledge_record({"index_name": "legacy", "grant": grant(), "updated_by": "owner"})
+    assert_permissions("legacy", {"owner": "CREATOR", "admin": None})
+
     row = repository.create_knowledge_record({
         "knowledge_name": "Handbook", "user_id": "owner", "tenant_id": "a", "grant": grant((1, "edit"), (3, "view")),
     })
@@ -135,6 +145,8 @@ def test_knowledge_grant_lifecycle(knowledge_database):
         assert client.get("/api/grant/list", params={**params, "page": 1}).status_code == 422
         app.dependency_overrides[grant_api.authenticate] = lambda: CurrentUser("unrelated", "a", "USER")
         assert client.get("/api/grant/list", params=params).status_code == 403
+        assert client.get("/api/grant/list_by_group", params={"group_id": 1}).status_code == 403
+        app.dependency_overrides[grant_api.authenticate] = lambda: CurrentUser("admin", "a", "ADMIN")
         result = client.get("/api/grant/list_by_group", params={"group_id": 1})
         assert result.status_code == 200
         assert result.json()["data"] == [

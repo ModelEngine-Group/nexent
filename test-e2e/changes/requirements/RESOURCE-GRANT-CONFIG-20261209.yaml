@@ -26,7 +26,8 @@ change:
     - Ordinary knowledge authorization intersects functional permissions and resource grants, including private, cross-tenant and special-source boundaries.
     - Knowledge base deletion accepts only an edit or creator permission and reports a missing knowledge base or a rejected caller as 404 and 403.
     - Group removal invokes tenant-scoped cleanup only after the group row changes.
-    - Group deletion keeps the tenant check, and group resource lookup returns only the caller tenant's active resources while rejecting cross-tenant, unknown and invalid group requests.
+    - Group deletion keeps the tenant check. Only tenant and platform administrators can list a group's active resources in an authorized tenant. Unknown and invalid groups are rejected.
+    - Full-scope management of legacy shared knowledge without grant history does not restore access after explicit privatization, revocation or group deletion.
     - The grant dialog applies confirmed selections and keeps viewer settings unchanged, and the summary field and group resource tab follow configuration options and offer a retry after load failures.
     - The group resource tab searches direct grants by name and counts matches per type. All previews five grants per independently collapsible type. View all opens that type with 10, 20 or 50 rows per page. Changing groups resets the search and type.
     - AIDP knowledge base access follows stored grants and a declared full-scope permission point, keeps its error codes, and applies the same rules to the list, batch read, retrieval whitelist, and grant list.

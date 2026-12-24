@@ -75,7 +75,10 @@ def test_tenant_model_cleanup_uses_one_scoped_update(monkeypatch):
     assert model_records.deactivate_tenant_models("actor", "tenant") == 2
     session.scalars.assert_called_once()
     assert revoke.call_args_list == [
-        call(session, tenant_id="tenant", resource_type=model_records.ResourceType.MODEL, resource_id=str(model_id))
+        call(
+            session, tenant_id="tenant", resource_type=model_records.ResourceType.MODEL,
+            resource_id=str(model_id), actor_id="actor",
+        )
         for model_id in (10, 20)
     ]
     statement = session.scalars.call_args.args[0].compile(dialect=postgresql.dialect())

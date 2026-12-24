@@ -13,11 +13,11 @@ case:
   automation: automated
   objective: Prove that actual knowledge repository writes are visible through the Management and Runtime authorization boundaries.
   preconditions: [Dedicated PostgreSQL test database with permission to manage the case-owned schema.]
-  test_data: {profile: mock, actors: [creator, group member, unrelated tenant member]}
+  test_data: {profile: mock, actors: [creator, group member, unrelated tenant member, tenant administrator]}
   steps:
   - order: 1
-    action: Create a knowledge record with group grants and read it through Management and Runtime, including the tenant tree, paginated grant reads, and direct group grant lookup.
-    expected: Creator and authorized member can read, grant totals describe the whole resource, nested groups include their full name path, and group lookup returns resource names only within the allowed tenant.
+    action: Check a legacy shared knowledge base without grant history before and after making it private. Create a second knowledge record with group grants and read it through Management and Runtime, including the tenant tree, paginated grant reads, and direct group grant lookup.
+    expected: The administrator can manage the legacy shared record until it becomes private. The second record is readable by the creator and authorized member, grant totals describe the whole resource, and nested groups include their full name path. Group lookup rejects ordinary members and returns resource names only in the administrator's allowed tenant.
   - order: 2
     action: Reject a replacement using a foreign group, clear grants, then save a new grant and delete its group and resource.
     expected: The rejected transaction preserves metadata and grants, clearing makes the knowledge base personal, and single-group, subtree, and resource deletion remove their scoped grant records.

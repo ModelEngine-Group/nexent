@@ -10,7 +10,11 @@ from sqlalchemy.orm import Session
 from contracts.errors.exceptions import ValidationError
 from infrastructure.rdb.account_record import TenantGroupInfo, TenantGroupUser
 from infrastructure.rdb.base import SCHEMA
+from infrastructure.rdb.knowledge_search_records import (
+    KnowledgeRecord, attach_knowledge_grants, is_personal_knowledge, knowledge_is_private,
+)
 from infrastructure.rdb.resource_grants import ResourceGrant
+from permission.authorization import dac
 from permission.authorization import grant_storage as storage
 from permission.authorization.grants import GrantAction, GrantRecord, GrantScope, ResourceType
 
@@ -96,6 +100,39 @@ def test_revocations_keep_history_and_the_original_revoking_actor(session):
         ("owner", "group-admin"), ("owner", "editor"), ("editor", "admin")
     ]
     assert all(row.delete_flag == "Y" and row.update_time is not None for row in history)
+
+
+def test_legacy_knowledge_management_does_not_restore_revoked_access(session, monkeypatch):
+    KnowledgeRecord.__table__.create(session.connection())
+    rows = [
+        {"knowledge_id": key, "index_name": name, "tenant_id": "tenant", "created_by": "owner",
+         "ingroup_permission": permission, "group_ids": groups, "delete_flag": "N"}
+        for key, (name, permission, groups) in enumerate([
+            ("legacy", "READ_ONLY", ""), ("orphan", "EDIT", "4"), ("private", "PRIVATE", None),
+            ("unassigned", "READ_ONLY", None),
+            ("revoked", "EDIT", "1"), ("removed", "READ_ONLY", "1"),
+        ], 1)
+    ]
+    session.execute(insert(KnowledgeRecord), rows)
+    replace(session, [(1, "edit")], resource_id="revoked")
+    replace(session, [], resource_id="revoked")
+    replace(session, [(1, "view")], resource_id="removed")
+    storage.delete_by_group(session, tenant_id="tenant", group_id=1)
+    replace(session, [(3, "view")], resource_id="legacy", tenant_id="other")
+    attach_knowledge_grants(rows, session=session)
+    monkeypatch.setattr(dac, "get_role_permissions", lambda *args, **kwargs: {"kb:view", "kb:edit"})
+    for role in ("ADMIN", "SU", "ASSET_OWNER", "DEV", "USER"):
+        access = dac.resolve_knowledge_permissions(
+            rows, "other", "tenant", {"tenant_id": "tenant", "user_roles": [role]}, [1], speed_mode=False,
+        )
+        shared = "EDIT" if role in {"ADMIN", "SU", "ASSET_OWNER"} else None
+        assert access == {
+            "legacy": shared, "orphan": shared, "unassigned": shared,
+            "private": None, "revoked": None, "removed": None,
+        }
+    personal = {"private", "revoked", "removed"}
+    assert {row["index_name"] for row in rows if is_personal_knowledge(row)} == personal
+    assert set(session.scalars(select(KnowledgeRecord.index_name).where(knowledge_is_private()))) == personal
 
 
 def test_rejects_duplicate_group_and_invalid_scope(session):

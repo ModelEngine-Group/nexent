@@ -235,7 +235,7 @@ def resolve_knowledge_permissions(
                 effective_tenant
                 and record.get("tenant_id") == effective_tenant
                 and "kb:view" in functional_permissions
-                and (is_owner or grants)
+                and (is_owner or grants or record.get("legacy_shared_knowledge"))
             ):
                 action = resolve_access(
                     user_id=user_id, created_by=record.get("created_by"),

@@ -22,7 +22,7 @@ from contracts.knowledge.scope import KnowledgeBaseGrantRequest
 from contracts.access.roles import has_any_role, normalize_roles
 from infrastructure.rdb.client import get_db_session
 from infrastructure.rdb.account_record import UserTenant
-from infrastructure.rdb.knowledge_search_records import KnowledgeRecord, knowledge_has_grants
+from infrastructure.rdb.knowledge_search_records import KnowledgeRecord, knowledge_is_private
 from infrastructure.rdb.orm import as_dict
 from infrastructure.rdb.serialization import convert_list_to_string, convert_string_to_list
 from permission.authorization import grant_storage
@@ -570,7 +570,7 @@ def get_private_knowledge_info_by_tenant_id(tenant_id: str) -> List[Dict[str, An
                 KnowledgeRecord.tenant_id == tenant_id,
                 KnowledgeRecord.tenant_id != ASSET_OWNER_TENANT_ID,
                 KnowledgeRecord.knowledge_sources.is_distinct_from("datamate"),
-                ~knowledge_has_grants(),
+                knowledge_is_private(),
                 KnowledgeRecord.delete_flag != "Y",
             )
             .all()
@@ -588,7 +588,7 @@ def get_private_knowledge_info_by_creator(tenant_id: str, created_by: str) -> Li
                 KnowledgeRecord.created_by == created_by,
                 KnowledgeRecord.tenant_id != ASSET_OWNER_TENANT_ID,
                 KnowledgeRecord.knowledge_sources.is_distinct_from("datamate"),
-                ~knowledge_has_grants(),
+                knowledge_is_private(),
                 KnowledgeRecord.delete_flag != "Y",
             )
             .all()

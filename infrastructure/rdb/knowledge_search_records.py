@@ -14,6 +14,7 @@ from sqlalchemy import (
     Integer,
     Sequence,
     String,
+    func,
     select,
 )
 
@@ -103,9 +104,31 @@ def attach_knowledge_grants(records: list[dict], *, session=None) -> list[dict]:
                     db, tenant_id=tenant_id, resource_type=ResourceType.KB,
                     resource_ids=[row["index_name"] for row in rows],
                 )
+                candidates = [
+                    row["index_name"] for row in rows
+                    if row["index_name"] not in grants and row.get("ingroup_permission") != "PRIVATE"
+                ]
+                legacy = set(db.scalars(select(KnowledgeRecord.index_name).where(
+                    KnowledgeRecord.tenant_id == tenant_id,
+                    KnowledgeRecord.index_name.in_(candidates),
+                    KnowledgeRecord.delete_flag == "N",
+                    _legacy_shared_knowledge(),
+                ))) if candidates else set()
                 for row in rows:
                     row["knowledge_grants"] = grants.get(row["index_name"], [])
+                    row["legacy_shared_knowledge"] = row["index_name"] in legacy
     return records
+
+
+def _legacy_shared_knowledge():
+    """Legacy sharing applies only before the first grant, including revoked grants."""
+    history = select(ResourceGrant.grant_id).where(
+        ResourceGrant.tenant_id == KnowledgeRecord.tenant_id,
+        ResourceGrant.resource_type == ResourceType.KB,
+        ResourceGrant.resource_id == KnowledgeRecord.index_name,
+    ).exists()
+    permission = func.upper(func.trim(func.coalesce(KnowledgeRecord.ingroup_permission, "")))
+    return permission.in_(("", "READ_ONLY", "EDIT")) & ~history
 
 
 def knowledge_has_grants():
@@ -123,15 +146,20 @@ def knowledge_has_grants():
     ).exists()
 
 
+def knowledge_is_private():
+    """Match personal knowledge without treating legacy shared rows as private."""
+    return ~knowledge_has_grants() & ~_legacy_shared_knowledge()
+
+
 def is_personal_knowledge(record: dict | None) -> bool:
-    """Identify ordinary tenant knowledge with no active grant."""
+    """Identify private ordinary tenant knowledge."""
     if not record or not record.get("tenant_id") or record["tenant_id"] == ASSET_OWNER_TENANT_ID:
         return False
     if record.get("knowledge_sources") == "datamate":
         return False
     if "knowledge_grants" not in record:
         attach_knowledge_grants([record])
-    return not record["knowledge_grants"]
+    return not record["knowledge_grants"] and not record.get("legacy_shared_knowledge")
 
 
 def read_local_knowledge_by_ids(knowledge_ids: list[int], tenant_id: str) -> list[dict]:

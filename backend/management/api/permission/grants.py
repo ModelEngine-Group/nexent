@@ -21,6 +21,7 @@ from permission.authorization.models import CurrentUser
 from permission.authorization.grants import ResourceType, get_grant_config
 from permission.authorization.tenant_scope import resolve_tenant_scope
 from permission.authorization.rbac import has_permission
+from permission.authorization.roles import is_tenant_admin
 
 router = APIRouter(prefix="/grant", tags=["resource grants"], dependencies=[Depends(authenticate)])
 
@@ -80,6 +81,8 @@ def list_grants_by_group(
     tenant = resolve_tenant_scope(user, tenant_id)
     if not tenant:
         raise HTTPException(status_code=403, detail="A tenant is required")
+    if not is_tenant_admin(user.effective_roles):
+        raise HTTPException(status_code=403, detail="Tenant administrator access required")
     try:
         return {"message": "ok", "data": list_group_resource_grants(tenant, group_id)}
     except LookupError as exc:

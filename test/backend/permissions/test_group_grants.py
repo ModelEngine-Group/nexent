@@ -111,6 +111,19 @@ def test_list_by_group_returns_the_grants_of_the_callers_tenant(mock_list):
 
 
 @patch("management.api.permission.grants.list_group_resource_grants")
+@pytest.mark.parametrize("role", ["USER", "DEV", "ASSET_OWNER", "R10001"])
+def test_list_by_group_requires_tenant_admin_even_in_own_group(mock_list, role):
+    act_as(CurrentUser("member", "a", role, groups=[1]))
+    try:
+        response = client.get("/api/grant/list_by_group", params={"group_id": 1})
+    finally:
+        act_as(CurrentUser("admin", "a", "ADMIN"))
+
+    assert response.status_code == 403
+    mock_list.assert_not_called()
+
+
+@patch("management.api.permission.grants.list_group_resource_grants")
 def test_list_by_group_lets_su_choose_the_tenant(mock_list):
     mock_list.return_value = []
     act_as(CurrentUser("root", "", "SU"))
