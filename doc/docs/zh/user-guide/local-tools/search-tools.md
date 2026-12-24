@@ -139,6 +139,7 @@ title: 搜索工具
   - `top_k`：返回结果数量（1–100），默认 10
   - `multi_modal`：是否返回多模态 Chunk（图片/表格），默认开启
   - 通道细参：`vector_candidates` / `full_text_candidates`（候选数，默认 10）、`hybrid_top_k` / `graph_top_k`（通道返回上限，0 表示使用默认值 5）、`vector_score_threshold` / `full_text_score_threshold` / `graph_score_threshold`（各通道阈值）、`graph_reranking_enable`（图谱参与重排）
+  - `with_logic_chain`（默认关闭）开启后请求返回检索溯源子图，仅在启用图谱检索时生效。关闭后仍可检索图谱内容。
 - 返回文本、表格、图片等多模态检索块；图片另通过独立通道发送
 - 检索范围按当前对话用户的 AIDP 权限白名单过滤：无论使用默认范围还是 LLM 传入的 `kds_list`，都会与用户有权限访问的知识库取交集，未授权的知识库会被剔除
 - 若过滤后无可访问的知识库，工具会返回明确的无权限提示，而非静默返回空结果

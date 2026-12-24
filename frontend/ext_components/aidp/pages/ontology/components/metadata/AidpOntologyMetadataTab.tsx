@@ -9,11 +9,13 @@ import styles from "./AidpOntologyMetadataTab.module.css";
 
 interface AidpOntologyMetadataTabProps {
   domainId: string;
+  onChanged: () => void;
   autoOpenCreate?: boolean;
 }
 
 const AidpOntologyMetadataTab: React.FC<AidpOntologyMetadataTabProps> = ({
   domainId,
+  onChanged,
   autoOpenCreate = false,
 }) => {
   return (
@@ -21,6 +23,7 @@ const AidpOntologyMetadataTab: React.FC<AidpOntologyMetadataTabProps> = ({
       <div className={styles.body}>
         <AidpOntologyMetadataFields
           domainId={domainId}
+          onChanged={onChanged}
           autoOpenCreate={autoOpenCreate}
         />
       </div>

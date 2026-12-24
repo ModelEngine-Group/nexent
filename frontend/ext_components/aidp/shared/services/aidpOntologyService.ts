@@ -21,6 +21,7 @@ import type {
   AidpOntologyRule,
   AidpOntologyRuleListResponse,
   AidpOntologyRulePayload,
+  AidpOntologyTask,
   AidpOntologyTaskListResponse,
 } from "../types/ontology";
 
@@ -213,6 +214,13 @@ class AidpOntologyService {
     }>(API_ENDPOINTS.aidpMgmt.ontology.unbind(domainId, kdsId), {
       method: "DELETE",
     });
+  }
+
+  getTask(taskId: string, signal: AbortSignal): Promise<AidpOntologyTask> {
+    return jsonRequest<AidpOntologyTask>(
+      API_ENDPOINTS.aidpMgmt.ontology.tasks + "/" + encodeURIComponent(taskId),
+      { signal }
+    );
   }
 
   listTasks(

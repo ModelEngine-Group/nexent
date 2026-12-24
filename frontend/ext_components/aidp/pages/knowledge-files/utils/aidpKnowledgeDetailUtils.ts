@@ -17,53 +17,10 @@ import type { AidpResizableTitleProps } from "@/ext_components/aidp/pages/knowle
 /** Default page size shared by the files and upload-task lists. */
 export const AIDP_DETAIL_PAGE_SIZE = 10;
 
-export const formatDetailDateTime = (value: unknown): string => {
-  let date: Date;
-  if (typeof value === "number" && Number.isFinite(value)) {
-    date = new Date(value < 1e12 ? value * 1000 : value);
-  } else if (typeof value === "string" && value.trim()) {
-    const normalized = value.trim();
-    const numeric = /^\d+(?:\.\d+)?$/.test(normalized)
-      ? Number(normalized)
-      : null;
-    date =
-      numeric === null
-        ? new Date(normalized)
-        : new Date(numeric < 1e12 ? numeric * 1000 : numeric);
-  } else {
-    return AIDP_UNKNOWN_VALUE;
-  }
-  if (Number.isNaN(date.getTime())) return AIDP_UNKNOWN_VALUE;
-  return date.toLocaleString(undefined, {
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    hourCycle: "h23",
-  });
-};
-
-export const formatFailureTaskDateTime = (value: unknown): string => {
-  let date: Date;
-  if (typeof value === "number" && Number.isFinite(value)) {
-    date = new Date(value < 1e12 ? value * 1000 : value);
-  } else if (typeof value === "string" && value.trim()) {
-    const normalized = value.trim();
-    const numeric = /^\d+(?:\.\d+)?$/.test(normalized)
-      ? Number(normalized)
-      : null;
-    date =
-      numeric === null
-        ? new Date(normalized)
-        : new Date(numeric < 1e12 ? numeric * 1000 : numeric);
-  } else {
-    return AIDP_UNKNOWN_VALUE;
-  }
-  if (Number.isNaN(date.getTime())) return AIDP_UNKNOWN_VALUE;
-  const pad = (part: number) => String(part).padStart(2, "0");
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
-};
+export {
+  formatAidpDateTime as formatDetailDateTime,
+  formatAidpDateTime as formatFailureTaskDateTime,
+} from "@/ext_components/aidp/shared/utils/aidpTime";
 
 export const formatFileSize = (bytes?: number | string): string => {
   // AIDP serializes file_size as a numeric string (e.g. "28753") on both the

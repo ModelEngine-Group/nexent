@@ -17,6 +17,7 @@ import {
 } from "antd";
 import { ReloadOutlined, SearchOutlined } from "@ant-design/icons";
 
+import { aidpTextColumn } from "@/ext_components/aidp/shared/components/AidpOverflowText";
 import { useAidpQueryScope } from "@/ext_components/aidp/shared/hooks/useAidpQueryScope";
 import { getAidpErrorMessage } from "@/ext_components/aidp/shared/utils/aidpErrorUtils";
 import AidpPagination from "@/ext_components/aidp/shared/components/AidpPagination";
@@ -189,16 +190,21 @@ const AidpOntologyBindingsTab: React.FC<AidpOntologyBindingsTabProps> = ({
       dataIndex: "kds_name",
       key: "kds_name",
       width: 280,
-      ellipsis: true,
-      render: (value: string | null, record) => value || record.kds_id,
+      ...aidpTextColumn,
+      render: (value: string | null, record) =>
+        aidpTextColumn.render(value || String(record.kds_id)),
     },
     {
       title: t("aidpKnowledge.ontologyBindingColumnDescription"),
       dataIndex: "description",
       key: "description",
-      ellipsis: true,
+      ...aidpTextColumn,
       render: (value: string | null | undefined) =>
-        value || <span className={styles.metadataMore}>—</span>,
+        value ? (
+          aidpTextColumn.render(value)
+        ) : (
+          <span className={styles.metadataMore}>—</span>
+        ),
     },
     {
       title: t("aidpKnowledge.ontologyColumnActions"),

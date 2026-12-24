@@ -3,17 +3,25 @@
 "use client";
 
 import React from "react";
+import { useAidpMetadataFields } from "@/ext_components/aidp/shared/hooks/useAidpMetadataFields";
+import { formatAidpMetadataDate } from "@/ext_components/aidp/shared/utils/aidpMetadataDate";
 import { useTranslation } from "react-i18next";
 import { Button, Descriptions, Drawer, Tag, Tooltip } from "antd";
 import { DeleteOutlined, EditOutlined } from "@ant-design/icons";
 
 import type { AidpOntologyRule } from "@/ext_components/aidp/shared/types/ontology";
 import { formatAidpDateTime } from "@/ext_components/aidp/shared/utils/aidpTime";
-import { ruleOperatorLabel } from "@/ext_components/aidp/shared/utils/aidpOntologyRule";
+import {
+  NO_VALUE_OPERATORS,
+  ruleFieldLabel,
+  ruleOperatorLabel,
+} from "@/ext_components/aidp/shared/utils/aidpOntologyRule";
+import AidpOverflowText from "@/ext_components/aidp/shared/components/AidpOverflowText";
 import drawerStyles from "@/ext_components/aidp/shared/styles/AidpOntologyDrawer.module.css";
 import styles from "./AidpOntologyRuleDetailDrawer.module.css";
 
 interface AidpOntologyRuleDetailDrawerProps {
+  domainId: string;
   open: boolean;
   rule: AidpOntologyRule | null;
   onClose: () => void;
@@ -23,10 +31,19 @@ interface AidpOntologyRuleDetailDrawerProps {
 
 const AidpOntologyRuleDetailDrawer: React.FC<
   AidpOntologyRuleDetailDrawerProps
-> = ({ open, rule, onClose, onEdit, onDelete }) => {
+> = ({ domainId, open, rule, onClose, onEdit, onDelete }) => {
   const { t } = useTranslation();
   const conditions = rule?.condition?.value?.conditions ?? [];
   const action = rule?.action?.value;
+  const metadata = useAidpMetadataFields(
+    open && action?.field_range ? domainId : null,
+    { refetchOnReconnect: false }
+  );
+  const isDateRange = metadata.data?.value.some(
+    (field) =>
+      "metadata_json." + field.field_name === action?.field &&
+      field.field_type === "date"
+  );
   const dynamic = !!action?.field;
   const logicOperator =
     rule?.condition?.value?.logical_operator === "or" ? "or" : "and";
@@ -40,15 +57,19 @@ const AidpOntologyRuleDetailDrawer: React.FC<
             key={`${condition.field}-${index}`}
             className={styles.conditionRow}
           >
-            <span className={styles.conditionField}>{condition.field}</span>
-            <span>{ruleOperatorLabel(condition.operator, t)}</span>
-            <span className={styles.conditionValue}>
-              {condition.value === null ||
-              condition.value === undefined ||
-              condition.value === ""
-                ? "—"
-                : String(condition.value)}
+            <span className={styles.conditionField}>
+              {ruleFieldLabel(condition.field)}
             </span>
+            <span>{ruleOperatorLabel(condition.operator, t)}</span>
+            {!NO_VALUE_OPERATORS.has(condition.operator) && (
+              <span className={styles.conditionValue}>
+                {condition.value === null ||
+                condition.value === undefined ||
+                condition.value === ""
+                  ? "—"
+                  : String(condition.value)}
+              </span>
+            )}
           </div>
         ))}
       </div>
@@ -59,11 +80,15 @@ const AidpOntologyRuleDetailDrawer: React.FC<
     <Drawer
       rootClassName={drawerStyles.drawer}
       open={open}
-      width={560}
+      width={720}
       onClose={onClose}
       destroyOnHidden
       mask={false}
-      title={rule?.name ?? t("aidpKnowledge.ontologyRulesDetailTitle")}
+      title={
+        <AidpOverflowText focusable>
+          {rule?.name ?? t("aidpKnowledge.ontologyRulesDetailTitle")}
+        </AidpOverflowText>
+      }
       extra={
         rule ? (
           <div className={styles.headerActions}>
@@ -91,6 +116,7 @@ const AidpOntologyRuleDetailDrawer: React.FC<
     >
       {rule && (
         <Descriptions
+          className={drawerStyles.details}
           size="small"
           column={1}
           bordered
@@ -144,7 +170,9 @@ const AidpOntologyRuleDetailDrawer: React.FC<
                   {
                     key: "field",
                     label: t("aidpKnowledge.ontologyRulesScaleMetadata"),
-                    children: action?.field || "—",
+                    children: action?.field
+                      ? ruleFieldLabel(action.field)
+                      : "—",
                   },
                   {
                     key: "scale",
@@ -168,7 +196,11 @@ const AidpOntologyRuleDetailDrawer: React.FC<
                         {
                           key: "range",
                           label: t("aidpKnowledge.ontologyRulesLinearRange"),
-                          children: action.field_range.join(" ~ "),
+                          children: isDateRange
+                            ? action.field_range
+                                .map(formatAidpMetadataDate)
+                                .join(" ~ ")
+                            : action.field_range.join(" ~ "),
                         },
                       ]
                     : []),

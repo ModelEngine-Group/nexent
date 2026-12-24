@@ -166,22 +166,6 @@
 .cardExpandButton:hover {
   text-decoration: underline;
 }
-.cardTooltipContent {
-  max-width: 480px;
-  max-height: 260px;
-  overflow: auto;
-  white-space: pre-wrap;
-  word-break: break-word;
-}
-.whiteTooltip :global(.ant-tooltip-inner) {
-  color: #191919;
-  border: 1px solid #dfdfdf;
-  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.12);
-}
-.whiteTooltip :global(.ant-tooltip-arrow)::before {
-  background: #ffffff;
-}
-
 .cardActions {
   display: flex;
   flex: 0 0 auto;

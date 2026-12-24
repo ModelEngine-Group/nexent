@@ -15,7 +15,6 @@ import {
   Input,
   Skeleton,
   Table,
-  Tag,
   Tooltip,
   type TableColumnsType,
 } from "antd";
@@ -27,6 +26,9 @@ import {
   TagsOutlined,
 } from "@ant-design/icons";
 
+import AidpOverflowText, {
+  aidpTextColumn,
+} from "@/ext_components/aidp/shared/components/AidpOverflowText";
 import { useAuthorizationContext } from "@/components/providers/AuthorizationProvider";
 import { useAidpQueryScope } from "@/ext_components/aidp/shared/hooks/useAidpQueryScope";
 import AidpRelationTags from "@/ext_components/aidp/shared/components/AidpRelationTags";
@@ -49,6 +51,7 @@ import entityStyles from "./AidpOntologyEntityTab.module.css";
 
 interface AidpOntologyEntityTabProps {
   domainId: string;
+  onChanged: () => void;
   /** Open the create drawer once when the list quick action navigates here. */
   autoOpenCreate?: boolean;
 }
@@ -58,6 +61,7 @@ const DEFAULT_PAGE_SIZE = 10;
 
 const AidpOntologyEntityTab: React.FC<AidpOntologyEntityTabProps> = ({
   domainId,
+  onChanged,
   autoOpenCreate = false,
 }) => {
   const { t } = useTranslation();
@@ -73,12 +77,11 @@ const AidpOntologyEntityTab: React.FC<AidpOntologyEntityTabProps> = ({
   const [selectedKeys, setSelectedKeys] = useState<React.Key[]>([]);
   const [visibleColumns, setVisibleColumns] = useState({
     api_name: true,
-    kind: true,
-    description: true,
     parent: true,
     synonym: true,
     child: true,
     createTime: true,
+    description: true,
   });
   const [keyword, setKeyword] = useState("");
   const [appliedKeyword, setAppliedKeyword] = useState("");
@@ -141,10 +144,11 @@ const AidpOntologyEntityTab: React.FC<AidpOntologyEntityTabProps> = ({
     : undefined;
 
   const refresh = useCallback(() => {
+    onChanged();
     void queryClient.invalidateQueries({
       queryKey: [...scope.key, "ontology-entities", domainId],
     });
-  }, [domainId, queryClient, scope.key]);
+  }, [domainId, onChanged, queryClient, scope.key]);
 
   const refreshAfterDelete = (removed: number) => {
     if (page > 1 && !hasMore && removed === entities.length) {
@@ -302,7 +306,7 @@ const AidpOntologyEntityTab: React.FC<AidpOntologyEntityTabProps> = ({
           className={entityStyles.nameButton}
           onClick={() => void openDetail(record)}
         >
-          {value || record.api_name}
+          <AidpOverflowText>{value || record.api_name}</AidpOverflowText>
         </button>
       ),
     },
@@ -313,47 +317,7 @@ const AidpOntologyEntityTab: React.FC<AidpOntologyEntityTabProps> = ({
             dataIndex: "api_name",
             key: "api_name",
             width: 160,
-            ellipsis: true,
-            render: (value: string) => (
-              <Tooltip title={value || undefined} placement="topLeft">
-                <span className={styles.ellipsis}>{value || "—"}</span>
-              </Tooltip>
-            ),
-          },
-        ]
-      : []),
-    ...(visibleColumns.kind
-      ? [
-          {
-            title: t("aidpKnowledge.ontologyEntityObjectKind"),
-            key: "kind",
-            width: 100,
-            render: (_value: unknown, record: AidpOntologyEntity) => (
-              <Tag
-                className={entityStyles.kindTag}
-                color={record.kind === "type" ? "blue" : "default"}
-              >
-                {record.kind === "type"
-                  ? t("aidpKnowledge.ontologyEntityKindType")
-                  : t("aidpKnowledge.ontologyEntityKindEntity")}
-              </Tag>
-            ),
-          },
-        ]
-      : []),
-    ...(visibleColumns.description
-      ? [
-          {
-            title: t("aidpKnowledge.ontologyEntityColumnDescription"),
-            dataIndex: "description",
-            key: "description",
-            width: 160,
-            ellipsis: true,
-            render: (value: string) => (
-              <Tooltip title={value || undefined} placement="topLeft">
-                <span className={styles.ellipsis}>{value || "—"}</span>
-              </Tooltip>
-            ),
+            ...aidpTextColumn,
           },
         ]
       : []),
@@ -408,9 +372,19 @@ const AidpOntologyEntityTab: React.FC<AidpOntologyEntityTabProps> = ({
             title: t("aidpKnowledge.ontologyMetadataColumnCreateTime"),
             key: "create_time",
             width: 170,
-            render: (_value: unknown, record: AidpOntologyEntity) => (
-              <span>{formatAidpDateTime(record.create_time)}</span>
-            ),
+            render: (_value: unknown, record: AidpOntologyEntity) =>
+              aidpTextColumn.render(formatAidpDateTime(record.create_time)),
+          },
+        ]
+      : []),
+    ...(visibleColumns.description
+      ? [
+          {
+            title: t("aidpKnowledge.ontologyEntityColumnDescription"),
+            dataIndex: "description",
+            key: "description",
+            width: 160,
+            ...aidpTextColumn,
           },
         ]
       : []),
@@ -464,12 +438,11 @@ const AidpOntologyEntityTab: React.FC<AidpOntologyEntityTabProps> = ({
       {
         display_name: 1.3,
         api_name: 1.5,
-        kind: 1.3,
-        description: 1.8,
         parents: 1,
         synonyms: 1,
         children: 1,
         create_time: 1.7,
+        description: 1.8,
         actions: 1.3,
       },
       canManage ? 32 : 0
@@ -630,38 +603,6 @@ const AidpOntologyEntityTab: React.FC<AidpOntologyEntityTabProps> = ({
                   ),
                 },
                 {
-                  key: "kind",
-                  label: (
-                    <Checkbox
-                      checked={visibleColumns.kind}
-                      onChange={(event) =>
-                        setVisibleColumns((previous) => ({
-                          ...previous,
-                          kind: event.target.checked,
-                        }))
-                      }
-                    >
-                      {t("aidpKnowledge.ontologyEntityObjectKind")}
-                    </Checkbox>
-                  ),
-                },
-                {
-                  key: "description",
-                  label: (
-                    <Checkbox
-                      checked={visibleColumns.description}
-                      onChange={(event) =>
-                        setVisibleColumns((previous) => ({
-                          ...previous,
-                          description: event.target.checked,
-                        }))
-                      }
-                    >
-                      {t("aidpKnowledge.ontologyEntityColumnDescription")}
-                    </Checkbox>
-                  ),
-                },
-                {
                   key: "parent",
                   label: (
                     <Checkbox
@@ -722,6 +663,22 @@ const AidpOntologyEntityTab: React.FC<AidpOntologyEntityTabProps> = ({
                       }
                     >
                       {t("aidpKnowledge.ontologyMetadataColumnCreateTime")}
+                    </Checkbox>
+                  ),
+                },
+                {
+                  key: "description",
+                  label: (
+                    <Checkbox
+                      checked={visibleColumns.description}
+                      onChange={(event) =>
+                        setVisibleColumns((previous) => ({
+                          ...previous,
+                          description: event.target.checked,
+                        }))
+                      }
+                    >
+                      {t("aidpKnowledge.ontologyEntityColumnDescription")}
                     </Checkbox>
                   ),
                 },

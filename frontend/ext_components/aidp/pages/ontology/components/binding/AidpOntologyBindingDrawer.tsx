@@ -16,6 +16,7 @@ import {
   type TableColumnsType,
 } from "antd";
 
+import { aidpTextColumn } from "@/ext_components/aidp/shared/components/AidpOverflowText";
 import { useAidpQueryScope } from "@/ext_components/aidp/shared/hooks/useAidpQueryScope";
 import { getAidpErrorMessage } from "@/ext_components/aidp/shared/utils/aidpErrorUtils";
 import aidpKnowledgeService from "@/ext_components/aidp/shared/services/aidpKnowledgeService";
@@ -128,15 +129,19 @@ const AidpOntologyBindingDrawer: React.FC<AidpOntologyBindingDrawerProps> = ({
       dataIndex: "kds_name",
       key: "kds_name",
       width: 240,
-      ellipsis: true,
+      ...aidpTextColumn,
     },
     {
       title: t("aidpKnowledge.ontologyBindingColumnDescription"),
       dataIndex: "description",
       key: "description",
-      ellipsis: true,
+      ...aidpTextColumn,
       render: (value: string | null | undefined) =>
-        value || <span className={styles.muted}>—</span>,
+        value ? (
+          aidpTextColumn.render(value)
+        ) : (
+          <span className={styles.muted}>—</span>
+        ),
     },
   ];
 

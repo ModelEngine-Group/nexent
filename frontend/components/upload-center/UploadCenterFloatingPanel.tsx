@@ -100,15 +100,7 @@ const UploadCenterFloatingPanel: React.FC<UploadCenterFloatingPanelProps> = ({
   const dragRef = useRef<DragState | null>(null);
   const suppressPillClickRef = useRef(false);
 
-  const summary = useMemo(
-    () =>
-      summarizeUploadFiles(
-        snapshot.files,
-        snapshot.fileOrder,
-        snapshot.batches
-      ),
-    [snapshot]
-  );
+  const summary = useMemo(() => summarizeUploadFiles(snapshot), [snapshot]);
   const failedCount =
     summary.validationFailed + summary.uploadFailed + summary.cancelled;
   const processedCount = summary.total - summary.active;
@@ -297,13 +289,14 @@ const UploadCenterFloatingPanel: React.FC<UploadCenterFloatingPanelProps> = ({
     summary.uploading > 0 &&
     summary.processingFileIds.size === summary.uploading;
   const canCancel = summary.active > summary.processingFileIds.size;
-  const etaText = processing
-    ? t("uploadCenter.processing")
-    : summary.etaMinutes === null
+  const etaText =
+    summary.etaSeconds === null
       ? t("uploadCenter.etaCalculating")
-      : summary.etaMinutes <= 1
+      : summary.etaSeconds < 60
         ? t("uploadCenter.etaLessThanMinute")
-        : t("uploadCenter.etaMinutes", { minutes: summary.etaMinutes });
+        : t("uploadCenter.etaMinutes", {
+            minutes: Math.ceil(summary.etaSeconds / 60),
+          });
   const headline =
     panelState === "active"
       ? t("uploadCenter.importingHeadline", {
@@ -473,7 +466,9 @@ const UploadCenterFloatingPanel: React.FC<UploadCenterFloatingPanelProps> = ({
           </span>
 
           <div className={styles.heading}>
-            <strong className={styles.headline}>{headline}</strong>
+            <strong className={styles.headline} title={headline}>
+              {headline}
+            </strong>
             <div className={styles.headerLinks}>
               {canCancel && (
                 <button

@@ -25,7 +25,7 @@ import {
 } from "@/ext_components/aidp/shared/utils/aidpChunkType";
 import { sanitizeAidpTableHtml } from "@/ext_components/aidp/shared/utils/aidpTableHtml";
 import { formatAidpDateTime } from "@/ext_components/aidp/shared/utils/aidpTime";
-import { formatAidpMetadataValue } from "./utils/aidpMetadataDate";
+import { formatAidpMetadataValue } from "@/ext_components/aidp/shared/utils/aidpMetadataDate";
 import styles from "./AidpSemanticChunks.module.css";
 
 interface AidpChunkDetailDrawerProps {

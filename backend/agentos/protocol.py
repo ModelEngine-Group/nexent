@@ -5,13 +5,11 @@ import base64
 import binascii
 import math
 import re
-from datetime import date
+from datetime import datetime
+from decimal import Decimal, InvalidOperation
 from enum import Enum
 from typing import Annotated, Literal
 
-from agentos.knowledge.protocol import KnowledgeFileReference, KnowledgeOperation
-from agentos.settings import WorkbenchGenerationConfig
-from agentos.runtime_metadata import validate_runtime_metadata
 from pydantic import (
     AwareDatetime,
     BaseModel,
@@ -26,6 +24,11 @@ from pydantic import (
     model_validator,
 )
 from contracts.evolution_skill import ScriptGrant, SkillDraft
+
+from agentos.knowledge.protocol import KnowledgeFileReference, KnowledgeOperation
+from agentos.runtime_metadata import validate_runtime_metadata
+from agentos.settings import WorkbenchGenerationConfig
+
 
 NAMESPACE = "/internal/agentos/"
 AGENTOS_PREPARATION_STOP = "agentos preparation stop"
@@ -486,6 +489,20 @@ _FILTER_OPERATORS = {
 }
 
 
+def _validate_aidp_number(text: str) -> None:
+    """Accept exact integers and decimals that survive JSON float serialization."""
+    if re.fullmatch(r"[+-]?[0-9]+", text):
+        return
+    if not re.fullmatch(r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?", text):
+        raise ValueError("Expected a finite number")
+    number = float(text)
+    try:
+        if not math.isfinite(number) or Decimal(str(number)) != Decimal(text):
+            raise ValueError("Expected a finite number without precision loss")
+    except InvalidOperation as error:
+        raise ValueError("Invalid decimal number") from error
+
+
 class _AidpFileNameCondition(RunSpecModel):
     operator: str = "contains"
     value: _FilterText | list[_FilterText] | None = None
@@ -504,22 +521,24 @@ class _AidpFileNameCondition(RunSpecModel):
         elif not isinstance(self.value, str):
             raise ValueError("Expected a single comparison value")
         elif kind == "number":
-            decimal = r"-?(?:[0-9]+(?:\.[0-9]+)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?"
-            if not re.fullmatch(decimal, self.value) or not math.isfinite(float(self.value)):
-                raise ValueError("Expected a finite number")
-        elif kind == "date" and date.fromisoformat(self.value).isoformat() != self.value:
-            raise ValueError("Expected YYYY-MM-DD")
+            _validate_aidp_number(self.value)
+        elif kind == "date":
+            parsed = datetime.fromisoformat(self.value)
+            if parsed.tzinfo is not None or self.value not in (
+                parsed.date().isoformat(), parsed.isoformat(" ", timespec="seconds")
+            ):
+                raise ValueError("Expected YYYY-MM-DD or YYYY-MM-DD HH:mm:ss")
         return self
 
 
 class _AidpOntologyCondition(_AidpFileNameCondition):
-    field_name: str = Field(min_length=1, max_length=63)
+    field_name: str = Field(min_length=1, max_length=64)
     field_type: Literal["string", "number", "date"]
 
     @field_validator("field_name")
     @classmethod
     def validate_name(cls, name: str) -> str:
-        if name != name.strip() or name in {
+        if len(name.encode("utf-8")) > 64 or name != name.strip() or name in {
             "original_file_name", "uploader", "source", "upload_time", "last_update_time"
         }:
             raise ValueError("Invalid ontology field name")
@@ -563,6 +582,7 @@ class ScopedSharedAidpOptions(RunSpecModel):
     full_text_score_threshold: float | None = Field(default=None, ge=0, le=1)
     graph_score_threshold: float | None = Field(default=None, ge=0, le=1)
     graph_reranking_enable: bool | None = None
+    with_logic_chain: bool | None = None
     query_expansion_enable: bool | None = None
 
     @field_validator("search_method")

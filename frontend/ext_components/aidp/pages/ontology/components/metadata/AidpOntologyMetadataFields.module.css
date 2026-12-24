@@ -19,6 +19,7 @@
 }
 
 .nameLink {
+  max-width: 100%;
   min-width: 0;
   padding: 0;
   overflow: hidden;
