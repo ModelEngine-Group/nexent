@@ -110,6 +110,7 @@ export default function RoleList({
         page={params.page}
         pageSize={params.pageSize}
         total={query.total}
+        keyword={params.keyword}
         filtered={params.keyword !== "" || params.roleType !== "all"}
         onResizeColumn={(key, width) =>
           setColumnWidths((previous) => ({ ...previous, [key]: width }))

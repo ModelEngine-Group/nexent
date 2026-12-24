@@ -1524,4 +1524,120 @@ describe("RoleList", () => {
     fireEvent.click(screen.getByRole("button", { name: "common.retry" }));
     expect(await screen.findByText("审计员")).toBeVisible();
   });
+
+  it("scrolls a 50-row page inside the table body while keeping pagination fixed", async () => {
+    const manyRoles = Array.from({ length: 50 }, (_, index) => ({
+      ...ROLES[1],
+      role_id: `R${200 + index}`,
+      role_name: `审计角色${index + 1}`,
+    }));
+    vi.mocked(roleService.listRoles).mockImplementation(
+      async (_tenant, options) => {
+        const page = options?.page ?? 1;
+        const pageSize = options?.pageSize ?? 10;
+        return {
+          data: manyRoles.slice((page - 1) * pageSize, page * pageSize),
+          total: manyRoles.length,
+        };
+      }
+    );
+    renderRoleList();
+    await screen.findByText("审计角色1");
+
+    fireEvent.mouseDown(
+      within(
+        document.querySelector(".ant-pagination-options") as HTMLElement
+      ).getByRole("combobox")
+    );
+    fireEvent.click(await screen.findByText("50 / page"));
+    await waitFor(
+      () =>
+        expect(
+          vi
+            .mocked(roleService.listRoles)
+            .mock.calls.some(
+              ([, options]) => options?.pageSize === 50 && options?.page === 1
+            )
+        ).toBe(true),
+      { timeout: 5000 }
+    );
+    await waitFor(
+      () =>
+        expect(document.querySelectorAll("tr.ant-table-row")).toHaveLength(50),
+      { timeout: 5000 }
+    );
+
+    // Without scroll.y antd renders no bounded table body, so all 50 rows
+    // grow past the tab pane and the clipped pagination bar is lost.
+    const scrollBody = document.querySelector<HTMLElement>(".ant-table-body");
+    expect(scrollBody).not.toBeNull();
+    expect(scrollBody).toHaveStyle({
+      overflowY: "scroll",
+      maxHeight: "100%",
+    });
+    expect(
+      document.querySelector<HTMLElement>(".ant-table-header")
+    ).not.toBeNull();
+    expect(
+      scrollBody!.contains(document.querySelector(".ant-pagination"))
+    ).toBe(false);
+  });
+
+  it("starts each page at the top of the scrollable table body", async () => {
+    const manyRoles = Array.from({ length: 25 }, (_, index) => ({
+      ...ROLES[1],
+      role_id: `R${300 + index}`,
+      role_name: `审计角色${index + 1}`,
+    }));
+    vi.mocked(roleService.listRoles).mockImplementation(
+      async (_tenant, options) => {
+        const page = options?.page ?? 1;
+        const pageSize = options?.pageSize ?? 10;
+        return {
+          data: manyRoles.slice((page - 1) * pageSize, page * pageSize),
+          total: manyRoles.length,
+        };
+      }
+    );
+    renderRoleList();
+    await screen.findByText("审计角色1");
+
+    fireEvent.mouseDown(
+      within(
+        document.querySelector(".ant-pagination-options") as HTMLElement
+      ).getByRole("combobox")
+    );
+    fireEvent.click(await screen.findByText("20 / page"));
+    await waitFor(
+      () =>
+        expect(document.querySelectorAll("tr.ant-table-row")).toHaveLength(20),
+      { timeout: 5000 }
+    );
+
+    const scrollBody = document.querySelector<HTMLElement>(".ant-table-body");
+    expect(scrollBody).not.toBeNull();
+    scrollBody!.scrollTop = 400;
+    fireEvent.click(
+      document.querySelector<HTMLElement>(".ant-pagination-item-2 a")!
+    );
+    await waitFor(
+      () =>
+        expect(
+          vi
+            .mocked(roleService.listRoles)
+            .mock.calls.some(([, options]) => options?.page === 2)
+        ).toBe(true),
+      { timeout: 5000 }
+    );
+    expect(
+      await screen.findByText("审计角色21", {}, { timeout: 5000 })
+    ).toBeVisible();
+    await waitFor(
+      () =>
+        expect(
+          document.querySelector<HTMLElement>(".ant-table-body")!.scrollTop
+        ).toBe(0),
+      { timeout: 5000 }
+    );
+  });
 });
