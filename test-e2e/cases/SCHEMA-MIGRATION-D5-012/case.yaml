@@ -16,13 +16,13 @@ case:
   test_data: {profile: mock, fixtures: [five legacy resource types, old public MCP, model, deleted and foreign groups]}
   steps:
   - order: 1
-    action: Apply the migration to legacy rows with duplicate, missing, foreign and deleted group references.
+    action: Apply the develop permission migration and the v2.9.2 increment to legacy rows with duplicate, missing, foreign and deleted group references.
     expected: Only valid direct grants and the documented compatibility defaults are created with audit values.
   - order: 2
     action: Reapply the migration, revoke one grant, then reapply again.
     expected: No duplicate grants are created and a revoked grant remains absent.
   - order: 3
-    action: Apply the supplemental model migration with an existing restricted model, a model cleared before the first supplement, a model created after the initial migration and a deleted model. Reapply after clearing the supplemental grant. Simulate duplicate empty-tenant defaults for tenant-owned models alongside a genuine global model, and an older installation with an existing default. Revoke the transferred default and repeat the cleanup.
+    action: Upgrade from develop and from earlier grant rollouts with restricted, revoked, new and deleted models. Include legacy empty-tenant defaults and a genuine global model. Revoke transferred and backfilled grants, then replay the increment with regenerated defaults.
     expected: Only the new active model receives a default. The restricted grant keeps its group and both revocations survive. The cleanup removes empty-tenant defaults for tenant models and preserves the genuine global model. An earlier default transfers to the owning tenant only once.
   expected_results:
   - The resulting grants exactly match the expected migrated records and legacy columns remain available.

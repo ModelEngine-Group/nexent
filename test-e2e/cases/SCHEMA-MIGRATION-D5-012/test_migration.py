@@ -7,39 +7,47 @@ from uuid import uuid4
 import pytest
 from sqlalchemy import create_engine
 
-MIGRATION = (
-    Path(__file__).resolve().parents[3]
-    / "deploy/sql/migrations/v2.9.0_021_permission_evolution.sql"
-)
-MODEL_BACKFILL = MIGRATION.with_name("v2.9.1_023_model_grant_backfill.sql")
-MODEL_CLEANUP = MIGRATION.with_name("v2.9.2_003_model_grant_tenant_cleanup.sql")
+MIGRATIONS = Path(__file__).resolve().parents[3] / "deploy/sql/migrations"
+BASE = MIGRATIONS / "v2.9.1_023_permission_evolution.sql"
+INCREMENT = MIGRATIONS / "v2.9.2_007_resource_grant_migration.sql"
 
 
 @pytest.mark.case_id("SCHEMA-MIGRATION-D5-012")
 @pytest.mark.stage("D5")
-def test_resource_grant_upgrade():
+@pytest.mark.parametrize("rollout", ["develop", "initial", "backfilled", "cleaned"])
+def test_resource_grant_upgrade(rollout):
     dsn = os.getenv("NEXENT_GRANT_TEST_POSTGRES_DSN")
     if not dsn:
         pytest.fail("Set NEXENT_GRANT_TEST_POSTGRES_DSN to a dedicated PostgreSQL test database")
     schema = f"grant_upgrade_{uuid4().hex}"
-    source = MIGRATION.read_text(encoding="utf-8").replace("nexent.", f"{schema}.")
+    base = BASE.read_text(encoding="utf-8").replace("nexent.", f"{schema}.")
+    increment = INCREMENT.read_text(encoding="utf-8").replace("nexent.", f"{schema}.")
     engine = create_engine(dsn, hide_parameters=True)
     try:
         with engine.connect() as connection:
             connection.exec_driver_sql(f"CREATE SCHEMA {schema}")
             connection.exec_driver_sql(f"SET LOCAL search_path TO {schema}")
             _seed_legacy_resources(connection)
-            connection.exec_driver_sql(source)
+            connection.exec_driver_sql(base)
+            _seed_rollout(connection, rollout)
+            connection.exec_driver_sql(increment)
 
-            assert _grant_rows(connection) == [
+            expected = [
                 ("a", "agent", "21", "groups", 1, "edit", "agent-owner"),
                 ("a", "aidp_kb", "aidp", "groups", 1, "view", "aidp-owner"),
                 ("a", "kb", "shared", "groups", 1, "edit", "kb-owner"),
                 ("a", "mcp", "31", "all", None, "edit", "public-owner"),
                 ("a", "mcp", "32", "groups", 2, "view", "mcp-owner"),
                 ("a", "model", "51", "all", None, "use", ""),
-                ("a", "skill", "41", "groups", 2, "edit", "skill-owner"),
+                ("a", "model", "52", "groups", 2, "use", "owner"),
             ]
+            if rollout in ("develop", "initial"):
+                expected.append(("a", "model", "53", "all", None, "use", "model-owner"))
+            expected.extend([
+                ("", "model", "56", "all", None, "use", ""),
+                ("a", "skill", "41", "groups", 2, "edit", "skill-owner"),
+            ])
+            assert _grant_rows(connection) == expected
             audit = connection.exec_driver_sql(
                 "SELECT bool_and(created_by = updated_by AND delete_flag = 'N' "
                 "AND create_time IS NOT NULL AND update_time IS NOT NULL) FROM resource_grant_t"
@@ -57,78 +65,59 @@ def test_resource_grant_upgrade():
                 "SELECT group_ids FROM knowledge_record_t WHERE index_name = 'shared'"
             ).scalar_one() == " 1,001,3,4,99,garbage"
 
-            initial = _grant_rows(connection)
-            connection.exec_driver_sql(source)
-            assert _grant_rows(connection) == initial
-            connection.exec_driver_sql("DELETE FROM resource_grant_t WHERE resource_type = 'kb'")
-            connection.exec_driver_sql(source)
-            assert _grant_rows(connection) == [row for row in initial if row[1] != "kb"]
-
-            # Model creation between the grant-table upgrade and model-grant rollout
-            # did not create grant rows. A later deployment must fill just that gap.
-            model_backfill = MODEL_BACKFILL.read_text(encoding="utf-8").replace("nexent.", f"{schema}.")
+            connection.exec_driver_sql("INSERT INTO schema_migrations (migration_id) VALUES (%s)", (INCREMENT.name,))
+            connection.exec_driver_sql(increment)
+            assert _grant_rows(connection) == expected
             connection.exec_driver_sql(
-                "INSERT INTO schema_migrations (migration_id, executed_at) VALUES (%s, now() - interval '1 day')",
-                (MIGRATION.name,),
+                "DELETE FROM resource_grant_t WHERE resource_type = 'kb' "
+                "OR (resource_type = 'model' AND resource_id IN ('51', '53'))"
             )
+            # A cascade can regenerate empty-tenant defaults through the old migration.
             connection.exec_driver_sql(
-                "INSERT INTO model_record_t VALUES ('a', 55, 'N', 'owner', 'owner', now() - interval '2 days')"
+                "INSERT INTO resource_grant_t (tenant_id, resource_type, resource_id, scope, action) "
+                "VALUES ('', 'model', '51', 'all', 'use'), ('', 'model', '53', 'all', 'use')"
             )
-            connection.exec_driver_sql(
-                "INSERT INTO model_record_t VALUES ('a', 53, 'N', 'model-owner', 'model-owner'), "
-                "('a', 54, 'Y', 'deleted-owner', 'deleted-owner')"
-            )
-            connection.exec_driver_sql(
-                "UPDATE resource_grant_t SET scope = 'groups', group_id = 2 WHERE resource_type = 'model'"
-            )
-            connection.exec_driver_sql(model_backfill)
-            assert [row for row in _grant_rows(connection) if row[1] == "model"] == [
-                ("a", "model", "51", "groups", 2, "use", ""),
-                ("a", "model", "53", "all", None, "use", "model-owner"),
+            connection.exec_driver_sql(increment)
+            assert _grant_rows(connection) == [
+                row for row in expected if row[1] != "kb" and row[2] not in ("51", "53")
             ]
-            connection.exec_driver_sql(
-                "INSERT INTO schema_migrations (migration_id) VALUES (%s)", (MODEL_BACKFILL.name,)
-            )
-            connection.exec_driver_sql("DELETE FROM resource_grant_t WHERE resource_type = 'model' AND resource_id = '53'")
-            connection.exec_driver_sql(model_backfill)
-            assert [row for row in _grant_rows(connection) if row[1] == "model"] == [
-                ("a", "model", "51", "groups", 2, "use", ""),
-            ]
-
-            # Simulate a second migration that uses an empty tenant for every model.
-            connection.exec_driver_sql("INSERT INTO model_record_t VALUES ('', 56, 'N', '', '')")
-            connection.exec_driver_sql(
-                "INSERT INTO resource_grant_t (tenant_id, resource_type, resource_id, scope, action, created_by, updated_by) "
-                "SELECT '', 'model', model_id::text, 'all', 'use', '', '' FROM model_record_t WHERE delete_flag = 'N'"
-            )
-            cleanup = MODEL_CLEANUP.read_text(encoding="utf-8").replace("nexent.", f"{schema}.")
-            # A prior deployment may have had working global defaults before
-            # the first tenant-aware rollout. Its ledger timestamp can be refreshed.
-            connection.exec_driver_sql(
-                "INSERT INTO schema_migrations (migration_id) VALUES ('v2.9.1_023_permission_evolution.sql')"
-            )
-            connection.exec_driver_sql("INSERT INTO model_record_t VALUES ('a', 57, 'N', '', '', now() - interval '3 days')")
-            old_default = (
-                "INSERT INTO resource_grant_t "
-                "(tenant_id, resource_type, resource_id, scope, action, created_by, updated_by, create_time) "
-                "VALUES ('', 'model', '57', 'all', 'use', '', '', now() - interval '2 days')"
-            )
-            connection.exec_driver_sql(old_default)
-            connection.exec_driver_sql(cleanup)
-            preserved = [
-                ("a", "model", "51", "groups", 2, "use", ""),
-                ("", "model", "56", "all", None, "use", ""),
-            ]
-            assert [row for row in _grant_rows(connection) if row[1] == "model"] == [
-                *preserved, ("a", "model", "57", "all", None, "use", ""),
-            ]
-            connection.exec_driver_sql("INSERT INTO schema_migrations (migration_id) VALUES (%s)", (MODEL_CLEANUP.name,))
-            connection.exec_driver_sql("DELETE FROM resource_grant_t WHERE resource_type = 'model' AND resource_id = '57'")
-            connection.exec_driver_sql(old_default)
-            connection.exec_driver_sql(cleanup)
-            assert [row for row in _grant_rows(connection) if row[1] == "model"] == preserved
     finally:
         engine.dispose()
+
+
+def _seed_rollout(connection, rollout):
+    connection.exec_driver_sql(
+        "INSERT INTO schema_migrations (migration_id, executed_at) VALUES (%s, now() - interval '1 day')",
+        (BASE.name,),
+    )
+    connection.exec_driver_sql("""
+        UPDATE resource_grant_t SET create_time = now() - interval '2 days' WHERE resource_id = '51';
+        INSERT INTO resource_grant_t (tenant_id, resource_type, resource_id, scope, group_id, action, created_by, updated_by)
+            VALUES ('a', 'model', '52', 'groups', 2, 'use', 'owner', 'owner');
+        INSERT INTO model_record_t VALUES
+            ('a', 53, 'N', 'model-owner', 'model-owner'), ('a', 54, 'Y', 'deleted-owner', 'deleted-owner');
+        DELETE FROM resource_grant_t WHERE resource_type = 'model' AND resource_id = '55';
+    """)
+    if rollout == "develop":
+        return
+    connection.exec_driver_sql("""
+        INSERT INTO schema_migrations (migration_id, executed_at)
+            VALUES ('v2.9.0_021_permission_evolution.sql', now() - interval '1 day');
+        INSERT INTO resource_grant_t (tenant_id, resource_type, resource_id, scope, action)
+            VALUES ('', 'model', '55', 'all', 'use');
+    """)
+    if rollout in ("backfilled", "cleaned"):
+        # Model 53 was backfilled and then explicitly revoked.
+        connection.exec_driver_sql("""
+            INSERT INTO schema_migrations (migration_id) VALUES ('v2.9.1_023_model_grant_backfill.sql');
+            INSERT INTO resource_grant_t (tenant_id, resource_type, resource_id, scope, action)
+                VALUES ('', 'model', '53', 'all', 'use');
+        """)
+    if rollout == "cleaned":
+        connection.exec_driver_sql("""
+            INSERT INTO schema_migrations (migration_id) VALUES ('v2.9.2_003_model_grant_tenant_cleanup.sql');
+            UPDATE resource_grant_t SET tenant_id = 'a' WHERE resource_id = '51';
+        """)
 
 
 def _grant_rows(connection):
@@ -140,6 +129,8 @@ def _grant_rows(connection):
 
 def _seed_legacy_resources(connection):
     connection.exec_driver_sql("""
+        CREATE TABLE role_permission_t (role_id integer);
+        CREATE TABLE user_account_t (user_id text);
         CREATE TABLE tenant_group_info_t (group_id integer, tenant_id text, delete_flag text);
         INSERT INTO tenant_group_info_t VALUES (1, 'a', 'N'), (2, 'a', 'N'), (3, 'b', 'N'), (4, 'a', 'Y');
 
@@ -157,7 +148,7 @@ def _seed_legacy_resources(connection):
             ingroup_permission text, group_ids jsonb, delete_flag text
         );
         INSERT INTO aidp_kb_permission_t VALUES
-            ('a', 'aidp', NULL, 'aidp-owner', 'READ_ONLY', '[1, "1", 3, 4]', 'N'),
+            ('a', 'aidp', '', 'aidp-owner', 'READ_ONLY', '[1, "1", 3, 4]', 'N'),
             ('a', 'malformed', 'aidp-owner', 'aidp-owner', 'EDIT', '{"group": 1}', 'N');
 
         CREATE TABLE ag_tenant_agent_t (
@@ -186,5 +177,7 @@ def _seed_legacy_resources(connection):
             create_time timestamp DEFAULT now()
         );
         INSERT INTO model_record_t VALUES
-            ('a', 51, 'N', 'existing-owner', 'existing-owner'), ('a', 52, 'Y', 'deleted-owner', 'deleted-owner');
+            ('a', 51, 'N', 'existing-owner', 'existing-owner', now() - interval '3 days'),
+            ('a', 52, 'N', 'owner', 'owner', now() - interval '3 days'),
+            ('a', 55, 'N', 'owner', 'owner', now() - interval '3 days'), ('', 56, 'N', '', '', DEFAULT);
     """)

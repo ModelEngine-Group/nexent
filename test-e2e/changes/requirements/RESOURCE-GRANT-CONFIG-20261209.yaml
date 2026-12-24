@@ -106,8 +106,11 @@ change:
     - frontend/tests/component/skillGrantRequests.test.tsx
     - test/backend/permissions/test_model_grants.py
   notes: >-
-    The PostgreSQL upgrade case covers migration 021 and the supplemental model backfill,
-    including preservation of restricted models and revocations. Legacy-column removal
+    SCHEMA-MIGRATION-D5-012 runs the existing permission migration and the v2.9.2
+    increment in a transaction-owned PostgreSQL schema. It covers upgrades from
+    develop and earlier grant rollouts, including restrictions and revocations.
+    Model grant unit tests verify policy, while database replay requires D5.
+    Legacy-column removal
     remains open. The five resource mappings still include these columns, Ops queries
     use them, and historical migrations refer to them when the migration runner replays
     an earlier file. The current upgrade case asserts that the columns remain available.
