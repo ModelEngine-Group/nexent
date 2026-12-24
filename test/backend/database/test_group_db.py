@@ -682,7 +682,7 @@ def test_remove_group_cleans_grants_only_for_deleted_group(monkeypatch, mock_ses
     assert remove_group(group_id=123, updated_by="admin_user") is expected
     if expected:
         query.filter.return_value.update.assert_called_once()
-        cleanup.assert_called_once_with(session, tenant_id="test_tenant", group_id=123)
+        cleanup.assert_called_once_with(session, tenant_id="test_tenant", group_id=123, actor_id="admin_user")
     else:
         session.query.assert_not_called()
         cleanup.assert_not_called()

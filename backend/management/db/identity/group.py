@@ -342,7 +342,7 @@ def remove_group(
             TenantGroupUser.group_id == group_id, TenantGroupUser.delete_flag == "N"
         ).update(update_data, synchronize_session=False)
 
-        delete_by_group(session, tenant_id=tenant_id, group_id=group_id)
+        delete_by_group(session, tenant_id=tenant_id, group_id=group_id, actor_id=updated_by)
         return True
 
 
@@ -471,7 +471,7 @@ def remove_group_subtrees(
             .update(update_data, synchronize_session=False)
         )
         for target in targets.values():
-            delete_by_group(session, tenant_id=target.tenant_id, group_id=target.group_id)
+            delete_by_group(session, tenant_id=target.tenant_id, group_id=target.group_id, actor_id=updated_by)
 
         return {
             "deleted_group_ids": ordered_ids,

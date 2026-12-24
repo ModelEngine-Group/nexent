@@ -535,6 +535,7 @@ def delete_agent_by_id(agent_id, tenant_id: str, user_id: str, *, protect_publis
         # The Agent's grants end with it.
         grant_storage.delete(
             session, tenant_id=tenant_id, resource_type=ResourceType.AGENT, resource_id=str(agent_id),
+            actor_id=user_id,
         )
         # Soft delete all tool instances (all versions)
         session.execute(

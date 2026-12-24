@@ -3,7 +3,7 @@
 import logging
 
 import pytest
-from sqlalchemy import create_engine, insert, text
+from sqlalchemy import create_engine, insert, select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -80,6 +80,22 @@ def test_public_view_is_tenant_scoped_and_reversible(session, kind):
     assert storage.access(session, **{**resource, "tenant_id": "other"}, **actor) is None
     replace(session, [], resource_type=kind)
     assert storage.access(session, **resource, **actor) is None
+
+
+def test_revocations_keep_history_and_the_original_revoking_actor(session):
+    replace(session, [(1, "edit"), (2, "view")])
+    storage.delete_by_group(session, tenant_id="tenant", group_id=1, actor_id="group-admin")
+    replace(session, [(1, "view")], actor_id="editor")
+    storage.delete(session, **RESOURCE, actor_id="admin")
+    storage.delete(session, **RESOURCE, actor_id="other")
+    assert not storage.list_for_resources(session, tenant_id="tenant", resource_type=ResourceType.KB,
+                                          resource_ids=["handbook"])
+    assert not storage.list_by_group(session, tenant_id="tenant", group_id=1)
+    history = session.scalars(select(ResourceGrant).order_by(ResourceGrant.grant_id)).all()
+    assert [(row.created_by, row.updated_by) for row in history] == [
+        ("owner", "group-admin"), ("owner", "editor"), ("editor", "admin")
+    ]
+    assert all(row.delete_flag == "Y" and row.update_time is not None for row in history)
 
 
 def test_rejects_duplicate_group_and_invalid_scope(session):

@@ -121,7 +121,7 @@ class AidpGrantDatabase:
         return sorted(
             (row["scope"], row["group_id"], row["action"])
             for row in self.rows(ResourceGrant)
-            if row["resource_id"] == kb_id and tenant_id in (None, row["tenant_id"])
+            if row["delete_flag"] == "N" and row["resource_id"] == kb_id and tenant_id in (None, row["tenant_id"])
         )
 
     def registry_row(self, kb_id, tenant_id=TENANT):

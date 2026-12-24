@@ -7,7 +7,7 @@ from collections.abc import Sequence
 from contextlib import nullcontext
 from dataclasses import dataclass
 
-from sqlalchemy import delete as sql_delete, insert, or_, select, text
+from sqlalchemy import func, insert, or_, select, text, update
 from sqlalchemy.orm import Session
 
 from contracts.errors.exceptions import ValidationError
@@ -39,6 +39,15 @@ def _group_filter(tenant_id: str, group_id: int):
         ResourceGrant.tenant_id == tenant_id,
         ResourceGrant.scope == GrantScope.GROUPS,
         ResourceGrant.group_id == group_id,
+    )
+
+
+def _revoke(session: Session, filters: tuple, actor_id: str | None) -> None:
+    """Retire active grants without overwriting earlier revocations."""
+    session.execute(
+        update(ResourceGrant)
+        .where(*filters, ResourceGrant.delete_flag == "N")
+        .values(delete_flag="Y", updated_by=actor_id or "system", update_time=func.current_timestamp())
     )
 
 
@@ -93,7 +102,7 @@ def replace(
     with session.begin_nested():
         _lock_resource(session, tenant_id, resource_type, resource_id)
         _require_active_groups(session, tenant_id, group_ids)
-        session.execute(sql_delete(ResourceGrant).where(*_resource_filter(tenant_id, resource_type, resource_id)))
+        _revoke(session, _resource_filter(tenant_id, resource_type, resource_id), actor_id)
         if entries:
             session.execute(insert(ResourceGrant), [
                 {
@@ -128,7 +137,7 @@ def share_with_tenant(
     """
     with session.begin_nested():
         _lock_resource(session, tenant_id, resource_type, resource_id)
-        session.execute(sql_delete(ResourceGrant).where(*_resource_filter(tenant_id, resource_type, resource_id)))
+        _revoke(session, _resource_filter(tenant_id, resource_type, resource_id), actor_id)
         session.execute(insert(ResourceGrant), [{
             "tenant_id": tenant_id,
             "resource_type": resource_type,
@@ -202,9 +211,11 @@ def access(
     )
 
 
-def delete(session: Session, *, tenant_id: str, resource_type: ResourceType, resource_id: str) -> None:
+def delete(
+    session: Session, *, tenant_id: str, resource_type: ResourceType, resource_id: str, actor_id: str | None = None,
+) -> None:
     _lock_resource(session, tenant_id, resource_type, resource_id)
-    session.execute(sql_delete(ResourceGrant).where(*_resource_filter(tenant_id, resource_type, resource_id)))
+    _revoke(session, _resource_filter(tenant_id, resource_type, resource_id), actor_id)
 
 
 def list_by_group(session: Session, *, tenant_id: str, group_id: int) -> list[GroupResourceGrant]:
@@ -218,6 +229,6 @@ def list_by_group(session: Session, *, tenant_id: str, group_id: int) -> list[Gr
     ]
 
 
-def delete_by_group(session: Session, *, tenant_id: str, group_id: int) -> None:
+def delete_by_group(session: Session, *, tenant_id: str, group_id: int, actor_id: str | None = None) -> None:
     """Remove direct grants in the same transaction as the group deletion."""
-    session.execute(sql_delete(ResourceGrant).where(*_group_filter(tenant_id, group_id)))
+    _revoke(session, _group_filter(tenant_id, group_id), actor_id)

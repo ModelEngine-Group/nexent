@@ -393,7 +393,9 @@ class TestShareWithTenant:
         assert len(statements) == 3
         # Lock, then remove every existing grant of the resource, then insert the tenant-wide row.
         assert "pg_advisory_xact_lock" in str(statements[0])
-        assert statements[1].is_delete
+        assert statements[1].is_update
+        assert statements[1].compile().params["delete_flag"] == "Y"
+        assert statements[1].compile().params["updated_by"] == "installer"
         assert statements[2].is_insert
         rows = session.execute.call_args_list[2].args[1]
         assert rows == [{

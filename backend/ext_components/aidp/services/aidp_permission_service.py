@@ -317,6 +317,7 @@ def delete_permission_with_grants(
         )
         grant_storage.delete(
             session, tenant_id=tenant_id, resource_type=_RESOURCE_TYPE, resource_id=kb_id,
+            actor_id=updated_by,
         )
         return deleted
 

@@ -926,7 +926,7 @@ class TestGrantsNextToTheRecord:
         delete_mcp_record_by_id(mcp_id=7, tenant_id="tid", user_id="uid")
 
         self.remove_grant.assert_called_once_with(
-            self.session, tenant_id="tid", resource_type=ResourceType.MCP, resource_id="7",
+            self.session, tenant_id="tid", resource_type=ResourceType.MCP, resource_id="7", actor_id="uid",
         )
         self.query.filter.return_value.update.assert_called_once_with({"delete_flag": "Y", "updated_by": "uid"})
 

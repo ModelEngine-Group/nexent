@@ -182,7 +182,10 @@ def delete_model_record(model_id: int, user_id: str, tenant_id: str) -> bool:
 
         # Check if any rows were affected
         if result.rowcount > 0:
-            grant_storage.delete(session, tenant_id=tenant_id, resource_type=ResourceType.MODEL, resource_id=str(model_id))
+            grant_storage.delete(
+                session, tenant_id=tenant_id, resource_type=ResourceType.MODEL, resource_id=str(model_id),
+                actor_id=user_id,
+            )
         return result.rowcount > 0
 
 
@@ -490,5 +493,8 @@ def deactivate_tenant_models(user_id: str, tenant_id: str) -> int:
         )
         deleted_ids = session.scalars(stmt).all()
         for model_id in deleted_ids:
-            grant_storage.delete(session, tenant_id=tenant_id, resource_type=ResourceType.MODEL, resource_id=str(model_id))
+            grant_storage.delete(
+                session, tenant_id=tenant_id, resource_type=ResourceType.MODEL, resource_id=str(model_id),
+                actor_id=user_id,
+            )
         return len(deleted_ids)

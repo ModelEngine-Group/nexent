@@ -265,18 +265,19 @@ SQL
 LEGACY_MCP_DEFAULT="FROM normalized WHERE resource_type = 'mcp' AND groups = ''"
 
 render_permission_migration() {
-  # Empty groups meant public before explicit MCP grants. Once grants are live,
-  # suppress only this legacy default at insertion time, even on cascade replays.
-  # The split and combined grant rollouts predate the durable marker.
-  local guard="      AND NOT EXISTS (
+  # The old INSERT loses the distinction between NULL and empty MCP groups.
+  # Leave the five legacy resource types to the one-time reconciliation.
+  local guard="WHERE p.resource_type = 'model'
+      AND NOT EXISTS (
           SELECT 1 FROM \"$MIGRATION_SCHEMA\".\"$MIGRATION_TABLE_NAME\"
           WHERE migration_id = '__once_tenant_resource_grants_v1'
-             OR checksum IN ('aee7b90121fbe4d373690498c9158b4adf674283edf2e37e59fc7ca55b7687f8',
-                             '3f8af3a434f40d49213d2fbbcea40a425fd5870e073be29516805cdc282efbf0')
-      )"
+      )
+      AND NOT EXISTS ("
   awk -v predicate="$LEGACY_MCP_DEFAULT" -v guard="$guard" '
+    index($0, predicate) { legacy = 1 }
+    legacy && /^FROM proposed AS p$/ { proposed = 1 }
+    proposed && /^WHERE NOT EXISTS [(]$/ { print guard; matches++; legacy = proposed = 0; next }
     { print }
-    index($0, predicate) { print guard; matches++ }
     END {
       if (matches != 1) {
         print "Expected one legacy MCP default in permission migration" > "/dev/stderr"

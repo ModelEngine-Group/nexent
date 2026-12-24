@@ -284,7 +284,9 @@ def test_delete_model_record(monkeypatch):
     revoke = MagicMock()
     monkeypatch.setattr(model_mgmt_db.grant_storage, "delete", revoke)
     result = model_mgmt_db.delete_model_record(1, user_id="u1", tenant_id="t1")
-    revoke.assert_called_once_with(session, tenant_id="t1", resource_type=model_mgmt_db.ResourceType.MODEL, resource_id="1")
+    revoke.assert_called_once_with(
+        session, tenant_id="t1", resource_type=model_mgmt_db.ResourceType.MODEL, resource_id="1", actor_id="u1"
+    )
 
     assert result is True
     session.execute.assert_called_once()

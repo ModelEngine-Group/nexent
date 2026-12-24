@@ -167,8 +167,8 @@ NEXENT_APP_VERSION="v-test" \
 [ -f "$PLAN_FILE" ] || fail "migration plan should be captured"
 assert_file_contains "$PLAN_FILE" "pg_advisory_lock" "plan should acquire advisory lock"
 assert_file_contains "$PLAN_FILE" "pg_advisory_unlock" "plan should release advisory lock"
-assert_file_contains "$PLAN_FILE" "FROM normalized WHERE resource_type = 'mcp' AND groups = ''" \
-  "first upgrade should retain the legacy public MCP default"
+assert_file_contains "$PLAN_FILE" "WHERE p.resource_type = 'model'" \
+  "only model defaults may be inserted by the legacy bundle"
 assert_file_contains "$PLAN_FILE" "WHERE migration_id = '__once_tenant_resource_grants_v1'" \
   "a renamed release bundle should protect private MCPs on replay"
 assert_file_contains "$PLAN_FILE" "status text NOT NULL DEFAULT 'applied'" "plan should create extended migration table status"

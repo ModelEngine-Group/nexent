@@ -975,7 +975,8 @@ def delete_skill(skill_name: str, tenant_id: str, updated_by: Optional[str] = No
 
         # The skill row is locked first; the grant lock follows, the order every grant writer keeps.
         grant_storage.delete(
-            session, tenant_id=tenant_id, resource_type=ResourceType.SKILL, resource_id=str(skill_id)
+            session, tenant_id=tenant_id, resource_type=ResourceType.SKILL, resource_id=str(skill_id),
+            actor_id=updated_by,
         )
 
         retire_inactive_skill_listings(

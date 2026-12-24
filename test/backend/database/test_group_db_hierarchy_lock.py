@@ -107,7 +107,7 @@ def _assert_deleted_group(db, models, member_update, values):
     statement.values.return_value.returning.assert_called_once_with(models.group.tenant_id)
     db.session.scalar.assert_called_once_with(statement.values.return_value.returning.return_value)
     member_update.filter.return_value.update.assert_called_once_with(values, synchronize_session=False)
-    db.revoke.assert_called_once_with(db.session, tenant_id=TENANT, group_id=5)
+    db.revoke.assert_called_once_with(db.session, tenant_id=TENANT, group_id=5, actor_id=values.get("updated_by"))
 
 
 def test_remove_empty_group_checks_and_deletes_in_one_locked_transaction(db, models):

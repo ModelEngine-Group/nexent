@@ -100,11 +100,12 @@ def create_mcp_record(
     return mcp_id
 
 
-def _delete_grants(session, tenant_id: str, mcp_ids: list[int]) -> None:
+def _delete_grants(session, tenant_id: str, mcp_ids: list[int], user_id: str) -> None:
     """Remove the grants of deleted records in the transaction that deletes them."""
     for mcp_id in mcp_ids:
         grant_storage.delete(
             session, tenant_id=tenant_id, resource_type=ResourceType.MCP, resource_id=str(mcp_id),
+            actor_id=user_id,
         )
 
 
@@ -130,7 +131,7 @@ def delete_mcp_record_by_name_and_url(mcp_name: str, mcp_server: str, tenant_id:
             McpRecord.tenant_id == tenant_id,
             McpRecord.delete_flag != "Y",
         ).update({"delete_flag": "Y", "updated_by": user_id})
-        _delete_grants(session, tenant_id, mcp_ids)
+        _delete_grants(session, tenant_id, mcp_ids, user_id)
 
 
 def delete_mcp_record_by_container_id(container_id: str, tenant_id: str, user_id: str):
@@ -151,7 +152,7 @@ def delete_mcp_record_by_container_id(container_id: str, tenant_id: str, user_id
         session.query(McpRecord).filter(
             McpRecord.container_id == container_id, McpRecord.tenant_id == tenant_id, McpRecord.delete_flag != "Y"
         ).update({"delete_flag": "Y", "updated_by": user_id})
-        _delete_grants(session, tenant_id, mcp_ids)
+        _delete_grants(session, tenant_id, mcp_ids, user_id)
 
 
 def update_mcp_status_by_name_and_url(mcp_name: str, mcp_server: str, tenant_id: str, user_id: str, status: bool):
@@ -360,7 +361,7 @@ def delete_mcp_record_by_id(
         session.query(McpRecord).filter(
             McpRecord.mcp_id == mcp_id, McpRecord.tenant_id == tenant_id, McpRecord.delete_flag != "Y"
         ).update({"delete_flag": "Y", "updated_by": user_id})
-        _delete_grants(session, tenant_id, [mcp_id])
+        _delete_grants(session, tenant_id, [mcp_id], user_id)
 
 
 def get_mcp_server_by_name_and_tenant(mcp_name: str, tenant_id: str) -> str:

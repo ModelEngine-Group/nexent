@@ -390,6 +390,7 @@ def delete_knowledge_record(query: Dict[str, Any]) -> bool:
             if record.tenant_id:
                 grant_storage.delete(
                     session, tenant_id=record.tenant_id, resource_type=ResourceType.KB, resource_id=record.index_name,
+                    actor_id=query.get("user_id"),
                 )
             session.flush()
             return True
