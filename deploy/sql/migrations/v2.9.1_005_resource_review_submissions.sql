@@ -45,8 +45,130 @@ COMMENT ON COLUMN nexent.ag_resource_review_t.updated_by IS 'Last updating actor
 COMMENT ON COLUMN nexent.ag_resource_review_t.update_time IS 'Last update time';
 COMMENT ON COLUMN nexent.ag_resource_review_t.delete_flag IS 'Soft deletion marker N or Y';
 
-SET LOCAL nexent.import_legacy_reviews = 'on';
-\ir v2.9.1_004_review_preflight.sql
+-- Import pending submissions and repair submitters from the early review migration.
+DO $review_upgrade$
+DECLARE
+    imported boolean := false;
+    candidate record;
+    submitter text;
+BEGIN
+    -- Retire legacy pending listings for explicitly deleted versions before checking duplicates.
+    FOR candidate IN
+        UPDATE nexent.ag_agent_repository_t AS listing
+        SET delete_flag = 'Y', updated_by = 'review_migration', update_time = CURRENT_TIMESTAMP
+        FROM nexent.ag_tenant_agent_t AS source
+        WHERE (source.tenant_id, source.agent_id, source.version_no) =
+              (listing.publisher_tenant_id, listing.agent_id, listing.version_no)
+          AND source.delete_flag = 'Y'
+          AND listing.status = 'pending_review' AND listing.delete_flag <> 'Y'
+          AND NOT EXISTS (
+              SELECT 1 FROM nexent.ag_resource_review_t AS review
+              WHERE review.tenant_id = listing.publisher_tenant_id
+                AND review.resource_type = 'agent'
+                AND review.repository_id = listing.agent_repository_id
+                AND review.delete_flag = 'N'
+          )
+        RETURNING listing.publisher_tenant_id, listing.agent_repository_id, listing.version_no
+    LOOP
+        UPDATE nexent.notification_t
+        SET is_active = false, updated_by = 'review_migration', update_time = CURRENT_TIMESTAMP
+        WHERE tenant_id = candidate.publisher_tenant_id
+          AND resource_type = 'agent_repository'
+          AND unique_id = candidate.agent_repository_id
+          AND event_type = 'repository_review_pending' AND is_active AND delete_flag = 'N';
+        RAISE WARNING 'Review upgrade: tenant=%, kind=agent, listing=%, version=%: retired pending listing for deleted source',
+            candidate.publisher_tenant_id, candidate.agent_repository_id, candidate.version_no;
+    END LOOP;
+
+    IF to_regclass('nexent.schema_migrations') IS NOT NULL THEN
+        SELECT EXISTS (
+            SELECT 1 FROM nexent.schema_migrations WHERE status IN ('applied','baselined')
+            AND migration_id IN ('v2.8.0_004_resource_review_submissions.sql',
+                                 'v2.9.0_018_resource_review_submissions.sql',
+                                 'v2.9.1_005_resource_review_submissions.sql')
+        ) INTO imported;
+    END IF;
+    IF imported THEN
+        -- Only the old branch migration needs correction. Preserve settled decisions.
+        IF EXISTS (SELECT 1 FROM nexent.schema_migrations
+                   WHERE migration_id IN ('v2.9.0_018_resource_review_submissions.sql',
+                                          'v2.9.1_005_resource_review_submissions.sql')
+                     AND status IN ('applied','baselined')) THEN RETURN; END IF;
+        FOR candidate IN
+            SELECT r.*,r.resource_snapshot->'payload' AS payload
+            FROM nexent.ag_resource_review_t r WHERE r.created_by='review_migration'
+              AND r.review_status='pending_review' AND r.delete_flag='N'
+        LOOP
+            SELECT nullif(btrim(n.created_by),'') INTO submitter FROM nexent.notification_t n
+            WHERE n.event_type='repository_review_pending' AND n.tenant_id=candidate.tenant_id
+              AND ((n.resource_type=candidate.resource_type || '_repository' AND n.unique_id=candidate.repository_id)
+                OR (n.resource_type='resource_review' AND n.unique_id=candidate.review_id))
+              AND n.is_active AND n.delete_flag='N' ORDER BY n.notification_id DESC LIMIT 1;
+            IF submitter IS NULL AND candidate.resource_type <> 'mcp' THEN
+                submitter := nullif(btrim(candidate.payload->>'publisher_user_id'),'');
+            ELSIF submitter IS NULL AND candidate.payload->>'updated_by'=candidate.payload->>'user_id' THEN
+                submitter := nullif(btrim(candidate.payload->>'user_id'),'');
+            END IF;
+            IF submitter IS NULL THEN
+                RAISE WARNING 'Review upgrade: tenant=%, kind=%, listing=%: unresolved submitter',
+                    candidate.tenant_id,candidate.resource_type,candidate.repository_id;
+                CONTINUE;
+            END IF;
+            IF submitter <> candidate.submitted_user_id THEN
+                UPDATE nexent.ag_resource_review_t SET submitted_user_id=submitter WHERE review_id=candidate.review_id;
+            END IF;
+        END LOOP;
+        RETURN;
+    END IF;
+
+    FOR candidate IN
+        SELECT 'agent' AS kind, r.publisher_tenant_id AS tenant, r.agent_repository_id AS listing,
+               r.agent_id AS source, r.version_no AS version, r.publisher_user_id AS publisher,
+               to_jsonb(r) AS payload, r.update_time AS submitted
+        FROM nexent.ag_agent_repository_t r
+        WHERE r.status='pending_review' AND r.delete_flag <> 'Y'
+        UNION ALL
+        SELECT 'skill',r.publisher_tenant_id,r.skill_repository_id,r.skill_id,NULL,r.publisher_user_id,
+               to_jsonb(r),r.update_time
+        FROM nexent.ag_skill_repository_t r
+        WHERE r.status='pending_review' AND r.delete_flag <> 'Y'
+        UNION ALL
+        SELECT 'mcp',r.tenant_id,r.market_id,r.source_mcp_id,NULL,r.user_id,
+               to_jsonb(r),r.update_time
+        FROM nexent.mcp_market_record_t r
+        WHERE r.review_status='pending_review' AND r.delete_flag <> 'Y'
+    LOOP
+        SELECT nullif(btrim(n.created_by),'') INTO submitter FROM nexent.notification_t n
+        WHERE n.event_type='repository_review_pending' AND n.resource_type=candidate.kind || '_repository'
+          AND n.tenant_id=candidate.tenant AND n.unique_id=candidate.listing
+          AND n.is_active AND n.delete_flag='N'
+        ORDER BY n.notification_id DESC LIMIT 1;
+        -- A delegated MCP resubmission retains the original owner. Without
+        -- the event, only use that owner if the listing audit agrees.
+        IF submitter IS NULL AND (candidate.kind <> 'mcp' OR
+            candidate.payload->>'updated_by' IS NOT DISTINCT FROM candidate.publisher) THEN
+            submitter := nullif(btrim(candidate.publisher),'');
+        END IF;
+        -- Do not invent values for required review columns.
+        IF submitter IS NULL OR candidate.submitted IS NULL OR candidate.source IS NULL THEN
+            RAISE WARNING 'Review upgrade: tenant=%, kind=%, listing=%: missing required review data',
+                candidate.tenant, candidate.kind, candidate.listing;
+            CONTINUE;
+        END IF;
+
+        IF EXISTS (SELECT 1 FROM nexent.ag_resource_review_t WHERE tenant_id=candidate.tenant
+                   AND resource_type=candidate.kind AND repository_id=candidate.listing
+                   AND created_by='review_migration') THEN CONTINUE; END IF;
+        INSERT INTO nexent.ag_resource_review_t
+            (tenant_id,resource_type,source_resource_id,version_no,repository_id,submitted_user_id,
+             submitted_at,submit_description,resource_snapshot,created_by,updated_by)
+        VALUES (candidate.tenant,candidate.kind,candidate.source,candidate.version,candidate.listing,
+                submitter,candidate.submitted AT TIME ZONE 'UTC',candidate.payload->>'content',
+                jsonb_build_object('schema_version',1,'payload',candidate.payload),
+                'review_migration','review_migration');
+    END LOOP;
+END
+$review_upgrade$;
 
 -- Preserve notification IDs and receivers, including their read flags.
 UPDATE nexent.notification_t n
