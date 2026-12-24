@@ -67,6 +67,8 @@ bash deploy.sh docker
 | `terminal` | 否 | 为智能体的终端工具提供 OpenSSH 服务。 |
 | `monitoring` | 否 | 将遥测数据发送到所选 OpenTelemetry 后端。 |
 
+如果部署摘要里有`data-process`，请先核对安装包版本。以v2.9.3为例，这个组件默认启用，负责解析文件并导入知识库。当前分支由Management清洗文件，Runtime负责索引和检索。部署时保留`application`即可，无需在`--components`中另加`data-process`。从旧版升级前，请先等队列中的任务和正在导入的文件全部处理完毕。
+
 **沙箱模式**默认选用轻量镜像（`lightweight`）。如果 Skill 依赖文档处理、设计或前端构建工具，可选择 `full` 镜像。Runtime 根据执行策略创建和复用沙箱容器。
 
 **端口策略**默认为 `development`，会向宿主机发布数据库和内部服务的调试端口。`production` 收起这些端口，基础应用仍发布 Web、Gateway 和 Ops，默认分别为 3000、5013 和 5016。
