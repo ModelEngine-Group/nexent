@@ -634,6 +634,10 @@ class AutomationScheduleInvalidError(AgentAutomationError):
 class AutomationNotFoundError(AgentAutomationError):
     error_code = "AUTOMATION_TASK_NOT_FOUND"
 
+    @classmethod
+    def expired_proposal(cls):
+        return cls("Automation proposal has expired.", details={"reason": "PROPOSAL_EXPIRED"})
+
 
 class AutomationConversationAlreadyBoundError(AgentAutomationError):
     error_code = "AUTOMATION_CONVERSATION_ALREADY_BOUND"

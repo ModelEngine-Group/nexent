@@ -6,7 +6,7 @@ from typing import Any, Dict, Optional
 
 from sqlalchemy import insert, select, update
 
-from contracts.agent.automation import AutomationProposalStatus
+from contracts.agent.automation import AutomationProposalStatus, ScheduleTrigger
 from contracts.errors.exceptions import AutomationNotFoundError
 from infrastructure.rdb.audit_fields import add_creation_tracking
 from infrastructure.rdb.automation_execution import _owned_tasks, create_task, get_task
@@ -92,7 +92,12 @@ def create_task_from_proposal(task_data: dict, expected_proposal: dict, user_id:
             task = get_task(row.confirmed_task_id, tenant_id, user_id, db_session=session)
             if task is not None:
                 return task
-        if row is None or row.status != AutomationProposalStatus.PENDING or row.expires_at <= _utcnow():
+        now = _utcnow()
+        if row is not None and (row.status == AutomationProposalStatus.EXPIRED or (
+            row.status == AutomationProposalStatus.PENDING and row.expires_at <= now
+        )):
+            raise AutomationNotFoundError.expired_proposal()
+        if row is None or row.status != AutomationProposalStatus.PENDING:
             raise AutomationNotFoundError("Automation proposal does not exist or is no longer pending.")
         # Card projection can link the private message IDs while confirmation is preparing.
         if any(
@@ -102,6 +107,8 @@ def create_task_from_proposal(task_data: dict, expected_proposal: dict, user_id:
         ):
             raise AutomationNotFoundError("Automation proposal changed. Review the current draft and confirm again.")
 
+        if task_data.get("schedule_mode") == "ONCE":
+            ScheduleTrigger.model_validate(task_data["schedule_config"]).ensure_future_once(now)
         task = create_task(task_data, user_id, db_session=session)
         row.status = AutomationProposalStatus.ACCEPTED.value
         row.confirmed_task_id = task["task_id"]

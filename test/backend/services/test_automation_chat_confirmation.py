@@ -12,6 +12,7 @@ from contracts.errors.exceptions import (
     AutomationCapabilityNotReadyError,
     AutomationConversationAlreadyBoundError,
     AutomationNotFoundError,
+    AutomationScheduleInvalidError,
 )
 from management.services.automation import confirmation
 from tools.automation.proposal_tool import AutomationToolRuntimeContext
@@ -127,6 +128,10 @@ async def test_missing_expired_and_ambiguous_drafts_cannot_create_a_task(owned_c
 @pytest.mark.parametrize(("error", "message"), [
     (AutomationCapabilityNotReadyError("internal detail"), "缺少"),
     (AutomationNotFoundError("internal detail"), "失效"),
+    (AutomationNotFoundError("internal", {"reason": "PROPOSAL_EXPIRED"}), "草稿已过期"),
+    (AutomationScheduleInvalidError("internal", {"reason": "EXECUTION_TIME_PASSED"}), "执行时间已过"),
+    (AutomationScheduleInvalidError("internal", {"reason": "INVALID_CRON_EXPRESSION"}), "重复规则"),
+    (AutomationScheduleInvalidError("internal", {"reason": "INTERVAL_TOO_SHORT", "min_interval_seconds": 120}), "120"),
     (AutomationConversationAlreadyBoundError("internal detail"), "已有"),
 ])
 async def test_confirmation_failure_cannot_emit_creation_receipt(owned_confirmation, error, message):
@@ -138,6 +143,20 @@ async def test_confirmation_failure_cannot_emit_creation_receipt(owned_confirmat
 
     assert result["status"] == "needs_clarification"
     assert message in result["user_message"]
+    assert "internal" not in result["user_message"]
+    assert "confirmation" not in result
+
+
+@pytest.mark.parametrize(("reply", "expected"), [("好", "修改执行时间"), ("yes", "Edit")])
+async def test_late_affirmative_keeps_the_draft_editable(owned_confirmation, reply, expected):
+    context, lookup, confirm = owned_confirmation
+    lookup.return_value = [_proposal()]
+    confirm.side_effect = AutomationScheduleInvalidError("internal", {"reason": "EXECUTION_TIME_PASSED"})
+    result = await confirmation.confirm_from_chat(
+        replace(context, user_message=reply, confirmation_action="confirm", confirmation_proposal_id=7)
+    )
+    assert result["status"] == "needs_clarification"
+    assert expected in result["user_message"]
     assert "confirmation" not in result
 
 
