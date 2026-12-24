@@ -1,16 +1,25 @@
+// Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 import React from 'react';
 import { describe, it, expect, vi, beforeAll, afterEach } from 'vitest';
 import { render, screen, waitFor, cleanup, fireEvent } from '@testing-library/react';
 import { App } from 'antd';
-import EvaluationDetailPage from '@/app/[locale]/evaluation/[id]/page';
+import EvaluationDetailPage from '@/app/evaluation/[id]/page';
+
+vi.mock('@/hooks/evolution/useEvolution', () => ({
+  useCandidate: () => ({}),
+  useEvolutionAccess: () => ({ center: true }),
+}));
+vi.mock('@/hooks/evolution/diagnosis', () => ({ useDiagnosis: () => ({}) }));
 
 vi.mock('next/navigation', () => ({
   useParams: () => ({ id: '42' }),
   useRouter: () => ({ push: vi.fn() }),
 }));
 
+const translate = (key: string) => key;
 vi.mock('react-i18next', () => ({
-  useTranslation: () => ({ t: (key) => key }),
+  useTranslation: () => ({ t: translate }),
 }));
 
 const RUN = {
@@ -37,7 +46,7 @@ const STATS = {
   histogram: [],
 };
 
-function jsonResponse(data, status) {
+function jsonResponse(data, status = 200) {
   const s = status || 200;
   return { ok: s < 400, status: s, json: async () => data };
 }
@@ -77,7 +86,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-function installFetch(casesImpl) {
+function installFetch(casesImpl, runResponse?: Promise<unknown>) {
   global.fetch = vi.fn((url, options) => {
     const u = String(url);
     if (u.includes('/cases')) return casesImpl(u, options);
@@ -85,7 +94,7 @@ function installFetch(casesImpl) {
     if (u.includes('/evaluators')) return Promise.resolve(jsonResponse({ data: [] }));
     if (u.includes('/evaluation-annotations/schemas')) return Promise.resolve(jsonResponse({ data: [] }));
     if (u.includes('/annotations')) return Promise.resolve(jsonResponse({ data: {} }));
-    if (u.includes('/agent-evaluations/')) return Promise.resolve(jsonResponse({ data: RUN }));
+    if (u.includes('/agent-evaluations/')) return runResponse ?? Promise.resolve(jsonResponse({ data: RUN }));
     return Promise.reject(new Error('unmocked ' + u));
   });
 }
@@ -191,4 +200,17 @@ describe('', () => {
       expect(screen.getByRole('tab', { name: /tabAll/ }).textContent).toContain('(10)');
     });
   });
+});
+
+it('shows the failed row and pending rows when evolution metadata arrives after cases', async () => {
+  const info = deferred();
+  installFetch(() => Promise.resolve(jsonResponse(casesData([
+    { agent_evaluation_case_id: 1, inputs: { query: 'archive lookup' }, status: 'FAILED', error_message: 'runtime_mismatch' },
+    { agent_evaluation_case_id: 2, inputs: { query: 'next case' }, status: 'PENDING' },
+  ], 2))), info.promise);
+  render(<App><EvaluationDetailPage /></App>);
+  await waitFor(() => expect(global.fetch).toHaveBeenCalledWith(expect.stringContaining('/cases'), expect.anything()));
+  info.resolve(jsonResponse({data: {...RUN, status:'FAILED', evaluator_config:{evolution:{task_id:146}}}}));
+  expect(await screen.findByText('evolution.runInterrupted')).toBeVisible();
+  expect(screen.getByText('evolution.notExecuted')).toBeVisible();
 });

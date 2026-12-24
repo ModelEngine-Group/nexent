@@ -1077,6 +1077,8 @@ export default function EvaluationDetailPage() {
   }, [
     t,
     isNoSet,
+    origin,
+    run?.status,
     comparison,
     validation?.case_groups,
     activeSchemaIds,
@@ -1291,7 +1293,7 @@ export default function EvaluationDetailPage() {
               {run.agent_name || `#${run.agent_evaluation_id}`}
             </Title>
             <Tag color={getRunStatusColor(run.status)} style={{ fontSize: 13 }}>
-              {run.status}
+              {run.status === "FAILED" ? t("agentEvaluation.status.failed") : run.status}
             </Tag>
           </Flex>
           {run.status === "FAILED" && run.error_message && (
