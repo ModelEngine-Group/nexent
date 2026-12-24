@@ -43,7 +43,7 @@ case:
     expected: 功能结果与代码契约一致，测试过程无未处理异常；日志/Trace/报告中不出现明文 API Key/Token/Password/模型密钥。
   - order: 6
     action: 无 backend + source="workspace"：不绑定 execution_backend 时以 source="workspace" 调用，断言返回以 [UnexpectedError] 开头、包含 RuntimeError
-      和 Workspace scripts require an available Docker sandbox execution backend 的错误字符串，且不调用本地 run_skill_script。
+      和 Workspace scripts require an available sandbox execution backend 的错误字符串，且不调用本地 run_skill_script。
     expected: 功能结果与代码契约一致，测试过程无未处理异常；日志/Trace/报告中不出现明文 API Key/Token/Password/模型密钥。
   - order: 7
     action: shell guard pip 白名单：以 allow_package_installs=True 调用 _scan_shell_calls 扫描 shell-free 的 subprocess.check_call([sys.executable,
