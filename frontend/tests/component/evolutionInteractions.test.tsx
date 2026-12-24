@@ -672,6 +672,8 @@ async function openTraceReview(versions: number[]) {
       agent_version_no: versions[i],
       inputs: { query: "query " + i },
       answer: "incorrect response",
+      opinion_flag: i === 0 ? "N" : null,
+      comment: i === 0 ? "Rechecked and correct" : null,
       label: { answer: "" },
     })),
     missing: [],
@@ -708,6 +710,35 @@ async function openTraceReview(versions: number[]) {
   expect(api.traceImport).not.toHaveBeenCalled();
 }
 
+it("labels the source dialogue and keeps feedback separate from the reference answer", async () => {
+  await openTraceReview([7, 8]);
+  const rows = screen
+    .getAllByText("diagnosis.question")
+    .map((label) => within(label.closest("dl")!));
+  expect(rows).toHaveLength(2);
+  expect(
+    rows[0].getByText("diagnosis.question").nextElementSibling
+  ).toHaveTextContent("query 0");
+  expect(
+    rows[0].getByText("reviewAnswer").nextElementSibling
+  ).toHaveTextContent("incorrect response");
+  expect(
+    rows[0].getByText("reviewRating").nextElementSibling
+  ).toHaveTextContent("N");
+  expect(
+    rows[0].getByText("reviewComment").nextElementSibling
+  ).toHaveTextContent("Rechecked and correct");
+  expect(rows[1].queryByText("reviewRating")).toBeNull();
+  expect(rows[1].queryByText("reviewComment")).toBeNull();
+  const fields = screen.getAllByRole("textbox", { name: "referenceOptional" });
+  fireEvent.click(
+    screen.getAllByRole("button", { name: "useOriginalAnswer" })[0]
+  );
+  expect(fields[0]).toHaveValue("incorrect response");
+  expect(fields[1]).toHaveValue("");
+  expect(screen.getAllByText("criteriaPending")).toHaveLength(1);
+});
+
 it("confirms pending cases in one batch and only opens the destination", async () => {
   await openTraceReview([7, 8]);
   fireEvent.click(screen.getAllByText("removeCase")[0]);
@@ -731,7 +762,7 @@ it("only adopts an original answer explicitly and preserves restored edits", asy
   fireEvent.click(button("removeCase"));
   expect(button("import")).toBeDisabled();
   fireEvent.click(button("restoreCase"));
-  fireEvent.click(screen.getByText("advanced"));
+  fireEvent.click(screen.getByText("reviewExtras"));
   fireEvent.change(
     await screen.findByRole("textbox", { name: "scoreRequirements" }),
     { target: { value: " one \n\n two " } }

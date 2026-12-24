@@ -1,6 +1,6 @@
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
-import { useState } from "react";
+import { useId, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useRouter } from "next/navigation";
 import {
@@ -193,10 +193,18 @@ export function TraceImport({
               key={id}
               size="small"
               title={
-                <span>
-                  #{d.source.conversation_id} · {d.source.assistant_message_id}{" "}
-                  {d.agent_version_no != null && " · v" + d.agent_version_no}
-                </span>
+                <Flex align="center" gap={8} wrap>
+                  <span>
+                    {e("caseNo")} {i + 1}
+                  </span>
+                  <span className="text-xs font-normal text-[var(--color-text-secondary)]">
+                    {e("reviewSource", {
+                      conversation: d.source.conversation_id,
+                      reply: d.source.assistant_message_id,
+                    })}
+                    {d.agent_version_no != null && " · v" + d.agent_version_no}
+                  </span>
+                </Flex>
               }
               extra={
                 d.duplicate ? (
@@ -213,7 +221,7 @@ export function TraceImport({
               }
             >
               <Flex vertical gap={8}>
-                <strong>{d.inputs.query}</strong>
+                <ReviewConversation draft={d} />
                 {!d.excluded && !d.duplicate && (
                   <ReviewFields
                     draft={d}
@@ -234,6 +242,50 @@ export function TraceImport({
   );
 }
 
+function ReviewConversation({ draft }: { draft: TraceDraft }) {
+  const e = useEvolutionText();
+  const { answer, comment, opinion_flag: rating } = draft;
+  return (
+    <dl className="m-0 grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-2 text-[var(--color-text-secondary)]">
+      <dt>{e("diagnosis.question")}</dt>
+      <dd className="m-0 whitespace-pre-wrap break-words font-semibold text-[var(--color-text-primary)]">
+        {draft.inputs.query}
+      </dd>
+      {!draft.excluded && !draft.duplicate && (
+        <>
+          <dt>{e("reviewAnswer")}</dt>
+          <dd className="m-0 whitespace-pre-wrap break-words">
+            <Typography.Paragraph
+              style={{ marginBottom: 0 }}
+              ellipsis={{ rows: 3, expandable: true }}
+            >
+              {answer || "—"}
+            </Typography.Paragraph>
+          </dd>
+          {rating && (
+            <>
+              <dt>{e("reviewRating")}</dt>
+              <dd className="m-0">
+                <Tag color={rating === "Y" ? "success" : "warning"}>
+                  {e(rating)}
+                </Tag>
+              </dd>
+            </>
+          )}
+          {comment?.trim() && (
+            <>
+              <dt>{e("reviewComment")}</dt>
+              <dd className="m-0 whitespace-pre-wrap break-words text-[var(--color-text-primary)]">
+                {comment}
+              </dd>
+            </>
+          )}
+        </>
+      )}
+    </dl>
+  );
+}
+
 function ReviewFields({
   draft: d,
   shared,
@@ -244,6 +296,7 @@ function ReviewFields({
   update: (patch: Pick<TraceDraft, "label">) => void;
 }) {
   const e = useEvolutionText();
+  const answerId = useId();
   const requirements = (
     <label>
       {e(shared ? "scoreRequirements" : "requirements")}
@@ -264,28 +317,43 @@ function ReviewFields({
   );
   return (
     <>
-      <Typography.Paragraph
-        type="secondary"
-        ellipsis={{ rows: 2, expandable: true }}
-      >
-        {e("answer")} · {d.answer || "—"}
-      </Typography.Paragraph>
-      {(d.opinion_flag || d.comment) && (
-        <span>
-          {d.opinion_flag && e(d.opinion_flag)} {d.comment}
-        </span>
+      {!shared && (
+        <>
+          <Typography.Paragraph
+            type="secondary"
+            ellipsis={{ rows: 2, expandable: true }}
+          >
+            {e("answer")} · {d.answer || "—"}
+          </Typography.Paragraph>
+          {(d.opinion_flag || d.comment) && (
+            <span>
+              {d.opinion_flag && e(d.opinion_flag)} {d.comment}
+            </span>
+          )}
+        </>
       )}
       {!d.duplicate && (
         <>
-          {shared && (
-            <Flex align="center" gap={8}>
-              <strong>{e("criteria")}</strong>
-              {!d.label.answer.trim() &&
+          <div
+            className={
+              shared ? "border-t border-[var(--color-border)] pt-2" : undefined
+            }
+          >
+            <Flex align="center" gap={8} wrap className="mb-1">
+              <label
+                htmlFor={answerId}
+                className={shared ? "font-semibold" : undefined}
+              >
+                {e(shared ? "referenceOptional" : "expected")}
+              </label>
+              {shared &&
+                !d.label.answer.trim() &&
                 !d.label.requirements?.some((r) => r.trim()) && (
                   <Tag>{e("criteriaPending")}</Tag>
                 )}
-              {!!d.answer?.trim() && d.answer.length <= 5000 && (
+              {shared && !!d.answer?.trim() && d.answer.length <= 5000 && (
                 <Button
+                  className="ms-auto"
                   type="link"
                   size="small"
                   onClick={() =>
@@ -296,27 +364,28 @@ function ReviewFields({
                 </Button>
               )}
             </Flex>
-          )}
-          <label>
-            {e(shared ? "referenceOptional" : "expected")}
             <Input.TextArea
+              id={answerId}
               maxLength={shared ? 5000 : undefined}
               value={d.label.answer}
               rows={2}
+              placeholder={shared ? e("reviewAnswerHint") : undefined}
               onChange={(ev) =>
                 update({
                   label: { ...d.label, answer: ev.target.value },
                 })
               }
             />
-          </label>
+          </div>
           {shared ? (
             <Collapse
               size="small"
               items={[
                 {
                   key: "advanced",
-                  label: e("advanced"),
+                  label: e(
+                    shared.refs.length ? "reviewExtrasFiles" : "reviewExtras"
+                  ),
                   children: (
                     <Flex vertical gap={8}>
                       {requirements}
