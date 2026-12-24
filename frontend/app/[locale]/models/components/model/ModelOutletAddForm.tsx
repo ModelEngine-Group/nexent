@@ -1445,10 +1445,6 @@ export function ModelOutletAddForm({
                 : "modelProfile.validation.previewDetails"
             )}
           />
-        ) : preview.isFetching && !urlIssue && !nameIssue ? (
-          <p role="status" className="text-xs text-muted-foreground">
-            {t("modelProfile.previewLoading")}
-          </p>
         ) : null}
         {(providers.isError || models.isError) && (
           <Alert type="warning" showIcon title={t("modelProfile.catalogFailed")} />

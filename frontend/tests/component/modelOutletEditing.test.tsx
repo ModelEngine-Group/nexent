@@ -671,12 +671,31 @@ it("ECS-03 discards the edit result when request parameters change", async () =>
   await waitFor(() => expect(check).toBeEnabled(), { timeout: 5000 });
   fireEvent.click(check);
   await screen.findByText("model.status.available");
+  const save = screen.getByRole("button", { name: "common.save" });
+  const preview = api.previewModelOutletPatch.getMockImplementation()!;
+  const pendingPreview = Promise.withResolvers<void>();
+  api.previewModelOutletPatch.mockImplementationOnce(async (id, patch) => {
+    await pendingPreview.promise;
+    return preview(id, patch);
+  });
+
   fireEvent.click(screen.getByRole("button", { name: "temperature=zero" }));
+  expect(save).toBeDisabled();
   await waitFor(() =>
-    expect(screen.queryByText("model.status.available")).not.toBeInTheDocument()
+    expect(api.previewModelOutletPatch.mock.calls.at(-1)?.[1]).toMatchObject({
+      parameter_values: { temperature: 0 },
+    })
   );
+  expect(save).toBeDisabled();
+  expect(
+    screen.queryByText("modelProfile.previewLoading")
+  ).not.toBeInTheDocument();
+  expect(screen.queryByText("model.status.available")).not.toBeInTheDocument();
+  expect(api.validateModelOutlet).toHaveBeenCalledOnce();
+
+  pendingPreview.resolve();
   await waitForEditSaveReady();
-  fireEvent.click(screen.getByRole("button", { name: "common.save" }));
+  fireEvent.click(save);
   await waitFor(() => expect(api.updateModelOutlet).toHaveBeenCalled());
   expect(api.updateModelOutlet.mock.calls[0][1].connect_status).toBeUndefined();
 });
