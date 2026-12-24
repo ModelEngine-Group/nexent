@@ -4,8 +4,12 @@ import { App, Button } from "antd";
 import { createElement, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import type { SkillFileContent, SkillFormData } from "@/types/skill";
+import type { GrantDraft } from "@/types/resourceGrant";
 
-type Fields = Partial<SkillFormData> & { tag_value_ids?: number[] };
+type Fields = Partial<SkillFormData> & {
+  grant?: GrantDraft | null;
+  tag_value_ids?: number[];
+};
 
 const sortedIds = (ids: number[] = []) => [...ids].sort().join(",");
 
@@ -13,8 +17,7 @@ function metadata(fields: Fields) {
   return JSON.stringify([
     fields.name ?? "",
     fields.description ?? "",
-    fields.ingroup_permission,
-    [...(fields.group_ids ?? [])].sort(),
+    fields.grant ?? null,
   ]);
 }
 

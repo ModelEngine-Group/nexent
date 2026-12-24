@@ -60,7 +60,7 @@ try:
 except Exception:
     pass
 
-from contracts.errors.exceptions import McpNotFoundError, McpNameConflictError, UnauthorizedError
+from contracts.errors.exceptions import ForbiddenError, McpNotFoundError, McpNameConflictError, UnauthorizedError
 
 from management.services.repository.mcp.service import (
     _to_community_card,
@@ -87,6 +87,7 @@ from management.services.repository.mcp import service as svc_mod
 svc_mod.McpNotFoundError = McpNotFoundError
 svc_mod.McpNameConflictError = McpNameConflictError
 svc_mod.UnauthorizedError = UnauthorizedError
+svc_mod.ForbiddenError = ForbiddenError
 
 MARKET_RECORD = {
     "market_id": 1,
@@ -430,51 +431,80 @@ class TestListCommunityMcpReviewServices(unittest.IsolatedAsyncioTestCase):
 # publish_community_mcp_service
 # ============================================================================
 
+SOURCE_SERVICE = {
+    "mcp_id": 1, "mcp_name": "svc", "mcp_server": "http://srv",
+    "description": "desc", "tags": ["a"],
+    "registry_json": None, "config_json": None,
+    "transport_type": "url",
+}
+EDIT_CHECK = 'management.services.repository.mcp.service.require_mcp_edit'
+
+
 class TestPublishCommunityMcpService(unittest.IsolatedAsyncioTestCase):
 
     @patch('management.services.repository.mcp.service.create_mcp_market_record')
     @patch('management.services.repository.mcp.service._resolve_user_email')
     @patch('management.services.repository.mcp.service.check_mcp_market_name_exists')
-    @patch('management.services.repository.mcp.service.get_mcp_record_by_id_and_tenant')
-    async def test_publish_success(self, mock_get, mock_check, mock_email, mock_create):
+    @patch(EDIT_CHECK)
+    async def test_publish_success(self, mock_edit, mock_check, mock_email, mock_create):
         await _assert_new_mcp_review_flow("publish", "test_publish_success", "shared")
 
     @patch('management.services.repository.mcp.service.create_mcp_market_record')
     @patch('management.services.repository.mcp.service._resolve_user_email')
     @patch('management.services.repository.mcp.service.check_mcp_market_name_exists')
-    @patch('management.services.repository.mcp.service.get_mcp_record_by_id_and_tenant')
+    @patch(EDIT_CHECK)
     @patch('management.services.repository.mcp.service.update_mcp_record_manage_fields_by_id')
-    async def test_publish_with_shared_fields(self, mock_upd, mock_get, mock_check, mock_email, mock_create):
+    async def test_publish_with_shared_fields(self, mock_upd, mock_edit, mock_check, mock_email, mock_create):
         await _assert_new_mcp_review_flow("publish", "test_publish_with_shared_fields", "shared")
 
-    @patch('management.services.repository.mcp.service.get_mcp_record_by_id_and_tenant')
-    async def test_publish_not_found(self, mock_get):
-        mock_get.return_value = None
+    @patch('management.services.repository.mcp.service.check_mcp_market_name_exists')
+    @patch(EDIT_CHECK)
+    async def test_publish_not_found(self, mock_edit, mock_check):
+        """A source service the caller holds no grant for is unknown; nothing reaches the market."""
+        mock_edit.side_effect = McpNotFoundError("MCP record not found")
+
         with self.assertRaises(McpNotFoundError):
             await publish_community_mcp_service(
                 tenant_id="tid", user_id="uid", mcp_id=999,
             )
 
+        mock_edit.assert_called_once_with(mcp_id=999, tenant_id="tid", user_id="uid")
+        mock_check.assert_not_called()
+
+    @patch('management.services.repository.mcp.service.create_mcp_market_record')
+    @patch('management.services.repository.mcp.service._resolve_user_email')
     @patch('management.services.repository.mcp.service.check_mcp_market_name_exists')
-    @patch('management.services.repository.mcp.service.get_mcp_record_by_id_and_tenant')
-    async def test_publish_name_conflict(self, mock_get, mock_check):
-        mock_get.return_value = {
-            "mcp_id": 1, "mcp_name": "svc", "mcp_server": "http://srv",
-            "description": "desc", "tags": [],
-            "registry_json": None, "config_json": None,
-            "transport_type": "url",
-        }
+    @patch(EDIT_CHECK)
+    async def test_publish_refuses_a_viewer_of_the_source_service(self, mock_edit, mock_check, mock_email, mock_create):
+        """Publishing copies the service content, so it needs the edit grant."""
+        mock_edit.side_effect = ForbiddenError("No permission to edit this MCP service")
+
+        with self.assertRaises(ForbiddenError):
+            await publish_community_mcp_service(
+                tenant_id="tid", user_id="uid", mcp_id=1, shared_fields={"serverUrl": True},
+            )
+
+        mock_check.assert_not_called()
+        mock_create.assert_not_called()
+
+    @patch('management.services.repository.mcp.service.create_mcp_market_record')
+    @patch('management.services.repository.mcp.service._resolve_user_email')
+    @patch('management.services.repository.mcp.service.check_mcp_market_name_exists')
+    @patch(EDIT_CHECK)
+    async def test_publish_name_conflict(self, mock_edit, mock_check, mock_email, mock_create):
+        mock_edit.return_value = dict(SOURCE_SERVICE)
         mock_check.return_value = True
         with self.assertRaises(McpNameConflictError):
             await publish_community_mcp_service(
                 tenant_id="tid", user_id="uid", mcp_id=1,
             )
+        mock_create.assert_not_called()
 
     @patch('management.services.repository.mcp.service.create_mcp_market_record')
     @patch('management.services.repository.mcp.service._resolve_user_email')
     @patch('management.services.repository.mcp.service.check_mcp_market_name_exists')
-    @patch('management.services.repository.mcp.service.get_mcp_record_by_id_and_tenant')
-    async def test_publish_with_overrides(self, mock_get, mock_check, mock_email, mock_create):
+    @patch(EDIT_CHECK)
+    async def test_publish_with_overrides(self, mock_edit, mock_check, mock_email, mock_create):
         await _assert_new_mcp_review_flow("publish", "test_publish_with_overrides", "shared")
 
 
@@ -534,8 +564,61 @@ class TestUpdateCommunityMcpService(unittest.IsolatedAsyncioTestCase):
     @patch('management.services.repository.mcp.service._resolve_user_email')
     @patch('management.services.repository.mcp.service.get_mcp_market_record_by_id')
     @patch('management.services.repository.mcp.service.update_mcp_record_manage_fields_by_id')
-    async def test_update_with_shared_fields(self, mock_upd_mcp, mock_get, mock_email, mock_update_record, mock_update_status):
+    @patch(EDIT_CHECK)
+    async def test_update_with_shared_fields(
+        self, mock_edit, mock_upd_mcp, mock_get, mock_email, mock_update_record, mock_update_status,
+    ):
         await _assert_new_mcp_review_flow("update", "test_update_with_shared_fields", "shared")
+
+    @patch('management.services.repository.mcp.service.update_mcp_market_status')
+    @patch('management.services.repository.mcp.service.update_mcp_market_record')
+    @patch('management.services.repository.mcp.service.get_mcp_market_record_by_id')
+    @patch(EDIT_CHECK)
+    async def test_update_of_the_sharing_flags_refuses_a_viewer_of_the_source_service(
+        self, mock_edit, mock_get, mock_update_record, mock_update_status,
+    ):
+        """The refusal comes before any market record is written."""
+        mock_get.return_value = {"market_id": 1, "mcp_name": "svc", "source_mcp_id": 10, "tenant_id": "tid"}
+        mock_edit.side_effect = ForbiddenError("No permission to edit this MCP service")
+
+        with self.assertRaises(ForbiddenError):
+            await update_community_mcp_service(
+                tenant_id="tid", user_id="uid", market_id=1,
+                name="svc", description="d", tags=[], registry_json=None,
+                shared_fields={"serverUrl": True},
+            )
+
+        mock_edit.assert_called_once_with(mcp_id=10, tenant_id="tid", user_id="uid")
+        mock_update_record.assert_not_called()
+        mock_update_status.assert_not_called()
+
+    @patch('management.services.repository.mcp.service.update_mcp_market_status')
+    @patch('management.services.repository.mcp.service.update_mcp_market_record')
+    @patch('management.services.repository.mcp.service.get_mcp_market_record_by_id')
+    @patch(EDIT_CHECK)
+    async def test_update_of_the_sharing_flags_answers_a_service_without_a_grant_as_not_found(
+        self, mock_edit, mock_get, mock_update_record, mock_update_status,
+    ):
+        mock_get.return_value = {"market_id": 1, "mcp_name": "svc", "source_mcp_id": 10, "tenant_id": "tid"}
+        mock_edit.side_effect = McpNotFoundError("MCP record not found")
+
+        with self.assertRaises(McpNotFoundError):
+            await update_community_mcp_service(
+                tenant_id="tid", user_id="uid", market_id=1,
+                name="svc", description="d", tags=[], registry_json=None,
+                shared_fields={"serverUrl": True},
+            )
+
+        mock_update_record.assert_not_called()
+
+    @patch('management.services.repository.mcp.service.update_mcp_market_status')
+    @patch('management.services.repository.mcp.service.update_mcp_market_record')
+    @patch('management.services.repository.mcp.service.get_mcp_market_record_by_id')
+    @patch(EDIT_CHECK)
+    async def test_update_without_sharing_flags_needs_no_edit_right_on_the_source_service(
+        self, mock_edit, mock_get, mock_update_record, mock_update_status,
+    ):
+        await _assert_new_mcp_review_flow("update", "test_update_without_sharing_flags_needs_no_edit_right_on_the_source_service", "shared")
 
     @patch('management.services.repository.mcp.service.update_mcp_market_status')
     @patch('management.services.repository.mcp.service.update_mcp_market_record')
@@ -787,8 +870,8 @@ async def _assert_new_mcp_review_flow(operation, variant, status):
     with patch.dict(sys.modules, {"management.services.repository.reviews": service}), patch.object(
         svc_mod, "_get_user_role", return_value="ADMIN"
     ), patch.object(svc_mod, "_resolve_user_email", return_value="user@test.com"), patch.object(
-        svc_mod, "get_mcp_record_by_id_and_tenant", return_value=source
-    ), patch.object(svc_mod, "get_mcp_market_record_by_id", return_value=record), patch.object(
+        svc_mod, "require_mcp_edit", return_value=source
+    ) as require_edit, patch.object(svc_mod, "get_mcp_market_record_by_id", return_value=record), patch.object(
         svc_mod, "check_mcp_market_name_exists", return_value=False
     ), patch.object(svc_mod, "create_mcp_market_record") as create, patch.object(
         svc_mod, "update_mcp_market_record"
@@ -801,6 +884,7 @@ async def _assert_new_mcp_review_flow(operation, variant, status):
             assert result["review_id"] == "41" and result["repository_id"] is None
             payload = service.save_submission.call_args.args[5]
             assert payload["source_mcp_id"] == 1
+            require_edit.assert_called_once_with(mcp_id=1, tenant_id="tid", user_id="uid")
             if "overrides" in variant:
                 assert payload["mcp_name"] == "override"
             if "shared_fields" in variant:
@@ -813,6 +897,8 @@ async def _assert_new_mcp_review_flow(operation, variant, status):
                 name="svc1", description=None, tags=None, registry_json=None, **fields)
             payload = service.save_submission.call_args.args[5]
             assert service.save_submission.call_args.kwargs["repository_id"] == 1
+            if "shared_fields" not in variant:
+                require_edit.assert_not_called()
             if "shared_fields" in variant:
                 assert payload["shared_fields"] == shared
             if "transport" in variant:

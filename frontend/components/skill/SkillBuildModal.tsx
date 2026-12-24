@@ -5,7 +5,6 @@ import { describeConversationRunError } from "@/lib/conversationRunError";
 import {
   useState,
   useEffect,
-  useMemo,
   useRef,
   useCallback,
   type ChangeEvent,
@@ -16,6 +15,7 @@ import { useSkillLocalDraft } from "./useSkillLocalDraft";
 import { useSkillAutoSave } from "./useSkillAutoSave";
 import { useSkillDiscard } from "./useSkillDiscard";
 import { useTranslation } from "react-i18next";
+import { useQueryClient } from "@tanstack/react-query";
 import {
   Alert,
   App,
@@ -24,7 +24,6 @@ import {
   Tabs,
   Form,
   Input,
-  Select,
   Button,
   message,
   Flex,
@@ -35,6 +34,13 @@ import { Upload as UploadIcon, Trash2, MessageCircle, Box } from "lucide-react";
 import { extractSkillInfo } from "@/lib/skillFileUtils";
 import { conversationService } from "@/services/conversationService";
 import { type SkillFormData, type SkillFileContent } from "@/types/skill";
+import type { GrantDraft } from "@/types/resourceGrant";
+import { ResourceGrantField } from "@/components/common/resource-grant/ResourceGrantField";
+import ResourceGrantTable from "@/components/common/resource-grant/ResourceGrantTable";
+import {
+  grantQueryKeys,
+  toGrantPayload,
+} from "@/services/resourceGrantService";
 import {
   fetchSkillsList,
   submitSkillForm,
@@ -54,7 +60,6 @@ import { normalizeSkillFiles } from "@/lib/skillFileUtils";
 import log from "@/lib/logger";
 import { getTenantResourceLimitMessage } from "@/const/errorMessageI18n";
 import { useAuthorizationContext } from "@/components/providers/AuthorizationProvider";
-import { useGroupDetails, useGroupList } from "@/hooks/group/useGroupList";
 import SkillBasicInfo from "./SkillBasicInfo";
 import { tagManagementApi } from "@/services/tagManagementService";
 import SkillDraftPanel from "./SkillDraftPanel";
@@ -64,7 +69,6 @@ import SkillPanelTitle, {
   skillDrawerHeader,
 } from "./SkillPanelTitle";
 import SkillConfigurationHeader from "./SkillConfigurationHeader";
-import SkillGroupSelection from "./SkillGroupSelection";
 import { usePermission } from "@/hooks/permission/usePermission";
 import resourcePanel from "@/components/resource/resource-panel.module.css";
 import { RESOURCE_REPOSITORY_EDIT_DRAWER_WIDTH } from "@/const/resourceRepository";
@@ -77,10 +81,10 @@ import { getExplicitlyDeletedSkillFiles } from "@/lib/skillFileEdit";
 
 const { TextArea } = Input;
 
-type EditFields = Pick<
-  SkillFormData,
-  "name" | "description" | "group_ids" | "ingroup_permission"
-> & { tag_value_ids?: number[] };
+type EditFields = Pick<SkillFormData, "name" | "description"> & {
+  tag_value_ids?: number[];
+  grant?: GrantDraft;
+};
 interface EditDraft {
   fields: EditFields;
   files: SkillFileContent[];
@@ -166,10 +170,11 @@ export default function SkillBuildModal({
   exportAction,
 }: SkillBuildModalProps) {
   const { t, i18n } = useTranslation("common");
-  const { user, getAccessibleGroupIds } = useAuthorizationContext();
+  const { user } = useAuthorizationContext();
   const { checkpoint, checkpointTags, hasChanges, confirmDiscard } =
     useSkillDiscard();
   const [form] = Form.useForm<SkillFormData & { tag_value_ids?: number[] }>();
+  const queryClient = useQueryClient();
   const isEditMode = Boolean(editingSkill);
   const isRepositoryEdit = repositoryLayout && isEditMode;
   const { isReady, can } = usePermission();
@@ -178,45 +183,8 @@ export default function SkillBuildModal({
   const showGroupStep = showGroupSteps && groupStep;
   const creationConversationId = useRef<string | undefined>(undefined);
   const savedCreatorSkillId = useRef<number | undefined>(undefined);
-  const isAdmin = can("skill:full_scope");
-  const isCreator =
-    !isEditMode ||
-    (!!editingSkill?.created_by &&
-      !!user?.id &&
-      String(editingSkill.created_by) === String(user.id));
-  const canEditGroupSettings = isAdmin || isCreator;
-  const {
-    data: groupData,
-    isLoading: groupsLoading,
-    isError: groupsError,
-    refetch: refreshGroups,
-  } = useGroupList(user?.tenantId ?? null);
-  const groupNamesById = useMemo(
-    () =>
-      new Map(
-        (groupData?.groups ?? []).map((group) => [
-          group.group_id,
-          group.group_name,
-        ])
-      ),
-    [groupData?.groups]
-  );
-  const accessibleGroupIds = useMemo(
-    () => getAccessibleGroupIds(),
-    [getAccessibleGroupIds]
-  );
-  const { groups: filteredGroups } = useGroupDetails(
-    groupData?.groups ?? [],
-    accessibleGroupIds
-  );
-  const groupSelectOptions = useMemo(
-    () =>
-      filteredGroups.map((group) => ({
-        label: group.group_name,
-        value: group.group_id,
-      })),
-    [filteredGroups]
-  );
+  const [grant, setGrant] = useState<GrantDraft>();
+  const [uploadGrant, setUploadGrant] = useState<GrantDraft>();
   const [activeTab, setActiveTab] = useState<string>(initialTab);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isLoadingEditFiles, setIsLoadingEditFiles] = useState(false);
@@ -274,19 +242,14 @@ export default function SkillBuildModal({
   const local = useSkillLocalDraft<EditDraft>(
     canDraft ? skillDraftKey(user, "edit", editingSkill?.skill_id) : null,
     (draft) => {
-      const {
-        group_ids,
-        ingroup_permission,
-        tag_value_ids,
-        name,
-        description,
-      } = draft.fields;
+      const { tag_value_ids, name, description } = draft.fields;
       form.setFieldsValue({
         name,
         description,
-        ...(canEditGroupSettings ? { group_ids, ingroup_permission } : {}),
+
         ...(savedTagIds.current && tag_value_ids ? { tag_value_ids } : {}),
       });
+      setGrant(draft.fields.grant);
       restoredFiles.current = draft.files;
       restoredVersion.current = draft.version;
       setSkillTabs(draft.files);
@@ -365,12 +328,9 @@ export default function SkillBuildModal({
   }, [isOpen]);
 
   useEffect(() => {
-    if (!isOpen || isEditMode) return;
-    form.setFieldsValue({
-      group_ids: accessibleGroupIds,
-      ingroup_permission: "READ_ONLY",
-    });
-  }, [accessibleGroupIds, form, isEditMode, isOpen]);
+    setGrant(undefined);
+    setUploadGrant(undefined);
+  }, [isOpen, editingSkill?.skill_id]);
 
   useEffect(() => {
     if (!isOpen) {
@@ -428,8 +388,6 @@ export default function SkillBuildModal({
         description: skill.description || "",
         source: skill.source || "custom",
         tags: Array.isArray(skill.tags) ? skill.tags : [],
-        group_ids: Array.isArray(skill.group_ids) ? skill.group_ids : [],
-        ingroup_permission: skill.ingroup_permission || "READ_ONLY",
       });
     };
 
@@ -461,9 +419,6 @@ export default function SkillBuildModal({
                 description: editingSkill.description || "",
                 source: editingSkill.source || "custom",
                 tags: editingSkill.tags || [],
-                group_ids: editingSkill.group_ids || [],
-                ingroup_permission:
-                  editingSkill.ingroup_permission || "READ_ONLY",
               };
         const resolvedSkillName = skillInfo.name?.trim() || skillName;
         const fileTree = await fetchSkillFiles(resolvedSkillName);
@@ -705,6 +660,14 @@ export default function SkillBuildModal({
                 skillTabs.map((tab) => tab.path)
               )
             : undefined,
+          grant:
+            grant &&
+            (!editingSkill ||
+              queryClient.getQueryData<GrantDraft>(
+                grantQueryKeys.resource("skill", String(editingSkill.skill_id))
+              )?.can_manage_grants === true)
+              ? toGrantPayload(grant)
+              : undefined,
         } as SkillData,
         allSkills,
         keepOpen ? () => {} : onSuccess,
@@ -721,7 +684,7 @@ export default function SkillBuildModal({
       );
       if (saved && keepOpen) {
         restoredVersion.current = undefined;
-        checkpoint(submittedFields, skillTabs);
+        checkpoint({ ...submittedFields, grant }, skillTabs);
         for (const path of deletedPaths) {
           if (!skillTabs.some((tab) => tab.path === path))
             explicitlyDeletedFilePathsRef.current.delete(path);
@@ -772,13 +735,11 @@ export default function SkillBuildModal({
       saveQueue.pause();
       return;
     }
-    const { name, description, group_ids, ingroup_permission, tag_value_ids } =
-      form.getFieldsValue(true);
+    const { name, description, tag_value_ids } = form.getFieldsValue(true);
     const fields = {
       name,
       description,
-      group_ids,
-      ingroup_permission,
+      grant,
       tag_value_ids,
     };
     const restored = restoredFiles.current === skillTabs;
@@ -817,6 +778,7 @@ export default function SkillBuildModal({
   }, [
     canDraft,
     editVersion,
+    grant,
     local.ready,
     fieldRevision,
     skillTabs,
@@ -848,7 +810,15 @@ export default function SkillBuildModal({
         onSuccess,
         closeModal,
         t,
-        onCreated
+        (id) => {
+          if (uploadGrant) {
+            void queryClient.invalidateQueries({
+              queryKey: ["grants-by-group"],
+            });
+          }
+          onCreated?.(id);
+        },
+        uploadGrant && toGrantPayload(uploadGrant)
       );
     } finally {
       setIsSubmitting(false);
@@ -1146,6 +1116,13 @@ export default function SkillBuildModal({
             </div>
           </Spin>
 
+          <ResourceGrantField
+            resourceType="skill"
+            tenantId={user?.tenantId}
+            value={uploadGrant}
+            onChange={setUploadGrant}
+          />
+
           <label
             htmlFor="skill-upload-input"
             className="flex flex-1 cursor-pointer flex-col items-center justify-center rounded-2xl border-2 border-dashed border-slate-200 bg-slate-50/70 px-6 py-10 text-center transition-colors hover:border-blue-400 hover:bg-blue-50/50"
@@ -1222,6 +1199,11 @@ export default function SkillBuildModal({
     );
   };
   const bindSavedSkill = async (id: number) => {
+    void queryClient.invalidateQueries({
+      queryKey: grantQueryKeys.resource("skill", String(id)),
+    });
+    if (grant)
+      void queryClient.invalidateQueries({ queryKey: ["grants-by-group"] });
     if (!editingSkill && !savedCreatorSkillId.current) onCreated?.(id);
     savedCreatorSkillId.current = id;
     if (creationConversationId.current) {
@@ -1248,6 +1230,16 @@ export default function SkillBuildModal({
         (tab) => tab.status !== "unsupported" && tab.status !== "read_error"
       )}
       onSkillFileSelect={setActiveSkillTab}
+    />
+  );
+
+  const grantField = (
+    <ResourceGrantField
+      resourceType="skill"
+      resourceId={editingSkill ? String(editingSkill.skill_id) : undefined}
+      tenantId={user?.tenantId}
+      value={grant}
+      onChange={setGrant}
     />
   );
 
@@ -1305,38 +1297,17 @@ export default function SkillBuildModal({
         ) : undefined
       }
       repositoryGroupSettings={
-        showGroupSteps ? (
-          <div hidden={!showGroupStep} className="rounded-lg bg-white p-4">
-            <Form.Item
-              name="ingroup_permission"
-              label={t("skillCreation.groupPermission")}
-            >
-              <Select
-                disabled={closing || !canEditGroupSettings}
-                options={(["EDIT", "READ_ONLY", "PRIVATE"] as const).map(
-                  (value) => ({
-                    value,
-                    label: t(
-                      `tenantResources.knowledgeBase.permission.${value}`
-                    ),
-                  })
-                )}
-              />
-            </Form.Item>
-            <Form.Item name="group_ids" label={t("skillCreation.selectGroups")}>
-              <SkillGroupSelection
-                groups={
-                  canEditGroupSettings
-                    ? filteredGroups
-                    : (groupData?.groups ?? [])
-                }
-                loading={groupsLoading}
-                isError={groupsError}
-                disabled={closing || !canEditGroupSettings}
-                preserveUnlistedSelection
-                onRetry={() => void refreshGroups()}
-              />
-            </Form.Item>
+        showGroupStep && editingSkill ? (
+          <div className="rounded-lg bg-background p-4">
+            <ResourceGrantTable
+              key={editingSkill.skill_id}
+              resourceType="skill"
+              tenantId={user?.tenantId ?? null}
+              resourceId={String(editingSkill.skill_id)}
+              value={grant ?? null}
+              onChange={(draft) => setGrant(draft ?? undefined)}
+              disabled={closing || isSubmitting}
+            />
           </div>
         ) : undefined
       }
@@ -1345,9 +1316,7 @@ export default function SkillBuildModal({
       textareaRefs={textareaRefs}
       shouldAutoScrollRef={shouldAutoScrollRef}
       onTextareaScroll={handleTextareaScroll}
-      groupSelectOptions={groupSelectOptions}
-      groupNamesById={groupNamesById}
-      canEditGroupSettings={canEditGroupSettings}
+      grantField={showGroupSteps ? undefined : grantField}
       tagEditor={
         isEditMode && editingSkill?.skill_id ? (
           <ResourceTagPicker

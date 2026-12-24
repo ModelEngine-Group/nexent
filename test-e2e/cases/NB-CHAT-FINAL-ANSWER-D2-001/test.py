@@ -104,7 +104,10 @@ async def test_northbound_answer_modes_match_finalized_history(tenant_a_user, no
         else:
             assert previews == [], "Explicit delta must retain its existing event types"
             root = [event for event in final_events if not event.get("invocation_id")]
-            assert any(event.get("answer_phase") == "delta" for event in root)
+            assert any(event.get("answer_phase") == "delta" for event in root), (
+                "Explicit delta missing from root final_answer stream",
+                [(event.get("answer_phase"), bool(event.get("invocation_id"))) for event in final_events],
+            )
             assert root[-1].get("answer_phase") == "complete"
             assert final_answer_text(events) == persisted[0]
             assert marker in persisted[0] and end in persisted[0]

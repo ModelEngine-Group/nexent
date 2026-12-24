@@ -47,6 +47,7 @@ from infrastructure.rdb.agent_model_overrides import read_agent_model_overrides
 from infrastructure.rdb.execution_models import get_model_by_model_id
 from infrastructure.rdb.workbench_skill_records import read_workbench_derived_tools
 from infrastructure.system_configuration.runtime import get_config_snapshot
+from permission.authorization.workbench_plan import ResolvedSkillMount
 from infrastructure.redis.run_state import runtime_state_service
 from runtime.execution.workspace_paths import create_run_workspace
 from nexent.core.agents.contracts.config import AgentConfig, ToolConfig
@@ -182,6 +183,8 @@ def _materialize_agent(
     *, language, sandbox_enabled, root_alias=None, publish_skill_artifacts=False, public_reference=None,
     root_only_alias=None, allow_scoped_aidp=False, native_knowledge=False, memory_conversation_id=None,
     workbench_version=None, allow_debug_planning=False, workbench_debug_run_id=None,
+    workbench_skills: tuple[ResolvedSkillMount, ...] = (),
+    local_skill_files=None,
 ):
     if any((
         resource.mcp_server_refs, resource.knowledge_base_refs,
@@ -208,7 +211,8 @@ def _materialize_agent(
     local_tools, mounted_skills = materialize_skill_tools(
         resource, actor, workspace_path, publish_artifacts=publish_skill_artifacts,
         public_reference=public_reference, workbench_version=workbench_version,
-        debug_run_id=workbench_debug_run_id,
+        debug_run_id=workbench_debug_run_id, workbench_skills=workbench_skills,
+        **({"local_skill_files": local_skill_files} if local_skill_files is not None else {}),
     )
     try:
         mounted_tools = read_workbench_derived_tools(
@@ -284,6 +288,7 @@ def _materialize_agent(
                 language=language, sandbox_enabled=sandbox_enabled, publish_skill_artifacts=publish_skill_artifacts,
                 root_only_alias=root_only_alias, native_knowledge=native_knowledge,
                 memory_conversation_id=memory_conversation_id,
+                local_skill_files=local_skill_files,
             )
             for child in resource.subagents
         ],
@@ -381,7 +386,7 @@ def _build_run_monitoring_catalog(payload, mcp: PreparedMCP, debug: bool):
 
 def prepare_run_snapshot(
     payload: PreparedEvaluationRun | PreparedAgentRun | PreparedEphemeralRun, actor: ServicePrincipal,
-    *, sandbox_run_id: str | None = None,
+    *, sandbox_run_id: str | None = None, workbench_skills: tuple[ResolvedSkillMount, ...] = (),
 ) -> AgentRunInfo:
     if any((
         payload.models.summary, payload.models.verifier, payload.models.embedding, payload.models.rerank,
@@ -463,6 +468,8 @@ def prepare_run_snapshot(
                 memory_conversation_id=payload.conversation_id if isinstance(payload, PreparedAgentRun) else None,
                 workbench_version=workbench_version, allow_debug_planning=debug,
                 workbench_debug_run_id=payload.run_id if workbench_debug else None,
+                workbench_skills=workbench_skills,
+                local_skill_files=getattr(payload, "_skill_files", None),
             )
             command_access = None
             if grant:

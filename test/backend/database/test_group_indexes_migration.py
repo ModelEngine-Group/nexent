@@ -72,6 +72,7 @@ def test_group_indexes_exist_after_the_migration_on_postgresql():
     """
     from sqlalchemy import create_engine, text
 
+    from infrastructure.system_configuration.models import SystemConfiguration
     from management.db.identity import group as group_db
     from test.backend.database.postgres_scratch import scratch_database
 
@@ -94,6 +95,8 @@ def test_group_indexes_exist_after_the_migration_on_postgresql():
         try:
             with engine.begin() as connection:
                 connection.exec_driver_sql("CREATE SCHEMA nexent")
+            # The hierarchy migration also seeds the group member limit.
+            SystemConfiguration.__table__.create(engine)
             group_db.TenantGroupInfo.__table__.create(engine)
             group_db.TenantGroupUser.__table__.create(engine)
             assert index_definitions(engine) == {}

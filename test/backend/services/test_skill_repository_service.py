@@ -547,7 +547,9 @@ def test_install_skill_from_repository_delegates_atomic_source_and_count():
 
     assert result["name"] == "Skill A Copy"
     assert result["source"] == "repository"
-    assert create_kwargs["ingroup_permission"] == "READ_ONLY"
+    # A skill installed from the repository gets no grant: it is visible to its installer only.
+    assert "ingroup_permission" not in create_kwargs
+    assert "grant_items" not in create_kwargs
     _skill_db_mock.get_skill_by_name.assert_not_called()
     assert create_kwargs["source_repository_id"] == 1
     # The import pipeline owns creation/source/count in one transaction.

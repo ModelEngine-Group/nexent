@@ -25,6 +25,7 @@ import type {
   ToolDisplayTextUpdateRequest,
 } from "@/types/agentConfig";
 import yaml from "js-yaml";
+import type { GrantPayload } from "@/types/resourceGrant";
 import type { SkillFileNode } from "@/types/skill";
 import type { TagResourcePredicate } from "@/types/tagManagement";
 
@@ -158,6 +159,7 @@ export const fetchTools = async () => {
       is_available: tool.is_available,
       is_user_selectable: tool.is_user_selectable !== false,
       blocked_by_denylist: tool.blocked_by_denylist === true,
+      mcp_grant_missing: tool.mcp_grant_missing === true,
       create_time: tool.create_time,
       usage: tool.usage, // New: handle usage field
       category: tool.category,
@@ -801,7 +803,8 @@ export interface UpdateAgentInfoPayload {
   author?: string;
   author_cas_username?: string | null;
   prompt?: string;
-  group_ids?: number[];
+  /** Replaces the group grants; an empty item list removes every group grant. */
+  grant?: GrantPayload;
   model_ids?: number[];
   max_steps?: number;
   requested_output_tokens?: number | null;
@@ -843,7 +846,6 @@ export interface UpdateAgentInfoPayload {
   related_agents?: { agent_id: number; version_no: number | null }[];
   expected_related_agents?: { agent_id: number; version_no: number | null }[];
   related_external_agent_ids?: number[];
-  ingroup_permission?: string;
   greeting_message?: string;
   example_questions?: string[];
   icon_url?: string;
@@ -1839,6 +1841,7 @@ export const createSkill = async (skillData: {
   content?: string;
   group_ids?: number[];
   ingroup_permission?: "EDIT" | "READ_ONLY" | "PRIVATE";
+  grant?: GrantPayload;
   files?: Array<{ path: string; content: string }>;
 }) => {
   try {
@@ -1858,6 +1861,7 @@ export const createSkill = async (skillData: {
     if (skillData.ingroup_permission !== undefined) {
       requestBody.ingroup_permission = skillData.ingroup_permission;
     }
+    if (skillData.grant !== undefined) requestBody.grant = skillData.grant;
 
     const response = await fetchWithErrorHandling(API_ENDPOINTS.skills.create, {
       method: "POST",
@@ -1974,6 +1978,7 @@ export const updateSkillById = async (
     config_values?: Record<string, unknown>;
     group_ids?: number[];
     ingroup_permission?: "EDIT" | "READ_ONLY" | "PRIVATE";
+    grant?: GrantPayload;
     files?: Array<{ path: string; content: string }>;
     deleted_files?: string[];
   },
@@ -1995,6 +2000,7 @@ export const updateSkillById = async (
       requestBody.group_ids = skillData.group_ids;
     if (skillData.ingroup_permission !== undefined)
       requestBody.ingroup_permission = skillData.ingroup_permission;
+    if (skillData.grant !== undefined) requestBody.grant = skillData.grant;
     if (skillData.files !== undefined) requestBody.files = skillData.files;
     if (skillData.deleted_files !== undefined)
       requestBody.deleted_files = skillData.deleted_files;
@@ -2077,7 +2083,8 @@ export const fetchSkillById = async (
 export const createSkillFromFile = async (
   skillName: string | null,
   file: File | Blob,
-  isUpdate: boolean = false
+  isUpdate: boolean = false,
+  grant?: GrantPayload
 ) => {
   try {
     const formData = new FormData();
@@ -2086,6 +2093,7 @@ export const createSkillFromFile = async (
       formData.append("skill_name", skillName);
     }
     formData.append("source", "custom");
+    if (grant !== undefined) formData.append("grant", JSON.stringify(grant));
 
     const endpoint =
       isUpdate && skillName

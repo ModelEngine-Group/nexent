@@ -69,7 +69,11 @@ const created = {
 
 beforeEach(() => {
   vi.resetAllMocks();
-  mocks.create.mockResolvedValue({ mcpId: 17 });
+  mocks.create.mockResolvedValue({
+    success: true,
+    data: null,
+    mcpId: created.mcp_id,
+  });
   mocks.list.mockResolvedValue({ success: true, data: [created] });
   mocks.assign.mockResolvedValue(undefined);
 });

@@ -24,6 +24,7 @@ import type {
   UpdateMcpServicePayload,
 } from "@/types/mcpTools";
 import type { McpTool } from "@/types/agentConfig";
+import type { GrantPayload } from "@/types/resourceGrant";
 
 export type McpToolsApiResult<T> = {
   success: boolean;
@@ -51,8 +52,7 @@ type AddContainerMcpToolPayload = {
   market_id?: number;
   port: number;
   mcp_config: McpContainerConfigPayload;
-  group_ids?: string;
-  ingroup_permission?: string;
+  grant?: GrantPayload;
   shared_fields?: Record<string, boolean>;
 };
 
@@ -617,7 +617,7 @@ export const addMcpToolService = async (payload: AddMcpServicePayload) => {
 };
 
 export const updateMcpToolService = async (
-  payload: UpdateMcpServicePayload
+  payload: UpdateMcpServicePayload | { mcp_id: number; grant: GrantPayload }
 ) => {
   try {
     const response = await fetchWithAuth(API_ENDPOINTS.mcp.update, {

@@ -143,3 +143,288 @@ async def test_relationship_cleanup_releases_parent_before_pinned_children(monke
     ]
     assert all(record["result"] == "DELETED" for record in results)
     assert delete.await_count == 3
+
+
+@pytest.mark.asyncio
+async def test_user_automation_task_never_inherits_draft_author_permissions(monkeypatch):
+    from shared.factories import automation
+
+    user = SimpleNamespace(id="user", access_token="user-session", tenant_id="tenant1")
+    author = SimpleNamespace(id="developer", access_token="author-session", tenant_id="tenant1")
+    assets = Mock()
+    calls = []
+
+    @asynccontextmanager
+    async def draft(identity, **kw):
+        assert identity is author and kw["retain_for_batch"]
+        assert kw["registry_role"] == "automation_seed"
+        yield 7, {}
+
+    async def request(path, json=None):
+        calls.append(path)
+        if path.endswith("/proposals"):
+            assert json["agent_id"] == 7 and json["conversation_id"] == 8
+            body = {"proposal_id": 9}
+        else:
+            body = {"task_id": 10}
+        return httpx.Response(200, json={"data": body})
+
+    @asynccontextmanager
+    async def client(service, *, token, **kwargs):
+        assert service == "runtime" and token == user.access_token
+        yield SimpleNamespace(post=request, patch=request, get=request)
+
+    conversation = AsyncMock(return_value=8)
+    monkeypatch.setattr(automation, "_draft_agent", draft)
+    monkeypatch.setattr(automation, "_create_conversation", conversation)
+    monkeypatch.setattr(automation, "model_id", AsyncMock(return_value=11))
+    monkeypatch.setattr(automation, "client", client)
+    monkeypatch.setattr(automation, "register_asset", assets)
+    assert await automation.prepare_automation_task(user, agent_owner=author) == 10
+    conversation.assert_awaited_once_with(user, "Local automation fixture")
+    assert calls[2:4] == ["/agent/automations/proposals/9/confirm", "/agent/automations/10/pause"]
+    assert [(call.args[1], call.kwargs["cleanup"]["identity"]) for call in assets.call_args_list
+            if "cleanup" in call.kwargs] == [("conversation_id", "user"), ("seeded_task_id", "user")]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("foreign", [True, False])
+async def test_import_fixture_approves_only_its_own_review(monkeypatch, foreign):
+    from shared.factories import repository
+
+    author = SimpleNamespace(id="author", access_token="author-session", tenant_id="tenant1")
+    admin = SimpleNamespace(id="admin", access_token="reviewer-session", tenant_id="tenant1")
+    assets = Mock()
+    decisions = []
+
+    @asynccontextmanager
+    async def draft(identity, **kwargs):
+        assert identity is author and kwargs["cleanup_identity"] == author.id
+        yield 7, {}
+
+    @asynccontextmanager
+    async def client(service, *, token):
+        async def post(path, json):
+            if path.startswith("/reviews/"):
+                assert token == admin.access_token
+                decisions.append((path, json))
+                return httpx.Response(200, json={"review_id": 9, "status": "approved", "repository_id": 10})
+            assert token == author.access_token
+            if path.endswith("/publish"):
+                return httpx.Response(200, json={"version_no": 2})
+            return httpx.Response(200, json={"review_id": 9, "source_resource_id": 8 if foreign else 7,
+                                            "version_no": 2, "status": "pending_review"})
+
+        yield SimpleNamespace(post=post, get=AsyncMock(return_value=httpx.Response(200)))
+
+    monkeypatch.setattr(repository, "_draft_agent", draft)
+    monkeypatch.setattr(repository, "_llm_id", AsyncMock(return_value=1))
+    monkeypatch.setattr(repository, "register_asset", assets)
+    monkeypatch.setattr(repository, "client", client)
+    if foreign:
+        with pytest.raises(AssertionError):
+            await repository.prepare_agent_listing(author, admin)
+        assert not decisions
+        assets.assert_not_called()
+    else:
+        assert await repository.prepare_agent_listing(author, admin) == 10
+        assert decisions == [("/reviews/9/decision", {"decision": "approve"})]
+        assert assets.call_args.kwargs["cleanup"]["identity"] == admin.id
+
+
+@pytest.mark.asyncio
+async def test_agent_memory_cleanup_is_limited_to_same_tenant_manager(monkeypatch):
+    from shared.factories import memory
+
+    user = SimpleNamespace(id="user", tenant_id="tenant", access_token="test-session")
+    admin = SimpleNamespace(id="admin", tenant_id="other")
+    register = Mock()
+    create = AsyncMock(return_value=httpx.Response(200, json={"memory_id": 12, "indexed": True}))
+
+    @asynccontextmanager
+    async def client(service, *, token, **kwargs):
+        assert token == user.access_token
+        yield SimpleNamespace(post=create)
+
+    monkeypatch.setenv("RESULT_DIR", "case")
+    monkeypatch.setattr(memory, "client", client)
+    monkeypatch.setattr(memory, "get_test_asset", lambda *_: 7)
+    monkeypatch.setattr(memory, "write_case_evidence", Mock())
+    monkeypatch.setattr(memory, "register_asset", register)
+    with pytest.raises(ValueError, match="same tenant"):
+        await memory._create_agent_memory(user, "fixture", manager=admin)
+    create.assert_not_called()
+    admin.tenant_id = user.tenant_id
+    assert await memory._create_agent_memory(user, "fixture", manager=admin) == 12
+    assert register.call_args.kwargs["cleanup"] == {
+        "kind": "delete_owned_memory", "identity": "admin", "memory_id": 12,
+    }
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("added", [True, False])
+async def test_aidp_group_releases_only_added_member_before_group(monkeypatch, added):
+    from importlib.util import module_from_spec, spec_from_file_location
+
+    path = Path(__file__).resolve().parents[3] / "cases/AGT-AUTO-7A2120E630C381C7/test.py"
+    spec = spec_from_file_location("aidp_group_case", path)
+    case = module_from_spec(spec)
+    spec.loader.exec_module(case)
+    admin = SimpleNamespace(access_token="admin", tenant_id="tenant")
+    dev = SimpleNamespace(user_id="developer")
+    api = SimpleNamespace(
+        post=AsyncMock(side_effect=[
+            httpx.Response(201, json={"data": {"group_id": 42}}),
+            httpx.Response(200 if added else 403, json={}, request=httpx.Request("POST", "http://fixture/groups/42/members")),
+        ]),
+        delete=AsyncMock(return_value=httpx.Response(200)),
+    )
+
+    @asynccontextmanager
+    async def client(service, *, token):
+        assert (service, token) == ("config", "admin")
+        yield api
+
+    monkeypatch.setattr(case, "client", client)
+    for name in ("register_owned_http", "register_asset", "mark_asset_state"):
+        monkeypatch.setattr(case, name, Mock())
+    lifecycle = case.aidp_dev_group.__wrapped__(admin, dev)
+    if added:
+        await anext(lifecycle)
+        await lifecycle.aclose()
+    else:
+        with pytest.raises(AssertionError):
+            await anext(lifecycle)
+    paths = ["/groups/42/members/developer", "/groups/42"] if added else ["/groups/42"]
+    assert [call.args[0] for call in api.delete.await_args_list] == paths
+    assert [call.args[3] for call in case.register_owned_http.call_args_list] == paths[::-1]
+    assert case.mark_asset_state.call_count == len(paths)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("recovers", [True, False])
+async def test_worker_retry_requires_actual_deletion_success(monkeypatch, recovers):
+    monkeypatch.setattr(asset_cleanup.asyncio, "sleep", AsyncMock())
+    original = httpx.Response(202, json={"status": "pending", "knowledge_id": 123})
+    blocked = httpx.Response(200, json={"status": "blocked", "phase": "files", "reason": "authorization"})
+    sequence = [blocked] * 9 + [httpx.Response(200, json={"status": "success"})] if recovers else [blocked] * 31
+    api = SimpleNamespace(get=AsyncMock(side_effect=sequence))
+    record = {}
+    if recovers:
+        await asset_cleanup.confirm_index_deletion(api, "/indices/owned", original, record)
+        assert record["deletion_status"] == "success"
+    else:
+        with pytest.raises(TimeoutError, match="blocked"):
+            await asset_cleanup.confirm_index_deletion(api, "/indices/owned", original, record)
+    assert record["deletion_block_reason"] == "authorization"
+    assert api.get.await_count == len(sequence)
+    for call in api.get.await_args_list:
+        assert call.args == ("/indices/owned/deletion",)
+        assert call.kwargs == {"params": {"knowledge_id": 123}}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("interrupted", [False, True])
+async def test_ingestion_outage_restores_exact_uploaded_bytes(monkeypatch, interrupted):
+    import hashlib
+    from contextlib import nullcontext
+    from d5.scenarios import scenario_reliability_deployment_special as recovery
+    from shared import postgres
+    from shared.factories import object_storage
+
+    @asynccontextmanager
+    async def context(*args, **kwargs):
+        yield {"index_name": "test-index"}
+
+    data = b"owned"
+    source = {"Body": SimpleNamespace(read=lambda: data), "ETag": "version",
+              "ContentType": "text/plain", "Metadata": {}}
+    s3 = Mock()
+    s3.get_object.return_value = source
+    s3.put_object.return_value = {"ETag": "version"}
+    storage = SimpleNamespace(_storage_client=SimpleNamespace(client=s3))
+    monkeypatch.setattr(object_storage, "configured_product_storage", lambda: nullcontext(storage))
+    monkeypatch.setattr(postgres, "apply_product_postgres_env", Mock())
+    monkeypatch.setattr(recovery, "destructive_deployment_enabled", Mock())
+    monkeypatch.setattr(recovery, "temporary_knowledge_base", context)
+    monkeypatch.setattr(recovery, "client", context)
+    monkeypatch.setattr(recovery, "_upload_kb_file", AsyncMock(return_value={
+        "record": {"file_id": "123"}, "object_name": "owned.txt"}))
+    monkeypatch.setattr(recovery, "_owned_file_state", Mock(return_value={
+        "status": "UPLOADED", "key": "owned.txt", "bucket": "test",
+        "sha256": hashlib.sha256(data).hexdigest()}))
+    process = AsyncMock(side_effect=TimeoutError if interrupted else [
+        {"status": "FAILED", "error": "missing", "attempt": 1},
+        {"status": "COMPLETED", "attempt": 2}])
+    monkeypatch.setattr(recovery, "_process_owned_file", process)
+    with pytest.raises(TimeoutError) if interrupted else nullcontext():
+        await recovery._data_process_recovery(SimpleNamespace(access_token="fixture"))
+    s3.delete_object.assert_called_once_with(Bucket="test", Key="owned.txt")
+    s3.put_object.assert_called_once_with(Bucket="test", Key="owned.txt", Body=data,
+                                         ContentType="text/plain", Metadata={}, IfNoneMatch="*")
+    assert process.await_count == (1 if interrupted else 2)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("role", ["configurable", "d4_created"])
+async def test_only_marketplace_source_is_private(monkeypatch, role):
+    from shared import asset_registry
+    from shared.factories import skill
+
+    author = SimpleNamespace(id="tenant_a_dev", access_token="author")
+    created = {}
+
+    async def post(path, json):
+        assert path == "/skills"
+        created.update(json)
+        return httpx.Response(201, json={"name": json["name"], "skill_id": 15})
+
+    async def get(path):
+        assert path == "/skills/" + created["name"]
+        return httpx.Response(200, json={"name": created["name"]})
+
+    @asynccontextmanager
+    async def client(service, *, token):
+        assert (service, token) == ("config", "author")
+        yield SimpleNamespace(get=get, post=post)
+
+    monkeypatch.setattr(skill, "client", client)
+    monkeypatch.setattr(asset_registry, "all_registered_assets", lambda: {})
+    monkeypatch.setattr(asset_registry, "runtime_dir", lambda: None)
+    monkeypatch.setattr(asset_registry, "register_asset", Mock())
+    await skill.prepare_skill(author, role=role, cleanup_identity=author.id, owner="fixture")
+    if role == "d4_created":
+        assert created["ingroup_permission"] == "PRIVATE" and created["group_ids"] == []
+    else:
+        assert "ingroup_permission" not in created and "group_ids" not in created
+
+
+@pytest.mark.asyncio
+async def test_unpublish_owned_skill_before_deleting_source(monkeypatch):
+    def entry(identity, method, path, **body):
+        return {"source": "dynamic", "value": "one", "owner_case_id": "PW-SKILL-02",
+                "cleanup": {"service": "config", "identity": identity, "method": method, "path": path, **body}}
+
+    monkeypatch.setattr(asset_cleanup, "all_registered_assets", lambda: {
+        "owned_skill_listings": {"7": entry("reviewer", "PATCH", "/repository/skill/7/status",
+                                            json={"status": "not_shared"})},
+        "skills": {"source": entry("author", "DELETE", "/skills/one")},
+    })
+    monkeypatch.setattr(asset_cleanup, "sign_in", AsyncMock(side_effect=lambda name: SimpleNamespace(access_token=name)))
+    monkeypatch.setattr(asset_cleanup, "mark_asset_state", Mock())
+    calls = []
+
+    @asynccontextmanager
+    async def client(service, *, token):
+        async def request(method, path, **kwargs):
+            calls.append((token, method, path, kwargs.get("json")))
+            return httpx.Response(200)
+        yield SimpleNamespace(request=request)
+
+    monkeypatch.setattr(asset_cleanup, "client", client)
+    results = await asset_cleanup.cleanup_registered_assets()
+    assert all(item["result"] == "DELETED" for item in results)
+    assert calls == [
+        ("reviewer", "PATCH", "/repository/skill/7/status", {"status": "not_shared"}),
+        ("author", "DELETE", "/skills/one", None),
+    ]

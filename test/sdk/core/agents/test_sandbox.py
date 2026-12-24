@@ -4694,7 +4694,9 @@ class TestBuildDockerExecutorNetworkModes:
 
     @pytest.mark.parametrize("host_tools_exist", [True, False])
     @pytest.mark.parametrize("drive", ["", "C:"])
-    def test_session_callback_mapping_for_current_or_later_workers(self, monkeypatch, host_tools_exist, drive):
+    @pytest.mark.parametrize("scope", [SandboxScope.SESSION, SandboxScope.SYSTEM])
+    @pytest.mark.parametrize("offline", [False, True])
+    def test_callback_mapping_for_current_or_later_workers(self, monkeypatch, host_tools_exist, drive, scope, offline):
         monkeypatch.setattr(sandbox_module, "Path", MagicMock())
         sandbox_module.Path.return_value.resolve.return_value.drive = drive
         pool = SandboxPoolManager.get_instance()
@@ -4719,20 +4721,20 @@ class TestBuildDockerExecutorNetworkModes:
         monkeypatch.setattr(sandbox_module, "_is_containerized_runtime", lambda: False)
         monkeypatch.setattr(
             pool,
-            "_build_session_docker_executor",
-            lambda config, logger_, kwargs: captured.update(kwargs) or executor,
+            "_build_system_docker_executor" if scope == SandboxScope.SYSTEM else "_build_session_docker_executor",
+            lambda config, logger_, kwargs, **options: captured.update(kwargs) or executor,
         )
         monkeypatch.setattr(sandbox_module, "_install_host_tool_bridge", lambda item, *args, **kwargs: item)
         monkeypatch.setattr(sandbox_module, "_wrap_executor", lambda item, config, logger_: item)
 
         result = pool._build_docker_executor(
-            SandboxConfig(level=SandboxLevel.DOCKER, scope=SandboxScope.SESSION),
+            SandboxConfig(level=SandboxLevel.DOCKER, scope=scope, network_disabled=offline),
             MagicMock(),
             host_tools_exist=host_tools_exist,
         )
 
         assert result is executor
-        if drive:
+        if drive or (scope == SandboxScope.SYSTEM and offline and not host_tools_exist):
             assert "extra_hosts" not in captured
             bridge_network.reload.assert_not_called()
         else:
@@ -5616,7 +5618,7 @@ class TestTargetedSandboxCoverage:
     def test_online_system_sandbox_uses_bridge_and_package_install_environment(self, monkeypatch):
         pool = SandboxPoolManager.get_instance()
         executor = SimpleNamespace(__call__=MagicMock(return_value="ok"))
-        network = MagicMock(attrs={"Internal": True, "Containers": {}})
+        network = MagicMock(attrs={"IPAM": {"Config": [{"Gateway": "172.17.0.1"}]}})
         docker_module = SimpleNamespace(
             from_env=lambda: SimpleNamespace(networks=SimpleNamespace(get=MagicMock(return_value=network))),
             errors=SimpleNamespace(NotFound=KeyError),

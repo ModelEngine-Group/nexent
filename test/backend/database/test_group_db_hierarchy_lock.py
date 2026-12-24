@@ -64,7 +64,9 @@ def models(monkeypatch):
     group_model, member_model = MagicMock(name="TenantGroupInfo"), MagicMock(name="TenantGroupUser")
     monkeypatch.setattr(group_db, "TenantGroupInfo", group_model)
     monkeypatch.setattr(group_db, "TenantGroupUser", member_model)
-    return SimpleNamespace(group=group_model, member=member_model)
+    update = MagicMock()
+    monkeypatch.setattr(group_db, "update", update)
+    return SimpleNamespace(group=group_model, member=member_model, update=update)
 
 
 @pytest.fixture
@@ -83,7 +85,10 @@ def db(monkeypatch):
         return owned if db_session is None else nullcontext(db_session)
 
     monkeypatch.setattr(group_db, "get_db_session", _get_db_session)
-    return SimpleNamespace(session=session, history=history, requested_sessions=requested_sessions)
+    session.scalar.return_value = TENANT
+    revoke = MagicMock()
+    monkeypatch.setattr(group_db, "delete_by_group", revoke)
+    return SimpleNamespace(session=session, history=history, requested_sessions=requested_sessions, revoke=revoke)
 
 
 def _top_level_calls(db):
@@ -95,12 +100,22 @@ def _top_level_calls(db):
 # remove_empty_group: child check, member check and delete inside the tenant lock
 # ──────────────────────────────────────────────────────────────────────────────
 
+def _assert_deleted_group(db, models, member_update, values):
+    models.update.assert_called_once_with(models.group)
+    statement = models.update.return_value.where.return_value
+    statement.values.assert_called_once_with(**values)
+    statement.values.return_value.returning.assert_called_once_with(models.group.tenant_id)
+    db.session.scalar.assert_called_once_with(statement.values.return_value.returning.return_value)
+    member_update.filter.return_value.update.assert_called_once_with(values, synchronize_session=False)
+    db.revoke.assert_called_once_with(db.session, tenant_id=TENANT, group_id=5, actor_id=values.get("updated_by"))
+
+
 def test_remove_empty_group_checks_and_deletes_in_one_locked_transaction(db, models):
     """An empty group is deleted after both counts, under the tenant lock, in one transaction."""
     child_query, member_query = _query(count=0), _query(count=0)
-    group_update, member_update = _query(update=1), _query(update=2)
+    member_update = _query(update=2)
     db.session.query.side_effect = [
-        _query(first=_Row()), child_query, member_query, group_update, member_update,
+        _query(first=_Row()), child_query, member_query, member_update,
     ]
 
     result = group_db.remove_empty_group(5, updated_by="admin-a")
@@ -110,10 +125,10 @@ def test_remove_empty_group_checks_and_deletes_in_one_locked_transaction(db, mod
     # and only then are children and members counted and the rows soft-deleted.
     assert _top_level_calls(db) == [
         "session.query", "session.execute", "session.refresh",
-        "session.query", "session.query", "session.query", "session.query",
+        "session.query", "session.query", "session.scalar", "session.query",
     ]
     assert [call.args[0] for call in db.session.query.call_args_list] == [
-        models.group, models.group, models.member, models.group, models.member,
+        models.group, models.group, models.member, models.member,
     ]
     assert child_query.filter.return_value.count.call_count == 1
     assert member_query.filter.return_value.count.call_count == 1
@@ -124,25 +139,19 @@ def test_remove_empty_group_checks_and_deletes_in_one_locked_transaction(db, mod
     assert len(db.requested_sessions) == 2
     assert db.requested_sessions[0] is None
     assert db.requested_sessions[1] is db.session
-    for update_query in (group_update, member_update):
-        update_query.filter.return_value.update.assert_called_once_with(
-            {"delete_flag": "Y", "updated_by": "admin-a"}, synchronize_session=False
-        )
+    _assert_deleted_group(db, models, member_update, {"delete_flag": "Y", "updated_by": "admin-a"})
 
 
 def test_remove_empty_group_without_an_operator_sets_only_the_delete_flag(db, models):
     """No operator means the audit column is left to the database defaults."""
-    group_update, member_update = _query(update=1), _query(update=0)
+    member_update = _query(update=0)
     db.session.query.side_effect = [
-        _query(first=_Row()), _query(count=0), _query(count=0), group_update, member_update,
+        _query(first=_Row()), _query(count=0), _query(count=0), member_update,
     ]
 
     assert group_db.remove_empty_group(5) == {"deleted": True, "child_count": 0, "member_count": 0}
 
-    for update_query in (group_update, member_update):
-        update_query.filter.return_value.update.assert_called_once_with(
-            {"delete_flag": "Y"}, synchronize_session=False
-        )
+    _assert_deleted_group(db, models, member_update, {"delete_flag": "Y"})
 
 
 def test_remove_empty_group_refuses_a_child_created_concurrently(db, models):
@@ -201,8 +210,9 @@ def test_remove_empty_group_reports_a_group_deleted_while_it_waited_for_the_lock
 def test_remove_empty_group_reports_a_group_removed_by_an_unlocked_writer(db, models):
     """A delete that matches no row means the group is gone, not that it is occupied."""
     db.session.query.side_effect = [
-        _query(first=_Row()), _query(count=0), _query(count=0), _query(update=0), _query(update=0),
+        _query(first=_Row()), _query(count=0), _query(count=0),
     ]
+    db.session.scalar.return_value = None
 
     with pytest.raises(NotFoundException, match="Group 5 not found"):
         group_db.remove_empty_group(5)
@@ -210,17 +220,14 @@ def test_remove_empty_group_reports_a_group_removed_by_an_unlocked_writer(db, mo
 
 def test_remove_group_still_owns_its_transaction_when_called_directly(db, models):
     """The tenant cascade keeps using remove_group, which opens its own transaction."""
-    group_update, member_update = _query(update=1), _query(update=1)
-    db.session.query.side_effect = [group_update, member_update]
+    member_update = _query(update=1)
+    db.session.query.side_effect = [member_update]
 
     assert group_db.remove_group(5, "system") is True
 
     assert db.requested_sessions == [None]
     db.session.execute.assert_not_called()
-    for update_query in (group_update, member_update):
-        update_query.filter.return_value.update.assert_called_once_with(
-            {"delete_flag": "Y", "updated_by": "system"}, synchronize_session=False
-        )
+    _assert_deleted_group(db, models, member_update, {"delete_flag": "Y", "updated_by": "system"})
 
 
 # ──────────────────────────────────────────────────────────────────────────────
@@ -416,6 +423,9 @@ def test_remove_group_subtrees_locks_every_tenant_of_the_selection_in_one_order(
     group_db.remove_group_subtrees([5, 7])
 
     assert _lock_keys(cascade) == ["tenant-group-limit:tenant-a", "tenant-group-limit:tenant-b"]
+    assert {(c.kwargs["tenant_id"], c.kwargs["group_id"]) for c in cascade.revoke.call_args_list} == {
+        ("tenant-b", 5), ("tenant-a", 7),
+    }
     # One transaction covers every tenant, so the cascade stays all-or-nothing.
     assert len(cascade.requested_sessions) == 1
 

@@ -1,19 +1,16 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Read authorized list rows and display projections through StorageInterface."""
 
-import logging
-
-from contracts.constants.constants import ASSET_OWNER_TENANT_ID, DEFAULT_GROUP_ID
+from contracts.constants.constants import ASSET_OWNER_TENANT_ID
 from contracts.access.roles import has_any_role
 from management.services.knowledge_base.collection.metadata_authorization import (
     metadata_identity,
     metadata_permission,
 )
+from infrastructure.rdb.knowledge_search_records import attach_knowledge_grants
 from infrastructure.rdb.serialization import convert_string_to_list
 from nexent.storage.errors import (
     Conflict,
-    DeadlineExceeded,
-    OperationCancelled,
     ScopeDenied,
 )
 from nexent.storage.models import (
@@ -27,13 +24,11 @@ from nexent.storage.models import (
 from infrastructure.storage.knowledge.collection_metadata import collection_metadata_ports
 from infrastructure.storage.knowledge.listing import (
     CATALOG,
-    CONFIG,
     TAGS,
     knowledge_listing_ports,
 )
+from permission.authorization.grants import GrantScope
 from tools.knowledge.search import knowledge_search_revision
-
-logger = logging.getLogger(__name__)
 
 
 def _scope(records, actor, tenant):
@@ -53,22 +48,6 @@ def _pages(records, dataset, query, context):
         if page.next_cursor in seen:
             raise Conflict()
         seen.add(page.next_cursor); cursor = page.next_cursor
-
-
-def _default_group(records, context):
-    try:
-        page = records.query(CONFIG, RecordQuery(where=Comparison('config_key', 'eq', DEFAULT_GROUP_ID)),
-                             PageRequest(limit=2), context=context)
-        if len(page.items) > 1 or page.next_cursor:
-            raise Conflict()
-        raw = page.items[0]['config_value'] if page.items else None
-        return int(raw) if raw else None
-    except (DeadlineExceeded, OperationCancelled, ScopeDenied):
-        raise
-    except Exception as error:  # noqa: BLE001 - Preserve the old display-only group lookup.
-        logger.warning('knowledge_list_default_group_unavailable operation_id=%s exception_type=%s',
-                       context.operation_id, type(error).__name__)
-        return None
 
 
 class KnowledgeListingReader:
@@ -99,22 +78,24 @@ class KnowledgeListingReader:
             _scope(records, actor, tenant_id)
             ordering = (Sort('update_time', descending=True), Sort('knowledge_id', descending=True),
                         Sort('index_name', descending=True)) if ordered else (Sort('knowledge_id'),)
-            result, default, loaded = [], None, False
-            for row in _pages(records, CATALOG, RecordQuery(order_by=ordering), context):
-                if row['knowledge_sources'] == 'datamate':
-                    continue
+            result = []
+            rows = [dict(row) for row in _pages(records, CATALOG, RecordQuery(order_by=ordering), context)
+                    if row['knowledge_sources'] != 'datamate']
+            attach_knowledge_grants(rows)
+            for row in rows:
                 permission = metadata_permission(row, actor, roles, groups, view)
                 if permission is None:
                     continue
-                row = dict(row)
+                grants = row.pop("knowledge_grants", [])
+                row["grant_scope"] = (
+                    GrantScope.ALL if any(grant.scope == GrantScope.ALL for grant in grants) else GrantScope.GROUPS
+                )
                 row['_metadata_revision'] = knowledge_search_revision(row)
                 row['permission'] = permission
                 if row['group_ids']:
                     row['group_ids'] = convert_string_to_list(row['group_ids'])
                 else:
-                    if not loaded:
-                        default, loaded = _default_group(records, context), True
-                    row['group_ids'] = [default] if default else []
+                    row['group_ids'] = []
                 for field in ('create_time', 'update_time', 'last_summary_time'):
                     value = row.get(field)
                     if isinstance(value, str) and value.endswith('+00:00'):

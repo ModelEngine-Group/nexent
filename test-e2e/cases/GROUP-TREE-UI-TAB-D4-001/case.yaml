@@ -38,9 +38,9 @@ case:
   - order: 2
     action: Expand/collapse the tree, check per-node direct member counts and hover actions, select each of two
       same-name groups, and search a shared name fragment.
-    expected: Both same-name groups show with their distinct full paths in the detail; search highlights both and
-      auto-expands their paths; detail shows name, level, full path, direct member count, child count, the member
-      total including child groups (for a group that has child groups) and the two tabs.
+    expected: Tree rows have at least 32 px of height with centered controls. Both same-name groups show their
+      distinct full paths in the detail. Search highlights both and auto-expands their paths. Detail shows name,
+      level, total members, direct members, members only in descendants, child group count and the two tabs.
   - order: 3
     action: Open the creation drawer, fill step 1 (name required, trimmed, at most 100 characters and without "/",
       description optional, parent dropdown showing the
@@ -63,9 +63,9 @@ case:
     expected: The confirmation states grants are deleted together; backend rejection reasons (member list with "etc", or
       child-first message) show verbatim in the confirmation; the empty group deletes successfully.
   - order: 7
-    action: Open the members tab of a parent group that has a child group with members.
-    expected: Only directly joined users list; users of the child group do not appear in the parent's members tab; add/remove
-      works as in the current member window.
+    action: Open a parent with members A and B and a single child with members B and C. Then select the child.
+    expected: The parent lists A, B and C once each with counts 3, 2 and 1 in that order. Only A and B can be
+      removed from the parent. The child shows its full path and counts 2, 2 and 0.
   expected_results:
   - Every RULE-001..007 checkpoint is verified by hand in the browser and matches the specified behavior.
   - Screenshots are archived for each checkpoint as the acceptance evidence.
@@ -75,7 +75,7 @@ case:
   - Create a child, edit, and attempt a duplicate rename.
   - Move by drag and dialog including invalid and blank-space drops; check non-manager visibility.
   - Delete groups with members, with children, and an empty group; read the prompts.
-  - Inspect the members tab for direct-only membership.
+  - Check distinct subtree membership and direct-only removal.
   final_business_result:
   - The user group tab behaves per RULE-001..007 and the manual acceptance is recorded with screenshots.
   failure_evidence:

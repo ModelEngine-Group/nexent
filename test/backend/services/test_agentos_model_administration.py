@@ -1,7 +1,7 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
 from contextlib import nullcontext
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import AsyncMock, Mock, call
 
 import pytest
 from pydantic import ValidationError
@@ -50,7 +50,7 @@ async def test_probe_keeps_stored_key_on_the_tenant_model_endpoint(monkeypatch, 
 def test_model_mutations_scope_sql_to_active_tenant(monkeypatch, operation):
     session = Mock()
     session.execute.return_value.rowcount = 0
-    monkeypatch.setattr(model_records, "get_db_session", lambda: nullcontext(session))
+    monkeypatch.setattr(model_records, "get_db_session", lambda db_session=None: nullcontext(session))
     monkeypatch.setattr(model_records.db_client, "clean_string_values", lambda data: data.copy())
 
     if operation == "update":
@@ -67,12 +67,21 @@ def test_model_mutations_scope_sql_to_active_tenant(monkeypatch, operation):
 
 def test_tenant_model_cleanup_uses_one_scoped_update(monkeypatch):
     session = Mock()
-    session.execute.return_value.rowcount = 2
-    monkeypatch.setattr(model_records, "get_db_session", lambda: nullcontext(session))
+    session.scalars.return_value.all.return_value = [10, 20]
+    revoke = Mock()
+    monkeypatch.setattr(model_records.grant_storage, "delete", revoke)
+    monkeypatch.setattr(model_records, "get_db_session", lambda db_session=None: nullcontext(session))
 
     assert model_records.deactivate_tenant_models("actor", "tenant") == 2
-    session.execute.assert_called_once()
-    statement = session.execute.call_args.args[0].compile(dialect=postgresql.dialect())
+    session.scalars.assert_called_once()
+    assert revoke.call_args_list == [
+        call(
+            session, tenant_id="tenant", resource_type=model_records.ResourceType.MODEL,
+            resource_id=str(model_id), actor_id="actor",
+        )
+        for model_id in (10, 20)
+    ]
+    statement = session.scalars.call_args.args[0].compile(dialect=postgresql.dialect())
     values, where = str(statement).split(" WHERE ", maxsplit=1)
     assert "tenant_id" not in values
     assert "tenant_id" in where and "delete_flag" in where

@@ -140,7 +140,7 @@ class TestPermissionEnforcement:
             soft_delete = MagicMock(return_value=True)
             cleanup_documents = MagicMock(return_value=0)
             with patch.object(aidp_mgmt_app, "delete_aidp_kb_impl", return_value=True), \
-                 patch.object(aidp_mgmt_app.perms, "soft_delete_permission", soft_delete), \
+                 patch.object(aidp_mgmt_app.perms, "delete_permission_with_grants", soft_delete), \
                  patch.object(
                      aidp_mgmt_app,
                      "_cleanup_document_assignments_for_deleted_knowledge_base",
@@ -153,7 +153,7 @@ class TestPermissionEnforcement:
             aidp_permission_service.require_permission = original_require
         assert response.status_code == HTTPStatus.OK
         assert response.json() == {"success": True}
-        soft_delete.assert_called_once()
+        soft_delete.assert_called_once_with(kb_id="kb-1", tenant_id=TENANT_ID, updated_by=USER_ID)
         cleanup_documents.assert_called_once_with("tenant-test", "kb-1", "user-test")
 
     def test_set_permission_private_clears_groups(self):
@@ -167,7 +167,7 @@ class TestPermissionEnforcement:
         )
         try:
             update_perm = MagicMock(return_value=True)
-            with patch.object(aidp_mgmt_app.perms, "update_permission", update_perm), \
+            with patch.object(aidp_mgmt_app.perms, "replace_grants", update_perm), \
                  patch.object(aidp_mgmt_app.perms, "_validate_group_ids_strict") as mock_validate:
                 response = client.patch(
                     "/aidp-mgmt/aidp-permissions/kb-1",
@@ -180,7 +180,7 @@ class TestPermissionEnforcement:
         # validation must NOT be called for PRIVATE; group_ids is forced to []
         mock_validate.assert_not_called()
         kwargs = update_perm.call_args.kwargs
-        assert kwargs["group_ids"] == []
+        assert kwargs["grants"] == []
 
     def test_set_permission_requires_groups_when_not_private(self):
         from ext_components.aidp.services import aidp_permission_service

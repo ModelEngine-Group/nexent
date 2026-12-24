@@ -4,6 +4,9 @@
 import hmac
 import json
 import os
+import stat
+import sys
+from contextlib import closing
 from hashlib import sha256
 from pathlib import Path, PureWindowsPath
 
@@ -25,21 +28,42 @@ def _raise_walk_error(error: OSError) -> None:
     raise error
 
 
-def capture_skill_files(tenant_id: str, name: str) -> dict[str, bytes]:
-    """Read bounded regular files from one skill without following directory links."""
+def skill_source_path(tenant_id: str, name: str) -> Path:
+    """Resolve the source location without resolving away links inside a bundle."""
     if not environment.CONTAINER_SKILLS_PATH:
         raise ValueError("Skill storage is not configured")
     root = Path(environment.CONTAINER_SKILLS_PATH).resolve()
-    skill = root / skill_path_segment(tenant_id) / skill_path_segment(name)
-    return read_skill_directory(skill)
+    return root / skill_path_segment(tenant_id) / skill_path_segment(name)
+
+
+def capture_skill_files(tenant_id: str, name: str) -> dict[str, bytes]:
+    """Read bounded regular files from one skill without following directory links."""
+    return read_skill_directory(skill_source_path(tenant_id, name))
 
 
 def read_skill_directory(skill: Path) -> dict[str, bytes]:
     """Read an installed or staged Skill tree with the runtime bundle limits."""
     if skill.resolve() != skill or not skill.is_dir():
         raise ValueError("Skill directory is unavailable")
+
+    open_files = _open_skill_files_linux if sys.platform == "linux" else _open_skill_files
     files: dict[str, bytes] = {}
     remaining = MAX_SKILL_BYTES
+    with closing(open_files(skill)) as entries:
+        for name, stream in entries:
+            if len(files) >= MAX_SKILL_FILES:
+                raise ValueError("Unsupported skill bundle")
+            content = stream.read(remaining + 1)
+            remaining -= len(content)
+            if remaining < 0:
+                raise ValueError("Skill bundle exceeds the file size limit")
+            files[name] = content
+    if "SKILL.md" not in files:
+        raise ValueError("Skill guide is unavailable")
+    return files
+
+
+def _open_skill_files(skill: Path):
     for directory, subdirs, filenames in os.walk(skill, onerror=_raise_walk_error):
         current = Path(directory)
         for component in [*subdirs, *filenames]:
@@ -48,17 +72,51 @@ def read_skill_directory(skill: Path) -> dict[str, bytes]:
                 raise ValueError("Skill bundle contains a link")
         for filename in filenames:
             path = current / filename
-            if len(files) >= MAX_SKILL_FILES or not path.is_file():
+            if not path.is_file():
                 raise ValueError("Unsupported skill bundle")
             with path.open("rb") as stream:
-                content = stream.read(remaining + 1)
-            remaining -= len(content)
-            if remaining < 0:
-                raise ValueError("Skill bundle exceeds the file size limit")
-            files[path.relative_to(skill).as_posix()] = content
-    if "SKILL.md" not in files:
-        raise ValueError("Skill guide is unavailable")
-    return files
+                yield path.relative_to(skill).as_posix(), stream
+
+
+def _open_skill_files_linux(skill: Path):
+    # Check and open entries relative to their parent directory without resolving
+    # the same ancestors for every file on a shared mount.
+    directory_flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    file_flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
+
+    def walk(directory, prefix):
+        subdirs = []
+        with os.scandir(directory) as entries:
+            for entry in entries:
+                name = skill_path_segment(entry.name)
+                if entry.is_symlink():
+                    raise ValueError("Skill bundle contains a link")
+                if entry.is_dir(follow_symlinks=False):
+                    subdirs.append(name)
+                    continue
+                if not entry.is_file(follow_symlinks=False):
+                    raise ValueError("Unsupported skill bundle")
+                fd = os.open(name, file_flags, dir_fd=directory)
+                try:
+                    if not stat.S_ISREG(os.fstat(fd).st_mode):
+                        raise ValueError("Unsupported skill bundle")
+                    with open(fd, "rb", closefd=False) as stream:
+                        yield prefix + name, stream
+                finally:
+                    os.close(fd)
+
+        for name in subdirs:
+            child = os.open(name, directory_flags, dir_fd=directory)
+            try:
+                yield from walk(child, prefix + name + "/")
+            finally:
+                os.close(child)
+
+    root = os.open(skill, directory_flags)
+    try:
+        yield from walk(root, "")
+    finally:
+        os.close(root)
 
 
 def validate_skill_context(context_items, rows) -> None:

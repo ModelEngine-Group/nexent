@@ -30,13 +30,15 @@ import {
 } from "@/ext_components/aidp/shared/utils/aidpKnowledgeValidation";
 import type { AidpGraphConfig } from "@/ext_components/aidp/shared/types/management";
 import { useDeployment } from "@/components/providers/deploymentProvider";
+import { useAuthorizationContext } from "@/components/providers/AuthorizationProvider";
 import { ApiError } from "@/services/api";
 import { useErrorHandler } from "@/hooks/useErrorHandler";
+import { toGrantPayload } from "@/services/resourceGrantService";
+import type { GrantDraft } from "@/types/resourceGrant";
 import {
   getAidpErrorMessage,
   isAidpDuplicateError,
 } from "@/ext_components/aidp/shared/utils/aidpErrorUtils";
-import { useAidpGroupOptions } from "@/ext_components/aidp/shared/hooks/useAidpGroupOptions";
 import { scrollToFirstAidpFormError } from "@/ext_components/aidp/shared/utils/aidpFormErrors";
 import {
   useAidpModels,
@@ -125,15 +127,12 @@ const AidpCreateKbPage: React.FC = () => {
     }
   }, [enableAidpKnowledge, isDeploymentReady, locale, router]);
 
-  // ---- Permissions and groups ----
-  const {
-    isUser,
-    canConfigureGroupPermissions,
-    canReadGroups,
-    groupOptions,
-    groupsLoading,
-    groupsError,
-  } = useAidpGroupOptions();
+  // ---- Grant ----
+  const { user } = useAuthorizationContext();
+  const tenantId = user?.tenantId || null;
+  /** Undefined until the user confirms a grant in the dialog. */
+  const [grant, setGrant] = useState<GrantDraft>();
+
   const name = Form.useWatch("name", form);
   const description = Form.useWatch("description", form);
   const topK = Form.useWatch("topk", form);
@@ -142,7 +141,6 @@ const AidpCreateKbPage: React.FC = () => {
     (!validKbName(name) ||
       !validKbDescription(description, true) ||
       !validTopK(topK));
-  const ingroupPermission = Form.useWatch("ingroup_permission", form);
 
   const modelsQuery = useAidpModels();
   const llmModelOptions = useMemo(
@@ -244,10 +242,8 @@ const AidpCreateKbPage: React.FC = () => {
       graph_synonym_merge: AIDP_CREATE_DEFAULTS.graph_synonym_merge,
       graph_disambiguation: AIDP_CREATE_DEFAULTS.graph_disambiguation,
       graph_prompt_text: "",
-      ingroup_permission: isUser ? "PRIVATE" : "READ_ONLY",
-      group_ids: [],
     });
-  }, [form, isUser]);
+  }, [form]);
 
   const goBackToList = () => router.push(`/${locale}/knowledges`);
 
@@ -278,15 +274,6 @@ const AidpCreateKbPage: React.FC = () => {
       // Direct creation skips goNext. On step 1 the validated fields are unmounted.
       if (step === 0) await form.validateFields();
       const values = form.getFieldsValue(true);
-      const permission = isUser
-        ? "PRIVATE"
-        : values.ingroup_permission || "READ_ONLY";
-      const groupIds =
-        isUser || permission === "PRIVATE"
-          ? []
-          : Array.isArray(values.group_ids)
-            ? values.group_ids
-            : [];
 
       const chunkTokens =
         values.chunk_token_num ?? AIDP_CREATE_DEFAULTS.chunk_token_num;
@@ -337,8 +324,8 @@ const AidpCreateKbPage: React.FC = () => {
         sensitive_intercept_enable: values.sensitive_intercept_enable ? 1 : 0,
         is_exist_graph: !!values.is_exist_graph,
         graph_config: graphConfig,
-        ingroup_permission: permission,
-        group_ids: groupIds,
+        // Without a confirmed grant the knowledge base is created without one.
+        ...(grant ? { grant: toGrantPayload(grant) } : {}),
       });
 
       message.success(t("aidpKnowledge.createKbSuccess"));
@@ -430,23 +417,6 @@ const AidpCreateKbPage: React.FC = () => {
             }
           />
         )}
-        {canConfigureGroupPermissions &&
-          (groupsError || (!canReadGroups && !groupsLoading)) && (
-            <Alert
-              className="mb-4"
-              type="error"
-              showIcon
-              title={
-                groupsError
-                  ? getAidpErrorMessage(
-                      groupsError,
-                      t,
-                      t("aidpKnowledge.groupsLoadFailed")
-                    )
-                  : t("aidpKnowledge.groupsPermissionRequired")
-              }
-            />
-          )}
         {modelsQuery.isSuccess && embeddingModelOptions.length === 0 && (
           <Alert
             className="mb-4"
@@ -459,12 +429,10 @@ const AidpCreateKbPage: React.FC = () => {
           <AidpCreateKbSections
             form={form}
             invalidFields={invalidFields}
-            groupsLoading={groupsLoading}
-            groupsUnavailable={!!groupsError || !canReadGroups}
+            tenantId={tenantId}
+            grant={grant}
+            onGrantChange={setGrant}
             t={t}
-            canConfigureGroupPermissions={canConfigureGroupPermissions}
-            groupOptions={groupOptions}
-            ingroupPermission={ingroupPermission}
             llmModelOptions={llmModelOptions}
             llmModelsLoading={modelsQuery.isLoading}
             vlmModelOptions={vlmModelOptions}
@@ -513,9 +481,6 @@ const AidpCreateKbPage: React.FC = () => {
               modelsQuery.isPending ||
               modelsQuery.isError ||
               (modelsQuery.isSuccess && embeddingModelOptions.length === 0) ||
-              (canConfigureGroupPermissions &&
-                ingroupPermission !== "PRIVATE" &&
-                (groupsLoading || !!groupsError || !canReadGroups)) ||
               (graphEnabled &&
                 (templateQuery.isPending || templateQuery.isError))
             }

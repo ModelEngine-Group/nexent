@@ -2,6 +2,8 @@
 
 "use client";
 
+import { ResourceGrantAction } from "./ResourceGrantAction";
+
 import React, { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Table, Button, message, Tag, Tooltip } from "antd";
@@ -201,6 +203,17 @@ export default function ModelList({
 
   const columns: ColumnsType<ModelOption> = [
     {
+      title: t("resourceGrant.scope"),
+      key: "grantScope",
+      width: 160,
+      ellipsis: true,
+      render: (_, model) => model.grantScope === "all"
+        ? t("resourceGrant.tenantPublic")
+        : model.grantScope === "groups"
+          ? model.grantGroupNames?.join(t("resourceGrant.separator")) || t("resourceGrant.modelNoGroups")
+          : "—",
+    },
+    {
       title: t("common.name"),
       dataIndex: "displayName",
       key: "displayName",
@@ -326,8 +339,9 @@ export default function ModelList({
       ),
     },
     {
+      title: t("common.actions"),
       key: "actions",
-      width: 120,
+      width: 210,
       render: (_, record: ModelOption) => (
         <div className="flex items-center space-x-2">
           <Tooltip title={t("tenantResources.models.checkConnectivity")}>
@@ -356,6 +370,20 @@ export default function ModelList({
                 size="small"
               />
             </Tooltip>
+          )}
+          {canEdit && tenantId && record.id != null && (
+            <ResourceGrantAction
+              tenantId={tenantId}
+              resourceType="model"
+              resourceId={String(record.id)}
+              name={record.displayName}
+              onSave={(grant) => modelService.updateManageTenantModel({
+                tenantId,
+                currentDisplayName: record.displayName,
+                grant,
+              })}
+              onSaved={refetch}
+            />
           )}
           {canDelete && (
             <Tooltip title={t("tenantResources.models.deleteModel")}>

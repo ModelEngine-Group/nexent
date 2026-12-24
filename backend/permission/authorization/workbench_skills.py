@@ -1,10 +1,10 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Shared Workbench Skill access and configuration policy."""
 
+from typing import Any, Dict
 from collections.abc import Collection, Mapping
 from copy import deepcopy
 from math import isfinite
-from typing import Any, Dict
 
 from contracts.constants.constants import CAN_EDIT_ALL_USER_ROLES, PERMISSION_EDIT, PERMISSION_PRIVATE, PERMISSION_READ
 from contracts.errors.exceptions import ValidationError, WorkbenchError

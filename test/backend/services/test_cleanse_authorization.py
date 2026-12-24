@@ -15,6 +15,24 @@ from test.backend.services.test_knowledge_cleanse_jobs import knowledge_request
 
 @pytest.fixture
 def resources(monkeypatch):
+    from management.services.knowledge_base.file import authorization, reader
+    from permission.authorization.grants import GrantAction, GrantRecord, GrantScope
+
+    def attach_grants(rows):
+        for row in rows:
+            action = GrantAction.EDIT if row["ingroup_permission"] == "EDIT" else GrantAction.VIEW
+            row["knowledge_grants"] = (
+                [GrantRecord(GrantScope.GROUPS, action, 10)]
+                if row["tenant_id"] == "tenant-a"
+                and row["index_name"] == "kb-one"
+                and row["ingroup_permission"] in ("EDIT", "READ_ONLY")
+                else []
+            )
+        return rows
+
+    monkeypatch.setattr("permission.authorization.dac.get_role_permissions", lambda roles, tenant_id=None: {"kb:view", "kb:edit"} if roles else set())
+    monkeypatch.setattr(authorization, "attach_knowledge_grants", attach_grants)
+    monkeypatch.setattr(reader, "attach_knowledge_grants", attach_grants)
     metadata, tables = sa.MetaData(), {}
     for name, original in cleanse_resources.TABLES.items():
         if name == "knowledge_file_history":

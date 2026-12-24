@@ -8,7 +8,9 @@ from contextlib import contextmanager
 from urllib.parse import urlsplit
 from uuid import uuid4
 
+import httpx
 import pytest
+from fastapi import FastAPI
 from elasticsearch import Elasticsearch
 from elastic_transport import TransportError
 from sqlalchemy import select
@@ -22,7 +24,12 @@ from infrastructure.rdb.skill_execution_records import SkillInstance
 from model_controls.official_skill import (
     install_official_skill, official_skill_runtime, publish_official_agent, run_official_tool, save_official_skill,
 )
-from runtime.agentos.prepared import knowledge as prepared_knowledge
+from infrastructure.storage.knowledge import file_read
+from infrastructure.vdb import native_knowledge
+from management.api.knowledge_base.agentos_authorization import create_knowledge_authorization_router
+from model_controls.runtime import serve_fixture
+from runtime.knowledge_base import composition
+from web.agentos_client import AgentOSClient
 from shared.asset_registry import AssetDependencyError
 
 CASE_ID = "SKILL-OFFICIAL-NATIVE-KB-D3-001"
@@ -37,7 +44,7 @@ def document_marker(label):
 
 
 @contextmanager
-def local_knowledge_indices(monkeypatch):
+def local_knowledge_indices(monkeypatch, runtime):
     endpoint = os.environ.get("NEXENT_TEST_OFFICIAL_KB_ES_URL", "")
     if urlsplit(endpoint).hostname not in {"127.0.0.1", "localhost", "::1"}:
         raise AssetDependencyError(
@@ -47,25 +54,23 @@ def local_knowledge_indices(monkeypatch):
     prefix = f"official-kb-{uuid4().hex}"
     indices = {label: f"{prefix}-{label}" for label in LABELS}
     requests = []
-    clients = []
-    create_core = prepared_knowledge.create_elasticsearch_core
+    search = Elasticsearch.search
 
-    def observe_core(**kwargs):
-        core = create_core(**kwargs)
-        clients.append(core.client)
-        search = core.client.search
+    def observe_search(client, *, index, body, **kwargs):
+        assert index in indices.values()
+        requests.append((index, body["size"]))
+        return search(client, index=index, body=body, **kwargs)
 
-        def observe_search(*, index, body):
-            assert index in indices.values()
-            requests.append((index, body["size"]))
-            return search(index=index, body=body)
-
-        monkeypatch.setattr(core.client, "search", observe_search)
-        return core
-
+    # Native search and Management authorization both read the case schema.
+    # Their borrowed engine belongs to the fixture, not to either HTTP request.
+    engine = runtime.storage["borrowed_engine"]
+    monkeypatch.setattr(file_read, "record_engine", lambda context: engine)
+    monkeypatch.setattr(native_knowledge, "record_engine", lambda context: engine)
+    monkeypatch.setattr(Elasticsearch, "search", observe_search)
     monkeypatch.setattr(environment, "ES_HOST", endpoint)
     monkeypatch.setattr(environment, "ES_API_KEY", None)
-    monkeypatch.setattr(prepared_knowledge, "create_elasticsearch_core", observe_core)
+    app = FastAPI(root_path="/api")
+    app.include_router(create_knowledge_authorization_router())
 
     with Elasticsearch(endpoint, max_retries=0, request_timeout=10) as client:
         try:
@@ -85,10 +90,11 @@ def local_knowledge_indices(monkeypatch):
                         "path_or_url": f"https://fixture.invalid/{label}-{row}.txt",
                     })
                 client.indices.refresh(index=name)
-            yield indices, requests
+            with serve_fixture(app) as url:
+                rpc = AgentOSClient(url, lambda **kwargs: httpx.AsyncClient(trust_env=False, **kwargs))
+                monkeypatch.setattr(composition, "management_knowledge_client", lambda: rpc)
+                yield indices, requests
         finally:
-            for connection in clients:
-                connection.close()
             for name in indices.values():
                 client.options(ignore_status=404).indices.delete(index=name)
                 assert not client.indices.exists(index=name)
@@ -104,6 +110,7 @@ def seed_knowledge_scope(runtime, indices):
         for label, name in indices.items():
             db.add(KnowledgeRecord(
                 index_name=name, knowledge_name=f"Fixture {label}", embedding_model_id=embedding.model_id,
+                knowledge_sources="elasticsearch",
                 tenant_id=f"{tenant}-foreign" if label == "foreign" else tenant,
                 ingroup_permission="PRIVATE", group_ids="[]", created_by=owner, updated_by=owner,
             ))
@@ -112,8 +119,8 @@ def seed_knowledge_scope(runtime, indices):
 @pytest.mark.parametrize("core", ["smolagents", "jiuwen"])
 def test_native_knowledge_scope_on_both_cores(monkeypatch, tmp_path, core, record_property):
     with (
-        local_knowledge_indices(monkeypatch) as (indices, searches),
         official_skill_runtime(monkeypatch, tmp_path, core) as runtime,
+        local_knowledge_indices(monkeypatch, runtime) as (indices, searches),
     ):
         seed_knowledge_scope(runtime, indices)
         skill_id, tool_id = install_official_skill(runtime, "search-knowledge-base", TOOL)

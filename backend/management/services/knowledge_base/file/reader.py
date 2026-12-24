@@ -24,6 +24,7 @@ from nexent.storage.models import (
     RecordQuery,
     Sort,
 )
+from infrastructure.rdb.knowledge_search_records import attach_knowledge_grants
 from permission.authorization.dac import resolve_knowledge_permissions
 
 from infrastructure.storage.knowledge.file_read import knowledge_file_read_ports
@@ -46,7 +47,7 @@ class KnowledgeFileReader:
             row["tenant_id"] = tenant
             selected.append(row)
         member, groups = KnowledgeFileAuthorization(identity, user_id=actor.user_id).identity(context=context)
-        permissions = resolve_knowledge_permissions(selected, actor.user_id, actor.tenant_id,
+        permissions = resolve_knowledge_permissions(attach_knowledge_grants([dict(row) for row in selected]), actor.user_id, actor.tenant_id,
             member, groups, speed_mode=False)
         if any(permissions[row["index_name"]] is None or edit and permissions[row["index_name"]] not in {"EDIT", "CREATOR"}
                for row in selected):

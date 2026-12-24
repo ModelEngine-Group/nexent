@@ -3,7 +3,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Alert, App, Button, Form, Input, Select, Steps } from "antd";
+import { Alert, App, Button, Form, Input, Steps } from "antd";
 import { FileUp, SquarePen } from "lucide-react";
 import { skillDraftKey } from "@/lib/skillLocalDraft";
 import { useSkillLocalDraft } from "./useSkillLocalDraft";
@@ -11,7 +11,10 @@ import { useSkillDiscard } from "./useSkillDiscard";
 import { useTranslation } from "react-i18next";
 import { Drawer } from "antd";
 import { useAuthorizationContext } from "@/components/providers/AuthorizationProvider";
-import { useGroupList } from "@/hooks/group/useGroupList";
+import { useQueryClient } from "@tanstack/react-query";
+import ResourceGrantTable from "@/components/common/resource-grant/ResourceGrantTable";
+import { toGrantPayload } from "@/services/resourceGrantService";
+import type { GrantDraft } from "@/types/resourceGrant";
 import { useTagDefinitions, useTagLibraries } from "@/hooks/useTagManagement";
 import {
   createSkill,
@@ -25,15 +28,12 @@ import type { SkillFileContent } from "@/types/skill";
 import SkillCreationFiles from "./SkillCreationFiles";
 import { skillDrawerHeader } from "./SkillPanelTitle";
 import SkillBasicInfo from "./SkillBasicInfo";
-import SkillGroupSelection from "./SkillGroupSelection";
 import log from "@/lib/logger";
 
 interface CreationValues {
   name: string;
   description: string;
   source: string;
-  group_ids: number[];
-  ingroup_permission: "EDIT" | "READ_ONLY" | "PRIVATE";
   tag_value_ids: number[];
 }
 
@@ -55,14 +55,9 @@ export default function SkillCreateModal({
   const { checkpoint, hasChanges, confirmDiscard } = useSkillDiscard();
   const [form] = Form.useForm<CreationValues>();
   const { user, getAccessibleGroupIds } = useAuthorizationContext();
-  const accessible = getAccessibleGroupIds();
-  const accessibleKey = accessible.join(",");
-  const {
-    data: groupData,
-    isLoading: groupsLoading,
-    isError: groupsError,
-    refetch: refreshGroups,
-  } = useGroupList(user?.tenantId ?? null);
+  const queryClient = useQueryClient();
+  const [grant, setGrant] = useState<GrantDraft | null>(null);
+  const [groupsReady, setGroupsReady] = useState(false);
   const { data: libraries } = useTagLibraries();
   const bucket = libraries?.find(
     (library) => library.bucket_key === "default_resource"
@@ -89,6 +84,7 @@ export default function SkillCreateModal({
   const [fieldRevision, setFieldRevision] = useState(0);
   const restoredFiles = useRef<SkillFileContent[] | null>(null);
   const local = useSkillLocalDraft<{
+    grant?: GrantDraft | null;
     fields: CreationValues;
     files: SkillFileContent[];
     file: File | null;
@@ -98,6 +94,7 @@ export default function SkillCreateModal({
   }>(
     open ? skillDraftKey(user, importOnly ? "import" : "manual") : null,
     (draft) => {
+      setGrant(draft.grant ?? null);
       form.setFieldsValue(draft.fields);
       restoredFiles.current = draft.files;
       setFiles(draft.files);
@@ -129,10 +126,10 @@ export default function SkillCreateModal({
         name: "",
         description: "",
         source: "custom",
-        group_ids: accessibleKey ? accessibleKey.split(",").map(Number) : [],
-        ingroup_permission: "READ_ONLY",
         tag_value_ids: [],
       });
+      setGrant(null);
+      setGroupsReady(false);
       checkpoint(form.getFieldsValue(true), [
         { path: "SKILL.md", content: "" },
       ]);
@@ -150,7 +147,7 @@ export default function SkillCreateModal({
     }
     if (!open) parseGeneration.current += 1;
     opened.current = open;
-  }, [open, form, accessibleKey, initialMode, importOnly]);
+  }, [open, form, initialMode, importOnly]);
   const { queue } = local;
   useEffect(() => {
     if (!open || completed.current || saving || (mode === "import" && !parsed))
@@ -160,8 +157,9 @@ export default function SkillCreateModal({
       return;
     }
     const fields = form.getFieldsValue(true);
-    if (parsed || hasChanges(fields, files)) {
+    if (parsed || grant || hasChanges(fields, files)) {
       queue(fields.name, {
+        grant,
         fields,
         files,
         file,
@@ -174,6 +172,7 @@ export default function SkillCreateModal({
   }, [
     files,
     fieldRevision,
+    grant,
     parsed,
     file,
     queue,
@@ -194,6 +193,7 @@ export default function SkillCreateModal({
       setFiles([{ path: "SKILL.md", content: "" }]);
       form.setFieldsValue({ name: "", description: "", tag_value_ids: [] });
       setUnmatchedTags([]);
+      setGrant(null);
       setMode(value);
       setSaveError(null);
     };
@@ -297,13 +297,7 @@ export default function SkillCreateModal({
     }
   };
   const save = async () => {
-    if (
-      savingRef.current ||
-      creationUnconfirmed ||
-      groupsLoading ||
-      groupsError
-    )
-      return;
+    if (savingRef.current || creationUnconfirmed || !groupsReady) return;
     savingRef.current = true;
     setSaving(true);
     setSaveError(null);
@@ -316,8 +310,6 @@ export default function SkillCreateModal({
         description: values.description.trim(),
         source: "custom",
         content: primary.content,
-        group_ids: values.group_ids ?? [],
-        ingroup_permission: values.ingroup_permission,
         files: files
           .filter(
             (entry) =>
@@ -327,12 +319,13 @@ export default function SkillCreateModal({
           )
           .map(({ path, content }) => ({ path, content })),
       };
+      const access = toGrantPayload(grant ?? { scope: "groups", items: [] });
       let id = createdId;
       if (!id) {
         const result =
           mode === "import" && file && /\.zip$/i.test(file.name)
-            ? await createSkillFromFile(data.name, file, false)
-            : await createSkill({ ...data, tags: [] });
+            ? await createSkillFromFile(data.name, file, false, access)
+            : await createSkill({ ...data, tags: [], grant: access });
         if (!result.success) throw result.error || new Error(result.message);
         id = Number(result.data?.skill_id);
         if (!Number.isSafeInteger(id) || id <= 0) {
@@ -346,9 +339,13 @@ export default function SkillCreateModal({
         (mode === "import" && file && /\.zip$/i.test(file.name)) ||
         createdId
       ) {
-        const updated = await updateSkillById(id, data);
+        const updated = await updateSkillById(
+          id,
+          createdId ? { ...data, grant: access } : data
+        );
         if (!updated.success) throw new Error(updated.message);
       }
+      void queryClient.invalidateQueries({ queryKey: ["grants-by-group"] });
       if (values.tag_value_ids?.length || tagsAttempted.current) {
         tagsAttempted.current = true;
         await tagManagementApi.replaceAssignments("skill", String(id), {
@@ -384,7 +381,7 @@ export default function SkillCreateModal({
   };
   const close = () => {
     if (savingRef.current) return;
-    if (parsed || hasChanges(form.getFieldsValue(true), files)) {
+    if (parsed || grant || hasChanges(form.getFieldsValue(true), files)) {
       confirmDiscard(
         async () => {
           if (await local.clear()) finishClose();
@@ -443,7 +440,7 @@ export default function SkillCreateModal({
               creationUnconfirmed ||
               parsing ||
               (mode === "import" && !parsed) ||
-              (step === 1 && (groupsLoading || groupsError))
+              (step === 1 && !groupsReady)
             }
             onClick={step === 0 ? next : save}
           >
@@ -591,35 +588,19 @@ export default function SkillCreateModal({
             </section>
           </div>
         </div>
-        <div hidden={step !== 1}>
-          <Form.Item
-            name="ingroup_permission"
-            label={t("skillCreation.groupPermission")}
-          >
-            <Select
-              options={(["EDIT", "READ_ONLY", "PRIVATE"] as const).map(
-                (value) => ({
-                  value,
-                  label: t(`tenantResources.knowledgeBase.permission.${value}`),
-                })
-              )}
-            />
-          </Form.Item>
-          <Form.Item name="group_ids" label={t("skillCreation.selectGroups")}>
-            <SkillGroupSelection
-              key={open ? "open" : "closed"}
-              groups={(groupData?.groups ?? []).filter((group) =>
-                accessible.includes(group.group_id)
-              )}
-              loading={groupsLoading}
-              disabled={saving}
-              isError={groupsError}
-              onRetry={() => {
-                void refreshGroups();
-              }}
-            />
-          </Form.Item>
-        </div>
+        {open && step === 1 && (
+          <ResourceGrantTable
+            resourceType="skill"
+            tenantId={user?.tenantId ?? null}
+            allowedGroupIds={getAccessibleGroupIds()}
+            savedGrant={{ scope: "groups", items: [] }}
+            readOnly={false}
+            value={grant}
+            onChange={setGrant}
+            onReadyChange={setGroupsReady}
+            disabled={saving}
+          />
+        )}
       </Form>
     </Drawer>
   );

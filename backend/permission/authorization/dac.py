@@ -16,7 +16,9 @@ from contracts.constants.constants import (
 )
 from contracts.access.roles import CUSTOM_ROLE_PATTERN
 from contracts.access.roles import has_any_role, normalize_roles, roles_from_record
+from permission.authorization.grants import GrantAction, resolve_access
 from permission.authorization.models import Resource, ResourceAccess
+from permission.authorization.rbac import get_role_permissions
 
 
 MANAGEMENT_ROLES = {"SU", "ADMIN", "ASSET_OWNER"}
@@ -210,20 +212,47 @@ def resolve_knowledge_permissions(
     records: list[dict], user_id: str, tenant_id: str | None,
     user_tenant: dict | None, groups: list[int], *, speed_mode: bool,
     asset_owner_tenant_id: str = ASSET_OWNER_TENANT_ID,
+    write_permission: str = "kb:edit",
 ) -> dict[str, str | None]:
     """Apply knowledge-base DAC to the supplied membership and resource records."""
     if not user_tenant and not speed_mode:
         return {record["index_name"]: None for record in records}
     role = roles_from_record(user_tenant or {})
     user_tenant_id = str((user_tenant or {}).get("tenant_id") or tenant_id or "")
-    from permission.authorization.rbac import has_permission
-    full_scope = has_permission(role, "kb:full_scope", tenant_id=user_tenant_id or None)
+    functional_permissions = get_role_permissions(role, tenant_id=user_tenant_id or None)
+    full_scope = "kb:full_scope" in functional_permissions
     permissions = {}
     for record in records:
         index_name = record["index_name"]
         effective_tenant = user_tenant_id
         if speed_mode and not effective_tenant:
             effective_tenant = str(record.get("tenant_id") or tenant_id or "")
+        if record.get("tenant_id") != asset_owner_tenant_id and record.get("knowledge_sources") != "datamate":
+            grants = record.get("knowledge_grants") or ()
+            is_owner = record.get("created_by") == user_id
+            permission = None
+            if (
+                effective_tenant
+                and record.get("tenant_id") == effective_tenant
+                and "kb:view" in functional_permissions
+                and (is_owner or grants or record.get("legacy_shared_knowledge"))
+            ):
+                action = resolve_access(
+                    user_id=user_id, created_by=record.get("created_by"),
+                    has_full_scope=full_scope or has_any_role(role, MANAGEMENT_ROLES),
+                    group_ids=groups, records=grants,
+                )
+                if action == GrantAction.EDIT:
+                    if is_owner and write_permission in functional_permissions:
+                        permission = "CREATOR"
+                    elif write_permission in functional_permissions:
+                        permission = PERMISSION_EDIT
+                    else:
+                        permission = PERMISSION_READ
+                elif action == GrantAction.VIEW:
+                    permission = PERMISSION_READ
+            permissions[index_name] = permission
+            continue
         access = ResourceAccessControl.check(
             Resource(
                 resource_type="knowledge_base",

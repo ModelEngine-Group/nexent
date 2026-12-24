@@ -52,7 +52,15 @@ vi.mock("@/services/mcpToolsService", () => ({
   testMcpConnectionService: actions.testConnection,
 }));
 vi.mock("@/components/providers/AuthorizationProvider", () => ({
-  useAuthorizationContext: () => ({ user: { tenantId: "tenant-1" } }),
+  useAuthorizationContext: () => ({
+    user: { tenantId: "tenant-1", roles: ["USER"] },
+  }),
+}));
+vi.mock("@/components/common/resource-grant/ResourceGrantTable", () => ({
+  default: () => <div>resourceGrant.group</div>,
+}));
+vi.mock("@/components/common/resource-grant/ResourceGrantField", () => ({
+  ResourceGrantField: () => <div>resourceGrant.title</div>,
 }));
 vi.mock("@/hooks/permission/usePermission", () => ({
   usePermission: () => ({ isReady: true, can: () => true }),
@@ -294,6 +302,7 @@ test("saves header edits through the permissions step and cannot test unsaved cr
 
 test("a read-only service has no delete action and cannot edit or test its configuration", () => {
   openDetail({ permission: "READ_ONLY" });
+  expect(screen.queryByText("resourceGrant.title")).toBeNull();
   expect(
     screen.getByLabelText("mcpTools.editDetail.headerValue")
   ).toBeDisabled();

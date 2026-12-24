@@ -1,5 +1,6 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
+from contracts.errors.exceptions import ValidationError
 import asyncio
 import logging
 from http import HTTPStatus
@@ -36,6 +37,9 @@ from fastapi import (
     Request,
 )
 from fastapi.responses import JSONResponse
+from pydantic import ValidationError as PayloadValidationError
+from contracts.knowledge.scope import KnowledgeBaseGrantRequest
+from permission.authorization.rbac import has_permission
 from contracts.constants.constants import MODEL_USE_PERMISSION
 from permission.authorization.dependencies import require
 from management.services.knowledge_base.common import embedding_model_status
@@ -79,6 +83,7 @@ from permission.authentication.session import (
 )
 from management.services.tag.document_projection import project_authorized_document_tags
 from management.utils.knowledge_permission import (
+    require_knowledge_base_delete_permission,
     require_knowledge_base_edit_permission,
     require_knowledge_base_read_permission,
 )
@@ -100,6 +105,17 @@ router = APIRouter(prefix="/indices")
 service = ElasticSearchService()
 logger = logging.getLogger("vectordatabase_app")
 DOCUMENT_INDEX_SECONDS = 180
+
+
+def _knowledge_grant_payload(request: dict | None) -> dict:
+    if request is None or "grant" not in request:
+        return {}
+    if {"ingroup_permission", "group_ids"} & request.keys():
+        raise ValueError("Submit either grant or the legacy group fields")
+    try:
+        return {"grant": KnowledgeBaseGrantRequest.model_validate(request["grant"])}
+    except PayloadValidationError as exc:
+        raise ValueError("Invalid knowledge base grant payload") from exc
 
 
 @router.get("/summary_frequency_options")
@@ -159,6 +175,8 @@ async def create_new_index(
     """Create a new vector index and store it in the knowledge table"""
     try:
         user_id, tenant_id, user_role = get_current_user_context(authorization)
+        if not has_permission(user_role, "kb:create", tenant_id=tenant_id):
+            raise HTTPException(status_code=HTTPStatus.FORBIDDEN, detail="No permission to create a knowledge base")
 
         # Extract optional fields from request body
         ingroup_permission = None
@@ -187,6 +205,7 @@ async def create_new_index(
             preserve_source_file=preserve_source_file,
             quota_limit_bytes=quota_limit_bytes,
             user_role=user_role,
+            **_knowledge_grant_payload(request),
         )
         record_security_event(
             "kb_index_create",
@@ -210,7 +229,7 @@ async def create_new_index(
             status_code=HTTPStatus.CONFLICT,
             detail=str(e),
         ) from e
-    except (TypeError, ValueError) as e:
+    except (TypeError, ValueError, ValidationError) as e:
         raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=str(e))
     except TokenExpiredError as e:
         logger.warning("Session expired")
@@ -263,7 +282,7 @@ async def delete_index(
     try:
         user_id, tenant_id = get_current_user_id(authorization)
         await run_blocking(
-            "knowledge-base-edit-permission", require_knowledge_base_edit_permission,
+            "knowledge-base-delete-permission", require_knowledge_base_delete_permission,
             index_name, user_id, tenant_id, lane="data-process", owner=__name__,
         )
         # Call the centralized full deletion service
@@ -351,6 +370,7 @@ async def update_index(
         }
         if "quota_limit_bytes" in request:
             update_kwargs["quota_limit_bytes"] = request["quota_limit_bytes"]
+        update_kwargs.update(_knowledge_grant_payload(request))
         if "preserve_source_file" in request:
             preserve_source_file = request["preserve_source_file"]
             if not isinstance(preserve_source_file, bool):
@@ -371,7 +391,7 @@ async def update_index(
             raise HTTPException(status_code=HTTPStatus.NOT_FOUND, detail=f"Knowledge base '{index_name}' not found")
     except PermissionError as exc:
         raise HTTPException(status_code=HTTPStatus.FORBIDDEN, detail=str(exc)) from exc
-    except ValueError as exc:
+    except (ValueError, ValidationError) as exc:
         raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=str(exc))
     except HTTPException:
         raise

@@ -116,6 +116,8 @@ from management.services.model.migration_review import review_pending_migrations
 from management.services.model.outlet.migration import migrate_legacy_outlets
 from nexent.core.concurrency import ManagedTaskSpec
 from permission.operations.routes import router as ops_access_router
+
+from management.api.permission.grants import router as grants_router
 from management.api.permission.catalog import router as permission_catalog_router
 from management.api.identity.role import router as role_router
 
@@ -349,5 +351,6 @@ from management.api.northbound.gates import nb_capability_routers
 for _gate_router in nb_capability_routers():
     app.include_router(_gate_router)
 
+app.include_router(grants_router)
 app.include_router(ops_access_router)
 app.include_router(permission_catalog_router)

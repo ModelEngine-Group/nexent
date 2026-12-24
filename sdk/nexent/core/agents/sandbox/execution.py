@@ -4258,9 +4258,9 @@ class SandboxPoolManager:
         }
         # Docker Desktop on Windows supplies the Windows host address. Its
         # Linux bridge gateway reaches the VM, which does not serve Runtime callbacks.
-        # A later SESSION sibling may need callbacks even when the first worker
-        # has no host tools. ExtraHosts can only be set when creating the owner.
-        needs_gateway = host_tools_exist or config.scope == SandboxScope.SESSION
+        # ExtraHosts is fixed at creation. A SESSION sibling or a later lease on
+        # a pre-acquired online SYSTEM owner can be the first to use host tools.
+        needs_gateway = host_tools_exist or config.scope == SandboxScope.SESSION or not config.network_disabled
         if (needs_gateway and session_container_group is None
                 and not _is_containerized_runtime() and not Path().resolve().drive):
             import docker

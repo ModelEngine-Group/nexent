@@ -1085,6 +1085,34 @@ def test_batch_read_and_bound_agents_routes(monkeypatch):
     assert bound.status_code == 200
 
 
+def test_batch_read_degrades_only_visible_kbs_with_unavailable_details(monkeypatch):
+    from ext_components.aidp.apps import aidp_mgmt_app as mgmt
+
+    rows = [
+        {"kb_id": "ready", "kds_name": "Ready", "description": "cached", "create_time": None, "is_multimodal": False},
+        {"kb_id": "offline", "kds_name": "Offline", "description": "fallback"},
+    ]
+    monkeypatch.setattr(mgmt, "_current_accessible_rows", lambda *_: rows)
+    requested = []
+
+    def unavailable(server_url, api_key, kb_id):
+        requested.append(kb_id)
+        raise mgmt.AppException(mgmt.ErrorCode.AIDP_SERVICE_ERROR, "Unavailable")
+
+    monkeypatch.setattr(mgmt, "_load_cached_kb_detail", unavailable)
+    response = _client().post(
+        "/aidp-mgmt/knowledge-bases/batch-read",
+        headers=_bearer(),
+        json={"kds_ids": ["offline", "hidden", "ready"]},
+    )
+    assert response.status_code == 200
+    assert requested == ["offline"]
+    assert [(item["kds_id"], item["description"], item["resource_status"]) for item in response.json()["value"]] == [
+        ("offline", "fallback", "UNAVAILABLE"),
+        ("ready", "cached", "ACTIVE"),
+    ]
+
+
 def test_metadata_search_and_error_branches(monkeypatch):
     from ext_components.aidp.apps import aidp_ontology_metadata_routes as routes
 

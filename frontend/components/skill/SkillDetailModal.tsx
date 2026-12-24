@@ -6,6 +6,7 @@ import { useEffect, useRef, useState } from "react";
 import { Alert, Button, Drawer, Form, Modal, Spin } from "antd";
 import { useTranslation } from "react-i18next";
 
+import { ResourceGrantField } from "@/components/common/resource-grant/ResourceGrantField";
 import { Skill } from "@/types/agentConfig";
 import type {
   SkillFileContent,
@@ -35,7 +36,6 @@ interface SkillDetailModalProps {
   exportAction?: React.ReactNode;
 }
 
-const OFFICIAL_SOURCES = new Set(["official", "\u5b98\u65b9"]);
 const GUIDE_PATH = "SKILL.md";
 
 export default function SkillDetailModal({
@@ -136,6 +136,7 @@ function SkillDetailContent({
   const [fileTreeError, setFileTreeError] = useState<Error | null>(null);
   const inFlightPaths = useRef(new Set<string>());
   const skillName = detail.name?.trim() || summary.name;
+  const tenantId = detail.tenant_id ?? summary.tenant_id;
   const activeFile = skillTabs.find((tab) => tab.path === activeSkillTab);
   const pendingPath =
     activeFile && activeFile.status === undefined ? activeFile.path : undefined;
@@ -280,7 +281,16 @@ function SkillDetailContent({
               setActiveSkillTab={setActiveSkillTab}
               isActiveFileLoading={!!pendingPath}
               onRetryFile={retryFile}
-              readOnly
+            readOnly
+            grantField={
+              tenantId && summary.skill_id != null ? (
+                <ResourceGrantField
+                  resourceType="skill"
+                  resourceId={String(summary.skill_id)}
+                  tenantId={tenantId}
+                />
+              ) : undefined
+            }
             />
           )}
         </div>
@@ -292,7 +302,7 @@ function SkillDetailContent({
 function formatSource(source: string | undefined, t: (key: string) => string) {
   const raw = (source || "").trim();
   if (!raw) return "-";
-  if (OFFICIAL_SOURCES.has(raw)) return t("skillPool.group.official");
+  if (raw === "official") return t("skillPool.group.official");
   if (raw === "repository") return t("workbench.controls.repository");
   if (raw === "custom" || raw === "\u81ea\u5b9a\u4e49")
     return t("skillPool.group.custom");

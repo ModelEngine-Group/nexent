@@ -24,7 +24,6 @@ import {
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
-import { Can } from "@/components/permission/Can";
 import { MarkdownRenderer } from "@/components/common/markdownRenderer";
 import SkillFileTree from "./SkillFileTree";
 import SkillFileSource from "./SkillFileSource";
@@ -62,9 +61,7 @@ interface SkillDraftPanelProps {
   textareaRefs?: MutableRefObject<Record<string, unknown>>;
   shouldAutoScrollRef?: MutableRefObject<Record<string, boolean>>;
   onTextareaScroll?: (tabPath: string) => void;
-  groupSelectOptions?: Array<{ label: string; value: number }>;
-  groupNamesById?: Map<number, string>;
-  canEditGroupSettings?: boolean;
+  grantField?: ReactNode;
   tagEditor?: ReactNode;
   className?: string;
 }
@@ -94,9 +91,7 @@ export default function SkillDraftPanel({
   textareaRefs,
   shouldAutoScrollRef,
   onTextareaScroll,
-  groupSelectOptions = [],
-  groupNamesById = new Map(),
-  canEditGroupSettings = true,
+  grantField,
   tagEditor,
   className,
 }: SkillDraftPanelProps) {
@@ -383,69 +378,7 @@ export default function SkillDraftPanel({
                 </Col>
               </Row>
 
-              {!readOnly && !repositoryEditor ? (
-                <Can permission="group:view">
-                  <Row gutter={16}>
-                    <Col span={12}>
-                      <Form.Item
-                        name="group_ids"
-                        label={t("agent.userGroup")}
-                        style={
-                          repositoryEditor ? undefined : { marginBottom: 10 }
-                        }
-                      >
-                        <Select
-                          mode="multiple"
-                          placeholder={t("agent.userGroup")}
-                          options={groupSelectOptions}
-                          allowClear
-                          disabled={!canEditGroupSettings}
-                          showSearch={canEditGroupSettings}
-                          labelRender={({ label, value }) =>
-                            groupNamesById.get(Number(value)) ?? label
-                          }
-                        />
-                      </Form.Item>
-                    </Col>
-                    <Col span={12}>
-                      <Form.Item
-                        name="ingroup_permission"
-                        label={t("tenantResources.knowledgeBase.permission")}
-                        style={
-                          repositoryEditor ? undefined : { marginBottom: 10 }
-                        }
-                      >
-                        <Select
-                          placeholder={t(
-                            "tenantResources.knowledgeBase.permission"
-                          )}
-                          disabled={!canEditGroupSettings}
-                          options={[
-                            {
-                              value: "EDIT",
-                              label: t(
-                                "tenantResources.knowledgeBase.permission.EDIT"
-                              ),
-                            },
-                            {
-                              value: "READ_ONLY",
-                              label: t(
-                                "tenantResources.knowledgeBase.permission.READ_ONLY"
-                              ),
-                            },
-                            {
-                              value: "PRIVATE",
-                              label: t(
-                                "tenantResources.knowledgeBase.permission.PRIVATE"
-                              ),
-                            },
-                          ]}
-                        />
-                      </Form.Item>
-                    </Col>
-                  </Row>
-                </Can>
-              ) : null}
+              {!readOnly && !repositoryEditor ? grantField : null}
 
               <Form.Item
                 name="description"

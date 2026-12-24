@@ -20,7 +20,7 @@ async def test_northbound_creation_passes_actual_actor_without_vdb_or_credential
     assert await northbound.create_knowledge_base_for_northbound(ctx=ctx, knowledge_name='KB', embedding_model_id=2,
         embedding_dim=3, group_ids=[8], ingroup_permission='EDIT', preserve_source_file=False) is response
     create.assert_awaited_once_with('KB', ServicePrincipal(ctx.user_id, ctx.tenant_id), embedding_model_id=2,
-        embedding_dim=3, group_ids=[8], ingroup_permission='EDIT', preserve_source_file=False)
+        embedding_dim=3, group_ids=[8], ingroup_permission='EDIT', preserve_source_file=False, grant=None)
 
 
 async def test_seed_source_name_is_metadata_only_and_preserves_repo(mocker):
@@ -41,3 +41,13 @@ async def test_seed_metadata_error_is_not_replaced_with_display_name(mocker, cha
     with pytest.raises(InvalidInput):
         await seed_documents.get_seed_model_name(2, ServicePrincipal('operator', 'tenant-a'))
     assert client.get_model.await_count == 1
+
+
+async def test_northbound_creation_forwards_explicit_grant(mocker):
+    ctx = SimpleNamespace(user_id="owner", tenant_id="tenant")
+    grant = creation.KnowledgeBaseGrantRequest.model_validate({
+        "scope": "groups", "items": [{"group_id": 8, "action": "view"}],
+    })
+    create = mocker.patch.object(creation, "create_knowledge_base", new=AsyncMock())
+    await northbound.create_knowledge_base_for_northbound(ctx=ctx, knowledge_name="KB", embedding_model_id=2, grant=grant)
+    assert create.await_args.kwargs["grant"] is grant

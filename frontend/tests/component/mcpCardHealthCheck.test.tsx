@@ -113,6 +113,25 @@ test.each(["cards", "list"] as const)(
   }
 );
 
+test("opens the MCP editor once from the card menu", async () => {
+  const props = setup("cards");
+  fireEvent.click(
+    screen.getByRole("button", { name: "mcpTools.mine.moreActions" })
+  );
+  expect(props.onEditLocal).not.toHaveBeenCalled();
+  fireEvent.click(await screen.findByRole("menuitem", { name: "common.edit" }));
+  expect(props.onEditLocal).toHaveBeenCalledExactlyOnceWith(props.item.service);
+});
+
+test("omits the edit menu action for a read-only MCP", async () => {
+  setup("cards", {}, { permission: "READ_ONLY" });
+  fireEvent.click(
+    screen.getByRole("button", { name: "mcpTools.mine.moreActions" })
+  );
+  await screen.findByRole("menuitem", { name: "common.delete" });
+  expect(screen.queryByRole("menuitem", { name: "common.edit" })).toBeNull();
+});
+
 test("offers listing instead of a version update for an offline MCP with an approved review", async () => {
   const props = setup("cards", {}, {
     isListedInRepository: false,
