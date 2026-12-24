@@ -54,6 +54,7 @@ export default function KnowledgeBaseDetailTags({
           <Popover
             trigger="click"
             placement="bottomLeft"
+            align={{ overflow: { adjustX: true, adjustY: true, shiftX: true, shiftY: true } }}
             open={assignmentOpen}
             onOpenChange={setAssignmentOpen}
             destroyOnHidden

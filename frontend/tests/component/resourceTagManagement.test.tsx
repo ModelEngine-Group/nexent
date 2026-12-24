@@ -262,7 +262,7 @@ it("confirms a draft tag selection locally before a resource exists", async () =
       />
     </App>
   );
-  await user.click(screen.getByRole("button", { name: /Chart/ }));
+  await user.click(screen.getByRole("checkbox", { name: /Chart/ }));
   await user.click(screen.getByRole("button", { name: "common.confirm" }));
   expect(onConfirmSelection).toHaveBeenCalledWith({ 8: [9] });
   expect(onClose).toHaveBeenCalledOnce();
@@ -327,21 +327,9 @@ it("saves assignments through the reachable editor and disables readonly tag inp
       />
     </App>
   );
-  await waitFor(() =>
-    expect(
-      screen
-        .getAllByRole("combobox")
-        .some((input) => !input.hasAttribute("disabled"))
-    ).toBe(true)
-  );
-  const input = screen
-    .getAllByRole("combobox")
-    .filter((element) => !element.hasAttribute("disabled"))
-    .at(-1)!;
+  const input = await screen.findByRole("checkbox", { name: "Finance" });
+  await waitFor(() => expect(input).toBeEnabled());
   await user.click(input);
-  await user.click(
-    screen.getByText("Finance", { selector: ".ant-select-item-option-content" })
-  );
   expect(tagManagementApi.replaceAssignments).not.toHaveBeenCalled();
   await user.click(
     screen.getByRole("button", { name: "tagManagement.action.save" })
@@ -385,7 +373,7 @@ it("saves assignments through the reachable editor and disables readonly tag inp
       expect.any(Object)
     )
   );
-  expect(screen.getByRole("combobox")).toBeDisabled();
+  expect(screen.getByRole("checkbox", { name: "Finance" })).toBeDisabled();
   expect(tagManagementApi.replaceAssignments).toHaveBeenCalledOnce();
 });
 

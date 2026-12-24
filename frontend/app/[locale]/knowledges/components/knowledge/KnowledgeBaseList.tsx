@@ -433,30 +433,6 @@ const KnowledgeBaseList: React.FC<KnowledgeBaseListProps> = ({
     [localTagCandidates, effectiveSearchKeyword]
   );
 
-  const loadTagCounts = useCallback(
-    async (isCancelled: () => boolean) => {
-      const candidates = await loadTagCandidates(isCancelled);
-      const counts = new Map<number, number>();
-      // The knowledge assignment batch endpoint accepts at most 500 IDs.
-      for (let start = 0; start < candidates.length; start += 500) {
-        const batch = candidates.slice(start, start + 500);
-        const rows = await tagManagementApi.getKnowledgeAssignmentsBatch(
-          batch.map(({ id }) => String(id))
-        );
-        if (isCancelled()) return counts;
-        for (const row of rows) {
-          const valueIds = new Set(
-            row.assignments.map(({ value_id }) => value_id)
-          );
-          for (const valueId of valueIds) {
-            counts.set(valueId, (counts.get(valueId) ?? 0) + 1);
-          }
-        }
-      }
-      return counts;
-    },
-    [loadTagCandidates]
-  );
 
   useEffect(() => {
     if (tagPredicates.length === 0) {
@@ -672,7 +648,6 @@ const KnowledgeBaseList: React.FC<KnowledgeBaseListProps> = ({
             className="!h-8 shrink-0"
             label={t("knowledgeBase.tagFilter.button")}
             title={t("knowledgeBase.tagFilter.panelTitle")}
-            description={t("knowledgeBase.tagFilter.countScope")}
             definitions={assignDefinitions ?? []}
             loading={
               tagLibrariesLoading ||
@@ -688,7 +663,6 @@ const KnowledgeBaseList: React.FC<KnowledgeBaseListProps> = ({
               setTagPredicates(next);
               onPageChange?.(1);
             }}
-            loadCounts={loadTagCounts}
             onOpenChange={(open) => {
               if (open) setTagsUiRequested(true);
             }}

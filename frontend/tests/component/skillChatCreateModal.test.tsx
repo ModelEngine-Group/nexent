@@ -1,6 +1,12 @@
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import { App } from "antd";
 import { beforeEach, expect, test, vi } from "vitest";
 import SkillChatCreateModal from "@/components/skill/SkillChatCreateModal";
@@ -212,10 +218,10 @@ test("closes after saving even when refreshing the repository fails", async () =
   await waitFor(() => expect(props.onSuccess).toHaveBeenCalledTimes(1));
   expect(screen.queryByText("skillChat.discardTitle")).not.toBeInTheDocument();
 });
-test("closing an empty dialog returns directly to the repository", () => {
+test("closing an empty dialog returns directly to the repository", async () => {
   const { props } = show();
   fireEvent.click(screen.getByRole("button", { name: "common.close" }));
-  expect(props.onClose).toHaveBeenCalledTimes(1);
+  await waitFor(() => expect(props.onClose).toHaveBeenCalledTimes(1));
 });
 test("starts a fresh chat and draft only after confirming discard", async () => {
   const { props } = show();
@@ -238,13 +244,33 @@ test("starts a fresh chat and draft only after confirming discard", async () => 
   expect(props.onClose).not.toHaveBeenCalled();
 });
 
+test("the top-right close button cancels only the draft prompt", async () => {
+  const { props } = show();
+  fireEvent.click(screen.getByText("Generate skill"));
+  fireEvent.click(screen.getByRole("button", { name: "common.close" }));
+  const keep = await screen.findByRole("button", { name: "skillDraft.keep" });
+  const dialog = keep.closest<HTMLElement>('[role="dialog"]')!;
+  const prompt = within(dialog);
+  expect(prompt.queryByRole("button", { name: "common.cancel" })).toBeNull();
+  await waitFor(() => expect(keep).toBeVisible());
+  expect(
+    prompt.getByRole("button", { name: "skillDraft.discard" })
+  ).toBeVisible();
+  fireEvent.click(prompt.getByRole("button", { name: "common.close" }));
+  await waitFor(() => expect(dialog).not.toBeInTheDocument());
+  expect(props.onClose).not.toHaveBeenCalled();
+  expect(screen.getByLabelText("Generated name")).toHaveTextContent(
+    "generated-skill"
+  );
+});
+
 test("requires explicit confirmation before discarding generated edits", async () => {
   const { props } = show();
   fireEvent.click(screen.getByText("Generate skill"));
   fireEvent.click(screen.getByRole("button", { name: "common.close" }));
   expect(props.onClose).not.toHaveBeenCalled();
   fireEvent.click(
-    await screen.findByRole("button", { name: "common.confirm" })
+    await screen.findByRole("button", { name: "skillDraft.discard" })
   );
   await waitFor(() => expect(props.onClose).toHaveBeenCalledTimes(1));
 });

@@ -130,6 +130,14 @@ vi.mock("@/components/skill/SkillGroupSelection", () => ({
   ),
 }));
 
+const drafts = vi.hoisted(() => new Map<string, unknown>());
+vi.mock("@/lib/skillLocalDraft", () => ({
+  skillLocalDraft: {
+    read: async (key: string) => drafts.get(key),
+    put: async (key: string, data: unknown) => drafts.set(key, data),
+    remove: async (key: string) => drafts.delete(key),
+  },
+}));
 const payload = {
   name: "workspace-summary",
   description: "Summarize workspace",
@@ -139,7 +147,7 @@ const payload = {
   files: [{ path: "references/a.txt", content: "Reference" }],
 };
 beforeEach(() => {
-  sessionStorage.clear();
+  drafts.clear();
   api.allowed = true;
   api.groupsError = false;
   api.create
@@ -196,6 +204,25 @@ async function confirm() {
     fireEvent.click(button);
   });
 }
+
+test("switches single-select tags directly and allows clearing the choice", async () => {
+  show();
+  fireEvent.click(
+    await screen.findByRole("button", { name: "tagManagement.action.addTags" })
+  );
+  const finance = await screen.findByRole("radio", { name: "Finance" });
+  const analysis = screen.getByRole("radio", { name: "Analysis" });
+  await waitFor(() => expect(finance).toBeChecked());
+  fireEvent.click(analysis);
+  expect(finance).not.toBeChecked();
+  expect(analysis).toBeChecked();
+  fireEvent.click(
+    screen.getByRole("button", {
+      name: "tagManagement.groupedFilter.clearGroup",
+    })
+  );
+  expect(analysis).not.toBeChecked();
+});
 
 test("serializes edited metadata and supplementary files for the next generation", () => {
   const edited = {
@@ -271,7 +298,9 @@ test("keeps failed save edits and requires a successful existing-resource lookup
   api.list.mockRejectedValueOnce(new Error("Network"));
   show();
   expect(await screen.findByText("skillChat.lookupFailed")).toBeVisible();
-  expect(screen.getByRole("button", { name: "skillCreation.next" })).toBeDisabled();
+  expect(
+    screen.getByRole("button", { name: "skillCreation.next" })
+  ).toBeDisabled();
   fireEvent.click(
     screen.getByRole("button", { name: "repository.common.retry" })
   );
@@ -287,11 +316,19 @@ test("keeps failed save edits and requires a successful existing-resource lookup
 });
 test("restores local edits for the same conversation and never restores them into another scope", async () => {
   const first = show();
+  await waitFor(() =>
+    expect(
+      screen.getByLabelText("skillManagement.form.description")
+    ).toBeEnabled()
+  );
   fireEvent.change(screen.getByLabelText("skillManagement.form.description"), {
     target: { value: "Local edit" },
   });
   first.unmount();
   const second = show();
+  fireEvent.click(
+    await screen.findByRole("button", { name: "skillDraft.resume" })
+  );
   await waitFor(() =>
     expect(
       screen.getByLabelText("skillManagement.form.description")
@@ -308,8 +345,11 @@ test("restores local edits for the same conversation and never restores them int
 });
 test("does not save incomplete generation, missing required fields or a forbidden creation", async () => {
   const result = show({ running: true });
-  expect(screen.getByRole("button", { name: "skillCreation.next" })).toBeDisabled();
+  expect(
+    screen.getByRole("button", { name: "skillCreation.next" })
+  ).toBeDisabled();
   result.unmount();
+  drafts.clear();
   const next = show();
   fireEvent.change(screen.getByLabelText("skillManagement.form.name"), {
     target: { value: " " },
@@ -322,7 +362,9 @@ test("does not save incomplete generation, missing required fields or a forbidde
   next.unmount();
   api.allowed = false;
   show();
-  expect(screen.getByRole("button", { name: "skillCreation.next" })).toBeDisabled();
+  expect(
+    screen.getByRole("button", { name: "skillCreation.next" })
+  ).toBeDisabled();
 });
 test("switches to user groups and exposes only accessible groups", async () => {
   show();
@@ -339,7 +381,6 @@ test("switches to user groups and exposes only accessible groups", async () => {
     )
   );
 });
-
 
 test("creates a manually filled skill before any conversation generation", async () => {
   const { props } = show({

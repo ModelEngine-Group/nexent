@@ -95,6 +95,17 @@ function show(
   expect(document.querySelector(".ant-modal")).toBeNull();
   return { onClose, onSuccess };
 }
+test("confirms before discarding manual changes", async () => {
+  const { onClose } = show();
+  fill();
+  fireEvent.click(screen.getByRole("button", { name: "common.close" }));
+  expect(onClose).not.toHaveBeenCalled();
+  fireEvent.click(
+    await screen.findByRole("button", { name: "skillDraft.discard" })
+  );
+  await waitFor(() => expect(onClose).toHaveBeenCalledOnce());
+});
+
 function fill() {
   fireEvent.change(screen.getByLabelText("skillManagement.form.name"), {
     target: { value: "manual-skill" },
@@ -156,8 +167,12 @@ test("retries tag configuration against the created skill instead of creating a 
   api.tags.mockRejectedValueOnce(new Error("Tag write failed"));
   const { onSuccess } = show();
   fill();
-  fireEvent.mouseDown(screen.getByLabelText("skillManagement.form.tags"));
-  fireEvent.click(await screen.findByText("Finance"));
+  fireEvent.click(
+    screen.getByRole("button", { name: "tagManagement.action.addTags" })
+  );
+  const tag = await screen.findByRole("checkbox", { name: "Finance" });
+  fireEvent.click(tag);
+  expect(tag).toBeChecked();
   fireEvent.click(screen.getByRole("button", { name: "skillCreation.next" }));
   await screen.findByRole("button", { name: "skillCreation.previous" });
   fireEvent.click(screen.getByRole("button", { name: "common.confirm" }));

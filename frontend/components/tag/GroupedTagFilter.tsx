@@ -4,12 +4,12 @@
 
 import { Button, Popover, Spin } from "antd";
 import type { ButtonProps } from "antd";
-import { useEffect, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useState, type KeyboardEvent, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 
-import GroupedTagFilterPanel from "@/components/tag/GroupedTagFilterPanel";
+import TagSelectionPanel, { TagPanelHeader } from "./TagSelectionPanel";
 import TagFilterTriggerButton from "@/components/tag/TagFilterTriggerButton";
-import log from "@/lib/logger";
+
 import type {
   TagAssignmentValue,
   TagDefinition,
@@ -40,11 +40,8 @@ export type GroupedTagFilterProps = Omit<
   onRetry?: () => void;
   /** Tag values present on the visible resources; merged into the panel groups. */
   assignedTags?: TagAssignmentValue[];
-  /**
-   * Resolves the per-value resource counts while the popover is open. The
-   * panel hides the numbers while this is omitted or the request is in flight.
-   */
-  loadCounts?: (isCancelled: () => boolean) => Promise<Map<number, number>>;
+  documentTags?: boolean;
+  flatTags?: string[];
   /** Called after the popover opens or closes. */
   onOpenChange?: (open: boolean) => void;
 };
@@ -67,14 +64,14 @@ export default function GroupedTagFilter({
   error = null,
   onRetry,
   assignedTags,
-  loadCounts,
+  documentTags,
+  flatTags,
   onOpenChange,
   className,
   ...rest
 }: GroupedTagFilterProps) {
   const { t } = useTranslation("common");
   const [open, setOpen] = useState(false);
-  const [counts, setCounts] = useState<Map<number, number> | null>(null);
   const selectedCount = value.reduce(
     (total, predicate) => total + predicate.value_ids.length,
     0
@@ -82,25 +79,8 @@ export default function GroupedTagFilter({
 
   const changeOpen = (next: boolean) => {
     setOpen(next);
-    // Counts are scoped to one open session so stale numbers never flash.
-    if (!next) setCounts(null);
     onOpenChange?.(next);
   };
-
-  useEffect(() => {
-    if (!open || !loadCounts) return;
-    let cancelled = false;
-    loadCounts(() => cancelled)
-      .then((next) => {
-        if (!cancelled) setCounts(next);
-      })
-      .catch((failure) => {
-        if (!cancelled) log.error("Tag filter counts failed", failure);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [open, loadCounts]);
 
   const closeOnEscape = (event: KeyboardEvent<HTMLElement>) => {
     if (event.key === "Escape") changeOpen(false);
@@ -110,25 +90,21 @@ export default function GroupedTagFilter({
     <Popover
       trigger="click"
       placement="bottomLeft"
+      align={{ overflow: { adjustX: true, adjustY: true, shiftX: true, shiftY: true } }}
       open={open}
       onOpenChange={changeOpen}
       styles={{ container: { padding: 0 } }}
       content={
         <div
-          className="w-[440px] max-w-[calc(100vw-32px)]"
+          className="max-h-[80dvh] w-[min(480px,calc(100vw-32px))] overflow-y-auto"
           onKeyDown={closeOnEscape}
         >
-          <div className="px-3 pb-2 pt-3">
-            <div className="flex flex-wrap items-center gap-2">
-              <h3 className="font-semibold">{title}</h3>
-              {titleExtra}
-            </div>
-            {description && (
-              <p className="text-xs text-[var(--color-text-secondary)]">
-                {description}
-              </p>
-            )}
-          </div>
+          <TagPanelHeader
+            title={title}
+            extra={titleExtra}
+            document={documentTags}
+            description={description}
+          />
           {error ? (
             <div className="px-3 pb-3">
               <Button size="small" onClick={onRetry}>
@@ -140,12 +116,22 @@ export default function GroupedTagFilter({
               <Spin size="small" />
             </div>
           ) : (
-            <GroupedTagFilterPanel
+            <TagSelectionPanel
+              filter
+              flatTags={flatTags}
               definitions={definitions}
               assignedTags={assignedTags}
-              predicates={value}
-              counts={counts}
-              onChange={onChange}
+              selected={Object.fromEntries(
+                value.map((item) => [item.definition_id, item.value_ids])
+              )}
+              onChange={(next) =>
+                onChange(
+                  Object.entries(next).map(([id, value_ids]) => ({
+                    definition_id: Number(id),
+                    value_ids,
+                  }))
+                )
+              }
             />
           )}
         </div>

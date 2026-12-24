@@ -16,10 +16,16 @@ import {
   type SkillCreationEvent,
   type SkillChatPayload,
 } from "@/lib/skillChatDraft";
+import { skillDraftKey } from "@/lib/skillLocalDraft";
+import { useSkillDiscard } from "./useSkillDiscard";
+import type { DraftActions } from "./useSkillLocalDraft";
 import SkillChatEditor from "./SkillChatEditor";
-import SkillPanelTitle from "./SkillPanelTitle";
+import SkillPanelTitle, {
+  skillChatColumn,
+  skillChatDrawerSize,
+  skillDrawerHeader,
+} from "./SkillPanelTitle";
 import log from "@/lib/logger";
-import { RESOURCE_REPOSITORY_EDIT_DRAWER_WIDTH } from "@/const/resourceRepository";
 
 const EMPTY_SKILL_DRAFT: SkillChatPayload = {
   name: "",
@@ -54,9 +60,12 @@ export default function SkillChatCreateModal({
     name: string;
     savedAt: string | null;
     cacheError: boolean;
+    pending: boolean;
   } | null>(null);
   const checkpoint = useRef(initialSkillCreationDraft);
-  const scopeKey = `${user?.tenantId ?? ""}:${user?.id ?? ""}:repository-chat:${sessionId}`;
+  const scopeKey = skillDraftKey(user, "create");
+  const draftActions = useRef<DraftActions>(null);
+  const { confirmDiscard: confirmClose } = useSkillDiscard();
   const generated = useMemo(() => buildSkillSavePayload(draft), [draft]);
   const headerName = (
     draftHeader?.name ??
@@ -102,14 +111,12 @@ export default function SkillChatCreateModal({
     },
     [message, t]
   );
-  const clearCache = () => {
-    try {
-      sessionStorage.removeItem(
-        `nexent:repository:skill-editor:v1:${scopeKey}`
-      );
-    } catch {
-      log.warn("Could not remove closed skill creation draft");
+  const clearCache = async () => {
+    if (draftActions.current && !(await draftActions.current.clear())) {
+      message.error(t("skillDraft.clearFailed"));
+      return false;
     }
+    return true;
   };
   const confirmDiscard = (action: () => void) => {
     if (running || saving) {
@@ -126,14 +133,27 @@ export default function SkillChatCreateModal({
       });
     } else action();
   };
-  const close = () =>
-    confirmDiscard(() => {
-      clearCache();
+  const close = () => {
+    if (running || saving) {
+      message.warning(t("skillChat.waitForCompletion"));
+      return;
+    }
+    const discard = async () => {
+      if (await clearCache()) onClose();
+    };
+    if (!dirty) {
       onClose();
+      return;
+    }
+    confirmClose(discard, 1000, async () => {
+      if (!(await draftActions.current?.flush())) return false;
+      onClose();
+      return true;
     });
+  };
   const newSession = () =>
-    confirmDiscard(() => {
-      clearCache();
+    confirmDiscard(async () => {
+      if (!(await clearCache())) return;
       setSessionId(crypto.randomUUID());
       draftRef.current = initialSkillCreationDraft;
       checkpoint.current = initialSkillCreationDraft;
@@ -155,17 +175,20 @@ export default function SkillChatCreateModal({
           subtitle={
             draftHeader?.cacheError
               ? t("skillChat.localSaveFailed")
-              : draftHeader?.savedAt
-                ? t("skillChat.localSavedAt", {
-                    time: new Date(draftHeader.savedAt).toLocaleTimeString(),
-                  })
-                : t("skillChat.localDraft")
+              : draftHeader?.pending
+                ? t("skillDraft.pending")
+                : draftHeader?.savedAt
+                  ? t("skillChat.localSavedAt", {
+                      time: new Date(draftHeader.savedAt).toLocaleTimeString(),
+                    })
+                  : t("skillChat.localDraft")
           }
         />
       }
       onClose={() => close()}
-      size={`min(${RESOURCE_REPOSITORY_EDIT_DRAWER_WIDTH}px, 100vw)`}
+      size={skillChatDrawerSize}
       styles={{
+        header: skillDrawerHeader,
         section: {
           height: "100dvh",
           display: "flex",
@@ -179,7 +202,7 @@ export default function SkillChatCreateModal({
       <div className="flex h-full min-h-0 flex-col overflow-y-auto lg:flex-row lg:overflow-hidden">
         <section
           inert={saving}
-          className="flex min-h-[460px] min-w-0 flex-col p-3 lg:min-h-0 lg:w-2/5"
+          className={skillChatColumn}
           aria-label={t("skillChat.conversation")}
         >
           <div className="min-h-0 flex-1">
@@ -199,6 +222,7 @@ export default function SkillChatCreateModal({
         <SkillChatEditor
           key={sessionId}
           scopeKey={scopeKey}
+          draftActions={draftActions}
           payload={generated ?? EMPTY_SKILL_DRAFT}
           rawFiles={draft.files}
           running={running}
@@ -218,7 +242,6 @@ export default function SkillChatCreateModal({
           onSaved={(payload) => {
             setEdited(payload);
             setDirty(false);
-            clearCache();
             onClose();
             void Promise.resolve()
               .then(onSuccess)

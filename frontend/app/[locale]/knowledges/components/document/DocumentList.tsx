@@ -300,18 +300,6 @@ const DocumentListContainer = forwardRef<DocumentListRef, DocumentListProps>(
       () => documents.flatMap((document) => document.tags ?? []),
       [documents]
     );
-    const loadDocumentTagCounts = useCallback(async () => {
-      const counts = new Map<number, number>();
-      for (const document of documents) {
-        const valueIds = new Set(
-          document.tags?.map(({ value_id }) => value_id)
-        );
-        for (const valueId of valueIds) {
-          counts.set(valueId, (counts.get(valueId) ?? 0) + 1);
-        }
-      }
-      return counts;
-    }, [documents]);
 
     const activeDocumentIds = useMemo(() => {
       if (documentPredicates.length === 0) return null;
@@ -1054,12 +1042,8 @@ const DocumentListContainer = forwardRef<DocumentListRef, DocumentListProps>(
                   <div className="mb-3 flex flex-wrap items-center gap-2">
                     <GroupedTagFilter
                       label={t("document.tagFilter.placeholder")}
-                      title={t("document.tagFilter.placeholder")}
-                      titleExtra={
-                        <code className="rounded-md bg-[var(--color-fill)] px-1.5 py-0.5 text-xs text-[var(--color-text-secondary)]">
-                          knowledge_content
-                        </code>
-                      }
+                      title={t("tagManagement.groupedFilter.documentTitle")}
+                      documentTags
                       description={t("document.tagFilter.description")}
                       definitions={assignDefinitions ?? []}
                       loading={tagLibrariesLoading || assignDefinitionsLoading}
@@ -1071,7 +1055,6 @@ const DocumentListContainer = forwardRef<DocumentListRef, DocumentListProps>(
                       assignedTags={assignedDocumentTags}
                       value={documentPredicates}
                       onChange={setDocumentPredicates}
-                      loadCounts={loadDocumentTagCounts}
                       onOpenChange={(open) => {
                         if (open) setTagsUiRequested(true);
                       }}
@@ -1602,6 +1585,7 @@ const DocumentListContainer = forwardRef<DocumentListRef, DocumentListProps>(
                                   <Popover
                                     trigger="click"
                                     placement="bottomRight"
+                                    align={{ overflow: { adjustX: true, adjustY: true, shiftX: true, shiftY: true } }}
                                     open={assignDocId === doc.id}
                                     onOpenChange={(open) => {
                                       if (open && knowledgeBaseId) {
@@ -1641,8 +1625,7 @@ const DocumentListContainer = forwardRef<DocumentListRef, DocumentListProps>(
                                             }
                                             panelHeading={{
                                               title: t(
-                                                "tagManagement.assignmentPanel.document",
-                                                { name: doc.name }
+                                                "tagManagement.assignmentPanel.document"
                                               ),
                                               description: t(
                                                 "tagManagement.assignmentPanel.documentHint"

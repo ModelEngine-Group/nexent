@@ -2,11 +2,29 @@
 
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { App } from "antd";
-import { expect, test, vi } from "vitest";
+import { beforeEach, expect, test, vi } from "vitest";
 import SkillBuildModal from "@/components/skill/SkillBuildModal";
 import type { MyEditableSkillItem } from "@/types/skillRepository";
 
-const api = vi.hoisted(() => ({ save: vi.fn() }));
+const api = vi.hoisted(() => ({
+  save: vi.fn(),
+  tags: vi.fn(),
+  loadTags: vi.fn(async () => ({ assignments: [{ value_id: 20 }] })),
+}));
+const drafts = vi.hoisted(() => new Map<string, unknown>());
+vi.mock("@/lib/skillLocalDraft", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/skillLocalDraft")>()),
+  skillLocalDraft: {
+    read: async (key: string) => drafts.get(key),
+    put: async (key: string, data: unknown) => drafts.set(key, data),
+    remove: async (key: string) => drafts.delete(key),
+  },
+}));
+beforeEach(() => {
+  drafts.clear();
+  api.save.mockReset().mockResolvedValue(true);
+  api.tags.mockClear();
+});
 const skill = {
   skill_id: 7,
   name: "sample-skill",
@@ -41,8 +59,31 @@ vi.mock("@/hooks/group/useGroupList", () => ({
   }),
 }));
 vi.mock("@/hooks/useTagManagement", () => ({
-  useTagLibraries: () => ({}),
-  useTagDefinitions: () => ({ refresh: vi.fn() }),
+  useTagLibraries: () => ({
+    data: [{ bucket_key: "default_resource", bucket_id: 1 }],
+    loading: false,
+  }),
+  useTagDefinitions: () => ({
+    data: [
+      {
+        definition_id: 10,
+        definition_name: "Topic",
+        status: "active",
+        selection_mode: "single_select",
+        values: [
+          { value_id: 20, display_value: "Finance", status: "active" },
+          { value_id: 21, display_value: "Analysis", status: "active" },
+        ],
+      },
+    ],
+    loading: false,
+  }),
+}));
+vi.mock("@/services/tagManagementService", () => ({
+  tagManagementApi: {
+    getAssignments: api.loadTags,
+    replaceAssignments: api.tags,
+  },
 }));
 vi.mock("@/components/tag/ResourceTagChips", () => ({ default: () => null }));
 vi.mock("@/components/tag/ResourceTagAssignmentModal", () => ({
@@ -71,6 +112,45 @@ vi.mock("@/services/agentConfigService", () => ({
   fetchSkillFileContent: async () => ({ content: "# Skill instructions" }),
 }));
 
+function editSkill() {
+  const onCancel = vi.fn();
+  const onSuccess = vi.fn();
+  const view = render(
+    <App>
+      <SkillBuildModal
+        isOpen
+        repositoryLayout
+        editingSkill={skill}
+        onCancel={onCancel}
+        onSuccess={onSuccess}
+      />
+    </App>
+  );
+  return { onCancel, onSuccess, ...view };
+}
+
+test("flushes the latest edit on close and waits for the server without confirmation", async () => {
+  const { onCancel, onSuccess } = editSkill();
+  const editor = await screen.findByDisplayValue("# Skill instructions");
+  await waitFor(() => expect(editor).toBeEnabled());
+  let accept!: (saved: boolean) => void;
+  api.save.mockImplementationOnce(
+    () =>
+      new Promise<boolean>((resolve) => {
+        accept = resolve;
+      })
+  );
+  fireEvent.change(editor, { target: { value: "# Modified" } });
+  fireEvent.click(screen.getByRole("button", { name: "common.close" }));
+  await waitFor(() => expect(api.save).toHaveBeenCalledOnce());
+  expect(api.save.mock.calls[0][0].content).toBe("# Modified");
+  expect(screen.queryByText("skillDraft.closeTitle")).toBeNull();
+  expect(onCancel).not.toHaveBeenCalled();
+  accept(true);
+  await waitFor(() => expect(onCancel).toHaveBeenCalledOnce());
+  expect(onSuccess).toHaveBeenCalledOnce();
+});
+
 test("edits a repository skill in the same two steps as creation", async () => {
   render(
     <App>
@@ -78,6 +158,7 @@ test("edits a repository skill in the same two steps as creation", async () => {
         isOpen
         repositoryLayout
         editingSkill={skill}
+        exportAction={<button>Export ZIP</button>}
         onCancel={vi.fn()}
         onSuccess={vi.fn()}
       />
@@ -89,12 +170,33 @@ test("edits a repository skill in the same two steps as creation", async () => {
   );
   expect(description).toHaveValue(skill.description);
   expect(
+    description.compareDocumentPosition(
+      screen.getByText("skillManagement.form.tags")
+    ) & Node.DOCUMENT_POSITION_FOLLOWING
+  ).toBeTruthy();
+  expect(
+    screen.getByText("Export ZIP").closest(".ant-drawer-header")
+  ).toBeTruthy();
+  const editor = await screen.findByDisplayValue("# Skill instructions");
+  fireEvent.change(editor, { target: { value: "# Edited" } });
+  api.save.mockResolvedValueOnce(true);
+  fireEvent.keyDown(editor, { key: "s", ctrlKey: true });
+  await waitFor(() => expect(api.save).toHaveBeenCalledOnce());
+  expect(api.save.mock.calls[0][0].content).toBe("# Edited");
+  expect(editor).toBeVisible();
+  await waitFor(() =>
+    expect(screen.queryByLabelText("skillCreation.modified")).toBeNull()
+  );
+  api.save.mockClear();
+  expect(screen.queryByRole("button", { name: "common.preview" })).toBeNull();
+  expect(screen.getByDisplayValue("# Edited")).toBeVisible();
+  expect(
     screen
       .getByRole("heading", { name: skill.name })
       .closest(".ant-drawer-header")
   ).not.toBeNull();
   expect(screen.getByText("skillCreation.parameters")).toBeInTheDocument();
-  expect(screen.getByLabelText("resourceCenter.search")).toBeVisible();
+  expect(screen.getByLabelText("skillManagement.detail.files")).toBeVisible();
   expect(screen.queryByRole("checkbox", { name: "Current group" })).toBeNull();
   fireEvent.change(description, { target: { value: "Updated description" } });
 
@@ -115,18 +217,176 @@ test("edits a repository skill in the same two steps as creation", async () => {
   fireEvent.click(screen.getByRole("button", { name: "skillCreation.next" }));
   fireEvent.click(
     await screen.findByRole("button", {
-      name: "skillManagement.mode.saveChanges",
+      name: "common.done",
     })
   );
-  await waitFor(() => expect(api.save).toHaveBeenCalledOnce());
-  const [values, , , , , options] = api.save.mock.calls[0];
+  await waitFor(() =>
+    expect(api.save.mock.calls.at(-1)?.[0].group_ids).toContain(2)
+  );
+  const [values, , , , , options] = api.save.mock.calls.at(-1)!;
   expect(values).toMatchObject({
     source: skill.source,
     name: skill.name,
     description: "Updated description",
-    content: "# Skill instructions",
+    content: "# Edited",
     ingroup_permission: "READ_ONLY",
   });
   expect(values.group_ids).toEqual(expect.arrayContaining([1, 2, 3]));
   expect(options).toMatchObject({ mode: "edit", skillId: skill.skill_id });
+});
+
+test("loads assigned tags in the creation picker and submits changes only with the skill", async () => {
+  const onCancel = vi.fn();
+  render(
+    <App>
+      <SkillBuildModal
+        isOpen
+        repositoryLayout
+        editingSkill={skill}
+        onCancel={onCancel}
+        onSuccess={vi.fn()}
+      />
+    </App>
+  );
+  expect(await screen.findByText("Finance")).toBeVisible();
+  await waitFor(() =>
+    expect(
+      screen.getByRole("button", { name: "tagManagement.action.addTags" })
+    ).toBeEnabled()
+  );
+  expect(screen.queryByText("tagManagement.action.editTags")).toBeNull();
+  fireEvent.click(
+    screen.getByRole("button", { name: "tagManagement.action.addTags" })
+  );
+  const analysis = await screen.findByRole("radio", { name: "Analysis" });
+  expect(screen.getByRole("radio", { name: "Finance" })).toBeChecked();
+  fireEvent.click(analysis);
+  expect(analysis).toBeChecked();
+  expect(api.tags).not.toHaveBeenCalled();
+  api.save.mockImplementationOnce(async (...args) => {
+    await args[5].onSaved(skill.skill_id);
+    return true;
+  });
+  fireEvent.keyDown(screen.getByDisplayValue("# Skill instructions"), {
+    key: "s",
+    ctrlKey: true,
+  });
+  await waitFor(() =>
+    expect(api.tags).toHaveBeenCalledWith("skill", "7", { value_ids: [21] })
+  );
+  await waitFor(() =>
+    expect(
+      screen.getByRole("button", { name: "tagManagement.action.addTags" })
+    ).toBeEnabled()
+  );
+  fireEvent.click(screen.getByRole("button", { name: "common.close" }));
+  await waitFor(() => expect(onCancel).toHaveBeenCalledOnce());
+});
+
+test("autosaves to the server after inactivity, then closes without a second write", async () => {
+  const { onCancel } = editSkill();
+  const input = await screen.findByDisplayValue("# Skill instructions");
+  await waitFor(() => expect(input).toBeEnabled());
+  expect(api.save).not.toHaveBeenCalled();
+  fireEvent.change(input, { target: { value: "# First" } });
+  fireEvent.change(input, { target: { value: "# Last" } });
+  expect(api.save).not.toHaveBeenCalled();
+  await screen.findByText("skillDraft.serverSaved", {}, { timeout: 6000 });
+  expect(api.save).toHaveBeenCalledOnce();
+  expect(api.save.mock.calls[0][0].content).toBe("# Last");
+  expect(api.save.mock.calls[0][5]).toMatchObject({
+    silent: true,
+    mode: "edit",
+    skillId: 7,
+  });
+  expect(screen.queryByLabelText("skillCreation.modified")).toBeNull();
+  expect(drafts.size).toBe(0);
+  fireEvent.click(screen.getByRole("button", { name: "common.close" }));
+  expect(onCancel).toHaveBeenCalledOnce();
+  expect(api.save).toHaveBeenCalledOnce();
+  expect(screen.queryByText("skillDraft.closeTitle")).toBeNull();
+});
+
+test("preserves failed edits locally and clears the backup on successful retry", async () => {
+  const { onCancel } = editSkill();
+  const input = await screen.findByDisplayValue("# Skill instructions");
+  await waitFor(() => expect(input).toBeEnabled());
+  api.save.mockRejectedValueOnce(new Error("offline"));
+  fireEvent.change(input, { target: { value: "# Offline" } });
+  await screen.findByText("skillDraft.serverFailed", {}, { timeout: 6000 });
+  expect(drafts.size).toBe(1);
+  expect(screen.getByLabelText("skillCreation.modified")).toBeVisible();
+  expect(onCancel).not.toHaveBeenCalled();
+  fireEvent.click(
+    screen.getByRole("button", { name: "repository.common.retry" })
+  );
+  await screen.findByText("skillDraft.serverSaved", {}, { timeout: 6000 });
+  expect(drafts.size).toBe(0);
+  expect(api.save).toHaveBeenCalledTimes(2);
+});
+
+test("serializes edits made while a previous save is in flight and closes after the last one", async () => {
+  const { onCancel } = editSkill();
+  const input = await screen.findByDisplayValue("# Skill instructions");
+  await waitFor(() => expect(input).toBeEnabled());
+  let finish!: (value: boolean) => void;
+  api.save.mockImplementationOnce(
+    () =>
+      new Promise<boolean>((resolve) => {
+        finish = resolve;
+      })
+  );
+  fireEvent.change(input, { target: { value: "# First" } });
+  fireEvent.keyDown(input, { key: "s", ctrlKey: true });
+  await waitFor(() => expect(api.save).toHaveBeenCalledOnce());
+  expect(input).toBeEnabled();
+  fireEvent.change(input, { target: { value: "# Last" } });
+  fireEvent.click(screen.getByRole("button", { name: "common.close" }));
+  expect(api.save).toHaveBeenCalledOnce();
+  finish(true);
+  await waitFor(() => expect(onCancel).toHaveBeenCalledOnce(), {
+    timeout: 5000,
+  });
+  expect(api.save.mock.calls.map((call) => call[0].content)).toEqual([
+    "# First",
+    "# Last",
+  ]);
+  expect(screen.queryByText("skillDraft.closeTitle")).toBeNull();
+});
+
+test("creates folders and nested files through the same naming dialog as creation", async () => {
+  editSkill();
+  const add = await screen.findByRole("button", {
+    name: "skillCreation.newFile",
+  });
+  await waitFor(() => expect(add).toBeEnabled());
+  const createEntry = (name: string, prefix?: string) => {
+    fireEvent.click(add);
+    const input = screen.getByRole("textbox", {
+      name: "skillCreation.filePath",
+    });
+    if (prefix) expect(screen.getByTitle(prefix)).toHaveTextContent(prefix);
+    fireEvent.change(input, { target: { value: name } });
+    fireEvent.keyDown(input, { key: "Enter" });
+  };
+  createEntry("scripts");
+  expect(screen.getByDisplayValue("# Skill instructions")).toBeVisible();
+  expect(api.save).not.toHaveBeenCalled();
+  createEntry("tools", "scripts/");
+  fireEvent.click(screen.getByText("scripts"));
+  createEntry("helper.md", "scripts/");
+  expect(screen.queryByRole("button", { name: "common.preview" })).toBeNull();
+  const file = screen.getByRole("textbox", {
+    name: "skillCreation.fileContent",
+  });
+  fireEvent.change(file, { target: { value: "# Helper" } });
+  fireEvent.keyDown(file, { key: "s", ctrlKey: true });
+  await waitFor(() =>
+    expect(api.save.mock.calls.at(-1)?.[0].files).toEqual([
+      { path: "scripts/helper.md", content: "# Helper" },
+    ])
+  );
+  expect(screen.getByTitle("scripts/helper.md")).toBeVisible();
+  expect(screen.getByTitle("Rename")).toBeInTheDocument();
+  expect(screen.getByTitle("Delete")).toBeInTheDocument();
 });

@@ -2,10 +2,8 @@
 
 "use client";
 
-import { Button, Popover, Select } from "antd";
-import { Tag } from "lucide-react";
+import GroupedTagFilter from "./GroupedTagFilter";
 import { useTranslation } from "react-i18next";
-import { useRepositoryPresentation } from "@/hooks/useRepositoryPresentation";
 
 export interface RepositoryTagStat {
   tag: string;
@@ -24,65 +22,20 @@ export default function RepositoryTagFilter({
   onChange,
 }: RepositoryTagFilterProps) {
   const { t } = useTranslation("common");
-  const presentation = useRepositoryPresentation();
-
-  if (presentation) {
-    return (
-      <Select
-        aria-label={t("repository.tagFilter.button")}
-        allowClear
-        showSearch
-        className="h-8 w-full"
-        value={value}
-        placeholder={t("resourceCenter.tags")}
-        optionFilterProp="label"
-        optionLabelProp="value"
-        options={tags.map(({ tag, count }) => ({
-          value: tag,
-          label: `${tag} (${count})`,
-        }))}
-        onChange={onChange}
-      />
-    );
-  }
-
+  const labels = tags.map((item) => item.tag);
+  if (value && !labels.includes(value)) labels.unshift(value);
   return (
-    <Popover
-      trigger="click"
-      placement="bottomRight"
-      content={
-        <div className="w-64">
-          <Select
-            allowClear
-            showSearch
-            className="w-full"
-            value={value}
-            placeholder={t("repository.tagFilter.placeholder")}
-            optionFilterProp="label"
-            options={tags.map(({ tag, count }) => ({
-              value: tag,
-              label: `${tag} (${count})`,
-            }))}
-            onChange={(nextValue?: string) => onChange(nextValue)}
-          />
-          {value ? (
-            <button
-              type="button"
-              className="mt-2 text-xs text-blue-600 hover:underline"
-              onClick={() => onChange(undefined)}
-            >
-              {t("repository.tagFilter.clear")}
-            </button>
-          ) : null}
-        </div>
+    <GroupedTagFilter
+      label={t("repository.groupedTagFilter.button")}
+      title={t("resourceCenter.tags")}
+      definitions={[]}
+      flatTags={labels}
+      value={
+        value ? [{ definition_id: 0, value_ids: [labels.indexOf(value)] }] : []
       }
-    >
-      <Button
-        type={value ? "primary" : "default"}
-        icon={<Tag className="size-3.5" aria-hidden />}
-      >
-        {t("repository.tagFilter.button")}
-      </Button>
-    </Popover>
+      onChange={(next) =>
+        onChange(next.length ? labels[next[0].value_ids[0]] : undefined)
+      }
+    />
   );
 }
