@@ -46,7 +46,7 @@ def resolve_skill_grant(skill, *, user_id, user_role, session=None):
     skill stays readable for every member of its tenant. ``session`` is used
     as-is when supplied, otherwise a session is opened for the grant reads.
     """
-    if has_full_scope(user_role, ResourceType.SKILL):
+    if has_full_scope(user_role, ResourceType.SKILL, tenant_id=skill.get("tenant_id")):
         return GrantAction.EDIT
     if is_skill_creator(user_id, skill):
         return GrantAction.EDIT
@@ -83,11 +83,12 @@ def resolve_skill_grants(skills, *, user_id, user_role, session=None) -> dict:
     without any grant. A failed grant lookup raises, so a list that depends
     on it fails closed.
     """
-    full_scope = has_full_scope(user_role, ResourceType.SKILL)
     results: dict = {}
     pending = []
     for skill in skills:
-        if full_scope or is_skill_creator(user_id, skill):
+        if is_skill_creator(user_id, skill) or has_full_scope(
+            user_role, ResourceType.SKILL, tenant_id=skill.get("tenant_id"),
+        ):
             results[skill.get("skill_id")] = GrantAction.EDIT
         else:
             pending.append(skill)

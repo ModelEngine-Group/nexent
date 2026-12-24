@@ -24,7 +24,7 @@ def resolve_mcp_grant(record, *, user_id, user_role, session=None):
     to full-scope roles only. ``session`` is used as-is when supplied,
     otherwise a session is opened for the grant reads.
     """
-    if has_full_scope(user_role, ResourceType.MCP):
+    if has_full_scope(user_role, ResourceType.MCP, tenant_id=record.get("tenant_id")):
         return GrantAction.EDIT
     with get_db_session(session) as owned:
         return grant_storage.access(
@@ -44,7 +44,7 @@ def resolve_mcp_grants(records, *, tenant_id, user_id, user_role, session=None) 
     Returns a map of ``mcp_id`` to the caller's access; a missing ``mcp_id``
     means the service is not visible to the caller.
     """
-    full_scope = has_full_scope(user_role, ResourceType.MCP)
+    full_scope = has_full_scope(user_role, ResourceType.MCP, tenant_id=tenant_id)
     results: dict = {}
     pending = []
     for record in records:

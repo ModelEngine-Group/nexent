@@ -682,6 +682,17 @@ from contracts.agent.requests import ExportAndImportAgentInfo, ExportAndImportDa
 def mock_agent_edit_permission(mocker, request):
     if request.node.name.startswith(("test_update_agent_info", "test_cmsr_006")):
         mocker.patch.object(agent_service, "require_agent_draft_edit", return_value={"agent_id": 123})
+        # The action-level gate reads the actor's roles; these tests exercise
+        # the update mechanics as an editor, so grant the action permissions.
+        mocker.patch(
+            "management.services.agent.configuration.get_user_tenant_by_user_id",
+            return_value={"user_role": "DEV", "tenant_id": "test_tenant"},
+        )
+        mocker.patch(
+            "management.services.agent.configuration.has_permission",
+            side_effect=lambda roles, permission, tenant_id=None: permission
+            in {"agent:create", "agent:edit", "model:use"},
+        )
 
 
 @pytest.fixture

@@ -138,7 +138,7 @@ export default function AddMcpServiceLocalSection({
       }))
   );
   const { isReady, can } = usePermission();
-  const canSelectGroups = isReady && can("group:read");
+  const canSelectGroups = isReady && can("group:view");
   const { user } = useAuthorizationContext();
   const tenantId = user?.tenantId || null;
   const { submit, submitting } = useMcpAddLocal({

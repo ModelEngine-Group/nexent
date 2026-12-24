@@ -16,8 +16,8 @@ ORDINARY = "OPS"
 def permission_catalog(monkeypatch):
     """Serve the lookup from an in-memory catalog instead of the role tables."""
     catalog = {}
-    monkeypatch.setattr(rbac, "_ROLE_PERMISSIONS", catalog)
-    monkeypatch.setattr(rbac, "_INITIALIZED", True)
+    monkeypatch.setattr(rbac, "_points_for", lambda roles, tenant_id=None: frozenset().union(*(catalog.get(role, ()) for role in roles)))
+    monkeypatch.setattr(rbac, "_ensure_loaded", lambda: None)
     return catalog
 
 

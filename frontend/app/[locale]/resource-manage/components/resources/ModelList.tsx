@@ -27,6 +27,7 @@ import { modelService } from "@/services/modelService";
 import { type ModelOption, type ModelType } from "@/types/modelConfig";
 import { MODEL_TYPES } from "@/const/modelConfig";
 import { useConfirmModal } from "@/hooks/useConfirmModal";
+import { useAuthorizationContext } from "@/components/providers/AuthorizationProvider";
 import { useTablePageSize } from "@/hooks/useTablePageSize";
 import {
   DEFAULT_PAGE_SIZE,
@@ -46,6 +47,10 @@ export default function ModelList({
 }) {
   const { t } = useTranslation("common");
   const { confirm } = useConfirmModal();
+  const { hasPermission } = useAuthorizationContext();
+  const canCreate = !readOnly && hasPermission("model:create");
+  const canEdit = !readOnly && hasPermission("model:edit");
+  const canDelete = !readOnly && hasPermission("model:delete");
 
   const { bareModelIds } = useCapacityCoverage();
 
@@ -235,7 +240,7 @@ export default function ModelList({
                   className="text-yellow-500 cursor-pointer ml-1.5 shrink-0"
                   onClick={(e) => {
                     e.stopPropagation();
-                    if (!readOnly) openEdit(record);
+                    if (canEdit) openEdit(record);
                   }}
                 />
               </Tooltip>
@@ -356,7 +361,7 @@ export default function ModelList({
               loading={checkingConnectivity.has(record.displayName)}
             />
           </Tooltip>
-          {!readOnly && (
+          {canEdit && (
             <Tooltip title={t("tenantResources.models.editModel")}>
               <Button
                 type="text"
@@ -366,7 +371,7 @@ export default function ModelList({
               />
             </Tooltip>
           )}
-          {!readOnly && tenantId && record.id != null && (
+          {canEdit && tenantId && record.id != null && (
             <ResourceGrantAction
               tenantId={tenantId}
               resourceType="model"
@@ -380,7 +385,7 @@ export default function ModelList({
               onSaved={refetch}
             />
           )}
-          {!readOnly && (
+          {canDelete && (
             <Tooltip title={t("tenantResources.models.deleteModel")}>
               <Button
                 type="text"
@@ -408,7 +413,7 @@ export default function ModelList({
     <div className="flex h-full min-h-0 flex-col overflow-hidden">
       <div className="mb-4 flex shrink-0 flex-col gap-4 [&>.ant-card]:!mb-0">
         <ModelCapacityCoverageWidget />
-        {!readOnly && (
+        {canCreate && (
           <div className="flex shrink-0 flex-wrap items-center justify-end gap-3">
             <Button type="primary" onClick={openCreate}>
               + {t("modelConfig.button.addCustomModel")}

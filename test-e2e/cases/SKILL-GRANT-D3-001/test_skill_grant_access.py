@@ -487,8 +487,8 @@ def skill_stack(monkeypatch, tmp_path):
                 for user_id in DRAFTS
             ])
         monkeypatch.setattr(db_client, "session_maker", session_factory)
-        monkeypatch.setattr(rbac, "_INITIALIZED", False)
-        monkeypatch.setattr(rbac, "_ROLE_PERMISSIONS", {})
+        monkeypatch.setattr(rbac.authz_table, "_TABLE", None)
+        monkeypatch.setattr(rbac.authz_table, "_VERSION_PROBE", None)
         # A deployment loads the process configuration from its database; the skill creation reads the tenant quota
         # and the upload route its size limit.
         runtime = SystemConfigurationRuntime(loader=None)

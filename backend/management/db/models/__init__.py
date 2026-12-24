@@ -49,6 +49,7 @@ from management.db.identity.models import (
     PartnerMappingId,
     TenantInvitationCode,
     TenantInvitationRecord,
+    Role as Role,
 )
 from infrastructure.rdb.credential_records import UserTokenInfo, UserCasSession
 from infrastructure.rdb.token_usage import UserTokenUsageLog

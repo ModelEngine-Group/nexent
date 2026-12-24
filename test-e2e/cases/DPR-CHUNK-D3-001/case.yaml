@@ -13,7 +13,7 @@ case:
   automation: automated
   objective: Compare existing format-specific processing with Management structure and Runtime final chunking in a fresh parser-free process.
   preconditions:
-  - Docker and the cached data-process dependencies image are available.
+  - Docker and the cached Management dependencies image are available.
   - The image contains Unstructured 0.18.14, OpenPyXL, python-docx and local NLTK data.
   test_data:
     formats: Generated TXT, DOCX with titles and table, valid/invalid JSON, two-sheet XLSX, Markdown, HTML and CSV.

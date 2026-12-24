@@ -6,6 +6,7 @@ from collections.abc import Mapping, Sequence
 from contracts.constants.constants import (
     ASSET_OWNER_ROLE,
     ASSET_OWNER_TENANT_ID,
+    CAN_EDIT_ALL_USER_ROLES,
     PERMISSION_EDIT,
     PERMISSION_PRIVATE,
     PERMISSION_READ,
@@ -47,10 +48,21 @@ def resolve_agent_grant(agent, *, user_id, user_role, session=None):
     part in grants and are read-only for users. ``session`` is used as-is when
     supplied, otherwise a session is opened for the grant reads.
     """
-    if has_full_scope(user_role, ResourceType.AGENT):
+    if has_any_role(user_role, CAN_EDIT_ALL_USER_ROLES):
         grant = GrantAction.EDIT
     elif _is_builtin(agent):
         grant = GrantAction.VIEW
+    elif user_id and user_id == agent.get("created_by"):
+        grant = GrantAction.EDIT
+    elif has_full_scope(user_role, ResourceType.AGENT, tenant_id=agent.get("tenant_id")):
+        # Custom full scope reaches shared Agents across groups, never private drafts.
+        resource_id = str(agent.get("agent_id"))
+        with get_db_session(session) as owned:
+            records = grant_storage.list_for_resources(
+                owned, tenant_id=agent.get("tenant_id") or "", resource_type=ResourceType.AGENT,
+                resource_ids=[resource_id],
+            )
+        grant = GrantAction.EDIT if records.get(resource_id) else None
     else:
         with get_db_session(session) as owned:
             grant = grant_storage.access(
@@ -71,12 +83,12 @@ def resolve_agent_grants(agents, *, user_id, user_role, session=None) -> dict:
     Returns a map of ``agent_id`` to the caller's access; ``None`` means the Agent
     is not visible to the caller.
     """
-    full_scope = has_full_scope(user_role, ResourceType.AGENT)
+    unrestricted = has_any_role(user_role, CAN_EDIT_ALL_USER_ROLES)
     asset_owner = has_any_role(user_role, {ASSET_OWNER_ROLE})
     results: dict = {}
     pending = []
     for agent in agents:
-        if full_scope:
+        if unrestricted:
             grant = GrantAction.EDIT
         elif _is_builtin(agent):
             grant = GrantAction.VIEW
@@ -92,6 +104,7 @@ def resolve_agent_grants(agents, *, user_id, user_role, session=None) -> dict:
     with get_db_session(session) as owned:
         user_groups: dict = {}
         for tenant_id, rows in by_tenant.items():
+            full_scope = has_full_scope(user_role, ResourceType.AGENT, tenant_id=tenant_id)
             records = grant_storage.list_for_resources(
                 owned,
                 tenant_id=tenant_id,
@@ -101,14 +114,14 @@ def resolve_agent_grants(agents, *, user_id, user_role, session=None) -> dict:
             for row in rows:
                 resource_id = str(row.get("agent_id"))
                 row_records = records.get(resource_id, [])
-                if row_records and tenant_id not in user_groups:
+                if row_records and not full_scope and tenant_id not in user_groups:
                     user_groups[tenant_id] = set(
                         grant_storage.groups_of_user(owned, tenant_id=tenant_id, user_id=user_id)
                     )
                 grant = resolve_access(
                     user_id=user_id,
                     created_by=row.get("created_by"),
-                    has_full_scope=False,
+                    has_full_scope=full_scope and bool(row_records),
                     group_ids=user_groups.get(tenant_id, ()),
                     records=row_records,
                 )

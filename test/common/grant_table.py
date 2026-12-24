@@ -63,7 +63,7 @@ class InMemoryGrants:
         """Add one direct group membership."""
         self.user_groups.setdefault((tenant_id, user_id), set()).add(group_id)
 
-    def _has_full_scope(self, role, _resource_type) -> bool:
+    def _has_full_scope(self, role, _resource_type, *, tenant_id=None) -> bool:
         if self.full_scope_roles is None:
             raise AssertionError("this helper keeps the real full-scope lookup")
         roles = {role} if isinstance(role, str) else set(role or ())

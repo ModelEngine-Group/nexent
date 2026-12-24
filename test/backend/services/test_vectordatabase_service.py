@@ -56,8 +56,8 @@ def isolate_knowledge_grant_reads(monkeypatch, _isolated_imports):
             row.setdefault("knowledge_grants", grants)
         return records
 
-    def role_permissions(roles):
-        return {"kb:read", "kb:update"} if set(roles) & {"USER", "DEV", "ADMIN", "SU", "ASSET_OWNER"} else set()
+    def role_permissions(roles, tenant_id=None):
+        return {"kb:view", "kb:edit"} if set(roles) & {"USER", "DEV", "ADMIN", "SU", "ASSET_OWNER"} else set()
 
     monkeypatch.setattr(permission, "attach_knowledge_grants", grants_for_rows)
     monkeypatch.setattr(dac, "get_role_permissions", role_permissions)

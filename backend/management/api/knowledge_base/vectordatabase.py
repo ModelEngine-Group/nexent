@@ -40,6 +40,8 @@ from fastapi.responses import JSONResponse
 from pydantic import ValidationError as PayloadValidationError
 from contracts.knowledge.scope import KnowledgeBaseGrantRequest
 from permission.authorization.rbac import has_permission
+from contracts.constants.constants import MODEL_USE_PERMISSION
+from permission.authorization.dependencies import require
 from management.services.knowledge_base.common import embedding_model_status
 from management.services.file.service import check_file_access
 from management.services.knowledge_base.chunk.browser import KnowledgeChunkBrowser
@@ -160,7 +162,7 @@ async def check_knowledge_base_exist(
         )
 
 
-@router.post("/{index_name}")
+@router.post("/{index_name}", dependencies=[Depends(require(MODEL_USE_PERMISSION))])
 async def create_new_index(
     http_request: Request,
     index_name: str = Path(..., description="Name of the index to create"),
@@ -173,7 +175,7 @@ async def create_new_index(
     """Create a new vector index and store it in the knowledge table"""
     try:
         user_id, tenant_id, user_role = get_current_user_context(authorization)
-        if not has_permission(user_role, "kb:create"):
+        if not has_permission(user_role, "kb:create", tenant_id=tenant_id):
             raise HTTPException(status_code=HTTPStatus.FORBIDDEN, detail="No permission to create a knowledge base")
 
         # Extract optional fields from request body
@@ -485,7 +487,7 @@ def _get_embedding_model_status(index_name, authorization):
         )
 
 
-@router.put("/{index_name}/embedding-model")
+@router.put("/{index_name}/embedding-model", dependencies=[Depends(require(MODEL_USE_PERMISSION))])
 async def update_embedding_model(
     http_request: Request,
     index_name: str = Path(..., description="Internal index name of the knowledge base to update"),

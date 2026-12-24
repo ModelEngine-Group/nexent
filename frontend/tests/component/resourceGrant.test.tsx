@@ -46,7 +46,7 @@ vi.mock("@/components/providers/AuthorizationProvider", () => ({
   useAuthorizationContext: () => ({ user: { roles: ["USER"], tenantId: "tenant-a" } }),
 }));
 vi.mock("@/hooks/permission/usePermission", () => ({
-  usePermission: () => ({ can: (key: string) => key === "kb:update" }),
+  usePermission: () => ({ can: (key: string) => key === "kb:edit" }),
 }));
 vi.mock("@/services/knowledgeBaseService", () => ({
   default: { updateKnowledgeBase: mocks.updateKnowledgeBase },

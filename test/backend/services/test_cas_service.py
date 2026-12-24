@@ -283,6 +283,55 @@ class TestCasServiceParsing(unittest.TestCase):
 
         self.assertEqual(url, configured)
 
+    def test_map_role_accepts_tenant_custom_role_after_tenant_resolution(self):
+        """A custom R<number> mapping is validated against the resolved tenant."""
+        map_role = parse_service_validate_response.__globals__["_map_role"]
+        lookup = parse_service_validate_response.__globals__["_tenant_custom_role_exists"]
+        original_lookup = parse_service_validate_response.__globals__["_tenant_custom_role_exists"]
+        parse_service_validate_response.__globals__["_tenant_custom_role_exists"] = (
+            lambda tenant_id, role_id: (tenant_id, role_id) == ("tenant-a", "R10001")
+        )
+        try:
+            self.assertEqual(map_role("R10001", "tenant-a"), "R10001")
+            with self.assertRaises(CasAuthenticationError):
+                map_role("R10001", "tenant-b")
+        finally:
+            parse_service_validate_response.__globals__["_tenant_custom_role_exists"] = original_lookup
+
+    def test_map_role_rejects_invalid_and_special_mappings_loudly(self):
+        """Invalid mappings must fail, not silently downgrade to the default."""
+        map_role = parse_service_validate_response.__globals__["_map_role"]
+        for bad in ("SU", "ASSET_OWNER", "NOT_A_ROLE"):
+            with self.assertRaises(CasAuthenticationError):
+                map_role(bad, "tenant-a")
+        # Empty attribute still falls back to the configured default.
+        self.assertEqual(map_role("", "tenant-a"), "USER")
+
+    def test_parse_response_maps_custom_role_via_role_map_json(self):
+        xml = """
+        <cas:serviceResponse xmlns:cas="http://www.yale.edu/tp/cas">
+          <cas:authenticationSuccess>
+            <cas:user>cas-user-1</cas:user>
+            <cas:attributes>
+              <cas:memberOf>cn=editors</cas:memberOf>
+              <cas:tenant>tenant-a</cas:tenant>
+            </cas:attributes>
+          </cas:authenticationSuccess>
+        </cas:serviceResponse>
+        """
+        globals_ = parse_service_validate_response.__globals__
+        original_map = globals_["CAS_ROLE_MAP_JSON"]
+        original_lookup = globals_["_tenant_custom_role_exists"]
+        globals_["CAS_ROLE_MAP_JSON"] = '{"cn=editors":"R10001"}'
+        globals_["_tenant_custom_role_exists"] = lambda tenant_id, role_id: True
+        try:
+            principal = parse_service_validate_response(xml)
+        finally:
+            globals_["CAS_ROLE_MAP_JSON"] = original_map
+            globals_["_tenant_custom_role_exists"] = original_lookup
+        self.assertEqual(principal.role, "R10001")
+        self.assertEqual(principal.tenant_id, "tenant-a")
+
 
 if __name__ == "__main__":
     unittest.main()

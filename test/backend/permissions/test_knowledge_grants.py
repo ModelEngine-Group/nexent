@@ -10,21 +10,21 @@ from permission.authorization.grants import GrantAction, GrantRecord, GrantScope
 @pytest.mark.parametrize(
     "role,user_id,groups,grants,tenant,features,expected",
     [
-        ("USER", "owner", [], [], "a", {"kb:read", "kb:update"}, "CREATOR"),
-        ("ADMIN", "someone", [], [], "a", {"kb:read", "kb:update"}, None),
-        ("ADMIN", "someone", [], [GrantAction.VIEW], "a", {"kb:read", "kb:update"}, "EDIT"),
-        ("USER", "member", [7], [GrantAction.EDIT], "a", {"kb:read", "kb:update"}, "EDIT"),
-        ("USER", "member", [7], [GrantAction.EDIT], "a", {"kb:read"}, "READ_ONLY"),
-        ("USER", "member", [7], [GrantAction.EDIT], "a", {"kb:update"}, None),
-        ("USER", "member", [7], [GrantAction.VIEW], "a", {"kb:read", "kb:update"}, "READ_ONLY"),
-        ("USER", "outsider", [8], [GrantAction.VIEW], "a", {"kb:read"}, None),
-        ("USER", "member", [7], [GrantAction.EDIT], "b", {"kb:read", "kb:update"}, None),
+        ("USER", "owner", [], [], "a", {"kb:view", "kb:edit"}, "CREATOR"),
+        ("ADMIN", "someone", [], [], "a", {"kb:view", "kb:edit"}, None),
+        ("ADMIN", "someone", [], [GrantAction.VIEW], "a", {"kb:view", "kb:edit"}, "EDIT"),
+        ("USER", "member", [7], [GrantAction.EDIT], "a", {"kb:view", "kb:edit"}, "EDIT"),
+        ("USER", "member", [7], [GrantAction.EDIT], "a", {"kb:view"}, "READ_ONLY"),
+        ("USER", "member", [7], [GrantAction.EDIT], "a", {"kb:edit"}, None),
+        ("USER", "member", [7], [GrantAction.VIEW], "a", {"kb:view", "kb:edit"}, "READ_ONLY"),
+        ("USER", "outsider", [8], [GrantAction.VIEW], "a", {"kb:view"}, None),
+        ("USER", "member", [7], [GrantAction.EDIT], "b", {"kb:view", "kb:edit"}, None),
     ],
 )
 def test_knowledge_grant_and_functional_permission_intersect(
     monkeypatch, role, user_id, groups, grants, tenant, features, expected,
 ):
-    monkeypatch.setattr(dac, "get_role_permissions", lambda _: features)
+    monkeypatch.setattr(dac, "get_role_permissions", lambda _, tenant_id=None: features)
     record = {
         "index_name": "handbook", "tenant_id": "a", "created_by": "owner",
         "ingroup_permission": "EDIT", "group_ids": "8",
@@ -39,7 +39,7 @@ def test_knowledge_grant_and_functional_permission_intersect(
 
 
 def test_preserves_read_only_special_knowledge_bases(monkeypatch):
-    monkeypatch.setattr(dac, "get_role_permissions", lambda _: {"kb:read", "kb:update"})
+    monkeypatch.setattr(dac, "get_role_permissions", lambda _, tenant_id=None: {"kb:view", "kb:edit"})
     records = [
         {"index_name": "asset", "tenant_id": ASSET_OWNER_TENANT_ID, "created_by": "admin"},
         {"index_name": "data", "tenant_id": "a", "knowledge_sources": "datamate", "created_by": "admin"},
@@ -51,7 +51,7 @@ def test_preserves_read_only_special_knowledge_bases(monkeypatch):
 
 
 def test_delete_and_edit_require_their_own_function_permissions(monkeypatch):
-    monkeypatch.setattr(dac, "get_role_permissions", lambda _: {"kb:read", "kb:delete"})
+    monkeypatch.setattr(dac, "get_role_permissions", lambda _, tenant_id=None: {"kb:view", "kb:delete"})
     records = [{
         "index_name": "handbook", "tenant_id": "a", "created_by": "owner",
         "knowledge_grants": [GrantRecord(GrantScope.GROUPS, GrantAction.EDIT, 7)],

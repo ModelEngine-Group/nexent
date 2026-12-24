@@ -35,7 +35,7 @@ def storage(mocker):
         return rows
 
     mocker.patch.object(module, "attach_knowledge_grants", side_effect=attach_grants)
-    mocker.patch("permission.authorization.dac.get_role_permissions", return_value={"kb:read", "kb:update"})
+    mocker.patch("permission.authorization.dac.get_role_permissions", return_value={"kb:view", "kb:edit"})
     engine = sa.create_engine('sqlite://', connect_args={'check_same_thread': False}, poolclass=sa.pool.StaticPool,
                               execution_options={'schema_translate_map': {'nexent': None}})
     models = sa.Table('model_record_t', sa.MetaData(), sa.Column('model_id', sa.Integer, primary_key=True),

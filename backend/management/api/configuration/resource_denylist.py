@@ -7,12 +7,13 @@ from contracts.access.denylist import TenantDenylistUpdate
 from permission.resources.denylist import DenylistConflict, read_denylist, update_denylist
 from permission.authentication.session import authenticate
 from permission.authorization.models import CurrentUser
+from permission.authorization.roles import is_tenant_admin
 
 router = APIRouter(prefix="/resource_denylist")
 
 
 def require_tenant_administrator(user: CurrentUser = Depends(authenticate)):
-    if not user.tenant_id or not {"ADMIN", "SU"}.intersection(user.effective_roles):
+    if not user.tenant_id or not is_tenant_admin(user.effective_roles):
         raise HTTPException(status_code=403, detail="Tenant administrator role required")
     return user
 

@@ -30,7 +30,7 @@ def resources(monkeypatch):
             )
         return rows
 
-    monkeypatch.setattr("permission.authorization.dac.get_role_permissions", lambda roles: {"kb:read", "kb:update"} if roles else set())
+    monkeypatch.setattr("permission.authorization.dac.get_role_permissions", lambda roles, tenant_id=None: {"kb:view", "kb:edit"} if roles else set())
     monkeypatch.setattr(authorization, "attach_knowledge_grants", attach_grants)
     monkeypatch.setattr(reader, "attach_knowledge_grants", attach_grants)
     metadata, tables = sa.MetaData(), {}

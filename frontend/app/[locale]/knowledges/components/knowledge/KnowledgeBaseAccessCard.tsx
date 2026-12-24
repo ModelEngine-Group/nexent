@@ -123,8 +123,8 @@ export default function KnowledgeBaseAccessCard({
   const canEditKnowledgeBase =
     Boolean(onChange) &&
     knowledgeBase.permission !== "READ_ONLY" &&
-    can("kb:update");
-  const canManageGroups = can("kb.groups:update");
+    can("kb:edit");
+  const canViewGroups = can("group:view");
   const canEditSourceCopy =
     canEditKnowledgeBase &&
     (!knowledgeBase.source ||
@@ -132,11 +132,10 @@ export default function KnowledgeBaseAccessCard({
       knowledgeBase.source === "elasticsearch");
   const canShare =
     canEditKnowledgeBase &&
-    (canManageGroups ||
+    (canViewGroups ||
       (canEditSourceCopy &&
         (knowledgeBase.permission === "CREATOR" ||
           knowledgeBase.permission === "EDIT")));
-  const canViewGroups = can("group:read");
   const saveGrants = async (draft: GrantDraft, previous: GrantDraft) => {
     const confirmation = confirmAccessLoss(
       knowledgeBase.permission,
@@ -192,7 +191,7 @@ export default function KnowledgeBaseAccessCard({
             resourceId={knowledgeBase.id}
             tenantId={knowledgeBase.tenant_id || user?.tenantId || null}
             allowedGroupIds={
-              canManageGroups
+              canViewGroups
                 ? groups.map((group) => group.group_id)
                 : undefined
             }

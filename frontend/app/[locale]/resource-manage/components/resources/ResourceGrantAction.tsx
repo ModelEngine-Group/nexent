@@ -45,8 +45,8 @@ export function ResourceGrantAction(props: Props) {
     !tenantId ||
     !resourceId ||
     (resourceType !== "model" && tenantId !== user?.tenantId) ||
-    (resourceType === "kb" && !hasPermission("kb:update")) ||
-    (resourceType === "model" && !hasPermission("model:update"))
+    (resourceType === "kb" && !hasPermission("kb:edit")) ||
+    (resourceType === "model" && !hasPermission("model:edit"))
   ) {
     return null;
   }

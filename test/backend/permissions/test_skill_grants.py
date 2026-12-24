@@ -35,8 +35,8 @@ def official(number, **overrides):
 @pytest.fixture(autouse=True)
 def grants(mocker, monkeypatch):
     """Serve full scope from an in-memory catalog and grants from memory; the real lookups run."""
-    monkeypatch.setattr(rbac, "_ROLE_PERMISSIONS", {})
-    monkeypatch.setattr(rbac, "_INITIALIZED", True)
+    monkeypatch.setattr(rbac, "_points_for", lambda roles, tenant_id=None: frozenset())
+    monkeypatch.setattr(rbac, "_ensure_loaded", lambda: None)
     return SkillGrants(mocker, full_scope_roles=None)
 
 
@@ -74,13 +74,19 @@ class TestResolveSkillGrant:
         grants.open_session.assert_not_called()
 
     def test_the_skill_full_scope_permission_point_grants_edit(self, grants, monkeypatch):
-        monkeypatch.setattr(rbac, "_ROLE_PERMISSIONS", {"USER": {"skill:full_scope"}})
+        monkeypatch.setattr(
+            rbac, "_points_for",
+            lambda roles, tenant_id=None: {"skill:full_scope"} if "USER" in roles else set(),
+        )
 
         assert resolve(SKILL, "reader", "USER") == GrantAction.EDIT
         grants.open_session.assert_not_called()
 
     def test_a_full_scope_point_of_another_resource_type_does_not_apply(self, grants, monkeypatch):
-        monkeypatch.setattr(rbac, "_ROLE_PERMISSIONS", {"USER": {"kb:full_scope", "mcp:full_scope"}})
+        monkeypatch.setattr(
+            rbac, "_points_for",
+            lambda roles, tenant_id=None: {"kb:full_scope", "mcp:full_scope"} if "USER" in roles else set(),
+        )
 
         assert resolve(SKILL, "reader", "USER") is None
 

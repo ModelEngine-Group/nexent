@@ -295,7 +295,7 @@ class TestValidateMarketStatusTransition(unittest.TestCase):
     def test_unknown_role_raises(self):
         with self.assertRaises(UnauthorizedError):
             _validate_market_status_transition(
-                user_role="USER", current_status="not_shared", new_status="pending_review",
+                user_role="GUEST", current_status="not_shared", new_status="pending_review",
                 record=self.make_record(), user_id="uid", tenant_id="tid",
             )
 
@@ -778,6 +778,27 @@ class TestRejectCommunityMcpService(unittest.IsolatedAsyncioTestCase):
 # ============================================================================
 
 class TestDeleteCommunityMcpService(unittest.IsolatedAsyncioTestCase):
+
+    def test_custom_role_listing_scope(self):
+        for grants, owner, tenant, expected in [
+            ({"mcp_market:edit"}, "uid", "tid", False),
+            ({"mcp_market:delete"}, "uid", "tid", True),
+            ({"mcp_market:delete"}, "other", "tid", False),
+            ({"mcp_market:delete", "mcp_market:full_scope"}, "other", "tid", True),
+            ({"mcp_market:delete", "mcp_market:full_scope"}, "uid", "other", False),
+        ]:
+            with self.subTest(grants=grants, owner=owner, tenant=tenant), patch.object(
+                svc_mod, "has_permission", side_effect=lambda roles, point: point in grants
+            ):
+                self.assertEqual(
+                    svc_mod._has_mcp_listing_manage_permission(
+                        user_role=("USER", "CUSTOM_A"),
+                        record={"tenant_id": tenant, "user_id": owner},
+                        user_id="uid",
+                        tenant_id="tid",
+                    ),
+                    expected,
+                )
 
     @patch('management.services.repository.mcp.service.deactivate_notifications')
     @patch('management.services.repository.mcp.service.clear_mcp_record_market_id')

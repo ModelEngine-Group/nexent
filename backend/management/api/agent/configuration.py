@@ -82,6 +82,7 @@ from permission.authentication.session import (
 )
 from permission.authorization.models import CurrentUser
 from permission.resources.access import require_inventory_scope, resource_read_tenant
+from permission.authorization.rbac import has_permission
 
 agent_config_router = APIRouter(prefix="/agent")
 
@@ -435,8 +436,16 @@ async def delete_agent_api(
     """
     Delete an agent
     """
+    user_id, auth_tenant_id, _ = get_current_user_info(authorization, http_request)
+    # Deleting an agent is a catalog action: the role must hold agent:delete.
+    # Authenticate first so an unauthenticated request still reports 401.
+    _, _, roles = get_current_user_context(authorization)
+    if not has_permission(roles, "agent:delete"):
+        raise HTTPException(
+            status_code=HTTPStatus.FORBIDDEN,
+            detail="Missing required permission: agent:delete",
+        )
     try:
-        user_id, auth_tenant_id, _ = get_current_user_info(authorization, http_request)
         # Use explicit tenant_id if provided, otherwise fall back to auth tenant_id
         effective_tenant_id = tenant_id or auth_tenant_id
         await delete_agent_impl(request.agent_id, effective_tenant_id, user_id)

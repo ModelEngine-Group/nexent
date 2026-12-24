@@ -46,10 +46,13 @@ def test_config_lifespan_startup_recovery_shutdown_capacity(case, monkeypatch, c
 
     from management.api.system import application as config_app
     from management.api.northbound import application as northbound_app
-    from management.services.agent.prepared import turn as prepared_turn
+    from contextlib import nullcontext
+    from management.services.file.cleanse import lifespan as cleanse
+    from management.services.file.source import recovery as source_recovery
+    from management.services.knowledge_base.ingestion import dispatch as ingestion
+    from management.services.knowledge_base.summary import dispatch as summary
     from management.services.automation import scheduler
     from management.services.conversation.creator import runtime as creator_runtime
-    from management.services.memory import prepared_completion
     from nexent.core.concurrency import ManagerState, ThreadManager
 
     # --- Static anchors ------------------------------------------------------
@@ -73,8 +76,13 @@ def test_config_lifespan_startup_recovery_shutdown_capacity(case, monkeypatch, c
     monkeypatch.setattr(scheduler, "recover_automation_runs", Mock(return_value={}))
     monkeypatch.setattr(scheduler.agent_automation_scheduler, "start", AsyncMock())
     monkeypatch.setattr(scheduler.agent_automation_scheduler, "stop", AsyncMock())
-    monkeypatch.setattr(prepared_turn, "_recover_pending_turns", AsyncMock())
-    monkeypatch.setattr(prepared_completion, "recover_memory_jobs", AsyncMock())
+    async def schedule_source(*args, **kwargs):
+        return asyncio.create_task(asyncio.sleep(3600))
+
+    monkeypatch.setattr(source_recovery, "schedule_source_reconciliation", schedule_source)
+    for module, hook in ((cleanse, "cleanse_lifespan"), (ingestion, "ingestion_lifespan"),
+                         (summary, "summary_lifespan")):
+        monkeypatch.setattr(module, hook, lambda app: nullcontext())
     monkeypatch.setattr(creator_runtime, "shutdown_creator_streams", AsyncMock())
     monkeypatch.setattr(evaluation_maintenance, "_run_loop", lambda stop: stop.wait())
 

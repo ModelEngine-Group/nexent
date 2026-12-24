@@ -343,7 +343,10 @@ def agent_stack(monkeypatch):
             )])
             conn.execute(insert(RolePermission), [
                 {"user_role": role, "permission_category": "RESOURCE", "permission_type": "AGENT", "permission_subtype": action}
-                for role in ("USER", "ADMIN") for action in ("READ", "UPDATE", "DELETE")
+                for role in ("USER", "ADMIN", "DEV", "ASSET_OWNER") for action in ("VIEW", "EDIT", "CREATE", "DELETE")
+            ] + [
+                {"user_role": role, "permission_category": "RESOURCE", "permission_type": "MODEL", "permission_subtype": "USE"}
+                for role in ("USER", "ADMIN", "DEV", "ASSET_OWNER")
             ] + [
                 {"user_role": "DEV", "permission_category": "RESOURCE", "permission_type": "AGENT", "permission_subtype": "FULL_SCOPE"},
             ])
@@ -366,8 +369,8 @@ def agent_stack(monkeypatch):
                 "tenant_id": TENANT_ID, "delete_flag": "N",
             }])
         monkeypatch.setattr(db_client, "session_maker", session_factory)
-        monkeypatch.setattr(rbac, "_INITIALIZED", False)
-        monkeypatch.setattr(rbac, "_ROLE_PERMISSIONS", {})
+        monkeypatch.setattr(rbac.authz_table, "_TABLE", None)
+        monkeypatch.setattr(rbac.authz_table, "_VERSION_PROBE", None)
         # The case owns the signing key of its Gateway signatures, as a deployment configures its own.
         monkeypatch.setattr(environment, "GATEWAY_SIGNING_SECRET", token_hex(32))
         app = FastAPI()
@@ -512,7 +515,7 @@ def test_revoking_a_grant_ends_access(agent_stack):
     assert stored_grants(agent_id) == []
     row = agent_row(agent_id)
     assert (row.group_ids, row.ingroup_permission) == ("", "PRIVATE")
-    assert_access(agent_stack, agent_id, {**others, "editor": None, "viewer": None}, published=True)
+    assert_access(agent_stack, agent_id, {**others, "point_role": None, "editor": None, "viewer": None}, published=True)
 
     # One request saves the grants together with a changed field.
     response = agent_stack.update("owner", agent_id, display_name="Handbook v2", grant=grant((READERS, "edit")))
@@ -606,9 +609,9 @@ def test_an_asset_tenant_agent_stays_read_only(agent_stack):
     assert stored_grants(asset_id, tenant_id=ASSET_OWNER_TENANT_ID) == []
 
     # The kept rule of the Agent module: such an Agent is read-only for every other account, grants aside.
-    # Roles with full scope list every Agent of their tenant and of the asset tenant; other accounts
+    # Built-in administrators list every Agent of their tenant and of the asset tenant; other accounts
     # find only granted Agents there, so without a grant the Agent stays out of their lists and runs.
-    full_scope = {user for user, (role, _) in ACCOUNTS.items() if role in ("ADMIN", "DEV")}
+    full_scope = {user for user, (role, _) in ACCOUNTS.items() if role == "ADMIN"}
     for user in (user for user in ACCOUNTS if user != "asset_owner"):
         response = agent_stack.detail(user, asset_id)
         assert (response.status_code, response.json()["permission"]) == (200, "READ_ONLY"), user
@@ -627,7 +630,7 @@ def test_an_asset_tenant_agent_stays_read_only(agent_stack):
         assert agent_stack.run_gate(user, asset_id) == ("RUNNABLE" if user in full_scope else "AGENT_NOT_RUNNABLE")
     assert stored_grants(asset_id, tenant_id=ASSET_OWNER_TENANT_ID) == []
 
-    # The asset owner edits the Agent; of the other accounts only those with full scope list or run it.
+    # The asset owner edits the Agent; of the other accounts only built-in administrators list or run it.
     response = agent_stack.detail("asset_owner", asset_id)
     assert (response.status_code, response.json()["permission"]) == (200, "EDIT")
     assert agent_stack.listed("asset_owner")[asset_id]["permission"] == "EDIT"

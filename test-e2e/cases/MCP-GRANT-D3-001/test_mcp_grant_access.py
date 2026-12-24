@@ -572,8 +572,8 @@ def mcp_stack(monkeypatch):
                 for user_id in DRAFTS
             ])
         monkeypatch.setattr(db_client, "session_maker", session_factory)
-        monkeypatch.setattr(rbac, "_INITIALIZED", False)
-        monkeypatch.setattr(rbac, "_ROLE_PERMISSIONS", {})
+        monkeypatch.setattr(rbac.authz_table, "_TABLE", None)
+        monkeypatch.setattr(rbac.authz_table, "_VERSION_PROBE", None)
         # A deployment loads the process configuration from its database; the service creation reads the tenant quota.
         runtime = SystemConfigurationRuntime(loader=None)
         runtime.store_snapshot(DEFAULT_CATALOG.defaults)

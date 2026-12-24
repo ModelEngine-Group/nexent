@@ -32,6 +32,7 @@ from permission.authentication.session import (
     get_current_user_info,
     get_current_user_id,
 )
+from permission.authorization.roles import is_super_admin
 from management.services.repository.agent.listing import (
     check_repository_import_precheck_impl,
     create_agent_repository_listing_impl,
@@ -101,7 +102,7 @@ async def get_agent_repository_icon_api(
 
 
 def _require_super_admin(user_role: str) -> None:
-    if not has_any_role(user_role, {'SU'}):
+    if not is_super_admin(user_role):
         raise UnauthorizedError("Super admin role is required")
 
 
@@ -372,7 +373,8 @@ async def update_agent_repository_status_api(
             f"Unauthorized agent repository status update attempt "
             f"(id={agent_repository_id}, status={status}): {str(e)}"
         )
-        raise HTTPException(status_code=HTTPStatus.UNAUTHORIZED, detail=str(e))
+        # This is a business authorization denial, not an expired session.
+        raise HTTPException(status_code=HTTPStatus.FORBIDDEN, detail=str(e))
     except ValueError as e:
         logger.warning(f"Invalid agent repository status update (id={agent_repository_id}, status={status}): {str(e)}")
         raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=str(e))

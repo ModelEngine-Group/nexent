@@ -69,7 +69,7 @@ async def test_role_union_creator_group_private_and_datamate_rules(listing, role
     s=listing; s.s.roles[:]=roles
     s.s.mocker.patch(
         "permission.authorization.dac.get_role_permissions",
-        return_value=set() if roles == ["OPS"] else {"kb:read", "kb:update"},
+        return_value=set() if roles == ["OPS"] else {"kb:view", "kb:edit"},
     )
     result=await invoke(s)
     assert result=={'indices':list(expected),'count':len(expected),'index_permissions':expected}

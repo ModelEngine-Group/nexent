@@ -27,8 +27,8 @@ def isolate_knowledge_grant_reads(monkeypatch):
             record.setdefault("knowledge_grants", [])
         return records
 
-    def role_permissions(roles):
-        return {"kb:read", "kb:update"} if set(roles) & {"USER", "DEV", "ADMIN", "SU", "ASSET_OWNER"} else set()
+    def role_permissions(roles, tenant_id=None):
+        return {"kb:view", "kb:edit"} if set(roles) & {"USER", "DEV", "ADMIN", "SU", "ASSET_OWNER"} else set()
 
     monkeypatch.setattr(permission, "attach_knowledge_grants", attach)
     monkeypatch.setattr(dac, "get_role_permissions", role_permissions)
@@ -59,8 +59,8 @@ def test_batch_http_validation_and_authenticated_scope(monkeypatch, resource, fi
 
 def test_skill_batch_reads_the_grants_once_and_hides_skills_without_a_grant(mocker, monkeypatch):
     """The batch is decided by one grant query; the group columns on the rows grant nothing."""
-    monkeypatch.setattr(rbac, "_ROLE_PERMISSIONS", {})
-    monkeypatch.setattr(rbac, "_INITIALIZED", True)
+    monkeypatch.setattr(rbac, "_points_for", lambda roles, tenant_id=None: frozenset())
+    monkeypatch.setattr(rbac, "_ensure_loaded", lambda: None)
     grants = SkillGrants(mocker, full_scope_roles=None)
     records = MagicMock(return_value=[
         {"skill_id": 1, "created_by": "reader", "tenant_id": "tenant-a", "source": "custom", "group_ids": [9]},
@@ -85,8 +85,8 @@ def test_skill_batch_reads_the_grants_once_and_hides_skills_without_a_grant(mock
 
 
 def test_skill_batch_answer_follows_a_revoked_or_foreign_grant(mocker, monkeypatch):
-    monkeypatch.setattr(rbac, "_ROLE_PERMISSIONS", {})
-    monkeypatch.setattr(rbac, "_INITIALIZED", True)
+    monkeypatch.setattr(rbac, "_points_for", lambda roles, tenant_id=None: frozenset())
+    monkeypatch.setattr(rbac, "_ensure_loaded", lambda: None)
     grants = SkillGrants(mocker, full_scope_roles=None)
     records = MagicMock(return_value=[{"skill_id": 2, "created_by": "other", "tenant_id": "tenant-a", "source": "custom"}])
     monkeypatch.setattr("management.services.tag.library.get_skills_for_tag_read", records)

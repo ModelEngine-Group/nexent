@@ -115,8 +115,8 @@ def catalog(tmp_path, monkeypatch):
             monkeypatch.setattr(skill_policy, "get_user_role_by_tenant", lambda user_id, tenant_id: "USER")
             monkeypatch.setattr(grant_storage, "query_group_ids_by_user_in_tenant",
                                 lambda user_id, tenant_id, **_: [4] if (user_id, tenant_id) == (ACTOR.user_id, ACTOR.tenant_id) else [])
-            monkeypatch.setattr(rbac, "_ROLE_PERMISSIONS", {})
-            monkeypatch.setattr(rbac, "_INITIALIZED", True)
+            monkeypatch.setattr(rbac, "_points_for", lambda roles, tenant_id=None: frozenset())
+            monkeypatch.setattr(rbac, "_ensure_loaded", lambda: None)
             monkeypatch.setattr(workbench.skill_db, "get_skill_by_id", read_management_skill)
             monkeypatch.setattr(workbench, "_capture_skill_file_snapshot",
                                 lambda name, owner: tuple(capture_skill_files(owner, name).items()))

@@ -106,3 +106,13 @@ def test_password_result_is_consumed_only_after_successful_export_and_expires():
     if entry:
         entry.timer.join(timeout=1)
     assert expired not in short.entries
+
+
+def test_import_accepts_live_tenant_custom_roles():
+    """Custom role ids are validated against the tenant's live roles, not a static whitelist."""
+    row = ImportRow(2, "Name", "account@example.com", "开发者,R10001,R9999", "", "", ())
+    issues = []
+    roles, _ = _choices(row, {}, issues, compound_names={}, custom_roles=frozenset({"R10001"}))
+    assert roles == ("DEV", "R10001")
+    assert [issue["code"] for issue in issues] == ["role_unknown"]
+    assert issues[0]["value"] == "R9999"

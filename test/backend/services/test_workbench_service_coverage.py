@@ -17,8 +17,8 @@ from test.common.skill_grants import SkillGrants
 @pytest.fixture(autouse=True)
 def _in_memory_permission_catalog(monkeypatch):
     """Full scope is answered from an empty catalog instead of the role tables."""
-    monkeypatch.setattr(rbac, "_ROLE_PERMISSIONS", {})
-    monkeypatch.setattr(rbac, "_INITIALIZED", True)
+    monkeypatch.setattr(rbac, "_points_for", lambda roles, tenant_id=None: frozenset())
+    monkeypatch.setattr(rbac, "_ensure_loaded", lambda: None)
 
 
 def _ordinary_member(monkeypatch):

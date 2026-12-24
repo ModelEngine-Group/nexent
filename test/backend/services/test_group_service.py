@@ -3,6 +3,7 @@ import types
 import importlib.machinery
 from contextlib import contextmanager
 from contracts.errors.exceptions import (
+    ForbiddenError,
     NotFoundException,
     TenantResourceLimitError,
     UnauthorizedError,
@@ -369,7 +370,7 @@ def test_create_group_unauthorized(mock_get_user, mock_user_info):
     mock_user_info["user_role"] = "USER"
     mock_get_user.return_value = mock_user_info
 
-    with pytest.raises(UnauthorizedError, match="not authorized to create groups"):
+    with pytest.raises(ForbiddenError, match="not authorized to create groups"):
         create_group(
             tenant_id="test_tenant",
             group_name="Test Group",
@@ -685,14 +686,19 @@ def test_get_group_users_success(mock_query_users, mock_query_groups, mock_get_u
     # Mock get_user_tenant_by_user_id to return user info for each user
     def mock_user_info(user_id):
         if user_id == "user1":
-            return {"user_id": "user1", "user_email": "user1@example.com", "user_role": "USER"}
+            return {"user_id": "user1", "user_email": "user1@example.com", "user_role": "USER",
+                    "user_roles": ["USER", "R123"]}
         elif user_id == "user2":
             return {"user_id": "user2", "user_email": "user2@example.com", "user_role": "ADMIN"}
         return None
 
     mock_get_user.side_effect = mock_user_info
 
-    result = get_group_users(123)
+    with patch("management.db.identity.custom_role.role_names_for", return_value={"R123": "Editors"}) as names:
+        result = get_group_users(123)
+    names.assert_called_once_with(["R123"])
+    assert result[0]["role_names"] == {"R123": "Editors"}
+    assert result[1]["role_names"] == {}
 
     assert len(result) == 2
     assert result[0]["id"] == "user1"

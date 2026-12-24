@@ -17,7 +17,6 @@ from typing import Any, Protocol, TypeVar
 
 from contracts.constants.constants import PERMISSION_EDIT, PERMISSION_READ
 from contracts.constants.environment import AIDP_API_KEY, AIDP_SERVER_URL
-from contracts.access.roles import has_any_role
 from contracts.system.tag import (
     AuthenticatedCaller,
     CanonicalResourceIdentity,
@@ -61,6 +60,7 @@ from management.services.tag.identity import (
     LOCAL_DOCUMENT_PROVIDER,
     _encode_document_resource_id,
 )
+from permission.authorization.rbac import has_permission
 
 # Keep the optional override patchable for isolated provider-adapter tests.
 ElasticSearchService: Any | None = None
@@ -424,7 +424,7 @@ class ToolTagResourceAdapter(_BaseAdapter):
         # The legacy local ToolInfo policy is admin-or-creator after the tenant
         # ownership check. An injected resolver remains the authoritative seam.
         created_by = tool.get("created_by")
-        can_edit = has_any_role(caller.role, {"ADMIN"}) or (
+        can_edit = has_permission(caller.role, "mcp:full_scope", tenant_id=caller.authenticated_tenant_id) or (
             bool(created_by) and str(created_by) == str(caller.user_id)
         )
         if self._dependencies.resolve_tool_edit_permission is not None:

@@ -55,7 +55,7 @@ def knowledge_database(monkeypatch):
             conn.execute(insert(TenantConfig), {"tenant_id": "a", "config_key": TENANT_ID, "config_value": "a"})
             conn.execute(insert(RolePermission), [
                 {"user_role": role, "permission_category": "RESOURCE", "permission_type": "KB", "permission_subtype": action}
-                for role in ("USER", "ADMIN") for action in ("READ", "UPDATE", "DELETE")
+                for role in ("USER", "ADMIN") for action in ("VIEW", "EDIT", "CREATE", "DELETE")
             ])
             accounts = {"owner": "USER", "member": "USER", "unrelated": "USER", "admin": "ADMIN"}
             conn.execute(insert(UserAccount), [{"user_id": user_id, "user_roles": [role]} for user_id, role in accounts.items()])
@@ -68,8 +68,8 @@ def knowledge_database(monkeypatch):
             ])
             conn.execute(insert(TenantGroupUser), [{"group_id": 1, "user_id": "member"}])
         monkeypatch.setattr(db_client, "session_maker", sessionmaker(bind=engine))
-        monkeypatch.setattr(rbac, "_INITIALIZED", False)
-        monkeypatch.setattr(rbac, "_ROLE_PERMISSIONS", {})
+        monkeypatch.setattr(rbac.authz_table, "_TABLE", None)
+        monkeypatch.setattr(rbac.authz_table, "_VERSION_PROBE", None)
         monkeypatch.setattr(repository, "_enforce_knowledge_limits", lambda *_: None)
         try:
             yield

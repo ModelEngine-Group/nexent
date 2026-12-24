@@ -14,7 +14,7 @@ def selectable_models(records, user, tenant_id):
     """Filter selection results while leaving internal runtime lookup independent."""
     if not tenant_id or not user.user_id:
         return []
-    if has_full_scope(user.effective_roles, ResourceType.MODEL):
+    if has_full_scope(user.effective_roles, ResourceType.MODEL, tenant_id=tenant_id):
         return records
     with get_db_session() as session:
         groups = grant_storage.groups_of_user(session, tenant_id=tenant_id, user_id=user.user_id)

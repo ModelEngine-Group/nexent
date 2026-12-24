@@ -197,8 +197,8 @@ def aidp_grant_db(monkeypatch, tmp_path):
     monkeypatch.setattr(grant_storage, "_lock_resource", lambda *_: None)
     monkeypatch.setattr(account_access, "get_user_role_by_tenant", role_of)
     monkeypatch.setitem(account_access.filter_tenant_group_ids.__kwdefaults__, "session_factory", session_scope)
-    monkeypatch.setattr(rbac, "_INITIALIZED", True)
-    monkeypatch.setattr(rbac, "_ROLE_PERMISSIONS", database.permissions)
+    monkeypatch.setattr(rbac, "_ensure_loaded", lambda: None)
+    monkeypatch.setattr(rbac, "_points_for", lambda roles, tenant_id=None: frozenset().union(*(database.permissions.get(role, ()) for role in roles)))
     try:
         yield database
     finally:

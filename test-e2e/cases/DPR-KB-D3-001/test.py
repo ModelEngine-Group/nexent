@@ -32,7 +32,7 @@ def test_durable_knowledge_visibility(record_property, monkeypatch):
     from runtime.knowledge_base.jobs import KnowledgeJobs
 
     from infrastructure.rdb.knowledge_jobs import FILES, JOBS, bind_knowledge_jobs
-    from infrastructure.rdb.record_store import SQLRecordStore
+    from runtime.knowledge_base import jobs
 
     def docker(*args):
         return subprocess.check_output(
@@ -77,7 +77,7 @@ def test_durable_knowledge_visibility(record_property, monkeypatch):
         deadline = time.monotonic() + 50
         while True:
             ready = subprocess.run(
-                ["docker", "exec", container, "pg_isready", "-U", "postgres"],
+                ["docker", "exec", container, "pg_isready", "-h", "127.0.0.1", "-U", "postgres"],
                 capture_output=True,
                 timeout=10,
                 check=False,
@@ -96,14 +96,24 @@ def test_durable_knowledge_visibility(record_property, monkeypatch):
             connect_args={"connect_timeout": 2, "options": "-c timezone=Asia/Shanghai"},
             hide_parameters=True,
         )
-        migration = root / "deploy/sql/migrations/v2.9.0_017_runtime_knowledge_jobs.sql"
+        migrations = [root / "deploy/sql/migrations" / filename for filename in (
+            "v2.9.0_017_runtime_knowledge_jobs.sql", "v2.9.0_022_knowledge_progress_snapshot.sql",
+            "v2.9.0_027_runtime_knowledge_base_deletion.sql",
+            "v2.9.0_030_runtime_chunk_mutations.sql", "v2.9.0_031_runtime_collection_setup.sql",
+            "v2.9.0_034_runtime_native_chunk_mutations.sql",
+        )]
         with engine.begin() as connection:
             assert (
                 connection.exec_driver_sql("SHOW TIME ZONE").scalar_one()
                 == "Asia/Shanghai"
             )
-            connection.exec_driver_sql(migration.read_text(encoding="utf-8"))
-            connection.exec_driver_sql(migration.read_text(encoding="utf-8"))
+            from infrastructure.rdb.knowledge_file_record import KnowledgeFileLifecycle
+
+            connection.exec_driver_sql("CREATE SCHEMA IF NOT EXISTS nexent")
+            KnowledgeFileLifecycle.__table__.create(connection)
+            for _ in range(2):
+                for migration in migrations:
+                    connection.exec_driver_sql(migration.read_text(encoding="utf-8"))
         inspector = sa.inspect(engine)
         for table in ("runtime_knowledge_file_t", "runtime_knowledge_job_t"):
             assert inspector.get_table_comment(table, schema="nexent")["text"]
@@ -162,12 +172,12 @@ def test_durable_knowledge_visibility(record_property, monkeypatch):
         )
 
         barrier = Barrier(2)
-        original = SQLRecordStore.patch
+        original = jobs.lock_file_manifest
 
-        def synchronized(store, dataset, key, patch, **kwargs):
-            if dataset == FILES and not patch.set_values:
-                barrier.wait(timeout=5)
-            return original(store, dataset, key, patch, **kwargs)
+        def synchronized(*args, **kwargs):
+            # Rendezvous before either transaction acquires the chunk-state lock.
+            barrier.wait(timeout=5)
+            return original(*args, **kwargs)
 
         async def race():
             manager = ThreadManager(
@@ -211,11 +221,11 @@ def test_durable_knowledge_visibility(record_property, monkeypatch):
                 drained = await manager.shutdown(timeout=5)
                 assert not drained.stuck_execution_ids
 
-        monkeypatch.setattr(SQLRecordStore, "patch", synchronized)
+        monkeypatch.setattr(jobs, "lock_file_manifest", synchronized)
         try:
             results = asyncio.run(race())
         finally:
-            monkeypatch.setattr(SQLRecordStore, "patch", original)
+            monkeypatch.setattr(jobs, "lock_file_manifest", original)
         assert sum(isinstance(item, Conflict) for item in results) == 1, [
             type(item).__name__ for item in results
         ]
@@ -300,7 +310,7 @@ def test_durable_knowledge_visibility(record_property, monkeypatch):
                         for path in (
                             "backend/runtime/knowledge_base/jobs.py",
                             "infrastructure/rdb/knowledge_jobs.py",
-                            "deploy/sql/migrations/v2.9.0_017_runtime_knowledge_jobs.sql",
+                            *(path.relative_to(root).as_posix() for path in migrations),
                         )
                     },
                 },

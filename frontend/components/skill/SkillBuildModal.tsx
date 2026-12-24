@@ -155,7 +155,7 @@ export default function SkillBuildModal({
   const isEditMode = Boolean(editingSkill);
   const isRepositoryEdit = repositoryLayout && isEditMode;
   const { isReady, can } = usePermission();
-  const showGroupSteps = isRepositoryEdit && isReady && can("group:read");
+  const showGroupSteps = isRepositoryEdit && isReady && can("group:view");
   const [groupStep, setGroupStep] = useState(false);
   const showGroupStep = showGroupSteps && groupStep;
   const creationConversationId = useRef<string | undefined>(undefined);

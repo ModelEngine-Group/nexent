@@ -549,7 +549,7 @@ def test_only_connected_resource_types_are_accepted():
 
 
 def test_model_grant_list_exposes_use_scope_and_enforces_tenant(database, monkeypatch):
-    monkeypatch.setattr(grant_api, "has_permission", lambda _, name: name == "model:read")
+    monkeypatch.setattr(grant_api, "has_permission", lambda _, name, tenant_id=None: name == "model:view")
     lookup = Mock(return_value={"model_id": 7})
     monkeypatch.setattr(resource_grants, "get_model_by_model_id", lookup)
     with database.begin() as connection:
@@ -569,7 +569,7 @@ def test_model_grant_list_exposes_use_scope_and_enforces_tenant(database, monkey
 
 
 def test_model_grant_list_requires_model_permission(monkeypatch):
-    monkeypatch.setattr(grant_api, "has_permission", lambda *_: False)
+    monkeypatch.setattr(grant_api, "has_permission", lambda *_, tenant_id=None: False)
     assert read_grants("model", resource_id="7").status_code == 403
 
 

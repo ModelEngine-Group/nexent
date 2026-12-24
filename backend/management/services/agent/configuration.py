@@ -14,6 +14,7 @@ from contracts.agent.requests import (
     AgentUnavailableReason,
 )
 from contracts.access.authentication import AuthenticatedIdentity
+from permission.authorization.rbac import has_permission
 from contracts.constants.constants import (
     LANGUAGE,
     MODEL_CONFIG_MAPPING,
@@ -30,7 +31,7 @@ from contracts.errors.exceptions import (
     TenantResourceLimitError,
     ValidationError,
 )
-from contracts.access.roles import has_any_role, roles_from_record
+from contracts.access.roles import roles_from_record
 from contracts.agent.skill import SkillInstanceInfoRequest
 from contracts.agent.tool import ToolInstanceInfoRequest
 from management.db.a2a import repository as a2a_agent_db
@@ -610,6 +611,13 @@ async def update_agent_info_impl(
     request: AgentInfoRequest, identity: AuthenticatedIdentity
 ):
     user_id, tenant_id = identity.user_id, identity.tenant_id
+    # Action-level gate: creating a draft needs agent:create, editing one
+    # needs agent:edit. The model:use check below only covers model selection;
+    # without this gate a view-only role could still write prompts and skills.
+    action = "agent:create" if request.agent_id is None else "agent:edit"
+    actor_roles = roles_from_record(get_user_tenant_by_user_id(user_id) or {})
+    if not has_permission(actor_roles, action, tenant_id=tenant_id):
+        raise ForbiddenError(f"Missing required permission: {action}")
     expected = getattr(request, "expected_related_agents", None)
     if isinstance(expected, list) and (
         request.agent_id is None
@@ -687,6 +695,11 @@ async def update_agent_info_impl(
         if "model_ids" in request_fields and request.model_ids is not None
         else (existing_agent or {}).get("model_ids")
     )
+    if model_ids and (
+        request.agent_id is None or "model_ids" in request_fields
+    ):
+        if not has_permission(actor_roles, "model:use", tenant_id=tenant_id):
+            raise ForbiddenError("You do not have permission to use models")
     requested_overrides = (
         request.model_params_override
         if "model_params_override" in request_fields

@@ -81,13 +81,13 @@ def scene(monkeypatch):
     # (user, tenant) -> role served to the service; the catalog maps a role to
     # its permission points in the same way role_permission_t does.
     roles: dict[tuple[str, str], str] = {}
-    catalog = {'DEV': {'kb:read', 'kb:update'}, 'USER': {'kb:read'}, 'OPS': set()}
+    catalog = {'DEV': {'kb:view', 'kb:edit'}, 'USER': {'kb:view'}, 'OPS': set()}
     record = {
         'kb_id': KB_ID, 'tenant_id': TENANT, 'owner_user_id': OWNER,
         'ingroup_permission': PRIVATE, 'group_ids': [],
     }
-    monkeypatch.setattr(rbac, '_INITIALIZED', True)
-    monkeypatch.setattr(rbac, '_ROLE_PERMISSIONS', catalog)
+    monkeypatch.setattr(rbac, "_ensure_loaded", lambda: None)
+    monkeypatch.setattr(rbac, "_points_for", lambda roles, tenant_id=None: frozenset().union(*(catalog.get(role, ()) for role in roles)))
     monkeypatch.setattr(svc, 'get_db_session', lambda: nullcontext(None))
     monkeypatch.setattr(grant_storage, 'list_for_resource', tables.list_for_resource)
     monkeypatch.setattr(grant_storage, 'groups_of_user', tables.groups_of_user)

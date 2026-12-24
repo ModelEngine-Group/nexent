@@ -36,7 +36,7 @@ def storage(mocker):
         "management.services.knowledge_base.collection.metadata_authorization.attach_knowledge_grants",
         side_effect=attach_grants,
     )
-    mocker.patch("permission.authorization.dac.get_role_permissions", return_value={"kb:read", "kb:update"})
+    mocker.patch("permission.authorization.dac.get_role_permissions", return_value={"kb:view", "kb:edit"})
     engine = sa.create_engine(
         "sqlite://",
         connect_args={"check_same_thread": False},

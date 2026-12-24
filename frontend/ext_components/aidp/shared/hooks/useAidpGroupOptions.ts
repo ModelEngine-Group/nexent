@@ -19,7 +19,7 @@ export interface AidpGroupOption {
 export const useAidpGroupOptions = () => {
   const { user } = useAuthorizationContext();
   const { can, isReady } = usePermission();
-  const canReadGroups = can("group:read");
+  const canReadGroups = can("group:view");
   const tenantId = user?.tenantId ?? null;
   const groupQuery = useGroupList(canReadGroups ? tenantId : null);
   const groupListData = groupQuery.data;

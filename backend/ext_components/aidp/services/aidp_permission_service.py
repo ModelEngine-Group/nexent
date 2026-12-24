@@ -159,7 +159,7 @@ def _resolve_permission(
             resource_id=kb_id,
             user_id=user_id,
             created_by=record.get("owner_user_id"),
-            has_full_scope=has_full_scope(role, _RESOURCE_TYPE),
+            has_full_scope=has_full_scope(role, _RESOURCE_TYPE, tenant_id=tenant_id),
         )
     return _decision(record, user_id, tenant_id, action)
 
@@ -203,7 +203,7 @@ def _with_effective_permissions(
     """
     if not rows:
         return []
-    full_scope = has_full_scope(_get_user_role(user_id, tenant_id), _RESOURCE_TYPE)
+    full_scope = has_full_scope(_get_user_role(user_id, tenant_id), _RESOURCE_TYPE, tenant_id=tenant_id)
     kb_ids = [str(row["kb_id"]) for row in rows]
     with get_db_session() as session:
         grants = grant_storage.list_for_resources(

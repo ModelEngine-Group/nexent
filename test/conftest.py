@@ -5,6 +5,7 @@ Global test configuration for third-party component environment variables.
 This file sets up environment variables for external services used in tests.
 """
 import os
+import re
 import sys
 import shutil
 import tempfile
@@ -71,6 +72,13 @@ for _namespace in ("management", "infrastructure", "web", "runtime", "contracts"
 
 _project_package_roots = frozenset(name.partition(".")[0] for name in _project_package_paths)
 
+# Keep a direct reference: some test modules replace the ``nexent`` package in
+# ``sys.modules`` during collection, which would hide ``nexent.authz``.
+try:
+    from nexent.authz import table as _authz_table
+except Exception:  # pragma: no cover - import failures fall back to no fixture
+    _authz_table = None
+
 
 def _restore_project_package_metadata() -> None:
     """Keep package-level test doubles capable of resolving real submodules."""
@@ -121,6 +129,57 @@ def _restore_project_packages():
     """Repair package links changed during collection before each test runs."""
     _restore_project_package_metadata()
     yield
+
+
+_BUILTIN_PERMISSION_ROW = re.compile(
+    r"\('([A-Z_]+)',\s*'RESOURCE',\s*'([^']*)',\s*'([^']*)',\s*'([^']*)'\)"
+)
+
+
+def _builtin_permission_records():
+    """Read the same built-in grants that a migrated database provides."""
+    migrations = Path(__file__).resolve().parents[1] / "deploy/sql/migrations"
+    records = [
+        {
+            "user_role": role,
+            "permission_category": "RESOURCE",
+            "permission_type": category,
+            "permission_subtype": action,
+            "tenant_id": tenant_id,
+        }
+        for role, category, action, tenant_id in _BUILTIN_PERMISSION_ROW.findall(
+            (migrations / "v2.9.2_005_custom_roles.sql").read_text(encoding="utf-8")
+        )
+    ]
+    # 006 backfills mem.tenant:full_scope through a SELECT/VALUES form that the
+    # tuple regex above cannot see; parse its seed list separately.
+    seed_text = (migrations / "v2.9.2_006_memory_full_scope_seed.sql").read_text(encoding="utf-8")
+    values_clause = seed_text.split("FROM (VALUES", 1)[-1].split(") AS seed", 1)[0]
+    for role in re.findall(r"'([A-Z_]+)'", values_clause):
+        records.append({
+            "user_role": role,
+            "permission_category": "RESOURCE",
+            "permission_type": "mem.tenant",
+            "permission_subtype": "full_scope",
+            "tenant_id": "",
+        })
+    return records
+
+
+@pytest.fixture(autouse=True)
+def _builtin_permission_snapshot():
+    """Publish the built-in permission snapshot without a database connection."""
+    if _authz_table is None:
+        yield
+        return
+    records = _builtin_permission_records()
+    if records:
+        _authz_table.configure(lambda: records)
+        _authz_table.refresh()
+    try:
+        yield
+    finally:
+        _authz_table.reset()
 
 # Some test modules replace the ``consts`` package in ``sys.modules`` with a
 # lightweight stub during collection.  Keep the agent-stream constant

@@ -325,7 +325,7 @@ def aidp_stack(monkeypatch, tmp_path):
             )])
             conn.execute(insert(RolePermission), [
                 {"user_role": role, "permission_category": "RESOURCE", "permission_type": "KB", "permission_subtype": action}
-                for role in ("USER", "ADMIN") for action in ("READ", "UPDATE", "DELETE")
+                for role in ("USER", "ADMIN") for action in ("VIEW", "EDIT", "CREATE", "DELETE")
             ] + [
                 {"user_role": "DEV", "permission_category": "RESOURCE", "permission_type": "AIDP_KB", "permission_subtype": "FULL_SCOPE"},
             ])
@@ -344,8 +344,8 @@ def aidp_stack(monkeypatch, tmp_path):
                 {"group_id": EDITORS, "user_id": "editor"}, {"group_id": READERS, "user_id": "viewer"},
             ])
         monkeypatch.setattr(db_client, "session_maker", session_factory)
-        monkeypatch.setattr(rbac, "_INITIALIZED", False)
-        monkeypatch.setattr(rbac, "_ROLE_PERMISSIONS", {})
+        monkeypatch.setattr(rbac.authz_table, "_TABLE", None)
+        monkeypatch.setattr(rbac.authz_table, "_VERSION_PROBE", None)
         server, thread, base_url = start_mock(monkeypatch, tmp_path)
         monkeypatch.setattr(aidp_mgmt_app, "AIDP_SERVER_URL", base_url)
         monkeypatch.setattr(aidp_mgmt_app, "AIDP_API_KEY", MOCK_API_KEY)

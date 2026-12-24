@@ -92,7 +92,7 @@ def _can_manage_skill_access(skill: Dict[str, Any], user_id: Optional[str], tena
     if not user_id:
         return False
     return is_skill_creator(user_id, skill) or has_full_scope(
-        _skill_role(skill, user_id, tenant_id), ResourceType.SKILL
+        _skill_role(skill, user_id, tenant_id), ResourceType.SKILL, tenant_id=_skill_tenant_id(skill, tenant_id)
     )
 
 

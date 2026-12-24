@@ -66,8 +66,8 @@ def test_effective_skill_identity_survives_component_chain(monkeypatch, tmp_path
     # Both fixture rows belong to the caller, so the mount needs no grant. The
     # role and the permission catalog behind that decision are read from metadata.
     monkeypatch.setattr(skill_policy, "get_user_role_by_tenant", lambda user_id, tenant_id: "USER")
-    monkeypatch.setattr(rbac, "_ROLE_PERMISSIONS", {})
-    monkeypatch.setattr(rbac, "_INITIALIZED", True)
+    monkeypatch.setattr(rbac, "_points_for", lambda roles, tenant_id=None: frozenset())
+    monkeypatch.setattr(rbac, "_ensure_loaded", lambda: None)
     monkeypatch.setattr(resource_resolver, "search_tools_for_sub_agent", lambda *args, **kwargs: [])
     monkeypatch.setattr(prepared_skills, "fetch_workbench_skill_mounts", lambda *_: {})
 

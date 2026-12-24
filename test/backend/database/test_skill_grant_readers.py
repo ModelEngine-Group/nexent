@@ -40,8 +40,8 @@ def mapped_row(skill_id=7, **columns):
 @pytest.fixture(autouse=True)
 def grants(mocker, monkeypatch):
     """Serve full scope from an in-memory catalog and grants from memory; the real lookups run."""
-    monkeypatch.setattr(rbac, "_ROLE_PERMISSIONS", {})
-    monkeypatch.setattr(rbac, "_INITIALIZED", True)
+    monkeypatch.setattr(rbac, "_points_for", lambda roles, tenant_id=None: frozenset())
+    monkeypatch.setattr(rbac, "_ensure_loaded", lambda: None)
     return SkillGrants(mocker, full_scope_roles=None)
 
 

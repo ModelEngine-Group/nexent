@@ -42,8 +42,8 @@ def api_tool(number, name):
 @pytest.fixture(autouse=True)
 def grants(mocker, monkeypatch):
     """Serve full scope from an in-memory catalog and grants from memory; the real lookups run."""
-    monkeypatch.setattr(rbac, "_ROLE_PERMISSIONS", {})
-    monkeypatch.setattr(rbac, "_INITIALIZED", True)
+    monkeypatch.setattr(rbac, "_points_for", lambda roles, tenant_id=None: frozenset())
+    monkeypatch.setattr(rbac, "_ensure_loaded", lambda: None)
     return McpGrants(mocker, full_scope_roles=None)
 
 
@@ -226,7 +226,10 @@ class TestToolsWithoutGrant:
         """OPS lists every service of its tenant; listing is not a grant."""
         tenant.return_value = [service(1, "weather")]
         tenant.role_of.return_value = "OPS"
-        monkeypatch.setattr(rbac, "_ROLE_PERMISSIONS", {"OPS": {"resource.inventory:read"}})
+        monkeypatch.setattr(
+            rbac, "_points_for",
+            lambda roles, tenant_id=None: {"resource.inventory:read"} if "OPS" in roles else set(),
+        )
 
         assert self.check() == {1}
 

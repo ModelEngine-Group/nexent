@@ -90,7 +90,7 @@ export default function McpServiceDetailModal({
   const isReadOnly = selectedService?.permission === "READ_ONLY";
   const canSelectGroups =
     isReady &&
-    can("group:read") &&
+    can("group:view") &&
     (!isReadOnly || hasRole(user, "DEV", "ADMIN", "SU", "ASSET_OWNER"));
   const [step, setStep] = useState(0);
   const showGroupStep = canSelectGroups && step === 1;

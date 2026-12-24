@@ -19,27 +19,38 @@ from shared.http import assert_status, client
 
 RUNTIME_LANES = {
     "agent-run",
-    "automation-proposal",
+    "data-process",
+    "sandbox-policy",
+    "sandbox-source",
     "control-io",
-    "creator-tool",
+    "run-finalization",
+    "memory-write",
+    "memory-read",
     "model-tool-io",
     "model-embedding",
+    "automation-proposal",
+    "creator-tool",
     "mcp-session",
     "sandbox",
     "background-service",
     "evaluation",
     "evaluation-judge",
-    "memory-read",
-    "memory-write",
 }
 
 CONFIG_LANES = {
+    "file-stream",
+    "file-upload",
+    "office-conversion",
+    "data-process",
     "control-io",
     "background-service",
+    "dreaming",
+    "dreaming-model-io",
     "evaluation",
-    "model-tool-io",
+    "evaluation-heartbeat",
     "memory-read",
     "memory-write",
+    "model-tool-io",
 }
 
 

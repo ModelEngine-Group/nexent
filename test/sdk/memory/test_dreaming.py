@@ -110,3 +110,16 @@ def test_metrics_boundaries_and_missing_dates():
     assert metrics.recency == 0
     assert metrics.consolidation == 0
     assert metrics.phase_boost == 0
+
+
+def test_phase_boost_uses_configured_recency_half_life():
+    now = datetime(2026, 7, 23)
+    item = candidate(
+        last_light_at=now - timedelta(days=14),
+        last_rem_at=None,
+    )
+
+    short = compute_metrics(item, now=now, recency_half_life_days=14)
+    long = compute_metrics(item, now=now, recency_half_life_days=28)
+
+    assert short.phase_boost < long.phase_boost

@@ -14,6 +14,11 @@ from ops.api.application import create_app
 from permission.authorization.models import CurrentUser
 
 
+@pytest.fixture(autouse=True)
+def isolate_metrics_publisher(monkeypatch):
+    monkeypatch.setattr("ops.services.monitoring.lifespan.OPS_MONITORING_ENABLED", False)
+
+
 def _items():
     return [
         {

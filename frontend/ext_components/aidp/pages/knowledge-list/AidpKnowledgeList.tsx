@@ -162,7 +162,7 @@ const AidpKnowledgeList: React.FC<AidpKnowledgeListProps> = ({
       isPrivate,
       isShared,
       groupNames:
-        isShared && can("group:read") && !groupsError
+        isShared && can("group:view") && !groupsError
           ? getGroupNames(kb.group_ids)
           : [],
       scope: isPrivate

@@ -13,7 +13,7 @@ from permission.authorization.models import Resource
 def grant_permissions(monkeypatch):
     monkeypatch.setattr(
         "permission.authorization.dac.get_role_permissions",
-        lambda roles: {"kb:read", "kb:update"} if roles else set(),
+        lambda roles, tenant_id=None: {"kb:view", "kb:edit"} if roles else set(),
     )
 
 
@@ -85,7 +85,7 @@ class TestCreatorAndGroupGrants:
         assert result == {"kb-1": "CREATOR"}
 
     def test_user_group_share_is_capped_at_read_only(self, monkeypatch):
-        monkeypatch.setattr("permission.authorization.dac.get_role_permissions", lambda roles: {"kb:read"})
+        monkeypatch.setattr("permission.authorization.dac.get_role_permissions", lambda roles, tenant_id=None: {"kb:view"})
         record = _record(ingroup_permission="EDIT", group_ids=[10, 20])
 
         assert _resolve([record], user_tenant=_member("USER"), groups=[20]) == {"kb-1": "READ_ONLY"}

@@ -11,6 +11,7 @@ from typing import (
     Optional,
 )
 
+from permission.authorization.rbac import has_permission
 from contracts.constants.constants import (
     PERMISSION_READ,
     STATUS_PENDING_REVIEW,
@@ -19,7 +20,7 @@ from contracts.constants.constants import (
     TOOL_TYPE_MAPPING,
 )
 from contracts.errors.exceptions import AgentRelationConflict, ForbiddenError
-from contracts.access.roles import has_any_role, roles_from_record
+from contracts.access.roles import roles_from_record
 from contracts.agent.tool import ToolSourceEnum
 from permission.authorization.agent_debug import (
     agent_permission_from_grant,
@@ -630,13 +631,13 @@ async def list_agent_page_impl(
                 publisher_tenant_id=scope_tenant_id,
             )
             publisher_records = []
-            if scope_tenant_id == caller_tenant_id and has_any_role(user_role, {'ADMIN'}):
+            if scope_tenant_id == caller_tenant_id and has_permission(user_role, "agent_market:full_scope", tenant_id=caller_tenant_id):
                 publisher_records = list_agent_repository_by_agent_ids(
                     scoped_agent_ids,
                     statuses=(STATUS_PENDING_REVIEW, STATUS_REJECTED, STATUS_SHARED),
                     publisher_tenant_id=scope_tenant_id,
                 )
-            elif scope_tenant_id == caller_tenant_id and has_any_role(user_role, {'DEV'}):
+            elif scope_tenant_id == caller_tenant_id and has_permission(user_role, "agent_market:create", tenant_id=caller_tenant_id):
                 publisher_records = list_agent_repository_by_agent_ids(
                     scoped_agent_ids,
                     statuses=(STATUS_PENDING_REVIEW, STATUS_REJECTED, STATUS_SHARED),

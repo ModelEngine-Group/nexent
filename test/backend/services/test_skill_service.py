@@ -472,8 +472,8 @@ from test.common.skill_grants import SkillGrants
 @pytest.fixture(autouse=True)
 def skill_grants(mocker, monkeypatch):
     """Grants are served from memory; the caller is an ordinary member unless a test says otherwise."""
-    monkeypatch.setattr(rbac, "_ROLE_PERMISSIONS", {})
-    monkeypatch.setattr(rbac, "_INITIALIZED", True)
+    monkeypatch.setattr(rbac, "_points_for", lambda roles, tenant_id=None: frozenset())
+    monkeypatch.setattr(rbac, "_ensure_loaded", lambda: None)
     mocker.patch.object(skill_service, "get_user_role_by_tenant", return_value="USER")
     mocker.patch.object(skill_permission, "get_user_role_by_tenant", return_value="USER")
     return SkillGrants(mocker, full_scope_roles=None)

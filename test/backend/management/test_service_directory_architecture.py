@@ -356,6 +356,7 @@ MIGRATED_MODULES = {
     'permission/api_keys.py',
     'permission/asset_owner.py',
     'identity/authentication.py',
+    'identity/custom_roles.py',
     'identity/cas.py',
     'identity/display.py',
     'identity/gateway_lookup.py',

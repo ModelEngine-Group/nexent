@@ -1,6 +1,7 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Real Runtime/SDK embedding protocol with owned scoped MinIO and ES."""
 
+import os
 import asyncio
 import base64
 import hashlib
@@ -12,6 +13,8 @@ import time
 from functools import partial
 from pathlib import Path
 from types import SimpleNamespace
+
+MINIO_IMAGE = os.environ.get("NEXENT_MINIO_TEST_IMAGE", "quay.io/minio/minio:RELEASE.2023-12-20T01-00-02Z")
 
 root = Path(__file__).resolve().parents[3]
 sys.path[:0] = [str(root), str(root / "backend"), str(root / "sdk")]
@@ -178,7 +181,7 @@ async def scenario():
 
 def main(run_id):
     assert len(run_id) == 32 and all(c in "0123456789abcdef" for c in run_id)
-    images = {"minio": "quay.io/minio/minio:RELEASE.2023-12-20T01-00-02Z", "es": "docker.elastic.co/elasticsearch/elasticsearch:8.17.2"}
+    images = {"minio": MINIO_IMAGE, "es": "docker.elastic.co/elasticsearch/elasticsearch:8.17.2"}
     try:
         endpoints = {}
         for role, image in images.items():

@@ -38,18 +38,13 @@ def test_owned_cleanse_root(record_property):
             "nexent.test_run=" + run_id,
             "-e",
             "POSTGRES_PASSWORD=fixture-password",
-            "-p",
-            "127.0.0.1::5432",
             "postgres:15-alpine",
         )
         containers.append(pg)
-        port = json.loads(
-            docker("inspect", "--format", "{{json .NetworkSettings.Ports}}", pg)
-        )["5432/tcp"][0]["HostPort"]
         deadline = time.monotonic() + 25
         while True:
             ready = subprocess.run(
-                ["docker", "exec", pg, "pg_isready", "-U", "postgres"],
+                ["docker", "exec", pg, "pg_isready", "-h", "127.0.0.1", "-U", "postgres"],
                 capture_output=True,
                 timeout=5,
                 check=False,
@@ -68,6 +63,8 @@ def test_owned_cleanse_root(record_property):
                 "run",
                 "--name",
                 name,
+                "--network",
+                f"container:{pg}",
                 "--workdir",
                 "/proof",
                 "--label",
@@ -81,9 +78,9 @@ def test_owned_cleanse_root(record_property):
                 "-e",
                 "NEXENT_POSTGRES_PASSWORD=fixture-password",
                 "-e",
-                "POSTGRES_HOST=host.docker.internal",
+                "POSTGRES_HOST=127.0.0.1",
                 "-e",
-                "POSTGRES_PORT=" + port,
+                "POSTGRES_PORT=5432",
                 "-e",
                 "POSTGRES_DB=postgres",
                 "-e",

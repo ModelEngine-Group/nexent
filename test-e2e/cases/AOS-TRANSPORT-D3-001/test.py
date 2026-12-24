@@ -1248,8 +1248,8 @@ async def _assert_prepared_evaluation_over_signed_http(monkeypatch, tmp_path, *,
                         lambda user_id, tenant_id, **_kwargs: list(groups))
     # A knowledge read also needs the caller's functional permission. The
     # controlled catalog holds what the role seeds give DEV for knowledge bases.
-    monkeypatch.setattr(rbac, "_INITIALIZED", True)
-    monkeypatch.setattr(rbac, "_ROLE_PERMISSIONS", {"DEV": {"kb:create", "kb:read", "kb:update", "kb:delete"}})
+    monkeypatch.setattr(rbac, "_ensure_loaded", lambda: None)
+    monkeypatch.setattr(rbac, "_points_for", lambda roles, tenant_id=None: frozenset().union(*({"DEV": {"kb:create", "kb:view", "kb:edit", "kb:delete"}}.get(role, ()) for role in roles)))
     selected = KnowledgeFileReference(knowledge_id=90, file_id="a" * 32, file_version=1)
     management = FastAPI()
     operation = ManagementOperation.KNOWLEDGE_SEARCH_AUTHORIZE

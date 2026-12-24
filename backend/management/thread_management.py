@@ -5,8 +5,15 @@ from contracts.constants.constants import (
     MAX_CONCURRENT_CONVERSIONS,
     MAX_CONCURRENT_UPLOADS,
 )
-from contracts.constants.environment import DREAMING_SCHEDULER_MAX_CONCURRENCY, RUNTIME_THREAD_SHUTDOWN_GRACE_SECONDS
+from contracts.constants.environment import RUNTIME_THREAD_SHUTDOWN_GRACE_SECONDS
+from contracts.system.settings_catalog import DEFAULT_CATALOG
 from nexent.core.concurrency import LanePolicy, ThreadManager
+
+# Size the dreaming lanes for the catalog maximum; the scheduler applies the
+# hot DREAMING_SCHEDULER_MAX_CONCURRENCY value to claimed jobs.
+_DREAMING_MAX_CONCURRENCY = int(
+    DEFAULT_CATALOG.definition("DREAMING_SCHEDULER_MAX_CONCURRENCY").maximum
+)
 
 config_thread_manager = ThreadManager(
     service_name="config",
@@ -60,13 +67,13 @@ config_thread_manager = ThreadManager(
             shutdown_grace_seconds=RUNTIME_THREAD_SHUTDOWN_GRACE_SECONDS,
         ),
         "dreaming": LanePolicy(
-            name="dreaming", max_workers=max(1, DREAMING_SCHEDULER_MAX_CONCURRENCY),
+            name="dreaming", max_workers=_DREAMING_MAX_CONCURRENCY,
             max_queue_size=0, queue_timeout_seconds=0, cancel_grace_seconds=2,
             shutdown_grace_seconds=RUNTIME_THREAD_SHUTDOWN_GRACE_SECONDS,
         ),
         "dreaming-model-io": LanePolicy(
             name="dreaming-model-io", max_workers=3,
-            max_queue_size=3 * max(1, DREAMING_SCHEDULER_MAX_CONCURRENCY),
+            max_queue_size=3 * _DREAMING_MAX_CONCURRENCY,
             queue_timeout_seconds=None, cancel_grace_seconds=2,
             shutdown_grace_seconds=RUNTIME_THREAD_SHUTDOWN_GRACE_SECONDS,
         ),

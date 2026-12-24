@@ -30,7 +30,7 @@ export function KnowledgeBaseEditModal({
 }: KnowledgeBaseEditModalProps) {
   const { t } = useTranslation("common");
   const { can } = usePermission();
-  const readOnly = knowledgeBase?.permission === "READ_ONLY" || !can("kb:update");
+  const readOnly = knowledgeBase?.permission === "READ_ONLY" || !can("kb:edit");
   const [form] = Form.useForm();
 
   // Name validation state

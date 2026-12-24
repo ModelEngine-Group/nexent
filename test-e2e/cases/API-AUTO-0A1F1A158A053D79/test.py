@@ -15,6 +15,7 @@ import uuid
 import pytest
 
 from d3.assets import model_id
+from shared.asset_cleanup import confirm_index_deletion
 from shared.http import assert_status, client
 from shared.factories.ownership import register_owned_http
 from shared.asset_registry import mark_asset_state
@@ -186,7 +187,10 @@ async def test_knowledge_base_grant_stored_as_submitted(tenant_a_user, tenant_a_
             try:
                 async with client('config', token=identity.access_token) as api:
                     cleanup = await api.delete(f'/indices/{index_name}')
-                assert_status(cleanup, (200, 404))
+                    if cleanup.status_code == 202:
+                        await confirm_index_deletion(api, f'/indices/{index_name}', cleanup)
+                    else:
+                        assert_status(cleanup, (200, 404))
                 mark_asset_state('owned_indices', str(index_name), 'DELETED')
             except Exception:
                 pass

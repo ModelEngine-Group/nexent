@@ -10,6 +10,7 @@ from uuid import uuid4
 from contracts.constants.constants import ASSET_OWNER_TENANT_ID
 from contracts.knowledge.scope import KEY_PLATFORM_CAPACITY_BYTES, KEY_TENANT_HARD_LIMIT_BYTES
 from contracts.access.roles import has_any_role
+from permission.authorization.rbac import has_permission
 from management.services.knowledge_base.platform_quota.read import PlatformQuotaReader
 from management.services.knowledge_base.quota.allocation_read import (
     QuotaAllocationReader,
@@ -67,8 +68,8 @@ class QuotaWriter(QuotaConfigurationRecords):
         privileged = has_any_role(roles, {'SU', 'ASSET_OWNER'})
         if action in ('hard', 'capacity', 'remove-platform') and not privileged:
             raise QuotaWriteDenied('This operation requires SU or ASSET_OWNER role')
-        if not privileged and not has_any_role(roles, {'ADMIN'}):
-            raise QuotaWriteDenied('This operation requires ADMIN, SU, or ASSET_OWNER role')
+        if not privileged and not has_permission(roles, "kb:full_scope"):
+            raise QuotaWriteDenied('This operation requires the kb:full_scope permission')
         if action != 'capacity' and tenant != actor.tenant_id and not privileged:
             raise QuotaWriteDenied('Cannot modify quota config for another tenant')
         return privileged

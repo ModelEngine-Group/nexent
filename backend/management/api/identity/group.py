@@ -13,6 +13,7 @@ from starlette.responses import JSONResponse
 from contracts.access.identity import GroupCreateRequest, GroupUpdateRequest, GroupUserRequest, GroupListRequest, GroupTreeRequest, GroupMoveRequest, SetDefaultGroupRequest, GroupMembersUpdateRequest, GroupMembersBatchRemoveRequest, GroupBatchDeleteRequest, GroupDeleteImpactRequest, GroupBatchMoveRequest
 from contracts.errors.exceptions import NotFoundException, TenantResourceLimitError, UnauthorizedError, ValidationError, tenant_resource_limit_error_payload
 from permission.authentication.session import authenticate, get_current_user_id
+from contracts.errors.exceptions import ForbiddenError
 from management.utils.managed_read import managed_read
 from web.server.security_audit import record_security_event
 from management.services.identity.groups import (
@@ -72,6 +73,8 @@ async def create_group_endpoint(
             status_code=HTTPStatus.CREATED, content={"message": "Group created successfully", "data": group_info}
         )
 
+    except ForbiddenError as exc:
+        raise HTTPException(status_code=HTTPStatus.FORBIDDEN, detail=str(exc)) from exc
     except UnauthorizedError as exc:
         logger.warning(f"Unauthorized group creation attempt: {str(exc)}")
         raise HTTPException(status_code=HTTPStatus.UNAUTHORIZED, detail=str(exc))

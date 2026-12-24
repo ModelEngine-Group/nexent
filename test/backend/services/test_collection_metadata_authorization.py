@@ -35,7 +35,7 @@ def boundary(mocker):
         return rows
 
     mocker.patch.object(module, "attach_knowledge_grants", side_effect=attach_grants)
-    mocker.patch("permission.authorization.dac.get_role_permissions", return_value={"kb:read", "kb:update"})
+    mocker.patch("permission.authorization.dac.get_role_permissions", return_value={"kb:view", "kb:edit"})
     engine = sa.create_engine('sqlite://', execution_options={'schema_translate_map': {'nexent': None}})
     knowledge.create(engine); permissions_table.create(engine)
     actor = ServicePrincipal('reader', 'tenant-a')

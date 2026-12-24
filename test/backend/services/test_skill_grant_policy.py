@@ -46,8 +46,8 @@ def grant_of(*pairs):
 @pytest.fixture(autouse=True)
 def grants(mocker, monkeypatch):
     """Serve full scope from an in-memory catalog and grants from memory; the real lookups run."""
-    monkeypatch.setattr(rbac, "_ROLE_PERMISSIONS", {})
-    monkeypatch.setattr(rbac, "_INITIALIZED", True)
+    monkeypatch.setattr(rbac, "_points_for", lambda roles, tenant_id=None: frozenset())
+    monkeypatch.setattr(rbac, "_ensure_loaded", lambda: None)
     mocker.patch.object(policy, "get_user_role_by_tenant", return_value="USER")
     return SkillGrants(mocker, full_scope_roles=None)
 

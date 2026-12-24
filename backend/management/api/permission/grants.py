@@ -58,8 +58,8 @@ def list_grants(
         tenant = user.tenant_id
         if resource_type == ResourceType.MODEL:
             tenant = resolve_tenant_scope(user, tenant_id)
-            if not tenant or not any(has_permission(user.effective_roles, permission)
-                                     for permission in ("model:update", "model:full_scope", "model:read")):
+            if not tenant or not any(has_permission(user.effective_roles, permission, tenant_id=tenant)
+                                     for permission in ("model:edit", "model:full_scope", "model:view")):
                 raise PermissionError("Cannot read model grants")
         data = _GRANT_LISTERS[resource_type](
             resource_id, user.user_id, tenant, page=page, page_size=page_size,

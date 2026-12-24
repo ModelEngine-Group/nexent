@@ -48,6 +48,9 @@ vi.mock("@/components/navigation/SideNavigation", () => ({
   SideNavigation: () => null,
 }));
 vi.mock("@/components/auth/AuthDialogs", () => ({ AuthDialogs: () => null }));
+vi.mock("@/components/providers/AuthenticationProvider", () => ({
+  useAuthenticationContext: () => ({ isLoginModalOpen: false }),
+}));
 vi.mock("@/components/quota/QuotaWarningMonitor", () => ({
   QuotaWarningMonitor: () => null,
 }));
@@ -115,7 +118,7 @@ const response = {
     role: "ADMIN",
     tenantId: "tenant",
     groupIds: [],
-    permissions: ["kb.capacity:read", "kb.capacity:manage"],
+    permissions: ["kb:full_scope"],
     accessiblePages: ["/resource-manage"],
   },
 };
@@ -174,7 +177,7 @@ async function openShield(permission: "EDIT" | "CREATOR") {
     user: {
       ...response.user,
       groupIds: [1],
-      permissions: ["kb:read", "kb:update"],
+      permissions: ["kb:view", "kb:edit"],
     },
   });
   state.list.mockReturnValue([

@@ -13,6 +13,12 @@ from management.services.agent import configuration as service
 
 @pytest.fixture
 def create_boundary(monkeypatch):
+    # The action-level gate reads the actor's roles; grant creation rights.
+    monkeypatch.setattr(service, "get_user_tenant_by_user_id", lambda *_: {"user_role": "DEV"})
+    monkeypatch.setattr(
+        service, "has_permission",
+        lambda roles, permission, tenant_id=None: permission in {"agent:create", "agent:edit", "model:use"},
+    )
     monkeypatch.setattr(service, "build_reasoning_snapshot", lambda **_: None)
     monkeypatch.setattr(service, "query_all_agent_info_by_tenant_id", lambda *_: [])
     create = MagicMock(return_value={"agent_id": 42})

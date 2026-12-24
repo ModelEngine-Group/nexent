@@ -25,7 +25,7 @@ def resolve_knowledge_base_permission(
     user_id: str,
     tenant_id: Optional[str] = None,
     *,
-    write_permission: str = "kb:update",
+    write_permission: str = "kb:edit",
 ) -> Optional[str]:
     """Resolve the current user's permission for one knowledge base."""
     record = get_knowledge_record({"index_name": index_name})
@@ -38,7 +38,7 @@ def resolve_knowledge_base_permission(
 
 
 def resolve_knowledge_base_permissions(
-    records: List[dict], user_id: str, tenant_id: Optional[str] = None, *, write_permission: str = "kb:update",
+    records: List[dict], user_id: str, tenant_id: Optional[str] = None, *, write_permission: str = "kb:edit",
 ) -> dict[str, Optional[str]]:
     """Resolve a page with one role lookup and one group lookup."""
     if not records:
@@ -61,7 +61,7 @@ def require_knowledge_base_permission(
     *,
     accepted_permissions: Optional[set[str]],
     error_message: str,
-    write_permission: str = "kb:update",
+    write_permission: str = "kb:edit",
 ) -> str:
     """Resolve one permission and enforce the accepted permission set."""
     permission = resolve_knowledge_base_permission(index_name, user_id, tenant_id, write_permission=write_permission)
