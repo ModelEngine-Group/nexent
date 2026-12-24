@@ -1,6 +1,8 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
 import os
+import shutil
+import subprocess
 from pathlib import Path
 from uuid import uuid4
 
@@ -12,15 +14,29 @@ BASE = MIGRATIONS / "v2.9.1_023_permission_evolution.sql"
 INCREMENT = MIGRATIONS / "v2.9.2_007_resource_grant_migration.sql"
 
 
+@pytest.fixture(scope="module")
+def permission_sql():
+    # Load the real renderer without opening the deployment database.
+    result = subprocess.run(
+        [shutil.which("bash") or "bash", "-c",
+         'source common/run-sql-migrations.sh --off >/dev/null; split_migration_table; '
+         'render_permission_migration "$1"', "bash", f"sql/migrations/{BASE.name}"],
+        cwd=MIGRATIONS.parents[1],
+        env={**os.environ, "NEXENT_SQL_MIGRATION_TABLE": "nexent.schema_migrations"},
+        check=True, capture_output=True, text=True, encoding="utf-8",
+    )
+    return result.stdout
+
+
 @pytest.mark.case_id("SCHEMA-MIGRATION-D5-012")
 @pytest.mark.stage("D5")
 @pytest.mark.parametrize("rollout", ["develop", "initial", "backfilled", "cleaned"])
-def test_resource_grant_upgrade(rollout):
+def test_resource_grant_upgrade(rollout, permission_sql):
     dsn = os.getenv("NEXENT_GRANT_TEST_POSTGRES_DSN")
     if not dsn:
         pytest.fail("Set NEXENT_GRANT_TEST_POSTGRES_DSN to a dedicated PostgreSQL test database")
     schema = f"grant_upgrade_{uuid4().hex}"
-    base = BASE.read_text(encoding="utf-8").replace("nexent.", f"{schema}.")
+    base = permission_sql.replace("nexent.", f"{schema}.").replace('"nexent".', f'"{schema}".')
     increment = INCREMENT.read_text(encoding="utf-8").replace("nexent.", f"{schema}.")
     engine = create_engine(dsn, hide_parameters=True)
     try:
@@ -81,8 +97,33 @@ def test_resource_grant_upgrade(rollout):
             assert _grant_rows(connection) == [
                 row for row in expected if row[1] != "kb" and row[2] not in ("51", "53")
             ]
+            _check_mcp_replay(connection, base, increment)
     finally:
         engine.dispose()
+
+
+def _check_mcp_replay(connection, base, increment):
+    connection.exec_driver_sql("""
+        UPDATE mcp_record_t SET group_ids = '', ingroup_permission = 'PRIVATE' WHERE mcp_id = 32;
+        DELETE FROM resource_grant_t WHERE resource_type = 'mcp' AND resource_id = '32';
+        INSERT INTO mcp_record_t VALUES
+            ('a', 34, 'owner', 'owner', 'READ_ONLY', NULL, 'N'),
+            ('a', 35, 'owner', 'owner', 'READ_ONLY', '', 'N'),
+            ('a', 36, 'owner', 'owner', 'READ_ONLY', '2', 'N');
+        INSERT INTO resource_grant_t
+            (tenant_id, resource_type, resource_id, scope, group_id, action, created_by, updated_by)
+        VALUES ('a', 'mcp', '35', 'all', NULL, 'view', 'owner', 'owner'),
+               ('a', 'mcp', '36', 'groups', 2, 'view', 'owner', 'owner');
+    """)
+    # 32 was made private, 34 was created without grants. Neither should be shared.
+    for _ in range(2):
+        connection.exec_driver_sql(base)
+        connection.exec_driver_sql(increment)
+        assert [row for row in _grant_rows(connection) if row[1] == "mcp"] == [
+            ("a", "mcp", "31", "all", None, "edit", "public-owner"),
+            ("a", "mcp", "35", "all", None, "view", "owner"),
+            ("a", "mcp", "36", "groups", 2, "view", "owner"),
+        ]
 
 
 def _seed_rollout(connection, rollout):

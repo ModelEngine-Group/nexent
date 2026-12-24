@@ -12,15 +12,15 @@ case:
   status: active
   automation: automated
   objective: Verify the resource grant migration against an isolated legacy PostgreSQL schema.
-  preconditions: [Dedicated PostgreSQL test database and permission to create a transactional fixture schema.]
+  preconditions: [Dedicated PostgreSQL test database and permission to create a transactional fixture schema., Bash and awk for the deployment migration runner.]
   test_data: {profile: mock, fixtures: [five legacy resource types, old public MCP, model, deleted and foreign groups]}
   steps:
   - order: 1
     action: Apply the develop permission migration and the v2.9.2 increment to legacy rows with duplicate, missing, foreign and deleted group references.
     expected: Only valid direct grants and the documented compatibility defaults are created with audit values.
   - order: 2
-    action: Reapply the migration, revoke one grant, then reapply again.
-    expected: No duplicate grants are created and a revoked grant remains absent.
+    action: Make a group-shared MCP private, then replay the permission migration and the increment twice. Include an old public MCP and an explicitly shared MCP.
+    expected: Private MCPs remain private, existing public and group grants are unchanged, and no duplicates are created.
   - order: 3
     action: Upgrade from develop and from earlier grant rollouts with restricted, revoked, new and deleted models. Include legacy empty-tenant defaults and a genuine global model. Revoke transferred and backfilled grants, then replay the increment with regenerated defaults.
     expected: Only the new active model receives a default. The restricted grant keeps its group and both revocations survive. The cleanup removes empty-tenant defaults for tenant models and preserves the genuine global model. An earlier default transfers to the owning tenant only once.

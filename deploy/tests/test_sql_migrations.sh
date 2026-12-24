@@ -89,6 +89,7 @@ SQL
 cat > "$SQL_DIR/v2_test.sql" <<'SQL'
 CREATE TABLE IF NOT EXISTS nexent.test_table_v2(id int);
 SQL
+cp "$DEPLOY_ROOT/sql/migrations/v2.9.1_023_permission_evolution.sql" "$SQL_DIR/"
 
 SYMLINK_SQL_DIR="$TMP_DIR/sql/migrations-link"
 ln -s "$SQL_DIR" "$SYMLINK_SQL_DIR" 2>/dev/null || cp -R "$SQL_DIR" "$SYMLINK_SQL_DIR"
@@ -166,6 +167,12 @@ NEXENT_APP_VERSION="v-test" \
 [ -f "$PLAN_FILE" ] || fail "migration plan should be captured"
 assert_file_contains "$PLAN_FILE" "pg_advisory_lock" "plan should acquire advisory lock"
 assert_file_contains "$PLAN_FILE" "pg_advisory_unlock" "plan should release advisory lock"
+assert_file_contains "$PLAN_FILE" "FROM normalized WHERE resource_type = 'mcp' AND groups = ''" \
+  "first upgrade should retain the legacy public MCP default"
+assert_file_contains "$PLAN_FILE" "WHERE migration_id IN ('v2.9.0_021_permission_evolution.sql'," \
+  "the split grant rollout should protect private MCPs on replay"
+assert_file_contains "$PLAN_FILE" "'v2.9.2_007_resource_grant_migration.sql')" \
+  "the consolidated grant rollout should protect private MCPs on replay"
 assert_file_contains "$PLAN_FILE" "status text NOT NULL DEFAULT 'applied'" "plan should create extended migration table status"
 assert_file_contains "$PLAN_FILE" "app_version text" "plan should create app_version field"
 assert_file_contains "$PLAN_FILE" "source_file text" "plan should create source_file field"
