@@ -13,7 +13,7 @@ _REPO_ROOT = Path(__file__).resolve().parents[3]
 if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
-from contracts.constants.constants import ASSET_OWNER_ROLE, ASSET_OWNER_TENANT_ID, PERMISSION_EDIT, PERMISSION_PRIVATE, PERMISSION_READ
+from contracts.constants.constants import ASSET_OWNER_ROLE, ASSET_OWNER_TENANT_ID, PERMISSION_EDIT, PERMISSION_READ
 
 PROMPTS_HIDDEN_FLAG = "prompts_hidden"
 from contracts.errors.exceptions import ValidationError
@@ -65,7 +65,7 @@ class TestResolveAgentListPermission:
 
     @pytest.fixture(autouse=True)
     def grants(self, mocker):
-        # No role has full scope here, so every answer comes from the grant table.
+        # Tests opt into custom full scope explicitly.
         grants = AgentGrants(mocker, full_scope_roles=())
         # "user1" is a member of the group that receives the grants below.
         grants.join("user1", 7, tenant_id=ASSET_OWNER_TENANT_ID)
@@ -116,6 +116,23 @@ class TestResolveAgentListPermission:
         if grant is None:
             grants.list_for_resource.assert_called_once()
 
+    def test_custom_full_scope_role_cannot_see_another_users_private_agent(self, grants):
+        """Full scope reaches other groups only when the Agent is shared."""
+        grants.full_scope_roles.add("R10001")
+        agent = {"agent_id": 9, "tenant_id": "tenant_a", "created_by": "other"}
+        assert debug_access.resolve_agent_list_permission("R10001", agent, "user1") is None
+
+        grants.grant(9, GrantAction.VIEW, tenant_id="tenant_a", group_id=8, user_id="other")
+        assert debug_access.resolve_agent_list_permission("R10001", agent, "user1") == PERMISSION_EDIT
+
+    def test_builtin_admin_keeps_edit_badge_on_foreign_private_agent(self):
+        agent = {"agent_id": 9, "tenant_id": "tenant_a", "created_by": "other"}
+        assert debug_access.resolve_agent_list_permission("ADMIN", agent, "user1") == PERMISSION_EDIT
+
+    def test_creator_keeps_edit_badge_on_own_private_agent(self):
+        agent = {"agent_id": 9, "tenant_id": "tenant_a", "created_by": "user1"}
+        assert debug_access.resolve_agent_list_permission("R10001", agent, "user1") == PERMISSION_EDIT
+
 
 class TestApplyAgentDetailPromptVisibility:
     def test_masks_prompts_for_non_asset_owner_viewer(self):
@@ -153,38 +170,3 @@ class TestPostprocessKnowledgeVisibility:
         result = aov.postprocess_knowledge_visibility(items, "ADMIN", "tenant_a")
         assert result is items
         assert result == items
-
-    def test_custom_full_scope_role_gets_private_badge_on_foreign_private_agent(self):
-        """agent:full_scope widens groups but never grants edit on a foreign PRIVATE draft."""
-        agent = {"tenant_id": "tenant_a", "created_by": "other", "ingroup_permission": PERMISSION_PRIVATE}
-        result = debug_access.resolve_agent_list_permission(
-            user_role="R10001",
-            agent=agent,
-            user_id="user1",
-            can_edit_all=True,
-            private_bypass=False,
-        )
-        assert result == PERMISSION_PRIVATE
-
-    def test_builtin_admin_keeps_edit_badge_on_foreign_private_agent(self):
-        """Built-in tenant administrators keep the legacy whole-catalog reach."""
-        agent = {"tenant_id": "tenant_a", "created_by": "other", "ingroup_permission": PERMISSION_PRIVATE}
-        result = debug_access.resolve_agent_list_permission(
-            user_role="ADMIN",
-            agent=agent,
-            user_id="user1",
-            can_edit_all=True,
-            private_bypass=True,
-        )
-        assert result == PERMISSION_EDIT
-
-    def test_creator_keeps_edit_badge_on_own_private_agent(self):
-        agent = {"tenant_id": "tenant_a", "created_by": "user1", "ingroup_permission": PERMISSION_PRIVATE}
-        result = debug_access.resolve_agent_list_permission(
-            user_role="R10001",
-            agent=agent,
-            user_id="user1",
-            can_edit_all=False,
-            private_bypass=False,
-        )
-        assert result == PERMISSION_EDIT

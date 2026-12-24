@@ -21,6 +21,7 @@ def create_boundary(monkeypatch):
     )
     monkeypatch.setattr(service, "build_reasoning_snapshot", lambda **_: None)
     monkeypatch.setattr(service, "query_all_agent_info_by_tenant_id", lambda *_: [])
+    monkeypatch.setattr(service, "query_group_ids_by_user_in_tenant", lambda user_id, tenant_id: [])
     create = MagicMock(return_value={"agent_id": 42})
     monkeypatch.setattr(service, "create_agent", create)
     return create
