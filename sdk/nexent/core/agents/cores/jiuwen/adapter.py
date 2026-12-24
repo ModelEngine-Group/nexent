@@ -43,6 +43,7 @@ from nexent.core.agents.sandbox_callbacks import SandboxCallbackPublicError
 from nexent.core.concurrency import ManagedTaskSpec, RunCancellationScope
 from nexent.core.prompts import load_prompt, render_prompt_text
 from nexent.core.concurrency.cancellation import RunTerminated
+from nexent.core.tools.create_scheduled_task_tool import CreateScheduledTaskProposalTool
 from nexent.core.tools.prompt_registry import PromptToolPolicySnapshot, filter_effective_prompt_tools
 from nexent.core.utils.observer import ProcessType
 from nexent.monitor import get_monitoring_manager
@@ -501,8 +502,14 @@ class JiuwenAdapter(AgentCoreAdapter):
                     schema = _tool_schema(tool.inputs)
                     if config.class_name == "RunSandboxCommandTool":
                         schema["additionalProperties"] = False
+                    description = config.description or tool.description
+                    if isinstance(tool, CreateScheduledTaskProposalTool):
+                        # Saved descriptions may still carry another Core's execution protocol.
+                        description = (
+                            tool.description_zh if getattr(info.observer, "lang", "en") == "zh" else tool.description
+                        )
                     card = self._tool_card(
-                        name=name, description=config.description or tool.description,
+                        name=name, description=description,
                         input_params=schema,
                         parallel_safe=self.native_parallel and (file_tool or is_read_only_tool(config)),
                     )
@@ -851,7 +858,6 @@ class JiuwenAdapter(AgentCoreAdapter):
         from nexent.core.agents.cores.jiuwen.protocol import NATIVE_PROTOCOL_INSTRUCTION
         from nexent.core.agents.cores.jiuwen.prompt import contains_retrieval_evidence, executor_guidance, run_behavior
         from nexent.core.agents.prompt.policies import business_system_instructions, with_automation_tool_policy
-        from nexent.core.tools.create_scheduled_task_tool import CreateScheduledTaskProposalTool
 
         language = "zh" if getattr(self.run_info.observer, "lang", "en") == "zh" else "en"
         execution = load_prompt(language, "cores/jiuwen/chat") if config.response_mode == "chat" else None

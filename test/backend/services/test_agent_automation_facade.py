@@ -759,7 +759,7 @@ async def test_confirm_proposal_rejects_and_marks_expired_proposal(monkeypatch):
         lambda proposal_id, tenant_id, user_id, status: statuses.append(status) or True,
     )
 
-    with pytest.raises(AutomationNotFoundError, match="expired"):
+    with pytest.raises(AutomationNotFoundError, match="expired") as error:
         await AgentAutomationFacade().confirm_proposal(
             10,
             AutomationProposalConfirmRequest(),
@@ -767,6 +767,7 @@ async def test_confirm_proposal_rejects_and_marks_expired_proposal(monkeypatch):
             "user",
         )
 
+    assert error.value.details["reason"] == "PROPOSAL_EXPIRED"
     assert statuses == [AutomationProposalStatus.EXPIRED.value]
 
 
@@ -1328,8 +1329,43 @@ def test_validate_schedule_policy_reads_changed_min_interval(monkeypatch):
 
     facade_module._validate_schedule_policy(trigger)
     values["AGENT_AUTOMATION_MIN_INTERVAL_SECONDS"] = 600
-    with pytest.raises(AutomationScheduleInvalidError, match="at least 600"):
+    with pytest.raises(AutomationScheduleInvalidError, match="at least 600") as error:
         facade_module._validate_schedule_policy(trigger)
+    assert error.value.details["reason"] == "INTERVAL_TOO_SHORT"
+    assert error.value.details["min_interval_seconds"] == 600
+
+
+@pytest.mark.parametrize("delay", [-1, 0, 60])
+async def test_confirmation_checks_original_once_time_without_consuming_draft(monkeypatch, delay):
+    start = datetime(2030, 1, 1, 10, 5, tzinfo=timezone(timedelta(hours=8)))
+    now = start.astimezone(timezone.utc) + timedelta(seconds=delay)
+    trigger = ScheduleTrigger(mode="ONCE", rule_type="AT", timezone="Asia/Shanghai", start_at=start)
+    proposal = {
+        "status": "PENDING", "expires_at": start + timedelta(hours=23), "conversation_id": 42,
+        "proposal_id": 7, "agent_id": 3, "proposed_task": {
+            "instruction": "remind me", "title": "Reminder", "schedule_trigger": trigger.model_dump(mode="json"),
+        },
+    }
+    monkeypatch.setattr(facade_module, "_utcnow", lambda: now)
+    monkeypatch.setattr(automation_proposal_store, "get_proposal", lambda *args: proposal)
+    monkeypatch.setattr(facade_module, "resolve_agent_capabilities", AsyncMock(return_value=CapabilityResolution(executable=True)))
+    service = AgentAutomationFacade()
+    monkeypatch.setattr(service, "_update_confirmed_card", MagicMock())
+    create = AsyncMock(return_value={"task_id": 123})
+    monkeypatch.setattr(service, "create_task", create)
+    confirmation = service.confirm_proposal(7, AutomationProposalConfirmRequest(), "tenant", "user")
+    if delay < 0:
+        assert (await confirmation)["task_id"] == 123
+        assert create.await_args.args[0].schedule_trigger == trigger
+    else:
+        with pytest.raises(AutomationScheduleInvalidError) as error:
+            await confirmation
+        assert error.value.details == {
+            "reason": "EXECUTION_TIME_PASSED", "start_at": start.isoformat(), "timezone": "Asia/Shanghai",
+        }
+        create.assert_not_awaited()
+        service._update_confirmed_card.assert_not_called()
+        assert proposal["status"] == "PENDING"
 
 
 @pytest.mark.asyncio

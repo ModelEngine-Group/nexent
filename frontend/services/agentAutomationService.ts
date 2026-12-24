@@ -38,7 +38,8 @@ async function readResponse<T>(response: Response): Promise<T> {
   throw new ApiError(
     detail.code ?? data.code ?? response.status,
     detail.message ??
-      (typeof data.message === "string" ? data.message : response.statusText)
+      (typeof data.message === "string" ? data.message : response.statusText),
+    detail.details ?? data.details
   );
 }
 
