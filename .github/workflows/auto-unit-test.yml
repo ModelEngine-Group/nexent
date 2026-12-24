@@ -39,7 +39,7 @@ on:
 jobs:
   test:
     name: Python Unit Tests
-    runs-on: ut
+    runs-on: [ut, ws3-ut-20261224]
     env:
       UV_PYTHON: "3.11.15"
       NEXENT_PYTEST_TARGETS: ""
