@@ -7,10 +7,10 @@ from datetime import datetime, timedelta
 
 import pytest
 
-from contracts.evaluation.requests import EvalRunStatus
+from contracts.evaluation.requests import EvalCaseStatus, EvalRunStatus
 from management.db.evaluation.runs import claim_agent_evaluation_run, list_dispatchable_pending_runs
 from infrastructure.rdb.client import get_db_session
-from management.db.models import AgentEvaluation
+from management.db.models import AgentEvaluation, AgentEvaluationCase
 from management.services.evaluation import dispatch as evaluation_dispatch
 from management.services.evaluation import maintenance as evaluation_maintenance
 
@@ -36,6 +36,24 @@ def _insert_run(session, *, tenant_id, created_by, evaluation_set_id, status, de
     return rec.agent_evaluation_id
 
 
+def _insert_case(session, *, tenant_id, agent_evaluation_id, evaluation_set_case_id):
+    rec = AgentEvaluationCase(
+        tenant_id=tenant_id,
+        agent_evaluation_id=agent_evaluation_id,
+        evaluation_set_case_id=evaluation_set_case_id,
+        inputs={'query': 'test'},
+        label={'answer': 'expected'},
+        status=EvalCaseStatus.PENDING,
+        error_message=None,
+        delete_flag='N',
+        created_by='test',
+        updated_by='test',
+    )
+    session.add(rec)
+    session.flush()
+    return rec.agent_evaluation_case_id
+
+
 @pytest.mark.case_id('REL-AUTO-CCF3D3CB5D0FC268')
 @pytest.mark.stage('D5')
 def test_persistent_pending_redispatch_and_idempotent_claim(monkeypatch, caplog):
@@ -54,6 +72,7 @@ def test_persistent_pending_redispatch_and_idempotent_claim(monkeypatch, caplog)
 
     ids = {}
     created_ids = []
+    created_case_ids = []
     with get_db_session() as session:
         for name, tid, uid, es_id, status, dflag, ctime in row_specs:
             eid = _insert_run(
@@ -67,6 +86,18 @@ def test_persistent_pending_redispatch_and_idempotent_claim(monkeypatch, caplog)
             )
             ids[name] = eid
             created_ids.append(eid)
+        # list_dispatchable_pending_runs only returns runs that already have a
+        # durable case set, so each expected run needs one active case row.
+        for index, name in enumerate(('good_a', 'good_b', 'no_tenant', 'no_creator')):
+            tid = next(spec_tid for spec_name, spec_tid, *_ in row_specs if spec_name == name)
+            created_case_ids.append(
+                _insert_case(
+                    session,
+                    tenant_id=tid,
+                    agent_evaluation_id=ids[name],
+                    evaluation_set_case_id=9000 + index,
+                )
+            )
 
     try:
         runs = list_dispatchable_pending_runs()
@@ -146,6 +177,10 @@ def test_persistent_pending_redispatch_and_idempotent_claim(monkeypatch, caplog)
 
     finally:
         with get_db_session() as session:
+            if created_case_ids:
+                session.query(AgentEvaluationCase).filter(
+                    AgentEvaluationCase.agent_evaluation_case_id.in_(created_case_ids)
+                ).delete(synchronize_session=False)
             if created_ids:
                 session.query(AgentEvaluation).filter(
                     AgentEvaluation.agent_evaluation_id.in_(created_ids)

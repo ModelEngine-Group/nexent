@@ -48,7 +48,12 @@ async def _tenant_delete(identity, valid: bool, super_admin=None) -> None:
         assert_status(missing, (403, 404))
         assert_status(protected, 401)
         return
-    async with client("config", token=identity.access_token) as api:
+    if super_admin is None:
+        raise AssertionError("tenant creation requires the super_admin anchor fixture")
+    # Since #4525 only super administrators may create tenants; #4280 applies the
+    # same restriction to deletion, so the cascade contract is exercised through
+    # the SU anchor end to end.
+    async with client("config", token=super_admin.access_token) as api:
         created = await api.post(
             "/tenants",
             json={"tenant_name": f"d3-delete-{uuid4().hex[:8]}", "skill_ids": [], "skill_names": [], "locale": "zh"},
@@ -57,11 +62,7 @@ async def _tenant_delete(identity, valid: bool, super_admin=None) -> None:
     tenant = _payload(created) or {}
     tenant_id = str(tenant.get("tenant_id") or "")
     assert tenant_id
-    register_owned_http(identity, 'owned_tenants', tenant_id, f'/tenants/{tenant_id}')
-    # Since #4280 only super administrators may delete tenants; the cascade
-    # contract is therefore exercised through the SU anchor.
-    if super_admin is None:
-        raise AssertionError("tenant deletion requires the super_admin anchor fixture")
+    register_owned_http(super_admin, 'owned_tenants', tenant_id, f'/tenants/{tenant_id}')
     async with client("config", token=super_admin.access_token) as api:
         deleted = await api.delete(f"/tenants/{tenant_id}")
         fetched = await api.get(f"/tenants/{tenant_id}")
