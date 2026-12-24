@@ -352,7 +352,7 @@ async def test_shared_aidp_over_signed_http(monkeypatch, tmp_path):
         result = await asyncio.to_thread(tool.forward, "fixture query", ["Private", "Allowed"])
         assert "Private" in result
         trace = json.loads(result).get("trace_graph")
-        if expected and "graph_search" in tool.search_method:
+        if expected and "graph_search" in tool.search_method and tool.with_logic_chain:
             assert trace["nodes"]["E1"]["text"] == "Allowed evidence"
             assert "private-id" not in result
         else:
@@ -470,7 +470,7 @@ async def test_shared_aidp_over_signed_http(monkeypatch, tmp_path):
             "search_method": "vector_search|full_text_search|graph_search",
             "vector_candidates": 10, "full_text_candidates": 10, "hybrid_top_k": 0, "graph_top_k": 0,
             "vector_score_threshold": 0.0, "full_text_score_threshold": 0.0, "graph_score_threshold": 0.0,
-            "graph_reranking_enable": True, "query_expansion_enable": False, "kwargs": None,
+            "graph_reranking_enable": True, "with_logic_chain": True, "query_expansion_enable": False, "kwargs": None,
         }
         platform_row = {
             **row, "tool_id": 110, "inputs": '{"query":{"type":"string"}}',
@@ -520,6 +520,7 @@ async def test_shared_aidp_over_signed_http(monkeypatch, tmp_path):
         "vector_candidates": 10, "full_text_candidates": 10,
         "vector_score_threshold": 0.0, "full_text_score_threshold": 0.0,
     }
+    assert retrieval_payloads[0]["graph_search_config"]["with_logic_chain"] is False
     assert retrieval_payloads[-1]["graph_search_config"] == {
         "graph_score_threshold": 0.0, "graph_reranking_enable": True, "with_logic_chain": True,
     }
@@ -1296,7 +1297,10 @@ async def _assert_prepared_evaluation_over_signed_http(monkeypatch, tmp_path, *,
             assert mcp.forward(scope="model-value", limit=1) == expected
         knowledge = build_sdk_local_tool(by_name[knowledge_name])
         assert knowledge.name == "knowledge_base_search"
-        result = await asyncio.to_thread(knowledge.forward, "facts", ["Blocked"])
+        denied = json.loads(await asyncio.to_thread(knowledge.forward, "facts", ["Blocked"]))
+        assert denied["results"] == [] and "no read permission" in denied["notice"]
+        assert not knowledge_queries
+        result = await asyncio.to_thread(knowledge.forward, "facts", ["Open", "Blocked"])
         assert "authorized-document" in result and "secret-document" not in result
         assert "no read permission" in result
         assert knowledge_queries == [("facts", max(1, min(int(legacy_top_k or 3), 100)))]

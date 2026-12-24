@@ -178,6 +178,7 @@ class AidpSearchTool(Tool):
         "full_text_score_threshold": {"description_zh": "全文检索分数阈值，范围 0–1"},
         "graph_score_threshold": {"description_zh": "图谱检索分数阈值，范围 0–1"},
         "graph_reranking_enable": {"description_zh": "图谱是否参与统一重排；固定布尔值"},
+        "with_logic_chain": {"description_zh": "返回检索溯源子图"},
         "query_expansion_enable": {"description_zh": "是否启用查询扩展"},
     }
 
@@ -213,6 +214,7 @@ class AidpSearchTool(Tool):
         full_text_score_threshold: float = Field(default=0.0, ge=0.0, le=1.0, description="Full-text threshold"),
         graph_score_threshold: float = Field(default=0.0, ge=0.0, le=1.0, description="Graph threshold"),
         graph_reranking_enable: bool = Field(default=True, description="Include graph results in unified reranking"),
+        with_logic_chain: bool = Field(default=False, description="Return the retrieval trace graph"),
         query_expansion_enable: bool = Field(default=False, description="Enable query expansion"),
         metadata_filter: dict = Field(
             default_factory=dict,
@@ -254,6 +256,7 @@ class AidpSearchTool(Tool):
             "full_text_score_threshold": full_text_score_threshold,
             "graph_score_threshold": graph_score_threshold,
             "graph_reranking_enable": graph_reranking_enable,
+            "with_logic_chain": with_logic_chain,
             "query_expansion_enable": query_expansion_enable,
         }
         config = {key: _resolve_field_default(value, DEFAULTS[key]) for key, value in config.items()}

@@ -138,6 +138,7 @@ Each tool has two kinds of parameters: **search parameters** are provided by the
   - `top_k`: Number of results to return (1–100), default 10.
   - `multi_modal`: Whether to return multimodal chunks (image/table), default True.
   - Channel details: `vector_candidates` / `full_text_candidates` (candidates, default 10), `hybrid_top_k` / `graph_top_k` (per-channel result limits, 0 uses the default of 5), `vector_score_threshold` / `full_text_score_threshold` / `graph_score_threshold` (per-channel thresholds), `graph_reranking_enable` (graph reranking)
+  - `with_logic_chain` requests the retrieval trace graph when graph search is active. It defaults to off. Graph search still retrieves content when it is off.
 - Returns text, table, and image chunks; images are also delivered through a dedicated channel.
 - The search scope is filtered by the current chat user's AIDP permission whitelist. Whether the default scope or an LLM-supplied `kds_list` is used, it is intersected with KBs the user is allowed to access — unauthorized KBs are dropped.
 - If no KB is accessible after filtering, the tool returns a clear no-permission message instead of silent empty results.

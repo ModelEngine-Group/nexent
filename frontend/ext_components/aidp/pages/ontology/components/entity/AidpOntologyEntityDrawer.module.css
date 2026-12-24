@@ -1,26 +1,28 @@
+.propertyList[hidden] {
+  display: none;
+}
+
 .propertyList {
   display: flex;
   flex-direction: column;
   gap: 8px;
+  overflow-x: auto;
 }
 
+.propertyHeader,
 .propertyRow {
   display: grid;
   grid-template-columns:
-    minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1fr) minmax(0, 0.8fr)
-    auto;
+    minmax(112px, 1fr) minmax(112px, 1fr) 105px minmax(138px, 1.3fr)
+    minmax(110px, 1fr) 32px;
   align-items: start;
   gap: 8px;
 }
 
-.propertyDense {
+.propertyRow .propertyDense {
+  min-width: 0;
   margin-bottom: 0;
-}
-
-@media (max-width: 767px) {
-  .propertyRow {
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-  }
+  overflow-wrap: anywhere;
 }
 
 .relationPanel {
@@ -65,14 +67,9 @@
 }
 
 .propertyHeader {
-  display: grid;
-  grid-template-columns:
-    minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1fr) minmax(0, 0.8fr)
-    auto;
-  gap: 8px;
   color: #191919;
-  font-size: 13px;
-  line-height: 20px;
+  font-size: 14px;
+  line-height: 22px;
 }
 
 .propertyHeader em {
@@ -89,7 +86,7 @@
   align-self: flex-start;
   height: 24px;
   padding: 0;
-  font-size: 13px;
+  font-size: 14px;
 }
 
 .fieldLabel {
@@ -104,15 +101,19 @@
   cursor: help;
 }
 
-.kindControl {
-  width: 100%;
+.readonlyName:global(.ant-input-affix-wrapper) {
+  background: var(--ant-color-fill-quaternary, #f5f5f5);
 }
 
-.kindControl :global(.ant-segmented-group) {
-  display: flex;
+.note {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 24px;
+  align-items: center;
 }
 
-.kindControl :global(.ant-segmented-item) {
-  flex: 1;
-  text-align: center;
+.note textarea:global(.ant-input) {
+  resize: none;
+  white-space: pre;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }

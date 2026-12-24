@@ -204,7 +204,11 @@ export interface AidpOntologyTask {
   task_type: string | null;
   status: string | null;
   progress: number | null;
-  error_message: string;
+  error_message: {
+    code?: number | string;
+    message?: string | null;
+    detail?: unknown;
+  } | null;
   start_time: number | string | null;
   end_time: number | string | null;
 }
@@ -272,7 +276,8 @@ export type AidpOntologyImportResult =
   | (AidpOntologyAsyncAcknowledgment & { counts: AidpOntologyImportCounts });
 
 export type AidpOntologyExportResult =
-  AidpOntologySyncExportResult | AidpOntologyAsyncAcknowledgment;
+  | AidpOntologySyncExportResult
+  | AidpOntologyAsyncAcknowledgment;
 
 /** Client-side preview of an uploaded export file, computed before submit. */
 export interface AidpOntologyImportPreview {

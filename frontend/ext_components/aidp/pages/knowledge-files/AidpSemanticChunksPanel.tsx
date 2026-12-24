@@ -549,7 +549,7 @@ const AidpSemanticChunksPanel: React.FC<AidpSemanticChunksPanelProps> = ({
     }
   };
   const handleSaveBatchMetadata = useCallback(
-    async (metadataJson: Record<string, string | number>) => {
+    async (metadataJson: Record<string, string | number | null>) => {
       if (odId === null || selectedIds.length === 0) return;
       setBatchMetadataSubmitting(true);
       try {
