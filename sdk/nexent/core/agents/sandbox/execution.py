@@ -1344,6 +1344,8 @@ def _install_host_tool_bridge(
     logger_: logging.Logger,
     request_timeout_seconds: Optional[float] = None,
     cancellation_scope: Optional[RunCancellationScope] = None,
+    *,
+    docker_callback_host: str | None = None,
 ) -> Any:
     """Keep Nexent tools local while code runs in a remote executor."""
     if getattr(executor, "_nexent_tool_bridge_installed", False):
@@ -1372,7 +1374,7 @@ def _install_host_tool_bridge(
         if host_tools:
             bridge.register(host_tools)
             bridge_host = (
-                bridge._bridge_host()
+                (docker_callback_host or bridge._bridge_host())
                 if getattr(executor, "container", None) is not None
                 else "127.0.0.1"
             )
@@ -3386,7 +3388,13 @@ class SandboxPoolManager:
                 "container",
             ):
                 return container_executor
-            _check_managed_docker_network(config, container_executor.container)
+            managed = _check_managed_docker_network(config, container_executor.container)
+            callback_host = None
+            if host_tools_exist and config.network_disabled and managed is not None:
+                # Offline kernels cannot resolve hostnames. Use the verified Runtime endpoint only.
+                network, runtime = managed
+                if runtime is not None:
+                    callback_host = str(ipaddress.IPv4Address(_docker_endpoint_ip(network, runtime.id)))
             try:
                 self._check_system_startup_cancelled(cancellation_scope)
                 # Revalidate immediately before creating the kernel. This closes
@@ -3437,7 +3445,7 @@ class SandboxPoolManager:
             if host_tools_exist:
                 lease = _install_host_tool_bridge(
                     lease, logger_, request_timeout_seconds=config.host_tool_timeout_seconds,
-                    cancellation_scope=cancellation_scope,
+                    cancellation_scope=cancellation_scope, docker_callback_host=callback_host,
                 )
             if environment is not None and environment.task_workspace is not None:
                 if environment.docker_references is not None:
