@@ -12,7 +12,7 @@ export interface Invitation {
   group_ids?: number[];
   capacity: number;
   used_times: number; // Backend includes this in list response
-  expiry_date?: string;
+  expiry_date?: string | null;
   status: string;
   tenant_id?: string;
   created_by?: string;
@@ -51,7 +51,7 @@ export interface CreateInvitationRequest {
 
 export interface UpdateInvitationRequest {
   capacity?: number;
-  expiry_date?: string;
+  expiry_date?: string | null;
   group_ids?: number[];
 }
 

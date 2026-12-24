@@ -1,0 +1,14 @@
+schema_version: '1.0'
+case_id: INVITATION-EXPIRY-D4-001
+implementations:
+- framework: playwright
+  file: test.spec.ts
+  selector: INVITATION-EXPIRY-D4-001
+acceptance_bindings:
+  AC-01: [INVITATION-EXPIRY-D4-001]
+preparation:
+  families: []
+  anchors: true
+  special_assets: false
+  d4_groups: []
+notes: The journey owns its invitation and verifies removal through the detail API in its cleanup.

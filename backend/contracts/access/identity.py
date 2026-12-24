@@ -456,7 +456,9 @@ class InvitationUpdateRequest(BaseModel):
     """Request model for updating invitation code"""
 
     capacity: Optional[int] = Field(None, ge=1, description="New capacity")
-    expiry_date: Optional[str] = Field(None, description="New expiry date")
+    expiry_date: Optional[str] = Field(
+        None, description="New expiry date. Send null to clear it or omit to keep it."
+    )
     group_ids: Optional[List[int]] = Field(None, description="New group IDs")
 
     @model_validator(mode="before")

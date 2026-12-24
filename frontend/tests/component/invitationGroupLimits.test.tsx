@@ -21,7 +21,7 @@ const fixtures = vi.hoisted(() => ({
     status: "IN_USE",
     tenant_id: "tenant",
     group_ids: [3, 5],
-    expiry_date: null,
+    expiry_date: null as string | null,
   },
   tree: { flat: [], isSuccess: false, isLoading: false, isError: false } as {
     flat: { group_id: number; group_name: string }[];
@@ -30,6 +30,7 @@ const fixtures = vi.hoisted(() => ({
     isError: boolean;
   },
   updateInvitation: vi.fn(),
+  refetch: vi.fn(),
 }));
 
 vi.mock("react-i18next", () => ({
@@ -39,7 +40,7 @@ vi.mock("@/hooks/invitation/useInvitationList", () => ({
   useInvitationList: () => ({
     data: { items: [fixtures.invitation], total: 1 },
     isLoading: false,
-    refetch: vi.fn(),
+    refetch: fixtures.refetch,
   }),
 }));
 vi.mock("@/hooks/group/useGroupTree", () => ({
@@ -80,11 +81,13 @@ function useTree(state: typeof fixtures.tree) {
   fixtures.tree = state;
 }
 
-/** Open the editor of the invitation and confirm it without changing anything. */
-async function saveUnchangedInvitation() {
+async function openInvitationEditor() {
   render(<InvitationList tenantId="tenant" />);
   fireEvent.click(screen.getByRole("button", { name: "common.edit" }));
-  const dialog = await screen.findByRole("dialog");
+  return screen.findByRole("dialog");
+}
+
+async function submitInvitation(dialog: HTMLElement) {
   fireEvent.click(
     within(dialog).getByRole("button", { name: "common.confirm" })
   );
@@ -94,8 +97,14 @@ async function saveUnchangedInvitation() {
   return { dialog, request: fixtures.updateInvitation.mock.calls[0][1] };
 }
 
+/** Confirm the invitation without changing any fields. */
+async function saveUnchangedInvitation() {
+  return submitInvitation(await openInvitationEditor());
+}
+
 beforeEach(() => {
   vi.clearAllMocks();
+  fixtures.invitation.expiry_date = null;
 });
 
 it("keeps the group limits of an invitation when the group tree is still loading", async () => {
@@ -142,4 +151,71 @@ it("clears the group limits when the loaded tree confirms that none of them exis
 
   // A successfully loaded empty tree means the tenant really has no groups.
   expect(request.group_ids).toEqual([]);
+});
+
+it.each([
+  ["clears an existing date", "2099-01-02", null, null],
+  ["sets a new date", "2099-01-02", "2099-02-03", "2099-02-03"],
+  [
+    "preserves an existing date when editing another field",
+    "2099-01-02",
+    undefined,
+    undefined,
+  ],
+  [
+    "preserves a permanent invitation when editing another field",
+    null,
+    undefined,
+    undefined,
+  ],
+])("%s", async (_scenario, originalDate, newDate, expectedDate) => {
+  fixtures.invitation.expiry_date = originalDate;
+  const dialog = await openInvitationEditor();
+  const date = within(dialog).getByPlaceholderText(
+    "tenantResources.invitation.expiryDatePlaceholder"
+  );
+  expect(date).toHaveValue(originalDate ?? "");
+
+  if (newDate === null) {
+    fireEvent.click(within(dialog).getByRole("button", { name: "Clear" }));
+    expect(date).toHaveValue("");
+  } else if (newDate !== undefined) {
+    fireEvent.focus(date);
+    fireEvent.change(date, { target: { value: newDate } });
+    fireEvent.keyDown(date, { key: "Enter", code: "Enter" });
+    expect(date).toHaveValue(newDate);
+  } else {
+    const capacity = within(dialog).getByPlaceholderText(
+      "tenantResources.invitation.capacity"
+    );
+    fireEvent.change(capacity, { target: { value: "6" } });
+  }
+
+  const { request } = await submitInvitation(dialog);
+
+  if (expectedDate === undefined) {
+    expect(request).not.toHaveProperty("expiry_date");
+    expect(Number(request.capacity)).toBe(6);
+  } else {
+    expect(request.expiry_date).toBe(expectedDate);
+  }
+});
+
+it("keeps the cleared date in the editor when saving fails", async () => {
+  fixtures.invitation.expiry_date = "2099-01-02";
+  fixtures.updateInvitation.mockRejectedValueOnce(new Error("Save failed"));
+  const dialog = await openInvitationEditor();
+  fireEvent.click(within(dialog).getByRole("button", { name: "Clear" }));
+  await submitInvitation(dialog);
+
+  expect(
+    await screen.findByText("tenantResources.invitation.updateFailed")
+  ).toBeVisible();
+  expect(dialog).toBeVisible();
+  expect(
+    within(dialog).getByPlaceholderText(
+      "tenantResources.invitation.expiryDatePlaceholder"
+    )
+  ).toHaveValue("");
+  expect(fixtures.refetch).not.toHaveBeenCalled();
 });
