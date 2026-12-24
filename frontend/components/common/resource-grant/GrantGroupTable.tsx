@@ -295,7 +295,9 @@ export default function GrantGroupTable({
           : undefined,
       }}
       scroll={
-        summary || compact ? undefined : { x: 580, y: "min(340px, 42vh)" }
+        summary || (compact && !everyone)
+          ? undefined
+          : { x: compact ? undefined : 580, y: "min(340px, 42vh)" }
       }
       pagination={
         !paginated
@@ -413,7 +415,7 @@ export default function GrantGroupTable({
         },
         {
           title: t("resourceGrant.permission"),
-          width: canSetAction ? 142 : 110,
+          width: canSetAction || (compact && everyone) ? 142 : 110,
           render: (_, group) => {
             if (everyone) return actionLabel(fixedAction);
             const item = selected.get(group.group_id);

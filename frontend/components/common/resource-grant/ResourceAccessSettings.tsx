@@ -242,7 +242,7 @@ export default function ResourceAccessSettings({
           }
           disabled={disabled || saving}
           readOnly={disabled}
-          compact={resourceType === "kb" && !!resourceId && selected === "groups"}
+          compact={resourceType === "kb" && !!resourceId}
           allowedGroupIds={allowedGroupIds}
           onChange={changeGroups}
         />

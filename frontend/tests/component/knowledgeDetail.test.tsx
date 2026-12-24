@@ -721,6 +721,11 @@ describe("knowledge base detail", () => {
     renderDetail("CREATOR", undefined, undefined, documents, savedGrant);
     fireEvent.click(screen.getByRole("radio", { name: "resourceGrant.tenantPublic" }));
     await screen.findByText("resourceGrant.tenantView");
+    expect(
+      screen.getByRole("columnheader", { name: "resourceGrant.permission" })
+    ).toBeVisible();
+    expect(screen.queryByText("mcpTools.addModal.groupMemberCount")).toBeNull();
+    expect(screen.queryByText("common.description")).toBeNull();
     for (const name of ["Default Group", "Engineering"]) {
       const checkbox = await screen.findByRole("checkbox", { name });
       expect(checkbox).toBeChecked();
