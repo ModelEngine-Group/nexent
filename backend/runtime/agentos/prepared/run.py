@@ -6,7 +6,7 @@ import json
 import logging
 from concurrent.futures import Future
 from contextlib import aclosing
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from functools import partial
 from typing import Callable
 
@@ -35,6 +35,7 @@ from nexent.core.agents.context.native_history import decode_history_event
 from nexent.monitor import AgentRunMetadata, agent_monitoring_context
 from nexent.core.agents.orchestration.entry import DeferredAgentRun, agent_run
 from nexent.monitor.run_timing import RunTiming
+from permission.authorization.workbench_plan import ResolvedSkillMount
 from runtime.agentos.lifecycle.capacity import THREAD_CAPACITY_ERRORS, runtime_capacity_code, runtime_capacity_response
 from runtime.agentos.prepared.automation import request_automation_proposal
 from runtime.agentos.prepared.evaluation import (
@@ -62,6 +63,7 @@ class _AdmissionSlot:
     ownership: OwnedSandboxRun | None = None
     lease_lost: asyncio.Event | None = None
     cleanup: Callable[[], bool | None] | None = None
+    workbench_skills: tuple[ResolvedSkillMount, ...] = field(default=(), repr=False)
 
     async def start_worker(self, run_id):
         self.deferred = DeferredAgentRun()
@@ -270,7 +272,16 @@ async def _run_snapshot(payload, actor, identity, journal, slot=None):
     timing.start()
     info = None
     try:
-        info = await load_prepared_run(payload, actor, prepare_run_snapshot, **options)
+        try:
+            info = await load_prepared_run(
+                payload, actor,
+                partial(prepare_run_snapshot, workbench_skills=slot.workbench_skills)
+                if slot is not None and slot.workbench_skills else prepare_run_snapshot,
+                **options,
+            )
+        finally:
+            if slot is not None:
+                slot.workbench_skills = ()
         return await _run_loaded_snapshot(info, payload, actor, identity, journal, slot, metadata)
     except Exception as exc:
         # Once submitted, the SDK worker owns its root, including its own setup failures.
@@ -502,12 +513,15 @@ async def _start_journal(identity, *, agent_scope=None):
     return journal
 
 
-async def _admit(payload, actor):
+async def _admit(payload, actor, *, workbench_skills=()):
     identity = RunIdentity(actor.tenant_id, actor.user_id, payload.conversation_id, payload.run_id)
     key = payload.resource.agent_id
     if payload.workbench_config_version is not None:
         key = f"{actor.tenant_id}:workbench_main"
-    slot = _AdmissionSlot(agent_run_manager.reserve_agent_capacity(key, RUNTIME_AGENT_ID_MAX_CONCURRENT_RUNS))
+    slot = _AdmissionSlot(
+        agent_run_manager.reserve_agent_capacity(key, RUNTIME_AGENT_ID_MAX_CONCURRENT_RUNS),
+        workbench_skills=workbench_skills,
+    )
     try:
         options = {}
         if NEXENT_RECOVERY_MODE == "fixed_replicas":
@@ -537,12 +551,14 @@ async def _admit(payload, actor):
     return AgentRunReference(conversation_id=identity.conversation_id, run_id=identity.run_id)
 
 
-async def start_prepared_run(payload: PreparedAgentRun, actor: ServicePrincipal) -> AgentRunReference:
+async def start_prepared_run(
+    payload: PreparedAgentRun, actor: ServicePrincipal, *, workbench_skills: tuple[ResolvedSkillMount, ...] = (),
+) -> AgentRunReference:
     if not runtime_state_service.enabled:
         raise HTTPException(status_code=503, detail={"code": "AGENTOS_EVENT_STORE_UNAVAILABLE"})
 
     # Settle an admitted run even if the caller drops the acknowledgement.
-    admission = asyncio.create_task(_admit(payload, actor))
+    admission = asyncio.create_task(_admit(payload, actor, workbench_skills=workbench_skills))
     try:
         return await asyncio.shield(admission)
     except asyncio.CancelledError:

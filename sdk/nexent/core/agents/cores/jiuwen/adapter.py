@@ -14,6 +14,7 @@ from copy import deepcopy
 from dataclasses import replace
 from functools import partial
 from importlib import import_module
+from pathlib import Path
 from threading import Lock
 from types import SimpleNamespace
 
@@ -1057,6 +1058,7 @@ class JiuwenAdapter(AgentCoreAdapter):
 
         directories, names, authorized_by_root, skill_name_to_id = set(), set(), {}, {}
         skill_tools = {}
+        catalog = {}
         guidance_keys = {"ReadSkillMdTool": "skill_read", "ReadSkillConfigTool": "skill_config",
                          "RunSkillScriptTool": "skill_script"}
         for config in self.tool_configs:
@@ -1074,6 +1076,11 @@ class JiuwenAdapter(AgentCoreAdapter):
                 directories.add(parameters["local_skills_dir"])
                 names.update(authorized)
                 authorized_by_root.setdefault(parameters["local_skills_dir"], set()).update(authorized)
+                metadata = getattr(config, "metadata", None) or {}
+                for skill_name, description in metadata.get("skill_descriptions", {}).items():
+                    if skill_name in authorized:
+                        directory = Path(parameters["local_skills_dir"]) / metadata["tenant_id"] / skill_name
+                        catalog[skill_name] = (directory, description)
             for name, skill_id in (parameters.get("skill_name_to_id") or {}).items():
                 if name in names and skill_id is not None:
                     skill_name_to_id[name] = skill_id
@@ -1083,7 +1090,8 @@ class JiuwenAdapter(AgentCoreAdapter):
             # Skill tools lazily import sibling modules, which may contend on first use.
             import_module("nexent.skills")
         return [NexentSkillRail(sorted(directories), sorted(names), authorized_by_root=authorized_by_root,
-                                skill_name_to_id=skill_name_to_id, skill_tools=skill_tools)]
+                                skill_name_to_id=skill_name_to_id, skill_tools=skill_tools,
+                                catalog=catalog if catalog.keys() == names else None)]
 
     def _bind_skill_sandbox(self):
         def check_cancelled():

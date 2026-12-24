@@ -105,18 +105,27 @@ class TestFindCjkFontPath:
 
         assert font_utils._find_cjk_font_path() is None
 
-    def test_uses_explicit_linux_path_when_fontconfig_has_no_result(self, monkeypatch):
-        monkeypatch.setattr(font_utils, "_find_cjk_font_with_fontconfig", lambda: None)
+    def test_uses_explicit_linux_path_when_fontconfig_is_unavailable(self, mocker, monkeypatch):
         expected = "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc"
+        which = mocker.patch.object(font_utils.shutil, "which", return_value=None)
+        run = mocker.patch.object(font_utils.subprocess, "run")
         monkeypatch.setattr(font_utils.os.path, "exists", lambda path: path == expected)
         monkeypatch.setattr(font_utils.os.path, "getsize", lambda _path: 2001)
 
         assert font_utils._find_cjk_font_path() == expected
+        which.assert_called_once_with("fc-match")
+        run.assert_not_called()
 
-    @patch("os.path.getsize", return_value=100)
-    @patch("os.path.exists", return_value=True)
-    def test_skips_too_small_file(self, _exists, _getsize):
+    def test_skips_too_small_file(self, mocker):
+        mocker.patch.object(font_utils.shutil, "which", return_value="/usr/bin/fc-match")
+        mocker.patch.object(
+            font_utils.subprocess, "run",
+            return_value=SimpleNamespace(stdout="Noto Sans CJK SC\tzh-cn\t/fonts/too-small.ttc\n"),
+        )
+        mocker.patch.object(font_utils.os.path, "exists", return_value=True)
+        size = mocker.patch.object(font_utils.os.path, "getsize", return_value=100)
         assert font_utils._find_cjk_font_path() is None
+        size.assert_any_call("/fonts/too-small.ttc")
 
 
 class TestGetCjkFontPath:

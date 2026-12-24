@@ -3,6 +3,7 @@
 
 from functools import cache
 
+from pydantic import PrivateAttr
 from pydantic_core import PydanticSerializationError
 
 from agentos.protocol import (
@@ -42,8 +43,15 @@ from infrastructure.rdb.skill_execution_records import read_bound_skills
 from infrastructure.rdb.workbench_skill_records import read_workbench_derived_tools
 from tools.local.aidp import SCOPED_SHARED_AIDP_CATALOG_ID
 from tools.skill.execution import capture_skill_files, model_readable_skill_files, skill_execution_revision, validate_skill_context
+from tools.skill.versions import LocalSkillFiles, capture_cached_skill_files
 from permission.identity.tool_caller import resolve_tool_user_context
 from nexent.core.agents.prompt.composer import EXECUTOR_CONTEXT_IDS
+
+
+class LocalPreparedAgentRun(PreparedAgentRun):
+    """Runtime-owned file captures stay out of the portable AgentOS request."""
+
+    _skill_files: dict[str, LocalSkillFiles] = PrivateAttr(default_factory=dict)
 
 
 def _file_tool_binding(tool):
@@ -120,7 +128,7 @@ def _workbench_skill_row(skill):
             **({"shared_tool": dict(skill.shared_tool)} if skill.shared_tool else {})}
 
 
-def _export_skill_bindings(agent, tenant_id, context_items, workbench_skills=()):
+def _export_skill_bindings(agent, tenant_id, context_items, workbench_skills=(), local_skill_files=None):
     tools = [tool for tool in agent.tools if tool.name in set(EvaluationSkillTool)]
     if not tools and not workbench_skills:
         validate_skill_context(context_items, [])
@@ -165,28 +173,23 @@ def _export_skill_bindings(agent, tenant_id, context_items, workbench_skills=())
                 or tool.metadata != metadata or actual != expected):
             raise ValueError("Unsupported evaluation skill tool configuration")
 
-    if workbench_skills:
-        return [
-            WorkbenchSkillBinding(
-                skill_id=row["skill_id"], revision=skill_execution_revision(
-                    tenant_id, agent.agent_id, agent.version_no, row,
-                    model_readable_skill_files(dict(skill.files), shared=bool(row.get("shared_tool"))),
-                ),
-            )
-            for row, skill in zip(rows, workbench_skills)
-        ]
-    return [
-        SkillExecutionBinding(
-            instance_id=row["instance_id"],
-            revision=skill_execution_revision(
-                tenant_id, agent.agent_id, agent.version_no, row,
-                model_readable_skill_files(
-                    capture_skill_files(tenant_id, row["name"]), shared=bool(row.get("uses_shared_tool_config")),
-                ),
-            ),
-        )
-        for row in rows
-    ]
+    captures = {skill.skill_id: skill for skill in workbench_skills}
+    capture_files = capture_cached_skill_files if local_skill_files is not None else capture_skill_files
+    refs = []
+    for row in rows:
+        if workbench_skills:
+            skill = captures[row["skill_id"]]
+            owner = skill.owner_tenant_id
+            files = model_readable_skill_files(dict(skill.files), shared=bool(row.get("shared_tool")))
+        else:
+            owner = tenant_id
+            files = model_readable_skill_files(capture_files(owner, row["name"]), shared=bool(row.get("uses_shared_tool_config")))
+        revision = skill_execution_revision(tenant_id, agent.agent_id, agent.version_no, row, files)
+        if local_skill_files is not None:
+            local_skill_files[revision] = LocalSkillFiles(owner, row["description"], tuple(files.items()))
+        refs.append(WorkbenchSkillBinding(skill_id=row["skill_id"], revision=revision) if workbench_skills else
+                    SkillExecutionBinding(instance_id=row["instance_id"], revision=revision))
+    return refs
 
 
 def _export_memory_search(agent, allow_memory):
@@ -208,7 +211,7 @@ def _export_memory_search(agent, allow_memory):
 def _export_resource(
     agent, aliases, tenant_id, language, read_servers, tool_servers, *, allow_public_tools=False, allow_memory=False,
     allow_debug_planning=False, workbench_skills=(), workbench_knowledge_tools=None, allow_sandbox_policy=False,
-    user_id=None, northbound_run=False, allow_workbench_default_aidp=False,
+    user_id=None, northbound_run=False, allow_workbench_default_aidp=False, local_skill_files=None,
 ):
     allow_workbench_default_aidp = allow_workbench_default_aidp and agent.origin == "SYSTEM"
     if agent.sandbox_policy and not allow_sandbox_policy:
@@ -237,7 +240,7 @@ def _export_resource(
         portable_items = [item for item in context_items if item["id"] not in EXECUTOR_CONTEXT_IDS]
         if len(portable_items) != len(context_items):
             profile.update(context_items=portable_items, render_executor_context=True)
-    refs = _export_skill_bindings(agent, tenant_id, profile.get("context_items"), workbench_skills)
+    refs = _export_skill_bindings(agent, tenant_id, profile.get("context_items"), workbench_skills, local_skill_files)
     skill_refs = [] if workbench_skills else refs
     local_scope = (agent.agent_id, agent.version_no, tenant_id)
     try:
@@ -363,6 +366,7 @@ def _export_resource(
             _export_resource(
                 child, aliases, tenant_id, language, read_servers, tool_servers, allow_memory=allow_memory, user_id=user_id,
                 allow_sandbox_policy=allow_sandbox_policy, northbound_run=northbound_run,
+                local_skill_files=local_skill_files,
             )
             for child in agent.worker_agents
         ],
@@ -382,12 +386,13 @@ def compile_snapshot(
     root_generation=None, turn_generation=None, source_model_alias=None, workbench_skills=(),
     allow_debug_planning=False, workbench_knowledge_tools=None, catalog_model_versions=None,
     workbench_debug=False,
-    model_parameter_preferences=None, northbound_run=False, load_default_llm=_load_default_llm,
+    model_parameter_preferences=None, northbound_run=False, local_skill_versions=False, load_default_llm=_load_default_llm,
     resolve_tool_identity=resolve_tool_user_context,
 ) -> PreparedAgentRun | PreparedEvaluationRun:
     stage = "resource"
     try:
         aliases = {}
+        local_skill_files = {} if local_skill_versions and prepared_conversation is not None else None
         resource = _export_resource(
             agent, aliases, tenant_id, language, cache(read_mcp_execution_servers), {},
             allow_public_tools=prepared_conversation is not None,
@@ -396,6 +401,7 @@ def compile_snapshot(
             workbench_skills=workbench_skills,
             workbench_knowledge_tools=workbench_knowledge_tools,
             allow_sandbox_policy=True, user_id=user_id, northbound_run=northbound_run,
+            local_skill_files=local_skill_files,
             allow_workbench_default_aidp=(
                 workbench_debug or (
                     prepared_conversation is not None and prepared_conversation.workbench_config_version is not None
@@ -430,6 +436,10 @@ def compile_snapshot(
             conversation = prepared_conversation.model_dump()
             if not getattr(agent, "automatic_memory_enabled", True):
                 conversation["memory_enabled"] = None
+            if local_skill_files:
+                run = LocalPreparedAgentRun(**fields, **conversation)
+                run._skill_files = local_skill_files
+                return run
             return PreparedAgentRun(**fields, **conversation)
         return PreparedEvaluationRun(**fields, conversation_id=conversation_id if conversation_id is not None else 0)
     except (LookupError, OSError, TypeError, ValueError, PydanticSerializationError) as exc:

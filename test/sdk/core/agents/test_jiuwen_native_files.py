@@ -110,6 +110,30 @@ def test_skill_rail_uses_registered_tool_names(language, tmp_path):
     assert rail._build_skills_section([]) is None
 
 
+@pytest.mark.asyncio
+async def test_native_skill_prompt_uses_authorized_catalog_without_discovery(tmp_path, monkeypatch):
+    adapter = JiuwenAdapter(SimpleNamespace(agent_config=SimpleNamespace(name="files", response_mode="chat")))
+    adapter.tool_configs = [SimpleNamespace(
+        class_name="ReadSkillMdTool", name="read_skill_md",
+        params={"local_skills_dir": str(tmp_path / "not-staged"), "authorized_skill_names": ["notes"]},
+        metadata={"tenant_id": "tenant", "skill_descriptions": {"notes": "Read notes", "hidden": "Forbidden"}},
+    )]
+    adapter.visible_tool_names = {"read_skill_md"}
+    (rail,) = adapter._skill_rails()
+    rail.system_prompt_builder = SimpleNamespace(language="en")
+
+    def forbid_discovery(*_):
+        pytest.fail("The Skill prompt must not discover unstaged files")
+
+    monkeypatch.setattr(rail, "_discover_skill_dirs", forbid_discovery)
+    await rail.refresh_skill_prompt(None)
+    await rail._refresh_skill_prompt_if_changed(None)
+    prompt = rail._build_skills_section().content["en"]
+    assert "Read notes" in prompt
+    assert "Forbidden" not in prompt
+    assert not (tmp_path / "not-staged").exists()
+
+
 @pytest.mark.parametrize("duty", ["Follow the document workflow", "## Duty\nFollow the document workflow",
                                   "Keep the original document intact"])
 def test_context_preserves_business_duty_without_repeating_instructions(duty):
