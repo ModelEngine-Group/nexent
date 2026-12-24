@@ -3,10 +3,11 @@
 "use client";
 
 import React, { useLayoutEffect, useRef } from "react";
+import { GRAPH_PALETTE, GRAPH_UNKNOWN_COLOR } from "./utils/graphColors";
 import type { EdgeRoute } from "./utils/graphScene";
 
 export const edgeColor = (selected: boolean, near: boolean) =>
-  selected ? "#0067D1" : near ? "#475569" : "#94A3B8";
+  selected ? "#0067D1" : near ? GRAPH_PALETTE[0] : GRAPH_UNKNOWN_COLOR;
 
 // A single backing surface for dense diagrams. SVG hit paths, nodes and
 // labels above it retain the same keyboard, hover and selection behaviour.
@@ -48,7 +49,7 @@ export default function GraphEdgeLayer({
       const near = active?.has(edge.id) ?? false;
       ctx.globalAlpha = active && !near ? 0.16 : 1;
       ctx.strokeStyle = ctx.fillStyle = edgeColor(highlight, near);
-      ctx.lineWidth = highlight ? 2.6 : 1.3;
+      ctx.lineWidth = highlight ? 2.6 : near ? 2 : 1.3;
       ctx.beginPath();
       ctx.moveTo(start.x, start.y);
       for (const { control, end } of segments) {

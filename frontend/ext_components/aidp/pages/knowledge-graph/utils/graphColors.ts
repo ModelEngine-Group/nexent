@@ -32,7 +32,7 @@ export interface GraphLegendItem {
 export function graphNodeColor(type: string): string {
   switch (type) {
     case "entity":
-      return "#6BB6F2";
+      return GRAPH_PALETTE[5];
     case "event":
       return "#F5C542";
     case "text":

@@ -24,7 +24,7 @@ import type {
   AidpGraphNode,
 } from "@/ext_components/aidp/shared/types/graph";
 
-import GraphEdgeLayer from "./GraphEdgeLayer";
+import GraphEdgeLayer, { edgeColor } from "./GraphEdgeLayer";
 import GraphMarks from "./GraphMarks";
 import { useGraphRoutes } from "./hooks/useGraphRoutes";
 import type { GraphLayout } from "./utils/graphLayout";
@@ -34,8 +34,8 @@ const MAX_SCALE = 4;
 const FIT_PADDING = 32;
 const TOOLBAR_WIDTH = 48;
 
-const EDGE_COLOR = "#94A3B8";
-const EDGE_SELECTED_COLOR = "#0067D1";
+const EDGE_COLOR = edgeColor(false, false);
+const EDGE_SELECTED_COLOR = edgeColor(true, false);
 
 export interface AidpGraphSelection {
   reveal?: boolean;
@@ -64,6 +64,9 @@ interface AidpGraphCanvasProps {
   mainNodeIds: string[];
   matchIds: Set<string>;
   groups: Map<string, string[]>;
+  showRelations: boolean;
+  highlightedIds?: Set<string>;
+  hiddenNeighbors?: Map<string, number>;
   isFullscreen: boolean;
   onToggleFullscreen: () => void;
   /** Viewport space covered by floating panels/toolbars, in CSS pixels. */
@@ -106,6 +109,9 @@ const AidpGraphCanvas: React.FC<AidpGraphCanvasProps> = ({
   mainNodeIds,
   matchIds,
   groups,
+  showRelations,
+  highlightedIds,
+  hiddenNeighbors,
   isFullscreen,
   onToggleFullscreen,
   insets,
@@ -133,10 +139,19 @@ const AidpGraphCanvas: React.FC<AidpGraphCanvasProps> = ({
     x: number;
     y: number;
   } | null>(null);
+  const [hoverId, setHoverId] = useState<string | null>(null);
   const tipRef = useRef<HTMLDivElement>(null);
-  const hideTip = useCallback(() => {
-    if (tipRef.current) tipRef.current.hidden = true;
+  const hoverTimer = useRef<number | undefined>(undefined);
+  const hoverMark = useRef<SVGGElement | null>(null);
+  const clearTip = useCallback(() => {
+    window.clearTimeout(hoverTimer.current);
+    hoverMark.current = null;
+    if (tipRef.current && !tipRef.current.hidden) tipRef.current.hidden = true;
   }, []);
+  const hideTip = useCallback(() => {
+    clearTip();
+    setHoverId(null);
+  }, [clearTip]);
   const fittedRef = useRef(false);
   const dragFrame = useRef<number | null>(null);
   useEffect(
@@ -325,6 +340,7 @@ const AidpGraphCanvas: React.FC<AidpGraphCanvasProps> = ({
         insets.left + (viewport.width - insets.left - rightInset) / 2;
       const viewCenterY =
         insets.top + (viewport.height - insets.top - insets.bottom) / 2;
+      if (automatic) scale = Math.min(scale, 1.85);
       setView({
         scale,
         tx: viewCenterX - centerX * scale,
@@ -509,19 +525,30 @@ const AidpGraphCanvas: React.FC<AidpGraphCanvasProps> = ({
     [edges]
   );
   const { focused, active } = useMemo(() => {
+    if (highlightedIds && !hoverId) {
+      return {
+        focused: highlightedIds,
+        active: new Set(
+          edges
+            .filter(
+              (e) =>
+                highlightedIds.has(e.source) || highlightedIds.has(e.target)
+            )
+            .map((e) => e.id)
+        ),
+      };
+    }
+    const target = hoverId ? { kind: "node", id: hoverId } : selection;
     const focused = new Set<string>();
-    if (
-      !selection ||
-      !(selection.kind === "node" ? byNode : byEdge).has(selection.id)
-    )
+    if (!target || !(target.kind === "node" ? byNode : byEdge).has(target.id))
       return { focused, active: null };
     const active = new Set<string>();
-    if (selection.kind === "node") focused.add(selection.id);
+    if (target.kind === "node") focused.add(target.id);
     for (const edge of edges) {
       if (
-        selection.kind === "edge"
-          ? selection.id === edge.id
-          : selection.id === edge.source || selection.id === edge.target
+        target.kind === "edge"
+          ? target.id === edge.id
+          : target.id === edge.source || target.id === edge.target
       ) {
         active.add(edge.id);
         focused.add(edge.source);
@@ -529,40 +556,51 @@ const AidpGraphCanvas: React.FC<AidpGraphCanvasProps> = ({
       }
     }
     return { focused, active };
-  }, [edges, selection, byNode, byEdge]);
+  }, [edges, selection, hoverId, highlightedIds, byNode, byEdge]);
   const dense = routes.length >= 500 || nodes.length >= 400;
   const targetMark = (event: React.MouseEvent<SVGSVGElement>) =>
     (event.target as Element).closest<SVGGElement>("[data-graph-name]");
   const showTip = (event: React.PointerEvent<SVGSVGElement>) => {
-    const tip = tipRef.current;
     const mark = targetMark(event);
-    if (!tip || !mark || dragRef.current || contextMenu) {
-      hideTip();
-      return;
-    }
-    tip.textContent = mark.dataset.graphName || "";
-    tip.hidden = false;
-    const rect = event.currentTarget.getBoundingClientRect();
-    const x = event.clientX - rect.left,
-      y = event.clientY - rect.top;
-    tip.style.left =
-      Math.max(4, Math.min(x + 12, rect.width - tip.offsetWidth - 4)) + "px";
-    tip.style.top =
-      Math.max(
-        4,
-        y + tip.offsetHeight + 20 > rect.height
-          ? y - tip.offsetHeight - 12
-          : y + 14
-      ) + "px";
+    if (event.pointerType === "touch" || dragRef.current || contextMenu) return;
+    if (mark === hoverMark.current) return;
+    clearTip();
+    hoverMark.current = mark;
+    const { clientX, clientY, currentTarget } = event;
+    // Crossing a label or the narrow gap between a node and its name
+    // should not flash the whole graph. Wait for a deliberate hover.
+    hoverTimer.current = window.setTimeout(
+      () => {
+        setHoverId(mark?.dataset.node ?? null);
+        const tip = tipRef.current;
+        if (!tip || !mark || !mark.isConnected) return;
+        tip.textContent = mark.dataset.graphName || "";
+        tip.hidden = false;
+        const rect = currentTarget.getBoundingClientRect();
+        const x = clientX - rect.left,
+          y = clientY - rect.top;
+        tip.style.left =
+          Math.max(4, Math.min(x + 12, rect.width - tip.offsetWidth - 4)) +
+          "px";
+        tip.style.top =
+          Math.max(
+            4,
+            y + tip.offsetHeight + 20 > rect.height
+              ? y - tip.offsetHeight - 12
+              : y + 14
+          ) + "px";
+      },
+      mark ? 150 : 75
+    );
   };
   useEffect(() => {
-    hideTip();
+    return hideTip;
   }, [nodes, edges, hideTip, view]);
 
   return (
     <div
       ref={containerRef}
-      className="relative h-full w-full touch-none overflow-hidden bg-[#F8FAFD] outline-none"
+      className="relative h-full w-full touch-none overflow-hidden bg-white outline-none"
       tabIndex={0}
       role="application"
       aria-label={labels.canvasLabel}
@@ -587,18 +625,19 @@ const AidpGraphCanvas: React.FC<AidpGraphCanvasProps> = ({
           markUserInteraction();
           setContextMenu(null);
           const node = byNode.get(mark.dataset.node || "");
-          const edge = byEdge.get(mark.dataset.edge || "");
+          const edge = byEdge.get(
+            mark.dataset.edge || mark.dataset.edgeLabel || ""
+          );
           if (node) onSelectNode(node);
           if (edge) onSelectEdge(edge);
         }}
         onDoubleClick={(event) => {
-          if (groups.size) return;
           const node = byNode.get(targetMark(event)?.dataset.node || "");
-          if (node) onExpandNextLevel(node);
+          if (node && !groups.has(node.id)) onExpandNextLevel(node);
         }}
         onContextMenu={(event) => {
           const node = byNode.get(targetMark(event)?.dataset.node || "");
-          if (!node || groups.size) return;
+          if (!node || groups.has(node.id)) return;
           event.preventDefault();
           markUserInteraction();
           containerRef.current?.focus();
@@ -659,7 +698,7 @@ const AidpGraphCanvas: React.FC<AidpGraphCanvasProps> = ({
           y={0}
           width={viewport.width}
           height={viewport.height}
-          fill={dense ? "transparent" : "#F8FAFD"}
+          fill="transparent"
           onPointerDown={handleBackgroundPointerDown}
           onPointerMove={handleBackgroundPointerMove}
           onPointerUp={handleBackgroundPointerUp}
@@ -690,6 +729,9 @@ const AidpGraphCanvas: React.FC<AidpGraphCanvasProps> = ({
             active={active}
             nodeColors={nodeColors}
             dense={dense}
+            showRelations={showRelations}
+            hiddenNeighbors={hiddenNeighbors}
+            dimOthers={!!hoverId || !!highlightedIds}
           />
         </g>
       </svg>

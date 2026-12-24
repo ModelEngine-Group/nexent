@@ -5,12 +5,13 @@ import type {
   AidpGraphEdge,
 } from "@/ext_components/aidp/shared/types/graph";
 import type { GraphLayout } from "./graphLayout";
+import { radialSlots } from "./graphPacking";
 import { GraphGrid } from "./graphGrid";
 import { nodeDegrees } from "./graphLevels";
 
 export type GraphView =
   | { kind: "all" }
-  | { kind: "groups" }
+  | { kind: "groups"; expanded?: Set<string> }
   | { kind: "near"; id: string }
   | { kind: "members"; ids: Set<string> };
 
@@ -22,7 +23,8 @@ export function projectGraph(
   relationCount: (count: number) => string
 ) {
   const groups = new Map<string, string[]>();
-  const original = { nodes, edges, layout, groups };
+  const expandedByNode = new Map<string, string>();
+  const original = { nodes, edges, layout, groups, expandedByNode };
   if (mode.kind === "all") return original;
   if (mode.kind !== "groups") {
     const ids = mode.kind === "members" ? mode.ids : new Set([mode.id]);
@@ -34,9 +36,31 @@ export function projectGraph(
     }
     const visible = nodes.filter((n) => ids.has(n.id));
     if (!visible.length) return original;
+    const local = { ...layout, primaryIds: undefined };
+    if (mode.kind === "near" && layout.positions[mode.id]) {
+      const center = layout.positions[mode.id];
+      const neighbors = visible.filter((n) => n.id !== mode.id);
+      const angle = (id: string) =>
+        Math.atan2(
+          layout.positions[id].y - center.y,
+          layout.positions[id].x - center.x
+        );
+      // Keep the existing circular order while centering a one-hop view.
+      neighbors.sort((a, b) => angle(a.id) - angle(b.id));
+      const slots = radialSlots(neighbors.length);
+      local.positions = { [mode.id]: center };
+      neighbors.forEach(({ id }, i) => {
+        const { angle, distance } = slots[i];
+        const spread = distance + 40;
+        local.positions[id] = {
+          x: center.x + 1.5 * spread * Math.cos(angle),
+          y: center.y + spread * Math.sin(angle),
+        };
+      });
+    }
     return {
       ...original,
-      layout: { ...layout, primaryIds: undefined },
+      layout: local,
       nodes: visible,
       edges: edges.filter((e) => ids.has(e.source) && ids.has(e.target)),
     };
@@ -56,11 +80,29 @@ export function projectGraph(
   const radius: GraphLayout["radius"] = {};
   const occupied = new GraphGrid();
   const representatives: AidpGraphNode[] = [];
+  const collapsed: AidpGraphNode[][] = [];
+  // Lay out expanded nodes first so a collapsed group never covers a member.
   for (const list of members.values()) {
     const root = list.reduce((a, b) =>
       (degree[a.id] || 0) >= (degree[b.id] || 0) ? a : b
     );
-    const id = root.id;
+    if (list.length > 1 && !mode.expanded?.has(root.id)) {
+      collapsed.push([root, ...list.filter((n) => n !== root)]);
+      continue;
+    }
+    for (const node of list) {
+      const { id } = node;
+      if (list.length > 1) expandedByNode.set(id, root.id);
+      owner.set(id, id);
+      representatives.push(node);
+      positions[id] = layout.positions[id];
+      radius[id] = layout.radius[id];
+      const { x, y } = positions[id];
+      occupied.add(x, y, radius[id] + 6, radius[id] + 6);
+    }
+  }
+  for (const list of collapsed) {
+    const id = list[0].id;
     groups.set(
       id,
       list.map((node) => node.id)
@@ -84,30 +126,39 @@ export function projectGraph(
     }
     occupied.add(x, y, size + 6, size + 6);
     positions[id] = { x, y };
-    representatives.push(root);
+    representatives.push(list[0]);
   }
+  const realEdges: AidpGraphEdge[] = [];
   const links = new Map<
     string,
-    { source: string; target: string; count: number }
+    { source: string; target: string; count: number; relation: string }
   >();
   for (const edge of edges) {
     const source = owner.get(edge.source),
       target = owner.get(edge.target);
-    if (!source || !target || source === target) continue;
+    if (!source || !target) continue;
+    if (!groups.has(source) && !groups.has(target)) {
+      realEdges.push(edge);
+      continue;
+    }
+    if (source === target) continue;
     const key = JSON.stringify([source, target]);
     const link = links.get(key);
     if (link) link.count++;
-    else links.set(key, { source, target, count: 1 });
+    else links.set(key, { source, target, count: 1, relation: edge.relation });
   }
   return {
     nodes: representatives,
-    edges: Array.from(links, ([id, { source, target, count }]) => ({
-      id,
-      source,
-      target,
-      relation: relationCount(count),
-      properties: {},
-    })),
+    edges: realEdges.concat(
+      Array.from(links, ([id, { source, target, count, relation }]) => ({
+        id,
+        source,
+        target,
+        relation: count === 1 ? relation : relationCount(count),
+        properties: {},
+      }))
+    ),
+    expandedByNode,
     groups,
     layout: { ...layout, positions, radius, primaryIds: undefined },
   };

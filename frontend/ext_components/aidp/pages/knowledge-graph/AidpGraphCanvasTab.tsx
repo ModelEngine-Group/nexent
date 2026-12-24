@@ -10,6 +10,9 @@ import React, {
   useState,
 } from "react";
 import { useTranslation } from "react-i18next";
+import { Focus, Group, Network, Tags, Minimize2 } from "lucide-react";
+import { GraphNodeSwatch } from "./GraphNodeIcon";
+import GraphGroupDetail from "./GraphGroupDetail";
 import GraphPanel from "./GraphPanel";
 import GraphStatistics from "./GraphStatistics";
 import AidpGraphEdgeDetail, { EdgeBadge } from "./AidpGraphEdgeDetail";
@@ -130,8 +133,10 @@ const AidpGraphCanvasTab: React.FC<AidpGraphCanvasTabProps> = ({
   const shellRef = useRef<HTMLDivElement | null>(null);
   const [compact, setCompact] = useState(false);
   const [stacked, setStacked] = useState(false);
-  const [statsRequested, setStatsOpen] = useState(true);
-  const [detailOpen, setDetailOpen] = useState(true);
+  const [statsRequested, setStatsOpen] = useState(false);
+  const [detailOpen, setDetailOpen] = useState(false);
+  const [showRelations, setShowRelations] = useState(true);
+  const [highlightType, setHighlightType] = useState<string | null>(null);
   const statsOpen = statsRequested && !(compact && detailOpen);
   useEffect(() => {
     const shell = shellRef.current;
@@ -244,9 +249,15 @@ const AidpGraphCanvasTab: React.FC<AidpGraphCanvasTabProps> = ({
         ? loaded
         : indexVisibleGraph(
             projected.nodes,
-            mode.kind === "groups" ? [] : projected.edges
+            mode.kind === "groups"
+              ? projected.edges.filter(
+                  (e) =>
+                    !projected.groups.has(e.source) &&
+                    !projected.groups.has(e.target)
+                )
+              : projected.edges
           ),
-    [loaded, mode.kind, projected.nodes, projected.edges]
+    [loaded, mode.kind, projected]
   );
   const matchIds = useMemo(
     () => new Set(searchResults?.map((node) => node.id)),
@@ -257,12 +268,63 @@ const AidpGraphCanvasTab: React.FC<AidpGraphCanvasTabProps> = ({
       setHistory([]);
       setSelection(null);
     }
+    if (next.kind === "groups" && !next.expanded) setDetailOpen(false);
     setMode(next);
     setFitSignal((value) => value + 1);
   }, []);
   const openGroup = (ids: string[]) =>
     changeView({ kind: "members", ids: new Set(ids) });
-  const focusId = selection?.kind === "node" ? selection.id : undefined;
+  const selectedGroup =
+    selection?.kind === "node" ? projected.groups.get(selection.id) : undefined;
+  const focusId =
+    selection?.kind === "node" && !selectedGroup ? selection.id : undefined;
+  const expandedGroup = focusId
+    ? projected.expandedByNode.get(focusId)
+    : undefined;
+  const toggleGroups = (roots: string[], member?: string) => {
+    if (mode.kind !== "groups") return;
+    const expanded = new Set(mode.expanded);
+    for (const id of roots) {
+      if (projected.groups.has(id)) expanded.add(id);
+      else expanded.delete(id);
+    }
+    changeView({ kind: "groups", expanded });
+    if (member) setSelection({ kind: "node", id: member });
+  };
+  const hiddenNeighbors = useMemo(() => {
+    if (mode.kind !== "near") return;
+    const counts = new Map<string, number>();
+    for (const id of visible.byId.keys()) {
+      const outside = new Set<string>();
+      for (const { node } of loaded.links.get(id) ?? []) {
+        if (!visible.byId.has(node.id)) outside.add(node.id);
+      }
+      if (outside.size) counts.set(id, outside.size);
+    }
+    return counts;
+  }, [mode.kind, loaded, visible]);
+  const legend = useMemo(() => {
+    const totals = new Map<string, number>();
+    const nodes = mode.kind === "groups" ? canvas.nodes : projected.nodes;
+    for (const node of nodes)
+      totals.set(node.type, (totals.get(node.type) ?? 0) + 1);
+    return [...totals].sort(([a], [b]) => a.localeCompare(b));
+  }, [mode.kind, canvas.nodes, projected.nodes]);
+  const highlightedIds = useMemo(() => {
+    if (!highlightType || !legend.some(([type]) => type === highlightType))
+      return;
+    const ids = new Set<string>();
+    for (const node of projected.nodes) {
+      const members = projected.groups.get(node.id);
+      if (
+        members
+          ? members.some((id) => loaded.byId.get(id)?.type === highlightType)
+          : node.type === highlightType
+      )
+        ids.add(node.id);
+    }
+    return ids;
+  }, [highlightType, legend, loaded, projected]);
 
   const nodeLevels = useMemo(
     () => computeNodeLevels(canvas.nodes, canvas.edges, canvas.mainNodeIds),
@@ -281,8 +343,7 @@ const AidpGraphCanvasTab: React.FC<AidpGraphCanvasTabProps> = ({
     [canvas.nodes]
   );
 
-  const currentNode =
-    selection?.kind === "node" ? visible.byId.get(selection.id) : null;
+  const currentNode = focusId ? visible.byId.get(focusId) : null;
   const currentEdge =
     selection?.kind === "edge" ? visible.edgesById.get(selection.id) : null;
   const nodeDetail = useGraphNodeDetail(
@@ -349,7 +410,8 @@ const AidpGraphCanvasTab: React.FC<AidpGraphCanvasTabProps> = ({
     ]);
     if (next.kind === "node") {
       if (mode.kind === "near") changeView({ kind: "near", id: next.id });
-      else if (!visible.byId.has(next.id)) changeView({ kind: "all" });
+      else if (!visible.byId.has(next.id) || projected.groups.has(next.id))
+        changeView({ kind: "all" });
     }
     setSelection(next);
   };
@@ -414,6 +476,8 @@ const AidpGraphCanvasTab: React.FC<AidpGraphCanvasTabProps> = ({
 
   const handleSelectNode = useCallback(
     (node: AidpGraphNode, reveal = false) => {
+      if (!detailOpen || mode.kind === "near")
+        setFitSignal((value) => value + 1);
       setHistory([]);
       setDetailOpen(true);
       setSelection({ kind: "node", id: node.id, reveal });
@@ -421,19 +485,24 @@ const AidpGraphCanvasTab: React.FC<AidpGraphCanvasTabProps> = ({
         current.kind === "near" ? { kind: "near", id: node.id } : current
       );
     },
-    []
+    [detailOpen, mode.kind]
   );
 
-  const handleSelectEdge = useCallback((edge: AidpGraphEdge) => {
-    setHistory([]);
-    setDetailOpen(true);
-    setSelection({ kind: "edge", id: edge.id });
-  }, []);
+  const handleSelectEdge = useCallback(
+    (edge: AidpGraphEdge) => {
+      if (!detailOpen) setFitSignal((value) => value + 1);
+      setHistory([]);
+      setDetailOpen(true);
+      setSelection({ kind: "edge", id: edge.id });
+    },
+    [detailOpen]
+  );
 
   const handleExpandNextLevel = useCallback(
     (node: AidpGraphNode) => {
       if (node.id !== focusId) handleSelectNode(node);
-      if (mode.kind === "members") setMode({ kind: "all" });
+      if (mode.kind === "members" || mode.kind === "groups")
+        setMode({ kind: "all" });
       if (mode.kind === "near") changeView({ kind: "near", id: node.id });
       void canvas.expandNextLevel(node.id);
     },
@@ -482,6 +551,7 @@ const AidpGraphCanvasTab: React.FC<AidpGraphCanvasTabProps> = ({
     setSelection(null);
     setHistory([]);
     clearSearch();
+    setHighlightType(null);
     void invalidateGraph("none");
     void canvas.reload();
     void statsQuery.refetch({ cancelRefetch: false });
@@ -538,14 +608,23 @@ const AidpGraphCanvasTab: React.FC<AidpGraphCanvasTabProps> = ({
           <Segmented
             value={mode.kind}
             options={[
-              { label: t("aidpKnowledge.graphViewAll"), value: "all" },
-              { label: t("aidpKnowledge.graphViewGroups"), value: "groups" },
+              {
+                label: t("aidpKnowledge.graphViewAll"),
+                icon: !stacked && <Network size={14} className="inline" />,
+                value: "all",
+              },
+              {
+                label: t("aidpKnowledge.graphViewGroups"),
+                icon: !stacked && <Group size={14} className="inline" />,
+                value: "groups",
+              },
               {
                 label: (
                   <Tooltip title={t("aidpKnowledge.graphNearHint")}>
                     <span>{t("aidpKnowledge.graphViewNear")}</span>
                   </Tooltip>
                 ),
+                icon: !stacked && <Focus size={14} className="inline" />,
                 value: "near",
                 disabled: !focusId,
               },
@@ -575,32 +654,52 @@ const AidpGraphCanvasTab: React.FC<AidpGraphCanvasTabProps> = ({
             onPressEnter={() => void handleSearch()}
             placeholder={t("aidpKnowledge.graphSearchPlaceholder")}
             suffix={searchLoading ? <Spin size="small" /> : null}
-            style={{ width: 280, maxWidth: "100%" }}
+            style={{
+              width: stacked ? "100%" : 280,
+              maxWidth: "100%",
+              order: stacked ? 1 : 0,
+            }}
           />
-          <span className="text-xs text-gray-500">
-            {t("aidpKnowledge.graphExpandLevel")}
-          </span>
-          <InputNumber
-            min={1}
-            max={3}
-            value={expansionHop}
-            precision={0}
-            onChange={(value) => setHopOverride(value)}
-            style={{ width: 64 }}
-          />
-          <span className="text-xs text-gray-500">
-            {t("aidpKnowledge.graphMaxNodes")}
-          </span>
-          <InputNumber
-            min={100}
-            max={2000}
-            step={100}
-            value={canvas.maxNodes}
-            onChange={(value) =>
-              canvas.setMaxNodes(Number(value) || GRAPH_MAX_NODES)
-            }
-            style={{ width: 84 }}
-          />
+          <div
+            className="flex flex-wrap items-center gap-2"
+            style={{ order: stacked ? 2 : 0 }}
+          >
+            <label className="flex items-center gap-2 text-xs text-gray-500">
+              {t("aidpKnowledge.graphExpandLevel")}
+              <InputNumber
+                min={1}
+                max={3}
+                value={expansionHop}
+                precision={0}
+                onChange={(value) => setHopOverride(value)}
+                style={{ width: 64 }}
+              />
+            </label>
+            <label className="flex items-center gap-2 text-xs text-gray-500">
+              {t("aidpKnowledge.graphMaxNodes")}
+              <InputNumber
+                min={100}
+                max={2000}
+                step={100}
+                value={canvas.maxNodes}
+                onChange={(value) =>
+                  canvas.setMaxNodes(Number(value) || GRAPH_MAX_NODES)
+                }
+                style={{ width: 84 }}
+              />
+            </label>
+          </div>
+          <Button
+            aria-label={t("aidpKnowledge.graphShowRelations")}
+            title={t("aidpKnowledge.graphShowRelations")}
+            type={showRelations ? "primary" : "default"}
+            ghost={showRelations}
+            aria-pressed={showRelations}
+            icon={<Tags size={15} />}
+            onClick={() => setShowRelations((v) => !v)}
+          >
+            {!stacked && t("aidpKnowledge.graphShowRelations")}
+          </Button>
           <Tooltip title={t("aidpKnowledge.refresh")}>
             <Button
               aria-label={t("aidpKnowledge.refresh")}
@@ -616,29 +715,55 @@ const AidpGraphCanvasTab: React.FC<AidpGraphCanvasTabProps> = ({
         </div>
 
         <div className="relative min-h-0 flex-1">
-          {mode.kind === "groups" && (
-            <div className="pointer-events-none absolute bottom-4 left-1/2 z-10 -translate-x-1/2 rounded-full border border-slate-200 bg-white/95 px-3 py-1 text-xs text-slate-600 shadow-sm">
-              {t("aidpKnowledge.graphGroupsHint", {
-                count: projected.nodes.length,
-              })}
+          {legend.length > 0 && (
+            <div className="absolute bottom-3 left-3 z-20 flex max-w-[calc(100%-188px)] items-center gap-1 overflow-x-auto rounded-lg border border-gray-200 bg-white p-1 shadow-sm">
+              {legend.map(([type, count]) => (
+                <Tooltip
+                  key={type}
+                  title={t("aidpKnowledge.graphHighlightType", {
+                    type: nodeTypeName(type),
+                    count,
+                  })}
+                >
+                  <button
+                    type="button"
+                    aria-pressed={highlightType === type}
+                    aria-label={nodeTypeName(type)}
+                    onClick={() =>
+                      setHighlightType((prev) => (prev === type ? null : type))
+                    }
+                    className="flex h-6 shrink-0 items-center gap-1.5 rounded-md px-1 text-xs text-gray-600 hover:bg-gray-50 aria-pressed:bg-blue-50 aria-pressed:text-blue-700"
+                  >
+                    <GraphNodeSwatch type={type} />
+                    {!stacked && (
+                      <>
+                        {nodeTypeName(type)}
+                        <span className="tabular-nums text-gray-500">
+                          {count}
+                        </span>
+                      </>
+                    )}
+                  </button>
+                </Tooltip>
+              ))}
             </div>
           )}
           <AidpGraphCanvas
+            showRelations={showRelations}
+            hiddenNeighbors={hiddenNeighbors}
+            highlightedIds={highlightedIds}
             layout={projected.layout}
             nodes={projected.nodes}
             edges={projected.edges}
             groups={projected.groups}
             matchIds={matchIds}
             selection={selection}
-            onSelectNode={(node) => {
-              const members = projected.groups.get(node.id);
-              if (members) openGroup(members);
-              else handleSelectNode(node);
-            }}
+            onSelectNode={handleSelectNode}
             onSelectEdge={(edge) => {
-              const source = projected.groups.get(edge.source);
-              const target = projected.groups.get(edge.target);
-              if (source && target) openGroup([...source, ...target]);
+              const roots = [edge.source, edge.target].filter((id) =>
+                projected.groups.has(id)
+              );
+              if (roots.length) toggleGroups(roots);
               else handleSelectEdge(edge);
             }}
             onExpandNextLevel={handleExpandNextLevel}
@@ -826,6 +951,7 @@ const AidpGraphCanvasTab: React.FC<AidpGraphCanvasTabProps> = ({
             onToggle={(open) => {
               if (open && compact) setDetailOpen(false);
               setStatsOpen(open);
+              setFitSignal((v) => v + 1);
             }}
           >
             <GraphStatistics
@@ -848,11 +974,13 @@ const AidpGraphCanvasTab: React.FC<AidpGraphCanvasTabProps> = ({
             stacked={stacked}
             loading={nodeDetail.isFetching || edgeDetail.isFetching}
             title={
-              selectedNode
-                ? t("aidpKnowledge.graphNodeDetailTitle")
-                : selectedEdge
-                  ? t("aidpKnowledge.graphEdgeDetailTitle")
-                  : t("aidpKnowledge.graphPanelDetail")
+              selectedGroup
+                ? t("aidpKnowledge.graphGroupTitle")
+                : selectedNode
+                  ? t("aidpKnowledge.graphNodeDetailTitle")
+                  : selectedEdge
+                    ? t("aidpKnowledge.graphEdgeDetailTitle")
+                    : t("aidpKnowledge.graphPanelDetail")
             }
             badge={selectedEdge ? <EdgeBadge edge={selectedEdge} /> : null}
             back={
@@ -867,9 +995,30 @@ const AidpGraphCanvasTab: React.FC<AidpGraphCanvasTabProps> = ({
                   }
                 : undefined
             }
-            onToggle={setDetailOpen}
+            onToggle={(open) => {
+              setDetailOpen(open);
+              setFitSignal((v) => v + 1);
+            }}
           >
-            {selectedNode ? (
+            {expandedGroup && (
+              <Button
+                className="mb-3"
+                size="small"
+                icon={<Minimize2 size={14} />}
+                onClick={() => toggleGroups([expandedGroup], expandedGroup)}
+              >
+                {t("aidpKnowledge.graphFoldGroup")}
+              </Button>
+            )}
+            {selectedGroup ? (
+              <GraphGroupDetail
+                ids={selectedGroup}
+                byId={loaded.byId}
+                typeName={nodeTypeName}
+                onIsolate={() => openGroup(selectedGroup)}
+                onExpand={(id) => toggleGroups([selectedGroup[0]], id)}
+              />
+            ) : selectedNode ? (
               <AidpGraphNodeDetail
                 node={selectedNode}
                 typeName={nodeTypeName(selectedNode.type)}

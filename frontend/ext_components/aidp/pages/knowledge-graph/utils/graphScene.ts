@@ -12,6 +12,7 @@ export interface SceneLabel extends GraphPoint {
   kind: "node" | "edge";
   id: string;
   size: number;
+  width: number;
   leader?: boolean;
 }
 
@@ -37,7 +38,9 @@ export function placeLabels(
   matches: Set<string>,
   focus: Set<string>,
   grouped: boolean,
-  relationLabel: (raw: string) => string
+  relationLabel: (raw: string) => string,
+  showRelations = true,
+  hiddenNeighbors?: Map<string, number>
 ) {
   const labels: SceneLabel[] = [];
   if (!nodes.length || typeof document === "undefined") return labels;
@@ -95,6 +98,7 @@ export function placeLabels(
         x: x / scale,
         y: y / scale,
         size: size / scale,
+        width: fitted.width / scale,
       });
       return true;
     }
@@ -108,6 +112,7 @@ export function placeLabels(
     const selected = selection?.kind === "node" && id === selection.id;
     const r = ((layout.radius[id] || 14) + (selected ? 7 : 0)) * scale + 2;
     grid.add(x, y, r, r);
+    if (hiddenNeighbors?.has(id)) grid.add(x + r * 0.7, y - r * 0.7, 17, 10);
     const priority = selected
       ? 6
       : matches.has(id)
@@ -177,7 +182,7 @@ export function placeLabels(
     selection?.kind === "edge"
       ? routes.find((r) => r.edge.id === selection.id)
       : undefined;
-  if (chosen) drawEdge(chosen, true);
+  if (chosen && showRelations) drawEdge(chosen, true);
   candidates.sort(
     (a, b) =>
       b.priority - a.priority || (degree[b.id] || 0) - (degree[a.id] || 0)
@@ -217,14 +222,15 @@ export function placeLabels(
       true
     );
   }
+  if (!showRelations) return labels;
   for (const route of routes) {
     if (route === chosen) continue;
     const { edge } = route;
     const adjacent =
       selection?.kind === "node" &&
       (edge.source === selection.id || edge.target === selection.id);
-    if (adjacent || (scale >= 0.92 && (!selection || !focus.size)))
-      drawEdge(route, false);
+    const showOverview = !selection && (scale >= 0.92 || routes.length <= 60);
+    if (adjacent || showOverview) drawEdge(route, false);
   }
   return labels;
 }

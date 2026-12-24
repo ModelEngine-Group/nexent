@@ -2,13 +2,8 @@
 
 import { useTranslation } from "react-i18next";
 import { Alert, Tag, Tooltip } from "antd";
-import {
-  ArrowDown,
-  Box,
-  CalendarDays,
-  ChevronRight,
-  FileText,
-} from "lucide-react";
+import { ArrowDown, ChevronRight } from "lucide-react";
+import GraphNodeIcon from "./GraphNodeIcon";
 
 import type {
   AidpGraphEdge,
@@ -72,7 +67,6 @@ function Endpoint({
   const { t } = useTranslation();
   const chunk = node && isChunk(node);
   const event = node?.type === "event";
-  const Icon = chunk ? FileText : event ? CalendarDays : Box;
   const color = chunk
     ? "bg-purple-50 text-purple-700"
     : event
@@ -97,7 +91,7 @@ function Endpoint({
       <span
         className={`flex size-8 shrink-0 items-center justify-center rounded-md ${color}`}
       >
-        <Icon size={17} aria-hidden />
+        <GraphNodeIcon type={node?.type} size={17} />
       </span>
       <span className="flex min-w-0 flex-1 flex-col items-start gap-1 [overflow-wrap:anywhere]">
         <span className="text-xs text-gray-600">{role}</span>

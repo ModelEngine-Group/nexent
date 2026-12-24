@@ -1,0 +1,27 @@
+/* Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved. */
+
+.mark {
+  cursor: pointer;
+  transition: opacity 180ms ease-out;
+}
+
+.flow {
+  stroke: var(--graph-flow-color);
+  animation: flow 2.7s linear infinite;
+}
+
+@keyframes flow {
+  to {
+    stroke-dashoffset: -101;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mark {
+    transition: none;
+  }
+
+  .flow {
+    display: none;
+  }
+}

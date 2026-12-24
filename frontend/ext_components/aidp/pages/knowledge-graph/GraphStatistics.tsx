@@ -7,6 +7,7 @@ import { ChevronDown, ChevronUp, FileText, Layers } from "lucide-react";
 
 import type { AidpGraphStatistics } from "@/ext_components/aidp/shared/types/graph";
 import { useGraphRelationNames } from "./hooks/useGraphRelationNames";
+import { GraphNodeSwatch } from "./GraphNodeIcon";
 import { graphNodeColor } from "./utils/graphColors";
 
 const PREVIEW = 5;
@@ -29,7 +30,7 @@ function Distribution({
   total,
   label,
   description,
-  color,
+  nodeTypes,
   format,
 }: {
   title: string;
@@ -37,7 +38,7 @@ function Distribution({
   total: number;
   label: (key: string) => string;
   description?: (key: string) => string | undefined;
-  color?: (key: string) => string;
+  nodeTypes?: boolean;
   format: Intl.NumberFormat;
 }) {
   const { t } = useTranslation();
@@ -53,7 +54,7 @@ function Distribution({
           .map(([key, count]) => {
             const name = label(key);
             const explanation = description?.(key);
-            const tone = color?.(key) ?? "var(--color-brand)";
+            const tone = nodeTypes ? graphNodeColor(key) : "var(--color-brand)";
             return (
               <Tooltip
                 key={key}
@@ -67,7 +68,10 @@ function Distribution({
                   className={`col-span-full grid grid-cols-subgrid items-center text-xs ${explanation ? "cursor-help rounded hover:bg-[var(--color-hover)] focus-visible:bg-[var(--color-hover)]" : ""}`}
                   tabIndex={explanation ? 0 : undefined}
                 >
-                  <span className="truncate text-gray-700">{name}</span>
+                  <span className="flex min-w-0 items-center gap-1.5 text-gray-700">
+                    {nodeTypes && <GraphNodeSwatch type={key} />}
+                    <span className="truncate">{name}</span>
+                  </span>
                   <div
                     aria-hidden
                     className="h-1.5 overflow-hidden rounded-full bg-gray-100"
@@ -173,7 +177,7 @@ export default function GraphStatistics({
             counts={data.node_statistics}
             total={data.total_node_count}
             label={nodeTypeName}
-            color={graphNodeColor}
+            nodeTypes
             format={format}
           />
           <Distribution

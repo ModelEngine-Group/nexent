@@ -220,6 +220,7 @@
   --color-none-hover: var(--palette-gray-20);
   --color-none-active: var(--palette-gray-40);
   --color-none-disabled: var(--palette-gray-10);
+  --graph-flow-color: #82eaff;
   --color-chart-1: var(--palette-blue-50);
   --color-chart-2: var(--palette-green-50);
   --color-chart-3: var(--palette-indigo-50);

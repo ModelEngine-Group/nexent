@@ -6,8 +6,6 @@ import { useParams, useRouter } from "next/navigation";
 import { Alert, Button, Select, Tag, Tooltip } from "antd";
 import {
   BadgeCheck,
-  Box,
-  CalendarDays,
   FileText,
   Focus,
   Network,
@@ -16,6 +14,7 @@ import {
 
 import { CopyButton } from "@/components/common/copyButton";
 import type { AidpGraphNode } from "@/ext_components/aidp/shared/types/graph";
+import GraphNodeIcon from "./GraphNodeIcon";
 import GraphNodeLinks from "./GraphNodeLinks";
 import {
   isChunk,
@@ -112,7 +111,6 @@ export default function AidpGraphNodeDetail({
   const chunk = isChunk(node);
   const event = node.type === "event";
   const entity = node.type === "entity";
-  const Icon = chunk ? FileText : event ? CalendarDays : Box;
   const code = entity ? nodeText(p.term_code) : "";
   const name = node.name === node.id ? "" : node.name.trim();
   const text = nodeText(p.text);
@@ -167,7 +165,7 @@ export default function AidpGraphNodeDetail({
             className="!m-0"
           >
             <span className="inline-flex items-center gap-1 align-middle">
-              <Icon size={13} aria-hidden />
+              <GraphNodeIcon type={node.type} size={14} />
               {typeName}
             </span>
           </Tag>
