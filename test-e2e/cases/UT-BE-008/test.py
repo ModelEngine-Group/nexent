@@ -45,12 +45,15 @@ def _profile(version: str = "2026-01") -> SimpleNamespace:
 @STAGE
 @pytest.mark.case_id("UT-BE-008")
 def test_quota_units_are_exact_and_reject_negative_values() -> None:
-    from management.services.knowledge_base.quota import _gb_to_bytes, _mb_to_bytes
+    from management.services.knowledge_base.quota.formatting import parse_store_size
+    from management.services.knowledge_base.quota.write import QuotaWriter
 
-    assert _gb_to_bytes(1) == 1024**3
-    assert _mb_to_bytes(1) == 1024**2
-    assert _gb_to_bytes(0) == 0
+    assert QuotaWriter._limit({'hard_limit_gb': 1}) == 1024**3
+    assert QuotaWriter._limit({'hard_limit_mb': 1}) == 1024**2
+    assert QuotaWriter._limit({'hard_limit_gb': 0}) == 0
+    assert parse_store_size('1 GB') == 1024**3
+    assert parse_store_size('1 MB') == 1024**2
     with pytest.raises(ValueError):
-        _gb_to_bytes(-1)
+        QuotaWriter._limit({'hard_limit_gb': -1})
     with pytest.raises(ValueError):
-        _mb_to_bytes(-1)
+        QuotaWriter._limit({'hard_limit_mb': -1})

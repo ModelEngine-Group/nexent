@@ -4,7 +4,7 @@ import type { Locator, Route } from "playwright/test";
 import { journey } from "../../infra/automation/d4/runner/journey";
 import { executeFixedScenario } from "../../infra/automation/d4/runner/scenario";
 import { appPath } from "../../infra/automation/d4/runner/runtime-config";
-import { loginCurrent } from "../../infra/automation/d4/runner/sessions";
+import { loginCurrent, loginIsolated } from "../../infra/automation/d4/runner/sessions";
 
 const required = (name: string) => {
   const value = process.env[name];
@@ -59,7 +59,31 @@ journey("PW-EVAL-RUN-01", async (context) => {
   await executeFixedScenario(context, {
     preconditions: [
       async () => `controller prepared published Agent ${agent} version ${version}`,
-      async () => `real configured Judge model ${judge}`,
+      async () => {
+        const session = await loginIsolated(page, "tenant_a_admin");
+        try {
+          const response = await session.page.request.post(
+            `/api/model/healthcheck?display_name=${encodeURIComponent(judge)}&model_type=llm`
+          );
+          if (!response.ok()) throw new Error(`judge model healthcheck returned ${response.status()}`);
+          const payload = await response.json().catch(() => null);
+          const data = payload?.data;
+          if (!data || typeof data !== "object" || typeof data.connectivity !== "boolean") {
+            throw new Error(`judge model healthcheck response contract is invalid for ${judge}`);
+          }
+          if (data.connectivity !== true) {
+            const detail = data.error ?? data.message ?? "";
+            const error = new Error(
+              `configured real Judge model ${judge} is unavailable${detail ? `: ${String(detail)}` : ""}`
+            );
+            error.name = "DependencyFailure";
+            throw error;
+          }
+        } finally {
+          await session.context.close();
+        }
+        return `real configured Judge model ${judge}`;
+      },
       async () => `published deterministic Evaluator ${evaluator}`,
       async () => `owned one-case Evaluation Set ${setName}`,
     ],
@@ -120,6 +144,13 @@ journey("PW-EVAL-RUN-01", async (context) => {
         const payload = await response.json();
         const result = payload.data || payload;
         trialAnswer = String(result.answer || "");
+        if (!trialAnswer.trim()) {
+          const reasons = result.reasons || {};
+          const reasonText = Object.values(reasons).map(String).join("; ");
+          throw new Error(
+            `trial run ${trialRunId} returned an empty answer: ${reasonText || "no evaluator reasons"}`
+          );
+        }
         expect(trialAnswer).toContain("NX-EVAL-92831");
         expect(Object.keys(result.scores || {})).toContain(evaluator);
         const modal = page.getByRole("dialog", { name: "试运行结果", exact: true });
