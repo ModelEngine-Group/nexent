@@ -2,7 +2,7 @@
 
 Invitation codes control who can register on the platform: administrators issue codes to specific users or teams, who then register with the code. A code can assign one or more roles (built-in roles and custom roles of the tenant), so users receive the corresponding identity and user groups right after registration. Beta testing, targeted invitations, and phased rollouts all rely on codes to limit scope and headcount; once the service is exposed to the public internet, code-gated registration also blocks open sign-ups and protects model quotas and server resources.
 
-Super Administrators can create Administrator, Developer, and Regular User invitation codes for a selected tenant, and can also select custom roles of that tenant. Asset Owner invitation codes can only be created by the Super Administrator. Tenant Administrators can create Developer, Regular User, or custom role invitation codes within their own tenant; whether they can create Administrator invitation codes depends on their administrator identity and invitation permissions. For a self-hosted deployment, codes are created by administrators of that deployment; you do not need to request one from the official team.
+Super Administrators can create Administrator, Developer, and Regular User invitation codes for a selected tenant, and can also select custom roles of that tenant. Tenant Administrators can create Developer, Regular User, or custom role invitation codes within their own tenant; whether they can create Administrator invitation codes depends on their administrator identity and invitation permissions. For a self-hosted deployment, codes are created by administrators of that deployment; you do not need to request one from the official team.
 
 For a new self-hosted deployment, follow all four steps below. Administrators of an existing tenant can start at step 3.
 
@@ -23,7 +23,7 @@ Open **Resource Management** in the left sidebar, click **+** next to the tenant
 
 After signing in, open **Resource Management**, select the **Invitations** tab, and click **Create Invitation**. The invitation types you can create depend on your role:
 
-- **Super Administrator**: Select a tenant to create Administrator, Developer, or Regular User invitation codes for it, and multi-select custom roles of that tenant. In the Asset Owner context, only Asset Owner invitation codes can be created.
+- **Super Administrator**: Select a tenant to create Administrator, Developer, or Regular User invitation codes for it, and multi-select custom roles of that tenant.
 - **Tenant Administrator**: Create Developer, Regular User, or custom role invitation codes within your own tenant; the server checks invitation permissions for Administrator-granting codes.
 - **Other roles**: Can create or maintain invitations only when they have both the Resource Management entry and invitation permissions (`tenant.invite:create`, etc.); default Developers and Regular Users do not have these permissions.
 
@@ -35,13 +35,12 @@ The invitation type and roles together determine the identity of a newly registe
 | **Developer** | Create and configure agents, knowledge bases, MCP services, Skills, and other resources; does not manage tenant members |
 | **Regular User** | Use published agents they are granted access to and maintain their own knowledge bases |
 | **Custom role** | A role created by tenant administrators, effective with its configured menus and operations |
-| **Asset Owner** | Uses an independent virtual tenant to manage platform-shared assets; can only register with an Asset Owner invitation code and OAuth login |
 
 Configure each field according to your needs:
 
 | Field | Description |
 | --- | --- |
-| **Invitation type / Roles** | Multi-select built-in roles (Administrator, Developer, Regular User) and custom roles of the tenant; immutable after creation. Asset Owner invitations can only be created by the Super Administrator in the Asset Owner context |
+| **Invitation type / Roles** | Multi-select built-in roles (Administrator, Developer, Regular User) and custom roles of the tenant; immutable after creation |
 | **Invitation Code** | Uppercase letters and digits only (input is converted to uppercase and other characters are filtered); enter a custom code or leave it blank to generate one automatically; unique on the site (all codes are stored as uppercase letters and digits); a duplicate check runs asynchronously on blur |
 | **Capacity** | At least 1; the status becomes **Run Out** when exhausted |
 | **Group Names** | Groups that users join after registration; multi-select in the group tree. The tenant default group is preselected when creating a code and can be changed. An Administrator invitation without selected groups uses the tenant default group; other invitations without selected groups use the creator's user groups |
@@ -68,7 +67,7 @@ On the same deployment, click **Register now**, fill in email, username, passwor
 - **Username**: Required, 1 to 100 characters, cannot contain `@`, control characters, or special whitespace; globally unique and case-insensitive. After registration you can sign in with email or username
 - **Email**: Used for sign-in and account identification
 - **Password**: At least 8 characters with uppercase and lowercase letters and a digit, and no more than 1024 UTF-8 bytes
-- **Invitation code**: Enter the code you received; Asset Owner invitations are entered during OAuth login and do not support email/password registration
+- **Invitation code**: Enter the code you received
 
 The Super Administrator account is for administration. Use the newly registered account for everyday work.
 

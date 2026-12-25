@@ -29,7 +29,7 @@ The following table groups the main entries by purpose. Available entries depend
 | Daily use | **Workbench**, **Agent Chat**, **Automation Tasks** | Work on tasks, chat with existing agents, or manage scheduled tasks |
 | Agent development | **Model Configuration**, **Knowledge Base Configuration**, **Agent Configuration**, **Memory Configuration**, **Agent Evaluation** | Prepare resources, then create, debug, and evaluate agents |
 | Resource reuse | **Agents**, **MCP**, **Skills**, and **Review center** tabs under **Resource Space** | Find, reuse, or manage agents, MCP services, and Skills and process listing requests on one page |
-| Resource and permission management | **Resource Management**, **Asset Administrator Resource Management** | Manage resources and access within your authorized scope |
+| Resource and permission management | **Resource Management** | Manage resources and access within your authorized scope |
 | Observability and operations | **Observability center**, **Operations dashboard**, **System configuration** | Inspect runtime information or perform authorized operations and configuration tasks |
 
 The **Agent Space** homepage shortcut and the **Resource Space** sidebar entry open the same page (`/resource-space`); which tabs appear depends on your permission points. See the relevant guides and [Resource Management](./resource-management) for details.

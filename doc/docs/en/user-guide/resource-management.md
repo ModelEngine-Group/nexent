@@ -2,11 +2,11 @@
 
 This page explains Nexent's role system, menu and tab access scope, resource grant model, and how to manage users, user groups, roles, and invitation codes. API credentials, knowledge base capacity quotas, and common filtering methods are also covered here.
 
-⚠️ **Important Note**: When deploying v1.8.0 or later for the first time, Nexent creates the `suadmin@nexent.com` super administrator account with the default password `Nexent@123` and displays it in the terminal after successful creation. Override it before the first deployment with `NEXENT_SUPER_ADMIN_PASSWORD`; an offline package launched with `--config` uses the interactively entered password instead and does not display it.
+**Important note**: When deploying v1.8.0 or later for the first time, Nexent creates the `suadmin@nexent.com` super administrator account with the default password `Nexent@123` and displays it in the terminal after successful creation. Override it before the first deployment with `NEXENT_SUPER_ADMIN_PASSWORD`; an offline package launched with `--config` uses the interactively entered password instead and does not display it.
 
-## 📋 Page Navigation
+## Page Navigation
 
-- [I. Role System](#i-role-system) - Six built-in roles, multi-role rules, and custom roles
+- [I. Role System](#i-role-system) - Five built-in roles, multi-role rules, and custom roles
 - [II. Menu and Tab Access](#ii-menu-and-tab-access) - System pages, Resource Management layout, and a UI reference for each tab
 - [III. Resource Permission and Grant Model](#iii-resource-permission-and-grant-model) - Permission points, grant scopes, and resolution rules
 - [IV. Configuration and Management](#iv-configuration-and-management) - Agent and knowledge base access, API keys, capacity and quotas, memory settings
@@ -26,7 +26,7 @@ Nexent adopts a Role-Based Access Control (RBAC) model. On top of tenant isolati
 - A **Tenant** is the top-level resource isolation unit in the Nexent platform, which can be understood as an independent workspace or organizational unit
 - Data between different tenants is completely isolated and invisible to each other. Each tenant can independently create agents, knowledge bases, models, MCP services, etc.
 - Only the Super Administrator can manage across tenants, create tenants, and invite tenant administrators
-- Asset Owners use a dedicated virtual tenant to keep platform-shared assets. The default tenant and the asset owner tenant do not allow user import and are not managed by tenant administrators
+- The default tenant does not allow user import and is not managed by tenant administrators
 
 ### 1.2 What is a User Group?
 
@@ -39,9 +39,9 @@ Nexent adopts a Role-Based Access Control (RBAC) model. On top of tenant isolati
 
 ![Tenant and User Group Relationship](./assets/user-management/tenant-usergroup.png)
 
-### 1.3 Six Built-in Roles
+### 1.3 Five Built-in Roles
 
-Nexent includes the following six built-in roles:
+Nexent includes the following five built-in roles:
 
 | Role | Responsibility | Scenarios | Notes |
 | --- | --- | --- | --- |
@@ -50,28 +50,32 @@ Nexent includes the following six built-in roles:
 | **Developer** | Creates and edits agents, knowledge bases, MCP services, Skills, etc. | Developers, product managers | Can belong to multiple user groups; invited by Administrators and the Super Administrator, or assigned directly on the Users tab |
 | **Regular User** | Uses granted resources and maintains their own private knowledge bases | Employees, business users | Can belong to multiple user groups; invited by Administrators and the Super Administrator, or assigned directly on the Users tab |
 | **Operations** | Views monitoring and runtime status, refreshes operations data | Platform operations, on-call staff | Shown as **运维人员 (Operations staff)** in the fixed role list of System Configuration; can only access the Operations dashboard, Observability center, and read-only resource management of the own tenant |
-| **Asset Owner** | Manages platform-shared assets in the asset owner tenant | Platform asset owners | Uses an independent virtual tenant, must log in with OAuth and register with an asset owner invitation code; cannot coexist with any other role |
 
 #### 1.3.1 Super Administrator
 
 The Super Administrator is responsible for overall platform operations and can manage roles, users, user groups, and system configuration of all tenants.
 
-- ✅ Can manage users, user groups, roles, and invitations of all tenants
-- ✅ Can enter **Resource Management** and **Asset Administrator Resource Management** to maintain all tenants and the asset owner tenant
-- ✅ Can enter **Operations dashboard** and **Observability center** to view platform data, and maintain branding, platform quotas, and system parameters in **System configuration**
-- ✅ Can enable or disable the management entry for official agents and manage Asset Owner accounts
-- ❌ Cannot view specific business data (such as agent conversations or knowledge base documents)
+| Capability | Scope |
+| --- | --- |
+| Manage users, user groups, roles, and invitations | All tenants |
+| Maintain tenant resources in **Resource Management** | All tenants |
+| View **Operations dashboard** and **Observability center**; maintain branding, platform quotas, and system parameters in **System configuration** | Platform level |
+| Enable or disable the management entry for official agents | Platform level |
+
+Cannot view specific business data (such as agent conversations or knowledge base documents).
 
 #### 1.3.2 Administrator
 
 The Administrator is the highest privilege role within a tenant, responsible for members, roles, user groups, and resources inside the tenant.
 
-- ✅ Can manage users, user groups, custom roles, invitations, and API keys of the own tenant
-- ✅ Can view and edit all agents, knowledge bases, MCP services, and Skills in the tenant and manage their grants
-- ✅ Can review listing applications of agents, MCP services, and Skills
-- ✅ Can manage the tenant tag library, knowledge base capacity quotas, tenant memory settings, and resource configuration (resource denylist)
-- ❌ Cannot access data from other tenants
-- ❌ Cannot enter **System configuration**; **Observability center** is visible only to Operations and the Super Administrator
+| Capability | Scope |
+| --- | --- |
+| Manage users, user groups, custom roles, invitations, and API keys | Own tenant |
+| View and edit agents, knowledge bases, MCP services, and Skills; manage their grants | Everything in the tenant |
+| Review listing applications of agents, MCP services, and Skills | Own tenant |
+| Manage the tag library, knowledge base capacity quotas, tenant memory settings, and resource configuration (resource denylist) | Own tenant |
+
+Cannot access data from other tenants or enter **System configuration**; **Observability center** is visible only to Operations and the Super Administrator.
 
 > The Administrator's built-in permissions cover every point in the permission catalog. See [Permission catalog](#31-permission-catalog-and-permission-points) for the full list.
 
@@ -79,42 +83,40 @@ The Administrator is the highest privilege role within a tenant, responsible for
 
 The Developer is the technical role within a tenant, responsible for creating and improving agents, knowledge bases, and other technical resources.
 
-- ✅ Can create agents, knowledge bases, MCP services, and Skills and set their grants
-- ✅ Can access Knowledge Base Configuration, Agent Configuration, Memory Configuration, Agent Evaluation, and Resource Space; Model Configuration is not open to Developers, but they can bind models granted **Can use** while editing an agent
-- ⚠️ For resources created by others, **Can edit** must be granted before editing
-- ❌ Cannot manage users, user groups, roles, or invitations of the tenant; cannot review listing applications; cannot enter **Resource Management**
+| Capability | Notes |
+| --- | --- |
+| Create agents, knowledge bases, MCP services, and Skills | Can set their grants |
+| Access Knowledge Base Configuration, Agent Configuration, Memory Configuration, Agent Evaluation, and Resource Space | Model Configuration is not open, but models granted **Can use** can be bound while editing an agent |
+| Edit resources created by others | Requires a **Can edit** grant |
+
+Cannot manage users, user groups, roles, or invitations of the tenant, cannot review listing applications, and cannot enter **Resource Management**.
 
 #### 1.3.4 Regular User
 
 Regular Users mainly use granted resources and can also create and maintain their own knowledge bases.
 
-- ✅ Can chat with granted agents and use models granted **Can use**
-- ✅ Can create knowledge bases, maintain their own knowledge bases, and manage knowledge base access
-- ✅ Can view shared knowledge bases granted to them
-- ✅ Can open the **Personal information** page to maintain their own profile
-- ❌ Cannot create or edit agents; cannot enter **Agent Configuration**, **Model Configuration**, **Agent Evaluation**, **Resource Space**, or **Resource Management**
+| Capability | Notes |
+| --- | --- |
+| Chat with granted agents | Can use models granted **Can use** |
+| Create and maintain their own knowledge bases | Can manage their access |
+| View shared knowledge bases | Requires a grant |
+| Maintain their own profile | **Personal information** page |
+
+Cannot create or edit agents, and cannot enter **Agent Configuration**, **Model Configuration**, **Agent Evaluation**, **Resource Space**, or **Resource Management**.
 
 #### 1.3.5 Operations
 
 The Operations role focuses on platform runtime status, with permissions centered on observability and operations data.
 
-- ✅ Can enter **Operations dashboard** to view runtime metrics of the own tenant and refresh monitoring data
-- ✅ Can enter **Observability center** to view execution trajectories
-- ✅ Can enter **Resource Management** in **read-only mode** to view lists of users, user groups, models, agents, MCP services, Skills, tags, invitations, and API keys of the own tenant
-- ❌ Cannot create, edit, or delete any resource, user, role, or invitation
-- ❌ Cannot enter **System configuration**, which is open only to the Super Administrator
+| Capability | Notes |
+| --- | --- |
+| Enter **Operations dashboard** | View runtime metrics of the own tenant and refresh monitoring data |
+| Enter **Observability center** | View execution trajectories |
+| Enter **Resource Management** | Read-only mode; lists of users, user groups, models, agents, MCP services, Skills, tags, invitations, and API keys of the own tenant |
+
+Cannot create, edit, or delete any resource, user, role, or invitation, and cannot enter **System configuration** (open only to the Super Administrator).
 
 > When a user holds only the Operations role, visiting `/` after login automatically redirects to **Operations dashboard**, and the Resource Management page shows **Read-only mode**.
-
-#### 1.3.6 Asset Owner
-
-The Asset Owner manages the platform-shared asset owner tenant for scenarios that require centrally maintained public assets.
-
-- ✅ Can manage models, knowledge bases, agents, MCP services, Skills, evaluation, and the tag library in the asset owner tenant
-- ✅ Can submit MCP service listing applications and manage their grants
-- ⚠️ Uses an independent virtual tenant; accounts must log in with OAuth and register with an asset owner invitation code. Email/password registration is not supported
-- ❌ Cannot enter **Resource Management** or **Asset Administrator Resource Management** (the latter is visible only to the Super Administrator)
-- ❌ Cannot coexist with ordinary or custom roles, and cannot be assigned other roles
 
 ### 1.4 Multi-role and Special Identities
 
@@ -122,8 +124,8 @@ A user can hold multiple ordinary roles (for example, Administrator + Developer)
 
 | Rule | Description |
 | --- | --- |
-| **Special identities are exclusive** | The Super Administrator and the Asset Owner cannot coexist with any other role, nor with each other |
-| **Platform API accounts** | Hold a single role only, and only Developer, Regular User, or a custom role; cannot hold Administrator, Operations, Super Administrator, or Asset Owner |
+| **Special identities are exclusive** | The Super Administrator cannot coexist with any other role |
+| **Platform API accounts** | Hold a single role only, and only Developer, Regular User, or a custom role; cannot hold Administrator, Operations, or Super Administrator |
 | **Keep at least one role** | Every user needs at least one role; the last role cannot be removed through role management |
 | **Administrator floor** | A tenant must keep at least one active Administrator; you cannot remove your own Administrator role; adding administrators cannot exceed the **max administrators per tenant** setting |
 | **Multi-role evaluation** | Accounts with multiple roles are evaluated on the union of role permissions; for example, Developer + Administrator grants all Administrator capabilities |
@@ -163,7 +165,7 @@ The permission editor inside the role drawer groups permissions by menu: the per
 
 - **Bind users**: the **Bind users** drawer (titled **Bind users · role name**, 880 wide) lets you search, filter by user group, and page through users of the tenant; the footer shows the selected count and a **Bind** button; the hint says "Selected users receive this role; their existing roles stay. You can also change this later from the Users tab." Binding results are reported in three ways: if any user fails, it warns "N users could not be bound; check and try again"; users who already hold the role are skipped — when all are skipped it warns "N users already have this role and were skipped", and when some were bound it warns "Bound N users; M users already had this role and were skipped"; when everything succeeds it reports success. After binding, the role's member list opens automatically
 - **Member list**: click a role name or member count to open the **Member list** drawer (titled **role name · Members**, 880 wide) with columns for username, email, user groups, current roles, and actions; it supports search, filtering by user group, and pagination with a "total N" footer; only custom roles show the unbind icon (built-in roles have no action column); the empty state hints to add members via **Bind users**
-- **Unbinding limits**: a user must keep at least one role after unbinding, and unbinding the last role is rejected; special identities such as the Super Administrator and Asset Owner never coexist with custom roles, so they do not appear in a custom role's member list
+- **Unbinding limits**: a user must keep at least one role after unbinding, and unbinding the last role is rejected; the Super Administrator never coexists with custom roles and does not appear in a custom role's member list
 
 ## II. Menu and Tab Access
 
@@ -174,23 +176,22 @@ Nexent entries are determined by roles, deployment switches, and page grants tog
 | Entry | Page | Access condition (built-in role defaults) |
 | --- | --- | --- |
 | **Workbench** | `/workbench` | Fixed for all roles; requires the workbench to be enabled in deployment |
-| **Home Page** | `/` | Roles whose menu permissions include `/` (Super Administrator, Administrator, Developer, Regular User, Asset Owner); Operations-only users visiting `/` are redirected to **Operations dashboard**; when the system parameter disables the home page, the menu entry is hidden |
+| **Home Page** | `/` | Roles whose menu permissions include `/` (Super Administrator, Administrator, Developer, Regular User); Operations-only users visiting `/` are redirected to **Operations dashboard**; when the system parameter disables the home page, the menu entry is hidden |
 | **Agent Chat** | `/newchat` | Fixed for all roles |
 | **Automation Tasks** | `/agent-tasks` | Fixed for all roles |
-| **Model Configuration** | `/models` | Administrator, Asset Owner |
-| **Knowledge Base Configuration** | `/knowledges` | Administrator, Developer, Regular User, Asset Owner |
+| **Model Configuration** | `/models` | Administrator |
+| **Knowledge Base Configuration** | `/knowledges` | Administrator, Developer, Regular User |
 | **Ontologies** | `/knowledges/ontology` | Shown only when AIDP mode is enabled and **Knowledge Base Configuration** is accessible |
-| **Agent Configuration** | `/agents` | Administrator, Developer, Asset Owner |
+| **Agent Configuration** | `/agents` | Administrator, Developer |
 | **Memory Configuration** | `/memory` | Administrator, Developer, Regular User |
-| **Agent Evaluation** | `/evaluation` | Administrator, Developer, Asset Owner |
-| **Resource Space** | `/resource-space` | Administrator, Developer, Asset Owner (tabs depend on resource repository permission points) |
+| **Agent Evaluation** | `/evaluation` | Administrator, Developer |
+| **Resource Space** | `/resource-space` | Administrator, Developer (tabs depend on resource repository permission points) |
 | **Operations dashboard** | `/ops/dashboard` | Operations, Super Administrator |
 | **Observability center** | `/observability` | Operations, Super Administrator |
 | **Resource Management** | `/resource-manage` | Super Administrator, Administrator, Operations (read-only) |
-| **Asset Administrator Resource Management** | `/owner-manage` | Super Administrator only |
 | **System configuration** | `/ops/configuration` (alias `/system-config`) | Super Administrator only |
 
-> The Super Administrator's menu entries also come from the role menu configuration rather than automatically including every menu: the initial seed mainly grants Home, Resource Management, Asset Administrator Resource Management, System configuration, Operations dashboard, and Observability center, plus the Ontologies menu entry (which is shown only when **Knowledge Base Configuration** is also accessible). Development pages such as Model Configuration and Agent Configuration are not in the seed menu. Runtime API permission points are still fully allowed for the Super Administrator; adjust the role menu seed if more menus are needed.
+> The Super Administrator's menu entries also come from the role menu configuration rather than automatically including every menu: the initial seed mainly grants Home, Resource Management, System configuration, Operations dashboard, and Observability center, plus the Ontologies menu entry (which is shown only when **Knowledge Base Configuration** is also accessible). Development pages such as Model Configuration and Agent Configuration are not in the seed menu. Runtime API permission points are still fully allowed for the Super Administrator; adjust the role menu seed if more menus are needed.
 
 > **Resource Space** contains four tabs: Agents, MCP, Skills, and Review Center. Tab visibility and the **Repository / Mine** views inside are determined by the `agent_market`, `mcp_market`, `skill_market`, `mcp`, and `skill` permission points.
 
@@ -243,9 +244,9 @@ The Resource Management page (`/resource-manage`) is titled **Tenant Resource Ma
 
 #### Users
 
-- **Toolbar**: search box (placeholder **Search by email or username**, or **Search username** for CAS accounts) → **Import users** button (shown only when the account can manage users and the tenant is neither the default nor the asset owner tenant) → multi-select role filter (placeholder **Role**, collapses to "Role N" when multiple are selected) → multi-select group filter (placeholder **User Group**, tree drop-down) → **Clear filters** link button
+- **Toolbar**: search box (placeholder **Search by email or username**, or **Search username** for CAS accounts) → **Import users** button (shown only when the account can manage users and the tenant is not the default tenant) → multi-select role filter (placeholder **Role**, collapses to "Role N" when multiple are selected) → multi-select group filter (placeholder **User Group**, tree drop-down) → **Clear filters** link button
 - **List**: username (display name preferred, falling back to username), email (falls back to username when missing), roles (up to two tags plus `+N` with a hover tooltip), user groups (tags resolved from `group_ids`; unresolved IDs are dropped and `-` is shown when none resolve), and actions (edit, reset password, delete); the action column is hidden without management permission or in read-only mode
-- **Selection and bulk delete**: users who can manage see a checkbox column (yourself, the Super Administrator, and the Asset Owner cannot be selected); once rows are selected a header bar shows **N selected**, **Clear selection**, and **Delete selected**; up to 500 users can be selected at a time, otherwise it warns "Select up to 500 users."; a tenant can run only one import or bulk deletion at a time
+- **Selection and bulk delete**: users who can manage see a checkbox column (yourself and the Super Administrator cannot be selected); once rows are selected a header bar shows **N selected**, **Clear selection**, and **Delete selected**; up to 500 users can be selected at a time, otherwise it warns "Select up to 500 users."; a tenant can run only one import or bulk deletion at a time
 - **Dialogs**: edit user (multi-select roles + group tree multi-select), delete confirmation (shows the count and details of personal knowledge bases to be deleted while shared knowledge bases are kept; undeletable users are listed with reasons and the deletion does not run), reset password (two steps: verify identity → set password), import users (three-step drawer: upload file → check content → confirm import)
 
 #### Roles
@@ -314,7 +315,7 @@ The toolbar, list, two-step create drawer, permission matrix, and menu preview a
 #### Invitations
 
 - **List**: invitation code (plain text with a copy button when the viewer can edit, `—` when read-only), invitation type (multiple role tags, compatible with legacy `code_type` mapping), usage (dashboard progress + "Remaining N times"), expiry time (**No expiry** when absent), user groups (tags; unresolved IDs are dropped and **No groups** is shown when none resolve), status (Available / Expired / Used up / Disabled), and actions (edit, delete confirmation)
-- **Multi-tenant view**: when no tenant is fixed, invitations are grouped by tenant in collapsible panels with independent pagination per group; asset owner invitations form their own group
+- **Multi-tenant view**: when no tenant is fixed, invitations are grouped by tenant in collapsible panels with independent pagination per group
 - **Create / edit dialog**: see [5.1 Generating Invitation Codes](#51-generating-invitation-codes)
 
 #### API Key
@@ -428,7 +429,7 @@ When accessing a resource, effective permission is resolved in this order:
 **Knowledge base**
 
 - Visible only to users holding `kb:view` who can access the knowledge base; a user granted **Can edit** on someone else's knowledge base but whose role lacks `kb:edit` (for example a custom role with view only) gets read-only access at most
-- Users with full scope, tenant administrators, and Asset Owners can edit non-private knowledge bases; non-Asset-Owner accounts in the asset owner tenant get read-only access to knowledge bases created by others
+- Users with full scope and tenant administrators can edit non-private knowledge bases
 - In knowledge base details you can view or modify access, maintain files and chunks, and change the name and summary; modifying access requires edit permission plus the ability to view user groups, or being the creator/editor whose source files are editable
 - For a private knowledge base created by a Regular User, the creator can adjust grants through the access card; afterwards only granted users can see it, and if the creator removes themselves, the knowledge base disappears from their list
 
@@ -436,7 +437,6 @@ When accessing a resource, effective permission is resolved in this order:
 
 - If an agent is granted but references a model not granted **Can use**, an ungranted MCP service, or an ungranted Skill, using or copying the agent is restricted; editing that references an ungranted tool or Skill is rejected with a message about ungranted tools or Skills
 - Platform built-in official agents carry an **Official** badge and are read-only to all users of the tenant; only the Super Administrator can manage official agent configuration
-- Agents in the asset owner tenant are forced read-only for non-Asset-Owner accounts, and prompt content is hidden
 
 **Model**
 
@@ -477,12 +477,11 @@ The table below shows built-in role permissions and menus from the initial seed 
 
 | Role | Permission point summary | Visible menus |
 | --- | --- | --- |
-| **Super Administrator SU** | Holds all permission points and system-reserved permissions (`ops.dashboard:*`, `ops.configuration:*`) at runtime | Home, Ontologies, Observability center, Asset Administrator Resource Management, Resource Management, System configuration, Operations dashboard (plus Workbench, Agent Chat, Automation Tasks fixed for all roles) |
+| **Super Administrator SU** | Holds all permission points and system-reserved permissions (`ops.dashboard:*`, `ops.configuration:*`) at runtime | Home, Ontologies, Observability center, Resource Management, System configuration, Operations dashboard (plus Workbench, Agent Chat, Automation Tasks fixed for all roles) |
 | **Administrator ADMIN** | Model, knowledge base, agent, memory, evaluation, MCP, Skill, tag library, invitation, API key, three markets: view/create/edit/delete/full scope (the three markets also have audit); user and user group: view + full scope | Home, Agent Chat, Workbench, Automation Tasks, Model Configuration, Knowledge Base Configuration, Ontologies, Agent Configuration, Memory Configuration, Agent Evaluation, Resource Space, Resource Management |
 | **Developer DEV** | Model view/use; knowledge base, agent, evaluation, MCP, Skill view/create/edit/delete; three markets view/create/edit/delete (no audit); tag library view; user and user group view | Home, Agent Chat, Workbench, Automation Tasks, Knowledge Base Configuration, Ontologies, Agent Configuration, Memory Configuration, Agent Evaluation, Resource Space (no Model Configuration, no Resource Management) |
 | **Regular User USER** | Model view/use; knowledge base view/create/edit/delete; agent view; agent market view; MCP view/create/edit/delete; MCP market view/create/edit/delete; skill view; tag library view; user and user group view | Home, Agent Chat, Workbench, Automation Tasks, Knowledge Base Configuration, Ontologies, Memory Configuration |
 | **Operations OPS** | Agent, model, MCP, skill, tag library, user, API key, user group, invitation view; operations dashboard read/write; resource inventory view | Operations dashboard, Observability center, Resource Management (plus Workbench, Agent Chat, Automation Tasks fixed for all roles; visiting Home redirects to Operations dashboard) |
-| **Asset Owner ASSET_OWNER** | Model, knowledge base, agent, MCP, Skill, evaluation: view/create/edit/delete/full scope (memory view/edit only); agent market and skill market view; MCP market view/create/edit/delete; tag library view/create/edit/delete; user and user group view | Home, Agent Chat, Workbench, Automation Tasks, Model Configuration, Knowledge Base Configuration, Ontologies, Agent Configuration, Agent Evaluation, Resource Space (no Memory Configuration, no Resource Management) |
 
 > Some Administrator and Operations capabilities come from built-in system logic (such as the Operations dashboard, System configuration, and existing operations endpoints). The table reflects visible configuration in the permission and menu tables; both are shown in role details.
 
@@ -490,31 +489,30 @@ The table below shows built-in role permissions and menus from the initial seed 
 
 The following table lists default capabilities of built-in roles for common operations. **By grant** means a resource grant is also required; **—** means the capability is not available by default. Permission points are reachable only when the role also has the corresponding menu entry. For example, Regular User holds some MCP and Skill permission points but has no Resource Space or Resource Management menu by default, so those entries are unreachable from the menu.
 
-| Operation | Super Administrator | Administrator | Developer | Regular User | Operations | Asset Owner |
-| --- | :---: | :---: | :---: | :---: | :---: | :---: |
-| View tenant list / create or delete tenants | ✅ | — | — | — | — | — |
-| Enter **Resource Management** | ✅ | ✅ | — | — | ✅ (read-only) | — |
-| View user list | ✅ | ✅ | — (personal profile page only) | — (personal profile page only) | ✅ (read-only) | — |
-| Edit user roles and user groups | ✅ | ✅ | — | — | — | — |
-| Import users in bulk (Excel) | ✅ | ✅ (except default tenant and asset owner tenant) | — | — | — | — |
-| Delete users | ✅ | ✅ (cannot delete self, Super Administrator, Asset Owner) | — | — | — | — |
-| Reset user passwords | ✅ | ✅ (cannot reset Super Administrator) | — | — | — | — |
-| View / create / move / delete user groups | ✅ | ✅ | — (view permission point only) | — (view permission point only) | ✅ (read-only) | — |
-| Manage custom roles | ✅ | ✅ (own tenant only) | — | — | — | — |
-| Enter **Model Configuration** | — (not in seed menu; permission points still allow API access) | ✅ | — | — | ✅ (Resource Management tab read-only) | ✅ |
-| Create / edit / delete models | ✅ | ✅ | — | — | — | ✅ |
-| Use models | By grant | By grant | By grant | By grant | — | By grant |
-| Create / edit / delete knowledge bases | ✅ | ✅ | ✅ | Create and manage own knowledge bases; can edit those granted **Can edit** | — | ✅ |
-| Create / edit / delete agents | ✅ | ✅ | ✅ | — | — | ✅ |
-| Create / edit / delete MCP services | ✅ | ✅ | ✅ | — (no menu entry by default) | — | ✅ |
-| Create / edit / delete Skills | ✅ | ✅ | ✅ | — (view permission point only) | — | ✅ |
-| Enter **Resource Space** | — (not in seed menu) | ✅ | ✅ | — | — | ✅ |
-| Enter Review Center and review listing applications | — (not in seed menu) | ✅ (holds audit of all three markets) | Needs market permission to enter Review Center; no audit | — | — | Can only submit MCP listing applications; no audit |
-| Manage tenant invitations | ✅ | ✅ | — | — | ✅ (read-only) | — |
-| Manage API keys | ✅ | ✅ | — | — | ✅ (read-only) | — |
-| Enter System configuration | ✅ | — | — | — | — | — |
-| Enter Operations dashboard / Observability center | ✅ | — | — | — | ✅ | — |
-| Enter Asset Administrator Resource Management | ✅ | — | — | — | — | — |
+| Operation | Super Administrator | Administrator | Developer | Regular User | Operations |
+| --- | :---: | :---: | :---: | :---: | :---: |
+| View tenant list / create and delete tenants | Yes | — | — | — | — |
+| Enter Resource Management | Yes | Yes | — | — | Read-only |
+| View user list | Yes | Yes | — (own profile page only) | — (own profile page only) | Read-only |
+| Edit user roles and groups | Yes | Yes | — | — | — |
+| Import users in bulk (Excel) | Yes | Yes (except default tenant) | — | — | — |
+| Delete users | Yes | Yes (not self or Super Administrator) | — | — | — |
+| Reset user passwords | Yes | Yes (not Super Administrator) | — | — | — |
+| View / create / move / delete user groups | Yes | Yes | — (view permission point only) | — (view permission point only) | Read-only |
+| Manage custom roles | Yes | Yes (own tenant) | — | — | — |
+| Enter Model Configuration | — (not in default menu; reachable via permission points) | Yes | — | — | Read-only (Resource Management tab) |
+| Create / edit / delete models | Yes | Yes | — | — | — |
+| Use models | By grant | By grant | By grant | By grant | — |
+| Create / edit / delete knowledge bases | Yes | Yes | Yes | Creates and manages their own; edits others when granted **Can edit** | — |
+| Create / edit / delete agents | Yes | Yes | Yes | — | — |
+| Create / edit / delete MCP services | Yes | Yes | Yes | — (no menu entry by default) | — |
+| Create / edit / delete Skills | Yes | Yes | Yes | — (view permission point only) | — |
+| Enter Resource Space | — (not in default menu) | Yes | Yes | — | — |
+| Enter Review Center / review listing applications | — (not in default menu) | Yes (review permission for all three markets) | Review Center requires market permission; no review permission | — | — |
+| Manage tenant invitations | Yes | Yes | — | — | Read-only |
+| Manage API keys | Yes | Yes | — | — | Read-only |
+| Enter System configuration | Yes | — | — | — | — |
+| Enter Operations dashboard / Observability center | Yes | — | — | — | Yes |
 
 > This table is a summary; fine-grained operations follow permission points in role management, and whether a specific resource is visible or editable also depends on resource grants. For example, after an Administrator or Developer creates a resource, they must grant it to user groups via **Set access** before others can see it. The Super Administrator is allowed all permission points at runtime, but menus still come from role menu configuration (the initial seed has no Resource Space entry, for example).
 
@@ -628,7 +626,7 @@ Administrators and the Super Administrator manage tenant members under **Resourc
 
 #### Viewing and Filtering
 
-- The toolbar runs left to right: search box (placeholder **Search by email or username**, or **Search username** for CAS accounts), **Import users** button (shown only when the account can manage users and the current tenant is neither the default nor the asset owner tenant), multi-select role filter (placeholder **Role**, collapsing to "Role N" when multiple are selected), multi-select group filter (placeholder **User Group**, tree drop-down), and the **Clear filters** link (disabled without filters)
+- The toolbar runs left to right: search box (placeholder **Search by email or username**, or **Search username** for CAS accounts), **Import users** button (shown only when the account can manage users and the current tenant is not the default tenant), multi-select role filter (placeholder **Role**, collapsing to "Role N" when multiple are selected), multi-select group filter (placeholder **User Group**, tree drop-down), and the **Clear filters** link (disabled without filters)
 - The list shows username (display name preferred, falling back to username), email (falls back to username when missing), role tags (first two plus a collapsed count with a hover tooltip), group tags (unresolvable group IDs are dropped and `-` is shown when none resolve), and actions
 - The list uses a compact fixed-layout table with 10 rows per page by default and 10/20/50/100 options remembered per table; the action column is hidden without management permission or in read-only mode
 - Roles are shown as tags; multiple roles and custom roles display their role names; for managers the role filter options come from assignable roles, while read-only identities build them from roles already present in the list
@@ -639,19 +637,19 @@ Click **Edit** in a user row to modify the user's roles and user groups:
 
 - **Roles**: choose from assignable roles (see below); built-in roles and custom roles are shown as a multi-select, and at least one role is required
 - **User groups**: multi-select in the group tree; selected groups are added and existing groups are kept
-- The row **Edit** action is disabled for the Super Administrator and Asset Owner; non-super administrators can only manage members of their own tenant
+- The row **Edit** action is disabled for the Super Administrator; non-super administrators can only manage members of their own tenant
 - Removing your own Administrator role is disabled with the message "You cannot remove your own administrator role"; if the tenant would have no active administrator the change is rejected with "A tenant must keep at least one active administrator"
 - Adding administrators beyond the **max administrators per tenant** setting shows "The tenant has reached the maximum number of administrators"
-- Assignable roles: ordinary built-in roles (Administrator, Developer, Regular User, Operations) and custom roles of the tenant; the Super Administrator and Asset Owner are not assignable; platform API accounts can only be assigned Developer, Regular User, or a custom role
+- Assignable roles: ordinary built-in roles (Administrator, Developer, Regular User, Operations) and custom roles of the tenant; the Super Administrator is not assignable; platform API accounts can only be assigned Developer, Regular User, or a custom role
 - Concurrent role update conflicts show "Role update conflict. Refresh the list and try again."
 
 #### Delete User
 
-- Members other than yourself, the Super Administrator, and the Asset Owner can be deleted; when management is allowed the table has a checkbox column (yourself, the Super Administrator, and the Asset Owner cannot be selected), and once rows are selected a header bar shows **N selected**, **Clear selection**, and **Delete selected**; at most 500 users can be selected, otherwise "Select up to 500 users." is shown
+- Members other than yourself and the Super Administrator can be deleted; when management is allowed the table has a checkbox column (yourself and the Super Administrator cannot be selected), and once rows are selected a header bar shows **N selected**, **Clear selection**, and **Delete selected**; at most 500 users can be selected, otherwise "Select up to 500 users." is shown
 - Before deletion the impact is shown: the count and details of personal knowledge bases to be deleted (while counting it shows "Counting personal knowledge bases…", and failures report that details are temporarily unavailable); shared knowledge bases are kept
-- Users who cannot be deleted are listed with reasons (current account, user not found, not in the selected tenant, Super Administrator, Asset Owner); the deletion does not run in that case
+- Users who cannot be deleted are listed with reasons (current account, user not found, not in the selected tenant, Super Administrator); the deletion does not run in that case
 - A tenant can run only one user import or bulk deletion at a time; conflicts show "A user import or bulk deletion is already in progress for this tenant. Try again later."
-- The row **Reset password** action is disabled for yourself, the Super Administrator, and the Asset Owner; non-super administrators cannot reset Administrator or Asset Owner passwords; **Delete** is disabled for yourself, the Super Administrator, and the Asset Owner
+- The row **Reset password** action is disabled for yourself and the Super Administrator; non-super administrators cannot reset Administrator passwords; **Delete** is disabled for yourself and the Super Administrator
 
 #### Reset Password
 
@@ -752,14 +750,14 @@ For first-time setup of invitation codes and account registration, see the [Invi
 - The Super Administrator enters **Resource Management** → selects a tenant → **Invitations**
 - Administrators open **Resource Management** → **Invitations** in their own tenant
 - Click **Create Invitation** at the top right to open a 600-wide dialog and configure:
-  - **Invitation type (roles)**: multi-select built-in roles (Administrator, Developer, Regular User) and custom roles of the tenant, required; asset owner invitations can only be created by the Super Administrator and are offered only in the asset owner context
+  - **Invitation type (roles)**: multi-select built-in roles (Administrator, Developer, Regular User) and custom roles of the tenant, required
   - **Invitation code**: optional; empty generates one; only uppercase letters and digits are allowed (input is converted to uppercase and other characters are filtered), and a duplicate check runs asynchronously on blur; must be unique on the site
   - **Usable times**: number input, at least 1; the code becomes unusable when exhausted
-  - **User groups**: multi-select in the group tree (shown outside the asset owner invitation context); an administrator invitation without selected groups uses the tenant default user group; if loading the default group fails the dialog says you can select manually
+  - **User groups**: multi-select in the group tree; an administrator invitation without selected groups uses the tenant default user group; if loading the default group fails the dialog says you can select manually
   - **Expiry time**: date picker with past dates disabled; empty means permanent, still limited by the usable times; when editing, clearing the expiry and saving makes it permanent, and the dialog notes "Clear the expiry date and save to remove the time limit."
 - Editing an invitation only shows usable times, user groups, and expiry time; roles and invitation type are immutable after creation
 - The **Invitations** list shows: code (plain text with a copy button when the viewer can edit, `—` when read-only), invitation type (multiple role tags, compatible with legacy `code_type` mapping), usage (dashboard progress + "Remaining N times"), expiry time (**No expiry** when absent), user groups (tags; unresolved IDs dropped and **No groups** when none resolve), status (Available / Expired / Used up / Disabled with icon tags), and actions (edit, delete confirmation); invitations that grant an administrator role are visible only to the Super Administrator or tenant administrators; the action column is hidden without edit or delete permission
-- When no tenant is fixed (multi-tenant view), invitations are grouped by tenant in collapsible panels with independent pagination per group and a "Tenant: name" header; asset owner invitations form their own group titled **Asset Owner Invitations**
+- When no tenant is fixed (multi-tenant view), invitations are grouped by tenant in collapsible panels with independent pagination per group and a "Tenant: name" header
 
 > Deployments can control invitation registration with `ENABLE_INVITATION`; when disabled, only administrator invitations can be created and used for registration.
 
@@ -846,10 +844,10 @@ In the scenario of XX City People's Hospital, the correspondence between Nexent 
      - Action: **Can edit** (allows doctors in the same department to modify and improve)
   6. **Publish Agent**: Click **Publish** to put the agent into use
 - **Accessible Data**:
-  - ✅ Self-created "Spine CT Image Analysis Assistant" agent (editable, versions manageable)
-  - ✅ Other agents granted for use (such as "Orthopedics Medication Assistant") (Can view only)
-  - ✅ Orthopedics-related knowledge bases (can query; some allow upload of materials)
-  - ❌ Data from other tenants (such as Cardiology) (completely isolated)
+  - Self-created "Spine CT Image Analysis Assistant" agent: editable, versions manageable
+  - Other agents granted for use (such as "Orthopedics Medication Assistant"): use only
+  - Orthopedics-related knowledge bases: can query; some allow upload of materials
+  - Data from other tenants (such as Cardiology) is invisible, completely isolated
 
 #### Scenario 4: Orthopedics Inpatient (Regular User Role)
 
@@ -865,14 +863,14 @@ In the scenario of XX City People's Hospital, the correspondence between Nexent 
      - The agent provides early-stage rehabilitation videos and guidance based on the Orthopedics Rehabilitation knowledge base
   5. **Schedule Follow-up**: Book a one-month post-discharge outpatient follow-up through the agent
 - **Accessible Data**:
-  - ✅ "Orthopedics Rehabilitation Assistant" agent (Can view only)
-  - ❌ Doctor's diagnostic system (no permission)
-  - ❌ Other patients' data (completely isolated)
+  - "Orthopedics Rehabilitation Assistant" agent: use only
+  - Doctor's diagnostic system: no permission
+  - Other patients' data is invisible, completely isolated
 
 ### Get Help
 
-If you encounter any issues while using the platform:
+If you run into problems:
 
-- 📖 Check the **[FAQ](../quick-start/faq)** for detailed answers
-- 💬 Join our [Discord community](https://discord.gg/tb5H3S3wyv) to connect with other users
-- 🆘 Contact technical support for professional help
+- Check the **[FAQ](../quick-start/faq)**
+- Join the [Discord community](https://discord.gg/tb5H3S3wyv) to talk with other users
+- Contact technical support
