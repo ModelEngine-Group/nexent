@@ -17,6 +17,7 @@ import type { RoleListQuery } from "./useRoleListQuery";
 import { useRoleMutations } from "./useRoleMutations";
 import { createUserPickerState, type UserPickerState } from "./UserPicker";
 import {
+  ROLE_NAME_MAX_LENGTH,
   createEmptyDraft,
   type RoleDraft,
   type RoleDrawerMode,
@@ -30,6 +31,7 @@ import {
 import {
   displayRoleName,
   pageHasMenuPoint,
+  roleNameErrorKey,
   withDependencies,
 } from "./roleUtils";
 
@@ -113,7 +115,7 @@ export function useRoleEditor(
 
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [drawerMode, setDrawerMode] = useState<RoleDrawerMode>("create");
-  const [createStep, setCreateStep] = useState(0);
+  const [createStep, setCreateStepState] = useState(0);
   const [detail, setDetail] = useState<RoleDetail | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
   const [draft, setDraft] = useState<RoleDraft>(createEmptyDraft);
@@ -136,13 +138,25 @@ export function useRoleEditor(
     (drawerMode === "create" ||
       (drawerMode === "edit" && detail !== null && !detail.is_builtin));
 
+  /** Validate the role name before leaving the first create step. */
+  const setCreateStep = (step: number) => {
+    if (step > 0 && drawerMode === "create") {
+      const nameError = roleNameErrorKey(draft.name);
+      if (nameError) {
+        message.error(t(nameError));
+        return;
+      }
+    }
+    setCreateStepState(step);
+  };
+
   const openDetail = async (
     role: RoleSummary,
     mode: "view" | "edit" = "view"
   ) => {
     setDrawerMode(mode);
     setDrawerOpen(true);
-    setCreateStep(0);
+    setCreateStepState(0);
     setDetail(null);
     setDetailLoading(true);
     setDraft({
@@ -193,7 +207,7 @@ export function useRoleEditor(
     if (readOnly) return;
     setDrawerMode("create");
     setDrawerOpen(true);
-    setCreateStep(0);
+    setCreateStepState(0);
     setSelectedUserIds([]);
     setPicker(createUserPickerState());
     // A copy is a new role. Built-in status and members stay on the source.
@@ -205,7 +219,13 @@ export function useRoleEditor(
       const baseName = copyFrom.is_builtin
         ? displayRoleName(copyFrom, t)
         : copyFrom.role_name;
-      next.name = `${baseName} - ${t("tenantResources.roles.copySuffix")}`;
+      const suffix = ` - ${t("tenantResources.roles.copySuffix")}`;
+      const room = Math.max(0, ROLE_NAME_MAX_LENGTH - suffix.length);
+      const base = Array.from(baseName)
+        .slice(0, room)
+        .join("")
+        .trimEnd();
+      next.name = `${base}${suffix.slice(0, ROLE_NAME_MAX_LENGTH)}`;
       next.description = copyFrom.description || "";
       next.permissions = withDependencies(
         copyFrom.permissions,
@@ -227,7 +247,7 @@ export function useRoleEditor(
 
   const closeDrawer = () => {
     setDrawerOpen(false);
-    setCreateStep(0);
+    setCreateStepState(0);
     setDetail(null);
   };
 

@@ -1037,6 +1037,99 @@ async def test_knowledge_catalog_alias_over_signed_agentos(monkeypatch, tmp_path
         await _assert_prepared_evaluation_over_signed_http(evaluation_patches, tmp_path, knowledge_name=knowledge_name)
 
 
+@pytest.mark.stage("D3")
+@pytest.mark.case_id("AOS-TRANSPORT-D3-001")
+def test_workbench_knowledge_search_reauthorizes_snapshot(monkeypatch):
+    from fastapi import HTTPException
+
+    from agentos.knowledge.protocol import KnowledgeSearchHit
+    from agentos.protocol import ToolBinding
+    from management.api.knowledge_base.agentos_authorization import create_knowledge_authorization_router
+    from management.services.knowledge_base import search_authorization
+    from management.services.knowledge_base.file import reader as file_reader
+    from permission.authorization import dac, knowledge_search
+    from permission.authorization.grants import GrantAction, GrantRecord, GrantScope
+    from runtime.agentos.prepared import knowledge as prepared_knowledge
+    from tools.snapshot.portable import compile_portable_tool_records
+
+    monkeypatch.setattr(environment, "JWT_SECRET", "synthetic-workbench-knowledge-key")
+    actor = ServicePrincipal("user-a", "tenant-a")
+    row = {
+        "knowledge_id": 90, "index_name": "kb-mounted", "created_by": "owner",
+        "group_ids": "[42]", "ingroup_permission": "READ_ONLY", "knowledge_sources": "elasticsearch",
+        "embedding_model_id": 91, "deletion_request": None,
+    }
+    identity = {"tenant_id": actor.tenant_id, "user_roles": ["DEV"]}, [42]
+    grants = [GrantRecord(GrantScope.GROUPS, GrantAction.VIEW, 42)]
+    embedding = {"model_id": 91, "tenant_id": actor.tenant_id, "model_type": "embedding",
+                 "delete_flag": "N", "update_time": "revision-1"}
+    scope = SimpleNamespace(service_role="management", system=False, resource_prefix=None,
+                            actor_id=actor.user_id, tenant_id=actor.tenant_id)
+    port = SimpleNamespace(scope=scope, query=lambda *args, **kwargs: SimpleNamespace(
+        items=[dict(row, resource_tenant_id=actor.tenant_id)], next_cursor=None,
+    ))
+
+    @contextmanager
+    def ports(principal, *, context):
+        assert principal == actor
+        yield port, port, None
+
+    def attach_grants(rows):
+        for record in rows:
+            record["knowledge_grants"] = list(grants)
+        return rows
+
+    monkeypatch.setattr(file_reader.KnowledgeFileAuthorization, "identity", lambda self, *, context: identity)
+    monkeypatch.setattr(file_reader, "attach_knowledge_grants", attach_grants)
+    monkeypatch.setattr(search_authorization, "KnowledgeFileReader", lambda: file_reader.KnowledgeFileReader(ports=ports))
+    monkeypatch.setattr(dac, "get_role_permissions", lambda *args, **kwargs: {"kb:view"})
+    monkeypatch.setattr(knowledge_search, "read_knowledge_search_actor", lambda *args: identity)
+    monkeypatch.setattr(knowledge_search, "read_knowledge_search_records", lambda *args: [
+        dict(row, tenant_id=actor.tenant_id, knowledge_name="Mounted knowledge", knowledge_grants=list(grants)),
+    ])
+    monkeypatch.setattr(knowledge_search, "get_model_by_model_id", lambda *args: embedding)
+    monkeypatch.setattr(prepared_knowledge, "get_model_by_model_id", lambda *args: embedding)
+
+    tool, = compile_portable_tool_records(
+        [], agent_id=81, version_no=3, tenant_id=actor.tenant_id, user_id=actor.user_id,
+        agent_name="workbench_main", language="en", runtime_knowledge_tools=[{
+            "class_name": "KnowledgeBaseSearchTool", "name": "knowledge_base_search", "source": "local",
+            "params": [{"name": "index_names", "default": ["kb-mounted"]}],
+        }],
+    )
+    binding = ToolBinding(tool_id=tool.name, version="2", parameters=tool.metadata["prepared_knowledge_search"])
+    queries = []
+
+    async def search(self, payload, principal, *, context):
+        assert payload.knowledge_ids == [90] and principal == actor
+        await self._grant(payload, principal)
+        queries.append(payload.query)
+        return SimpleNamespace(data_revisions={90: "data-revision"}, hits=[KnowledgeSearchHit(
+            knowledge_id=90, file_id="a" * 32, file_version=1, chunk_id="one", content="mounted-document",
+            filename="mounted.txt", score=1.0, score_kind="hybrid", public_document={"path_or_url": "mounted.txt"},
+        )])
+
+    async def verify(self, resources, revisions, principal, *, context, **kwargs):
+        assert [resource.knowledge_id for resource in resources] == [90] and revisions == {90: "data-revision"}
+
+    monkeypatch.setattr(prepared_knowledge.KnowledgeSearchService, "search", search)
+    monkeypatch.setattr(prepared_knowledge.KnowledgeSearchService, "verify_data_revisions", verify)
+    management = FastAPI()
+    management.include_router(create_knowledge_authorization_router(), prefix="/api")
+    with serve(management) as management_url:
+        callback = AgentOSClient(management_url, _local_http_client)
+        monkeypatch.setattr(prepared_knowledge, "default_service", lambda: SimpleNamespace(client=callback, models=None))
+        configured = prepared_knowledge.materialize_knowledge_search([binding], actor)[tool.name]
+        assert "mounted-document" in build_sdk_local_tool(configured).forward("facts")
+
+        grants.append(GrantRecord(GrantScope.GROUPS, GrantAction.VIEW, 43))
+        with pytest.raises(HTTPException) as error:
+            prepared_knowledge.materialize_knowledge_search([binding], actor)
+        assert error.value.status_code == 409
+        assert error.value.detail == {"code": "AGENTOS_KNOWLEDGE_REVISION_MISMATCH"}
+    assert queries == ["facts"]
+
+
 async def _assert_prepared_evaluation_over_signed_http(monkeypatch, tmp_path, *, legacy_top_k=4, analysis_name="analyze_image", knowledge_name="knowledge_base_search"):
     from types import SimpleNamespace
     from web.server import agent_attachments
@@ -1284,7 +1377,9 @@ async def _assert_prepared_evaluation_over_signed_http(monkeypatch, tmp_path, *,
                 for key, text in rows if key in payload.file_ids]
         return SimpleNamespace(hits=hits, data_revisions={90: "v1"})
 
-    async def verify(self, resources, revisions, actor, *, context, native_documents, selected_files):
+    async def verify(self, resources, revisions, actor, *, context, native_documents, selected_files,
+                     include_grants_in_revision):
+        assert include_grants_in_revision
         assert native_documents and selected_files == [selected] and revisions == {90: "v1"}
 
     monkeypatch.setattr(knowledge_search, "read_knowledge_search_records", read_knowledge)

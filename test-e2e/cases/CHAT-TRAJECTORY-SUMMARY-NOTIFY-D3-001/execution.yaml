@@ -15,7 +15,10 @@ notes: >-
   repository test environment. The script prepares a private channel, schema and
   archive root, produces synthetic Runtime executions, and runs the Ops managed
   worker. It checks that the worker, subscription, schema and archive root are
-  released. The Mock profile refers to synthetic OTLP input.
+  released. The Mock profile refers to synthetic OTLP input. The statistics check
+  redirects literal SQL to the same private schema and removes the listener in
+  finally. Its advisory lock is substituted to avoid shared scope contention.
 acceptance_bindings:
   AC-01: [test_notification_updates_target_before_next_scan]
   AC-02: [test_periodic_reconciliation_recovers_missed_notification]
+  AC-03: [test_historical_samples_are_filled_once_and_aggregated_in_postgres]

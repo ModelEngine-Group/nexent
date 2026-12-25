@@ -9,8 +9,25 @@ import type {
   RoleSummary,
 } from "@/services/roleService";
 
+import { ROLE_NAME_MAX_LENGTH } from "./roleConstants";
+
 /** Translation function shape shared by the role helpers. */
 export type RoleTranslate = (key: string) => string;
+
+/** Translation key for the first role-name problem, or null when valid. */
+export function roleNameErrorKey(name: string): string | null {
+  const trimmed = name.trim();
+  if (!trimmed) return "tenantResources.roles.nameRequired";
+  if (/[\u0000-\u001f<>]/.test(trimmed)) {
+    return "tenantResources.roles.nameInvalid";
+  }
+  // Count characters the way the backend's Python length check does, so an
+  // emoji does not use two of the 50 slots.
+  if (Array.from(trimmed).length > ROLE_NAME_MAX_LENGTH) {
+    return "tenantResources.roles.nameTooLong";
+  }
+  return null;
+}
 
 /** Action segment of a permission point code ("kb:view" -> "view"). */
 export function pointAction(code: string): string {
@@ -70,6 +87,7 @@ const ERROR_KEYS: Record<string, string> = {
   "Built-in roles cannot be deleted": "tenantResources.roles.builtinLocked",
   "Built-in roles cannot be edited": "tenantResources.roles.builtinLocked",
   "Users must belong to the tenant": "tenantResources.roles.userTenantMismatch",
+  "Validation failed": "tenantResources.roles.validationFailed",
 };
 
 /** Map a backend error message to its localized text when one is known. */

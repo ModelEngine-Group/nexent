@@ -5,8 +5,10 @@ case:
   case_id: CHAT-TRAJECTORY-SUMMARY-NOTIFY-D3-001
   feature_id: CHAT-TRAJECTORY
   requirement_ids:
+  - CHAT-TRAJECTORY-STATISTICS-PERF-20261223
   - CHAT-TRAJECTORY-SUMMARY-20261113
   business_rule_ids:
+  - TRJ-RULE-003
   - TRJ-RULE-002
   - TRJ-RULE-006
   title: Runtime 归档通知触发 Ops 定向更新执行摘要
@@ -22,25 +24,34 @@ case:
   steps:
   - order: 1
     action: 等 Ops 完成初次巡检并订阅 Redis 后，Runtime 在同会话发布大轮次和约 700 KiB 的新轮次，旧轮次超过当前摘要投影预算。
-    expected: 新归档持久发布后 5 秒内，新轮次由未归档变为成功并写入完整摘要。旧轮次保持未归档，重复通知不重复写入摘要。
+    expected: 新归档持久发布后 5 秒内，新轮次由未归档变为成功并写入包含零值首 Token 耗时样本的完整摘要。旧轮次保持未归档，重复通知不重复写入摘要。
   - order: 2
     action: 关闭用例自有 Ops 订阅连接及线程并发布新归档，由新的 Ops 实例执行补偿扫描。
-    expected: 文件可用且未收到通知的执行起初仍未归档，例行扫描补齐其摘要。释放用例自有连接、线程、数据库 schema 和轨迹目录。
+    expected: 文件可用且未收到通知的执行起初仍未归档，例行扫描补齐其摘要和零值首 Token 耗时样本。释放用例自有连接、线程、数据库 schema 和轨迹目录。
+  - order: 3
+    action: 以缺少样本的历史执行、已补齐执行及已过期执行刷新统计。再次执行无变化的巡检，随后重新计算。
+    expected: 仅回读待补齐的归档，已过期执行保留耗时且不提供首 Token 样本。相同输入跳过重算，强制复算使用数据库中的原始样本。
   expected_results:
-  - 新轮次在 5 秒内独立完成摘要，旧轮次状态不变，重复通知不改变摘要更新时间。
-  - 未投递的通知由例行扫描补偿，独占资源释放。
+  - 新轮次在 5 秒内独立完成摘要，持久化零值首 Token 耗时样本，旧轮次状态不变，重复通知不改变摘要更新时间。
+  - 未投递的通知由例行扫描补偿，零值首 Token 耗时正确保存，独占资源释放。
+  - 样本包含有效零值和重复值，分位数按原始样本计算；无变化不发布新快照，补齐后复算无需读取归档。
   forbidden_side_effects:
   - 不修改其他会话、频道和数据库 schema。
   acceptance:
   - id: AC-01
-    description: 已持久发布的新轮次在 5 秒内独立完成摘要，旧轮次和重复通知不产生额外写入。
+    description: 已持久发布的新轮次在 5 秒内独立完成摘要，持久化零值首 Token 耗时样本，旧轮次和重复通知不产生额外写入。
     steps: [1]
     expected_results: [1]
     forbidden_side_effects: [1]
   - id: AC-02
-    description: 通知丢失时归档仍可读，例行扫描补齐摘要并释放自有资源。
+    description: 通知丢失时归档仍可读，例行扫描补齐摘要和零值首 Token 耗时样本并释放自有资源。
     steps: [2]
     expected_results: [2]
+    forbidden_side_effects: [1]
+  - id: AC-03
+    description: 历史样本补齐、过期过滤、准确聚合和未变化跳过均在独立数据库范围验证。
+    steps: [3]
+    expected_results: [3]
     forbidden_side_effects: [1]
   source:
     spec_path: nexent-doc/docs/Developing/chat-local-file-trajectory/design.md

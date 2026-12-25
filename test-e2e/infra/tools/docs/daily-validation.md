@@ -4,6 +4,29 @@ Strict `validate_test_assets.py --phase implementation` remains the developer ga
 It fails on every finding. Daily uses `--daily-report <outside-checkout>/asset-validation.json`
 instead of `--generate`; it never rewrites repository assets or silently shrinks the plan.
 
+## Docker Daily scope
+
+Validate every registered Case before selecting the Docker plan. List Cases requiring a live cluster
+or an isolated release lab in `test-e2e/infra/config/docker-daily-exclusions.yaml`. Keep
+offline Helm rendering, Docker checks and mixed Features under test. Split live
+cluster acceptance into a separate Case when a contract spans both environments.
+Unfiltered plan and Daily use the same exclusions. Explicit selections remain
+available. The parent records the registered count and excluded IDs in
+`execution_scope`. Excluded Cases never count as passes or missed runs.
+
+After Docker preflight, validate and reload the Web Nginx configuration to resolve
+the current Gateway. Verify the deployment version through the Web origin.
+Inspect `d0/web-gateway.json` on failure. Other stages may proceed.
+Keep generated registry and Excel views outside the operational checkout.
+Use `--generate` in a development checkout when the reading views are needed.
+
+The shared Docker deployment runs `WEB-STATIC-SMOKE-D3-001` (read-only Web
+and Gateway) and `DEPLOY-WEB-IMAGE-D5-001` (temporary image containers).
+Run `WEB-STATIC-ENTRY-D3-001` with the four private releases described in
+its profile and `DEPLOY-WEB-STATIC-D5-001` with the offline Compose VM lab.
+Keep both available through explicit Case selection. Their acceptance requires
+separate results. Never substitute shared services for either lab.
+
 ## D1 case-level parallelism
 
 The optional `d1_case_workers` setting in the test home's `config/pipeline.yaml`

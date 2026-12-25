@@ -72,6 +72,29 @@ def test_duplicate_suffix_keeps_maximum_length_name_valid():
     assert AgentInfoRequest(name=name).name == name
 
 
+def test_duplicate_suffix_skips_values_reserved_by_the_current_batch():
+    from management.services.agent.naming import generate_unique_agent_value
+
+    assert generate_unique_agent_value(
+        "name", "same", "tenant", agents_cache=[], reserved_values={"same_1", "same_2"}
+    ) == "same_3"
+    assert generate_unique_agent_value(
+        "display_name", "Shown", "tenant", agents_cache=[], reserved_values={"Shown_1"}
+    ) == "Shown_2"
+
+
+@pytest.mark.asyncio
+async def test_regeneration_fallback_skips_values_reserved_by_the_current_batch(mocker):
+    from management.services.agent import naming
+
+    mocker.patch.object(naming, "load_default_generation_prompt", return_value={})
+    mocker.patch.object(naming, "compose_name_regeneration", return_value=SimpleNamespace(user="u", system="s"))
+    mocker.patch.object(naming, "invoke_chat_prompt", side_effect=RuntimeError("provider down"))
+    assert await naming.regenerate_agent_value(
+        "name", "same", ["same", "same_1"], "task", 1, "tenant", agents_cache=[], user_id="actor"
+    ) == "same_2"
+
+
 @pytest.mark.asyncio
 async def test_regeneration_retries_invalid_model_output(mocker):
     from management.services.agent import naming

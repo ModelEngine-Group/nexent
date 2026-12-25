@@ -12,6 +12,7 @@ from unittest.mock import Mock
 
 import pytest
 
+from nexent.core.agents.sandbox_callbacks import SandboxCallbackPublicError
 from nexent.core.tools.upload_to_s3_tool import UploadToS3Tool
 
 
@@ -105,8 +106,17 @@ def test_upload_failure_closes_stream_without_success_side_effects(upload, failu
         return False, 'storage unavailable'
 
     tool.minio_client.upload_fileobj.side_effect = fail
-    with pytest.raises(Exception, match='storage unavailable'):
+    with pytest.raises(SandboxCallbackPublicError) as caught:
         tool.forward('report.txt')
+    error = caught.value
+    assert 'storage unavailable' not in error.public_message
+    if failure == 'exception':
+        assert error.public_message == 'Failed to upload file. Please try again.'
+        assert isinstance(error.__cause__, OSError)
+        assert str(error.__cause__) == 'storage unavailable'
+    else:
+        assert 'S3 storage rejected the upload' in error.public_message
+        assert 'storage unavailable' in str(error)
     assert handles[0].closed
     callback.assert_not_called()
     assert tool.uploaded_paths == set()

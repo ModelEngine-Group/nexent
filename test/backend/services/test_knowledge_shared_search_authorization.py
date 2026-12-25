@@ -1,9 +1,15 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """UT-BE-DPR-SHARED-SEARCH-01 uses real own/asset SI projections and actual DAC."""
 
+from types import SimpleNamespace
+
 import pytest
+import sqlalchemy as sa
+from sqlalchemy.orm import Session
+
 from agentos.knowledge.protocol import KnowledgeSearchAuthorization
 from contracts.constants.constants import ASSET_OWNER_TENANT_ID
+from infrastructure.rdb import client, knowledge_search_records
 from management.services.knowledge_base.search_authorization import (
     authorize_knowledge_search,
 )
@@ -29,6 +35,43 @@ def test_batch_grant_preserves_resource_tenants_and_requested_order(reader):
         (2, ASSET_OWNER_TENANT_ID), (1, s.actor.tenant_id)]
     assert s.opened == []
     assert s.actor.user_id == "user-a" and s.actor.tenant_id == "tenant-a"
+
+
+def test_live_search_grants_match_snapshot_revisions(reader, mocker):
+    reader.update("cleanse_knowledge", embedding_model_id=2)
+    table = reader.tables["cleanse_knowledge"]
+    mocker.patch.object(knowledge_search_records, "KnowledgeRecord", SimpleNamespace(
+        **dict(table.c),
+        knowledge_name=sa.literal("Knowledge base").label("knowledge_name"),
+        knowledge_describe=sa.literal("").label("knowledge_describe"),
+    ))
+    mocker.patch.object(client, "get_db_session", side_effect=lambda: Session(reader.actor_engine))
+
+    def attach_grants(rows, *, session):
+        for row in rows:
+            row["knowledge_grants"] = (
+                [GrantRecord(GrantScope.GROUPS, GrantAction.EDIT, 10)] if row["index_name"] == "kb-one" else []
+            )
+        return rows
+
+    mocker.patch.object(knowledge_search_records, "attach_knowledge_grants", side_effect=attach_grants)
+
+    compiled_rows = knowledge_search_records.read_knowledge_search_records(reader.actor.tenant_id, ["shared", "kb-one"])
+    assert {row["index_name"]: len(row["knowledge_grants"]) for row in compiled_rows} == {"shared": 0, "kb-one": 1}
+
+    request = KnowledgeSearchAuthorization(knowledge_ids=[2, 1], include_grants_in_revision=True)
+    grant = authorize_knowledge_search(request, reader.actor, context=context(), reader=reader.service)
+    assert [(item.knowledge_id, item.embedding_model_id) for item in grant.knowledge_bases] == [(2, 2), (1, 2)]
+    assert {item.collection: item.revision for item in grant.knowledge_bases} == {
+        row["index_name"]: knowledge_search_revision(row) for row in compiled_rows
+    }
+    metadata_request = KnowledgeSearchAuthorization(knowledge_ids=[2, 1])
+    metadata_grant = authorize_knowledge_search(metadata_request, reader.actor, context=context(), reader=reader.service)
+    assert metadata_request.model_dump() == {"knowledge_ids": [2, 1]}
+    assert {item.collection: item.revision for item in metadata_grant.knowledge_bases} == {
+        row["index_name"]: knowledge_search_revision({key: value for key, value in row.items() if key != "knowledge_grants"})
+        for row in compiled_rows
+    }
 
 
 @pytest.mark.parametrize("fault", ["membership", "missing", "private", "closed", "model"])

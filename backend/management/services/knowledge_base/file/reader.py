@@ -37,7 +37,7 @@ class KnowledgeFileReader:
         self.ports = ports
 
     @staticmethod
-    def _authorized_rows(rows, identity, actor, *, context, edit):
+    def _authorized_rows(rows, identity, actor, *, context, edit, include_grants=False):
         selected = []
         for value in rows:
             row = dict(value)
@@ -47,14 +47,17 @@ class KnowledgeFileReader:
             row["tenant_id"] = tenant
             selected.append(row)
         member, groups = KnowledgeFileAuthorization(identity, user_id=actor.user_id).identity(context=context)
-        permissions = resolve_knowledge_permissions(attach_knowledge_grants([dict(row) for row in selected]), actor.user_id, actor.tenant_id,
-            member, groups, speed_mode=False)
+        authorized_rows = attach_knowledge_grants([dict(row) for row in selected])
+        permissions = resolve_knowledge_permissions(
+            authorized_rows, actor.user_id, actor.tenant_id, member, groups, speed_mode=False,
+        )
         if any(permissions[row["index_name"]] is None or edit and permissions[row["index_name"]] not in {"EDIT", "CREATOR"}
                for row in selected):
             raise ScopeDenied()
-        return selected
+        return authorized_rows if include_grants else selected
 
-    def knowledges(self, knowledge_ids, actor, *, context, edit=False):
+    def knowledges(self, knowledge_ids, actor, *, context, edit=False, include_grants=False):
+        """Read a search scope and optionally retain the grants used to authorize it."""
         if (not isinstance(knowledge_ids, (list, tuple)) or not 0 < len(knowledge_ids) <= 100
             or any(type(value) is not int or value <= 0 for value in knowledge_ids)
             or len(set(knowledge_ids)) != len(knowledge_ids)):
@@ -72,7 +75,7 @@ class KnowledgeFileReader:
                 or len({row["index_name"] for row in page.items}) != len(page.items)):
                 raise ScopeDenied()
             rows = {row["knowledge_id"]: row for row in self._authorized_rows(
-                page.items, identity, actor, context=context, edit=edit)}
+                page.items, identity, actor, context=context, edit=edit, include_grants=include_grants)}
             return [rows[key] for key in knowledge_ids]
 
     @contextmanager

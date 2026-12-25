@@ -17,17 +17,17 @@ case:
     fixture: Synthetic actor and controlled object storage with real file streams.
   steps:
     - order: 1
-      action: Start empty and stage an uploaded file. Publish a different version with the same name.
-      expected: The downloaded source and published bytes are distinct.
+      action: Stage an uploaded file, explicitly publish an edited copy and finalize a new empty Shell output.
+      expected: The source is unchanged. The edited file and zero-byte output are each published once.
     - order: 2
-      action: Load both versions into a new workspace. Attempt an unrelated artifact and close the workspace.
-      expected: Both copies are distinct. The unlinked object is rejected and temporary files are removed.
+      action: Load both versions and the empty output into a new workspace. Attempt an unrelated artifact and close the workspace.
+      expected: Both copies are distinct and the empty file reads as zero bytes. The unlinked object is rejected and temporary files are removed.
     - order: 3
       action: Resolve the exact publication, change the version and derive two Kubernetes run paths.
       expected: Only the exact version matches. Two distinct paths share the same owner.
   expected_results:
     - A clean directory accepts the upload and exports only the intended output.
-    - Two versions survive without overwriting or sharing run directories.
+    - Two versions and an empty file survive without overwriting or sharing run directories.
     - Only the granted publication may use the registered tool.
   forbidden_side_effects:
     - No external network or real credentials.

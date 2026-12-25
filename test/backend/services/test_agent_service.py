@@ -6750,6 +6750,43 @@ async def test_regenerate_agent_name_batch_impl_llm_failure_fallback(monkeypatch
     assert result == [{'name': 'dup_fallback', 'display_name': 'Dup_fallback'}]
 
 
+@pytest.mark.asyncio
+async def test_regenerate_agent_name_batch_impl_fallback_is_batch_unique(monkeypatch):
+    existing = [{'agent_id': 2, 'name': 'dup_name', 'display_name': 'Dup'}]
+    monkeypatch.setattr('management.services.agent.configuration.query_all_agent_info_by_tenant_id', lambda tenant_id: existing, raising=False)
+    monkeypatch.setattr('management.services.agent.configuration.tenant_config_manager.get_model_config', lambda key, tenant_id: {'model_id': 'model-1', 'display_name': 'LLM'}, raising=False)
+
+    async def fail(**kwargs):
+        raise RuntimeError('llm-fail')
+
+    monkeypatch.setattr('management.services.agent.configuration.regenerate_agent_value', fail, raising=False)
+    request = AgentNameBatchRegenerateRequest(items=[
+        AgentNameBatchRegenerateItem(agent_id=1, name='dup_name', display_name='Dup'),
+        AgentNameBatchRegenerateItem(agent_id=1, name='dup_name', display_name='Dup'),
+    ])
+    result = await agent_service.regenerate_agent_name_batch_impl(request, identity=AuthenticatedIdentity('test_user', 'test_tenant'))
+    assert [entry['name'] for entry in result] == ['dup_name_1', 'dup_name_2']
+    assert [entry['display_name'] for entry in result] == ['Dup_1', 'Dup_2']
+
+
+@pytest.mark.asyncio
+async def test_regenerate_agent_name_batch_impl_deduplicates_unconflicted_repeats(monkeypatch):
+    monkeypatch.setattr('management.services.agent.configuration.query_all_agent_info_by_tenant_id', lambda tenant_id: [], raising=False)
+    monkeypatch.setattr('management.services.agent.configuration.tenant_config_manager.get_model_config', lambda key, tenant_id: {'model_id': 'model-1', 'display_name': 'LLM'}, raising=False)
+
+    async def fail(**kwargs):
+        raise RuntimeError('llm-fail')
+
+    monkeypatch.setattr('management.services.agent.configuration.regenerate_agent_value', fail, raising=False)
+    request = AgentNameBatchRegenerateRequest(items=[
+        AgentNameBatchRegenerateItem(agent_id=1, name='fresh', display_name='Fresh'),
+        AgentNameBatchRegenerateItem(agent_id=1, name='fresh', display_name='Fresh'),
+    ])
+    result = await agent_service.regenerate_agent_name_batch_impl(request, identity=AuthenticatedIdentity('test_user', 'test_tenant'))
+    assert [entry['name'] for entry in result] == ['fresh', 'fresh_1']
+    assert [entry['display_name'] for entry in result] == ['Fresh', 'Fresh_1']
+
+
 # =====================================================================
 # Tests for _resolve_model_ids_with_fallback helper function
 # =====================================================================

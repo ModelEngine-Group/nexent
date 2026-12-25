@@ -1,0 +1,55 @@
+schema_version: '1.0'
+change:
+  change_id: E2E-DAILY-FIX-20261224
+  change_type: test-fix
+  title: Repair stale Daily e2e expectations and test-harness fixtures
+  description: >-
+    Repair the formal cases that failed the 2026-12-24 Daily batch after product
+    changes already merged to develop: super-admin-only tenant creation,
+    removal of the document tag predicate helper and deferred 202 index
+    deletion, the durable evaluation case-set requirement for pending run
+    redispatch, the Chinese Skills tab label, the AuthorizationProvider
+    requirement of ResourceCardGrid, and a test-local matchMedia mock that
+    destroyed its implementation after each test. No product, deployment or
+    CI changes.
+  traditional_ut:
+    decision: exempt
+    reason: This change updates only formal e2e case scripts and their case contracts; no product code changed.
+    behaviors: []
+  affected_features:
+    existing:
+    - F-017
+    - F-177
+    - F-024
+    - V5-REL-AUTO-CCF3D3CB5D0FC268
+    - V5-PW-RESOURCE-01
+    - V5-PW-RESOURCE-04
+    added: []
+    modified: []
+    retired: []
+  affected_cases:
+    existing: []
+    added: []
+    modified:
+    - API-024
+    - API-AUTO-357B84F01BA6D321
+    - REL-AUTO-CCF3D3CB5D0FC268
+    - PW-RESOURCE-01
+    - PW-RESOURCE-04
+    - UT-FE-AUTO-4124855DB982BD12
+    - UT-FE-AUTO-C254DA4CFEA74731
+    retired: []
+  notes: >-
+    API-024 creates its scratch tenant through the super_admin anchor because
+    tenant creation has required SU since #4525. API-AUTO-357B84F01BA6D321 uses
+    the current filter_authorized_resource_ids predicate path and confirms the
+    deferred 202 index deletion through confirm_index_deletion.
+    REL-AUTO-CCF3D3CB5D0FC268 seeds one active AgentEvaluationCase row per
+    expected dispatchable run. PW-RESOURCE-01 and PW-RESOURCE-04 use the zh
+    tab label 技能. UT-FE-AUTO-4124855DB982BD12 mocks AuthorizationProvider for
+    ResourceCardGrid and follows the single-argument onPageChange callback.
+    UT-FE-AUTO-C254DA4CFEA74731 relies on the runner matchMedia setup, keeps a
+    stable i18n mock and stops restoring mocks after each test.
+    TENANT-SU-TENANTLESS-D3-001 failed because the deployed test database still
+    carries an active SU membership bound to a real tenant; that is a
+    documented legacy-install data state, so the case is intentionally unchanged.

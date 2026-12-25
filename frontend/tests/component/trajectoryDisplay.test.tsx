@@ -149,6 +149,9 @@ describe("directory names", () => {
       );
       fireEvent.mouseDown(screen.getByRole("combobox"));
       const candidate = await screen.findByText("展示名称");
+      expect(
+        screen.queryByRole("button", { name: "trajectory.loadMore" })
+      ).toBeNull();
       if (facet === "users") {
         expect(screen.queryByText("示例租户")).not.toBeInTheDocument();
       } else {
@@ -173,6 +176,64 @@ describe("directory names", () => {
       expect(screen.queryByText("internal-id")).not.toBeInTheDocument();
     }
   );
+
+  it.each(["users", "agents", "conversations"] as const)(
+    "shows a full-width load action for %s and hides it after the last page",
+    async (facet) => {
+      api.facets
+        .mockResolvedValueOnce({
+          items: [{ id: "1", name: "First", tenant_id: "t" }],
+          next_cursor: "more",
+        })
+        .mockResolvedValueOnce({
+          items: [{ id: "2", name: "Last", tenant_id: "t" }],
+          next_cursor: null,
+        });
+      const onChange = vi.fn();
+      render(
+        <DirectoryFilter facet={facet} filters={{}} onChange={onChange} />,
+        {
+          wrapper,
+        }
+      );
+      await userEvent.click(screen.getByRole("combobox"));
+      const more = await screen.findByRole("button", {
+        name: "trajectory.loadMore",
+      });
+      expect(more).toHaveClass("ant-btn-block");
+      expect(more.querySelector(".lucide-chevron-down")).toBeInTheDocument();
+      await userEvent.click(more);
+      expect(await screen.findByText("Last")).toBeVisible();
+      expect(screen.getByText("First")).toBeVisible();
+      expect(more).not.toBeInTheDocument();
+      expect(onChange).not.toHaveBeenCalled();
+    }
+  );
+
+  it("only offers more agents for the current search while another page exists", async () => {
+    const agent = { id: "1", name: "Assistant", tenant_id: "t" };
+    api.facets
+      .mockResolvedValueOnce({ items: [agent], next_cursor: "more" })
+      .mockResolvedValueOnce({
+        items: [{ ...agent, name: "Search Assistant" }],
+        next_cursor: null,
+      });
+    render(<DirectoryFilter facet="agents" filters={{}} onChange={vi.fn()} />, {
+      wrapper,
+    });
+    const input = screen.getByRole("combobox");
+    fireEvent.mouseDown(input);
+    const more = await screen.findByRole("button", {
+      name: "trajectory.loadMore",
+    });
+    fireEvent.change(input, { target: { value: "Assist" } });
+    expect(more).not.toBeInTheDocument();
+    await waitFor(() => expect(api.facets).toHaveBeenCalledTimes(2));
+    expect(await screen.findByText("Search Assistant")).toBeVisible();
+    expect(
+      screen.queryByRole("button", { name: "trajectory.loadMore" })
+    ).toBeNull();
+  });
 
   it("does not display an ID supplied as the fallback name", async () => {
     api.facets.mockResolvedValue({

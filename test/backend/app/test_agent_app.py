@@ -1781,7 +1781,7 @@ def test_list_agent_page_api_forwards_filters_and_returns_paged_agents(
     response = config_client.get(
         "/agent/list/page",
         params={
-            "tenant_id": "tenant_123",
+            "tenant_id": "auth_tenant",
             "permission": "EDIT",
             "search": "support",
             "page": 2,
@@ -1794,7 +1794,7 @@ def test_list_agent_page_api_forwards_filters_and_returns_paged_agents(
     assert response.status_code == 200
     assert response.json() == mock_list_agent_page.return_value
     mock_list_agent_page.assert_awaited_once_with(
-        tenant_id="tenant_123",
+        tenant_id="auth_tenant",
         user_id="test_user",
         caller_tenant_id="auth_tenant",
         permission="EDIT",
@@ -1804,6 +1804,87 @@ def test_list_agent_page_api_forwards_filters_and_returns_paged_agents(
         sort_by_update_time=False,
         include_repository_info=True,
     )
+
+
+def test_list_agent_page_api_rejects_other_tenant_for_non_super_admin(
+    mocker, mock_auth_header
+):
+    mocker.patch(
+        "management.api.agent.configuration.get_current_user_info",
+        return_value=("test_user", "auth_tenant", "en"),
+    )
+    mocker.patch(
+        "management.api.agent.configuration.get_current_user_context",
+        return_value=("test_user", "auth_tenant", ("ADMIN",)),
+    )
+    mock_list_agent_page = mocker.patch(
+        "management.api.agent.configuration.list_agent_page_impl",
+        new_callable=AsyncMock,
+    )
+
+    response = config_client.get(
+        "/agent/list/page",
+        params={"tenant_id": "other_tenant", "include_repository_info": "true"},
+        headers=mock_auth_header,
+    )
+
+    assert response.status_code == 403
+    assert response.json()["detail"] == "Resource reads are limited to your tenant"
+    mock_list_agent_page.assert_not_awaited()
+
+
+def test_list_agent_page_api_allows_other_tenant_for_super_admin(
+    mocker, mock_auth_header
+):
+    mocker.patch(
+        "management.api.agent.configuration.get_current_user_info",
+        return_value=("su_user", "system", "en"),
+    )
+    mocker.patch(
+        "management.api.agent.configuration.get_current_user_context",
+        return_value=("su_user", "system", ("SU",)),
+    )
+    mock_list_agent_page = mocker.patch(
+        "management.api.agent.configuration.list_agent_page_impl",
+        new_callable=AsyncMock,
+    )
+    mock_list_agent_page.return_value = {"items": [], "pagination": {"total": 0}}
+
+    response = config_client.get(
+        "/agent/list/page",
+        params={"tenant_id": "other_tenant"},
+        headers=mock_auth_header,
+    )
+
+    assert response.status_code == 200
+    assert mock_list_agent_page.await_args.kwargs["tenant_id"] == "other_tenant"
+
+
+def test_list_agent_page_api_allows_context_resolved_tenant_for_non_super_admin(
+    mocker, mock_auth_header
+):
+    mocker.patch(
+        "management.api.agent.configuration.get_current_user_info",
+        return_value=("test_user", "tenant_id", "en"),
+    )
+    mocker.patch(
+        "management.api.agent.configuration.get_current_user_context",
+        return_value=("test_user", "real_tenant", ("ADMIN",)),
+    )
+    mock_list_agent_page = mocker.patch(
+        "management.api.agent.configuration.list_agent_page_impl",
+        new_callable=AsyncMock,
+    )
+    mock_list_agent_page.return_value = {"items": [], "pagination": {"total": 0}}
+
+    response = config_client.get(
+        "/agent/list/page",
+        params={"tenant_id": "real_tenant"},
+        headers=mock_auth_header,
+    )
+
+    assert response.status_code == 200
+    assert mock_list_agent_page.await_args.kwargs["tenant_id"] == "real_tenant"
 
 
 def test_list_agent_page_api_forwards_publish_time_sort(mocker, mock_auth_header):
@@ -1957,6 +2038,10 @@ def test_list_all_agent_info_api_success(mocker, mock_auth_header):
 def test_list_all_agent_info_api_with_explicit_tenant_id(mocker, mock_auth_header):
     """Test list_all_agent_info_api success case with explicit tenant_id."""
     mock_get_user_info = mocker.patch("management.api.agent.configuration.get_current_user_info")
+    mocker.patch(
+        "management.api.agent.configuration.get_current_user_context",
+        return_value=("test_user", "auth_tenant", ("SU",)),
+    )
     mock_list_all_agent = mocker.patch(
         "management.api.agent.configuration.list_all_agent_info_impl", new_callable=AsyncMock)
     # Mock return values - auth tenant_id is different from explicit tenant_id
@@ -1974,6 +2059,33 @@ def test_list_all_agent_info_api_with_explicit_tenant_id(mocker, mock_auth_heade
     mock_list_all_agent.assert_called_once_with(
         tenant_id=explicit_tenant_id, user_id="test_user")
     assert response.json() == [{"agent_id": 3, "name": "Agent 3"}]
+
+
+def test_list_all_agent_info_api_rejects_other_tenant_for_non_super_admin(
+    mocker, mock_auth_header
+):
+    mocker.patch(
+        "management.api.agent.configuration.get_current_user_info",
+        return_value=("test_user", "auth_tenant", "en"),
+    )
+    mocker.patch(
+        "management.api.agent.configuration.get_current_user_context",
+        return_value=("test_user", "auth_tenant", ("ADMIN",)),
+    )
+    mock_list_all_agent = mocker.patch(
+        "management.api.agent.configuration.list_all_agent_info_impl",
+        new_callable=AsyncMock,
+    )
+
+    response = config_client.get(
+        "/agent/list",
+        params={"tenant_id": "other_tenant"},
+        headers=mock_auth_header,
+    )
+
+    assert response.status_code == 403
+    assert response.json()["detail"] == "Resource reads are limited to your tenant"
+    mock_list_all_agent.assert_not_awaited()
 
 
 def test_list_all_agent_info_api_asset_owner_tenant_single_query(mocker, mock_auth_header):
@@ -2015,6 +2127,10 @@ def test_list_all_agent_info_api_exception_with_explicit_tenant_id(mocker, mock_
     """Test list_all_agent_info_api exception handling with explicit tenant_id query parameter."""
     # Setup mocks using pytest-mock
     mock_get_user_info = mocker.patch("management.api.agent.configuration.get_current_user_info")
+    mocker.patch(
+        "management.api.agent.configuration.get_current_user_context",
+        return_value=("test_user", "auth_tenant", ("SU",)),
+    )
     mock_list_all_agent = mocker.patch(
         "management.api.agent.configuration.list_all_agent_info_impl", new_callable=AsyncMock)
     # Mock return values and exception

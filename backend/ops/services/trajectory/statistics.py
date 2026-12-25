@@ -6,9 +6,26 @@ import threading
 import time
 from datetime import UTC, datetime
 
+from contracts.constants import environment as config
+from contracts.errors.trajectory import QueryError
+from nexent.monitor.trajectory.io import TrajectoryCorrupt
+from nexent.monitor.trajectory.reader import JSONReader, TrajectoryReadBudgetExceeded
 from ops.db.trajectory.catalog import TrajectoryCatalog
 
+from .nodes import build_nodes
+from .primitives import Budget
+from .projection import model_ttft_samples
+
 logger = logging.getLogger(__name__)
+
+# Whole-store failures and concurrent snapshot changes must still abort publication.
+_SKIPPABLE_ARCHIVE_ERRORS = {
+    "content_expired",
+    "trajectory_corrupt",
+    "trajectory_not_found",
+    "trajectory_unarchived",
+    "query_budget_exceeded",
+}
 
 
 class StatisticsRefresher:
@@ -17,105 +34,150 @@ class StatisticsRefresher:
 
         self.projector = Projector(store, repository)
         self.repository = repository
-        self._cache = {}
-        self._cache_bytes = 0
+        # Successful inputs are process-local. A restart rechecks PG without rereading projected files.
+        self._published = {}
+        self.unchanged = 0
 
-    def refresh(self, tenants, kind, identity, check=lambda: None):
-        from nexent.monitor.trajectory.reader import JSONReader
+    def start_round(self, tenants):
+        self.unchanged = 0
+        active = set(tenants)
+        self._published = {
+            key: value for key, value in self._published.items()
+            if key[0] == "global" or key[1] in active
+        }
+
+    def _archive_samples(self, row, check):
+        """Verify a single published run without taking its writer lock."""
+        owner = {
+            "tenant_id": row["tenant_id"],
+            "user_id": row["user_id"],
+            "conversation_id": str(row["conversation_id"]),
+            "agent_id": str(row["agent_id"]) if row["agent_id"] is not None else None,
+        }
+        run_id = str(row["trajectory_id"])
+        archive = self.projector.archive
+        meta = archive.manifest(owner)
+        run = archive.run(meta, run_id)
+        budget = Budget(seconds=30, max_bytes=config.TRAJECTORY_SUMMARY_MAX_BYTES)
+
+        def checked(**kwargs):
+            check()
+            budget.check(**kwargs)
+
+        expected = {
+            "hash": run["confirmed_sha256"],
+            "publication": run["publication_no"],
+            "cleanup": meta["cleanup_version"],
+        }
+        with archive.opened(owner, run_id, budget, expected) as (fd, _, confirmed):
+            nodes, _, _ = build_nodes(
+                JSONReader(fd, confirmed["confirmed_bytes"], check=checked).requests(),
+                conversation_id=owner["conversation_id"],
+                complete=confirmed["capture_state"] == "ready",
+                check=checked,
+                defer_previews=True,
+            )
+        return model_ttft_samples(nodes)
+
+    def _backfill(self, tenant, check):
+        """Only pending tenant rows need files. The global scope consumes the same persisted samples."""
         from ops.db.trajectory import statistics as database
 
-        from .nodes import build_nodes
-        from .primitives import Budget
-        from .quantiles import DiskQuantiles
+        pending = []
+        attempted = skipped = written = 0
+        batch = config.TRAJECTORY_TTFT_BACKFILL_BATCH
+        sample_count = 0
+        for row in database.archive_rows([tenant], datetime.now(UTC), batch=batch):
+            check()
+            attempted += 1
+            try:
+                samples = self._archive_samples(row, check)
+            except QueryError as error:
+                if error.code not in _SKIPPABLE_ARCHIVE_ERRORS:
+                    raise
+                reason = error.code
+            except (
+                TrajectoryCorrupt, TrajectoryReadBudgetExceeded, ValueError, KeyError,
+                TypeError, RecursionError, OverflowError,
+            ) as error:
+                reason = type(error).__name__
+            else:
+                pending.append({
+                    "trajectory_id": row["trajectory_id"],
+                    "conversation_id": row["conversation_id"],
+                    "user_id": row["user_id"],
+                    "update_time": row["update_time"],
+                    "samples": samples,
+                })
+                sample_count += len(samples)
+                # Do not retain a page of unusually large model arrays in memory.
+                if len(pending) >= batch or sample_count >= 100_000:
+                    check()
+                    written += database.save_samples(tenant, pending)
+                    pending = []
+                    sample_count = 0
+                continue
+            skipped += 1
+            if skipped <= 3:
+                logger.warning(
+                    "trajectory.statistics_archive_skipped scope_type=tenant scope_id=%s trajectory_id=%s reason=%s",
+                    tenant, row["trajectory_id"], reason,
+                )
+        check()
+        if pending:
+            written += database.save_samples(tenant, pending)
+        if skipped:
+            logger.warning("trajectory.statistics_archive_gaps scope_type=tenant scope_id=%s skipped=%d", tenant, skipped)
+        return attempted, written, skipped
 
+    def refresh(self, tenants, kind, identity, check=lambda: None, *, inputs=None):
+        from ops.db.trajectory import statistics as database
+
+        start = time.monotonic()
+        key = (kind, identity)
+        previous = self._published.get(key)
+        if inputs is not None and previous and previous[0] == inputs and start < previous[1]:
+            self.unchanged += 1
+            logger.debug("trajectory.statistics_unchanged scope_type=%s scope_id=%s", kind, identity)
+            return True
+        self._published.pop(key, None)
         with database.scope_lock(kind, identity) as acquired:
             if not acquired:
                 return False
             record = database.read_scope(kind, identity)
-            asof = datetime.now(UTC)
-            # Global scopes refresh by time even though business writes only dirty tenants.
             if (
-                record["complete"]
+                inputs is None and record["complete"]
                 and record["source_revision"] == record["computed_revision"]
                 and record["next_refresh_at"]
-                and record["next_refresh_at"] > asof
+                and record["next_refresh_at"] > datetime.now(UTC)
             ):
                 return True
-            values = database.duration_statistics(tenants, asof)
-            with DiskQuantiles(check) as quantiles:
-                for row in database.archive_rows(tenants, asof):
-                    check()
-                    owner = {
-                        "tenant_id": row["tenant_id"],
-                        "user_id": row["user_id"],
-                        "conversation_id": str(row["conversation_id"]),
-                        "agent_id": str(row["agent_id"])
-                        if row["agent_id"] is not None
-                        else None,
-                    }
-                    from nexent.monitor.trajectory.store import (
-                        CaptureIdentity,
-                    )
-
-                    ident = CaptureIdentity(
-                        owner["tenant_id"],
-                        owner["user_id"],
-                        owner["conversation_id"],
-                        owner["agent_id"],
-                    )
-                    meta = self.projector.store.manifest(ident)
-                    run = self.projector.store._run(meta, str(row["trajectory_id"]))
-                    if self.projector.archive.available(run) not in {
-                        "available",
-                        "partial",
-                    }:
-                        raise ValueError("Statistics archive is no longer readable")
-                    cache_key = (
-                        str(row["trajectory_id"]),
-                        run["confirmed_sha256"],
-                        meta["cleanup_version"],
-                    )
-                    samples = self._cache.get(cache_key)
-                    if samples is None:
-                        budget = Budget(seconds=30, max_bytes=256 * 1024 * 1024)
-
-                        def checked(current_budget=budget, **kwargs):
-                            check()
-                            current_budget.check(**kwargs)
-
-                        with self.projector.archive.opened(
-                            owner, str(row["trajectory_id"]), budget
-                        ) as (fd, _, confirmed):
-                            nodes, _, _ = build_nodes(
-                                JSONReader(
-                                    fd, confirmed["confirmed_bytes"], check=checked
-                                ).requests(),
-                                conversation_id=ident.conversation_id,
-                                complete=confirmed["capture_state"] == "ready",
-                                check=checked,
-                                defer_previews=True,
-                            )
-                        samples = tuple(
-                            n["ttft_ms"]
-                            for n in nodes
-                            if n["kind"] == "model" and n.get("ttft_ms") is not None
-                        )
-                        size = 256 + len(samples) * 32
-                        if size < 64 * 1024 * 1024:
-                            if self._cache_bytes + size > 64 * 1024 * 1024:
-                                self._cache.clear()
-                                self._cache_bytes = 0
-                            self._cache[cache_key] = samples
-                            self._cache_bytes += size
-                    for value in samples:
-                        quantiles.add(value)
-                values.update(
-                    {"ttft_" + key: value for key, value in quantiles.result().items()}
-                )
+            attempted = written = skipped = 0
+            if kind == "tenant":
+                attempted, written, skipped = self._backfill(identity, check)
+                if written:
+                    # Include committed backfill revisions without acknowledging later business writes.
+                    record = database.read_scope(kind, identity)
             check()
-            return database.publish(
-                kind, identity, tenants, asof, record["source_revision"], values
+            # Backfill updates the audit timestamp, so take the cutoff after its last commit.
+            asof = datetime.now(UTC)
+            values = database.duration_statistics(tenants, asof)
+            check()
+            values.update(database.ttft_statistics(tenants, asof))
+            check()
+            retry = written != attempted
+            published = database.publish(
+                kind, identity, tenants, asof, record["source_revision"], values, retry=retry
             )
+            if published and inputs is not None:
+                self._published[key] = (inputs, time.monotonic() + (60 if retry else 86400))
+            logger.info(
+                "trajectory.statistics_refresh scope_type=%s scope_id=%s published=%s elapsed_ms=%d "
+                "executions=%d ttft_samples=%d pending_scanned=%d backfilled=%d skipped=%d",
+                kind, identity, published, (time.monotonic() - start) * 1000,
+                values.get("execution_count", 0), values["ttft_sample_count"], attempted, written, skipped,
+            )
+            return published
 
 
 class SummaryWorker:
@@ -235,18 +297,34 @@ class StatisticsWorker:
             cancel_event.wait(60)
 
     def tick(self):
+        from ops.db.trajectory.statistics import scope_inputs
         from ops.services.trajectory.access import Actor
 
+        started = time.monotonic()
+        failed = deferred = 0
         tenants = TrajectoryCatalog().tenants(Actor("trajectory", "", "SU"))
+        self.refresher.start_round(tenants)
+        versions = scope_inputs(tenants)
+        global_inputs = tuple((t, versions.get(t)) for t in tenants)
         for kind, identity, scope in [("tenant", t, [t]) for t in tenants] + [
             ("global", "global", tenants)
         ]:
             self.check()
             try:
-                self.refresher.refresh(scope, kind, identity, self.check)
+                inputs = global_inputs if kind == "global" else versions.get(identity, (0, None))
+                if not self.refresher.refresh(scope, kind, identity, self.check, inputs=inputs):
+                    deferred += 1
             except Exception as error:  # noqa: BLE001 - Retry the failed scope without hiding other scopes.
+                failed += 1
                 logger.warning(
-                    "trajectory.statistics_refresh_deferred scope_type=%s exception_type=%s",
+                    "trajectory.statistics_refresh_deferred scope_type=%s scope_id=%s exception_type=%s reason=%s",
                     kind,
+                    identity,
                     type(error).__name__,
+                    error.code if isinstance(error, QueryError) else "refresh_failed",
                 )
+
+        logger.info(
+            "trajectory.statistics_round elapsed_ms=%d scopes=%d unchanged=%d deferred=%d failed=%d",
+            (time.monotonic() - started) * 1000, len(tenants) + 1, self.refresher.unchanged, deferred, failed,
+        )

@@ -7,7 +7,7 @@ from contextlib import contextmanager
 from datetime import datetime
 from threading import Barrier
 from types import SimpleNamespace
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 from uuid import uuid4
 
 import pytest
@@ -20,6 +20,8 @@ from shared.postgres import apply_product_postgres_env, postgres_url
 
 apply_product_postgres_env()
 from infrastructure.rdb import agent_snapshot_records
+from infrastructure.rdb.agent_admission import ConversationRunAdmission
+from infrastructure.system_configuration import runtime as configuration
 
 # Object storage and optional archive installation are outside this proof boundary.
 with (
@@ -57,6 +59,9 @@ HISTORY_MODELS = (ConversationRecord, ConversationMessage, ConversationMessageUn
 
 @pytest.fixture
 def release_database(monkeypatch):
+    config = configuration.SystemConfigurationRuntime(loader=AsyncMock(return_value={}))
+    config.store_snapshot(configuration.DEFAULT_CATALOG.defaults)
+    monkeypatch.setattr(configuration, "_process_runtime", config)
     schema = "test_system_release_" + uuid4().hex
     engine = create_engine(postgres_url(), pool_size=20).execution_options(
         schema_translate_map={"nexent": schema}
@@ -74,7 +79,7 @@ def release_database(monkeypatch):
         AgentInfo.__table__.create(connection)
         AgentVersion.__table__.create(connection)
         for model in (*HISTORY_MODELS, ToolInfo, ToolInstance, SkillInfo, SkillInstance, SkillToolRelation, AgentRelation,
-                      TrajectoryExecution, TrajectoryStatistics, UserTenant):
+                      TrajectoryExecution, TrajectoryStatistics, UserTenant, ConversationRunAdmission):
             model.__table__.create(connection)
     with engine.begin() as connection:
         connection.execute(text(f"CREATE TABLE {schema}.schema_migrations (migration_id text PRIMARY KEY, checksum text NOT NULL, status text DEFAULT 'applied', source_file text)"))

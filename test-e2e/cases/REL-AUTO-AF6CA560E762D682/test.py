@@ -29,11 +29,26 @@ from nexent.core.concurrency.context import (
     set_default_thread_manager,
 )
 
+try:
+    import fcntl  # noqa: F401
+except ModuleNotFoundError:  # Branding imports POSIX file locking at module import.
+    fcntl = type(sys)('fcntl')
+    fcntl.LOCK_SH, fcntl.LOCK_EX, fcntl.LOCK_UN = 1, 2, 8
+
+    def _unavailable_flock(*_args, **_kwargs):
+        raise RuntimeError('Branding file locking is unavailable on this platform')
+
+    fcntl.flock = _unavailable_flock
+    sys.modules['fcntl'] = fcntl
+
+import contracts.constants.constants as contract_constants
 import contracts.constants.environment as env_constants
+import infrastructure.rdb.model_records as model_records
 import management.api.system.application as config_app
 import management.api.northbound.application as northbound_app
+import management.services.file.source.recovery as source_recovery
+import management.services.knowledge_base.summary.dispatch as summary_dispatch
 import management.services.system.recovery as startup_recovery
-import management.services.agent.prepared.turn as prepared_turn
 import management.services.automation.scheduler as automation_scheduler
 import management.services.conversation.creator.runtime as creator_runtime
 import management.services.evaluation.maintenance as evaluation_maintenance
@@ -95,6 +110,7 @@ async def lifecycle(monkeypatch, request, caplog):
     monkeypatch.setattr(config_app, 'AIDP_SERVER_URL', '')
     monkeypatch.setattr(config_app, 'AIDP_API_KEY', '')
     monkeypatch.setattr(env_constants, 'NEXENT_RECOVERY_MODE', 'startup')
+    monkeypatch.setattr(env_constants, 'MANAGEMENT_FILE_CLEANSE_ENABLED', False)
     original_start, original_run, original_shutdown = manager.start, manager.run, manager.shutdown
     original_validate = config_app.validate_external_service_configuration
 
@@ -154,7 +170,7 @@ async def lifecycle(monkeypatch, request, caplog):
     async def stop_configuration():
         context.calls.append('configuration_runtime_stop')
 
-    async def recover_northbound():
+    def recover_northbound():
         return {}
 
     async def automation_start(*_args, **_kwargs):
@@ -163,16 +179,30 @@ async def lifecycle(monkeypatch, request, caplog):
     async def automation_stop(*_args, **_kwargs):
         context.calls.append('automation_stop')
 
-    async def recover_automation():
+    def recover_automation():
+        return None
+
+    def recover_model_connectivity():
+        # Startup branch of the real model recovery; the write is a DB boundary.
+        return 0
+
+    async def source_reconciliation(owner, *, thread_manager=None):
+        assert owner in {contract_constants.CONFIG_SERVICE_NAME,
+                         contract_constants.NORTHBOUND_SERVICE_NAME}
+        assert thread_manager is manager
+        context.calls.append('source_reconciliation')
+        return asyncio.create_task(asyncio.sleep(0))
+
+    async def review_migrations():
         return None
 
     @asynccontextmanager
-    async def controlled_prepared_turn():
-        context.calls.append('prepared_turn_start')
+    async def controlled_summary(_app):
+        context.calls.append('summary_start')
         try:
             yield
         finally:
-            context.calls.append('prepared_turn_stop')
+            context.calls.append('summary_stop')
 
     async def shutdown_streams(timeout=None):
         context.calls.append('creator_streams_shutdown')
@@ -198,7 +228,10 @@ async def lifecycle(monkeypatch, request, caplog):
     monkeypatch.setattr(automation_scheduler.agent_automation_scheduler, 'start', automation_start)
     monkeypatch.setattr(automation_scheduler.agent_automation_scheduler, 'stop', automation_stop)
     monkeypatch.setattr(automation_scheduler, 'recover_automation_runs', recover_automation)
-    monkeypatch.setattr(prepared_turn, 'prepared_turn_lifespan', controlled_prepared_turn)
+    monkeypatch.setattr(model_records, 'fail_detecting_models_on_startup', recover_model_connectivity)
+    monkeypatch.setattr(source_recovery, 'schedule_source_reconciliation', source_reconciliation)
+    monkeypatch.setattr(summary_dispatch, 'summary_lifespan', controlled_summary)
+    monkeypatch.setattr(config_app, 'review_pending_migrations', review_migrations)
     monkeypatch.setattr(creator_runtime, 'shutdown_creator_streams', shutdown_streams)
     try:
         yield context
@@ -253,11 +286,13 @@ async def _assert_released(context):
 async def test_startup_order_and_recovery_boundaries(lifecycle):
     async with config_app.config_lifespan(config_app.app):
         expected = ['manager_start', 'set_default', 'configuration_runtime_start',
-                    'upload_cleanup', 'upload_cleanup', 'recover_config_tasks', 'eval_start',
-                    'validate_external', 'dreaming_start', 'automation_start', 'prepared_turn_start']
+                    'upload_cleanup', 'source_reconciliation', 'upload_cleanup', 'source_reconciliation',
+                    'recover_config_tasks', 'eval_start', 'validate_external', 'dreaming_start',
+                    'automation_start', 'summary_start']
         assert lifecycle.calls == expected
         assert lifecycle.run_calls == [
             ('control-io', 'recover-northbound-tasks', 'management.api.northbound.application'),
+            ('control-io', 'recover-model-connectivity', 'management.model'),
             ('model-tool-io', 'model-outlet-upgrade', 'sdk'),
             ('control-io', 'recover-config-tasks', 'management.api.system.application'),
             ('control-io', 'recover-automation-runs', 'management.api.system.application'),
