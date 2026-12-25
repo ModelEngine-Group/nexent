@@ -98,10 +98,14 @@ it("starts with the first round and appends the next without overwriting duplica
   expect(api.conversation.mock.calls[0][1]).toMatchObject({ limit: 1 });
   expect(api.conversation.mock.calls[0][1]).not.toHaveProperty("query_id");
   expect(api.snapshot.mock.calls[0][0].trajectory_id).toBe("run-1");
-  await userEvent.click(
-    screen.getByRole("button", { name: "trajectory.loadMore" })
-  );
+  const loadMore = screen.getByRole("button", { name: "trajectory.loadMore" });
+  const timeline = screen
+    .getByRole("treeitem", { name: /run-1/ })
+    .closest(".trajectory-timeline")!;
+  expect(timeline.nextElementSibling).toContainElement(loadMore);
+  await userEvent.click(loadMore);
   expect(await screen.findByRole("treeitem", { name: /run-2/ })).toBeVisible();
+  expect(loadMore).not.toBeInTheDocument();
   expect(api.conversation.mock.calls[1][1]).toMatchObject({
     cursor: "round-2",
     limit: 1,
@@ -445,13 +449,15 @@ it("keeps surviving virtual rows in place when scrolling the segment window forw
   const timeline = (
     await screen.findByRole("treeitem", { name: /^run-1(?:\s|$)/ })
   ).closest<HTMLElement>(".trajectory-timeline")!;
-  const footer = document.querySelector(".trajectory-segment-navigation small");
+  const count = timeline.querySelector(".trajectory-tree-filter > span");
   for (let round = 2; round <= 4; round++) {
     await userEvent.click(
       screen.getByRole("button", { name: "trajectory.loadMore" })
     );
     await waitFor(() =>
-      expect(footer).toHaveTextContent(`· ${round * (1 + childrenPerRound)} `)
+      expect(count).toHaveTextContent(
+        `${round * (1 + childrenPerRound)} trajectory.nodes`
+      )
     );
   }
 

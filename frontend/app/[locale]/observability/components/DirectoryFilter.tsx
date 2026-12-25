@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { useInfiniteQuery } from "@tanstack/react-query";
 import { Select, Spin, Button } from "antd";
+import { ChevronDown } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { trajectoryService } from "@/services/trajectoryService";
 import type {
@@ -75,7 +76,10 @@ export function DirectoryFilter({
       : option.name && option.name !== option.id
         ? option.name
         : t("trajectory.unnamedOption");
-  const loading = query.isFetching || search.trim() !== keyword;
+  const searching = search.trim() !== keyword;
+  const loading = query.isFetching || searching;
+  const fullWidthAction = ["users", "agents", "conversations"].includes(facet);
+  const hasMore = query.hasNextPage && !searching && !query.isError;
   return (
     <Select
       className="trajectory-directory"
@@ -165,13 +169,28 @@ export function DirectoryFilter({
       popupRender={(menu) => (
         <>
           {menu}
-          {query.hasNextPage && (
-            <Button
-              loading={query.isFetchingNextPage}
-              onClick={() => void query.fetchNextPage()}
+          {hasMore && (
+            <div
+              className={
+                fullWidthAction
+                  ? "border-t border-[var(--color-border-separator)] py-1"
+                  : undefined
+              }
+              onMouseDown={(event) => event.preventDefault()}
             >
-              {t("trajectory.loadMore")}
-            </Button>
+              <Button
+                type={fullWidthAction ? "link" : "default"}
+                block={fullWidthAction}
+                icon={fullWidthAction && <ChevronDown size={16} aria-hidden />}
+                iconPlacement="end"
+                loading={query.isFetchingNextPage}
+                onClick={() =>
+                  void query.fetchNextPage({ cancelRefetch: false })
+                }
+              >
+                {t("trajectory.loadMore")}
+              </Button>
+            </div>
           )}
           {query.isError && options.length > 0 && (
             <Button onClick={() => void query.refetch()}>
@@ -184,7 +203,7 @@ export function DirectoryFilter({
         const target = event.currentTarget;
         if (
           target.scrollTop + target.clientHeight >= target.scrollHeight - 24 &&
-          query.hasNextPage &&
+          hasMore &&
           !query.isFetching
         )
           void query.fetchNextPage();
