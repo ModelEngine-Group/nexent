@@ -6,7 +6,7 @@
 #   python -m deploy.sql.tools.migrate_legacy_knowledge_file plan \
 #     --tenant-id "$TENANT" --user-id "$USER_ID" --knowledge-id "$KB_ID" \
 #     --file-id "$FILE_ID" --legacy-quiesced --output "$PLAN"
-# Review the plan before execute. See docs/knowledge-maintenance.md for
+# Review the plan before execution. See the shared guide at nexent/knowledge-base-maintenance/legacy-data-migration.md for
 # publication checks, file ID mapping and restoration.
 
 """Explicit legacy source migration with read-only receipt inspection."""
