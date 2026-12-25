@@ -29,11 +29,10 @@ Managed mode is configured on the deployment side; there is no UI entry:
 
 **Knowledge base list**: supports name search (server-side filtering), table/card views, column settings with resizable columns; each row shows the permission scope (private / group read-only / group editable), creator, and creation time, with "Import files" and "Delete" actions; deletion previews affected agents first.
 
-**Creating a knowledge base**: the form has six sections — basic info, document chunking, vector generation, retrieval matching, knowledge graph, and permissions & user groups — pre-filled with recommended defaults (512-token chunks, 10% overlap, TopK 10, etc.):
+**Creating a knowledge base**: the form has five sections — basic info, document chunking, vector generation, knowledge graph, and permissions & user groups — pre-filled with recommended defaults (512-token chunks, 10% overlap, etc.):
 
 - Document chunking: smart chunking / legal article modes, with maximum tokens per chunk and overlap percentage
 - Vector generation: choose an embedding model (creation is blocked when none is available)
-- Retrieval matching: similarity threshold and retrieval TopK
 - Knowledge graph: optional; supports domain selection (general/finance/medical/legal), sub-graph expansion hops, composition model, and prompt language; **once the graph is disabled it cannot be re-enabled**
 - Permissions & user groups: knowledge bases created by Users are always private; other roles can choose private / group read-only / group editable and pick authorized user groups
 
@@ -42,7 +41,7 @@ Managed mode is configured on the deployment side; there is no UI entry:
 - Supports text, web page, document, spreadsheet, and image formats; up to 50 files per upload, text and spreadsheet files up to 20 MB, other types up to 1024 MB
 - File statuses include ingested, deleting, and deletion failed; batch deletion allows up to 10 files per request
 - Upload tasks are retained for 30 days with failure reasons and retry support
-- The details page allows editing chunking, retrieval, and graph settings (disabling the graph is permanent), plus name, description, and permissions
+- The details page allows editing chunking and graph settings (disabling the graph is permanent), plus name, description, and permissions
 
 ### 1.4 Permissions
 
