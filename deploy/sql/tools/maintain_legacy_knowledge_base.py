@@ -6,7 +6,7 @@
 #   python -m deploy.sql.tools.maintain_legacy_knowledge_base inspect \
 #     --tenant-id "$TENANT" --user-id "$USER_ID" --knowledge-id "$KB_ID" --output "$REPORT"
 # For archive-tasks and migrate-chunk, stop legacy processing first.
-# For write operations and revision checks, see the shared guide at nexent/knowledge-base-maintenance/legacy-data-migration.md.
+# See docs/knowledge-maintenance.md for write operations and revision checks.
 
 """Selected KB inventories and explicit migration of standalone legacy chunks."""
 
