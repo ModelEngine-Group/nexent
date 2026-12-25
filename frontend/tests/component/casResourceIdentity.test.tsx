@@ -45,6 +45,14 @@ const fixtures = vi.hoisted(() => ({
   completeReset: vi.fn(),
   addUser: vi.fn(),
   addUsers: vi.fn(),
+  getGroupGrants: vi.fn(async () => [
+    {
+      resource_type: "kb",
+      resource_id: "handbook",
+      resource_name: "Handbook",
+      action: "view",
+    },
+  ]),
   refetch: vi.fn(),
   authRefetch: vi.fn(async () => undefined),
   viewerId: "viewer",
@@ -226,6 +234,10 @@ vi.mock("@/services/groupService", async (importOriginal) => ({
   getGroupMembers: vi.fn(async () => [fixtures.users[0]]),
   updateGroupMembers: fixtures.updateMembers,
   moveGroup: vi.fn(),
+}));
+vi.mock("@/services/resourceGrantService", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/services/resourceGrantService")>()),
+  getGroupGrants: fixtures.getGroupGrants,
 }));
 beforeEach(() => {
   fixtures.provider = "cas";
@@ -947,6 +959,16 @@ describe("resource identity operations", () => {
     // One request for the user and every target group, not one per group.
     expect(fixtures.addUsers).toHaveBeenCalledTimes(1);
     expect(fixtures.addUser).not.toHaveBeenCalled();
+  });
+  it("lists direct grants in the selected group's grant tab", async () => {
+    groupView();
+    const tab = await screen.findByRole("tab", {
+      name: "tenantResources.groups.grantTab",
+    });
+    expect(fixtures.getGroupGrants).not.toHaveBeenCalled();
+    fireEvent.click(tab);
+    expect(await screen.findByText("Handbook")).toBeInTheDocument();
+    expect(fixtures.getGroupGrants).toHaveBeenCalledWith("tenant", 7);
   });
   it("edits name and description from the tree node without touching members", async () => {
     groupView();

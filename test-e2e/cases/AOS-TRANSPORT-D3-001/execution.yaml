@@ -98,6 +98,7 @@ acceptance_bindings:
   - test_signed_agentos_transport
   AC-29:
   - test_signed_agentos_transport
+  - test_workbench_knowledge_search_reauthorizes_snapshot
   AC-28:
   - test_signed_agentos_transport
   AC-27:

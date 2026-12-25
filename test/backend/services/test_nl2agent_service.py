@@ -52,6 +52,8 @@ from management.services.agent.nl2agent.tools import (
 from contracts.nl2agent.resource_tools import ResourceCandidate, ResourceRequirement
 from runtime.agentos.prepared.agent_creator import _Nl2AgentBoundaryObserver
 from management.services.agent.nl2agent.prompt_service import build_verified_bound_resources_context
+from permission.authorization.grants import GrantAction
+from test.common.agent_grants import AgentGrants
 
 
 
@@ -375,9 +377,9 @@ def test_update_agent_draft_rejects_overwrite_or_duplicate_generated_name(
 
 
 @pytest.mark.parametrize(
-    ("records", "role", "expected_code"),
+    ("records", "role", "expected_code", "grant"),
     [
-        ([], "MEMBER", "agent_not_found"),
+        ([], "MEMBER", "agent_not_found", None),
         (
             [
                 {
@@ -389,6 +391,7 @@ def test_update_agent_draft_rejects_overwrite_or_duplicate_generated_name(
             ],
             "MEMBER",
             "agent_not_draft",
+            None,
         ),
         (
             [
@@ -401,6 +404,7 @@ def test_update_agent_draft_rejects_overwrite_or_duplicate_generated_name(
             ],
             "MEMBER",
             "agent_deleted",
+            None,
         ),
         (
             [
@@ -410,11 +414,28 @@ def test_update_agent_draft_rejects_overwrite_or_duplicate_generated_name(
                     "version_no": 0,
                     "delete_flag": "N",
                     "created_by": "another-user",
-                    "ingroup_permission": "READ_ONLY",
                 }
             ],
             "MEMBER",
             "agent_read_only",
+            GrantAction.VIEW,
+        ),
+        (
+            [
+                {
+                    "agent_id": 22,
+                    "tenant_id": "tenant-a",
+                    "version_no": 0,
+                    "delete_flag": "N",
+                    "created_by": "another-user",
+                    # The legacy column no longer grants access.
+                    "group_ids": "7",
+                    "ingroup_permission": "EDIT",
+                }
+            ],
+            "MEMBER",
+            "agent_read_only",
+            None,
         ),
     ],
 )
@@ -423,7 +444,11 @@ def test_update_agent_draft_rejects_invalid_identity_or_permission(
     records,
     role,
     expected_code,
+    grant,
 ):
+    grants = AgentGrants(mocker)
+    if grant is not None:
+        grants.grant(22, grant, tenant_id="tenant-a", user_id="user-a")
     mocker.patch(
         "management.services.agent.authorization.query_agent_records_for_nl2agent",
         return_value=records,

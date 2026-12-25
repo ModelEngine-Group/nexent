@@ -1,8 +1,8 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
-"""Repository-owned isolated PostgreSQL + Elasticsearch runtime for Ops monitoring D3 cases.
+"""Repository-owned isolated PostgreSQL + Elasticsearch runtime for Ops monitoring D3 and D5 cases.
 
-The three Ops monitoring D3 cases cannot run against the deployed product stack:
+The Ops monitoring D3 and D5 cases cannot run against the deployed product stack:
 they need a disposable, migrated Ops database and an empty Elasticsearch
 ``monitoring-*`` namespace.  This module owns that shared environment for one
 test batch:
@@ -20,7 +20,7 @@ test batch:
   copied here).
 
 The runtime is used by both the repository suite worker (``suite.py``) and the
-targeted developer runner (``run_cases.py``).  The three cases import the
+targeted developer runner (``run_cases.py``).  These cases import the
 connection and migration helpers from here; they never read the dynamic values
 from ``daily.env``.
 """
@@ -44,6 +44,7 @@ OPS_MONITORING_CASE_IDS = frozenset({
     "OPS-TOKEN-ATTRIBUTION-D3-001",
     "OPS-MCP-TOOL-MONITORING-D3-001",
     "OPS-MODEL-MONITORING-D3-001",
+    "OPS-MODEL-MONITORING-D5-001",
 })
 
 ENV_PREFIX = "OPS_MONITORING_TEST_"
@@ -99,7 +100,7 @@ class OpsMonitoringRuntimeError(RuntimeError):
 
 
 def requires_ops_monitoring_runtime(records) -> bool:
-    """Whether any selected record belongs to the three isolated monitoring cases."""
+    """Whether any selected record belongs to the isolated monitoring cases."""
     return any(record.get("case_id") in OPS_MONITORING_CASE_IDS for record in records)
 
 

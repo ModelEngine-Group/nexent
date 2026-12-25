@@ -1,0 +1,97 @@
+schema_version: '1.0'
+stage: D5
+module: V5-BASELINE
+case:
+  case_id: DEPLOY-WEB-IMAGE-D5-001
+  feature_id: F-173
+  business_rule_ids: [F-173-RULE-09, F-173-RULE-10, F-173-RULE-11, F-173-RULE-12, F-173-RULE-13, F-173-RULE-14]
+  requirement_ids: [WEB-NGINX-STATIC-20261202, WEB-HELM-LOG-PERSISTENCE-20261203, WEB-ERROR-LOG-PERSISTENCE-20261203, WEB-ACCESS-LOG-PATH-20261204, WEB-CROND-LOG-20261204, WEB-CUSTOM-NGINX-ROUTES-20261207]
+  title: Docker 候选 Web 镜像的监听、证书、日志轮转与自定义路由
+  type: DEPLOYMENT
+  priority: P0
+  status: active
+  automation: automated
+  objective: 在独立的临时容器内验证镜像行为和离线渲染的双副本日志挂载。
+  preconditions:
+  - 本机已加载 NEXENT_WEB_D5_IMAGE 指定的候选镜像，可用 Docker、OpenSSL 和 Helm。
+  test_data:
+    entry: 回环地址动态端口转发到容器 3000，分别验证根路径与子路径。
+    https_certificate_settings: [disabled, self-signed, custom, missing, invalid, mismatch]
+  steps:
+  - order: 1
+    action: 从根路径和子路径检查 HTTP、自签和自有证书 HTTPS、双栈探针和协议互斥，再用缺失、无效和密钥不匹配的证书启动，修复后重启。
+    expected: 无效证书启动失败，修复后恢复，测试容器均已回收。
+  - order: 2
+    action: 分别用 HTTP 和 HTTPS 启动临时 Web 容器，将临时卷内的访问日志写入目标设为 /dev/full，用健康请求触发 Nginx 错误。轮转错误日志后恢复访问日志正常写入，再用同一测试目录创建新容器。
+    expected: Nginx 将错误写入标准错误和持久化文件，轮转时正常重开文件。新容器可读取旧错误记录和归档，并继续写入访问日志。
+  - order: 3
+    action: 在根路径和子路径的候选容器请求静态页面、分享页、邀请和会话 API、附件、构建资源和未知路径。发送带 ETag 的条件请求验证图标和语言文件返回 304。传入测试专用的令牌、邀请码、查询参数和认证头，读取文件日志和标准输出。
+    expected: 两种日志均按本地时间、站点相对路径、方法、状态码、响应体字节数和耗时排列。时间采用 YYYY/MM/DD HH:MM:SS。路径中的分享令牌和邀请码使用占位符，会话 ID、附件名、未知路径和静态文件的 304 记录保留实际值。
+  - order: 4
+    action: 检查同一批请求中的静态资源 404 和代理 502 等失败请求，读取错误日志中的 HTTP 记录。
+    expected: 错误日志中的 HTTP 记录包含脱敏路径和对应的 4xx 或 5xx 状态码。成功和重定向请求仅出现在访问日志。
+  - order: 5
+    action: 启动挂载临时日志目录的候选镜像，轮转 crond 日志，使临时容器内一个轮转配置不可用，等待真实定时任务执行，再用同一日志目录创建新容器。
+    expected: crond 启动记录进入归档，轮转后的文件写入 crond 调度记录及任务错误。容器控制台没有这些记录，新容器可以读取旧记录和归档。
+  - order: 6
+    action: 在根路径和子路径启动挂载空路由目录的候选镜像，配置隔离上游并校验重载。请求新增路径和与内置 API 重叠的路径，再写入重复 location 并校验。
+    expected: 空目录时内置路径可用。新增路径可代理到上游并保留查询参数，重叠规则按 Nginx 优先级命中。重复 location 校验失败，已加载规则继续提供服务。
+  - order: 7
+    action: 用离线 Helm 模板的挂载方式启动两个独立 Docker 容器，向各副本发送不同请求，同时轮转日志，替换后检查旧日志。
+    expected: 两个副本的活动文件、归档、轮转状态彼此独立，历史记录从只读挂载可见。
+  expected_results:
+  - 镜像只按指定协议监听，探针与证书有效。错误证书拒绝启动，更正后可正常提供 HTTPS。
+  - 两个容器独立记录和轮转日志，替换后历史日志保持可读。
+  - HTTP 和 HTTPS 均保存独立的错误日志和归档，替换容器后仍可读取。
+  - 根路径和子路径产生一致的脱敏路径字段。
+  - HTTP 错误记录保留对应的脱敏路径及状态码。
+  - 持久目录中的 nexent_web_crond.log 独立轮转并在替换容器后保留。
+  - 站点转发配置可通过只读挂载添加，支持预检和重载，重载不需要重建容器。
+  forbidden_side_effects:
+  - 删除或修改测试以外的实例、命名空间、证书或数据卷，或留下属于本次测试的运行实例。
+  - 同时对外提供 HTTP 和 HTTPS，另开备用 Web 端口，证书故障时返回有效的明文页面或自动重定向。
+  - 将请求 ID、测试请求中的分享令牌、邀请码、查询参数或认证头写入访问日志或错误日志中的 HTTP 记录。
+  - 将 crond 诊断或轮转任务输出写入容器标准输出或标准错误。
+  - 校验失败后替换运行中的转发规则。
+  acceptance:
+  - id: AC-01
+    description: 验证根路径与子路径的协议互斥、双栈探针、错误证书及修复后的启动。
+    steps: [1]
+    expected_results: [1]
+    forbidden_side_effects: [1, 2]
+  - id: AC-07
+    description: 离线渲染 Helm 挂载，在两个 Docker 容器中验证独立轮转、只读历史目录和旧日志保留。
+    steps: [7]
+    expected_results: [2]
+    forbidden_side_effects: [1]
+  - id: AC-08
+    description: 验证两种协议下的 Nginx 错误日志双写、独立轮转和容器替换后的保留。
+    steps: [2]
+    expected_results: [3]
+    forbidden_side_effects: [1]
+  - id: AC-09
+    description: 验证 Web 访问日志及错误日志中的 HTTP 记录均使用脱敏路径。
+    steps: [3, 4]
+    expected_results: [4, 5]
+    forbidden_side_effects: [1, 3]
+  - id: AC-10
+    description: 验证 crond 日志和轮转任务输出仅落盘，确认日志独立轮转且可在替换容器后读取。
+    steps: [5]
+    expected_results: [6]
+    forbidden_side_effects: [1, 4]
+  - id: AC-11
+    description: 验证可选转发片段的挂载、站点相对路径、匹配顺序及校验后重载。
+    steps: [6]
+    expected_results: [7]
+    forbidden_side_effects: [1, 5]
+  risk_type: DEPLOYMENT
+  risk: 镜像监听、路由或日志挂载变化影响 Web 可用性和日志隔离。
+  condition: [使用候选镜像和临时挂载，不修改已部署的 Web。]
+  metrics: [监听协议、证书指纹、请求状态码、日志内容、轮转和回收结果。]
+  thresholds: [相反协议成功数为零，副本日志串写数为零，用例遗留容器数为零。]
+  recovery_expectations: [修正证书后容器启动，错误路由未加载，替换容器后归档可读。]
+  source:
+    spec_path: nexent-doc/docs/Developing/deploy-nginx-static-web/proposal.md
+    primary_domain: deployment
+    preparation_plan: 复用已加载的候选镜像，按场景创建临时目录、证书和独占容器。
+    cleanup_plan: 按创建时返回的容器 ID 回收并核对，释放临时目录。

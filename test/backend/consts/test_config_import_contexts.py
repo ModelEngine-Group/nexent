@@ -55,6 +55,9 @@ def test_environment_catalog_defaults_need_no_legacy_const_directory(tmp_path, v
     if filename is not None:
         model = backend / "contracts/model"
         model.mkdir()
+        access = backend / "contracts/access"
+        access.mkdir()
+        shutil.copy2(ROOT / "backend/contracts/access/resource_grant.py", access / "resource_grant.py")
         for source in ("catalog.py", "requests.py"):
             shutil.copy2(ROOT / "backend/contracts/model" / source, model / source)
         environment["PYTHONPATH"] = os.pathsep.join((str(backend), str(ROOT / "sdk")))

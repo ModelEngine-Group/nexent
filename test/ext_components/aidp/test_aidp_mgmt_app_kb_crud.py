@@ -32,7 +32,7 @@ class TestCreateKnowledgeBase:
 
         with self._patch_create(), \
              patch.object(aidp_permission_service.aidp_permission_db, "get_permission_by_kb_id", return_value=None), \
-             patch.object(aidp_permission_service, "create_permission", return_value=1) as mock_create, \
+             patch.object(aidp_permission_service, "create_permission_with_grants", return_value=1) as mock_create, \
              patch.object(aidp_permission_service, "update_resource_status", return_value=True) as mock_status, \
              patch.object(aidp_permission_service, "_validate_group_ids_strict", side_effect=lambda g, t: list(g)):
             response = client.post(
@@ -52,8 +52,8 @@ class TestCreateKnowledgeBase:
         mock_create.assert_called_once()
         kwargs = mock_create.call_args.kwargs
         assert kwargs["kb_id"] == "kb-new"
-        assert kwargs["ingroup_permission"] == "EDIT"
-        assert sorted(kwargs["group_ids"]) == [1, 2]
+        assert kwargs["grants"] == [(1, "edit"), (2, "edit")]
+        assert kwargs["tenant_id"] == TENANT_ID and kwargs["owner_user_id"] == USER_ID
         # status was flipped to ACTIVE on success
         assert mock_status.call_args.kwargs["status"] == "ACTIVE"
 
@@ -86,7 +86,7 @@ class TestCreateKnowledgeBase:
         with self._patch_create(), \
              patch.object(aidp_permission_service, "_validate_group_ids_strict", side_effect=lambda g, t: list(g)), \
              patch.object(aidp_permission_service.aidp_permission_db, "get_permission_by_kb_id", return_value=None), \
-             patch.object(aidp_permission_service, "create_permission", side_effect=RuntimeError("db down")), \
+             patch.object(aidp_permission_service, "create_permission_with_grants", side_effect=RuntimeError("db down")), \
              patch.object(aidp_mgmt_app, "delete_aidp_kb_impl", delete_mock):
             response = client.post(
                 "/aidp-mgmt/knowledge-bases",

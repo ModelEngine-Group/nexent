@@ -28,12 +28,14 @@ from nexent.storage.models import FieldPatch, OperationContext, Revision, WriteO
 from web.client import create_httpx_client
 from web.agentos_client import AgentOSClient
 from management.services.model import metadata as model_catalog
-from infrastructure.storage.knowledge.catalog import CATALOG, knowledge_catalog_ports
+from contracts.knowledge.scope import KnowledgeBaseGrantRequest
+from management.db.knowledge_base.repository import save_created_knowledge_grants
+from infrastructure.storage.knowledge.catalog import CATALOG, catalog_grant_session, knowledge_catalog_ports
 
 logger = logging.getLogger(__name__)
 
 
-def _create_directory(name, model, actor, values, ports, *, context):
+def _create_directory(name, model, actor, values, ports, *, context, grant=None):
     with ports(actor, context=context, writable=True, knowledge_name=name) as records:
         scope = records.scope
         if (scope.service_role != 'management' or scope.tenant_id != actor.tenant_id
@@ -50,11 +52,17 @@ def _create_directory(name, model, actor, values, ports, *, context):
             if receipt.outcome is not WriteOutcome.CONFIRMED or not receipt.matched:
                 # This transaction has not committed; its owner rolls it back.
                 raise Conflict()
+            if grant is not None or values.get("group_ids"):
+                with catalog_grant_session(tx, actor) as session:
+                    save_created_knowledge_grants(
+                        session, row["knowledge_id"], index_name, actor, {**values, "grant": grant}
+                    )
             return {**row, 'index_name': index_name}
 
 
 async def create_knowledge_base(knowledge_name, actor, *, embedding_model_id, embedding_dim=None,
     ingroup_permission=None, group_ids=None, preserve_source_file=None, quota_limit_bytes=None, user_role=None,
+    grant: KnowledgeBaseGrantRequest | None = None,
     ports=knowledge_catalog_ports, reader=None, client=None, context=None, operation_seconds=180):
     if not isinstance(knowledge_name, str) or not knowledge_name.strip():
         raise ValueError('Knowledge base name is required')
@@ -85,17 +93,19 @@ async def create_knowledge_base(knowledge_name, actor, *, embedding_model_id, em
             if type(dimensions) is not int or not 0 < dimensions <= 2**31 - 1:
                 raise InvalidInput()
             values = {'preserve_source_file': True if preserve_source_file is None else preserve_source_file}
-            if has_any_role(user_role, {'USER'}) and not has_any_role(user_role, {'DEV', 'ADMIN', 'SU', 'ASSET_OWNER'}):
+            if grant is None and has_any_role(user_role, {'USER'}) and not has_any_role(user_role, {'DEV', 'ADMIN', 'SU', 'ASSET_OWNER'}):
                 values.update(ingroup_permission='PRIVATE', group_ids=None)
             else:
-                if ingroup_permission is not None:
+                if grant is not None or (ingroup_permission is None and not group_ids):
+                    values['ingroup_permission'] = 'PRIVATE'
+                elif ingroup_permission is not None:
                     values['ingroup_permission'] = ingroup_permission
                 if group_ids is not None:
                     values['group_ids'] = ','.join(str(value) for value in group_ids) if isinstance(group_ids, list) else group_ids
             if quota_limit_bytes is not None:
                 values['quota_limit_bytes'] = quota_limit_bytes
             row = await run_blocking('knowledge-base-catalog-create', _create_directory, name, model, actor, values, ports,
-                                    context=context, lane='data-process', owner='management.knowledge_base')
+                                    grant=grant, context=context, lane='data-process', owner='management.knowledge_base')
             current = await run_blocking('knowledge-base-created-resource', reader.knowledge, row['index_name'], actor,
                                         edit=True, context=context, lane='data-process', owner='management.knowledge_base')
             if (current['knowledge_id'] != row['knowledge_id'] or current['index_name'] != row['index_name']

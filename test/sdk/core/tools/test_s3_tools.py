@@ -6,6 +6,7 @@ import os
 import tempfile
 import shutil
 
+from nexent.core.agents.sandbox_callbacks import SandboxCallbackPublicError
 from sdk.nexent.core.utils.observer import MessageObserver
 from sdk.nexent.core.tools.download_from_s3_tool import DownloadFromS3Tool
 from sdk.nexent.core.tools.upload_to_s3_tool import UploadToS3Tool
@@ -593,6 +594,33 @@ class TestUploadToS3ToolForward:
         mock_minio_client.upload_fileobj.return_value = (False, "Upload failed")
         with pytest.raises(Exception, match="Failed to upload"):
             tool.forward("test_report.txt")
+
+    @pytest.mark.parametrize("failure", ["empty", "missing", "directory", "outside", "storage", "exception"])
+    def test_upload_hides_local_paths_from_cards_and_public_errors(
+        self, tool_with_file, mock_minio_client, mock_observer, failure
+    ):
+        tool, path = tool_with_file
+        path = os.path.abspath(path)
+        if failure == "empty":
+            with open(path, "wb"):
+                pass
+        elif failure == "missing":
+            os.unlink(path)
+        elif failure == "directory":
+            path = tool.workspace_path
+        elif failure == "outside":
+            path = os.path.join(tool.workspace_path, "..", "other.txt")
+        elif failure == "storage":
+            mock_minio_client.upload_fileobj.return_value = (False, f"rejected {path}")
+        else:
+            mock_minio_client.upload_fileobj.side_effect = OSError(f"cannot open {path}")
+
+        with pytest.raises(SandboxCallbackPublicError) as caught:
+            tool.forward(path)
+
+        assert tool.workspace_path not in caught.value.public_message
+        card = json.loads(mock_observer.add_message.call_args.args[2])
+        assert tool.workspace_path not in card[0]["text"]
 
     def test_upload_does_not_generate_presigned_url(
         self, tool_with_file, mock_minio_client

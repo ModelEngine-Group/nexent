@@ -20,6 +20,7 @@ from infrastructure.rdb import agent_execution
 from infrastructure.rdb.agent_admission import ConversationRunAdmission
 from infrastructure.rdb.client import db_client, get_db_session
 from infrastructure.rdb.model_record import ModelRecord
+from infrastructure.rdb.resource_grants import ResourceGrant
 from infrastructure.rdb.conversation_projection_receipt import ConversationProjectionReceipt
 from management.db.models import (
     AgentAutomationRun, AgentAutomationTask, AgentInfo, ConversationMessage, ConversationMessageUnit,
@@ -36,7 +37,7 @@ def run_store(monkeypatch, request):
         connection.execute(CreateSchema(schema))
         for model in (AgentInfo, ConversationRunAdmission, ConversationRecord, ConversationMessage, ConversationMessageUnit,
                       ConversationSourceSearch, ConversationSourceImage, AgentAutomationTask, AgentAutomationRun,
-                      ConversationProjectionReceipt, TrajectoryExecution, UserAccount, UserTenant, ModelRecord,
+                      ConversationProjectionReceipt, TrajectoryExecution, UserAccount, UserTenant, ModelRecord, ResourceGrant,
                       agent_execution.AgentExecution):
             model.__table__.create(connection)
 

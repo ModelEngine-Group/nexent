@@ -154,7 +154,7 @@ export default function RepositorySkillDetail({
         </div>
       ) : detail ? (
         <div className="-mx-6 flex min-h-0 flex-1 flex-col text-body-2 leading-[22px] text-foreground">
-          <header className="flex shrink-0 items-center gap-3 border-b border-border px-6 pb-4 pr-14">
+          <header className="flex shrink-0 items-start justify-between gap-3 border-b border-border px-6 pb-4 pr-16">
             <SkillPanelTitle
               name={detail.name}
               tags={tags}
@@ -165,9 +165,45 @@ export default function RepositorySkillDetail({
                 </span>
               }
             />
+            <SkillExportButton
+              name={detail.name}
+              disabled={loadingFiles || (!archiveReady && !hasSnapshotExport)}
+              unavailable={!loadingFiles && !archiveReady && !hasSnapshotExport}
+              title={
+                hasSnapshotExport
+                  ? t("skillRepository.detail.exportSnapshotHint")
+                  : undefined
+              }
+              loadArchive={() => {
+                if (validatedArchive) {
+                  const bytes = Uint8Array.from(
+                    atob(validatedArchive),
+                    (character) => character.charCodeAt(0)
+                  );
+                  return new Blob([bytes], { type: "application/zip" });
+                }
+                if (!hasSnapshotExport || !snapshotContent)
+                  throw new Error("Skill archive is unavailable");
+
+                const root =
+                  detail.name
+                    .replace(/[\\/:*?"<>|\u0000-\u001f]/g, "_")
+                    .trim()
+                    .replace(/^\.+|\.+$/g, "") || "skill";
+                const content = snapshotContent.replace(/^\uFEFF/, "");
+                const guide = /^---\r?\n[\s\S]*?\r?\n---(?:\r?\n|$)/.test(
+                  content
+                )
+                  ? content
+                  : `---\nname: ${JSON.stringify(detail.name)}\ndescription: ${JSON.stringify(detail.description || detail.name)}\n---\n\n${content}`;
+                const zip = new JSZip();
+                zip.file(`${root}/SKILL.md`, guide);
+                return zip.generateAsync({ type: "blob" });
+              }}
+            />
           </header>
-          <div className="repository-detail-body min-h-0 flex-1 overflow-y-auto">
-            <section className="space-y-3 border-b border-border px-6 py-5">
+          <div className="repository-detail-body flex min-h-0 flex-1 flex-col overflow-y-auto">
+            <section className="shrink-0 space-y-3 border-b border-border px-6 py-5">
               <h3 className="font-semibold">
                 {t("resourceCenter.agentDetail.basicInfo")}
               </h3>
@@ -243,11 +279,17 @@ export default function RepositorySkillDetail({
                 </div>
               </dl>
             </section>
-            <section className="space-y-3 px-6 py-5">
+            <section className="flex min-h-[360px] flex-1 flex-col gap-3 px-6 py-5">
               <h3 className="font-semibold">
                 {t("skillRepository.detail.skillFiles")}
               </h3>
-              <Spin spinning={loadingFiles}>
+              <Spin
+                spinning={loadingFiles}
+                classNames={{
+                  root: "min-h-0 flex-1",
+                  container: "flex h-full min-h-0 flex-col",
+                }}
+              >
                 {fileError && (
                   <Alert
                     type="warning"
@@ -266,44 +308,8 @@ export default function RepositorySkillDetail({
               </Spin>
             </section>
           </div>
-          <footer className={`${panel.detailFooter} ${panel.footerActions}`}>
-            <SkillExportButton
-              name={detail.name}
-              disabled={loadingFiles || (!archiveReady && !hasSnapshotExport)}
-              unavailable={!loadingFiles && !archiveReady && !hasSnapshotExport}
-              title={
-                hasSnapshotExport
-                  ? t("skillRepository.detail.exportSnapshotHint")
-                  : undefined
-              }
-              loadArchive={() => {
-                if (validatedArchive) {
-                  const bytes = Uint8Array.from(
-                    atob(validatedArchive),
-                    (character) => character.charCodeAt(0)
-                  );
-                  return new Blob([bytes], { type: "application/zip" });
-                }
-                if (!hasSnapshotExport || !snapshotContent)
-                  throw new Error("Skill archive is unavailable");
-
-                const root =
-                  detail.name
-                    .replace(/[\\/:*?"<>|\u0000-\u001f]/g, "_")
-                    .trim()
-                    .replace(/^\.+|\.+$/g, "") || "skill";
-                const content = snapshotContent.replace(/^\uFEFF/, "");
-                const guide = /^---\r?\n[\s\S]*?\r?\n---(?:\r?\n|$)/.test(
-                  content
-                )
-                  ? content
-                  : `---\nname: ${JSON.stringify(detail.name)}\ndescription: ${JSON.stringify(detail.description || detail.name)}\n---\n\n${content}`;
-                const zip = new JSZip();
-                zip.file(`${root}/SKILL.md`, guide);
-                return zip.generateAsync({ type: "blob" });
-              }}
-            />
-            {onInstall && (
+          {onInstall && (
+            <footer className={`${panel.detailFooter} ${panel.footerActions}`}>
               <Button
                 type="primary"
                 className="min-w-[88px] max-w-[200px]"
@@ -317,8 +323,8 @@ export default function RepositorySkillDetail({
                     : "resourceCenter.install"
                 )}
               </Button>
-            )}
-          </footer>
+            </footer>
+          )}
         </div>
       ) : null}
     </ResourceDetail>

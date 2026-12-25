@@ -30,7 +30,6 @@ vi.mock("next/navigation", () => ({
 }));
 vi.mock("@/services/mcpToolsService", () => ({
   fetchCommunityMcpCards: vi.fn(),
-  fetchCommunityMcpTagStats: vi.fn(async () => ({ success: true, data: [] })),
 }));
 vi.mock("@/hooks/mcpTools/useMcpCommunityQuickAdd", () => ({
   useMcpCommunityQuickAdd: () => ({ visible: false, open: vi.fn() }),
@@ -40,7 +39,11 @@ vi.mock("@/app/resource-space/my-mcp", () => ({
     <div>{children}</div>
   ),
 }));
-vi.mock("@/components/tag/RepositoryTagFilter", () => ({
+vi.mock("@/hooks/useTagManagement", () => ({
+  useTagLibraries: () => ({}),
+  useTagDefinitions: () => ({}),
+}));
+vi.mock("@/components/tag/GroupedTagFilter", () => ({
   default: () => null,
 }));
 vi.mock(

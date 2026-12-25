@@ -6,78 +6,109 @@ case:
   feature_id: F-111
   business_rule_ids:
   - F-111-RULE-01
-  title: aidp_permission_service._resolve_permission 权限决策矩阵（owner/PRIVATE/USER/管理角色/DEV组交集及404/403）｜核心流程
+  title: aidp_permission_service 权限决策等于授权 SDK 的结果（创建者、全部范围、用户组授权、旧列不参与及未找到/拒绝）｜核心流程
   type: BE-UT
   priority: P0
   status: active
   automation: automated
-  objective: aidp_permission_service._resolve_permission 权限决策矩阵（owner/PRIVATE/USER/管理角色/DEV组交集及404/403）｜核心流程
+  objective: 证明 AIDP 知识库的权限决策由授权 SDK 的结果决定：创建者和全部范围为 EDIT，用户组成员得到授权给出的权限，旧的两个权限列不再参与判断，记录缺失和权限不足抛出对应异常。
   preconditions:
-  - 本地依赖/组件测试环境可运行；不要求外部模型服务在线。
+  - 本地依赖/组件测试环境可运行；不要求外部模型服务、AIDP 服务或数据库在线。
   - 设置 NEXENT_TEST_HOME，目录不位于 Nexent Git 仓库内。
-  - 当次 run_id 已生成，所有新建资源名称带 run_id；测试基线固定为 develop 当前批次锁定的产品提交；执行时另记录实际被测commit。
-  - 被测文件 backend/ext_components/aidp/services/aidp_permission_service.py 可从测试工作区访问。
+  - 测试基线固定为 develop 当前批次锁定的产品提交；执行时另记录实际被测 commit。
+  - 被测文件 backend/ext_components/aidp/services/aidp_permission_service.py 及其依赖的授权 SDK（backend/permissions 下的 grant_storage.py、grants.py、full_scope.py、rbac.py）可从测试工作区访问。
   test_data:
-    legacy_asset_declaration: '- 无本地资产；通过显式传参 user_role / user_groups 及 monkeypatch _get_permission_record 隔离 group_db/user_tenant_db/aidp_permission_db
-      查询。'
+    legacy_asset_declaration: '- 无本地资产；注册表行、授权记录、用户组成员关系、调用者角色和角色权限目录均由用例内的内存数据提供，不连接数据库。'
   steps:
   - order: 1
-    action: 在本地测试工作区导入 backend/ext_components/aidp/services/aidp_permission_service.py 的 _resolve_permission、_decision_meets、require_permission
-      与 AidpPermissionDecision，构造最小有效 record（含 kb_id/owner_user_id/group_ids/ingroup_permission）。
-    expected: 创建者分支返回 AidpPermissionDecision 且 permission="EDIT"、is_management_role=False、matched_group_ids=()。
+    action: 在没有任何授权记录的情况下，分别以创建者、CAN_EDIT_ALL_USER_ROLES 中的每个角色和 USER/DEV/OPS 普通角色解析权限。
+    expected: 创建者和每个全部范围角色返回 permission="EDIT"；普通角色返回 permission=None；三个结果都等于授权 SDK 对同一输入的结果。
   - order: 2
-    action: 隔离数据库：_resolve_permission 显式传入 user_role 与 user_groups；require_permission 通过 monkeypatch _get_permission_record
-      返回固定 record，避免真实查询 group_db/user_tenant_db/aidp_permission_db。
-    expected: PRIVATE 非创建者（含管理角色）返回 permission=None。
+    action: 在角色权限目录中为同一个角色先后配置本资源类型的 aidp_kb:full_scope 权限点和其他资源类型的 kb:full_scope 权限点，再解析权限。
+    expected: 只有本资源类型的权限点使该角色返回 permission="EDIT"；其他资源类型的权限点不生效，返回 permission=None。
   - order: 3
-    action: 创建者分支：record.owner_user_id == user_id 时（任意角色），记录返回的 decision。
-    expected: role="USER" 非创建者返回 permission=None。
+    action: 构造旧版本写入的注册表行（旧的两个权限列写明 EDIT 和调用者所在的组），但授权表没有记录；再保持旧列为中性值并在授权表写入一条可查看记录。
+    expected: 旧列不决定权限：前一种情况返回 permission=None，后一种情况返回 permission="READ_ONLY"。
   - order: 4
-    action: PRIVATE 分支：非创建者且 ingroup_permission=PRIVATE（含 SU 等管理角色），记录 decision。
-    expected: 管理角色（SU/ADMIN/SPEED/ASSET_OWNER）共享 KB 返回 permission="EDIT"、is_management_role=True、matched_group_ids=()。
+    action: 把组 1 授权为可编辑、组 2 授权为可查看，让四个用户分别只属于组 1、只属于组 2、同时属于组 1 和组 2、只属于未被授权的组 3，然后撤销全部授权再解析。
+    expected: 依次得到 EDIT、READ_ONLY、EDIT、None；撤销授权后前两个用户的访问结束；每个结果都等于授权 SDK 的结果，与用户角色无关。
   - order: 5
-    action: USER 分支：role="USER" 且非创建者，记录 decision。
-    expected: DEV 且 record_groups∩user_groups 非空返回 permission=ingroup_permission（缺省 "READ_ONLY"）、matched_group_ids 为交集升序；无交集或
-      record_groups 为空返回 permission=None。
+    action: 用空的注册表行和 None 作为记录解析权限；对不存在的知识库调用 require_permission；传入不支持的 required 值。
+    expected: 记录缺失抛出 AidpKbNotFoundError；不支持的 required 值抛出 ValueError。
   - order: 6
-    action: 管理角色分支：role 依次取 SU/ADMIN/SPEED/ASSET_OWNER（CAN_EDIT_ALL_USER_ROLES），共享 KB（非 PRIVATE），记录 decision。
-    expected: record 为空抛 AidpKbNotFoundError（映射 404）；权限不足时 require_permission 抛 AidpKbPermissionDeniedError（映射 403），不吞异常返回伪成功。
+    action: 可查看授权的成员分别要求 EDIT 和 READ；无授权用户要求 READ 和 EDIT；把授权改为可编辑后，再由该成员、创建者和全部范围角色要求 EDIT。
+    expected: 权限不足时抛出 AidpKbPermissionDeniedError；达到要求时返回对应的决策，可查看为 READ_ONLY，其余为 EDIT。
   - order: 7
-    action: DEV 组交集分支：role="DEV"，分别构造 record_groups 与 user_groups 存在交集、无交集、record_groups 为空三种情况，记录 decision 与 matched_group_ids。
-    expected: 全流程无未处理异常，日志不含明文凭据。
+    action: 向 _parse_group_ids 传入整数列表、逗号分隔字符串、含空项的字符串、None、空字符串和不支持的类型。
+    expected: 列表和字符串被归一化为整数列表，None 和空字符串返回空列表，不支持的类型抛出 ValueError。
   - order: 8
-    action: 异常分支：record 为空/None 断言异常类型；require_permission 指定 required=EDIT 但 decision.permission 为 READ_ONLY/None 时断言异常类型。
-    expected: 全流程无未处理异常，日志不含明文凭据。
-  - order: 9
-    action: group_ids 边界：分别传入 JSONB 列表、逗号分隔字符串、None 作为 group_ids，确认 _parse_group_ids 归一化为 int 列表且不抛非预期异常。
-    expected: 全流程无未处理异常，日志不含明文凭据。
-  - order: 10
-    action: 断言日志不输出 API Key/Token/密码/模型密钥，结束后释放临时对象，确保可重复执行。
-    expected: 全流程无未处理异常，日志不含明文凭据。
+    action: 触发一次权限不足的拒绝并检查 aidp_permission_service 的日志。
+    expected: 日志记录了拒绝事件，且不含 API Key、Token、密码或模型密钥。
   expected_results:
-  - 创建者分支返回 AidpPermissionDecision 且 permission="EDIT"、is_management_role=False、matched_group_ids=()。
-  - PRIVATE 非创建者（含管理角色）返回 permission=None。
-  - role="USER" 非创建者返回 permission=None。
-  - 管理角色（SU/ADMIN/SPEED/ASSET_OWNER）共享 KB 返回 permission="EDIT"、is_management_role=True、matched_group_ids=()。
-  - DEV 且 record_groups∩user_groups 非空返回 permission=ingroup_permission（缺省 "READ_ONLY"）、matched_group_ids 为交集升序；无交集或 record_groups
-    为空返回 permission=None。
-  - record 为空抛 AidpKbNotFoundError（映射 404）；权限不足时 require_permission 抛 AidpKbPermissionDeniedError（映射 403），不吞异常返回伪成功。
-  - 全流程无未处理异常，日志不含明文凭据。
-  forbidden_side_effects: []
+  - 创建者返回 permission="EDIT"；CAN_EDIT_ALL_USER_ROLES 中的每个角色在无授权记录时返回 permission="EDIT"；USER/DEV/OPS 普通角色在无授权记录时返回 permission=None。
+  - 角色拥有本资源类型的 aidp_kb:full_scope 权限点时返回 permission="EDIT"；只拥有其他资源类型的全部范围权限点时返回 permission=None。
+  - 旧的两个权限列不决定权限：旧列写明 EDIT 且用户在同组而授权表无记录时返回 permission=None；旧列为中性值而授权表有可查看记录时返回 permission="READ_ONLY"。
+  - 用户组成员得到授权给出的权限：可编辑授权为 EDIT，可查看授权为 READ_ONLY，同时属于两种授权组为 EDIT，不在任何被授权组为 None；撤销授权后访问结束；每个结果都等于授权 SDK 的结果。
+  - 记录缺失抛出 AidpKbNotFoundError；不支持的 required 值抛出 ValueError。
+  - 权限不足时 require_permission 抛出 AidpKbPermissionDeniedError；可编辑授权成员、创建者和全部范围角色通过 EDIT 要求，可查看授权成员通过 READ 要求。
+  - _parse_group_ids 把整数列表和逗号分隔字符串归一化为整数列表，None 和空字符串返回空列表，不支持的类型抛出 ValueError。
+  - 拒绝日志记录拒绝事件，且不含 API Key、Token、密码或模型密钥。
+  forbidden_side_effects:
+  - 不连接数据库，不修改任何持久化数据。
   source:
     legacy_workbook_sha256: aa4b32414d30f12b3b64e14236268145e556bd7cfc5d3eb8df80731608ebc022
     legacy_sheet: 02_测试用例基线
     legacy_row: 415
-  unit_boundary: AIDP权限矩阵
+  unit_boundary: 真实的 aidp_permission_service 与真实授权 SDK（grant_storage.access、resolve_access、has_full_scope）协作；仅把注册表行、授权记录、用户组成员关系、调用者角色和角色权限目录的数据库读取替换为用例内的内存数据。
   inputs:
-  - '- 无本地资产；通过显式传参 user_role / user_groups 及 monkeypatch _get_permission_record 隔离 group_db/user_tenant_db/aidp_permission_db
-    查询。'
+  - '- 无本地资产；注册表行、授权记录、用户组成员关系、调用者角色和角色权限目录均由用例内的内存数据提供，不连接数据库。'
   assertions:
-  - 创建者分支返回 AidpPermissionDecision 且 permission="EDIT"、is_management_role=False、matched_group_ids=()。
-  - PRIVATE 非创建者（含管理角色）返回 permission=None。
-  - role="USER" 非创建者返回 permission=None。
-  - 管理角色（SU/ADMIN/SPEED/ASSET_OWNER）共享 KB 返回 permission="EDIT"、is_management_role=True、matched_group_ids=()。
-  - DEV 且 record_groups∩user_groups 非空返回 permission=ingroup_permission（缺省 "READ_ONLY"）、matched_group_ids 为交集升序；无交集或 record_groups
-    为空返回 permission=None。
-  - record 为空抛 AidpKbNotFoundError（映射 404）；权限不足时 require_permission 抛 AidpKbPermissionDeniedError（映射 403），不吞异常返回伪成功。
-  - 全流程无未处理异常，日志不含明文凭据。
+  - 创建者返回 permission="EDIT"；CAN_EDIT_ALL_USER_ROLES 中的每个角色在无授权记录时返回 permission="EDIT"；USER/DEV/OPS 普通角色在无授权记录时返回 permission=None。
+  - 角色拥有本资源类型的 aidp_kb:full_scope 权限点时返回 permission="EDIT"；只拥有其他资源类型的全部范围权限点时返回 permission=None。
+  - 旧的两个权限列不决定权限：旧列写明 EDIT 且用户在同组而授权表无记录时返回 permission=None；旧列为中性值而授权表有可查看记录时返回 permission="READ_ONLY"。
+  - 用户组成员得到授权给出的权限：可编辑授权为 EDIT，可查看授权为 READ_ONLY，同时属于两种授权组为 EDIT，不在任何被授权组为 None；撤销授权后访问结束；每个结果都等于授权 SDK 的结果。
+  - 记录缺失抛出 AidpKbNotFoundError；不支持的 required 值抛出 ValueError。
+  - 权限不足时 require_permission 抛出 AidpKbPermissionDeniedError；可编辑授权成员、创建者和全部范围角色通过 EDIT 要求，可查看授权成员通过 READ 要求。
+  - _parse_group_ids 把整数列表和逗号分隔字符串归一化为整数列表，None 和空字符串返回空列表，不支持的类型抛出 ValueError。
+  - 拒绝日志记录拒绝事件，且不含 API Key、Token、密码或模型密钥。
+  acceptance:
+  - id: AC-01
+    description: 创建者、全部范围角色和普通角色在无授权记录时的决策等于授权 SDK 的结果。
+    steps: [1]
+    expected_results: [1]
+    forbidden_side_effects: [1]
+  - id: AC-02
+    description: 只有本资源类型的全部范围权限点使角色得到 EDIT。
+    steps: [2]
+    expected_results: [2]
+    forbidden_side_effects: [1]
+  - id: AC-03
+    description: 旧的两个权限列不再决定权限。
+    steps: [3]
+    expected_results: [3]
+    forbidden_side_effects: [1]
+  - id: AC-04
+    description: 用户组成员得到授权给出的权限，撤销后访问结束。
+    steps: [4]
+    expected_results: [4]
+    forbidden_side_effects: [1]
+  - id: AC-05
+    description: 记录缺失和不支持的要求等级抛出对应异常。
+    steps: [5]
+    expected_results: [5]
+    forbidden_side_effects: [1]
+  - id: AC-06
+    description: require_permission 在权限不足时拒绝，在达到要求时返回对应决策。
+    steps: [6]
+    expected_results: [6]
+    forbidden_side_effects: [1]
+  - id: AC-07
+    description: group_ids 被归一化为整数列表。
+    steps: [7]
+    expected_results: [7]
+    forbidden_side_effects: [1]
+  - id: AC-08
+    description: 拒绝日志不含任何凭据。
+    steps: [8]
+    expected_results: [8]
+    forbidden_side_effects: [1]

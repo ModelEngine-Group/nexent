@@ -4,7 +4,7 @@ import { ResourceReviewLink } from "@/app/resource-space/components/ResourceRevi
 import { useRepositoryPresentation } from "@/hooks/useRepositoryPresentation";
 import { CheckCircleFilled } from "@ant-design/icons";
 import type { ReactNode } from "react";
-import { Button, Dropdown, type MenuProps } from "antd";
+import { Button, Dropdown, Tooltip, type MenuProps } from "antd";
 import { Clock, MoreHorizontal, RotateCw } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { McpServiceStatus, McpDeploymentType } from "@/const/mcpTools";
@@ -108,8 +108,6 @@ export default function MineMcpServiceCard({
       ? item.service.createTime || ""
       : item.service.createdAt || ""
   );
-  const updatedDate = formatRegistryDate(service.updatedAt || "");
-  const installCount = onlineService?.installCount ?? 0;
   const toolCount = resolveToolCount(item);
 
   // Owned = user-created MCP can be published/updated; community-installed
@@ -117,8 +115,24 @@ export default function MineMcpServiceCard({
   const isOwned =
     item.kind === "community" || localService?.permission === "EDIT";
 
+  const handleEdit = () => {
+    if (item.kind === "local") onEditLocal(item.service);
+    else onEditCommunity(item.service);
+  };
+
   const actionItems: MenuProps["items"] = (() => {
     const items: MenuProps["items"] = [];
+    if (localService?.permission === "EDIT") {
+      items.push({
+        key: "edit",
+        label: t("common.edit"),
+        onClick: ({ domEvent }) => {
+          domEvent.stopPropagation();
+          handleEdit();
+        },
+      });
+    }
+
     if (!presentation && onHealthCheck && localService && isOwned) {
       items.push({
         key: "health-check",
@@ -166,6 +180,20 @@ export default function MineMcpServiceCard({
     const isPendingReview =
       localService?.latest_review?.status === "pending_review" || isPending;
     if (
+      deploymentType === McpDeploymentType.API &&
+      !isPendingReview &&
+      !isAlreadyListed
+    ) {
+      items.push({
+        key: "apply-for-listing",
+        disabled: true,
+        label: (
+          <Tooltip title={t("mcpTools.mine.apiListingUnavailable")}>
+            <span className="block">{t("repository.mine.applyForListing")}</span>
+          </Tooltip>
+        ),
+      });
+    } else if (
       !isPendingReview &&
       (!isAlreadyListed || hasVersionUpdateTarget) &&
       (deploymentType === McpDeploymentType.REMOTE_LINK ||
@@ -205,11 +233,6 @@ export default function MineMcpServiceCard({
 
     return items;
   })();
-
-  const handleEdit = () => {
-    if (item.kind === "local") onEditLocal(item.service);
-    else onEditCommunity(item.service);
-  };
 
   return (
     <ResourceCard
@@ -307,23 +330,12 @@ export default function MineMcpServiceCard({
       }
       meta={
         repositoryCard ? (
-          <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
-            <span className="inline-flex items-center gap-1">
-              <span
-                aria-hidden
-                className={`size-1.5 rounded-full ${isEnabled ? "bg-blue-500" : "bg-[#777777]"}`}
-              />
-              {localStatusLabel}
-            </span>
-            <span>
-              {t("agentRepository.detail.downloads", { count: installCount })}
-            </span>
-            {updatedDate && (
-              <span className="inline-flex items-center gap-1">
-                <Clock size={12} aria-hidden />
-                {t("agentConfig.list.updatedAt", { date: updatedDate })}
-              </span>
-            )}
+          <span className="inline-flex items-center gap-1">
+            <span
+              aria-hidden
+              className={`size-1.5 rounded-full ${isEnabled ? "bg-blue-500" : "bg-[#777777]"}`}
+            />
+            {localStatusLabel}
           </span>
         ) : (
           <span className="inline-flex items-center gap-1">
@@ -387,18 +399,18 @@ export default function MineMcpServiceCard({
             aria-label={t("mcpConfig.serverList.button.healthCheck")}
             icon={
               connectionStatus === "success" ? (
-                <CheckCircleFilled aria-hidden />
+                <CheckCircleFilled className="!text-xs" aria-hidden />
               ) : (
-                <RotateCw size={14} aria-hidden />
+                <RotateCw size={12} aria-hidden />
               )
             }
-            className={
+            className={`!gap-1 !text-xs !leading-5 !font-normal ${
               connectionStatus === "success"
                 ? "!text-emerald-700"
                 : connectionStatus === "failed"
                   ? "!text-red-600"
                   : "!text-primary"
-            }
+            }`}
             onClick={(event) => {
               event.stopPropagation();
               if (!healthChecking) onHealthCheck(item);

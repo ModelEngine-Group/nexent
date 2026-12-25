@@ -27,6 +27,7 @@ import {
 import { useUserDisplayName } from "@/hooks/auth/useUserDisplayName";
 import { useTranslation } from "react-i18next";
 import { useAuthorizationContext } from "@/components/providers/AuthorizationProvider";
+import { canTakeDownAgentListing } from "@/lib/agentRepositoryTakeDown";
 
 import { useTagLibraries, useTagDefinitions } from "@/hooks/useTagManagement";
 import { getTagSearchPredicates } from "@/lib/systemTagLabels";
@@ -61,13 +62,7 @@ export function AgentSpace({ active }: { active: boolean }) {
   const showAdminMenu = can("agent_market:full_scope");
   const isDeveloper = can("agent_market:create") || can("agent_market:edit");
   const canTakeDownListing = (listing: AgentRepositoryListingItem) =>
-    !listing.is_official &&
-    (showAdminMenu ||
-      (isDeveloper &&
-        listing.status === "shared" &&
-        listing.is_publisher === true &&
-        !!user?.tenantId &&
-        user.tenantId === listing.publisher_tenant_id));
+    canTakeDownAgentListing(listing, { user, showAdminMenu, isDeveloper });
   const [searchQuery, setSearchQuery] = useRepositoryQueryState("search", "");
   const [ownership] = useRepositoryQueryState(
     "ownership",
@@ -278,7 +273,7 @@ export function AgentSpace({ active }: { active: boolean }) {
             <div className="flex w-full min-w-0 flex-wrap items-center gap-x-2 gap-y-1 leading-5 text-[#191919]/70">
               <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
                 <span className="inline-flex items-center gap-1 whitespace-nowrap">
-                  <Bot className="shrink-0" size={12} aria-hidden />
+                  <Bot className="shrink-0 text-primary/80" size={12} aria-hidden />
                   {t(
                     isMainAgent
                       ? "agentRepository.card.mainAgent"
@@ -286,7 +281,7 @@ export function AgentSpace({ active }: { active: boolean }) {
                   )}
                 </span>
                 <span className="inline-flex items-center gap-1 whitespace-nowrap">
-                  <Copy className="shrink-0" size={12} aria-hidden />
+                  <Copy className="shrink-0 text-primary/80" size={12} aria-hidden />
                   {t("resourceCenter.agentCardCopies", {
                     count: downloads,
                     formattedCount: downloads.toLocaleString(),

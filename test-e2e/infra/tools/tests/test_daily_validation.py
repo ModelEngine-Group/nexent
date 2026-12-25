@@ -167,6 +167,9 @@ def test_launcher_uses_daily_report_and_never_regenerates():
 
 
 def test_campaign_receives_validation_and_a_disabled_case_without_rebuilding_in_children(tmp_path):
+    config = tmp_path / "test-e2e/infra/config/docker-daily-exclusions.yaml"
+    config.parent.mkdir(parents=True)
+    config.write_text("kubernetes_only: [CASE-B]\nisolated_lab: []\n", encoding="utf-8")
     validation = report(tmp_path, [], records())
     settings = {"hooks": {}}
     with patch("deployment_exceptions.assert_recovered"), \
@@ -175,6 +178,9 @@ def test_campaign_receives_validation_and_a_disabled_case_without_rebuilding_in_
             patch("validation_policy.evaluate", return_value=(validation, records())), \
             patch("deployment_exceptions.execute_campaign", return_value=1) as campaign:
         assert suite.execute(tmp_path, tmp_path, records(), settings, daily=True) == 1
+    assert campaign.call_args.args[2] == records()[:1]
+    assert campaign.call_args.kwargs["all_records"] == records()
+    assert validation["execution_scope"]["kubernetes_only"] == ["CASE-B"]
     assert campaign.call_args.kwargs["validation_report"] == validation
     assert campaign.call_args.kwargs["execute_one"].keywords["validation_report"] == validation
 

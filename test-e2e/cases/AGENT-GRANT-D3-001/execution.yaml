@@ -1,0 +1,20 @@
+schema_version: '1.0'
+case_id: AGENT-GRANT-D3-001
+implementations:
+- framework: pytest
+  file: test_agent_grant_access.py
+  selector: AGENT-GRANT-D3-001
+acceptance_bindings:
+  AC-01: [test_the_signed_identity_names_the_caller]
+  AC-02: [test_grant_takes_effect_for_every_reader]
+  AC-03: [test_revoking_a_grant_ends_access]
+  AC-04: [test_cross_tenant_access_is_rejected_without_side_effects]
+  AC-05: [test_delete_removes_the_agent_and_its_grants]
+  AC-06: [test_an_asset_tenant_agent_stays_read_only]
+preparation:
+  families: []
+  anchors: false
+  special_assets: false
+  d4_groups: []
+notes: Configure NEXENT_GRANT_TEST_POSTGRES_DSN in the test environment. Each test creates a unique schema and owns the
+  signing configuration of its Gateway signatures. Teardown drops only that schema. No shared prepared assets are used.

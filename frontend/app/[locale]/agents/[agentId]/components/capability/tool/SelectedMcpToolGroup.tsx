@@ -18,6 +18,7 @@ import { useConfirmModal } from "@/hooks/useConfirmModal";
 import { useAgentStore } from "@/stores/agentStore";
 import { getToolDisplayText } from "@/lib/utils";
 import type { Tool, ToolParam } from "@/types/agentConfig";
+import { getToolRemovalWarningKey } from "@/lib/mcpToolGrant";
 import { SelectedToolIcon } from "./SelectedToolIcon";
 import { useMergedToolParams } from "./useMergedToolParams";
 
@@ -29,6 +30,8 @@ interface SelectedMcpToolGroupProps {
   agentId?: number;
   isReadOnly: boolean;
   getUnavailableReason: (tool: Tool) => string | undefined;
+  /** Whether the parameters of a selected tool may be opened; defaults to every tool. */
+  canConfigure?: (tool: Tool) => boolean;
   onConfigure: (tool: Tool, params?: ToolParam[]) => void;
 }
 
@@ -47,6 +50,7 @@ export function SelectedMcpToolGroup({
   agentId,
   isReadOnly,
   getUnavailableReason,
+  canConfigure = () => true,
   onConfigure,
 }: SelectedMcpToolGroupProps) {
   const { t } = useTranslation("common");
@@ -126,10 +130,14 @@ export function SelectedMcpToolGroup({
         )
       );
     };
-    if (scope.some((tool) => tool.blocked_by_denylist)) {
+    // One warning covers the whole scope; a blocked tool is named before a tool
+    // whose service the user holds no grant for.
+    const warningKey =
+      scope.map(getToolRemovalWarningKey).find(Boolean) ?? null;
+    if (warningKey) {
       confirm({
         title: t("toolPool.remove"),
-        content: t("resourceDenylist.removeWarning"),
+        content: t(warningKey),
         onOk: remove,
       });
     } else remove();
@@ -320,7 +328,7 @@ export function SelectedMcpToolGroup({
                         icon={<Settings size={14} />}
                         aria-label={`${t("toolPool.configure")} ${displayName}`}
                         className="!size-5 !shrink-0 !text-muted-foreground"
-                        disabled={pending}
+                        disabled={pending || !canConfigure(tool)}
                         onClick={() => {
                           changeOpen(false);
                           onConfigure(tool);

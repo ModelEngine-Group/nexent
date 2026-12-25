@@ -1,0 +1,30 @@
+schema_version: '1.0'
+change:
+  change_id: MODEL-GRANT-SAVE-20261223
+  change_type: bugfix
+  bug_id: MODEL-GRANT-SAVE-20261223
+  title: 修复大语言模型指定用户组授权保存失败
+  description: 管理端保存模型授权时保留已有模型配置，配置和授权一起提交时使用支持授权的管理端校验。
+  observed_behavior: 已有大语言模型通过盾牌入口指定用户组后，管理服务把 grant 识别为多余字段，写入前返回 409。
+  expected_behavior: 仅修改授权时保留模型配置和版本。与配置一同提交时校验并保存模型使用授权，拒绝非法操作类型。
+  escaped_stage: D4
+  coverage_gap:
+    type: missing_assertion
+    description: 原有接口测试替换了整个模型更新服务，存储测试直接调用数据库适配器，未检查管理请求到模型配置写入之间的授权字段。
+  feature_contract_changed: false
+  affected_features: {existing: [GRANT-SDK], added: [], modified: [], retired: []}
+  affected_cases:
+    existing: [GRANT-UI-D4-001, MODEL-GRANT-D3-001]
+    added: []
+    modified: []
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    test_selectors:
+    - test/backend/app/test_model_profile_app.py
+    - test/backend/services/test_model_outlet_legacy_service.py
+    behaviors:
+    - 盾牌入口切换用户组与租户内公开时只保存授权，保留请求的租户和操作人。
+    - 同时更新模型参数和授权时保留二者，禁止授予模型编辑权限。
+    reason: 用真实请求校验和服务转换复现写入前失败，复用 D3 存储事务与 D4 用户操作契约。
+  notes: 对照 RESOURCE-GRANT-CONFIG-20261209 和 GRANT-SDK-RULE-019。当前工作区没有相邻的 nexent-doc 仓库或 sdd/resource-grant 交接文档。原有授权规则和测试用例契约保持不变。

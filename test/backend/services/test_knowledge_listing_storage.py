@@ -24,6 +24,18 @@ from infrastructure.rdb.tenant_config_record import TenantConfig
 
 @pytest.fixture
 def storage(mocker):
+    from permission.authorization.grants import GrantAction, GrantRecord, GrantScope
+
+    def attach_grants(rows):
+        for row in rows:
+            row["knowledge_grants"] = {
+                3: [GrantRecord(GrantScope.GROUPS, GrantAction.VIEW, 5)],
+                4: [GrantRecord(GrantScope.GROUPS, GrantAction.VIEW, 8)],
+            }.get(row["knowledge_id"], [])
+        return rows
+
+    mocker.patch.object(module, "attach_knowledge_grants", side_effect=attach_grants)
+    mocker.patch("permission.authorization.dac.get_role_permissions", return_value={"kb:view", "kb:edit"})
     engine = sa.create_engine('sqlite://', connect_args={'check_same_thread': False}, poolclass=sa.pool.StaticPool,
                               execution_options={'schema_translate_map': {'nexent': None}})
     models = sa.Table('model_record_t', sa.MetaData(), sa.Column('model_id', sa.Integer, primary_key=True),
@@ -79,12 +91,12 @@ def context():
     return OperationContext('listing-storage', monotonic()+10)
 
 
-def test_catalog_dac_sorting_default_groups_and_original_timestamp_format(storage):
+def test_catalog_dac_sorting_explicit_groups_and_original_timestamp_format(storage):
     s = storage
     rows = s.reader.snapshot(s.actor, 'tenant-a', view='resources', ordered=True, context=context())
     assert [r['knowledge_id'] for r in rows] == [3,1]
     assert rows[0]['permission']=='READ_ONLY' and rows[0]['group_ids']==[5]
-    assert rows[1]['permission']=='CREATOR' and rows[1]['group_ids']==[9]
+    assert rows[1]['permission']=='CREATOR' and rows[1]['group_ids']==[]
     assert rows[1]['update_time']=='2026-01-01T00:00:00Z'
 
 
@@ -119,3 +131,23 @@ def test_foreign_tenant_requires_live_su_without_changing_actor(storage):
     s.roles[:]=['SU']
     rows = s.reader.snapshot(s.actor,'tenant-b',view='resources',ordered=False,context=context())
     assert [r['knowledge_id'] for r in rows]==[4] and s.opened[-1].scope.actor_id=='reader'
+
+
+def test_list_indices_distinguishes_public_and_group_read_access(storage, mocker):
+    from permission.authorization.grants import GrantAction, GrantRecord, GrantScope
+
+    def attach_grants(rows):
+        for row in rows:
+            row["knowledge_grants"] = {
+                2: [GrantRecord(GrantScope.ALL, GrantAction.VIEW)],
+                3: [GrantRecord(GrantScope.GROUPS, GrantAction.VIEW, 5)],
+            }.get(row["knowledge_id"], [])
+        return rows
+
+    mocker.patch.object(module, "attach_knowledge_grants", side_effect=attach_grants)
+    rows = storage.reader.snapshot(storage.actor, "tenant-a", view="resources", ordered=True, context=context())
+    result = {row["knowledge_id"]: row for row in rows}
+    assert result[2]["grant_scope"] == "all"
+    assert result[3]["grant_scope"] == "groups"
+    assert result[2]["permission"] == result[3]["permission"] == "READ_ONLY"
+    assert all("knowledge_grants" not in row for row in rows)

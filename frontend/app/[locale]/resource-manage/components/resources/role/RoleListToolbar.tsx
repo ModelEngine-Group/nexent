@@ -21,6 +21,7 @@ interface RoleListToolbarProps {
   visibleColumns: RoleColumnKey[];
   onSearchChange: (value: string) => void;
   onSearch: () => void;
+  onSearchClear: () => void;
   onRefresh: () => void;
   onVisibleColumnsChange: (keys: RoleColumnKey[]) => void;
   onRestoreColumns: () => void;
@@ -36,6 +37,7 @@ export default function RoleListToolbar({
   visibleColumns,
   onSearchChange,
   onSearch,
+  onSearchClear,
   onRefresh,
   onVisibleColumnsChange,
   onRestoreColumns,
@@ -78,6 +80,7 @@ export default function RoleListToolbar({
           prefix={<Search size={16} aria-hidden="true" />}
           value={search}
           onChange={(event) => onSearchChange(event.target.value)}
+          onClear={onSearchClear}
           onPressEnter={onSearch}
         />
         <Tooltip title={t("tenantResources.roles.refresh")}>

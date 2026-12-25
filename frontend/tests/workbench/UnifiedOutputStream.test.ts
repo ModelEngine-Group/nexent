@@ -624,3 +624,29 @@ it("owns live usage per message and clears it for the next turn", async () => {
   )!;
   expect(fresh.metadata?.custom?.stepTokenCounts).toEqual([]);
 });
+
+it.each([false, true])("updates one legacy memory status without leaking raw data (tail=%s)", async (tail) => {
+  const events = ["<MEM_START>", "<MEM_DONE>"].map((message) => ({
+    type: "memory_search",
+    content: JSON.stringify({ message, detail: "private detail" }),
+  }));
+  const result = (await consume([
+    { type: "memory_search", content: "malformed" },
+    ...events,
+  ], tail)).at(-1)!;
+  expect(result.content).toMatchObject([
+    { type: "data", name: "memory-search", data: "memoryRetrieved" },
+  ]);
+  expect(JSON.stringify(result)).not.toContain("private detail");
+});
+
+it("shows a failed memory lookup without replacing the answer", async () => {
+  const result = (await consume([
+    { type: "memory_search", content: "<MEM_FAILED>" },
+    { type: "final_answer", content: "Answer" },
+  ])).at(-1)!;
+  expect(result.content).toMatchObject([
+    { type: "data", name: "memory-search", data: "memoryFailed" },
+    { type: "text", text: "Answer" },
+  ]);
+});

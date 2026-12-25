@@ -38,6 +38,7 @@ interface Nl2SkillChatPanelProps {
   onStreamEvent: (event: Nl2SkillStreamEvent) => void;
   language: "zh" | "en";
   availableFiles: readonly SkillFileContent[];
+  onNewSession?: () => void;
   onSkillFileSelect?: (path: string) => void;
 }
 
@@ -58,6 +59,7 @@ const Nl2SkillChatSession: FC<Nl2SkillChatPanelProps> = ({
   onStreamEvent,
   language,
   availableFiles,
+  onNewSession,
   onSkillFileSelect,
 }) => {
   const { t } = useTranslation("common");
@@ -175,6 +177,8 @@ const Nl2SkillChatSession: FC<Nl2SkillChatPanelProps> = ({
   };
   const newConversation = async () => {
     if (runtime.thread.getState().isRunning) return;
+    // Creation resets both the conversation and draft after discard confirmation.
+    if (onNewSession) return onNewSession();
     const generation = ++loadGeneration.current.value;
     setRestoring(true);
     try {

@@ -87,7 +87,7 @@ export class ChatPage {
       has: this.page.getByText(displayName, { exact: true }),
     });
     await expect(card).toHaveCount(1);
-    await this.dismissMissingEmbeddingWarning();
+    await this.dismissMissingEmbeddingWarning(1500);
     await card.click();
     // Landing selection is complete when the discover page is replaced by
     // the conversation view with a usable composer.
@@ -95,8 +95,13 @@ export class ChatPage {
     await expect(this.page.locator("[data-workbench-composer], .aui-lexical-input")).toBeVisible();
   }
 
-  private async dismissMissingEmbeddingWarning(): Promise<void> {
+  private async dismissMissingEmbeddingWarning(waitMs = 0): Promise<void> {
     const warning = this.page.getByRole("dialog", { name: /Embedding model not configured|尚未配置向量模型/ });
+    if (waitMs > 0) {
+      // The warning can render just after the search results; give it a
+      // bounded window before the card click, otherwise the modal intercepts it.
+      await warning.waitFor({ state: "visible", timeout: waitMs }).catch(() => undefined);
+    }
     if (await warning.isVisible()) {
       await warning.getByRole("button", { name: /^(关闭|Close)$/, exact: true }).click();
       await expect(warning).toBeHidden();

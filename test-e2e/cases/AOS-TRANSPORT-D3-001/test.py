@@ -138,7 +138,8 @@ async def test_signed_agentos_transport(monkeypatch, tmp_path):
                 expired = sign_call(operation, body, actor)
             assert (await raw.post(path, content=body, headers={"Authorization":"Bearer " + expired})).status_code == 401
     assert calls == [actor]
-    await _assert_prepared_evaluation_over_signed_http(monkeypatch, tmp_path)
+    with monkeypatch.context() as evaluation_patches:
+        await _assert_prepared_evaluation_over_signed_http(evaluation_patches, tmp_path)
     with monkeypatch.context() as tool_patches:
         await _assert_stored_local_tool_over_signed_http(tool_patches, tmp_path)
     await _assert_resume_over_signed_http(monkeypatch)
@@ -298,6 +299,7 @@ async def test_shared_aidp_over_signed_http(monkeypatch, tmp_path):
     from fastapi import Request
 
     from ext_components.aidp.database import aidp_permission_db
+    from ext_components.aidp.services import aidp_permission_service, aidp_service
     from tools.snapshot.model_bindings import create_model_config_from_record
     from tools.local.execution import build_local_tool
     from infrastructure.rdb import account_access, client as rdb_client
@@ -307,6 +309,7 @@ async def test_shared_aidp_over_signed_http(monkeypatch, tmp_path):
     from management.services.agent.preparation import evaluation_snapshot
     from management.services.agent.preparation.run import apply_root_generation_overlay
     from nexent.core.agents.contracts.config import AgentConfig
+    from permission.authorization import grant_storage
     from runtime.agentos.prepared import evaluation as prepared_evaluation, local_tool as prepared_local_tool, run as prepared_run
     from tools.local.registry import LocalExecutionRegistry
 
@@ -315,11 +318,13 @@ async def test_shared_aidp_over_signed_http(monkeypatch, tmp_path):
     retrieval_payloads = []
     catalog_calls = []
     groups = [17]
+    # Registry rows keep neutral legacy columns; sharing is recorded in the
+    # grant table only (see _aidp_grant_tables).
     acl = [
         {"kb_id": "group-kb", "kds_name": "Allowed", "tenant_id": "tenant-a",
-         "owner_user_id": "owner", "group_ids": [17], "ingroup_permission": "READ_ONLY"},
+         "owner_user_id": "owner", "group_ids": [], "ingroup_permission": "PRIVATE"},
         {"kb_id": "private-kb", "kds_name": "Private", "tenant_id": "tenant-a",
-         "owner_user_id": "owner", "group_ids": [17], "ingroup_permission": "PRIVATE"},
+         "owner_user_id": "owner", "group_ids": [], "ingroup_permission": "PRIVATE"},
     ]
 
     @provider.post("/KnowledgeBase/Tenants/shared-provider/KnowledgeBases/0/Count")
@@ -371,8 +376,13 @@ async def test_shared_aidp_over_signed_http(monkeypatch, tmp_path):
     monkeypatch.setattr(prepared_evaluation, "agent_run", run)
     monkeypatch.setattr(account_access, "get_user_role_by_tenant",
                         lambda user, tenant: "DEV" if (user, tenant) == ("user-a", "tenant-a") else "")
-    monkeypatch.setattr(account_access, "query_group_ids_by_user_in_tenant",
-                        lambda user, tenant: groups if (user, tenant) == ("user-a", "tenant-a") else [])
+
+    def member_groups(user, tenant, **_kwargs):
+        return groups if (user, tenant) == ("user-a", "tenant-a") else []
+
+    monkeypatch.setattr(account_access, "query_group_ids_by_user_in_tenant", member_groups)
+    # The grant SDK holds its own reference to the same membership query.
+    monkeypatch.setattr(grant_storage, "query_group_ids_by_user_in_tenant", member_groups)
     monkeypatch.setattr(aidp_permission_db, "list_all_permissions_by_tenant",
                         lambda tenant_id: acl if tenant_id == "tenant-a" else [])
     model = saved_llm_record(monkeypatch, {
@@ -415,7 +425,8 @@ async def test_shared_aidp_over_signed_http(monkeypatch, tmp_path):
 
     monkeypatch.setattr(prepared_run, "start_prepared_run", start_scoped)
 
-    with serve(provider) as provider_url, serve(runtime) as runtime_url:
+    with _aidp_grant_tables() as grant_sessions, serve(provider) as provider_url, serve(runtime) as runtime_url:
+        monkeypatch.setattr(aidp_permission_service, "get_db_session", grant_sessions)
         agent = AgentConfig(
             agent_id=9, version_no=4, name="eval", description="Shared AIDP scope",
             prompt_templates={"system_prompt": "Evaluate the search"}, model_name="eval_llm",
@@ -677,6 +688,40 @@ def _published_workbench_aidp_catalog(row):
                 "(:tool_id, :name, :class_name, :source, :usage, :params, :description, :inputs, "
                 ":output_type, 'N', true, :owner)"
             ), {**row, "params": json.dumps(row["params"]), "owner": ASSET_OWNER_TENANT_ID})
+        yield sessionmaker(engine)
+    finally:
+        engine.dispose()
+
+
+@contextmanager
+def _aidp_grant_tables():
+    """Grant table of the tenant: ``group-kb`` is shared with group 17, ``private-kb`` with nobody."""
+    from sqlalchemy import create_engine, text
+    from sqlalchemy.orm import sessionmaker
+    from sqlalchemy.pool import StaticPool
+
+    engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+    try:
+        with engine.begin() as connection:
+            connection.exec_driver_sql("ATTACH DATABASE ':memory:' AS nexent")
+            connection.exec_driver_sql(
+                "CREATE TABLE nexent.resource_grant_t (grant_id INT, tenant_id TEXT, resource_type TEXT, "
+                "resource_id TEXT, scope TEXT, group_id INT, action TEXT, created_by TEXT, updated_by TEXT, "
+                "create_time TIMESTAMP, update_time TIMESTAMP, delete_flag TEXT)"
+            )
+            connection.exec_driver_sql(
+                "CREATE TABLE nexent.tenant_group_info_t (group_id INT, tenant_id TEXT, group_name TEXT, "
+                "group_description TEXT, parent_group_id INT, group_path TEXT, delete_flag TEXT)"
+            )
+            connection.execute(text(
+                "INSERT INTO nexent.tenant_group_info_t (group_id, tenant_id, group_name, delete_flag) "
+                "VALUES (17, 'tenant-a', 'Group 17', 'N')"
+            ))
+            connection.execute(text(
+                "INSERT INTO nexent.resource_grant_t (grant_id, tenant_id, resource_type, resource_id, scope, "
+                "group_id, action, created_by, updated_by, delete_flag) "
+                "VALUES (1, 'tenant-a', 'aidp_kb', 'group-kb', 'groups', 17, 'view', 'owner', 'owner', 'N')"
+            ))
         yield sessionmaker(engine)
     finally:
         engine.dispose()
@@ -970,7 +1015,8 @@ async def _assert_stored_local_tool_over_signed_http(monkeypatch, tmp_path, *, c
 @pytest.mark.parametrize("top_k", [None, "7", "0"])
 @pytest.mark.asyncio
 async def test_knowledge_legacy_top_k_over_signed_agentos(monkeypatch, tmp_path, top_k):
-    await _assert_prepared_evaluation_over_signed_http(monkeypatch, tmp_path, legacy_top_k=top_k)
+    with monkeypatch.context() as evaluation_patches:
+        await _assert_prepared_evaluation_over_signed_http(evaluation_patches, tmp_path, legacy_top_k=top_k)
 
 
 @pytest.mark.stage("D3")
@@ -978,7 +1024,8 @@ async def test_knowledge_legacy_top_k_over_signed_agentos(monkeypatch, tmp_path,
 @pytest.mark.parametrize("analysis_name", ["tenant_image", "mcp"])
 @pytest.mark.asyncio
 async def test_analysis_catalog_alias_over_signed_agentos(monkeypatch, tmp_path, analysis_name):
-    await _assert_prepared_evaluation_over_signed_http(monkeypatch, tmp_path, analysis_name=analysis_name)
+    with monkeypatch.context() as evaluation_patches:
+        await _assert_prepared_evaluation_over_signed_http(evaluation_patches, tmp_path, analysis_name=analysis_name)
 
 
 @pytest.mark.stage("D3")
@@ -986,7 +1033,101 @@ async def test_analysis_catalog_alias_over_signed_agentos(monkeypatch, tmp_path,
 @pytest.mark.parametrize("knowledge_name", ["tenant_kb", "mcp"])
 @pytest.mark.asyncio
 async def test_knowledge_catalog_alias_over_signed_agentos(monkeypatch, tmp_path, knowledge_name):
-    await _assert_prepared_evaluation_over_signed_http(monkeypatch, tmp_path, knowledge_name=knowledge_name)
+    with monkeypatch.context() as evaluation_patches:
+        await _assert_prepared_evaluation_over_signed_http(evaluation_patches, tmp_path, knowledge_name=knowledge_name)
+
+
+@pytest.mark.stage("D3")
+@pytest.mark.case_id("AOS-TRANSPORT-D3-001")
+def test_workbench_knowledge_search_reauthorizes_snapshot(monkeypatch):
+    from fastapi import HTTPException
+
+    from agentos.knowledge.protocol import KnowledgeSearchHit
+    from agentos.protocol import ToolBinding
+    from management.api.knowledge_base.agentos_authorization import create_knowledge_authorization_router
+    from management.services.knowledge_base import search_authorization
+    from management.services.knowledge_base.file import reader as file_reader
+    from permission.authorization import dac, knowledge_search
+    from permission.authorization.grants import GrantAction, GrantRecord, GrantScope
+    from runtime.agentos.prepared import knowledge as prepared_knowledge
+    from tools.snapshot.portable import compile_portable_tool_records
+
+    monkeypatch.setattr(environment, "JWT_SECRET", "synthetic-workbench-knowledge-key")
+    actor = ServicePrincipal("user-a", "tenant-a")
+    row = {
+        "knowledge_id": 90, "index_name": "kb-mounted", "created_by": "owner",
+        "group_ids": "[42]", "ingroup_permission": "READ_ONLY", "knowledge_sources": "elasticsearch",
+        "embedding_model_id": 91, "deletion_request": None,
+    }
+    identity = {"tenant_id": actor.tenant_id, "user_roles": ["DEV"]}, [42]
+    grants = [GrantRecord(GrantScope.GROUPS, GrantAction.VIEW, 42)]
+    embedding = {"model_id": 91, "tenant_id": actor.tenant_id, "model_type": "embedding",
+                 "delete_flag": "N", "update_time": "revision-1"}
+    scope = SimpleNamespace(service_role="management", system=False, resource_prefix=None,
+                            actor_id=actor.user_id, tenant_id=actor.tenant_id)
+    port = SimpleNamespace(scope=scope, query=lambda *args, **kwargs: SimpleNamespace(
+        items=[dict(row, resource_tenant_id=actor.tenant_id)], next_cursor=None,
+    ))
+
+    @contextmanager
+    def ports(principal, *, context):
+        assert principal == actor
+        yield port, port, None
+
+    def attach_grants(rows):
+        for record in rows:
+            record["knowledge_grants"] = list(grants)
+        return rows
+
+    monkeypatch.setattr(file_reader.KnowledgeFileAuthorization, "identity", lambda self, *, context: identity)
+    monkeypatch.setattr(file_reader, "attach_knowledge_grants", attach_grants)
+    monkeypatch.setattr(search_authorization, "KnowledgeFileReader", lambda: file_reader.KnowledgeFileReader(ports=ports))
+    monkeypatch.setattr(dac, "get_role_permissions", lambda *args, **kwargs: {"kb:view"})
+    monkeypatch.setattr(knowledge_search, "read_knowledge_search_actor", lambda *args: identity)
+    monkeypatch.setattr(knowledge_search, "read_knowledge_search_records", lambda *args: [
+        dict(row, tenant_id=actor.tenant_id, knowledge_name="Mounted knowledge", knowledge_grants=list(grants)),
+    ])
+    monkeypatch.setattr(knowledge_search, "get_model_by_model_id", lambda *args: embedding)
+    monkeypatch.setattr(prepared_knowledge, "get_model_by_model_id", lambda *args: embedding)
+
+    tool, = compile_portable_tool_records(
+        [], agent_id=81, version_no=3, tenant_id=actor.tenant_id, user_id=actor.user_id,
+        agent_name="workbench_main", language="en", runtime_knowledge_tools=[{
+            "class_name": "KnowledgeBaseSearchTool", "name": "knowledge_base_search", "source": "local",
+            "params": [{"name": "index_names", "default": ["kb-mounted"]}],
+        }],
+    )
+    binding = ToolBinding(tool_id=tool.name, version="2", parameters=tool.metadata["prepared_knowledge_search"])
+    queries = []
+
+    async def search(self, payload, principal, *, context):
+        assert payload.knowledge_ids == [90] and principal == actor
+        await self._grant(payload, principal)
+        queries.append(payload.query)
+        return SimpleNamespace(data_revisions={90: "data-revision"}, hits=[KnowledgeSearchHit(
+            knowledge_id=90, file_id="a" * 32, file_version=1, chunk_id="one", content="mounted-document",
+            filename="mounted.txt", score=1.0, score_kind="hybrid", public_document={"path_or_url": "mounted.txt"},
+        )])
+
+    async def verify(self, resources, revisions, principal, *, context, **kwargs):
+        assert [resource.knowledge_id for resource in resources] == [90] and revisions == {90: "data-revision"}
+
+    monkeypatch.setattr(prepared_knowledge.KnowledgeSearchService, "search", search)
+    monkeypatch.setattr(prepared_knowledge.KnowledgeSearchService, "verify_data_revisions", verify)
+    management = FastAPI()
+    management.include_router(create_knowledge_authorization_router(), prefix="/api")
+    with serve(management) as management_url:
+        callback = AgentOSClient(management_url, _local_http_client)
+        monkeypatch.setattr(prepared_knowledge, "default_service", lambda: SimpleNamespace(client=callback, models=None))
+        configured = prepared_knowledge.materialize_knowledge_search([binding], actor)[tool.name]
+        assert "mounted-document" in build_sdk_local_tool(configured).forward("facts")
+
+        grants.append(GrantRecord(GrantScope.GROUPS, GrantAction.VIEW, 43))
+        with pytest.raises(HTTPException) as error:
+            prepared_knowledge.materialize_knowledge_search([binding], actor)
+        assert error.value.status_code == 409
+        assert error.value.detail == {"code": "AGENTOS_KNOWLEDGE_REVISION_MISMATCH"}
+    assert queries == ["facts"]
 
 
 async def _assert_prepared_evaluation_over_signed_http(monkeypatch, tmp_path, *, legacy_top_k=4, analysis_name="analyze_image", knowledge_name="knowledge_base_search"):
@@ -1005,6 +1146,8 @@ async def _assert_prepared_evaluation_over_signed_http(monkeypatch, tmp_path, *,
     from tools.snapshot.a2a import build_external_agent_config
     from nexent.core.agents.contracts.config import AgentConfig, ToolConfig
     from nexent.core.agents.cores.smolagents.agent import NexentAgent
+    from permission.authorization import rbac
+    from permission.authorization.grants import GrantAction, GrantRecord, GrantScope
     from runtime.agentos.prepared import analysis as prepared_analysis, attachments as prepared_attachments, evaluation as prepared_evaluation, knowledge as prepared_knowledge, local_tool as prepared_local_tool, mcp as prepared_mcp, skills as prepared_skills
     from tools.local.registry import LocalExecutionRegistry
 
@@ -1164,11 +1307,17 @@ async def _assert_prepared_evaluation_over_signed_http(monkeypatch, tmp_path, *,
     for module in (agent_snapshot, prepared_local_tool, independent_aidp_proxy):
         monkeypatch.setattr(module, "read_skill_derived_local_tools", read_local_skill_tool)
 
+    # Each knowledge row carries the grant records of its index, as the shared
+    # read model attaches them; the legacy columns no longer decide access.
     knowledge_row = {
         "knowledge_id": 90, "index_name": "kb-open", "knowledge_name": "Open", "tenant_id": "tenant-a",
         "created_by": "owner", "group_ids": "42", "ingroup_permission": "READ_ONLY", "embedding_model_id": 91,
+        "knowledge_grants": [GrantRecord(GrantScope.GROUPS, GrantAction.VIEW, 42)],
     }
-    blocked_knowledge = dict(knowledge_row, knowledge_id=92, index_name="kb-blocked", knowledge_name="Blocked", group_ids="43")
+    blocked_knowledge = dict(
+        knowledge_row, knowledge_id=92, index_name="kb-blocked", knowledge_name="Blocked", group_ids="43",
+        knowledge_grants=[GrantRecord(GrantScope.GROUPS, GrantAction.VIEW, 43)],
+    )
     embedding_row = dict(record, model_id=91, model_type="embedding", api_key="private-knowledge-embedding")
     groups = [42]
     knowledge_queries = []
@@ -1187,6 +1336,14 @@ async def _assert_prepared_evaluation_over_signed_http(monkeypatch, tmp_path, *,
     from contracts.model.selection import model_record_revision
     from tools.knowledge.search import knowledge_search_revision
 
+    membership = {"tenant_id": "tenant-a", "user_role": "DEV"}
+    monkeypatch.setattr(knowledge_permission, "get_user_tenant_by_user_id", lambda user_id: membership)
+    monkeypatch.setattr(knowledge_permission, "query_group_ids_by_user_in_tenant",
+                        lambda user_id, tenant_id, **_kwargs: list(groups))
+    # A knowledge read also needs the caller's functional permission. The
+    # controlled catalog holds what the role seeds give DEV for knowledge bases.
+    monkeypatch.setattr(rbac, "_ensure_loaded", lambda: None)
+    monkeypatch.setattr(rbac, "_points_for", lambda roles, tenant_id=None: frozenset().union(*({"DEV": {"kb:create", "kb:view", "kb:edit", "kb:delete"}}.get(role, ()) for role in roles)))
     selected = KnowledgeFileReference(knowledge_id=90, file_id="a" * 32, file_version=1)
     management = FastAPI()
     operation = ManagementOperation.KNOWLEDGE_SEARCH_AUTHORIZE
@@ -1220,7 +1377,9 @@ async def _assert_prepared_evaluation_over_signed_http(monkeypatch, tmp_path, *,
                 for key, text in rows if key in payload.file_ids]
         return SimpleNamespace(hits=hits, data_revisions={90: "v1"})
 
-    async def verify(self, resources, revisions, actor, *, context, native_documents, selected_files):
+    async def verify(self, resources, revisions, actor, *, context, native_documents, selected_files,
+                     include_grants_in_revision):
+        assert include_grants_in_revision
         assert native_documents and selected_files == [selected] and revisions == {90: "v1"}
 
     monkeypatch.setattr(knowledge_search, "read_knowledge_search_records", read_knowledge)
@@ -2200,9 +2359,13 @@ async def _assert_prepared_run_over_signed_http(monkeypatch, tmp_path):
             f"id: {reference.run_id}:4\nevent: agentos_observer\n"
             'data: {"type":"final_answer","content":"answer"}\n\n'
         )
-        assert body.endswith(f'id: {reference.run_id}:8\nevent: agentos_terminal\ndata: {{"status": "completed"}}\n\n')
-        assert '"type":"turn_metrics_pending"' in body
-        assert body.endswith(f'id: {reference.run_id}:8\nevent: agentos_terminal\ndata: {{"status": "completed"}}\n\n')
+        # A prepared run journals its pending turn metrics before the terminal event.
+        frames = body.split("\n\n")
+        assert frames[-3].startswith(
+            f'id: {reference.run_id}:7\nevent: agentos_observer\ndata: {{"type":"turn_metrics_pending",'
+        )
+        assert frames[-2] == f'id: {reference.run_id}:8\nevent: agentos_terminal\ndata: {{"status": "completed"}}'
+        assert frames[-1] == ""
         assert "absolute_path" not in body and '"type":"file_artifact"' in body
 
         def sign_outputs(artifacts):
@@ -2241,6 +2404,7 @@ async def _assert_prepared_run_over_signed_http(monkeypatch, tmp_path):
         assert f"id: {reference.run_id}:5\ndata: " in public.text
         assert '"type":"files"' in public.text and "https://synthetic.test/ready" in public.text
         assert all(label not in public.text for label in ("agentos_observer", "file_artifact", "absolute_path"))
+        # The pending turn metrics stay internal; the terminal control keeps its journal sequence.
         assert public.text.endswith(f'id: {reference.run_id}:8\nevent: agentos_terminal\ndata: {{"status": "completed"}}\n\n')
         assert foreign_public.status_code == 404 and foreign_public.json()["detail"]["code"] == "AGENTOS_RUN_NOT_FOUND"
 
@@ -2284,6 +2448,7 @@ async def _assert_prepared_run_over_signed_http(monkeypatch, tmp_path):
             "object_name": key, "name": "report.txt", "type": "file",
             "size": 6, "url": f"s3://bucket/{key}", "description": "",
         }]
+        # The pending turn metrics are projected as the last unit of the assistant message.
         assert [(unit["unit_index"], unit["unit_type"]) for unit in batch["message_units"]] == [
             (0, "tool"), (1, "execution_logs"), (2, "thought"), (3, "final_answer"), (4, "turn_metrics_pending"),
         ]

@@ -161,6 +161,13 @@ def update_tool_info_impl(
         or tool.get("name") in SYSTEM_MANAGED_TOOL_NAMES
     ):
         raise ResourceBindingError("resource_not_visible")
+    if getattr(tool_info, "enabled", True):
+        # A new or reconfirmed binding needs a grant for the MCP service the
+        # tool belongs to. The service stays invisible: same code and status
+        # as an unknown tool.
+        from management.services.mcp.access import require_visible_mcp_tools
+
+        require_visible_mcp_tools([tool], tenant_id, user_id)
 
     tool_info.params = _storage_tool_params(tool, tool_info.params)
     if tool.get("source") == "local":
@@ -332,7 +339,8 @@ async def list_all_tools(tenant_id: str, labels: Optional[List[str]] = None, use
     Args:
         tenant_id: Tenant ID
         labels: Optional labels to filter tools by (OR match)
-        user_id: Optional user ID used to compute per-tool display text editability
+        user_id: Optional caller. When given, every tool states whether the
+            caller holds no grant for the MCP service it belongs to
     """
     if labels:
         tools_info = query_tools_by_labels(tenant_id, labels)
@@ -343,6 +351,13 @@ async def list_all_tools(tenant_id: str, labels: Optional[List[str]] = None, use
     from management.services.skill.shared_tool import shared_catalog_tool_ids
 
     denylist = load_tool_denylist(tenant_id) if tools_info else None
+    # Tools are annotated rather than filtered: a tool the caller cannot bind
+    # may already be selected on an Agent and has to stay visible to be removed.
+    without_grant = set()
+    if user_id and tools_info:
+        from management.services.mcp.access import mcp_tools_without_grant
+
+        without_grant = mcp_tools_without_grant(tools_info, tenant_id, user_id)
     shared_ids = shared_catalog_tool_ids(
         tenant_id, [tool["tool_id"] for tool in tools_info if tool.get("source") == "local"],
     )
@@ -379,6 +394,7 @@ async def list_all_tools(tenant_id: str, labels: Optional[List[str]] = None, use
             "category": tool.get("category"),
             "labels": tool.get("labels", []),
             "blocked_by_denylist": denylist.blocks(tool_name, tool.get("tool_id")) if denylist else False,
+            "mcp_grant_missing": tool.get("tool_id") in without_grant,
             "is_user_selectable": _get_user_selectability(
                 tool_name,
                 tool.get("is_user_selectable", True),

@@ -29,7 +29,7 @@ import {
   useTagDefinitions,
   useTagLibraries,
 } from "@/hooks/useTagManagement";
-import ResourceTagAssignmentModal from "@/components/tag/ResourceTagAssignmentModal";
+import ResourceTagPicker from "@/components/tag/ResourceTagPicker";
 import {
   buildApplyListingFormPrefill,
   getListingTagsFromAssignments,
@@ -89,7 +89,6 @@ export function AgentApplyListingModal({
   const [uploadingIcon, setUploadingIcon] = useState(false);
   const [listingContent, setListingContent] = useState("");
   const [formInitialized, setFormInitialized] = useState(false);
-  const [tagEditorOpen, setTagEditorOpen] = useState(false);
   const [savedAssignments, setSavedAssignments] = useState<
     TagAssignmentValue[] | null
   >(null);
@@ -169,7 +168,6 @@ export function AgentApplyListingModal({
     if (!open) {
       // eslint-disable-next-line react-hooks/set-state-in-effect -- Preserve the existing modal reset when its external open state changes.
       setFormInitialized(false);
-      setTagEditorOpen(false);
       setSavedAssignments(null);
       setIconPreviewUrl(null);
       setIconLoadError(false);
@@ -400,18 +398,17 @@ export function AgentApplyListingModal({
               <p className="text-sm font-medium text-slate-700 dark:text-slate-200">
                 {t("agentRepository.mine.applyModal.tags")}
               </p>
-              <div className="flex flex-wrap items-center gap-2">
-                <Button onClick={() => setTagEditorOpen(true)}>
-                  {t("tagManagement.action.editTags")}
-                </Button>
-                {selectedListingTags.length > 0 ? (
-                  <span className="text-sm text-slate-600 dark:text-slate-300">
-                    {selectedListingTags
-                      .map((tag) => getAgentRepositoryTagLabel(tag, t))
-                      .join(" · ")}
-                  </span>
-                ) : null}
-              </div>
+              <ResourceTagPicker
+                open={open && agentId != null}
+                resourceType="agent"
+                resourceId={String(agentId ?? "")}
+                definitions={tagDefinitions ?? []}
+                canEdit={agent?.permission !== "READ_ONLY"}
+                initialSelection={legacyCategorySelection}
+                onSaved={(assignment) =>
+                  setSavedAssignments(assignment.assignments)
+                }
+              />
               <p className="text-xs text-slate-500 dark:text-slate-400">
                 {t("agentRepository.mine.applyModal.tagsHint", {
                   count: MAX_TAGS,
@@ -433,16 +430,6 @@ export function AgentApplyListingModal({
           </div>
         </Spin>
       </Modal>
-      <ResourceTagAssignmentModal
-        open={tagEditorOpen && agentId != null}
-        onClose={() => setTagEditorOpen(false)}
-        resourceType="agent"
-        resourceId={String(agentId ?? "")}
-        definitions={tagDefinitions ?? []}
-        canEdit={agent?.permission !== "READ_ONLY"}
-        initialSelection={legacyCategorySelection}
-        onSaved={(assignment) => setSavedAssignments(assignment.assignments)}
-      />
     </>
   );
 }

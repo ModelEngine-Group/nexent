@@ -9,6 +9,7 @@ from contracts.errors.exceptions import AgentDraftEditError, ResourceBindingErro
 from contracts.agent.skill import SkillInstanceInfoRequest
 from management.api.skill import skill as api
 from management.services.skill import shared_tool
+from permission.authorization.grants import GrantAction
 
 
 @pytest.fixture
@@ -18,6 +19,7 @@ def skill_form(mocker):
     mocker.patch.object(api, "record_security_event")
     service = mocker.patch.object(api, "SkillService").return_value
     official = {"skill_id": 71, "name": "search-web-tavily", "config_source": "tool", "config_values": {"legacy": 1}}
+    mocker.patch.object(api, "skill_access", return_value=GrantAction.VIEW)
     service.get_skill_by_id.return_value = official
     service.list_visible_skills.return_value = [official]
     service.get_skill_instance.return_value = None

@@ -25,13 +25,17 @@ async def test_northbound_models_omit_credentials(monkeypatch, credentials):
     lookup = AsyncMock(return_value=models)
     monkeypatch.setattr(ns, "list_models_for_tenant", lookup)
 
-    response = await ns.list_configured_models(MockNorthboundContext())
+    ctx = MockNorthboundContext()
+    monkeypatch.setattr(ns, "get_user_role_by_tenant", lambda **kwargs: ("USER",))
+    response = await ns.list_configured_models(ctx)
 
     assert response == {"message": "success", "requestId": "req-123", "data": [
         {"model_id": 7, "display_name": "Main model", "temperature": 0,
          "enabled": False, "extra": [{"keep": None}]},
     ]}
-    lookup.assert_awaited_once_with("tenant-1")
+    lookup.assert_awaited_once_with(
+        ctx.tenant_id, user=ns.CurrentUser(ctx.user_id, ctx.tenant_id, "", roles=("USER",))
+    )
     assert models == before
 
 

@@ -6,74 +6,62 @@ case:
   feature_id: F-156
   business_rule_ids:
   - F-156-RULE-01
-  title: 文档删除栅栏 mark/is/clear 三态协调与 Redis 不可用回退｜核心与异常路径
+  title: 持久化文档删除栅栏：intent 写入幂等、冲突拒绝、未知结果保留栅栏、仅在确认物理删除后终结｜核心与异常路径
   type: BE-UT
   priority: P1
   status: active
   automation: automated
-  objective: 文档删除栅栏 mark/is/clear 三态协调与 Redis 不可用回退｜核心与异常路径
+  objective: 覆盖 KnowledgeDeletionIntent 的持久化栅栏（admit/request）、同 intent 幂等与冲突/过期快照拒绝、owner/tenant 隔离、写入结果未知时不重放也不伪成功，以及只有在确认物理删除后才进入 DELETED/DELETE_DONE 的完整阶段链。
   preconditions:
-  - 本地依赖/组件测试环境可运行；不要求外部模型服务在线。
+  - 本地依赖/组件测试环境可运行；不要求外部模型服务或 Redis 在线。
   - 设置 NEXENT_TEST_HOME，目录不位于 Nexent Git 仓库内。
   - 当次 run_id 已生成，所有新建资源名称带 run_id；测试基线固定为 develop 当前批次锁定的产品提交；执行时另记录实际被测commit。
-  - 被测对象为 RedisService 的文档删除栅栏方法（_document_fence_key/mark_document_delete_requested/is_document_delete_requested/clear_document_delete_fence）；Redis
-    客户端经 monkeypatch 注入 mock，不连接真实 Redis。
+  - 被测对象为 management.services.knowledge_base.deletion.journal.DeletionJournal；通过 infrastructure.rdb.knowledge_deletion.bind_deletion_records 在 sqlalchemy 内存 SQLite 上绑定真实记录端口，只有 management_knowledge_deletions 数据集，不连接生产数据库、ES、MinIO 或 Redis。
+  - 2025 年 Data Process 退役重构已删除 management.services.knowledge_base.task_state.RedisService 的文档删除栅栏；当前等价保护是文档生命周期记录上的持久化 deletion_request 与阶段状态机。本用例按当前真实接口改写，不再断言 Redis 键格式、TTL 或 Redis 异常回退。
   - 所需本地资产存在且校验通过：${NEXENT_TEST_HOME}/config/environment.yaml（仅本地测试环境参数）
   test_data:
     legacy_asset_declaration: '- ${NEXENT_TEST_HOME}/config/environment.yaml（仅本地测试环境参数）'
   steps:
   - order: 1
-    action: 在本地工作区导入 backend/management/services/knowledge_base/task_state.py 的 RedisService，构造实例并将 self._client（或 self.client）替换为 mock Redis 客户端；测试代码不读取生产凭据。
-    expected: _document_fence_key 对空 file_id 返回 None，否则返回 kb:delete:fence:file:{file_id}。
+    action: 导入 DeletionJournal、DELETION_DATASET、KnowledgeDeletionIntent、ObjectReference、bind_deletion_records 与 KnowledgeFileLifecycle；从 KnowledgeFileLifecycle 列复制 sqlalchemy 表到内存 SQLite，插入一条 COMPLETED/COMPLETE、version=3、带已发布 source 快照的文档行，并以 management/tenant-a/user-a 身份绑定 {DELETION_DATASET} 记录端口。
+    expected: DeletionJournal 通过真实 SQLRecordStore 读写内存 SQLite，栅栏状态保存在 deletion_request 列和 status/stage 列，不依赖进程内缓存或 Redis。
   - order: 2
-    action: 验证 _document_fence_key：传入 file_id="doc-1" 断言返回 "kb:delete:fence:file:doc-1"；传入 None、"" 断言返回 None。
-    expected: mark_document_delete_requested 成功时返回 True 且通过 client.set（非 setex，无 TTL）写入；空 file_id 或 set 异常时返回 False 且不抛异常。
+    action: 以 scope=full 的 KnowledgeDeletionIntent 调用 journal.admit(intent, row)，断言返回 status=DELETE_REQUESTED、stage=DELETE_ACCEPTED、version=4、deletion_request 等于 intent.model_dump(mode='json')、deleted_vector_count 为 None；用新建的 DeletionJournal 实例重新 request(admitted)，并再次 admit 同一个 intent。
+    expected: 首次 admit 写入持久化栅栏；新 Journal 实例读回同一 intent；相同 intent 的重试返回同一行且不重复写入（版本仍为 4）。
   - order: 3
-    action: 验证 mark_document_delete_requested 正常路径：调用 mark_document_delete_requested(file_id="doc-1", requested_by="user-1")，断言返回
-      True，且 mock client.set 以 ("kb:delete:fence:file:doc-1", 含 file_id/requested_by/requested_at 的 JSON 串) 被调用一次，未调用 setex（栅栏无
-      TTL）。
-    expected: is_document_delete_requested 对 exists 命中/未命中分别返回 True/False；空 file_id 返回 False；Redis 异常 re-raise 以支持调用方回退 PG。
+    action: 对已登记的栅栏分别用 filename 不同的 intent 和登记前的旧行快照再次 admit；再用另一 user 的记录端口构造 Journal 并 request，用另一 tenant 的记录端口读取该 file_id。
+    expected: 冲突 intent 与过期快照都抛 Conflict 且不覆盖已存栅栏；其他用户 request 抛 ScopeDenied；其他租户读不到该栅栏（返回 None）。
   - order: 4
-    action: 验证 mark_document_delete_requested 边界与异常：file_id 为空（None/""）时返回 False 且不触碰 client；mock client.set 抛异常时返回 False
-      且不向上抛出。
-    expected: clear_document_delete_fence 返回被删除键数量；空 file_id 或 delete 异常时返回 0 且不抛异常。
+    action: 用 WriteOutcome.UNKNOWN 的 WriteReceipt 替换 records.patch，admit(intent, original) 并记录 patch 调用次数，随后恢复 records.patch 并读取当前行。
+    expected: admit 抛 OutcomeUnknown，patch 只被调用一次且不重放；记录中的 deletion_request 仍为 None，不返回伪成功。
   - order: 5
-    action: 验证 is_document_delete_requested 正常路径：mock client.exists 返回 1 时断言返回 True，返回 0 时断言返回 False；file_id 为空断言返回 False
-      且不触碰 client。
-    expected: mark→is→clear→is 串联依次为 True→True→(删除数)→False，栅栏不会被无 TTL 过期或重复写入破坏。
+    action: 先保存 records.get，再将其临时替换为返回 None，使 records.patch 已确认写入但随后的重读丢失；断言 admit 抛 OutcomeUnknown，恢复 get 后读取该行并再次 admit 同一 intent。
+    expected: 确认写入但读回丢失时抛 OutcomeUnknown；恢复读取后栅栏仍为 DELETE_REQUESTED/DELETE_ACCEPTED 且 deletion_request 完整，重试同一 intent 幂等返回该行。
   - order: 6
-    action: 验证 is_document_delete_requested 异常路径：mock client.exists 抛异常时断言异常被重新抛出（re-raise），使调用方可区分“健康未命中”与“Redis 不可用”并回退
-      PG 生命周期状态。
-    expected: 日志、Trace、报告中不出现明文 API Key/Token/Password/模型密钥。
+    action: 从 admitted 开始依次调用 begin_runtime、observe_runtime（cleanup_pending）、observe_runtime（deleted 且 physical_cleanup_complete=True、processed/total chunks=2）、confirm_cleanse_drained(True)、begin_source、finish_source(True)；在 confirm_cleanse_drained 与 finish_source 之前各先传 False 断言 Conflict，并检查失败后的阶段不变。
+    expected: 阶段依次为 DELETE_RUNTIME_SUBMITTING、DELETE_RUNTIME_PENDING、DELETE_CLEANSE_PENDING（deleted_vector_count=2）、DELETE_SOURCE_PENDING、DELETE_SOURCE_DELETING，最后为 DELETED/DELETE_DONE 且 deleted_at 非空；未确认物理删除时阶段不前进、栅栏不清除。
   - order: 7
-    action: 验证 clear_document_delete_fence：mock client.delete 返回 1/0 分别断言返回 1/0；file_id 为空断言返回 0 且不触碰 client；mock client.delete
-      抛异常断言返回 0 且不向上抛出。
-    expected: 日志、Trace、报告中不出现明文 API Key/Token/Password/模型密钥。
-  - order: 8
-    action: 串联三态协调：在 mock 上用状态字典模拟键存在/删除，依次执行 mark→is 返回 True，clear 后 is 返回 False，确认栅栏仅由成功 finalizer 清除。
-    expected: 日志、Trace、报告中不出现明文 API Key/Token/Password/模型密钥。
-  - order: 9
-    action: 确认日志中不输出 API Key、Token、用户密码或模型密钥；测试结束后释放 mock 对象，确保可重复执行。
-    expected: 日志、Trace、报告中不出现明文 API Key/Token/Password/模型密钥。
+    action: 对终态行再次 admit 同一 intent，并对其调用 begin_source；验证终态后没有可重复的推进路径。
+    expected: 终态重试同一 intent 幂等返回终态行；再次 begin_source 抛 Conflict，不重复执行删除副作用。
   expected_results:
-  - _document_fence_key 对空 file_id 返回 None，否则返回 kb:delete:fence:file:{file_id}。
-  - mark_document_delete_requested 成功时返回 True 且通过 client.set（非 setex，无 TTL）写入；空 file_id 或 set 异常时返回 False 且不抛异常。
-  - is_document_delete_requested 对 exists 命中/未命中分别返回 True/False；空 file_id 返回 False；Redis 异常 re-raise 以支持调用方回退 PG。
-  - clear_document_delete_fence 返回被删除键数量；空 file_id 或 delete 异常时返回 0 且不抛异常。
-  - mark→is→clear→is 串联依次为 True→True→(删除数)→False，栅栏不会被无 TTL 过期或重复写入破坏。
-  - 日志、Trace、报告中不出现明文 API Key/Token/Password/模型密钥。
+  - 首次 admit 写入 deletion_request 并将行推进到 DELETE_REQUESTED/DELETE_ACCEPTED，version 递增。
+  - 新 DeletionJournal 实例可读回同一 intent，同 intent 重试幂等且版本不变。
+  - 冲突 intent 与旧版本快照被 Conflict 拒绝，已存栅栏不被覆盖。
+  - 其他用户 request 抛 ScopeDenied，其他租户读不到栅栏。
+  - 写入结果未知时 OutcomeUnknown 上抛且不重放；确认写入但读回丢失时栅栏仍保留且可幂等读取。
+  - 完整阶段链在确认物理删除（physical_cleanup_complete=True、physical_absence_confirmed=True）前不进入终态，之后为 DELETED/DELETE_DONE；终态重试幂等、继续推进抛 Conflict。
   forbidden_side_effects: []
   source:
     legacy_workbook_sha256: aa4b32414d30f12b3b64e14236268145e556bd7cfc5d3eb8df80731608ebc022
     legacy_sheet: 02_测试用例基线
     legacy_row: 411
-  unit_boundary: 文档删除
+  unit_boundary: 文档删除栅栏（持久化 deletion journal）
   inputs:
   - '- ${NEXENT_TEST_HOME}/config/environment.yaml（仅本地测试环境参数）'
   assertions:
-  - _document_fence_key 对空 file_id 返回 None，否则返回 kb:delete:fence:file:{file_id}。
-  - mark_document_delete_requested 成功时返回 True 且通过 client.set（非 setex，无 TTL）写入；空 file_id 或 set 异常时返回 False 且不抛异常。
-  - is_document_delete_requested 对 exists 命中/未命中分别返回 True/False；空 file_id 返回 False；Redis 异常 re-raise 以支持调用方回退 PG。
-  - clear_document_delete_fence 返回被删除键数量；空 file_id 或 delete 异常时返回 0 且不抛异常。
-  - mark→is→clear→is 串联依次为 True→True→(删除数)→False，栅栏不会被无 TTL 过期或重复写入破坏。
-  - 日志、Trace、报告中不出现明文 API Key/Token/Password/模型密钥。
+  - 首次 admit 写入 deletion_request 并将行推进到 DELETE_REQUESTED/DELETE_ACCEPTED，version 递增。
+  - 新 DeletionJournal 实例可读回同一 intent，同 intent 重试幂等且版本不变。
+  - 冲突 intent 与旧版本快照被 Conflict 拒绝，已存栅栏不被覆盖。
+  - 其他用户 request 抛 ScopeDenied，其他租户读不到栅栏。
+  - 写入结果未知时 OutcomeUnknown 上抛且不重放；确认写入但读回丢失时栅栏仍保留且可幂等读取。
+  - 完整阶段链在确认物理删除（physical_cleanup_complete=True、physical_absence_confirmed=True）前不进入终态，之后为 DELETED/DELETE_DONE；终态重试幂等、继续推进抛 Conflict。

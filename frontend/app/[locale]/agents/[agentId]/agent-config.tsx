@@ -22,6 +22,7 @@ import { useAgentStore } from "@/stores/agentStore";
 import { searchAgentInfo } from "@/services/agentConfigService";
 import { getUnavailableReasonLabels } from "@/lib/agentLabelMapper";
 import { getTenantResourceLimitMessage } from "@/const/errorMessageI18n";
+import { getResourceNotVisibleMessage } from "@/lib/resourceBindingError";
 import { useSaveGuard } from "@/hooks/agent/useSaveGuard";
 import { useAgentReadOnly } from "@/hooks/agent/useAgentReadOnly";
 import { useNl2AgentFlow } from "@/contexts/nl2AgentFlow";
@@ -469,7 +470,8 @@ export default function AgentConfig({
     }
 
     message.error(
-      getTenantResourceLimitMessage(saveError, t) ||
+      getResourceNotVisibleMessage(saveError, t) ||
+        getTenantResourceLimitMessage(saveError, t) ||
         (saveError instanceof Error ? saveError.message : saveError)
     );
     clearSaveError();

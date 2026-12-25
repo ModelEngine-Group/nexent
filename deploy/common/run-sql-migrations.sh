@@ -304,20 +304,53 @@ SET LOCAL nexent.account_import = off;"
   }
 }
 
+LEGACY_MCP_DEFAULT="FROM normalized WHERE resource_type = 'mcp' AND groups = ''"
+
+render_permission_migration() {
+  # The old INSERT loses the distinction between NULL and empty MCP groups.
+  # Only seed models on a fresh installation. A cascade on develop can
+  # replay the recorded permission migration before the new marker exists.
+  local guard="WHERE p.resource_type = 'model'
+      AND NOT EXISTS (
+          SELECT 1 FROM \"$MIGRATION_SCHEMA\".\"$MIGRATION_TABLE_NAME\"
+          WHERE migration_id = '__once_tenant_resource_grants_v1'
+             OR migration_id = 'v2.9.1_023_permission_evolution.sql'
+      )
+      AND NOT EXISTS ("
+  awk -v predicate="$LEGACY_MCP_DEFAULT" -v guard="$guard" '
+    index($0, predicate) { legacy = 1 }
+    legacy && /^FROM proposed AS p$/ { proposed = 1 }
+    proposed && /^WHERE NOT EXISTS [(]$/ { print guard; matches++; legacy = proposed = 0; next }
+    { print }
+    END {
+      if (matches != 1) {
+        print "Expected one legacy MCP default in permission migration" > "/dev/stderr"
+        exit 1
+      }
+    }
+  ' "$1"
+}
+
 append_one_migration_sql() {
   local migration_id="$1"
   local checksum="$2"
   local source_file="$3"
-  local migration_id_escaped checksum_escaped source_file_escaped app_version_escaped execution_file
+  local migration_id_escaped checksum_escaped source_file_escaped app_version_escaped execution_sql
 
   migration_id_escaped="$(escape_sql_literal "$migration_id")"
   checksum_escaped="$(escape_sql_literal "$checksum")"
   source_file_escaped="$(escape_sql_literal "$source_file")"
   app_version_escaped="$(escape_sql_literal "$APP_VERSION_VALUE")"
-  execution_file="$source_file_escaped"
+  local execution_file="$source_file"
   if [ "$migration_id" = 'v2.9.0_merged_migrations.sql' ]; then
     prepare_account_migration_bundle "$source_file"
-    execution_file="$(escape_sql_literal "$MIGRATION_ACCOUNT_BUNDLE")"
+    execution_file="$MIGRATION_ACCOUNT_BUNDLE"
+  fi
+  # The legacy INSERT may be part of a release bundle under a different name.
+  if grep -Fq "$LEGACY_MCP_DEFAULT" "$execution_file"; then
+    execution_sql="$(render_permission_migration "$execution_file")"
+  else
+    execution_sql="\i '$(escape_sql_literal "$execution_file")'"
   fi
 
   if [ "${NEXENT_SQL_MIGRATION_TIMING:-false}" = "true" ]; then
@@ -356,7 +389,7 @@ END AS migration_skip_eligible \gset
   \else
     \echo [sql-migrations] apply $migration_id
   \endif
-  \i '$execution_file'
+  $execution_sql
   INSERT INTO "$MIGRATION_SCHEMA"."$MIGRATION_TABLE_NAME" (migration_id, checksum, status, app_version, source_file)
   VALUES ('$migration_id_escaped', '$checksum_escaped', 'applied', '$app_version_escaped', '$source_file_escaped')
   ON CONFLICT (migration_id) DO UPDATE SET

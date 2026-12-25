@@ -1,3 +1,5 @@
+// Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 "use client";
 
 import { useCallback, useState } from "react";
@@ -161,7 +163,7 @@ export function useMcpCommunityQuickAdd({
   }
 
   function handleAddError(error: unknown) {
-    message.error(getMcpAddErrorMessage(error, t));
+    message.error(getMcpAddErrorMessage(error, t, "install"));
   }
 
   const confirm = useCallback(async () => {
@@ -201,7 +203,7 @@ export function useMcpCommunityQuickAdd({
       const failed = await submitMcpService(parsedHeaders.value, registryJson);
       if (failed) return;
 
-      message.success(t("mcpTools.add.success"));
+      message.success(t("mcpTools.repository.installSuccess"));
       queryClient.invalidateQueries({
         queryKey: MCP_TOOLS_QUERY_KEYS.services,
       });
@@ -228,7 +230,7 @@ export function useMcpCommunityQuickAdd({
         error,
       });
       // If it's a name conflict, show inline in the modal so user can rename
-      const errMsg = getMcpAddErrorMessage(error, t);
+      const errMsg = getMcpAddErrorMessage(error, t, "install");
       const normalized = errMsg.toLowerCase();
       if (/已存在同名|name.*(exist|conflict)|already exists/.test(normalized)) {
         setNameError(errMsg);

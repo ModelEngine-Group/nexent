@@ -198,6 +198,12 @@ test.each([
     const { cleanup } = renderRepository(`tab=${tab}&page=3&search=test`);
     try {
       const filter = await screen.findByRole("tab", { name: label });
+      // Reserve the small view tabs' height even when only filters are shown.
+      expect(filter.closest('[role="group"]')?.parentElement).toHaveClass(
+        "min-h-[38px]",
+        "items-center",
+        "flex-wrap"
+      );
       expect(
         screen.getByRole("tab", {
           name: "repository.mine.filter.all",

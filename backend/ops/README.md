@@ -459,7 +459,7 @@ responses wrapped in the partner envelope by
 `ops/api/northbound/envelope.py`, refresh actions audited and rate limited);
 the gateway exposure snapshot registers the 24 mirror rows with
 `credential_kinds=["api_key"]` and `monitoring.*` capability ids. See
-[docs/handoffs/2026-11-27-northbound-monitoring-reuse-design.md](../../docs/handoffs/2026-11-27-northbound-monitoring-reuse-design.md).
+the monitoring design in the shared document workspace (`nexent/management-platform-monitoring/northbound-monitoring-api.md`).
 
 Each resource includes `tenant_id`, `agent_id`, `is_current` and `metrics`.
 Current metadata includes `name`, `display_name`, `model_ids`,

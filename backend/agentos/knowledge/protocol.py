@@ -289,6 +289,7 @@ class KnowledgeJobState(KnowledgeJobLookup):
 class KnowledgeSearchAuthorization(Contract):
     knowledge_ids: list[int] = Field(min_length=1, max_length=100)
     selected_files: list[KnowledgeFileReference] = Field(default_factory=list, max_length=1000)
+    include_grants_in_revision: bool = Field(default=False, description="Pin grants for a prepared search tool.")
 
     @model_validator(mode="after")
     def selected_file_scope(self):
@@ -298,10 +299,12 @@ class KnowledgeSearchAuthorization(Contract):
         return self
 
     @model_serializer(mode="wrap")
-    def serialize_selected_files(self, handler):
+    def serialize_search_scope(self, handler):
         result = handler(self)
         if not self.selected_files:
             result.pop("selected_files", None)
+        if not self.include_grants_in_revision:
+            result.pop("include_grants_in_revision", None)
         return result
 
     @field_validator("knowledge_ids")
@@ -395,9 +398,7 @@ class KnowledgeSearch(KnowledgeSearchAuthorization):
 
     @model_serializer(mode="wrap")
     def serialize_search(self, handler):
-        result = handler(self)
-        if not self.selected_files:
-            result.pop("selected_files", None)
+        result = super().serialize_search_scope(handler)
         if not self.global_hybrid_candidates:
             result.pop("global_hybrid_candidates", None)
         if not self.split_multimodal_candidates:

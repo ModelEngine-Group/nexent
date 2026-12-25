@@ -22,6 +22,21 @@ from infrastructure.rdb.tenant_config_record import TenantConfig
 
 @pytest.fixture
 def storage(mocker):
+    from permission.authorization.grants import GrantAction, GrantRecord, GrantScope
+
+    def attach_grants(rows):
+        for row in rows:
+            row["knowledge_grants"] = {
+                3: [GrantRecord(GrantScope.GROUPS, GrantAction.VIEW, 5)],
+                5: [GrantRecord(GrantScope.ALL, GrantAction.VIEW)],
+            }.get(row["knowledge_id"], [])
+        return rows
+
+    mocker.patch(
+        "management.services.knowledge_base.collection.metadata_authorization.attach_knowledge_grants",
+        side_effect=attach_grants,
+    )
+    mocker.patch("permission.authorization.dac.get_role_permissions", return_value={"kb:view", "kb:edit"})
     engine = sa.create_engine(
         "sqlite://",
         connect_args={"check_same_thread": False},

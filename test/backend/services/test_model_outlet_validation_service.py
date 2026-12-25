@@ -191,7 +191,7 @@ def test_probe_and_agent_terminal_share_exact_bilingual_diagnostics():
 
 @pytest.mark.asyncio
 async def test_ecs01_edit_probe_checks_unsaved_patch_without_writing(probe):
-    from nexent.core.model_service.profiles.configuration_inputs import ModelOutletPatchRequest
+    from contracts.model.requests import ModelOutletPatchRequest
 
     profile, _, invoke, update = probe
     patch = ModelOutletPatchRequest(expected_revision=1, connection={"timeout_seconds": 17},

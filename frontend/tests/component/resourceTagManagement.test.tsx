@@ -5,7 +5,9 @@ import { screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { expect, it, vi } from "vitest";
 import { render } from "./resourceDrawerTestUtils";
-import ResourceTagAssignmentModal from "@/components/tag/ResourceTagAssignmentModal";
+import TagPicker from "@/components/tag/TagPicker";
+import ResourceTagPicker from "@/components/tag/ResourceTagPicker";
+import { TagManagementContext } from "@/hooks/tagManagementContext";
 import { tagManagementApi } from "@/services/tagManagementService";
 import type { TagAssignment, TagDefinition } from "@/types/tagManagement";
 
@@ -82,7 +84,7 @@ it("edits grouped tags in the anchored panel and keeps selections hidden by sear
   const onClose = vi.fn();
   render(
     <App>
-      <ResourceTagAssignmentModal
+      <ResourceTagPicker
         open
         onClose={onClose}
         resourceType="knowledge_document"
@@ -178,7 +180,7 @@ function renderPanelWith(definitions: TagDefinition[]) {
   });
   return render(
     <App>
-      <ResourceTagAssignmentModal
+      <ResourceTagPicker
         open
         onClose={vi.fn()}
         resourceType="knowledge_document"
@@ -235,11 +237,31 @@ it("narrows the value list instead of matching an auto-generated key", async () 
   ).not.toBeInTheDocument();
 });
 
-it("confirms a draft tag selection locally before a resource exists", async () => {
+it("opens tag management from the picker header", async () => {
+  const user = userEvent.setup();
+  const manage = vi.fn();
+  render(
+    <App>
+      <TagManagementContext.Provider value={{ open: manage, revisions: {} }}>
+        <TagPicker definitions={[]} loading={false} />
+      </TagManagementContext.Provider>
+    </App>
+  );
+  await user.click(
+    screen.getByRole("button", { name: "tagManagement.action.addTags" })
+  );
+  const action = await screen.findByRole("button", {
+    name: "tagManagement.action.manageDefinitions",
+  });
+  expect(action.closest("header")).toBeInTheDocument();
+  await user.click(action);
+  expect(manage).toHaveBeenCalledWith("default_resource");
+});
+
+it("updates a draft tag selection locally before a resource exists", async () => {
   vi.clearAllMocks();
   const user = userEvent.setup();
-  const onConfirmSelection = vi.fn();
-  const onClose = vi.fn();
+  const onChange = vi.fn();
   const definition = {
     definition_id: 8,
     definition_key: "chart",
@@ -251,21 +273,18 @@ it("confirms a draft tag selection locally before a resource exists", async () =
 
   render(
     <App>
-      <ResourceTagAssignmentModal
-        open
-        resourceType="mcp_service"
-        resourceId=""
+      <TagPicker
         definitions={[definition]}
-        canEdit
-        onClose={onClose}
-        onConfirmSelection={onConfirmSelection}
+        loading={false}
+        onChange={onChange}
       />
     </App>
   );
-  await user.click(screen.getByRole("button", { name: /Chart/ }));
-  await user.click(screen.getByRole("button", { name: "common.confirm" }));
-  expect(onConfirmSelection).toHaveBeenCalledWith({ 8: [9] });
-  expect(onClose).toHaveBeenCalledOnce();
+  await user.click(
+    screen.getByRole("button", { name: "tagManagement.action.addTags" })
+  );
+  await user.click(await screen.findByRole("checkbox", { name: /Chart/ }));
+  expect(onChange).toHaveBeenCalledWith([9]);
   expect(tagManagementApi.getAssignments).not.toHaveBeenCalled();
   expect(tagManagementApi.replaceAssignments).not.toHaveBeenCalled();
 });
@@ -316,7 +335,7 @@ it("saves assignments through the reachable editor and disables readonly tag inp
   );
   const view = render(
     <App>
-      <ResourceTagAssignmentModal
+      <ResourceTagPicker
         open
         resourceType="knowledge_base"
         resourceId="kb-index"
@@ -327,25 +346,15 @@ it("saves assignments through the reachable editor and disables readonly tag inp
       />
     </App>
   );
-  await waitFor(() =>
-    expect(
-      screen
-        .getAllByRole("combobox")
-        .some((input) => !input.hasAttribute("disabled"))
-    ).toBe(true)
-  );
-  const input = screen
-    .getAllByRole("combobox")
-    .filter((element) => !element.hasAttribute("disabled"))
-    .at(-1)!;
+  const add = await screen.findByRole("button", {
+    name: "tagManagement.action.addTags",
+  });
+  await waitFor(() => expect(add).toBeEnabled());
+  await user.click(add);
+  const input = await screen.findByRole("checkbox", { name: "Finance" });
+  await waitFor(() => expect(input).toBeEnabled());
   await user.click(input);
-  await user.click(
-    screen.getByText("Finance", { selector: ".ant-select-item-option-content" })
-  );
-  expect(tagManagementApi.replaceAssignments).not.toHaveBeenCalled();
-  await user.click(
-    screen.getByRole("button", { name: "tagManagement.action.save" })
-  );
+
   await waitFor(() =>
     expect(tagManagementApi.replaceAssignments).toHaveBeenCalledWith(
       "knowledge_base",
@@ -363,11 +372,11 @@ it("saves assignments through the reachable editor and disables readonly tag inp
       ],
     })
   );
-  expect(onClose).toHaveBeenCalledOnce();
+  expect(onClose).not.toHaveBeenCalled();
 
   view.rerender(
     <App>
-      <ResourceTagAssignmentModal
+      <ResourceTagPicker
         open
         resourceType="knowledge_base"
         resourceId="readonly"
@@ -385,7 +394,14 @@ it("saves assignments through the reachable editor and disables readonly tag inp
       expect.any(Object)
     )
   );
-  expect(screen.getByRole("combobox")).toBeDisabled();
+  const viewTags = await screen.findByRole("button", {
+    name: "knowledgeBase.action.viewTags",
+  });
+  await waitFor(() => expect(viewTags).toBeEnabled());
+  await user.click(viewTags);
+  expect(
+    await screen.findByRole("checkbox", { name: "Finance" })
+  ).toBeDisabled();
   expect(tagManagementApi.replaceAssignments).toHaveBeenCalledOnce();
 });
 
@@ -403,12 +419,13 @@ it("shows a document tag load failure and enables saving after retry", async () 
 
   render(
     <App>
-      <ResourceTagAssignmentModal
+      <ResourceTagPicker
         open
         resourceType="knowledge_document"
         resourceId="uploads/file.txt"
         provider="local"
         knowledgeBaseId="kb-retry"
+        panelHeading={{ title: "Document tags", description: "Tags" }}
         definitions={[]}
         canEdit
         onClose={vi.fn()}
@@ -416,17 +433,14 @@ it("shows a document tag load failure and enables saving after retry", async () 
     </App>
   );
 
-  const save = screen.getByRole("button", {
-    name: "tagManagement.action.save",
-  });
   const retry = await screen.findByRole("button", {
     name: "repository.common.retry",
   });
   expect(
     screen.getByText("tagManagement.message.assignmentsLoadFailed")
   ).toBeInTheDocument();
-  expect(save).toBeDisabled();
+  expect(screen.queryByRole("textbox")).toBeNull();
   await user.click(retry);
-  await waitFor(() => expect(save).toBeEnabled());
+  expect(await screen.findByRole("textbox")).toBeEnabled();
   expect(retry).not.toBeInTheDocument();
 });

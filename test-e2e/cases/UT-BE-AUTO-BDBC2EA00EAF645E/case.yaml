@@ -6,68 +6,68 @@ case:
   feature_id: F-185
   business_rule_ids:
   - F-185-RULE-01
-  title: KB 删除前置校验：UPLOADING/UPLOADED/PROCESSING/FORWARDING 文件阻断删除并返回 blocking_files，DELETE_REQUESTED/DELETED 放行
+  title: KB 删除阻断与状态投影：未完成清理返回 KNOWLEDGE_DELETE_BLOCKED（blocking_files 为空），allow_pending/状态查询返回 pending 或带 block_reason 的 blocked，终态返回成功
   type: BE-UT
   priority: P1
   status: active
   automation: automated
-  objective: KB 删除前置校验：UPLOADING/UPLOADED/PROCESSING/FORWARDING 文件阻断删除并返回 blocking_files，DELETE_REQUESTED/DELETED 放行
+  objective: "覆盖当前 KB 删除对外投影：delete_flag=N 且 phase=files/collection_submitting/metadata_pending 时 project_base_deletion 抛 ErrorCode.KNOWLEDGE_DELETE_BLOCKED 且 details={'index_name', 'blocking_files': []}，allow_pending 返回 pending；project_base_deletion_status 按 block_reason 返回 blocked 或 pending，终态返回 success；不一致状态与未确认清理计数不得投影成功。"
   preconditions:
   - 本地依赖/组件测试环境可运行；不要求外部模型服务在线。
   - 设置 NEXENT_TEST_HOME，目录不位于 Nexent Git 仓库内。
   - 当次 run_id 已生成，所有新建资源名称带 run_id；测试基线固定为 develop 当前批次锁定的产品提交；执行时另记录实际被测commit。
-  - 被测目标为 backend/management/services/knowledge_base/management.py 的 _assert_knowledge_base_delete_allowed 与 KNOWLEDGE_BASE_DELETE_BLOCKING_STATUSES；通过
-    monkeypatch 隔离 list_file_records，无需真实 ES/MinIO/PostgreSQL。
+  - 被测目标为 management.services.knowledge_base.base_deletion.public 的 project_base_deletion 与 project_base_deletion_status；输入是持久化删除行或状态投影行，纯投影判断，不连接真实 ES/MinIO/PostgreSQL，也不再使用 list_file_records 桩。
+  - 当前契约证据：management.services.knowledge_base.management 不再包含 KNOWLEDGE_BASE_DELETE_BLOCKING_STATUSES 与 _assert_knowledge_base_delete_allowed；Data Process 退役重构后删除请求先登记 KnowledgeBaseDeletionIntent，再异步推进逐文件清理。未完成阶段只返回 KNOWLEDGE_DELETE_BLOCKED（060109）且 blocking_files 恒为空数组；逐文档状态前置阻断与逐文件 blocking_files 明细已不在当前接口中，阻断原因改由状态投影的 authorization/file_cleanup/reconciliation 表达。
+  - 所需本地资产存在且校验通过：${NEXENT_TEST_HOME}/config/environment.yaml（仅本地测试环境参数）
   test_data:
-    legacy_asset_declaration: '- 无外部资产：list_file_records 由测试桩提供固定 lifecycle 行；不使用真实模型或向量存储。'
+    legacy_asset_declaration: '- 无外部资产：测试直接构造当前 base_deletion 投影所需的删除行/状态行，不使用真实模型、向量存储或数据库。'
   steps:
   - order: 1
-    action: 导入 management.services.knowledge_base.management 的 KnowledgeBaseManagementService._assert_knowledge_base_delete_allowed
-      与 KNOWLEDGE_BASE_DELETE_BLOCKING_STATUSES。
-    expected: 任一阻断状态行存在时删除被拒绝，抛出 KNOWLEDGE_DELETE_BLOCKED 领域异常，不继续执行任何删除动作。
+    action: 导入 project_base_deletion、project_base_deletion_status、ErrorCode、AppException 以及 nexent.storage.errors.Conflict/NotFound；构造带 knowledge_id、index_name、delete_flag、顶层 phase/block_reason、deletion_request 快照与 metadata_cleanup 计数的行。
+    expected: 被测为当前 base_deletion 对外投影函数，不依赖已移除的 management.py 常量或私有守卫。
   - order: 2
-    action: 通过 monkeypatch 替换 list_file_records，返回包含 UPLOADING/UPLOADED/PROCESSING/FORWARDING 之一的 lifecycle 行（含 file_id、original_filename
-      或 object_name、status）。
-    expected: blocking_files 仅包含阻断状态行且每项含 file_id、file_name、status 三个字段。
+    action: 对 phase 分别取 files、collection_submitting、metadata_pending 且 delete_flag=N 的行调用 project_base_deletion(index_name, row)。
+    expected: "抛 AppException，error_code 为 ErrorCode.KNOWLEDGE_DELETE_BLOCKED，details 精确等于 {'index_name': INDEX_NAME, 'blocking_files': []}；不返回成功投影。"
   - order: 3
-    action: 对 UPLOADING、UPLOADED、PROCESSING、FORWARDING 四种阻断状态分别调用 _assert_knowledge_base_delete_allowed(index_name)，断言抛出 AppException、错误码为
-      ErrorCode.KNOWLEDGE_DELETE_BLOCKED。
-    expected: file_name 按 original_filename → object_name → file_id → "unknown" 顺序回退取值。
+    action: 对同一组未完成 phase 再调用 project_base_deletion(..., allow_pending=True)。
+    expected: "返回 {'status': 'pending', 'knowledge_id': KNOWLEDGE_ID, 'phase': phase}，与阻塞异常路径一致。"
   - order: 4
-    action: 断言异常 details 中 blocking_files 仅聚合处于阻断状态的行，每项包含 file_id、file_name、status。
-    expected: 仅 DELETE_REQUESTED/DELETED 或空列表时，返回全部 lifecycle 行且不抛异常、不阻塞删除。
+    action: 对三个未完成 phase 与 block_reason 的 authorization、file_cleanup、reconciliation 组合调用 project_base_deletion_status(index_name, row)。
+    expected: "返回 {'status': 'blocked', 'phase': phase, 'reason': reason}。"
   - order: 5
-    action: 构造 file_name 各来源组合，断言取值优先级为 original_filename → object_name → file_id → "unknown"。
-    expected: 读取 lifecycle 失败时抛出 SYSTEM_DATABASE_ERROR 领域异常，details 含 operation=knowledge_base_delete_guard 与 index_name，不吞异常后返回伪成功。
+    action: 对三个未完成 phase 且 block_reason 为空的行调用 project_base_deletion_status。
+    expected: "返回 {'status': 'pending', 'phase': phase}，不虚报 blocked。"
   - order: 6
-    action: 将 lifecycle 行置为仅 DELETE_REQUESTED/DELETED 或空列表，再次调用，断言不抛异常且返回原始 lifecycle 行列表。
-    expected: 全过程无明文密钥泄露、纯判断无外部状态副作用。
+    action: 对 delete_flag=Y、phase=deleted、files_deleted=5、source_objects_deleted=3 的行调用 project_base_deletion 与 project_base_deletion_status。
+    expected: "删除投影 status=success 且保留原响应字段集合；lifecycle_cleanup.deleted_count=5，minio_cleanup 为 total_files_found=deleted_count=3、failed_count=0，redis/lifecycle_fence 清理为 0 记录且 redis_warnings=[]；状态投影返回 {'status': 'success'}。"
   - order: 7
-    action: 令 list_file_records 抛出异常，断言抛出 AppException、错误码为 ErrorCode.SYSTEM_DATABASE_ERROR，且 details 含 operation=knowledge_base_delete_guard
-      与 index_name。
-    expected: 全过程无明文密钥泄露、纯判断无外部状态副作用。
+    action: 对 intents 的 index_name 不匹配、knowledge_id 不匹配或 delete_flag=Y 但 phase=files 的行，分别以默认与 allow_pending=True 调用 project_base_deletion。
+    expected: 两种模式都抛 Conflict，不把不一致的持久化状态投影为 pending 或 success。
   - order: 8
-    action: 确认日志不输出明文 API Key/Token/密码/模型密钥；测试结束后还原 monkeypatch 保证可重复执行。
-    expected: 全过程无明文密钥泄露、纯判断无外部状态副作用。
+    action: 对已是 delete_flag=Y、phase=deleted 但 metadata_cleanup 为负文件数、布尔文件数、source 数大于 files 数或缺失字段的行调用 project_base_deletion。
+    expected: 抛 Conflict；未确认或不可能的清理计数不得返回 success。
+  - order: 9
+    action: 对 project_base_deletion_status 传入 None、index_name 不一致、delete_flag=Y 且 phase=files、delete_flag=N 且 phase=deleted 的行。
+    expected: 缺失/不匹配 index 的行抛 NotFound；其余不一致状态抛 Conflict，不伪报 success/pending/blocked。
   expected_results:
-  - 任一阻断状态行存在时删除被拒绝，抛出 KNOWLEDGE_DELETE_BLOCKED 领域异常，不继续执行任何删除动作。
-  - blocking_files 仅包含阻断状态行且每项含 file_id、file_name、status 三个字段。
-  - file_name 按 original_filename → object_name → file_id → "unknown" 顺序回退取值。
-  - 仅 DELETE_REQUESTED/DELETED 或空列表时，返回全部 lifecycle 行且不抛异常、不阻塞删除。
-  - 读取 lifecycle 失败时抛出 SYSTEM_DATABASE_ERROR 领域异常，details 含 operation=knowledge_base_delete_guard 与 index_name，不吞异常后返回伪成功。
-  - 全过程无明文密钥泄露、纯判断无外部状态副作用。
+  - "delete_flag=N 且 phase in {files, collection_submitting, metadata_pending} 时 project_base_deletion 抛 KNOWLEDGE_DELETE_BLOCKED，details 精确为 {'index_name', 'blocking_files': []}。"
+  - "同一未完成状态的 allow_pending=True 返回 {'status': 'pending', 'knowledge_id', 'phase'}。"
+  - 状态投影按 block_reason in {authorization, file_cleanup, reconciliation} 返回 blocked(phase, reason)，无 block_reason 时返回 pending(phase)。
+  - 终态删除投影返回 success 且保留原响应字段集合与已确认的 lifecycle/minio 计数，状态投影返回 success。
+  - index_name/knowledge_id 不一致、delete_flag 与 phase 不相容、未确认清理计数都抛 Conflict。
+  - 状态投影对缺失或不匹配 index 的行抛 NotFound，对其他不一致状态抛 Conflict。
   forbidden_side_effects: []
   source:
     legacy_workbook_sha256: aa4b32414d30f12b3b64e14236268145e556bd7cfc5d3eb8df80731608ebc022
     legacy_sheet: 02_测试用例基线
     legacy_row: 413
-  unit_boundary: 删除前置校验
+  unit_boundary: KB 删除阻断与状态投影（base_deletion.public）
   inputs:
-  - '- 无外部资产：list_file_records 由测试桩提供固定 lifecycle 行；不使用真实模型或向量存储。'
+  - '- 无外部资产：测试直接构造当前 base_deletion 投影所需的删除行/状态行，不使用真实模型、向量存储或数据库。'
   assertions:
-  - 任一阻断状态行存在时删除被拒绝，抛出 KNOWLEDGE_DELETE_BLOCKED 领域异常，不继续执行任何删除动作。
-  - blocking_files 仅包含阻断状态行且每项含 file_id、file_name、status 三个字段。
-  - file_name 按 original_filename → object_name → file_id → "unknown" 顺序回退取值。
-  - 仅 DELETE_REQUESTED/DELETED 或空列表时，返回全部 lifecycle 行且不抛异常、不阻塞删除。
-  - 读取 lifecycle 失败时抛出 SYSTEM_DATABASE_ERROR 领域异常，details 含 operation=knowledge_base_delete_guard 与 index_name，不吞异常后返回伪成功。
-  - 全过程无明文密钥泄露、纯判断无外部状态副作用。
+  - "delete_flag=N 且 phase in {files, collection_submitting, metadata_pending} 时 project_base_deletion 抛 KNOWLEDGE_DELETE_BLOCKED，details 精确为 {'index_name', 'blocking_files': []}。"
+  - "同一未完成状态的 allow_pending=True 返回 {'status': 'pending', 'knowledge_id', 'phase'}。"
+  - 状态投影按 block_reason in {authorization, file_cleanup, reconciliation} 返回 blocked(phase, reason)，无 block_reason 时返回 pending(phase)。
+  - 终态删除投影返回 success 且保留原响应字段集合与已确认的 lifecycle/minio 计数，状态投影返回 success。
+  - index_name/knowledge_id 不一致、delete_flag 与 phase 不相容、未确认清理计数都抛 Conflict。
+  - 状态投影对缺失或不匹配 index 的行抛 NotFound，对其他不一致状态抛 Conflict。

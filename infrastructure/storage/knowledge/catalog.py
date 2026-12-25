@@ -4,6 +4,8 @@
 from contextlib import contextmanager
 
 import sqlalchemy as sa
+from sqlalchemy.orm import Session
+from nexent.storage.errors import ScopeDenied
 from nexent.storage.models import StorageScope
 
 from infrastructure.rdb.account_record import UserAccount, UserTenant
@@ -128,3 +130,16 @@ def knowledge_catalog_ports(actor, *, context, writable=False, knowledge_name=No
         close_owned(
             context, ([records.close] if records is not None else []) + [engine.dispose]
         )
+
+
+@contextmanager
+def catalog_grant_session(transaction, actor):
+    """Join an in-progress catalog creation without committing its outer transaction."""
+    scope = transaction.scope
+    if (scope.service_role != "management" or scope.tenant_id != actor.tenant_id
+            or scope.actor_id != actor.user_id or scope.system or scope.resource_prefix
+            or transaction._connection is None):
+        raise ScopeDenied()
+    with Session(bind=transaction._connection, join_transaction_mode="create_savepoint") as session:
+        with session.begin():
+            yield session

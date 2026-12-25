@@ -9,6 +9,7 @@ from contracts.access.authentication import AuthenticatedIdentity
 from contracts.errors.exceptions import AgentNotFoundError, AgentRelationConflict, AgentRelationValidationError, ForbiddenError
 from management.services.agent import configuration as service
 from contracts.errors.exceptions import AgentDraftEditError
+from test.common.agent_grants import AgentGrants
 
 
 @pytest.fixture

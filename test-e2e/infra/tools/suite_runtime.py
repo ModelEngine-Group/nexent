@@ -289,6 +289,9 @@ def finalize(directory, plan, rows, error=None, *, environment=None, recovery_er
     if recovery_error:
         summary["recovery_error"] = recovery_error
     if validation is not None:
+        scope = validation.get("execution_scope")
+        if scope and len(plan) == scope["registry_count"] - scope["excluded_count"]:
+            summary["execution_scope"] = scope
         summary["asset_validation"] = {"status": validation["status"], "issue_count": len(validation["issues"]),
                                        "blocked_cases": validation["blocked_cases"]}
         summary["coverage_integrity"] = "INCOMPLETE" if asset_incomplete else "VALID"
@@ -379,6 +382,10 @@ def render_report(directory, plan, rows, summary, *, metadata_directory=None, ev
 
     lines = ["# Nexent repository test report", ""]
     lines += report_context(directory, summary, metadata_directory=metadata_directory, evidence_root=evidence_root, sharing=sharing)
+    if scope := summary.get("execution_scope"):
+        lines.append(f"Docker Daily: {scope['registry_count']} registered, "
+                     f"{len(scope['kubernetes_only'])} Kubernetes-only, "
+                     f"{len(scope['isolated_lab'])} isolated lab Cases outside this plan.")
     lines += [f"Status: {summary['status']}",
              f"Cases: {summary['recorded']} / {summary['planned']}",
              f"Overall pass rate (PASS / planned): **{percent(metrics['overall_pass_rate'])}** "

@@ -116,7 +116,7 @@ def test_tfp_d1_005_deferred_setup(monkeypatch, tmp_path, failure):
     root = runtime.create_single_agent(AgentConfig(name="root", description="Fixture", model_name="test", tools=[]))
     runtime.agent = root
     wrapper = root.python_executor
-    expected_error = CancelledError if failure == "acquire_cancel" else RuntimeError
+    expected_error = RuntimeError if failure == "workspace" else CancelledError
     with pytest.raises(expected_error, match="controlled workspace error" if failure == "workspace" else "cancelled"):
         wrapper("import math")
     assert runtime._sandbox_executors == []

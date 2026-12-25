@@ -65,7 +65,7 @@ export default function RepositoryMcpCard({
     installed ? "mcpTools.repository.installed" : "mcpTools.repository.install"
   );
   const updatedAtChip = service.updatedAt ? (
-    <span className="inline-flex items-center gap-1">
+    <span className="ml-auto inline-flex items-center gap-1 whitespace-nowrap">
       <Clock size={12} aria-hidden />
       {t("agentConfig.list.updatedAt", {
         date: formatRegistryDate(service.updatedAt),
@@ -143,8 +143,9 @@ export default function RepositoryMcpCard({
       meta={
         repositoryCard ? (
           <>
-            <span className="shrink-0">
-              {t("agentRepository.detail.downloads", { count: installCount })}
+            <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap">
+              <Download size={12} className="text-primary/80" aria-hidden />
+              {t("resourceCenter.installCount", { count: installCount })}
             </span>
             {updatedAtChip}
           </>
@@ -158,8 +159,9 @@ export default function RepositoryMcpCard({
             )}{" "}
             <ResourcePublishedAt value={service.publishedAt} />
             {presentation && (
-              <span>
-                {t("mcpTools.repository.downloadCount", {
+              <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap">
+                <Download size={12} className="text-primary/80" aria-hidden />
+                {t("resourceCenter.installCount", {
                   count: installCount,
                 })}
               </span>
@@ -173,7 +175,7 @@ export default function RepositoryMcpCard({
           {!presentation && (
             <span
               className="inline-flex items-center gap-1 text-xs text-slate-500 dark:text-slate-400"
-              aria-label={t("mcpTools.repository.downloadCount", {
+              aria-label={t("resourceCenter.installCount", {
                 count: installCount,
               })}
             >

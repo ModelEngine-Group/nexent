@@ -47,6 +47,18 @@
   min-width: 0;
 }
 
+.creationTree :global(.ant-tree-indent:empty + .ant-tree-switcher-noop) {
+  display: none;
+}
+
+.creationTree :global(.ant-tree-node-content-wrapper) {
+  padding-inline: 12px;
+}
+
+.creationTree :global(.ant-tree-title) > span {
+  gap: 3px;
+}
+
 @media (max-width: 639px) {
   .panel {
     flex-direction: column;

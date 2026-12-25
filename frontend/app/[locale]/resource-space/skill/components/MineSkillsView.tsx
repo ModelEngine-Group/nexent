@@ -10,7 +10,7 @@ import { useRepositoryPresentation } from "@/hooks/useRepositoryPresentation";
 import { useUserDisplayName } from "@/hooks/auth/useUserDisplayName";
 import { formatRegistryDate } from "@/lib/mcpTools";
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { App, Button, Dropdown, Input, Popover } from "antd";
+import { App, Button, Dropdown, Input } from "antd";
 import type { MenuProps } from "antd";
 import { useTranslation } from "react-i18next";
 import {
@@ -22,7 +22,6 @@ import {
   MoreHorizontal,
   Pencil,
   Search,
-  Tag,
   Trash2,
   Upload,
 } from "lucide-react";
@@ -46,7 +45,6 @@ import type {
   SkillRepositoryListingCreatePayload,
   SkillRepositoryListingStatus,
 } from "@/types/skillRepository";
-import TagFilterControls from "@/components/tag/TagFilterControls";
 import type {
   TagDefinition,
   TagResourcePredicate,
@@ -87,6 +85,8 @@ export function MineSkillsView({
   page,
   total,
   onPageChange,
+  batchMode,
+  setBatchMode,
   pageSize,
   onPageSizeChange,
   onRetry,
@@ -115,6 +115,8 @@ export function MineSkillsView({
   page: number;
   total: number;
   onPageChange: (page: number) => void;
+  batchMode: boolean;
+  setBatchMode: (enabled: boolean) => void;
   pageSize: number;
   onPageSizeChange: (size: number) => void;
   onRetry: () => void;
@@ -136,7 +138,7 @@ export function MineSkillsView({
 }) {
   const { t } = useTranslation("common");
   const presentation = useRepositoryPresentation();
-  const [batchMode, setBatchMode] = useState(false);
+
   const createInCards = presentation?.layout === "cards" && !batchMode;
   const creationMenu = {
     items: [
@@ -321,51 +323,14 @@ export function MineSkillsView({
               allowClear
             />
           </div>
-          {presentation ? (
-            <GroupedTagFilter
-              className="!h-8 shrink-0"
-              label={t("repository.groupedTagFilter.button")}
-              title={t("repository.groupedTagFilter.skillTitle")}
-              definitions={tagDefinitions}
-              value={tagPredicates}
-              onChange={onTagPredicatesChange}
-            />
-          ) : (
-            <Popover
-              trigger="click"
-              placement="bottomRight"
-              content={
-                <div className="w-72">
-                  <TagFilterControls
-                    definitions={tagDefinitions}
-                    value={tagPredicates}
-                    onChange={onTagPredicatesChange}
-                  />
-                  {tagPredicates.length > 0 ? (
-                    <button
-                      type="button"
-                      className="mt-2 text-xs text-blue-600 hover:underline"
-                      onClick={() => onTagPredicatesChange([])}
-                    >
-                      {t("repository.tagFilter.clear")}
-                    </button>
-                  ) : null}
-                </div>
-              }
-            >
-              <Button
-                className={
-                  presentation
-                    ? "!h-8 !w-[296px] max-w-full !justify-start !rounded !px-3"
-                    : undefined
-                }
-                type={tagPredicates.length > 0 ? "primary" : "default"}
-                icon={<Tag className="size-3.5" aria-hidden />}
-              >
-                {t("repository.tagFilter.button")}
-              </Button>
-            </Popover>
-          )}
+          <GroupedTagFilter
+            className="!h-8 shrink-0"
+            label={t("repository.groupedTagFilter.button")}
+            title={t("repository.groupedTagFilter.skillTitle")}
+            definitions={tagDefinitions}
+            value={tagPredicates}
+            onChange={onTagPredicatesChange}
+          />
         </div>
         {presentation ? (
           <div className="ml-auto flex shrink-0 items-center gap-2">
@@ -375,7 +340,7 @@ export function MineSkillsView({
               </Button>
             ) : (
               <>
-                <Button onClick={() => setBatchMode((value) => !value)}>
+                <Button onClick={() => setBatchMode(!batchMode)}>
                   {t(
                     batchMode
                       ? "common.done"
@@ -715,21 +680,14 @@ export function MineSkillCard({
       }
       meta={
         presentation ? (
-          <>
-            <span className="shrink-0">
-              {t("resourceCenter.skillInstalls", {
-                count: skill.downloads ?? 0,
+          updatedAt && updatedTime ? (
+            <span className="ml-auto inline-flex items-center gap-1 whitespace-nowrap">
+              <Clock size={12} aria-hidden />
+              {t("agentConfig.list.updatedAt", {
+                date: formatRegistryDate(updatedTime),
               })}
             </span>
-            {updatedAt && updatedTime && (
-              <span className="inline-flex items-center gap-1">
-                <Clock size={12} aria-hidden />
-                {t("agentConfig.list.updatedAt", {
-                  date: formatRegistryDate(updatedTime),
-                })}
-              </span>
-            )}
-          </>
+          ) : null
         ) : updatedAt ? (
           <span className="inline-flex min-w-0 items-center gap-1 truncate">
             <Clock className="size-3.5" aria-hidden />

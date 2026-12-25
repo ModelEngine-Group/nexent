@@ -229,7 +229,8 @@ def test_sandbox_skill_runner_stage_execute_return_and_trust_boundary(tmp_path, 
         unavailable = _runner(_StubContainer())
         unavailable._container = None
         assert unavailable.available is False
-        with pytest.raises(RuntimeError, match="Docker sandbox"):
+        unavailable_reason = "Skill scripts require isolation, but the configured sandbox executor is unavailable"
+        with pytest.raises(RuntimeError, match=unavailable_reason):
             unavailable(
                 manager=manager, skill_name="report-maker", script_path="scripts/report.py",
                 params=None, tenant_id="tenant-a", working_directory="/ws",
@@ -246,7 +247,8 @@ def test_sandbox_skill_runner_stage_execute_return_and_trust_boundary(tmp_path, 
         bound = RunSkillScriptTool(local_skills_dir=root, tenant_id="tenant-a")
         bound.bind_execution_backend(unavailable)
         rejected_result = bound.execute("report-maker", "scripts/report.py")
-        assert rejected_result.startswith("[UnexpectedError]") and "Docker sandbox" in rejected_result
+        assert rejected_result.startswith("[UnexpectedError]")
+        assert f"RuntimeError: {unavailable_reason}" in rejected_result
 
         # --- bind_execution_backend + on_complete + artifact return path --------
         artifact = tmp_path / "ws-out" / "report.txt"

@@ -82,12 +82,7 @@ const AidpKnowledgeFilesPage: React.FC<AidpKnowledgeFilesPageProps> = ({
 }) => {
   const { aidpPocMode } = useDeployment();
   const { t } = useTranslation();
-  const {
-    groupOptions,
-    canReadGroups,
-    canConfigureGroupPermissions,
-    groupsError,
-  } = useAidpGroupOptions();
+  const { groupOptions, canReadGroups, groupsError } = useAidpGroupOptions();
   const { can } = usePermission();
   const detailQuery = useAidpKnowledgeDetail(knowledgeBase.kds_id);
   const detail = useMemo<AidpKbDetail>(
@@ -328,7 +323,6 @@ const AidpKnowledgeFilesPage: React.FC<AidpKnowledgeFilesPageProps> = ({
         <AidpKnowledgeInformationTab
           detail={detail}
           groupNames={groupNames}
-          canConfigureGroupPermissions={canConfigureGroupPermissions}
           detailFetching={detailQuery.isFetching}
           onEditPermissions={() => setEditingKbMode("permissions")}
           onRefreshDetail={() => detailQuery.refetch()}
@@ -359,8 +353,12 @@ const AidpKnowledgeFilesPage: React.FC<AidpKnowledgeFilesPageProps> = ({
         mode={editingKbMode || "metadata"}
         knowledgeBase={detail}
         onCancel={() => setEditingKbMode(null)}
-        onSuccess={(updated) => {
+        onSuccess={(updated, lostEdit) => {
           setEditingKbMode(null);
+          if (lostEdit) {
+            onBack();
+            return;
+          }
           onUpdated(updated);
           void detailQuery.refetch();
         }}

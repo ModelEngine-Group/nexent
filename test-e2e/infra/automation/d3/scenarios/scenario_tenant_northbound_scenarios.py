@@ -13,7 +13,7 @@ import pytest
 from d3.assets import model_id, get_test_asset, temporary_conversation
 from shared.cases import case_params
 from shared.http import MODEL_TIMEOUT, assert_status, client
-from shared.sse import assert_terminal_event, read_sse
+from shared.sse import assert_terminal_event, ends_with_root_error, read_sse
 from shared.postgres import postgres_scalar, postgres_sql
 from shared.factories.ownership import register_owned_http
 from shared.asset_registry import mark_asset_state
@@ -48,7 +48,12 @@ async def _tenant_delete(identity, valid: bool, super_admin=None) -> None:
         assert_status(missing, (403, 404))
         assert_status(protected, 401)
         return
-    async with client("config", token=identity.access_token) as api:
+    if super_admin is None:
+        raise AssertionError("tenant creation requires the super_admin anchor fixture")
+    # Since #4525 only super administrators may create tenants; #4280 applies the
+    # same restriction to deletion, so the cascade contract is exercised through
+    # the SU anchor end to end.
+    async with client("config", token=super_admin.access_token) as api:
         created = await api.post(
             "/tenants",
             json={"tenant_name": f"d3-delete-{uuid4().hex[:8]}", "skill_ids": [], "skill_names": [], "locale": "zh"},
@@ -57,11 +62,7 @@ async def _tenant_delete(identity, valid: bool, super_admin=None) -> None:
     tenant = _payload(created) or {}
     tenant_id = str(tenant.get("tenant_id") or "")
     assert tenant_id
-    register_owned_http(identity, 'owned_tenants', tenant_id, f'/tenants/{tenant_id}')
-    # Since #4280 only super administrators may delete tenants; the cascade
-    # contract is therefore exercised through the SU anchor.
-    if super_admin is None:
-        raise AssertionError("tenant deletion requires the super_admin anchor fixture")
+    register_owned_http(super_admin, 'owned_tenants', tenant_id, f'/tenants/{tenant_id}')
     async with client("config", token=super_admin.access_token) as api:
         deleted = await api.delete(f"/tenants/{tenant_id}")
         fetched = await api.get(f"/tenants/{tenant_id}")
@@ -166,9 +167,7 @@ async def _northbound_chat(api_key: str, identity, mode: str) -> None:
                     model_override=selected_id, agent_name=agent['name'],
                 )
                 assert (await fault_control(nonce))['calls'] >= 1, 'Northbound did not reach the failure provider'
-                payloads = [event.get('data') for event in events if isinstance(event.get('data'), dict)]
-                assert payloads and payloads[-1].get('type') == 'error', 'Missing root provider error terminal'
-                assert_terminal_event(events, allow_error=True)
+                assert ends_with_root_error(events), 'Missing root provider error terminal'
         return
     events, conversation_id = await _nb_run(
         api_key, query="Reply with the exact marker NB_D3_OK.", model_override=await model_id("llm", identity),

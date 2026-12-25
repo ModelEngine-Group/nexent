@@ -60,7 +60,6 @@ export interface AgentRepositoryListingListParams {
   search?: string;
   search_tag_predicates?: TagResourcePredicate[];
   tag_predicates?: TagResourcePredicate[];
-  tag?: string;
   /** Request latest-published-first ordering; omitted keeps the default order. */
   sort_by_update_time?: boolean;
   sort_by_published_time?: boolean;

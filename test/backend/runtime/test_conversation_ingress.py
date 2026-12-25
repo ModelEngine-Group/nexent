@@ -30,10 +30,13 @@ from contracts.conversation.messages import MessageSource
 from contracts.errors.exceptions import AgentRunConcurrencyExceededError
 from agentos.errors import RuntimeServiceUnavailableError
 from tools.snapshot.model_bindings import create_model_config_from_record
+from tools.snapshot.compiler import LocalPreparedAgentRun
+from tools.skill.versions import LocalSkillFiles
 from agentos.identity import ServicePrincipal
 from infrastructure.rdb.conversation_admission_state import PreparedTurn, SavedUserTurn
 from infrastructure.rdb.first_conversation_submission import FirstTurnJob
 from nexent.core.concurrency.errors import ThreadCapacityExceeded
+from permission.authorization.workbench_plan import ResolvedSkillMount
 from runtime.agentos.conversation import ingress as conversation_ingress, preparation as conversation_preparation, projection as conversation_projection
 from test.backend.services.model_profile_helpers import canonical_record, legacy_record
 
@@ -180,7 +183,9 @@ async def test_preaccepted_first_turn_stages_the_saved_user_under_its_lease(mock
 
     mocker.patch.object(preparation, "_io", side_effect=inline)
     allocate = mocker.patch.object(preparation.store, "allocate_conversation_id")
-    compile_turn = mocker.patch.object(preparation, "_compile_turn", return_value=SimpleNamespace(snapshot=SNAPSHOT))
+    compile_turn = mocker.patch.object(
+        preparation, "_compile_turn", return_value=preparation.ConversationSnapshot(SNAPSHOT, None, None, 0),
+    )
     mocker.patch.object(preparation, "prepare_snapshot_memory", return_value=SNAPSHOT)
     mocker.patch.object(preparation, "_turn_record", return_value=({"query": "hello"}, opening))
     reject = mocker.patch.object(preparation, "set_conversation_admission")
@@ -202,6 +207,49 @@ async def test_preaccepted_first_turn_stages_the_saved_user_under_its_lease(mock
     assert stage.call_args.kwargs["first_lease"] == job.lease
     assert stage.call_args.kwargs["first_opening_events"] == opening
     assert stage.call_args.args[5]["metrics_started_ns"] == 12345
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("first", [True, False])
+async def test_local_workbench_hands_captured_skills_to_admission_without_serializing(first, services, mocker):
+    preparation = conversation_preparation
+    request = AgentRequest(
+        query="hello", entrypoint="workbench", workbench={"mode": "generic_chat"},
+        conversation_id=None if first else REFERENCE.conversation_id,
+        expected_workbench_config_version=None if first else 3,
+        enable_automation_tool=False,
+    )
+    payload = PAYLOAD.model_copy(update={"claimed_run_id": REFERENCE.run_id})
+    source = SavedUserTurn(23, 0, "CHAT")
+    first_job = FirstTurnJob(payload, ACTOR, REFERENCE, source, "lease") if first else None
+    captured = (ResolvedSkillMount(
+        9, "demo", "Guide", (), {}, files=(("SKILL.md", b"one captured guide"),), owner_tenant_id="tenant",
+    ),)
+
+    async def inline(_task, fn, *args, **kwargs):
+        return fn(*args, **kwargs)
+
+    mocker.patch.object(preparation, "_io", side_effect=inline)
+    mocker.patch.object(preparation.store, "read_conversation_preparation_state", return_value={"workbench_config": {}})
+    mocker.patch.object(preparation.store, "next_message_index", return_value=2)
+    mocker.patch.object(preparation, "find_active", return_value=SimpleNamespace(run_id=None))
+    mocker.patch.object(preparation, "_compile_turn", return_value=preparation.ConversationSnapshot(
+        SNAPSHOT, None, request.workbench, 3, workbench_skills=captured,
+    ))
+    mocker.patch.object(preparation, "prepare_snapshot_memory", return_value=SNAPSHOT)
+    mocker.patch.object(preparation, "_turn_record", return_value=({"query": "hello"}, []))
+    stage = mocker.patch.object(preparation.store, "stage_turn")
+
+    staged = await preparation._stage_claimed(payload, request, ACTOR, first_job=first_job)
+    assert "one captured guide" not in staged.model_dump_json()
+    assert isinstance(PreparedConversationIngress.model_validate_json(staged.model_dump_json()), PreparedConversationIngress)
+    turn = stage.call_args.args[5]
+    assert set(turn) == {"query", "memory_turn_time"}
+    assert turn["query"] == "hello"
+
+    _, admit, _ = services
+    await conversation_ingress.admit_staged_conversation(staged, ACTOR)
+    admit.assert_awaited_once_with(SNAPSHOT, ACTOR, workbench_skills=captured)
 
 
 @pytest.mark.asyncio
@@ -585,3 +633,19 @@ async def test_northbound_turn_passes_northbound_run_to_the_native_snapshot(mock
     await preparation._stage_claimed(payload, request, ACTOR, northbound=True)
 
     assert compile_snapshot.call_args.kwargs["northbound_run"] is True
+    assert compile_snapshot.call_args.kwargs["local_skill_versions"] is True
+
+
+@pytest.mark.asyncio
+async def test_admission_preserves_local_skill_files_without_serializing_them(services):
+    snapshot = LocalPreparedAgentRun.model_validate(SNAPSHOT.model_dump())
+    pinned = LocalSkillFiles("tenant", "Example", (("SKILL.md", b"private skill contents"),))
+    snapshot._skill_files["revision"] = pinned
+    staged = PreparedConversationIngress(snapshot=snapshot.model_copy(), created=True, workbench_version=3, opening_events=[])
+
+    await conversation_ingress.admit_staged_conversation(staged, ACTOR)
+
+    admitted = conversation_ingress.start_prepared_run.await_args.args[0]
+    assert admitted._skill_files == {"revision": pinned}
+    assert "private skill contents" not in staged.model_dump_json()
+    assert not hasattr(PreparedConversationIngress.model_validate_json(staged.model_dump_json()).snapshot, "_skill_files")

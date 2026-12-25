@@ -8,7 +8,10 @@ import GroupList from "@/app/resource-manage/components/resources/GroupList";
 import type { Group } from "@/services/groupService";
 import type { User } from "@/services/userService";
 
-const { members } = vi.hoisted(() => ({ members: vi.fn() }));
+const { members, grants } = vi.hoisted(() => ({
+  members: vi.fn(),
+  grants: vi.fn(),
+}));
 
 const PARENT: Group = {
   group_id: 7,
@@ -76,6 +79,10 @@ vi.mock("@/services/groupService", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/services/groupService")>()),
   getGroupMembers: members,
 }));
+vi.mock("@/services/resourceGrantService", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/services/resourceGrantService")>()),
+  getGroupGrants: grants,
+}));
 
 function renderGroups() {
   return render(
@@ -95,63 +102,89 @@ beforeEach(() => {
 });
 
 describe("member counts in the group header", () => {
-  it("states the direct members and the members of the whole subtree", async () => {
-    renderGroups();
+  const metric = (key: string) =>
+    screen.getByText(`tenantResources.groups.${key}`);
+  const count = (value: number) =>
+    translation("tenantResources.groups.memberCount", { count: value });
 
-    // The table below lists the members of the group and of its child groups;
-    // the header names both scopes so its numbers can be matched to it.
-    expect(
-      await screen.findByText(
-        "tenantResources.groups.subtreeMembersLabelPrefix"
-      )
-    ).toBeInTheDocument();
+  it("shows the full path and counts each user once, preferring direct membership", async () => {
+    renderGroups();
     await waitFor(() =>
-      expect(
-        screen.getByText(
-          translation("tenantResources.groups.memberCount", { count: 3 })
-        )
-      ).toBeInTheDocument()
+      expect(metric("subtreeMembersLabel")).toHaveTextContent(count(3))
     );
+    expect(metric("locationLabel:")).toHaveTextContent("研发部");
+    const direct = metric("directMembersLabel");
+    const descendants = metric("descendantMembersLabel");
+    expect(direct).toHaveTextContent(count(2));
+    expect(descendants).toHaveTextContent(count(1));
+    expect(metric("subtreeMembersLabel")).toAppearBefore(direct);
+    expect(direct).toAppearBefore(descendants);
+    expect(descendants).toAppearBefore(metric("childGroupsLabel"));
+    expect(
+      screen.getByRole("tab", { name: /groups\.memberTab/ })
+    ).toHaveTextContent(
+      translation("tenantResources.groups.tabCount", { count: 3 })
+    );
+  });
+
+  it("shows the full directory and zero subgroup members when switching to a leaf", async () => {
+    renderGroups();
+    await waitFor(() =>
+      expect(metric("subtreeMembersLabel")).toHaveTextContent(count(3))
+    );
+    fireEvent.click(screen.getAllByText("平台组")[0]);
+    expect(metric("locationLabel:")).toHaveTextContent("研发部 / 平台组");
+    expect(metric("subtreeMembersLabel")).toHaveTextContent(count(2));
+    expect(metric("directMembersLabel")).toHaveTextContent(count(2));
+    expect(metric("descendantMembersLabel")).toHaveTextContent(count(0));
     expect(
       screen.getByText(
-        translation("tenantResources.groups.memberCount", { count: 2 })
+        translation("tenantResources.groups.levelTag", { level: 2 })
       )
     ).toBeInTheDocument();
-    expect(
-      screen.getByText("tenantResources.groups.memberTab")
-    ).toBeInTheDocument();
   });
 
-  it("does not repeat the direct count for a group without child groups", async () => {
+  it("keeps the direct count when a child fails, without showing partial totals", async () => {
+    members.mockImplementation(async (groupId: number) => {
+      if (groupId === CHILD.group_id) throw new Error("unavailable");
+      return MEMBERS[groupId];
+    });
     renderGroups();
-    // Select the child group in the tree. The tree comes first in the
-    // document; the member table below repeats the name as a group tag.
-    fireEvent.click((await screen.findAllByText("平台组"))[0]);
+    await screen.findByText("tenantResources.groups.subtreePartialFailed");
+    expect(metric("subtreeMembersLabel")).toHaveTextContent("—");
+    expect(metric("directMembersLabel")).toHaveTextContent(count(2));
+    expect(metric("descendantMembersLabel")).toHaveTextContent("—");
+  });
 
-    await waitFor(() =>
-      expect(
-        screen.getByText(
-          translation("tenantResources.groups.memberCount", { count: 2 })
-        )
-      ).toBeInTheDocument()
+  it("updates the grant count on refresh and group switch while keeping the member totals separate", async () => {
+    const grant = {
+      resource_type: "agent",
+      resource_id: "1",
+      resource_name: "Helper",
+      action: "view",
+    };
+    grants
+      .mockResolvedValueOnce([grant])
+      .mockResolvedValueOnce([
+        grant,
+        { ...grant, resource_id: "2", resource_name: "Second" },
+      ])
+      .mockResolvedValue([]);
+    renderGroups();
+    const tab = screen.getByRole("tab", { name: /groups\.grantTab/ });
+    const tabCount = (value: number) =>
+      translation("tenantResources.groups.tabCount", { count: value });
+    expect(grants).not.toHaveBeenCalled();
+    fireEvent.click(tab);
+    await waitFor(() => expect(tab).toHaveTextContent(tabCount(1)));
+    fireEvent.click(
+      screen.getByRole("button", { name: "tenantResources.groups.refresh" })
     );
-    // Its subtree is the group itself, so the direct count is the total.
-    expect(
-      screen.queryByText("tenantResources.groups.subtreeMembersLabelPrefix")
-    ).toBeNull();
-  });
-
-  it("never shows the count of the previously selected group", async () => {
-    renderGroups();
-    await screen.findByText("tenantResources.groups.subtreeMembersLabelPrefix");
-    // The child has no child groups of its own: its number must not be the
-    // parent's once the selection moves on.
+    await waitFor(() => expect(tab).toHaveTextContent(tabCount(2)));
+    expect(metric("subtreeMembersLabel")).toHaveTextContent(count(3));
     fireEvent.click(screen.getAllByText("平台组")[0]);
-
-    await waitFor(() =>
-      expect(
-        screen.queryByText("tenantResources.groups.subtreeMembersLabelPrefix")
-      ).toBeNull()
-    );
+    await waitFor(() => expect(tab).toHaveTextContent(tabCount(0)));
+    expect(metric("subtreeMembersLabel")).toHaveTextContent(count(2));
+    expect(grants).toHaveBeenLastCalledWith("tenant", CHILD.group_id);
   });
 });

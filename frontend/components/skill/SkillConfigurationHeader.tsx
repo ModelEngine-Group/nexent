@@ -14,13 +14,13 @@ export default function SkillConfigurationHeader({
   const { t } = useTranslation("common");
 
   return (
-    <div className="flex flex-wrap items-center justify-end gap-3 p-4">
+    <div className="flex shrink-0 flex-wrap items-center justify-end gap-3 p-4">
       {groupStep !== undefined && (
         <Steps
           current={groupStep ? 1 : 0}
           size="small"
           responsive={false}
-          className="!w-full !max-w-[360px]"
+          className="!w-auto min-w-0 !flex-[1_1_230px]"
           items={[
             { title: t("skillCreation.parameters") },
             { title: t("skillCreation.groups") },

@@ -1,0 +1,4 @@
+interface:
+  display_name: "Nexent 用户指南"
+  short_description: "代码更新时同步更新中英文用户手册，实测相关功能并补充截图"
+  default_prompt: "使用 $nexent-user-guide 检查本次代码改动影响了哪些用户操作，实测相关功能，更新对应的手册和截图。"

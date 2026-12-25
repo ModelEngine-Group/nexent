@@ -74,10 +74,20 @@ domains:
     feature_categories: [定时任务, 自动任务]
     feature_id_patterns: ['^V5-PW-TASK-', '^V5-UT-BE-019$', '^V5-UT-FE-034$', '^V5-REL-01$']
   agent_config:
-    label: NL2Agent
+    label: 智能体创建与配置
     owner: '@徐雅琦'
-    feature_categories: [NL2Agent, 智能体配置]
+    feature_categories: [NL2Agent, 智能体配置, 智能体创建, 智能体创建与配置]
     feature_id_patterns: ['^V5-PW-(AGENT|NL2AGENT|VERSION)-', '^V5-UT-BE-0(13|15)$', '^V5-UT-FE-0(15|16|19|20|21)$']
+  agent_chat_ui:
+    label: 智能体对话页面交互
+    owner: '@徐雅琦'
+    feature_categories: [智能体对话页面交互, 智能体对话页面]
+    feature_id_patterns: []
+  workbench:
+    label: 智能体工作台
+    owner: '@董济宝'
+    feature_categories: [智能体工作台, 工作台]
+    feature_id_patterns: ['^WB-']
   sandbox:
     label: 容器沙箱
     owner: '@杜宇骁'
@@ -131,6 +141,19 @@ domains:
     feature_id_patterns: []
 # Explicit exceptions outrank broad categories; ambiguous unmatched work stays unassigned.
 feature_overrides:
+  V5-PW-PROMPT-01: agent_config
+  V5-PW-PROMPT-02: agent_config
+  V5-UT-FE-017: agent_config
+  V5-PW-CHAT-01: agent_chat_ui
+  V5-PW-CHAT-02: agent_chat_ui
+  V5-PW-CHAT-03: agent_chat_ui
+  V5-PW-CHAT-05: agent_chat_ui
+  V5-PW-SHARE-01: agent_chat_ui
+  V5-PW-FILE-01: agent_chat_ui
+  V5-UT-FE-029: agent_chat_ui
+  V5-UT-FE-030: agent_chat_ui
+  V5-UT-FE-031: agent_chat_ui
+  V5-UT-FE-032: agent_chat_ui
   DPR-WEB-IMAGE: runtime
   DPR-CLEANSE: knowledge
   DPR-KNOWLEDGE: runtime
@@ -160,12 +183,13 @@ feature_overrides:
   SDK-MODEL-PROFILE-PARAMETERS: model
   SDK-MODEL-TRANSPORT: model
   AUTH-MULTI-ROLE: user_permissions
+  GRANT-SDK: user_permissions
   GROUP-TREE-API: user_permissions
   GROUP-TREE-UI: user_permissions
   GROUP-PICKER: user_permissions
   AGENT-EDITOR-WORKFLOWS: agent_config
   AGENT-COLLABORATOR-VERSIONS: agent_config
-  AGENT-LIST-VIEWS: agent_repository
+  AGENT-LIST-VIEWS: agent_config
   AGENT-PUBLICATION: agent_config
   AGENT-REPO-SORT-MAIN-TAG: agent_repository
   AIDP-RETRIEVAL: aidp
@@ -173,8 +197,8 @@ feature_overrides:
   AUTH-USER-ADMIN: user_permissions
   USER-IMPORT: user_permissions
   CAS-USER-DISPLAY: user_permissions
-  CHAT-AGENT-DISCOVERY: runtime
-  CHAT-CLARIFICATION-HISTORY: runtime
+  CHAT-AGENT-DISCOVERY: agent_chat_ui
+  CHAT-CLARIFICATION-HISTORY: agent_chat_ui
   CHAT-TURN-METRICS: runtime
   CHAT-MODEL-CONTROLS: model
   CHAT-SIDEBAR: runtime
@@ -207,10 +231,10 @@ feature_overrides:
   SAI-001: collaboration
   SDK-SQL-ROWS: runtime
   SEARCH-DEEPSEEK: runtime
-  SYS-AGENT-LIFECYCLE: system
+  SYS-AGENT-LIFECYCLE: workbench
   TFP-001: sandbox
   TPC-001: runtime
-  WB-CONTROLS: runtime
+  WB-CONTROLS: workbench
   F-003: user_permissions
   F-018: user_permissions
   F-019: user_permissions
@@ -266,9 +290,8 @@ feature_overrides:
   V5-PERF-09: runtime
   V5-PERF-10: knowledge
   V5-PW-AUTO-37453582F1CFB11D: skill
-  V5-PW-CHART-01: runtime
-  V5-PW-CHAT-04: collaboration
-  V5-PW-FILE-01: knowledge
+  V5-PW-CHART-01: agent_chat_ui
+  V5-PW-CHAT-04: agent_chat_ui
   V5-PW-RESOURCE-01: resource_management
   V5-PW-RESOURCE-02: user_permissions
   V5-PW-RESOURCE-03: user_permissions
@@ -315,12 +338,58 @@ feature_overrides:
   V5-SEC-AUTO-F4D28F8271C36B99: memory
   V5-UT-BE-022: model
   V5-UT-BE-023: system
-  V5-UT-FE-039: runtime
+  V5-UT-FE-039: agent_chat_ui
   RESOURCE-CENTER-ACCESS: system
   RESOURCE-CENTER-REVIEW: system
   RESOURCE-CENTER-LIFECYCLE: system
   RESOURCE-CENTER-MANAGE: system
 case_overrides:
+  # Shared runtime Features keep their API and service owners.
+  NL2A-HISTORY-D4-001: agent_config
+  UT-FE-AUTO-4971F03331327F7A: agent_config
+  WB-EXECUTION-RECOVERY-D3-001: workbench
+  WB-EXECUTION-RECOVERY-D4-001: workbench
+  WB-PIN-DELETE-D4-001: workbench
+  CHAT-ROUTE-D4-001: workbench
+  CHAT-SIDEBAR-D4-001: workbench
+  CHAT-SIDEBAR-D5-001: workbench
+  JIUWEN-AGENT-CREATOR-D4-001: workbench
+  JIUWEN-WORKBENCH-HITL-D4-001: workbench
+  JIUWEN-SKILL-CREATOR-D4-001: workbench
+  CHAT-MODEL-CONTROLS-D5-001: workbench
+  CHAT-TRAJECTORY-ID-D4-001: agent_chat_ui
+  DPR-SOURCE-CONSUMER-D4-001: agent_chat_ui
+  TFP-D4-001: agent_chat_ui
+  PW-MEDIA-STT-01: agent_chat_ui
+  PW-MEDIA-VLM-01: agent_chat_ui
+  CMSR-D4-001: agent_chat_ui
+  JIUWEN-CLARIFICATION-D4-001: agent_chat_ui
+  JIUWEN-REAL-UI-D4-001: agent_chat_ui
+  SHW-DETAIL-D4-001: agent_chat_ui
+  CHAT-ACTIVITY-D4-001: agent_chat_ui
+  CHAT-DETAIL-D4-001: agent_chat_ui
+  CHAT-HISTORY-D4-001: agent_chat_ui
+  CHAT-QUESTIONS-D4-001: agent_chat_ui
+  CHAT-RUN-STATUS-D4-001: agent_chat_ui
+  CHAT-SIDEBAR-D1-001: agent_chat_ui
+  CHAT-SIDEBAR-D4-002: agent_chat_ui
+  CHAT-SIDEBAR-D4-003: agent_chat_ui
+  CHAT-TURN-METRICS-D4-001: agent_chat_ui
+  CHAT-MODEL-CONTROLS-D4-004: agent_chat_ui
+  CHAT-PREFERENCES-D4-001: agent_chat_ui
+  FAF-D1-002: agent_chat_ui
+  FAF-D4-001: agent_chat_ui
+  UT-FE-AUTO-02FA904A1C3AD386: agent_chat_ui
+  UT-FE-AUTO-0330CCC385F313B2: agent_chat_ui
+  UT-FE-AUTO-19DA52E3B86508BF: agent_chat_ui
+  UT-FE-AUTO-4DE990B773C33378: agent_chat_ui
+  UT-FE-AUTO-55E9952C32F60844: agent_chat_ui
+  UT-FE-AUTO-7C7FED1DFB34DA15: agent_chat_ui
+  UT-FE-AUTO-82166F602745F6D7: agent_chat_ui
+  UT-FE-AUTO-86600D51047336D3: agent_chat_ui
+  UT-FE-AUTO-9AD31E451F5DE0D1: agent_chat_ui
+  UT-FE-AUTO-A1A182D995AD0FC8: agent_chat_ui
+  UT-FE-AUTO-ED44D96A53903DD0: agent_chat_ui
   DPR-CHUNK-D3-001: runtime
   AGENT-CORE-WARMUP-D3-001: runtime
   NEXENT-CONFIG-JOBS-D3-001: system
@@ -350,23 +419,19 @@ case_overrides:
   UT-SDK-AUTO-68AB35BBEA8983F4: aidp
   UT-SDK-AUTO-717BD679DD9A2E82: aidp
   # The history retry and database migration Cases prove different parts of these Features.
-  CHAT-RETRY-HISTORY-D4-001: runtime
-  UT-FE-040: runtime
+  CHAT-RETRY-HISTORY-D4-001: agent_chat_ui
+  UT-FE-040: agent_chat_ui
   OPS-MODEL-MONITORING-D5-001: deployment
   MODEL-LEGACY-TOOLS-D3-001: model
   CHAT-MODEL-CONTROLS-D2-001: runtime
   CHAT-MODEL-CONTROLS-D3-001: runtime
   CHAT-MODEL-CONTROLS-D3-002: runtime
   CHAT-MODEL-CONTROLS-D4-001: agent_config
-  CHAT-MODEL-CONTROLS-D4-002: runtime
+  CHAT-MODEL-CONTROLS-D4-002: agent_chat_ui
   CHAT-MODEL-CONTROLS-D4-003: agent_config
   SAI-D3-001: sandbox
   SAI-D5-001: sandbox
   SEC-06: mcp
-  WB-CONTROLS-D4-001: agent_config
-  WB-CONTROLS-D4-002: agent_config
-  WB-CONTROLS-D4-004: knowledge
-  WB-CONTROLS-D4-005: agent_config
   UT-SDK-018: sandbox
   UT-SDK-019: sandbox
   UT-SDK-AUTO-AA4383E2E3B57AD8: sandbox

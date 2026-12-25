@@ -81,8 +81,9 @@ async def admit_staged_conversation(staged, actor: ServicePrincipal) -> Prepared
     """Admit and confirm a saved turn before exposing a live journal."""
     snapshot = staged.snapshot
     reference = AgentRunReference(conversation_id=snapshot.conversation_id, run_id=snapshot.run_id)
+    workbench_skills = getattr(staged, "_workbench_skills", ())
     try:
-        admitted = await start_prepared_run(snapshot, actor)
+        admitted = await start_prepared_run(snapshot, actor, **({"workbench_skills": workbench_skills} if workbench_skills else {}))
     except (AgentRunConcurrencyExceededError, ThreadCapacityExceeded, ThreadQueueTimedOut) as exc:
         await _reject_turn(reference, actor, error_code=runtime_capacity_code(exc))
         return runtime_capacity_response(exc, run_id=reference.run_id)

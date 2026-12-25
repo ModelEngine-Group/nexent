@@ -127,6 +127,7 @@ async def add_container_mcp_service(
     wait_for_ready: bool = True,
     skip_health_check: bool = False,
     on_container_started: Callable[[dict], Awaitable[None]] | None = None,
+    grant=None,
 ) -> dict:
     """Add a container-based MCP service.
 
@@ -142,8 +143,9 @@ async def add_container_mcp_service(
         community_id: Linked community record ID
         port: Host port for the container
         mcp_config: MCP server configuration
-        group_ids: Comma-separated group IDs that can access this MCP
-        ingroup_permission: Permission level: EDIT, READ_ONLY, PRIVATE
+        group_ids: Legacy comma-separated group IDs that can access this MCP
+        ingroup_permission: Legacy permission level: EDIT, READ_ONLY, PRIVATE
+        grant: Explicit grants of the service; wins over the two legacy fields
 
     Returns:
         Container information dictionary
@@ -242,6 +244,7 @@ async def add_container_mcp_service(
             group_ids=group_ids,
             ingroup_permission=ingroup_permission,
             skip_health_check=skip_health_check,
+            grant=grant,
         )
     except Exception as exc:
         logger.warning(f"Failed to start container MCP service: {exc}")
@@ -277,6 +280,7 @@ async def upload_and_start_mcp_image(
     shared_fields: dict | None = None,
     wait_for_ready: bool = True,
     on_container_started: Callable[[dict], Awaitable[None]] | None = None,
+    grant=None,
 ) -> dict:
     """Upload MCP Docker image and start container.
 
@@ -288,6 +292,9 @@ async def upload_and_start_mcp_image(
         port: Host port to expose the MCP server on
         service_name: Optional name for the MCP service
         env_vars: Optional environment variables as JSON string
+        group_ids: Legacy comma-separated group IDs that can access this MCP
+        ingroup_permission: Legacy permission level: EDIT, READ_ONLY, PRIVATE
+        grant: Explicit grants of the service; wins over the two legacy fields
 
     Returns:
         Dictionary with service details
@@ -379,6 +386,7 @@ async def upload_and_start_mcp_image(
             group_ids=group_ids,
             ingroup_permission=ingroup_permission,
             shared_fields=shared_fields,
+            grant=grant,
         )
     except Exception as exc:
         logger.warning(

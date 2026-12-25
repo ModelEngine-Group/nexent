@@ -65,6 +65,8 @@ def boundary(mocker):
     mocker.patch.object(module, 'run_blocking', side_effect=blocking)
     mocker.patch.object(module, 'uuid4', return_value=SimpleNamespace(hex='fixed'))
     policy = mocker.patch.object(module, 'enforce_catalog_creation')
+    grant_session = mocker.patch.object(module, 'catalog_grant_session')
+    save_grants = mocker.patch.object(module, 'save_created_knowledge_grants')
     return SimpleNamespace(**locals())
 
 
@@ -233,3 +235,43 @@ async def test_duplicate_or_quota_policy_error_is_not_wrapped(boundary):
         assert caught.value is error
     s.records.create.assert_not_called()
     s.client.ensure_knowledge_collection.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_explicit_grants_join_the_catalog_transaction(boundary):
+    grant = module.KnowledgeBaseGrantRequest.model_validate({
+        "scope": "groups", "items": [{"group_id": 4, "action": "edit"}],
+    })
+    await invoke(boundary, user_role="ADMIN", grant=grant)
+    boundary.grant_session.assert_called_once_with(boundary.records, boundary.actor)
+    args = boundary.save_grants.call_args.args
+    assert args[0] is boundary.grant_session.return_value.__enter__.return_value
+    assert args[1:4] == (7, "7-fixed", boundary.actor)
+    assert args[4]["grant"] == grant
+    assert "grant" not in boundary.records.create.call_args.args[1]
+
+
+@pytest.mark.asyncio
+async def test_grant_failure_does_not_commit_or_start_collection(boundary):
+    boundary.save_grants.side_effect = ScopeDenied()
+    with pytest.raises(ScopeDenied):
+        await invoke(boundary, user_role="ADMIN", group_ids=[4], ingroup_permission="EDIT")
+    assert boundary.events == ["create"]
+    boundary.client.ensure_knowledge_collection.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("share", [False, True])
+async def test_create_knowledge_base_user_grants_require_explicit_selection(boundary, share):
+    grant = module.KnowledgeBaseGrantRequest.model_validate({
+        "scope": "groups", "items": [{"group_id": 1, "action": "view"}],
+    }) if share else None
+    result = await invoke(boundary, user_role="USER", grant=grant)
+    assert result["status"] == "success"
+    values = boundary.records.create.call_args.args[1]
+    assert not values.get("group_ids")
+    if share:
+        assert boundary.save_grants.call_args.args[4]["grant"] == grant
+    else:
+        assert values["ingroup_permission"] == "PRIVATE"
+        boundary.save_grants.assert_not_called()

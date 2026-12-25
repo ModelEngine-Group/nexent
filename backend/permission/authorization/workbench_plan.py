@@ -8,19 +8,12 @@ from functools import cache
 from typing import Any
 
 from contracts.agent.requests import WorkbenchSessionConfig
-from contracts.constants.constants import (
-    ASSET_OWNER_TENANT_ID,
-    CAN_EDIT_ALL_USER_ROLES,
-    PERMISSION_PRIVATE,
-)
+from contracts.constants.constants import ASSET_OWNER_TENANT_ID
 from contracts.errors.exceptions import WorkbenchError
-from contracts.access.roles import has_any_role
 
+from permission.authorization.agent_debug import require_agent_runnable
 from agentos.identity import ServicePrincipal
-from infrastructure.rdb.account_access import (
-    get_user_role_by_tenant,
-    query_group_ids_by_user_in_tenant,
-)
+from infrastructure.rdb.account_access import get_user_role_by_tenant
 from infrastructure.rdb.agent_snapshot_records import (
     query_current_version_no,
     search_agent_info_by_agent_id,
@@ -70,6 +63,7 @@ class ResolvedSkillMount:
     tool_definitions: tuple[Mapping[str, Any], ...] = ()
     files: tuple[tuple[str, bytes], ...] = ()
     shared_tool: Mapping[str, Any] | None = None
+    owner_tenant_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -190,24 +184,16 @@ def bind_workbench_skill_tools(resolved, tenant_id, read_tools) -> tuple[Resolve
 
 
 def resolve_runtime_workbench_plan(
-    config: WorkbenchSessionConfig, actor: ServicePrincipal, *, is_debug: bool = False,
+    config: WorkbenchSessionConfig, actor: ServicePrincipal, *, is_debug: bool = False, capture_files=None,
 ) -> tuple[WorkbenchSessionConfig, ResolvedAgentPlan]:
     """Resolve all Agent and Skill mounts using the Runtime-accessible catalogs."""
     tenant = actor.tenant_id
     @cache
-    def access():
-        return get_user_role_by_tenant(actor.user_id, tenant), set(query_group_ids_by_user_in_tenant(actor.user_id, tenant))
+    def role():
+        return get_user_role_by_tenant(actor.user_id, tenant)
 
     def authorize(snapshot):
-        if snapshot.get("created_by") == actor.user_id:
-            return
-        role, groups = access()
-        if has_any_role(role, CAN_EDIT_ALL_USER_ROLES):
-            return
-        if snapshot.get("ingroup_permission") == PERMISSION_PRIVATE or not groups.intersection(
-            _to_group_id_set(snapshot.get("group_ids")),
-        ):
-            raise WorkbenchError("AGENT_NOT_RUNNABLE", status_code=403)
+        require_agent_runnable(snapshot, user_id=actor.user_id, user_role=role())
 
     canonical, children = resolve_workbench_agent_mounts(
         config, tenant_id=tenant, is_debug=is_debug,
@@ -225,14 +211,15 @@ def resolve_runtime_workbench_plan(
     for row in rows.values():
         try:
             files = model_readable_skill_files(
-                capture_skill_files(row["owner_tenant_id"], row["name"]), shared=bool(row.get("shared_tool")),
+                (capture_files or capture_skill_files)(row["owner_tenant_id"], row["name"]),
+                shared=bool(row.get("shared_tool")),
             )
         except (ValueError, OSError) as exc:
             raise WorkbenchError("RUNTIME_SKILL_DEPENDENCY_UNAVAILABLE") from exc
         skills.append(ResolvedSkillMount(
             skill_id=row["skill_id"], name=row["name"], description=row["description"],
             tool_ids=tuple(row["tool_ids"]), config_values=row["config"], files=tuple(sorted(files.items())),
-            shared_tool=row.get("shared_tool"),
+            shared_tool=row.get("shared_tool"), owner_tenant_id=row["owner_tenant_id"],
         ))
     skills = bind_workbench_skill_tools(skills, tenant, lambda ids: read_workbench_tool_definitions(ids, tenant))
     return canonical, create_workbench_plan(canonical, root, agent_id, version, children, skills)

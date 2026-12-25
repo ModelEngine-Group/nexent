@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Alert, Spin, Button, Drawer, Progress } from "antd";
-import { Clock3, Sparkles } from "lucide-react";
+import { ChevronDown, Clock3, Sparkles } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { MAX_TRAJECTORY_SEGMENTS } from "@/const/trajectory";
 import {
@@ -118,6 +118,7 @@ export function TrajectoryDrawer({
   const complete = !query.hasNextPage && !query.hasPreviousPage;
   const empty = !nodes.length && complete;
   const availability = pages?.[0]?.directory?.availability ?? row.availability;
+  const refresh = empty && availability === "unarchived" && onReset;
   const emptyAvailability = pages?.some(
     ({ run }) => run?.availability === "partial"
   )
@@ -208,25 +209,50 @@ export function TrajectoryDrawer({
                   />
                 )}
               <div className="trajectory-detail-grid">
-                <TrajectoryTimeline
-                  nodes={nodes}
-                  unavailable={runsWithoutNodes}
-                  bodyRevision={contentRevision}
-                  selected={selected?.id}
-                  complete={complete}
-                  cache={cache}
-                  onSelect={(node) => setSelectedId(node.id)}
-                  fillViewport={
-                    !query.hasPreviousPage &&
-                    pages.length < MAX_TRAJECTORY_SEGMENTS
-                  }
-                  onEndReached={
-                    canPage && query.hasNextPage ? loadNext : undefined
-                  }
-                  onStartReached={
-                    canPage && query.hasPreviousPage ? loadPrevious : undefined
-                  }
-                />
+                <div className="trajectory-timeline-panel">
+                  <TrajectoryTimeline
+                    nodes={nodes}
+                    unavailable={runsWithoutNodes}
+                    bodyRevision={contentRevision}
+                    selected={selected?.id}
+                    complete={complete}
+                    cache={cache}
+                    onSelect={(node) => setSelectedId(node.id)}
+                    fillViewport={
+                      !query.hasPreviousPage &&
+                      pages.length < MAX_TRAJECTORY_SEGMENTS
+                    }
+                    onEndReached={
+                      canPage && query.hasNextPage ? loadNext : undefined
+                    }
+                    onStartReached={
+                      canPage && query.hasPreviousPage
+                        ? loadPrevious
+                        : undefined
+                    }
+                  />
+                  {(query.hasNextPage || refresh) && (
+                    <footer className="trajectory-segment-navigation">
+                      {refresh && (
+                        <Button onClick={refresh}>
+                          {t("trajectory.refreshData")}
+                        </Button>
+                      )}
+                      {query.hasNextPage && (
+                        <Button
+                          color="primary"
+                          variant="filled"
+                          icon={<ChevronDown size={16} aria-hidden />}
+                          disabled={query.isFetching}
+                          loading={query.isFetchingNextPage}
+                          onClick={loadNext}
+                        >
+                          {t("trajectory.loadMore")}
+                        </Button>
+                      )}
+                    </footer>
+                  )}
+                </div>
                 {selected && (
                   <TrajectoryNodeDetail
                     key={selected.id}
@@ -242,26 +268,6 @@ export function TrajectoryDrawer({
                   />
                 )}
               </div>
-              <footer className="trajectory-segment-navigation">
-                <small>
-                  {t("trajectory.loadedRange")} · {nodes.length}{" "}
-                  {t("trajectory.nodes")}
-                </small>
-                {empty && availability === "unarchived" && onReset && (
-                  <Button onClick={onReset}>
-                    {t("trajectory.refreshData")}
-                  </Button>
-                )}
-                {query.hasNextPage && (
-                  <Button
-                    disabled={query.isFetching}
-                    loading={query.isFetchingNextPage}
-                    onClick={loadNext}
-                  >
-                    {t("trajectory.loadMore")}
-                  </Button>
-                )}
-              </footer>
             </>
           )}
         </div>

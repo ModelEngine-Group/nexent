@@ -18,9 +18,14 @@ import {
 } from "@/services/mcpToolsService";
 import { refreshToolListWithToast } from "./useRefreshToolListWithToast";
 import { isHttpUrl, isSameStringArray } from "@/lib/mcpTools";
+import {
+  grantQueryKeys,
+  toGrantPayload,
+} from "@/services/resourceGrantService";
 import { McpHealthStatus, McpTransportType } from "@/const/mcpTools";
 import type { McpServiceItem } from "@/types/mcpTools";
 import type { McpTool } from "@/types/agentConfig";
+import type { GrantDraft } from "@/types/resourceGrant";
 import { MCP_TOOLS_QUERY_KEYS } from "@/const/mcpTools";
 import { MCP_SERVERS_QUERY_KEY } from "@/hooks/mcp/useMcpServerList";
 
@@ -58,10 +63,13 @@ export function useMcpServiceDetail({
   const [publishing, setPublishing] = useState(false);
   const [saving, setSaving] = useState(false);
   const [deleting, setDeleting] = useState(false);
-  const [tagSaving, setTagSaving] = useState(false);
+  // The grants confirmed in the editor. ``null`` means they were not changed,
+  // and an update that does not carry them leaves the stored grants as they are.
+  const [grant, setGrant] = useState<GrantDraft | null>(null);
 
   /* eslint-disable react-hooks/set-state-in-effect -- Reset the draft when a different saved service is selected. */
   useEffect(() => {
+    setGrant(null);
     if (selectedService) {
       const newDraft = { ...selectedService };
       setDraft(newDraft);
@@ -77,70 +85,6 @@ export function useMcpServiceDetail({
     queryClient.invalidateQueries({ queryKey: MCP_TOOLS_QUERY_KEYS.services });
     queryClient.invalidateQueries({ queryKey: MCP_SERVERS_QUERY_KEY });
   }, [queryClient]);
-
-  const updateTagsToServer = useCallback(
-    async (newTags: string[]) => {
-      const currentDraft = draftRef.current;
-      if (!currentDraft) return;
-      setTagSaving(true);
-      try {
-        await updateMcpToolService({
-          mcp_id: currentDraft.mcpId,
-          name: currentDraft.name.trim(),
-          description: currentDraft.description,
-          server_url: (currentDraft.serverUrl || "").trim(),
-          tags: newTags,
-          version: currentDraft.version,
-          authorization_token:
-            (currentDraft.authorizationToken ?? "").trim() || undefined,
-          custom_headers: currentDraft.customHeaders,
-          group_ids: currentDraft.groupIds ?? undefined,
-          ingroup_permission: currentDraft.ingroupPermission ?? undefined,
-        });
-        // Update local state
-        setDraft((prev) => {
-          const updated = prev ? { ...prev, tags: newTags } : prev;
-          draftRef.current = updated;
-          return updated;
-        });
-        invalidateServices();
-      } catch (error) {
-        log.error("[useMcpServiceDetail] Update tags failed", { error });
-        message.error(t("mcpTools.service.saveFailed"));
-        // Revert local state on error
-        setDraft((prev) => {
-          const reverted = prev ? { ...prev, tags: currentDraft.tags } : prev;
-          draftRef.current = reverted;
-          return reverted;
-        });
-      } finally {
-        setTagSaving(false);
-      }
-    },
-    [invalidateServices, message, t]
-  );
-
-  const addTag = useCallback(
-    (tag: string) => {
-      const next = tag.trim();
-      if (!next) return;
-      const currentDraft = draftRef.current;
-      if (!currentDraft) return;
-      if (currentDraft.tags.includes(next)) return;
-      updateTagsToServer([...currentDraft.tags, next]);
-    },
-    [updateTagsToServer]
-  );
-
-  const removeTag = useCallback(
-    (index: number) => {
-      const currentDraft = draftRef.current;
-      if (!currentDraft) return;
-      const newTags = currentDraft.tags.filter((_, i) => i !== index);
-      updateTagsToServer(newTags);
-    },
-    [updateTagsToServer]
-  );
 
   const runHealthCheck = useCallback(async () => {
     if (!draft || draft.mcpId < 0) return false;
@@ -212,6 +156,7 @@ export function useMcpServiceDetail({
   const hasUnsavedChanges = useMemo(() => {
     if (!draft || !selectedService) return false;
     return (
+      grant !== null ||
       draft.name.trim() !== selectedService.name ||
       draft.description !== selectedService.description ||
       draft.serverUrl.trim() !== selectedService.serverUrl ||
@@ -221,7 +166,7 @@ export function useMcpServiceDetail({
       (draft.version ?? "") !== (selectedService.version ?? "") ||
       (draft.sslVerify ?? true) !== (selectedService.sslVerify ?? true)
     );
-  }, [draft, selectedService]);
+  }, [draft, grant, selectedService]);
 
   const save = useCallback(
     async (draftOverride?: McpServiceItem | null): Promise<boolean> => {
@@ -257,13 +202,16 @@ export function useMcpServiceDetail({
           authorization_token: nextToken || undefined,
           custom_headers: currentDraft.customHeaders,
           config_json: currentDraft.configJson,
-          group_ids: currentDraft.groupIds ?? undefined,
-          ingroup_permission: currentDraft.ingroupPermission ?? undefined,
+          // The stored grants change only when the editor confirmed a new grant.
+          ...(grant ? { grant: toGrantPayload(grant) } : {}),
           shared_fields: currentDraft.sharedFields ?? undefined,
           ssl_verify: currentDraft.sslVerify,
         });
         message.success(t("mcpTools.service.saveSuccess"));
         invalidateServices();
+        queryClient.invalidateQueries({
+          queryKey: grantQueryKeys.resource("mcp", String(currentDraft.mcpId)),
+        });
         return true;
       } catch (error) {
         log.error("[useMcpServiceDetail] Failed to save service", { error });
@@ -279,7 +227,7 @@ export function useMcpServiceDetail({
         setSaving(false);
       }
     },
-    [invalidateServices, message, selectedService, t]
+    [grant, invalidateServices, message, queryClient, selectedService, t]
   );
 
   const remove = useCallback(async () => {
@@ -400,9 +348,6 @@ export function useMcpServiceDetail({
         return next;
       });
     }) as typeof setDraft,
-    addTag,
-    removeTag,
-    tagSaving,
     hasUnsavedChanges,
     healthChecking,
     runHealthCheck,
@@ -415,6 +360,8 @@ export function useMcpServiceDetail({
     publish,
     saving,
     save,
+    grant,
+    setGrant,
     deleting,
     remove,
   };

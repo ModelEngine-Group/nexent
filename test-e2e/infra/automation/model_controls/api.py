@@ -52,14 +52,24 @@ class ApiFixture:
         return self.client.post(path, json=body, headers={"Authorization": f"Bearer {token}"} if token else {})
 
 
-def install_fixture_gateway_session(app, user_id, tenant_id):
+def install_fixture_gateway_session(app, user_id, tenant_id, *, role=None):
     @app.middleware("http")
     async def gateway_session(request: Request, call_next):
         is_run = request.method == "POST" and request.url.path == "/api/agent/run"
         is_stop = request.method == "GET" and request.url.path.startswith("/api/agent/stop/")
-        if not (is_run or is_stop) or not request.headers.get("Authorization"):
+        is_creator = role and request.headers.get("Authorization") == "Bearer fixture-creator" and request.method == "POST" and request.url.path in {
+            "/api/agent/nl2agent/run", "/api/skill/nl2skill/run",
+            "/api/agent/nl2agent/resource_installations",
+            "/api/agent/nl2agent/resource_installation_attempts",
+            "/api/agent/nl2agent/resource_links",
+            "/api/agent/nl2agent/knowledge_recommendations",
+        }
+        if not (is_run or is_stop or is_creator) or not request.headers.get("Authorization"):
             return await call_next(request)
-        token = identity_context.set({"kind": "session", "user_id": user_id, "tenant_id": tenant_id})
+        session = {"kind": "session", "user_id": user_id, "tenant_id": tenant_id}
+        if role:
+            session["user_roles"] = [role]
+        token = identity_context.set(session)
         try:
             return await call_next(request)
         finally:

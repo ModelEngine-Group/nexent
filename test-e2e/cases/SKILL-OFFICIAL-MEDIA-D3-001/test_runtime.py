@@ -11,13 +11,13 @@ from urllib.parse import urlsplit
 from uuid import uuid4
 
 import pytest
-from fastapi import FastAPI, UploadFile
 from PIL import Image
 from sqlalchemy import select
 
-from contracts.constants import environment
+from runtime.agentos.prepared import analysis
 from contracts.errors.exceptions import ValidationError
-from infrastructure.object_storage import client as storage_module
+from contracts.constants import environment
+from infrastructure.object_storage import analysis_files
 from infrastructure.rdb.mcp_execution_records import ToolInstance
 from infrastructure.rdb.model_record import ModelRecord
 from infrastructure.rdb.skill_execution_records import SkillInstance
@@ -27,7 +27,6 @@ from model_controls.official_skill import (
 )
 from model_controls.profiles import frozen_fixture_profile
 from model_controls.provider import Provider
-from model_controls.runtime import serve_fixture
 from nexent.core.model_service.profiles.outlet_storage import encode_resolved_model_profile
 from nexent.core.model_service.registry import model_service_references
 from nexent.storage.minio import MinIOStorageClient
@@ -60,15 +59,25 @@ def media_storage(monkeypatch):
         )
     bucket = f"official-media-{uuid4().hex}"
     storage = MinIOStorageClient(endpoint, user, password, default_bucket=bucket, secure=endpoint.startswith("https:"))
-    fetch = storage.get_file_stream
     reads = []
+    monkeypatch.setattr(environment, "MINIO_DEFAULT_BUCKET", bucket)
+    monkeypatch.setattr(environment, "MINIO_ENDPOINT", endpoint)
+    monkeypatch.setattr(environment, "MINIO_ACCESS_KEY", user)
+    monkeypatch.setattr(environment, "MINIO_SECRET_KEY", password)
+    configured_client = analysis_files._configured_client
 
-    def observe(key, target_bucket=None):
-        reads.append((key, target_bucket))
-        return fetch(key, target_bucket)
+    def observe_client(remaining):
+        client = configured_client(remaining)
+        fetch = client.get_object
 
-    monkeypatch.setattr(storage, "get_file_stream", observe)
-    monkeypatch.setattr(storage_module, "minio_client", storage)
+        def observe(**params):
+            reads.append((params["Key"], params["Bucket"]))
+            return fetch(**params)
+
+        client.get_object = observe
+        return client
+
+    monkeypatch.setattr(analysis_files, "_configured_client", observe_client)
     try:
         yield storage.client, bucket, reads
     finally:
@@ -80,21 +89,19 @@ def media_storage(monkeypatch):
 
 @contextmanager
 def analysis_services(monkeypatch):
-    app = FastAPI()
     extractions = []
     provider = Provider()
     provider.answer = MODEL_RESULT
 
-    @app.post("/tasks/process_text_file")
-    async def extract(file: UploadFile):
-        content = await file.read()
+    def extract(_cleanser, filename, content, *, cancellation_scope=None):
+        assert filename.endswith(".txt")
         extractions.append(content)
-        return {"text": content.decode("utf-8")}
+        return content.decode("utf-8")
 
     try:
-        with serve_fixture(app) as extraction_url:
-            monkeypatch.setattr(environment, "DATA_PROCESS_SERVICE", extraction_url)
-            yield provider, extractions
+        # The prepared tool now calls a run-bound cleanser, not a DataProcess URL.
+        monkeypatch.setattr(analysis.RunTextCleanser, "__call__", extract)
+        yield provider, extractions
     finally:
         provider.close()
 

@@ -46,6 +46,43 @@ it("an unauthorized catalog response cannot clear Workbench selections", async (
     )
   ).rejects.toThrow("unavailable");
 });
+it("keeps tenant-wide scope on creation and catalog refresh", async () => {
+  vi.spyOn(knowledgeBaseService, "checkHealth").mockResolvedValue(true);
+  const summary = { ingroup_permission: "READ_ONLY", group_ids: [] };
+  const fetch = vi
+    .fn()
+    .mockResolvedValueOnce(
+      Response.json({ ...summary, id: "kb", status: "success" })
+    )
+    .mockResolvedValueOnce(
+      Response.json({
+        indices: ["kb"],
+        indices_info: [
+          {
+            ...summary,
+            name: "kb",
+            grant_scope: "all",
+            permission: "READ_ONLY",
+          },
+        ],
+      })
+    );
+  vi.stubGlobal("fetch", fetch);
+  const created = await knowledgeBaseService.createKnowledgeBase({
+    name: "kb",
+    description: "",
+    embeddingModelId: 1,
+    grant: { scope: "all", items: [] },
+  });
+  expect(created).toMatchObject({ grant_scope: "all", permission: "CREATOR" });
+  const result = await knowledgeBaseService.getKnowledgeBasesInfo(true, false);
+  expect(result.knowledgeBases[0]).toMatchObject({
+    grant_scope: "all",
+    permission: "READ_ONLY",
+  });
+  expect(fetch).toHaveBeenCalledTimes(2);
+});
+
 it("UT-FE-WB-037 retains batched display tags without per-card assignment requests", async () => {
   vi.spyOn(knowledgeBaseService, "checkHealth").mockResolvedValue(true);
   const fetch = vi.fn().mockResolvedValue(

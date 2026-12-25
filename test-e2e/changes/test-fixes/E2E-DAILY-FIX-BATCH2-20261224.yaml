@@ -1,0 +1,53 @@
+schema_version: '1.0'
+change:
+  change_id: E2E-DAILY-FIX-BATCH2-20261224
+  change_type: test-fix
+  title: Repair second-batch Daily e2e failures and add model dependency gates
+  description: >-
+    Address the failures from the 2026-12-24 second Daily batch. Four cases
+    failed because the configured real LLM provider was unavailable: add
+    dependency health gates and clearer diagnostics to the D3 evaluation
+    scenarios and the D4 evaluation/resource journeys. Two cases still
+    referenced quota modules and private helpers removed by the #4505
+    SI/AgentOS quota refactor: update them to the current architecture. No
+    product, deployment or CI changes.
+  traditional_ut:
+    decision: exempt
+    reason: This change updates only formal e2e case scripts, shared test helpers and their case contracts; no product code changed.
+    behaviors: []
+  affected_features:
+    existing:
+    - F-140
+    - F-137
+    - V5-PW-EVAL-RUN-01
+    - V5-PW-RESOURCE-04
+    - V5-UT-BE-008
+    - V5-REL-AUTO-80AA755E2436D269
+    added: []
+    modified: []
+    retired: []
+  affected_cases:
+    existing: []
+    added: []
+    modified:
+    - AGT-062
+    - AGT-AUTO-FDE36A61BCBB2572
+    - PW-EVAL-RUN-01
+    - PW-RESOURCE-04
+    - UT-BE-008
+    - REL-AUTO-80AA755E2436D269
+    retired: []
+  notes: >-
+    AGT-062 gates the configured LLM with model_id(..., force_health=True) on
+    the non-dependency analysis path so an unavailable provider is classified
+    as BLOCKED_BY_DEPENDENCY. AGT-AUTO-FDE36A61BCBB2572 adds the same gate and
+    asserts case status before reading per-evaluator scores, surfacing
+    error_message when a case failed before scoring. PW-EVAL-RUN-01 checks the
+    configured judge model health in its precondition and classifies an empty
+    trial answer with a no-final-answer reason as DependencyFailure.
+    PW-RESOURCE-04 normalizes the model provider alias and adds retry plus
+    backend error detail to verifyPersistedModel. UT-BE-008 uses
+    QuotaWriter._limit and parse_store_size instead of removed private helpers.
+    REL-AUTO-80AA755E2436D269 is rewritten against TenantQuotaUsage,
+    invalidate_usage_cache and prepare_document_admission, preserving the
+    source-ledger-only, ES-statistics fail-open and ledger fail-closed checks.

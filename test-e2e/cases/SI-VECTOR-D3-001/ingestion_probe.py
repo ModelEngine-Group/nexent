@@ -9,6 +9,7 @@ from contextlib import contextmanager
 from agentos.knowledge.protocol import (
     CleanseArtifact,
     CleanseBlock,
+    KnowledgeFileSourceDisplay,
     KnowledgeFileUpload,
     ObjectReference,
 )
@@ -42,6 +43,9 @@ def probe_ingestion(client_factory, ports, context):
         key="source",
         version="source-v1",
         sha256=hashlib.sha256(b"source").hexdigest(),
+    )
+    source_display = KnowledgeFileSourceDisplay(
+        size_bytes=len(b"source"), created_at="2026-01-01T00:00:00+00:00"
     )
     content = "Runtime owned ingestion"
     artifact = CleanseArtifact(
@@ -89,10 +93,11 @@ def probe_ingestion(client_factory, ports, context):
             calls.append(request.inputs)
             return [[1.0, 0.5] for _ in request.inputs]
 
-    def load_record(model_id, tenant_id):
-        assert model_id == 2 and tenant_id == actor.tenant_id
+    def load_record(model_id, principal, *, context):
+        assert model_id == 2 and principal.tenant_id == actor.tenant_id
+        assert context.remaining() > 0
         return {
-            "tenant_id": tenant_id,
+            "tenant_id": principal.tenant_id,
             "delete_flag": "N",
             "model_type": "embedding",
             "update_time": "model-v1",
@@ -112,6 +117,7 @@ def probe_ingestion(client_factory, ports, context):
             ("embedding_model_id", "integer"),
             ("embedding_revision", "string"),
             ("parser_version", "string"),
+            ("media_kind", "string"),
             ("content", "string"),
             ("filename", "string"),
             ("location", "object"),
@@ -154,6 +160,14 @@ def probe_ingestion(client_factory, ports, context):
                     cancel_grace_seconds=2,
                     shutdown_grace_seconds=5,
                 ),
+                "data-process": LanePolicy(
+                    name="data-process",
+                    max_workers=1,
+                    max_queue_size=0,
+                    queue_timeout_seconds=0,
+                    cancel_grace_seconds=2,
+                    shutdown_grace_seconds=5,
+                ),
             },
         )
         manager.start()
@@ -163,6 +177,7 @@ def probe_ingestion(client_factory, ports, context):
                 payload,
                 actor=actor,
                 source=source,
+                source_display=source_display,
                 filename="source.txt",
                 collection="ingest",
                 generation=Revision("attempt-1"),
@@ -172,6 +187,7 @@ def probe_ingestion(client_factory, ports, context):
                 payload,
                 actor=actor,
                 source=source,
+                source_display=source_display,
                 filename="source.txt",
                 collection="ingest",
                 generation=Revision("attempt-1"),

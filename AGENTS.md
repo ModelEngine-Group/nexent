@@ -22,6 +22,7 @@ Before editing or reviewing these areas, read the linked skill and only its appl
 | --- | --- |
 | Backend endpoints, services, database access, backend/SDK configuration, SQL migrations | [.agents/skills/nexent-backend/SKILL.md](.agents/skills/nexent-backend/SKILL.md) |
 | Frontend pages, UI, hooks, API services, types, styles, localization | [.agents/skills/nexent-frontend/SKILL.md](.agents/skills/nexent-frontend/SKILL.md) |
+| User guide work and product changes that may affect user actions, visible results, permissions, or settings. Check the full PR for guide impact and update affected instructions and screenshots in the same PR. For review-only tasks report gaps. | [.agents/skills/nexent-user-guide/SKILL.md](.agents/skills/nexent-user-guide/SKILL.md) |
 | Every product-code change, requirement and bug lifecycle, SPEC traceability and delivery gates | [.agents/skills/nexent-spec-coding/SKILL.md](.agents/skills/nexent-spec-coding/SKILL.md) |
 | Test impact for every product-code change, Feature catalog, D1-D5 Cases, bindings and generated views under `test-e2e/` | [.agents/skills/nexent-test-assets/SKILL.md](.agents/skills/nexent-test-assets/SKILL.md) |
 | Python unit tests for every product change: unit behavior, boundaries, errors and regressions | [.agents/skills/nexent-python-tests/SKILL.md](.agents/skills/nexent-python-tests/SKILL.md) |
