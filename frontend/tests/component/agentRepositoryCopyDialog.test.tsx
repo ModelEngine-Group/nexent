@@ -91,6 +91,11 @@ it("displays the server's knowledge and skill copy names when creating an agent 
     </ConfigProvider>
   );
 
+  const drawer = await screen.findByRole("dialog");
+  expect(drawer.closest(".ant-drawer-right")).toBeInTheDocument();
+  expect(drawer).not.toHaveTextContent("%");
+  expect(drawer).toHaveTextContent("Configuration progress · 0/2 ready");
+  expect(drawer).toHaveTextContent("Configuration checklist");
   const createKnowledgeBase = await screen.findByRole("radio", {
     name: /Create a new knowledge base.*FAQ Copy 2/,
   });

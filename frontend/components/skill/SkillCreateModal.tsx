@@ -3,13 +3,13 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Alert, App, Button, Form, Input, Steps } from "antd";
+import { Alert, App, Button, Drawer, Form, Input } from "antd";
 import { FileUp, SquarePen } from "lucide-react";
 import { skillDraftKey } from "@/lib/skillLocalDraft";
 import { useSkillLocalDraft } from "./useSkillLocalDraft";
 import { useSkillDiscard } from "./useSkillDiscard";
 import { useTranslation } from "react-i18next";
-import { Drawer } from "antd";
+import ResourceConfigurationSteps from "@/components/common/ResourceConfigurationSteps";
 import { useAuthorizationContext } from "@/components/providers/AuthorizationProvider";
 import { useQueryClient } from "@tanstack/react-query";
 import ResourceGrantTable from "@/components/common/resource-grant/ResourceGrantTable";
@@ -449,16 +449,13 @@ export default function SkillCreateModal({
         </div>
       }
     >
-      <Steps
-        current={step}
-        size="small"
-        titlePlacement="vertical"
-        className="mb-6"
-        items={[
-          { title: t("skillCreation.parameters") },
-          { title: t("skillCreation.groups") },
-        ]}
-      />
+      <div className="mb-6">
+        <ResourceConfigurationSteps
+          current={step}
+          configurationTitle={t("skillCreation.parameters")}
+          groupsTitle={t("skillCreation.groups")}
+        />
+      </div>
       {saveError && (
         <Alert type="error" showIcon title={saveError} className="mb-4" />
       )}
