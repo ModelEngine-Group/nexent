@@ -13,6 +13,13 @@ import { ModelAddDialog } from "../../app/[locale]/models/components/model/Model
 import { modelService, ModelError } from "@/services/modelService";
 import zh from "@/public/locales/zh/common.json";
 
+vi.mock("@/components/providers/AuthorizationProvider", () => ({
+  useAuthorizationContext: () => ({ user: { tenantId: "home" } }),
+}));
+vi.mock("@/components/model/ModelGrantSettings", () => ({
+  ModelGrantSettings: () => null,
+}));
+
 // Resolve keys against the real zh bundle with {{var}} interpolation so a
 // key/variable mismatch fails here instead of leaking a raw placeholder into
 // the UI; missing keys still fall back to defaultValue.

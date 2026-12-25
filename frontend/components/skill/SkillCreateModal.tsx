@@ -48,10 +48,11 @@ export default function SkillCreateModal({
   const { t } = useTranslation("common");
   const { message, modal } = App.useApp();
   const [form] = Form.useForm<CreationValues>();
-  const { user, getAccessibleGroupIds } = useAuthorizationContext();
+  const { user } = useAuthorizationContext();
   const queryClient = useQueryClient();
   const [grant, setGrant] = useState<GrantDraft | null>(null);
   const [groupsReady, setGroupsReady] = useState(false);
+  const canConfirm = groupsReady && !grant?.pendingGroupSelection;
   const { data: libraries } = useTagLibraries();
   const bucket = libraries?.find(
     (library) => library.bucket_key === "default_resource"
@@ -231,7 +232,7 @@ export default function SkillCreateModal({
     }
   };
   const save = async () => {
-    if (savingRef.current || creationUnconfirmed || !groupsReady) return;
+    if (savingRef.current || creationUnconfirmed || !canConfirm) return;
     savingRef.current = true;
     setSaving(true);
     setSaveError(null);
@@ -343,7 +344,7 @@ export default function SkillCreateModal({
               creationUnconfirmed ||
               parsing ||
               (mode === "import" && !parsed) ||
-              (step === 1 && !groupsReady)
+              (step === 1 && !canConfirm)
             }
             onClick={step === 0 ? next : save}
           >
@@ -563,7 +564,6 @@ export default function SkillCreateModal({
           <ResourceGrantTable
             resourceType="skill"
             tenantId={user?.tenantId ?? null}
-            allowedGroupIds={getAccessibleGroupIds()}
             savedGrant={{ scope: "groups", items: [] }}
             readOnly={false}
             value={grant}

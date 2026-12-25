@@ -429,6 +429,7 @@ export default function SkillBuildModal({
   };
 
   const handleManualSubmit = async () => {
+    if (grant?.pendingGroupSelection) return;
     try {
       if (isEditMode && (isLoadingEditFiles || editFilesError)) {
         message.error(
@@ -1162,7 +1163,11 @@ export default function SkillBuildModal({
                       type="primary"
                       className="min-w-[88px]"
                       loading={isSubmitting}
-                      disabled={isLoadingEditFiles || Boolean(editFilesError)}
+                      disabled={
+                        isLoadingEditFiles ||
+                        Boolean(editFilesError) ||
+                        (showGroupStep && grant?.pendingGroupSelection)
+                      }
                       onClick={async () => {
                         if (!showGroupSteps || showGroupStep) {
                           await handleManualSubmit();

@@ -52,7 +52,6 @@ export default function ResourceGrantTable({
   onChange,
 }: ResourceGrantTableProps) {
   const { t, i18n } = useTranslation("common");
-  const [choosingGroups, setChoosingGroups] = useState(false);
   const [previousGroups, setPreviousGroups] = useState<GrantRow[] | null>(null);
   const config = useQuery({
     queryKey: ["resource-grant-config", resourceType],
@@ -126,9 +125,14 @@ export default function ResourceGrantTable({
     tenantOption &&
     draft.scope === "groups" &&
     !draft.items.length &&
-    !choosingGroups;
+    !draft.pendingGroupSelection;
   const language = i18n.language.startsWith("zh") ? "name_zh" : "name_en";
-  const update = (items: GrantRow[]) => {
+  const update = (items: GrantRow[], makePrivate = false) => {
+    // Keep the choice in the parent draft when a wizard unmounts this step.
+    if (tenantOption && !makePrivate && !items.length) {
+      onChange({ scope: "groups", items, pendingGroupSelection: true });
+      return;
+    }
     const original = new Map(
       saved.items.map((row) => [row.group_id, row.action])
     );
@@ -149,11 +153,10 @@ export default function ResourceGrantTable({
         value={privateMode ? "private" : draft.scope}
         onChange={(event) => {
           const next = event.target.value;
-          setChoosingGroups(next === "groups");
           if (draft.scope === "groups" && !privateMode)
             setPreviousGroups(draft.items);
           if (next === "private") {
-            update([]);
+            update([], true);
           } else if (next === "all") {
             onChange(
               saved.scope === "all"

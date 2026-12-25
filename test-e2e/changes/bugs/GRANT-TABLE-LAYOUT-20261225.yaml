@@ -1,0 +1,26 @@
+schema_version: '1.0'
+change:
+  change_id: GRANT-TABLE-LAYOUT-20261225
+  change_type: bugfix
+  bug_id: GRANT-TABLE-LAYOUT-20261225
+  title: 缩短资源授权表格并避免批量添加模型的操作栏被遮挡
+  description: 共用授权表格默认每页显示五组，沿用知识库列表的条数选择、数字分页和页码跳转。批量添加模型时仅在操作栏上方滚动内容。
+  observed_behavior: 模型列表和十行授权预览合起来超过窗口高度，表格覆盖了弹窗底部按钮，简易分页和其他列表不一致。
+  expected_behavior: 授权表默认每页五组，超过五组可选择每页 5、10、20 组或跳转到指定页，翻页和切换条数保留已选用户组。滚动查看授权和分页时底部操作始终可用。
+  escaped_stage: D4
+  coverage_gap:
+    type: missing_boundary
+    description: 已有测试覆盖十行分页，没有核对五行边界和数字页码，也没有检验批量添加弹窗的操作栏位置。
+  feature_contract_changed: false
+  affected_features: {existing: [GRANT-SDK], added: [], modified: [], retired: []}
+  affected_cases: {existing: [GRANT-UI-D4-001], added: [], modified: [], retired: []}
+  traditional_ut:
+    decision: strengthen
+    test_selectors:
+    - frontend/tests/component/resourceGrant.test.tsx
+    - frontend/tests/component/modelOutletBatch.test.tsx
+    behaviors:
+    - 覆盖只读和可选表格的默认五行分页、条数切换、页码跳转、跨页选择、折叠、搜索和批量授权。
+    - 检查批量添加的授权控件与提交操作，浏览器检查滚动时的操作栏位置。
+    reason: 修改前端共用分页和弹窗布局，授权数据和后端接口不变。
+  notes: 复用 GRANT-UI-D4-001 的授权预览和跨页选择场景，页面高度和按钮可点击性需结合浏览器验证。

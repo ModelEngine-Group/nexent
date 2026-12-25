@@ -43,7 +43,7 @@ vi.mock("@/services/groupService", () => ({
 vi.mock("@/services/resourceGrantService", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/services/resourceGrantService")>()),
   getGrantConfig: async () => ({
-    scopes: [{ code: "groups", name_en: "Selected groups" }],
+    scopes: [{ code: "groups" }, { code: "all" }],
     actions: [
       { code: "view", name_en: "View" },
       { code: "edit", name_en: "Edit" },
@@ -229,7 +229,14 @@ test("retries a failed read before allowing grants to be cleared", async () => {
   fireEvent.click(
     await screen.findByRole("checkbox", { name: "Original group" })
   );
-  expect(screen.getByText("resourceGrant.skillHelp")).toBeInTheDocument();
+  expect(screen.getByText("resourceGrant.selectGroupsHint")).toBeVisible();
+  expect(
+    screen.getByRole("button", { name: "skillManagement.mode.saveChanges" })
+  ).toBeDisabled();
+  expect(api.save).not.toHaveBeenCalled();
+  fireEvent.click(
+    screen.getByRole("radio", { name: "knowledgeBase.create.access.PRIVATE" })
+  );
   fireEvent.click(
     screen.getByRole("button", { name: "skillManagement.mode.saveChanges" })
   );

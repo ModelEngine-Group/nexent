@@ -89,7 +89,8 @@ function readDraft(storageKey: string) {
       const draft: EditorDraft = {
         ...value,
         grant:
-          (grant?.scope === "groups" || (grant?.scope === "all" && grant.items?.length === 0)) &&
+          (grant?.scope === "groups" ||
+            (grant?.scope === "all" && grant.items?.length === 0)) &&
           Array.isArray(grant.items) &&
           grant.items.every(
             (row: GrantRow) =>
@@ -146,8 +147,7 @@ export default function SkillChatEditor({
 }) {
   const { t } = useTranslation("common");
   const { message, modal } = App.useApp();
-  const { user, hasPermission, getAccessibleGroupIds } =
-    useAuthorizationContext();
+  const { user, hasPermission } = useAuthorizationContext();
   const queryClient = useQueryClient();
   const [groupsReady, setGroupsReady] = useState(false);
   const {
@@ -391,6 +391,7 @@ export default function SkillChatEditor({
       busy.current ||
       running ||
       lookup !== "ready" ||
+      current.grant?.pendingGroupSelection ||
       !groupsReady
     )
       return;
@@ -534,7 +535,8 @@ export default function SkillChatEditor({
                 unavailable ||
                 !draft ||
                 lookup !== "ready" ||
-                (tab === "groups" && !groupsReady) ||
+                (tab === "groups" &&
+                  (!groupsReady || draft.grant?.pendingGroupSelection)) ||
                 tagsLoading ||
                 librariesLoading ||
                 Boolean(tagsError || librariesError)
@@ -739,7 +741,6 @@ export default function SkillChatEditor({
                 key={draft.skillId ?? "new"}
                 resourceType="skill"
                 tenantId={user?.tenantId ?? null}
-                allowedGroupIds={getAccessibleGroupIds()}
                 {...(draft.skillId
                   ? { resourceId: String(draft.skillId) }
                   : {

@@ -146,6 +146,13 @@ const MCP_CONFIG: GrantConfig = {
   default_scope: "groups",
   default_action: "view",
 };
+const TENANT_CONFIG = {
+  ...MCP_CONFIG,
+  scopes: [
+    ...MCP_CONFIG.scopes,
+    { code: "all", name_zh: "租户内公开", name_en: "Everyone" },
+  ],
+};
 const GROUPS = [
   { group_id: 1, group_name: "医务科" },
   { group_id: 2, group_name: "内科" },
@@ -273,6 +280,36 @@ const BASE_DRAFT: LocalAddMcpDraft = {
 };
 
 describe("adding an MCP service", () => {
+  it("keeps an unfinished group selection across steps until a group is checked", async () => {
+    mocks.getGrantConfig.mockResolvedValue(TENANT_CONFIG);
+    show(
+      <AddMcpServiceLocalSection active onClose={vi.fn()} onAdded={vi.fn()} />
+    );
+    fillRemoteLinkForm();
+    await goToGrantStep();
+    const confirm = () =>
+      screen.getByRole("button", { name: t("common.confirm") });
+    fireEvent.click(
+      await screen.findByRole("radio", {
+        name: t("resourceGrant.specificGroups"),
+      })
+    );
+    expect(confirm()).toBeDisabled();
+    fireEvent.click(
+      screen.getByRole("button", { name: label(t("common.back")) })
+    );
+    await goToGrantStep();
+    expect(
+      await screen.findByRole("radio", {
+        name: t("resourceGrant.specificGroups"),
+      })
+    ).toBeChecked();
+    expect(confirm()).toBeDisabled();
+    expect(mocks.addMcpToolService).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("checkbox", { name: "内科" }));
+    expect(confirm()).toBeEnabled();
+  });
+
   it("shows the group table directly in step two without loading a saved grant", async () => {
     show(
       <AddMcpServiceLocalSection active onClose={vi.fn()} onAdded={vi.fn()} />
@@ -503,6 +540,32 @@ async function saveService() {
 }
 
 describe("editing an MCP service", () => {
+  it("blocks empty groups after tenant access until Private is explicitly chosen", async () => {
+    mocks.getGrantConfig.mockResolvedValue(TENANT_CONFIG);
+    mocks.getResourceGrants.mockResolvedValue(TENANT_WIDE);
+    show(<McpServiceDetailModal selectedService={SERVICE} onClose={vi.fn()} />);
+    await goToGrantStep();
+    fireEvent.click(
+      await screen.findByRole("radio", {
+        name: t("resourceGrant.specificGroups"),
+      })
+    );
+    const save = screen.getByRole("button", {
+      name: t("mcpTools.detail.save"),
+    });
+    expect(save).toBeDisabled();
+    expect(screen.getByText(t("resourceGrant.selectGroupsHint"))).toBeVisible();
+    fireEvent.click(save);
+    expect(mocks.updateMcpToolService).not.toHaveBeenCalled();
+    fireEvent.click(
+      screen.getByRole("radio", {
+        name: t("knowledgeBase.create.access.PRIVATE"),
+      })
+    );
+    expect(save).toBeEnabled();
+    expect((await saveService()).grant).toEqual({ scope: "groups", items: [] });
+  });
+
   it("saves the service without any grant information when the grants were not touched", async () => {
     mocks.getResourceGrants.mockResolvedValue({
       scope: "groups",

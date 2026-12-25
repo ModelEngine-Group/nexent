@@ -63,7 +63,7 @@ import {
   validateModelOutlet,
   listModelProfiles,
 } from "@/services/modelProfileService";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { suggestModelProfile } from "./profileSuggestion";
 import { outletSamplingValues } from "@/lib/modelSamplingParameters";
 import {
@@ -162,6 +162,7 @@ export const ModelAddDialog = ({
           />
         ) : (
           <BatchAddForm
+            key={tenantId}
             onDone={onClose}
             onSuccess={onSuccess}
             tenantId={tenantId}
@@ -884,6 +885,10 @@ function BatchAddForm({
 }) {
   const { t } = useTranslation();
   const { message } = App.useApp();
+  const { user } = useAuthorizationContext();
+  const queryClient = useQueryClient();
+  const grantTenantId = tenantId ?? user?.tenantId;
+  const [grant, setGrant] = useState<GrantDraft>();
   const presets = useProviderPresets(true);
   const typeOptions = useTypeOptions();
   const models = useQuery({
@@ -1287,6 +1292,7 @@ function BatchAddForm({
     // the user exactly which rows collided instead of a generic failure.
     const duplicateNames: string[] = [];
     const createdDisplayNames: string[] = [];
+    const batchGrant = grant ? toGrantPayload(grant) : undefined;
     for (const row of rows) {
       // User-modified overrides win; otherwise use catalog suggestions.
       const override = rowOverrides[row.id] ?? rowSuggestions[row.id];
@@ -1300,6 +1306,7 @@ function BatchAddForm({
           const checked = checkStatuses.current[row.id];
           await createModelOutlet({
             ...draft,
+            grant: batchGrant,
             connect_status:
               checked?.draft === JSON.stringify(draft)
                 ? checked.status
@@ -1318,6 +1325,7 @@ function BatchAddForm({
         const params: Record<string, any> = {
           name: row.model_name,
           type: row.model_type,
+          grant: batchGrant,
           url: baseUrl.trim(),
           apiKey: apiKey.trim(),
           displayName,
@@ -1360,6 +1368,11 @@ function BatchAddForm({
       }
     }
     if (created > 0) {
+      if (batchGrant?.items.length) {
+        void queryClient.invalidateQueries({
+          queryKey: ["grants-by-group", grantTenantId],
+        });
+      }
       // Single finalize for the whole batch: empty slots get the best model
       // among the freshly created ones; occupied slots are never touched.
       // Only the user-facing flow (no tenantId override) — the manage-tenant
@@ -1470,12 +1483,10 @@ function BatchAddForm({
     }
   }
 
-  return (
-    <div className="flex min-h-0 flex-1 flex-col">
-      <fieldset
-        disabled={submitting}
-        className="min-h-0 min-w-0 flex-1 overflow-y-auto px-6 py-5"
-      >
+  // Keep scrolling on a regular flex child so the fieldset cannot overlap the footer.
+  const body = (
+    <div className="min-h-0 flex-1 overflow-y-auto px-6 py-5">
+      <fieldset disabled={submitting} className="min-w-0">
         <div className="grid grid-cols-1 gap-x-5 gap-y-5 md:grid-cols-[minmax(0,0.7fr)_minmax(0,1.8fr)_minmax(0,1fr)]">
           <div className="min-w-0 space-y-2">
             <Label>
@@ -1752,6 +1763,17 @@ function BatchAddForm({
           </div>
         )}
 
+        {fetched.length > 0 && (
+          <div className="mt-5 border-t pt-4">
+            <ModelGrantSettings
+              tenantId={grantTenantId}
+              value={grant}
+              onChange={setGrant}
+              disabled={submitting}
+            />
+          </div>
+        )}
+
         {fetched.length === 0 && !fetching && (
           <div className="mt-5 flex flex-col items-center gap-2 rounded-xl border border-dashed py-10 text-center">
             <PackageOpen className="size-7 text-muted-foreground/40" />
@@ -1763,9 +1785,14 @@ function BatchAddForm({
           </div>
         )}
       </fieldset>
+    </div>
+  );
 
-      <div className="flex items-center justify-between border-t px-6 py-4">
-        <div className="flex items-center gap-3">
+  return (
+    <div className="flex min-h-0 flex-1 flex-col">
+      {body}
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-t px-6 py-4">
+        <div className="flex flex-wrap items-center gap-3">
           <Button
             variant="outline"
             className="shrink-0"

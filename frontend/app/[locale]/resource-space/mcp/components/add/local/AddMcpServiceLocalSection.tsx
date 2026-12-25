@@ -219,6 +219,7 @@ export default function AddMcpServiceLocalSection({
   };
 
   const handleSubmit = async () => {
+    if (draft.grant?.pendingGroupSelection) return;
     if (!(await validateConfiguration())) return;
     const isContainerDeployment =
       deploymentType === McpDeploymentType.CONTAINER ||
@@ -526,7 +527,9 @@ export default function AddMcpServiceLocalSection({
             }
             loading={submitting}
             disabled={
-              testingConnection || (isLocalImage && !draft.uploadImageFile)
+              testingConnection ||
+              (isLocalImage && !draft.uploadImageFile) ||
+              (showGroupStep && draft.grant?.pendingGroupSelection)
             }
           >
             {t(

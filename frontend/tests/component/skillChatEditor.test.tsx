@@ -50,7 +50,7 @@ vi.mock("@/services/groupService", () => ({
 vi.mock("@/services/resourceGrantService", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/services/resourceGrantService")>()),
   getGrantConfig: async () => ({
-    scopes: [{ code: "groups", name_en: "Selected groups" }],
+    scopes: [{ code: "groups" }, { code: "all" }],
     actions: [
       { code: "view", name_en: "View" },
       { code: "edit", name_en: "Edit" },
@@ -187,6 +187,11 @@ async function advance() {
     fireEvent.click(next);
   });
   await screen.findByRole("button", { name: "common.confirm" });
+}
+async function chooseGroups() {
+  fireEvent.click(
+    await screen.findByRole("radio", { name: "resourceGrant.specificGroups" })
+  );
 }
 async function confirm() {
   const next = screen.queryByRole("button", { name: "skillCreation.next" });
@@ -339,19 +344,22 @@ test("does not save incomplete generation, missing required fields or a forbidde
     screen.getByRole("button", { name: "skillCreation.next" })
   ).toBeDisabled();
 });
-test("starts unchecked, limits visible groups and saves independent grants", async () => {
+test("starts unchecked and saves independent grants across tenant groups", async () => {
   show();
   await advance();
+  expect(await screen.findByText("resourceGrant.skillHelp")).toBeVisible();
+  await chooseGroups();
   const check = await screen.findByRole("checkbox", { name: "Allowed group" });
   expect(check).not.toBeChecked();
-  expect(screen.getByText("resourceGrant.skillHelp")).toBeVisible();
-  expect(screen.queryByText("Other group")).not.toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "common.confirm" })).toBeDisabled();
+  const other = screen.getByRole("checkbox", { name: "Other group" });
+  expect(other).not.toBeChecked();
   expect(screen.queryByText("skillCreation.groupPermission")).toBeNull();
   fireEvent.click(check);
   expect(screen.getByText("View")).toBeVisible();
   fireEvent.mouseDown(screen.getByRole("combobox"));
   fireEvent.click(await screen.findByText("Edit"));
-  fireEvent.click(screen.getByRole("checkbox", { name: "Second group" }));
+  fireEvent.click(other);
   fireEvent.click(
     screen.getByRole("button", { name: "skillCreation.previous" })
   );
@@ -360,7 +368,7 @@ test("starts unchecked, limits visible groups and saves independent grants", asy
     scope: "groups",
     items: [
       { group_id: 7, action: "edit" },
-      { group_id: 9, action: "view" },
+      { group_id: 8, action: "view" },
     ],
   });
 });
@@ -368,6 +376,7 @@ test("starts unchecked, limits visible groups and saves independent grants", asy
 test("recovers only explicit choices when reopening the same draft", async () => {
   const first = show();
   await advance();
+  await chooseGroups();
   fireEvent.click(
     await screen.findByRole("checkbox", { name: "Allowed group" })
   );
@@ -397,6 +406,11 @@ test("uses the saved action when editing and sends an empty grant on explicit re
   expect(check).toBeChecked();
   expect(screen.getByText("Edit")).toBeVisible();
   fireEvent.click(check);
+  expect(screen.getByRole("button", { name: "common.confirm" })).toBeDisabled();
+  expect(api.update).not.toHaveBeenCalled();
+  fireEvent.click(
+    screen.getByRole("radio", { name: "knowledgeBase.create.access.PRIVATE" })
+  );
   await confirm();
   expect(api.update).toHaveBeenCalledWith(
     99,
@@ -471,6 +485,7 @@ test("validates configuration before groups and saves only after final confirmat
   await advance();
   expect(api.create).not.toHaveBeenCalled();
   expect(api.update).not.toHaveBeenCalled();
+  await chooseGroups();
   expect(
     await screen.findByRole("checkbox", { name: "Allowed group" })
   ).not.toBeChecked();
@@ -483,6 +498,14 @@ test("validates configuration before groups and saves only after final confirmat
   fireEvent.change(screen.getByLabelText("skillManagement.form.description"), {
     target: { value: "Changed before saving" },
   });
+  await advance();
+  expect(
+    await screen.findByRole("radio", { name: "resourceGrant.specificGroups" })
+  ).toBeChecked();
+  expect(screen.getByRole("button", { name: "common.confirm" })).toBeDisabled();
+  fireEvent.click(
+    screen.getByRole("radio", { name: "knowledgeBase.create.access.PRIVATE" })
+  );
   await confirm();
   await waitFor(() => expect(api.create).toHaveBeenCalledOnce());
   expect(api.create).toHaveBeenCalledWith(

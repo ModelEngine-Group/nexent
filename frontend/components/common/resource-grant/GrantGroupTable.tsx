@@ -8,6 +8,8 @@ import {
   ConfigProvider,
   Dropdown,
   Input,
+  InputNumber,
+  Pagination,
   Select,
   Table,
   theme,
@@ -26,6 +28,7 @@ import type {
 import { groupAndDescendants, groupHierarchy } from "./groupHierarchy";
 import { IncludeDescendantsButton } from "./IncludeDescendantsButton";
 
+const PAGE_SIZES = [5, 10, 20];
 const GRANT_TABLE_THEME = {
   components: { Table: { cellPaddingBlockSM: 6, cellPaddingInlineSM: 10 } },
 };
@@ -99,8 +102,12 @@ export default function GrantGroupTable({
   const fixedAction = draft.action ?? default_action;
   const summary = readOnly && !dialog;
   const [search, setSearch] = useState("");
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(PAGE_SIZES[0]);
+  const [jumpPage, setJumpPage] = useState<number | null>(null);
   const [collapsed, setCollapsed] = useState<Set<number>>(() => new Set());
   function toggleGroup(id: number) {
+    setJumpPage(null);
     setCollapsed((current) => {
       const next = new Set(current);
       if (!next.delete(id)) next.add(id);
@@ -163,6 +170,27 @@ export default function GrantGroupTable({
     }
   }
 
+  const pageCount = Math.max(1, Math.ceil(rows.length / pageSize));
+  const currentPage = Math.min(page, pageCount);
+  const start = (currentPage - 1) * pageSize;
+  const pageRows = rows.slice(start, start + pageSize);
+  function changePage(next: number) {
+    setPage(next);
+    setJumpPage(null);
+  }
+  function jumpToPage() {
+    if (jumpPage !== null) {
+      changePage(Math.max(1, Math.min(pageCount, Math.trunc(jumpPage))));
+    }
+  }
+  // Ant Design stores the Shift selection anchor as a page-relative row index.
+  // Reset it when the visible rows change, keeping selections in the draft.
+  const tableKey = JSON.stringify([
+    currentPage,
+    term,
+    pageRows.map((group) => group.group_id),
+  ]);
+
   function select(ids: number[]) {
     const items: GrantRow[] = [];
     for (const id of new Set(ids)) {
@@ -205,7 +233,10 @@ export default function GrantGroupTable({
       aria-label={t("resourceGrant.search")}
       className="max-w-56"
       value={search}
-      onChange={(event) => setSearch(event.target.value)}
+      onChange={(event) => {
+        setSearch(event.target.value);
+        changePage(1);
+      }}
     />
   );
   const selectedCount = (
@@ -269,8 +300,9 @@ export default function GrantGroupTable({
   const help = helpKey();
   const table = (
     <Table<Group>
+      key={tableKey}
       rowKey="group_id"
-      dataSource={rows}
+      dataSource={pageRows}
       locale={{ emptyText: t("resourceGrant.noGroups") }}
       tableLayout="fixed"
       size="small"
@@ -297,12 +329,7 @@ export default function GrantGroupTable({
           : undefined,
       }}
       scroll={summary || compact ? undefined : { x: 580 }}
-      pagination={{
-        pageSize: 10,
-        simple: { readOnly: true },
-        hideOnSinglePage: true,
-        showSizeChanger: false,
-      }}
+      pagination={false}
       rowSelection={
         summary
           ? undefined
@@ -446,6 +473,62 @@ export default function GrantGroupTable({
         </div>
       )}
       <ConfigProvider theme={GRANT_TABLE_THEME}>{table}</ConfigProvider>
+      {rows.length > PAGE_SIZES[0] && (
+        <div className="flex flex-wrap items-center justify-between gap-3 text-xs">
+          <span>{t("common.pagination.total", { total: rows.length })}</span>
+          <div className="ml-auto flex max-w-full flex-wrap items-center justify-end gap-2">
+            <Select
+              aria-label={t("agentConfig.list.pageSize")}
+              value={pageSize}
+              placement="topLeft"
+              getPopupContainer={(trigger: HTMLElement) =>
+                trigger.closest<HTMLElement>('[role="dialog"]') ?? document.body
+              }
+              options={PAGE_SIZES.map((size) => ({
+                value: size,
+                label: t("agentConfig.list.perPage", { count: size }),
+              }))}
+              onChange={(size) => {
+                setPageSize(size);
+                changePage(1);
+              }}
+              className="!h-8 !w-[116px]"
+            />
+            <Pagination
+              current={currentPage}
+              pageSize={pageSize}
+              total={rows.length}
+              showSizeChanger={false}
+              showLessItems={compact}
+              onChange={changePage}
+            />
+            <div className="flex shrink-0 items-center gap-2">
+              <InputNumber
+                aria-label={t("agentConfig.list.jumpPage")}
+                min={1}
+                max={pageCount}
+                controls={false}
+                value={jumpPage}
+                onChange={setJumpPage}
+                onPressEnter={(event) => {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  jumpToPage();
+                }}
+                className="!h-8 !w-12"
+              />
+              <Button
+                disabled={jumpPage === null}
+                className="!px-2"
+                autoInsertSpace={false}
+                onClick={jumpToPage}
+              >
+                {t("agentConfig.list.jump")}
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
       {(help || hint) && (
         <div className="flex items-start gap-1.5 text-body-1 text-[var(--color-text-secondary)]">
           <Info size={14} className="mt-0.5 shrink-0" aria-hidden />
