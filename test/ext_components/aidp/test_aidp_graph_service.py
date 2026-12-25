@@ -220,6 +220,56 @@ class TestAliasMappingQuery:
             graph.query_graph_alias_mappings_impl(*ARGS, "UPS", page=102, page_size=1000)
         transport[0].assert_not_called()
 
+    @pytest.mark.parametrize("item", ["not-a-record", None, 1])
+    def test_non_object_mapping_record_is_rejected(self, transport, item):
+        transport[0].return_value = response({"mappings": [item], "total": 1})
+        with pytest.raises(AppException):
+            graph.query_graph_alias_mappings_impl(*ARGS, "UPS")
+
+    @pytest.mark.parametrize(("score", "expected"), [
+        (True, None), ("0.8", None), (None, None), (0, 0), (1, 1),
+    ])
+    def test_mapping_score_keeps_only_numeric_values(self, transport, score, expected):
+        transport[0].return_value = response({
+            "mappings": [{"entity": "UPS", "standard": "Power", "score": score}],
+            "total": 1,
+        })
+        result = graph.query_graph_alias_mappings_impl(*ARGS, "UPS")
+        assert result["mappings"][0]["score"] == expected
+
+    @pytest.mark.parametrize("total", [True, -1, "2", 1.5])
+    def test_invalid_total_is_reported_as_unknown(self, transport, total):
+        transport[0].return_value = response({"mappings": [], "total": total})
+        result = graph.query_graph_alias_mappings_impl(*ARGS, "UPS")
+        assert result["total_edge_count"] is None and result["has_more"] is False
+
+    def test_entity_and_term_failures_prefer_entity_error(self, transport, monkeypatch):
+        request, _ = transport
+        monkeypatch.setattr(aidp_client.time, "sleep", lambda _: None)
+        request.side_effect = [response({}, 500)] * 6
+        with pytest.raises(AppException):
+            graph.query_graph_alias_mappings_impl(*ARGS, "UPS")
+        assert request.call_count == 6
+
+    def test_entity_failure_with_empty_term_returns_empty(self, transport, monkeypatch):
+        request, _ = transport
+        monkeypatch.setattr(aidp_client.time, "sleep", lambda _: None)
+        request.side_effect = [response({}, 500)] * 3 + [
+            response({"mappings": [], "total": 0}),
+        ]
+        result = graph.query_graph_alias_mappings_impl(*ARGS, "UPS")
+        assert result["mappings"] == [] and result["total_edge_count"] == 0
+
+    def test_term_failure_surfaces_term_error_when_entity_succeeded(self, transport, monkeypatch):
+        request, _ = transport
+        monkeypatch.setattr(aidp_client.time, "sleep", lambda _: None)
+        request.side_effect = [response({"mappings": [], "total": 0})] + [
+            response({}, 500),
+        ] * 3
+        with pytest.raises(AppException):
+            graph.query_graph_alias_mappings_impl(*ARGS, "UPS")
+        assert request.call_count == 4
+
     @pytest.mark.parametrize("data", [
         {},
         {"mappings": None},

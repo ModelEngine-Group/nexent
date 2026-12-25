@@ -204,17 +204,11 @@ def query_graph_alias_mappings_impl(
         entity_error = exc
     if not rows and (total is None or total == 0):
         try:
-            term_rows, term_total = query("term")
+            rows, total = query("term")
         except AppException:
             if entity_error:
                 raise entity_error
             raise
-        if term_rows or (term_total is not None and term_total > 0):
-            rows, total = term_rows, term_total
-        elif entity_error:
-            raise entity_error
-        else:
-            rows, total = term_rows, term_total
     has_more = offset + page_size < total if total is not None else len(rows) >= page_size
     return {
         "terminology": [], "ordinary": [], "mappings": rows,
