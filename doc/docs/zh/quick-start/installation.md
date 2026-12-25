@@ -57,7 +57,7 @@ bash deploy.sh docker
 
 如果没有 `nexent-management`、旧版 `nexent-config` 和项目命名卷，脚本会按安装流程部署，**可以直接复用非空的 `ROOT_DIR`**，默认路径为 `~/nexent-data`。如果上次安装在基础设施启动后中断，修复问题后可直接重跑上述命令，无需先移除其他容器。重新部署时请沿用原 `deploy/env/.env` 中的凭据。安装流程会按需执行数据库迁移，不会自动备份。
 
-已有正常应用时，脚本自动进入升级流程，默认复用已保存的选项。常规升级在初始化和替换前将备份写入执行命令的机器上的 `~/nexent-backups/`，可用 `--backup-dir /mnt/backup/nexent` 更改位置。管理容器未就绪、归属冲突或 Docker 查询失败时，脚本会中止。
+如果 `nexent` 项目中只有一个管理容器且状态为 `running`，脚本会自动进入升级流程，默认复用已保存的选项。旧容器的健康状态不影响升级识别。已有管理容器未运行、归属冲突或 Docker 查询失败时，脚本会中止。常规升级在初始化和替换前将备份写入执行命令的机器上的 `~/nexent-backups/`，可用 `--backup-dir /mnt/backup/nexent` 更改位置。
 
 **如果升级前的 Management（旧版 Config）镜像标签为 `latest`，脚本按本地开发版本自升级处理，跳过自动备份，本次升级无法一键回退。** 升级前请先暂停业务写入并按[升级指南](./upgrade-guide.md)核对备份方式。
 

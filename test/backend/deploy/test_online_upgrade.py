@@ -51,7 +51,13 @@ def project(tmp_path):
 case "$*" in
   "ps -a --format "*) [ "${PS_ERROR:-}" != yes ] || exit 2; echo "${CONTAINERS-nexent-config nexent}" ;;
   "volume ls "*) echo "${VOLUMES:-}" ;;
-  *State.Status*) echo "${CONFIG_STATE-running:healthy}" ;;
+  *State.Status*)
+    [ "${INSPECT_ERROR:-}" != yes ] || exit 2
+    state="${CONFIG_STATE-running:healthy}"
+    case "$*" in
+      *State.Health*) echo "$state" ;;
+      *) echo "${state%%:*}" ;;
+    esac ;;
   *Running*) echo true ;;
   *Config.Image*) [ "${IMAGE_ERROR:-}" != yes ] || exit 2; echo "${MANAGER_IMAGE-old-image}" ;;
   create*|rm*) echo "unexpected container operation" >> "$TRACE"; exit 1 ;;
@@ -409,9 +415,10 @@ def test_fresh_install_skips_backup_even_with_saved_settings(project, tmp_path, 
 
 
 @pytest.mark.parametrize("manager", ["nexent-config", "nexent-management"])
-def test_active_config_runs_upgrade_with_default_destination(project, tmp_path, manager):
+@pytest.mark.parametrize("health", ["healthy", "starting", "unhealthy", ""])
+def test_active_config_runs_upgrade_with_default_destination(project, tmp_path, manager, health):
     _, env, trace = project
-    env["CONTAINERS"] = f"{manager} nexent"
+    env.update(CONTAINERS=f"{manager} nexent", CONFIG_STATE=f"running:{health}")
     result = invoke(project)
     assert result.returncode == 0, result.stderr
     assert trace.read_text().splitlines() == ["deploy", "backup", "application"]
@@ -433,8 +440,9 @@ def test_missing_home_requires_explicit_destination(project):
     {"CONTAINERS": "nexent-config nexent\nnexent-management nexent"},
     {"CONTAINERS": "", "VOLUMES": "nexent_pgdata nexent"},
     {"CONTAINERS": "nexent-postgresql nexent", "VOLUMES": "nexent_pgdata"},
-    {"CONFIG_STATE": "exited:"}, {"CONFIG_STATE": "running:unhealthy"},
-    {"CONFIG_STATE": "running:starting"}, {"PS_ERROR": "yes"},
+    {"CONFIG_STATE": "exited:"}, {"CONFIG_STATE": "paused:healthy"},
+    {"CONFIG_STATE": "restarting:starting"}, {"CONFIG_STATE": ""},
+    {"PS_ERROR": "yes"}, {"INSPECT_ERROR": "yes"},
 ])
 def test_uncertain_docker_state_blocks_before_loading_images(project, tmp_path, state):
     root, env, trace = project

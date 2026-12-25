@@ -57,7 +57,7 @@ bash deploy.sh docker
 
 If neither `nexent-management` nor the legacy `nexent-config` container exists and the project has no named volumes, the installer can **reuse a nonempty `ROOT_DIR`**. The default is `~/nexent-data`. If installation stopped after starting the infrastructure, fix the problem and rerun the command above. You can leave the other containers in place. Keep the original credentials in `deploy/env/.env` when redeploying. Installation runs pending database migrations without creating an automatic backup.
 
-For a healthy existing application, the wrapper starts an upgrade and reuses saved settings by default. Normal upgrades save a backup under `~/nexent-backups/` on the machine running the command before bootstrap and replacement. Use `--backup-dir /mnt/backup/nexent` to change the destination. The command stops if the management container is not ready, its ownership conflicts, or a Docker query fails.
+If the `nexent` project has exactly one management container in the `running` state, the wrapper starts an upgrade and reuses saved settings by default. The existing container's health status does not affect upgrade detection. The command stops if an existing management container is stopped, ownership conflicts, or a Docker query fails. Normal upgrades save a backup under `~/nexent-backups/` on the machine running the command before bootstrap and replacement. Use `--backup-dir /mnt/backup/nexent` to change the destination.
 
 **If the current Management image (Config on older releases) is tagged `latest`, the wrapper treats this as a local development upgrade. It skips automatic backup and creates no recovery point for one-command rollback.** Pause writes and review the backup options in the [upgrade guide](./upgrade-guide.md).
 

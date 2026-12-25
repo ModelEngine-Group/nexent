@@ -64,7 +64,9 @@ case "$*" in
   "inspect --format {{.Config.Image}} nexent-config")
     [ -f "$TEST_DATA/.nexent-upgrade.lock.d/owner.json" ] || exit 1
     echo "registry.test:5000/nexent/management:$CURRENT_TAG" ;;
-  "inspect --format "*State.Status*) echo "running:healthy" ;;
+  # The existing Config is waiting for the upgrade's migrations.
+  "inspect --format "*State.Status*State.Health*) echo "running:unhealthy" ;;
+  "inspect --format "*State.Status*) echo running ;;
   "inspect --format "*Mounts*) echo "$ROOT_DIR/postgresql/data" ;;
   "exec nexent-postgresql du "*) echo "16 /var/lib/postgresql/data" ;;
   "exec nexent-postgresql "*pg_basebackup*) tar -cf - -C "$ROOT_DIR/postgresql/data" . ;;
@@ -176,4 +178,7 @@ esac
         start = trace.index("up -d nexent-management")
         for name in ("old-worker", "nexent-config"):
             assert trace.index("system.release") < trace.index(f"stop -t 30 {name}") < trace.index(f"rm {name}") < start
-        assert start < trace.index("verify docker")
+        ready = next(
+            line for line in trace.splitlines() if "State.Health" in line and line.endswith(" nexent-management")
+        )
+        assert start < trace.index(ready) < trace.index("verify docker")

@@ -33,7 +33,7 @@ The standalone script writes to `~/nexent-backups/docker-<timestamp>/` by defaul
 
 ## 2. Perform the Upgrade
 
-The wrapper checks the `nexent-management` or legacy `nexent-config` container in the `nexent` Compose project. It upgrades a running container if its health check passes or no health check is configured, even at the same version. The command stops if the management container is not ready, its ownership conflicts, or a Docker query fails.
+The wrapper checks the `nexent-management` or legacy `nexent-config` container in the `nexent` Compose project. A container in the `running` state qualifies for an upgrade even at the same version or when its health status is `starting` or `unhealthy`. This lets the upgrade run migrations that the existing service is waiting for. The command stops if an existing management container is not running, both names are present, ownership conflicts, or a Docker query fails. The wrapper still checks service readiness after activation.
 
 If neither management container exists and the project has no named volumes, rerunning `bash deploy.sh docker` starts installation and reuses the existing `ROOT_DIR`, even when other containers are still running. Keep the original settings and credentials. With `--reuse-from`, relative paths to existing data resolve from the original Compose directory. **Installation skips automatic backup and may still modify the database during initialization.** If the data directory contains an upgrade or rollback lock, check the operation before proceeding.
 
