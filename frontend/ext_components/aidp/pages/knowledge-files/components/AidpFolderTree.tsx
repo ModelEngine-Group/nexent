@@ -33,7 +33,7 @@ import {
   parentFolderPath,
 } from "@/ext_components/aidp/pages/knowledge-files/utils/aidpFolderUtils";
 import {
-  collectDroppedFiles,
+  collectDroppedFilesProgressively,
   type AidpDroppedFile,
 } from "@/ext_components/aidp/pages/knowledge-files/utils/aidpDropFiles";
 import {
@@ -61,7 +61,9 @@ interface AidpFolderTreeProps {
   /** Bump to reload every already-expanded level after a folder/file write. */
   reloadToken?: number;
   disabled?: boolean;
+  onDropStart?: (path: string) => void;
   onDropFiles?: (path: string, files: AidpDroppedFile[]) => void;
+  onDropFinish?: (path: string) => void;
   /** Move selected knowledge files onto a folder node. */
   onMoveFiles?: (path: string, fileUuids: string[]) => void;
   onCreateFolder?: (parentPath: string) => void;
@@ -79,7 +81,9 @@ const AidpFolderTree: React.FC<AidpFolderTreeProps> = ({
   onSelect,
   reloadToken = 0,
   disabled = false,
+  onDropStart,
   onDropFiles,
+  onDropFinish,
   onMoveFiles,
   onCreateFolder,
   onRenameFolder,
@@ -249,10 +253,24 @@ const AidpFolderTree: React.FC<AidpFolderTreeProps> = ({
         return;
       }
       if (!onDropFiles) return;
-      const files = await collectDroppedFiles(event.dataTransfer);
-      if (files.length > 0) onDropFiles(path, files);
+      try {
+        await collectDroppedFilesProgressively(event.dataTransfer, {
+          onStart: () => onDropStart?.(path),
+          onInitialFiles: (files) => {
+            if (files.length) onDropFiles(path, files);
+          },
+          onFiles: (files) => {
+            if (files.length) onDropFiles(path, files);
+          },
+          onReadingChange: (reading) => {
+            if (!reading) onDropFinish?.(path);
+          },
+        });
+      } catch {
+        onDropFinish?.(path);
+      }
     },
-    [onDropFiles, onMoveFiles]
+    [onDropFiles, onDropFinish, onDropStart, onMoveFiles]
   );
 
   const handleDragOver = useCallback(

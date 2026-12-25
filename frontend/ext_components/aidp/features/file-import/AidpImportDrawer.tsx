@@ -3,7 +3,7 @@
 import React, { useEffect, useEffectEvent, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
-import { App, Button, Drawer, Input, Tooltip } from "antd";
+import { App, Button, Drawer, Input, Spin, Tooltip } from "antd";
 import { DeleteOutlined, FolderOpenOutlined } from "@ant-design/icons";
 
 import { aidpTextTooltipProps } from "@/ext_components/aidp/shared/components/AidpOverflowText";
@@ -37,6 +37,8 @@ interface AidpImportDrawerProps {
   defaultFolderPath?: string;
   /** Files dropped on a tree node, staged before the user confirms. */
   initialFiles?: AidpDroppedFile[];
+  /** Dropped folders are still being read into `initialFiles`. */
+  readingDropped?: boolean;
   onClose: () => void;
   /** Called after all queued files reach a terminal state. */
   onUploadComplete?: () => void;
@@ -73,6 +75,7 @@ const AidpImportDrawer: React.FC<AidpImportDrawerProps> = ({
   knowledgeBase,
   defaultFolderPath = "/",
   initialFiles,
+  readingDropped = false,
   onClose,
   onUploadComplete,
 }) => {
@@ -87,7 +90,13 @@ const AidpImportDrawer: React.FC<AidpImportDrawerProps> = ({
   const [targetFolder, setTargetFolder] = useState("/");
   const [pickerOpen, setPickerOpen] = useState(false);
   const [dragOver, setDragOver] = useState(false);
+  const [dropReading, setDropReading] = useState(false);
   const rowsRef = useRef<AidpDroppedFile[]>([]);
+  const previousInitialFilesRef = useRef<AidpDroppedFile[]>([]);
+  const previousSessionRef = useRef<{ open: boolean; target: string }>({
+    open: false,
+    target: "/",
+  });
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const replaceRows = (next: AidpDroppedFile[]) => {
@@ -115,9 +124,33 @@ const AidpImportDrawer: React.FC<AidpImportDrawerProps> = ({
   };
 
   const resetSelection = useEffectEvent(() => {
-    if (open) setTargetFolder(normalizeFolderPath(defaultFolderPath));
-    if (open && initialFiles?.length) addFiles(initialFiles, []);
-    else replaceRows([]);
+    const previousSession = previousSessionRef.current;
+    const sessionChanged =
+      previousSession.open !== open ||
+      previousSession.target !== defaultFolderPath;
+    previousSessionRef.current = { open, target: defaultFolderPath };
+
+    if (!open) {
+      previousInitialFilesRef.current = [];
+      replaceRows([]);
+      return;
+    }
+    if (sessionChanged) {
+      setTargetFolder(normalizeFolderPath(defaultFolderPath));
+      previousInitialFilesRef.current = [];
+      replaceRows([]);
+    }
+    const incoming = initialFiles ?? [];
+    if (!incoming.length) return;
+    // Dropped folders arrive incrementally: append only files not staged yet
+    // so rows removed by the user stay removed while the read continues.
+    const known = new Set(previousInitialFilesRef.current);
+    const fresh = incoming.filter((item) => !known.has(item));
+    previousInitialFilesRef.current = [
+      ...previousInitialFilesRef.current,
+      ...fresh,
+    ];
+    if (fresh.length) addFiles(fresh);
   });
 
   useEffect(() => {
@@ -125,7 +158,9 @@ const AidpImportDrawer: React.FC<AidpImportDrawerProps> = ({
     resetSelection();
   }, [open, defaultFolderPath, initialFiles]);
 
-  const handleDrop = useAidpFileDrop(addFiles);
+  const handleDrop = useAidpFileDrop(addFiles, {
+    onReadingChange: setDropReading,
+  });
 
   const handleFileInput = (event: React.ChangeEvent<HTMLInputElement>) => {
     addFiles(filesFromPicker(event.target.files ?? []));
@@ -275,10 +310,18 @@ const AidpImportDrawer: React.FC<AidpImportDrawerProps> = ({
                 {t("aidpKnowledge.uploadHintFormats")}
               </div>
               <div className={styles.fileList} aria-live="polite">
-                {rows.length === 0 ? (
-                  <div className={styles.emptyState}>
-                    {t("aidpKnowledge.importEmpty")}
+                {(readingDropped || dropReading) && (
+                  <div className={styles.readingHint} role="status">
+                    <Spin size="small" />
+                    <span>{t("aidpKnowledge.importReadingDropped")}</span>
                   </div>
+                )}
+                {rows.length === 0 ? (
+                  readingDropped || dropReading ? null : (
+                    <div className={styles.emptyState}>
+                      {t("aidpKnowledge.importEmpty")}
+                    </div>
+                  )
                 ) : (
                   rows.map((row) => (
                     <SelectionRow

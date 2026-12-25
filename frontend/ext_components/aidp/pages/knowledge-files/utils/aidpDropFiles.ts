@@ -95,10 +95,35 @@ const walkEntry = async (
   return [];
 };
 
+export interface DroppedFilesProgress {
+  /** Called when the drop contains at least one file or readable folder. */
+  onStart?: () => void;
+  /** Files that are already available without waiting for directory traversal. */
+  onInitialFiles?: (files: AidpDroppedFile[]) => void;
+  /** Files discovered later while reading dropped folders. */
+  onFiles?: (files: AidpDroppedFile[]) => void;
+  /** Whether a directory traversal is still in progress. */
+  onReadingChange?: (reading: boolean) => void;
+  onFoldersSkipped?: (count: number) => void;
+}
+
 /** Collect dropped files, preserving subdirectories when the browser allows it. */
 export const collectDroppedFiles = async (
   dataTransfer: DataTransfer,
   onFoldersSkipped?: (count: number) => void
+): Promise<AidpDroppedFile[]> =>
+  collectDroppedFilesProgressively(dataTransfer, { onFoldersSkipped });
+
+/**
+ * Collect dropped files while reporting immediately available files first.
+ *
+ * Top-level files can be handed over synchronously so the UI shows them as
+ * soon as they are dropped; folders are traversed afterwards and delivered
+ * through `onFiles` while `onReadingChange(true)` marks the wait.
+ */
+export const collectDroppedFilesProgressively = async (
+  dataTransfer: DataTransfer,
+  progress: DroppedFilesProgress = {}
 ): Promise<AidpDroppedFile[]> => {
   const items = Array.from(dataTransfer.items ?? []);
   const entries = items
@@ -108,26 +133,65 @@ export const collectDroppedFiles = async (
           webkitGetAsEntry?: () => LegacyFileSystemEntry | null;
         }
       ).webkitGetAsEntry;
-      return typeof getAsEntry === "function" ? getAsEntry.call(item) : null;
+      const entry =
+        typeof getAsEntry === "function" ? getAsEntry.call(item) : null;
+      return entry ? { item, entry } : null;
     })
-    .filter((entry): entry is LegacyFileSystemEntry => Boolean(entry));
+    .filter(
+      (
+        pair
+      ): pair is { item: DataTransferItem; entry: LegacyFileSystemEntry } =>
+        Boolean(pair)
+    );
 
   if (entries.length > 0) {
     // Skip top-level folders before opening a directory reader, including empty folders.
-    const accepted = onFoldersSkipped
-      ? entries.filter((entry) => !entry.isDirectory)
+    const accepted = progress.onFoldersSkipped
+      ? entries.filter(({ entry }) => !entry.isDirectory)
       : entries;
     if (accepted.length < entries.length)
-      onFoldersSkipped?.(entries.length - accepted.length);
-    return (
-      await mapWithConcurrency(accepted, (entry) => walkEntry(entry, ""))
-    ).flat();
+      progress.onFoldersSkipped?.(entries.length - accepted.length);
+
+    const immediate: AidpDroppedFile[] = [];
+    const pending: LegacyFileSystemEntry[] = [];
+    for (const { item, entry } of accepted) {
+      const syncFile =
+        entry.isFile && typeof item.getAsFile === "function"
+          ? item.getAsFile()
+          : null;
+      if (syncFile) {
+        immediate.push({ file: syncFile, relativePath: entry.name });
+      } else {
+        pending.push(entry);
+      }
+    }
+    if (immediate.length || pending.length) progress.onStart?.();
+    if (immediate.length) progress.onInitialFiles?.(immediate);
+    if (pending.length === 0) {
+      progress.onReadingChange?.(false);
+      return immediate;
+    }
+
+    progress.onReadingChange?.(true);
+    try {
+      const rest = (
+        await mapWithConcurrency(pending, (entry) => walkEntry(entry, ""))
+      ).flat();
+      if (rest.length) progress.onFiles?.(rest);
+      return [...immediate, ...rest];
+    } finally {
+      progress.onReadingChange?.(false);
+    }
   }
 
-  return Array.from(dataTransfer.files ?? []).map((file) => ({
+  const files = Array.from(dataTransfer.files ?? []).map((file) => ({
     file,
     relativePath: file.name,
   }));
+  if (files.length) progress.onStart?.();
+  if (files.length) progress.onInitialFiles?.(files);
+  progress.onReadingChange?.(false);
+  return files;
 };
 
 /** Read a folder-picker selection, which already carries `webkitRelativePath`. */

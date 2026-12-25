@@ -1448,13 +1448,15 @@ def test_graph_alias_lifecycle_and_pagination(mock_aidp_server):
     assert row["tail"]["attrs"]["term_code"] == "007" and row["edge"]["attrs"]["group_id"] == "009"
     query = "AliasMappings/Query"
     assert not post(query, {"term": "  "}).json()["success"]
-    assert post(query, {"entity": "City Hall", "limit_offset": -1}).status_code == 422
+    assert post(query, {"entity": "City Hall", "offset": -1}).status_code == 422
     assert post("Delete", {"items": [add]}).status_code == 422
     assert post("Delete", {"type": "alias", "items": [add]}).status_code == 422
     filters = {"entity": "City Hall", "confirmed": True}
-    data = post(query, dict(filters, limit_count=0)).json()["data"]
+    data = post(query, dict(filters, limit=0)).json()["data"]
     assert data == {"mappings": [], "total": 1}
-    assert post(query, dict(filters, limit_offset=1)).json()["data"]["mappings"] == []
+    assert post(query, dict(filters, offset=1)).json()["data"]["mappings"] == []
+    # Unknown paging names are ignored upstream and still return the first page.
+    assert post(query, dict(filters, limit_offset=1, limit_count=0)).json()["data"]["mappings"]
     assert post(query, dict(filters, confirmed=False)).json()["data"]["mappings"] == []
     assert post("AliasMappings", dict(alias, action="edit")).status_code == 422
     assert post("AliasMappings", {"action": "edit", "items": [dict(alias, new_standard="居民身份证")]}).json()["success"]

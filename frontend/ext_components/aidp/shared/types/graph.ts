@@ -104,6 +104,12 @@ export interface AidpGraphTriplePage {
   page_size: number;
 }
 
+export interface AidpGraphAliasMappingQuery {
+  keyword: string;
+  page: number;
+  page_size: number;
+}
+
 /** One page of triples or alias mappings, never a full inventory. */
 export interface AidpGraphTripleQueryResult {
   terminology: AidpGraphTerminologyRecord[];

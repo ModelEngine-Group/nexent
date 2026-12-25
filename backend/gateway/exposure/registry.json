@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "revision": "generated-789-rows",
+  "revision": "generated-790-rows",
   "routes": [
     {
       "method": "GET",
@@ -1318,6 +1318,17 @@
       "target": "management",
       "source": "backend/ext_components/aidp/apps/aidp_triple_routes.py",
       "route_id": "route-f723b6b6afc4a093",
+      "credential_kinds": [
+        "session"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/aidp-mgmt/knowledge-bases/{kds_id}/graph/alias-mappings/query",
+      "transport": "http",
+      "target": "management",
+      "source": "backend/ext_components/aidp/apps/aidp_triple_routes.py",
+      "route_id": "route-9619334946328cbc",
       "credential_kinds": [
         "session"
       ]

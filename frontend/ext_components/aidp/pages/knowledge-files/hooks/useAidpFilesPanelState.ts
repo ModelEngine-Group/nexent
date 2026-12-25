@@ -87,7 +87,8 @@ export const useAidpFilesPanelState = ({
     open: boolean;
     target: string;
     files: AidpDroppedFile[];
-  }>({ open: false, target: "/", files: [] });
+    readingDropped: boolean;
+  }>({ open: false, target: "/", files: [], readingDropped: false });
   const [folderNameDialog, setFolderNameDialog] =
     useState<FolderNameDialog | null>(null);
   const [folderNameSaving, setFolderNameSaving] = useState(false);
@@ -280,10 +281,43 @@ export const useAidpFilesPanelState = ({
 
   const openImport = useCallback(
     (target: string, droppedFiles: AidpDroppedFile[] = []) => {
-      setImportState({ open: true, target, files: droppedFiles });
+      setImportState({
+        open: true,
+        target,
+        files: droppedFiles,
+        readingDropped: false,
+      });
     },
     []
   );
+
+  const beginDroppedImport = useCallback((target: string) => {
+    setImportState((current) =>
+      current.open && current.target === target
+        ? { ...current, readingDropped: true }
+        : { open: true, target, files: [], readingDropped: true }
+    );
+  }, []);
+
+  const appendDroppedImportFiles = useCallback(
+    (target: string, droppedFiles: AidpDroppedFile[]) => {
+      if (!droppedFiles.length) return;
+      setImportState((current) =>
+        current.open && current.target === target
+          ? { ...current, files: [...current.files, ...droppedFiles] }
+          : current
+      );
+    },
+    []
+  );
+
+  const finishDroppedImport = useCallback((target: string) => {
+    setImportState((current) =>
+      current.open && current.target === target
+        ? { ...current, readingDropped: false }
+        : current
+    );
+  }, []);
 
   const rows = useMemo<FileTableRecord[]>(() => {
     const folderRows: FolderTableRow[] =
@@ -442,6 +476,9 @@ export const useAidpFilesPanelState = ({
     refreshAll,
     openFolder,
     openImport,
+    beginDroppedImport,
+    appendDroppedImportFiles,
+    finishDroppedImport,
     rows,
     showEmptyState,
     fileNameByUuid,

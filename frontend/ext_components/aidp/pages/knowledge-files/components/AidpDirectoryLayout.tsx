@@ -57,7 +57,9 @@ export default function AidpDirectoryLayout({
     fileRenameSaving,
     flatListActive,
     openFolder,
-    openImport,
+    beginDroppedImport,
+    appendDroppedImportFiles,
+    finishDroppedImport,
   } = state;
   const {
     performFileMove,
@@ -81,9 +83,20 @@ export default function AidpDirectoryLayout({
             selectedPath={currentPath}
             onSelect={openFolder}
             reloadToken={treeReloadToken}
+            onDropStart={
+              canEdit && isAvailable
+                ? (path) => beginDroppedImport(path)
+                : undefined
+            }
             onDropFiles={
               canEdit && isAvailable
-                ? (path, droppedFiles) => openImport(path, droppedFiles)
+                ? (path, droppedFiles) =>
+                    appendDroppedImportFiles(path, droppedFiles)
+                : undefined
+            }
+            onDropFinish={
+              canEdit && isAvailable
+                ? (path) => finishDroppedImport(path)
                 : undefined
             }
             onMoveFiles={

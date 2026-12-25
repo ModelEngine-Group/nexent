@@ -133,6 +133,95 @@ def query_graph_triples_impl(
     }
 
 
+def _alias_mapping_rows(data: dict) -> tuple[list[dict], int | None]:
+    mappings = data.get("mappings")
+    if not isinstance(mappings, list):
+        raise AppException(
+            ErrorCode.AIDP_RESPONSE_ERROR,
+            "AIDP AliasMappings Query response is missing mappings",
+        )
+    rows = []
+    for item in mappings:
+        if not isinstance(item, dict):
+            raise AppException(ErrorCode.AIDP_RESPONSE_ERROR, "Invalid AIDP alias mapping record")
+        entity = _optional_text(item.get("entity"))
+        standard = _optional_text(item.get("standard"))
+        if not entity or not standard:
+            raise AppException(ErrorCode.AIDP_RESPONSE_ERROR, "Invalid AIDP alias mapping record")
+        score = item.get("score")
+        if isinstance(score, bool) or not isinstance(score, (int, float)):
+            score = None
+        rows.append({
+            "edge_id": f"{entity}__alias_of__{standard}",
+            "relation": "alias_of",
+            "entity": entity,
+            "standard": standard,
+            "standard_code": None,
+            "group_id": None,
+            "score": score,
+        })
+    total = data.get("total")
+    if isinstance(total, bool) or not isinstance(total, int) or total < 0:
+        total = None
+    return rows, total
+
+
+def query_graph_alias_mappings_impl(
+    server_url: str, api_key: str, kds_id: str, keyword: str, page: int = 1, page_size: int = 20,
+) -> dict:
+    """Search alias mappings by an exact alias or standard term.
+
+    AIDP's Query endpoint rejects an empty filter with HTTP 500 and requires
+    exact, case-sensitive names. The single keyword is tried as the alias
+    first; an empty result falls back to the standard term.
+    """
+    normalized_keyword = keyword.strip() if isinstance(keyword, str) else ""
+    if not normalized_keyword:
+        raise AppException(ErrorCode.COMMON_PARAMETER_INVALID, "keyword is required")
+    offset = (page - 1) * page_size
+    if offset > MAX_PAGE_OFFSET:
+        raise AppException(
+            ErrorCode.COMMON_PARAMETER_INVALID,
+            f"Alias mapping offset cannot exceed {MAX_PAGE_OFFSET}",
+        )
+
+    def query(field: str) -> tuple[list[dict], int | None]:
+        data = _graph_request(
+            server_url, api_key, "Triples/AliasMappings/Query", kds_id,
+            {field: normalized_keyword, "offset": offset, "limit": page_size},
+            retry=True,
+        )
+        return _alias_mapping_rows(data)
+
+    rows: list[dict] = []
+    total: int | None = None
+    entity_error: AppException | None = None
+    try:
+        rows, total = query("entity")
+    except AppException as exc:
+        # Query answers 500 for a missing entity on some builds; the same
+        # value may still be an exact standard term, so try it before failing.
+        entity_error = exc
+    if not rows and (total is None or total == 0):
+        try:
+            term_rows, term_total = query("term")
+        except AppException:
+            if entity_error:
+                raise entity_error
+            raise
+        if term_rows or (term_total is not None and term_total > 0):
+            rows, total = term_rows, term_total
+        elif entity_error:
+            raise entity_error
+        else:
+            rows, total = term_rows, term_total
+    has_more = offset + page_size < total if total is not None else len(rows) >= page_size
+    return {
+        "terminology": [], "ordinary": [], "mappings": rows,
+        "total_edge_count": total, "has_more": has_more,
+    }
+
+
 def _mutation_count(raw: dict[str, Any], key: str, upstream_key: str | None = None) -> dict[str, int]:
     """Only report an explicit count. The triples contract does not require one."""
     value = raw.get(upstream_key or key, raw.get(key))

@@ -46,7 +46,13 @@ import {
 } from "@/services/storageService";
 import { AuthenticatedImage } from "./authenticated-image";
 import type { SourceAttributes } from "@/types/source";
-import { getSourceLabel, getSourceProvider, isAidpSource } from "@/lib/source";
+import {
+  AIDP_RETRIEVAL_METHOD_LABEL_KEYS,
+  getAidpRetrievalMethods,
+  getSourceLabel,
+  getSourceProvider,
+  isAidpSource,
+} from "@/lib/source";
 import { SourceMetadata } from "@/components/common/sourceMetadata";
 import log from "@/lib/logger";
 import { fetchKnowledgeContent } from "@/services/knowledgeContentService";
@@ -471,8 +477,10 @@ const SourceFooter: FC<{ item: PanelSourceItem; sourceLabel: string }> = ({
   item,
   sourceLabel,
 }) => {
+  const { t } = useTranslation();
+  const retrievalMethods = getAidpRetrievalMethods(item);
   return (
-    <div className="mt-2 flex min-w-0 text-xs text-gray-500">
+    <div className="mt-2 flex min-w-0 items-center gap-2 text-xs text-gray-500">
       <div className="flex min-w-0 items-center gap-1">
         {getSourceProvider(item.searchType, item.toolSign) ||
         item.sourceType === "document" ? (
@@ -482,6 +490,21 @@ const SourceFooter: FC<{ item: PanelSourceItem; sourceLabel: string }> = ({
         )}
         <span className="truncate">{sourceLabel}</span>
       </div>
+      {retrievalMethods.length > 0 && (
+        <span
+          className="flex shrink-0 items-center gap-1"
+          title={t("chat.sources.retrievalMethodHint")}
+        >
+          {retrievalMethods.map((method) => (
+            <span
+              key={method}
+              className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium leading-4 text-slate-600"
+            >
+              {t(AIDP_RETRIEVAL_METHOD_LABEL_KEYS[method])}
+            </span>
+          ))}
+        </span>
+      )}
     </div>
   );
 };

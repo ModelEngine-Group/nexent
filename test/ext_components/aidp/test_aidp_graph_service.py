@@ -136,3 +136,97 @@ class TestTripleQueryAdapter:
         with pytest.raises(AppException, match="100000"):
             graph.query_graph_triples_impl(*ARGS, page=102, page_size=1000, group="ordinary")
         transport[0].assert_not_called()
+
+
+class TestAliasMappingQuery:
+    def test_entity_search_projects_mapping_and_pages_with_offset_limit(self, transport):
+        request, _ = transport
+        request.return_value = response({
+            "mappings": [{"entity": "UPS", "standard": "不间断电源", "score": 0.8, "chunks": []}],
+            "total": 25,
+        })
+        result = graph.query_graph_alias_mappings_impl(*ARGS, " UPS ", page=2, page_size=10)
+        assert request.call_count == 1
+        assert request.call_args.args == ("POST", ARGS[0] + BASE + "Triples/AliasMappings/Query")
+        assert request.call_args.kwargs["json"] == {"entity": "UPS", "offset": 10, "limit": 10}
+        assert result == {
+            "terminology": [], "ordinary": [],
+            "mappings": [{
+                "edge_id": "UPS__alias_of__不间断电源", "relation": "alias_of",
+                "entity": "UPS", "standard": "不间断电源", "standard_code": None,
+                "group_id": None, "score": 0.8,
+            }],
+            "total_edge_count": 25, "has_more": True,
+        }
+
+    def test_empty_entity_result_falls_back_to_term(self, transport):
+        request, _ = transport
+        request.side_effect = [
+            response({"mappings": [], "total": 0}),
+            response({"mappings": [{"entity": "UPS", "standard": "Power", "score": 1}], "total": 1}),
+        ]
+        result = graph.query_graph_alias_mappings_impl(*ARGS, "Power")
+        assert request.call_count == 2
+        assert [call.kwargs["json"] for call in request.call_args_list] == [
+            {"entity": "Power", "offset": 0, "limit": 20},
+            {"term": "Power", "offset": 0, "limit": 20},
+        ]
+        assert result["mappings"][0]["edge_id"] == "UPS__alias_of__Power"
+        assert result["total_edge_count"] == 1 and result["has_more"] is False
+
+    def test_term_search_page_two_still_falls_back_when_entity_is_empty(self, transport):
+        request, _ = transport
+        request.side_effect = [
+            response({"mappings": [], "total": 0}),
+            response({"mappings": [], "total": 1}),
+        ]
+        result = graph.query_graph_alias_mappings_impl(*ARGS, "Power", page=2, page_size=20)
+        assert [call.kwargs["json"] for call in request.call_args_list] == [
+            {"entity": "Power", "offset": 20, "limit": 20},
+            {"term": "Power", "offset": 20, "limit": 20},
+        ]
+        assert result["total_edge_count"] == 1 and result["has_more"] is False
+
+    def test_entity_failure_still_tries_term_before_reporting_error(self, transport, monkeypatch):
+        request, _ = transport
+        monkeypatch.setattr(aidp_client.time, "sleep", lambda _: None)
+        request.side_effect = [response({}, 500)] * 3 + [
+            response({"mappings": [{"entity": "UPS", "standard": "Power", "score": 1}], "total": 1}),
+        ]
+        result = graph.query_graph_alias_mappings_impl(*ARGS, "Power")
+        assert result["mappings"][0]["standard"] == "Power"
+        assert [call.kwargs["json"] for call in request.call_args_list] == [
+            {"entity": "Power", "offset": 0, "limit": 20},
+        ] * 3 + [{"term": "Power", "offset": 0, "limit": 20}]
+
+    def test_both_queries_failing_surfaces_error(self, transport):
+        request, _ = transport
+        request.return_value = response({"detail": "bad search"}, 400)
+        with pytest.raises(AppException, match="bad search"):
+            graph.query_graph_alias_mappings_impl(*ARGS, "UPS")
+        assert [call.kwargs["json"] for call in request.call_args_list] == [
+            {"entity": "UPS", "offset": 0, "limit": 20},
+            {"term": "UPS", "offset": 0, "limit": 20},
+        ]
+
+    @pytest.mark.parametrize("keyword", ["", "   "])
+    def test_empty_keyword_never_queries_upstream(self, transport, keyword):
+        with pytest.raises(AppException):
+            graph.query_graph_alias_mappings_impl(*ARGS, keyword)
+        transport[0].assert_not_called()
+
+    def test_offset_overflow_fails_before_http(self, transport):
+        with pytest.raises(AppException, match="100000"):
+            graph.query_graph_alias_mappings_impl(*ARGS, "UPS", page=102, page_size=1000)
+        transport[0].assert_not_called()
+
+    @pytest.mark.parametrize("data", [
+        {},
+        {"mappings": None},
+        {"mappings": [{}]},
+        {"mappings": [{"entity": "UPS"}]},
+    ])
+    def test_malformed_result_is_not_empty_success(self, transport, data):
+        transport[0].return_value = response(data)
+        with pytest.raises(AppException):
+            graph.query_graph_alias_mappings_impl(*ARGS, "UPS")

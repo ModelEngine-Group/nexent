@@ -129,6 +129,12 @@ class GraphAliasMappingRequest(TripleModel):
         return self
 
 
+class GraphAliasMappingQueryRequest(TripleModel):
+    keyword: Text
+    page: int = Field(1, ge=1)
+    page_size: int = Field(20, ge=1, le=graph.MAX_PAGE_LIMIT)
+
+
 async def _authorize(request: Request, kds_id: str, required: str) -> None:
     user_id, tenant_id = await _auth(request)
     await run_blocking(
@@ -237,3 +243,12 @@ async def update_graph_alias_mapping(request: Request, kds_id: str, body: GraphA
             body.action, [item.model_dump(exclude_none=True) for item in body.items],
             lane="control-io", owner="config",
         )
+
+
+@aidp_triple_router.post("/alias-mappings/query")
+async def query_graph_alias_mappings(request: Request, kds_id: str, body: GraphAliasMappingQueryRequest):
+    await _authorize(request, kds_id, "READ")
+    return await run_blocking(
+        "aidp-alias-mappings-query", graph.query_graph_alias_mappings_impl, *_credentials(), kds_id,
+        **body.model_dump(), lane="control-io", owner="config",
+    )

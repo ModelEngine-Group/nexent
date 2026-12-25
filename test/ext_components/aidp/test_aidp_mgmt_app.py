@@ -3528,6 +3528,23 @@ class TestAidpGraphRoutes:
         required.assert_called_once_with("kb-1", USER_ID, TENANT_ID, required="READ")
         lookup.assert_called_once_with(SERVER_URL, API_KEY, "kb-1", **body)
 
+    def test_alias_mapping_query_route_requires_read_and_forwards_paging(self, monkeypatch):
+        from ext_components.aidp.apps import aidp_triple_routes as module
+
+        required = MagicMock()
+        lookup = MagicMock(return_value={"mappings": [], "total_edge_count": 0, "has_more": False})
+        monkeypatch.setattr(module.perms, "require_permission", required)
+        monkeypatch.setattr(module.graph, "query_graph_alias_mappings_impl", lookup)
+        body = {"keyword": "UPS", "page": 2, "page_size": 50}
+        response = _client().post(
+            "/aidp-mgmt/knowledge-bases/kb-1/graph/alias-mappings/query",
+            headers=_bearer(),
+            json=body,
+        )
+        assert response.status_code == 200 and response.json()["total_edge_count"] == 0
+        required.assert_called_once_with("kb-1", USER_ID, TENANT_ID, required="READ")
+        lookup.assert_called_once_with(SERVER_URL, API_KEY, "kb-1", **body)
+
     def test_upstream_reason_and_language_reach_the_http_boundary(self, monkeypatch):
         from ext_components.aidp.services import aidp_client
 
@@ -3566,6 +3583,10 @@ class TestAidpGraphRoutes:
         ("alias-mappings", {"action": "reject", "entity": "A", "standard": "B"}),
         ("alias-mappings", {"action": "confirm", "items": [{"entity": "A", "standard": "B"}]}),
         ("alias-mappings", {"action": "edit", "items": [{"entity": "A", "standard": "B"}]}),
+        ("alias-mappings/query", {}),
+        ("alias-mappings/query", {"keyword": "  "}),
+        ("alias-mappings/query", {"keyword": "UPS", "page": 0}),
+        ("alias-mappings/query", {"keyword": "UPS", "page_size": 1001}),
     ])
     def test_invalid_triple_requests(self, path, body):
         response = _client().post("/aidp-mgmt/knowledge-bases/kb-1/graph/" + path, headers=_bearer(), json=body)

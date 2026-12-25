@@ -164,6 +164,16 @@
   font-size: 14px;
 }
 
+.readingHint {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 4px;
+  color: #8c8c8c;
+  font-size: 12px;
+  line-height: 18px;
+}
+
 .footer,
 .footerActions {
   display: flex;

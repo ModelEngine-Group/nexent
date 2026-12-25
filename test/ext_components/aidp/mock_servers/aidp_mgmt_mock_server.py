@@ -4600,8 +4600,8 @@ class GraphAliasUpdateBody(BaseModel):
 
 
 class GraphMappingsQueryBody(BaseModel):
-    limit_offset: int = Field(0, ge=0)
-    limit_count: int = Field(20, ge=0)
+    offset: int = Field(0, ge=0)
+    limit: int = Field(20, ge=0)
     entity: Optional[str] = None
     term: Optional[str] = None
     confirmed: Optional[bool] = None
@@ -4924,7 +4924,7 @@ def graph_query_mappings(
             "chunks": [],
         })
     return _graph_ok({
-        "mappings": mappings[body.limit_offset:body.limit_offset + body.limit_count],
+        "mappings": mappings[body.offset:body.offset + body.limit],
         "total": len(mappings),
     })
 

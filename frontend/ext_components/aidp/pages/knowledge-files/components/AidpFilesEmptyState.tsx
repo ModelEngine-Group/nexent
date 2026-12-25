@@ -16,7 +16,9 @@ interface AidpFilesEmptyStateProps {
   folderLabel: string;
   isRoot: boolean;
   canUpload: boolean;
+  onDropStart?: () => void;
   onDropFiles: (files: AidpDroppedFile[]) => void;
+  onDropEnd?: () => void;
 }
 
 /**
@@ -29,11 +31,18 @@ const AidpFilesEmptyState: React.FC<AidpFilesEmptyStateProps> = ({
   folderLabel,
   isRoot,
   canUpload,
+  onDropStart,
   onDropFiles,
+  onDropEnd,
 }) => {
   const { t } = useTranslation();
   const [dragOver, setDragOver] = useState(false);
-  const handleDrop = useAidpFileDrop(onDropFiles);
+  const handleDrop = useAidpFileDrop(onDropFiles, {
+    onStart: onDropStart,
+    onReadingChange: (reading) => {
+      if (!reading) onDropEnd?.();
+    },
+  });
   const isSearchEmpty = Boolean(keyword?.trim());
 
   if (isSearchEmpty) {

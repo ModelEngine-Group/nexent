@@ -78,3 +78,47 @@ export function getAidpImageMarkerKey(
 export function isAidpSource(source: SourceAttributes): boolean {
   return getSourceProvider(source.searchType, source.toolSign) === "AIDP";
 }
+
+export type AidpRetrievalMethod =
+  | "vector_search"
+  | "full_text_search"
+  | "graph_search";
+
+const AIDP_RETRIEVAL_METHOD_ORDER: readonly AidpRetrievalMethod[] = [
+  "vector_search",
+  "full_text_search",
+  "graph_search",
+];
+
+export const AIDP_RETRIEVAL_METHOD_LABEL_KEYS: Record<
+  AidpRetrievalMethod,
+  string
+> = {
+  vector_search: "chat.sources.retrievalVector",
+  full_text_search: "chat.sources.retrievalFullText",
+  graph_search: "chat.sources.retrievalGraph",
+};
+
+function retrievalMethodsFromReference(value: unknown): unknown[] {
+  if (Array.isArray(value)) return value;
+  if (typeof value === "string") return [value];
+  if (value && typeof value === "object") {
+    const methods = (value as Record<string, unknown>).methods;
+    if (Array.isArray(methods)) return methods;
+    if (typeof methods === "string") return [methods];
+  }
+  return [];
+}
+
+/** Channels AIDP reports as actually having retrieved a source hit. */
+export function getAidpRetrievalMethods(
+  source: SourceAttributes
+): AidpRetrievalMethod[] {
+  if (!isAidpSource(source)) return [];
+  const present = new Set(
+    retrievalMethodsFromReference(source.sourceReference?.retrieval_source)
+      .filter((item): item is string => typeof item === "string")
+      .map((item) => item.trim().toLowerCase())
+  );
+  return AIDP_RETRIEVAL_METHOD_ORDER.filter((method) => present.has(method));
+}
