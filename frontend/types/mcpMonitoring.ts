@@ -21,7 +21,11 @@ export type McpCatalogService =
     };
 
 export type McpServerType =
-  "container" | "remote" | "api_convert" | "builtin" | "unknown";
+  | "container"
+  | "remote"
+  | "api_convert"
+  | "builtin"
+  | "unknown";
 
 export interface McpServiceFilter {
   service_id: number | null;
@@ -41,7 +45,13 @@ export interface McpMonitoringSelection extends MonitoringDateScope {
 }
 
 export interface McpMonitoringSummary extends MonitoringPublication {
-  data: { tool_count: number; request_count: number | null };
+  data: {
+    tool_count: number;
+    request_count: number | null;
+    /** Registered-only service counts; absent while older backends roll out. */
+    current_service_count?: number;
+    current_active_services?: number;
+  };
 }
 
 interface McpDailyCalls {

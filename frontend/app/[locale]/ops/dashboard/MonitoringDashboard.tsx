@@ -914,12 +914,6 @@ function MonitoringScope({
                 selectedMcpTool,
               ])}
               onViewStatistics={viewMcpStatistics}
-              registeredServices={{
-                count: directories.mcpServiceCount ?? null,
-                loading:
-                  (scopePending && !directories.scope.isError) ||
-                  directories.mcpCatalog.isLoading,
-              }}
               scopeLoading={scopeLoading}
               hasRange={Boolean(range)}
             />

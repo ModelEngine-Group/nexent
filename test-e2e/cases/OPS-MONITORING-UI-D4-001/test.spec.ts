@@ -340,7 +340,24 @@ journey("OPS-MONITORING-UI-D4-001", async ({ page, contract }) => {
           is_stale: false,
         };
         if (view === "summary") {
-          json = { ...publication, data: { tool_count: uncovered && !serviceId ? 0 : 2, request_count: calls } };
+          // The registered scope mirrors the catalog count: matching remote
+          // services plus one builtin local endpoint per tenant in scope.
+          const mcpResources = resources.filter((row) => row.kind === "mcp");
+          const registered = mcpResources.filter(
+            (row) => !tenantId || tenantId === row.tenant_id
+          ).length;
+          const builtinCount = tenantId
+            ? 1
+            : new Set(mcpResources.map((row) => row.tenant_id)).size;
+          json = {
+            ...publication,
+            data: {
+              tool_count: uncovered && !serviceId ? 0 : 2,
+              request_count: calls,
+              current_service_count: registered + builtinCount,
+              current_active_services: Math.min(registered, 1),
+            },
+          };
         } else if (view === "trends") {
           json = { ...publication, data: daily };
         } else if (view === "overview") {
