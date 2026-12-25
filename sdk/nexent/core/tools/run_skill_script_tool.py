@@ -25,6 +25,7 @@ class RunSkillScriptTool(Tool):
     description = (
         "Execute a script for an enabled skill in the configured sandbox. "
         "Use runtime metadata to identify the backend. "
+        "In Python, assign result = run_skill_script(...) then print(result) on the next line. "
         "Use source='skill' for scripts bundled with the skill and source='workspace' "
         "only for Python or Node.js scripts generated in the current run workspace. "
         "For source='workspace', script_path is workspace-root-relative: a script written "

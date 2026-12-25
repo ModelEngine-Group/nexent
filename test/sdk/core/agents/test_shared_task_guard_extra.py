@@ -119,7 +119,7 @@ def test_unguarded_skill_wraps_timeout_and_resolves_pnpm_store(mapping, mocker, 
         runner._resolve_network_pnpm_store.assert_called_once_with("/ws")
         assert env["PNPM_CONFIG_STORE_DIR"] == "/tmp/store"
     else:
-        assert env["PNPM_CONFIG_STORE_DIR"] == execution.SANDBOX_PNPM_STORE_PATH
+        assert env["PNPM_CONFIG_STORE_DIR"] == execution.SANDBOX_PNPM_STORE_SOURCE
 
 
 def test_unguarded_online_bash_seeds_the_network_pnpm_store(mapping, mocker):
