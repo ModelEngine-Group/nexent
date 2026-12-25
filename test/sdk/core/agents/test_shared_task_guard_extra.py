@@ -6,12 +6,16 @@ interrupt fallback, bounded output, guarded no-container dispatch, unguarded
 timeout/pnpm wrapping, and reserved-bridge reuse.
 """
 
+from concurrent.futures import CancelledError
+from contextlib import ExitStack
+from contextvars import Context
 from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
 from nexent.core.agents.resources.workspace import SandboxWorkspace
 from nexent.core.agents.sandbox import execution
+from nexent.core.agents.sandbox.run_state import SandboxRunState, callback_owner, python_owner
 from nexent.core.concurrency.cancellation import RunCancellationScope
 
 
@@ -35,6 +39,29 @@ def make_runner(mapping, *, container="present", network=False, workspace_path=N
         network_enabled=network, workspace_path=workspace_path,
     )
     return runner, lease, owner
+
+
+@pytest.mark.parametrize("parallel", [True, False])
+def test_cancelled_kernel_retains_workspace_when_callback_finishes_late(parallel):
+    state = SandboxRunState(SimpleNamespace(_retain_workspace=False), parallel_python=parallel)
+    state.pin_generation("first")
+    owner = object()
+    callback = Context()
+    callback.run(callback_owner.set, owner)
+
+    # Keep the callback's reservation open until the kernel has unwound.
+    with ExitStack() as pending:
+        token = python_owner.set(owner)
+        try:
+            with pytest.raises(CancelledError), state.reserve_python("child"):
+                callback.run(pending.enter_context, state.reserve(write=True))
+                raise CancelledError()
+        finally:
+            python_owner.reset(token)
+        assert state.root._retain_workspace
+
+    with pytest.raises(RuntimeError, match="busy or retained"), state.reserve_python("next"):
+        pytest.fail("Late callback completion must not reopen the workspace")
 
 
 def test_read_task_exec_interrupt_falls_back_to_close_when_shutdown_fails(mapping, mocker):
@@ -119,7 +146,7 @@ def test_unguarded_skill_wraps_timeout_and_resolves_pnpm_store(mapping, mocker, 
         runner._resolve_network_pnpm_store.assert_called_once_with("/ws")
         assert env["PNPM_CONFIG_STORE_DIR"] == "/tmp/store"
     else:
-        assert env["PNPM_CONFIG_STORE_DIR"] == execution.SANDBOX_PNPM_STORE_PATH
+        assert env["PNPM_CONFIG_STORE_DIR"] == execution.SANDBOX_PNPM_STORE_SOURCE
 
 
 def test_unguarded_online_bash_seeds_the_network_pnpm_store(mapping, mocker):

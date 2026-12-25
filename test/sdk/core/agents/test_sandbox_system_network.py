@@ -41,7 +41,6 @@ def system(monkeypatch, docker_system_inspect):
     monkeypatch.setattr("docker.from_env", lambda: client)
     monkeypatch.setitem(sys.modules, "requests", SimpleNamespace(get=get))
     monkeypatch.setattr(sb, "_is_containerized_runtime", lambda: False)
-    monkeypatch.setattr(sb, "_seed_pnpm_offline_store", lambda container: None)
     return SimpleNamespace(
         pool=pool, config=config, client=client, container=container, run=run, get=get,
         logger=logging.getLogger(__name__), scope=sb.RunCancellationScope(),

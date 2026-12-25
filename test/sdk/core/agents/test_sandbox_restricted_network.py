@@ -190,7 +190,6 @@ def test_session_creation_binds_only_a_verified_runtime_and_checks_each_lease(re
 
     client.networks.create.side_effect = create_network
     client.containers.run.side_effect = run_container
-    mocker.patch.object(sb, "_seed_pnpm_offline_store")
     tls = mocker.patch.object(sb, "load_container_tls").return_value
     tls.http.get.return_value.json.return_value = []
     pool = sb.SandboxPoolManager()

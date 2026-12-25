@@ -38,6 +38,31 @@ def execution(mocker):
     wrapper.cleanup()
 
 
+def test_print_bound_skill_script_does_not_start_python(mocker):
+    from nexent.core.tools.run_skill_script_tool import RunSkillScriptTool
+
+    tool = RunSkillScriptTool(authorized_skill_names=["demo"])
+    forward = mocker.patch.object(tool, "forward", return_value="done")
+    acquire = Mock(side_effect=AssertionError("unexpected Python kernel"))
+    wrapper = DeferredToolExecutor(acquire, Mock(), {tool.name: tool})
+    wrapper.send_tools({tool.name: tool})
+    result = wrapper('print(run_skill_script(skill_name="demo", script_path="echo.sh"))')
+    assert "done" in result.logs
+    forward.assert_called_once_with(skill_name="demo", script_path="echo.sh")
+    acquire.assert_not_called()
+
+
+@pytest.mark.parametrize("action", [
+    'print(run_skill_script(script_path=build_path()))',
+    'print(run_skill_script(script_path="a"), run_skill_script(script_path="b"))',
+    'print(run_skill_script(script_path="a"), file=target)',
+])
+def test_nested_script_print_rejects_dynamic_or_multiple_dispatch(action):
+    from nexent.core.agents.cores.smolagents.tool_fastpath import is_simple_whitelisted_action
+
+    assert not is_simple_whitelisted_action(action, {"run_skill_script"}, {}, bound_script=True)
+
+
 def test_pure_tool_assignment_print_and_final_answer_never_acquire_remote(execution):
     e = execution
     output = e.wrapper('result = read_skill_config(skill_name="demo")\nprint(result)\nfinal_answer(result)')
