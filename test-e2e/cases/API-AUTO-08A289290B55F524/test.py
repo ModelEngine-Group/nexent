@@ -1,6 +1,7 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
 """D2 Agent icon contract at the real service/storage boundary."""
+from contextlib import contextmanager
 import io
 from urllib.parse import parse_qs, urlsplit
 from uuid import UUID
@@ -8,8 +9,10 @@ from uuid import UUID
 import pytest
 
 from contracts.errors.exceptions import ForbiddenError
-from management.db.file import attachment as attachment_db
 from management.services.agent import configuration as agent_service
+from management.services.agent import icon as agent_icon
+from nexent.storage.errors import NotFound, Unavailable
+from nexent.storage.models import ObjectRef
 
 PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 16
 JPEG = b"\xff\xd8\xff\xe0" + b"\x00" * 16
@@ -35,28 +38,51 @@ async def test_agent_icon_upload_read_contract(monkeypatch):
 
     class Storage:
         content = None
+        content_type = None
         fail = False
 
-        def upload_fileobj(self, stream, object_name):
-            assert object_name == f"agent-icons/{tenant_id}/{agent_id}/icon"
+        def put(self, ref, stream, *, content_type, size, context):
+            assert ref == ObjectRef("files", f"agent-icons/{tenant_id}/{agent_id}/icon")
             if self.fail:
-                return False, "controlled upload failure"
-            self.content = stream.read()
-            uploads.append(self.content)
-            return True, ""
+                raise Unavailable()
+            payload = stream.read()
+            assert len(payload) == size
+            self.content = payload
+            self.content_type = content_type
+            uploads.append(payload)
+
+        @contextmanager
+        def open_read(self, ref, *, context):
+            assert ref == ObjectRef("files", f"agent-icons/{tenant_id}/{agent_id}/icon")
+            if self.content is None:
+                raise NotFound()
+            with io.BytesIO(self.content) as reader:
+                yield reader
 
     storage = Storage()
+
+    @contextmanager
+    def icon_write_port(object_name, *, context):
+        assert object_name == f"agent-icons/{tenant_id}/{agent_id}/icon"
+        yield storage
+
+    @contextmanager
+    def file_read_ports(object_name, *, context):
+        assert object_name == f"agent-icons/{tenant_id}/{agent_id}/icon"
+        yield storage
+
     monkeypatch.setattr(agent_service, "get_agent_info_impl", read_agent)
     monkeypatch.setattr(agent_service, "is_system_agent", lambda *args: False)
     monkeypatch.setattr(agent_service, "update_agent_icon", write_icon)
-    # Keep real upload/read/validation functions, replacing only object storage.
-    monkeypatch.setattr(attachment_db, "minio_client", storage)
-    monkeypatch.setattr(attachment_db, "get_file_stream",
-                        lambda name: io.BytesIO(storage.content) if storage.content is not None else None)
+    # Keep real upload/read/validation functions, replacing only the object
+    # storage ports used by management.services.agent.icon.
+    monkeypatch.setattr(agent_icon, "icon_write_port", icon_write_port)
+    monkeypatch.setattr(agent_icon, "file_read_ports", file_read_ports)
 
     for content, mime in [(PNG, "image/png"), (JPEG, "image/jpeg"), (GIF, "image/gif"), (WEBP, "image/webp")]:
         result = await agent_service.upload_agent_icon_impl(agent_id, content, tenant_id, user_id)
         assert result["content_type"] == mime
+        assert storage.content == content and storage.content_type == mime
         parsed = urlsplit(result["icon_url"])
         assert parsed.path == f"/api/agent/{agent_id}/icon"
         version = parse_qs(parsed.query)["v"]

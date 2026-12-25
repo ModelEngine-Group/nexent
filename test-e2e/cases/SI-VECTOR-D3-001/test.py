@@ -3,6 +3,7 @@
 
 import hashlib
 import json
+import shutil
 import subprocess
 import sys
 import time
@@ -11,9 +12,14 @@ from uuid import uuid4
 
 import pytest
 
+from shared.asset_registry import AssetDependencyError
+
+CASE_ID = "SI-VECTOR-D3-001"
+IMAGE = "docker.elastic.co/elasticsearch/elasticsearch:8.17.2"
+
 
 @pytest.mark.stage("D3")
-@pytest.mark.case_id("SI-VECTOR-D3-001")
+@pytest.mark.case_id(CASE_ID)
 def test_scoped_vectors(record_property):
     root = Path(__file__).resolve().parents[3]
     sys.path[:0] = [
@@ -49,11 +55,40 @@ def test_scoped_vectors(record_property):
         return OperationContext("vector-" + uuid4().hex, time.monotonic() + 30)
 
     name = "si-vector-" + uuid4().hex
-    image = "docker.elastic.co/elasticsearch/elasticsearch:8.17.2"
+    image = IMAGE
     container = None
     ports = []
+
+    def require_image():
+        if shutil.which("docker") is None:
+            raise AssetDependencyError(
+                "services",
+                "docker_elasticsearch",
+                CASE_ID,
+                detail="Docker CLI is required for the owned Elasticsearch container",
+            )
+        result = subprocess.run(
+            ["docker", "image", "inspect", "--format", "{{.Id}}", image],
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        if result.returncode:
+            diagnostic = (result.stderr or result.stdout).strip().splitlines()
+            raise AssetDependencyError(
+                "services",
+                "docker_elasticsearch",
+                CASE_ID,
+                detail=(
+                    f"Pinned image {image} is not available (Docker daemon or image "
+                    "preparation is required): "
+                    + (diagnostic[-1] if diagnostic else f"exit {result.returncode}")
+                ),
+            )
+        return result.stdout.strip()
+
+    image_id = require_image()
     try:
-        image_id = docker("image", "inspect", "--format", "{{.Id}}", image)
         container = docker(
             "run",
             "--rm",
@@ -95,9 +130,16 @@ def test_scoped_vectors(record_property):
             with client_factory(1) as client:
                 if client.ping():
                     break
-            assert time.monotonic() < deadline, (
-                "Owned Elasticsearch startup exceeded deadline"
-            )
+            if time.monotonic() >= deadline:
+                raise AssetDependencyError(
+                    "services",
+                    "docker_elasticsearch",
+                    CASE_ID,
+                    detail=(
+                        "Owned Elasticsearch container did not become ping-ready "
+                        "within 60 seconds"
+                    ),
+                )
             time.sleep(0.2)
         fields = (
             FieldDefinition("content", "string"),
