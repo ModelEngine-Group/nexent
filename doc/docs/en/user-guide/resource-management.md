@@ -82,13 +82,11 @@ Regular Users only have permission to use agents for conversations.
 | Tab                      | Super Administrator | Administrator | Developer | Regular User |
 | ------------------------ | :-----------------: | :-----------: | :-------: | :----------: |
 | **Home**                 |         ✅          |      ✅       |    ✅     |      ✅      |
-| **Start Chat**           |         ❌          |      ✅       |    ✅     |      ✅      |
+| **Agent Chat**           |         ❌          |      ✅       |    ✅     |      ✅      |
 | **Quick Setup**          |         ❌          |      ✅       |    ✅     |      ✅      |
-| **Agent Space**          |         ❌          |      ✅       |    ✅     |      ❌      |
-| **Agent Market**         |         ❌          |      ✅       |    ✅     |      ❌      |
+| **[Resource Space](#repository-review)**          |         ❌          |      ✅       |    ✅     |      ❌      |
 | **Agent Development**    |         ❌          |      ✅       |    ✅     |      ❌      |
 | **Knowledge Base**       |         ❌          |      ✅       |    ✅     |      ❌      |
-| **MCP Tools**            |         ❌          |      ✅       |    ✅     |      ❌      |
 | **Monitoring**           |         ✅          |      ✅       |    ✅     |      ❌      |
 | **Model Management**     |         ❌          |      ✅       |    ✅     |      ❌      |
 | **Memory Management**    |         ❌          |      ✅       |    ✅     |      ✅      |
@@ -165,14 +163,21 @@ The following tables show the operation permissions of four roles for various ty
 
 > 💡 **Note**: MCP tools are tenant-level shared resources. All user groups within the same tenant share the same MCP tools, with no group-level isolation. Administrators can add and manage MCP tools, while developers can only add MCP tools.
 
-### 3.6 Skills and repository review
+### 3.6 Track and review listing requests {#repository-review}
 
-The Agent, MCP, and Skill repositories all adopt a "Repository / Mine / Review Center" three-tab structure:
+Open **Resource Space → Review center**. Search by name or filter by resource type and review status. This page shows requests you can view for [agents](./resource-repository/agent-repository), [MCP services](./resource-repository/mcp-repository), and [skills](./resource-repository/skill-repository).
 
-- **Admins** can use the review centers of all three repositories to review listing applications from developers; the MCP repository review center is also open to the super administrator
-- **Developers** can submit listing applications for their own agents, MCP services, and Skills, or publish them to the repositories for other tenant members to copy and use
-- Review results are pushed to applicants via in-app notifications
-- For detailed repository operations, see [Agent Space](./resource-repository/agent-repository), [MCP Space](./resource-repository/mcp-repository), and [Skill Space](./resource-repository/skill-repository)
+![Filter requests by resource type and review status](./assets/resource-repository/review-filter.png)
+
+| Status | What the applicant can do next |
+| --- | --- |
+| Pending | Open the request to check the submission time, resource, and listing note. Avoid submitting it again. |
+| Approved | Search for the listed resource by name under its category in the repository. |
+| Rejected | Read the review comments, edit the resource, and submit a revised request. |
+
+**Approving or rejecting a request** requires review permission for that resource type. Open a pending request, check the details, select **Approve** or **Reject**, add an optional comment, and confirm. If the request has changed or another reviewer has processed it, check its latest status before taking further action.
+
+If a tab is missing, check your permissions and tab visibility settings. For MCP and Skills, both **Repository** and **Mine** appear only when you have access to both views.
 
 ## IV. Permission Configuration
 
@@ -359,7 +364,7 @@ In the scenario of XX City People's Hospital, the correspondence between Nexent 
   4. **Assign User Groups**:
      - This doctor also needs to join the subsequently created "Spine Surgery New Group" user group, enter "User Management" to edit
   5. **Check Agent Permissions**:
-     - Enter "Agent Space" to view all existing agents in Orthopedics
+     - Open **Resource Space → Agents** to find shared Orthopedics templates
      - Check if the permission settings for "Spine CT Image Analysis Assistant" are correct (visible and editable to the Spine Surgery Group)
   6. **Manage Knowledge Base**:
      - Enter the "Knowledge Base" tab to check the content update status of the Orthopedics knowledge base

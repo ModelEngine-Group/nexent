@@ -4,81 +4,79 @@ title: Official Skills
 
 # Official Skills
 
-Nexent ships with a set of ready-to-install official skills. Once installed, you can enable the corresponding capabilities in an agent's skill configuration and fill in skill parameters as needed.
+Nexent ships official skills as part of the deployment. Check that the skill is installed for your tenant in **Resource Management**, then add it to the target agent in **Agent Configuration**. If the skill already appears in the agent's selection panel, [start there](#use).
 
-## Skill list
+## Install official skills {#install}
 
-### Document generation
+1. With management access, open **Resource Management → Skills**. Check the current tenant and click **Install Official Skills**.
+2. All installable skills are selected by default. Clear the ones you do not need. Hover over a status icon to see **Installable**, **Installed**, or **Resource missing**.
+3. Click **Confirm**. Search for the skill in the list and check that its source is `official`.
 
-| Skill Name | Description |
-| ---------- | ----------- |
-| `docx` | Create, read, and edit Word documents with revision and formatting support |
-| [`create-docx`](./create-docx.md) | Generate Word documents from structured content specifications and return downloadable file artifacts |
-| `pdf` | Read, create, merge, and split PDF files |
-| `pptx` | Create and edit PowerPoint presentations |
-| `xlsx` | Create and edit Excel spreadsheets with formulas and data analysis |
-| `create-excel` | Generate Excel workbooks from structured content specifications |
+![Open Install Official Skills and select only create-docx](../assets/resource-repository/install-official.png)
 
-### Design and frontend
+Administrators can select **Auto-install official skills** when creating a tenant. The available skills depend on the packages in your deployment. If the list is empty, ask the deployment administrator to check the official package directory. If a skill shows **Resource missing**, restore its files for the tenant.
 
-| Skill Name | Description |
-| ---------- | ----------- |
-| `canvas-design` | Create PNG/PDF visual artwork using design philosophy |
-| `frontend-design` | Distinctive visual design guidance when building or reshaping UIs |
-| `web-artifacts-builder` | Build elaborate multi-component web pages with modern frontend technologies |
-| `slack-gif-creator` | Create animated GIFs optimized for Slack |
+## Add a skill to an agent and test it {#use}
+
+1. Open the target agent in [Agent Configuration](../agent-configuration#edit-agent). Under **Skill management**, click **Add a skill**.
+
+   ![Add a skill in Agent Configuration](../assets/resource-repository/add-official.png)
+
+2. Search by name under **Official**, select the skill, enter the requested parameters, and confirm. For knowledge retrieval, specify which knowledge bases to search. For web search, supply the provider's API key. Different agents can use different settings for the same skill.
+
+   ![Find an installed search skill under Official](../assets/resource-repository/pick-official.png)
+
+3. Click **Debug agent**. Provide the files or content needed for the task and describe the desired result. The agent decides when to use a skill based on the request.
+4. Check the answer, sources, or generated file. When the result meets your requirements, [publish a new version](../agent-configuration#debug-and-publish).
+
+If an installed skill is missing, check the tenant and user group permissions. If execution fails, expand the execution details to check the model, tools, parameters, or sandbox mentioned in the error.
+
+## Find official skills by task {#catalog}
+
+### Documents and spreadsheets
+
+| Skill | How to use it |
+| --- | --- |
+| `analyze-text-file` | Upload a PDF, Word document, or spreadsheet and specify the fields to extract or questions to answer. Use this for reading content. |
+| `pdf` | Upload PDFs and specify which pages to extract, split, or merge and in what order. |
+| `pptx` | Provide an outline or existing slide deck and describe the structure, layout, and changes. |
+| `create-excel` | Provide sheet names, column headings, and data to generate a new workbook. |
+| `xlsx` | Supply a workbook or data and describe the formulas, summaries, and formatting you need. |
+
+#### `create-docx` vs. `docx` {#word}
+
+| Skill | When to use it | Sandbox requirements |
+| --- | --- | --- |
+| `create-docx` | Generate a report from an outline, paragraphs, and tables, or make focused edits to an existing document. | Uses Python and `python-docx`. The `lightweight` sandbox is sufficient. |
+| `docx` | Apply a Word template or work with tables of contents, headers, footers, comments, and tracked changes. | Uses Node.js to create documents. Reading and conversion may also require Pandoc and LibreOffice. Standard deployments require the [full sandbox](../../quick-start/installation) (`full`). |
 
 ### Search and retrieval
 
-| Skill Name | Description |
-| ---------- | ----------- |
-| `search-knowledge-base` | Search the Nexent local knowledge base with hybrid, accurate, and semantic modes |
-| `search-dify` | Search Dify knowledge bases with keyword, semantic, full-text, and hybrid modes |
-| `search-datamate` | Search DataMate knowledge bases with similarity threshold control |
-| `search-idata` | Search iData knowledge bases |
-| `search-web-tavily` | Real-time web search with Tavily |
-| `search-web-linkup` | Mixed image-and-text web search with Linkup |
-| `search-web-exa` | Deep web search with Exa |
+| Skill | What to configure |
+| --- | --- |
+| `search-knowledge-base` | Select accessible Nexent knowledge bases, search mode, and result count. Check the sources after asking a question. |
+| `search-dify` | Enter the Dify URL and API key. Choose the knowledge bases and retrieval method. |
+| `search-datamate` | Enter the DataMate URL, select knowledge bases, and adjust the similarity threshold if needed. |
+| `search-idata` | Configure the iData URL, API key, user and knowledge space details, then select the search scope. |
+| `search-web-tavily`, `search-web-linkup`, `search-web-exa` | Choose a provider you have access to and configure its API key and result count. Specify the topic, date range, and sources in your request. |
 
-### Multimodal analysis
+### Images, design, and web pages
 
-| Skill Name | Description |
-| ---------- | ----------- |
-| `analyze-image` | Analyze image content and answer questions with a vision language model |
-| `analyze-text-file` | Extract and analyze content from PDF, Word, Excel, and other files |
+| Skill | How to use it |
+| --- | --- |
+| `analyze-image` | Configure a vision-language model, upload images, and describe what to identify or compare. |
+| `canvas-design` | Provide a topic, dimensions, and visual style for a PNG or PDF design. |
+| `frontend-design` | Describe the purpose, layout, and interactions to create or improve a user interface. |
+| `web-artifacts-builder` | Describe components, data, and interactions for a multi-component web page. |
+| `slack-gif-creator` | Describe the animation and where it will appear to create a GIF for Slack. |
 
-### Communication and terminal
+### Communication, terminal, and development
 
-| Skill Name | Description |
-| ---------- | ----------- |
-| `email-utils` | Fetch email via IMAP and send email via SMTP, with HTML, CC, and BCC support |
-| `run-shell-ssh` | Execute shell commands on remote terminals over SSH, with session management |
+| Skill | How to use it |
+| --- | --- |
+| `email-utils` | Configure the mailbox, IMAP, and SMTP settings. Select the email operations you need. Check recipients and content before sending. |
+| `run-shell-ssh` | Configure an authorized SSH host, port, and account. Check the target and command effects before running commands. |
+| `mcp-builder` | Provide API documentation and the operations to expose as an MCP service. See [MCP Repository](./mcp-repository) for connection steps. |
+| `skill-creator` | Describe the task, inputs, and acceptance criteria to create, improve, and evaluate skills. See [Skill Repository](./skill-repository#import-skill) for import steps. |
 
-### Development tools
-
-| Skill Name | Description |
-| ---------- | ----------- |
-| `mcp-builder` | Create high-quality MCP servers that let LLMs integrate with external systems |
-| `skill-creator` | Create new skills, improve existing skills, and measure skill performance |
-
-## Install and use
-
-1. As a super administrator or tenant administrator, open the **Resource Management** page and go to the "Skills" tab.
-2. Select **Install official skills** to view the available official skills and their status in the dialog (installed skills are labeled).
-3. Choose the skills you need and complete the installation.
-4. Enable the installed skills in an agent's skill list.
-5. Fill in the parameters required by each skill and save the configuration.
-
-> 💡 When a new tenant is created, the system automatically installs the official skills for the tenant — no manual action needed.
-
-For specific parameters and invocation constraints, refer to the `SKILL.md` inside each skill package.
-
-## Custom file generation Skill
-
-To extend the Word capabilities of the official `create-docx` skill, or to develop custom skills that generate Markdown, PDF, spreadsheets, presentations, and other files, see the [Custom File Generation Skill Guide](./custom-file-generation-skill.md).
-
-## Related documents
-
-- [Skill Space](./skill-repository.md)
-- [Skills System Overview](/en/backend/skills/overview)
-- [Agent Configuration](../agent-configuration.md)
+Enter keys and passwords in the relevant configuration fields. Keep them out of chat, skill instructions, and shared files.

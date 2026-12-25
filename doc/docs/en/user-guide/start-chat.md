@@ -128,7 +128,7 @@ Automatic navigation to a highlighted source fragment after clicking a citation 
 
 ### Analyze, generate, and revise files
 
-Ask the agent to summarize documents, compare files, organize tables, or generate reports. Supported formats depend on models, tools, and skills. For example, Word generation can use the [create-docx Skill](./resource-repository/create-docx).
+Ask the agent to summarize documents, compare files, organize tables, or generate reports. Supported formats depend on models, tools, and skills.
 
 - **Preview**: Open a returned file card or link to inspect a supported format.
 - **Download**: Use the download action on the file card or preview panel.

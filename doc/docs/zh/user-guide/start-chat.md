@@ -376,7 +376,7 @@ Token 是模型处理文本的基本单位，一个词可能拆成多个 Token�
 
 ### 2. 生成可下载的文档
 
-文件生成能力取决于智能体配置的工具或 Skill。例如，生成 Word 文档可使用 [create-docx Skill](./resource-repository/create-docx)。
+文件生成能力取决于智能体配置的工具或 Skill。
 
 > 请将延期清单生成可下载的 Word 周报，按负责人列出项目编号、延期原因和下一步安排。
 

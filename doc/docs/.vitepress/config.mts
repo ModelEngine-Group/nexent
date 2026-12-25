@@ -177,29 +177,21 @@ export default defineConfig({
                 "collapsed": false,
                 "items": [
                   {
-                    "text": "Agent Space",
+                    "text": "Agent Repository",
                     "link": "/en/user-guide/resource-repository/agent-repository"
                   },
                   {
-                    "text": "MCP Space",
+                    "text": "MCP Repository",
                     "link": "/en/user-guide/resource-repository/mcp-repository"
                   },
                   {
-                    "text": "Skill Space",
+                    "text": "Skill Repository",
                     "link": "/en/user-guide/resource-repository/skill-repository",
                     "collapsed": false,
                     "items": [
                       {
                         "text": "Official Skills",
                         "link": "/en/user-guide/resource-repository/official-skills"
-                      },
-                      {
-                        "text": "Using create-docx",
-                        "link": "/en/user-guide/resource-repository/create-docx"
-                      },
-                      {
-                        "text": "Custom File Generation Skills",
-                        "link": "/en/user-guide/resource-repository/custom-file-generation-skill"
                       }
                     ]
                   }
@@ -642,14 +634,6 @@ export default defineConfig({
                       {
                         "text": "官方 Skill",
                         "link": "/zh/user-guide/resource-repository/official-skills"
-                      },
-                      {
-                        "text": "create-docx 使用示例",
-                        "link": "/zh/user-guide/resource-repository/create-docx"
-                      },
-                      {
-                        "text": "自定义文件生成 Skill",
-                        "link": "/zh/user-guide/resource-repository/custom-file-generation-skill"
                       }
                     ]
                   }
