@@ -219,5 +219,5 @@ def test_metadata_and_trace_share_one_search(provider, method):
             {"name": "original_file_name", "comparison_operator": "end with", "value": ".pdf"},
             {"name": "dept", "comparison_operator": "is", "value": "B"},
             {"name": "count", "comparison_operator": ">=", "value": 9007199254740993},
-            {"name": "date", "comparison_operator": "before", "value": "2026-12-19 10:30:10"},
+            {"name": "date", "comparison_operator": "before", "value": 1797647410},
         ]}
