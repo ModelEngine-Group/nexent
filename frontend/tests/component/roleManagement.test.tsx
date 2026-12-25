@@ -1295,7 +1295,199 @@ describe("RoleList", () => {
         ["u2"]
       )
     );
+    expect(
+      await screen.findByText("tenantResources.roles.bindSuccess")
+    ).toBeVisible();
     expect(await screen.findByText("a@x.test")).toBeVisible();
+  });
+
+  it("reports skipped bindings instead of claiming success", async () => {
+    vi.mocked(roleService.bindRoleUsers).mockResolvedValueOnce({
+      bound: [],
+      skipped: ["u2"],
+      failed: [],
+    });
+    renderRoleList();
+    fireEvent.click(
+      await findButton({ name: "tenantResources.roles.bindUsers" })
+    );
+    const candidateRow = (await screen.findByText("b@x.test")).closest("tr")!;
+    fireEvent.click(within(candidateRow).getByRole("checkbox"));
+    fireEvent.click(
+      screen.getByRole("button", { name: "tenantResources.roles.bindSubmit" })
+    );
+    expect(
+      await screen.findByText("tenantResources.roles.bindSkipped")
+    ).toBeVisible();
+    expect(screen.queryByText("tenantResources.roles.bindSuccess")).toBeNull();
+  });
+
+  it("mentions both bound and skipped users when only some bindings apply", async () => {
+    vi.mocked(roleService.bindRoleUsers).mockResolvedValueOnce({
+      bound: ["u2"],
+      skipped: ["u3"],
+      failed: [],
+    });
+    renderRoleList();
+    fireEvent.click(
+      await findButton({ name: "tenantResources.roles.bindUsers" })
+    );
+    const candidateRow = (await screen.findByText("b@x.test")).closest("tr")!;
+    fireEvent.click(within(candidateRow).getByRole("checkbox"));
+    fireEvent.click(
+      screen.getByRole("button", { name: "tenantResources.roles.bindSubmit" })
+    );
+    expect(
+      await screen.findByText("tenantResources.roles.bindSkippedWithBound")
+    ).toBeVisible();
+    expect(screen.queryByText("tenantResources.roles.bindSuccess")).toBeNull();
+  });
+
+  it("clears the applied keyword when the search box clear icon is clicked", async () => {
+    renderRoleList();
+    await screen.findByText("审计员");
+    const searchInput = screen.getByPlaceholderText(
+      "tenantResources.roles.search"
+    );
+    fireEvent.change(searchInput, { target: { value: "审计" } });
+    fireEvent.keyDown(searchInput, { key: "Enter" });
+    await waitFor(() =>
+      expect(
+        vi
+          .mocked(roleService.listRoles)
+          .mock.calls.some(([, options]) => options?.search === "审计")
+      ).toBe(true)
+    );
+
+    const clearIcon = searchInput
+      .closest(".ant-input-affix-wrapper")!
+      .querySelector(".ant-input-clear-icon");
+    expect(clearIcon).not.toBeNull();
+    fireEvent.click(clearIcon!);
+
+    await waitFor(() => {
+      const calls = vi.mocked(roleService.listRoles).mock.calls;
+      const last = calls[calls.length - 1];
+      expect(last?.[1]?.search).toBeUndefined();
+      expect(last?.[1]?.page).toBe(1);
+    });
+    expect(searchInput).toHaveValue("");
+  });
+
+  it("clears the applied keyword when keyboard deletion empties the search box", async () => {
+    renderRoleList();
+    await screen.findByText("审计员");
+    const searchInput = screen.getByPlaceholderText(
+      "tenantResources.roles.search"
+    );
+    fireEvent.change(searchInput, { target: { value: "审计" } });
+    fireEvent.keyDown(searchInput, { key: "Enter" });
+    await waitFor(() =>
+      expect(
+        vi
+          .mocked(roleService.listRoles)
+          .mock.calls.some(([, options]) => options?.search === "审计")
+      ).toBe(true)
+    );
+
+    fireEvent.change(searchInput, { target: { value: "审" } });
+    fireEvent.keyDown(searchInput, { key: "Backspace" });
+    expect(
+      vi.mocked(roleService.listRoles).mock.calls.at(-1)?.[1]?.search
+    ).toBe("审计");
+
+    fireEvent.change(searchInput, { target: { value: "" } });
+    await waitFor(() => {
+      const calls = vi.mocked(roleService.listRoles).mock.calls;
+      const last = calls[calls.length - 1];
+      expect(last?.[1]?.search).toBeUndefined();
+      expect(last?.[1]?.page).toBe(1);
+    });
+    expect(searchInput).toHaveValue("");
+  });
+
+  it("requires a role name before opening the bind step", async () => {
+    renderRoleList();
+    fireEvent.click(await findButton({ name: "tenantResources.roles.create" }));
+    const nameInput = await screen.findByLabelText(
+      /tenantResources\.roles\.name/
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "common.next" }));
+    expect(
+      await screen.findByText("tenantResources.roles.nameRequired")
+    ).toBeVisible();
+    expect(screen.queryByText("tenantResources.roles.bindHint")).toBeNull();
+
+    fireEvent.change(nameInput, { target: { value: "   " } });
+    fireEvent.click(screen.getByRole("button", { name: "common.next" }));
+    expect(screen.queryByText("tenantResources.roles.bindHint")).toBeNull();
+
+    fireEvent.change(nameInput, { target: { value: "审计新角色" } });
+    fireEvent.click(screen.getByRole("button", { name: "common.next" }));
+    expect(
+      await screen.findByText("tenantResources.roles.bindHint")
+    ).toBeVisible();
+  });
+
+  it("does not let the step navigation skip the role name validation", async () => {
+    renderRoleList();
+    fireEvent.click(await findButton({ name: "tenantResources.roles.create" }));
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: /tenantResources\.roles\.bindStep/,
+      })
+    );
+    expect(
+      await screen.findByText("tenantResources.roles.nameRequired")
+    ).toBeVisible();
+    expect(screen.queryByText("tenantResources.roles.bindHint")).toBeNull();
+  });
+
+  it("truncates a copied name and blocks an overlong name before submitting", async () => {
+    const longName = "X".repeat(50);
+    vi.mocked(roleService.getRoleDetail).mockResolvedValueOnce({
+      ...DETAILS.R1001,
+      role_name: longName,
+    });
+    renderRoleList();
+    fireEvent.click(await findButton({ name: "tenantResources.roles.copy" }));
+    const nameInput = (await screen.findByDisplayValue(
+      /^X{10}/
+    )) as HTMLInputElement;
+    const suffix = " - tenantResources.roles.copySuffix";
+    expect(nameInput.value).toBe(
+      `${longName.slice(0, 50 - suffix.length)}${suffix}`
+    );
+    expect(nameInput.value).toHaveLength(50);
+
+    fireEvent.change(nameInput, { target: { value: `${nameInput.value}Y` } });
+    fireEvent.click(
+      screen.getByRole("button", { name: "tenantResources.roles.createSubmit" })
+    );
+    expect(
+      await screen.findByText("tenantResources.roles.nameTooLong")
+    ).toBeVisible();
+    expect(roleService.createRole).not.toHaveBeenCalled();
+  });
+
+  it("shows a localized message when the server rejects role validation", async () => {
+    vi.mocked(roleService.createRole).mockRejectedValueOnce(
+      new Error("Validation failed")
+    );
+    renderRoleList();
+    fireEvent.click(await findButton({ name: "tenantResources.roles.create" }));
+    fireEvent.change(
+      await screen.findByLabelText(/tenantResources\.roles\.name/),
+      { target: { value: "校验提示" } }
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: "tenantResources.roles.createSubmit" })
+    );
+    expect(
+      await screen.findByText("tenantResources.roles.validationFailed")
+    ).toBeVisible();
+    expect(screen.queryByText("Validation failed")).toBeNull();
   });
 
   it("keeps the selection and the bind drawer open when binding fails", async () => {
@@ -1331,5 +1523,121 @@ describe("RoleList", () => {
     }));
     fireEvent.click(screen.getByRole("button", { name: "common.retry" }));
     expect(await screen.findByText("审计员")).toBeVisible();
+  });
+
+  it("scrolls a 50-row page inside the table body while keeping pagination fixed", async () => {
+    const manyRoles = Array.from({ length: 50 }, (_, index) => ({
+      ...ROLES[1],
+      role_id: `R${200 + index}`,
+      role_name: `审计角色${index + 1}`,
+    }));
+    vi.mocked(roleService.listRoles).mockImplementation(
+      async (_tenant, options) => {
+        const page = options?.page ?? 1;
+        const pageSize = options?.pageSize ?? 10;
+        return {
+          data: manyRoles.slice((page - 1) * pageSize, page * pageSize),
+          total: manyRoles.length,
+        };
+      }
+    );
+    renderRoleList();
+    await screen.findByText("审计角色1");
+
+    fireEvent.mouseDown(
+      within(
+        document.querySelector(".ant-pagination-options") as HTMLElement
+      ).getByRole("combobox")
+    );
+    fireEvent.click(await screen.findByText("50 / page"));
+    await waitFor(
+      () =>
+        expect(
+          vi
+            .mocked(roleService.listRoles)
+            .mock.calls.some(
+              ([, options]) => options?.pageSize === 50 && options?.page === 1
+            )
+        ).toBe(true),
+      { timeout: 5000 }
+    );
+    await waitFor(
+      () =>
+        expect(document.querySelectorAll("tr.ant-table-row")).toHaveLength(50),
+      { timeout: 5000 }
+    );
+
+    // Without scroll.y antd renders no bounded table body, so all 50 rows
+    // grow past the tab pane and the clipped pagination bar is lost.
+    const scrollBody = document.querySelector<HTMLElement>(".ant-table-body");
+    expect(scrollBody).not.toBeNull();
+    expect(scrollBody).toHaveStyle({
+      overflowY: "scroll",
+      maxHeight: "100%",
+    });
+    expect(
+      document.querySelector<HTMLElement>(".ant-table-header")
+    ).not.toBeNull();
+    expect(
+      scrollBody!.contains(document.querySelector(".ant-pagination"))
+    ).toBe(false);
+  });
+
+  it("starts each page at the top of the scrollable table body", async () => {
+    const manyRoles = Array.from({ length: 25 }, (_, index) => ({
+      ...ROLES[1],
+      role_id: `R${300 + index}`,
+      role_name: `审计角色${index + 1}`,
+    }));
+    vi.mocked(roleService.listRoles).mockImplementation(
+      async (_tenant, options) => {
+        const page = options?.page ?? 1;
+        const pageSize = options?.pageSize ?? 10;
+        return {
+          data: manyRoles.slice((page - 1) * pageSize, page * pageSize),
+          total: manyRoles.length,
+        };
+      }
+    );
+    renderRoleList();
+    await screen.findByText("审计角色1");
+
+    fireEvent.mouseDown(
+      within(
+        document.querySelector(".ant-pagination-options") as HTMLElement
+      ).getByRole("combobox")
+    );
+    fireEvent.click(await screen.findByText("20 / page"));
+    await waitFor(
+      () =>
+        expect(document.querySelectorAll("tr.ant-table-row")).toHaveLength(20),
+      { timeout: 5000 }
+    );
+
+    const scrollBody = document.querySelector<HTMLElement>(".ant-table-body");
+    expect(scrollBody).not.toBeNull();
+    scrollBody!.scrollTop = 400;
+    fireEvent.click(
+      document.querySelector<HTMLElement>(".ant-pagination-item-2 a")!
+    );
+    await waitFor(
+      () =>
+        expect(
+          vi
+            .mocked(roleService.listRoles)
+            .mock.calls.some(([, options]) => options?.page === 2)
+        ).toBe(true),
+      { timeout: 5000 }
+    );
+    expect(
+      await screen.findByText("审计角色21", {}, { timeout: 5000 })
+    ).toBeVisible();
+    await waitFor(
+      () =>
+        expect(
+          document.querySelector<HTMLElement>(".ant-table-body")!.scrollTop
+        ).toBe(0),
+      { timeout: 5000 }
+    );
   });
 });
