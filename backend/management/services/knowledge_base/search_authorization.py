@@ -52,7 +52,9 @@ class KnowledgeSearchAuthorizationPolicy:
 def authorize_knowledge_search(request, actor, *, context, reader=None):
     if not isinstance(request, KnowledgeSearchAuthorization):
         raise ScopeDenied()
-    rows = (reader or KnowledgeFileReader()).knowledges(request.knowledge_ids, actor, context=context)
+    rows = (reader or KnowledgeFileReader()).knowledges(
+        request.knowledge_ids, actor, context=context, include_grants=request.include_grants_in_revision,
+    )
     grant = _search_grant(rows)
     if not request.selected_files:
         return grant
