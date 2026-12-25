@@ -283,17 +283,28 @@ export class ModelPage {
   }
 
   async verifyPersistedModel(displayName: string, capability: "llm" | "embedding", dependencyCheck = false): Promise<number> {
-    const response = await this.page.request.post(`/api/model/healthcheck?display_name=${encodeURIComponent(displayName)}&model_type=${capability}`);
-    if (!response.ok()) throw new Error(`persisted model healthcheck returned ${response.status()}`);
-    const payload = await response.json().catch(() => ({}));
-    if (payload?.data?.connectivity !== true) {
-      const error = new Error(`configured real model ${displayName} is unavailable`);
-      // Positive fixture readiness is separate from a healthcheck acceptance
-      // assertion. Keep existing primary healthcheck tests classified as FAIL.
-      error.name = dependencyCheck ? "DependencyFailure" : "ProductFailure";
-      throw error;
+    const attempts = dependencyCheck ? 3 : 1;
+    let lastStatus = 0;
+    let lastMessage = "";
+    for (let attempt = 0; attempt < attempts; attempt += 1) {
+      if (attempt > 0) await this.page.waitForTimeout(2000);
+      const response = await this.page.request.post(`/api/model/healthcheck?display_name=${encodeURIComponent(displayName)}&model_type=${capability}`);
+      lastStatus = response.status();
+      if (!response.ok()) {
+        lastMessage = `persisted model healthcheck returned ${response.status()}`;
+        if (!dependencyCheck || ![429, 502, 503, 504].includes(response.status())) break;
+        continue;
+      }
+      const payload = await response.json().catch(() => ({}));
+      if (payload?.data?.connectivity === true) return response.status();
+      const detail = payload?.data?.error ?? payload?.data?.message ?? "";
+      lastMessage = `configured real model ${displayName} is unavailable${detail ? `: ${String(detail)}` : ""}`;
     }
-    return response.status();
+    const error = new Error(lastMessage || `persisted model healthcheck returned ${lastStatus}`);
+    // Positive fixture readiness is separate from a healthcheck acceptance
+    // assertion. Keep existing primary healthcheck tests classified as FAIL.
+    error.name = dependencyCheck ? "DependencyFailure" : "ProductFailure";
+    throw error;
   }
 
   async checkAllConnectivity(displayName: string): Promise<void> {

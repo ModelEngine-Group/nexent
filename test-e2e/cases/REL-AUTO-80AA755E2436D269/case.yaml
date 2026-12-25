@@ -17,48 +17,41 @@ case:
 
     - ${NEXENT_TEST_HOME}/config/secrets.env
 
-    - 故障注入：monkeypatch management.services.knowledge_base.service.get_vector_db_core，使 vdb_core.get_indices_detail 分别抛 AppException
-    与通用 Exception
+    - 故障注入：通过注入 AgentOS statistics client 使 collection_usage_statistics 抛 AppException 与通用 Exception
 
-    - 源文件账本 fixture：构造 get_committed_bytes_by_kb / get_tenant_committed_source_bytes 的稳定返回'
+    - 源文件账本 fixture：通过 SI 只读存储提供 knowledge/ledger/config 记录，构造源文件已提交字节'
   test_data:
     legacy_asset_declaration: '- ${NEXENT_TEST_HOME}/config/users.yaml
 
       - ${NEXENT_TEST_HOME}/config/secrets.env
 
-      - 故障注入：monkeypatch management.services.knowledge_base.service.get_vector_db_core，使 vdb_core.get_indices_detail 分别抛 AppException
-      与通用 Exception
+      - 故障注入：通过注入 AgentOS statistics client 使 collection_usage_statistics 抛 AppException 与通用 Exception
 
-      - 源文件账本 fixture：构造 get_committed_bytes_by_kb / get_tenant_committed_source_bytes 的稳定返回'
+      - 源文件账本 fixture：通过 SI 只读存储提供 knowledge/ledger/config 记录，构造源文件已提交字节'
   steps:
   - order: 1
-    action: 准备隔离租户与测试用户：为测试用户设置有限个人配额（set_personal_user_quota），构造包含非零 source bytes 的源文件账本提交记录 fixture，使 get_committed_bytes_by_kb
-      返回稳定用量。
-    expected: ES 统计抛 AppException 或通用 Exception 时，check_personal_user_quota 与 check_personal_kb_quota 均不抛 TENANT_PERSONAL_KB_QUOTA_UNAVAILABLE。
+    action: 准备隔离租户与测试用户：在 SI 只读存储中构造知识库、源文件账本提交记录与个人配额配置，使 TenantQuotaUsage.read 返回稳定的源文件用量。
+    expected: ES 统计抛 AppException 或通用 Exception 时，TenantQuotaUsage.read 与 prepare_document_admission 均不抛 TENANT_PERSONAL_KB_QUOTA_UNAVAILABLE。
   - order: 2
-    action: 故障注入A：monkeypatch management.services.knowledge_base.service.get_vector_db_core，使 vdb_core.get_indices_detail
-      抛出 AppException。
+    action: 故障注入A：使 AgentOS statistics client 抛出 AppException。
     expected: 源文件账本用量未超限时配额检查放行；超限时仅抛 TENANT_PERSONAL_KB_QUOTA_EXCEEDED，错误信息基于源文件账本 bytes。
   - order: 3
-    action: 调用 QuotaService.check_personal_user_quota(user_id, upload_bytes) 与 check_personal_kb_quota(user_id, upload_bytes,
-      kb_record)，记录返回或抛出的错误码。
-    expected: get_usage 正常返回，total_bytes 等于源文件账本口径（get_tenant_committed_source_bytes），es_physical_bytes 作为独立字段返回且不影响 total_bytes
-      与配额判定。
+    action: 调用 prepare_document_admission(INDEX_NAME, pending, actor)，记录返回或抛出的错误码。
+    expected: TenantQuotaUsage.read 正常返回，total_bytes 等于源文件账本口径（tenant_source_bytes），es_physical_bytes 作为独立字段返回且不影响 total_bytes 与配额判定。
   - order: 4
-    action: 调用 QuotaService.get_usage(force_refresh=True, detail=True)，记录 total_bytes、es_physical_bytes 与 usage_pct。
-    expected: 仅当源文件账本查询失败且 strict=True 时抛出 TENANT_PERSONAL_KB_QUOTA_UNAVAILABLE，证明 fail-closed 仅约束源文件账本。
+    action: 调用 TenantQuotaUsage.read(force_refresh=True, detail=True)，记录 total_bytes、es_physical_bytes 与 usage_pct。
+    expected: 仅当源文件账本查询失败时 prepare_document_admission 抛出 TENANT_PERSONAL_KB_QUOTA_UNAVAILABLE，证明 fail-closed 仅约束源文件账本。
   - order: 5
-    action: 故障注入B：改为使 get_indices_detail 抛出通用 Exception，重复步骤3-4。
+    action: 故障注入B：改为使 AgentOS statistics client 抛出通用 Exception，重复步骤3-4。
     expected: 全流程无未处理异常，ES 故障仅产生 logger.warning 告警日志，不泄露任何凭据。
   - order: 6
-    action: 对照场景：打桩 get_committed_bytes_by_kb 抛异常（源文件账本故障），在 strict=True 下调用 check_personal_user_quota，记录错误码以确认 fail-closed
-      仅约束源文件账本。
+    action: 对照场景：使 SI 存储端口抛异常（源文件账本故障），调用 prepare_document_admission，记录错误码以确认 fail-closed 仅约束源文件账本。
     expected: 全流程无未处理异常，ES 故障仅产生 logger.warning 告警日志，不泄露任何凭据。
   expected_results:
-  - ES 统计抛 AppException 或通用 Exception 时，check_personal_user_quota 与 check_personal_kb_quota 均不抛 TENANT_PERSONAL_KB_QUOTA_UNAVAILABLE。
+  - ES 统计抛 AppException 或通用 Exception 时，TenantQuotaUsage.read 与 prepare_document_admission 均不抛 TENANT_PERSONAL_KB_QUOTA_UNAVAILABLE。
   - 源文件账本用量未超限时配额检查放行；超限时仅抛 TENANT_PERSONAL_KB_QUOTA_EXCEEDED，错误信息基于源文件账本 bytes。
-  - get_usage 正常返回，total_bytes 等于源文件账本口径（get_tenant_committed_source_bytes），es_physical_bytes 作为独立字段返回且不影响 total_bytes 与配额判定。
-  - 仅当源文件账本查询失败且 strict=True 时抛出 TENANT_PERSONAL_KB_QUOTA_UNAVAILABLE，证明 fail-closed 仅约束源文件账本。
+  - TenantQuotaUsage.read 正常返回，total_bytes 等于源文件账本口径（tenant_source_bytes），es_physical_bytes 作为独立字段返回且不影响 total_bytes 与配额判定。
+  - 仅当源文件账本查询失败时 prepare_document_admission 抛出 TENANT_PERSONAL_KB_QUOTA_UNAVAILABLE，证明 fail-closed 仅约束源文件账本。
   - 全流程无未处理异常，ES 故障仅产生 logger.warning 告警日志，不泄露任何凭据。
   forbidden_side_effects: []
   source:
@@ -72,25 +65,24 @@ case:
 
     - ${NEXENT_TEST_HOME}/config/secrets.env
 
-    - 故障注入：monkeypatch management.services.knowledge_base.service.get_vector_db_core，使 vdb_core.get_indices_detail 分别抛 AppException
-    与通用 Exception
+    - 故障注入：通过注入 AgentOS statistics client 使 collection_usage_statistics 抛 AppException 与通用 Exception
 
-    - 源文件账本 fixture：构造 get_committed_bytes_by_kb / get_tenant_committed_source_bytes 的稳定返回'
+    - 源文件账本 fixture：通过 SI 只读存储提供 knowledge/ledger/config 记录，构造源文件已提交字节'
   metrics:
-  - ES 统计抛 AppException 或通用 Exception 时，check_personal_user_quota 与 check_personal_kb_quota 均不抛 TENANT_PERSONAL_KB_QUOTA_UNAVAILABLE。
+  - ES 统计抛 AppException 或通用 Exception 时，TenantQuotaUsage.read 与 prepare_document_admission 均不抛 TENANT_PERSONAL_KB_QUOTA_UNAVAILABLE。
   - 源文件账本用量未超限时配额检查放行；超限时仅抛 TENANT_PERSONAL_KB_QUOTA_EXCEEDED，错误信息基于源文件账本 bytes。
-  - get_usage 正常返回，total_bytes 等于源文件账本口径（get_tenant_committed_source_bytes），es_physical_bytes 作为独立字段返回且不影响 total_bytes 与配额判定。
-  - 仅当源文件账本查询失败且 strict=True 时抛出 TENANT_PERSONAL_KB_QUOTA_UNAVAILABLE，证明 fail-closed 仅约束源文件账本。
+  - TenantQuotaUsage.read 正常返回，total_bytes 等于源文件账本口径（tenant_source_bytes），es_physical_bytes 作为独立字段返回且不影响 total_bytes 与配额判定。
+  - 仅当源文件账本查询失败时 prepare_document_admission 抛出 TENANT_PERSONAL_KB_QUOTA_UNAVAILABLE，证明 fail-closed 仅约束源文件账本。
   - 全流程无未处理异常，ES 故障仅产生 logger.warning 告警日志，不泄露任何凭据。
   thresholds:
-  - ES 统计抛 AppException 或通用 Exception 时，check_personal_user_quota 与 check_personal_kb_quota 均不抛 TENANT_PERSONAL_KB_QUOTA_UNAVAILABLE。
+  - ES 统计抛 AppException 或通用 Exception 时，TenantQuotaUsage.read 与 prepare_document_admission 均不抛 TENANT_PERSONAL_KB_QUOTA_UNAVAILABLE。
   - 源文件账本用量未超限时配额检查放行；超限时仅抛 TENANT_PERSONAL_KB_QUOTA_EXCEEDED，错误信息基于源文件账本 bytes。
-  - get_usage 正常返回，total_bytes 等于源文件账本口径（get_tenant_committed_source_bytes），es_physical_bytes 作为独立字段返回且不影响 total_bytes 与配额判定。
-  - 仅当源文件账本查询失败且 strict=True 时抛出 TENANT_PERSONAL_KB_QUOTA_UNAVAILABLE，证明 fail-closed 仅约束源文件账本。
+  - TenantQuotaUsage.read 正常返回，total_bytes 等于源文件账本口径（tenant_source_bytes），es_physical_bytes 作为独立字段返回且不影响 total_bytes 与配额判定。
+  - 仅当源文件账本查询失败时 prepare_document_admission 抛出 TENANT_PERSONAL_KB_QUOTA_UNAVAILABLE，证明 fail-closed 仅约束源文件账本。
   - 全流程无未处理异常，ES 故障仅产生 logger.warning 告警日志，不泄露任何凭据。
   recovery_expectations:
-  - ES 统计抛 AppException 或通用 Exception 时，check_personal_user_quota 与 check_personal_kb_quota 均不抛 TENANT_PERSONAL_KB_QUOTA_UNAVAILABLE。
+  - ES 统计抛 AppException 或通用 Exception 时，TenantQuotaUsage.read 与 prepare_document_admission 均不抛 TENANT_PERSONAL_KB_QUOTA_UNAVAILABLE。
   - 源文件账本用量未超限时配额检查放行；超限时仅抛 TENANT_PERSONAL_KB_QUOTA_EXCEEDED，错误信息基于源文件账本 bytes。
-  - get_usage 正常返回，total_bytes 等于源文件账本口径（get_tenant_committed_source_bytes），es_physical_bytes 作为独立字段返回且不影响 total_bytes 与配额判定。
-  - 仅当源文件账本查询失败且 strict=True 时抛出 TENANT_PERSONAL_KB_QUOTA_UNAVAILABLE，证明 fail-closed 仅约束源文件账本。
+  - TenantQuotaUsage.read 正常返回，total_bytes 等于源文件账本口径（tenant_source_bytes），es_physical_bytes 作为独立字段返回且不影响 total_bytes 与配额判定。
+  - 仅当源文件账本查询失败时 prepare_document_admission 抛出 TENANT_PERSONAL_KB_QUOTA_UNAVAILABLE，证明 fail-closed 仅约束源文件账本。
   - 全流程无未处理异常，ES 故障仅产生 logger.warning 告警日志，不泄露任何凭据。

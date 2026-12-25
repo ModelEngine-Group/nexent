@@ -59,7 +59,19 @@ journey("PW-EVAL-RUN-01", async (context) => {
   await executeFixedScenario(context, {
     preconditions: [
       async () => `controller prepared published Agent ${agent} version ${version}`,
-      async () => `real configured Judge model ${judge}`,
+      async () => {
+        const response = await page.request.post(
+          `/api/model/healthcheck?display_name=${encodeURIComponent(judge)}&model_type=llm`
+        );
+        if (!response.ok()) throw new Error(`judge model healthcheck returned ${response.status()}`);
+        const payload = await response.json().catch(() => ({}));
+        if (payload?.data?.connectivity !== true) {
+          const error = new Error(`configured real Judge model ${judge} is unavailable`);
+          error.name = "DependencyFailure";
+          throw error;
+        }
+        return `real configured Judge model ${judge}`;
+      },
       async () => `published deterministic Evaluator ${evaluator}`,
       async () => `owned one-case Evaluation Set ${setName}`,
     ],
@@ -120,6 +132,15 @@ journey("PW-EVAL-RUN-01", async (context) => {
         const payload = await response.json();
         const result = payload.data || payload;
         trialAnswer = String(result.answer || "");
+        if (!trialAnswer.trim()) {
+          const reasons = result.reasons || {};
+          const reasonText = Object.values(reasons).map(String).join("; ");
+          const error = new Error(
+            `trial run ${trialRunId} returned an empty answer: ${reasonText || "no evaluator reasons"}`
+          );
+          if (/no final answer|final_answer/i.test(reasonText)) error.name = "DependencyFailure";
+          throw error;
+        }
         expect(trialAnswer).toContain("NX-EVAL-92831");
         expect(Object.keys(result.scores || {})).toContain(evaluator);
         const modal = page.getByRole("dialog", { name: "试运行结果", exact: true });

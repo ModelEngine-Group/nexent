@@ -49,10 +49,13 @@ journey("PW-RESOURCE-04", async (context) => {
         try {
           modelPreparationStarted = true;
           const asset = configuredModel("llm");
+          const provider = asset.provider === "openai-compatible"
+            ? "OpenAI-API-Compatible"
+            : (asset.provider || "OpenAI-API-Compatible");
           // Resource isolation is the UI acceptance here; model creation has
           // its own Journey. Prepare this owned alias through the current API.
           const added = await owner.page.request.post("/api/model/create", { data: {
-            model_factory: asset.provider || "OpenAI-API-Compatible",
+            model_factory: provider,
             model_name: asset.model, model_type: "llm", base_url: asset.baseUrl,
             api_key: asset.secret, display_name: ownedModel,
             max_tokens: asset.maxTokens || 4096, skip_default_backfill: true,
