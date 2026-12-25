@@ -1,0 +1,91 @@
+.panel {
+  --line: var(--color-border-separator, var(--color-border));
+  font-size: 14px;
+  line-height: 1.5;
+}
+.panel footer,
+.standalone,
+.columns {
+  border-top: 1px solid var(--line);
+}
+.standalone {
+  --row-height: 32px;
+  display: flex;
+  gap: 16px;
+  align-items: flex-start;
+  padding: 8px 16px;
+}
+.standalone > span,
+.standalone .choice {
+  display: flex;
+  align-items: center;
+  min-height: var(--row-height);
+  line-height: 22px;
+}
+.wrap {
+  display: flex;
+  flex-wrap: wrap;
+  min-width: 0;
+  column-gap: 16px;
+  max-height: calc(3 * var(--row-height));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.columns {
+  display: grid;
+  grid-template-columns: minmax(96px, 31%) minmax(0, 1fr);
+  height: 269px;
+}
+@media (max-height: 800px) {
+  .columns {
+    height: 197px;
+  }
+}
+.navigation,
+.values {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 8px;
+}
+.navigation {
+  border-right: 1px solid var(--line);
+}
+.navigation button {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  width: 100%;
+  text-align: left;
+  border-radius: 7px;
+  min-height: 36px;
+  margin-bottom: 3px;
+  padding: 6px 8px;
+}
+.navigation button:hover,
+.values .choice:hover {
+  background: var(--color-hover);
+}
+.navigation button[aria-pressed="true"] {
+  color: var(--color-brand);
+  background: var(--color-select);
+  font-weight: 500;
+}
+.values {
+  padding-top: 0;
+}
+.panel .choice {
+  display: flex;
+  align-items: center;
+  max-width: 100%;
+  margin: 0;
+  font-size: inherit;
+}
+.panel .choice > span:last-child {
+  min-width: 0;
+  padding-inline-end: 0;
+}
+.values .choice {
+  min-height: 30px;
+  border-radius: 6px;
+  padding: 4px 8px;
+}

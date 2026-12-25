@@ -82,7 +82,7 @@ db_models_mock.McpCommunityRecord.config_json = _MockColumn()
 db_models_mock.McpCommunityRecord.registry_json = _MockColumn()
 
 
-from management.db.mcp.community import get_mcp_community_records, get_mcp_community_tag_stats, create_mcp_community_record, get_mcp_community_record_by_id_and_tenant, update_mcp_community_record_by_id, delete_mcp_community_record_by_id, list_mcp_community_records_by_tenant_and_user, get_mcp_community_tag_stats_by_tenant, list_mcp_community_review_records, update_mcp_community_review_status
+from management.db.mcp.community import get_mcp_community_records, create_mcp_community_record, get_mcp_community_record_by_id_and_tenant, update_mcp_community_record_by_id, delete_mcp_community_record_by_id, list_mcp_community_records_by_tenant_and_user, list_mcp_community_review_records, update_mcp_community_review_status
 
 
 class MockCommunityRecord:
@@ -178,39 +178,6 @@ def test_get_community_records_pagination(monkeypatch, mock_session):
     assert result["count"] == 30
     assert result["nextCursor"] == "30"
 
-
-# ============================================================================
-# get_mcp_community_tag_stats
-# ============================================================================
-
-def test_get_community_tag_stats(monkeypatch, mock_session):
-    """Test retrieval of community tag statistics."""
-    session, query = mock_session
-
-    # Create mock rows with tag and count attributes
-    mock_row1 = MagicMock()
-    mock_row1.tag = "tag1"
-    mock_row1.count = 5
-    mock_row2 = MagicMock()
-    mock_row2.tag = "tag2"
-    mock_row2.count = 3
-
-    mock_all = MagicMock()
-    mock_all.all.return_value = [mock_row1, mock_row2]
-    mock_group = MagicMock()
-    mock_group.order_by.return_value = mock_all
-    mock_filter = MagicMock()
-    mock_filter.group_by.return_value = mock_group
-    query.filter.return_value = mock_filter
-
-    mock_ctx = MagicMock()
-    mock_ctx.__enter__.return_value = session
-    mock_ctx.__exit__.return_value = None
-    monkeypatch.setattr("management.db.mcp.community.get_db_session", lambda: mock_ctx)
-
-    result = get_mcp_community_tag_stats()
-    assert len(result) == 2
-    assert result[0] == {"tag": "tag1", "count": 5}
 
 
 # ============================================================================
@@ -365,35 +332,6 @@ def test_list_community_records_by_tenant(monkeypatch, mock_session):
     assert len(result) == 2
 
 
-# ============================================================================
-# get_mcp_community_tag_stats_by_tenant
-# ============================================================================
-
-def test_get_community_tag_stats_by_tenant(monkeypatch, mock_session):
-    """Test retrieval of community tag statistics for a tenant."""
-    session, query = mock_session
-
-    mock_row = MagicMock()
-    mock_row.tag = "tagA"
-    mock_row.count = 10
-
-    mock_all = MagicMock()
-    mock_all.all.return_value = [mock_row]
-    mock_group = MagicMock()
-    mock_group.order_by.return_value = mock_all
-    mock_filter = MagicMock()
-    mock_filter.group_by.return_value = mock_group
-    query.filter.return_value = mock_filter
-
-    mock_ctx = MagicMock()
-    mock_ctx.__enter__.return_value = session
-    mock_ctx.__exit__.return_value = None
-    monkeypatch.setattr("management.db.mcp.community.get_db_session", lambda: mock_ctx)
-
-    result = get_mcp_community_tag_stats_by_tenant("tid")
-    assert len(result) == 1
-    assert result[0] == {"tag": "tagA", "count": 10}
-
 
 # ============================================================================
 # get_mcp_community_records - filter paths
@@ -427,32 +365,6 @@ def test_get_community_records_with_search(monkeypatch, mock_session):
     assert result["count"] == 1
     assert result["items"][0]["mcp_name"] == "svc1"
 
-
-def test_get_community_records_with_tag(monkeypatch, mock_session):
-    """Test get_mcp_community_records with tag filter."""
-    session, query = mock_session
-    r = MockCommunityRecord(1, "svc1", tags=["llm"])
-
-    mock_limit = MagicMock()
-    mock_limit.all.return_value = [r]
-    mock_order = MagicMock()
-    mock_order.limit.return_value = mock_limit
-    mock_filter_tag = MagicMock()
-    mock_filter_tag.order_by.return_value = mock_order
-    mock_filter_base = MagicMock()
-    mock_filter_base.filter.return_value = mock_filter_tag
-    query.filter.return_value = mock_filter_base
-
-    mock_ctx = MagicMock()
-    mock_ctx.__enter__.return_value = session
-    mock_ctx.__exit__.return_value = None
-    monkeypatch.setattr("management.db.mcp.community.get_db_session", lambda: mock_ctx)
-    monkeypatch.setattr("management.db.mcp.community.as_dict", lambda obj: {
-        "community_id": obj.community_id, "mcp_name": obj.mcp_name, "tags": obj.tags,
-    })
-
-    result = get_mcp_community_records(tag="llm", limit=30)
-    assert result["count"] == 1
 
 
 def test_get_community_records_with_transport_type(monkeypatch, mock_session):
@@ -630,7 +542,7 @@ def test_list_review_records_with_filters(monkeypatch, mock_session):
     })
 
     result = list_mcp_community_review_records(
-        tenant_id="tid", status="pending", tag="ai", transport_type="url",
+        tenant_id="tid", status="pending", transport_type="url",
     )
     assert result["count"] == 1
 

@@ -28,7 +28,7 @@ import { useTranslation } from "react-i18next";
 import AgentImportWizard from "@/components/agent/AgentImportWizard";
 import CreateAgentModal from "@/components/agent/CreateAgentModal";
 
-import TagFilterPopover from "@/components/tag/TagFilterPopover";
+import GroupedTagFilter from "@/components/tag/GroupedTagFilter";
 import { useGuidePreference } from "@/hooks/useGuidePreference";
 import { useAgentList } from "@/hooks/agent/useAgentList";
 import { useAgentFileImport } from "@/hooks/agent/useAgentFileImport";
@@ -278,14 +278,16 @@ export default function AgentsPage() {
                     className="!h-8 !w-full"
                   />
                 </div>
-                <TagFilterPopover
+                <GroupedTagFilter
+                  title={t("resourceCenter.tags")}
+                  label={t("repository.groupedTagFilter.button")}
                   definitions={tagDefinitions ?? []}
                   value={tagPredicates}
                   onChange={(value) => {
                     setTagPredicates(value);
                     setPage(1);
                   }}
-                  buttonClassName="!h-8 shrink-0"
+                  className="!h-8 shrink-0"
                 />
                 <div className="ml-auto flex flex-wrap items-center gap-2">
                   {importButton}

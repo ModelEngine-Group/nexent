@@ -81,12 +81,10 @@ function renderMine() {
   const filters = {
     search: "",
     transport: FILTER_ALL,
-    tag: FILTER_ALL,
   } as const;
   const localList: ComponentProps<typeof MyMcp>["localList"] = {
     services,
     filteredServices: services,
-    tagStats: [],
     filters: { ...filters, source: FILTER_ALL },
     updateFilter: vi.fn(),
     loading: false,
@@ -95,7 +93,6 @@ function renderMine() {
   const myPublished: ComponentProps<typeof MyMcp>["myPublished"] = {
     items,
     filteredItems: items,
-    tagStats: [],
     filters,
     updateFilter: vi.fn(),
     search: "",

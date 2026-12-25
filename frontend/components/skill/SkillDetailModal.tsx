@@ -23,7 +23,7 @@ import { normalizeSkillFiles } from "@/lib/skillFileUtils";
 import log from "@/lib/logger";
 import SkillDraftPanel from "./SkillDraftPanel";
 import SkillReadOnlyDetail from "./SkillReadOnlyDetail";
-import SkillPanelTitle from "./SkillPanelTitle";
+import SkillPanelTitle, { skillDrawerHeader } from "./SkillPanelTitle";
 import { RESOURCE_REPOSITORY_DETAIL_DRAWER_WIDTH } from "@/const/resourceRepository";
 
 interface SkillDetailModalProps {
@@ -74,9 +74,10 @@ export default function SkillDetailModal({
         zIndex={zIndex}
         mask={{ closable: maskClosable }}
         destroyOnHidden
+        styles={{ header: skillDrawerHeader }}
+        extra={exportAction}
         footer={
           <div className="flex justify-end gap-2">
-            {exportAction}
             <Button className="min-w-[88px]" onClick={onClose}>
               {t("common.cancel")}
             </Button>
@@ -257,7 +258,7 @@ function SkillDetailContent({
         spinning={loading}
         classNames={{ root: "min-h-0 flex-1", container: "h-full" }}
       >
-        <div className="h-full">
+        <div className={repositoryLayout ? "flex h-full flex-col overflow-y-auto" : "h-full"}>
           {repositoryLayout ? (
             <SkillReadOnlyDetail
               source={formatSource(detail.source, t)}

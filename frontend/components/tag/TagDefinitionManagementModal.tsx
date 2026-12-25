@@ -2,7 +2,7 @@
 
 "use client";
 
-import { Drawer, Modal } from "antd";
+import { Drawer, Button } from "antd";
 import { useTranslation } from "react-i18next";
 import TagDefinitionManagementPanel from "./TagDefinitionManagementPanel";
 
@@ -10,8 +10,12 @@ interface TagDefinitionManagementModalProps {
   open: boolean;
   onClose: () => void;
   bucketId: number;
-  bucketName: string;
+  capacity?: number;
   canManage: boolean;
+  canCreate?: boolean;
+  canDelete?: boolean;
+  onRetry?: () => void;
+  error?: string;
   documentTags?: boolean;
 }
 
@@ -19,8 +23,12 @@ export default function TagDefinitionManagementModal({
   open,
   onClose,
   bucketId,
-  bucketName,
+  capacity,
   canManage,
+  canCreate,
+  canDelete,
+  onRetry,
+  error,
   documentTags = false,
 }: TagDefinitionManagementModalProps) {
   const { t } = useTranslation("common");
@@ -31,54 +39,42 @@ export default function TagDefinitionManagementModal({
         key={bucketId}
         bucketId={bucketId}
         canManage={canManage}
-        stableTableHeight={!documentTags}
-        documentTags={documentTags}
+        canCreate={canCreate}
+        canDelete={canDelete}
+        onClose={onClose}
+        capacity={capacity}
+        library={documentTags ? "knowledge_content" : "default_resource"}
       />
     ) : (
       <div className="py-10 text-center text-sm text-[var(--color-text-secondary)]">
-        {t("common.loading")}
+        {onRetry ? (
+          <>
+            <div>{error || t("tagManagement.empty.noLibraries")}</div>
+            <Button type="link" onClick={onRetry}>
+              {t("common.retry")}
+            </Button>
+          </>
+        ) : (
+          t("common.loading")
+        )}
       </div>
     ));
-  if (documentTags) {
-    return (
-      <Drawer
-        open={open}
-        onClose={onClose}
-        size="min(100vw, 560px)"
-        zIndex={1200}
-        destroyOnHidden
-        title={
-          <div>
-            <div className="flex flex-wrap items-center gap-2">
-              <span>{t("tagManagement.title.definitionManagement")}</span>
-              <code className="rounded-md bg-[var(--color-fill)] px-1.5 py-0.5 text-xs font-normal text-[var(--color-text-secondary)]">
-                knowledge_content
-              </code>
-            </div>
-            <p className="mt-1 text-xs font-normal text-[var(--color-text-secondary)]">
-              {t("tagManagement.documentDrawer.description")}
-            </p>
-          </div>
-        }
-        closable={{ placement: "end" }}
-        styles={{ body: { padding: 0 } }}
-      >
-        {content}
-      </Drawer>
-    );
-  }
   return (
-    <Modal
-      title={`${t("tagManagement.title.definitionManagement")} - ${bucketName}`}
+    <Drawer
       open={open}
-      onCancel={onClose}
-      footer={null}
-      width={1100}
+      onClose={onClose}
+      size="min(100vw, 560px)"
       zIndex={1200}
-      centered
       destroyOnHidden
+      aria-label={t(
+        documentTags
+          ? "tagManagement.groupedFilter.documentTitle"
+          : "tagManagement.title.definitionManagement"
+      )}
+      closable={bucketId > 0 ? false : { placement: "end" }}
+      styles={{ body: { padding: 0, scrollbarGutter: "stable" } }}
     >
       {content}
-    </Modal>
+    </Drawer>
   );
 }

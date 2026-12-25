@@ -1,12 +1,6 @@
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
-import {
-  fireEvent,
-  render,
-  screen,
-  waitFor,
-  within,
-} from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
 import GroupedTagFilter from "@/components/tag/GroupedTagFilter";
@@ -126,33 +120,31 @@ describe("GroupedTagFilter", () => {
     expect(trigger()).toHaveAttribute("aria-expanded", "false");
   });
 
-  it("loads counts once per open and clears them on close", async () => {
-    const loadCounts = vi.fn(async () => new Map([[11, 4]]));
-    baseProps({ loadCounts });
-
-    togglePopover();
-    const engineering = await screen.findByRole("checkbox", {
-      name: "Engineering",
+  it("clears the entire current group even when search hides some choices", () => {
+    const { props } = baseProps({
+      value: [
+        { definition_id: 10, value_ids: [11, 12] },
+        { definition_id: 20, value_ids: [21] },
+      ],
     });
-    expect(
-      await within(engineering.closest("label")!).findByText("4")
-    ).toBeInTheDocument();
-    // Values without assignments still show a number once counts are known.
-    const finance = screen.getByRole("checkbox", { name: "Finance" });
-    expect(
-      within(finance.closest("label")!).getByText("0")
-    ).toBeInTheDocument();
-    expect(loadCounts).toHaveBeenCalledTimes(1);
-
     togglePopover();
-    await waitFor(() =>
-      expect(screen.queryByRole("heading")).not.toBeInTheDocument()
+    fireEvent.change(screen.getByRole("textbox"), {
+      target: { value: "Engineering" },
+    });
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "tagManagement.groupedFilter.clearGroup",
+      })
     );
-    togglePopover();
-    await waitFor(() => expect(loadCounts).toHaveBeenCalledTimes(2));
+    expect(props.onChange).toHaveBeenLastCalledWith([
+      { definition_id: 20, value_ids: [21] },
+    ]);
+    expect(
+      screen.queryByText("tagManagement.groupedFilter.matchRule")
+    ).toBeNull();
   });
 
-  it("hides the numbers when no count loader is provided", async () => {
+  it("hides the numbers next to tag values", async () => {
     baseProps();
     togglePopover();
     const engineering = await screen.findByRole("checkbox", {

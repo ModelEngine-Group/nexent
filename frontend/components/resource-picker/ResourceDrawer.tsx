@@ -8,12 +8,7 @@ import { Check, ChevronDown, RefreshCw, Search, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
 import { cn } from "@/lib/utils";
-import type {
-  ResourcePickerTab,
-  ResourceRowItem,
-  SelectedItem,
-  TagOption,
-} from "./types";
+import type { ResourcePickerTab, ResourceRowItem, SelectedItem } from "./types";
 
 /** Square checkbox matching the design spec (16x16, radius 2, blue when checked). */
 export function CheckMark({
@@ -53,29 +48,22 @@ export function CheckMark({
   );
 }
 
-/** Search input plus optional tag dropdown (hidden when no tag options provided). */
+/** Search input plus optional grouped tag filter. */
 export function SearchRow({
   placeholder,
   searchInputType = "text",
-  tagOptions,
   tagFilter,
   onSearch,
-  onTagChange,
   keyword,
-  tag,
   disabled = false,
 }: {
   placeholder: string;
   searchInputType?: "text" | "search";
-  tagOptions?: TagOption[];
   tagFilter?: ReactNode;
   onSearch?: (keyword: string) => void;
-  onTagChange?: (value?: string) => void;
   keyword?: string;
-  tag?: string;
   disabled?: boolean;
 }) {
-  const { t } = useTranslation("common");
   return (
     <div data-picker-part="search" className="flex shrink-0 items-center gap-4">
       <Input
@@ -86,10 +74,7 @@ export function SearchRow({
         placeholder={placeholder}
         onChange={(e) => onSearch?.(e.target.value)}
         suffix={<Search size={14} className="text-[#999]" />}
-        className={cn(
-          "[&::placeholder]:!text-[#B8B8B8]",
-          !tagOptions ? "flex-1" : "h-8 flex-1"
-        )}
+        className={cn("[&::placeholder]:!text-[#B8B8B8]", "flex-1")}
         classNames={{
           input:
             "!border-0 !bg-transparent !p-0 !outline-none !shadow-none !placeholder:text-[#B8B8B8]",
@@ -104,34 +89,9 @@ export function SearchRow({
             borderColor: "rgba(217, 217, 217, 1)",
           },
         }}
-        style={!tagOptions ? undefined : { flex: 1 }}
         variant="outlined"
       />
-      {tagFilter !== undefined
-        ? tagFilter
-        : tagOptions && (
-            <Select
-              disabled={disabled}
-              value={tag}
-              allowClear
-              placeholder={t("resourcePicker.tags")}
-              options={tagOptions}
-              onChange={onTagChange}
-              suffixIcon={<ChevronDown size={12} className="text-[#666]" />}
-              className={cn(
-                "w-[222px] shrink-0",
-                "[&_.ant-select-selector]:!h-8 [&_.ant-select-selector]:!px-3 [&_.ant-select-selector]:!py-[5px] [&_.ant-select-selector]:!border-[rgba(201,201,201,1)]"
-              )}
-              styles={{
-                root: {
-                  width: 222,
-                  height: 32,
-                  boxSizing: "border-box",
-                },
-              }}
-              variant="outlined"
-            />
-          )}
+      {tagFilter}
     </div>
   );
 }
@@ -476,9 +436,7 @@ export interface ResourceDrawerProps {
   searchPlaceholder?: string;
   searchInputType?: "text" | "search";
   keyword?: string;
-  tag?: string;
   selected?: SelectedItem[];
-  tagOptions?: TagOption[];
   tagFilter?: ReactNode;
   listTitle?: string;
   tabs?: ResourcePickerTab[];
@@ -500,7 +458,6 @@ export interface ResourceDrawerProps {
   closeText?: string;
   onRemoveSelected?: (id: string) => void;
   onSearch?: (keyword: string) => void;
-  onTagChange?: (value?: string) => void;
   onTabChange?: (key: string) => void;
   onSelectAll?: (checked: boolean) => void;
   onRefresh?: () => void;
@@ -541,9 +498,7 @@ export function ResourceDrawer({
   searchPlaceholder,
   searchInputType,
   keyword,
-  tag,
   selected,
-  tagOptions,
   tagFilter,
   listTitle,
   tabs,
@@ -565,7 +520,6 @@ export function ResourceDrawer({
   closeText,
   onRemoveSelected,
   onSearch,
-  onTagChange,
   onTabChange,
   onSelectAll,
   onRefresh,
@@ -649,12 +603,9 @@ export function ResourceDrawer({
             placeholder={searchPlaceholder}
             searchInputType={searchInputType}
             keyword={keyword}
-            tag={tag}
             disabled={disabled || confirmLoading}
-            tagOptions={tagOptions}
             tagFilter={tagFilter}
             onSearch={onSearch}
-            onTagChange={onTagChange}
           />
         ) : null}
 

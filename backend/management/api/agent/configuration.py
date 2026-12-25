@@ -715,7 +715,6 @@ async def list_all_agent_info_api(
 async def list_agent_page_api(
     tenant_id: Optional[str] = Query(None, description="Tenant ID for filtering"),
     permission: Optional[str] = Query(None, description="EDIT or READ_ONLY"),
-    tag: Optional[str] = Query(None, description="Exact agent tag"),
     search: Optional[str] = Query(None, description="Agent name or description search"),
     created_by: Optional[str] = Query(None, description="Exact creator user ID"),
     created_by_not: Optional[str] = Query(None, description="Exclude creator user ID"),
@@ -740,7 +739,6 @@ async def list_agent_page_api(
             "user_id": user_id,
             "caller_tenant_id": auth_tenant_id,
             "permission": permission,
-            "tag": tag,
             "search": search,
             "page": page,
             "page_size": page_size,

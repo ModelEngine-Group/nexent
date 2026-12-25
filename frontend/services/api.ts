@@ -780,7 +780,6 @@ export const API_ENDPOINTS = {
     communityStatus: (id: number) =>
       `${API_BASE_URL}/mcp-tools/community/${id}/status`,
     communityMine: `${API_BASE_URL}/mcp-tools/community/mine`,
-    communityTagsStats: `${API_BASE_URL}/mcp-tools/community/tags/stats`,
     communityDownload: (marketId: number) =>
       `${API_BASE_URL}/mcp-tools/community/${marketId}/download`,
   },
@@ -868,7 +867,6 @@ export const API_ENDPOINTS = {
           JSON.stringify(params.tag_predicates)
         );
       }
-      if (params?.tag?.trim()) queryParams.append("tag", params.tag.trim());
       if (params?.sort_by_published_time)
         queryParams.append("sort_by_published_time", "true");
       if (params?.sort_by_downloads)
@@ -886,7 +884,6 @@ export const API_ENDPOINTS = {
     officialManagement: `${API_BASE_URL}/repository/agent/official/management`,
     officialManagementItem: (agentRepositoryId: number) =>
       `${API_BASE_URL}/repository/agent/official/management/${agentRepositoryId}`,
-    tagStats: `${API_BASE_URL}/repository/agent/tags`,
     importPrecheck: (agentRepositoryId: number) =>
       `${API_BASE_URL}/repository/agent/${agentRepositoryId}/import_precheck`,
     import: (agentRepositoryId: number) =>
@@ -929,7 +926,6 @@ export const API_ENDPOINTS = {
           JSON.stringify(params.tag_predicates)
         );
       }
-      if (params?.tag?.trim()) queryParams.append("tag", params.tag.trim());
       if (params?.sort_by_published_time)
         queryParams.append("sort_by_published_time", "true");
       if (params?.sort_by_update_time) {
@@ -969,7 +965,6 @@ export const API_ENDPOINTS = {
     mineSkillCounts: `${API_BASE_URL}/repository/skill/mine/counts`,
     detail: (skillRepositoryId: number) =>
       `${API_BASE_URL}/repository/skill/${skillRepositoryId}`,
-    tagStats: `${API_BASE_URL}/repository/skill/tags`,
     install: (skillRepositoryId: number) =>
       `${API_BASE_URL}/repository/skill/${skillRepositoryId}/install`,
     updateStatus: (skillRepositoryId: number) =>

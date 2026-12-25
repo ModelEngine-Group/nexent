@@ -2,6 +2,7 @@
 
 import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
+import { RepositoryPresentationContext } from "@/hooks/useRepositoryPresentation";
 import ResourceCardGrid from "@/components/resource/ResourceCardGrid";
 import ResourceCard from "@/components/resource/ResourceCard";
 import { REPOSITORY_PAGE_SIZE } from "@/const/resource";
@@ -16,6 +17,31 @@ const renderItem = (id: number) => (
 );
 
 describe("repository pagination", () => {
+  it.each(["mcp", "skill"] as const)("reserves a create slot on every %s page", (resourceType) => {
+    const pageView = (page: number) => (
+      <RepositoryPresentationContext.Provider value={{ layout: "cards", resourceType }}>
+        <ResourceCardGrid
+          items={resourceType === "skill" ? items.slice((page - 1) * 11, page * 11) : items}
+          paginateItems={resourceType === "mcp"}
+          total={items.length}
+          page={page}
+          pageSize={12}
+          onPageChange={vi.fn()}
+          createCard={<button>Create</button>}
+          renderItem={renderItem}
+        />
+      </RepositoryPresentationContext.Provider>
+    );
+    const { rerender } = render(pageView(1));
+    for (const page of [1, 2, 3]) {
+      rerender(pageView(page));
+      expect(screen.getByRole("button", { name: "Create" })).toBeVisible();
+      expect(screen.getAllByRole("heading").map((node) => node.textContent)).toEqual(
+        items.slice((page - 1) * 11, page * 11).map((id) => `Item ${id}`)
+      );
+    }
+  });
+
   it("keeps twelve results when visual rows and columns change", () => {
     const props = {
       items,

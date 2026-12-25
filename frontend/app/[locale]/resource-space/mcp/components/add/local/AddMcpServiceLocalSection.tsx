@@ -24,10 +24,8 @@ import McpDeploymentCards from "../../shared/McpDeploymentCards";
 import McpConfigurationSteps from "../../shared/McpConfigurationSteps";
 import { usePermission } from "@/hooks/permission/usePermission";
 import McpContainerLogsModal from "@/components/mcp/McpContainerLogsModal";
-import ResourceTagAssignmentModal from "@/components/tag/ResourceTagAssignmentModal";
-import TagChips from "@/components/tag/TagChips";
+import TagPicker from "@/components/tag/TagPicker";
 import { useTagDefinitions, useTagLibraries } from "@/hooks/useTagManagement";
-import McpTagField from "../../shared/McpTagField";
 import { testMcpConnectionService } from "@/services/mcpToolsService";
 
 const VALIDATION_FIELDS_BY_DEPLOYMENT: Record<
@@ -111,31 +109,13 @@ export default function AddMcpServiceLocalSection({
   const [logsOpen, setLogsOpen] = useState(false);
   const [step, setStep] = useState(0);
   const [testingConnection, setTestingConnection] = useState(false);
-  const [tagsOpen, setTagsOpen] = useState(false);
-  const [tagSelection, setTagSelection] = useState<Record<number, number[]>>(
-    {}
-  );
-  const tagLibraries = useTagLibraries({ enabled: tagsOpen });
+  const [tagSelection, setTagSelection] = useState<number[]>([]);
+  const tagLibraries = useTagLibraries();
   const defaultTagLibrary = tagLibraries.data?.find(
     (library) => library.bucket_key === "default_resource"
   );
   const tagDefinitions = useTagDefinitions(
     defaultTagLibrary?.bucket_id ?? null
-  );
-  const selectedTags = (tagDefinitions.data ?? []).flatMap((definition) =>
-    (definition.values ?? [])
-      .filter((value) =>
-        tagSelection[definition.definition_id]?.includes(value.value_id)
-      )
-      .map((value) => ({
-        definition_id: definition.definition_id,
-        definition_key: definition.definition_key,
-        definition_name: definition.definition_name,
-        selection_mode: definition.selection_mode,
-        value_id: value.value_id,
-        display_value: value.display_value,
-        value_status: value.status,
-      }))
   );
   const { isReady, can } = usePermission();
   const canSelectGroups = isReady && can("group:view");
@@ -146,7 +126,7 @@ export default function AddMcpServiceLocalSection({
     onSuccess: (name, mcpId) => {
       setDraft(createInitialDraft());
       setDeploymentType(McpDeploymentType.REMOTE_LINK);
-      setTagSelection({});
+      setTagSelection([]);
       form.resetFields();
       onAdded(name, mcpId);
     },
@@ -227,7 +207,7 @@ export default function AddMcpServiceLocalSection({
       setDeploymentStarted(true);
       setDeployedContainerId(null);
     }
-    await submit(draft, Object.values(tagSelection).flat());
+    await submit(draft, tagSelection);
   };
 
   const handleTestConnection = async () => {
@@ -464,16 +444,16 @@ export default function AddMcpServiceLocalSection({
                   />
                 </Form.Item>
               )}
-              <McpTagField
-                disabled={submitting}
-                onEdit={() => setTagsOpen(true)}
-              >
-                {selectedTags.length > 0 ? (
-                  <TagChips assignments={selectedTags} max={4} singleLine />
-                ) : (
-                  <span className="text-sm text-muted-foreground">—</span>
-                )}
-              </McpTagField>
+              <Form.Item label={t("mcpTools.form.tagsOptional")}>
+                <TagPicker
+                  definitions={tagDefinitions.data ?? []}
+                  loading={
+                    tagLibraries.loading || tagDefinitions.loading || submitting
+                  }
+                  value={tagSelection}
+                  onChange={setTagSelection}
+                />
+              </Form.Item>
             </div>
             {showGroupStep && (
               <ResourceGrantTable
@@ -546,17 +526,6 @@ export default function AddMcpServiceLocalSection({
             containerId={deployedContainerId}
           />
         )}
-        <ResourceTagAssignmentModal
-          open={tagsOpen}
-          onClose={() => setTagsOpen(false)}
-          resourceType="mcp_service"
-          resourceId=""
-          definitions={tagDefinitions.data ?? []}
-          definitionsLoading={tagLibraries.loading || tagDefinitions.loading}
-          canEdit
-          initialSelection={tagSelection}
-          onConfirmSelection={setTagSelection}
-        />
       </div>
     </ConfigProvider>
   );

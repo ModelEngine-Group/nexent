@@ -318,7 +318,9 @@ def test_list_repository_listings_marks_only_the_viewer_as_publisher(viewer_user
     assert "publisher_user_id" not in result["items"][0]
 
 
-def test_list_repository_listings_searches_structured_tags():
+@pytest.mark.parametrize("shared", [True, False])
+def test_list_repository_listings_searches_structured_tags(monkeypatch, shared):
+    monkeypatch.setattr(ars, "ENABLE_CROSS_TENANT_RESOURCE_REPOSITORY", shared)
     records = [
         _repository_record(agent_repository_id=1, agent_id=10, status="shared"),
         _repository_record(agent_repository_id=2, agent_id=11, status="shared"),
@@ -330,7 +332,7 @@ def test_list_repository_listings_searches_structured_tags():
         ars,
         "_find_agent_ids_matching_any_tag_predicate",
         return_value={"11"},
-    ):
+    ) as lookup:
         result = ars.list_agent_repository_listings_impl(
             "tenant_a",
             status="shared",
@@ -338,6 +340,7 @@ def test_list_repository_listings_searches_structured_tags():
             search_tag_predicates=[object()],
         )
 
+    assert lookup.call_args.kwargs["predicate_tenant_id"] == ("tenant_a" if shared else None)
     assert [item["agent_repository_id"] for item in result["items"]] == [2]
 
 
@@ -362,7 +365,7 @@ def test_list_repository_listings_filters_all_matching_structured_tags(monkeypat
             tag_predicates=[predicate],
         )
 
-    mock_filter.assert_called_once_with("tenant_a", ["10", "11"], [predicate])
+    mock_filter.assert_called_once_with("tenant_a", ["10", "11"], [predicate], predicate_tenant_id="tenant_a")
     assert [item["agent_repository_id"] for item in result["items"]] == [1, 2]
 
 
@@ -392,7 +395,8 @@ def test_cross_tenant_repository_tag_filter_uses_each_publisher_scope_before_pag
     ]
     predicate = object()
 
-    def filter_by_publisher(publisher_tenant_id, agent_ids, predicates):
+    def filter_by_publisher(publisher_tenant_id, agent_ids, predicates, *, predicate_tenant_id):
+        assert predicate_tenant_id == "tenant_current"
         assert predicates == [predicate]
         return {"10"} if publisher_tenant_id == "tenant_a" else {"11"}
 
@@ -419,8 +423,8 @@ def test_cross_tenant_repository_tag_filter_uses_each_publisher_scope_before_pag
         "total_pages": 2,
     }
     assert mock_filter.call_args_list == [
-        call("tenant_a", ["10"], [predicate]),
-        call("tenant_b", ["10", "11"], [predicate]),
+        call("tenant_a", ["10"], [predicate], predicate_tenant_id="tenant_current"),
+        call("tenant_b", ["10", "11"], [predicate], predicate_tenant_id="tenant_current"),
     ]
 
 
@@ -429,17 +433,18 @@ def test_tag_predicate_helpers_delegate_to_authorized_resource_filter(monkeypatc
 
     class TagManagementDB:
         @staticmethod
-        def filter_authorized_resource_ids(tenant_id, resource_type, resource_ids, predicates):
+        def filter_authorized_resource_ids(tenant_id, resource_type, resource_ids, predicates, *, predicate_tenant_id):
+            assert predicate_tenant_id == "viewer"
             calls.append((tenant_id, resource_type, resource_ids, predicates))
             return [resource_ids[-1]]
 
     set_import_attribute(monkeypatch, ars, "TagManagementDB", TagManagementDB)
 
     assert ars._find_agent_ids_matching_any_tag_predicate(
-        "tenant_a", [1, 2], ["first", "second"]
+        "tenant_a", [1, 2], ["first", "second"], predicate_tenant_id="viewer"
     ) == {"2"}
     assert ars._filter_agent_ids_by_tag_predicates(
-        "tenant_a", ["1", "2"], ["all"]
+        "tenant_a", ["1", "2"], ["all"], predicate_tenant_id="viewer"
     ) == {"2"}
     assert ars._find_agent_ids_matching_any_tag_predicate("tenant_a", [], ["first"]) == set()
     assert ars._filter_agent_ids_by_tag_predicates("tenant_a", ["1"], []) == set()

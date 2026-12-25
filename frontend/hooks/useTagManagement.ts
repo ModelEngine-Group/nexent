@@ -1,13 +1,18 @@
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { TagManagementContext } from "./tagManagementContext";
+import {
+  useContext,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 
 import { tagManagementApi } from "@/services/tagManagementService";
 import type {
   TagAssignment,
-  TagAssignmentBulkOutcome,
-  TagAssignmentBulkReplacePayload,
-  TagAssignmentReplacePayload,
   TagDefinition,
   TagLibrary,
   TagResourceType,
@@ -30,7 +35,8 @@ interface TagQueryOptions {
 
 function useTagQuery<T>(
   loader: () => Promise<T>,
-  enabled = true
+  enabled = true,
+  revision = 0
 ): TagQueryState<T> {
   const [data, setData] = useState<T | null>(null);
   const [loading, setLoading] = useState(false);
@@ -57,10 +63,17 @@ function useTagQuery<T>(
 
   useEffect(() => {
     if (!enabled) return;
-    void refresh();
-  }, [refresh, enabled]);
+    // Skip a superseded initial read, including Strict Mode's trial mount.
+    const requestId = requestIdRef.current;
+    queueMicrotask(() => {
+      if (requestIdRef.current === requestId) void refresh();
+    });
+    return () => {
+      requestIdRef.current += 1;
+    };
+  }, [refresh, enabled, revision]);
 
-  return { data, loading, error, refresh };
+  return { data, loading: enabled && loading, error, refresh };
 }
 
 export function useTagLibraries(
@@ -76,6 +89,7 @@ export function useTagDefinitions(
   bucketId: number | null,
   options?: TagQueryOptions
 ): TagQueryState<TagDefinition[]> {
+  const { revisions } = useContext(TagManagementContext);
   const hasBucket = typeof bucketId === "number" && bucketId > 0;
   return useTagQuery(
     useCallback(() => {
@@ -84,7 +98,8 @@ export function useTagDefinitions(
       }
       return tagManagementApi.listDefinitions(bucketId);
     }, [bucketId, hasBucket]),
-    (options?.enabled ?? true) && hasBucket
+    (options?.enabled ?? true) && hasBucket,
+    bucketId ? revisions[bucketId] : 0
   );
 }
 
@@ -92,12 +107,7 @@ export function useTagAssignments(
   resourceType: string,
   resourceId: string | null,
   options: { provider?: string | null; knowledgeBaseId?: string | null } = {}
-): TagQueryState<TagAssignment> & {
-  replace: (payload: TagAssignmentReplacePayload) => Promise<TagAssignment>;
-  replaceBulk: (
-    payload: TagAssignmentBulkReplacePayload
-  ) => Promise<TagAssignmentBulkOutcome[]>;
-} {
+): TagQueryState<TagAssignment> {
   // Callers routinely inline a fresh { provider, knowledgeBaseId } object on
   // every render.  Memoize by serialized content so the loader (and therefore
   // refresh -> effect) stays stable between renders with equal options, which
@@ -108,7 +118,7 @@ export function useTagAssignments(
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [optionsKey]
   );
-  const state = useTagQuery(
+  return useTagQuery(
     useCallback(() => {
       if (resourceId === null) {
         return Promise.resolve({
@@ -126,33 +136,4 @@ export function useTagAssignments(
       );
     }, [resourceType, resourceId, stableOptions])
   );
-
-  const replace = useCallback(
-    async (payload: TagAssignmentReplacePayload) => {
-      if (resourceId === null) throw new Error("Resource ID is required");
-      const result = await tagManagementApi.replaceAssignments(
-        resourceType,
-        resourceId,
-        payload,
-        stableOptions
-      );
-      await state.refresh();
-      return result;
-    },
-    [resourceType, resourceId, stableOptions, state]
-  );
-
-  const replaceBulk = useCallback(
-    async (payload: TagAssignmentBulkReplacePayload) => {
-      const result = await tagManagementApi.replaceAssignmentsBulk(
-        resourceType,
-        payload
-      );
-      await state.refresh();
-      return result;
-    },
-    [resourceType, state]
-  );
-
-  return { ...state, replace, replaceBulk };
 }

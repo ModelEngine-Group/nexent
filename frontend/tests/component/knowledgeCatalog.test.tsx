@@ -250,7 +250,7 @@ describe("local knowledge catalog", () => {
     expect(refresh).toHaveBeenCalledOnce();
   });
 
-  it("searches tag dimensions, counts assigned knowledge bases and applies grouped filters", async () => {
+  it("searches dimensions and filters without fetching per-tag counts", async () => {
     tagDefinitions.mockReturnValue([
       {
         definition_id: 10,
@@ -315,13 +315,8 @@ describe("local knowledge catalog", () => {
     const engineering = await screen.findByRole("checkbox", {
       name: "Engineering",
     });
-    expect(
-      await within(engineering.closest("label")!).findByText("1")
-    ).toBeInTheDocument();
-    expect(tagManagementApi.getKnowledgeAssignmentsBatch).toHaveBeenCalledWith([
-      "1",
-      "2",
-    ]);
+    expect(within(engineering.closest("label")!).queryByText("1")).toBeNull();
+    expect(tagManagementApi.getKnowledgeAssignmentsBatch).not.toHaveBeenCalled();
     expect(screen.queryByText("Archived")).not.toBeInTheDocument();
     fireEvent.click(engineering);
 
@@ -334,11 +329,6 @@ describe("local knowledge catalog", () => {
     );
     expect(props.onPageChange).toHaveBeenCalledWith(1);
 
-    expect(
-      within(
-        screen.getByRole("checkbox", { name: "Quality" }).closest("label")!
-      ).getByText("0")
-    ).toBeInTheDocument();
     fireEvent.click(screen.getByRole("checkbox", { name: "Quality" }));
     const search = screen.getByRole("textbox", {
       name: "tagManagement.groupedFilter.search",

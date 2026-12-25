@@ -278,7 +278,7 @@ export function AgentSpace({ active }: { active: boolean }) {
             <div className="flex w-full min-w-0 flex-wrap items-center gap-x-2 gap-y-1 leading-5 text-[#191919]/70">
               <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
                 <span className="inline-flex items-center gap-1 whitespace-nowrap">
-                  <Bot className="shrink-0" size={12} aria-hidden />
+                  <Bot className="shrink-0 text-primary/80" size={12} aria-hidden />
                   {t(
                     isMainAgent
                       ? "agentRepository.card.mainAgent"
@@ -286,7 +286,7 @@ export function AgentSpace({ active }: { active: boolean }) {
                   )}
                 </span>
                 <span className="inline-flex items-center gap-1 whitespace-nowrap">
-                  <Copy className="shrink-0" size={12} aria-hidden />
+                  <Copy className="shrink-0 text-primary/80" size={12} aria-hidden />
                   {t("resourceCenter.agentCardCopies", {
                     count: downloads,
                     formattedCount: downloads.toLocaleString(),

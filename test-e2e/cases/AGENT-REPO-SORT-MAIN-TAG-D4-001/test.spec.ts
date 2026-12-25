@@ -42,8 +42,8 @@ const SORT_LABEL = label("agentRepository.sort.label");
 const MAIN_AGENT_LABEL = label("agentRepository.card.mainAgent");
 const SUB_AGENT_LABEL = label("space.detail.tabs.subAgents");
 const AGENT_SEARCH_PLACEHOLDER = label("agentSelector.searchPlaceholder");
-const TAG_FILTER_BUTTON = label("repository.tagFilter.button");
-const TAG_FILTER_CLEAR = label("repository.tagFilter.clear");
+const TAG_FILTER_BUTTON = label("repository.groupedTagFilter.button");
+const TAG_FILTER_CLEAR = label("tagManagement.groupedFilter.clearAll");
 
 const MAIN_TITLE = "仓库智能体二";
 const ORDINARY_TITLE = "仓库智能体一";
@@ -60,11 +60,6 @@ const TAG_VALUE_ID = 311;
 const TAG_BUCKET_ID = 7;
 /** The historical defect: a tag array persisted as a Python-style string. */
 const STRINGIFIED_TAG_PAYLOAD = "['d4_value', 'd4_extra']";
-/** Accessible name of the tag filter's value selector for the fixture tag. */
-const TAG_FILTER_SELECT_ARIA = label("tagManagement.filter.ariaLabel").replace(
-  "{{definition}}",
-  TAG_SEARCH_KEYWORD
-);
 
 /** POST endpoints that only read data; every other non-GET is a write. */
 const READ_ONLY_POST_ENDPOINTS = new Set(["/agent/search_info", "/groups/list"]);
@@ -280,7 +275,6 @@ async function mockNexent(page) {
           ],
         },
       ]);
-    if (endpoint === "/repository/agent/tags") return json(route, { items: [] });
     if (endpoint === "/repository/agent") {
       const items = defaultOrderedListings();
       const current = Number(url.searchParams.get("page") ?? 1);
@@ -401,16 +395,12 @@ journey(ID, async (context) => {
       .getByRole("button", { name: TAG_FILTER_BUTTON, exact: true })
       .filter({ visible: true })
       .click();
-    await expect(page.getByLabel(TAG_FILTER_SELECT_ARIA)).toBeVisible();
+    await expect(page.getByRole("checkbox", { name: TAG_SEARCH_VALUE })).toBeVisible();
   };
 
   /** Select the fixture tag value offered by the open tag filter popover. */
   const selectTagFilterValue = async () => {
-    await page.getByLabel(TAG_FILTER_SELECT_ARIA).click();
-    await page
-      .locator(".ant-select-item-option:visible")
-      .filter({ hasText: TAG_SEARCH_VALUE })
-      .click();
+    await page.getByRole("checkbox", { name: TAG_SEARCH_VALUE }).click();
   };
 
   /** Drop the active tag selection through the popover's clear action. */

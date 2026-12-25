@@ -210,22 +210,31 @@ export function useMcpAddLocal({
       message.success(t("mcpTools.add.success"));
       if (tagValueIds.length > 0) {
         try {
-          const servers = await getMcpServerList(user?.tenantId);
-          const records: McpServerListRecord[] = servers.data;
-          const matches = records.filter(
-            (server) =>
-              server.service_name === createdServiceName &&
-              (isContainer || isLocalImage
-                ? Boolean(createdContainerId) &&
-                  server.container_id === createdContainerId
-                : server.mcp_url === draft.serverUrl.trim())
-          );
-          if (!servers.success || matches.length !== 1 || !matches[0].mcp_id) {
-            throw new Error("Created MCP service could not be identified");
+          // Some container streams only return a container ID. Prefer the
+          // created service ID whenever the response includes one.
+          if (!mcpId) {
+            const servers = await getMcpServerList(user?.tenantId);
+            const records: McpServerListRecord[] = servers.data;
+            const matches = records.filter(
+              (server) =>
+                server.service_name === createdServiceName &&
+                (isContainer || isLocalImage
+                  ? Boolean(createdContainerId) &&
+                    server.container_id === createdContainerId
+                  : server.mcp_url === draft.serverUrl.trim())
+            );
+            if (
+              !servers.success ||
+              matches.length !== 1 ||
+              !matches[0].mcp_id
+            ) {
+              throw new Error("Created MCP service could not be identified");
+            }
+            mcpId = matches[0].mcp_id;
           }
           await tagManagementApi.replaceAssignments(
             "mcp_service",
-            String(matches[0].mcp_id),
+            String(mcpId),
             { value_ids: tagValueIds }
           );
         } catch (error) {

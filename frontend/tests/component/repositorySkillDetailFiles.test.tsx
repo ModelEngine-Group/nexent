@@ -125,7 +125,14 @@ test("opens the entry source with line numbers and browses the published folders
   const install = footer.getByRole("button", {
     name: "resourceCenter.install",
   });
-  expect(footer.getAllByRole("button")).toHaveLength(2);
+  expect(footer.getAllByRole("button")).toHaveLength(1);
+  expect(
+    screen
+      .getByRole("button", {
+        name: "skillRepository.detail.exportZip",
+      })
+      .closest("header")
+  ).toBeTruthy();
   expect(
     footer.queryByRole("button", { name: "common.close" })
   ).not.toBeInTheDocument();

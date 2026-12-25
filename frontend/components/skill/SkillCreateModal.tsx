@@ -3,8 +3,11 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Alert, App, Button, Form, Input, Select, Steps } from "antd";
+import { Alert, App, Button, Form, Input, Steps } from "antd";
 import { FileUp, SquarePen } from "lucide-react";
+import { skillDraftKey } from "@/lib/skillLocalDraft";
+import { useSkillLocalDraft } from "./useSkillLocalDraft";
+import { useSkillDiscard } from "./useSkillDiscard";
 import { useTranslation } from "react-i18next";
 import { Drawer } from "antd";
 import { useAuthorizationContext } from "@/components/providers/AuthorizationProvider";
@@ -23,6 +26,8 @@ import { parseSkillCreationFile } from "@/lib/skillCreationDraft";
 import { getTenantResourceLimitMessage } from "@/const/errorMessageI18n";
 import type { SkillFileContent } from "@/types/skill";
 import SkillCreationFiles from "./SkillCreationFiles";
+import { skillDrawerHeader } from "./SkillPanelTitle";
+import SkillBasicInfo from "./SkillBasicInfo";
 import log from "@/lib/logger";
 
 interface CreationValues {
@@ -47,6 +52,7 @@ export default function SkillCreateModal({
 }) {
   const { t } = useTranslation("common");
   const { message, modal } = App.useApp();
+  const { checkpoint, hasChanges, confirmDiscard } = useSkillDiscard();
   const [form] = Form.useForm<CreationValues>();
   const { user, getAccessibleGroupIds } = useAuthorizationContext();
   const queryClient = useQueryClient();
@@ -74,11 +80,36 @@ export default function SkillCreateModal({
   const [creationUnconfirmed, setCreationUnconfirmed] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [unmatchedTags, setUnmatchedTags] = useState<string[]>([]);
+  const completed = useRef(false);
+  const [fieldRevision, setFieldRevision] = useState(0);
+  const restoredFiles = useRef<SkillFileContent[] | null>(null);
+  const local = useSkillLocalDraft<{
+    grant?: GrantDraft | null;
+    fields: CreationValues;
+    files: SkillFileContent[];
+    file: File | null;
+    unmatchedTags: string[];
+    createdId: number | null;
+    creationUnconfirmed: boolean;
+  }>(
+    open ? skillDraftKey(user, importOnly ? "import" : "manual") : null,
+    (draft) => {
+      setGrant(draft.grant ?? null);
+      form.setFieldsValue(draft.fields);
+      restoredFiles.current = draft.files;
+      setFiles(draft.files);
+      setMode(draft.file ? "import" : "manual");
+      setParsed(Boolean(draft.file));
+      setFile(draft.file);
+      setUnmatchedTags(draft.unmatchedTags);
+      setCreatedId(draft.createdId);
+      setCreationUnconfirmed(draft.creationUnconfirmed);
+    }
+  );
   const opened = useRef(false);
   const savingRef = useRef(false);
   const parseGeneration = useRef(0);
   const input = useRef<HTMLInputElement>(null);
-  const previousTags = useRef<number[]>([]);
   const tagsAttempted = useRef(false);
   const activeDefinitions = useMemo(
     () =>
@@ -89,6 +120,7 @@ export default function SkillCreateModal({
   );
   useEffect(() => {
     if (open && !opened.current) {
+      completed.current = false;
       form.resetFields();
       form.setFieldsValue({
         name: "",
@@ -98,6 +130,9 @@ export default function SkillCreateModal({
       });
       setGrant(null);
       setGroupsReady(false);
+      checkpoint(form.getFieldsValue(true), [
+        { path: "SKILL.md", content: "" },
+      ]);
       setStep(0);
       setMode(importOnly ? "import" : initialMode);
       setFiles([{ path: "SKILL.md", content: "" }]);
@@ -108,23 +143,55 @@ export default function SkillCreateModal({
       setCreationUnconfirmed(false);
       setSaveError(null);
       setUnmatchedTags([]);
-      previousTags.current = [];
       tagsAttempted.current = false;
     }
     if (!open) parseGeneration.current += 1;
     opened.current = open;
   }, [open, form, initialMode, importOnly]);
+  const { queue } = local;
+  useEffect(() => {
+    if (!open || completed.current || saving || (mode === "import" && !parsed))
+      return;
+    if (restoredFiles.current === files) {
+      restoredFiles.current = null;
+      return;
+    }
+    const fields = form.getFieldsValue(true);
+    if (parsed || grant || hasChanges(fields, files)) {
+      queue(fields.name, {
+        grant,
+        fields,
+        files,
+        file,
+        unmatchedTags,
+        createdId,
+        creationUnconfirmed,
+      });
+    } else if (local.savedAt || local.pending) void local.clear();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    files,
+    fieldRevision,
+    grant,
+    parsed,
+    file,
+    queue,
+    mode,
+    createdId,
+    creationUnconfirmed,
+    saving,
+  ]);
   const changeMode = (value: "manual" | "import") => {
     if (value === mode || savingRef.current || createdId || creationUnconfirmed)
       return;
     const apply = () => {
+      void local.clear();
       parseGeneration.current += 1;
       setParsing(false);
       setParsed(false);
       setFile(null);
       setFiles([{ path: "SKILL.md", content: "" }]);
       form.setFieldsValue({ name: "", description: "", tag_value_ids: [] });
-      previousTags.current = [];
       setUnmatchedTags([]);
       setGrant(null);
       setMode(value);
@@ -193,7 +260,6 @@ export default function SkillCreateModal({
               !selected.includes(id) || id === selected[selected.length - 1]
           );
       }
-      previousTags.current = matched;
       form.setFieldValue("tag_value_ids", matched);
       setUnmatchedTags(
         draft.tags.filter(
@@ -286,6 +352,8 @@ export default function SkillCreateModal({
           value_ids: values.tag_value_ids ?? [],
         });
       }
+      completed.current = true;
+      if (!(await local.clear())) message.warning(t("skillDraft.clearFailed"));
       await onSuccess();
       message.success(t("skillManagement.message.createSuccess"));
       onClose();
@@ -306,26 +374,55 @@ export default function SkillCreateModal({
       setSaving(false);
     }
   };
-  const close = () => {
+  const finishClose = () => {
     parseGeneration.current += 1;
     if (createdId || creationUnconfirmed) void onSuccess();
     onClose();
+  };
+  const close = () => {
+    if (savingRef.current) return;
+    if (parsed || grant || hasChanges(form.getFieldsValue(true), files)) {
+      confirmDiscard(
+        async () => {
+          if (await local.clear()) finishClose();
+          else message.error(t("skillDraft.clearFailed"));
+        },
+        1000,
+        async () => {
+          if (!(await local.flush())) return false;
+          finishClose();
+          return true;
+        }
+      );
+      return;
+    }
+    finishClose();
   };
   return (
     <Drawer
       placement="right"
       open={open}
-      closable={{ "aria-label": t("common.close") }}
-      onClose={() => {
-        if (!savingRef.current) close();
-      }}
+      closable={{ placement: "end", "aria-label": t("common.close") }}
+      onClose={close}
       size="min(960px, 100vw)"
       styles={{
+        header: skillDrawerHeader,
         body: { overflowY: "auto" },
       }}
-      title={t(
-        importOnly ? "skillRepository.mine.createImport" : "skillCreation.title"
-      )}
+      title={
+        <div>
+          {t(
+            importOnly
+              ? "skillRepository.mine.createImport"
+              : "skillCreation.title"
+          )}
+          {local.status && (
+            <div className="text-body-1 font-normal text-muted-foreground">
+              {local.status}
+            </div>
+          )}
+        </div>
+      }
       footer={
         <div className="flex justify-end gap-2">
           <Button disabled={saving} onClick={close}>
@@ -373,7 +470,13 @@ export default function SkillCreateModal({
           className="mb-4"
         />
       )}
-      <Form form={form} layout="vertical" disabled={saving}>
+      {local.dialog}
+      <Form
+        form={form}
+        layout="vertical"
+        disabled={saving || !local.ready}
+        onValuesChange={() => setFieldRevision((v) => v + 1)}
+      >
         <div hidden={step !== 0}>
           {!importOnly && (
             <div className="mb-6 grid grid-cols-1 gap-2 sm:grid-cols-2">
@@ -455,88 +558,12 @@ export default function SkillCreateModal({
             </div>
           )}
           <div hidden={mode === "import" && !parsed}>
-            <Form.Item
-              name="name"
-              label={t("skillManagement.form.name")}
-              rules={[
-                {
-                  required: true,
-                  whitespace: true,
-                  message: t("skillManagement.form.nameRequired"),
-                },
-              ]}
-            >
-              <Input
-                disabled={saving || Boolean(createdId) || creationUnconfirmed}
-                placeholder={t("skillManagement.form.namePlaceholder")}
-              />
-            </Form.Item>
-            <Form.Item name="source" label={t("skillManagement.form.source")}>
-              <Select
-                options={[
-                  { value: "custom", label: t("skillPool.group.custom") },
-                ]}
-              />
-            </Form.Item>
-            <Form.Item
-              name="tag_value_ids"
-              label={t("skillManagement.form.tags")}
-            >
-              <Select
-                mode="multiple"
-                allowClear
-                loading={tagsLoading}
-                options={activeDefinitions.map((definition) => ({
-                  label: definition.definition_name,
-                  options: (definition.values ?? [])
-                    .filter((value) => value.status === "active")
-                    .map((value) => ({
-                      value: value.value_id,
-                      label: value.display_value || definition.definition_name,
-                    })),
-                }))}
-                onChange={(nextValues: number[]) => {
-                  const added = nextValues.find(
-                    (id) => !previousTags.current.includes(id)
-                  );
-                  const single = activeDefinitions.find(
-                    (definition) =>
-                      definition.selection_mode === "single_select" &&
-                      definition.values?.some(
-                        (value) => value.value_id === added
-                      )
-                  );
-                  const ids = single
-                    ? nextValues.filter(
-                        (id) =>
-                          id === added ||
-                          !single.values?.some((value) => value.value_id === id)
-                      )
-                    : nextValues;
-                  previousTags.current = ids;
-                  form.setFieldValue("tag_value_ids", ids);
-                }}
-              />
-            </Form.Item>
-            <Form.Item
-              name="description"
-              label={t("skillManagement.form.description")}
-              rules={[
-                {
-                  required: true,
-                  whitespace: true,
-                  message: t("skillManagement.form.descriptionRequired"),
-                },
-                { max: 1000 },
-              ]}
-            >
-              <Input.TextArea
-                showCount
-                maxLength={1000}
-                rows={4}
-                placeholder={t("skillManagement.form.descriptionPlaceholder")}
-              />
-            </Form.Item>
+            <SkillBasicInfo
+              compact={false}
+              lockName={saving || Boolean(createdId) || creationUnconfirmed}
+              definitions={activeDefinitions}
+              loading={tagsLoading}
+            />
             {unmatchedTags.length > 0 && (
               <Alert
                 type="info"
@@ -554,7 +581,9 @@ export default function SkillCreateModal({
                 key={`${open}:${file?.name ?? "manual"}:${parsed}`}
                 files={files}
                 onChange={setFiles}
-                disabled={saving}
+                onSaveDraft={local.flush}
+                savedRevision={local.revision}
+                disabled={saving || !local.ready}
               />
             </section>
           </div>

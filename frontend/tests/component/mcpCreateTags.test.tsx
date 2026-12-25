@@ -89,7 +89,7 @@ async function submit(tagIds: number[], configuration = draft) {
 
 test("saves selected values against the created remote service", async () => {
   await submit([9, 11]);
-  expect(mocks.list).toHaveBeenCalledWith("tenant-1");
+  expect(mocks.list).not.toHaveBeenCalled();
   expect(mocks.assign).toHaveBeenCalledWith("mcp_service", "17", {
     value_ids: [9, 11],
   });
