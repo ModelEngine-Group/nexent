@@ -36,6 +36,14 @@ from management.services.identity.gateway_lookup import resolve_gateway_identity
 
 from infrastructure.rdb.resource_review_model import ResourceReview
 
+# Review access is granted by the RESOURCE permission catalog (custom roles rollout,
+# #4655), not by the legacy visibility URL. Seed the builtin defaults the scenarios rely on.
+MARKET_PERMISSIONS = {
+    "ADMIN": ("view", "create", "edit", "delete", "audit", "full_scope"),
+    "DEV": ("view", "create", "edit", "delete"),
+    "ASSET_OWNER": ("view",),
+}
+
 
 class Fixture:
     def __init__(self):
@@ -61,9 +69,12 @@ class Fixture:
         with self.factory.begin() as session:
             for user, role in ((self.admin, "ADMIN"), (self.mine, "DEV"), (self.other, "DEV"), (self.denied, "USER")):
                 self.add_user(session, user, role)
-            for role in ("ADMIN", "DEV", "ASSET_OWNER"):
-                session.add(RolePermission(user_role=role, permission_category="VISIBILITY",
-                    permission_type="LEFT_NAV_MENU", permission_subtype="/resource-space"))
+            for role, actions in MARKET_PERMISSIONS.items():
+                for kind in REVIEW_MODELS:
+                    for action in actions:
+                        session.add(RolePermission(
+                            user_role=role, permission_category="RESOURCE",
+                            permission_type=f"{kind}_market", permission_subtype=action))
             for kind, count in (("agent", 13), ("skill", 13), ("mcp", 12)):
                 for index in range(count):
                     author = self.mine if index < 3 else self.other

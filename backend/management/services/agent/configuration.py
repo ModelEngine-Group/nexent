@@ -206,26 +206,31 @@ async def regenerate_agent_name_batch_impl(
         )
 
     results: list[dict] = []
-    existing_by_field = {
+    generated_by_field = {
         "name": set(existing_names),
         "display_name": set(existing_display_names),
     }
+    batch_values: dict[str, set[str]] = {"name": set(), "display_name": set()}
     for item in request.items:
         values = {"name": item.name or "", "display_name": item.display_name or ""}
         for field_key, value in values.items():
-            if value and check_agent_value_duplicate(
-                field_key,
-                value,
-                tenant_id,
-                agents_cache=agents_cache,
-                exclude_agent_id=item.agent_id,
+            reserved_values = generated_by_field[field_key] | batch_values[field_key]
+            if value and (
+                value in batch_values[field_key]
+                or check_agent_value_duplicate(
+                    field_key,
+                    value,
+                    tenant_id,
+                    agents_cache=agents_cache,
+                    exclude_agent_id=item.agent_id,
+                )
             ):
                 try:
                     values[field_key] = await regenerate_agent_value(
                         user_id=identity.user_id,
                         field_key=field_key,
                         original_value=value,
-                        existing_values=list(existing_by_field[field_key]),
+                        existing_values=list(reserved_values),
                         task_description=item.task_description or "",
                         model_id=resolved_model_id,
                         tenant_id=tenant_id,
@@ -240,10 +245,16 @@ async def regenerate_agent_name_batch_impl(
                         exc,
                     )
                     values[field_key] = generate_unique_agent_value(
-                        field_key, value, tenant_id, agents_cache, item.agent_id
+                        field_key,
+                        value,
+                        tenant_id,
+                        agents_cache,
+                        item.agent_id,
+                        reserved_values=reserved_values,
                     )
             if values[field_key]:
-                existing_by_field[field_key].add(values[field_key])
+                generated_by_field[field_key].add(values[field_key])
+                batch_values[field_key].add(values[field_key])
         results.append(values)
     return results
 

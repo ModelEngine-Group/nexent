@@ -41,19 +41,26 @@ async def test_name_fallback_http_contract(monkeypatch):
         assert_status(checked, 200)
         assert checked.json()[0]['name_conflict'] is False
         response = await api.post('/agent/regenerate_name', json={
-            'items': [{'name': 'occupied', 'display_name': 'Occupied'}]})
+            'items': [
+                {'name': 'occupied', 'display_name': 'Occupied'},
+                {'name': 'occupied', 'display_name': 'Occupied'},
+            ]})
         assert_status(response, 200)
-        generated = response.json()[0]
-        assert re.fullmatch(r'occupied_\d+', generated['name'])
-        assert re.fullmatch(r'Occupied_\d+', generated['display_name'])
-        assert generated['name'] not in {a['name'] for a in agents}
-        assert generated['display_name'] not in {a['display_name'] for a in agents}
-        assert provider.await_count == 2
+        generated = response.json()
+        assert isinstance(generated, list) and len(generated) == 2
+        assert len({item['name'] for item in generated}) == 2
+        assert len({item['display_name'] for item in generated}) == 2
+        for item in generated:
+            assert re.fullmatch(r'occupied_\d+', item['name'])
+            assert re.fullmatch(r'Occupied_\d+', item['display_name'])
+            assert item['name'] not in {a['name'] for a in agents}
+            assert item['display_name'] not in {a['display_name'] for a in agents}
+        assert provider.await_count == 4
         monkeypatch.setattr(service.tenant_config_manager, 'get_model_config', lambda **kwargs: {})
         response = await api.post('/agent/regenerate_name', json={'items': [{'name': 'occupied'}]})
         assert_status(response, 400)
         assert NO_MODEL_DETAIL in response.json()['detail']
-        assert provider.await_count == 2
+        assert provider.await_count == 4
         broken = AsyncMock(side_effect=RuntimeError('Controlled repository outage'))
         monkeypatch.setattr(agent_app, 'check_agent_name_conflict_batch_impl', broken)
         assert_status(await api.post('/agent/check_name', json={'items': [{'name': 'occupied'}]}), 500)
@@ -248,9 +255,13 @@ async def test_api_auto_dde7582ffe405d54(tenant_a_admin, tenant_b_admin):
             assert response.status_code == 200
             batch = response.json()
             assert isinstance(batch, list) and len(batch) == 2
-            assert batch[0]['name'] != batch[1]['name']
+            assert len({entry['name'] for entry in batch}) == 2
+            assert len({entry['display_name'] for entry in batch}) == 2
             for entry in batch:
                 assert entry['name'] and entry['name'] != dup_name
+                assert entry['name'] not in names
+                assert entry['display_name'] and entry['display_name'] != dup_display
+                assert entry['display_name'] not in displays
     finally:
         async with client('config', token=tenant_a_admin.access_token) as api:
             for agent_id in created_a:

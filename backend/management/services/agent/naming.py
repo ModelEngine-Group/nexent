@@ -4,6 +4,8 @@
 
 import logging
 
+from collections.abc import Collection
+
 from nexent.core.agent_names import AGENT_NAME_MAX_LENGTH, validate_agent_name
 
 from agentos.protocol import ChatOptions
@@ -57,8 +59,10 @@ def generate_unique_agent_value(
     agents_cache: list[dict] | None = None,
     exclude_agent_id: int | None = None,
     max_suffix_attempts: int = 100,
+    reserved_values: Collection[str] | None = None,
 ) -> str:
-    """Find the first free numeric suffix using the existing tenant scope."""
+    """Find the first free numeric suffix using persisted and reserved values."""
+    reserved = set(reserved_values or ())
     for counter in range(1, max_suffix_attempts + 1):
         suffix = f"_{counter}"
         if field_key == "name":
@@ -71,6 +75,8 @@ def generate_unique_agent_value(
             validate_agent_name(candidate)
         else:
             candidate = f"{base_value}{suffix}"
+        if candidate in reserved:
+            continue
         if not check_agent_value_duplicate(
             field_key, candidate, tenant_id, exclude_agent_id, agents_cache
         ):
@@ -130,5 +136,10 @@ async def regenerate_agent_value(
         exc_info=last_error,
     )
     return generate_unique_agent_value(
-        field_key, original_value, tenant_id, agents_cache, exclude_agent_id
+        field_key,
+        original_value,
+        tenant_id,
+        agents_cache,
+        exclude_agent_id,
+        reserved_values=values,
     )

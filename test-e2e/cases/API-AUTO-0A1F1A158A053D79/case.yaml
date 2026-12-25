@@ -33,7 +33,7 @@ case:
     expected: 账号可登录并签发 token，embedding_model_id 与用户组 group_id 可用。
   - order: 2
     action: USER 角色调用 POST /indices/{index_name}（index_name 作为用户可见 KB 名称，带 RunID 前缀），请求体携带
-      ingroup_permission=EDIT 与 group_ids=[<不属于本租户的组ID>]。
+      grant={"scope":"groups","items":[{"group_id":<不属于本租户的组ID>,"action":"view"}]}。
     expected: 返回 400，提示 Grant groups must be active and belong to the resource tenant；不产生半写入记录，同一名称随后仍可创建。
   - order: 3
     action: USER 角色以同一名称、不带任何授权字段再次调用 POST /indices/{index_name}。
@@ -88,7 +88,7 @@ case:
     - 从 config/users.yaml 读取隔离测试账号（同一租户的 USER 角色 UserA 与管理角色 Admin），密码/Token 仅从
       secrets.env 注入；从 config/models.yaml 获取有效 embedding_model_id；读取该租户一个启用状态的用户组 group_id。
     - USER 角色调用 POST /indices/{index_name}（index_name 作为用户可见 KB 名称，带 RunID 前缀），请求体携带
-      ingroup_permission=EDIT 与 group_ids=[<不属于本租户的组ID>]。
+      grant={"scope":"groups","items":[{"group_id":<不属于本租户的组ID>,"action":"view"}]}。
     - USER 角色以同一名称、不带任何授权字段再次调用 POST /indices/{index_name}。
     - USER 角色调用 PATCH /indices/{index_name}，请求体同时携带 grant 与旧字段 ingroup_permission。
     - 管理角色 Admin 调用 PATCH /indices/{index_name} 修改该个人知识库的名称。

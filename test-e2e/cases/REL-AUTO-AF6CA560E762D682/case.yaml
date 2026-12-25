@@ -29,8 +29,8 @@ case:
     credentials: synthetic test-only values; never machine-local secrets
   steps:
   - order: 1
-    action: 进入真实 config_lifespan（含其嵌套的 northbound_lifespan），记录管理器启动、默认注册、配置运行时启动、northbound 恢复与按 owner 的上传清理、outlet 迁移、配置任务恢复、评估维护、配置校验、Dreaming 启动、自动化恢复与 prepared turn 生命周期。
-    expected: 管理器由 northbound_lifespan 启动并注册为默认；recover-northbound-tasks、model-outlet-upgrade、recover-config-tasks、recover-automation-runs 各以真实 lane/task/owner 元数据执行一次；上传清理对 CONFIG 与 NORTHBOUND 两个 owner 各执行一次；各步骤按依赖顺序执行。Workbench 启动回填已被产品移除，不再验收。
+    action: 进入真实 config_lifespan（含其嵌套的 northbound_lifespan），记录管理器启动、默认注册、配置运行时启动、northbound 恢复与按 owner 的上传清理和源文件对账、模型连接状态恢复与 outlet 迁移、配置任务恢复、评估维护、配置校验、Dreaming 启动、自动化恢复，以及知识摘要生命周期边界；文件清洗与知识摄取在测试环境禁用。
+    expected: 管理器由 northbound_lifespan 启动并注册为默认；recover-northbound-tasks、recover-model-connectivity、model-outlet-upgrade、recover-config-tasks、recover-automation-runs 各以真实 lane/task/owner 元数据执行一次；上传清理与源文件对账对 CONFIG 与 NORTHBOUND 两个 owner 各执行一次；各步骤按依赖顺序执行，知识摘要生命周期边界可进入并释放。Workbench 启动回填已被产品移除，prepared turn 恢复已迁入 Runtime，均不再验收。
   - order: 2
     action: 分别设置 AIDP 关闭、已配置、缺少 URL、缺少 Key，调用实际配置校验并经生命周期验证错误路径。
     expected: 关闭或已配置时可继续启动；开启但缺配置时抛出明确错误，不进入 yield、不启动 Dreaming、不输出配置值。
@@ -50,7 +50,7 @@ case:
     action: 在上述生命周期场景记录日志和脱敏文本观察；检查测试专用敏感标记是否被写入日志。
     expected: 每个场景均有脱敏日志及文本观察；证据区分原进程状态、自然或强制退出、新进程健康检查与测试最终清理；不将强制恢复描述为自动恢复。
   expected_results:
-  - 正常启动顺序（northbound 持有的管理器、按 owner 的上传清理、outlet 迁移、配置/自动化恢复、评估维护、校验、Dreaming、prepared turn）、真实执行元数据和默认注册正确；Workbench 条件回填已退役不再验收。
+  - 正常启动顺序（northbound 持有的管理器、按 owner 的上传清理与源文件对账、模型连接状态恢复、outlet 迁移、配置/自动化恢复、评估维护、校验、Dreaming、知识摘要生命周期边界）、真实执行元数据和默认注册正确；Workbench 条件回填已退役，prepared turn 恢复已迁入 Runtime，均不再验收。
   - 当前外部配置校验的成功和失败分支正确，不再验证已退役模板同步。
   - 就绪接口在 CREATED、RUNNING、stuck 和 CLOSED 状态返回正确 HTTP 状态及响应。
   - 三类启动失败均保留原始错误且不进入服务；允许强制终止旧进程并在故障解除后以独立新进程恢复健康，无需自动重启或原进程清理。
@@ -98,7 +98,7 @@ case:
     legacy_workbook_sha256: aa4b32414d30f12b3b64e14236268145e556bd7cfc5d3eb8df80731608ebc022
     legacy_sheet: 04_安全性能可靠性
     legacy_row: 57
-    notes: '#4134 retired private prompt-template synchronization. User approved forced-process restart as sufficient startup-failure recovery on 2026-10-22; retain normal shutdown guarantees. 2026-12-01: product removed workbench startup backfill and moved upload cleanup plus manager ownership into northbound_lifespan; AC-01 updated to the current startup chain (record REL-AUTO-LIFESPAN-ALIGN-20261201).'
+    notes: '#4134 retired private prompt-template synchronization. User approved forced-process restart as sufficient startup-failure recovery on 2026-10-22; retain normal shutdown guarantees. 2026-12-01: product removed workbench startup backfill and moved upload cleanup plus manager ownership into northbound_lifespan; AC-01 updated to the current startup chain (record REL-AUTO-LIFESPAN-ALIGN-20261201). 2026-12-25: aligned the fixture with the current Config lifecycle: prepared-turn recovery is Runtime-owned (#4552); added model connectivity recovery, per-owner source reconciliation and summary lifecycle boundaries, and removed the nonexistent prepared_turn_lifespan hook (#4505).'
   risk_type: RELIABILITY
   risk: 启动失败后仍对外就绪、强制重启后不能恢复或测试自建进程未回收；正常关闭的资源泄漏仍独立判失败。
   condition:

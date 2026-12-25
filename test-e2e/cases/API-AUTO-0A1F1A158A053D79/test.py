@@ -112,11 +112,10 @@ async def test_knowledge_base_grant_stored_as_submitted(tenant_a_user, tenant_a_
         return str(index_name)
 
     try:
-        # A group that is not active in the tenant is rejected and nothing is
-        # created: the same name is still free for the next request.
-        response = await create(
-            user.access_token, user_kb_name, ingroup_permission='EDIT', group_ids=[_PROBE_GROUP_ID],
-        )
+        # A grant naming a group that is not active in the tenant is rejected
+        # through the supported grant contract, and nothing is created: the
+        # same name is still free for the next request.
+        response = await create(user.access_token, user_kb_name, grant=_view_grant(_PROBE_GROUP_ID))
         assert_status(response, 400)
         assert _MSG_UNKNOWN_GROUP in response.text, response.text
 
