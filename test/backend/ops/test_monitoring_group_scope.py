@@ -143,7 +143,9 @@ def test_mcp_idle_directory_is_visible_independent_of_coverage(monitoring_client
                         Mock(return_value=([], inventory, available, {"data_as_of": None, "coverage_state": coverage, "is_stale": False})))
 
     summary = client.get("/ops/v1/monitoring/mcp-tools/summary", params=params).json()["data"]
-    assert summary == {"service_count": 1, "active_services": 0, "tool_count": 1, "active_tools": 0,
+    assert summary == {"service_count": 1, "active_services": 0,
+                       "current_service_count": 1, "current_active_services": 0,
+                       "tool_count": 1, "active_tools": 0,
                        "request_count": calls, "error_count": calls, "error_eligible_count": calls,
                        "error_rate": None, "avg_duration_ms": None}
     listing = client.get("/ops/v1/monitoring/mcp-tools", params={**params, "dimension": "tools"})

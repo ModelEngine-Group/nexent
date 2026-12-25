@@ -459,7 +459,12 @@ def _filtered_mcp_inventory(tenant, groups, server_id, server_type, resource_gro
 
 
 def mcp_fact_constraints(tenant, groups, server_id, server_type, tool_name, resource_group, *, inventory=None):
-    """Apply the same registered-service and built-in scope to daily rows and facts."""
+    """Apply the same registered-service and built-in scope to daily rows and facts.
+
+    Note that any group filter (``groups`` or ``resource_group``) implicitly
+    restricts the fact query to currently registered server IDs, so rows for
+    servers whose registration is gone are dropped whenever a group is selected.
+    """
     criteria = []
     if groups or resource_group is not None:
         if inventory is None:
@@ -603,8 +608,9 @@ def mcp_server_catalog(tenant: str | None, groups: list[int] | None = None) -> l
     projection of ``mcp_server_inventory``: an active group filter keeps only
     servers explicitly configured for the requested groups, and the per-tenant
     local endpoint collapses into one selectable entry. This is a
-    registered-inventory view: the summary endpoint's ``service_count``
-    (registered services plus published history) uses a different scope.
+    registered-inventory view: the summary endpoint's ``current_service_count``
+    reports the same registered scope, while its ``service_count`` additionally
+    keeps published history for servers whose registration is no longer current.
 
     Registered services carry the DB-derived ``tool_names`` directory
     (registry snapshot with the tool-table cache as the legacy fallback), so

@@ -21,7 +21,6 @@ export function McpMonitoring({
   additionalMetrics,
   scope,
   queryKey,
-  registeredServices,
   viewKey,
   onViewStatistics,
   scopeLoading,
@@ -30,7 +29,6 @@ export function McpMonitoring({
   additionalMetrics?: ReactNode;
   scope: "all" | "service" | "tool";
   queryKey: McpMonitoringQueryKey;
-  registeredServices: { count: number | null; loading: boolean };
   viewKey: string;
   onViewStatistics: (row: McpMonitoringRow) => void;
   scopeLoading: boolean;
@@ -72,9 +70,7 @@ export function McpMonitoring({
     <UnavailableMonitoring
       additionalMetrics={additionalMetrics}
       summaryLabel={t("ops.monitoring.mcp.summary")}
-      summaryBusy={
-        summaryLoading || summary.isFetching || registeredServices.loading
-      }
+      summaryBusy={summaryLoading || summary.isFetching}
       summaryNotice={
         summary.isError && (
           <Alert type="error" title={t("ops.loadError")} showIcon />
@@ -91,7 +87,10 @@ export function McpMonitoring({
                 ),
                 Icon: allServices ? Puzzle : Layers,
                 value: allServices
-                  ? format(registeredServices.count, registeredServices.loading)
+                  ? format(
+                      summaryData?.current_service_count ?? null,
+                      summaryLoading
+                    )
                   : format(summaryData?.tool_count ?? null, summaryLoading),
               },
             ]

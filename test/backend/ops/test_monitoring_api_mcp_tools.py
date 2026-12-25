@@ -171,6 +171,8 @@ def test_mcp_tools_list_keeps_registered_never_called_servers(monitoring_client,
 
     summary = client.get("/ops/v1/monitoring/mcp-tools/summary", params=params).json()["data"]
     assert summary["service_count"] == 2 and summary["active_services"] == 1
+    # Every server is registered here, so the registered-only scope matches the full one.
+    assert summary["current_service_count"] == 2 and summary["current_active_services"] == 1
     assert summary["request_count"] == 2
 
     rankings = client.get("/ops/v1/monitoring/mcp-tools/rankings", params=params).json()["data"]
@@ -183,6 +185,35 @@ def test_mcp_tools_list_keeps_registered_never_called_servers(monitoring_client,
     # Covered windows report definitive zero counters for never-called servers.
     assert items[1]["metrics"]["request_count"] == 0
     assert items[1]["metrics"]["error_rate"] is None
+
+
+def test_mcp_tools_summary_separates_registered_services_from_published_history(monitoring_client, monkeypatch):
+    client, _ = monitoring_client
+    # "removed" (id 4) only exists as published history: its registration is gone.
+    rows = [
+        {"tenant_id": "tenant", "mcp_server_id": 3, "mcp_server_name": "docs", "mcp_server_type": "container",
+         "tool_name": "search_docs", "statistic_date": "2026-11-17", "request_count": 2, "error_count": 0,
+         "error_eligible_count": 2, "duration_ms_sum": 20, "duration_ms_sample_count": 2},
+        {"tenant_id": "tenant", "mcp_server_id": 4, "mcp_server_name": "removed", "mcp_server_type": "remote",
+         "tool_name": "gone_tool", "statistic_date": "2026-11-17", "request_count": 7, "error_count": 0,
+         "error_eligible_count": 7, "duration_ms_sum": 70, "duration_ms_sample_count": 7},
+    ]
+    inventory = [
+        {"tenant_id": "tenant", "mcp_server_id": 3, "mcp_server_name": "docs", "mcp_server_type": "container"},
+        {"tenant_id": "tenant", "mcp_server_id": 9, "mcp_server_name": "idle", "mcp_server_type": "remote"},
+    ]
+    monkeypatch.setattr(monitoring, "read_mcp_tools",
+                        lambda *_args, **_kwargs: (rows, inventory, [date(2026, 11, 17)], _tool_status()))
+
+    summary = client.get("/ops/v1/monitoring/mcp-tools/summary",
+                         params={"start_date": "2026-11-17", "end_date": "2026-11-17"}).json()["data"]
+
+    # The legacy scope keeps the removed server and its calls; the registered scope drops it.
+    assert summary["service_count"] == 3
+    assert summary["active_services"] == 2
+    assert summary["current_service_count"] == 2
+    assert summary["current_active_services"] == 1
+    assert summary["request_count"] == 9
 
 
 def test_mcp_tools_catalog_scopes_to_the_requested_tenant(monitoring_client, monkeypatch):
@@ -301,6 +332,7 @@ def test_builtin_tools_use_published_calls_when_the_directory_is_missing(monitor
     assert ranking.json()["data"] == result["items"]
     summary = client.get(endpoint + "/summary", params=params).json()["data"]
     assert summary["service_count"] == 1
+    assert summary["current_service_count"] == 1
     assert summary["tool_count"] == 2
     assert summary["request_count"] == 5
     services = client.get(endpoint, params=params).json()["data"]["items"]

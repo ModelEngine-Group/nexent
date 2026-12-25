@@ -861,23 +861,44 @@ def mcp_tools(request: Request, scope: Annotated[ToolSelection, Depends(tool_sel
     return {"data": {"items": results, "total": len(items)}, **status}
 
 
+def _registered_server_keys(inventory) -> set[tuple]:
+    """Identity keys of currently registered services, mirroring server-row identities."""
+    return {(entry["tenant_id"], entry["mcp_server_id"],
+             entry["mcp_server_name"], entry["mcp_server_type"]) for entry in inventory or ()}
+
+
 @ops_router.get("/mcp-tools/summary")
 def mcp_tools_summary(request: Request, scope: Annotated[ToolSelection, Depends(tool_selection)],
                       tenant: Annotated[str | None, Depends(ops_tenant)]):
+    """MCP monitoring summary with two count scopes.
+
+    ``service_count``/``active_services`` count registered services plus services
+    that only carry published history inside the window; ``current_service_count``/
+    ``current_active_services`` count the registered inventory only, matching the
+    catalog view (including one builtin local endpoint per tenant).
+    """
     rows, inventory, available, status = _read_tools(request, scope, tenant, include_tool_directory=True)
     covered = status["coverage_state"] == "covered"
     servers = mcp_server_rows(rows, inventory, covered=covered)
+    registered = _registered_server_keys(inventory)
+    current_servers = [server for server in servers
+                       if (server["tenant_id"], server["mcp_server_id"],
+                           server["mcp_server_name"], server["mcp_server_type"]) in registered]
     tools = mcp_tool_rows(rows)
     if available and (covered or rows):
         values = summarize_mcp_tool(rows)
         active_servers = sum(1 for server in servers if server["metrics"]["request_count"])
+        current_active_services = sum(1 for server in current_servers
+                                      if server["metrics"]["request_count"])
         active_tools = sum(1 for tool in tools if tool["metrics"]["request_count"])
     else:
         values = dict.fromkeys(summarize_mcp_tool(()))
-        active_servers = active_tools = 0
+        active_servers = current_active_services = active_tools = 0
     tool_count = sum(len(entry.get("tool_names") or ()) for entry in inventory)
     tool_count += sum(is_local_mcp_tool(tool) for tool in tools)
     return {"data": {"service_count": len(servers), "active_services": active_servers,
+                     "current_service_count": len(current_servers),
+                     "current_active_services": current_active_services,
                      "tool_count": tool_count, "active_tools": active_tools, **values}, **status}
 
 
