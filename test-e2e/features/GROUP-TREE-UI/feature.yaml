@@ -21,8 +21,8 @@ feature:
     description: The tree shows all tenant groups by level with expand/collapse, a direct
       member count per node and hover actions (new child, edit, move, delete). Same-name groups
       are distinguished by position. Search highlights matches and auto-expands their path. The
-      right detail shows name, level, full path, direct member count, child count and, when
-      the group has child groups, the member total including them, and the "members" /
+      right detail shows name, level, full path, distinct member total, direct members,
+      members present only in descendants, child group count and the "members" /
       "resources granted to this group" tabs.
   - rule_id: GROUP-TREE-UI-RULE-003
     description: Creation is a two-step drawer. Step 1 requires a name (trimmed, 1 to 100
@@ -49,8 +49,8 @@ feature:
       remain it rejects and the UI shows the returned reason verbatim in the confirmation without
       judging itself. With many members the prompt lists the first few names followed by "etc".
   - rule_id: GROUP-TREE-UI-RULE-007
-    description: The members tab lists only directly joined users and supports add/remove like the
-      current member window. Users who joined a child group never appear in the ancestor's members tab.
+    description: The members tab lists distinct members throughout the subtree. Direct memberships
+      can be managed in this group. Members present only in descendants are read-only here.
   required_test_stages: []
   source:
     requirement_ids:

@@ -102,8 +102,7 @@ export function SkillMonitoring({
   const rowKey = (row: SkillMonitoringRow) =>
     resourceKey(row.tenant_id ?? "", row.skill_id);
   const sourceLabel = (source: string | null | undefined) => {
-    if (source === "official" || source === "官方")
-      return t("skillPool.group.official");
+    if (source === "official") return t("skillPool.group.official");
     if (source === "custom" || source === "自定义")
       return t("skillPool.group.custom");
     if (source === "repository") return t("workbench.controls.repository");

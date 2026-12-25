@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from copy import deepcopy
 from dataclasses import fields, is_dataclass
-from typing import TYPE_CHECKING, Any, Dict, List, Literal, Optional, Union
+from typing import TYPE_CHECKING, Any, Callable, Dict, List, Literal, Optional, Union
 
 from pydantic import BaseModel, Field, PrivateAttr, ValidationInfo, field_validator, model_validator
 
@@ -160,6 +160,7 @@ class ModelConfig(BaseModel):
 
 class ToolConfig(BaseModel):
     _knowledge_tool_class: type | None = PrivateAttr(default=None)
+    _prepare_skill: Callable[[str], None] | None = PrivateAttr(default=None)
 
     class_name: str = Field(description="Tool class name")
     name: Optional[str] = Field(description="Tool name")

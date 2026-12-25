@@ -47,7 +47,7 @@ def test_paused_release_creates_isolated_job_with_shared_environment_and_storage
         assert container[key] == original[key]
     env = {item["name"]: item.get("value") for item in container["env"]}
     original_env = {item["name"]: item.get("value") for item in original["env"]}
-    assert env == {**original_env, "NEXENT_SQL_STARTUP_MODE": "migrate", "NEXENT_SQL_SKIP_IF_CURRENT": "false"}
+    assert env == {**original_env, "NEXENT_SQL_STARTUP_MODE": "migrate", "NEXENT_SQL_SKIP_IF_CURRENT": "true"}
     assert original_env["NEXENT_SQL_STARTUP_MODE"] == "wait"
     assert container["image"].endswith(":review-new")
     assert "ports" not in container and "livenessProbe" not in container and "startupProbe" not in container
@@ -85,8 +85,12 @@ def test_runtime_fixed_replicas_render_with_the_same_shared_claims(chart_dirs, s
     claims = {volume["name"]: volume["persistentVolumeClaim"]["claimName"]
               for volume in runtime_volumes if "persistentVolumeClaim" in volume}
     assert set(claims) == {
-        "nexent-workspace", "nexent-skills", "nexent-logs", "nexent-memory-plugins", "nexent-trajectory", "nexent-ssh-keys",
+        "nexent-workspace", "nexent-skills", "nexent-logs", "nexent-memory-plugins",
+        "nexent-trajectory", "nexent-ssh-keys",
     }
+    assert next(volume for volume in runtime_volumes if volume["name"] == "nexent-ssh-keys")[
+        "persistentVolumeClaim"
+    ]["readOnly"]
     assert claims == {volume["name"]: volume["persistentVolumeClaim"]["claimName"]
                       for volume in config_volumes if volume["name"] in claims}
 
@@ -97,6 +101,16 @@ def test_invalid_runtime_target_is_rejected_even_while_paused(chart_dirs, replic
         "--set", "global.businessPaused=true", "--set", f"nexent-runtime.replicaCount={replicas}"])
     assert rendered.returncode != 0
     assert "replicaCount" in rendered.stderr
+
+
+def test_multi_replica_default_storage_still_requests_shared_access(chart_dirs):
+    rendered = _template(chart_dirs["application"], "nexent", [*_application_dynamic_args(),
+        "--set", "nexent-runtime.replicaCount=2", "--set", "global.sharedStorage.storageClassName="])
+    assert rendered.returncode == 0, rendered.stderr
+    workspace, = [doc["spec"] for doc in _documents(rendered.stdout)
+                  if doc["kind"] == "PersistentVolumeClaim" and doc["metadata"]["name"] == "nexent-workspace"]
+    assert "storageClassName" not in workspace
+    assert workspace["accessModes"] == ["ReadWriteMany"]
 
 
 @pytest.mark.parametrize("overrides,error", [

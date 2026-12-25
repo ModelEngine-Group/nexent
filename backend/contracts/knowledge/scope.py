@@ -4,14 +4,14 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from enum import Enum
-from typing import TYPE_CHECKING, Any, Dict, List, Literal, Optional
+from typing import TYPE_CHECKING, Annotated, Any, Dict, List, Literal, Optional
 
 from nexent.core.ext_components.aidp.metadata_filter import (
     AIDP_FILTER_CONDITIONS_MAX,
     AidpMetadataCondition,
     AidpMetadataFilterMatch,
 )
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator, model_validator
 
 
 if TYPE_CHECKING:
@@ -23,6 +23,38 @@ INTERRUPTED_UPLOADS = "interrupted_uploads"
 STORAGE_LEDGER_DATASET = "knowledge_storage_objects"
 STORAGE_LEDGER_HISTORY_DATASET = "knowledge_storage_history"
 STORAGE_LEDGER_OWNER_DATASET = "knowledge_storage_owner"
+
+
+class KnowledgeBaseGroupGrant(BaseModel):
+    """One group and its requested action for a knowledge base."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    group_id: int = Field(strict=True, gt=0)
+    # The grant service handles unsupported action codes when replacing grants.
+    action: str = Field(min_length=1)
+
+
+class KnowledgeBaseGrantRequest(BaseModel):
+    """Explicit knowledge base grants. An empty list removes all group grants."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    scope: Literal["groups", "all"]
+    items: list[KnowledgeBaseGroupGrant]
+
+    @field_validator("items")
+    @classmethod
+    def require_distinct_groups(cls, items: list[KnowledgeBaseGroupGrant]) -> list[KnowledgeBaseGroupGrant]:
+        if len({item.group_id for item in items}) != len(items):
+            raise ValueError("group_id must be unique within a knowledge base grant")
+        return items
+
+    @model_validator(mode="after")
+    def validate_scope(self):
+        if self.scope == "all" and self.items:
+            raise ValueError("A tenant-wide grant cannot contain group entries")
+        return self
 
 
 @dataclass

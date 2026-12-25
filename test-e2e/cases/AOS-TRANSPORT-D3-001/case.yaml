@@ -90,7 +90,7 @@ case:
     expected: The typed Workbench version and root generation reach Runtime and Management presents the public configuration event and version header.
   - order: 21
     action: Submit a Workbench turn with a local knowledge scope and consume the signed prepared journal.
-    expected: Runtime receives the scoped knowledge binding. The response emits the resolved configuration and authorized scope before journal events.
+    expected: Runtime receives the scoped knowledge binding. The response emits the resolved configuration and authorized scope before journal events. The mounted search tool returns the authorized document after a signed Management callback. A grant change that preserves read access still invalidates the old binding with 409.
   - order: 22
     action: Send a prepared ephemeral run through signed AgentOS and close a live response.
     expected: Runtime receives the exact authorized snapshot without a conversation. Observer events reach Management and closing the caller releases the worker and workspace.
@@ -443,7 +443,7 @@ case:
     expected_results: [20]
     forbidden_side_effects: [1, 2]
   - id: AC-29
-    description: Signed Workbench execution carries the authorized local search binding and preserves the public knowledge scope event.
+    description: Signed Workbench execution preserves the public knowledge scope event, runs the mounted local search tool after live authorization, and rejects a stale grant revision.
     steps: [21]
     expected_results: [21]
     forbidden_side_effects: [1, 2]

@@ -99,12 +99,15 @@ async def test_coverage_card_distinguishes_existing_and_uninstalled_repository_m
 
     monkeypatch.setattr(shared_flow, "update_resource_state", update)
     monkeypatch.setattr(mcp_service, "get_mcp_records_by_tenant", lambda **_: [
-        {"market_id": 1, "enabled": False, "group_ids": "", "created_by": "user"},
-        {"market_id": 2, "enabled": True, "group_ids": None},
-        {"market_id": 2, "enabled": False, "group_ids": None},
-        {"market_id": 3, "enabled": False, "group_ids": "", "created_by": "another-user"},
+        {"mcp_id": 10, "market_id": 1, "enabled": False, "created_by": "user"},
+        {"mcp_id": 20, "market_id": 2, "enabled": True},
+        {"mcp_id": 21, "market_id": 2, "enabled": False},
+        {"mcp_id": 30, "market_id": 3, "enabled": False, "created_by": "another-user"},
     ])
-    monkeypatch.setattr(mcp_service, "query_group_ids_by_user", lambda _: [])
+    monkeypatch.setattr(mcp_service, "get_user_role_by_tenant", lambda **_: ("DEV",))
+    monkeypatch.setattr(mcp_service, "resolve_mcp_grants", lambda records, **_: {
+        10: mcp_service.GrantAction.EDIT, 20: mcp_service.GrantAction.VIEW, 21: mcp_service.GrantAction.VIEW,
+    })
 
     manager = concurrency.ThreadManager("nl2agent-mcp-fixture", mcp_thread_manager._policies)
     manager.start()

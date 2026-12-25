@@ -18,7 +18,9 @@ from tools.snapshot.compiler import _workbench_skill_row
 from tools.skill.execution import skill_execution_revision
 from management.services.agent.preparation import resource_resolver
 from management.services.agent import workbench
+from management.services.skill import permission as skill_policy
 from nexent.core.agents.cores.smolagents.agent import NexentAgent
+from permission.authorization import rbac
 from runtime.agentos.prepared import evaluation as prepared_evaluation, skills as prepared_skills
 
 
@@ -61,8 +63,11 @@ def test_effective_skill_identity_survives_component_chain(monkeypatch, tmp_path
     monkeypatch.setattr(workbench, "query_tools_by_ids", lambda ids: [deepcopy(tools[i]) for i in ids])
     monkeypatch.setattr(workbench.SkillService, "load_skill_directory", source_directory)
     monkeypatch.setattr(workbench.tempfile, "gettempdir", lambda: str(tmp_path))
-    monkeypatch.setattr(workbench, "_get_user_role", lambda user: "USER")
-    monkeypatch.setattr(workbench, "query_group_ids_by_user", lambda user: [])
+    # Both fixture rows belong to the caller, so the mount needs no grant. The
+    # role and the permission catalog behind that decision are read from metadata.
+    monkeypatch.setattr(skill_policy, "get_user_role_by_tenant", lambda user_id, tenant_id: "USER")
+    monkeypatch.setattr(rbac, "_points_for", lambda roles, tenant_id=None: frozenset())
+    monkeypatch.setattr(rbac, "_ensure_loaded", lambda: None)
     monkeypatch.setattr(resource_resolver, "search_tools_for_sub_agent", lambda *args, **kwargs: [])
     monkeypatch.setattr(prepared_skills, "fetch_workbench_skill_mounts", lambda *_: {})
 
@@ -145,7 +150,7 @@ def test_official_tool_override_survives_prepared_binding(monkeypatch, tmp_path)
         config_values={}, tool_definitions=(original,),
         shared_tool={"tool_id": 10, "overrides": {"image_filter": False, "max_results": 5}, "requires_binding": True},
     )
-    snapshot = workbench.runtime_skill_snapshot(SimpleNamespace(root_skills=(resolved,)))
+    snapshot = workbench_plan.runtime_skill_snapshot(SimpleNamespace(root_skills=(resolved,)))
     explicit = {**original, "tool_instance_id": 19,
                 "params": [{**p, "default": base.get(p["name"], p.get("default"))} for p in original["params"]]}
     before = deepcopy(explicit)
@@ -222,7 +227,12 @@ def test_official_tool_override_survives_prepared_binding(monkeypatch, tmp_path)
         actor = ServicePrincipal("viewer", "tenant")
         lookup = WorkbenchDebugSkillLookup(run_id="b" * 32, agent_id=7, agent_version=3)
         rebuilt = materialize_local_tools(resource, actor, "en", workbench_tools=mounted, workbench_lookup=lookup)
-        assert rebuilt["tavily_search"] == tool
+        from runtime.media.filters import WebImageFilter
+
+        actual = rebuilt["tavily_search"]
+        assert set(actual.metadata) == {"image_filterer"}
+        assert isinstance(actual.metadata["image_filterer"], WebImageFilter)
+        assert actual == tool.model_copy(update={"metadata": actual.metadata})
         with pytest.raises(ValueError, match="requires a scoped Workbench run"):
             materialize_local_tools(resource, actor, "en", workbench_tools=mounted)
         replaced = [{**mounted[0], "tool_instance_id": 20}]

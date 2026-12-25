@@ -25,7 +25,7 @@ bash deploy.sh k8s
 
 | Command | Description |
 |---------|-------------|
-| `bash deploy.sh k8s` | Deploy infrastructure, initialize Elasticsearch, then deploy Nexent |
+| `bash deploy.sh k8s` | Detect a first installation or upgrade and deploy both releases in dependency order |
 | `bash deploy.sh k8s --release-scope infrastructure` | Install or upgrade infrastructure only |
 | `bash deploy.sh k8s --release-scope nexent` | Verify infrastructure and install or upgrade Nexent only |
 | `bash uninstall.sh k8s` | Uninstall Nexent first, then infrastructure |
@@ -38,7 +38,7 @@ bash deploy.sh k8s
 ### Usage Examples
 
 ```bash
-# Interactive deployment (will prompt for all options)
+# Interactive first installation or automatic upgrade with saved settings
 bash deploy.sh k8s
 
 # Upgrade infrastructure and application in dependency order
@@ -159,15 +159,27 @@ The default list is empty. A nonempty list selects restricted commands only on t
 
 ### Deploying During an Idle Window
 
-Use `bash deploy.sh k8s` (or `--release-scope nexent`) during an idle window with no in-flight work. The script acquires a PostgreSQL session lock, stops and waits for the old business Pods, runs system bootstrap, and starts the configured replica counts. System bootstrap applies pending SQL migrations and initializes the system Agents. The deployment finishes after the enabled workloads are ready.
+Run `bash deploy.sh k8s` during an idle window. The wrapper checks the `nexent` Helm release and its Config Deployment before changing configuration. A deployed release with a positive desired Config replica count and all replicas ready triggers an upgrade, even at the same version. Existing application Pods stay running until bootstrap completes.
 
-Before bootstrap, the script waits for each existing business Deployment to report zero replicas for its current generation and for its Pods to disappear.
+With no application release, the wrapper checks Deployments, PVCs and cluster PVs for residual data. It needs permission to list these resources. A clean installation skips backup. Separately installed infrastructure and explicitly selected external claims can be reused. Resolve incomplete releases, paused applications, unexpected storage or query errors before retrying.
 
 Reserve the database, Redis keyspace, and workspace for one Nexent application release. The script needs permission to exec into the PostgreSQL Deployment and manage the release's bootstrap Job. Runtime file logs are under `/mnt/nexent-data/logs/<pod-name>` inside its container.
 
-Before pausing the release, the script checks for unfinished bootstrap Jobs, legacy Runtime maintenance Jobs, and their Pods from earlier attempts. If bootstrap or the pre-activation lock check fails, resolve the reported issue and rerun the application deployment during an idle window. An unfinished Job from the earlier attempt must finish or be stopped before the retry.
+Before bootstrap, the script checks for unfinished bootstrap Jobs, legacy Runtime maintenance Jobs, and their Pods from earlier attempts. If bootstrap or the pre-activation lock check fails, resolve the reported issue and rerun the application deployment during an idle window. An unfinished Job from the earlier attempt must finish or be stopped before the retry.
 
 If an unexpected shutdown leaves abandoned work that requires repair, pause the business Deployments and wait for their Pods and any previous bootstrap or maintenance writers to exit. Provision a one-off Pod using the Management image and the release's database and Redis configuration. Mount the same workspace PVC at `/mnt/nexent`, carry over any custom `AGENT_WORKSPACE_ROOT`, and use a service account that can list Deployments and Pods in the release namespace. In the Pod, run `python -m deploy.sql.tools.recover_runtime_offline --namespace <namespace> --release <release>`. Complete repair separately before running the deployment script. Routine idle-window scaling uses the deployment script alone.
+
+### Upgrade with bootstrap while the existing application runs
+
+Pause writes and scheduled jobs, drain requests and verify that skipped storage will remain compatible and available in place. Keep the current storage settings and make sure the bootstrap Pod can mount the same PVCs concurrently. Run the wrapper from the target release.
+
+```bash
+bash deploy.sh k8s
+```
+
+The wrapper backs up configuration, image references, a streamed PostgreSQL physical backup and the mounted Skills and project configuration PVCs to a unique directory under `~/nexent-backups/` on the machine running the command. Add `--backup-dir /mnt/backup/nexent` to change the parent directory. After infrastructure checks, the wrapper prepares the original Supabase source when required. A one-time Management Job then applies the deployment SQL in filename order, importing credentials at the account sections of v2.9.0. The bootstrap Job synchronizes official Skills, imports environment settings, checks the same SQL checksums, applies pending files, prepares tools and Skills and publishes Workbench. Fresh and already migrated instances use the bootstrap Job directly. Bootstrap and cleanup must succeed before the single application Helm upgrade. There is no preliminary scale-down. Instance replacement can still interrupt service.
+
+Use `--release-scope nexent` to reuse the infrastructure release. See the [upgrade guide](../../../../doc/docs/en/quick-start/kubernetes-upgrade-guide.md) for verification and recovery. Leave writes paused until acceptance checks pass.
 
 ### Direct Application Upgrade
 
@@ -179,13 +191,13 @@ bash deploy.sh k8s --defaults --release-scope nexent --direct-upgrade --runtime-
 
 Omit `--runtime-replicas` to use the existing replica selection rules for `values.yaml` and saved configuration. With the default release scope `all`, the script upgrades the infrastructure release before the application upgrade. The flag applies only to the current command.
 
-Direct upgrade skips the release-wide shutdown, bootstrap Job, official skill synchronization, and system Agent initialization. Config continues to run its normal startup migrations when its Pod is replaced. Use the default deployment for first installation, a paused release, and updates that require bootstrap or have incompatible database changes.
+Direct upgrade skips the automatic backup, bootstrap Job, official skill synchronization, and system Agent initialization. The SQL migration Job checks for pending SQL and Config waits for the target migration records. Use the default deployment for first installation and updates that require bootstrap. Plan a maintenance window for incompatible database changes.
 
 If the Pod templates stay the same, a replica count change only adds or removes Runtime Pods. Changes to an image, configuration, or Secret can replace Pods according to each Deployment's strategy. Services using `Recreate` can be temporarily unavailable.
 
 ### Fixed Runtime Replicas
 
-To change the fixed Runtime count on an application release already using shared storage, edit `nexent-runtime.replicaCount` in this chart's `values.yaml` and run the deployment script in an idle window. The default flow pauses the application. The `--direct-upgrade` flow applies the new count directly.
+To change the fixed Runtime count on an application release already using shared storage, edit `nexent-runtime.replicaCount` in this chart's `values.yaml` and run the deployment script in an idle window. The default flow backs up the application and runs bootstrap before applying the new count. Use `--direct-upgrade` to change only the count on a healthy, initialized deployment.
 
 ```bash
 bash deploy.sh k8s --release-scope nexent --defaults
@@ -222,7 +234,9 @@ Budget threads, database and Redis connections, object storage, and downstream m
 | `--deployment-version` | Legacy deployment version | Both versions use `infrastructure,application`; `full` enables local authentication |
 | `--persistence-mode` | Persistent volume mode | `dynamic` (default), `local`, or `existing` |
 | `--runtime-replicas` | Fixed Runtime replica count | Positive integer |
-| `--direct-upgrade` | Upgrade an existing application release without scaling the application to zero or running bootstrap | Off |
+| `--backup-dir` | Parent directory for automatic upgrade backups on the machine running the wrapper | `~/nexent-backups/` |
+| `--verify-script` | Executable to verify the upgraded application, called with `k8s` | Manual verification |
+| `--direct-upgrade` | Update an initialized application release without automatic backup or bootstrap | Off |
 | `--storage-class` | StorageClass for PV/PVC binding | Dynamic PVCs use the cluster's default StorageClass if omitted; aliases `--storageclass`, `--storage-class-name`, `--sc` |
 | `--local-path` | Base host path for local PVs except workspace | Path; default `/var/lib/nexent-data` |
 | `--local-node-name` | Deprecated compatibility option | Ignored; local mode uses hostPath and does not require nodeAffinity |
@@ -297,19 +311,16 @@ User and tenant features use the existing PostgreSQL service; full mode enables 
 
 ## Deployment Workflow
 
-The `apply` command performs the following steps:
+The root wrapper uses the following sequence for a normal application deployment.
 
-1. **Select deployment components** - TUI multi-select or `--components`
-2. **Select port policy and image source** - TUI/config/CLI arguments
-3. **Render release-specific values** - Images, storage, SQL, and infrastructure Secret values
-4. **Deploy infrastructure** - Install or upgrade `nexent-infrastructure` exactly once
-5. **Wait for infrastructure** - Require Elasticsearch, PostgreSQL, Redis, and MinIO to be Ready
-6. **Initialize Elasticsearch** - Validate or create the API key without patching Kubernetes resources
-7. **Render application Secret values** - Put the API key only in the application-side Secret
-8. **Deploy Nexent** - Install or upgrade `nexent` exactly once
-9. **Wait for selected workloads** - Verify all selected application Deployments
-10. **Synchronize official skills** - Verify and copy the bundled archives to the shared workspace PVC
-11. **Create super admin user** - Initialize the admin account after local account migrations complete
+1. Detect the deployment state. For upgrades, lock the operation and save the original configuration and image inventory.
+2. Resolve the components, storage, ports and image source. Upgrades reuse saved options by default.
+3. On upgrade, copy PVC files to the recovery directory before changing infrastructure.
+4. Install or update `nexent-infrastructure` once, or check the existing release for `--release-scope nexent`.
+5. Wait for Elasticsearch, PostgreSQL, Redis and MinIO, initialize the Elasticsearch API key and prepare application Secrets.
+6. Prepare the historical account source when needed and import at v2.9.0 in the ordered SQL plan. Bootstrap synchronizes official Skills, imports environment settings, applies pending SQL, registers tools, installs missing Skills and publishes Workbench.
+7. After successful bootstrap, activate application workloads and wait for readiness. Upgrades use an isolated Job and clean it up before updating the application release once.
+8. Initialize the super administrator when needed. For upgrades, run the optional verification script or record that manual verification is pending.
 
 If infrastructure readiness or Elasticsearch initialization fails, the infrastructure release is retained for retry and the Nexent release is not installed or upgraded.
 

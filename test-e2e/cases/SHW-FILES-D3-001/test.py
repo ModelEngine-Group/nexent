@@ -4,14 +4,17 @@
 
 import json
 from pathlib import Path
+from threading import Event
 from types import SimpleNamespace as Record
 from unittest.mock import patch
 
 import pytest
 from contracts.constants import environment
+from nexent.core.agents.resources.provider import AgentResources
 from nexent.core.agents.resources.workspace import cleanup_run_workspace
 from nexent.core.agents.sandbox_contracts import SandboxOwner
 from nexent.core.tools.upload_to_s3_tool import UploadToS3Tool
+from nexent.core.utils.observer import MessageObserver
 from runtime.agentos.shell_files import plan_inputs, stage_inputs
 from runtime.agentos.shell_session import grant_for
 from runtime.sandbox.workspace import KubernetesWorkspace
@@ -71,17 +74,25 @@ def test_SHW_FILES_D3_001(tmp_path, monkeypatch):
         tool = UploadToS3Tool(workspace_path=str(one), minio_client=store, run_id=first,
                               user_id=actor.user_id, tenant_id=actor.tenant_id)
         result = json.loads(tool.forward("outputs/item.txt"))
-        assert store.objects == {source: b"original", result["object_name"]: b"edited"}
+        (one / "outputs/blank.txt").touch()
+        resources = AgentResources(MessageObserver(), [], Event(), workspace_path=str(one))
+        resources.core_run_info = Record(_sandbox_commands=object())
+        resources.agent = Record(tools={"upload_to_s3": tool})
+        resources._finalize_file_workspace()
+        (blank,) = resources._workspace_uploads
+        assert blank["size"] == 0
+        assert store.objects == {source: b"original", result["object_name"]: b"edited", blank["object_name"]: b""}
         (one / "inputs/000_item.txt").chmod(0o600)
         assert cleanup_run_workspace(str(one), first)
         assert not one.exists() and two.is_dir()
 
         request.input.attachment_refs = []
         request.historical_context = Record(conversation_turns=[Record(user_message_id=1, assistant_message_id=2)])
-        history.return_value = [(True, result), (False, {"object_name": source, "name": "item.txt"})]
+        history.return_value = [(True, result), (False, {"object_name": source, "name": "item.txt"}), (True, blank)]
         stage_inputs(two, actor, store, *plan_inputs(request, actor, store))
         assert (two / "inputs/000_item.txt").read_bytes() == b"edited"
         assert (two / "inputs/001_item.txt").read_bytes() == b"original"
+        assert (two / "inputs/002_blank.txt").read_bytes() == b""
         assert not list((two / "outputs").iterdir())
         request.input.attachment_refs = [Record(name="other", url=f"s3://test/workspace/alice/{second}/outputs/x")]
         store.checked.clear()

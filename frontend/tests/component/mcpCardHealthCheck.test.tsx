@@ -93,6 +93,45 @@ test("shows assigned tags on repository cards without legacy tags", async () => 
   expect(await screen.findByText("Documents")).toBeInTheDocument();
 });
 
+test.each(["cards", "list"] as const)(
+  "%s explains why an API MCP cannot be listed",
+  async (layout) => {
+    const props = setup(layout, {}, { configJson: { openapi: "3.0.3" } });
+    fireEvent.click(
+      screen.getByRole("button", { name: "mcpTools.mine.moreActions" })
+    );
+    const item = await screen.findByRole("menuitem", {
+      name: "repository.mine.applyForListing",
+    });
+    expect(item).toHaveAttribute("aria-disabled", "true");
+    fireEvent.mouseOver(screen.getByText("repository.mine.applyForListing"));
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      "mcpTools.mine.apiListingUnavailable"
+    );
+    fireEvent.click(item);
+    expect(props.onSubmitVersionUpdate).not.toHaveBeenCalled();
+  }
+);
+
+test("opens the MCP editor once from the card menu", async () => {
+  const props = setup("cards");
+  fireEvent.click(
+    screen.getByRole("button", { name: "mcpTools.mine.moreActions" })
+  );
+  expect(props.onEditLocal).not.toHaveBeenCalled();
+  fireEvent.click(await screen.findByRole("menuitem", { name: "common.edit" }));
+  expect(props.onEditLocal).toHaveBeenCalledExactlyOnceWith(props.item.service);
+});
+
+test("omits the edit menu action for a read-only MCP", async () => {
+  setup("cards", {}, { permission: "READ_ONLY" });
+  fireEvent.click(
+    screen.getByRole("button", { name: "mcpTools.mine.moreActions" })
+  );
+  await screen.findByRole("menuitem", { name: "common.delete" });
+  expect(screen.queryByRole("menuitem", { name: "common.edit" })).toBeNull();
+});
+
 test("offers listing instead of a version update for an offline MCP with an approved review", async () => {
   const props = setup("cards", {}, {
     isListedInRepository: false,
@@ -132,7 +171,11 @@ test.each(["cards", "list"] as const)(
 test.each(["success", "failed"] as const)(
   "shows %s and allows another check",
   (connectionStatus) => {
-    const props = setup("cards", { connectionStatus });
+    const props = setup("cards", { connectionStatus }, {
+      updatedAt: "2026-12-08T10:00:00",
+    });
+    expect(screen.queryByText(/agentConfig.list.updatedAt/)).toBeNull();
+    expect(screen.queryByText(/resourceCenter.installCount/)).toBeNull();
     const button = screen.getByRole("button", {
       name: "mcpConfig.serverList.button.healthCheck",
     });

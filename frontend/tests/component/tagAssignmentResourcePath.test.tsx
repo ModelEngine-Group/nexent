@@ -17,7 +17,7 @@ beforeEach(() => {
   });
 });
 
-it("keeps document path separators readable for the gateway", async () => {
+it("sends document paths in the document_id query parameter", async () => {
   const resourceId = "knowledge_base/2026-report.pdf";
 
   await tagManagementApi.getAssignments("knowledge_document", resourceId, {
@@ -25,14 +25,17 @@ it("keeps document path separators readable for the gateway", async () => {
     knowledgeBaseId: "kb-1",
   });
 
-  const url = String(transport.mock.calls[0][0]);
-  expect(url).toContain("/assignments/knowledge_document/knowledge_base/2026-report.pdf");
-  expect(url.toLowerCase()).not.toContain("%2f");
+  const url = new URL(transport.mock.calls[0][0], "http://localhost");
+  expect(url.pathname).toBe("/api/tag-libraries/documents/assignments");
+  expect(url.searchParams.get("document_id")).toBe(resourceId);
+  expect(url.searchParams.get("provider")).toBe("local");
+  expect(url.searchParams.get("knowledge_base_id")).toBe("kb-1");
 });
 
-it("still escapes other reserved characters inside each segment", async () => {
-  await tagManagementApi.getAssignments("knowledge_document", "knowledge base/a?b.pdf");
-
-  const url = String(transport.mock.calls[0][0]);
-  expect(url).toContain("/assignments/knowledge_document/knowledge%20base/a%3Fb.pdf");
+it("preserves reserved characters in document IDs", async () => {
+  const resourceId = "knowledge base/a?b&c#d.pdf";
+  await tagManagementApi.getAssignments("knowledge_document", resourceId);
+  const url = new URL(transport.mock.calls[0][0], "http://localhost");
+  expect(url.searchParams.get("document_id")).toBe(resourceId);
+  expect(url.hash).toBe("");
 });

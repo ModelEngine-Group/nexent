@@ -36,6 +36,7 @@ def child_run_info(parent, config, scope, *, parallel_mode=None):
         "context_budget_snapshot": config.context_budget_snapshot,
         "capacity_snapshot": config.capacity_snapshot,
         "enable_planning": config.enable_planning,
+        "local_tool_context": None,
         "thread_execution_id": None, "thread_future": None, "attempt_outcome": None, "run_result": None,
     }
     if parallel_mode == "sandbox":

@@ -11,7 +11,7 @@ case:
   priority: P1
   status: active
   automation: automated
-  objective: ES向量库统计故障不得导致基于源文件持久账本的个人/租户配额检查被错误拒收（TENANT_PERSONAL_KB_QUOTA_UNAVAILABLE）；usage与容量展示应继续以源文件账本为唯一口径，ES物理容量作为独立观测字段返回，ES不可用不得使整体配额检查或用量展示失败。
+  objective: ES向量库统计故障不得导致基于源文件持久账本的个人/租户配额检查被错误拒收（TENANT_PERSONAL_KB_QUOTA_UNAVAILABLE）；usage展示以源文件账本为唯一口径、ES物理容量作为独立观测字段，ES统计不可用不得使用量展示失败；上传/文档准入仅依赖源文件账本，不调用 AgentOS 统计，账本实际读取失败时 fail-closed。
   preconditions:
   - '- ${NEXENT_TEST_HOME}/config/users.yaml
 

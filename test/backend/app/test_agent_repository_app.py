@@ -329,36 +329,6 @@ def test_list_agent_repository_listings_api_passes_pagination_and_search(
     )
 
 
-def test_list_agent_repository_listings_api_passes_tag_filter(
-    mocker,
-    mock_auth_header,
-):
-    """Test list API forwards an exact repository tag filter."""
-    mocker.patch(
-        "management.api.agent.repository.get_current_user_id",
-        return_value=("test_user_id", "test_tenant_id"),
-    )
-    mock_list = mocker.patch(
-        "management.api.agent.repository.list_agent_repository_listings_impl",
-        return_value={"items": []},
-    )
-
-    response = client.get("/repository/agent?tag=operations", headers=mock_auth_header)
-
-    assert response.status_code == 200
-    mock_list.assert_called_once_with(
-        "test_tenant_id",
-        status=None,
-        agent_id=None,
-        page=1,
-        page_size=10,
-        search=None,
-        tag="operations",
-        sort_by_update_time=False,
-        user_id="test_user_id",
-    )
-
-
 def test_list_agent_repository_listings_api_passes_search_tag_predicates(
     mocker,
     mock_auth_header,
@@ -465,22 +435,16 @@ def test_list_agent_repository_listings_api_returns_main_agent_flag(
     assert response.json()["items"][0]["is_main_agent"] is False
 
 
-def test_list_agent_repository_tag_stats_api(mocker, mock_auth_header):
-    """Test tag-stat endpoint returns the service result for the caller tenant."""
-    mocker.patch(
-        "management.api.agent.repository.get_current_user_id",
-        return_value=("test_user_id", "test_tenant_id"),
-    )
-    mock_stats = mocker.patch(
-        "management.api.agent.repository.list_agent_repository_tag_stats_impl",
-        return_value=[{"tag": "operations", "count": 2}],
-    )
+def test_repository_routes_expose_list_and_mine_without_tag_statistics():
+    routes = {route.path for route in agent_repository_router.routes if "GET" in route.methods}
+    assert "/repository/agent" in routes
+    assert "/repository/agent/mine" in routes
+    assert "/repository/agent/tags" not in routes
 
-    response = client.get("/repository/agent/tags", headers=mock_auth_header)
-
-    assert response.status_code == 200
-    assert response.json() == {"items": [{"tag": "operations", "count": 2}]}
-    mock_stats.assert_called_once_with("test_tenant_id")
+    # The detail route may reject the retired path as a non-integer ID.
+    response = client.get("/repository/agent/tags")
+    assert response.status_code in (404, 422)
+    assert "items" not in response.json()
 
 
 def test_create_agent_repository_listing_api_success(mocker, mock_auth_header):
@@ -1119,6 +1083,24 @@ def test_import_tool_parameter_error_returns_400(mocker, mock_auth_header):
     response = client.post("/repository/agent/42/import", headers=mock_auth_header)
     assert response.status_code == 400
     assert "Incompatible tool parameter" in response.json()["detail"]
+
+
+def test_import_of_a_tool_without_a_grant_for_its_service_returns_400(mocker, mock_auth_header):
+    """A listing that enables a tool of an MCP service the installer cannot use is refused as a request error."""
+    from contracts.errors.exceptions import ResourceBindingError
+
+    mocker.patch(
+        "management.api.agent.repository.get_current_user_info",
+        return_value=("user", "test_tenant_id", "en"),
+    )
+    mocker.patch(
+        "management.api.agent.repository.import_agent_from_repository_impl",
+        new_callable=AsyncMock,
+        side_effect=ResourceBindingError("resource_not_visible"),
+    )
+    response = client.post("/repository/agent/42/import", headers=mock_auth_header)
+    assert response.status_code == 400
+    assert response.json()["detail"] == {"code": "resource_not_visible"}
 
 
 def test_import_agent_from_repository_api_with_skill_resolutions(

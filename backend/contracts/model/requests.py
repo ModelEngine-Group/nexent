@@ -5,10 +5,11 @@
 import math
 import re
 from dataclasses import dataclass
-from enum import Enum
 from typing import Annotated, Any, Dict, List, Literal, Optional
 
-from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, model_validator
+from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, StrictInt, model_validator
+from enum import Enum
+from contracts.access.resource_grant import ModelGrantRequest
 
 
 from nexent.core.model_service.profiles.configuration_inputs import ModelProfileProviderInfo
@@ -32,11 +33,19 @@ class ModelProfilePreviewInput(ModelProfilePreviewRequest):
 
 
 class ModelOutletCreateRequest(ModelProfilePreviewRequest):
+    grant: ModelGrantRequest | None = None
     connect_status: Optional[Literal["available", "unavailable"]] = None
     api_key: Optional[str] = Field(default=None, max_length=500, repr=False)
 
 
-from nexent.core.model_service.profiles.configuration_inputs import ModelOutletPatchRequest
+from nexent.core.model_service.profiles.configuration_inputs import ModelOutletConnectionPatch
+
+
+from nexent.core.model_service.profiles.configuration_inputs import ModelOutletPatchRequest as SDKModelOutletPatchRequest
+
+
+class ModelOutletPatchRequest(SDKModelOutletPatchRequest):
+    grant: ModelGrantRequest | None = None
 
 
 class ConversationModelPreferencePatch(BaseModel):
@@ -131,6 +140,7 @@ _LegacySamplingNumber = Annotated[float, BeforeValidator(_reject_boolean_samplin
 
 
 class ModelRequest(BaseModel):
+    grant: ModelGrantRequest | None = None
     model_factory: Optional[str] = "OpenAI-API-Compatible"
     model_name: str
     model_type: str
@@ -369,6 +379,7 @@ class _ManageTenantModelCommonFields(BaseModel):
     contract (all Optional, default None) is identical for both operations.
     """
 
+    grant: ModelGrantRequest | None = None
     model_factory: Optional[str] = Field(
         None, description="Model factory/vendor for the model"
     )

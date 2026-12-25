@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
-# Host-only orchestration; the worker image contains Python and the account SQL.
+# Host-only orchestration; the worker image contains Bash, psql and the account SQL.
 set -euo pipefail
 set +x
 umask 077
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 mode=docker namespace=nexent database=nexent-postgresql source_name="" apply=false timeout=300
 legacy_action="" with_auth=false production=false review_preflight=false
-config_target=nexent-config
+config_target=nexent-config deploy=false
 allow_start=true env_file="$SCRIPT_DIR/../../../env/.env"
 while [ "$#" -gt 0 ]; do
   case "$1" in
@@ -24,7 +24,7 @@ while [ "$#" -gt 0 ]; do
     --review-preflight) review_preflight=true; shift ;;
     --apply) apply=true; shift ;;
     --no-start-source) allow_start=false; shift ;;
-    --deploy) shift ;;
+    --deploy) deploy=true; shift ;;
     *) printf 'Unsupported migration argument: %s\n' "$1" >&2; exit 1 ;;
   esac
 done
@@ -36,7 +36,7 @@ case "$timeout" in ''|*[!0-9]*) fail "Invalid readiness timeout" ;; esac
 [ "$timeout" -ge 1 ] && [ "$timeout" -le 300 ] || fail "Readiness timeout must be between 1 and 300"
 
 # Exported values win over the existing, Shell-compatible deployment env file.
-keys=(NEXENT_IMAGE POSTGRES_HOST POSTGRES_PORT POSTGRES_USER POSTGRES_DB NEXENT_POSTGRES_PASSWORD
+keys=(NEXENT_IMAGE NEXENT_ACCOUNT_SQL_VALUES POSTGRES_HOST POSTGRES_PORT POSTGRES_USER POSTGRES_DB NEXENT_POSTGRES_PASSWORD
   SUPABASE_POSTGRES_HOST SUPABASE_POSTGRES_PORT SUPABASE_POSTGRES_USER SUPABASE_POSTGRES_DB SUPABASE_POSTGRES_PASSWORD
   SUPABASE_MIGRATION_DB_CONTAINER SUPABASE_MIGRATION_AUTH_CONTAINER SUPABASE_MIGRATION_KONG_CONTAINER DEPLOYMENT_IMAGE_SOURCE
   ROOT_DIR SUPABASE_DATA_DIR SUPABASE_LOG_DIR SUPABASE_MIGRATION_PROJECT SUPABASE_MIGRATION_NETWORK
@@ -117,8 +117,31 @@ export_connections() {
   export POSTGRES_HOST="$target_host" POSTGRES_PORT="$target_port" POSTGRES_USER="$target_user" POSTGRES_DB="$target_db" NEXENT_POSTGRES_PASSWORD="$target_password"
   export SUPABASE_POSTGRES_HOST="$source_host" SUPABASE_POSTGRES_PORT="$source_port" SUPABASE_POSTGRES_USER="$source_user" SUPABASE_POSTGRES_DB="$source_db" SUPABASE_POSTGRES_PASSWORD="$source_password"
 }
+# Kubernetes combines stdout and stderr. Only the final JSON receipt can
+# authorize cleanup, never a warning, account field or progress line.
+check_worker_result() {
+  local receipt="${1##*$'\n'}"
+  if [[ "$1" == *$'\n'* ]]; then printf '%s\n' "${1%$'\n'*}" >&2; fi
+  if [[ "$receipt" != "{"*"}" ]]; then fail "Worker did not return an account receipt"; fi
+  printf '%s\n' "$receipt"
+  log_stage result "Worker result: $receipt"
+  if worker_flag skipped "$receipt"; then
+    log_stage skipped "The target no longer needs import. Source cleanup was not attempted."
+    return 0
+  fi
+  if [ "$apply" = true ]; then
+    worker_flag committed "$receipt" || fail "Worker did not confirm a committed migration; original source was retained"
+    log_stage committed "Account schema, business profiles and credential coverage committed."
+    cleanup_source=true
+  fi
+}
+cleanup_source=false
 cleanup_warning() { printf 'Account migration committed; source cleanup incomplete. Retain storage and remove remaining source workloads manually.\n' >&2; }
-worker_command=(python /opt/deploy/sql/tools/supabase_to_postgres/migrate_docker.py --container --wait-timeout "$timeout")
+worker_command=(bash /opt/deploy/sql/tools/supabase_to_postgres/worker.sh --wait-timeout "$timeout")
+if [ "$deploy" = true ]; then
+  [ "$apply" = true ] || fail "Deployment requires --apply"
+  worker_command+=(--deploy)
+fi
 [ "$apply" = false ] || worker_command+=(--apply)
 if [ -n "$legacy_action" ]; then source "$SCRIPT_DIR/legacy.sh"; run_recovery; exit; fi
 log_stage preflight "Inspecting target account coverage (mode=$mode target=$database)."

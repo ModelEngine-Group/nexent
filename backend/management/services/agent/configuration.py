@@ -16,7 +16,6 @@ from contracts.agent.requests import (
 from contracts.access.authentication import AuthenticatedIdentity
 from permission.authorization.rbac import has_permission
 from contracts.constants.constants import (
-    CAN_EDIT_ALL_USER_ROLES,
     LANGUAGE,
     MODEL_CONFIG_MAPPING,
 )
@@ -26,14 +25,13 @@ from contracts.errors.exceptions import (
     AgentNotFoundError,
     AgentRelationConflict,
     AgentRelationValidationError,
-    ValidationError,
     AppException,
     ForbiddenError,
     ResourceBindingError,
     TenantResourceLimitError,
+    ValidationError,
 )
-from contracts.access.roles import has_any_role, roles_from_record
-from permission.authorization.roles import is_tenant_admin
+from contracts.access.roles import roles_from_record
 from contracts.agent.skill import SkillInstanceInfoRequest
 from contracts.agent.tool import ToolInstanceInfoRequest
 from management.db.a2a import repository as a2a_agent_db
@@ -55,6 +53,7 @@ from management.db.agent.version import batch_query_current_version_nos, batch_s
 from infrastructure.rdb.agent_snapshot_records import query_current_version_no
 from infrastructure.rdb.membership import get_user_tenant_by_user_id
 from infrastructure.rdb.model_records import get_model_by_model_id
+from management.db.identity.group import query_group_ids_by_user_in_tenant
 from management.db.skill import repository as skill_db
 from management.db.tool.repository import (
     create_or_update_tool_by_tool_info,
@@ -78,11 +77,12 @@ from management.services.agent.read import (
 )
 from management.services.skill.service import SkillService
 from nexent.core.concurrency import run_blocking
+from permission.authorization.agent_debug import agent_grant_items
 from management.services.agent.preparation.reasoning import (
     snapshot_agent_reasoning_config as build_reasoning_snapshot,
 )
 from permission.authorization.agent_debug import resolve_agent_list_permission
-from management.services.agent.transfer import _get_user_group_ids
+from permission.authorization.grants import GrantAction
 from management.services.identity.display import enrich_cas_usernames
 from management.services.configuration.tenant.settings import tenant_config_manager
 from infrastructure.rdb.serialization import convert_list_to_string, convert_string_to_list
@@ -260,7 +260,8 @@ def get_enable_tool_id_by_agent_id(agent_id: int, tenant_id: str):
 
 
 async def get_agent_info_impl(
-    agent_id: int, tenant_id: str, version_no: int = 0, user_id: Optional[str] = None
+    agent_id: int, tenant_id: str, version_no: int = 0, user_id: Optional[str] = None,
+    *, inventory_read: bool = False,
 ):
     try:
         agent_info = search_agent_info_by_agent_id(agent_id, tenant_id, version_no)
@@ -279,25 +280,19 @@ async def get_agent_info_impl(
         logger.error(f"Failed to get agent info: {str(e)}")
         raise ValueError(f"Failed to get agent info: {str(e)}")
 
-    # Calculate permission if user_id is provided
+    # Calculate permission if user_id is provided. The read-only inventory mode
+    # may open every Agent of the tenant; otherwise an Agent without a grant is denied.
+    # A failed lookup is not a grant, so it propagates instead of being skipped.
     if user_id is not None:
-        try:
-            user_tenant_record = get_user_tenant_by_user_id(user_id) or {}
-            user_role = roles_from_record(user_tenant_record)
-            can_edit_all = has_permission(user_role, "agent:full_scope") or has_any_role(
-                user_role, CAN_EDIT_ALL_USER_ROLES
-            )
-
-            # Permission logic (same as agent list, including ASSET_OWNER read-only override)
-            agent_info["permission"] = resolve_agent_list_permission(
-                user_role=user_role,
-                agent=agent_info,
-                user_id=user_id,
-                can_edit_all=can_edit_all,
-                private_bypass=is_tenant_admin(user_role),
-            )
-        except Exception as e:
-            logger.warning(f"Failed to calculate agent permission: {str(e)}")
+        user_tenant_record = get_user_tenant_by_user_id(user_id) or {}
+        user_role = roles_from_record(user_tenant_record)
+        if inventory_read:
+            agent_info["permission"] = "READ_ONLY"
+        else:
+            permission = resolve_agent_list_permission(user_role, agent_info, user_id)
+            if permission is None:
+                raise ForbiddenError("Agent is not accessible")
+            agent_info["permission"] = permission
 
     try:
         from management.services.skill.shared_tool import project_tool_config
@@ -647,6 +642,10 @@ async def update_agent_info_impl(
             if exc.code == "agent_read_only":
                 raise ForbiddenError("You do not have permission to edit this agent") from exc
             raise AgentNotFoundError("agent not found") from exc
+        if request.model_fields_set == {"agent_id", "grant"} and request.grant is not None:
+            # A grant edit does not rebuild the draft's model snapshot or bindings.
+            update_agent(agent_id, request, user_id, grant_items=agent_grant_items(request, existing_agent))
+            return {"agent_id": agent_id}
 
     if isinstance(expected, list):
         previous = {relation.agent_id: relation.version_no for relation in expected}
@@ -688,6 +687,9 @@ async def update_agent_info_impl(
             agent_id=agent_id, tenant_id=tenant_id, version_no=request.version_no,
         )
     request_fields = getattr(request, "model_fields_set", set())
+    # ``grant`` replaces the Agent's grants; the legacy fields are converted and
+    # ``None`` (no grant information at all) leaves existing grants untouched.
+    grant_items = agent_grant_items(request, existing_agent)
     model_ids = (
         request.model_ids
         if "model_ids" in request_fields and request.model_ids is not None
@@ -696,9 +698,7 @@ async def update_agent_info_impl(
     if model_ids and (
         request.agent_id is None or "model_ids" in request_fields
     ):
-        user_tenant_record = get_user_tenant_by_user_id(user_id) or {}
-        user_role = roles_from_record(user_tenant_record)
-        if not has_permission(user_role, "model:use"):
+        if not has_permission(actor_roles, "model:use", tenant_id=tenant_id):
             raise ForbiddenError("You do not have permission to use models")
     requested_overrides = (
         request.model_params_override
@@ -727,6 +727,15 @@ async def update_agent_info_impl(
             denylist = load_tool_denylist(tenant_id)
             if any(denylist.blocks(tool.get("name"), tool["tool_id"]) for tool in tools if tool["tool_id"] in new_tool_ids):
                 raise ResourceBindingError("resource_blocked")
+            from management.services.mcp.access import require_visible_mcp_tools
+
+            # Only a new binding needs a grant for the MCP service; unselecting
+            # a tool never does.
+            require_visible_mcp_tools(
+                [tool for tool in tools if tool["tool_id"] in new_tool_ids],
+                tenant_id,
+                user_id,
+            )
 
     existing_skill_instances = None
     requested_skills = getattr(request, "skill_instances", None)
@@ -761,10 +770,15 @@ async def update_agent_info_impl(
                 names = skill_db.query_skill_names_by_ids(tenant_id, sorted(new_skills))
                 if any(policy.blocks_skill(item["name"], item["skill_id"]) for item in names):
                     raise ResourceBindingError("resource_blocked")
+            from management.services.skill.access import require_visible_skills
+
+            # Only a new binding needs a grant for the skill; unselecting a
+            # skill never does, and an enabled instance that is already bound stays.
+            require_visible_skills(tenant_id, user_id, new_skills)
 
     try:
         if agent_id is None:
-            # Create agent - automatically set group_ids to current user's groups
+            # Create agent.
             # Guard against duplicate name/display_name regardless of the caller
             # (dev-page copy, direct API, ...) so new agents stay publishable.
             agents_cache = query_all_agent_info_by_tenant_id(tenant_id)
@@ -780,7 +794,11 @@ async def update_agent_info_impl(
                             field_key, value, tenant_id, agents_cache=agents_cache
                         ),
                     )
-            user_group_ids = _get_user_group_ids(user_id, tenant_id)
+            # Only omitted grants inherit memberships. An explicit empty grant stays private.
+            if grant_items is None:
+                group_ids = query_group_ids_by_user_in_tenant(user_id, tenant_id)
+                if group_ids:
+                    grant_items = [(group_id, GrantAction.VIEW) for group_id in dict.fromkeys(group_ids)]
             created = create_agent(
                 agent_info={
                     "name": request.name,
@@ -819,20 +837,18 @@ async def update_agent_info_impl(
                     "example_questions": request.example_questions,
                     "icon_url": request.icon_url,
                     "enabled": request.enabled if request.enabled is not None else True,
-                    "group_ids": convert_list_to_string(request.group_ids)
-                    if request.group_ids
-                    else user_group_ids,
-                    "ingroup_permission": request.ingroup_permission,
                 },
                 tenant_id=tenant_id,
                 user_id=user_id,
+                grant_items=grant_items,
             )
             agent_id = created["agent_id"]
         else:
             # Update agent
             request.model_params_override = model_params_override
-            update_agent(agent_id, request, user_id)
-    except TenantResourceLimitError:
+            update_agent(agent_id, request, user_id, grant_items=grant_items)
+    except (TenantResourceLimitError, ValidationError):
+        # Limit and grant validation errors keep their own status.
         raise
     except Exception as e:
         logger.error(f"Failed to update agent info: {str(e)}")

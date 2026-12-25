@@ -5,7 +5,16 @@ import pytest
 
 from contracts.constants.constants import ASSET_OWNER_TENANT_ID
 from permission.authorization.dac import ResourceAccessControl, resolve_knowledge_permissions
+from permission.authorization.grants import GrantAction, GrantRecord, GrantScope
 from permission.authorization.models import Resource
+
+
+@pytest.fixture(autouse=True)
+def grant_permissions(monkeypatch):
+    monkeypatch.setattr(
+        "permission.authorization.dac.get_role_permissions",
+        lambda roles, tenant_id=None: {"kb:view", "kb:edit"} if roles else set(),
+    )
 
 
 def _record(index_name="kb-1", **overrides):
@@ -18,6 +27,11 @@ def _record(index_name="kb-1", **overrides):
         "knowledge_sources": "local",
     }
     record.update(overrides)
+    action = GrantAction.EDIT if record["ingroup_permission"] == "EDIT" else GrantAction.VIEW
+    record.setdefault("knowledge_grants", [
+        GrantRecord(GrantScope.GROUPS, action, group_id) for group_id in record["group_ids"] or []
+        if record["ingroup_permission"] != "PRIVATE"
+    ])
     return record
 
 
@@ -70,7 +84,8 @@ class TestCreatorAndGroupGrants:
 
         assert result == {"kb-1": "CREATOR"}
 
-    def test_user_group_share_is_capped_at_read_only(self):
+    def test_user_group_share_is_capped_at_read_only(self, monkeypatch):
+        monkeypatch.setattr("permission.authorization.dac.get_role_permissions", lambda roles, tenant_id=None: {"kb:view"})
         record = _record(ingroup_permission="EDIT", group_ids=[10, 20])
 
         assert _resolve([record], user_tenant=_member("USER"), groups=[20]) == {"kb-1": "READ_ONLY"}
@@ -93,10 +108,10 @@ class TestCreatorAndGroupGrants:
 
         assert _resolve([record], user_tenant=_member("USER"), groups=[]) == {"kb-1": None}
 
-    def test_records_missing_optional_keys_are_still_evaluated(self):
+    def test_records_without_a_grant_or_creator_are_private(self):
         record = {"index_name": "kb-1", "tenant_id": "tenant-a"}
 
-        assert _resolve([record], user_tenant=_member("ADMIN")) == {"kb-1": "EDIT"}
+        assert _resolve([record], user_tenant=_member("ADMIN")) == {"kb-1": None}
 
 
 class TestTenantResolution:

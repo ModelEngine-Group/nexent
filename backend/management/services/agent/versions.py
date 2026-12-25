@@ -4,17 +4,18 @@ import logging
 from typing import Any, Dict, List, Optional, Tuple
 
 from contracts.agent.requests import AgentUnavailableReason
-from permission.authorization.rbac import has_permission
 from contracts.constants.constants import (
-    CAN_EDIT_ALL_USER_ROLES,
     SOURCE_TYPE_NORMAL,
     STATUS_ARCHIVED,
     STATUS_DISABLED,
     STATUS_RELEASED,
 )
 from contracts.errors.exceptions import ValidationError
-from contracts.access.roles import has_any_role, roles_from_record
-from permission.authorization.roles import is_tenant_admin
+from contracts.access.roles import roles_from_record
+from permission.authorization.agent_debug import (
+    agent_permission_from_grant,
+    resolve_agent_grants,
+)
 from infrastructure.rdb.agent_snapshot_records import query_current_version_no
 from infrastructure.rdb.client import get_db_session
 from management.db.a2a import repository as a2a_repository
@@ -965,24 +966,10 @@ def _collect_published_agents(
     tenant_id: str, user_id: str, *, discovery: bool = False, agent_id: int | None = None,
     matching_ids: set[int] | None = None, search: str = "",
     collaborator_candidates: bool = False,
-) -> tuple[list[dict], dict, tuple[str, ...], bool]:
+) -> tuple[list[dict], dict, dict]:
     """Apply the same visibility and availability rules before projection."""
-    # Get user role for permission check
     user_tenant_record = get_user_tenant_by_user_id(user_id) or {}
     user_role = roles_from_record(user_tenant_record)
-    can_edit_all = has_permission(user_role, "agent:full_scope")
-    widen_groups = can_edit_all or has_any_role(user_role, CAN_EDIT_ALL_USER_ROLES)
-
-    # Get user's group IDs for filtering
-    user_group_ids: set[int] = set()
-    if not widen_groups:
-        try:
-            user_group_ids = set(query_group_ids_by_user(user_id) or [])
-        except Exception as e:
-            logger.warning(
-                f"Failed to query user group ids for filtering: user_id={user_id}, err={str(e)}"
-            )
-            user_group_ids = set()
 
     if agent_id is not None:
         agent_list = query_agent_info_by_ids(tenant_id, [agent_id])
@@ -993,31 +980,16 @@ def _collect_published_agents(
 
     enriched_agents: list[dict] = []
 
-    visible_agents = []
-    for agent in agent_list:
-        if agent.get("agent_origin") == "SYSTEM" or agent.get("system_key"):
-            continue
-        # Filter out disabled agents
-        if not agent.get("enabled"):
-            continue
-
-        # Published records stay discoverable within the group range: the
-        # legacy published list never applied the PRIVATE filter, and the
-        # discovery/collaborator surfaces rely on that contract.
-        if not widen_groups:
-            agent_group_ids = set(convert_string_to_list(agent.get("group_ids")))
-            is_creator = str(agent.get("created_by")) == str(user_id)
-            if not is_creator and len(user_group_ids.intersection(agent_group_ids)) == 0:
-                continue
-
-        agent_id = agent.get("agent_id")
-        current_version_no = agent.get("current_version_no")
-
+    candidates = [
+        agent for agent in agent_list
+        if not (agent.get("agent_origin") == "SYSTEM" or agent.get("system_key"))
+        and agent.get("enabled")
         # Only include agents that have a published version (current_version_no > 0)
-        if not current_version_no or current_version_no <= 0:
-            continue
-
-        visible_agents.append(agent)
+        and (agent.get("current_version_no") or 0) > 0
+    ]
+    # Only Agents the unified grant table makes visible are listed.
+    grants = resolve_agent_grants(candidates, user_id=user_id, user_role=user_role)
+    visible_agents = [agent for agent in candidates if grants.get(agent["agent_id"]) is not None]
 
     visible_ids = [agent["agent_id"] for agent in visible_agents]
     version_lists = (
@@ -1121,7 +1093,7 @@ def _collect_published_agents(
     if not discovery:
         apply_duplicate_name_availability_rules(enriched_agents)
 
-    return enriched_agents, model_cache, user_role, widen_groups
+    return enriched_agents, model_cache, grants
 
 
 def _project_published_agent_tags(rows: list[dict], tenant_id: str) -> list[dict]:
@@ -1139,7 +1111,7 @@ def _project_published_agent_tags(rows: list[dict], tenant_id: str) -> list[dict
 def _list_collaborator_candidates_sync(tenant_ids: list[str], user_id: str) -> list[dict]:
     candidates = []
     for tenant_id in tenant_ids:
-        entries, _, _, _ = _collect_published_agents(
+        entries, _, _ = _collect_published_agents(
             tenant_id, user_id, collaborator_candidates=True,
         )
         rows = []
@@ -1171,7 +1143,7 @@ async def list_collaborator_candidates(tenant_ids: list[str], user_id: str) -> l
 def _list_published_agents_sync(tenant_id: str, user_id: str, agent_id: int | None = None) -> list[dict]:
     """Project the full published configuration for existing consumers."""
     try:
-        enriched_agents, model_cache, user_role, can_edit_all = _collect_published_agents(
+        enriched_agents, model_cache, grants = _collect_published_agents(
             tenant_id, user_id, agent_id=agent_id,
         )
         published_versions = {
@@ -1213,13 +1185,7 @@ def _list_published_agents_sync(tenant_id: str, user_id: str, agent_id: int | No
                     else:
                         model_names_list.append(str(mid))
 
-            permission = resolve_agent_list_permission(
-                user_role=user_role,
-                agent=agent,
-                user_id=user_id,
-                can_edit_all=can_edit_all,
-                private_bypass=is_tenant_admin(user_role),
-            )
+            permission = agent_permission_from_grant(grants.get(agent.get("agent_id")))
 
             simple_agent_list.append({
                 "agent_id": agent.get("agent_id"),
@@ -1296,7 +1262,7 @@ def _list_published_discovery_page_sync(
     }[tab]
     matching = []
     for tenant_id in tenant_ids:
-        entries, _, _, _ = _collect_published_agents(
+        entries, _, _ = _collect_published_agents(
             tenant_id, user_id, discovery=True, matching_ids=matching_ids, search=term,
         )
         matching.extend(

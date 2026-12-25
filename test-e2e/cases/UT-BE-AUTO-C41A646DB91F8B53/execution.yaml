@@ -5,3 +5,20 @@ implementations:
   file: test.py
   selector: UT-BE-AUTO-C41A646DB91F8B53
 notes: V5 source binding migrated; runtime parity is not yet certified.
+acceptance_bindings:
+  AC-01:
+  - test_creator_and_full_scope_roles_are_edit_without_any_grant
+  AC-02:
+  - test_full_scope_permission_point_of_this_resource_type_decides
+  AC-03:
+  - test_legacy_columns_are_not_consulted
+  AC-04:
+  - test_group_grants_follow_the_sdk_result
+  AC-05:
+  - test_missing_record_and_unsupported_requirement_are_errors
+  AC-06:
+  - test_requirement_levels_and_require_permission
+  AC-07:
+  - test_group_ids_are_normalized_to_integers
+  AC-08:
+  - test_denial_logs_contain_no_credentials

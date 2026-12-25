@@ -1,4 +1,6 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+from infrastructure.rdb.account_access import get_user_role_by_tenant
+from permission.authorization.models import CurrentUser
 import asyncio
 import hashlib
 import json
@@ -109,7 +111,7 @@ _RUNTIME_METADATA_ERROR_CODE_MAP = {
 
 
 async def create_knowledge_base_for_northbound(*, ctx, knowledge_name, embedding_dim=None,
-    embedding_model_id, ingroup_permission=None, group_ids=None, preserve_source_file=None):
+    embedding_model_id, ingroup_permission=None, group_ids=None, preserve_source_file=None, grant=None):
     """Preserve the Northbound creation contract with the actual API-key actor."""
     from management.services.knowledge_base.creation import create_knowledge_base
 
@@ -117,7 +119,7 @@ async def create_knowledge_base_for_northbound(*, ctx, knowledge_name, embedding
 
     return await create_knowledge_base(knowledge_name, ServicePrincipal(ctx.user_id, ctx.tenant_id),
         embedding_dim=embedding_dim, embedding_model_id=embedding_model_id, ingroup_permission=ingroup_permission,
-        group_ids=group_ids, preserve_source_file=preserve_source_file)
+        group_ids=group_ids, preserve_source_file=preserve_source_file, grant=grant)
 
 
 async def list_knowledge_indices_for_northbound(*, ctx, pattern='*'):
@@ -594,7 +596,8 @@ async def list_conversations(ctx: NorthboundContext) -> Dict[str, Any]:
 
 async def list_configured_models(ctx: NorthboundContext) -> Dict[str, Any]:
     """List the models configured for the authenticated tenant."""
-    models = await list_models_for_tenant(ctx.tenant_id)
+    role = get_user_role_by_tenant(user_id=ctx.user_id, tenant_id=ctx.tenant_id)
+    models = await list_models_for_tenant(ctx.tenant_id, user=CurrentUser(ctx.user_id, ctx.tenant_id, "", roles=role))
     return {"message": "success", "data": sanitize_model_credentials(models), "requestId": ctx.request_id}
 
 

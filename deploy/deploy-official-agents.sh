@@ -117,13 +117,29 @@ copy_profile_to_docker() {
 copy_profile_to_kubernetes() {
   local profile="$1" source="$2"
   command -v kubectl >/dev/null 2>&1 || die "kubectl is required for Kubernetes deployment"
-  kubectl get deployment/nexent-config -n "$NAMESPACE" >/dev/null 2>&1 || die "Kubernetes deployment nexent-config not found in namespace $NAMESPACE"
-  local nexent_user_dir="${NEXENT_USER_DIR:-$HOME/nexent}"
-  local target="$nexent_user_dir/official-agents/$profile"
-  rm -rf "$target"
-  mkdir -p "$target"
-  cp -R "$source/." "$target/"
-  printf 'Copied %s to %s (Kubernetes persistent directory)\n' "$profile" "$target"
+  # Stage on the shared PVC so a failed transfer leaves the current profile intact.
+  tar -C "$source" -cf "$TMP_ROOT/profile.tar" .
+  MSYS_NO_PATHCONV=1 kubectl exec -i -n "$NAMESPACE" deployment/nexent-config -- sh -ec '
+    root="$1"
+    target="$root/$2"
+    mkdir -p "$root"
+    stage=$(mktemp -d "$root/../.official-agents.XXXXXX")
+    cleanup() {
+      rm -rf -- "$stage/incoming"
+      rmdir "$stage" 2>/dev/null || true
+    }
+    trap cleanup EXIT
+    mkdir "$stage/incoming"
+    tar -xf - -C "$stage/incoming"
+    if [ -e "$target" ]; then mv "$target" "$stage/previous"; fi
+    if ! mv "$stage/incoming" "$target"; then
+      if [ -d "$stage/previous" ]; then mv "$stage/previous" "$target"; fi
+      exit 1
+    fi
+    rm -rf -- "$stage/previous"
+  ' _ "$TARGET_CONTAINER_DIR" "$profile" < "$TMP_ROOT/profile.tar" ||
+    die "failed to install profile $profile on the workspace PVC"
+  printf 'Copied %s to %s/%s (workspace PVC)\n' "$profile" "$TARGET_CONTAINER_DIR" "$profile"
 }
 
 copy_profiles() {

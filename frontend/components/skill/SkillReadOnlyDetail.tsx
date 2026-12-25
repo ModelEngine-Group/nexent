@@ -144,9 +144,9 @@ export default function SkillReadOnlyDetail({
       </pre>
     );
   return (
-    <div className="space-y-6 text-body-2 leading-[22px] text-foreground">
+    <div className="flex min-h-0 flex-1 flex-col gap-6 text-body-2 leading-[22px] text-foreground">
       {hideMetadata ? null : (
-        <section className="space-y-3 border-b border-border pb-5">
+        <section className="shrink-0 space-y-3 border-b border-border pb-5">
           <h3 className="font-semibold">
             {t("resourceCenter.agentDetail.basicInfo")}
           </h3>
@@ -185,13 +185,13 @@ export default function SkillReadOnlyDetail({
           </dl>
         </section>
       )}
-      <section className="space-y-2">
+      <section className={`flex flex-1 flex-col gap-2 ${hideMetadata ? "min-h-0" : "min-h-[300px]"}`}>
         {hideMetadata ? null : (
           <h3 className="font-semibold">
             {t("skillRepository.detail.skillFiles")}
           </h3>
         )}
-        <div className={`${panel.panel} h-[460px]`}>
+        <div className={`${panel.panel} min-h-0 flex-1`}>
           <aside className={panel.sidebar}>
             <h4 className={panel.toolbar}>
               {sourcePreview

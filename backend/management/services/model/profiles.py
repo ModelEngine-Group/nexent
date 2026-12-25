@@ -116,7 +116,8 @@ def create_model_outlet(request, user_id, tenant_id):
         raise DuplicateError()
     model_id = create_resolved_model_record(profile, user_id, tenant_id,
         registered_references=model_service_references(), api_key=request.api_key, http_headers=request.http_headers,
-        connect_status=request.connect_status or "not_detected")
+        connect_status=request.connect_status or "not_detected",
+        **({"grant": request.grant} if getattr(request, "grant", None) is not None else {}))
     data = profile.model_dump(mode="json")
     data["outlet_id"] = model_id
     data["connection"]["credential_ref"]["model_id"] = model_id
@@ -175,7 +176,7 @@ def apply_outlet_patch(profile, request):
     return transform(profile, request, compose=build_outlet_draft)
 
 
-def update_model_outlet(model_id, request, user_id, tenant_id):
+def update_model_outlet(model_id, request, user_id, tenant_id, **transaction):
     """Update a frozen outlet with CAS; preserve omitted credentials and fields."""
     from infrastructure.rdb.model_records import get_models_by_display_name, get_model_by_model_id
     from infrastructure.rdb.outlets import get_resolved_model_record, update_resolved_model_record, has_model_outlet_credential
@@ -202,7 +203,9 @@ def update_model_outlet(model_id, request, user_id, tenant_id):
         credentials["connect_status"] = status
     revision = update_resolved_model_record(proposed, request.expected_revision, user_id, tenant_id,
                                            registered_references=refs, replacement_base=reselect_outlet_profile(current, request)
-                                           if request.profile_selection is not None else None, **credentials)
+                                           if request.profile_selection is not None else None,
+                                           **({"grant": request.grant} if getattr(request, "grant", None) is not None else {}),
+                                           **transaction, **credentials)
     data = proposed.model_dump(mode="json")
     data["config_revision"] = revision
     return {"model_id": model_id, "config_revision": revision, "profile": data,

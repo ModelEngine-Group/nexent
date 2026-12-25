@@ -125,7 +125,7 @@ def test_direct_upgrade_rejects_ineligible_release_before_cluster_mutation(isola
     ("dynamic", {"MOCK_FAIL_PREVIOUS_WRITER": "true"}, "is not terminal", False, False),
     ("dynamic", {"MOCK_RUNTIME_STORAGE": "rwo"}, "must be Bound with ReadWriteMany", False, False),
     ("existing", {"MOCK_RUNTIME_STORAGE": "pv-block"}, "Filesystem volume mode", False, False),
-    ("dynamic", {"MOCK_FAIL_DIRECT_UPGRADE": "true"}, "application deployment failed", True, False),
+    ("dynamic", {"MOCK_FAIL_DIRECT_UPGRADE": "true"}, "Application deployment failed", True, False),
     ("dynamic", {"MOCK_FAIL_ROLLOUT": "nexent-runtime"}, "nexent-runtime did not become ready", True, True),
     ("dynamic", {"MOCK_FAIL_DIRECT_LOCK_LOSS": "true"}, "deployment lock could not be verified", True, True),
 ])

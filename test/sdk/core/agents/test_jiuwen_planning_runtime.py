@@ -12,9 +12,12 @@ import pytest
 from runtime.agentos.planning import PlanningRun
 from nexent.core.agents.contracts.config import AgentConfig
 from tools.mcp.nl2agent.plan_policy import build_plan, plan_form
+from nexent.core.agents.contracts.run import AgentRunInfo
 from nexent.core.agents.cores.jiuwen.adapter import JiuwenAdapter
 from nexent.core.agents.cores.jiuwen.clarification import ClarificationRequested, JiuwenClarification
 from nexent.core.agents.cores.jiuwen.model import JiuwenServiceModel
+from nexent.core.agents.orchestration.children import child_run_info
+from nexent.core.agents.sandbox.config import SandboxConfig, SandboxLevel
 from nexent.core.concurrency import RunCancellationScope
 from nexent.core.model_service.contracts import ToolCall
 from nexent.core.utils.observer import MessageObserver
@@ -24,6 +27,42 @@ from test_jiuwen_model_service import message, saved_profile
 
 STEPS = [{"id": "a", "title": "Input", "description": "Verify input"},
          {"id": "b", "title": "Report", "description": "Verify report"}]
+
+
+def test_parallel_children_leave_the_started_parent_plan_owned_by_root(mocker):
+    context = PlanningRun()
+    emit = mocker.Mock()
+    context.begin("root", emit)
+    parent = AgentRunInfo(
+        query="Delegate three tasks", observer=MessageObserver(), model_config_list=[], stop_event=Event(),
+        agent_config=AgentConfig(name="root", description="Root", model_name="fixture", tools=[], enable_planning=True),
+        local_tool_context=context, sandbox_config=SandboxConfig(level=SandboxLevel.DOCKER),
+    )
+    child_config = AgentConfig(name="child", description="Child", model_name="fixture", tools=[])
+    execution_loop = mocker.Mock()
+    execution_loop.run.side_effect = ["A", "B", "C"]
+    mocker.patch("nexent.core.agents.cores.jiuwen.execution_loop.get_execution_loop", return_value=execution_loop)
+    try:
+        context.invoke("create_plan", title="Root plan", steps=STEPS, require_confirmation=False)
+        original_plan = context.current_plan
+        children = []
+        for expected in ("A", "B", "C"):
+            info = child_run_info(parent, child_config, RunCancellationScope(), parallel_mode="sandbox")
+            adapter = JiuwenAdapter(info)
+            adapter.scope = info.cancellation_scope
+            adapter.manager = mocker.Mock()
+            adapter.events.final_answer = expected
+            mocker.patch.object(adapter, "_connect_mcp")
+            children.append(adapter.run())
+
+        assert children == ["A", "B", "C"]
+        assert parent.local_tool_context is context and context.current_plan is original_plan
+        with pytest.raises(RuntimeError, match="Planning run cannot be rebound or restarted"):
+            context.begin("different owner", mocker.Mock())
+        context.invoke("update_plan", step_id="a", status="completed")
+        assert context.current_plan.steps[0].status == "completed"
+    finally:
+        context.close()
 
 
 @pytest.mark.asyncio

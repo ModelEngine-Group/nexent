@@ -95,13 +95,19 @@ async def confirm_index_deletion(api, path, response, record=None):
         record["deletion_http_status"] = status.status_code
         if status.status_code != 200:
             raise RuntimeError("Knowledge deletion lookup failed")
-        state = status.json().get("status")
+        receipt = status.json()
+        state = receipt.get("status")
         record["deletion_status"] = state
         if state == "success":
             return
+        # The worker retries blocked file cleanup every 15s. Poll the original
+        # receipt only, without resubmitting DELETE or accepting an HTTP 403.
+        if state == "blocked" and receipt.get("reason") in {"authorization", "file_cleanup", "reconciliation"}:
+            record["deletion_block_reason"] = receipt["reason"]
+            continue
         if state != "pending":
             raise RuntimeError("Knowledge deletion did not succeed")
-    raise TimeoutError("Knowledge deletion still pending")
+    raise TimeoutError(f"Knowledge deletion still {state}")
 
 
 async def cleanup_registered_assets(*, owner_case_ids: set[str] | None = None) -> list[dict[str, Any]]:
@@ -136,6 +142,8 @@ async def cleanup_registered_assets(*, owner_case_ids: set[str] | None = None) -
             priority = 9
         elif path.startswith("/agent-evaluations/"):
             priority = 0
+        elif _section == 'owned_skill_listings':
+            priority = 1  # Unpublish before the author deletes the source Skill.
         elif _section == 'agents' and _key == 'relationship_parent_id':
             priority = 1  # Release pinned child versions before deleting the child agents.
         elif path.startswith("/evaluation-sets/"):
@@ -144,7 +152,7 @@ async def cleanup_registered_assets(*, owner_case_ids: set[str] | None = None) -
             priority = 3
         elif '/documents?' in path and path.startswith('/indices/'):
             priority = -1
-        elif _section == 'tag_values':
+        elif _section in {'tag_values', 'owned_groups'}:
             priority = 4
         elif _section == 'tag_definitions':
             priority = 5

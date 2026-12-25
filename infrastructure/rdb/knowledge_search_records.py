@@ -14,11 +14,14 @@ from sqlalchemy import (
     Integer,
     Sequence,
     String,
+    func,
     select,
 )
 
-from infrastructure.rdb.account_record import TenantGroupUser, UserTenant
+from infrastructure.rdb.account_record import TenantGroupInfo, UserTenant
 from infrastructure.rdb.base import TableBase
+from infrastructure.rdb.resource_grants import ResourceGrant
+from permission.authorization.grants import GrantScope, ResourceType
 
 
 class KnowledgeRecord(TableBase):
@@ -78,7 +81,85 @@ def read_knowledge_search_records(tenant_id: str, index_names: list[str]) -> lis
         record.delete_flag != "Y",
     )
     with get_db_session() as session:
-        return [dict(row) for row in session.execute(query).mappings()]
+        return attach_knowledge_grants(
+            [dict(row) for row in session.execute(query).mappings()], session=session,
+        )
+
+
+def attach_knowledge_grants(records: list[dict], *, session=None) -> list[dict]:
+    # Both imports stay inside the function so that importing the table
+    # definitions alone does not load the database client.
+    from infrastructure.rdb.client import get_db_session
+    from permission.authorization.grant_storage import list_for_resources
+
+    by_tenant: dict[str, list[dict]] = {}
+    for record in records:
+        tenant_id = record.get("tenant_id")
+        if tenant_id:
+            by_tenant.setdefault(tenant_id, []).append(record)
+    if by_tenant:
+        with get_db_session(session) as db:
+            for tenant_id, rows in by_tenant.items():
+                grants = list_for_resources(
+                    db, tenant_id=tenant_id, resource_type=ResourceType.KB,
+                    resource_ids=[row["index_name"] for row in rows],
+                )
+                candidates = [
+                    row["index_name"] for row in rows
+                    if row["index_name"] not in grants and row.get("ingroup_permission") != "PRIVATE"
+                ]
+                legacy = set(db.scalars(select(KnowledgeRecord.index_name).where(
+                    KnowledgeRecord.tenant_id == tenant_id,
+                    KnowledgeRecord.index_name.in_(candidates),
+                    KnowledgeRecord.delete_flag == "N",
+                    _legacy_shared_knowledge(),
+                ))) if candidates else set()
+                for row in rows:
+                    row["knowledge_grants"] = grants.get(row["index_name"], [])
+                    row["legacy_shared_knowledge"] = row["index_name"] in legacy
+    return records
+
+
+def _legacy_shared_knowledge():
+    """Legacy sharing applies only before the first grant, including revoked grants."""
+    history = select(ResourceGrant.grant_id).where(
+        ResourceGrant.tenant_id == KnowledgeRecord.tenant_id,
+        ResourceGrant.resource_type == ResourceType.KB,
+        ResourceGrant.resource_id == KnowledgeRecord.index_name,
+    ).exists()
+    permission = func.upper(func.trim(func.coalesce(KnowledgeRecord.ingroup_permission, "")))
+    return permission.in_(("", "READ_ONLY", "EDIT")) & ~history
+
+
+def knowledge_has_grants():
+    """Correlate an ordinary knowledge row with its active grant records."""
+    return select(ResourceGrant.grant_id).outerjoin(TenantGroupInfo, (
+        (TenantGroupInfo.group_id == ResourceGrant.group_id)
+        & (TenantGroupInfo.tenant_id == ResourceGrant.tenant_id)
+        & (TenantGroupInfo.delete_flag == "N")
+    )).where(
+        ResourceGrant.tenant_id == KnowledgeRecord.tenant_id,
+        ResourceGrant.resource_type == ResourceType.KB,
+        ResourceGrant.resource_id == KnowledgeRecord.index_name,
+        (ResourceGrant.scope == GrantScope.ALL) | (TenantGroupInfo.group_id.is_not(None)),
+        ResourceGrant.delete_flag == "N",
+    ).exists()
+
+
+def knowledge_is_private():
+    """Match personal knowledge without treating legacy shared rows as private."""
+    return ~knowledge_has_grants() & ~_legacy_shared_knowledge()
+
+
+def is_personal_knowledge(record: dict | None) -> bool:
+    """Identify private ordinary tenant knowledge."""
+    if not record or not record.get("tenant_id") or record["tenant_id"] == ASSET_OWNER_TENANT_ID:
+        return False
+    if record.get("knowledge_sources") == "datamate":
+        return False
+    if "knowledge_grants" not in record:
+        attach_knowledge_grants([record])
+    return not record["knowledge_grants"] and not record.get("legacy_shared_knowledge")
 
 
 def read_local_knowledge_by_ids(knowledge_ids: list[int], tenant_id: str) -> list[dict]:

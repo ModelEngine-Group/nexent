@@ -284,26 +284,46 @@ export class ModelPage {
 
   async verifyPersistedModel(displayName: string, capability: "llm" | "embedding", dependencyCheck = false): Promise<number> {
     const attempts = dependencyCheck ? 3 : 1;
+    const transientStatuses = [429, 502, 503, 504];
     let lastStatus = 0;
     let lastMessage = "";
+    let dependencyFailure = false;
     for (let attempt = 0; attempt < attempts; attempt += 1) {
       if (attempt > 0) await this.page.waitForTimeout(2000);
-      const response = await this.page.request.post(`/api/model/healthcheck?display_name=${encodeURIComponent(displayName)}&model_type=${capability}`);
+      let response: any;
+      try {
+        response = await this.page.request.post(`/api/model/healthcheck?display_name=${encodeURIComponent(displayName)}&model_type=${capability}`);
+      } catch (error) {
+        lastMessage = `persisted model healthcheck transport failed: ${String((error as Error)?.message || error)}`;
+        dependencyFailure = dependencyCheck;
+        continue;
+      }
       lastStatus = response.status();
       if (!response.ok()) {
         lastMessage = `persisted model healthcheck returned ${response.status()}`;
-        if (!dependencyCheck || ![429, 502, 503, 504].includes(response.status())) break;
-        continue;
+        if (dependencyCheck && transientStatuses.includes(response.status())) {
+          dependencyFailure = true;
+          continue;
+        }
+        dependencyFailure = false;
+        break;
       }
-      const payload = await response.json().catch(() => ({}));
-      if (payload?.data?.connectivity === true) return response.status();
-      const detail = payload?.data?.error ?? payload?.data?.message ?? "";
+      const payload = await response.json().catch(() => null);
+      const data = payload?.data;
+      if (!data || typeof data !== "object" || typeof data.connectivity !== "boolean") {
+        lastMessage = `persisted model healthcheck response contract is invalid for ${displayName}`;
+        dependencyFailure = false;
+        break;
+      }
+      if (data.connectivity === true) return response.status();
+      const detail = data.error ?? data.message ?? "";
       lastMessage = `configured real model ${displayName} is unavailable${detail ? `: ${String(detail)}` : ""}`;
+      dependencyFailure = dependencyCheck;
     }
     const error = new Error(lastMessage || `persisted model healthcheck returned ${lastStatus}`);
-    // Positive fixture readiness is separate from a healthcheck acceptance
-    // assertion. Keep existing primary healthcheck tests classified as FAIL.
-    error.name = dependencyCheck ? "DependencyFailure" : "ProductFailure";
+    // Only transient/provider failures are dependency blocks. Auth failures,
+    // missing records and response-contract anomalies stay product failures.
+    error.name = dependencyFailure ? "DependencyFailure" : "ProductFailure";
     throw error;
   }
 

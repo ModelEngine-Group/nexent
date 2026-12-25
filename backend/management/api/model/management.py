@@ -10,8 +10,8 @@ layer contract:
 - Return structured responses consistent with existing patterns for backward compatibility.
 
 Authorization: Mutating endpoints require RBAC permissions (model:create /
-model:update / model:delete) via ``permission.authorization.dependencies.require``; read endpoints
-require ``model:read``. Cross-tenant ``/manage/*`` endpoints additionally
+model:edit / model:delete) via ``permission.authorization.dependencies.require``; read endpoints
+require ``model:view``. Cross-tenant ``/manage/*`` endpoints additionally
 require the SU role, or the ADMIN role when the targeted tenant is the
 caller's own. Identity is resolved from the bearer token into a
 ``CurrentUser`` and propagated as ``user_id`` / ``tenant_id`` to services.
@@ -61,13 +61,14 @@ from contracts.model.requests import (
     ModelCapacitySuggestionResponse,
     ModelOutletCreateRequest,
     ModelOutletMigrationReviewRequest,
+    ModelOutletPatchRequest,
     ModelOutletValidationRequest,
     ModelProbeRequest,
     ModelProfilePreviewInput,
     ModelRequest,
     ProviderModelRequest,
 )
-from nexent.core.model_service.profiles.configuration_inputs import ModelOutletPatchRequest
+from nexent.core.model_service.profiles.configuration_inputs import ModelOutletPatchRequest as SDKModelOutletPatchRequest
 from contracts.model.requests import CapacitySuggestionRequestFields as CapacitySuggestionFields
 from contracts.access.roles import has_any_role
 from permission.authorization.rbac import has_permission
@@ -86,6 +87,7 @@ from management.services.model.commands import (
     verify_model_config_connectivity,
 )
 from management.services.model.commands import (batch_create_models_for_tenant, batch_update_models_for_tenant, create_model_for_tenant, create_provider_models_for_tenant, delete_model_for_tenant, list_provider_models_for_tenant, update_single_model_for_tenant)
+from permission.authorization.model_grants import ModelGrantValidationError
 from management.services.model.management import (_backfill_default_model_slots, _ids_for_created_models, list_llm_models_for_tenant, list_models_for_admin, list_models_for_tenant)
 from management.services.model.profiles import (
     confirm_outlet_migration,
@@ -694,7 +696,7 @@ async def get_model_list(
     try:
         tenant_id = current_user.tenant_id
         logger.debug(f"Start to list models, user_id: {current_user.user_id}, tenant_id: {tenant_id}")
-        model_list = await list_models_for_tenant(tenant_id)
+        model_list = await list_models_for_tenant(tenant_id, user=current_user)
         return JSONResponse(
             status_code=HTTPStatus.OK,
             content={
@@ -719,7 +721,7 @@ async def get_llm_model_list(
     """Get list of LLM models for the current tenant."""
     try:
         tenant_id = current_user.tenant_id
-        llm_list = await list_llm_models_for_tenant(tenant_id)
+        llm_list = await list_llm_models_for_tenant(tenant_id, user=current_user)
         return JSONResponse(
             status_code=HTTPStatus.OK,
             content={
@@ -1525,6 +1527,8 @@ async def create_model_outlet_endpoint(
     except ModelOutletValidationError as error:
         raise HTTPException(HTTPStatus.BAD_REQUEST, detail={"code": "MODEL_OUTLET_INVALID",
             "details": {"category": error.category, "field": error.path}}) from None
+    except ModelGrantValidationError as error:
+        raise HTTPException(HTTPStatus.BAD_REQUEST, detail=str(error)) from None
 
 
 @router.get("/outlets/{model_id}")
@@ -1542,7 +1546,7 @@ async def get_model_outlet_endpoint(
 
 @router.post("/outlets/{model_id}/profile_previews")
 async def preview_model_outlet_patch_endpoint(
-    request: ModelOutletPatchRequest,
+    request: SDKModelOutletPatchRequest,
     model_id: int = Path(..., gt=0, lt=2**31),
     current_user: CurrentUser = Depends(require(MODEL_READ_PERMISSION)),
 ):
@@ -1583,6 +1587,8 @@ async def patch_model_outlet_endpoint(
     except ModelOutletValidationError as error:
         raise HTTPException(HTTPStatus.UNPROCESSABLE_ENTITY, detail={"code": "MODEL_OUTLET_INVALID",
             "details": {"category": error.category, "field": error.path}}) from None
+    except ModelGrantValidationError as error:
+        raise HTTPException(HTTPStatus.BAD_REQUEST, detail=str(error)) from None
 
 
 @router.post("/outlet_validations")

@@ -5,6 +5,7 @@ import type {
   KnowledgeBaseDeletionProgress,
   KnowledgeBaseDeletionPreview,
 } from "@/types/knowledgeBase";
+import type { GrantPayload } from "@/types/resourceGrant";
 // Unified encapsulation of knowledge base related API calls
 
 import i18n from "i18next";
@@ -1012,6 +1013,7 @@ class KnowledgeBaseService {
                 lastSummaryTime: indexInfo.last_summary_time || null,
                 knowledge_sources:
                   indexInfo.knowledge_sources || "elasticsearch",
+                grant_scope: indexInfo.grant_scope,
                 ingroup_permission: indexInfo.ingroup_permission || "",
                 group_ids: indexInfo.group_ids || [],
                 store_size: stats.store_size || "",
@@ -1268,6 +1270,7 @@ class KnowledgeBaseService {
         embedding_model_id: number;
         ingroup_permission?: string;
         group_ids?: number[];
+        grant?: GrantPayload;
         preserve_source_file?: boolean;
         quota_limit_bytes?: number | null;
       } = {
@@ -1277,10 +1280,12 @@ class KnowledgeBaseService {
       };
 
       // Include group permission and user groups if provided
-      if (params.ingroup_permission) {
+      if (params.grant) {
+        requestBody.grant = params.grant;
+      } else if (params.ingroup_permission) {
         requestBody.ingroup_permission = params.ingroup_permission;
       }
-      if (params.group_ids && params.group_ids.length > 0) {
+      if (!params.grant && params.group_ids && params.group_ids.length > 0) {
         requestBody.group_ids = params.group_ids;
       }
       if (params.preserve_source_file !== undefined) {
@@ -1326,13 +1331,17 @@ class KnowledgeBaseService {
         language: "",
         nickname: "",
         parserId: "",
-        permission: "",
+        permission: "CREATOR",
         tokenNum: 0,
         source: params.source || "elasticsearch",
-        ingroup_permission: result.ingroup_permission ?? params.ingroup_permission,
-        group_ids: result.group_ids ??
+        grant_scope: params.grant?.scope,
+        ingroup_permission:
+          result.ingroup_permission ?? params.ingroup_permission,
+        group_ids:
+          result.group_ids ??
           (params.ingroup_permission === "PRIVATE" ? [] : params.group_ids),
-        preserve_source_file: result.preserve_source_file ?? params.preserve_source_file,
+        preserve_source_file:
+          result.preserve_source_file ?? params.preserve_source_file,
       };
     } catch (error) {
       log.error("Failed to create knowledge base:", error);
@@ -2109,6 +2118,7 @@ class KnowledgeBaseService {
       knowledge_name?: string;
       ingroup_permission?: string;
       group_ids?: number[];
+      grant?: GrantPayload;
       preserve_source_file?: boolean;
     }
   ): Promise<void> {

@@ -125,6 +125,5 @@ export const MCP_TOOLS_QUERY_KEYS = {
   services: ["mcp-tools", "services"] as const,
   tools: (mcpId: number) => ["mcp-tools", "service-tools", mcpId] as const,
   communityList: ["mcp-tools", "community"] as const,
-  communityTags: ["mcp-tools", "community-tags"] as const,
   myCommunity: ["mcp-tools", "my-community"] as const,
 };

@@ -85,6 +85,7 @@ def create_resolved_model_record(
     connect_status: str = "not_detected",
     db_session=None,
     protected_paths: Sequence[str] = (),
+    grant=None,
 ) -> int:
     """Insert one complete snapshot; return its assigned identifier without committing shared sessions."""
     _string(user_id)
@@ -119,9 +120,13 @@ def create_resolved_model_record(
         update_time=func.current_timestamp(),
     )
     with get_db_session(db_session) as session:
-        return _execute(
+        model_id = _execute(
             session, insert(ModelRecord).values(values).returning(ModelRecord.model_id)
         ).scalar_one()
+        from permission.authorization.model_grants import save_model_grant
+
+        save_model_grant(session, tenant_id=tenant_id, model_id=model_id, actor_id=user_id, grant=grant)
+        return model_id
 
 
 def get_resolved_model_record(
@@ -273,6 +278,7 @@ def update_resolved_model_record(
     connect_status=None,
     db_session=None,
     protected_paths: Sequence[str] = (),
+    grant=None,
 ) -> int:
     """Atomically update a permitted snapshot; return the new revision or raise a safe conflict."""
     if connect_status not in (None, "available", "unavailable"):
@@ -355,6 +361,10 @@ def update_resolved_model_record(
         revision = _execute(session, statement).scalar_one_or_none()
         if revision is None:
             raise ModelOutletConflictError()
+        if grant is not None:
+            from permission.authorization.model_grants import save_model_grant
+
+            save_model_grant(session, tenant_id=tenant_id, model_id=profile.outlet_id, actor_id=user_id, grant=grant)
         return revision
 
 
@@ -431,6 +441,87 @@ def migrate_legacy_model_records(builder, *, registered_references, batch_size=1
     return report
 
 
+def pending_migration_reviews(*, db_session=None):
+    """Only scan identities. Never keep a session open during a provider check."""
+    migration = ModelRecord.resolved_profile[("provenance", "provider_metadata", "migration")]
+    statement = select(ModelRecord.model_id, ModelRecord.tenant_id, ModelRecord.config_revision).where(
+        ModelRecord.delete_flag == "N", ModelRecord.model_type == "llm",
+        ModelRecord.profile_schema_version.is_not(None),
+        migration["origin"].astext == "legacy_model_record",
+        migration["reviewed_revision"].astext.is_(None),
+        func.coalesce(migration[("automatic_review", "status")].astext, "pending").in_(("pending", "checking")),
+    ).order_by(ModelRecord.model_id)
+    with get_db_session(db_session) as session:
+        return _execute(session, statement).all()
+
+
+def _locked_migration(session, model_id, tenant_id, revision):
+    statement = _active_statement(model_id, tenant_id).where(
+        ModelRecord.model_type == "llm", ModelRecord.config_revision == revision,
+    ).with_only_columns(ModelRecord.resolved_profile, ModelRecord.connect_status).with_for_update()
+    row = _execute(session, statement).first()
+    if not row or not isinstance(row.resolved_profile, dict):
+        return None
+    migration = row.resolved_profile.get("provenance", {}).get("provider_metadata", {}).get("migration")
+    if (not isinstance(migration, dict) or migration.get("origin") != "legacy_model_record"
+            or migration.get("reviewed_revision") is not None or migration.get("migrated_revision", 1) != revision):
+        return None
+    return row.resolved_profile, migration, row.connect_status
+
+
+def _write_review(session, model_id, tenant_id, revision, remainder):
+    # Review timestamps live in the evidence. Suppress TableBase's configuration update timestamp.
+    _execute(session, update(ModelRecord).where(
+        ModelRecord.model_id == model_id, ModelRecord.tenant_id == tenant_id,
+        ModelRecord.config_revision == revision, ModelRecord.delete_flag == "N",
+    ).values(resolved_profile=remainder, update_time=ModelRecord.update_time))
+
+
+def claim_migration_review(model_id, tenant_id, revision, method, *, db_session=None):
+    """Claim one automatic decision across Management replicas, recovering interrupted probes."""
+    from datetime import datetime, timedelta, timezone
+
+    if method not in ("catalog", "gateway_probe"):
+        raise ModelOutletValidationError()
+    with get_db_session(db_session) as session:
+        locked = _locked_migration(session, model_id, tenant_id, revision)
+        if not locked:
+            return None
+        remainder, migration, status = locked
+        if status in ("unavailable", "detecting"):
+            return None
+        now = datetime.now(timezone.utc)
+        previous = migration.get("automatic_review")
+        if previous is not None:
+            if previous.get("status") != "checking" or datetime.fromisoformat(
+                    previous["started_at"]) > now - timedelta(minutes=5):
+                return None
+        claim = {"status": "checking", "method": method, "started_at": now.isoformat(), "revision": revision}
+        migration["automatic_review"] = claim
+        _write_review(session, model_id, tenant_id, revision, remainder)
+        return claim
+
+
+def finish_migration_review(model_id, tenant_id, revision, claim, *, passed, db_session=None):
+    """Record only the current claim's verdict. A manual confirmation always wins."""
+    from datetime import datetime, timezone
+
+    with get_db_session(db_session) as session:
+        locked = _locked_migration(session, model_id, tenant_id, revision)
+        if not locked:
+            return False
+        remainder, migration, status = locked
+        if not claim or claim.get("status") != "checking" or migration.get("automatic_review") != claim:
+            return False
+        now = datetime.now(timezone.utc).isoformat()
+        approved = passed is True and status not in ("unavailable", "detecting")
+        migration["automatic_review"] = {**claim, "status": "passed" if approved else "failed", "finished_at": now}
+        if approved:
+            migration.update(reviewed_revision=revision, reviewed_at=now, reviewed_by="system")
+        _write_review(session, model_id, tenant_id, revision, remainder)
+        return True
+
+
 def confirm_model_outlet_migration(model_id, tenant_id, user_id, expected_revision, *,
                                    registered_references, db_session=None):
     """Confirm exactly one configuration revision without changing model parameters."""
@@ -464,7 +555,7 @@ def confirm_model_outlet_migration(model_id, tenant_id, user_id, expected_revisi
 
 
 def repair_legacy_model_record(model_id, tenant_id, user_id, expected_revision, builder, *,
-                               registered_references, db_session=None):
+                               registered_references, db_session=None, grant=None):
     """Repair a failed legacy migration under the same row lock without changing its ID."""
     _string(user_id)
     with get_db_session(db_session) as session:
@@ -490,4 +581,8 @@ def repair_legacy_model_record(model_id, tenant_id, user_id, expected_revision, 
         _execute(session, update(ModelRecord).where(ModelRecord.model_id == model_id,
             ModelRecord.tenant_id == tenant_id, ModelRecord.profile_schema_version.is_(None),
             ModelRecord.config_revision == expected_revision).values(values))
+        if grant is not None:
+            from permission.authorization.model_grants import save_model_grant
+
+            save_model_grant(session, tenant_id=tenant_id, model_id=model_id, actor_id=user_id, grant=grant)
         return {"model_id": model_id, "config_revision": expected_revision + 1}

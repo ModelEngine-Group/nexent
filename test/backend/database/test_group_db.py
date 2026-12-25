@@ -149,6 +149,10 @@ sqlalchemy_mock.exc.SQLAlchemyError = MockSQLAlchemyError
 sys.modules['sqlalchemy'] = sqlalchemy_mock
 sys.modules['sqlalchemy.exc'] = sqlalchemy_mock.exc
 
+# The repository cleans up group grants through the grant storage SDK, whose ORM models need the real package.
+# The cleanup collaborator is driven through the repository's own lookup in the tests below.
+sys.modules['permission.authorization.grant_storage'] = MagicMock()
+
 # Now we can safely import the module under test
 from management.db.identity.group import query_groups, query_groups_by_tenant, add_group, modify_group, remove_group, add_user_to_group, remove_user_from_group, remove_user_from_all_groups, query_group_users, query_groups_by_user, query_group_ids_by_user, check_user_in_group, query_groups_by_users, query_group_ids_by_user_in_tenant, filter_tenant_group_ids, query_group_tree, move_group_subtree, query_group_ids_by_users, remove_group_subtrees, _sibling_name_exists
 
@@ -472,27 +476,6 @@ def test_update_group_success(monkeypatch, mock_session):
     update_filtered.update.assert_called_once()
 
 
-def test_soft_delete_group_success(monkeypatch, mock_session):
-    """Test successfully soft deleting group"""
-    session, query = mock_session
-
-    # Setup query filter().update() chain
-    mock_update = MagicMock()
-    mock_update.return_value = 1  # 1 row affected
-    mock_filter = MagicMock()
-    mock_filter.update = mock_update
-    query.filter.return_value = mock_filter
-
-    mock_ctx = MagicMock()
-    mock_ctx.__enter__.return_value = session
-    mock_ctx.__exit__.return_value = None
-    monkeypatch.setattr("management.db.identity.group.get_db_session", lambda: mock_ctx)
-
-    result = remove_group(group_id=123, updated_by="test_user")
-
-    assert result is True
-
-
 def test_add_user_to_group_success(monkeypatch, mock_session):
     """Test successfully adding user to group"""
     session, _ = mock_session
@@ -684,6 +667,91 @@ def test_modify_group_no_rows_affected(monkeypatch, mock_session):
     result = modify_group(group_id=999, updates={"group_name": "new_name"})
 
     assert result is False
+
+
+@pytest.mark.parametrize("tenant_id,expected", [("test_tenant", True), (None, False)])
+def test_remove_group_cleans_grants_only_for_deleted_group(monkeypatch, mock_session, tenant_id, expected):
+    session, query = mock_session
+    session.scalar.return_value = tenant_id
+    mock_ctx = MagicMock()
+    mock_ctx.__enter__.return_value = session
+    cleanup = MagicMock()
+    monkeypatch.setattr("management.db.identity.group.get_db_session", lambda: mock_ctx)
+    monkeypatch.setattr("management.db.identity.group.delete_by_group", cleanup)
+
+    assert remove_group(group_id=123, updated_by="admin_user") is expected
+    if expected:
+        query.filter.return_value.update.assert_called_once()
+        cleanup.assert_called_once_with(session, tenant_id="test_tenant", group_id=123, actor_id="admin_user")
+    else:
+        session.query.assert_not_called()
+        cleanup.assert_not_called()
+
+
+def test_remove_user_from_group_no_rows_affected(monkeypatch, mock_session):
+    """Test removing user from group when no rows are affected"""
+    session, query = mock_session
+
+    mock_update = MagicMock()
+    mock_update.return_value = 0  # No rows affected
+    mock_filter = MagicMock()
+    mock_filter.update = mock_update
+    query.filter.return_value = mock_filter
+
+    mock_ctx = MagicMock()
+    mock_ctx.__enter__.return_value = session
+    mock_ctx.__exit__.return_value = None
+    monkeypatch.setattr("management.db.identity.group.get_db_session", lambda: mock_ctx)
+
+    result = remove_user_from_group(group_id=999, user_id="nonexistent_user", updated_by="test_user")
+
+    assert result is False
+
+
+def test_query_groups_by_user_no_groups(monkeypatch, mock_session):
+    """Test retrieving groups for user when user has no groups"""
+    session, query = mock_session
+
+    mock_join = MagicMock()
+    mock_filter = MagicMock()
+    mock_filter.all.return_value = []
+    mock_join.filter.return_value = mock_filter
+    query.join.return_value = mock_join
+
+    mock_ctx = MagicMock()
+    mock_ctx.__enter__.return_value = session
+    mock_ctx.__exit__.return_value = None
+    monkeypatch.setattr("management.db.identity.group.get_db_session", lambda: mock_ctx)
+    monkeypatch.setattr("management.db.identity.group.as_dict", lambda obj: obj.__dict__)
+
+    result = query_groups_by_user("user_with_no_groups")
+
+    assert result == []
+
+
+def test_query_group_ids_by_user_no_groups(monkeypatch, mock_session):
+    """Test retrieving group IDs for user when user has no groups"""
+    session, _ = mock_session
+
+    # Create a mock query that returns empty result
+    mock_specific_query = MagicMock()
+    mock_filter = MagicMock()
+    mock_filter.all.return_value = []
+    mock_specific_query.filter.return_value = mock_filter
+
+    def mock_query_func(*args, **kwargs):
+        return mock_specific_query
+
+    session.query = mock_query_func
+
+    mock_ctx = MagicMock()
+    mock_ctx.__enter__.return_value = session
+    mock_ctx.__exit__.return_value = None
+    monkeypatch.setattr("management.db.identity.group.get_db_session", lambda: mock_ctx)
+
+    result = query_group_ids_by_user("user_with_no_groups")
+
+    assert result == []
 
 
 def test_remove_user_from_all_groups_success(monkeypatch, mock_session):
@@ -973,10 +1041,11 @@ def test_sibling_name_exists_with_exclusion(mock_session):
     assert filtered.filter.call_count == 2
 
 
-def test_add_group_with_parent_writes_path(monkeypatch, mock_session, hierarchy_errors):
+@pytest.mark.parametrize("parent_path, expected_path", [("/1/5/", "/1/5/12/"), (None, "/5/12/")])
+def test_add_group_with_parent_writes_path(monkeypatch, mock_session, hierarchy_errors, parent_path, expected_path):
     """Child path is the parent path plus the new group ID."""
     session, _ = mock_session
-    parent = MockTenantGroupInfo(group_id=5, tenant_id="test_tenant", group_path="/1/5/")
+    parent = MockTenantGroupInfo(group_id=5, tenant_id="test_tenant", group_path=parent_path)
     parent_query, _ = _make_query(first=parent)
     sibling_query, _ = _make_query(first=None)
     count_query, _ = _make_query(count=3)
@@ -988,7 +1057,7 @@ def test_add_group_with_parent_writes_path(monkeypatch, mock_session, hierarchy_
         result = add_group("test_tenant", "child", created_by="admin", parent_group_id=5)
 
     assert result == 12
-    assert new_group.group_path == "/1/5/12/"
+    assert new_group.group_path == expected_path
     assert mock_model.call_args.kwargs["parent_group_id"] == 5
     assert session.flush.call_count == 2
 

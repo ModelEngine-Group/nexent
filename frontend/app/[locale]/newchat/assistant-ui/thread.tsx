@@ -2060,7 +2060,7 @@ const AssistantMessage: FC<{
                 ? ["group-chainOfThought", "group-reasoning"]
                 : isExecutionCodePart
                   ? ["group-chainOfThought", "group-execution-code"]
-                  : part.type === "tool-call"
+                  : part.type === "tool-call" && part.toolName !== "search_memory"
                     ? ["group-chainOfThought", "group-tool"]
                     : ["group-default"];
             if (subagentId !== undefined) {
@@ -2228,6 +2228,13 @@ const AssistantMessage: FC<{
               case "source":
                 return false;
               case "data":
+                if (part.name === "memory-search") {
+                  return (
+                    <div role="status" className="mb-4 text-sm text-muted-foreground">
+                      {t(`chatStreamHandler.${part.data}`)}
+                    </div>
+                  );
+                }
                 if (
                   (part as typeof part & { name?: string }).name ===
                   "clarification"

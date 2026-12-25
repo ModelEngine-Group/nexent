@@ -8,6 +8,7 @@ import {
   waitFor,
 } from "@testing-library/react";
 import { App } from "antd";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { beforeEach, expect, test, vi } from "vitest";
 import SkillChatEditor from "@/components/skill/SkillChatEditor";
 import { buildEditedSkillFiles } from "@/lib/skillChatDraft";
@@ -24,28 +25,40 @@ const api = vi.hoisted(() => ({
   tags: vi.fn(),
   allowed: true,
   groupsError: false,
+  grants: vi.fn(),
 }));
 vi.mock("react-i18next", () => ({
-  useTranslation: () => ({ t: (key: string) => key }),
+  useTranslation: () => ({ t: (key: string) => key, i18n: { language: "en" } }),
 }));
 vi.mock("@/components/providers/AuthorizationProvider", () => ({
   useAuthorizationContext: () => ({
     user: { tenantId: "t" },
     hasPermission: () => api.allowed,
-    getAccessibleGroupIds: () => [7],
+    getAccessibleGroupIds: () => [7, 9],
   }),
 }));
-vi.mock("@/hooks/group/useGroupList", () => ({
-  useGroupList: () => ({
-    data: {
-      groups: [
-        { group_id: 7, group_name: "Allowed" },
-        { group_id: 8, group_name: "Other" },
-      ],
-    },
-    isLoading: false,
-    isError: api.groupsError,
+vi.mock("@/services/groupService", () => ({
+  fetchGroupTree: async () => {
+    if (api.groupsError) throw new Error("Group lookup failed");
+    return [
+      { group_id: 7, group_name: "Allowed group" },
+      { group_id: 8, group_name: "Other group" },
+      { group_id: 9, group_name: "Second group" },
+    ];
+  },
+}));
+vi.mock("@/services/resourceGrantService", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/services/resourceGrantService")>()),
+  getGrantConfig: async () => ({
+    scopes: [{ code: "groups", name_en: "Selected groups" }],
+    actions: [
+      { code: "view", name_en: "View" },
+      { code: "edit", name_en: "Edit" },
+    ],
+    default_scope: "groups",
+    default_action: "view",
   }),
+  getResourceGrants: api.grants,
 }));
 vi.mock("@/hooks/useTagManagement", () => ({
   useTagLibraries: () => ({
@@ -106,30 +119,15 @@ vi.mock("@/components/skill/SkillCreationFiles", () => ({
     </button>
   ),
 }));
-vi.mock("@/components/skill/SkillGroupSelection", () => ({
-  default: ({
-    groups,
-    onChange,
-    disabled,
-  }: {
-    groups: { group_id: number; group_name: string }[];
-    onChange?: (ids: number[]) => void;
-    disabled: boolean;
-  }) => (
-    <div>
-      {groups.map((group) => (
-        <button
-          key={group.group_id}
-          disabled={disabled}
-          onClick={() => onChange?.([group.group_id])}
-        >
-          {group.group_name}
-        </button>
-      ))}
-    </div>
-  ),
-}));
 
+const drafts = vi.hoisted(() => new Map<string, unknown>());
+vi.mock("@/lib/skillLocalDraft", () => ({
+  skillLocalDraft: {
+    read: async (key: string) => drafts.get(key),
+    put: async (key: string, data: unknown) => drafts.set(key, data),
+    remove: async (key: string) => drafts.delete(key),
+  },
+}));
 const payload = {
   name: "workspace-summary",
   description: "Summarize workspace",
@@ -139,9 +137,21 @@ const payload = {
   files: [{ path: "references/a.txt", content: "Reference" }],
 };
 beforeEach(() => {
-  sessionStorage.clear();
+  drafts.clear();
   api.allowed = true;
   api.groupsError = false;
+  api.grants.mockReset().mockResolvedValue({
+    scope: "groups",
+    items: [
+      {
+        group_id: 9,
+        group_name: "Second group",
+        group_path: "Second group",
+        action: "edit",
+      },
+    ],
+    can_manage_grants: true,
+  });
   api.create
     .mockReset()
     .mockResolvedValue({ success: true, data: { skill_id: 42 } });
@@ -162,17 +172,16 @@ function show(
     payload,
     rawFiles: {},
     running: false,
-    open: true,
-    onClose: vi.fn(),
-    onNew: vi.fn(),
     onDraftChange: vi.fn(),
     onSaved: vi.fn(),
     ...overrides,
   };
   const result = render(
-    <App>
-      <SkillChatEditor {...props} />
-    </App>
+    <QueryClientProvider client={new QueryClient()}>
+      <App>
+        <SkillChatEditor {...props} />
+      </App>
+    </QueryClientProvider>
   );
   return { ...result, props };
 }
@@ -200,6 +209,25 @@ async function confirm() {
   });
 }
 
+test("switches single-select tags directly and allows clearing the choice", async () => {
+  show();
+  fireEvent.click(
+    await screen.findByRole("button", { name: "tagManagement.action.addTags" })
+  );
+  const finance = await screen.findByRole("radio", { name: "Finance" });
+  const analysis = screen.getByRole("radio", { name: "Analysis" });
+  await waitFor(() => expect(finance).toBeChecked());
+  fireEvent.click(analysis);
+  expect(finance).not.toBeChecked();
+  expect(analysis).toBeChecked();
+  fireEvent.click(
+    screen.getByRole("button", {
+      name: "tagManagement.groupedFilter.clearGroup",
+    })
+  );
+  expect(analysis).not.toBeChecked();
+});
+
 test("serializes edited metadata and supplementary files for the next generation", () => {
   const edited = {
     ...payload,
@@ -214,8 +242,9 @@ test("serializes edited metadata and supplementary files for the next generation
     })
   ).toEqual(edited);
 });
-test("confirms a new skill with actual edited files, accessible groups and canonical tags", async () => {
+test("confirms a new skill with actual edited files, no implicit grants and canonical tags", async () => {
   const { props } = show();
+  expect(screen.queryByText("skillManagement.form.source")).toBeNull();
   fireEvent.click(await screen.findByRole("button", { name: "Edit file" }));
   expect(props.onDraftChange).toHaveBeenCalledWith(
     expect.objectContaining({
@@ -229,12 +258,13 @@ test("confirms a new skill with actual edited files, accessible groups and canon
     expect.objectContaining({
       name: payload.name,
       content: "Edited instructions",
-      group_ids: [7],
-      ingroup_permission: "READ_ONLY",
+      grant: { scope: "groups", items: [] },
       tags: [],
       files: payload.files,
     })
   );
+  expect(api.create.mock.calls[0][0]).not.toHaveProperty("group_ids");
+  expect(api.create.mock.calls[0][0]).not.toHaveProperty("ingroup_permission");
   expect(api.tags).toHaveBeenCalledWith("skill", "42", { value_ids: [20] });
 });
 test("updates an already generated saved skill while preserving its ACL and tag assignments", async () => {
@@ -255,6 +285,8 @@ test("updates an already generated saved skill while preserving its ACL and tag 
   expect(api.create).not.toHaveBeenCalled();
   expect(api.update.mock.calls[0][0]).toBe(99);
   expect(api.update.mock.calls[0][1]).not.toHaveProperty("group_ids");
+  expect(api.update.mock.calls[0][1]).not.toHaveProperty("grant");
+  expect(api.grants).toHaveBeenCalledWith("skill", "99");
   expect(api.tags).not.toHaveBeenCalled();
 });
 test("retries a failed tag write using the newly created ID instead of creating another skill", async () => {
@@ -273,7 +305,9 @@ test("keeps failed save edits and requires a successful existing-resource lookup
   api.list.mockRejectedValueOnce(new Error("Network"));
   show();
   expect(await screen.findByText("skillChat.lookupFailed")).toBeVisible();
-  expect(screen.getByRole("button", { name: "skillCreation.next" })).toBeDisabled();
+  expect(
+    screen.getByRole("button", { name: "skillCreation.next" })
+  ).toBeDisabled();
   fireEvent.click(
     screen.getByRole("button", { name: "repository.common.retry" })
   );
@@ -289,11 +323,19 @@ test("keeps failed save edits and requires a successful existing-resource lookup
 });
 test("restores local edits for the same conversation and never restores them into another scope", async () => {
   const first = show();
+  await waitFor(() =>
+    expect(
+      screen.getByLabelText("skillManagement.form.description")
+    ).toBeEnabled()
+  );
   fireEvent.change(screen.getByLabelText("skillManagement.form.description"), {
     target: { value: "Local edit" },
   });
   first.unmount();
   const second = show();
+  fireEvent.click(
+    await screen.findByRole("button", { name: "skillDraft.resume" })
+  );
   await waitFor(() =>
     expect(
       screen.getByLabelText("skillManagement.form.description")
@@ -310,8 +352,11 @@ test("restores local edits for the same conversation and never restores them int
 });
 test("does not save incomplete generation, missing required fields or a forbidden creation", async () => {
   const result = show({ running: true });
-  expect(screen.getByRole("button", { name: "skillCreation.next" })).toBeDisabled();
+  expect(
+    screen.getByRole("button", { name: "skillCreation.next" })
+  ).toBeDisabled();
   result.unmount();
+  drafts.clear();
   const next = show();
   fireEvent.change(screen.getByLabelText("skillManagement.form.name"), {
     target: { value: " " },
@@ -324,24 +369,112 @@ test("does not save incomplete generation, missing required fields or a forbidde
   next.unmount();
   api.allowed = false;
   show();
-  expect(screen.getByRole("button", { name: "skillCreation.next" })).toBeDisabled();
+  expect(
+    screen.getByRole("button", { name: "skillCreation.next" })
+  ).toBeDisabled();
 });
-test("switches to user groups and exposes only accessible groups", async () => {
+test("starts unchecked, limits visible groups and saves independent grants", async () => {
   show();
   await advance();
-  expect(screen.getByRole("button", { name: "Allowed" })).toBeVisible();
-  expect(
-    screen.queryByRole("button", { name: "Other" })
-  ).not.toBeInTheDocument();
-  fireEvent.click(screen.getByRole("button", { name: "Allowed" }));
+  const check = await screen.findByRole("checkbox", { name: "Allowed group" });
+  expect(check).not.toBeChecked();
+  expect(screen.getByText("resourceGrant.skillHelp")).toBeVisible();
+  expect(screen.queryByText("Other group")).not.toBeInTheDocument();
+  expect(screen.queryByText("skillCreation.groupPermission")).toBeNull();
+  fireEvent.click(check);
+  expect(screen.getByText("View")).toBeVisible();
+  fireEvent.mouseDown(screen.getByRole("combobox"));
+  fireEvent.click(await screen.findByText("Edit"));
+  fireEvent.click(screen.getByRole("checkbox", { name: "Second group" }));
+  fireEvent.click(
+    screen.getByRole("button", { name: "skillCreation.previous" })
+  );
   await confirm();
-  await waitFor(() =>
-    expect(api.create).toHaveBeenCalledWith(
-      expect.objectContaining({ group_ids: [7] })
-    )
+  expect(api.create.mock.calls[0][0].grant).toEqual({
+    scope: "groups",
+    items: [
+      { group_id: 7, action: "edit" },
+      { group_id: 9, action: "view" },
+    ],
+  });
+});
+
+test("recovers only explicit choices when reopening the same draft", async () => {
+  const first = show();
+  await advance();
+  fireEvent.click(
+    await screen.findByRole("checkbox", { name: "Allowed group" })
+  );
+  first.unmount();
+  show();
+  fireEvent.click(
+    await screen.findByRole("button", { name: "skillDraft.resume" })
+  );
+  await advance();
+  expect(
+    await screen.findByRole("checkbox", { name: "Allowed group" })
+  ).toBeChecked();
+  expect(
+    screen.getByRole("checkbox", { name: "Second group" })
+  ).not.toBeChecked();
+  await confirm();
+  expect(api.create.mock.calls[0][0].grant.items).toEqual([
+    { group_id: 7, action: "view" },
+  ]);
+});
+
+test("uses the saved action when editing and sends an empty grant on explicit removal", async () => {
+  api.list.mockResolvedValue({
+    items: [{ skill_id: 99, name: payload.name }],
+    pagination: { total_pages: 1 },
+  });
+  show();
+  await advance();
+  const check = await screen.findByRole("checkbox", { name: "Second group" });
+  expect(check).toBeChecked();
+  expect(screen.getByText("Edit")).toBeVisible();
+  fireEvent.click(check);
+  await confirm();
+  expect(api.update).toHaveBeenCalledWith(
+    99,
+    expect.objectContaining({
+      grant: { scope: "groups", items: [] },
+    })
   );
 });
 
+test("restores draft content without granting access to legacy preselected groups", async () => {
+  const first = show();
+  await waitFor(() =>
+    expect(
+      screen.getByRole("button", { name: "skillCreation.next" })
+    ).toBeEnabled()
+  );
+  first.unmount();
+  await waitFor(() => expect(drafts.size).toBe(1));
+  const [key, cached] = [...drafts.entries()][0] as [
+    string,
+    { data: Record<string, unknown> },
+  ];
+  delete cached.data.grant;
+  Object.assign(cached.data, {
+    group_ids: [7, 9],
+    ingroup_permission: "READ_ONLY",
+    aclTouched: false,
+    description: "Legacy content",
+    dirty: true,
+  });
+  drafts.set(key, cached);
+  show();
+  fireEvent.click(
+    await screen.findByRole("button", { name: "skillDraft.resume" })
+  );
+  await confirm();
+  expect(api.create.mock.calls[0][0]).toMatchObject({
+    description: "Legacy content",
+    grant: { scope: "groups", items: [] },
+  });
+});
 
 test("creates a manually filled skill before any conversation generation", async () => {
   const { props } = show({
@@ -374,8 +507,7 @@ test("creates a manually filled skill before any conversation generation", async
       name: "manual-skill",
       description: "Manual description",
       content: "Edited instructions",
-      group_ids: [7],
-      ingroup_permission: "READ_ONLY",
+      grant: { scope: "groups", items: [] },
     })
   );
   expect(api.update).not.toHaveBeenCalled();
@@ -387,7 +519,9 @@ test("validates configuration before groups and saves only after final confirmat
   await advance();
   expect(api.create).not.toHaveBeenCalled();
   expect(api.update).not.toHaveBeenCalled();
-  expect(screen.getByRole("button", { name: "Allowed" })).toBeVisible();
+  expect(
+    await screen.findByRole("checkbox", { name: "Allowed group" })
+  ).not.toBeChecked();
   fireEvent.click(
     screen.getByRole("button", { name: "skillCreation.previous" })
   );
@@ -402,7 +536,7 @@ test("validates configuration before groups and saves only after final confirmat
   expect(api.create).toHaveBeenCalledWith(
     expect.objectContaining({
       description: "Changed before saving",
-      group_ids: [7],
+      grant: { scope: "groups", items: [] },
     })
   );
 });
@@ -411,6 +545,11 @@ test("allows reaching the group error state but blocks final saving until groups
   api.groupsError = true;
   show();
   await advance();
+  expect(await screen.findByText("resourceGrant.loadFailed")).toBeVisible();
   expect(screen.getByRole("button", { name: "common.confirm" })).toBeDisabled();
   expect(api.create).not.toHaveBeenCalled();
+  api.groupsError = false;
+  fireEvent.click(screen.getByRole("button", { name: "resourceGrant.retry" }));
+  await confirm();
+  expect(api.create).toHaveBeenCalledOnce();
 });

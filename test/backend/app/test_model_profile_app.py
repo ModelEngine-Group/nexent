@@ -96,6 +96,41 @@ def test_profile_operations_require_permission(client, mocker, path):
     assert client.post(f"/model/{path}", json=preview_body()).status_code == 403
 
 
+@pytest.mark.parametrize("grant", [
+    {"scope": "groups", "items": [{"group_id": 7, "action": "use"}]},
+    {"scope": "all", "items": []},
+    {"scope": "groups", "items": []},
+])
+def test_manage_grant_only_preserves_llm_configuration(client, mocker, grant):
+    from management.services.model import configuration, registry
+
+    row = {"model_id": 42, "model_type": "llm", "display_name": "Chosen"}
+    mocker.patch.object(registry, "get_models_by_display_name", return_value=[row])
+    mocker.patch.object(configuration, "get_model_by_model_id", return_value=row)
+    write = mocker.patch.object(configuration, "update_model_record", return_value=True)
+    rewrite = mocker.patch.object(configuration, "update_legacy_llm_outlet")
+    response = client.post("/model/manage/update", json={
+        "tenant_id": "target_tenant", "current_display_name": "Chosen", "grant": grant,
+    })
+    assert response.status_code == 200
+    write.assert_called_once_with(42, {"grant": grant}, "test_user", "target_tenant")
+    rewrite.assert_not_called()
+
+
+def test_outlet_patch_accepts_only_model_use_grants(client, mocker):
+    from management.api.model import management as app
+
+    run = mocker.patch.object(app, "run_blocking", new=AsyncMock(return_value={"config_revision": 2}))
+    body = {"expected_revision": 1, "grant": {"scope": "groups", "items": [{"group_id": 7, "action": "use"}]}}
+    response = client.patch("/model/outlets/42", json=body)
+    assert response.status_code == 200
+    assert run.call_args.args[3].grant.model_dump(mode="json") == body["grant"]
+    run.reset_mock()
+    body["grant"]["items"][0]["action"] = "edit"
+    assert client.patch("/model/outlets/42", json=body).status_code == 422
+    run.assert_not_called()
+
+
 def test_patch_preserves_omitted_credential_and_trusted_identity(client, mocker):
     from management.api.model import management as app
 

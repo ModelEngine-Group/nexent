@@ -68,6 +68,7 @@ def test_persistent_pending_redispatch_and_idempotent_claim(monkeypatch, caplog)
         ('no_set', tenant, 'usr-d', 0, 'PENDING', 'N', base + timedelta(seconds=4)),
         ('deleted', tenant, 'usr-e', 1005, 'PENDING', 'Y', base + timedelta(seconds=5)),
         ('running', tenant, 'usr-f', 1006, 'RUNNING', 'N', base + timedelta(seconds=6)),
+        ('no_cases', tenant, 'usr-g', 1007, 'PENDING', 'N', base + timedelta(seconds=7)),
     ]
 
     ids = {}
@@ -87,8 +88,11 @@ def test_persistent_pending_redispatch_and_idempotent_claim(monkeypatch, caplog)
             ids[name] = eid
             created_ids.append(eid)
         # list_dispatchable_pending_runs only returns runs that already have a
-        # durable case set, so each expected run needs one active case row.
-        for index, name in enumerate(('good_a', 'good_b', 'no_tenant', 'no_creator')):
+        # durable case set, so every run whose own status/set/deletion predicate
+        # is under test also gets an active case row; only no_cases omits one.
+        for index, name in enumerate((
+            'good_a', 'good_b', 'no_tenant', 'no_creator', 'no_set', 'deleted', 'running',
+        )):
             tid = next(spec_tid for spec_name, spec_tid, *_ in row_specs if spec_name == name)
             created_case_ids.append(
                 _insert_case(
@@ -103,7 +107,7 @@ def test_persistent_pending_redispatch_and_idempotent_claim(monkeypatch, caplog)
         runs = list_dispatchable_pending_runs()
         result_ids = [r['agent_evaluation_id'] for r in runs]
 
-        for name in ('no_set', 'deleted', 'running'):
+        for name in ('no_set', 'deleted', 'running', 'no_cases'):
             assert ids[name] not in result_ids, f'{name} must be excluded'
         for name in ('good_a', 'good_b', 'no_tenant', 'no_creator'):
             assert ids[name] in result_ids, f'{name} must be returned'

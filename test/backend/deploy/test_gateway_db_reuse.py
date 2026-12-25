@@ -51,7 +51,7 @@ def test_helm_gateway_uses_existing_database_config_and_secret(tmp_path, standal
     assert base64.b64decode(render("rotated-secret")[1]["NEXENT_POSTGRES_PASSWORD"]).decode() == "rotated-secret"
 
 
-@pytest.mark.parametrize("filename", ["docker-compose.yml", "docker-compose.prod.yml", "docker-compose.gateway.yml"])
+@pytest.mark.parametrize("filename", ["docker-compose.yml", "docker-compose.prod.yml"])
 def test_compose_passes_only_shared_postgresql_settings(filename):
     service = yaml.safe_load((ROOT / "deploy/docker/compose" / filename).read_text(encoding="utf-8"))["services"]["nexent-gateway"]
     expected = dict(POSTGRES_HOST="${POSTGRES_HOST:-nexent-postgresql}", POSTGRES_PORT="${POSTGRES_PORT:-5432}",

@@ -40,7 +40,7 @@ vi.mock("@/hooks/agentRepository/useAgentRepositoryListings", () => ({
   useImportAgentFromRepository: () => ({ mutateAsync: importAgent }),
 }));
 
-it("displays the server's knowledge and skill copy names when installing an official Agent", async () => {
+it("displays the server's knowledge and skill copy names when creating an agent from an official template", async () => {
   precheck.mockReturnValue({
     has_abnormal: true,
     percent: 50,
@@ -98,7 +98,9 @@ it("displays the server's knowledge and skill copy names when installing an offi
     screen.getByRole("radio", { name: /Install as new skill.*Invoices Copy 3/ })
   ).toBeChecked();
   await userEvent.click(createKnowledgeBase);
-  await userEvent.click(screen.getByRole("button", { name: "Copy" }));
+  await userEvent.click(
+    screen.getByRole("button", { name: "Create from template" })
+  );
   await waitFor(() =>
     expect(importAgent).toHaveBeenCalledExactlyOnceWith({
       agentRepositoryId: 10,

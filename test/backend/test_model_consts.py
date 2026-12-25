@@ -747,12 +747,12 @@ def test_community_list_request():
     """Test CommunityListRequest"""
     req = model_consts_tool.CommunityListRequest(
         search="  search term  ",
-        tag="  ai  ",
+        tag_predicates="  []  ",
         transport_type="url",
         limit=50
     )
     assert req.search == "search term"
-    assert req.tag == "ai"
+    assert req.tag_predicates == "[]"
     assert req.limit == 50
 
 
@@ -1097,14 +1097,6 @@ def test_add_container_mcp_service_request():
         mcp_config=mcp_config
     )
     assert req.port == 5020
-
-
-def test_list_mcp_services_query():
-    """Test ListMcpServicesQuery with strip validation"""
-    req = model_consts_tool.ListMcpServicesQuery(
-        tag="  ai  "
-    )
-    assert req.tag == "ai"
 
 
 def test_community_review_requests():

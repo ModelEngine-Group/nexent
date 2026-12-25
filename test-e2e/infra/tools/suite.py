@@ -27,6 +27,7 @@ import yaml
 from jsonschema import Draft202012Validator
 from packaging.requirements import Requirement
 
+from daily_docker import docker_plan, refresh_web
 from run_cases import machine_environment, run_one, result_reason
 from report_ownership import enrich as enrich_ownership
 from ext_attach import ExtKnowledgeAttach
@@ -281,6 +282,13 @@ def execute_hooks(name, settings, repo, home, directory, env):
         code = logged(expanded, repo, env, directory / "logs" / f"{name}-{index}.log", settings["command_timeout_seconds"])
         if code:
             raise RuntimeError(f"{name} command {index} failed with exit {code}; inspect local log")
+
+    if name == "preflight" and any("{repo}/deploy/docker/deploy.sh" in cmd
+                                   for cmd in settings["hooks"].get("deploy", [])):
+        receipt = refresh_web(env)
+        save(directory / "d0/web-gateway.json", receipt)
+        if receipt["status"] != "PASS":
+            print("Web upstream check failed; see d0/web-gateway.json", flush=True)
 
 
 def bind_result_directory(env: dict, directory) -> None:
@@ -558,7 +566,8 @@ def execute(repo, home, records, settings, *, daily=False, resume=None, publish_
         by_id = {record["case_id"]: record for record in all_records}
         if len(records) != len(by_id) or {record["case_id"] for record in records} != set(by_id):
             raise ValueError("Daily must account for the full validated registry")
-        records = [by_id[record["case_id"]] for record in records]
+        records, scope = docker_plan(repo, [by_id[record["case_id"]] for record in records])
+        validation["execution_scope"] = scope
     rules = catalog(repo)
     if any(profile != "local" for profile in groups(records, rules)):
         if resume:
@@ -1014,7 +1023,10 @@ def main(argv=None):
             return 2 if problems else 0
         if args.mode == "plan" or not args.execute:
             from deployment_exceptions import catalog, groups
-            print(json.dumps({"mode": args.mode, "execution_requested": False, "cases": len(records),
+            scope = {}
+            if args.mode in {"daily", "plan"} and not (args.case or args.stage or args.feature or args.change):
+                records, scope = docker_plan(repo, records)
+            print(json.dumps({"mode": args.mode, "execution_requested": False, "cases": len(records), "execution_scope": scope,
                               "deployment_groups": {key: [r["case_id"] for r in group]
                                                     for key, group in groups(
                                                         records, catalog(repo), shared=args.mode == "daily" or len(records) > 1

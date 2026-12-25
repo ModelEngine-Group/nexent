@@ -20,7 +20,9 @@ from management.utils.group_tree import (
 from infrastructure.rdb.serialization import convert_string_to_list
 from contracts.errors.exceptions import NotFoundException, TenantResourceLimitError, ValidationError
 from infrastructure.system_configuration.runtime import get_config_snapshot
-from sqlalchemy import and_, case, func, or_, text
+from sqlalchemy import and_, case, func, or_, text, update
+from permission.authorization.grant_storage import delete_by_group
+
 
 def query_groups(group_id: Union[int, str, List[int]]) -> Union[Optional[Dict[str, Any]], List[Dict[str, Any]]]:
     """
@@ -177,7 +179,7 @@ def add_group(
                 raise NotFoundException(f"Parent group {parent_group_id} not found")
             if parent.tenant_id != tenant_id:
                 raise ValidationError(f"Parent group {parent_group_id} does not belong to tenant {tenant_id}")
-            parent_path = parent.group_path or "/"
+            parent_path = parent.group_path or f"/{parent_group_id}/"
         if _sibling_name_exists(session, tenant_id, group_name, parent_group_id):
             raise ValidationError(f"Group name '{group_name}' already exists under this parent")
         if parent_group_id is not None and path_level(parent_path) >= MAX_GROUP_LEVEL:
@@ -237,7 +239,6 @@ def modify_group(group_id: int, updates: Dict[str, Any], updated_by: Optional[st
             .filter(TenantGroupInfo.group_id == group_id, TenantGroupInfo.delete_flag == "N")
             .update(update_data, synchronize_session=False)
         )
-
         return result > 0
 
 
@@ -275,7 +276,7 @@ def move_group_subtree(group_id: int, new_parent_id: Optional[int], updated_by: 
                 raise NotFoundException(f"Parent group {new_parent_id} not found")
             if parent.tenant_id != tenant_id:
                 raise ValidationError(f"Parent group {new_parent_id} does not belong to tenant {tenant_id}")
-            new_parent_path = parent.group_path or "/"
+            new_parent_path = parent.group_path or f"/{new_parent_id}/"
             if is_descendant(new_parent_path, old_path):
                 raise ValidationError("Cannot move a group under itself or its descendants")
         if _sibling_name_exists(session, tenant_id, group.group_name, new_parent_id, exclude_group_id=group_id):
@@ -327,18 +328,22 @@ def remove_group(
             update_data["updated_by"] = updated_by
 
         # Soft delete the group
-        result = (
-            session.query(TenantGroupInfo)
-            .filter(TenantGroupInfo.group_id == group_id, TenantGroupInfo.delete_flag == "N")
-            .update(update_data, synchronize_session=False)
+        tenant_id = session.scalar(
+            update(TenantGroupInfo)
+            .where(TenantGroupInfo.group_id == group_id, TenantGroupInfo.delete_flag == "N")
+            .values(**update_data)
+            .returning(TenantGroupInfo.tenant_id)
         )
+        if tenant_id is None:
+            return False
 
         # Soft delete all user-group relationships for this group
         session.query(TenantGroupUser).filter(
             TenantGroupUser.group_id == group_id, TenantGroupUser.delete_flag == "N"
         ).update(update_data, synchronize_session=False)
 
-        return result > 0
+        delete_by_group(session, tenant_id=tenant_id, group_id=group_id, actor_id=updated_by)
+        return True
 
 
 def remove_empty_group(group_id: int, updated_by: Optional[str] = None) -> Dict[str, Any]:
@@ -465,6 +470,8 @@ def remove_group_subtrees(
             .filter(TenantGroupUser.group_id.in_(target_ids), TenantGroupUser.delete_flag == "N")
             .update(update_data, synchronize_session=False)
         )
+        for target in targets.values():
+            delete_by_group(session, tenant_id=target.tenant_id, group_id=target.group_id, actor_id=updated_by)
 
         return {
             "deleted_group_ids": ordered_ids,

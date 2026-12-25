@@ -2,7 +2,7 @@
 
 import { Button, Checkbox, InputNumber, Radio, Segmented, Select } from "antd";
 import { Lock, Users } from "lucide-react";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Can } from "@/components/permission/Can";
 import type { Group } from "@/services/groupService";
@@ -27,6 +27,7 @@ interface KnowledgeBaseCreateSettingsProps {
   onPreserveSourceFileChange?: (preserve: boolean) => void;
   quotaLimitBytes?: number | null;
   onQuotaLimitBytesChange?: (bytes: number | null) => void;
+  grantField?: ReactNode;
   permission?: string;
   onPermissionChange?: (permission: string) => void;
   groups: Group[];
@@ -39,6 +40,7 @@ export default function KnowledgeBaseCreateSettings({
   onPreserveSourceFileChange,
   quotaLimitBytes,
   onQuotaLimitBytesChange,
+  grantField,
   permission,
   onPermissionChange,
   groups,
@@ -148,7 +150,7 @@ export default function KnowledgeBaseCreateSettings({
         )}
       </section>
 
-      <Can permission="group:view">
+      {grantField ?? (<Can permission="group:view">
         <section className="space-y-4 border-t border-[var(--color-border-separator)] px-6 py-5">
           <div>
             <h3 id="kb-create-access" className="text-body-3 font-semibold">
@@ -268,7 +270,7 @@ export default function KnowledgeBaseCreateSettings({
             </div>
           )}
         </section>
-      </Can>
+      </Can>)}
     </>
   );
 }

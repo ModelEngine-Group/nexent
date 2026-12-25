@@ -24,7 +24,8 @@ import { useMcpCommunityBrowser } from "@/hooks/mcpTools/useMcpCommunityBrowser"
 import { useMcpCommunityQuickAdd } from "@/hooks/mcpTools/useMcpCommunityQuickAdd";
 import { useMyCommunityMcp } from "@/hooks/mcpTools/useMyCommunityMcp";
 import { unpublishCommunityMcpTool } from "@/services/mcpToolsService";
-import RepositoryTagFilter from "@/components/tag/RepositoryTagFilter";
+import GroupedTagFilter from "@/components/tag/GroupedTagFilter";
+import { useTagLibraries, useTagDefinitions } from "@/hooks/useTagManagement";
 import { useRepositoryPageSize } from "@/hooks/useRepositoryQueryState";
 import ResourceCardGrid from "@/components/resource/ResourceCardGrid";
 import McpCommunityRequestError from "./mcp/components/add/community/McpCommunityRequestError";
@@ -54,6 +55,11 @@ export function McpSpace({
   onOffline: (service: CommunityMcpCard) => void;
 }) {
   const { t } = useTranslation("common");
+  const libraries = useTagLibraries();
+  const library = libraries.data?.find(
+    (item) => item.bucket_key === "default_resource"
+  );
+  const definitions = useTagDefinitions(library?.bucket_id ?? null);
   const presentation = useRepositoryPresentation();
   const scrollCards = presentation?.layout === "cards";
   const [pageSize, setPageSize] = useRepositoryPageSize();
@@ -78,17 +84,22 @@ export function McpSpace({
       <McpToolsSearchFilterBar
         search={browser.filters.search}
         actions={actions}
+        filterAutoWidth
         searchActions={
-          <RepositoryTagFilter
-            value={
-              browser.filters.tag === FILTER_ALL
-                ? undefined
-                : browser.filters.tag
+          <GroupedTagFilter
+            className="!h-8 shrink-0"
+            label={t("repository.groupedTagFilter.button")}
+            title={t("repository.groupedTagFilter.mcpTitle")}
+            definitions={definitions.data ?? []}
+            loading={libraries.loading || definitions.loading}
+            error={libraries.error || definitions.error}
+            onRetry={() =>
+              void (libraries.error
+                ? libraries.refresh()
+                : definitions.refresh())
             }
-            tags={browser.tagStats}
-            onChange={(value) =>
-              browser.updateFilter("tag", value ?? FILTER_ALL)
-            }
+            value={browser.filters.tagPredicates}
+            onChange={(value) => browser.updateFilter("tagPredicates", value)}
           />
         }
         onSearchChange={(value) => browser.updateFilter("search", value)}

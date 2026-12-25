@@ -250,7 +250,7 @@ describe("local knowledge catalog", () => {
     expect(refresh).toHaveBeenCalledOnce();
   });
 
-  it("searches tag dimensions, counts assigned knowledge bases and applies grouped filters", async () => {
+  it("searches dimensions and filters without fetching per-tag counts", async () => {
     tagDefinitions.mockReturnValue([
       {
         definition_id: 10,
@@ -315,13 +315,8 @@ describe("local knowledge catalog", () => {
     const engineering = await screen.findByRole("checkbox", {
       name: "Engineering",
     });
-    expect(
-      await within(engineering.closest("label")!).findByText("1")
-    ).toBeInTheDocument();
-    expect(tagManagementApi.getKnowledgeAssignmentsBatch).toHaveBeenCalledWith([
-      "1",
-      "2",
-    ]);
+    expect(within(engineering.closest("label")!).queryByText("1")).toBeNull();
+    expect(tagManagementApi.getKnowledgeAssignmentsBatch).not.toHaveBeenCalled();
     expect(screen.queryByText("Archived")).not.toBeInTheDocument();
     fireEvent.click(engineering);
 
@@ -334,11 +329,6 @@ describe("local knowledge catalog", () => {
     );
     expect(props.onPageChange).toHaveBeenCalledWith(1);
 
-    expect(
-      within(
-        screen.getByRole("checkbox", { name: "Quality" }).closest("label")!
-      ).getByText("0")
-    ).toBeInTheDocument();
     fireEvent.click(screen.getByRole("checkbox", { name: "Quality" }));
     const search = screen.getByRole("textbox", {
       name: "tagManagement.groupedFilter.search",
@@ -599,6 +589,32 @@ describe("local knowledge catalog", () => {
     expect(
       screen.queryByText("knowledgeBase.card.viewDocuments")
     ).not.toBeInTheDocument();
+  });
+
+  it("shows tenant-wide access on the card and tooltip only for an explicit public grant", async () => {
+    const kb = {
+      ...knowledge(1, "READ_ONLY"),
+      ingroup_permission: "READ_ONLY",
+      group_ids: [],
+    };
+    render(
+      <KnowledgeBaseList
+        {...baseProps()}
+        knowledgeBases={[
+          { ...kb, grant_scope: "all" },
+          { ...kb, id: "2" },
+        ]}
+      />
+    );
+    const [publicRow, legacyRow] = screen.getAllByTestId("knowledge-tags");
+    const label = within(publicRow).getByText("resourceGrant.tenantPublic");
+    expect(
+      within(legacyRow).getByText("knowledgeBase.ingroup.permission.READ_ONLY")
+    ).toBeVisible();
+    fireEvent.mouseEnter(label.parentElement!);
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      "resourceGrant.tenantPublic"
+    );
   });
 
   it("places resource tags before group and permission badges in one row", () => {

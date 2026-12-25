@@ -1,0 +1,29 @@
+schema_version: '1.0'
+change:
+  change_id: DEPLOY-LATEST-SELF-UPGRADE-20261224
+  change_type: requirement
+  requirement_id: DEPLOY-LATEST-SELF-UPGRADE-20261224
+  title: Docker 与 Kubernetes 的 latest 开发版本自升级
+  description: 仅原 Management 或 Config 镜像带有 latest 标签时跳过自动备份，不允许回退到 latest。保留互斥、迁移、初始化、切换和验收。
+  affected_features:
+    existing: []
+    added: []
+    modified: [F-173]
+    retired: []
+  affected_cases:
+    existing: []
+    added: []
+    modified: [DEPLOY-UPGRADE-D5-001]
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    behaviors:
+    - 仅依赖运行中的应用镜像标签，验证两端跳过备份、清理工作目录、失败释放锁和继续迁移。
+    - 目标为 latest 或旧标签为自定义值时仍备份，识别失败不能进入免备份模式。
+    - 默认回退不能跳过同实例未备份的升级，显式回退仅可选受支持的恢复点，禁止回退到历史 latest。
+    reason: 原 UT 仅覆盖正常升级备份与不完整恢复点。补充运行镜像与目标镜像不同、无备份记录和历史清单，沿用独占部署 D5 验证实际切换。
+    test_selectors:
+    - test/backend/deploy/test_online_upgrade.py
+    - test/backend/deploy/test_latest_upgrade.py
+    - test/backend/deploy/test_rollback.py
+  notes: deploy-unified-upgrade AC-01、AC-04。test/deploy 下 Docker 和 Kubernetes 在线升级入口分别验证控制面命令顺序。独立备份行为保持不变。

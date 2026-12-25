@@ -20,8 +20,8 @@ def create_boundary(monkeypatch):
         lambda roles, permission, tenant_id=None: permission in {"agent:create", "agent:edit", "model:use"},
     )
     monkeypatch.setattr(service, "build_reasoning_snapshot", lambda **_: None)
-    monkeypatch.setattr(service, "_get_user_group_ids", lambda *_: "")
     monkeypatch.setattr(service, "query_all_agent_info_by_tenant_id", lambda *_: [])
+    monkeypatch.setattr(service, "query_group_ids_by_user_in_tenant", lambda user_id, tenant_id: [])
     create = MagicMock(return_value={"agent_id": 42})
     monkeypatch.setattr(service, "create_agent", create)
     return create

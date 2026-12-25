@@ -2,6 +2,9 @@
 
 "use client";
 
+import { ResourceGrantAction } from "./ResourceGrantAction";
+import { updateSkillById } from "@/services/agentConfigService";
+
 import { useState, useEffect, useRef, useCallback, useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { useQuery } from "@tanstack/react-query";
@@ -752,6 +755,28 @@ export default function SkillList({
         ),
     },
   ];
+
+  if (!readOnly) {
+    columns.push({
+      title: t("common.actions"),
+      key: "actions",
+      width: 120,
+      render: (_, record) =>
+        record.permission === "EDIT" && Number(record.skill_id) > 0 && (
+          <ResourceGrantAction
+            tenantId={tenantId}
+            resourceType="skill"
+            resourceId={String(record.skill_id)}
+            name={record.name}
+            onSave={async (grant) => {
+              const result = await updateSkillById(Number(record.skill_id), { grant }, tenantId);
+              if (!result.success) throw new Error(result.message);
+            }}
+            onSaved={refetch}
+          />
+        ),
+    });
+  }
 
   const formKey = editingSkill
     ? `skill-params-${editingSkill.skill_id}`

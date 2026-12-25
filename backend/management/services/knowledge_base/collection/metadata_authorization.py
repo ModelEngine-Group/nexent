@@ -1,7 +1,7 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Attest list metadata without extending body, write or execution permissions."""
 
-from contracts.constants.constants import ASSET_OWNER_TENANT_ID
+from infrastructure.rdb.knowledge_search_records import attach_knowledge_grants
 from agentos.knowledge.collections import (
     KnowledgeCollectionGrant,
     KnowledgeCollectionsAuthorization,
@@ -14,8 +14,7 @@ from management.services.knowledge_base.file.authorization import (
 from management.services.knowledge_base.quota.authorization import quota_identity_roles
 from nexent.storage.errors import ScopeDenied
 from nexent.storage.models import Comparison, Junction, PageRequest, RecordQuery
-from permission.authorization.dac import ResourceAccessControl
-from permission.authorization.models import Resource
+from permission.authorization.dac import resolve_knowledge_permissions
 
 from infrastructure.storage.knowledge.collection_metadata import (
     METADATA,
@@ -57,13 +56,12 @@ def metadata_permission(row, actor, roles, groups, view):
         return 'READ_ONLY' if row['tenant_id'] == actor.tenant_id or has_any_role(roles, {'SU','ASSET_OWNER'}) else None
     if view == 'inventory':
         return 'READ_ONLY' if row['tenant_id'] == actor.tenant_id else None
-    access = ResourceAccessControl.check(Resource(resource_type='knowledge_base', resource_id=row['index_name'],
-        tenant_id=row['tenant_id'], created_by=row['created_by'], group_ids=row['group_ids'],
-        ingroup_permission=row['ingroup_permission'], knowledge_sources=row['knowledge_sources']),
-        user_id=actor.user_id, role=roles, user_groups=groups,
-        user_tenant_id=row['tenant_id'] if has_any_role(roles, {'SU'}) else actor.tenant_id,
-        asset_owner_tenant_id=ASSET_OWNER_TENANT_ID)
-    return access.permission_label
+    if "knowledge_grants" not in row:
+        row = attach_knowledge_grants([dict(row)])[0]
+    tenant = row["tenant_id"] if has_any_role(roles, {"SU"}) else actor.tenant_id
+    return resolve_knowledge_permissions(
+        [row], actor.user_id, tenant, {"tenant_id": tenant, "user_roles": list(roles)}, groups, speed_mode=False,
+    )[row["index_name"]]
 
 
 def authorize_collection_metadata(request, actor, *, context, ports=collection_metadata_ports):
@@ -82,14 +80,18 @@ def authorize_collection_metadata(request, actor, *, context, ports=collection_m
         if page.next_cursor or len(page.items) != len(rows) or set(rows) != set(request.knowledge_ids):
             raise ScopeDenied()
         grants = []
-        for key in request.knowledge_ids:
-            row = {**rows[key], 'tenant_id': rows[key]['resource_tenant_id']}
+        rows = [{**rows[key], 'tenant_id': rows[key]['resource_tenant_id']} for key in request.knowledge_ids]
+        if request.view == 'resources':
+            attach_knowledge_grants(rows)
+        for row in rows:
+            key = row['knowledge_id']
             if row['knowledge_sources'] != 'elasticsearch' and not (
                 request.view == 'usage' and not request.native_documents and row['knowledge_sources'] == 'datamate'
             ):
                 raise ScopeDenied()
             if metadata_permission(row, actor, roles, groups, request.view) is None:
                 raise ScopeDenied()
+            row.pop("knowledge_grants", None)
             grants.append(KnowledgeCollectionGrant(knowledge_id=key, collection=row['index_name'],
                 resource_tenant_id=row['tenant_id'], revision=knowledge_search_revision(row),
                 embedding_model_id=row['embedding_model_id'] if request.view != 'usage' and type(row['embedding_model_id']) is int

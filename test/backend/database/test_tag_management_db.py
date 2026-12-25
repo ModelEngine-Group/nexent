@@ -196,6 +196,22 @@ def test_create_definition_rejects_duplicate_normalization_and_reports_capacity(
     assert error.value.details == {"limit": 100, "current_count": 100, "scope": "definition"}
 
 
+@pytest.mark.parametrize("mode", ["single_select", "multi_select"])
+def test_create_empty_dimension_without_placeholder_values(monkeypatch, mode):
+    bucket = query(one=record(bucket_id=1, bucket_key="default_resource"))
+    session, context = db_context(bucket, query(count=0))
+    install_context(monkeypatch, context)
+
+    result = TagManagementDB.create_definition(
+        "tenant-a", 1, "color", "Color", mode, [], 0, "user-1"
+    )
+
+    assert result["selection_mode"] == mode
+    assert result["active_value_count"] == 0
+    assert result["values"] == []
+    assert not any(call.args[0] for call in session.add_all.call_args_list)
+
+
 def test_create_no_value_definition_creates_one_internal_controlled_value(monkeypatch):
     bucket_query = query(one=record(bucket_id=1, bucket_key="default_resource"))
     definition_count_query = query(count=0)

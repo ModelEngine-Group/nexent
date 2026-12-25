@@ -1,5 +1,7 @@
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 "use client";
+
+import { ResourceGrantAction } from "./ResourceGrantAction";
 import { isSuperAdmin } from "@/lib/roles";
 
 import React, { useMemo, useState } from "react";
@@ -32,10 +34,11 @@ import { useQueryClient } from "@tanstack/react-query";
 
 import { useAgentList } from "@/hooks/agent/useAgentList";
 import { useGroupList } from "@/hooks/group/useGroupList";
-import { deleteAgent, searchAgentInfo } from "@/services/agentConfigService";
+import { deleteAgent, searchAgentInfo, updateAgentInfo } from "@/services/agentConfigService";
 import { useResourceAgentVersions } from "@/hooks/agent/useResourceAgentVersions";
 import { Agent } from "@/types/agentConfig";
 import ExpandEditModal from "@/components/common/ExpandEditModal";
+import { ResourceGrantField } from "@/components/common/resource-grant/ResourceGrantField";
 import { getAgentDeleteErrorMessage } from "@/lib/agentDeleteError";
 import { getUnavailableReasonLabels } from "@/lib/agentLabelMapper";
 import ManageOfficialAgentsModal from "@/components/agent/ManageOfficialAgentsModal";
@@ -60,6 +63,7 @@ type AgentListRow = Pick<
   | "is_available"
   | "unavailable_reasons"
   | "group_ids"
+  | "permission"
 > & {
   model_ids?: number[];
   model_names?: string[];
@@ -214,7 +218,6 @@ export default function AgentList({
           display_name: detail.display_name,
           description: detail.description,
           prompt: detail.prompt,
-          group_ids: detail.group_ids || [],
         });
       } else {
         message.error(res.message || t("common.unknownError"));
@@ -477,7 +480,7 @@ export default function AgentList({
     {
       title: t("common.actions"),
       key: "action",
-      width: "14%",
+      width: 210,
       render: (_: any, record: AgentListRow) => (
         <div className="flex items-center space-x-2">
           <Tooltip title={t("agent.action.view")}>
@@ -488,6 +491,19 @@ export default function AgentList({
               size="small"
             />
           </Tooltip>
+          {!readOnly && record.permission === "EDIT" && (
+            <ResourceGrantAction
+              tenantId={tenantId}
+              resourceType="agent"
+              resourceId={String(record.id)}
+              name={record.display_name || record.name}
+              onSave={async (grant) => {
+                const result = await updateAgentInfo({ agent_id: Number(record.id), grant });
+                if (!result.success) throw result.error;
+              }}
+              onSaved={refetch}
+            />
+          )}
           {!readOnly && (
             <Tooltip title={t("common.delete")}>
               <Button
@@ -686,33 +702,15 @@ export default function AgentList({
               )}
             </Form.Item>
 
-            <Form.Item name="group_ids" label={t("agent.userGroup")}>
-              <Select
-                mode="multiple"
-                placeholder={t("agent.userGroup")}
-                options={groups.map((group) => ({
-                  label: group.group_name,
-                  value: group.group_id,
-                }))}
-                open={false}
-                onDropdownVisibleChange={() => false}
-                onClick={(e) => e.preventDefault()}
-                onFocus={(e) => e.target.blur()}
-                tagRender={(props) => {
-                  const { label } = props;
-                  return (
-                    <Tag
-                      style={{
-                        margin: "2px",
-                        border: "1px solid #d9d9d9",
-                      }}
-                    >
-                      {label}
-                    </Tag>
-                  );
-                }}
+            {/* Grants are read per Agent; the list column only shows group names. */}
+            {editingAgent && (
+              <ResourceGrantField
+                key={String(editingAgent.id)}
+                resourceType="agent"
+                resourceId={String(editingAgent.id)}
+                tenantId={tenantId}
               />
-            </Form.Item>
+            )}
           </Form>
         </Spin>
       </Modal>

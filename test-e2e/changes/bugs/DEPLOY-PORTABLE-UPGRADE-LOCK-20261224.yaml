@@ -1,0 +1,38 @@
+schema_version: '1.0'
+change:
+  change_id: DEPLOY-PORTABLE-UPGRADE-LOCK-20261224
+  change_type: bugfix
+  bug_id: DEPLOY-PORTABLE-UPGRADE-LOCK-20261224
+  title: Support Windows Python in the upgrade and rollback entrypoints
+  description: Serialize Docker operations through atomic directory creation and handle native host paths and available signals.
+  observed_behavior: Native Windows Python failed during signal registration and Docker lock acquisition before recovery could run.
+  expected_behavior: Upgrade and rollback exclude each other on the same data root, release their own lock on handled exits and report abandoned locks without stealing them. Kubernetes retains its ConfigMap.
+  escaped_stage: D5
+  coverage_gap:
+    type: missing_boundary
+    description: Host tests required fcntl and skipped Windows. The Docker Desktop scenario exercised WSL only.
+  feature_contract_changed: false
+  affected_features:
+    existing: [F-173, V5-DEP-06]
+    added: []
+    modified: []
+    retired: []
+  affected_cases:
+    existing: [DEP-06]
+    added: []
+    modified: [DEPLOY-UPGRADE-D5-001]
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    behaviors:
+    - Exercise the entrypoint without Unix signals or fcntl, including Docker and Kubernetes adapter imports.
+    - Check mutual exclusion, ownership, failure cleanup and abandoned locks across upgrade and rollback processes.
+    - Match equivalent Windows backup and bind paths while rejecting unrelated data roots.
+    reason: Real temporary directories and stubbed commands isolate ownership and path errors. An exclusive deployment remains a manual D5 check.
+    test_selectors:
+    - test/backend/deploy/test_upgrade_lock.py
+    - test/backend/deploy/test_rollback_windows_paths.py
+    - test/backend/deploy/test_online_upgrade.py
+    - test/backend/deploy/test_rollback.py
+    - test/backend/deploy/test_selective_backup.py
+  notes: nexent-doc/docs/Developing/deploy-unified-upgrade/design.md AC-01 and AC-04. Strengthen F-173-RULE-15 in the existing manual case. Reuse DEP-06 for the backup contract. No new API or browser journey.

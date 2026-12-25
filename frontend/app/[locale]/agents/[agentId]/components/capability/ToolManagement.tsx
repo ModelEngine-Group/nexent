@@ -5,10 +5,8 @@
 import { useState, useCallback, useMemo, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Button, Tooltip } from "antd";
-import { useAuthorizationContext } from "@/components/providers/AuthorizationProvider";
 import { useToolList } from "@/hooks/agent/useToolList";
 import { useConfirmModal } from "@/hooks/useConfirmModal";
-import { useMcpServerList } from "@/hooks/mcp/useMcpServerList";
 import { useAgentStore } from "@/stores/agentStore";
 import { useAgentReadOnly } from "@/hooks/agent/useAgentReadOnly";
 import { usePrefetchKnowledgeBases } from "@/hooks/useKnowledgeBaseSelector";
@@ -17,6 +15,10 @@ import { ChevronRight, Settings, Trash2, X, AlertTriangle } from "lucide-react";
 import type { Tool, ToolParam } from "@/types/agentConfig";
 import { TOOL_SOURCE_TYPES } from "@/const/agentConfig";
 import { isManagedKnowledgeTool } from "@/lib/managedKnowledgeTools";
+import {
+  getToolRemovalWarningKey,
+  isMcpGrantMissing,
+} from "@/lib/mcpToolGrant";
 import {
   SelectedResourceRow,
   SelectedResourceTag,
@@ -101,7 +103,6 @@ export default function ToolManagement({
 }: ToolManagementProps) {
   const { t } = useTranslation("common");
   const { confirm } = useConfirmModal();
-  const { user } = useAuthorizationContext();
   const isReadOnly = useAgentReadOnly();
   const { prefetchKnowledgeBases } = usePrefetchKnowledgeBases();
   const {
@@ -169,33 +170,19 @@ export default function ToolManagement({
     }
     return services;
   }, [selectedRows]);
-  const { serverList } = useMcpServerList({
-    enabled: highFidelity && selectedServices.size > 0,
-    tenantId: user?.tenantId || null,
-  });
+  // The tools of each selected service that the user may still add. The tool
+  // list leaves out the tools of MCP services the user holds no grant for.
   const serviceCatalog = useMemo(() => {
     const catalog = new Map<string, Tool[]>();
-    const restricted = new Set(
-      serverList
-        .filter(
-          (server) =>
-            server.permission &&
-            server.permission !== "EDIT" &&
-            server.permission !== "READ_ONLY" &&
-            !server.group_ids
-        )
-        .map((server) => server.service_name)
-    );
     for (const tool of selectableTools as Tool[]) {
       const service = getMcpService(tool);
-      if (!service || !selectedServices.has(service) || restricted.has(service))
-        continue;
+      if (!service || !selectedServices.has(service)) continue;
       const tools = catalog.get(service) ?? [];
       tools.push(tool);
       catalog.set(service, tools);
     }
     return catalog;
-  }, [selectableTools, selectedServices, serverList]);
+  }, [selectableTools, selectedServices]);
 
   // --- Group by source → category ---
   const grouped = groupToolsBySource(selectedRows);
@@ -238,10 +225,11 @@ export default function ToolManagement({
         );
       };
       const tool = selectedRows.find((item) => item.id === toolId);
-      if (tool?.blocked_by_denylist) {
+      const warningKey = tool ? getToolRemovalWarningKey(tool) : null;
+      if (warningKey) {
         confirm({
           title: t("toolPool.remove"),
-          content: t("resourceDenylist.removeWarning"),
+          content: t(warningKey),
           onOk: remove,
         });
       } else remove();
@@ -271,6 +259,7 @@ export default function ToolManagement({
     const renderedServices = new Set<string>();
     const getUnavailableReason = (tool: Tool) => {
       if (tool.blocked_by_denylist) return "resourceDenylist.existingBinding";
+      if (isMcpGrantMissing(tool)) return "toolPool.mcpGrantMissing";
       if (tool.unavailable_reasons?.includes("mcp_model_unavailable")) {
         return "toolPool.mcpModelUnavailableTooltip";
       }
@@ -339,6 +328,9 @@ export default function ToolManagement({
                   agentId={currentAgentId}
                   isReadOnly={isReadOnly}
                   getUnavailableReason={getUnavailableReason}
+                  // Saving the parameters of a binding enables the tool again,
+                  // which the server refuses without a grant for its service.
+                  canConfigure={(tool) => !isMcpGrantMissing(tool)}
                   onConfigure={openConfig}
                 />
               );
@@ -368,6 +360,11 @@ export default function ToolManagement({
                     {tool.blocked_by_denylist && (
                       <SelectedResourceTag>
                         {t("resourceDenylist.existingBinding")}
+                      </SelectedResourceTag>
+                    )}
+                    {isMcpGrantMissing(tool) && (
+                      <SelectedResourceTag>
+                        {t("toolPool.mcpGrantMissing")}
                       </SelectedResourceTag>
                     )}
                     {labels.slice(0, 2).map((label) => (
@@ -404,7 +401,7 @@ export default function ToolManagement({
                         size="small"
                         icon={<Settings size={14} />}
                         aria-label={`${t("toolPool.configure")} ${tool.name}`}
-                        disabled={isReadOnly}
+                        disabled={isReadOnly || isMcpGrantMissing(tool)}
                         onClick={() => openConfig(tool)}
                         className="!size-6 !shrink-0 !p-0 !text-[#777777]"
                       />
@@ -532,6 +529,11 @@ export default function ToolManagement({
                                       {t("resourceDenylist.existingBinding")}
                                     </SelectedResourceTag>
                                   )}
+                                  {isMcpGrantMissing(tool) && (
+                                    <SelectedResourceTag>
+                                      {t("toolPool.mcpGrantMissing")}
+                                    </SelectedResourceTag>
+                                  )}
                                   {labels.slice(0, 2).map((l) => (
                                     <span
                                       key={l}
@@ -570,7 +572,7 @@ export default function ToolManagement({
 
                               <button
                                 type="button"
-                                disabled={isReadOnly}
+                                disabled={isReadOnly || isMcpGrantMissing(tool)}
                                 onClick={() => openConfig(tool)}
                                 className="flex size-7 shrink-0 items-center justify-center rounded-md text-gray-400 transition-colors hover:bg-gray-100 hover:text-gray-600"
                                 title={t("toolPool.configure")}

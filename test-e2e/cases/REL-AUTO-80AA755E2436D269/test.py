@@ -1,10 +1,11 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
-'''D5-SPECIAL: ES vector-store stats failure must fail-open for quota checks.
+'''D5-SPECIAL: ES vector-store stats failure must fail-open for quota usage.
 
 The durable source-file ledger is the sole quota metric; Elasticsearch physical
-size is observability-only. ES/AgentOS statistics failures must never fail a
-personal or tenant quota check or the usage display, while a source-ledger
-failure is the only fail-closed path for strict quota checks.
+size is observability-only. ES/AgentOS statistics failures must never fail the
+tenant usage display, while a source-ledger read failure is fail-closed in both
+usage reads and document admission. Upload/document admission is source-ledger
+only and does not call AgentOS statistics.
 '''
 
 from __future__ import annotations
@@ -145,9 +146,22 @@ def test_es_stats_fail_open_source_ledger_quota(monkeypatch, caplog):
                 lowered = caplog.text.lower()
                 for marker in ('password', 'secret', 'api_key', 'apikey', 'access_key', 'bearer'):
                     assert marker not in lowered
+
+            # A real source-ledger read failure stays fail-closed and must not
+            # publish a zero/partial usage snapshot into the cache.
+            usage_cache.invalidate_usage_cache()
+            ledger_failing_service = _usage_service(monkeypatch, _statistics_success)
+            ledger_failing_service.reader.read.side_effect = Unavailable()
+            with pytest.raises(Unavailable):
+                await ledger_failing_service.read(
+                    TENANT_ID, actor, force_refresh=True, detail=True, context=_context()
+                )
+            assert TENANT_ID not in usage_cache._usage_cache
         finally:
             usage_cache.invalidate_usage_cache()
 
+    # ES statistics are only part of usage display. Document admission below is
+    # source-ledger-only and has no AgentOS statistics dependency.
     asyncio.run(exercise_usage())
 
     engine = sa.create_engine('sqlite://', execution_options={'schema_translate_map': {'nexent': None}})
@@ -224,15 +238,33 @@ def test_es_stats_fail_open_source_ledger_quota(monkeypatch, caplog):
         assert over_user.value.error_code == ErrorCode.TENANT_PERSONAL_KB_QUOTA_EXCEEDED
         assert '12.0 MB' in over_user.value.message
 
+        class _BrokenStore:
+            scope = SimpleNamespace(
+                service_role='management',
+                system=False,
+                resource_prefix=None,
+                actor_id=USER_ID,
+                tenant_id=TENANT_ID,
+            )
+
+            def query(self, *args, **kwargs):
+                raise Unavailable()
+
+            def sum_by(self, *args, **kwargs):
+                raise Unavailable()
+
+            def close(self):
+                pass
+
         @contextmanager
-        def broken_ports(*args, **kwargs):
-            raise Unavailable()
-            yield
+        def broken_read_ports(*args, **kwargs):
+            # Ports open normally; the actual ledger/catalog read fails.
+            yield [_BrokenStore(), _BrokenStore(), _BrokenStore()]
 
         with pytest.raises(AppException) as ledger_failure:
             admission_module.prepare_document_admission(
                 INDEX_NAME, [{'filename': 'new.txt', 'file_size': 1 * MB}], actor,
-                context=_context(), reader=reader, ports=broken_ports,
+                context=_context(), reader=reader, ports=broken_read_ports,
             )
         assert ledger_failure.value.error_code == ErrorCode.TENANT_PERSONAL_KB_QUOTA_UNAVAILABLE
     finally:

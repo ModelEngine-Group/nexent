@@ -38,6 +38,30 @@ def isolate_list_tag_projection(monkeypatch, _isolated_imports):
     monkeypatch.setitem(sys.modules, "management.services.tag.projection", module)
     return module.project_authorized_resource_tags
 
+
+@pytest.fixture(autouse=True)
+def isolate_knowledge_grant_reads(monkeypatch, _isolated_imports):
+    from management.services.knowledge_base import permission
+    from permission.authorization import dac
+    from permission.authorization.grants import GrantAction, GrantRecord, GrantScope
+
+    def grants_for_rows(records):
+        for row in records:
+            action = row.get("ingroup_permission") or "READ_ONLY"
+            group_ids = str(row.get("group_ids") or "").split(",")
+            grants = [
+                GrantRecord(GrantScope.GROUPS, GrantAction.EDIT if action == "EDIT" else GrantAction.VIEW, int(group_id))
+                for group_id in group_ids if group_id.strip().isdigit() and action in {"EDIT", "READ_ONLY"}
+            ]
+            row.setdefault("knowledge_grants", grants)
+        return records
+
+    def role_permissions(roles, tenant_id=None):
+        return {"kb:view", "kb:edit"} if set(roles) & {"USER", "DEV", "ADMIN", "SU", "ASSET_OWNER"} else set()
+
+    monkeypatch.setattr(permission, "attach_knowledge_grants", grants_for_rows)
+    monkeypatch.setattr(dac, "get_role_permissions", role_permissions)
+
 # Environment variables are now configured in conftest.py
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
@@ -994,69 +1018,20 @@ class TestElasticSearchService(unittest.TestCase):
         self.assertNotIn("group_ids", call_args)
 
     @patch('management.services.knowledge_base.management.update_knowledge_record')
-    @patch('management.services.knowledge_base.management.get_knowledge_record')
-    def test_update_knowledge_base_user_cannot_make_private_shared(
-        self, mock_get_record, mock_update_record
-    ):
-        """A USER changing a PRIVATE KB to EDIT is rejected."""
-        mock_get_record.return_value = {
-            "index_name": "test_index",
-            "ingroup_permission": "PRIVATE",
-            "created_by": "test_user",
-        }
+    def test_update_knowledge_base_editor_can_use_legacy_group_fields(self, mock_update_record):
+        mock_update_record.return_value = True
+        assert self.es_service.update_knowledge_base(
+            index_name="test_index", ingroup_permission="EDIT", group_ids=[10],
+            user_id="test_user", user_role="USER", tenant_id="tenant",
+        )
+        assert mock_update_record.call_args.args[0]["group_ids"] == "10"
+        assert mock_update_record.call_args.args[0]["ingroup_permission"] == "EDIT"
 
-        with self.assertRaises(PermissionError) as context:
-            self.es_service.update_knowledge_base(
-                index_name="test_index",
-                ingroup_permission="EDIT",
-                user_id="test_user",
-                user_role="USER",
-            )
-
-        self.assertIn("cannot turn a personal knowledge base", str(context.exception))
-        mock_update_record.assert_not_called()
-
-    @patch('management.services.knowledge_base.management.update_knowledge_record')
-    @patch('management.services.knowledge_base.management.get_knowledge_record')
-    def test_update_knowledge_base_user_cannot_assign_groups(
-        self, mock_get_record, mock_update_record
-    ):
-        """A USER assigning groups to a PRIVATE KB is rejected."""
-        mock_get_record.return_value = {
-            "index_name": "test_index",
-            "ingroup_permission": "PRIVATE",
-            "created_by": "test_user",
-        }
-
-        with self.assertRaises(PermissionError) as context:
-            self.es_service.update_knowledge_base(
-                index_name="test_index",
-                group_ids=[10],
-                user_id="test_user",
-                user_role="USER",
-            )
-
-        self.assertIn("cannot assign groups", str(context.exception))
-        mock_update_record.assert_not_called()
-
-    @patch('management.services.knowledge_base.management.update_knowledge_record')
-    @patch('management.services.knowledge_base.management.get_knowledge_record')
-    def test_update_knowledge_base_user_missing_record_raises(
-        self, mock_get_record, mock_update_record
-    ):
-        """A USER updating a missing KB gets a not-found error."""
-        mock_get_record.return_value = None
-
-        with self.assertRaises(ValueError) as context:
-            self.es_service.update_knowledge_base(
-                index_name="missing",
-                knowledge_name="New Name",
-                user_id="test_user",
-                user_role="USER",
-            )
-
-        self.assertIn("not found", str(context.exception))
-        mock_update_record.assert_not_called()
+    @patch('management.services.knowledge_base.management.update_knowledge_record', return_value=False)
+    def test_update_knowledge_base_user_missing_record_returns_false(self, mock_update_record):
+        assert not self.es_service.update_knowledge_base(
+            index_name="missing", knowledge_name="New Name", user_id="test_user", user_role="USER",
+        )
 
 
 
@@ -1659,10 +1634,11 @@ def _patch_kb_permission_context(
     )
     monkeypatch.setattr(
         vdb_service,
-        "query_group_ids_by_user",
-        lambda _user_id: user_group_ids or [],
+        "query_group_ids_by_user_in_tenant",
+        lambda _user_id, _tenant_id: user_group_ids or [],
     )
     monkeypatch.setattr(vdb_service, "ASSET_OWNER_TENANT_ID", "asset-owner")
+    monkeypatch.setattr(vdb_service, "IS_SPEED_MODE", speed_mode)
 
 
 def test_resolve_knowledge_base_permission_not_found(monkeypatch):
@@ -1783,7 +1759,7 @@ def test_resolve_knowledge_base_permission_without_user_tenant_returns_none(monk
     [
         ("tenant-1", {"tenant_id": "tenant-1"}, False, None),
         ("missing-user", None, True, None),
-        ("admin-user", {"user_role": "ADMIN", "tenant_id": "tenant-1"}, False, "EDIT"),
+        ("admin-user", {"user_role": "ADMIN", "tenant_id": "tenant-1"}, False, None),
     ],
 )
 def test_resolve_knowledge_base_permission_admin_like_roles_edit(
@@ -1871,7 +1847,7 @@ def test_resolve_knowledge_base_permission_unknown_role_is_rejected(monkeypatch)
 @pytest.mark.parametrize(
     "record,user_group_ids,expected",
     [
-        ({"group_ids": "1,2", "created_by": "other", "ingroup_permission": "EDIT"}, [2], "READ_ONLY"),
+        ({"group_ids": "1,2", "created_by": "other", "ingroup_permission": "EDIT"}, [2], "EDIT"),
         ({"group_ids": "1", "created_by": "other", "ingroup_permission": "READ_ONLY"}, [1], "READ_ONLY"),
         ({"group_ids": "1", "created_by": "other", "ingroup_permission": "PRIVATE"}, [1], None),
         ({"group_ids": "1", "created_by": "other", "ingroup_permission": "UNKNOWN"}, [1], None),
@@ -1930,19 +1906,60 @@ def test_resolve_knowledge_base_permission_private_dev_creator_ignores_groups(mo
 
 
 
-def test_update_knowledge_base_user_rejects_shared_record(monkeypatch):
-    monkeypatch.setattr(
-        "management.services.knowledge_base.management.get_knowledge_record",
-        lambda _filters: {"ingroup_permission": "EDIT"},
-    )
+@pytest.mark.parametrize("items", [[], [{"group_id": 1, "action": "view"}, {"group_id": 2, "action": "edit"}]])
+def test_update_knowledge_base_user_can_replace_own_grants(monkeypatch, items):
+    from contracts.knowledge.scope import KnowledgeBaseGrantRequest
 
-    with pytest.raises(PermissionError, match="only manage PRIVATE"):
-        ElasticSearchService.update_knowledge_base(
-            index_name="shared-kb",
-            knowledge_name="renamed",
-            user_id="user-1",
-            user_role="USER",
-        )
+    service = "management.services.knowledge_base.management"
+    record = {"created_by": "u", "tenant_id": "t", "ingroup_permission": "READ_ONLY"}
+    monkeypatch.setattr(f"{service}.get_knowledge_record", lambda _: record)
+    update = MagicMock(return_value=True)
+    monkeypatch.setattr(f"{service}.update_knowledge_record", update)
+    grant = KnowledgeBaseGrantRequest(scope="groups", items=items)
+    assert ElasticSearchService.update_knowledge_base(
+        index_name="kb", user_id="u", tenant_id="t", user_role="USER", grant=grant,
+    )
+    update.assert_called_once_with({"index_name": "kb", "updated_by": "u", "grant": grant})
+
+
+@pytest.mark.parametrize(
+    "resource_tenant,group_id,action,allowed",
+    [
+        ("tenant-1", 1, "edit", True),
+        ("tenant-1", 1, "view", False),
+        ("tenant-1", 2, "edit", False),
+        ("tenant-2", 1, "edit", False),
+    ],
+)
+def test_update_knowledge_base_group_grants_follow_effective_access(
+    monkeypatch, resource_tenant, group_id, action, allowed,
+):
+    from contracts.knowledge.scope import KnowledgeBaseGrantRequest
+    from permission.authorization.grants import GrantAction, GrantRecord, GrantScope
+
+    record = {
+        "index_name": "shared-kb",
+        "tenant_id": resource_tenant,
+        "created_by": "other",
+        "knowledge_grants": [GrantRecord(GrantScope.GROUPS, GrantAction(action), group_id)],
+    }
+    _patch_kb_permission_context(
+        monkeypatch, record=record, user_tenant={"user_role": "USER", "tenant_id": "tenant-1"},
+        user_group_ids=[1],
+    )
+    if not allowed:
+        with pytest.raises(PermissionError, match="No permission"):
+            ElasticSearchService.require_knowledge_base_edit_permission("shared-kb", "user-1", "tenant-1")
+        return
+
+    assert ElasticSearchService.require_knowledge_base_edit_permission("shared-kb", "user-1", "tenant-1") == "EDIT"
+    update = MagicMock(return_value=True)
+    monkeypatch.setattr("management.services.knowledge_base.management.update_knowledge_record", update)
+    grant = KnowledgeBaseGrantRequest(scope="groups", items=[{"group_id": 2, "action": "view"}])
+    assert ElasticSearchService.update_knowledge_base(
+        index_name="shared-kb", user_id="user-1", tenant_id="tenant-1", user_role="USER", grant=grant,
+    )
+    update.assert_called_once_with({"index_name": "shared-kb", "updated_by": "user-1", "grant": grant})
 
 
 @pytest.mark.parametrize("permission", ["EDIT", "CREATOR"])
@@ -2002,103 +2019,35 @@ def test_require_knowledge_base_read_permission_rejects_no_permission(monkeypatc
         ElasticSearchService.require_knowledge_base_read_permission("kb", "user-1", "tenant-1")
 
 
-def test_filter_accessible_indices_preserves_order(monkeypatch):
-    """filter_accessible_indices returns accessible indices in original order."""
-    permissions = {
-        "kb1": "READ_ONLY",
-        "kb2": None,
-        "kb3": "EDIT",
-        "kb4": None,
-        "kb5": "CREATOR",
-    }
+@pytest.mark.parametrize(
+    "stored,permissions,expected",
+    [
+        (["kb3", "kb2", "kb1"], {"kb1": "EDIT", "kb2": None, "kb3": "READ_ONLY"}, ["kb1", "kb3"]),
+        (["kb1", "kb3"], {"kb1": "CREATOR", "kb3": "READ_ONLY"}, ["kb1", "kb3"]),
+        (["kb1", "kb2", "kb3"], {"kb1": "READ_ONLY", "kb2": "EDIT", "kb3": "READ_ONLY"}, ["kb1", "kb2", "kb3"]),
+        (["kb1", "kb2", "kb3"], {}, []),
+    ],
+)
+def test_filter_accessible_indices_uses_one_ordered_permission_batch(monkeypatch, stored, permissions, expected):
+    read_records = MagicMock(return_value=[{"index_name": name} for name in stored])
+    resolve = MagicMock(return_value=permissions)
+    monkeypatch.setattr(kb_permission, "get_knowledge_metadata_by_index_names", read_records)
+    monkeypatch.setattr(kb_permission, "resolve_knowledge_base_permissions", resolve)
 
-    def mock_resolve(index_name, user_id, tenant_id=None):
-        return permissions.get(index_name)
-
-    monkeypatch.setattr(
-        kb_permission,
-        "resolve_knowledge_base_permission",
-        staticmethod(mock_resolve),
-    )
-
-    result = ElasticSearchService.filter_accessible_indices(
-        ["kb1", "kb2", "kb3", "kb4", "kb5"], "user-1", "tenant-1"
-    )
-    assert result == ["kb1", "kb3", "kb5"]
+    assert ElasticSearchService.filter_accessible_indices(["kb1", "kb2", "kb3"], "user-1", "tenant-1") == expected
+    read_records.assert_called_once_with(["kb1", "kb2", "kb3"])
+    resolve.assert_called_once_with(read_records.return_value, "user-1", "tenant-1")
 
 
 def test_filter_accessible_indices_empty_input():
-    """Empty input returns empty output."""
-    result = ElasticSearchService.filter_accessible_indices([], "user-1", "tenant-1")
-    assert result == []
+    assert ElasticSearchService.filter_accessible_indices([], "user-1", "tenant-1") == []
 
 
-def test_filter_accessible_indices_all_accessible(monkeypatch):
-    """When all indices are accessible, all are returned."""
+def test_filter_accessible_indices_handles_unavailable_storage(monkeypatch):
     monkeypatch.setattr(
-        kb_permission,
-        "resolve_knowledge_base_permission",
-        staticmethod(lambda *_args, **_kw: "READ_ONLY"),
+        kb_permission, "get_knowledge_metadata_by_index_names", MagicMock(side_effect=RuntimeError("DB unavailable")),
     )
-
-    result = ElasticSearchService.filter_accessible_indices(
-        ["kb1", "kb2", "kb3"], "user-1", "tenant-1"
-    )
-    assert result == ["kb1", "kb2", "kb3"]
-
-
-def test_filter_accessible_indices_none_accessible(monkeypatch):
-    """When no indices are accessible, empty list is returned."""
-    monkeypatch.setattr(
-        kb_permission,
-        "resolve_knowledge_base_permission",
-        staticmethod(lambda *_args, **_kw: None),
-    )
-
-    result = ElasticSearchService.filter_accessible_indices(
-        ["kb1", "kb2", "kb3"], "user-1", "tenant-1"
-    )
-    assert result == []
-
-
-def test_filter_accessible_indices_handles_missing_kb_gracefully(monkeypatch):
-    """When KB record is not found (ValueError), treat as inaccessible and continue."""
-
-    def mock_resolve(index_name, user_id, tenant_id=None):
-        if index_name == "kb_missing":
-            raise ValueError("KB not found")
-        return "READ_ONLY"
-
-    monkeypatch.setattr(
-        kb_permission,
-        "resolve_knowledge_base_permission",
-        staticmethod(mock_resolve),
-    )
-
-    result = ElasticSearchService.filter_accessible_indices(
-        ["kb1", "kb_missing", "kb2"], "user-1", "tenant-1"
-    )
-    assert result == ["kb1", "kb2"]
-
-
-def test_filter_accessible_indices_handles_unexpected_exception(monkeypatch):
-    """When permission check raises unexpected exception, treat as inaccessible and continue."""
-
-    def mock_resolve(index_name, user_id, tenant_id=None):
-        if index_name == "kb_error":
-            raise RuntimeError("DB connection failed")
-        return "READ_ONLY"
-
-    monkeypatch.setattr(
-        kb_permission,
-        "resolve_knowledge_base_permission",
-        staticmethod(mock_resolve),
-    )
-
-    result = ElasticSearchService.filter_accessible_indices(
-        ["kb1", "kb_error", "kb2"], "user-1", "tenant-1"
-    )
-    assert result == ["kb1", "kb2"]
+    assert ElasticSearchService.filter_accessible_indices(["kb1"], "user-1", "tenant-1") == []
 
 
 def test_create_embedding_model_rejects_invalid_model_type():

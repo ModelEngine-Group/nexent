@@ -2,6 +2,9 @@
 
 "use client";
 
+import { ResourceGrantAction } from "./ResourceGrantAction";
+import { updateMcpToolService } from "@/services/mcpToolsService";
+
 import { useState, useEffect } from "react";
 import { useTranslation } from "react-i18next";
 import {
@@ -575,7 +578,7 @@ export default function McpList({
     {
       title: t("mcpConfig.serverList.column.action"),
       key: "action",
-      width: "20%",
+      width: 244,
       render: (_: any, record: McpServer) => {
         const key = `${record.service_name}__${record.mcp_url}`;
         return (
@@ -611,6 +614,17 @@ export default function McpList({
                   disabled={actionsLocked}
                 />
               </Tooltip>
+            )}
+            {!readOnly && record.permission === "EDIT" && record.mcp_id > 0 && (
+              <ResourceGrantAction
+                tenantId={tenantId}
+                resourceType="mcp"
+                resourceId={String(record.mcp_id)}
+                name={record.service_name}
+                disabled={actionsLocked}
+                onSave={(grant) => updateMcpToolService({ mcp_id: record.mcp_id, grant })}
+                onSaved={loadServerList}
+              />
             )}
             {!readOnly && (
               <Tooltip title={t("mcpConfig.serverList.button.delete")}>

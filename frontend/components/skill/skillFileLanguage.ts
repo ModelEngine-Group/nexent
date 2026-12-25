@@ -128,6 +128,20 @@ function getBaseName(filePath: string): string {
   return segments[segments.length - 1] || filePath;
 }
 
+// The single add dialog treats ordinary bare names as folders.
+export function isSkillFileName(path: string): boolean {
+  const name = getBaseName(path);
+  return (
+    name.startsWith(".") ||
+    Boolean(getFileExtension(name)) ||
+    Object.prototype.hasOwnProperty.call(
+      FILENAME_LANGUAGE_MAP,
+      name.toLowerCase()
+    ) ||
+    ["README", "LICENSE", "NOTICE", "Jenkinsfile"].includes(name)
+  );
+}
+
 /**
  * Resolve the language ID for a Skill file. Returns `UNKNOWN_LANGUAGE`
  * when the path is empty, the extension is not mapped, the extension is

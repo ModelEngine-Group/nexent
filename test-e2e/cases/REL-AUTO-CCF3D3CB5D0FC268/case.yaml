@@ -32,11 +32,11 @@ case:
   steps:
   - order: 1
     action: 准备本地测试数据库，写入多条持久 PENDING 运行：AgentEvaluation status=PENDING、evaluation_set_id>0、delete_flag='N'，create_time 错开，其中至少一条缺
-      tenant_id、一条缺 created_by；为预期可派发的运行各写入一条活跃 AgentEvaluationCase 行（tenant_id 与运行一致）；另插入一条 evaluation_set_id=0 的 no-set 行作为对照组。
+      tenant_id、一条缺 created_by；为 good/no_tenant/no_creator 以及 no_set/deleted/running 各写入一条活跃 AgentEvaluationCase 行（tenant_id 与运行一致）；另插入一条 evaluation_set_id=0 的 no-set 行，以及一条其余条件均合法但缺活跃 case 的 no_cases 反例行。
     expected: list_dispatchable_pending_runs 仅返回 status=PENDING、evaluation_set_id>0、delete_flag='N' 且已存在活跃 case 集的运行，并按 create_time 升序。
   - order: 2
     action: 调用 database.agent_evaluation_db.list_dispatchable_pending_runs()，断言返回值仅包含 status=PENDING、evaluation_set_id>0、delete_flag='N'
-      且存在活跃 AgentEvaluationCase 的行，且按 create_time 升序排列，不包含 no-set 行。
+      且存在活跃 AgentEvaluationCase 的行，且按 create_time 升序排列，不包含 no-set 行；no_set/deleted/running 由各自谓词排除，no_cases 仅由缺少活跃 case 排除。
     expected: 字段完整运行按要求被重派发；缺 tenant_id/created_by 运行被跳过且不中断本轮调度。
   - order: 3
     action: mock management.services.agent.runtime.client.dispatch_agent_evaluation_run 记录调用参数，将第 2 步结果传入 management.services.evaluation.maintenance._dispatch_pending_runs()。

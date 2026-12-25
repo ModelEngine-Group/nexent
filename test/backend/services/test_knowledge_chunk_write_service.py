@@ -160,20 +160,27 @@ async def test_authorization_timeout_cancels_once_without_opening_storage(write)
     assert s.client.authorize_knowledge_chunk_mutation.await_count == 1
 
 
-async def test_second_grant_timeout_never_writes_or_extends_the_budget(write):
+async def test_second_grant_timeout_never_writes_or_extends_the_budget(write, mocker):
     s = write
     calls = []
+    # Expire the real operation deadline at reauthorization, independent of CI load.
+    deadline = asyncio.timeout(10)
+    clock = mocker.patch("runtime.knowledge_base.chunk.write.asyncio", wraps=asyncio)
+    clock.timeout.return_value = deadline
 
     async def authorize(*args):
         calls.append(True)
         if len(calls) == 1:
             return s.grant
+        deadline.reschedule(asyncio.get_running_loop().time())
         await asyncio.Event().wait()
 
     s.client.authorize_knowledge_chunk_mutation.side_effect = authorize
-    s.service.operation_seconds = 0.05
+    s.service.operation_seconds = 10
     with pytest.raises(DeadlineExceeded):
         await s.service.mutate(s.s.value, s.s.s.actor)
+    clock.timeout.assert_called_once()
+    assert deadline.expired()
     assert len(calls) == 2
     s.s.vectors.put.assert_not_called()
 

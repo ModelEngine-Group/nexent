@@ -90,6 +90,7 @@ export default function RoleList({
         visibleColumns={visibleColumns}
         onSearchChange={query.setSearch}
         onSearch={query.runSearch}
+        onSearchClear={query.clearSearch}
         onRefresh={() => void rolesQuery.refetch()}
         onVisibleColumnsChange={setVisibleColumns}
         onRestoreColumns={restoreColumns}
@@ -109,6 +110,7 @@ export default function RoleList({
         page={params.page}
         pageSize={params.pageSize}
         total={query.total}
+        keyword={params.keyword}
         filtered={params.keyword !== "" || params.roleType !== "all"}
         onResizeColumn={(key, width) =>
           setColumnWidths((previous) => ({ ...previous, [key]: width }))

@@ -12,7 +12,11 @@ import {
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { createInstance } from "i18next";
-import { I18nextProvider, initReactI18next } from "react-i18next";
+import {
+  I18nextProvider,
+  initReactI18next,
+  useTranslation,
+} from "react-i18next";
 import { describe, expect, it, vi } from "vitest";
 
 import { buildModelSlots } from "../../app/[locale]/models/components/model/ModelSlotSelect";
@@ -219,11 +223,15 @@ describe("resource picker localization", () => {
   it("updates the drawer tag placeholder without changing search input", async () => {
     const instance = await locale("zh");
     const onSearch = vi.fn();
+    function FilterLabel() {
+      const { t } = useTranslation("common");
+      return <button>{t("resourcePicker.tags")}</button>;
+    }
     render(
       <I18nextProvider i18n={instance}>
         <SearchRow
           placeholder="Search resources"
-          tagOptions={[]}
+          tagFilter={<FilterLabel />}
           onSearch={onSearch}
         />
       </I18nextProvider>

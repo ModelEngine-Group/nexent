@@ -1,3 +1,5 @@
+// Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 import { App, Form } from "antd";
 import { fireEvent, render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -44,7 +46,7 @@ vi.mock("@/hooks/useTagManagement", () => ({
   useTagDefinitions: () => ({ data: [], refresh: vi.fn() }),
 }));
 vi.mock("@/components/tag/ResourceTagChips", () => ({ default: () => null }));
-vi.mock("@/components/tag/ResourceTagAssignmentModal", () => ({
+vi.mock("@/components/tag/ResourceTagPicker", () => ({
   default: () => null,
 }));
 vi.mock("@/components/tag/TagDefinitionManagementModal", () => ({

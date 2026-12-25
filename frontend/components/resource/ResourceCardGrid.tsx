@@ -19,6 +19,7 @@ import type { TableColumnType } from "antd";
 import { useTranslation } from "react-i18next";
 import { AgentCardTags } from "@/components/resource/AgentCardTags";
 import { getAgentRepositoryTagLabel } from "@/lib/agentRepositoryLabels";
+import { resourceItemsPerPage } from "@/const/resource";
 import { useRepositoryPresentation } from "@/hooks/useRepositoryPresentation";
 import { useUserDisplayName } from "@/hooks/auth/useUserDisplayName";
 import { PackageMinus, PackagePlus, Search, Trash2, X } from "lucide-react";
@@ -150,6 +151,17 @@ export default function ResourceCardGrid<T>({
     useRepositoryCardLayout || isMineMcp;
   const { t } = useTranslation("common");
   const displayName = useUserDisplayName();
+  const usageColumn: TableColumnType<T & object> = {
+    title: t(
+      isAgentRepository
+        ? "resourceCenter.agentDetail.copied"
+        : "resourceCenter.downloads"
+    ),
+    render: (_, item) => {
+      const row = resourceValues(item);
+      return String(row.downloads ?? row.installCount ?? 0);
+    },
+  };
   const authorColumn: TableColumnType<T & object> = {
     title: t("resourceCenter.author"),
     render: (_, item) => {
@@ -192,10 +204,8 @@ export default function ResourceCardGrid<T>({
   );
   const createEnabled =
     showCreateCard ?? Boolean(createCard || (createCardTitle && onCreate));
-  const itemsPerPage =
-    createEnabled && !presentation
-      ? Math.max(1, slotsPerPage - 1)
-      : slotsPerPage;
+  const reserveCreateSlot = createEnabled && presentation?.layout !== "list";
+  const itemsPerPage = resourceItemsPerPage(slotsPerPage, reserveCreateSlot);
   const itemCount = total ?? items.length;
   const totalPages = Math.max(1, Math.ceil(itemCount / itemsPerPage));
   const currentPage = Math.min(Math.max(page ?? 1, 1), totalPages);
@@ -518,13 +528,7 @@ export default function ResourceCardGrid<T>({
                 String(resourceValues(item).description || "—"),
             },
             ...(!isAgentRepository ? [authorColumn] : []),
-            {
-              title: t("resourceCenter.downloads"),
-              render: (_, item) => {
-                const row = resourceValues(item);
-                return String(row.downloads ?? row.installCount ?? 0);
-              },
-            },
+            ...(presentation?.query?.get("view") === "mine" ? [] : [usageColumn]),
             ...(isAgentRepository ? [authorColumn] : []),
             {
               title: t("resourceCenter.publishedAt"),
@@ -665,11 +669,13 @@ export default function ResourceCardGrid<T>({
                 : undefined
             }
             showSizeChanger={Boolean(onPageSizeChange)}
-            pageSizeOptions={[10, 12, 20, 50, 100]}
+            pageSizeOptions={[10, 12, 20, 50, 100].map((slots) =>
+              resourceItemsPerPage(slots, reserveCreateSlot)
+            )}
             showQuickJumper={Boolean(presentation) && itemCount > itemsPerPage}
             onChange={(nextPage, size) => {
               if (size !== itemsPerPage && onPageSizeChange)
-                onPageSizeChange(size);
+                onPageSizeChange(reserveCreateSlot ? size + 1 : size);
               else onPageChange(nextPage);
             }}
           />
