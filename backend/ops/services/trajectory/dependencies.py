@@ -3,16 +3,27 @@
 
 import threading
 
+from contracts.constants import environment as config
+
+from .index_providers import create_step_index
 from .primitives import QueryError, ReferenceStore
 
-_lock = threading.Lock()
+_lock = threading.RLock()
 _service = None
 _cache_client = None
+_step_index = None
+
+
+def get_step_index():
+    """Share the provider across the query lane and the managed replication worker."""
+    global _step_index
+    with _lock:
+        if _step_index is None:
+            _step_index = create_step_index(config)
+        return _step_index
 
 
 def get_service():
-    from contracts.constants import environment as config
-
     if not config.TRAJECTORY_READ_ENABLED:
         raise QueryError("trajectory_read_disabled", 404)
     global _service, _cache_client
@@ -22,18 +33,20 @@ def get_service():
                 TrajectoryConflict,
                 TrajectoryCorrupt,
             )
-            from infrastructure.rdb.trajectory.capture import capture_sources
             from nexent.monitor.trajectory.store import (
                 TrajectoryFileStore,
             )
-            from infrastructure.rdb.trajectory.repository import ExecutionRepository
             from ops.db.trajectory.catalog import TrajectoryCatalog
             from ops.db.trajectory.queries import ExecutionCatalog
 
-            from .archive import storage_error
-            from .redis_cache import shared_reference_cache
-            from .inspection import TrajectoryService
+            from infrastructure.rdb.trajectory.capture import capture_sources
+            from infrastructure.rdb.trajectory.repository import ExecutionRepository
 
+            from .archive import storage_error
+            from .inspection import TrajectoryService
+            from .redis_cache import shared_reference_cache
+
+            step_index = get_step_index()
             client, reference_cache = shared_reference_cache(config.REDIS_BACKEND_URL)
             try:
                 references = ReferenceStore(cache=reference_cache)
@@ -67,15 +80,21 @@ def get_service():
                 max_candidates=config.TRAJECTORY_QUERY_MAX_CANDIDATES,
                 source_query=capture_sources,
                 execution_catalog=ExecutionCatalog(),
+                step_index=step_index,
             )
     return _service
 
 
 def reset_service():
-    """Close this process's Redis pool; shared references retain their original TTL."""
-    global _service, _cache_client
+    """Release process-local clients after all managed workers and readers have stopped."""
+    global _service, _cache_client, _step_index
     with _lock:
         _service = None
-        if _cache_client is not None:
-            _cache_client.close()
-            _cache_client = None
+        index, _step_index = _step_index, None
+        cache, _cache_client = _cache_client, None
+    try:
+        if cache is not None:
+            cache.close()
+    finally:
+        if index is not None:
+            index.close()

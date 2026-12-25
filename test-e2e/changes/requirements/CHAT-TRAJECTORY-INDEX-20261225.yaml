@@ -1,0 +1,31 @@
+schema_version: '1.0'
+change:
+  change_id: CHAT-TRAJECTORY-INDEX-20261225
+  requirement_id: CHAT-TRAJECTORY-INDEX-20261225
+  change_type: requirement
+  title: 轨迹操作明细支持可插拔的外部索引
+  description: 增加独立的写入、查询与删除接口，以 Elasticsearch 验证异步补建、授权复核、查询回退和按修订清理。
+  feature_contract_changed: true
+  affected_features:
+    existing: []
+    modified: [CHAT-TRAJECTORY]
+    added: []
+    retired: []
+  affected_cases:
+    existing: [CHAT-TRAJECTORY-SEARCH-D2-001, CHAT-TRAJECTORY-SEARCH-D3-001, CHAT-TRAJECTORY-SEARCH-D5-001]
+    modified: []
+    added: [CHAT-TRAJECTORY-INDEX-D3-001]
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    reason: 现有步骤筛选、撤销及后台重试测试没有验证外部索引契约、物理索引重建、权限边界和客户端回收。
+    behaviors:
+    - 默认 PostgreSQL 无需外部服务，按明确配置选择适配器并释放客户端。
+    - 接口仅传递白名单字段，处理批量写入部分失败、查询超时、候选超限和目标变化。
+    - 索引副本有延迟时仍返回完整的已授权记录，过滤无权候选并撤销旧修订。
+    test_selectors:
+    - test/backend/ops/test_trajectory_index_provider.py
+    - test/backend/ops/test_trajectory_elasticsearch_index.py
+    - test/backend/ops/test_trajectory_step_search.py
+    - test/backend/ops/test_trajectory_migration.py
+  notes: 可观测团队负责。真实临时 PostgreSQL 和 Elasticsearch 验证跨存储行为，执行后仅回收测试所属资源。

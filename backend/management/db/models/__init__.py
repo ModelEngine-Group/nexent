@@ -82,3 +82,4 @@ from infrastructure.rdb.account_record import UserAccount
 
 from infrastructure.rdb.trajectory.models import TrajectoryExecution, TrajectoryStatistics
 from infrastructure.rdb.trajectory.models import TrajectoryStep as TrajectoryStep
+from infrastructure.rdb.trajectory.models import TrajectoryStepReplica as TrajectoryStepReplica

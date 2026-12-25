@@ -1,0 +1,87 @@
+schema_version: '1.0'
+stage: D3
+module: CHAT-MESSAGE
+case:
+  case_id: CHAT-TRAJECTORY-INDEX-D3-001
+  feature_id: CHAT-TRAJECTORY
+  requirement_ids: [CHAT-TRAJECTORY-INDEX-20261225]
+  business_rule_ids: [TRJ-RULE-016]
+  title: 外部索引补建、故障回退和过期撤销保持轨迹检索结果一致
+  type: INTEGRATION
+  priority: P0
+  status: active
+  automation: automated
+  source:
+    spec_path: nexent-doc/docs/Developing/ops-trajectory-evidence-search/proposal.md
+    acceptance_criteria: [AC-008, AC-009, AC-010]
+  execution:
+    profiles:
+    - name: mock
+      required_services: []
+  objective: 在隔离环境中验证 PostgreSQL 的已发布步骤与 Elasticsearch 检索副本协作时，结果、权限及数据保留范围符合原契约。
+  preconditions:
+  - 测试环境提供 PostgreSQL 和可启动独立 Elasticsearch 8 单节点容器的 Docker 主机。
+  test_data:
+    profile: mock
+    fixtures:
+    - 两个租户的合成 SDK 归档含同名工具，不同版本、调用前拒绝、失败恢复、重复调用及独立运行。
+    - 每项测试独占一个 PostgreSQL 模式、临时归档和独立索引。仅连接用例自行启动的 Elasticsearch 容器。
+  steps:
+  - order: 1
+    action: 先用 PostgreSQL 查询历史步骤，再启用外部索引并重复同步。核对写入字段、实际检索请求、运行标识和各类计数。
+    expected: 历史步骤可补建且不会重复。两种方式对同一筛选条件返回相同的授权记录和计数，外部文档只含允许的检索字段。
+  - order: 2
+    action: 新增尚未同步的运行，模拟外部查询失败，再删除并重建本用例的物理索引，执行补偿同步。
+    expected: 未同步记录仍可搜到。外部查询故障时 PostgreSQL 提供完整结果，重建后新索引恢复相同的有效数据。
+  - order: 3
+    action: 撤销会话所有者的租户成员资格，在返回前复查权限。另对已同步的历史运行执行归档清理，检查补偿前后的可见性和外部文档。
+    expected: 撤权和过期数据均不能出现在结果或计数中。已清理运行的外部副本被删除，其他合法运行仍可检索。
+  - order: 4
+    action: 在两个已同步版本和一条待同步运行中，仅对外部请求临时增加版本筛选。核对结果后还原条件。
+    expected: 外部候选只限制已确认的运行。待同步运行由 PostgreSQL 补齐，恢复筛选条件后结果与原始查询一致。
+  - order: 5
+    action: 仅写入一次拒绝事件后中断同步，模拟租约到期并重试。再模拟完整写入后确认丢失，让后台任务重放。
+    expected: 任务不会被同时领取，过期令牌无法确认。部分写入不影响重复调用检索，重放后五个步骤各保留一份。
+  - order: 6
+    action: 为同一运行重新发布步骤，先写新修订，再尝试以错误的租户或运行标识删除旧修订，最后重复删除正确的旧修订。
+    expected: 删除须同时匹配租户、运行和修订。旧修订的迟到删除不会影响新修订的存储和查询。
+  - order: 7
+    action: 在外部写入成功与本地确认之间撤销所有者的租户成员资格，检查查询和后续清理。
+    expected: 撤权后不确认外部写入，查询与计数均排除该运行，后续清理移除对应副本和同步记录。
+  - order: 8
+    action: 让外部写入在撤权与清理后才完成，再恢复原有归属并模拟旧删除在重新同步后才完成。
+    expected: 迟到写入保持不可见并再次清理。迟到删除影响已恢复的修订时，本地补查有效，随后外部索引补齐。
+  expected_results:
+  - 历史步骤可补建且不会重复。两种方式对同一筛选条件返回相同的授权记录和计数，外部文档只含允许的检索字段。
+  - 未同步记录仍可搜到。外部查询故障时 PostgreSQL 提供完整结果，重建后新索引恢复相同的有效数据。
+  - 撤权和过期数据均不能出现在结果或计数中。已清理运行的外部副本被删除，其他合法运行仍可检索。
+  - 外部候选只限制已确认的运行。待同步运行由 PostgreSQL 补齐，恢复筛选条件后结果与原始查询一致。
+  - 任务不会被同时领取，过期令牌无法确认。部分写入不影响重复调用检索，重放后五个步骤各保留一份。
+  - 删除须同时匹配租户、运行和修订。旧修订的迟到删除不会影响新修订的存储和查询。
+  - 撤权后不确认外部写入，查询与计数均排除该运行，后续清理移除对应副本和同步记录。
+  - 迟到写入保持不可见并再次清理。迟到删除影响已恢复的修订时，本地补查有效，随后外部索引补齐。
+  forbidden_side_effects:
+  - 不得向外部索引写入问答正文、工具输入输出、鉴权信息或文件路径，不得修改用例范围外的资源。
+  - 不得向调用方披露跨租户数据或已失效来源，不得因外部索引故障丢失本地步骤。
+  cleanup:
+  - 关闭查询客户端和受管线程，删除专用索引、临时容器、独立数据库模式和归档目录，核对资源已回收。
+  integration_boundary:
+  - SDK 文件归档、PostgreSQL 步骤投影、Ops 同步与 HTTP 检索、真实 Elasticsearch 8。会话身份及外部故障受控。
+  observations:
+  - 检索条件、外部候选、步骤与运行计数、外部文档字段、物理索引代次、同步租约和修订、撤权与过期后的授权结果以及资源清理。
+  acceptance:
+  - id: AC-008
+    description: 历史步骤可补建且不会重复。两种方式对同一筛选条件返回相同的授权记录和计数，外部文档只含允许的检索字段。外部候选只限制已确认的运行。待同步运行由 PostgreSQL 补齐，恢复筛选条件后结果与原始查询一致。
+    steps: [1, 4]
+    expected_results: [1, 4]
+    forbidden_side_effects: [1, 2]
+  - id: AC-009
+    description: 未同步记录仍可搜到。外部查询故障时 PostgreSQL 提供完整结果，重建后新索引恢复相同的有效数据。任务不会被同时领取，过期令牌无法确认。部分写入不影响重复调用检索，重放后五个步骤各保留一份。
+    steps: [2, 5]
+    expected_results: [2, 5]
+    forbidden_side_effects: [1, 2]
+  - id: AC-010
+    description: 撤权和过期数据均不能出现在结果或计数中。已清理运行的外部副本被删除，其他合法运行仍可检索。删除须同时匹配租户、运行和修订。旧修订的迟到删除不会影响新修订的存储和查询。撤权后不确认外部写入，查询与计数均排除该运行，后续清理移除对应副本和同步记录。迟到写入保持不可见并再次清理。迟到删除影响已恢复的修订时，本地补查有效，随后外部索引补齐。
+    steps: [3, 6, 7, 8]
+    expected_results: [3, 6, 7, 8]
+    forbidden_side_effects: [1, 2]

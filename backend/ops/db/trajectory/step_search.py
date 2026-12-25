@@ -1,7 +1,8 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Search authorized, published metadata only. No archive access or model calls."""
 
-from datetime import UTC
+from dataclasses import dataclass
+from datetime import UTC, datetime
 
 from contracts.errors.trajectory import QueryError
 from sqlalchemy import and_, func, or_, select, text, true
@@ -12,12 +13,45 @@ from infrastructure.rdb.conversation_record import ConversationMessage as Messag
 from infrastructure.rdb.conversation_record import ConversationRecord
 from infrastructure.rdb.trajectory.models import TrajectoryExecution as Run
 from infrastructure.rdb.trajectory.models import TrajectoryStep as Step
+from infrastructure.rdb.trajectory.models import TrajectoryStepReplica as Replica
 from infrastructure.rdb.trajectory.repository import (
     READABLE_STATUSES,
     STEP_INDEX_VERSION,
 )
 
 from .catalog import _session
+
+
+@dataclass(frozen=True)
+class SearchCandidates:
+    target: str
+    before: datetime
+    ids: tuple[str, ...]
+
+
+def database_time():
+    """Use the acknowledgement clock and release the connection before remote I/O."""
+    with _session() as session:
+        return session.scalar(select(func.clock_timestamp()))
+
+
+def _candidate_scope(tenant, candidates):
+    # A negative external answer is valid only for the exact local revision that was
+    # acknowledged before this search. Include new, queued and interrupted writes locally.
+    delivered = (
+        select(Replica.replica_id)
+        .join(Run, Run.trajectory_id == Replica.trajectory_id)
+        .where(
+            Replica.target_id == candidates.target,
+            Replica.tenant_id == tenant,
+            Replica.trajectory_id == Step.trajectory_id,
+            Replica.source_indexed_at == Run.indexed_at,
+            Replica.confirmed_at < candidates.before,
+        )
+        .correlate(Step)
+        .exists()
+    )
+    return or_(Step.trajectory_id.in_(candidates.ids), ~delivered)
 
 
 def _visible(tenant):
@@ -338,9 +372,11 @@ def _item(run, steps):
     }
 
 
-def search_page(tenant, query, cutoff, offset, budget):
+def search_page(tenant, query, cutoff, offset, budget, *, candidates: SearchCandidates | None = None):
     """Page complete runs, using a bounded digest of the matched scope to detect changes."""
     clauses = _conditions(tenant, query)
+    if candidates is not None:
+        clauses.append(_candidate_scope(tenant, candidates))
     with _session() as session:
         session.execute(text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"))
         rows = session.execute(_runs(tenant, clauses, cutoff, budget)).all()

@@ -42,7 +42,9 @@ class TrajectoryService:
         max_candidates=10_000,
         source_query=None,
         execution_catalog=None,
+        step_index=None,
     ):
+        self.step_index = step_index
         self.execution_catalog = execution_catalog
         self.archive, self.catalog, self.references = (
             Archive(store, source_query=source_query),

@@ -85,6 +85,7 @@ COPY \
     infrastructure/rdb/token_usage.py \
     /opt/infrastructure/rdb/
 COPY infrastructure/rdb/trajectory /opt/infrastructure/rdb/trajectory
+COPY infrastructure/trajectory_index /opt/infrastructure/trajectory_index
 COPY sdk/nexent /opt/nexent
 COPY VERSION /opt/nexent/VERSION
 COPY --chmod=0755 deploy/common/start-ops.sh deploy/common/run-sql-migrations.sh deploy/common/run-ops-sql-migrations.sh /opt/nexent/scripts/

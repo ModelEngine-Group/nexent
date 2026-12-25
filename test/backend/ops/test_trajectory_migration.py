@@ -34,12 +34,25 @@ def test_query_implementations_belong_to_operations():
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("failure", [None, "start", "body", "stop"])
+@pytest.mark.parametrize("failure", [None, "start", "body", "stop", "shutdown"])
 async def test_ops_trajectory_lifecycle_releases_manager(monkeypatch, failure):
     from ops.lifecycle import lifespan
+    from ops.services.trajectory import dependencies
 
-    manager = Mock(shutdown=AsyncMock())
+    index, cache = Mock(), Mock()
+    monkeypatch.setattr(dependencies, "_service", None)
+    monkeypatch.setattr(dependencies, "_cache_client", cache)
+    monkeypatch.setattr(dependencies, "_step_index", index)
     workers = Mock(stop=AsyncMock())
+
+    async def shutdown(*, timeout):
+        workers.stop.assert_awaited_once_with(manager)
+        index.close.assert_not_called()
+        cache.close.assert_not_called()
+        if failure == "shutdown":
+            raise RuntimeError("controlled shutdown")
+
+    manager = Mock(shutdown=AsyncMock(side_effect=shutdown))
     monkeypatch.setattr(lifespan, "trajectory_enabled", lambda: True)
     monkeypatch.setattr(lifespan, "create_thread_manager", lambda: manager)
     monkeypatch.setattr(lifespan, "create_trajectory_workers", lambda: workers)
@@ -65,6 +78,8 @@ async def test_ops_trajectory_lifecycle_releases_manager(monkeypatch, failure):
     manager.start.assert_called_once()
     workers.stop.assert_awaited_once_with(manager)
     manager.shutdown.assert_awaited_once()
+    index.close.assert_called_once_with()
+    cache.close.assert_called_once_with()
 
 
 def test_query_lanes_are_owned_by_ops():
@@ -168,8 +183,14 @@ def test_runtime_capture_has_no_periodic_maintenance(tmp_path, mocker):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("redis_url", [None, "redis://trajectory-test"], ids=["scan-only", "subscribed"])
-@pytest.mark.parametrize("step_enabled", [True, False])
-async def test_workers_register_maintenance_and_projections_in_ops_manager(mocker, redis_url, step_enabled):
+@pytest.mark.parametrize(
+    ("step_enabled", "has_external"),
+    [(False, False), (True, False), (True, True)],
+    ids=["disabled", "postgresql", "external"],
+)
+async def test_workers_register_maintenance_and_projections_in_ops_manager(
+    mocker, redis_url, step_enabled, has_external
+):
     from ops.services.trajectory import lifecycle
 
     processor = Mock()
@@ -182,16 +203,35 @@ async def test_workers_register_maintenance_and_projections_in_ops_manager(mocke
     repository = mocker.patch.object(lifecycle, "ExecutionRepository").return_value
     subscriber_factory = mocker.patch.object(lifecycle, "PublicationSubscriber")
     summary_factory = mocker.patch.object(lifecycle, "SummaryWorker", return_value=summary)
-    steps = mocker.patch.object(lifecycle, "StepIndexWorker").return_value
+    step_factory = mocker.patch.object(lifecycle, "StepIndexWorker")
+    steps = step_factory.return_value
+    index = Mock()
+    get_index = mocker.patch.object(lifecycle, "get_step_index", return_value=index if has_external else None)
+    replica_factory = mocker.patch.object(lifecycle, "StepReplicaWorker")
+    replica = replica_factory.return_value
     mocker.patch.object(lifecycle, "StatisticsWorker", return_value=statistics)
     manager = Mock(run=AsyncMock())
     manager.register_service.side_effect = [
         SimpleNamespace(execution_id="summary"),
         SimpleNamespace(execution_id="statistics"),
         SimpleNamespace(execution_id="steps"),
+        SimpleNamespace(execution_id="replica"),
     ]
     workers = lifecycle.TrajectoryWorkers()
     workers.start(manager)
+    if step_enabled:
+        step_factory.assert_called_once_with(processor.store, repository)
+        get_index.assert_called_once_with()
+    else:
+        step_factory.assert_not_called()
+        get_index.assert_not_called()
+    if has_external:
+        replica_factory.assert_called_once_with(index)
+        spec, run = manager.register_service.call_args.args
+        assert spec.close_hook == replica.request_stop
+        assert run == replica.run
+    else:
+        replica_factory.assert_not_called()
     if redis_url is None:
         subscriber_factory.assert_not_called()
         subscriber = None
@@ -207,15 +247,19 @@ async def test_workers_register_maintenance_and_projections_in_ops_manager(mocke
         "trajectory-summary-compensation",
         "trajectory-statistics-refresh",
         *(["trajectory-step-index"] if step_enabled else []),
+        *(["trajectory-step-replica"] if has_external else []),
     ]
     assert [call.args[0] for call in manager.start_service.call_args_list] == [
         "summary",
         "statistics",
         *(["steps"] if step_enabled else []),
+        *(["replica"] if has_external else []),
     ]
     await workers.stop(manager)
     summary.request_stop.assert_called_once()
     statistics.request_stop.assert_called_once()
     assert steps.request_stop.call_count == int(step_enabled)
+    assert replica.request_stop.call_count == int(has_external)
+    index.close.assert_not_called()
     processor.request_stop.assert_called_once()
     assert manager.run.await_args.args[2] == processor.shutdown

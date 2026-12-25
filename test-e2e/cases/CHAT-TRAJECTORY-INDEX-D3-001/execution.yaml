@@ -1,0 +1,28 @@
+schema_version: '1.0'
+case_id: CHAT-TRAJECTORY-INDEX-D3-001
+implementations:
+- framework: pytest
+  file: test.py
+  selector: test_
+timeout_seconds: 360
+preparation:
+  families: []
+  anchors: false
+  special_assets: false
+  d4_groups: []
+notes: >-
+  Observability owns this self-contained integration Case. Use the configured test PostgreSQL
+  connection with a UUID-specific schema and temporary SDK archive. Launch one disposable
+  Elasticsearch 8 node on a random loopback port with a unique owner label and no shared
+  data. Each test has its own index. Restore the read block, close HTTP and Elasticsearch
+  clients, drain the managed worker, verify index and schema deletion and remove only the
+  labeled container and its volumes. Synthetic spans and controlled sessions need no shared
+  factories or external model. The timeout includes single-node startup and teardown.
+acceptance_bindings:
+  AC-008: [test_backfill_and_match_local_search, test_candidates_restrict_only_acknowledged_runs]
+  AC-009: [test_pending_and_unavailable_index_recovers_after_recreation, test_partial_delivery_replayed_after_lease_expiry]
+  AC-010:
+  - test_revoked_and_expired_external_hits_are_filtered_then_removed
+  - test_late_delete_preserves_new_revision
+  - test_revocation_during_delivery_prevents_confirmation
+  - test_operations_finishing_after_lease_and_visibility_changes

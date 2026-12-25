@@ -2,14 +2,17 @@
 """Own projection, statistics and maintenance independently of Agent capture."""
 
 from contracts.constants import environment as config
-from infrastructure.rdb.trajectory.repository import ExecutionRepository
-from infrastructure.redis.trajectory_notifications import PublicationSubscriber
+from nexent.core.concurrency import ManagedTaskSpec, ManagedThreadSpec
 from nexent.monitor.trajectory.processor import LocalTrajectoryProcessor
 from nexent.monitor.trajectory.store import TrajectoryFileStore
-from nexent.core.concurrency import ManagedTaskSpec, ManagedThreadSpec
 from ops.services.trajectory.cleanup_schedule import read_policies
+from ops.services.trajectory.dependencies import get_step_index
+from ops.services.trajectory.replication import StepReplicaWorker
 from ops.services.trajectory.statistics import StatisticsWorker, SummaryWorker
 from ops.services.trajectory.step_index import StepIndexWorker
+
+from infrastructure.rdb.trajectory.repository import ExecutionRepository
+from infrastructure.redis.trajectory_notifications import PublicationSubscriber
 
 
 class TrajectoryWorkers:
@@ -31,10 +34,12 @@ class TrajectoryWorkers:
         )
         subscriber = PublicationSubscriber(config.REDIS_BACKEND_URL) if config.REDIS_BACKEND_URL else None
         steps = StepIndexWorker(store, repository) if config.TRAJECTORY_STEP_SEARCH_ENABLED else None
+        external = get_step_index() if steps is not None else None
         for name, worker in (
             ("trajectory-summary-compensation", SummaryWorker(store, repository, subscriber=subscriber, step_worker=steps)),
             ("trajectory-statistics-refresh", StatisticsWorker(store, repository)),
             ("trajectory-step-index", steps),
+            ("trajectory-step-replica", StepReplicaWorker(external) if external is not None else None),
         ):
             if worker is None:
                 continue

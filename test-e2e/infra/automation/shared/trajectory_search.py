@@ -36,6 +36,7 @@ from infrastructure.rdb.trajectory.models import (
     TrajectoryExecution,
     TrajectoryStatistics,
     TrajectoryStep,
+    TrajectoryStepReplica,
 )
 from infrastructure.rdb.trajectory.repository import ExecutionRepository
 from shared.postgres import postgres_url
@@ -106,6 +107,7 @@ def sandbox(monkeypatch):
                 TrajectoryExecution,
                 TrajectoryStatistics,
                 TrajectoryStep,
+                TrajectoryStepReplica,
             ):
                 model.__table__.create(connection)
         monkeypatch.setattr(db_client, "session_maker", sessions)

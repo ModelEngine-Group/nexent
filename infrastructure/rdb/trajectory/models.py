@@ -218,6 +218,49 @@ class TrajectoryStep(TableBase):
     )
 
 
+class TrajectoryStepReplica(TableBase):
+    """Small, durable delivery receipts; never copy step content into the queue."""
+
+    __tablename__ = "trajectory_step_replica_t"
+    __table_args__ = (
+        Index("idx_trajectory_replica_source", "target_id", "tenant_id", "trajectory_id", "source_indexed_at"),
+        {"schema": SCHEMA},
+    )
+
+    replica_id = Column(
+        UUID(as_uuid=False), primary_key=True,
+        comment="Immutable identifier for a destination, tenant, execution and step publication",
+    )
+    target_id = Column(
+        String(64), nullable=False,
+        comment="Digest identifying the provider and its physical index generation",
+    )
+    tenant_id = Column(
+        String(100), nullable=False,
+        comment="Tenant that owns this external copy, retained for scoped deletion",
+    )
+    trajectory_id = Column(
+        UUID(as_uuid=False), nullable=False,
+        comment="Source execution, retained after local expiry or compaction",
+    )
+    source_indexed_at = Column(
+        TIMESTAMP(timezone=True), nullable=False,
+        comment="Exact committed timestamp of the local step revision",
+    )
+    confirmed_at = Column(
+        TIMESTAMP(timezone=True), nullable=True,
+        comment="Search visibility acknowledged by the provider, null while pending",
+    )
+    lease_token = Column(
+        UUID(as_uuid=False), nullable=True,
+        comment="Token for rejecting a stale worker acknowledgement",
+    )
+    retry_at = Column(
+        TIMESTAMP(timezone=True), nullable=True,
+        comment="Earliest reclaim time for an interrupted operation",
+    )
+
+
 class TrajectoryStatistics(TableBase):
     __tablename__ = "trajectory_statistics_t"
     __table_args__: ClassVar[dict] = {"schema": SCHEMA}
