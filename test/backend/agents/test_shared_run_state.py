@@ -49,13 +49,13 @@ def test_docker_workspace_rejects_writable_ancestor(tmp_path):
     assert not run.exists()
 
 
-def make_run(root, *, config, run_id=RUN):
+def make_run(root, *, config, run_id=RUN, command_access=None):
     config.auto_sync_outputs = False
     return materialize_run(
         agent_config=AgentConfig(name="agent", description="Agent", model_name="model", tools=[]),
         query="", model_config_list=[], user_id="user", tenant_id="tenant",
         workspace_path=create_run_workspace("user", run_id, workspace_root=root),
-        workspace_root=root, workspace_run_id=run_id, sandbox_config=config,
+        workspace_root=root, workspace_run_id=run_id, sandbox_config=config, command_access=command_access,
     )
 
 
@@ -91,6 +91,24 @@ def test_interrupted_ordinary_skill_retains_only_its_root_and_skips_publication(
     runner.cleanup.assert_not_called()
     transport.close.assert_called_once_with()
     assert info._retain_workspace and artifact.read_bytes() == b"unfinished"
+
+
+@pytest.mark.parametrize("command_access", [None, Mock()])
+def test_sibling_kernel_reservations_follow_command_grant(task_root, command_access):
+    config = SandboxConfig(level=SandboxLevel.DOCKER, scope=SandboxScope.SYSTEM, workspace_mode="bind",
+                           container_workspace_root="/mnt/nexent/workdir")
+    parent = make_run(task_root, config=config, command_access=command_access)
+    child = child_run_info(parent, parent.agent_config, RunCancellationScope())
+    state = parent.sandbox_config.task_state
+    state.pin_generation("first")
+    with state.reserve_python("left"):
+        sibling = child.sandbox_config.task_state.reserve_python("right")
+        if command_access is None:
+            with sibling, pytest.raises(RuntimeError), state.exclusive():
+                pytest.fail("A skill cannot overlap active kernels")
+        else:
+            with pytest.raises(RuntimeError), sibling:
+                pytest.fail("Command-enabled workspaces require exclusive Python")
 
 
 def test_ordinary_shared_task_owns_one_reservation_without_command_grant(task_root):

@@ -95,7 +95,7 @@ def materialize_run(*, agent_config, workspace_path, workspace_root, sandbox_con
                                     workspace.tenant_id, workspace.user_id, workspace.run_id)
         sandbox_config = info.sandbox_config = replace(sandbox_config, docker_references=refs)
 
-    state = SandboxRunState(info)
+    state = SandboxRunState(info, parallel_python=command_access is None)
     sandbox_config = info.sandbox_config = replace(sandbox_config, task_state=state)
     if sandbox_config.level == SandboxLevel.DOCKER:
         from runtime.sandbox.workspace import prepare_docker_task

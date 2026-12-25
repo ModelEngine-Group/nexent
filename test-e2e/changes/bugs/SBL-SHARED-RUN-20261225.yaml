@@ -1,0 +1,40 @@
+schema_version: '1.0'
+change:
+  change_id: SBL-SHARED-RUN-20261225
+  change_type: bugfix
+  bug_id: SBL-SHARED-RUN-20261225
+  title: Restore lazy sandbox execution across shared runs
+  description: Preserve independent SYSTEM kernel execution, image-local offline dependencies and direct script dispatch.
+  observed_behavior: Sibling Python actions compete for one writer, Docker accepts stale partial pnpm copies and a printed script starts an extra kernel.
+  expected_behavior: Distinct verified kernels can overlap without command grants. Docker uses the image seed offline. A literal printed script needs no Python kernel.
+  escaped_stage: D4
+  coverage_gap:
+    type: missing_boundary
+    description: The controlled Kubernetes probe bypasses normal Runtime task materialization and its callback wrapper drops observation arguments.
+  feature_contract_changed: false
+  affected_features:
+    existing: [KSM-SYSTEM, SBE-001, SBL-001, SHW-001]
+    added: []
+    modified: []
+    retired: []
+  affected_cases:
+    existing: [SBE-ACQUIRE-D3-001, SBL-CORE-D3-001, SHW-JOINT-D3-001]
+    modified: [KSM-EXECUTION-D3-001]
+    added: []
+    retired: []
+  traditional_ut:
+    decision: add
+    behaviors:
+    - Materialize sibling runs with and without command grants, including overlapping execution and exclusive workspace access.
+    - Use the Docker image store offline and retain online configuration.
+    - Dispatch a single bound literal script inside print and reject dynamic or multiple nested calls.
+    test_selectors:
+    - test/backend/agents/test_shared_run_state.py
+    - test/sdk/core/agents/test_shared_task_guard.py
+    - test/sdk/core/agents/test_sandbox.py
+    - test/sdk/core/agents/test_tool_fastpath_executor.py
+    reason: Exercise the Runtime factory and real reservation logic outside the controlled model fixture.
+  notes: >-
+    Reuse the runtime-sandbox-kubernetes-migration design and the sandbox on-demand acceptance plan AT03, AT05 and AT06.
+    No sibling nexent-doc checkout is present. The fixture repair preserves the existing execution window assertion.
+    Live browser checks cover the materialized run. Parallel kernels share their run output directory.

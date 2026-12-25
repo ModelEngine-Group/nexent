@@ -343,18 +343,55 @@ def test_reconciliation_requires_exit_and_final_file_state(preexisting):
     assert root._retain_workspace
 
 
-def test_only_current_python_callback_may_borrow_writer():
+def test_independent_task_kernels_overlap_but_exclude_workspace_operations():
+    from nexent.core.agents.sandbox.run_state import SandboxRunState
+
+    state = SandboxRunState(SimpleNamespace(_retain_workspace=False), parallel_python=True)
+    state.pin_generation(("sandbox", "started"))
+
+    def kernel(key, execute):
+        lease = object.__new__(execution._JupyterKernelLease)
+        lease._task_state, lease._validate_task = state, Mock()
+        lease.kernel_id, lease.run_code_raise_errors = key, execute
+        return lease
+
+    def right(code):
+        for write in (False, True):
+            with pytest.raises(RuntimeError, match="busy"), state.reserve(write=write):
+                pytest.fail("workspace access while Python is active")
+        return 42
+
+    sibling = kernel("right", right)
+
+    def left(code):
+        with pytest.raises(RuntimeError, match="busy"):
+            kernel("left", Mock())(code)
+        return sibling(code)
+
+    assert kernel("left", left)("[0, None]") == 42
+    with state.reserve(write=True), pytest.raises(RuntimeError, match="busy"):
+        sibling("42")
+    state.close()
+    assert not state.root._retain_workspace
+    with pytest.raises(RuntimeError, match="busy"):
+        sibling("42")
+
+
+@pytest.mark.parametrize("parallel", [True, False])
+def test_only_current_python_callback_may_borrow_writer(parallel):
     from contextvars import Context
     from threading import Lock
 
     from nexent.core.agents.sandbox.run_state import SandboxRunState
 
-    state = SandboxRunState(SimpleNamespace(_retain_workspace=False))
+    state = SandboxRunState(SimpleNamespace(_retain_workspace=False), parallel_python=parallel)
+    state.pin_generation("first")
     bridge = object.__new__(execution._ToolBridge)
     bridge._context_lock, bridge._closed, bridge._execution_contexts = Lock(), False, {}
     kernel = object.__new__(execution._JupyterKernelLease)
     kernel._task_state, kernel._validate_task = state, Mock()
     kernel._nexent_tool_bridge = bridge
+    kernel.kernel_id = "child"
 
     def skill():
         with state.reserve(write=True):

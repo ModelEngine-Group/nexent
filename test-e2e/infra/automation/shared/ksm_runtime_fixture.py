@@ -308,8 +308,8 @@ def probe_core(owned):
                     if bridge is not None and not getattr(bridge, '_fixture_observed', False):
                         original_context = bridge.execution_context
                         @contextmanager
-                        def observed_context(original=original_context):
-                            with original() as execution_id:
+                        def observed_context(*args, original=original_context, **kwargs):
+                            with original(*args, **kwargs) as execution_id:
                                 contexts.append(execution_id)
                                 yield execution_id
                         bridge.execution_context = observed_context
