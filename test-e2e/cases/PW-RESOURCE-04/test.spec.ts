@@ -42,7 +42,7 @@ journey("PW-RESOURCE-04", async (context) => {
         resolveReadyAsset("models", "d4_basic_model_display_name", "PW-RESOURCE-04");
         names["智能体"] = resolveReadyAsset("agents", "d4_basic_display_name", "PW-RESOURCE-04");
         names["MCP"] = resolveReadyAsset("mcp", "service_name", "PW-RESOURCE-04");
-        names["Skills"] = resolveReadyAsset("skills", "configurable_name", "PW-RESOURCE-04");
+        names["技能"] = resolveReadyAsset("skills", "configurable_name", "PW-RESOURCE-04");
         // Both tenants may legitimately have the same configured LLM name.
         // Use an owned alias so name-based UI isolation is a valid oracle.
         const owner = await loginIsolated(page, "tenant_a_admin");
@@ -102,8 +102,18 @@ journey("PW-RESOURCE-04", async (context) => {
         return `selected target ${target}; interference ${other}; both names verified against authoritative tenant IDs`;
       },
       async () => { await locateInTab("模型", "搜索模型名称", names["模型"]); return "Models tab listed the target tenant model"; },
-      async () => { for (const [tab, placeholder] of [["智能体", "搜索智能体名称"], ["MCP", "搜索MCP名称"], ["Skills", "搜索技能名称"]]) await locateInTab(tab, placeholder, names[tab]); return "Agents, MCP and Skills tabs listed their target resources"; },
-      async () => { const actions = (await resource.findResource("模型", names["模型"])).getByRole("button"); await expect(actions).toHaveCount(3); await actions.nth(1).click(); const dialog = page.getByRole("dialog", { name: /编辑模型/ }); await expect(dialog).toBeVisible(); await dialog.getByRole("button", { name: "取消", exact: true }).click(); await expect(dialog).toHaveCount(0); return "opened and cancelled the selected model edit dialog without changes"; },
+      async () => { for (const [tab, placeholder] of [["智能体", "搜索智能体名称"], ["MCP", "搜索MCP名称"], ["技能", "搜索技能名称"]]) await locateInTab(tab, placeholder, names[tab]); return "Agents, MCP and Skills tabs listed their target resources"; },
+      async () => {
+        const row = await resource.findResource("模型", names["模型"]);
+        const edit = row.getByRole("button").filter({ has: page.locator("svg.lucide-square-pen") });
+        await expect(edit).toHaveCount(1);
+        await edit.click();
+        const dialog = page.getByRole("dialog", { name: /编辑模型/ });
+        await expect(dialog).toBeVisible();
+        await dialog.getByRole("button", { name: "取消", exact: true }).click();
+        await expect(dialog).toHaveCount(0);
+        return "opened and cancelled the selected model edit dialog without changes";
+      },
       async () => { await resource.selectTenant(other); for (const [tab, name] of Object.entries(names)) await expect(await resource.findResource(tab, name)).toHaveCount(0); return "other tenant did not expose target resources on any list page"; },
       async () => { await resource.selectTenant(target); await page.reload({ waitUntil: "domcontentloaded" }); await resource.selectTenant(target); await locateInTab("模型", "搜索模型名称", names["模型"]); return "switch-back plus refresh loaded the correct tenant list"; },
     ],

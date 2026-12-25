@@ -1,0 +1,16 @@
+schema_version: '1.0'
+case_id: WEB-STATIC-SMOKE-D3-001
+implementations:
+- framework: pytest
+  file: test.py
+  selector: WEB-STATIC-SMOKE-D3-001
+timeout_seconds: 180
+acceptance_bindings:
+  AC-02: [test_locale_and_static_routes]
+  AC-05: [test_same_origin_gateway_and_public_config]
+preparation:
+  families: []
+  anchors: false
+  special_assets: false
+  d4_groups: []
+notes: Anonymous GET requests use the deployed Web origin. No private fixtures or mutations. Each client closes after its test. The isolated release matrix remains in WEB-STATIC-ENTRY-D3-001.

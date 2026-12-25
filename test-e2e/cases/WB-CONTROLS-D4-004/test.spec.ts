@@ -80,6 +80,9 @@ journey("WB-CONTROLS-D4-004", async ({ page, contract }) => {
     // (accessibleRoutes), which now fails authService and never initializes
     // authorization. This route must stay registered after that fixture and is
     // therefore installed again for the Workbench half of the journey.
+    await page.route("**/api/grant/list?*", (route) =>
+      route.fulfill({ json: { code: 0, data: { scope: "groups", items: [] } } }),
+    );
     await page.route("**/api/user/current_user_info", (route) =>
       route.fulfill({ json: { data: { user: controlledUser } } }),
     );
