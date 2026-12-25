@@ -8,6 +8,10 @@ AgentOS lets Management and Runtime deploy independently while sharing a version
 - For persistent runs, preserve the submission key and run ID across retries. Preserve the operation contracts for admission, terminal state, stop, and cursor replay, and keep message projection idempotent. Keep replay of existing events distinct from execution or product actions that start another run. Use [Thread lifecycle](thread-lifecycle.md) for request-owned stream cleanup.
 - Use the shared AgentOS interface guide (`nexent/agentos-storageos-architecture/agentos-api-guide.md`) for implemented operations, identity, and errors. It points to the `four-service-runtime-decoupling` SPEC for architecture intent. Confirm an operation exists in the current code before using a planned capability.
 
-## 执行数据边界
+## Data access during execution
 
-Runtime 使用 `infrastructure.rdb` 中的只读查询函数，从现有表读取模型、槽位、Agent 版本、子 Agent 绑定和知识库引用。Management 持有草稿编辑权。新增草稿操作需在 `agentos.ingress.creator` 声明参数并通过签名回调校验运行授权。禁止在 Runtime 直接写草稿或在回调失败时回退到本地写入。固定副本模式下，停止和租约回收须区分普通运行、新版 Creator 与旧版 Creator。发布步骤见共享文档 `nexent/agentos-storageos-architecture/agentos-api-guide.md`。
+Runtime uses read-only query functions in `infrastructure.rdb` to retrieve models, slots, Agent versions, subagent bindings, and knowledge base references from existing tables.
+
+Only Management can edit drafts. For each new draft operation, declare its parameters in `agentos.ingress.creator` and use a signed callback to verify that the run is authorized to perform the operation. Never write drafts directly in Runtime or fall back to local writes if the callback fails.
+
+In fixed-replica mode, distinguish between ordinary runs, new Creator runs, and legacy Creator runs when stopping runs or reclaiming leases. For rollout instructions, see the shared guide at `nexent/agentos-storageos-architecture/agentos-api-guide.md`.
