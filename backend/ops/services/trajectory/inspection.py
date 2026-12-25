@@ -26,6 +26,7 @@ from .coverage import conversation_coverage
 from .nodes import build_nodes
 from .pre_call import PRE_CALL
 from .primitives import Budget, QueryError, fingerprint
+from .progressive import Preparations
 from .versions import apply_builtin_versions
 
 
@@ -54,6 +55,7 @@ class TrajectoryService:
             max_candidates,
         )
         self.summaries = ByteCache(32 * 1024 * 1024)
+        self.preparations = Preparations()
 
     def budget(self):
         return Budget(max_bytes=self.max_bytes, seconds=self.seconds)
@@ -156,12 +158,19 @@ class TrajectoryService:
         with self.archive.opened(row, run_id, budget, expected) as (fd, meta, run):
             return self._load_opened(actor, row, fd, meta, run, budget)
 
+    def _node_cache_key(self, actor, row, meta, run, stamp):
+        binding = self.binding(actor, row, meta, run)
+        # New turns in the same conversation cannot change an immutable execution.
+        binding["publication"] = run.get("publication_no")
+        return fingerprint([binding, stamp, run["capture_state"], run.get("core_type")])
+
     def _load_opened(self, actor, row, fd, meta, run, budget):
-        cache_key = fingerprint(self.binding(actor, row, meta, run))
+        cache_key = self._node_cache_key(actor, row, meta, run, run.get("file_stamp"))
         cached = self.summaries.get(cache_key)
         if cached is not None:
             return cached
-        budget.check(size=run["confirmed_bytes"])
+        if "file_stamp" not in run or not budget.used_bytes:
+            budget.check(size=run["confirmed_bytes"])
         reader = JSONReader(fd, run["confirmed_bytes"], check=budget.check)
         try:
             nodes, root, coverage = build_nodes(
@@ -175,8 +184,11 @@ class TrajectoryService:
             )
         except TrajectoryReadBudgetExceeded as error:
             raise QueryError("query_budget_exceeded", 503, retry_after=2) from error
-        except (KeyError, TypeError, ValueError, UnicodeError, RecursionError) as error:
+        except (AttributeError, KeyError, TypeError, ValueError, RecursionError) as error:
             raise TrajectoryCorrupt("Invalid OTLP node structure") from error
+        return self._cache_nodes(cache_key, row, run, nodes, root, coverage)
+
+    def _cache_nodes(self, cache_key, row, run, nodes, root, coverage):
         for node in nodes:
             if node["id"] == root and node.get("_agent_id") is None:
                 node["_agent_id"] = run.get("root_agent_id")
@@ -225,6 +237,7 @@ class TrajectoryService:
             "node": node["id"],
             "field": slot,
             **body_source(value),
+            "file_stamp": run.get("file_stamp"),
             "bytes": value.byte_count,
             "chars": value.char_count,
         }
@@ -253,6 +266,31 @@ class TrajectoryService:
             )
         return dto
 
+    def _progress(self, actor, row, run, state, page, result):
+        current = self.archive.manifest(self.recheck(actor, row))
+        self.archive.run(current, run["trajectory_id"], state)
+        resume = self.references.issue(
+            "preparation",
+            {**state, "page": page, "job": result["job"], "processed": result["processed"]},
+        )
+        return {
+            "preparing": True,
+            "processed_bytes": result["processed"],
+            "total_bytes": run["confirmed_bytes"],
+            "resume_cursor": resume,
+            **{k: result[k] for k in ("catchup_id", "catchup_bytes") if k in result},
+        }
+
+    def _resume(self, actor, row, meta, token, progressive, page, trajectory_id):
+        if token is None:
+            return None
+        if not progressive:
+            raise QueryError("invalid_reference")
+        data = self._validate(actor, row, token, "preparation", meta)
+        if data["trajectory"] != trajectory_id or data["page"] != page:
+            raise QueryError("invalid_reference")
+        return data
+
     def snapshot(
         self,
         actor,
@@ -265,6 +303,8 @@ class TrajectoryService:
         limit=200,
         snapshot_id=None,
         node_id=None,
+        progressive=False,
+        resume_cursor=None,
     ):
         if not 1 <= limit <= 500:
             raise QueryError("invalid_limit")
@@ -283,11 +323,35 @@ class TrajectoryService:
         )
         if state and state.get("trajectory") != trajectory_id:
             raise QueryError("invalid_reference")
+        page = fingerprint(["snapshot", cursor, snapshot_id, node_id, limit])
+        resume = self._resume(actor, row, meta, resume_cursor, progressive, page, trajectory_id)
+        if resume is not None:
+            state = {k: v for k, v in resume.items() if k not in ("job", "page", "processed")}
         run = self.archive.run(meta, trajectory_id, state)
         state = state or self.binding(actor, row, meta, run)
         budget = self.budget()
-        with self.archive.opened(row, trajectory_id, budget, state) as (fd, meta, run):
-            nodes, root, coverage = self._load_opened(actor, row, fd, meta, run, budget)
+
+        def prepare(fd, run, key):
+            cache_key = self._node_cache_key(actor, row, meta, run, fingerprint(key))
+            cached = self.summaries.get(cache_key)
+            if cached is not None:
+                return cached
+            try:
+                result = self.preparations.step(self.archive, fd, run, key, budget, state, resume)
+            except TrajectoryReadBudgetExceeded as error:
+                raise QueryError("query_budget_exceeded", 503, retry_after=2) from error
+            except (AttributeError, KeyError, TypeError, ValueError, RecursionError) as error:
+                raise TrajectoryCorrupt("Invalid OTLP node structure") from error
+            if isinstance(result, dict):
+                return result
+            return self._cache_nodes(cache_key, row, run, *result)
+
+        with self.archive.inspection(
+            row, trajectory_id, budget, state, prepare=prepare if progressive else None
+        ) as (fd, meta, run, result):
+            if isinstance(result, dict):
+                return self._progress(actor, row, run, state, page, result)
+            nodes, root, coverage = result or self._load_opened(actor, row, fd, meta, run, budget)
             ordered = sorted(nodes, key=lambda n: (
                 (n["started_at"] or "").removesuffix("Z"),
                 n["id"] != root,
@@ -440,17 +504,13 @@ class TrajectoryService:
             "conversation_id": conversation_id,
             "trace_id": conversation_id,
             "conversation_title": row["conversation_title"],
-            "executions": items,
+            "executions": [],
             "active_execution_count": sum(
                 1
                 for r in (meta or {}).get("runs", [])
                 if r.get("publication_no") is None
             ),
-            "next_cursor": self.references.issue(
-                "runs", {**state, "run_after": runs[limit - 1]["turn_no"]}
-            )
-            if len(runs) > limit
-            else None,
+            "next_cursor": None,
         }
         messages = None
         if include == "messages":
@@ -461,28 +521,7 @@ class TrajectoryService:
                 limit,
             )
             result["messages"] = []
-            for message in messages[:limit]:
-                data = {
-                    **state,
-                    "field": "chat",
-                    "message_id": message["message_id"],
-                    "message_hash": message["hash"],
-                }
-                result["messages"].append(
-                    {k: v for k, v in message.items() if k != "hash"}
-                    | {
-                        "content_id": self.references.issue("content", data),
-                        "complete": len(message["preview"]) == message["char_count"],
-                    }
-                )
-            result["message_cursor"] = (
-                self.references.issue(
-                    "messages",
-                    {**state, "message_after": messages[limit - 1]["message_id"]},
-                )
-                if len(messages) > limit
-                else None
-            )
+            result["message_cursor"] = None
         self.recheck(actor, row)
         current = self.archive.manifest(row)
         if (meta is not None and current is None) or (current or {}).get(
@@ -504,19 +543,96 @@ class TrajectoryService:
             current,
             state,
             availability=result["availability"],
-            has_more_executions=len(runs) > limit,
+            has_more_executions=False,
             messages_requested=messages is not None,
-            has_more_messages=len(messages) > limit if messages is not None else None,
+            has_more_messages=False if messages is not None else None,
         )
-        if (
-            len(json.dumps(result, ensure_ascii=False).encode())
-            > 2 * 1024 * 1024 - 8192
-        ):
-            raise QueryError("conversation_page_budget_exceeded", 503, retry_after=2)
+        self._conversation_page(
+            result, items, len(runs), messages, limit, messages_first=kind == "messages"
+        )
+        selected = result["executions"]
+        chat = result.get("messages", [])
+        # When a stream is deferred entirely, preserve the other stream's progress
+        # in its cursor so alternating between cursors cannot replay the same page.
+        if len(selected) < len(runs):
+            continuation = state.copy()
+            if selected:
+                continuation["run_after"] = selected[-1]["turn_no"]
+            else:
+                continuation["message_after"] = chat[-1]["message_id"]
+            result["next_cursor"] = self.references.issue("runs", continuation)
+            result["coverage"]["conversation"]["has_more"] = True
+        if messages is not None:
+            for item, source in zip(chat, messages):
+                item["content_id"] = self.references.issue(
+                    "content",
+                    {
+                        **state,
+                        "field": "chat",
+                        "message_id": source["message_id"],
+                        "message_hash": source["hash"],
+                    },
+                )
+            if len(chat) < len(messages):
+                continuation = state.copy()
+                if chat:
+                    continuation["message_after"] = chat[-1]["message_id"]
+                else:
+                    continuation["run_after"] = selected[-1]["turn_no"]
+                result["message_cursor"] = self.references.issue("messages", continuation)
+                result["coverage"]["chat"]["has_more"] = True
         return result
 
+    @staticmethod
+    def _conversation_page(result, items, run_count, messages, limit, *, messages_first):
+        """Fit ordered prefixes of both streams, giving the requested cursor priority."""
+
+        def size(value):
+            return len(json.dumps(value, ensure_ascii=False).encode())
+
+        # All references are fixed-width UUIDs. Reserve space without allocating
+        # references for previews that will only be returned on a later page.
+        reference = result["snapshot_id"]
+        # The last row releases both the cursor and its coverage flag's size delta.
+        cursor_size = size([reference, True]) - size([None, False])
+        streams = [(iter(items), result["executions"], run_count)]
+        if messages is not None:
+            previews = (
+                {k: v for k, v in message.items() if k != "hash"}
+                | {
+                    "content_id": reference,
+                    "complete": len(message["preview"]) == message["char_count"],
+                }
+                for message in messages[:limit]
+            )
+            streams.append((previews, result["messages"], len(messages)))
+        if messages_first:
+            streams.reverse()
+        remaining = 2 * 1024 * 1024 - 8192 - size(result)
+        remaining -= sum(cursor_size for _, _, count in streams if count)
+        while streams:
+            pending = []
+            for rows, selected, count in streams:
+                item = next(rows, None)
+                if item is None:
+                    continue
+                required = size(item) + (len(", ") if selected else 0)
+                if len(selected) + 1 == count:
+                    required -= cursor_size
+                if required > remaining:
+                    if not result["executions"] and not result.get("messages"):
+                        raise QueryError("conversation_page_budget_exceeded", 503, retry_after=2)
+                    continue
+                selected.append(item)
+                remaining -= required
+                pending.append((rows, selected, count))
+            streams = pending
+        if remaining < 0:
+            raise QueryError("conversation_page_budget_exceeded", 503, retry_after=2)
+
     def content(
-        self, actor, conversation_id, content_id, *, offset=0, limit=1024 * 1024
+        self, actor, conversation_id, content_id, *, offset=0, limit=1024 * 1024,
+        progressive=False, resume_cursor=None,
     ):
         if (
             type(offset) is not int
@@ -532,6 +648,8 @@ class TrajectoryService:
             raise QueryError("invalid_content_source")
         row = self.resolve(actor, conversation_id, state["tenant"], state["owner"])
         meta = self.archive.manifest(row)
+        page = fingerprint(["content", content_id, offset, limit])
+        resume = self._resume(actor, row, meta, resume_cursor, progressive, page, state.get("trajectory"))
         if state["field"] == "chat":
             self._validate(actor, row, content_id, "content", meta)
             value = self.catalog.message_content(
@@ -563,11 +681,17 @@ class TrajectoryService:
             }
         else:
             budget = self.budget()
-            with self.archive.opened(row, state["trajectory"], budget, state) as (
-                fd,
-                _,
-                run,
-            ):
+
+            def verify(fd, run, key):
+                return self.preparations.step(
+                    self.archive, fd, run, key, budget, state, resume, checksum_only=True,
+                )
+
+            with self.archive.inspection(
+                row, state["trajectory"], budget, state, prepare=verify if progressive else None, content=True
+            ) as (fd, _, run, preparation):
+                if preparation is not None:
+                    return self._progress(actor, row, run, state, page, preparation)
                 if (
                     not 0 <= state["start"] < state["end"] <= run["confirmed_bytes"]
                     or offset > state["bytes"]

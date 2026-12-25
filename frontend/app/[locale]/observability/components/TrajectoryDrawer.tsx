@@ -1,7 +1,7 @@
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Alert, Spin, Button, Drawer } from "antd";
+import { Alert, Spin, Button, Drawer, Progress } from "antd";
 import { Clock3, Sparkles } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { MAX_TRAJECTORY_SEGMENTS } from "@/const/trajectory";
@@ -173,7 +173,22 @@ export function TrajectoryDrawer({
               </span>
             </div>
           </header>
-          {!imported && query.isPending && (
+          {!imported && query.progress !== null && (
+            <div
+              role="status"
+              className="flex shrink-0 items-center gap-3 px-6 py-2 text-sm"
+            >
+              <span>{t("trajectory.preparingSnapshot")}</span>
+              <Progress
+                aria-label={t("trajectory.preparingSnapshot")}
+                className="min-w-0 max-w-xs flex-1"
+                size="small"
+                status="active"
+                percent={query.progress}
+              />
+            </div>
+          )}
+          {!imported && query.isPending && query.progress === null && (
             <div className="p-6 text-center">
               <Spin />
             </div>

@@ -319,6 +319,38 @@ refresh reads these latest published results. Counts and duration keep their
 Agent execution start-day semantics, so their daily window can differ from
 the model request window.
 
+## Reading large trajectories
+
+The Web client sends `progressive=true` on snapshot and content requests.
+When a read needs more work, HTTP 200 carries a `data` object with
+`preparing=true`, `processed_bytes`, `total_bytes` and an opaque `resume_cursor`.
+Repeat the original request with this cursor until the normal page or content
+chunk arrives. Keep the page cursor, snapshot, node, content range and limit
+unchanged. Omitting `progressive` preserves the synchronous response contract.
+
+Ops reauthorizes each request, opens the published execution read-only and
+checks the file identity. A cold snapshot parses and hashes the same bytes in
+steps of up to 4 MiB, bounded by `TRAJECTORY_QUERY_MAX_BYTES`. The response
+contains only progress until the checksum and subtree projection are complete.
+Subsequent pages reuse the verified node index and hydrate selected previews
+and their ancestors. A cold content reader with a different file identity
+verifies the archive in steps before returning the requested UTF-8 range.
+
+The parser releases file descriptors between requests. Each process keeps
+paused work for up to 120 seconds of inactivity and prunes expired entries
+on the next preparation request. The estimated cache budget is 192 MiB per
+process. The 32 MiB index budget, 100,000 span limit and per-request deadline
+still apply. A cold replica rebuilds locally and can return `catchup_id` and
+`catchup_bytes` while the displayed high-water mark remains unchanged. Routing
+successive requests to one replica avoids this extra work. Closing the viewer
+stops further reads.
+
+The records client splits an oversized page into smaller aligned pages.
+Conversation responses fit execution and message prefixes within 2 MiB and
+advance the two cursors independently. Node responses keep the existing limit
+of 500 nodes including ancestors and 8 MiB. An indivisible item that exceeds
+its page budget returns a specific error.
+
 ## Storage and process resources
 
 Both Runtime and ops must see the same `TRAJECTORY_ROOT_DIR`, default

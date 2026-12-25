@@ -10,7 +10,7 @@ from datetime import UTC, datetime
 from agentos.protocol import RUN_ID_PATTERN
 from nexent.monitor.trajectory.bodies import body_locations
 from nexent.monitor.trajectory.io import TrajectoryCorrupt
-from nexent.monitor.trajectory.reader import TEXT_REFERENCE_BYTES, Text
+from nexent.monitor.trajectory.reader import READ_CHECKPOINT, TEXT_REFERENCE_BYTES, Text
 from nexent.monitor.agent_core import recorded_core
 from nexent.monitor.agent_failure import known_failure, known_mcp_message
 from nexent.monitor.agent_version import valid_agent_version
@@ -21,6 +21,7 @@ from .code_nodes import simplify_code_nodes
 from .pre_call import group_call_phases
 from .primitives import finite_number
 from .runtime_preparation import DETAILS
+from .span_index import SpanIndex
 
 BODY_FIELDS = {
     "input": "input.value",
@@ -211,13 +212,76 @@ def _defer_attribute_previews(items):
     for item in items:
         if item["key"] in DEFERRED_TEXT_ATTRIBUTES:
             value = item["value"].get("stringValue")
-            if isinstance(value, Text) and value:
-                item["value"]["stringValue"] = value.without_preview()
+            if isinstance(value, Text):
+                if value:
+                    item["value"]["stringValue"] = value.without_preview()
                 retained += TEXT_REFERENCE_BYTES
     return retained
 
 
-def build_nodes(
+def _index_request(request, spans, fragments, check, defer_previews, archived_bodies, compact):
+    """Drop traversal locals before the next potentially suspended OTLP request."""
+    capture_gap = False
+    for resource in request.get("resourceSpans", []):
+        for scope in resource.get("scopeSpans", []):
+            for span in scope.get("spans", []):
+                retained = 0
+                if archived_bodies:
+                    locations = body_locations(span)
+                    retained += len(locations) * TEXT_REFERENCE_BYTES
+                    for item in span.get("attributes", []):
+                        if item["key"] in locations:
+                            item["value"]["stringValue"] = locations[item["key"]]
+                if defer_previews:
+                    # These requests are owned by the archive parser. Preserve the full
+                    # digest and coordinates so duplicate checks and body reads stay exact.
+                    retained = _defer_attribute_previews(span.get("attributes", []))
+                    for event in span.get("events", []):
+                        retained += _defer_attribute_previews(event.get("attributes", []))
+                attrs = attributes(span.get("attributes", []))
+                fragment = (
+                    span.get("name") == "nexent.trajectory.fragment"
+                    or attrs.get("nexent.span.role") == "fragment"
+                )
+                if not compact or fragment:
+                    retained += len(json.dumps(span, ensure_ascii=False).encode()) * 4
+                else:
+                    # The index accounts for its encoded metadata and recipe references.
+                    retained = 0
+                check(nodes=1, retained=retained)
+                dropped = any(
+                    span.get(field, 0)
+                    for field in (
+                        "droppedAttributesCount",
+                        "droppedEventsCount",
+                        "droppedLinksCount",
+                    )
+                ) or any(
+                    item.get("droppedAttributesCount", 0)
+                    for item in [*span.get("events", []), *span.get("links", [])]
+                )
+                if dropped or attrs.get("nexent.trajectory.gap"):
+                    capture_gap = True
+                if fragment:
+                    owner = f"otel:{span['traceId']}:{attrs.get('nexent.owner_span_id', span.get('parentSpanId', ''))}"
+                    fragments.setdefault(owner, []).append((span, attrs))
+                else:
+                    key = native_id(span)
+                    if key in spans:
+                        # Immutable exports may be repeated; only identical records are valid.
+                        if not _same_export(spans[key][0], span):
+                            raise TrajectoryCorrupt("Conflicting duplicate span")
+                        continue
+                    spans[key] = (span, attrs)
+    return capture_gap
+
+
+def build_nodes(requests, **options):
+    """Synchronous callers supply complete OTLP requests."""
+    return next(build_node_steps(requests, **options))
+
+
+def build_node_steps(
     requests,
     *,
     conversation_id,
@@ -226,59 +290,19 @@ def build_nodes(
     defer_previews=False,
     archived_bodies=False,
     run_core_type=None,
+    compact=False,
 ):
-    spans, fragments, aliases = {}, {}, {}
+    """Yield read checkpoints, then the complete execution projection."""
+    spans = SpanIndex(check, attributes) if compact else {}
+    fragments, aliases = {}, {}
     capture_gap = False
     for request in requests:
-        for resource in request.get("resourceSpans", []):
-            for scope in resource.get("scopeSpans", []):
-                for span in scope.get("spans", []):
-                    retained = 0
-                    if archived_bodies:
-                        locations = body_locations(span)
-                        retained += len(locations) * TEXT_REFERENCE_BYTES
-                        for item in span.get("attributes", []):
-                            if item["key"] in locations:
-                                item["value"]["stringValue"] = locations[item["key"]]
-                    if defer_previews:
-                        # These requests are owned by the archive parser. Preserve the full
-                        # digest and coordinates so duplicate checks and body reads stay exact.
-                        retained = _defer_attribute_previews(span.get("attributes", []))
-                        for event in span.get("events", []):
-                            retained += _defer_attribute_previews(event.get("attributes", []))
-                    check(
-                        nodes=1,
-                        retained=retained
-                        + len(json.dumps(span, ensure_ascii=False).encode()) * 4,
-                    )
-                    attrs = attributes(span.get("attributes", []))
-                    dropped = any(
-                        span.get(field, 0)
-                        for field in (
-                            "droppedAttributesCount",
-                            "droppedEventsCount",
-                            "droppedLinksCount",
-                        )
-                    ) or any(
-                        item.get("droppedAttributesCount", 0)
-                        for item in [*span.get("events", []), *span.get("links", [])]
-                    )
-                    if dropped or attrs.get("nexent.trajectory.gap"):
-                        complete, capture_gap = False, True
-                    if (
-                        span.get("name") == "nexent.trajectory.fragment"
-                        or attrs.get("nexent.span.role") == "fragment"
-                    ):
-                        owner = f"otel:{span['traceId']}:{attrs.get('nexent.owner_span_id', span.get('parentSpanId', ''))}"
-                        fragments.setdefault(owner, []).append((span, attrs))
-                    else:
-                        key = native_id(span)
-                        if key in spans:
-                            # Immutable exports may be repeated; only identical records are valid.
-                            if not _same_export(spans[key][0], span):
-                                raise TrajectoryCorrupt("Conflicting duplicate span")
-                            continue
-                        spans[key] = (span, attrs)
+        if request is READ_CHECKPOINT:
+            yield READ_CHECKPOINT
+            continue
+        if _index_request(request, spans, fragments, check, defer_previews, archived_bodies, compact):
+            complete, capture_gap = False, True
+        del request
     for key, values in fragments.items():
         if key not in spans:
             fragment, attrs = values[0]
@@ -490,10 +514,17 @@ def build_nodes(
         if core := recorded_core(attrs.get("nexent.core_type")):
             node["attributes"]["nexent.core_type"] = core
         node["attributes"].update(version_availability)
+        if compact:
+            # The final graph coexists with the index until all cross-span links are resolved.
+            check(
+                retained=len(json.dumps(node, ensure_ascii=False).encode()) * 4
+                + sum(isinstance(value, Text) for value in bodies.values()) * TEXT_REFERENCE_BYTES
+            )
         nodes[identity] = node
         if kind == "context" and node["name"] in DETAILS:
             # Parent IDs are resolved below, before technical nodes leave the public tree.
-            runtime_details.append((node, span))
+            timing = {field: span.get(field) for field in ("startTimeUnixNano", "endTimeUnixNano")}
+            runtime_details.append((node, timing))
     attach_argument_rejections(spans, nodes, aliases)
     # Fold sandbox implementation phases only when an initialization ancestor exists.
     for node in nodes.values():
@@ -612,7 +643,7 @@ def build_nodes(
         for field in ("_models", "_tools", "_executors", "_totals", "_known"):
             node.pop(field, None)
     nodes = simplify_code_nodes(nodes, check=check)
-    return (
+    yield (
         list(nodes.values()),
         root_id,
         {

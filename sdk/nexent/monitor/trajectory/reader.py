@@ -14,12 +14,22 @@ from nexent.monitor.trajectory.io import TrajectoryCorrupt
 
 SPECIAL = re.compile(rb'["\\\x00-\x1f]')
 PREVIEW_BYTES = 16 * 1024
+READ_CHECKPOINT = object()
 # Conservative space for a deferred Text object and its source coordinates.
 TEXT_REFERENCE_BYTES = 512
 
 
 class TrajectoryReadBudgetExceeded(RuntimeError):
     """A valid input can exceed the reader's bounded memory or value budget."""
+
+
+def _finish(steps):
+    """Run a resumable parse synchronously and return its final value."""
+    try:
+        while True:
+            next(steps)
+    except StopIteration as done:
+        return done.value
 
 
 class Text(str):
@@ -52,12 +62,13 @@ class JSONReader:
         self.buffer, self.index = b"", 0
         self.values, self.retained = 0, 0
 
+    def _read(self, size, offset):
+        return os.pread(self.fd, size, offset)
+
     def peek(self):
         if self.index == len(self.buffer) and self.pos < self.length:
             self.check()
-            self.buffer = os.pread(
-                self.fd, min(self.buffer_size, self.length - self.pos), self.pos
-            )
+            self.buffer = self._read(min(self.buffer_size, self.length - self.pos), self.pos)
             self.index = 0
             if not self.buffer:
                 raise TrajectoryCorrupt("Confirmed JSON prefix is missing")
@@ -73,16 +84,37 @@ class JSONReader:
         self.pos += 1
         return value
 
+    def _peek_steps(self):
+        # Pause before the next read so callers may release and rebind the
+        # descriptor and budget callback while the parser stack is suspended.
+        if self.buffer and self.index == len(self.buffer) and self.pos < self.length:
+            yield READ_CHECKPOINT
+        return self.peek()
+
+    def _take_steps(self):
+        if self.index == len(self.buffer):
+            yield from self._peek_steps()
+        return self.take()
+
     def whitespace(self):
-        while self.peek() and self.peek() in b" \t\r\n":
+        _finish(self._whitespace_steps())
+
+    def _whitespace_steps(self):
+        while (byte := (yield from self._peek_steps())) and byte in b" \t\r\n":
             self.take()
+        return byte
 
     def string_parts(self):
-        if self.take() != b'"':
+        for part in self._string_part_steps():
+            if part is not READ_CHECKPOINT:
+                yield part
+
+    def _string_part_steps(self):
+        if (yield from self._take_steps()) != b'"':
             raise TrajectoryCorrupt("Expected a JSON string")
         decoder = codecs.getincrementaldecoder("utf8")("strict")
         while True:
-            if not self.peek():
+            if not (yield from self._peek_steps()):
                 raise TrajectoryCorrupt("Unterminated JSON string")
             match = SPECIAL.search(self.buffer, self.index)
             end = match.start() if match else len(self.buffer)
@@ -104,13 +136,13 @@ class JSONReader:
                 raise TrajectoryCorrupt("Unescaped JSON control character")
             decoder.decode(b"", final=True)
             decoder.reset()
-            escape = self.take()
+            escape = yield from self._take_steps()
             if escape == b"u":
-                code = self._unicode()
+                code = yield from self._unicode_steps()
                 if 0xD800 <= code <= 0xDBFF:
-                    if self.take() != b"\\" or self.take() != b"u":
+                    if (yield from self._take_steps()) != b"\\" or (yield from self._take_steps()) != b"u":
                         raise TrajectoryCorrupt("Unpaired JSON surrogate")
-                    low = self._unicode()
+                    low = yield from self._unicode_steps()
                     if not 0xDC00 <= low <= 0xDFFF:
                         raise TrajectoryCorrupt("Invalid JSON surrogate pair")
                     code = 0x10000 + ((code - 0xD800) << 10) + low - 0xDC00
@@ -132,18 +164,31 @@ class JSONReader:
                     raise TrajectoryCorrupt("Invalid JSON escape")
                 yield decoded
 
-    def _unicode(self):
-        raw = b"".join(self.take() for _ in range(4))
+    def _unicode_steps(self):
+        if self.index + 4 <= len(self.buffer):
+            raw = self.buffer[self.index : self.index + 4]
+            self.index += 4
+            self.pos += 4
+        else:
+            raw = bytearray()
+            for _ in range(4):
+                raw.extend((yield from self._take_steps()))
         if not re.fullmatch(rb"[0-9a-fA-F]{4}", raw):
             raise TrajectoryCorrupt("Invalid JSON unicode escape")
         return int(raw, 16)
 
     def string(self):
+        return _finish(self._string_steps())
+
+    def _string_steps(self):
         start = self.pos
         preview, size, chars, kept = [], 0, 0, 0
         preview_full = False
         digest = hashlib.sha256()
-        for part in self.string_parts():
+        for part in self._string_part_steps():
+            if part is READ_CHECKPOINT:
+                yield READ_CHECKPOINT
+                continue
             encoded = part.encode("utf8")
             digest.update(encoded)
             size += len(encoded)
@@ -166,43 +211,44 @@ class JSONReader:
         )
 
     def value(self, depth=0):
-        self.whitespace()
+        return _finish(self._value_steps(depth))
+
+    def _value_steps(self, depth):
+        first = yield from self._whitespace_steps()
         self.values += 1
         if self.values > 500_000:
             raise TrajectoryReadBudgetExceeded("JSON value budget exceeded")
         if depth > 64:
             raise TrajectoryCorrupt("JSON structure budget exceeded")
-        first = self.peek()
         if first == b'"':
-            return self.string()
+            return (yield from self._string_steps())
         if first in (b"{", b"["):
             self.take()
             obj = {} if first == b"{" else []
             closing = b"}" if first == b"{" else b"]"
-            self.whitespace()
-            if self.peek() == closing:
+            if (yield from self._whitespace_steps()) == closing:
                 self.take()
                 return obj
             while True:
                 if first == b"{":
-                    self.whitespace()
-                    key = self.string()
+                    yield from self._whitespace_steps()
+                    key = yield from self._string_steps()
                     if key.byte_count > 1024 or key in obj:
                         raise TrajectoryCorrupt("Invalid or duplicate JSON key")
-                    self.whitespace()
+                    yield from self._whitespace_steps()
                     if self.take() != b":":
                         raise TrajectoryCorrupt("Expected JSON colon")
-                    obj[str(key)] = self.value(depth + 1)
+                    obj[str(key)] = yield from self._value_steps(depth + 1)
                 else:
-                    obj.append(self.value(depth + 1))
-                self.whitespace()
+                    obj.append((yield from self._value_steps(depth + 1)))
+                yield from self._whitespace_steps()
                 separator = self.take()
                 if separator == closing:
                     return obj
                 if separator != b",":
                     raise TrajectoryCorrupt("Invalid JSON separator")
         token = bytearray()
-        while self.peek() and self.peek() not in b",]} \t\r\n":
+        while (byte := (yield from self._peek_steps())) and byte not in b",]} \t\r\n":
             token.extend(self.take())
             if len(token) > 128:
                 raise TrajectoryCorrupt("Invalid JSON scalar")
@@ -219,12 +265,15 @@ class JSONReader:
             raise TrajectoryCorrupt("Invalid JSON scalar") from exc
 
     def requests(self):
-        while True:
-            self.whitespace()
-            if not self.peek():
-                return
+        for step in self.request_steps():
+            if step is not READ_CHECKPOINT:
+                yield step
+
+    def request_steps(self):
+        """Yield complete requests and READ_CHECKPOINT before each subsequent buffer."""
+        while (yield from self._whitespace_steps()):
             self.retained = self.values = 0
-            yield self.value()
+            yield (yield from self._value_steps(0))
 
 
 def read_text(fd, start, end, *, offset=0, limit=1024 * 1024, check=None):
