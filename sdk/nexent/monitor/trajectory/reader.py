@@ -11,6 +11,7 @@ import os
 import re
 
 from nexent.monitor.trajectory.io import TrajectoryCorrupt
+from nexent.monitor.trajectory.text_index import STRIDE, TextIndex, file_stamp, text_index
 
 SPECIAL = re.compile(rb'["\\\x00-\x1f]')
 PREVIEW_BYTES = 16 * 1024
@@ -61,6 +62,7 @@ class JSONReader:
         self.buffer_size, self.check = buffer_size, check or (lambda: None)
         self.buffer, self.index = b"", 0
         self.values, self.retained = 0, 0
+        self._stamp = None
 
     def _read(self, size, offset):
         return os.pread(self.fd, size, offset)
@@ -68,6 +70,9 @@ class JSONReader:
     def peek(self):
         if self.index == len(self.buffer) and self.pos < self.length:
             self.check()
+            if not self.buffer and self.length - self.pos >= STRIDE:
+                # A resumable reader binds its descriptor only at the first read.
+                self._stamp = file_stamp(self.fd)
             self.buffer = self._read(min(self.buffer_size, self.length - self.pos), self.pos)
             self.index = 0
             if not self.buffer:
@@ -104,15 +109,39 @@ class JSONReader:
             self.take()
         return byte
 
-    def string_parts(self):
-        for part in self._string_part_steps():
-            if part is not READ_CHECKPOINT:
-                yield part
-
-    def _string_part_steps(self):
-        if (yield from self._take_steps()) != b'"':
-            raise TrajectoryCorrupt("Expected a JSON string")
+    def string_parts(self, *, skip=0):
+        """Stream a string, optionally starting at a decoded UTF-8 byte offset."""
+        start, position, index = self.pos, 0, None
+        if skip >= STRIDE:
+            stamp = file_stamp(self.fd)
+            if stamp is not None:
+                index = text_index(stamp, start, self.length)
+                position, raw = index.locate(skip, start)
+                if position:
+                    self.pos, self.buffer, self.index = raw, b"", 0
         decoder = codecs.getincrementaldecoder("utf8")("strict")
+        for part in self._string_part_steps(decoder, continuation=bool(position)):
+            if part is READ_CHECKPOINT:
+                continue
+            if position >= skip:
+                yield part
+                continue
+            data = part.encode()
+            local = skip - position
+            position += len(data)
+            if index is not None and position >= index.next_point:
+                index.record(position, self.pos - len(decoder.getstate()[0]))
+            if local < len(data):
+                try:
+                    yield data[local:].decode()
+                except UnicodeDecodeError as error:
+                    raise ValueError("Text offset splits a codepoint") from error
+        if position < skip:
+            raise ValueError("Text offset exceeds source")
+
+    def _string_part_steps(self, decoder, *, continuation=False):
+        if not continuation and (yield from self._take_steps()) != b'"':
+            raise TrajectoryCorrupt("Expected a JSON string")
         while True:
             if not (yield from self._peek_steps()):
                 raise TrajectoryCorrupt("Unterminated JSON string")
@@ -185,7 +214,9 @@ class JSONReader:
         preview, size, chars, kept = [], 0, 0, 0
         preview_full = False
         digest = hashlib.sha256()
-        for part in self._string_part_steps():
+        index, next_point = None, STRIDE
+        decoder = codecs.getincrementaldecoder("utf8")("strict")
+        for part in self._string_part_steps(decoder):
             if part is READ_CHECKPOINT:
                 yield READ_CHECKPOINT
                 continue
@@ -193,6 +224,11 @@ class JSONReader:
             digest.update(encoded)
             size += len(encoded)
             chars += len(part)
+            if size >= next_point:
+                if index is None:
+                    index = TextIndex()
+                # The decoder may own a partial multi-byte suffix at buffer end.
+                next_point = index.record(size, self.pos - len(decoder.getstate()[0]))
             if not preview_full and kept < PREVIEW_BYTES:
                 prefix = encoded[: PREVIEW_BYTES - kept].decode("utf8", errors="ignore")
                 preview.append(prefix)
@@ -201,6 +237,8 @@ class JSONReader:
         self.retained += kept
         if self.retained > 16 * 1024 * 1024:
             raise TrajectoryReadBudgetExceeded("JSON preview budget exceeded")
+        if index is not None and self._stamp is not None and self._stamp == file_stamp(self.fd):
+            text_index(self._stamp, start, self.pos).publish(index)
         return Text(
             "".join(preview),
             start=start,
@@ -286,7 +324,8 @@ def read_text(fd, start, end, *, offset=0, limit=1024 * 1024, check=None):
     ):
         raise ValueError("Invalid text range")
     reader = JSONReader(fd, end, start=start, check=check)
-    return select_text(reader.string_parts(), offset=offset, limit=limit)
+    result = select_text(reader.string_parts(skip=offset), offset=0, limit=limit)
+    return {**result, "offset": offset, "next_offset": offset + result["next_offset"]}
 
 
 def select_text(strings, *, offset, limit):

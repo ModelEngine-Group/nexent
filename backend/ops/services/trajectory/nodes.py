@@ -18,6 +18,7 @@ from nexent.monitor.tool_arguments import valid_diagnostic_name
 
 from .argument_rejections import attach_argument_rejections
 from .code_nodes import simplify_code_nodes
+from .node_index import NodeIndex
 from .pre_call import group_call_phases
 from .primitives import finite_number
 from .runtime_preparation import DETAILS
@@ -278,7 +279,7 @@ def _index_request(request, spans, fragments, check, defer_previews, archived_bo
 
 def build_nodes(requests, **options):
     """Synchronous callers supply complete OTLP requests."""
-    return next(build_node_steps(requests, **options))
+    return next(item for item in build_node_steps(requests, **options) if item is not READ_CHECKPOINT)
 
 
 def build_node_steps(
@@ -318,8 +319,12 @@ def build_node_steps(
                 attrs,
             )
             complete = False
+    indexed = compact and spans.storage is not None
     captured_names = {}
-    for span, attrs in spans.values():
+    name_sources = spans.values() if not compact or spans.needs_agent_names else ()
+    for ordinal, (span, attrs) in enumerate(name_sources):
+        if indexed and ordinal % 256 == 0:
+            yield READ_CHECKPOINT
         if str(attrs.get("openinference.span.kind", "")).upper() != "AGENT" and not attrs.get("nexent.trajectory.root"):
             continue
         agent_id, display_name = attrs.get("agent.id"), _agent_display_name(attrs)
@@ -327,13 +332,27 @@ def build_node_steps(
         if not display_name and isinstance(legacy_name, str):
             display_name = legacy_name.strip()
         if agent_id is not None and display_name:
-            captured_names.setdefault(str(agent_id), set()).add(display_name)
+            names = captured_names.setdefault(str(agent_id), set())
+            # A second distinct name already makes the legacy fallback ambiguous.
+            if len(names) < 2 and display_name not in names:
+                if indexed:
+                    check(retained=512 + 4 * (len(str(agent_id)) + len(display_name)))
+                names.add(display_name)
     nodes, runtime_details = {}, []
-    for key, (span, attrs) in spans.items():
+    if indexed:
+        nodes = NodeIndex(spans.storage, check)
+        aliases = nodes.aliases
+    source = spans.project() if indexed else spans.items()
+    for ordinal, (key, (span, attrs)) in enumerate(source):
+        if indexed and ordinal % 256 == 0:
+            yield READ_CHECKPOINT
         identity = str(attrs.get("nexent.record_id") or key)
         if identity in nodes:
             raise TrajectoryCorrupt("Business node identity is duplicated")
-        aliases[key] = identity
+        if indexed:
+            aliases.record(key, identity, span, attrs)
+        else:
+            aliases[key] = identity
         started, finished, duration = times(span)
         if finished is None or "nexent.availability.duration_ms" in attrs:
             duration = None
@@ -514,7 +533,9 @@ def build_node_steps(
         if core := recorded_core(attrs.get("nexent.core_type")):
             node["attributes"]["nexent.core_type"] = core
         node["attributes"].update(version_availability)
-        if compact:
+        if indexed:
+            nodes.observe(node)
+        elif compact:
             # The final graph coexists with the index until all cross-span links are resolved.
             check(
                 retained=len(json.dumps(node, ensure_ascii=False).encode()) * 4
@@ -524,10 +545,17 @@ def build_node_steps(
         if kind == "context" and node["name"] in DETAILS:
             # Parent IDs are resolved below, before technical nodes leave the public tree.
             timing = {field: span.get(field) for field in ("startTimeUnixNano", "endTimeUnixNano")}
+            if indexed:
+                check(retained=768 + 4 * len(identity))
+                node = {"id": identity, "name": node["name"]}
             runtime_details.append((node, timing))
-    attach_argument_rejections(spans, nodes, aliases)
+    if not indexed or nodes.has_rejections:
+        yield from attach_argument_rejections(spans, nodes, aliases, check=check if indexed else None)
     # Fold sandbox implementation phases only when an initialization ancestor exists.
-    for node in nodes.values():
+    candidates = nodes.values() if not indexed or nodes.has_sandbox else ()
+    for ordinal, node in enumerate(candidates):
+        if indexed and ordinal % 256 == 0:
+            yield READ_CHECKPOINT
         if node["kind"] != "phase" or node["name"] not in {"agent.sandbox.warmup", "agent.sandbox.workspace"}:
             continue
         parent = node["parent_id"] or aliases.get(node["_native_parent"], node["_native_parent"])
@@ -537,15 +565,20 @@ def build_node_steps(
             ancestor = nodes[parent]
             if ancestor["kind"] == "phase" and ancestor["name"] == "agent.sandbox.initialize":
                 node["kind"] = "context"
+                if indexed:
+                    nodes.has_context = True
+                    nodes[node["id"]] = node
                 break
             parent = ancestor["parent_id"] or aliases.get(ancestor["_native_parent"], ancestor["_native_parent"])
     # Technical spans retain source ancestry but do not become Agent/model/tool calls.
-    for node in nodes.values():
+    for ordinal, node in enumerate(nodes.values()):
+        if indexed and ordinal % 256 == 0:
+            yield READ_CHECKPOINT
         parent = node["parent_id"] or aliases.get(
             node["_native_parent"], node["_native_parent"]
         )
         visited = set()
-        while parent in nodes and nodes[parent]["kind"] == "context":
+        while (not indexed or nodes.has_context) and parent in nodes and nodes[parent]["kind"] == "context":
             if parent in visited:
                 raise TrajectoryCorrupt("Technical parent hierarchy contains a cycle")
             visited.add(parent)
@@ -553,42 +586,54 @@ def build_node_steps(
             parent = ancestor["parent_id"] or aliases.get(
                 ancestor["_native_parent"], ancestor["_native_parent"]
             )
-        node["parent_id"] = parent
-        node["_native_parent"] = None
-    nodes = {key: value for key, value in nodes.items() if value["kind"] != "context"}
-    children = {key: [] for key in nodes}
-    roots, missing = [], False
-    for node in nodes.values():
-        native_parent = node.pop("_native_parent")
-        node["parent_id"] = node["parent_id"] or aliases.get(
-            native_parent, native_parent
-        )
-        parent = node["parent_id"]
-        if parent in nodes:
-            children[parent].append(node["id"])
-        elif parent:
-            node["attributes"]["missing_parent"] = True
-            missing = True
+        if indexed:
+            if parent != node["parent_id"]:
+                nodes.reparent(node["id"], parent)
         else:
-            roots.append(node["id"])
+            node["parent_id"] = parent
+            node.pop("_native_parent")
+    if indexed:
+        for node, _ in runtime_details:
+            node["parent_id"] = nodes[node["id"]]["parent_id"]
+        roots, missing = yield from nodes.resolve_parents()
+    else:
+        nodes = {key: value for key, value in nodes.items() if value["kind"] != "context"}
+        children = {key: [] for key in nodes}
+        roots, missing = [], False
+        for node in nodes.values():
+            parent = node["parent_id"]
+            if parent in nodes:
+                children[parent].append(node["id"])
+            elif parent:
+                node["attributes"]["missing_parent"] = True
+                missing = True
+            else:
+                roots.append(node["id"])
     visiting, done = set(), set()
 
+    processed = 0
+
     def aggregate(identity, depth=0):
+        nonlocal processed
+        processed += 1
+        if indexed and processed % 256 == 0:
+            yield READ_CHECKPOINT
         if depth > 128 or identity in visiting:
             raise TrajectoryCorrupt(
                 "Node hierarchy contains a cycle or exceeds depth budget"
             )
-        if identity in done:
-            return
+        if (nodes.completed(identity) if indexed else identity in done):
+            return nodes[identity] if depth else None
         visiting.add(identity)
         node = nodes[identity]
         totals = [0, 0, 0]
         known = [True, True, True]
         models = tools = executors = 0
         subtree_complete = complete and not missing
-        for child_id in children[identity]:
-            aggregate(child_id, depth + 1)
-            child = nodes[child_id]
+        child_count = 0
+        for child_id in (nodes.children(identity) if indexed else children[identity]):
+            child = yield from aggregate(child_id, depth + 1)
+            child_count += 1
             models += child["_models"]
             tools += child["_tools"]
             executors += child["_executors"]
@@ -605,7 +650,7 @@ def build_node_steps(
             tools += 1
             executors += int(node["attributes"].get("nexent.tool.is_executor", False))
         node.update(_models=models, _tools=tools, _executors=executors, _totals=totals, _known=known)
-        node["direct_child_count"] = len(children[identity])
+        node["direct_child_count"] = child_count
         if node["kind"] == "agent":
             worker_id = node.pop("_worker_run_id", None)
             if worker_id and subtree_complete and not node["parent_id"] and not models and not tools:
@@ -627,24 +672,42 @@ def build_node_steps(
                 },
             )
         visiting.remove(identity)
-        done.add(identity)
+        if indexed:
+            nodes.save_totals(node)
+        else:
+            done.add(identity)
+        return node
 
-    for identity in nodes:
-        aggregate(identity)
+    try:
+        for identity in nodes:
+            yield from aggregate(identity)
+    finally:
+        # Break the recursive closure promptly on completion, cancellation and expiry.
+        del aggregate
     root_id = roots[0] if len(roots) == 1 else None
     if root_id:
-        nodes[root_id]["display_trace_id"] = conversation_id
+        root_node = nodes[root_id]
+        root_node["display_trace_id"] = conversation_id
+        nodes[root_id] = root_node
         if complete and not missing:
-            nodes = group_call_phases(nodes, root_id, spans, aliases, check, runtime_details)
+            nodes = yield from group_call_phases(nodes, root_id, spans, aliases, check, runtime_details, indexed=indexed)
         # Earlier SDK snapshots wrote smolagents even for Jiuwen roots.
         if nodes[root_id]["kind"] == "agent" and (core := recorded_core(run_core_type)):
-            nodes[root_id]["attributes"]["nexent.core_type"] = core
-    for node in nodes.values():
-        for field in ("_models", "_tools", "_executors", "_totals", "_known"):
-            node.pop(field, None)
-    nodes = simplify_code_nodes(nodes, check=check)
+            root_node["attributes"]["nexent.core_type"] = core
+            nodes[root_id] = root_node
+    if indexed:
+        yield READ_CHECKPOINT
+        if nodes.has_executors:
+            yield from simplify_code_nodes(nodes, check=check, indexed=True)
+        result = yield from nodes.finish(root_id)
+    else:
+        for node in nodes.values():
+            for field in ("_models", "_tools", "_executors", "_totals", "_known"):
+                node.pop(field, None)
+        yield from simplify_code_nodes(nodes, check=check)
+        result = list(nodes.values())
     yield (
-        list(nodes.values()),
+        result,
         root_id,
         {
             "complete": complete and not missing and len(roots) == 1,

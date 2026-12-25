@@ -990,13 +990,16 @@ def _write_model_batches(harness, *, model_count, batch_size):
     return run_id, root_id, model_ids, response_body, offset
 
 
-def test_trj_query_progressive_snapshot_resumes_authorized_batches(harness, monkeypatch):
-    from ops.services.trajectory import progressive
+@pytest.mark.parametrize("spill", [False, True], ids=["memory", "temporary-index"])
+def test_trj_query_progressive_snapshot_resumes_authorized_batches(harness, monkeypatch, spill):
+    from ops.services.trajectory import progressive, span_index
 
     endpoint = "/trajectory/conversations/123/snapshot"
     run_id, root_id, model_ids, body, size = _write_model_batches(
         harness, model_count=8, batch_size=2
     )
+    if spill:
+        monkeypatch.setattr(span_index, "MEMORY_SPANS", 1)
     monkeypatch.setattr(progressive, "STEP_BYTES", size // 5)
     params = {"trajectory_id": run_id, "progressive": True, "limit": 3}
     page = data(get(harness, endpoint, **params))
@@ -1025,9 +1028,11 @@ def test_trj_query_progressive_snapshot_resumes_authorized_batches(harness, monk
         processed = page["processed_bytes"]
         page = data(get(harness, endpoint, resume_cursor=page["resume_cursor"], **params))
     assert page["snapshot_id"] and page["root_node_id"] == root_id
+    snapshot_id = page["snapshot_id"]
     root = page["nodes"][0]
     assert root["model_call_count"] == len(model_ids)
     assert root["usage"]["total"] == len(model_ids) * 6
+    assert root["direct_child_count"] == len(model_ids)
     ids = [node["id"] for node in page["nodes"]]
     assert page["next_cursor"]
     for _ in range(len(model_ids)):
@@ -1039,9 +1044,32 @@ def test_trj_query_progressive_snapshot_resumes_authorized_batches(harness, monk
         ids.extend(node["id"] for node in page["nodes"])
     assert page["next_cursor"] is None
     assert ids == [root_id, *model_ids]
-    reference = page["nodes"][-1]["output"]["content_id"]
-    content = data(get(harness, "/trajectory/conversations/123/contents/" + reference))
-    assert content["complete"] and content["text"] == body
+    target = {**params, "snapshot_id": snapshot_id, "node_id": model_ids[-1]}
+    located = data(get(harness, endpoint, **target))
+    assert located["next_cursor"] is None
+    assert [node["id"] for node in located["nodes"]] == [model_ids[-1]]
+    assert located["nodes"][0]["parent_id"] == root_id
+    (ancestor,) = located["context_nodes"]
+    assert ancestor["id"] == root_id
+    assert ancestor["model_call_count"] == len(model_ids)
+    assert ancestor["usage"] == root["usage"]
+    denied = get(harness, endpoint, actor="su", **target)
+    assert denied.status_code == 422 and model_ids[-1] not in denied.text
+    missing = get(harness, endpoint, **{**target, "node_id": "absent"})
+    assert missing.status_code == 404 and root_id not in missing.text
+
+    first = page["nodes"][-1]["output"]["content_id"]
+    second = located["nodes"][0]["output"]["content_id"]
+    prefix = "/trajectory/conversations/123/contents/"
+    expected = data(get(harness, prefix + first))
+    assert expected["complete"] and expected["text"] == body
+    assert expected["next_offset"] == expected["byte_count"] == len(body.encode())
+    assert data(get(harness, prefix + second)) == expected
+    tail = {"offset": len(body.encode()) - len('中😀\\"\n'.encode()), "limit": 32}
+    last = data(get(harness, prefix + second, **tail))
+    assert last["complete"] and last["text"] == '中😀\\"\n'
+    assert last["offset"] == tail["offset"] and last["next_offset"] == len(body.encode())
+    assert data(get(harness, prefix + second, **tail)) == last
 
 
 def test_trj_query_cold_content_verification_pins_original_range(harness, monkeypatch):

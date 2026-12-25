@@ -25,6 +25,14 @@ class ByteCache:
                 self.size -= self.entries.popitem(last=False)[1][2]
         return True
 
+    def expire(self, *, all_entries=False):
+        """Drop expired owners, leaving in-flight readers with their own references."""
+        with self.lock:
+            now = time.monotonic()
+            expired = [k for k, (deadline, _, _) in self.entries.items() if all_entries or deadline <= now]
+            for key in expired:
+                self.size -= self.entries.pop(key)[2]
+
     def get(self, key):
         with self.lock:
             if key not in self.entries:

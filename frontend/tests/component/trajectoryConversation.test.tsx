@@ -146,6 +146,38 @@ it("shows progress while preparing a node page and keeps its page cursor separat
   expect(api.conversation).toHaveBeenCalledOnce();
 });
 
+it("keeps polling at 99% while the server finishes sorting a fully read snapshot", async () => {
+  const complete = api.snapshot.getMockImplementation()!;
+  let finish!: () => void;
+  for (const cursor of ["sort", "aggregate", "publish"]) {
+    api.snapshot.mockResolvedValueOnce({
+      ...preparing,
+      processed_bytes: preparing.total_bytes,
+      resume_cursor: cursor,
+    });
+  }
+  api.snapshot.mockImplementationOnce(async (...args) => {
+    await new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    return complete(...args);
+  });
+  render(<TrajectoryDrawer row={record} onClose={vi.fn()} />, { wrapper });
+  await waitFor(() => expect(api.snapshot).toHaveBeenCalledTimes(4), {
+    timeout: 4000,
+  });
+  expect(screen.getByRole("progressbar")).toHaveAttribute(
+    "aria-valuenow",
+    "99"
+  );
+  expect(api.snapshot.mock.calls.at(-1)![1]).toEqual({
+    resume_cursor: "publish",
+  });
+  await act(async () => finish());
+  expect(await screen.findByRole("treeitem", { name: /run-1/ })).toBeVisible();
+  expect(screen.queryByRole("progressbar")).toBeNull();
+});
+
 it("keeps earlier rounds after a hard read limit and retries only on demand", async () => {
   render(<TrajectoryDrawer row={record} onClose={vi.fn()} />, { wrapper });
   await screen.findByRole("treeitem", { name: /run-1/ });

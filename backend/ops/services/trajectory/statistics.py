@@ -36,15 +36,21 @@ class StatisticsRefresher:
         self.repository = repository
         # Successful inputs are process-local. A restart rechecks PG without rereading projected files.
         self._published = {}
+        self._backfilled_inputs = {}
         self.unchanged = 0
 
     def start_round(self, tenants):
         self.unchanged = 0
+        self._backfilled_inputs.clear()
         active = set(tenants)
         self._published = {
             key: value for key, value in self._published.items()
             if key[0] == "global" or key[1] in active
         }
+
+    def global_inputs(self, tenants, versions):
+        """Include this round's committed samples even if the tenant snapshot was not published."""
+        return tuple((t, self._backfilled_inputs.get(t, versions.get(t))) for t in tenants)
 
     def _archive_samples(self, row, check):
         """Verify a single published run without taking its writer lock."""
@@ -79,7 +85,7 @@ class StatisticsRefresher:
             )
         return model_ttft_samples(nodes)
 
-    def _backfill(self, tenant, check):
+    def _backfill(self, tenant, check, inputs):
         """Only pending tenant rows need files. The global scope consumes the same persisted samples."""
         from ops.db.trajectory import statistics as database
 
@@ -87,6 +93,17 @@ class StatisticsRefresher:
         attempted = skipped = written = 0
         batch = config.TRAJECTORY_TTFT_BACKFILL_BATCH
         sample_count = 0
+
+        def flush():
+            nonlocal written, inputs
+            count = database.save_samples(tenant, pending)
+            written += count
+            if count and inputs is not None:
+                # Each committed batch dirties the tenant once. Expose it to the global
+                # scope immediately, even if a later batch fails. Preserve the member set.
+                inputs = (inputs[0] + 1, inputs[1])
+                self._backfilled_inputs[tenant] = inputs
+
         for row in database.archive_rows([tenant], datetime.now(UTC), batch=batch):
             check()
             attempted += 1
@@ -113,7 +130,7 @@ class StatisticsRefresher:
                 # Do not retain a page of unusually large model arrays in memory.
                 if len(pending) >= batch or sample_count >= 100_000:
                     check()
-                    written += database.save_samples(tenant, pending)
+                    flush()
                     pending = []
                     sample_count = 0
                 continue
@@ -125,7 +142,7 @@ class StatisticsRefresher:
                 )
         check()
         if pending:
-            written += database.save_samples(tenant, pending)
+            flush()
         if skipped:
             logger.warning("trajectory.statistics_archive_gaps scope_type=tenant scope_id=%s skipped=%d", tenant, skipped)
         return attempted, written, skipped
@@ -153,11 +170,16 @@ class StatisticsRefresher:
             ):
                 return True
             attempted = written = skipped = 0
+            revision = record["source_revision"]
             if kind == "tenant":
-                attempted, written, skipped = self._backfill(identity, check)
+                attempted, written, skipped = self._backfill(identity, check, inputs)
                 if written:
-                    # Include committed backfill revisions without acknowledging later business writes.
                     record = database.read_scope(kind, identity)
+                    revision = record["source_revision"]
+                    if inputs is not None:
+                        # Leave concurrent writes visible to the next scheduler pass.
+                        inputs = self._backfilled_inputs[identity]
+                        revision = min(revision, inputs[0])
             check()
             # Backfill updates the audit timestamp, so take the cutoff after its last commit.
             asof = datetime.now(UTC)
@@ -165,9 +187,9 @@ class StatisticsRefresher:
             check()
             values.update(database.ttft_statistics(tenants, asof))
             check()
-            retry = written != attempted
+            retry = written != attempted or revision < record["source_revision"]
             published = database.publish(
-                kind, identity, tenants, asof, record["source_revision"], values, retry=retry
+                kind, identity, tenants, asof, revision, values, retry=retry
             )
             if published and inputs is not None:
                 self._published[key] = (inputs, time.monotonic() + (60 if retry else 86400))
@@ -286,6 +308,8 @@ class StatisticsWorker:
             raise InterruptedError("Trajectory statistics worker is stopping")
 
     def run(self, cancel_event):
+        from .dependencies import expire_preparations
+
         while not self._stopping and not cancel_event.is_set():
             try:
                 self.tick()
@@ -294,6 +318,11 @@ class StatisticsWorker:
                     "trajectory.statistics_check_deferred exception_type=%s",
                     type(error).__name__,
                 )
+            # Reuse the existing minute cadence even when there are no active readers.
+            try:
+                expire_preparations()
+            except Exception as error:  # noqa: BLE001 - Temporary read state must not stop statistics.
+                logger.warning("trajectory.index_expiry_deferred exception_type=%s", type(error).__name__)
             cancel_event.wait(60)
 
     def tick(self):
@@ -305,13 +334,15 @@ class StatisticsWorker:
         tenants = TrajectoryCatalog().tenants(Actor("trajectory", "", "SU"))
         self.refresher.start_round(tenants)
         versions = scope_inputs(tenants)
-        global_inputs = tuple((t, versions.get(t)) for t in tenants)
         for kind, identity, scope in [("tenant", t, [t]) for t in tenants] + [
             ("global", "global", tenants)
         ]:
             self.check()
             try:
-                inputs = global_inputs if kind == "global" else versions.get(identity, (0, None))
+                inputs = (
+                    self.refresher.global_inputs(tenants, versions)
+                    if kind == "global" else versions.get(identity, (0, None))
+                )
                 if not self.refresher.refresh(scope, kind, identity, self.check, inputs=inputs):
                     deferred += 1
             except Exception as error:  # noqa: BLE001 - Retry the failed scope without hiding other scopes.

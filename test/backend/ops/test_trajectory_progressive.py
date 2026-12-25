@@ -338,3 +338,114 @@ def test_new_publications_do_not_rebuild_an_unchanged_execution(archive, monkeyp
     result = _read(service, run, cursor=first["next_cursor"])
     assert result["context_nodes"] == first["nodes"]
     assert not service.preparations.pending
+
+
+@pytest.mark.parametrize("temporary", [False, True])
+def test_body_recipes_and_versions_survive_index_round_trip(tmp_path, monkeypatch, temporary):
+    from ops.services.trajectory import span_index
+
+    monkeypatch.setattr(span_index, "MEMORY_SPANS", 1 if temporary else 100)
+    request_body = json.dumps({"messages": [{"role": "user", "content": BODY}]}, ensure_ascii=False,
+                              separators=(",", ":"), sort_keys=True)
+    raw = '{"request":' + request_body + ',"response":{"value":1}}'
+    service, run = capture(tmp_path, [
+        ("root", "AGENT", {"agent.id": "7"}),
+        ("model.attempt", "LLM", {"input.value": request_body, "nexent.raw.value": raw}),
+    ])
+    service.catalog.builtin_agent_ids.return_value = {("t", "7")}
+    page = _read(service, run, node_id="model.attempt")
+    root, = page["context_nodes"]
+    assert (root["agent_version_no"], root["agent_version_name"]) == (1, "V1")
+    assert not any(key.startswith("_") for key in root)
+    node, = page["nodes"]
+    for slot, expected in (("input", request_body), ("raw", raw)):
+        ref = node[slot]["content_id"]
+        assert service.content(ACTOR, "1", ref)["text"] == expected
+
+
+def test_index_spills_before_retained_budget_and_renders_only_requested_nodes(tmp_path, mocker):
+    from ops.services.trajectory.node_index import SnapshotIndex
+
+    service, run = capture(tmp_path, [("root", "AGENT", {})] + [
+        (f"model-{n}", "LLM", {"llm.token_count.total": "2"}) for n in range(2100)
+    ])
+    service.budget = lambda: Budget(max_retained=4 * 1024 * 1024)
+    render = mocker.patch.object(service, "_dto", wraps=service._dto)
+    page = _read(service, run, limit=1)
+    root, = page["nodes"]
+    assert root["model_call_count"] == 2100 and root["usage"]["known"]["total"] == 4200
+    assert render.call_count == 1 and root["direct_child_count"] == 2100
+    snapshot = next(iter(service.summaries.entries.values()))[1][0]
+    assert isinstance(snapshot, SnapshotIndex)
+    assert snapshot.position_of("model-2099") == 2100
+    mocker.patch.object(progressive, "build_node_steps", side_effect=AssertionError("reparsed archive"))
+    last = _read(service, run, snapshot_id=page["snapshot_id"], node_id="model-2099", limit=1)
+    assert last["context_nodes"] == [root] and last["next_cursor"] is None
+    assert render.call_count == 3
+    with pytest.raises(QueryError, match="trajectory_not_found"):
+        _read(service, run, node_id="missing")
+
+
+@pytest.mark.parametrize("finished", [True, False])
+def test_expiry_releases_private_indexes_and_preserves_inflight_reads(archive, monkeypatch, finished):
+    import sqlite3
+    from ops.services.trajectory import dependencies, span_index
+
+    service, run, _ = archive
+    monkeypatch.setattr(dependencies, "_service", service)
+    monkeypatch.setattr(span_index, "MEMORY_SPANS", 0)
+    connections = []
+    connect = sqlite3.connect
+
+    def opened(*args, **kwargs):
+        connections.append(connect(*args, **kwargs))
+        return connections[-1]
+
+    monkeypatch.setattr(sqlite3, "connect", opened)
+    if finished:
+        service.summaries.ttl = 0
+        assert _read(service, run)["root_node_id"] == "root"
+        index = next(iter(service.summaries.entries.values()))[1][0]
+    else:
+        monkeypatch.setattr(progressive, "STEP_BYTES", 4096)
+        assert _read(service, run)["preparing"]
+        key, entry = next(iter(service.preparations.pending.items()))
+        service.preparations.pending[key] = (0, *entry[1:])
+        del entry
+    connection, = connections
+    dependencies.expire_preparations()
+    assert not service.summaries.entries and not service.preparations.pending
+    if finished:
+        assert index.by_id("root")["model_call_count"] == 1
+        del index
+    with pytest.raises(sqlite3.ProgrammingError, match="closed"):
+        connection.execute("SELECT 1")
+
+
+def test_disk_quota_returns_safe_budget_error_and_never_caches_partial_tree(archive, monkeypatch):
+    from ops.services.trajectory import span_index
+
+    service, run, _ = archive
+    monkeypatch.setattr(span_index, "MEMORY_SPANS", 0)
+    monkeypatch.setattr(span_index, "_MAX_PAGES", 2)
+    with pytest.raises(QueryError, match="query_budget_exceeded"):
+        _read(service, run)
+    assert not service.summaries.entries and not service.preparations.pending
+
+
+def test_projection_can_resume_after_all_source_bytes_were_read(archive, monkeypatch):
+    from ops.services.trajectory import span_index
+
+    service, run, path = archive
+    monkeypatch.setattr(span_index, "MEMORY_SPANS", 0)
+    # Only the soft stop clock advances. The request deadline remains valid.
+    timer = Mock()
+    timer.monotonic.side_effect = [0, 0, 25, 25]
+    monkeypatch.setattr(progressive, "time", timer)
+    monkeypatch.setattr(progressive, "STEP_BYTES", path.stat().st_size)
+    page = _read(service, run, limit=1)
+    assert page["preparing"] and page["processed_bytes"] == page["total_bytes"]
+    timer.monotonic.side_effect = None
+    timer.monotonic.return_value = 26
+    result = _read(service, run, limit=1, resume_cursor=page["resume_cursor"])
+    assert result["nodes"][0]["model_call_count"] == 1 and not service.preparations.pending

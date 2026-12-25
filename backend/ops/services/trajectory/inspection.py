@@ -23,10 +23,12 @@ from .access import authorize
 from .archive import Archive
 from .cache import ByteCache
 from .coverage import conversation_coverage
+from .node_index import SnapshotIndex
 from .nodes import build_nodes
 from .pre_call import PRE_CALL
 from .primitives import Budget, QueryError, fingerprint
 from .progressive import Preparations
+from .span_index import index_errors
 from .versions import apply_builtin_versions
 
 
@@ -189,6 +191,11 @@ class TrajectoryService:
         return self._cache_nodes(cache_key, row, run, nodes, root, coverage)
 
     def _cache_nodes(self, cache_key, row, run, nodes, root, coverage):
+        if isinstance(nodes, SnapshotIndex):
+            # Reserve at least a quarter of the cache for each open temporary database.
+            result = nodes, root, coverage
+            self.summaries.put(cache_key, result, 8 * 1024 * 1024)
+            return result
         for node in nodes:
             if node["id"] == root and node.get("_agent_id") is None:
                 node["_agent_id"] = run.get("root_agent_id")
@@ -337,7 +344,8 @@ class TrajectoryService:
             if cached is not None:
                 return cached
             try:
-                result = self.preparations.step(self.archive, fd, run, key, budget, state, resume)
+                with index_errors():
+                    result = self.preparations.step(self.archive, fd, run, key, budget, state, resume)
             except TrajectoryReadBudgetExceeded as error:
                 raise QueryError("query_budget_exceeded", 503, retry_after=2) from error
             except (AttributeError, KeyError, TypeError, ValueError, RecursionError) as error:
@@ -352,7 +360,8 @@ class TrajectoryService:
             if isinstance(result, dict):
                 return self._progress(actor, row, run, state, page, result)
             nodes, root, coverage = result or self._load_opened(actor, row, fd, meta, run, budget)
-            ordered = sorted(nodes, key=lambda n: (
+            indexed = isinstance(nodes, SnapshotIndex)
+            ordered = nodes if indexed else sorted(nodes, key=lambda n: (
                 (n["started_at"] or "").removesuffix("Z"),
                 n["id"] != root,
                 n["name"] != PRE_CALL,
@@ -360,18 +369,29 @@ class TrajectoryService:
             ))
             index = state.get("position", 0)
             if node_id:
-                index = next(
+                index = nodes.position_of(node_id) if indexed else next(
                     (i for i, node in enumerate(ordered) if node["id"] == node_id), None
                 )
                 if index is None:
                     raise QueryError("trajectory_not_found", 404)
             with self.archive.body_directory(row, run) as directory:
-                selected, context, position = self._snapshot_page(
-                    ordered,
-                    index,
-                    limit,
-                    lambda node: self._dto(actor, row, meta, run, node, fd, budget, directory),
-                )
+                agents = []
+
+                def render(node):
+                    dto = self._dto(actor, row, meta, run, node, fd, budget, directory)
+                    if indexed and node["kind"] == "agent":
+                        agent = node.get("_agent_id")
+                        if agent is None and node["id"] == root:
+                            agent = run.get("root_agent_id")
+                        dto["_agent_id"] = agent
+                        agents.append(dto)
+                    return dto
+
+                selected, context, position = self._snapshot_page(ordered, index, limit, render)
+                if agents:
+                    apply_builtin_versions(self.catalog, [row["tenant_id"]], agents, nodes=True)
+                    for dto in agents:
+                        dto.pop("_agent_id")
         selected_ids = {n["id"] for n in selected}
         current = self.archive.manifest(self.recheck(actor, row))
         self.archive.run(current, trajectory_id, state)
@@ -400,15 +420,18 @@ class TrajectoryService:
 
     @staticmethod
     def _snapshot_page(ordered, index, limit, render):
-        by_id = {node["id"]: node for node in ordered}
+        lookup = ordered.by_id if isinstance(ordered, SnapshotIndex) else {n["id"]: n for n in ordered}.get
         selected, context, size, position = [], {}, 0, index
         selected_ids = set()
         while position < len(ordered) and len(selected) < limit:
             node = ordered[position]
             ancestors, parent = {}, node["parent_id"]
-            while parent in by_id and parent not in ancestors:
-                ancestors[parent] = by_id[parent]
-                parent = by_id[parent]["parent_id"]
+            while parent and parent not in ancestors and parent not in context and parent not in selected_ids:
+                ancestor = lookup(parent)
+                if ancestor is None:
+                    break
+                ancestors[parent] = ancestor
+                parent = ancestor["parent_id"]
             total_ids = selected_ids | context.keys() | ancestors.keys() | {node["id"]}
             if len(total_ids) > 500:
                 break

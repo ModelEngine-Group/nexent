@@ -30,8 +30,10 @@ notes: Self-contained HTTP contract with actual FastAPI routing, ThreadManager a
   multi-batch archive with the production writer and reads a cold snapshot with default budgets.
   The pagination regression controls the SQL page and total while checking only page tenants and Agents
   are enriched, skipped past-end pages retain the exact total, and an unauthorized query never reaches SQL.
-  The progressive snapshot uses the same private writer with a smaller byte step and checks the real continuation
-  and node cursors end to end. A second isolated service shares only the fixture store, catalog and references.
+  The progressive snapshot uses the same private writer with a smaller byte step. Both the default and
+  lowered in-memory span thresholds exercise HTTP continuation, sequential pagination, direct lookup of
+  the last node, authorization, ancestor metrics and repeated Unicode content ranges. The fixture owns
+  its snapshot cache and temporary storage. A second isolated service shares only the fixture store, catalog and references.
   Replacing an owned temporary OTLP file with identical bytes on a new inode forces a cold checksum read.
   The test verifies the range and cursor binding before any content is returned.
   The message fixture exceeds the response budget with synthetic UTF-8 previews

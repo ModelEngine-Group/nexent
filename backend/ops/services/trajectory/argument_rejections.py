@@ -2,7 +2,7 @@
 
 """Relate pre-dispatch rejections to their model response and terminal agent."""
 
-from collections import defaultdict
+import json
 
 from nexent.monitor.tool_arguments import (
     ACTION_REASON_CODES,
@@ -14,7 +14,7 @@ from nexent.monitor.tool_arguments import (
     valid_diagnostic_name,
 )
 
-from nexent.monitor.trajectory.reader import Text
+from nexent.monitor.trajectory.reader import READ_CHECKPOINT, Text
 
 
 def _identifier(value):
@@ -35,10 +35,12 @@ def _diagnostic(request_id, reason, *, action, allow_unlinked=False):
     return None
 
 
-def attach_argument_rejections(spans, nodes, aliases):
+def attach_argument_rejections(spans, nodes, aliases, *, check=None):
     rejections = {}
     terminal_agents = []
-    for key, (span, attrs) in spans.items():
+    for index, (key, (span, attrs)) in enumerate(spans.items()):
+        if index and index % 256 == 0:
+            yield READ_CHECKPOINT
         node = nodes[aliases[key]]
         if node["status"] not in ("failed", "error"):
             continue
@@ -61,10 +63,13 @@ def attach_argument_rejections(spans, nodes, aliases):
                 if names:
                     diagnostic["missing_fields"] = names
             node["tool_argument_rejection"] = diagnostic
+            nodes[node["id"]] = node
             if "request_id" not in diagnostic:
                 continue
             identity = (span["traceId"], diagnostic["request_id"])
             # Keep duplicate records on their own phases without guessing which one applies.
+            if check and identity not in rejections:
+                check(retained=512 + 4 * len(json.dumps(diagnostic)))
             rejections[identity] = None if identity in rejections else diagnostic
         elif node["kind"] == "agent" and attrs.get("nexent.terminal.error_category") in (
             "INVALID_TOOL_ARGUMENTS", "INVALID_ACTION",
@@ -74,24 +79,36 @@ def attach_argument_rejections(spans, nodes, aliases):
                 action=attrs["nexent.terminal.error_category"] == "INVALID_ACTION",
             )
             if diagnostic:
-                terminal_agents.append((node, (span["traceId"], diagnostic["request_id"]), diagnostic))
+                if check:
+                    check(retained=512 + 4 * (len(node["id"]) + len(json.dumps(diagnostic))))
+                terminal_agents.append((node["id"], (str(span["traceId"]), diagnostic["request_id"]), diagnostic))
 
-    for node, identity, terminal in terminal_agents:
+    for index, (key, identity, terminal) in enumerate(terminal_agents):
+        if index and index % 256 == 0:
+            yield READ_CHECKPOINT
+        node = nodes[key]
         rejected = rejections.get(identity)
         if rejected and rejected["reason"] == terminal["reason"]:
             terminal = rejected
         node["tool_argument_rejection"] = terminal
+        nodes[node["id"]] = node
 
     if not rejections:
         return
-    completed = defaultdict(list)
-    for key, (span, attrs) in spans.items():
+    completed = {}
+    for index, (key, (span, attrs)) in enumerate(spans.items()):
+        if index and index % 256 == 0:
+            yield READ_CHECKPOINT
         if span.get("name") != "model.attempt":
             continue
         node = nodes[aliases[key]]
         identity = (span["traceId"], _identifier(attrs.get("nexent.logical_request_id")))
         if rejections.get(identity) and node["kind"] == "model" and node["status"] == "completed":
-            completed[identity].append(node)
-    for identity, attempts in completed.items():
-        if len(attempts) == 1:
-            attempts[0]["tool_argument_rejection"] = rejections[identity]
+            completed[identity] = None if identity in completed else node["id"]
+    for index, (identity, key) in enumerate(completed.items()):
+        if index and index % 256 == 0:
+            yield READ_CHECKPOINT
+        if key is not None:
+            node = nodes[key]
+            node["tool_argument_rejection"] = rejections[identity]
+            nodes[key] = node

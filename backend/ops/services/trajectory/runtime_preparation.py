@@ -46,7 +46,9 @@ def group_runtime(nodes, step, start, stop, setup, details):
             folded.add(node["id"])
             intervals.append((begin, end, "build"))
         else:
-            node["parent_id"] = step["id"]
+            actual = nodes[node["id"]]
+            actual["parent_id"] = step["id"]
+            nodes[actual["id"]] = actual
             intervals.append((begin, end, "separate"))
     if folded:
         for node, begin, end in setup:
@@ -55,6 +57,7 @@ def group_runtime(nodes, step, start, stop, setup, details):
         for node in nodes.values():
             if node["parent_id"] in folded:
                 node["parent_id"] = step["id"]
+                nodes[node["id"]] = node
         for identity in folded:
             del nodes[identity]
 

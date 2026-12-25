@@ -3,9 +3,11 @@
 
 import hashlib
 import json
+import os
 
 import pytest
 
+from nexent.monitor.trajectory.bodies import body_strings
 from nexent.monitor.trajectory.io import TrajectoryCorrupt
 from nexent.monitor.trajectory.reader import (
     PREVIEW_BYTES,
@@ -15,6 +17,7 @@ from nexent.monitor.trajectory.reader import (
     TrajectoryReadBudgetExceeded,
     read_text,
 )
+from nexent.monitor.trajectory.text_index import TextIndex, file_stamp, text_index
 
 
 class RecordingReader(JSONReader):
@@ -165,3 +168,133 @@ def test_legacy_scalar_and_parts_apis_do_not_expose_checkpoints(tmp_path):
         assert reader.value() == 12
         parts = JSONReader(stream.fileno(), len(raw), start=2, buffer_size=1).string_parts()
         assert "".join(parts) == "a\t😀"
+
+
+MIB = 1024 * 1024
+
+
+@pytest.fixture(autouse=True)
+def isolated_index():
+    text_index.cache_clear()
+    yield
+    text_index.cache_clear()
+
+
+@pytest.fixture
+def reads(monkeypatch):
+    calls = []
+    pread = os.pread
+
+    def record(fd, size, offset):
+        calls.append((offset, size))
+        return pread(fd, size, offset)
+
+    monkeypatch.setattr("nexent.monitor.trajectory.reader.os.pread", record)
+    return calls
+
+
+@pytest.mark.parametrize("prepare", [True, False], ids=["progressive", "cold-replica"])
+def test_tail_requests_do_not_replay_the_json_prefix(tmp_path, reads, prepare):
+    path = tmp_path / "archive"
+    prefix = b'{"body":"'
+    raw = prefix + b"\\u0041" + b"x" * (5 * MIB) + b'\\uD83D\\uDE00end"}'
+    path.write_bytes(raw)
+    start, end, offset = len(prefix) - 1, len(raw) - 1, 5 * MIB + 1
+    if prepare:
+        with path.open("rb") as stream:
+            (request,) = JSONReader(stream.fileno(), len(raw)).requests()
+            assert request["body"].byte_count == offset + 7
+    with path.open("rb") as stream:
+        fd = stream.fileno()
+        for attempt in range(2):
+            reads.clear()
+            result = read_text(fd, start, end, offset=offset, limit=7)
+            assert result == {"text": "😀end", "offset": offset, "next_offset": offset + 7}
+            if prepare or attempt:
+                assert reads[0][0] > 3 * MIB
+                assert sum(size for _, size in reads) < 2 * MIB
+        reads.clear()
+        assert "".join(body_strings(None, fd, {"start": start, "end": end}, lambda: None, skip=offset)) == "😀end"
+        assert reads[0][0] > 3 * MIB
+        with pytest.raises(ValueError, match="splits a codepoint"):
+            read_text(fd, start, end, offset=offset + 1)
+        with pytest.raises(ValueError, match="exceeds source"):
+            read_text(fd, start, end, offset=offset + 8)
+        assert read_text(fd, start, end, offset=offset + 7)["text"] == ""
+
+        def cancelled():
+            raise TimeoutError("cancelled")
+
+        with pytest.raises(TimeoutError, match="cancelled"):
+            read_text(fd, start, end, offset=offset, check=cancelled)
+
+
+@pytest.mark.parametrize(
+    "before, buffer_size",
+    [
+        (b"x" * MIB, MIB + 3),
+        (b"x" * (MIB - 4) + b"\\uD83D\\uDE03", MIB + 1),
+        (b"x" * (MIB - 1) + b"\\n", MIB + 1),
+    ],
+    ids=["partial-utf8", "surrogate-pair", "escaped-newline"],
+)
+def test_resume_at_whole_characters_across_raw_buffer_boundaries(tmp_path, reads, before, buffer_size):
+    raw = b'"' + before + '😀尾'.encode() + b'"'
+    path = tmp_path / "archive"
+    path.write_bytes(raw)
+    with path.open("rb") as stream:
+        fd = stream.fileno()
+        text = JSONReader(fd, len(raw), buffer_size=buffer_size).string()
+        assert text.byte_count == MIB + 7
+        reads.clear()
+        assert read_text(fd, 0, len(raw), offset=MIB, limit=6) == {
+            "text": "😀", "offset": MIB, "next_offset": MIB + 4,
+        }
+        assert reads[0][0] == 1 + len(before)
+        with pytest.raises(ValueError, match="splits a codepoint"):
+            read_text(fd, 0, len(raw), offset=MIB + 1)
+
+
+def test_replaced_same_size_file_does_not_reuse_an_old_decoded_offset(tmp_path, reads):
+    path = tmp_path / "archive"
+    raw = b'"' + b"x" * (MIB - 1) + b'\\u0041abcde"'
+    path.write_bytes(raw)
+    with path.open("rb") as stream:
+        JSONReader(stream.fileno(), len(raw)).string()
+    new = tmp_path / "replacement"
+    new.write_bytes(b'"' + b"x" * MIB + b'0123456789"')
+    assert new.stat().st_size == len(raw)
+    new.replace(path)
+    with path.open("rb") as stream:
+        reads.clear()
+        assert read_text(stream.fileno(), 0, len(raw), offset=MIB)["text"] == "0123456789"
+        assert reads[0][0] == 0
+
+
+def test_unavailable_file_identity_falls_back_to_streaming(tmp_path, reads, monkeypatch):
+    path = tmp_path / "archive"
+    raw = b'"' + b"x" * MIB + b'tail"'
+    path.write_bytes(raw)
+    with path.open("rb") as stream:
+        fd = stream.fileno()
+        JSONReader(fd, len(raw)).string()
+        assert file_stamp(-1) is None
+        monkeypatch.setattr("nexent.monitor.trajectory.reader.file_stamp", lambda _: None)
+        reads.clear()
+        assert read_text(fd, 0, len(raw), offset=MIB)["text"] == "tail"
+        assert reads[0][0] == 0
+
+
+def test_index_coarsens_and_preserves_furthest_progress_across_readers(monkeypatch):
+    monkeypatch.setattr("nexent.monitor.trajectory.text_index._MAX_POINTS", 4)
+    index = TextIndex()
+    for point in range(1, 7):
+        index.record(point * MIB, point * MIB + 1)
+    assert index.locate(MIB, 0) == (0, 0)
+    assert index.locate(2 * MIB + 7, 0) == (2 * MIB, 2 * MIB + 1)
+    assert index.record(MIB, 13) == 8 * MIB
+    index.publish(TextIndex())
+    assert index.locate(6 * MIB, 0) == (6 * MIB, 6 * MIB + 1)
+    for start in range(70):
+        text_index((1, 2, 100, 4, 5), start, 100)
+    assert text_index.cache_info().currsize == 64

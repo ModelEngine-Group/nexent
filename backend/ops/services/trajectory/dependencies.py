@@ -70,10 +70,22 @@ def get_service():
     return _service
 
 
+def expire_preparations():
+    """Sweep abandoned jobs and completed indexes without initializing the read service."""
+    with _lock:
+        service = _service
+    if service is not None:
+        service.preparations.expire()
+        service.summaries.expire()
+
+
 def reset_service():
     """Close this process's Redis pool; shared references retain their original TTL."""
     global _service, _cache_client
     with _lock:
+        if _service is not None:
+            _service.preparations.expire(all_entries=True)
+            _service.summaries.expire(all_entries=True)
         _service = None
         if _cache_client is not None:
             _cache_client.close()

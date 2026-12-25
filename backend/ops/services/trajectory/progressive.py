@@ -2,6 +2,7 @@
 """Cooperative, checksummed preparation of historical execution snapshots."""
 
 import hashlib
+import logging
 import threading
 import time
 from contextlib import contextmanager
@@ -13,6 +14,8 @@ from nexent.monitor.trajectory.reader import READ_CHECKPOINT, JSONReader, Text, 
 
 from .nodes import DEFERRED_TEXT_ATTRIBUTES, build_node_steps
 from .primitives import QueryError
+
+logger = logging.getLogger(__name__)
 
 STEP_BYTES = 4 * 1024 * 1024
 _WORKSPACE_BYTES = 16 * 1024 * 1024
@@ -79,11 +82,21 @@ class Preparations:
         self.active = set()
         self.lock = threading.Lock()
 
-    @contextmanager
-    def _claim(self, job):
+    def expire(self, *, all_entries=False):
         with self.lock:
             now = time.monotonic()
-            self.pending = {k: entry for k, entry in self.pending.items() if entry[0] > now}
+            expired = [k for k, entry in self.pending.items() if all_entries or entry[0] <= now]
+            abandoned = [self.pending.pop(key)[-1] for key in expired]
+        for steps in abandoned:
+            try:
+                steps.close()
+            except Exception as error:  # noqa: BLE001 - Other independent jobs still need to be released.
+                logger.warning("trajectory.index_close_failed exception_type=%s", type(error).__name__)
+
+    @contextmanager
+    def _claim(self, job):
+        self.expire()
+        with self.lock:
             if job in self.active:
                 raise QueryError("query_busy", 503, retry_after=2)
             self.active.add(job)

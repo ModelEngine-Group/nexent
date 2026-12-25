@@ -1,12 +1,14 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Projection arithmetic and archive reconciliation use controlled database collaborators."""
 
+from contextlib import nullcontext
 from unittest.mock import Mock
 from uuid import uuid4
 
 import pytest
 from nexent.monitor.trajectory.reader import PREVIEW_BYTES
 from nexent.monitor.trajectory.store import CaptureIdentity, TrajectoryFileStore
+from ops.db.trajectory.queries import ExecutionCatalog
 
 from test.backend.services.trajectory.test_nodes import request, span
 
@@ -358,20 +360,10 @@ def test_projection_schema_only_has_approved_business_fields():
 def test_pg_queries_aggregate_nulls_match_same_execution_and_search_conversation_only(
     mocker, status,
 ):
-    from contextlib import contextmanager
-
-    from ops.db.trajectory.queries import ExecutionCatalog
-
     session = Mock()
-    session.execute.return_value.mappings.return_value.all.return_value = [
-        {"trajectory_id": None, "total": 15},
-    ]
+    session.execute.return_value.mappings.return_value.all.return_value = [{"trajectory_id": None, "total": 15}]
 
-    @contextmanager
-    def scoped():
-        yield session
-
-    mocker.patch("ops.db.trajectory.queries._session", scoped)
+    mocker.patch("ops.db.trajectory.queries._session", lambda: nullcontext(session))
     result = ExecutionCatalog().list_records(
         ["t"],
         {"id_query": " 12 ", "agent_id": "7", "model": "m", "status": status},
@@ -382,7 +374,8 @@ def test_pg_queries_aggregate_nulls_match_same_execution_and_search_conversation
         sort_order="desc",
     )
     assert result == ([], 15)
-    session.execute.assert_called_once()
+    assert session.execute.call_count == 2
+    assert str(session.execute.call_args_list[0].args[0]) == "SET LOCAL jit = off"
     statement, params = session.execute.call_args.args
     sql = str(statement)
     assert "CAST(b.conversation_id AS varchar) LIKE :id_query" in sql
@@ -401,20 +394,16 @@ def test_pg_queries_aggregate_nulls_match_same_execution_and_search_conversation
 
 @pytest.mark.parametrize("view", ["conversation", "execution"])
 @pytest.mark.parametrize("sort_order", ["asc", "desc"])
-def test_pg_query_orders_nulls_and_ties_before_paging(mocker, view, sort_order):
-    from contextlib import nullcontext
-
-    from ops.db.trajectory.queries import ExecutionCatalog
-
+@pytest.mark.parametrize("tenants", [["t"], ["t", "u"]])
+def test_pg_query_orders_nulls_and_ties_before_paging(mocker, view, sort_order, tenants):
     session = Mock()
-    session.execute.return_value.mappings.return_value.all.return_value = [
-        {"trajectory_id": None, "total": 0},
-    ]
+    session.execute.return_value.mappings.return_value.all.return_value = [{"trajectory_id": None, "total": 0}]
     mocker.patch("ops.db.trajectory.queries._session", lambda: nullcontext(session))
 
     assert ExecutionCatalog().list_records(
-        ["t"], {}, view=view, limit=5, offset=10, sort_by="started_at", sort_order=sort_order,
+        tenants, {}, view=view, limit=5, offset=10, sort_by="started_at", sort_order=sort_order,
     ) == ([], 0)
+    assert str(session.execute.call_args_list[0].args[0]) == "SET LOCAL jit = off"
     statement, _ = session.execute.call_args.args
     sql = str(statement)
     paging_sort = sql.split("LIMIT :limit OFFSET :offset", 1)[0]
@@ -423,14 +412,14 @@ def test_pg_query_orders_nulls_and_ties_before_paging(mocker, view, sort_order):
     assert "c.trajectory_id" in paging_sort.rsplit("ORDER BY", 1)[-1]
     if view == "conversation":
         assert "ranking.sort_value" not in sql
+        assert "l.started_at AS sort_value" in sql
+        order = "ORDER BY b.conversation_id" if len(tenants) == 1 else "ORDER BY s.conversation_id, s.tenant_id"
+        assert order in sql.split("candidates AS MATERIALIZED", 1)[0]
     else:
         assert "c.readable, c.trajectory_id" in paging_sort
 
 
 def test_pg_page_rechecks_each_tenant_association_for_shared_execution(mocker):
-    from contextlib import nullcontext
-
-    from ops.db.trajectory.queries import ExecutionCatalog
     from ops.services.trajectory.primitives import QueryError
 
     run_id = "00000000-0000-0000-0000-000000000001"
