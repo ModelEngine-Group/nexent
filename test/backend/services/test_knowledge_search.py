@@ -333,6 +333,7 @@ async def test_history_scope_revision_is_reconfirmed_before_tool_returns(search,
     selected = [KnowledgeFileReference(**ref)]
     with pytest.raises(Conflict):
         await service.verify_data_revisions(grant.knowledge_bases, {1: "b" * 64}, s.actor,
-            context=s.context, native_documents=True, selected_files=selected)
-    assert s.client.authorize_knowledge_search.await_args.args[0].selected_files == selected
+            context=s.context, native_documents=True, selected_files=selected, include_grants_in_revision=True)
+    authorization = s.client.authorize_knowledge_search.await_args.args[0]
+    assert authorization.selected_files == selected and authorization.include_grants_in_revision
     assert native.call_args.kwargs["legacy_files"] == authorized.legacy_files
