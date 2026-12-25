@@ -63,6 +63,14 @@ def validate(root: Path, phase: str, regenerate: bool,
     if registry_out is not None:
         registry_out.update(registry)
     issues.extend(execution_issues)
+    scope_file = root / "test-e2e/infra/config/docker-daily-exclusions.yaml"
+    if scope_file.is_file():
+        from daily_docker import docker_exclusions
+        import yaml
+        try:
+            docker_exclusions(root, registry["cases"])
+        except (ValueError, yaml.YAMLError) as error:
+            issues.append(ValidationIssue(scope_file, "", str(error)))
     from validation_policy import report
     if issues:
         if not daily or not report(root, issues, registry["cases"])["ready"]:

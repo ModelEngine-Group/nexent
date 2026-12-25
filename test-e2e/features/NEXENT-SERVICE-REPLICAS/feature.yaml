@@ -31,4 +31,4 @@ feature:
     requirement_ids:
     - NEXENT-FIXED-REPLICAS-20261106
     spec_path: nexent-doc/docs/Developing/runtime-replica-scaling/proposal.md
-    notes: Web Chart 支持固定副本。双 Web 品牌与会话集成验收见 NEXENT-WEB-CONFIG-D3-001，仍为 blocked。Pod 独立轮转归部署用例 DEPLOY-WEB-STATIC-D5-001 验证。其余第二阶段能力按各 Case 状态跟踪。
+    notes: Web Chart 支持固定副本。双 Web 品牌与会话集成验收见 NEXENT-WEB-CONFIG-D3-001，仍为 blocked。Pod 独立轮转归部署用例 DEPLOY-WEB-K8S-D5-001 验证。其余第二阶段能力按各 Case 状态跟踪。
