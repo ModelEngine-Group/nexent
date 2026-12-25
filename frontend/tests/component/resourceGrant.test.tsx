@@ -411,7 +411,70 @@ it("omits the hierarchy hint when knowledge creation only has top-level groups",
   expect(screen.queryByText(zh.resourceGrant.independentGroups)).toBeNull();
 });
 
+const pageGroups = Array.from({ length: 11 }, (_, i) => ({
+  group_id: i + 1,
+  group_name: `组${i + 1}`,
+}));
+
+it.each(["all", "groups"] as const)("paginates model creation grants for %s", async (scope) => {
+  mocks.getGrantConfig.mockResolvedValue(MODEL_CONFIG);
+  mocks.fetchGroupTree.mockResolvedValue(pageGroups);
+  const change = vi.fn();
+  await show(
+    <ResourceGrantTable
+      resourceType="model"
+      tenantId="tenant-a"
+      savedGrant={{ scope, items: [] }}
+      value={null}
+      readOnly={false}
+      disabled={false}
+      onChange={change}
+    />
+  );
+  await screen.findByText("组1");
+  expect(grantedRows()).toHaveLength(10);
+  expect(screen.queryByText("组11")).toBeNull();
+  fireEvent.click(document.querySelector(".ant-pagination-next button")!);
+  expect(grantedRows()).toHaveLength(1);
+  const last = screen.getByRole("checkbox", { name: "组11" });
+  expect(change).not.toHaveBeenCalled();
+  if (scope === "all") {
+    expect(last).toBeDisabled();
+    expect(last).toBeChecked();
+    expect(last.closest("tr")).toHaveTextContent("可使用");
+  } else {
+    expect(last).toBeEnabled();
+    expect(last).not.toBeChecked();
+  }
+});
+
 describe("resource grant dialog", () => {
+  it("selects only the current page and saves explicit grants from both pages", async () => {
+    const onConfirm = vi.fn();
+    await show(
+      <ResourceGrantDialog
+        config={MODEL_CONFIG}
+        groups={pageGroups}
+        initial={{ scope: "groups", items: [] }}
+        readOnly={false}
+        onCancel={vi.fn()}
+        onConfirm={onConfirm}
+      />
+    );
+    check("组1");
+    fireEvent.click(document.querySelector(".ant-pagination-next button")!);
+    fireEvent.click(document.querySelector(".ant-table-thead input[type=checkbox]")!);
+    expect(screen.getByRole("checkbox", { name: "组11" })).toBeChecked();
+    fireEvent.click(document.querySelector(".ant-pagination-prev button")!);
+    expect(screen.getByRole("checkbox", { name: "组1" })).toBeChecked();
+    expect(selectedGroups()).toHaveLength(1);
+    fireEvent.click(screen.getByRole("button", { name: label("确定") }));
+    expect(toGrantPayload(onConfirm.mock.calls[0][0]).items).toEqual([
+      { group_id: 1, action: "use" },
+      { group_id: 11, action: "use" },
+    ]);
+  });
+
   it.each(["zh", "en"] as const)(
     "explains who retains model access with no group selected in %s",
     async (language) => {

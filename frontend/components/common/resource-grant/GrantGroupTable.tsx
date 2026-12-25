@@ -98,7 +98,6 @@ export default function GrantGroupTable({
   const canSetAction = !locked && !isModel && actions.length > 1;
   const fixedAction = draft.action ?? default_action;
   const summary = readOnly && !dialog;
-  const paginated = !dialog && !isModel && !everyone;
   const [search, setSearch] = useState("");
   const [collapsed, setCollapsed] = useState<Set<number>>(() => new Set());
   function toggleGroup(id: number) {
@@ -277,14 +276,9 @@ export default function GrantGroupTable({
       size="small"
       classNames={{
         section: "overflow-hidden rounded-lg border",
-        header: compactPreview ? { wrapper: "sticky top-0 z-10" } : undefined,
       }}
       styles={{
         section: { borderColor: token.colorBorderSecondary },
-        // Keep the section's border shadows outside the scrollable area.
-        content: compactPreview
-          ? { maxHeight: "min(340px, 42vh)", overflowY: "auto" }
-          : undefined,
         header: everyone && !compact
           ? {
               cell: {
@@ -302,19 +296,13 @@ export default function GrantGroupTable({
             }
           : undefined,
       }}
-      scroll={
-        summary || compact ? undefined : { x: 580, y: "min(340px, 42vh)" }
-      }
-      pagination={
-        !paginated
-          ? false
-          : {
-              pageSize: 10,
-              simple: { readOnly: true },
-              hideOnSinglePage: true,
-              showSizeChanger: false,
-            }
-      }
+      scroll={summary || compact ? undefined : { x: 580 }}
+      pagination={{
+        pageSize: 10,
+        simple: { readOnly: true },
+        hideOnSinglePage: true,
+        showSizeChanger: false,
+      }}
       rowSelection={
         summary
           ? undefined
