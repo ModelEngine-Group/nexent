@@ -11,7 +11,7 @@ export function ModelOutletForm(
 ) {
   return (
     <ConfigProvider theme={{ token: { controlHeight: 28, borderRadius: 4 } }}>
-      <Form {...props} />
+      <Form {...props} style={{ scrollbarGutter: "stable", ...props.style }} />
     </ConfigProvider>
   );
 }
