@@ -63,26 +63,50 @@ function ToolFallbackRoot({
   );
 }
 
+function memoryStatus(
+  status: ToolCallMessagePartStatus | undefined,
+  result: unknown
+) {
+  if (status?.type === "incomplete") {
+    return status.reason === "cancelled" ? "memoryCancelled" : "memoryFailed";
+  }
+  if (typeof result === "string") {
+    const text = result.trim();
+    if (text.startsWith("Memory search failed")) return "memoryFailed";
+    if (text.startsWith("Vector memory unavailable")) return "memoryUnavailable";
+    if (text === "No relevant memories found.") return "memoryEmpty";
+  }
+  return status?.type === "running" ? "memoryRetrieving" : "memoryRetrieved";
+}
+
 function ToolFallbackTrigger({
   toolName,
   status,
+  memory,
   className,
   ...props
 }: React.ComponentProps<"button"> & {
   toolName: string;
+  memory?: ReturnType<typeof memoryStatus>;
   status?: ToolCallMessagePartStatus;
 }) {
+  const { t } = useTranslation();
   const statusType = status?.type ?? "complete";
   const isRunning = statusType === "running";
   const isCancelled =
     status?.type === "incomplete" && status.reason === "cancelled";
 
-  const Icon = statusIconMap[statusType];
+  const Icon =
+    memory === "memoryUnavailable" || memory === "memoryFailed"
+      ? AlertCircleIcon
+      : statusIconMap[statusType];
   const label = isCancelled ? "Cancelled tool" : "Used tool";
+  const memoryLabel = memory ? t(`chatStreamHandler.${memory}`) : undefined;
 
   return (
     <CollapsibleTrigger asChild>
       <button
+        aria-label={memoryLabel}
         className={cn(
           "flex w-full cursor-pointer items-center gap-2 rounded-lg border px-4 py-2 text-sm font-medium hover:bg-muted/50",
           className
@@ -90,10 +114,14 @@ function ToolFallbackTrigger({
         {...props}
       >
         <Icon className={cn("size-4", isRunning && "animate-spin")} />
-        <span>
-          {label}: {toolName}
-        </span>
-        {isRunning && (
+        {memory ? (
+          <span role="status">{memoryLabel}</span>
+        ) : (
+          <span>
+            {label}: {toolName}
+          </span>
+        )}
+        {isRunning && !memory && (
           <span className="ml-auto text-xs text-muted-foreground">
             {label}: {toolName}
           </span>
@@ -404,7 +432,15 @@ const ToolFallbackImpl = ({
 
   return (
     <ToolFallbackRoot>
-      <ToolFallbackTrigger toolName={displayToolName} status={displayStatus} />
+      <ToolFallbackTrigger
+        toolName={displayToolName}
+        status={displayStatus}
+        memory={
+          toolName === "search_memory"
+            ? memoryStatus(displayStatus, result)
+            : undefined
+        }
+      />
       {(!isCancelled || sandboxExecution) && (
         <ToolFallbackContent>
           {sandboxExecution && <SandboxDetails receipt={sandboxExecution} />}
