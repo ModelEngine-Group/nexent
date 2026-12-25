@@ -30,6 +30,7 @@ def test_list_counts_and_pages_share_authorized_filters(filtered):
     for statement in (count, page):
         values = list(statement.params.values())
         assert "tenant" in values and "user" in values
+        assert "tenant_id" in str(statement)
         assert "delete_flag" in str(statement)
         if filtered:
             assert "rejected" in values
@@ -51,5 +52,6 @@ def test_get_scopes_bigint_identity_and_optional_lock(lock):
     sql = compiled(statement)
     assert 9007199254740993 in sql.params.values()
     assert "u" in sql.params.values() and "t" in sql.params.values()
+    assert "tenant_id" in str(sql)
     assert ("FOR UPDATE" in str(sql)) is lock
     assert statement.get_execution_options().get("populate_existing", False) is lock
