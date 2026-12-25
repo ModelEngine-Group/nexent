@@ -460,24 +460,38 @@ export default function GrantGroupTable({
     />
   );
   return (
-    <div className="flex min-w-0 flex-col gap-4">
-      {scopePicker}
-      {!everyone && (
-        <div
-          role="group"
-          aria-label={t("resourceGrant.group")}
-          className="flex flex-wrap items-center justify-between gap-3"
-        >
-          {searchInput}
-          {selectedCount}
-        </div>
-      )}
-      <ConfigProvider theme={GRANT_TABLE_THEME}>{table}</ConfigProvider>
-      {rows.length > PAGE_SIZES[0] && (
-        <div className="flex flex-wrap items-center justify-between gap-3 text-xs">
-          <span>{t("common.pagination.total", { total: rows.length })}</span>
-          <div className="ml-auto flex max-w-full flex-wrap items-center justify-end gap-2">
+    <div className="flex min-w-0 flex-col gap-2">
+      <div className="flex min-w-0 flex-col gap-4">
+        {scopePicker}
+        {!everyone && (
+          <div
+            role="group"
+            aria-label={t("resourceGrant.group")}
+            className="flex flex-wrap items-center justify-between gap-3"
+          >
+            {searchInput}
+            {selectedCount}
+          </div>
+        )}
+        <ConfigProvider theme={GRANT_TABLE_THEME}>{table}</ConfigProvider>
+      </div>
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-2 empty:hidden">
+        {(help || hint) && (
+          <div className="flex min-w-0 items-start gap-1.5 text-body-1 text-[var(--color-text-secondary)]">
+            <Info size={14} className="mt-0.5 shrink-0" aria-hidden />
+            <div>
+              {help && <span>{t(help)}</span>}
+              {hint}
+            </div>
+          </div>
+        )}
+        {rows.length > PAGE_SIZES[0] && (
+          <div className="ml-auto flex max-w-full flex-wrap items-center justify-end gap-1.5 text-xs">
+            <span className="whitespace-nowrap">
+              {t("common.pagination.total", { total: rows.length })}
+            </span>
             <Select
+              size="small"
               aria-label={t("agentConfig.list.pageSize")}
               value={pageSize}
               placement="topLeft"
@@ -492,9 +506,10 @@ export default function GrantGroupTable({
                 setPageSize(size);
                 changePage(1);
               }}
-              className="!h-8 !w-[116px]"
+              className="min-w-[88px]"
             />
             <Pagination
+              size="small"
               current={currentPage}
               pageSize={pageSize}
               total={rows.length}
@@ -502,8 +517,9 @@ export default function GrantGroupTable({
               showLessItems={compact}
               onChange={changePage}
             />
-            <div className="flex shrink-0 items-center gap-2">
+            <div className="flex shrink-0 items-center gap-1">
               <InputNumber
+                size="small"
                 aria-label={t("agentConfig.list.jumpPage")}
                 min={1}
                 max={pageCount}
@@ -515,11 +531,12 @@ export default function GrantGroupTable({
                   event.stopPropagation();
                   jumpToPage();
                 }}
-                className="!h-8 !w-12"
+                className="!w-10"
               />
               <Button
+                size="small"
                 disabled={jumpPage === null}
-                className="!px-2"
+                className="!px-1.5"
                 autoInsertSpace={false}
                 onClick={jumpToPage}
               >
@@ -527,17 +544,8 @@ export default function GrantGroupTable({
               </Button>
             </div>
           </div>
-        </div>
-      )}
-      {(help || hint) && (
-        <div className="flex items-start gap-1.5 text-body-1 text-[var(--color-text-secondary)]">
-          <Info size={14} className="mt-0.5 shrink-0" aria-hidden />
-          <div>
-            {help && <span>{t(help)}</span>}
-            {hint}
-          </div>
-        </div>
-      )}
+        )}
+      </div>
     </div>
   );
 }
