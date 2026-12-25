@@ -73,7 +73,7 @@ The Administrator is the highest privilege role within a tenant, responsible for
 - ❌ Cannot access data from other tenants
 - ❌ Cannot enter **System configuration**; **Observability center** is visible only to Operations and the Super Administrator
 
-> 💡 The Administrator's built-in permissions cover every point in the permission catalog. See [Permission catalog](#31-permission-catalog-and-permission-points) for the full list.
+> The Administrator's built-in permissions cover every point in the permission catalog. See [Permission catalog](#31-permission-catalog-and-permission-points) for the full list.
 
 #### 1.3.3 Developer
 
@@ -104,7 +104,7 @@ The Operations role focuses on platform runtime status, with permissions centere
 - ❌ Cannot create, edit, or delete any resource, user, role, or invitation
 - ❌ Cannot enter **System configuration**, which is open only to the Super Administrator
 
-> 💡 When a user holds only the Operations role, visiting `/` after login automatically redirects to **Operations dashboard**, and the Resource Management page shows **Read-only mode**.
+> When a user holds only the Operations role, visiting `/` after login automatically redirects to **Operations dashboard**, and the Resource Management page shows **Read-only mode**.
 
 #### 1.3.6 Asset Owner
 
@@ -161,9 +161,9 @@ The permission editor inside the role drawer groups permissions by menu: the per
 
 #### Binding and Unbinding Users
 
-- **Bind users**: the **Bind users** drawer (titled **Bind users · role name**, 880 wide) lets you search, filter by user group, and page through users of the tenant; the footer shows the selected count and a **Bind** button; the hint says "Selected users receive this role and keep their existing roles. You can also change this later on the Users tab." Binding results are reported in three ways: if any user fails, it warns "N users could not be bound; check and try again"; users who already hold the role are skipped — when all are skipped it warns "N users already have this role and were skipped", and when some were bound it warns "Bound N users; M users already had this role and were skipped"; when everything succeeds it reports success. After binding, the role's member list opens automatically
+- **Bind users**: the **Bind users** drawer (titled **Bind users · role name**, 880 wide) lets you search, filter by user group, and page through users of the tenant; the footer shows the selected count and a **Bind** button; the hint says "Selected users receive this role; their existing roles stay. You can also change this later from the Users tab." Binding results are reported in three ways: if any user fails, it warns "N users could not be bound; check and try again"; users who already hold the role are skipped — when all are skipped it warns "N users already have this role and were skipped", and when some were bound it warns "Bound N users; M users already had this role and were skipped"; when everything succeeds it reports success. After binding, the role's member list opens automatically
 - **Member list**: click a role name or member count to open the **Member list** drawer (titled **role name · Members**, 880 wide) with columns for username, email, user groups, current roles, and actions; it supports search, filtering by user group, and pagination with a "total N" footer; only custom roles show the unbind icon (built-in roles have no action column); the empty state hints to add members via **Bind users**
-- **Unbinding limits**: A user must keep at least one role after unbinding; special identity users cannot be unbound through role management, and the last role cannot be unbound
+- **Unbinding limits**: a user must keep at least one role after unbinding, and unbinding the last role is rejected; special identities such as the Super Administrator and Asset Owner never coexist with custom roles, so they do not appear in a custom role's member list
 
 ## II. Menu and Tab Access
 
@@ -190,9 +190,9 @@ Nexent entries are determined by roles, deployment switches, and page grants tog
 | **Asset Administrator Resource Management** | `/owner-manage` | Super Administrator only |
 | **System configuration** | `/ops/configuration` (alias `/system-config`) | Super Administrator only |
 
-> 💡 The Super Administrator's menu entries also come from the role menu configuration rather than automatically including every menu: the initial seed mainly grants Home, Resource Management, Asset Administrator Resource Management, System configuration, Operations dashboard, and Observability center, plus the Ontologies menu entry (which is shown only when **Knowledge Base Configuration** is also accessible). Development pages such as Model Configuration and Agent Configuration are not in the seed menu. Runtime API permission points are still fully allowed for the Super Administrator; adjust the role menu seed if more menus are needed.
+> The Super Administrator's menu entries also come from the role menu configuration rather than automatically including every menu: the initial seed mainly grants Home, Resource Management, Asset Administrator Resource Management, System configuration, Operations dashboard, and Observability center, plus the Ontologies menu entry (which is shown only when **Knowledge Base Configuration** is also accessible). Development pages such as Model Configuration and Agent Configuration are not in the seed menu. Runtime API permission points are still fully allowed for the Super Administrator; adjust the role menu seed if more menus are needed.
 
-> 💡 **Resource Space** contains four tabs: Agents, MCP, Skills, and Review Center, which differs from the former layout of separate repository menus. Tab visibility and the **Repository / Mine** views inside are determined by the `agent_market`, `mcp_market`, `skill_market`, `mcp`, and `skill` permission points.
+> **Resource Space** contains four tabs: Agents, MCP, Skills, and Review Center. Tab visibility and the **Repository / Mine** views inside are determined by the `agent_market`, `mcp_market`, `skill_market`, `mcp`, and `skill` permission points.
 
 ### 2.2 Resource Management Page and Tabs
 
@@ -250,7 +250,7 @@ The Resource Management page (`/resource-manage`) is titled **Tenant Resource Ma
 
 #### Roles
 
-See [1.5 Custom Roles](#15-custom-roles) for the full description of the toolbar, list, two-step create drawer, permission matrix, and menu preview. The Roles tab has been rewritten: it supports column settings, column width dragging, empty / filtered-empty / load-failed states, and loading skeletons, replacing the legacy table-style editor.
+The toolbar, list, two-step create drawer, permission matrix, and menu preview are described in [1.5 Custom Roles](#15-custom-roles). The list supports column settings and column width dragging; empty, filtered-empty, load-failed, and loading states show an empty view, a retry entry, or skeletons respectively.
 
 #### Groups
 
@@ -259,12 +259,12 @@ See [1.5 Custom Roles](#15-custom-roles) for the full description of the toolbar
 - **Bulk mode**: clicking **Bulk actions** shows the hint "Tick groups to move or delete them; hold the handle left of a name to drag it to a new level.", displays checkboxes and drag handles on nodes, turns blank space into a drop target for the top level, and provides **Move**, **Delete**, and **Clear selection** in the action bar; click **Done** to exit. Browsing mode only allows selecting nodes and the usual node actions
 - **Details panel**: group name and description (shows **No Description** when empty; description editable), statistics (total including child groups, direct members, subgroup members, child group count), and the tabs **Members N** and **Resources granted to this group**
 - **Members panel**: search box (placeholder **Search email or name**) with **Reset**, a bulk remove toggle, and **Add member**; in bulk mode it shows the selected count plus **Remove member**, **Clear selection**, and **Done**; columns include member name (draggable width), email, roles, groups, and actions (remove); members from child groups are read-only with a tooltip to remove them in their own group; the footer shows "N people" and reports partial load failures for child group members separately
-- **Dialogs and drawers**: creating a group uses a two-step drawer (**Create Group → Bind users**, with parent group selection, user search, pagination, and selected count); also edit group, move group (shows current location and moves child groups together), delete group (structured rejection reasons and impact preview when not empty; cascade deletion requires a confirmation checkbox), bulk move (can move to the top level), and bulk delete (shows selected count, total including child groups, and member bindings, requiring a confirmation checkbox)
+- **Dialogs and drawers**: creating a group uses a two-step drawer (**Create Group → Bind users**, with parent group selection, user search, pagination, and selected count); also edit group, move group (shows current location and moves child groups together), delete group (empty groups confirm directly; non-empty groups unfold the cascade impact and require a confirmation checkbox), bulk move (can move to the top level), and bulk delete (shows selected count, total including child groups, and member bindings, requiring a confirmation checkbox)
 
 #### Models
 
-- **Top**: the model capacity coverage card (shown when LLM/VLM models lack capacity configuration, linking to management); **+ Add Model** appears at the top right when the user has `model:create` and is not read-only
-- **List**: grant scope (`all` shows **Everyone in this tenant**, group grants show group names, no groups shows **No groups granted**, otherwise `—`), name (a yellow warning icon appears next to models without output capacity, with the tooltip "Output token cap is not enforced for this model" and a click to edit), type, status (Available / Unavailable / Detecting / Not detected), source, and actions
+- **Top**: the model capacity coverage card appears for users with `model:edit` when LLM/VLM models lack output capacity configuration, linking to management; **+ Add Model** appears at the top right when the user has `model:create` and is not read-only
+- **List**: grant scope (`all` shows **Everyone in this tenant**, group grants show group names, no groups shows **No groups granted**, otherwise `—`), name (a yellow warning icon appears next to models without output capacity, with the tooltip "Output token cap is not enforced for this model. Click to fill capacity values now." and a click to edit), type, status (Available / Unavailable / Detecting / Not detected), source, and actions
 - **Actions**: health check (spinner icon; success reports connectivity is normal), edit, set access (shown with `model:edit`, saving via `updateManageTenantModel`; model grants can target an explicit tenant), and delete (confirm **Delete model?**, cannot be undone); there is no search or filter toolbar
 
 #### Knowledge Base
@@ -277,7 +277,7 @@ See [1.5 Custom Roles](#15-custom-roles) for the full description of the toolbar
 
 #### Agents
 
-- **Toolbar**: search box (placeholder **Search agent name**), multi-select status drop-down (Unpublished / Available / Unavailable, placeholder **Filter by status**), multi-select group filter (placeholder **Filter by group**); **Manage official agents** appears on the right when permitted
+- **Toolbar**: search box (placeholder **Search agent name**), multi-select status drop-down (Unpublished / Available / Unavailable, placeholder **Filter by status**), multi-select group filter (placeholder **Filter by group**); the Super Administrator sees **Manage official agents** on the right
 - **List**: name (bold, `displayName`), code name (`agent.name`), bound models (primary and secondary models joined by commas), user groups (tags, empty placeholder when none), version, status, and actions
 - **Version column**: published agents show a published-version drop-down (versions loaded on demand, defaulting to the current or highest version); unpublished agents show **No published version**
 - **Status column**: Unpublished uses a grey tag with a clock icon, Available a green tag, and Unavailable a red tag with a tooltip listing the localized reasons
@@ -285,11 +285,11 @@ See [1.5 Custom Roles](#15-custom-roles) for the full description of the toolbar
 
 #### MCP
 
-- **Top**: the primary **Add MCP Service** button at the top right (hidden in read-only mode) opens an 800-wide dialog with four tabs:
+- **Top**: the primary **Add MCP service** button at the top right (hidden in read-only mode) opens an 800-wide dialog with tab forms:
   - **Add MCP Server** (remote): server name, server URL (sse and streamable-http supported), custom headers (JSON), Authorization Token, and SSL certificate verification (enabled by default; uncheck for self-signed or internal CA certificates)
   - **Add Containerized MCP Service**: MCP server configuration JSON, service name, port
-  - **Upload MCP Image**: choose a `.tar` image file, port, service name (optional, auto-generated when empty), Authorization Token
-  - **OpenAPI to MCP**: service name, service URL, OpenAPI JSON configuration
+  - **Upload MCP Image** (tab shown only when the deployment enables `ENABLE_UPLOAD_IMAGE`, off by default): choose a `.tar` image file, port, service name (optional, auto-generated when empty), Authorization Token
+  - **API to MCP**: service name, service URL, OpenAPI JSON configuration
 - **Three tables on the same tab** (stacked top to bottom):
   1. **Configured MCP Servers**: name, URL, enabled state (Enabled / Disabled; hovering a disabled tag prompts to contact the administrator), status (Available / Unavailable, with a loading icon while a health check runs), and actions: health check (spinner icon), view tools (disabled with a hint to check availability first when the service is unavailable), edit, set access (shown when `permission === "EDIT"` and `mcp_id > 0`, saving via `updateMcpToolService`), and delete confirmation
   2. **Running Containerized MCP Services**: name, container ID, port, status, and actions (view logs, delete confirmation)
@@ -298,7 +298,7 @@ See [1.5 Custom Roles](#15-custom-roles) for the full description of the toolbar
 
 #### Skills
 
-- **Toolbar**: search box (placeholder **Search skill name**) and multi-select source filter (placeholder **Filter by source**; options are built from distinct sources in the data); outside read-only mode, the primary **Install official skills** button on the right opens the **Install official skills** dialog listing installable skills and their status
+- **Toolbar**: search box (placeholder **Search skill name**) and multi-select source filter (placeholder **Filter by source**; options are built from distinct sources in the data); outside read-only mode, the primary **Install Official Skills** button on the right opens the **Install Official Skills** dialog listing installable skills and their status
 - **List**: name, description (truncated with a hover tooltip), source (tag; `official` is blue), tags, updated time (hover for the full timestamp, `—` when empty), and actions (added only outside read-only mode)
 - **Actions**: outside read-only mode the action column shows **Set access** only when `permission === "EDIT"` and `skill_id > 0` (saving via `updateSkillById`); skill parameters are filled in the Skills panel of agent configuration
 
@@ -309,7 +309,7 @@ See [1.5 Custom Roles](#15-custom-roles) for the full description of the toolbar
 
 #### Memory Settings
 
-- A single card: the **Tenant automatic memory** title and the hint "Controls automatic memory for all conversations in this tenant." on the left, and a switch on the right; the switch is disabled when the server reports it is not editable, shows a loading state while saving, reports save failures, and shows "Unable to load tenant memory settings." when loading fails
+- A single card: the **Tenant automatic memory** title and the hint "Controls automatic memory for all conversations in this tenant." on the left, and a switch on the right; the switch is disabled when the server reports it is not editable, shows a loading state while saving, reports save failures, and shows "Could not load the tenant memory setting." when loading fails
 
 #### Invitations
 
@@ -400,7 +400,7 @@ When accessing a resource, effective permission is resolved in this order:
 3. A grant matching a user's **direct user group**: the highest action applies (Can edit > Can view > Can use)
 4. Otherwise: no access
 
-> 💡 Parent and child user group relationships do not affect grant resolution; only direct user groups apply. After a user's group membership changes, access scope is resolved with the latest membership on the next request.
+> Parent and child user group relationships do not affect grant resolution; only direct user groups apply. After a user's group membership changes, access scope is resolved with the latest membership on the next request.
 
 #### Grant Entry and Interaction
 
@@ -484,7 +484,7 @@ The table below shows built-in role permissions and menus from the initial seed 
 | **Operations OPS** | Agent, model, MCP, skill, tag library, user, API key, user group, invitation view; operations dashboard read/write; resource inventory view | Operations dashboard, Observability center, Resource Management (plus Workbench, Agent Chat, Automation Tasks fixed for all roles; visiting Home redirects to Operations dashboard) |
 | **Asset Owner ASSET_OWNER** | Model, knowledge base, agent, MCP, Skill, evaluation: view/create/edit/delete/full scope (memory view/edit only); agent market and skill market view; MCP market view/create/edit/delete; tag library view/create/edit/delete; user and user group view | Home, Agent Chat, Workbench, Automation Tasks, Model Configuration, Knowledge Base Configuration, Ontologies, Agent Configuration, Agent Evaluation, Resource Space (no Memory Configuration, no Resource Management) |
 
-> 💡 Some Administrator and Operations capabilities come from built-in system logic (such as the Operations dashboard, System configuration, and existing operations endpoints). The table reflects visible configuration in the permission and menu tables; both are shown in role details.
+> Some Administrator and Operations capabilities come from built-in system logic (such as the Operations dashboard, System configuration, and existing operations endpoints). The table reflects visible configuration in the permission and menu tables; both are shown in role details.
 
 ### 3.5 User and Resource Permission Comparison
 
@@ -516,7 +516,7 @@ The following table lists default capabilities of built-in roles for common oper
 | Enter Operations dashboard / Observability center | ✅ | — | — | — | ✅ | — |
 | Enter Asset Administrator Resource Management | ✅ | — | — | — | — | — |
 
-> 💡 This table is a simplified summary: fine-grained operations still follow permission points in role management, and whether a specific resource is visible or editable also depends on resource grants. For example, after an Administrator or Developer creates a resource, they must grant it to user groups via **Set access** before others can see it. The Super Administrator is allowed all permission points at runtime, but menus still come from role menu configuration (the initial seed has no Resource Space entry, for example).
+> This table is a summary; fine-grained operations follow permission points in role management, and whether a specific resource is visible or editable also depends on resource grants. For example, after an Administrator or Developer creates a resource, they must grant it to user groups via **Set access** before others can see it. The Super Administrator is allowed all permission points at runtime, but menus still come from role menu configuration (the initial seed has no Resource Space entry, for example).
 
 ## IV. Configuration and Management
 
@@ -534,9 +534,9 @@ Agent and knowledge base access use the unified **Access** component, split into
 - Agents: choose the scope in the **Permissions** step of Agent Configuration; adjust it from the **Set access** button in the Agent row actions under Resource Management → Agents
 - Knowledge bases: set it in the **Access** section of the create panel; adjust it in Resource Management → Knowledge Base or in the **Access grants** card on knowledge base details
 - On save, if the change makes you lose access or downgrade to read-only, a second confirmation appears and the change is submitted only after confirmation
-- The system records how many users a grant covers to help assess the sharing scope
+- The system records how many users a grant covers
 
-> 💡 The legacy **In-group permission** (Private / Read-only / Editable) and **User group** fields are replaced by the new grant model; existing knowledge base grants were converted during upgrade.
+> The legacy **In-group permission** (Private / Read-only / Editable) and **User group** fields have been replaced by the new grant model; existing knowledge base grants were converted during upgrade.
 
 ### 4.2 API Key Management
 
@@ -550,7 +550,7 @@ Supported actions (all require `api_key:create` and appear in the action column 
 - **Revoke**: opens a confirmation **Delete this user's API Key?** and revokes all valid API keys of the user; external calls that depend on them are affected immediately
 - Both confirmations state "This action affects all active API Keys owned by this user."; the page has no create entry, and API users and keys are created through the northbound endpoint `/nb/v1/api-users/batch` (see the [Backend API Reference](../backend/api-reference))
 
-> 💡 Selecting only **Edit** or **Delete** is not enough to refresh or revoke an API key; **Create** permission is also required, while read-only viewing relies on `api_key:view`.
+> Refreshing or revoking an API key requires the **Create** permission point; **Edit** or **Delete** alone is not enough, while read-only viewing relies on `api_key:view`.
 
 API keys are sensitive credentials. Do not place real values in screenshots, documentation, logs, conversation metadata, or source repositories; mask keys and real email addresses in documentation screenshots.
 
@@ -565,7 +565,7 @@ Tenant administrators maintain resource usage restrictions (the resource denylis
 
 ### 4.4 Knowledge Base Capacity and Quotas
 
-Nexent supports capacity controls at the platform, tenant, personal, and individual knowledge-base levels. Platform, tenant, and personal quotas are managed by SU or ADMIN; individual knowledge-base quotas are set inline in the shared knowledge base list by users with knowledge base full scope (`kb:full_scope`), or when creating or editing a knowledge base. Platform capacity constrains allocatable tenant quotas, but does not replace upload-time enforcement.
+Nexent supports capacity controls at the platform, tenant, personal, and individual knowledge-base levels. Platform, tenant, and personal quotas are managed by SU or ADMIN; individual knowledge-base quotas can be filled in when creating a knowledge base, and users with `kb:full_scope` can also edit them inline in the shared knowledge base list. Platform capacity constrains allocatable tenant quotas, but does not replace upload-time enforcement.
 
 | Level | Management entry | Scope |
 | --- | --- | --- |
@@ -576,7 +576,7 @@ Nexent supports capacity controls at the platform, tenant, personal, and individ
 
 #### Platform Capacity
 
-Super administrators can open [Platform Quota Overview in System configuration](./operations/configuration#platform-quota-overview) to view platform capacity, allocated capacity, actual usage, Elasticsearch physical index, and remaining allocatable capacity. Click **Quota management** to set or clear platform capacity:
+Super administrators can open [Platform Quota Overview in System configuration](./operations/configuration#platform-quota-overview) to view platform capacity, allocated capacity, actual usage, Elasticsearch physical index, and remaining allocatable capacity. Click **Quota Management** to set or clear platform capacity:
 
 - Platform capacity cannot be lower than the current total allocated tenant quota.
 - Clearing platform capacity removes the platform-wide allocation limit, but existing tenant and personal quotas remain effective.
@@ -584,7 +584,7 @@ Super administrators can open [Platform Quota Overview in System configuration](
 
 #### Tenant Quotas and Warnings
 
-Super administrators first select the target tenant in **Resource Management**, then open **Knowledge Base → Shared Knowledge Bases** and click **Allocate storage**; tenant administrators click **Quota management** on the same page for their current tenant. The **Tenant Usage** progress bar in the toolbar also shows used / hard quota with a percentage (changing color at thresholds) and opens the same quota dialog when clicked:
+Super administrators first select the target tenant in **Resource Management**, then open **Knowledge Base → Shared Knowledge Bases** and click **Allocate Storage**; tenant administrators click **Quota Management** on the same page for their current tenant. The **Tenant Usage** progress bar in the toolbar also shows used / hard quota with a percentage (changing color at thresholds) and opens the same quota dialog when clicked:
 
 - Both GB and MB are supported. Clear the quota and save to delete the limit and restore **Unlimited**.
 - A quota cannot be lower than the tenant's current usage; when platform capacity is set, the total allocated quota of all tenants cannot exceed that capacity.
@@ -611,7 +611,7 @@ An individual quota takes precedence over the tenant default; without an individ
 
 #### Usage and Limit Handling
 
-Quota checks use the persisted source-file storage ledger; Elasticsearch physical index size is shown as independent observability information. Shared knowledge bases are checked against tenant and individual knowledge-base quotas; private knowledge base uploads also check the uploader's effective personal quota. Once a limit is reached, subsequent uploads are rejected, but historical knowledge bases and files are not deleted as a result; lowering a quota also does not automatically clean up historical data. To continue uploading, delete unneeded files to release capacity, or ask an administrator to adjust the quota at the applicable level.
+Quota checks use the persisted source-file storage ledger; Elasticsearch physical index size is shown as independent observability information. All uploads are constrained by the tenant hard quota; private knowledge base uploads additionally check the uploader's effective personal quota and the knowledge base's own quota. A shared knowledge base's own soft quota is for display and warnings only and is not enforced at upload time (the create panel notes that shared knowledge base quotas are advisory). Once a limit is reached, subsequent uploads are rejected, but historical knowledge bases and files are not deleted as a result; lowering a quota also does not automatically clean up historical data. To continue uploading, delete unneeded files to release capacity, or ask an administrator to adjust the quota at the applicable level.
 
 ### 4.5 Tenant Memory Settings
 
@@ -619,7 +619,7 @@ Administrators can control the **tenant automatic memory** switch on the **Memor
 
 - The tab appears only when the selected tenant is the administrator's own tenant and the user holds `mem.tenant:view`
 - The switch is modified by tenant administrators; it is disabled when the server reports it is not editable, and read-only for ordinary users
-- Saving shows a loading state and reports failures; loading failures show "Unable to load tenant memory settings."
+- Saving shows a loading state and reports failures; loading failures show "Could not load the tenant memory setting."
 - Enabled by default when unset
 
 ### 4.6 User Management
@@ -650,7 +650,7 @@ Click **Edit** in a user row to modify the user's roles and user groups:
 - Members other than yourself, the Super Administrator, and the Asset Owner can be deleted; when management is allowed the table has a checkbox column (yourself, the Super Administrator, and the Asset Owner cannot be selected), and once rows are selected a header bar shows **N selected**, **Clear selection**, and **Delete selected**; at most 500 users can be selected, otherwise "Select up to 500 users." is shown
 - Before deletion the impact is shown: the count and details of personal knowledge bases to be deleted (while counting it shows "Counting personal knowledge bases…", and failures report that details are temporarily unavailable); shared knowledge bases are kept
 - Users who cannot be deleted are listed with reasons (current account, user not found, not in the selected tenant, Super Administrator, Asset Owner); the deletion does not run in that case
-- A tenant can run only one user import or bulk deletion at a time; conflicts show "This tenant already has an import or bulk deletion in progress. Please try again later."
+- A tenant can run only one user import or bulk deletion at a time; conflicts show "A user import or bulk deletion is already in progress for this tenant. Try again later."
 - The row **Reset password** action is disabled for yourself, the Super Administrator, and the Asset Owner; non-super administrators cannot reset Administrator or Asset Owner passwords; **Delete** is disabled for yourself, the Super Administrator, and the Asset Owner
 
 #### Reset Password
@@ -695,7 +695,7 @@ The tab uses a **left organization tree + right details** layout: the **Group st
 #### Group Tree and Hierarchy
 
 - The left side shows the **Group structure** tree with up to **5 levels**; supports creating top-level and child groups, editing names and descriptions, moving, deleting, and bulk operations
-- Sibling group names cannot repeat; a name cannot contain `/` and cannot exceed 100 characters; each tenant can have at most 1000 user groups
+- Sibling group names cannot repeat; a name cannot contain `/` and cannot exceed 100 characters; each tenant has at most 1000 user groups by default (configurable via `MAX_GROUPS_PER_TENANT` in System Configuration)
 - Nodes show a group icon, direct member count, deduplicated member count including child groups (tooltip "Deduplicated member count including child groups"), a **Level N** tag, and the full path (Location); row actions are new child group, edit, move, and delete
 - **Bulk actions mode**: click **Bulk actions** at the top right of the tree to enter edit mode; a hint bar appears with "Tick groups to move or delete them; hold the handle left of a name to drag it to a new level."; nodes show checkboxes and drag handles, blank space becomes the drop target for the top level, and the action bar provides **Move**, **Delete**, and **Clear selection** together with the selected count; click **Done** to exit. Browsing mode only allows selecting nodes and the usual node actions, with no checkboxes or drag handles
 - In edit mode, hold the handle to the left of a name to drag a group to a new level; or use **Move** to select a new parent group, which moves child groups together; bulk move offers **Move to top level (no parent group)** and lists the groups that could not be moved
@@ -705,7 +705,7 @@ The tab uses a **left organization tree + right details** layout: the **Group st
 - **Create New Group**: a two-step drawer with the step bar **Create Group → Bind users**. Step 1 enters name, optional description, and optional parent group; step 2 optionally binds users with search, pagination, and a selected count
 - **Edit Group**: a dialog to change the name and description
 - **Move Group**: the dialog shows the current location and lets you pick a new parent group (the group being moved is disabled), with the hint "Select a new parent group. Its child groups will move together with it."
-- **Delete Group**: deleting without children or members proceeds directly; otherwise it is rejected with structured reasons such as "Delete or move its child groups first" or "This group still has N members: …. Remove them before deleting." **Cascade deletion** is supported: the dialog shows the cascade impact (child groups to delete and member bindings to unbind) and requires ticking "I understand this will also delete N child groups and unbind M member bindings"; member bindings are counted per row, so a user in several groups counts once per group; after deletion the group's access to resources ends, while the resources themselves remain
+- **Delete Group**: a confirmation dialog opens. An empty group shows a plain **Delete** button; a group with child groups or members unfolds the cascade impact (child groups to delete and member bindings to unbind), the button becomes **Cascade delete**, and it stays disabled until "I understand this will also delete N child groups and unbind M member bindings" is ticked. If a plain delete is refused because someone joined the group after the dialog opened, the dialog switches in place to the cascade confirmation and refetches the impact. The impact is re-verified right before execution and a changed scope requires ticking the checkbox again; member bindings are counted per row, so a user in several groups counts once per group; after deletion the group's access to resources ends, while the resources themselves remain
 - **Bulk delete**: shows the number of selected groups, total groups including child groups, and member bindings to be removed; a confirmation checkbox is required before deletion, which cannot be undone
 - The deletion impact comes from a server preview; if the preview fails the page notes that the figures are local estimates, and a changed scope asks for confirmation again
 
@@ -743,7 +743,7 @@ Filters only narrow the resources the current account can already view; they nev
 
 ## V. Invitation Code Mechanism
 
-Nexent uses invitation codes to control new user registration for platform security and controllability. An invitation can assign one or more roles (including custom roles of the tenant); after registration, users receive the roles and join the selected user groups.
+Nexent uses invitation codes to control new user registration. An invitation can assign one or more roles (including custom roles of the tenant); after registration, users receive the roles and join the selected user groups.
 
 For first-time setup of invitation codes and account registration, see the [Invitation Code Guide](./invitation-code.md).
 
@@ -751,7 +751,7 @@ For first-time setup of invitation codes and account registration, see the [Invi
 
 - The Super Administrator enters **Resource Management** → selects a tenant → **Invitations**
 - Administrators open **Resource Management** → **Invitations** in their own tenant
-- Click **Create invitation code** at the top right to open a 600-wide dialog and configure:
+- Click **Create Invitation** at the top right to open a 600-wide dialog and configure:
   - **Invitation type (roles)**: multi-select built-in roles (Administrator, Developer, Regular User) and custom roles of the tenant, required; asset owner invitations can only be created by the Super Administrator and are offered only in the asset owner context
   - **Invitation code**: optional; empty generates one; only uppercase letters and digits are allowed (input is converted to uppercase and other characters are filtered), and a duplicate check runs asynchronously on blur; must be unique on the site
   - **Usable times**: number input, at least 1; the code becomes unusable when exhausted
@@ -761,7 +761,7 @@ For first-time setup of invitation codes and account registration, see the [Invi
 - The **Invitations** list shows: code (plain text with a copy button when the viewer can edit, `—` when read-only), invitation type (multiple role tags, compatible with legacy `code_type` mapping), usage (dashboard progress + "Remaining N times"), expiry time (**No expiry** when absent), user groups (tags; unresolved IDs dropped and **No groups** when none resolve), status (Available / Expired / Used up / Disabled with icon tags), and actions (edit, delete confirmation); invitations that grant an administrator role are visible only to the Super Administrator or tenant administrators; the action column is hidden without edit or delete permission
 - When no tenant is fixed (multi-tenant view), invitations are grouped by tenant in collapsible panels with independent pagination per group and a "Tenant: name" header; asset owner invitations form their own group titled **Asset Owner Invitations**
 
-> 💡 Deployments can control invitation registration with `ENABLE_INVITATION`; when disabled, only administrator invitations can be created and used for registration.
+> Deployments can control invitation registration with `ENABLE_INVITATION`; when disabled, only administrator invitations can be created and used for registration.
 
 ## VI. Practical Examples
 
@@ -818,7 +818,7 @@ In the scenario of XX City People's Hospital, the correspondence between Nexent 
   1. **Login to System**: Log in to Nexent platform with Administrator account
   2. **Enter User Management**: Click **Resource Management** → **Users** tab
   3. **Create New User**:
-     - Click **Create invitation code** and configure the Developer role and user groups for this doctor; or upload a filled Excel file with **Import users**
+     - Click **Create Invitation** and configure the Developer role and user groups for this doctor; or upload a filled Excel file with **Import users**
   4. **Assign User Groups**:
      - Edit the doctor's user groups on the **Users** tab so they also join the newly created "Spine Surgery New Group"
   5. **Check Agent Permissions**:
@@ -869,7 +869,7 @@ In the scenario of XX City People's Hospital, the correspondence between Nexent 
   - ❌ Doctor's diagnostic system (no permission)
   - ❌ Other patients' data (completely isolated)
 
-### 💡 Get Help
+### Get Help
 
 If you encounter any issues while using the platform:
 
