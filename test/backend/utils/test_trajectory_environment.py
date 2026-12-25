@@ -48,3 +48,18 @@ def test_trajectory_summary_budget_rejects_invalid_values(monkeypatch, value):
 
     with pytest.raises(ValueError, match="TRAJECTORY_SUMMARY_MAX_BYTES must be a positive integer"):
         runpy.run_module("contracts.constants.environment", run_name="trajectory_configuration_test")
+
+
+@pytest.mark.parametrize(("value", "expected"), [(None, 1000), ("50", 50), ("0", None), ("bad", None)])
+def test_ttft_backfill_page_size(monkeypatch, value, expected):
+    name = "TRAJECTORY_TTFT_BACKFILL_BATCH"
+    monkeypatch.setattr("dotenv.load_dotenv", lambda **kwargs: False)
+    if value is None:
+        monkeypatch.delenv(name, raising=False)
+    else:
+        monkeypatch.setenv(name, value)
+    if expected is None:
+        with pytest.raises(ValueError, match=name):
+            runpy.run_module("contracts.constants.environment", run_name="trajectory_configuration_test")
+    else:
+        assert runpy.run_module("contracts.constants.environment", run_name="trajectory_configuration_test")[name] == expected

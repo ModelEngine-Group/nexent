@@ -3,13 +3,14 @@
 
 from datetime import UTC
 
-from sqlalchemy import bindparam, text
+from sqlalchemy import String, bindparam, text
 
 # isort: split
 from contracts.errors.trajectory import QueryError
-from infrastructure.rdb.agent_record import AgentInfo
 from contracts.system.trajectory import filter_values
 from ops.db.trajectory.catalog import _session
+
+from infrastructure.rdb.agent_record import AgentInfo
 from infrastructure.rdb.trajectory.models import TrajectoryStatistics
 from infrastructure.rdb.trajectory.repository import scope_uuid
 
@@ -36,7 +37,8 @@ def strict_sum(column):
 
 
 def _statement(sql):
-    return text(sql).bindparams(bindparam("tenants", expanding=True))
+    # An empty global scope must expand to a varchar subquery on PostgreSQL.
+    return text(sql).bindparams(bindparam("tenants", expanding=True, type_=String(100)))
 
 
 def _iso(value):
@@ -180,7 +182,9 @@ class ExecutionCatalog:
             ),
             totals AS (SELECT count(*) AS total FROM candidates)
             SELECT totals.total, p.user_id, p.tenant_id, u.user_email AS user_name, c.conversation_title,
-                   e.*, {fields}
+                   e.trajectory_id, e.conversation_id, e.agent_id, e.agent_version_no, e.models, e.status,
+                   e.started_at, e.finished_at, e.duration_ms, e.input_tokens, e.output_tokens, e.total_tokens,
+                   {fields}
             FROM totals LEFT JOIN page p ON TRUE
             LEFT JOIN {EXECUTIONS} e ON e.trajectory_id=p.trajectory_id
             LEFT JOIN nexent.conversation_record_t c ON c.conversation_id=p.conversation_id
