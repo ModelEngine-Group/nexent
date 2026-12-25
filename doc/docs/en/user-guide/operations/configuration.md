@@ -16,7 +16,7 @@ After signing in to Nexent, select **System Configuration** in the operations ar
 | --- | --- |
 | **System Configuration** | Maintain localized branding text, external links, and page logos. |
 | **Platform Quota Overview** | View platform capacity, allocated capacity, usage, Elasticsearch physical index size, and remaining allocatable capacity; adjust total platform capacity. |
-| **System Parameters** | View and edit 18 non-secret runtime settings for resource counts, file sizes, timeouts, and model output. |
+| **System Parameters** | View and edit 38 non-secret runtime settings covering tenants and users, resource capacity, file upload, models and MCP, scheduling and automation, the northbound API, memory retrieval and dreaming, page and projection switches, and external integrations. |
 
 Each tab uses its own data and save operation. Saving branding or platform quota does not submit drafts on the **System Parameters** tab, and saving system parameters does not change branding or storage quota.
 
@@ -47,7 +47,7 @@ Open the **System Parameters** tab to view each parameter's saved value, allowed
 ### Search and inspect
 
 - Search by parameter name, key, or description.
-- Filter by **All, Tenants and users, Resource capacity, File upload, or Models and MCP**. The count beside each filter is the total number of parameters in that category.
+- Filter by **All, Tenants and users, Resource capacity, File upload, Models and MCP, Scheduling and automation, Northbound API, Memory retrieval and dreaming, Page and projection switches, or External integrations**. The count beside each filter is the total number of parameters in that category.
 - Enable **Modified only** to show only parameters with unsaved drafts.
 - Click **Details** to view the parameter key, category, catalog default, data type, and effective timing.
 - Use 10, 20, or 50 rows per page. Searching or changing a filter returns the table to the first page.
@@ -121,9 +121,53 @@ Increasing an application file-size limit does not automatically raise external 
 | `RUNTIME_PARALLEL_EXECUTOR_TIMEOUT_SECONDS` | Maximum execution time for parallel tool orchestration | 120 seconds | Next orchestration run |
 | `LLM_INCLUDE_LOGPROBS` | Return log probabilities for each token in model responses for evaluation and debugging | Off | Next model binding |
 
+### Scheduling and automation
+
+| Parameter key | Description | Default | Effective timing |
+| --- | --- | --- | --- |
+| `AGENT_AUTOMATION_POLL_INTERVAL_SECONDS` | How often Management scans for due automation tasks; shorter intervals improve timeliness but increase database load | 5 seconds (range 1-60) | Next scheduler cycle |
+| `AGENT_AUTOMATION_MAX_CONCURRENT_RUNS` | Maximum automation tasks Management runs at once; raising it increases model and tool resource usage | 2 tasks (range 1-16) | Next scheduler cycle |
+| `AGENT_AUTOMATION_LEASE_SECONDS` | Lease lifetime for an automation run; should cover the task duration, a value that is too short can cause duplicate claims | 120 seconds (range 30-3600) | Next scheduler cycle |
+| `AGENT_AUTOMATION_SHUTDOWN_GRACE_SECONDS` | Maximum time the scheduler waits for in-progress automation tasks to finish during shutdown | 30 seconds (range 5-300) | Next scheduler cycle |
+| `DREAMING_SCHEDULER_POLL_SECONDS` | How often Management scans for queued memory-dreaming tasks | 5 seconds (range 1-60) | Next scheduler cycle |
+| `DREAMING_SCHEDULER_LEASE_SECONDS` | Lease lifetime for a memory-dreaming task, preventing duplicate execution across instances | 120 seconds (range 30-3600) | Next scheduler cycle |
+| `DREAMING_SCHEDULER_MAX_CONCURRENCY` | Maximum memory-dreaming tasks Management runs at once | 2 tasks (range 1-8) | Next scheduler cycle |
+| `AGENT_AUTOMATION_DEFAULT_TIMEOUT_SECONDS` | Execution limit for automation tasks without an explicit timeout; Management and Runtime read the same value | 1800 seconds (range 60-7200) | Next automation task |
+| `AGENT_AUTOMATION_MIN_INTERVAL_SECONDS` | Shortest interval allowed for recurring tasks; Management and Runtime read the same value during creation and validation | 5 seconds (range 1-3600) | Next automation validation |
+
+### Northbound API
+
+| Parameter key | Description | Default | Effective timing |
+| --- | --- | --- | --- |
+| `NORTHBOUND_IDEMPOTENCY_TTL_SECONDS` | Retention time for northbound idempotency keys; Management and Runtime share the same value | 600 seconds (range 60-86400) | Next northbound request |
+
+### Memory retrieval and dreaming
+
+| Parameter key | Description | Default | Effective timing |
+| --- | --- | --- | --- |
+| `MMR_LAMBDA` | Balance between relevance and diversity during result re-ranking; 0 favors diversity and 1 favors relevance, Management and Runtime share the value | 0.7 (range 0-1) | Next memory retrieval |
+| `MMR_CANDIDATE_TOP_K` | Number of memory candidates entering diversity re-ranking | 10 items (range 1-200) | Next memory retrieval |
+| `MMR_FINAL_TOP_K` | Number of memories retained for context after re-ranking; it cannot exceed the candidate count | 5 items (range 1-200) | Next memory retrieval |
+| `MMR_DUPLICATE_THRESHOLD` | Candidates whose similarity reaches this threshold are treated as duplicates and removed | 0.92 (range 0-1) | Next memory retrieval |
+| `MEMORY_TOKEN_BUDGET` | Token limit for memory content injected into the prompt; Management and Runtime share the value | 2000 tokens (range 100-16000) | Next memory retrieval |
+| `RECENCY_HALF_LIFE_DAYS` | Half-life in days used when calculating memory recency scores | 14 days (range 1-365) | Next memory-dreaming run |
+
+### Page and projection switches
+
+| Parameter key | Description | Default | Effective timing |
+| --- | --- | --- | --- |
+| `HIDE_HOME_PAGE` | When enabled, the frontend hides the home-page entry the next time it reads tenant configuration | On | Next tenant configuration request |
+| `TAG_DOCUMENT_PROJECTION_ENABLED` | When enabled, document tag changes are projected to the retrieval engine | On | Next document tag change |
+
+### External integrations
+
+| Parameter key | Description | Default | Effective timing |
+| --- | --- | --- | --- |
+| `A2A_AGENT_INVOCATION_TIMEOUT_SECONDS` | Maximum time Management waits for an external A2A agent; coordinate it with the other runtime timeouts | 900 seconds (range 10-3600) | Next A2A call |
+
 ## Change considerations
 
-- The System Parameters tab manages only the 18 non-secret settings listed above. It does not manage passwords, keys, or other deployment environment variables.
+- The System Parameters tab manages only the 38 non-secret settings listed above. It does not manage passwords, keys, or other deployment environment variables.
 - Versioned database migrations seed built-in defaults for missing parameters without overwriting saved values.
 - An upgrade writes these parameters before the initialization SQL runs: a parameter explicitly set in `.env` takes the environment value, an unset one takes the built-in default, and the later SQL never overwrites them. Each parameter is imported at most once, a value already changed on the page always wins, and the import never rewrites `.env` or Secrets. Parameters added by a later batch join the import on the next upgrade start.
 - An invalid `.env` value for one parameter, such as a decimal or a non-numeric string for an integer parameter, falls back to the built-in default for that parameter only, and the other parameters are imported normally. The startup log names the parameter; correct it on the page.

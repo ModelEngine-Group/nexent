@@ -39,7 +39,7 @@ Create and configure agents:
 
 Publish agent:
 
-- **Publish agent:** Published agents will be visible to selected user groups and listed in Agent Space and the Start Chat selection box.
+- **Publish agent:** Published agents are visible to the selected user groups and appear in the Start Chat selection box. To share an agent in the resource repository, submit a listing request and pass review.
 - **Version management:** Track iteration history of agents, support viewing, rolling back to historical versions, and creating new versions.
 
 Learn more: [Agent Development](./agent-configuration.md)
@@ -55,7 +55,7 @@ Learn more: [Agent Development](./agent-configuration.md)
 
 After finishing Quick Setup:
 
-1. Visit **[Agent Space](./agent-configuration.md)** to review and manage agents.
+1. Visit **[Agent Configuration](./agent-configuration.md)** to review and manage agents.
 2. Use **[Start Chat](./start-chat)** to talk to your agents.
 3. Configure **[Memory Management](./memory-configuration.md)** to give agents persistent memory.
 

@@ -202,7 +202,7 @@ bash deploy.sh \
 ### 访问您的安装
 
 1. HTTP 部署使用 `http://部署主机:3000`，HTTPS 部署使用 `https://部署主机:3000`。使用 HTTPS 时请填写证书上的主机名。
-2. 使用超级管理员 `suadmin@nexent.com` 及首次安装时的密码登录。在 **租户资源** 中创建租户并邀请租户管理员。
+2. 使用超级管理员 `suadmin@nexent.com` 及首次安装时的密码登录。在 **资源管理** 中创建租户并邀请租户管理员。
 3. 使用租户管理员账号登录，按需配置模型和资源。具体操作见[用户指南](../user-guide/home-page)。
 
 Docker 部署脚本根据 Web 的 HTTPS 模式设置登录 Cookie。启用 HTTPS 时设置 `Secure`，选择 `--https-mode disabled` 时设置 `NEXENT_AUTH_COOKIE_SECURE=false`。
@@ -648,7 +648,7 @@ bash deploy/deploy-official-agents.sh \
 
 ### 部署后的使用方式
 
-部署完成后，用户可以在 **智能体仓库** 的官方列表中复制智能体。复制时可以根据页面提示选择模型，并选择复用或创建知识库、Skill 和 MCP 配置。
+部署完成后，用户可以在 **资源仓库** 的 **智能体** 页签中从官方智能体模板创建。复制时可以根据页面提示选择模型，并选择复用或创建知识库、Skill 和 MCP 配置。
 
 官方智能体部署阶段只发布模板，不会为所有租户自动创建知识库。包含知识库的官方智能体在首次复制时，要求目标租户配置可用的向量模型。
 
@@ -660,7 +660,7 @@ Docker 环境可以查看已复制的资源：
 docker exec nexent-management find /mnt/nexent/official-agents -name agent.json -print
 ```
 
-登录 Nexent 后，打开 **智能体仓库**，切换到官方智能体列表，确认所选 Profile 中的模板已经出现。
+登录 Nexent 后，打开 **资源仓库** 的 **智能体** 页签，确认所选 Profile 中的官方智能体模板已经出现。
 
 ### 删除官方智能体
 

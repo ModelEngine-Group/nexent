@@ -1,21 +1,21 @@
 ---
-title: Skill Repository
+title: Skills Tab
 ---
 
-# Skill Repository
+# Skills Tab
 
-A Skill is a core mechanism in Nexent for extending agent capabilities. The Skill Repository lets people in the same tenant browse, copy, manage, and review Skills. Each Skill can package tools, configuration, and usage documentation into a reusable unit of capability.
+A Skill is a core mechanism in Nexent for extending agent capabilities. The **Skills** tab is the entry point in the resource repository (`/resource-space`) for browsing, installing, managing, and reviewing Skills. Each Skill can package tools, configuration, and usage documentation into a reusable unit of capability.
 
 ## Table of Contents
 
 - [Skills vs. Tools](#the-relationship-between-skills-and-tools): Understanding the core concepts
-- [UI Differences Between Admins and Developers](#-ui-differences-between-admins-and-developers): Available features by role
-- [Repository](#-repository): Browse, copy, and take down listed Skills
-- [My Skills](#-my-skills): Create, edit, and apply to list Skills
-- [Review Center](#-review-center): Admin review of Skill listing requests
-- [Using Skills](#-using-skills): How to use skills in agent development
-- [Skill Upload Guide](#-skill-upload-guide): SKILL.md format, ZIP structure, special tags, and writing standards
-- [NL-to-Skill](#-nl-to-skill): Automatically generate skills from natural language descriptions
+- [Tabs, Views, and Permissions](#-tabs-views-and-permissions): Available features by permission point
+- [Repository](#-repository): Browse, install, and take down listed Skills
+- [Mine](#-mine): Create, edit, batch-manage, and apply to list Skills
+- [Review Center](#-review-center): Process Skill listing requests by permission
+- [Using Skills](#using-skills): How to use skills in agent development
+- [Skill Upload Guide](#skill-upload-guide): SKILL.md format, ZIP structure, special tags, and writing standards
+- [NL-to-Skill](#nl-to-skill): Automatically generate skills from natural language descriptions
 
 ## The Relationship Between Skills and Tools
 
@@ -34,137 +34,151 @@ A **Skill** bundles the capabilities of multiple tools into a complete workflow,
 
 **Analogy**: Tools are individual items like a screwdriver, hammer, or saw. A Skill is a toolbox — with tools pre-matched for a work scenario and accompanied by usage instructions. Open the right toolbox for the task at hand.
 
-## 👥 UI Differences Between Admins and Developers
+## 👥 Tabs, Views, and Permissions
 
-The tabs shown at the top of **Skill Repository** depend on your role:
+Since v2.6.1 the resource repository merges the former **Agent Repository**, **MCP Repository**, and **Skill Repository** into one page with four fixed tabs: **Agents / MCP / Skills / Review Center**. The **Skills** tab has **Repository / Mine** views; there is no separate **My Skills** tab. Visible tabs and views are determined by permission points, not by role names:
 
-| Role | Visible tabs | Additional capabilities |
-|------|--------------|-------------------------|
-| **Developer** | Repository, My Skills | Browse shared Skills, copy a Skill, manage Skills they can edit, and apply for listing |
-| **Admin** | Repository, My Skills, Review Center | All developer capabilities, plus reviewing listing requests and taking down repository Skills |
+| Capability | Required permission point | Notes |
+|------------|---------------------------|-------|
+| Open the resource repository | Menu access to `/resource-space` | Menus come from role configuration (built-in Admin, Developer, and Asset Owner have it by default) |
+| See the **Skills** tab | `skill_market:view` (browse the repository) or `skill:view` (open Mine) | Either one suffices; with only `skill:view`, the tab opens the **Mine** view directly |
+| Switch between **Repository** and **Mine** | Both `skill_market:view` and `skill:view` | Without both, the view switch is hidden |
+| Install a repository Skill | `skill_market:view` and a Skill access grant in this tenant | Install into **Mine** before editing |
+| Create, edit, delete Skills | `create` / `edit` / `delete` on `skill`, or a grant on the resource | See "Access Permissions" below |
+| Submit a listing request / version update | `skill_market:create` while being the Skill creator or holding `skill_market:full_scope` | Only the creator or a full-scope admin can submit; ordinary granted editors cannot |
+| Take down a repository Skill | The record is listed and (super admin, or holds `skill_market:create` / `edit` and is the record publisher or has `skill_market:full_scope`) | `can_take_down` from the server decides whether the action appears |
+| Approve or reject listing requests | `skill_market:audit` | Action buttons are decided by `allowed_actions` from the Review Center server |
 
-> The Review Center is available only to admins (including multi-role users who hold the Admin role). Developers track their own requests from **My Skills**.
-
-**Developer view** (Repository / My Skills):
-
-<div style="display: flex; justify-content: left;">
-  <img src="../assets/resource-repository/skill_dev_en.png" style="width: 80%; height: auto;" alt="Developer tabs" />
-</div>
-
-**Admin view** (Repository / My Skills / Review Center):
-
-<div style="display: flex; justify-content: left;">
-  <img src="../assets/resource-repository/skill_admin_en.png" style="width: 80%; height: auto;" alt="Admin tabs" />
-</div>
+> Note: Among built-in roles, Admin holds every `skill_market` permission (including `audit` and `full_scope`); Developer holds `view` / `create` / `edit` / `delete` (**without** `audit` or `full_scope`); regular users hold `skill_market:view`, `skill:view`, and `skill` create/edit/delete points by default but have no resource repository menu. Custom roles follow the points actually selected.
 
 ---
 
 ## 📦 Repository
 
-The **Repository** tab lists Skills that have been listed and shared within the current tenant. Developers and admins in the current tenant can browse them, view their details, and copy them to **My Skills** before editing.
+The **Repository** view lists Skills that have been listed and shared within the current tenant. Users who can access the resource repository can browse them, view details, and install them into **Mine** before editing.
 
-> A shared Skill must be copied to **My Skills** before it can be edited.
+> A shared Skill must be installed before it can be edited; details are read-only. Installing a Skill whose name already exists in the same tenant is blocked until you change the name.
 
 ### Browse and Search
 
-- Browse listed Skills as cards
-- Search by **Skill name, description, or tag**, with structured filtering against the tag library
-- Cards show a summary such as name, description, tags, source, and download count
-
-<div style="display: flex; justify-content: left;">
-  <img src="../assets/resource-repository/skill_repo_search_en.png" style="width: 80%; height: auto;" alt="Repository list" />
-</div>
+- Search by **Skill name, description, or tag**; use **Filter by tag** for structured filtering against the tag library
+- Switch the layout between **cards / list** and adjust the page size
+- The **Skills** repository supports **Comprehensive / Recently published** sorting (`sort=latest`)
+- Cards show a summary such as name, description, tags, install count, and update time; the toolbar shows "N Skills in total · Skills in the same tenant must be installed before editing"
 
 ### View Details
 
-Click **Details** on a Skill card to view its basic information, including its name, creator, description, tags, install count, and last updated time. Details are read-only; copy the Skill to **My Skills** to make changes.
+Click **View details** on a Skill card to see its basic information, including name, creator, description, tags, install count, and update time, plus skill files and references. Details are read-only; install the Skill into **Mine** to make changes. The detail footer provides an **Install** entry.
 
-<div style="display: flex; justify-content: left;">
-  <img src="../assets/resource-repository/skill_repo_detail_en.png" style="width: 80%; height: auto;" alt="Skill details" />
-</div>
+### Install a Skill
 
-### Copy a Skill
+1. Click **Install** on the target Skill card
+2. Confirm or change the **Skill name** in the "Install skill" dialog (defaults to a name with the "copy" suffix); if a Skill with that name already exists in the current tenant, change the name before installing
+3. Click **Install**; success shows that the Skill was installed, with the new name when one was set
+4. The Skill appears in the **Mine** view, where you can edit, configure, and apply for listing
 
-1. Click **Copy** on the target Skill card.
-2. Enter a new Skill name. If the name already exists, choose another name and try again.
-3. After copying, the Skill appears in **My Skills**, where you can edit it, configure it, or apply for listing.
+### Take-Down
 
-### Admin Take-Down
+The **Take down** action in a repository card's more menu appears when `can_take_down` is true and the record is listed:
 
-Admins can choose **Take Down** from the more-actions menu on a repository Skill card. The Skill is then no longer available for developers and admins in the current tenant to browse or copy. Existing personal copies are not affected.
+- Super admins can always take down
+- Other users must be in the same tenant, hold `skill_market:create` or `skill_market:edit`, and either hold `skill_market:full_scope` or be the Skill creator
+
+After take-down, tenant members can no longer browse or install the Skill; existing personal copies are not affected.
 
 ---
 
-## 🧑 My Skills
+## 🧑 Mine
 
-Use **My Skills** to manage Skills that you can edit, including Skills you created and Skills for which you have been granted edit permission.
+The **Mine** view manages Skills you can access, including Skills you created, Skills you were granted edit permission for, and Skills installed from the repository. It is a view under the **Skills** tab, not a separate tab.
 
 ### Filter and Search
 
-- **All / Created by me / Others** filters Skills by ownership
-- Search by Skill name, description, or tag, with structured filtering against the tag library
-- Browse Skills as cards with pagination
+- Search by Skill name, description, or tag, with structured filtering against the tag library via **Filter by tag**
+- Switch the layout between **cards / list** and adjust the page size; the Mine view shows no sort control
+- Skills are shown as cards with pagination
 
-<div style="display: flex; justify-content: left;">
-  <img src="../assets/resource-repository/skill_mine_en.png" style="width: 80%; height: auto;" alt="My Skills list" />
-</div>
+### Batch Management
+
+Click **Batch manage** in **Mine** to enter batch selection mode:
+
+- **Batch delete**: select deletable Skills and remove them in bulk
+- **Batch apply / version update**: submit Skills in bulk when `can_publish` is true and the latest request is not pending
+- **Batch take-down**: take down listed Skills in bulk
+- The top bar provides **Clear selection** and **Exit management**
 
 ### Create, Upload, and Edit
 
-Click **Create Skill** from **My Skills** to choose one of the following:
+Click **Create skill** in **Mine** to open a menu with:
 
-- **Interactive creation**: Work with the Skill builder through natural language to generate or improve a Skill.
-- **Upload a Skill file**: Upload a single `SKILL.md` file or a ZIP archive containing the complete Skill structure.
+- **Import creation**: upload a single `SKILL.md` or a ZIP archive with the full structure; you can parse locally, edit files, and preview the parsed result before confirming creation
+- **Chat creation**: work with the Skill builder through natural language to generate or improve a Skill (NL-to-Skill)
+- In card layout, the empty slot provides a **Chat creation** entry
 
-Use **Edit** on a Skill card to update its name, description, tags, group permissions, `SKILL.md` body, and additional files. See the [Skill Upload Guide](#-skill-upload-guide) for file-format and upload rules.
+After creation, use **Edit** in the card menu to update the name, description, tags, **access permissions**, `SKILL.md` body, and additional files; you can also inspect skill files, download individual files, or export a ZIP from details. See the [Skill Upload Guide](#skill-upload-guide) for file-format and upload rules.
+
+> Official Skills (`source` is `official`) cannot be edited or deleted; Skills without write permission (read-only or private) also cannot be edited or deleted.
+
+### Access Permissions
+
+Skill access uses the unified **resource grant** UI (`ResourceGrantField` / `ResourceGrantTable`, resource type `skill`), replacing the old "group permissions" configuration:
+
+- **Grant scope**: Private (default) / Specific user groups / Tenant public
+- **Specific user groups**: set **Can view** or **Can edit** per user group; parent and child groups are independent and must be checked separately
+- **Private by default**: without a grant, only the creator and users who can manage all Skills can use the Skill
+- **Edit restriction**: only the Skill creator or a holder of `skill:full_scope` can change grants; a user with an **edit** grant can change the Skill content but not the grants (backend `_can_manage_skill_access`, frontend `can_manage_grants`). The grant table is editable only when `can_manage_grants` is true; otherwise it is read-only
 
 ### Apply for Listing
 
-You can apply to list a Skill that you are allowed to edit in the tenant repository:
+A qualifying Skill can be submitted for listing in the tenant repository (only `skill_market:create` and being the creator or holding `skill_market:full_scope`):
 
-1. Click **Apply for Listing** in the more-actions menu of the Skill card.
-2. Optionally provide a listing note to help the admin understand the request.
-3. Click **Submit request** and wait for an admin review.
+1. Click **Apply for listing** in the Skill card's more-actions menu (after listing, use **Submit version update**)
+2. Fill in the optional listing note in the "Confirm listing this Skill?" drawer (optional, up to 1000 characters, placeholder "Optionally add a listing note"); the body says the request will be sent to an admin for approval and then appear in the Skill repository (for version updates the revised version replaces the repository version after approval)
+3. Click **OK** to submit and wait for review
 
-The card shows **Pending review** after submission. A Skill has only one pending listing record at a time.
-
-<div style="display: flex; justify-content: left;">
-  <img src="../assets/resource-repository/skill_list_en.png" style="width: 80%; height: auto;" alt="Apply for listing" />
-</div>
+The card shows a **Pending review** status tag after submission. A Skill has only one pending listing record at a time. After editing a listed Skill, the card hints "Changes saved. To update the repository version, choose Submit version update from the '…' menu on the Skill card."
 
 ### View Review Progress
 
-Open the review-status dialog from a Skill with a submitted request to view its status, submission time, listing note, and reviewer comment (when provided).
+Choose **View review progress** in the Skill card menu (or click the review status tag on the card) to open the review status dialog:
 
-- **Pending review**: You can cancel the listing request.
-- **Listed**: You can take the Skill down.
-- **Rejected**: Edit the Skill first, then cancel the current listing request and submit a new one.
+- Current status: Under review / Listed / Rejected
+- Submission time, listing note, and reviewer comment (when provided)
+
+Depending on the status, you can also:
+
+- **Cancel listing request**: withdraw a pending or rejected request
+- **Take down**: withdraw a listed Skill from the repository
 
 Review results (approved / rejected) are pushed to the applicant via **in-app notifications**; selecting the notification opens the review status of the corresponding Skill directly.
-
-<div style="display: flex; justify-content: left;">
-  <img src="../assets/resource-repository/skill_under_review_en.png" style="width: 80%; height: auto;" alt="Review progress" />
-</div>
 
 ---
 
 ## ✅ Review Center
 
-The **Review Center** is available only to admins and is used to process Skill listing requests submitted by developers in the current tenant.
+The **Review Center** tab handles listing requests for agents, MCP services, and Skills. It is **not visible to admins only**:
 
-### Pending Review Queue
+- Visibility: any of `view`, `create`, `edit`, `audit`, `full_scope` on any market (`agent_market` / `mcp_market` / `skill_market`)
+- Data scope: users without the matching `*_market:audit` or `*_market:full_scope` see only their own requests; other users are isolated by `tenant_id`
+- Actions: the server returns executable actions in `allowed_actions`, returning `approve` / `reject` only when the request is "Pending review" and the actor holds `skill_market:audit`
 
-The queue shows information such as the Skill name, submitter, listing note, and submission time. The tab badge shows the number of requests waiting for review.
+### List and Filters
+
+- Columns: name (with version tag), type (Agent / MCP / Skill), review status (Pending review / Approved / Rejected), submitter, submitted time, listing note, actions
+- Search by resource name and filter by **resource type** and **review status**
+- **The tab no longer shows a pending-count badge**
+- Rows not "Pending review" offer only **View details**; "Pending review" rows offer **Approve** and **Reject** when the actor has review permission
+
+### Request Details
+
+The details dialog for a Skill request shows the type, review status, submitter, submitted time, listed time, description, listing note, review comments, plus the readme, file list and count (with "Showing the first N of M files" when over the preview limit), and preview restrictions for archived versions.
 
 ### Review Actions
 
-1. Click **Details** to inspect the Skill's basic information.
-2. Click **Approve** and confirm to list the Skill in the **Repository**.
-3. Click **Reject** to optionally add a review comment. The submitter can view the comment in **My Skills**, update the Skill, and submit a new request.
-
-<div style="display: flex; justify-content: left;">
-  <img src="../assets/resource-repository/skill_approve_en.png" style="width: 80%; height: auto;" alt="Review confirmation" />
-</div>
+1. **Approve**: opens "Approve this request?" with the text "Approve "name" and list it in the repository?", plus an optional review comment (at most 1000 characters)
+2. **Reject**: opens "Reject this request?" with the text "Reject "name"? The submitter can revise and resubmit after rejection.", plus an optional review comment
+3. Success shows "Review completed"; the result is pushed to the submitter via in-app notification
+4. If the request was already handled or changed when you submit, the page warns "The request has been updated or processed; refer to the latest content" or "Submission was not confirmed; latest status loaded, please confirm and retry", with a **View and confirm the latest request** action to reload
 
 ---
 
@@ -423,7 +437,7 @@ query:
 
 ### Learning from Existing Skills
 
-When writing your own skills, refer to the source files of the platform's built-in official skills. After installing official skills (see [Official Skills](./official-skills)), open the corresponding skill in **My Skills** to inspect its complete structure:
+When writing your own skills, refer to the source files of the platform's built-in official skills. After installing official skills (see [Official Skills](./official-skills)), open the corresponding skill in **Mine** to inspect its complete structure:
 
 | Official Skill | Reference Value |
 |-----------|-----------------|
@@ -463,7 +477,7 @@ In simple terms:
 
 #### Step 1: Open the Conversational Creation Panel
 
-In **My Skills**, click **Create Skill** and choose **Interactive creation** to open the conversational creation panel (same experience as Agent Chat). The panel lets you pick the model used for generation and provides a history toolbar to view, resume, or restart previous creation sessions.
+In **Mine**, click **Create skill** and choose **Chat creation** to open the conversational creation panel (same experience as Agent Chat). The panel lets you pick the model used for generation and provides a history toolbar to view, resume, or restart previous creation sessions.
 
 #### Step 2: Describe Your Requirement
 
@@ -494,7 +508,7 @@ After generation completes, the system displays the complete skill content:
 - Parameter list (what each parameter is, whether required)
 - Usage examples
 
-You can keep refining the skill by describing changes in the conversation; once the content meets your expectations, save the skill to **My Skills**.
+You can keep refining the skill by describing changes in the conversation; once the content meets your expectations, save the skill to **Mine**.
 
 ### Writing Tips
 
@@ -600,7 +614,7 @@ When encountering requirements that cannot be fulfilled, the system will provide
 
 #### Modifying Skills
 
-In **My Skills**, find the Skill you want to change and click **Edit**. On the agent configuration page, you can also click the pencil icon for a Skill that you are allowed to edit. The system loads its basic information, `SKILL.md` body, and additional files. You can refine the content with natural language in the conversational creation panel, or edit the files directly and save your changes.
+In **Mine**, find the Skill you want to change and click **Edit**. On the agent configuration page, you can also click the pencil icon for a Skill that you are allowed to edit. The system loads its basic information, `SKILL.md` body, and additional files. You can refine the content with natural language in the conversational creation panel, or edit the files directly and save your changes.
 
 When creating or uploading a Skill, if its name already exists, the system prompts you to change the name before submitting again.
 
@@ -617,6 +631,6 @@ When creating or uploading a Skill, if its name already exists, the system promp
 
 - [Agent Configuration](../agent-configuration.md)
 - [Local Tools Overview](../local-tools/index.md)
-- [MCP Space](./mcp-repository.md)
+- [MCP Tab](./mcp-repository.md)
 - [Official Skills](./official-skills.md)
 - [Skills System Overview](/en/backend/skills/overview)

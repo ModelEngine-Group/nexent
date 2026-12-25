@@ -177,7 +177,7 @@ bash deploy.sh k8s --defaults --https-mode custom \
   --https-cert-file /path/to/fullchain.pem --https-key-file /path/to/private.key
 ```
 
-使用 `suadmin@nexent.com` 和首次部署时设置的密码登录，在 **租户资源** 中创建租户和租户管理员。再使用租户管理员账号登录并配置模型或智能体，详见[用户指南](../user-guide/home-page)。
+使用 `suadmin@nexent.com` 和首次部署时设置的密码登录，在 **资源管理** 中创建租户和租户管理员。再使用租户管理员账号登录并配置模型或智能体，详见[用户指南](../user-guide/home-page)。
 
 ### 自定义 Web 转发
 
