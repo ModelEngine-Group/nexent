@@ -153,7 +153,7 @@ class UploadToS3Tool(Tool):
             abs_path.relative_to(workspace)
         except ValueError as exc:
             raise SandboxCallbackPublicError(
-                f"Permission denied: file path must be within the workspace directory. Attempted path: {file_path}. "
+                "Permission denied: file path must be within the workspace directory. "
                 "Use a filename from this run's outputs directory. Do not retry a path outside it.",
                 status_code=403,
             ) from exc
@@ -212,7 +212,7 @@ class UploadToS3Tool(Tool):
     def _upload(self, file_path: str, target_filename: str | None, *, notify: bool, allow_empty: bool = False) -> str:
         try:
             if notify and self.observer:
-                card_content = [{"icon": "upload", "text": f"Uploading {file_path}"}]
+                card_content = [{"icon": "upload", "text": "Uploading file"}]
                 self.observer.add_message("", ProcessType.CARD, json.dumps(card_content, ensure_ascii=False))
 
             # 1. Validate inputs
@@ -239,18 +239,18 @@ class UploadToS3Tool(Tool):
             # 3. Check file exists and is a regular file
             if not os.path.exists(abs_path):
                 raise SandboxCallbackPublicError(
-                    f"File does not exist: {file_path}. Verify the output was written before uploading.",
+                    "File does not exist. Verify the output was written before uploading.",
                     status_code=404,
                 )
 
             if not os.path.isfile(abs_path):
-                raise SandboxCallbackPublicError(f"Path is not a regular file: {file_path}")
+                raise SandboxCallbackPublicError("Path is not a regular file.")
 
             # 4. Validate metadata and upload through the same pinned handle.
             with _open_upload_file(abs_path, workspace) as file_obj:
                 info = os.fstat(file_obj.fileno())
                 if not stat.S_ISREG(info.st_mode):
-                    raise SandboxCallbackPublicError(f"Path is not a regular file: {file_path}")
+                    raise SandboxCallbackPublicError("Path is not a regular file.")
                 file_size = info.st_size
                 if file_size > self.MAX_UPLOAD_SIZE:
                     raise SandboxCallbackPublicError(
@@ -258,7 +258,7 @@ class UploadToS3Tool(Tool):
                         f"Please use a smaller file."
                     )
                 if file_size == 0 and not allow_empty:
-                    raise SandboxCallbackPublicError(f"File is empty: {file_path}")
+                    raise SandboxCallbackPublicError("File is empty. Write content before uploading.")
 
                 # 5. Determine target filename and S3 key
                 target_name = target_filename or os.path.basename(abs_path)
@@ -313,6 +313,6 @@ class UploadToS3Tool(Tool):
                 internal_message=f"Failed to upload file: {exc}",
                 status_code=exc.status_code,
             ) from exc
-        except Exception as e:
-            logger.error(f"Upload failed: {e}")
-            raise Exception(f"Failed to upload file: {e}")
+        except Exception as exc:
+            logger.exception("Upload failed run_id=%s", self.run_id)
+            raise SandboxCallbackPublicError("Failed to upload file. Please try again.") from exc
