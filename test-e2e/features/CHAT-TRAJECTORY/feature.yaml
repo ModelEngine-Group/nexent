@@ -83,6 +83,8 @@ feature:
     description: 管理员在当前租户按同一步骤的实际智能体版本、工具、时间和行为检索。列表只读授权范围内的运行概况和操作明细，按运行分页及回复去重，区分未知和不完整。逐项核对原始步骤后才能手动提交来源。清理、撤权和重建不得恢复失效信息。
   - rule_id: TRJ-RULE-016
     description: 轨迹操作明细可选接外部索引，统一按租户与运行修订存储、查询和撤销。外部只保存检索字段。当前权限、回复修订和结果计数由 PostgreSQL 复核，未同步或查询故障时仍能查到已发布记录。
+  - rule_id: TRJ-RULE-017
+    description: 运行概况、操作明细和问题分析共用按请求类型分派的只读查询接口。运行列表、筛选项、步骤与本人诊断历史分别保留原权限、筛选、分页和计数。查询失败或能力缺失时不得跨层重试或返回伪造空页。
   required_test_stages:
   - D2
   - D3
@@ -90,6 +92,7 @@ feature:
   - D5
   source:
     requirement_ids:
+    - CHAT-TRAJECTORY-UNIFIED-QUERY-20261225
     - CHAT-TRAJECTORY-INDEX-20261225
     - CHAT-TRAJECTORY-EVIDENCE-20261224
     - CHAT-TRAJECTORY-DIAGNOSIS-V34
@@ -127,7 +130,7 @@ feature:
     - CHAT-TRAJECTORY-REFRESH-20261116
     - CHAT-TRAJECTORY-IMPORT-EXPORT-20261117
     spec_path: nexent-doc/docs/Developing/chat-local-file-trajectory/proposal.md
-    notes: Current rules include TRJ-RULE-001 through TRJ-RULE-016. Preserve existing
+    notes: Current rules include TRJ-RULE-001 through TRJ-RULE-017. Preserve existing
       D1 and the retired TRJ-RULE-009 provenance. Native archive exchange is implemented;
       POST /trajectory/import remains temporary, while current UI uploads use persistent
       imports with private owner-scoped lists. See changes/ops-trajectory-saved-imports

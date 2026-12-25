@@ -1,13 +1,12 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Session-authenticated diagnosis and private report history."""
 
-from typing import Literal
-
 from fastapi import APIRouter, Query, Response
 from fastapi.encoders import jsonable_encoder
-
 from pydantic import AwareDatetime
 
+# isort: split
+from contracts.system.trajectory_queries import DiagnosisResult, DiagnosisSource
 from management.api.evolution.tasks import Identity
 from management.db.evolution import diagnosis
 from management.services.evolution import diagnosis_history, diagnosis_jobs
@@ -40,11 +39,10 @@ def list_history(caller: Identity, response: Response, offset: int = Query(0, ge
                  limit: int = Query(10, ge=1, le=50), since: AwareDatetime | None = None,
                  until: AwareDatetime | None = None, agent: str = Query("", max_length=100),
                  keyword: str = Query("", max_length=200),
-                 source: Literal["reply", "execution", "evaluation"] | None = None,
-                 result: Literal["running", "findings", "no_findings", "failed", "insufficient_evidence"] | None = None):
+                 source: DiagnosisSource | None = None, result: DiagnosisResult | None = None):
     response.headers["Cache-Control"] = "no-store"
-    return diagnosis_history.history(*caller, offset, limit, since=since, until=until, agent=agent.strip(),
-                                     keyword=keyword.strip(), source=source, result=result)
+    return diagnosis_history.history(*caller, offset, limit, since=since, until=until, agent=agent,
+                                     keyword=keyword, source=source, result=result)
 
 
 @router.get("/history/{history_id}")

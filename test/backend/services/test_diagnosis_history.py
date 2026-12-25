@@ -4,7 +4,7 @@
 import json
 from concurrent.futures import Future
 from contextlib import nullcontext
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from threading import Event
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -16,6 +16,7 @@ from sqlalchemy.orm import sessionmaker
 
 from contracts.errors.codes import ErrorCode
 from contracts.errors.exceptions import AgentDraftEditError, AppException
+from contracts.system.trajectory_queries import DiagnosisHistoryQuery
 from management.db.evolution import diagnosis as db
 from management.services.evolution import attribution, diagnosis_jobs
 from management.services.evolution import context, diagnosis_history as service, execution, jiuwen, material, runner
@@ -91,6 +92,108 @@ def test_keyword_search_precedes_pagination(monkeypatch, report):
     assert page("补计")["total"] == 0
     assert page("保温箱")["total"] == 33
     assert page("private")["total"] == 0
+
+
+def test_history_queries_bind_each_caller_and_recheck_unavailable_sources(monkeypatch, report):
+    saved, *_ = report
+    calls = []
+
+    def read(user, tenant, cursor, limit, *filters):
+        calls.append(("read", user, tenant, cursor, limit))
+        return 7, [{"history_id": 4, "snapshot": saved, "summary": {"findings": 1}}]
+
+    def deny(snapshot, user, tenant):
+        assert snapshot is saved
+        calls.append(("authorize", user, tenant))
+        raise AppException(ErrorCode.COMMON_FORBIDDEN)
+
+    monkeypatch.setattr(service.diagnosis, "history", read)
+    monkeypatch.setattr(service, "authorize_history", deny)
+    first = service.queries_for("owner", "alpha")
+    second = service.queries_for("viewer", "beta")
+    query = DiagnosisHistoryQuery(offset=3, limit=1, agent="  ", keyword="  ")
+    for bound, user, tenant in ((first, "owner", "alpha"), (second, "viewer", "beta"), (first, "owner", "alpha")):
+        assert bound.query(query) == {
+            "total": 7,
+            "items": [{"history_id": 4, "summary": {"findings": 1}, "unavailable": True}],
+        }
+        assert calls[-2:] == [("read", user, tenant, 3, 1), ("authorize", user, tenant)]
+
+
+def test_history_query_counts_only_authorized_matches_across_batches(monkeypatch, report):
+    saved, *_ = report
+    read_batches = []
+    authorized = service.authorize_history
+    since = datetime(2026, 1, 1, tzinfo=UTC)
+    until = since + timedelta(days=1)
+
+    def read(user, tenant, cursor, limit, *filters):
+        assert (user, tenant) == ("ops", "alpha")
+        assert filters == (since, until, "evaluation", "findings")
+        read_batches.append((cursor, limit))
+        return 28, [{"history_id": i, "snapshot": {**saved, "id": i}} for i in range(cursor, min(28, cursor + limit))]
+
+    def check(snapshot, user, tenant):
+        assert (user, tenant) == ("ops", "alpha")
+        if snapshot["id"] in (0, 24, 26):
+            raise AppException(ErrorCode.COMMON_RESOURCE_NOT_FOUND)
+        return authorized(snapshot, user, tenant)
+
+    monkeypatch.setattr(service.diagnosis, "history", read)
+    monkeypatch.setattr(service, "authorize_history", check)
+    request = DiagnosisHistoryQuery(
+        offset=22,
+        limit=2,
+        since=since,
+        until=until,
+        source="evaluation",
+        result="findings",
+        agent=" DELIv ",
+        keyword=" COLD ",
+    )
+    page = service.queries_for("ops", "alpha").query(request)
+    assert read_batches == [(0, 25), (25, 25)]
+    assert page["total"] == 25
+    assert [row["history_id"] for row in page["items"]] == [23, 25]
+    assert all(set(row) == {"history_id", "title", "agents"} for row in page["items"])
+
+
+def test_history_query_does_not_return_partial_results_after_read_failure(mocker, report):
+    saved, *_ = report
+    batch = [{"history_id": i, "snapshot": saved} for i in range(25)]
+    read = mocker.patch.object(service.diagnosis, "history", side_effect=[(26, batch), TimeoutError("database")])
+    with pytest.raises(TimeoutError, match="database"):
+        service.queries_for("ops", "alpha").query(DiagnosisHistoryQuery(keyword="cold", limit=1))
+    assert read.call_count == 2
+
+
+def test_history_http_and_legacy_entry_points_dispatch_the_same_typed_query(mocker):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    # isort: split
+    from management.api.evolution import attribution as api
+    from management.api.evolution.tasks import identity
+
+    caller = ("ops", "alpha")
+    page = {"items": [{"history_id": 72}], "total": 12}
+    bind = mocker.patch.object(service, "queries_for")
+    bind.return_value.query.return_value = page
+    app = FastAPI()
+    app.include_router(api.router)
+    app.dependency_overrides[identity] = lambda: caller
+    filters = {"agent": "  Delivery ", "keyword": "  fees ", "source": "reply", "result": "running"}
+    with TestClient(app) as client:
+        response = client.get("/attribution/history", params=dict(filters, offset=3, limit=1, tenant_id="other"))
+        assert response.status_code == 200 and response.json() == page
+        assert response.headers["Cache-Control"] == "no-store"
+        assert client.get("/attribution/history", params={"limit": 51}).status_code == 422
+    assert service.history(*caller, 3, 1, since=None, until=None, **filters) == page
+    expected = DiagnosisHistoryQuery(
+        offset=3, limit=1, agent="Delivery", keyword="fees", source="reply", result="running"
+    )
+    assert bind.call_args_list == [mocker.call(*caller)] * 2
+    assert bind.return_value.query.call_args_list == [mocker.call(expected)] * 2
 
 
 @pytest.mark.parametrize("status", ["RUNNING", "DRAFT", "VALIDATED", "PUBLISHED", "NO_IMPROVEMENT"])

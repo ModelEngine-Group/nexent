@@ -18,7 +18,6 @@ from ops.api.trajectory.upload import read_archive_form
 from ops.services.trajectory.access import Actor
 from ops.services.trajectory.cleanup import cleanup
 from ops.services.trajectory.cleanup_schedule import read_schedule, save_schedule
-from ops.services.trajectory.collection import facets, records
 from ops.services.trajectory.exchange import (
     configured_limits,
     export_conversation,
@@ -27,7 +26,7 @@ from ops.services.trajectory.exchange import (
 from ops.services.trajectory.primitives import CURRENT_CANCEL, QueryError
 from ops.services.trajectory.dependencies import get_service
 from ops.services.trajectory.saved_imports import configured_store
-from ops.services.trajectory.step_search import search_steps
+from ops.services.trajectory.query import queries_for
 from pydantic import ValidationError
 
 logger = logging.getLogger(__name__)
@@ -179,27 +178,7 @@ async def list_records(request: Request, authorization: str | None = Header(None
             if len(values) > 1:
                 params[key] = values
         params.pop("query_id", None)  # Older clients may still send this field.
-        query = RecordsQuery.model_validate(params)
-        if query.facet:
-            return facets(
-                service,
-                actor,
-                query.filters,
-                query.facet,
-                search=query.search,
-                cursor=query.cursor,
-                limit=query.limit,
-            )
-        return records(
-            service,
-            actor,
-            query.filters,
-            view=query.view,
-            page=query.page,
-            page_size=query.page_size,
-            sort_by=query.sort_by,
-            sort_order=query.sort_order,
-        )
+        return queries_for(service, actor).query(RecordsQuery.model_validate(params))
 
     return await dispatch(request, authorization, operation)
 
@@ -207,7 +186,7 @@ async def list_records(request: Request, authorization: str | None = Header(None
 @router.post("/steps/search")
 async def list_steps(request: Request, body: StepSearchQuery, authorization: str | None = Header(None)):
     return await dispatch(
-        request, authorization, lambda service, actor: search_steps(service, actor, body), request_owned=True,
+        request, authorization, lambda service, actor: queries_for(service, actor).query(body), request_owned=True,
     )
 
 

@@ -43,7 +43,7 @@ async def archive_api(mocker):
 
 async def test_records_ignore_legacy_query_id_and_keep_validation(archive_api, mocker):
     client, _, source, _ = archive_api
-    records = mocker.patch.object(api, "records", return_value={"items": [], "total": 0})
+    records = mocker.patch("ops.services.trajectory.collection.records", return_value={"items": [], "total": 0})
 
     response = await client.get(
         "/trajectory/records",

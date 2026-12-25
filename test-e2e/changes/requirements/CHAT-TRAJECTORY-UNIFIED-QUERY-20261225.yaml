@@ -1,0 +1,35 @@
+schema_version: '1.0'
+change:
+  change_id: CHAT-TRAJECTORY-UNIFIED-QUERY-20261225
+  requirement_id: CHAT-TRAJECTORY-UNIFIED-QUERY-20261225
+  change_type: requirement
+  title: 运行概况、操作明细和问题分析共用查询接口
+  description: 用类型化请求选择查询能力，允许同一客户端调用三个既有端点。服务端按请求绑定当前身份，保留分层权限、筛选、分页和错误语义。
+  feature_contract_changed: true
+  affected_features:
+    existing: [MGMT-AGENT-EVOLUTION]
+    modified: [CHAT-TRAJECTORY]
+    added: []
+    retired: []
+  affected_cases:
+    existing: [CHAT-TRAJECTORY-QUERY-D2-001, CHAT-TRAJECTORY-SEARCH-D2-001, CHAT-TRAJECTORY-INDEX-D3-001, CHAT-TRAJECTORY-SEARCH-D5-001, AGENT-EVOLUTION-D2-003]
+    modified: []
+    added: [CHAT-TRAJECTORY-UNIFIED-QUERY-D2-001]
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    reason: 原有测试分别覆盖各端点，缺少同一查询接口跨层选择、请求序列化、服务能力和身份隔离的断言。
+    behaviors:
+    - 三种请求各自命中对应的读取方法，未绑定能力或未知类型不得改用其他查询。
+    - 现有列表和筛选项、步骤快照、历史偏移各自保留校验和分页语义，拒绝伪造历史用户或租户。
+    - 客户端区分 Ops 与 Management 的响应，保留多选和零值，错误不当作空页。诊断可搜索字段须先经过来源核验。
+    test_selectors:
+    - test/backend/contracts/test_trajectory_queries.py
+    - test/backend/infrastructure/test_trajectory_gateway_queries.py
+    - test/backend/ops/test_trajectory_query.py
+    - test/backend/ops/test_trajectory_archive_api.py
+    - test/backend/ops/test_trajectory_migration.py
+    - test/backend/ops/test_trajectory_step_search.py
+    - test/backend/services/trajectory/test_pg_pages.py
+    - test/backend/services/test_diagnosis_history.py
+  notes: 可观测团队负责统一接口，智能体评估负责原诊断回归。新增 D2 使用真实服务路由和隔离身份及数据，复用已有 D3 与 D5，保留全部 D1。

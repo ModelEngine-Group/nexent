@@ -133,7 +133,7 @@ def test_enabled_ops_serves_private_queries_on_existing_api_prefix(
     service = Mock()
     monkeypatch.setattr(trajectory, "get_service", lambda: service)
     records = Mock(return_value={"items": [], "total": 0})
-    monkeypatch.setattr(trajectory, "records", records)
+    monkeypatch.setattr("ops.services.trajectory.collection.records", records)
     app = create_app()
     paths = set(app.openapi()["paths"])
     assert "/trajectory/records" in paths

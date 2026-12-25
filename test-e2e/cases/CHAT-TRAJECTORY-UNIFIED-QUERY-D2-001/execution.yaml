@@ -1,0 +1,21 @@
+schema_version: '1.0'
+case_id: CHAT-TRAJECTORY-UNIFIED-QUERY-D2-001
+implementations:
+- framework: pytest
+  file: test.py
+  selector: test_
+preparation:
+  families: []
+  anchors: false
+  special_assets: false
+  d4_groups: []
+notes: >-
+  Observability owns this in-process API Case. The test mounts the original Ops
+  and Management routers and sends queries via a session-bound TestClient. Session
+  identity, PostgreSQL reads, evaluation lookup and the candidate index are controlled
+  in memory. No shared factory, container, model or deployed service is needed. Each
+  fixture restores replacements, closes its own client, shuts down its managed
+  thread manager and checks for active tasks and analysis submissions.
+acceptance_bindings:
+  AC-011: [test_query_preserves_record_facets_and_step_snapshot]
+  AC-012: [test_member_history_filters_before_offset_and_keeps_ops_denial]

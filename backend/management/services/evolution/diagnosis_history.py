@@ -2,9 +2,15 @@
 """Rehydrate authorized report metadata and resolve selected findings."""
 
 import re
+from functools import partial
 
 from contracts.errors.codes import ErrorCode
 from contracts.errors.exceptions import AgentDraftEditError, AppException
+from contracts.system.trajectory_queries import (
+    DiagnosisHistoryQuery,
+    DiagnosisPage,
+    TrajectoryQueries,
+)
 from management.db.agent.repository import batch_search_agent_display_names
 from management.db.evolution import diagnosis
 from management.services.agent.authorization import require_agent_draft_edit
@@ -71,12 +77,35 @@ def _metadata(snapshot, run, rows, tenant):
     return dict(title=" ".join(title.split())[:60], agents=labels), [*words, *titles]
 
 
-def history(user, tenant, offset, limit, *, since, until, source, result, keyword, agent):
+def queries_for(user: str, tenant: str) -> TrajectoryQueries:
+    """Bind private report search to this request's verified identity."""
+    return TrajectoryQueries(diagnoses=partial(_query_history, user, tenant))
+
+
+def history(user, tenant, offset, limit, *, since, until, source, result, keyword, agent) -> DiagnosisPage:
+    request = DiagnosisHistoryQuery(
+        offset=offset,
+        limit=limit,
+        since=since,
+        until=until,
+        source=source,
+        result=result,
+        keyword=keyword,
+        agent=agent,
+    )
+    return queries_for(user, tenant).query(request)
+
+
+def _query_history(user: str, tenant: str, request: DiagnosisHistoryQuery) -> DiagnosisPage:
     # Never search the serialized snapshot: hidden prompts, IDs and revoked sources are not searchable.
+    agent, keyword = request.agent.casefold(), request.keyword.casefold()
+    offset, limit = request.offset, request.limit
     filtered = bool(keyword or agent)
     cursor, count, page = (0 if filtered else offset), 0, []
     while True:
-        total, rows = diagnosis.history(user, tenant, cursor, 25 if filtered else limit, since, until, source, result)
+        total, rows = diagnosis.history(
+            user, tenant, cursor, 25 if filtered else limit, request.since, request.until, request.source, request.result
+        )
         for entry in rows:
             snapshot = entry.pop("snapshot")
             try:
@@ -89,16 +118,16 @@ def history(user, tenant, offset, limit, *, since, until, source, result, keywor
             report = snapshot["report"]
             if report.get("job_status") in diagnosis.ACTIVE:
                 entry.update(job_status=report["job_status"], processed=report["processed"], total=len(report["items"]))
-            if agent and not any(agent.casefold() in name.casefold() for name in meta["agents"]):
+            if agent and not any(agent in name.casefold() for name in meta["agents"]):
                 continue
-            if keyword and not any(keyword.casefold() in str(word).casefold() for word in words if word):
+            if keyword and not any(keyword in str(word).casefold() for word in words if word):
                 continue
             if not filtered or offset <= count < offset + limit:
                 page.append(dict(entry, **meta))
             count += 1
         cursor += len(rows)
         if not filtered or cursor >= total or not rows:
-            return dict(total=count if filtered else total, items=page)
+            return {"total": count if filtered else total, "items": page}
 
 
 def _progress(history_id, user, tenant):

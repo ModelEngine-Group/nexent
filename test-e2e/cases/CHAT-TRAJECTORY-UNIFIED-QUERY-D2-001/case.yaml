@@ -1,0 +1,67 @@
+schema_version: '1.0'
+stage: D2
+module: CHAT-MESSAGE
+case:
+  case_id: CHAT-TRAJECTORY-UNIFIED-QUERY-D2-001
+  feature_id: CHAT-TRAJECTORY
+  requirement_ids: [CHAT-TRAJECTORY-UNIFIED-QUERY-20261225]
+  business_rule_ids: [TRJ-RULE-017]
+  title: 通过统一查询接口读取运行概况、操作明细和问题分析
+  type: API-IT
+  priority: P0
+  status: active
+  automation: automated
+  source:
+    spec_path: nexent-doc/docs/Developing/ops-trajectory-evidence-search/proposal.md
+    acceptance_criteria: [AC-011, AC-012]
+  execution:
+    profiles:
+    - name: mock
+      required_services: []
+  objective: 使用同一查询客户端访问 Ops 和 Management 的原有路由，核对各层的身份、筛选、分页和失败语义。
+  preconditions:
+  - 本地测试应用挂载两个服务的真实查询路由，使用受控登录身份、数据库查询结果和诊断来源授权。
+  test_data:
+    profile: mock
+    fixtures:
+    - 管理员和普通成员各有独立身份。运行含多种状态和模型。操作明细可分两页。诊断历史含可读和已失权的来源。
+  steps:
+  - order: 1
+    action: 管理员以多选模型和状态查询运行，再用筛选项游标翻页。核对数据库收到的排序、偏移和租户范围。
+    expected: 多选值原样传递，运行列表使用页码并保留总数，筛选项使用独立游标，两种查询均不访问外部步骤索引。
+  - order: 2
+    action: 用同一客户端按工具、版本、时间和行为查询操作明细，沿快照游标翻页，再修改条件重用旧游标。
+    expected: 两页共享同一快照，保留运行和步骤计数，变更条件后返回 409，客户端不会将错误解释为空结果。
+  - order: 3
+    action: 以智能体和关键词筛选本人诊断历史，再按偏移量取页，查询仅失权来源包含的词。
+    expected: 先核验来源和筛选，再计算总数和分页。失权来源不出现在匹配记录和数量中。
+  - order: 4
+    action: 以普通成员身份查询运行和步骤，再使用同一身份读取本人的诊断历史。
+    expected: 两个 Ops 查询均返回 403，普通成员仍可读取本人获准的诊断报告，错误不会影响其他层。
+  expected_results:
+  - 多选值原样传递，运行列表使用页码并保留总数，筛选项使用独立游标，两种查询均不访问外部步骤索引。
+  - 两页共享同一快照，保留运行和步骤计数，变更条件后返回 409，客户端不会将错误解释为空结果。
+  - 先核验来源和筛选，再计算总数和分页。失权来源不出现在匹配记录和数量中。
+  - 两个 Ops 查询均返回 403，普通成员仍可读取本人获准的诊断报告，错误不会影响其他层。
+  forbidden_side_effects:
+  - 运行列表和筛选项不得查询外部步骤索引。无效游标不能继续读取步骤。
+  - 不得泄露已失权来源的内容，查询不得新建诊断或提交分析任务。
+  cleanup:
+  - 关闭测试客户端和受管线程，恢复受控边界与身份。测试不连接共享数据库或真实外部索引。
+  contract:
+    protocol: HTTP JSON
+    request_expectations:
+    - 通过同一个 query(request) 调用 GET /api/trajectory/records、POST /api/trajectory/steps/search 和 GET /api/attribution/history。
+    response_expectations:
+    - 保留原有业务结果和分页字段，透传 HTTP 错误状态，各服务按当前身份独立授权。
+  acceptance:
+  - id: AC-011
+    description: 运行、筛选项和操作明细按各自规则读取，保留多选、计数、快照和错误。
+    steps: [1, 2]
+    expected_results: [1, 2]
+    forbidden_side_effects: [1]
+  - id: AC-012
+    description: 问题分析只按获准来源搜索和分页，读取本人报告不受 Ops 管理员权限影响。
+    steps: [3, 4]
+    expected_results: [3, 4]
+    forbidden_side_effects: [2]
