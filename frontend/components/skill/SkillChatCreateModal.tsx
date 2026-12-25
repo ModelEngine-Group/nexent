@@ -4,7 +4,6 @@
 
 import { useCallback, useMemo, useRef, useState } from "react";
 import { App } from "antd";
-import { safeUUID } from "@/lib/utils";
 import { useTranslation } from "react-i18next";
 import { Drawer } from "antd";
 import { useAuthorizationContext } from "@/components/providers/AuthorizationProvider";
@@ -49,7 +48,7 @@ export default function SkillChatCreateModal({
   const { t, i18n } = useTranslation("common");
   const { message, modal } = App.useApp();
   const { user } = useAuthorizationContext();
-  const [sessionId, setSessionId] = useState(() => safeUUID());
+  const [sessionKey, setSessionKey] = useState(0);
   const [draft, setDraft] = useState(initialSkillCreationDraft);
   const draftRef = useRef(initialSkillCreationDraft);
   const [edited, setEdited] = useState<SkillChatPayload | null>(null);
@@ -155,7 +154,7 @@ export default function SkillChatCreateModal({
   const newSession = () =>
     confirmDiscard(async () => {
       if (!(await clearCache())) return;
-      setSessionId(safeUUID());
+      setSessionKey((previous) => previous + 1);
       draftRef.current = initialSkillCreationDraft;
       checkpoint.current = initialSkillCreationDraft;
       setDraft(initialSkillCreationDraft);
@@ -208,7 +207,7 @@ export default function SkillChatCreateModal({
         >
           <div className="min-h-0 flex-1">
             <Nl2SkillChatPanel
-              key={sessionId}
+              key={sessionKey}
               getDraftSnapshot={getDraftSnapshot}
               onStreamEvent={handleEvent}
               language={i18n.language?.startsWith("en") ? "en" : "zh"}
@@ -221,7 +220,7 @@ export default function SkillChatCreateModal({
           </div>
         </section>
         <SkillChatEditor
-          key={sessionId}
+          key={sessionKey}
           scopeKey={scopeKey}
           draftActions={draftActions}
           payload={generated ?? EMPTY_SKILL_DRAFT}

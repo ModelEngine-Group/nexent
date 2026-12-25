@@ -225,12 +225,14 @@ test("closing an empty dialog returns directly to the repository", async () => {
 });
 test("starts a fresh chat and draft only after confirming discard", async () => {
   const { props } = show();
-  fireEvent.click(screen.getByText("Generate skill"));
+  const chat = screen.getByText("Generate skill");
+  const editor = screen.getByLabelText("Generated name");
+  fireEvent.click(chat);
   fireEvent.click(screen.getByText("New conversation"));
   fireEvent.click(await screen.findByRole("button", { name: "common.cancel" }));
-  expect(screen.getByLabelText("Generated name")).toHaveTextContent(
-    "generated-skill"
-  );
+  expect(screen.getByText("Generate skill")).toBe(chat);
+  expect(screen.getByLabelText("Generated name")).toBe(editor);
+  expect(editor).toHaveTextContent("generated-skill");
   await waitFor(() =>
     expect(screen.queryByText("skillChat.discardTitle")).toBeNull()
   );
@@ -241,6 +243,8 @@ test("starts a fresh chat and draft only after confirming discard", async () => 
   await waitFor(() =>
     expect(screen.getByLabelText("Generated name")).toBeEmptyDOMElement()
   );
+  expect(screen.getByText("Generate skill")).not.toBe(chat);
+  expect(screen.getByLabelText("Generated name")).not.toBe(editor);
   expect(props.onClose).not.toHaveBeenCalled();
 });
 
