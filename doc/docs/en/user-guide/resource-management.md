@@ -94,7 +94,7 @@ A user can hold multiple ordinary roles (for example, Administrator + Developer)
 
 ### 1.5 Custom Roles
 
-Besides built-in roles, tenant administrators and the Super Administrator can create **custom roles** for a tenant and grant menus and operations granularly. A custom role is valid only in its tenant, and users assigned the role receive the corresponding menus and permission points. For the full list of permission points, see [Permission Catalog and Permission Points](#37-permission-catalog-and-permission-points).
+Besides built-in roles, tenant administrators and the Super Administrator can create **custom roles** for a tenant and grant menus and operations granularly. A custom role is valid only in its tenant, and users assigned the role receive the corresponding menus and permission points. For the full list of permission points, see [Permission Catalog and Permission Points](#_3-7-permission-catalog-and-permission-points).
 
 #### Role Management
 

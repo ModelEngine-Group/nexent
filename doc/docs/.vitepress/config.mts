@@ -242,7 +242,30 @@ export default defineConfig({
               },
               {
                 "text": "Resource Management",
-                "link": "/en/user-guide/resource-management"
+                "link": "/en/user-guide/resource-management",
+                "collapsed": false,
+                "items": [
+                  {
+                    "text": "Custom Roles",
+                    "link": "/en/user-guide/resource-management#_1-5-custom-roles"
+                  },
+                  {
+                    "text": "Permission Catalog",
+                    "link": "/en/user-guide/resource-management#_3-7-permission-catalog-and-permission-points"
+                  },
+                  {
+                    "text": "Resource Grants",
+                    "link": "/en/user-guide/resource-management#_3-8-resource-grants"
+                  },
+                  {
+                    "text": "User Management",
+                    "link": "/en/user-guide/resource-management#_4-6-user-management"
+                  },
+                  {
+                    "text": "User Group Management",
+                    "link": "/en/user-guide/resource-management#_4-7-user-group-management"
+                  }
+                ]
               },
               {
                 "text": "Operations Management",
@@ -692,7 +715,30 @@ export default defineConfig({
               },
               {
                 "text": "资源管理",
-                "link": "/zh/user-guide/resource-management"
+                "link": "/zh/user-guide/resource-management",
+                "collapsed": false,
+                "items": [
+                  {
+                    "text": "自定义角色",
+                    "link": "/zh/user-guide/resource-management#_1-5-自定义角色"
+                  },
+                  {
+                    "text": "权限目录与权限点",
+                    "link": "/zh/user-guide/resource-management#_3-7-权限目录与权限点"
+                  },
+                  {
+                    "text": "资源授权",
+                    "link": "/zh/user-guide/resource-management#_3-8-资源授权"
+                  },
+                  {
+                    "text": "用户管理",
+                    "link": "/zh/user-guide/resource-management#_4-6-用户管理"
+                  },
+                  {
+                    "text": "用户组管理",
+                    "link": "/zh/user-guide/resource-management#_4-7-用户组管理"
+                  }
+                ]
               },
               {
                 "text": "运维管理",
