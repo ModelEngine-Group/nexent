@@ -8,6 +8,8 @@ import {
   ConfigProvider,
   Dropdown,
   Input,
+  InputNumber,
+  Pagination,
   Select,
   Table,
   theme,
@@ -26,6 +28,7 @@ import type {
 import { groupAndDescendants, groupHierarchy } from "./groupHierarchy";
 import { IncludeDescendantsButton } from "./IncludeDescendantsButton";
 
+const PAGE_SIZES = [5, 10, 20];
 const GRANT_TABLE_THEME = {
   components: { Table: { cellPaddingBlockSM: 6, cellPaddingInlineSM: 10 } },
 };
@@ -98,10 +101,13 @@ export default function GrantGroupTable({
   const canSetAction = !locked && !isModel && actions.length > 1;
   const fixedAction = draft.action ?? default_action;
   const summary = readOnly && !dialog;
-  const paginated = !dialog && !isModel && !everyone;
   const [search, setSearch] = useState("");
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(PAGE_SIZES[0]);
+  const [jumpPage, setJumpPage] = useState<number | null>(null);
   const [collapsed, setCollapsed] = useState<Set<number>>(() => new Set());
   function toggleGroup(id: number) {
+    setJumpPage(null);
     setCollapsed((current) => {
       const next = new Set(current);
       if (!next.delete(id)) next.add(id);
@@ -142,7 +148,7 @@ export default function GrantGroupTable({
   const rows: Group[] = [];
   const depths = new Map<number, number>();
   if (hierarchical) {
-    // Flatten visible rows before pagination so select-all only affects this page.
+    // Flatten expanded branches before paginating the visible rows.
     const visit = (group: Group, depth: number) => {
       const visible = groups.has(group.group_id);
       if (visible) {
@@ -164,6 +170,36 @@ export default function GrantGroupTable({
     }
   }
 
+  // Search limits the header selection. Pagination and collapsed branches do not.
+  const targetIds = term
+    ? rows.map((group) => group.group_id)
+    : [...groups.keys()];
+  const selectedTargets = targetIds.filter((id) => selected.has(id)).length;
+  const selectAllLabel = t(
+    term ? "resourceGrant.selectMatchingGroups" : "resourceGrant.selectAllGroups",
+    { count: targetIds.length }
+  );
+  const pageCount = Math.max(1, Math.ceil(rows.length / pageSize));
+  const currentPage = Math.min(page, pageCount);
+  const start = (currentPage - 1) * pageSize;
+  const pageRows = rows.slice(start, start + pageSize);
+  function changePage(next: number) {
+    setPage(next);
+    setJumpPage(null);
+  }
+  function jumpToPage() {
+    if (jumpPage !== null) {
+      changePage(Math.max(1, Math.min(pageCount, Math.trunc(jumpPage))));
+    }
+  }
+  // Ant Design stores the Shift selection anchor as a page-relative row index.
+  // Reset it when the visible rows change, keeping selections in the draft.
+  const tableKey = JSON.stringify([
+    currentPage,
+    term,
+    pageRows.map((group) => group.group_id),
+  ]);
+
   function select(ids: number[]) {
     const items: GrantRow[] = [];
     for (const id of new Set(ids)) {
@@ -183,6 +219,15 @@ export default function GrantGroupTable({
 
   function selectBranch(groupId: number) {
     select([...selected.keys(), ...groupAndDescendants(groupId, children)]);
+  }
+
+  function toggleAll(checked: boolean) {
+    if (checked) {
+      select([...selected.keys(), ...targetIds]);
+    } else {
+      const removed = new Set(targetIds);
+      update(draft.items.filter((item) => !removed.has(item.group_id)));
+    }
   }
 
   function setGroupAction(action: GrantAction, groupId?: number) {
@@ -206,7 +251,10 @@ export default function GrantGroupTable({
       aria-label={t("resourceGrant.search")}
       className="max-w-56"
       value={search}
-      onChange={(event) => setSearch(event.target.value)}
+      onChange={(event) => {
+        setSearch(event.target.value);
+        changePage(1);
+      }}
     />
   );
   const selectedCount = (
@@ -270,21 +318,17 @@ export default function GrantGroupTable({
   const help = helpKey();
   const table = (
     <Table<Group>
+      key={tableKey}
       rowKey="group_id"
-      dataSource={rows}
+      dataSource={pageRows}
       locale={{ emptyText: t("resourceGrant.noGroups") }}
       tableLayout="fixed"
       size="small"
       classNames={{
         section: "overflow-hidden rounded-lg border",
-        header: compactPreview ? { wrapper: "sticky top-0 z-10" } : undefined,
       }}
       styles={{
         section: { borderColor: token.colorBorderSecondary },
-        // Keep the section's border shadows outside the scrollable area.
-        content: compactPreview
-          ? { maxHeight: "min(340px, 42vh)", overflowY: "auto" }
-          : undefined,
         header: everyone && !compact
           ? {
               cell: {
@@ -302,19 +346,8 @@ export default function GrantGroupTable({
             }
           : undefined,
       }}
-      scroll={
-        summary || compact ? undefined : { x: 580, y: "min(340px, 42vh)" }
-      }
-      pagination={
-        !paginated
-          ? false
-          : {
-              pageSize: 10,
-              simple: { readOnly: true },
-              hideOnSinglePage: true,
-              showSizeChanger: false,
-            }
-      }
+      scroll={summary || compact ? undefined : { x: 580 }}
+      pagination={false}
       rowSelection={
         summary
           ? undefined
@@ -330,7 +363,20 @@ export default function GrantGroupTable({
                   disabled
                   aria-label={t("resourceGrant.tenantPublic")}
                 />
-              ) : undefined,
+              ) : (
+                <Checkbox
+                  aria-label={selectAllLabel}
+                  title={selectAllLabel}
+                  checked={
+                    targetIds.length > 0 && selectedTargets === targetIds.length
+                  }
+                  indeterminate={
+                    selectedTargets > 0 && selectedTargets < targetIds.length
+                  }
+                  disabled={disabled || locked || !targetIds.length}
+                  onChange={(event) => toggleAll(event.target.checked)}
+                />
+              ),
               getCheckboxProps: (group) => ({
                 disabled: disabled || locked,
                 "aria-label": group.group_name,
@@ -445,28 +491,92 @@ export default function GrantGroupTable({
     />
   );
   return (
-    <div className="flex min-w-0 flex-col gap-4">
-      {scopePicker}
-      {!everyone && (
-        <div
-          role="group"
-          aria-label={t("resourceGrant.group")}
-          className="flex flex-wrap items-center justify-between gap-3"
-        >
-          {searchInput}
-          {selectedCount}
-        </div>
-      )}
-      <ConfigProvider theme={GRANT_TABLE_THEME}>{table}</ConfigProvider>
-      {(help || hint) && (
-        <div className="flex items-start gap-1.5 text-body-1 text-[var(--color-text-secondary)]">
-          <Info size={14} className="mt-0.5 shrink-0" aria-hidden />
-          <div>
-            {help && <span>{t(help)}</span>}
-            {hint}
+    <div className="flex min-w-0 flex-col gap-2">
+      <div className="flex min-w-0 flex-col gap-4">
+        {scopePicker}
+        {!everyone && (
+          <div
+            role="group"
+            aria-label={t("resourceGrant.group")}
+            className="flex flex-wrap items-center justify-between gap-3"
+          >
+            {searchInput}
+            {selectedCount}
           </div>
-        </div>
-      )}
+        )}
+        <ConfigProvider theme={GRANT_TABLE_THEME}>{table}</ConfigProvider>
+      </div>
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-2 empty:hidden">
+        {(help || hint) && (
+          <div className="flex min-w-0 items-start gap-1.5 text-body-1 text-[var(--color-text-secondary)]">
+            <Info size={14} className="mt-0.5 shrink-0" aria-hidden />
+            <div>
+              {help && <span>{t(help)}</span>}
+              {hint}
+            </div>
+          </div>
+        )}
+        {rows.length > PAGE_SIZES[0] && (
+          <div className="ml-auto flex max-w-full flex-wrap items-center justify-end gap-1.5 text-xs">
+            <span className="whitespace-nowrap">
+              {t("common.pagination.total", { total: rows.length })}
+            </span>
+            <Select
+              size="small"
+              aria-label={t("agentConfig.list.pageSize")}
+              value={pageSize}
+              placement="topLeft"
+              getPopupContainer={(trigger: HTMLElement) =>
+                trigger.closest<HTMLElement>('[role="dialog"]') ?? document.body
+              }
+              options={PAGE_SIZES.map((size) => ({
+                value: size,
+                label: t("agentConfig.list.perPage", { count: size }),
+              }))}
+              onChange={(size) => {
+                setPageSize(size);
+                changePage(1);
+              }}
+              className="min-w-[88px]"
+            />
+            <Pagination
+              size="small"
+              current={currentPage}
+              pageSize={pageSize}
+              total={rows.length}
+              showSizeChanger={false}
+              showLessItems={compact}
+              onChange={changePage}
+            />
+            <div className="flex shrink-0 items-center gap-1">
+              <InputNumber
+                size="small"
+                aria-label={t("agentConfig.list.jumpPage")}
+                min={1}
+                max={pageCount}
+                controls={false}
+                value={jumpPage}
+                onChange={setJumpPage}
+                onPressEnter={(event) => {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  jumpToPage();
+                }}
+                className="!w-10"
+              />
+              <Button
+                size="small"
+                disabled={jumpPage === null}
+                className="!px-1.5"
+                autoInsertSpace={false}
+                onClick={jumpToPage}
+              >
+                {t("agentConfig.list.jump")}
+              </Button>
+            </div>
+          </div>
+        )}
+      </div>
     </div>
   );
 }

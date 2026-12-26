@@ -23,6 +23,8 @@ export interface GrantRow extends GrantItem {
 export interface GrantDraft {
   scope: GrantScope;
   items: GrantRow[];
+  /** UI only: an unfinished group selection must not be submitted as Private. */
+  pendingGroupSelection?: true;
   can_manage_grants?: boolean;
   /**
    * The action of a stored tenant-wide grant. Group grants and a draft that was

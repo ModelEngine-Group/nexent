@@ -338,7 +338,8 @@ it("keeps knowledge creation grants independent across collapse, search and pagi
   const box = (name: string) => screen.getByRole("checkbox", { name });
   const collapse = await screen.findByRole("button", { name: "收起 内科" });
   expect(screen.getByText(zh.resourceGrant.independentGroups)).toBeVisible();
-  expect(screen.queryByText("组11")).toBeNull();
+  expect(screen.queryByText("组6")).toBeNull();
+  expect(document.querySelector(".ant-pagination")).not.toBeNull();
   fireEvent.click(box("内科"));
   expect(box("心血管内科")).not.toBeChecked();
   fireEvent.click(box("心血管内科"));
@@ -347,7 +348,7 @@ it("keeps knowledge creation grants independent across collapse, search and pagi
   change.mockClear();
   fireEvent.click(collapse);
   expect(screen.queryByText("心血管内科")).toBeNull();
-  expect(screen.getByText("组11")).toBeInTheDocument();
+  expect(screen.getByText("组6")).toBeInTheDocument();
   const search = screen.getByPlaceholderText("搜索用户组");
   fireEvent.change(search, { target: { value: "心血管" } });
   expect(screen.getByText("内科 / 心血管内科")).toBeInTheDocument();
@@ -411,7 +412,236 @@ it("omits the hierarchy hint when knowledge creation only has top-level groups",
   expect(screen.queryByText(zh.resourceGrant.independentGroups)).toBeNull();
 });
 
+const pageGroups = Array.from({ length: 11 }, (_, i) => ({
+  group_id: i + 1,
+  group_name: `组${i + 1}`,
+}));
+
+it.each(["all", "groups"] as const)("paginates model creation grants for %s", async (scope) => {
+  mocks.getGrantConfig.mockResolvedValue(MODEL_CONFIG);
+  mocks.fetchGroupTree.mockResolvedValue(pageGroups);
+  const change = vi.fn();
+  await show(
+    <ResourceGrantTable
+      resourceType="model"
+      tenantId="tenant-a"
+      savedGrant={{ scope, items: [] }}
+      value={null}
+      readOnly={false}
+      disabled={false}
+      onChange={change}
+    />
+  );
+  await screen.findByText("组1");
+  expect(grantedRows()).toHaveLength(5);
+  expect(screen.getByText("共 11 条")).toBeVisible();
+  expect(screen.queryByText("组6")).toBeNull();
+  expect(screen.queryByText("组11")).toBeNull();
+  fireEvent.click(document.querySelector(".ant-pagination-next button")!);
+  expect(screen.getByText("组6")).toBeVisible();
+  fireEvent.click(screen.getByText("3", { selector: ".ant-pagination-item a" }));
+  expect(grantedRows()).toHaveLength(1);
+  const last = screen.getByRole("checkbox", { name: "组11" });
+  expect(change).not.toHaveBeenCalled();
+  if (scope === "all") {
+    expect(last).toBeDisabled();
+    expect(last).toBeChecked();
+    expect(last.closest("tr")).toHaveTextContent("可使用");
+  } else {
+    expect(last).toBeEnabled();
+    expect(last).not.toBeChecked();
+  }
+});
+
 describe("resource grant dialog", () => {
+  it.each(["kb", "aidp_kb", "agent", "mcp", "skill", "model"] as const)(
+    "uses five rows and numbered pages for %s grants",
+    async (resourceType) => {
+      await show(
+        <ResourceGrantDialog
+          resourceType={resourceType}
+          config={resourceType === "model" ? MODEL_CONFIG : KB_CONFIG}
+          groups={pageGroups.slice(0, 6)}
+          initial={{ scope: "groups", items: [] }}
+          readOnly={false}
+          onCancel={vi.fn()}
+          onConfirm={vi.fn()}
+        />
+      );
+      await waitFor(() => expect(screen.getByRole("dialog")).toBeVisible());
+      expect(grantedRows()).toHaveLength(5);
+      expect(screen.getByText("5条/页")).toBeVisible();
+      expect(screen.getByRole("spinbutton", { name: "跳转页码" })).toBeEnabled();
+      fireEvent.click(screen.getByText("2", { selector: ".ant-pagination-item a" }));
+      expect(grantedRows()).toHaveLength(1);
+      expect(screen.getByText("组6")).toBeVisible();
+      fireEvent.change(screen.getByPlaceholderText("搜索用户组"), {
+        target: { value: "组1" },
+      });
+      expect(screen.getByText("组1")).toBeVisible();
+      expect(document.querySelector(".ant-pagination")).toBeNull();
+    }
+  );
+
+  const groups = Array.from({ length: 25 }, (_, i) => ({
+    group_id: i + 1,
+    group_name: `${i < 14 ? "医疗" : "其他"}${i + 1}`,
+  }));
+  const nextPage = () =>
+    fireEvent.click(document.querySelector(".ant-pagination-next button")!);
+  const shiftCheck = (name: string) =>
+    fireEvent.click(screen.getByRole("checkbox", { name }), { shiftKey: true });
+
+  async function openPagedDialog(rows: Group[] = groups) {
+    const onConfirm = vi.fn();
+    await show(
+      <ResourceGrantDialog
+        config={MODEL_CONFIG}
+        groups={rows}
+        initial={{ scope: "groups", items: [granted(11, "use", "医疗11")] }}
+        readOnly={false}
+        onCancel={vi.fn()}
+        onConfirm={onConfirm}
+      />
+    );
+    await waitFor(() => expect(screen.getByRole("dialog")).toBeVisible());
+    return () => {
+      fireEvent.click(screen.getByRole("button", { name: label("确定") }));
+      return toGrantPayload(onConfirm.mock.calls[0][0]).items
+        .map((item) => item.group_id)
+        .sort((a, b) => a - b);
+    };
+  }
+
+  it("keeps selected groups when jumping and changing the page size", async () => {
+    const save = await openPagedDialog(groups.slice(0, 15));
+    const input = screen.getByRole("spinbutton", { name: "跳转页码" });
+    const jump = screen.getByRole("button", { name: label("跳转") });
+    expect(jump).toBeDisabled();
+    check("医疗1");
+    fireEvent.change(input, { target: { value: "3" } });
+    fireEvent.click(jump);
+    expect(screen.getByRole("checkbox", { name: "医疗11" })).toBeChecked();
+    expect(jump).toBeDisabled();
+
+    async function resize(size: number) {
+      fireEvent.mouseDown(screen.getByRole("combobox", { name: "每页条数" }));
+      fireEvent.click(await screen.findByText(`${size}条/页`, {
+        selector: ".ant-select-item-option-content",
+      }));
+    }
+    await resize(20);
+    expect(grantedRows()).toHaveLength(15);
+    await resize(10);
+    expect(grantedRows()).toHaveLength(10);
+    expect(screen.getByRole("checkbox", { name: "医疗1" })).toBeChecked();
+    fireEvent.change(input, { target: { value: "2" } });
+    fireEvent.keyDown(input, { key: "Enter", code: "Enter", keyCode: 13 });
+    expect(grantedRows()).toHaveLength(5);
+    check("其他15");
+    expect(save()).toEqual([1, 11, 15]);
+  });
+
+  it("resets the Shift range on page changes and preserves same-page ranges", async () => {
+    const save = await openPagedDialog();
+    nextPage();
+    check("医疗8");
+    shiftCheck("医疗10");
+    nextPage();
+    shiftCheck("医疗12");
+    expect(save()).toEqual([8, 9, 10, 11, 12]);
+  });
+
+  it("starts and clears a multi-page search on page one without extending a stale range", async () => {
+    const save = await openPagedDialog();
+    check("医疗1");
+    fireEvent.click(screen.getByText("4", { selector: ".ant-pagination-item a" }));
+    check("其他20");
+    const search = screen.getByPlaceholderText("搜索用户组");
+    fireEvent.change(search, { target: { value: "医疗" } });
+    expect(screen.getByText("医疗1")).toBeVisible();
+    shiftCheck("医疗2");
+    nextPage();
+    nextPage();
+    expect(grantedRows()).toHaveLength(4);
+    fireEvent.change(search, { target: { value: "" } });
+    expect(screen.getByText("医疗1")).toBeVisible();
+    expect(save()).toEqual([1, 2, 11, 20]);
+  });
+
+  it("forgets the Shift range when collapsing a group changes row positions", async () => {
+    const save = await openPagedDialog(
+      groups.map((group) =>
+        group.group_id === 2 ? { ...group, parent_group_id: 1 } : group
+      )
+    );
+    check("医疗5");
+    fireEvent.click(screen.getByRole("button", { name: "收起 医疗1" }));
+    shiftCheck("医疗3");
+    expect(save()).toEqual([3, 5, 11]);
+  });
+
+  it("selects and clears all pages including collapsed groups without replacing existing actions", async () => {
+    const onConfirm = vi.fn();
+    await show(
+      <ResourceGrantDialog
+        config={KB_CONFIG}
+        groups={pageGroups.map((group) =>
+          group.group_id === 2 ? { ...group, parent_group_id: 1 } : group
+        )}
+        initial={{ scope: "groups", items: [granted(11, "edit")] }}
+        readOnly={false}
+        onCancel={vi.fn()}
+        onConfirm={onConfirm}
+      />
+    );
+    await waitFor(() => expect(screen.getByRole("dialog")).toBeVisible());
+    const header = () =>
+      screen.getByRole("checkbox", { name: "全选 11 个用户组" });
+    expect(header()).toBePartiallyChecked();
+    fireEvent.click(screen.getByRole("button", { name: "收起 组1" }));
+    fireEvent.click(header());
+    expect(screen.getByText("已选择 11 个用户组")).toBeVisible();
+    nextPage();
+    expect(header()).toBeChecked();
+    expect(selectedGroups()).toHaveLength(5);
+    check("组10");
+    expect(header()).toBePartiallyChecked();
+    fireEvent.click(header());
+    fireEvent.click(screen.getByRole("button", { name: label("确定") }));
+    const payload = toGrantPayload(onConfirm.mock.calls[0][0]);
+    expect(payload.scope).toBe("groups");
+    expect(payload.items.sort((a, b) => a.group_id - b.group_id)).toEqual(
+      pageGroups.map(({ group_id }) => ({
+        group_id,
+        action: group_id === 11 ? "edit" : "view",
+      }))
+    );
+    fireEvent.click(header());
+    expect(screen.getByText("已选择 0 个用户组")).toBeVisible();
+    expect(header()).not.toBeChecked();
+  });
+
+  it("toggles only matching groups across pages and disables select-all for no matches", async () => {
+    const save = await openPagedDialog();
+    const search = screen.getByPlaceholderText("搜索用户组");
+    fireEvent.change(search, { target: { value: "其他" } });
+    const matches = () =>
+      screen.getByRole("checkbox", { name: "全选匹配的 11 个用户组" });
+    expect(matches()).not.toBePartiallyChecked();
+    fireEvent.click(matches());
+    expect(screen.getByText("已选择 12 个用户组")).toBeVisible();
+    nextPage();
+    expect(matches()).toBeChecked();
+    fireEvent.click(matches());
+    expect(screen.getByText("已选择 1 个用户组")).toBeVisible();
+    fireEvent.change(search, { target: { value: "无匹配" } });
+    expect(
+      screen.getByRole("checkbox", { name: "全选匹配的 0 个用户组" })
+    ).toBeDisabled();
+    expect(save()).toEqual([11]);
+  });
+
   it.each(["zh", "en"] as const)(
     "explains who retains model access with no group selected in %s",
     async (language) => {
@@ -826,7 +1056,6 @@ describe("personal knowledge base access", () => {
     await show(
       <KnowledgeBaseAccessCard
         knowledgeBase={{ ...kb, permission: "EDIT" }}
-        groups={[]}
         onChange={vi.fn()}
       />
     );
@@ -842,7 +1071,7 @@ describe("personal knowledge base access", () => {
     mocks.updateKnowledgeBase.mockRejectedValueOnce(new Error("failed")).mockResolvedValue(undefined);
     await show(
       <App>
-        <KnowledgeBaseAccessCard knowledgeBase={{ ...kb, permission }} groups={[]} onChange={vi.fn()} />
+        <KnowledgeBaseAccessCard knowledgeBase={{ ...kb, permission }} onChange={vi.fn()} />
       </App>
     );
     expect(await screen.findByRole("radio", { name: "私有" })).toBeChecked();
@@ -864,7 +1093,7 @@ describe("personal knowledge base access", () => {
 
   it.each(["READ_ONLY", ""])("hides sharing when permission is %s", async (permission) => {
     await show(
-      <KnowledgeBaseAccessCard knowledgeBase={{ ...kb, permission }} groups={[]} onChange={vi.fn()} />
+      <KnowledgeBaseAccessCard knowledgeBase={{ ...kb, permission }} onChange={vi.fn()} />
     );
     expect(screen.queryByRole("radio", { name: "指定用户组" })).toBeNull();
     expect(mocks.getResourceGrants).not.toHaveBeenCalled();

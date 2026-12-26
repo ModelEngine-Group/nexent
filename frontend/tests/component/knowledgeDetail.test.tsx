@@ -183,7 +183,7 @@ function knowledgeClient() {
   });
   client.setQueryData(
     ["resource-grant-group-tree", "tenant"],
-    [...groups, { group_id: 3, group_name: "Outside" }]
+    [...groups, { group_id: 3, group_name: "Marketing" }]
   );
   return client;
 }
@@ -343,6 +343,9 @@ it("starts private and submits the group selection with the creation form", () =
     scope: "groups",
     items: [],
   });
+  expect(
+    within(access).getByRole("checkbox", { name: "Marketing" })
+  ).toBeEnabled();
   fireEvent.click(
     within(access).getByRole("checkbox", { name: "Engineering" })
   );
@@ -591,17 +594,18 @@ describe("knowledge base detail", () => {
     ).toBeVisible();
     expect(update).not.toHaveBeenCalled();
   });
-  it("automatically saves a newly selected group while retaining existing actions", async () => {
+  it.each(["CREATOR", "EDIT"])("lets %s add a non-member group and keeps existing grants", async (permission) => {
     const update = vi.mocked(knowledgeBaseService.updateKnowledgeBase);
     update.mockClear().mockResolvedValueOnce(undefined);
-    renderDetail("EDIT", undefined, undefined, documents, savedGrant);
+    renderDetail(permission, undefined, undefined, documents, savedGrant);
     expect(
       screen.getByRole("checkbox", { name: "Default Group" })
     ).toBeChecked();
-    expect(screen.queryByRole("checkbox", { name: "Outside" })).toBeNull();
+    const otherGroup = screen.getByRole("checkbox", { name: "Marketing" });
+    expect(otherGroup).not.toBeChecked();
     expect(screen.queryByText("common.description")).toBeNull();
     expect(update).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole("checkbox", { name: "Engineering" }));
+    fireEvent.click(otherGroup);
     expect(screen.queryByText("resourceGrant.savePermissions")).toBeNull();
     expect(screen.queryByText("common.cancel")).toBeNull();
     await waitFor(() =>
@@ -610,7 +614,7 @@ describe("knowledge base detail", () => {
           scope: "groups",
           items: [
             { group_id: 1, action: "edit" },
-            { group_id: 2, action: "view" },
+            { group_id: 3, action: "view" },
           ],
         },
       })

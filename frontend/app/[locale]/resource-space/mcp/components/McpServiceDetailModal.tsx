@@ -175,7 +175,7 @@ export default function McpServiceDetailModal({
       : undefined;
 
   const handleSave = async () => {
-    if (isReadOnly) return;
+    if (isReadOnly || detail.grant?.pendingGroupSelection) return;
     try {
       await form.validateFields();
     } catch {
@@ -295,7 +295,10 @@ export default function McpServiceDetailModal({
                 type="primary"
                 autoInsertSpace={false}
                 loading={detail.saving}
-                disabled={isReadOnly}
+                disabled={
+                  isReadOnly ||
+                  (showGroupStep && detail.grant?.pendingGroupSelection)
+                }
                 onClick={async () => {
                   if (!canSelectGroups || showGroupStep) {
                     await handleSave();

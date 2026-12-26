@@ -1,6 +1,7 @@
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
 import {
+  act,
   fireEvent,
   render,
   screen,
@@ -66,7 +67,7 @@ vi.mock("@/services/groupService", () => ({
 vi.mock("@/services/resourceGrantService", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/services/resourceGrantService")>()),
   getGrantConfig: async () => ({
-    scopes: [{ code: "groups", name_en: "Selected groups" }],
+    scopes: [{ code: "groups" }, { code: "all" }],
     actions: [
       { code: "view", name_en: "View" },
       { code: "edit", name_en: "Edit" },
@@ -559,17 +560,32 @@ test.each([false, undefined])(
 test("retries a failed read before allowing grants to be cleared", async () => {
   api.getResourceGrants.mockRejectedValueOnce(new Error("unavailable"));
   editSkill();
-  await screen.findByLabelText("skillManagement.form.description");
-  fireEvent.click(screen.getByRole("button", { name: "skillCreation.next" }));
+  await screen.findByDisplayValue("# Skill instructions");
+  const next = screen.getByRole("button", { name: "skillCreation.next" });
+  await waitFor(() => expect(next).toBeEnabled());
+  fireEvent.click(next);
   expect(
     await screen.findByText("resourceGrant.loadFailed")
   ).toBeInTheDocument();
   expect(api.fetchGroupTree).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole("button", { name: "resourceGrant.retry" }));
+  const group = await screen.findByRole("checkbox", { name: "Original group" });
+  vi.useFakeTimers();
+  try {
+    fireEvent.click(group);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1500);
+    });
+    expect(screen.getByText("skillDraft.unsaved")).toBeVisible();
+  } finally {
+    vi.useRealTimers();
+  }
+  expect(screen.getByText("resourceGrant.selectGroupsHint")).toBeVisible();
+  expect(screen.getByRole("button", { name: "common.done" })).toBeDisabled();
+  expect(api.save).not.toHaveBeenCalled();
   fireEvent.click(
-    await screen.findByRole("checkbox", { name: "Original group" })
+    screen.getByRole("radio", { name: "knowledgeBase.create.access.PRIVATE" })
   );
-  expect(screen.getByText("resourceGrant.skillHelp")).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "common.done" }));
   await waitFor(() => expect(api.save).toHaveBeenCalledOnce());
   expect(api.save.mock.calls[0][0].grant).toEqual({

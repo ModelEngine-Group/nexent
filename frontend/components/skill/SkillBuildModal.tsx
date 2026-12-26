@@ -585,7 +585,13 @@ export default function SkillBuildModal({
   };
 
   const handleManualSubmit = async (keepOpen = false) => {
-    if (submittingRef.current || isSubmitting || isStreaming) return;
+    if (
+      submittingRef.current ||
+      isSubmitting ||
+      isStreaming ||
+      grant?.pendingGroupSelection
+    )
+      return;
     submittingRef.current = true;
     try {
       if (isEditMode && (isLoadingEditFiles || editFilesError)) {
@@ -773,6 +779,8 @@ export default function SkillBuildModal({
       },
       backup: flushBackup,
     });
+    // Keep incomplete group selection local until a group or private scope is chosen.
+    if (grant?.pendingGroupSelection) saveQueue.pause();
     // Only changes to skill data should restart the debounce timer.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
@@ -1543,7 +1551,8 @@ export default function SkillBuildModal({
                         isStreaming ||
                         !local.ready ||
                         isLoadingEditFiles ||
-                        Boolean(editFilesError)
+                        Boolean(editFilesError) ||
+                        (showGroupStep && grant?.pendingGroupSelection)
                       }
                       onClick={async () => {
                         if (!showGroupSteps || showGroupStep) {

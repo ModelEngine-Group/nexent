@@ -2,6 +2,8 @@
   "resourceGrant": {
     "specificGroups": "Selected groups",
     "batchPermission": "Set permissions in bulk",
+    "selectAllGroups": "Select all groups ({{count}})",
+    "selectMatchingGroups": "Select all matching groups ({{count}})",
     "savePermissions": "Save permissions",
     "selectGroupsHint": "Select at least one group. To remove all group grants, choose Private.",
     "saveSuccess": "Access saved",

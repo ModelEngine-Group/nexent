@@ -1904,7 +1904,6 @@ const DocumentListContainer = forwardRef<DocumentListRef, DocumentListProps>(
                   />
                   <KnowledgeBaseAccessCard
                     knowledgeBase={catalogKnowledgeBase}
-                    groups={groups}
                     onAccessLost={onAccessLost}
                     onChange={
                       isReadOnlyMode ? undefined : onCatalogKnowledgeBaseChange

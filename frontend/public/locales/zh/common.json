@@ -2,6 +2,8 @@
   "resourceGrant": {
     "specificGroups": "指定用户组",
     "batchPermission": "批量设置",
+    "selectAllGroups": "全选 {{count}} 个用户组",
+    "selectMatchingGroups": "全选匹配的 {{count}} 个用户组",
     "savePermissions": "保存权限",
     "selectGroupsHint": "请至少选择一个用户组。要取消全部授权，请选择「私有」。",
     "saveSuccess": "授权已保存",

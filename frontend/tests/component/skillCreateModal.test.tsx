@@ -35,7 +35,7 @@ vi.mock("@/services/groupService", () => ({
 vi.mock("@/services/resourceGrantService", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/services/resourceGrantService")>()),
   getGrantConfig: async () => ({
-    scopes: [{ code: "groups", name_en: "Selected groups" }],
+    scopes: [{ code: "groups" }, { code: "all" }],
     actions: [
       { code: "view", name_en: "View" },
       { code: "edit", name_en: "Edit" },
@@ -129,6 +129,12 @@ function fill() {
   });
 }
 
+async function chooseGroups() {
+  fireEvent.click(
+    await screen.findByRole("radio", { name: "resourceGrant.specificGroups" })
+  );
+}
+
 test("preserves a dirty draft when creation-mode switching is cancelled", async () => {
   show();
   fill();
@@ -168,11 +174,19 @@ test("validates configuration before progressing and creates only after group co
       ).toBeEnabled(),
     { timeout: 5000 }
   );
+  const privateOption = () =>
+    screen.getByRole("radio", { name: "knowledgeBase.create.access.PRIVATE" });
+  expect(privateOption()).toBeChecked();
+  await chooseGroups();
+  expect(screen.getByRole("button", { name: "common.confirm" })).toBeDisabled();
   expect(
     await screen.findByRole("checkbox", { name: "Allowed group" })
   ).not.toBeChecked();
-  expect(screen.queryByText("Other group")).not.toBeInTheDocument();
+  expect(
+    screen.getByRole("checkbox", { name: "Other group" })
+  ).not.toBeChecked();
   expect(api.create).not.toHaveBeenCalled();
+  fireEvent.click(privateOption());
   fireEvent.click(screen.getByRole("button", { name: "common.confirm" }));
   await waitFor(() => expect(onSuccess).toHaveBeenCalledTimes(1));
   expect(api.create).toHaveBeenCalledWith(
@@ -182,6 +196,20 @@ test("validates configuration before progressing and creates only after group co
       tags: [],
     })
   );
+});
+
+test("grants a manual skill to another group in the same tenant", async () => {
+  const { onSuccess } = show();
+  fill();
+  fireEvent.click(screen.getByRole("button", { name: "skillCreation.next" }));
+  await chooseGroups();
+  fireEvent.click(await screen.findByRole("checkbox", { name: "Other group" }));
+  fireEvent.click(screen.getByRole("button", { name: "common.confirm" }));
+  await waitFor(() => expect(onSuccess).toHaveBeenCalledOnce());
+  expect(api.create.mock.calls[0][0].grant).toEqual({
+    scope: "groups",
+    items: [{ group_id: 8, action: "view" }],
+  });
 });
 
 test("retries tag configuration against the created skill instead of creating a duplicate", async () => {
@@ -254,11 +282,20 @@ test.each([false, true])(
     );
     expect(api.upload).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "skillCreation.next" }));
-    const group = await screen.findByRole("checkbox", {
-      name: "Allowed group",
-    });
-    expect(group).not.toBeChecked();
-    if (importOnly) fireEvent.click(group);
+    if (importOnly) {
+      await chooseGroups();
+      const group = await screen.findByRole("checkbox", {
+        name: "Other group",
+      });
+      expect(group).not.toBeChecked();
+      fireEvent.click(group);
+    } else {
+      expect(
+        await screen.findByRole("radio", {
+          name: "knowledgeBase.create.access.PRIVATE",
+        })
+      ).toBeChecked();
+    }
     await waitFor(() =>
       expect(
         screen.getByRole("button", { name: "common.confirm" })
@@ -268,7 +305,7 @@ test.each([false, true])(
     await waitFor(() => expect(onSuccess).toHaveBeenCalled());
     expect(api.upload).toHaveBeenCalledWith("imported", file, false, {
       scope: "groups",
-      items: importOnly ? [{ group_id: 7, action: "view" }] : [],
+      items: importOnly ? [{ group_id: 8, action: "view" }] : [],
     });
     expect(api.update.mock.calls[0][1]).not.toHaveProperty("grant");
     expect(api.update).toHaveBeenCalledWith(
