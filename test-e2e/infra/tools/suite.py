@@ -47,7 +47,7 @@ from validate_execution import inspect
 STAGES = [f"D{i}" for i in range(1, 6)]
 BLOCKED_RESULTS = {"BLOCKED", "BLOCKED_BY_DEPENDENCY"}
 D4_DEFAULT_CASE_TIMEOUT_SECONDS = 600
-D4_WORKER_GRACE_SECONDS = 60
+D4_WORKER_GRACE_SECONDS = 240  # Includes up to 180s for asynchronous KB deletion.
 D4_WORKER_TEMP_ENV = "NEXENT_D4_WORKER_TEMP_DIR"
 
 

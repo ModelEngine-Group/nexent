@@ -397,7 +397,9 @@ def test_a2a_retry_profile_verifies_timeout_and_restoration(tmp_path, monkeypatc
     async def deployment_mode():
         return {"enable_aidp_knowledge": False}
 
-    management_env = ["A2A_AGENT_INVOCATION_TIMEOUT_SECONDS=900"]
+    management_env = ["A2A_AGENT_INVOCATION_TIMEOUT_SECONDS=10"]
+    snapshot = 900.0
+    monkeypatch.setattr(switch, "_a2a_snapshot_timeout", lambda: snapshot)
     monkeypatch.setattr(switch, "_gateway_deployment_mode", deployment_mode)
     monkeypatch.setattr(modes.time, "sleep", lambda _: None)
     monkeypatch.setattr(modes.subprocess, "check_output", lambda *_args, **_kwargs: json.dumps([
@@ -406,12 +408,12 @@ def test_a2a_retry_profile_verifies_timeout_and_restoration(tmp_path, monkeypatc
     ]))
 
     with pytest.raises(RuntimeError, match="mode mismatch"):
-        switch.verify({"A2A_AGENT_INVOCATION_TIMEOUT_SECONDS": "3"}, "a2a-retry-timeout")
-    management_env[:] = ["A2A_AGENT_INVOCATION_TIMEOUT_SECONDS=3"]
-    switch.verify({"A2A_AGENT_INVOCATION_TIMEOUT_SECONDS": "3"}, "a2a-retry-timeout")
+        switch.verify({"A2A_AGENT_INVOCATION_TIMEOUT_SECONDS": "10"}, "a2a-retry-timeout")
+    snapshot = 10.0
+    switch.verify({"A2A_AGENT_INVOCATION_TIMEOUT_SECONDS": "10"}, "a2a-retry-timeout")
     with pytest.raises(RuntimeError, match="mode mismatch"):
         switch.verify({}, "restore-local")
-    management_env.clear()
+    snapshot = 900.0
     switch.verify({}, "restore-local")
 
 

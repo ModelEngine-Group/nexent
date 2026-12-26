@@ -1251,11 +1251,18 @@ def test_es_backend_user_scope_before_search(monkeypatch, owned_resource_es):
     monkeypatch.setattr(configuration, "list_all_tools", AsyncMock(return_value=tools))
     monkeypatch.setattr(SkillService, "list_visible_skills", lambda *a, **kw: [])
     monkeypatch.setattr(mcp_service, "get_mcp_records_by_tenant", lambda **kw: [
-        {"mcp_name": "shared", "enabled": True, "group_ids": None},
-        {"mcp_name": "a", "enabled": True, "group_ids": "", "created_by": "a"},
-        {"mcp_name": "b", "enabled": True, "group_ids": "", "created_by": "b"},
+        {"mcp_id": 1, "mcp_name": "shared", "enabled": True},
+        {"mcp_id": 2, "mcp_name": "a", "enabled": True, "created_by": "a"},
+        {"mcp_id": 3, "mcp_name": "b", "enabled": True, "created_by": "b"},
     ])
-    monkeypatch.setattr(mcp_service, "query_group_ids_by_user", lambda _: [])
+    from permission.authorization.grants import GrantAction
+
+    def grants(records, *, user_id, **_):
+        return {row["mcp_id"]: GrantAction.EDIT if row.get("created_by") == user_id else GrantAction.VIEW
+                for row in records if row["mcp_name"] == "shared" or row.get("created_by") == user_id}
+
+    monkeypatch.setattr(mcp_service, "get_user_role_by_tenant", lambda **_: "USER")
+    monkeypatch.setattr(mcp_service, "resolve_mcp_grants", grants)
     with owned_runtime(monkeypatch) as (runtime, _), embedding_provider() as (url, wire, _):
         config = {"model_id": 7, "model_name": "owned-embedding", "model_type": "embedding",
                   "base_url": url, "api_key": "fixture", "embedding_dim": 2}
@@ -1278,9 +1285,9 @@ def test_es_backend_user_scope_before_search(monkeypatch, owned_resource_es):
             assert {"terms": {"candidate_ref": ["tool:1", "tool:3"]}} in filters
             assert {"term": {"tenant_id": runtime.storage["tenant"]}} in filters
         before = len(requests)
-        def unavailable(_):
+        def unavailable(records, **kwargs):
             raise RuntimeError("Permission source unavailable")
-        monkeypatch.setattr(mcp_service, "query_group_ids_by_user", unavailable)
+        monkeypatch.setattr(mcp_service, "resolve_mcp_grants", unavailable)
         with pytest.raises(RuntimeError, match="Permission source unavailable"):
             asyncio.run(search("b"))
         assert len(requests) == before

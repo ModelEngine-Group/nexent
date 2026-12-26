@@ -35,7 +35,7 @@ journey("AGENT-EDITOR-D4-007", async ({ page, contract, expect }) => {
   const managedTools = fixture.draft.tools;
   const expectedIds = [...initialIds, 9103];
   const toolWrites: unknown[] = [];
-  await page.route("**/api/tool/list", (route) =>
+  await page.route((url) => url.pathname === "/api/tool/list", (route) =>
     route.fulfill({ json: catalog }),
   );
   await page.route("**/api/mcp/list**", (route) =>
@@ -48,10 +48,11 @@ journey("AGENT-EDITOR-D4-007", async ({ page, contract, expect }) => {
       },
     }),
   );
-  await page.route("**/api/tool/search", (route) =>
-    route.fulfill({ json: { params: {}, enabled: false } }),
-  );
-  await page.route("**/api/tool/update", (route) => {
+  await page.route((url) => url.pathname === "/api/tool/search", (route) => {
+    expect(route.request().postDataJSON()).toMatchObject({ agent_id: 42, tool_id: 9103 });
+    return route.fulfill({ json: { params: {}, enabled: false } });
+  });
+  await page.route((url) => url.pathname === "/api/tool/update", (route) => {
     toolWrites.push(route.request().postDataJSON());
     return route.fulfill({ json: { status: "success" } });
   });
@@ -109,9 +110,6 @@ journey("AGENT-EDITOR-D4-007", async ({ page, contract, expect }) => {
     await expect
       .poll(() => fixture.updates.at(-1)?.enabled_tool_ids)
       .toEqual(expectedIds);
-    await expect
-      .poll(() => toolWrites)
-      .toEqual([{ tool_id: 9103, agent_id: 42, enabled: true, params: {} }]);
   });
   await contract.step(steps[2], async () => {
     await page.reload();
@@ -127,10 +125,12 @@ journey("AGENT-EDITOR-D4-007", async ({ page, contract, expect }) => {
     );
   });
   await contract.assertion(contract.expectedIds("assertions")[0], async () => {
+    // Binding and initial parameters are saved together in the draft update.
     expect(fixture.updates).toEqual([
-      { agent_id: 42, enabled_tool_ids: expectedIds },
+      { agent_id: 42, enabled_tool_ids: expectedIds, tool_params: { 9103: {} } },
     ]);
     expect(fixture.creationAttempts).toEqual([]);
+    expect(toolWrites).toEqual([]);
     expect(fixture.unexpectedWrites).toEqual([]);
   });
 });

@@ -14,6 +14,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+import httpx
+
 from shared.asset_registry import all_registered_assets, mark_asset_state, runtime_dir
 from shared.auth import sign_in
 from shared.config import load_yaml
@@ -79,6 +81,10 @@ async def _delete_partial_evaluation_runs(api: Any, *, assets: dict[str, Any],
     return deleted
 
 
+INDEX_DELETE_TIMEOUT = 180
+INDEX_POLL_INTERVAL = 2
+
+
 async def confirm_index_deletion(api, path, response, record=None):
     """Confirm a deferred DELETE for the caller's exact owned index."""
     if record is None:
@@ -88,16 +94,30 @@ async def confirm_index_deletion(api, path, response, record=None):
     if payload.get("status") != "pending" or type(knowledge_id) is not int or knowledge_id <= 0:
         raise RuntimeError("Invalid knowledge deletion receipt")
     record["knowledge_id"] = knowledge_id
-    for attempt in range(31):
+    deadline = time.monotonic() + INDEX_DELETE_TIMEOUT
+    for attempt in range(1 + INDEX_DELETE_TIMEOUT // INDEX_POLL_INTERVAL):
         if attempt:
-            await asyncio.sleep(2)
-        status = await api.get(f"{path}/deletion", params={"knowledge_id": knowledge_id})
+            await asyncio.sleep(min(INDEX_POLL_INTERVAL, max(0, deadline - time.monotonic())))
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            break
+        record["deletion_polls"] = attempt + 1
+        try:
+            status = await asyncio.wait_for(
+                api.get(f"{path}/deletion", params={"knowledge_id": knowledge_id}), remaining)
+        except (httpx.TransportError, asyncio.TimeoutError) as exc:
+            record["deletion_lookup_error"] = type(exc).__name__
+            continue
         record["deletion_http_status"] = status.status_code
+        if status.status_code in (502, 503, 504):
+            continue
         if status.status_code != 200:
             raise RuntimeError("Knowledge deletion lookup failed")
         receipt = status.json()
         state = receipt.get("status")
         record["deletion_status"] = state
+        if receipt.get("phase"):
+            record["deletion_phase"] = receipt["phase"]
         if state == "success":
             return
         # The worker retries blocked file cleanup every 15s. Poll the original
@@ -107,7 +127,8 @@ async def confirm_index_deletion(api, path, response, record=None):
             continue
         if state != "pending":
             raise RuntimeError("Knowledge deletion did not succeed")
-    raise TimeoutError(f"Knowledge deletion still {state}")
+    record["deletion_timeout_seconds"] = INDEX_DELETE_TIMEOUT
+    raise TimeoutError(f"Knowledge deletion still {record.get('deletion_status', 'unconfirmed')}")
 
 
 async def cleanup_registered_assets(*, owner_case_ids: set[str] | None = None) -> list[dict[str, Any]]:

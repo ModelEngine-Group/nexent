@@ -83,7 +83,7 @@ export async function fulfillEditorReadFixture(route, endpoint, role = "SPEED") 
           user_role: role,
           auth_provider: "local",
           group_ids: [],
-          permissions: [],
+          permissions: role === "ADMIN" ? ["model:use"] : [],
           accessiblePages: [
             "/agents",
             "/resource-space",
@@ -93,6 +93,8 @@ export async function fulfillEditorReadFixture(route, endpoint, role = "SPEED") 
         },
       },
     });
+  if (endpoint === "/grant/list" && route.request().method() === "GET")
+    return respond(route, { data: { scope: "groups", items: [] } });
   if (endpoint === "/groups/list")
     return respond(route, { data: [], total: 0, message: "ok" });
   if (endpoint === "/conversation/list")

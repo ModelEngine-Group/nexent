@@ -11,7 +11,7 @@ from fastapi.testclient import TestClient
 
 from contracts.errors.exceptions import AgentRelationConflict
 from management.api.agent import configuration as agent
-from management.services.agent import configuration as service, versions
+from management.services.agent import authorization, configuration as service, versions
 
 pytestmark = [pytest.mark.case_id("AGENT-COLLABORATOR-VERSIONS-D2-001"), pytest.mark.stage("D2")]
 
@@ -45,10 +45,14 @@ def test_conditional_relationship_write(client, monkeypatch):
         return True
 
     monkeypatch.setattr(service, "is_system_agent", lambda *_: False)
-    monkeypatch.setattr(service, "search_agent_info_by_agent_id", lambda *_, **__: {})
-    monkeypatch.setattr(service, "get_user_tenant_by_user_id", lambda *_: {})
-    monkeypatch.setattr(service, "resolve_agent_list_permission",
-                        lambda *, user_id, **_: "EDIT" if user_id == "owner" else "READ_ONLY")
+    monkeypatch.setattr(service, "get_user_tenant_by_user_id", lambda _: {"user_role": "USER"})
+    monkeypatch.setattr(service, "has_permission",
+                        lambda roles, action, *, tenant_id: bool(roles) and action == "agent:edit" and tenant_id == "tenant")
+    monkeypatch.setattr(authorization, "query_agent_records_for_nl2agent",
+                        lambda **_: [{"agent_id": 1, "version_no": 0, "created_by": "owner"}])
+    monkeypatch.setattr(authorization, "get_user_role_by_tenant", lambda **_: "USER")
+    monkeypatch.setattr(authorization, "resolve_agent_list_permission",
+                        lambda role, record, user_id: "EDIT" if record["created_by"] == user_id else "READ_ONLY")
     monkeypatch.setattr(service, "query_sub_agent_relations", lambda *_: [])
     monkeypatch.setattr(service, "authorize_debug_version", lambda *_: {})
     monkeypatch.setattr(service, "update_related_agents", save)

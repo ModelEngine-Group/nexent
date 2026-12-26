@@ -1,80 +1,26 @@
-import React from "react";
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
-import { fireEvent, render, screen } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+// Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+import { describe, expect, it } from "vitest";
+import { canTakeDownAgentListing } from "@/lib/agentRepositoryTakeDown";
+import { pickApplyListingPrefillSource } from "@/lib/agentRepositoryMine";
+import type { AgentRepositoryListingItem } from "@/types/agentRepository";
 
-import {
-  buildCapacityPayload,
-  emptyCapacityForm,
-  validateCapacityForm,
-} from "@/app/[locale]/models/components/model/ModelCapacityFields";
-import {
-  advancedSettingsValueFromRecord,
-  buildInferenceParamsPayload,
-} from "@/app/[locale]/models/components/model/ModelAdvancedSettings";
-import { isValidMaxTokens, parseMaxTokens } from "@/app/[locale]/models/components/model/ModelMaxTokensInput";
-import {
-  canAnalyzeAutomationMessage,
-  createPreparingAutomationMessage,
-  resolveAutomationProposalMessage,
-} from "@/features/agentAutomation/chatAdapter";
-import { parseAutomationProposal } from "@/features/agentAutomation/parseProposal";
-import { formValuesToProposalPatch } from "@/features/agentAutomation/scheduleForm";
-import { isValidAgentDescription, isValidAgentDisplayName, isValidAgentName } from "@/hooks/agent/useSaveGuard";
-import { canManageModels } from "@/lib/auth";
-import {
-  DEFAULT_MONITORING_DASHBOARD_ALLOWED_ROLES,
-  canViewMonitoringDashboard,
-} from "@/lib/monitoringAccess";
-import { isEmbeddingModelCompatible, isMultimodalConstraintMismatch } from "@/lib/knowledgeBaseCompatibility";
-import { detectProviderError, processProviderResponse } from "@/lib/providerError";
-import {
-  detectCsvDelimiter,
-  getPreviewAccessReasonFromStatus,
-  ignoreAbortError,
-  parseCsvLine,
-  updateChunkRangeState,
-} from "@/lib/filePreviewUtils";
-import {
-  getMineCardMenuActions,
-  isCancelableRepositoryStatus,
-  isTakeDownableRepositoryStatus,
-  pickLatestSharedVersionName,
-} from "@/lib/agentRepositoryMine";
-import {
-  extractMcpErrorMessage,
-  filterServiceCards,
-  findMissingRequiredField,
-  hasUnresolvedUrlTemplate,
-  isValidPort,
-  paginateItems,
-} from "@/lib/mcpTools";
-import { calculateConversationViewport } from "@/lib/conversationViewport";
-import { shouldContinueConversationPageLoading } from "@/lib/conversationLoadPolicy";
-import { extractMarkdownHeadings } from "@/components/common/markdownRenderer";
-import { extractSkillInfoFromContent, isSkillMdFile, normalizeSkillFiles } from "@/lib/skillFileUtils";
-import { getQuotaConflictTranslationKey, getQuotaExceededMessage, isQuotaExceededError } from "@/types/quota";
-import { validateAidpFiles, validateFileType } from "@/services/uploadService";
-import { getLocalFileDownloadUrl, getLocalFilePreviewUrl } from "@/services/storageService";
-import { toApiError } from "@/services/api";
-import { formatNotificationMessage } from "@/lib/notificationMessage";
-import { buildRepositoryReviewDeepLink, parseReviewDeepLinkParams } from "@/lib/notificationNavigation";
-import { parseSelection, serializeSelection } from "@/app/[locale]/agents/components/knowledge-base-search";
-import { isNewAgentPaddingItem } from "@/types/agentRepository";
-import { getToolParamOptions } from "@/const/agentConfig";
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
+describe("UT-FE-021 Agent repository version actions", () => {
+  const actor = { user: { tenantId: "a", role: "DEV" as const }, showAdminMenu: false, isDeveloper: true };
+  const shared = {
+    status: "shared", version_label: "v2", is_official: false, is_publisher: true, publisher_tenant_id: "a",
+  } as AgentRepositoryListingItem;
+  const pending = { ...shared, status: "pending_review" as const, version_label: "v3" };
 
+  it("permits a developer to take down only their own shared tenant listing", () => {
+    expect(canTakeDownAgentListing(shared, actor)).toBe(true);
+    expect(canTakeDownAgentListing(pending, actor)).toBe(false);
+    expect(canTakeDownAgentListing({ ...shared, is_publisher: false }, actor)).toBe(false);
+    expect(canTakeDownAgentListing({ ...shared, publisher_tenant_id: "b" }, actor)).toBe(false);
+  });
 
-const t = ((key: string) => key) as any;
-
-describe("D1 frontend functional components and state reducers", () => {
-  it("UT-FE-021 derives repository actions from status and latest version", () => {
-    expect(isCancelableRepositoryStatus("pending_review" as any)).toBe(true);
-    expect(isTakeDownableRepositoryStatus("shared" as any)).toBe(true);
-    expect(pickLatestSharedVersionName([
-      { status: "shared", version_label: "v2", version_no: 2, create_time: "2026-01-02" },
-    ] as any)).toBe("v2");
+  it("prefers the current version, otherwise uses a shared version only", () => {
+    expect(pickApplyListingPrefillSource([pending, shared], "v3")).toBe(pending);
+    expect(pickApplyListingPrefillSource([pending, shared], "v4")).toBe(shared);
+    expect(pickApplyListingPrefillSource([pending])).toBeNull();
   });
 });

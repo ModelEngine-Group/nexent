@@ -372,6 +372,8 @@ class ModeSwitch:
                                            "AIDP_API_KEY", "AIDP_TENANT_ID", A2A_TIMEOUT_KEY, CORE_KEY}}
         if not self.settings["hooks"].get("deploy") or not self.settings["hooks"].get("preflight"):
             raise RuntimeError("Mode switching requires explicit deploy and preflight hooks")
+        if self.a2a_retry_requested:
+            self.baseline_values[A2A_TIMEOUT_KEY] = str(self._a2a_snapshot_timeout())
         self.backup.mkdir(parents=True, mode=0o700)
         metadata = []
         for index, path in enumerate(self.paths):
@@ -446,6 +448,21 @@ class ModeSwitch:
                 raise ValueError("Gateway deployment mode must be an object")
             return payload
 
+    @staticmethod
+    def _a2a_snapshot_timeout():
+        """Read the same validated DB snapshot used by Management, without writing it."""
+        probe = """
+from infrastructure.system_configuration.database import configuration_database
+from infrastructure.system_configuration.repository import SystemConfigurationRepository
+with configuration_database.session() as session:
+    snapshot = SystemConfigurationRepository().load_snapshot(session, read_only=True)
+    print(snapshot.get("A2A_AGENT_INVOCATION_TIMEOUT_SECONDS"))
+"""
+        value = subprocess.check_output(
+            ["docker", "exec", "nexent-management", "python", "-c", probe],
+            text=True, timeout=20)
+        return float(value.strip())
+
     def verify(self, updates, label):
         """Prove runtime flags through the authenticated Gateway and container state."""
         expected_aidp = updates.get("ENABLE_AIDP_KNOWLEDGE", "false") == "true"
@@ -471,7 +488,7 @@ class ModeSwitch:
                     expected_timeout = float(updates.get(
                         A2A_TIMEOUT_KEY, self.baseline_values.get(A2A_TIMEOUT_KEY, A2A_DEFAULT_TIMEOUT)))
                     if management is not None:
-                        a2a_timeout = float(management.get(A2A_TIMEOUT_KEY, A2A_DEFAULT_TIMEOUT))
+                        a2a_timeout = self._a2a_snapshot_timeout()
                     a2a_matched = a2a_timeout == expected_timeout
                 matched = all(all(values.get(key, "false" if key.endswith("ENABLED") or key == "ENABLE_AIDP_KNOWLEDGE"
                                                           else "") == value for key, value in expected.items())

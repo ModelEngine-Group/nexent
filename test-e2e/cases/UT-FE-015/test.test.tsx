@@ -1,77 +1,31 @@
-import React from "react";
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
-import { fireEvent, render, screen } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+// Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { clearAgentNewMark, fetchAgentList } from "@/services/agentConfigService";
 
-import {
-  buildCapacityPayload,
-  emptyCapacityForm,
-  validateCapacityForm,
-} from "@/app/[locale]/models/components/model/ModelCapacityFields";
-import {
-  advancedSettingsValueFromRecord,
-  buildInferenceParamsPayload,
-} from "@/app/[locale]/models/components/model/ModelAdvancedSettings";
-import { isValidMaxTokens, parseMaxTokens } from "@/app/[locale]/models/components/model/ModelMaxTokensInput";
-import {
-  canAnalyzeAutomationMessage,
-  createPreparingAutomationMessage,
-  resolveAutomationProposalMessage,
-} from "@/features/agentAutomation/chatAdapter";
-import { parseAutomationProposal } from "@/features/agentAutomation/parseProposal";
-import { formValuesToProposalPatch } from "@/features/agentAutomation/scheduleForm";
-import { isValidAgentDescription, isValidAgentDisplayName, isValidAgentName } from "@/hooks/agent/useSaveGuard";
-import { canManageModels } from "@/lib/auth";
-import {
-  DEFAULT_MONITORING_DASHBOARD_ALLOWED_ROLES,
-  canViewMonitoringDashboard,
-} from "@/lib/monitoringAccess";
-import { isEmbeddingModelCompatible, isMultimodalConstraintMismatch } from "@/lib/knowledgeBaseCompatibility";
-import { detectProviderError, processProviderResponse } from "@/lib/providerError";
-import {
-  detectCsvDelimiter,
-  getPreviewAccessReasonFromStatus,
-  ignoreAbortError,
-  parseCsvLine,
-  updateChunkRangeState,
-} from "@/lib/filePreviewUtils";
-import {
-  getMineCardMenuActions,
-  isCancelableRepositoryStatus,
-  isTakeDownableRepositoryStatus,
-  pickLatestSharedVersionName,
-} from "@/lib/agentRepositoryMine";
-import {
-  extractMcpErrorMessage,
-  filterServiceCards,
-  findMissingRequiredField,
-  hasUnresolvedUrlTemplate,
-  isValidPort,
-  paginateItems,
-} from "@/lib/mcpTools";
-import { calculateConversationViewport } from "@/lib/conversationViewport";
-import { shouldContinueConversationPageLoading } from "@/lib/conversationLoadPolicy";
-import { extractMarkdownHeadings } from "@/components/common/markdownRenderer";
-import { extractSkillInfoFromContent, isSkillMdFile, normalizeSkillFiles } from "@/lib/skillFileUtils";
-import { getQuotaConflictTranslationKey, getQuotaExceededMessage, isQuotaExceededError } from "@/types/quota";
-import { validateAidpFiles, validateFileType } from "@/services/uploadService";
-import { getLocalFileDownloadUrl, getLocalFilePreviewUrl } from "@/services/storageService";
-import { toApiError } from "@/services/api";
-import { formatNotificationMessage } from "@/lib/notificationMessage";
-import { buildRepositoryReviewDeepLink, parseReviewDeepLinkParams } from "@/lib/notificationNavigation";
-import { parseSelection, serializeSelection } from "@/app/[locale]/agents/components/knowledge-base-search";
-import { isNewAgentPaddingItem } from "@/types/agentRepository";
-import { getToolParamOptions } from "@/const/agentConfig";
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
+vi.mock("@/lib/auth", () => ({ getAuthHeaders: () => ({}) }));
 
+describe("UT-FE-015 Agent NEW status", () => {
+  afterEach(() => vi.unstubAllGlobals());
 
-const t = ((key: string) => key) as any;
+  it("maps the NEW flag on real agents and clears only the selected agent", async () => {
+    const request = vi.fn()
+      .mockResolvedValueOnce(Response.json([
+        { agent_id: 17, name: "new", is_new: true },
+        { agent_id: 18, name: "existing" },
+      ]))
+      .mockResolvedValueOnce(Response.json({}));
+    vi.stubGlobal("fetch", request);
+    const list = await fetchAgentList();
+    expect(list.success).toBe(true);
+    expect(list.data).toMatchObject([{ id: "17", is_new: true }, { id: "18", is_new: false }]);
+    expect(request).toHaveBeenCalledTimes(1);
+    expect((await clearAgentNewMark(list.data[0].id)).success).toBe(true);
+    expect(request).toHaveBeenLastCalledWith(expect.stringMatching(/\/agent\/clear_new\/17$/), expect.objectContaining({ method: "PUT" }));
+    expect(request).toHaveBeenCalledTimes(2);
+  });
 
-describe("D1 frontend functional components and state reducers", () => {
-  it("UT-FE-015 distinguishes NEW padding cards from real agents", () => {
-    expect(isNewAgentPaddingItem({ new_agent_padding: true } as any)).toBe(true);
-    expect(isNewAgentPaddingItem({ agent_id: 1 } as any)).toBe(false);
+  it("does not report a rejected NEW mark update as successful", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(null, { status: 403 })));
+    expect(await clearAgentNewMark(17)).toMatchObject({ success: false, data: null });
   });
 });
