@@ -139,7 +139,15 @@ def _impacted_modules(changed_paths: list[str], registry: dict) -> set[str]:
             path.name.startswith("docker-build-push-")
         ):
             continue
-        # Browser component test scripts are separate from Python UT. Other frontend files can be Python UT inputs.
+        # Keep the exemption narrow: Python branding tests read other frontend/public assets.
+        if path.is_relative_to("frontend/components/model") and path.suffix == ".tsx":
+            continue
+        if name in {
+            "frontend/lib/modelSamplingParameters.ts",
+            "frontend/public/locales/en/common.json",
+            "frontend/public/locales/zh/common.json",
+        }:
+            continue
         if path.is_relative_to("frontend/tests/component") and path.suffix in {".mjs", ".ts", ".tsx"}:
             continue
 
