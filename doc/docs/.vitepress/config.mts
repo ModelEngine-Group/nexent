@@ -246,24 +246,31 @@ export default defineConfig({
                 "collapsed": false,
                 "items": [
                   {
-                    "text": "1.5 Custom Roles",
-                    "link": "/en/user-guide/resource-management#_1-5-custom-roles"
-                  },
-                  {
-                    "text": "3.7 Permission Catalog",
-                    "link": "/en/user-guide/resource-management#_3-7-permission-catalog-and-permission-points"
-                  },
-                  {
-                    "text": "3.8 Resource Grants",
-                    "link": "/en/user-guide/resource-management#_3-8-resource-grants"
-                  },
-                  {
-                    "text": "4.6 User Management",
-                    "link": "/en/user-guide/resource-management#_4-6-user-management"
-                  },
-                  {
-                    "text": "4.7 User Group Management",
-                    "link": "/en/user-guide/resource-management#_4-7-user-group-management"
+                    "text": "Users and Permissions",
+                    "link": "/en/user-guide/users-and-permissions",
+                    "collapsed": false,
+                    "items": [
+                      {
+                        "text": "User Management",
+                        "link": "/en/user-guide/users-and-permissions#i-user-management"
+                      },
+                      {
+                        "text": "User Group Management",
+                        "link": "/en/user-guide/users-and-permissions#ii-user-group-management"
+                      },
+                      {
+                        "text": "Custom Roles",
+                        "link": "/en/user-guide/users-and-permissions#iii-custom-roles"
+                      },
+                      {
+                        "text": "Permission Catalog",
+                        "link": "/en/user-guide/users-and-permissions#iv-permission-catalog-and-permission-points"
+                      },
+                      {
+                        "text": "Resource Grants",
+                        "link": "/en/user-guide/users-and-permissions#v-resource-grants"
+                      }
+                    ]
                   }
                 ]
               },
@@ -719,24 +726,31 @@ export default defineConfig({
                 "collapsed": false,
                 "items": [
                   {
-                    "text": "1.5 自定义角色",
-                    "link": "/zh/user-guide/resource-management#_1-5-自定义角色"
-                  },
-                  {
-                    "text": "3.7 权限目录与权限点",
-                    "link": "/zh/user-guide/resource-management#_3-7-权限目录与权限点"
-                  },
-                  {
-                    "text": "3.8 资源授权",
-                    "link": "/zh/user-guide/resource-management#_3-8-资源授权"
-                  },
-                  {
-                    "text": "4.6 用户管理",
-                    "link": "/zh/user-guide/resource-management#_4-6-用户管理"
-                  },
-                  {
-                    "text": "4.7 用户组管理",
-                    "link": "/zh/user-guide/resource-management#_4-7-用户组管理"
+                    "text": "用户与权限",
+                    "link": "/zh/user-guide/users-and-permissions",
+                    "collapsed": false,
+                    "items": [
+                      {
+                        "text": "用户管理",
+                        "link": "/zh/user-guide/users-and-permissions#一、用户管理"
+                      },
+                      {
+                        "text": "用户组管理",
+                        "link": "/zh/user-guide/users-and-permissions#二、用户组管理"
+                      },
+                      {
+                        "text": "自定义角色",
+                        "link": "/zh/user-guide/users-and-permissions#三、自定义角色"
+                      },
+                      {
+                        "text": "权限目录与权限点",
+                        "link": "/zh/user-guide/users-and-permissions#四、权限目录与权限点"
+                      },
+                      {
+                        "text": "资源授权",
+                        "link": "/zh/user-guide/users-and-permissions#五、资源授权"
+                      }
+                    ]
                   }
                 ]
               },
