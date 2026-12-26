@@ -372,8 +372,6 @@ class ModeSwitch:
                                            "AIDP_API_KEY", "AIDP_TENANT_ID", A2A_TIMEOUT_KEY, CORE_KEY}}
         if not self.settings["hooks"].get("deploy") or not self.settings["hooks"].get("preflight"):
             raise RuntimeError("Mode switching requires explicit deploy and preflight hooks")
-        if self.a2a_retry_requested:
-            self.baseline_values[A2A_TIMEOUT_KEY] = str(self._a2a_snapshot_timeout())
         self.backup.mkdir(parents=True, mode=0o700)
         metadata = []
         for index, path in enumerate(self.paths):
@@ -489,7 +487,8 @@ with configuration_database.session() as session:
                         A2A_TIMEOUT_KEY, self.baseline_values.get(A2A_TIMEOUT_KEY, A2A_DEFAULT_TIMEOUT)))
                     if management is not None:
                         a2a_timeout = self._a2a_snapshot_timeout()
-                    a2a_matched = a2a_timeout == expected_timeout
+                    # The previous Management may be missing or stale before Daily deploys.
+                    a2a_matched = a2a_timeout is not None and (label == "local" or a2a_timeout == expected_timeout)
                 matched = all(all(values.get(key, "false" if key.endswith("ENABLED") or key == "ENABLE_AIDP_KNOWLEDGE"
                                                           else "") == value for key, value in expected.items())
                               for values in actual)
@@ -517,6 +516,8 @@ with configuration_database.session() as session:
                     tfp_matched = tfp_matched and all(item.get("Destination") != self.tfp_workspace.as_posix()
                                                      for item in runtime.get("Mounts", []))
                 if data.get("enable_aidp_knowledge") is expected_aidp and matched and tfp_matched and a2a_matched and core_matched:
+                    if label == "local" and self.a2a_retry_requested:
+                        self.baseline_values[A2A_TIMEOUT_KEY] = str(a2a_timeout)
                     if label == "local" and self.tfp_requested:
                         self.tfp_baseline = tfp_actual
                         self.tfp_baseline_mount = workspace, mount
