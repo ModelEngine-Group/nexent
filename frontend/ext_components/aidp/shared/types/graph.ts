@@ -34,7 +34,7 @@ export type AidpGraphTripleItem =
   | AidpGraphAliasTriple;
 
 export interface AidpGraphAliasChange {
-  action: "reject" | "edit";
+  action: "confirm" | "reject" | "edit";
   items: { entity: string; standard: string; new_standard?: string }[];
 }
 
@@ -79,6 +79,8 @@ export interface AidpGraphMappingRecord extends DirectedEdge {
   entity: string | null;
   standard: string | null;
   score: number | null;
+  is_confirmed?: boolean | null;
+  confirm_source?: string | null;
 }
 
 export type TripleSheetGroup = "terminology" | "mappings";

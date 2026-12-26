@@ -26,7 +26,13 @@ import type {
   AidpOntologyTaskListResponse,
 } from "../types/ontology";
 
-type QueryValue = string | number | boolean | undefined | null;
+type QueryValue =
+  | string
+  | number
+  | boolean
+  | undefined
+  | null
+  | readonly string[];
 
 const buildUrl = (
   base: string,
@@ -34,9 +40,12 @@ const buildUrl = (
 ): string => {
   const url = new URL(base, globalThis.location.origin);
   Object.entries(params).forEach(([key, value]) => {
-    if (value !== undefined && value !== null && value !== "") {
-      url.searchParams.set(key, String(value));
+    if (value === undefined || value === null || value === "") return;
+    if (Array.isArray(value)) {
+      value.forEach((item) => url.searchParams.append(key, String(item)));
+      return;
     }
+    url.searchParams.set(key, String(value));
   });
   return url.toString();
 };
@@ -230,14 +239,14 @@ class AidpOntologyService {
   listTasks(
     page = 1,
     pageSize = 20,
-    taskType?: string,
+    taskTypes: readonly string[] = [],
     signal?: AbortSignal
   ): Promise<AidpOntologyTaskListResponse> {
     return jsonRequest<AidpOntologyTaskListResponse>(
       buildUrl(API_ENDPOINTS.aidpMgmt.ontology.tasks, {
         page,
         page_size: pageSize,
-        task_type: taskType || undefined,
+        task_type: taskTypes.length > 0 ? taskTypes : undefined,
       }),
       { signal }
     );

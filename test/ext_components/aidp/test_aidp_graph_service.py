@@ -52,7 +52,7 @@ class TestGraphPaths:
         request.return_value = response({"status": "success"})
         assert "deleted_count" not in graph.delete_graph_triples_impl(*ARGS, items)
 
-    @pytest.mark.parametrize("action", ["edit", "reject"])
+    @pytest.mark.parametrize("action", ["confirm", "edit", "reject"])
     def test_alias_change_is_one_batch(self, transport, action):
         request, _ = transport
         request.return_value = response({"status": "success", "action": action})
@@ -142,7 +142,10 @@ class TestAliasMappingQuery:
     def test_entity_search_projects_mapping_and_pages_with_offset_limit(self, transport):
         request, _ = transport
         request.return_value = response({
-            "mappings": [{"entity": "UPS", "standard": "不间断电源", "score": 0.8, "chunks": []}],
+            "mappings": [{
+                "entity": "UPS", "standard": "不间断电源", "score": 0.8, "chunks": [],
+                "is_confirmed": True, "confirm_source": "manual",
+            }],
             "total": 25,
         })
         result = graph.query_graph_alias_mappings_impl(*ARGS, "UPS", page=2, page_size=10)
@@ -154,6 +157,7 @@ class TestAliasMappingQuery:
             "mappings": [{
                 "edge_id": "UPS__alias_of__不间断电源", "relation": "alias_of",
                 "entity": "UPS", "standard": "不间断电源", "score": 0.8,
+                "is_confirmed": True, "confirm_source": "manual",
             }],
             "total_edge_count": 25, "has_more": True,
         }
@@ -162,7 +166,10 @@ class TestAliasMappingQuery:
         request, _ = transport
         request.side_effect = [
             response({"mappings": [], "total": 0}),
-            response({"mappings": [{"entity": "UPS", "standard": "Power", "score": 1}], "total": 1}),
+            response({"mappings": [{
+                "entity": "UPS", "standard": "Power", "score": 1,
+                "is_confirmed": False, "confirm_source": None,
+            }], "total": 1}),
         ]
         result = graph.query_graph_alias_mappings_impl(*ARGS, "Power")
         assert request.call_count == 2
@@ -171,6 +178,8 @@ class TestAliasMappingQuery:
             {"term": "Power", "offset": 0, "limit": 20},
         ]
         assert result["mappings"][0]["edge_id"] == "UPS__alias_of__Power"
+        assert result["mappings"][0]["is_confirmed"] is False
+        assert result["mappings"][0]["confirm_source"] is None
         assert result["total_edge_count"] == 1 and result["has_more"] is False
 
     def test_term_search_page_two_still_falls_back_when_entity_is_empty(self, transport):
@@ -210,7 +219,10 @@ class TestAliasMappingQuery:
     ])
     def test_mapping_score_keeps_only_numeric_values(self, transport, score, expected):
         transport[0].return_value = response({
-            "mappings": [{"entity": "UPS", "standard": "Power", "score": score}],
+            "mappings": [{
+                "entity": "UPS", "standard": "Power", "score": score,
+                "is_confirmed": False, "confirm_source": None,
+            }],
             "total": 1,
         })
         result = graph.query_graph_alias_mappings_impl(*ARGS, "UPS")

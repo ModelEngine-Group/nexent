@@ -1,0 +1,222 @@
+.page {
+  --aidp-primary: #0067d1;
+  --aidp-text: #191919;
+  --aidp-secondary: #595959;
+  --aidp-muted: #8c8c8c;
+  --aidp-outline: #dfdfdf;
+  container-type: inline-size;
+  padding-bottom: 24px;
+}
+
+.panel {
+  min-width: 0;
+  padding: 16px 24px 24px;
+  border: 1px solid var(--aidp-outline);
+  border-radius: 12px;
+  background: #ffffff;
+}
+
+.toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px 20px;
+  flex-shrink: 0;
+  padding-bottom: 16px;
+}
+
+.searchInput {
+  width: 240px;
+  max-width: 100%;
+  height: 32px;
+}
+
+.searchInput :global(.ant-input-prefix) {
+  margin-inline-end: 4px;
+  color: var(--aidp-muted);
+}
+
+.statusSummary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 14px;
+  min-width: 0;
+  color: var(--aidp-secondary);
+  font-size: 12px;
+  line-height: 20px;
+}
+
+.statusSummaryLabel {
+  color: var(--aidp-muted);
+  font-size: 12px;
+  line-height: 20px;
+}
+
+.statusSummaryItem {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+}
+
+.statusDot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+}
+
+.errorAlert {
+  margin-bottom: 12px;
+}
+
+.tableArea {
+  min-width: 0;
+  min-height: 0;
+  flex: 1;
+  overflow: auto;
+}
+
+.tableArea :global(.ant-table-tbody > tr:hover > td) {
+  background: #e6f4ff !important;
+}
+
+.nameCell {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.descriptionCell {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.statusCell {
+  display: grid;
+  min-width: 0;
+  gap: 6px;
+  padding-block: 3px;
+}
+
+.statusLine {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 6px;
+  font-size: 13px;
+  line-height: 20px;
+}
+
+.statusLabel {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  overflow-wrap: anywhere;
+}
+
+.progressTrack {
+  display: block;
+  width: 100%;
+  height: 4px;
+  overflow: hidden;
+  border-radius: 2px;
+  background: #f0f0f0;
+}
+
+.progressBar {
+  display: block;
+  height: 100%;
+  border-radius: 2px;
+}
+
+.progressValue {
+  color: #595959;
+  font-variant-numeric: tabular-nums;
+  margin-left: auto;
+}
+
+.actionLink:global(.ant-btn) {
+  height: auto;
+  padding-inline: 0;
+  font-size: 14px;
+  line-height: 22px;
+}
+
+.detailPopover {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  width: min(360px, calc(100vw - 56px));
+  max-height: min(360px, 55vh);
+  padding: 16px;
+  overflow: auto;
+}
+
+.detailTitle {
+  color: var(--aidp-text);
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 24px;
+}
+
+.failureBlock {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.failureLabel {
+  color: var(--aidp-muted);
+  font-size: 12px;
+  line-height: 20px;
+}
+
+.failureValue {
+  color: var(--aidp-text);
+  font-size: 14px;
+  line-height: 22px;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  user-select: text;
+}
+
+.footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-shrink: 0;
+  padding-top: 16px;
+  color: var(--aidp-text);
+  font-size: 14px;
+  line-height: 22px;
+}
+
+.footerRight {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  margin-inline-start: auto;
+}
+
+.pageSize {
+  width: 120px;
+}
+
+@media (max-width: 767px) {
+  .panel {
+    padding: 16px;
+  }
+
+  .searchInput {
+    width: 100%;
+  }
+}

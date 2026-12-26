@@ -45,6 +45,7 @@ import {
 } from "./TripleFormDrawers";
 import { TripleSpreadsheet } from "./TripleSpreadsheet";
 import { TripleTable, useTripleColumnWidths } from "./TripleTable";
+import { isMappingConfirmed } from "./utils/mappingConfirm";
 
 interface AidpGraphManagementTabProps {
   knowledgeBaseId: string;
@@ -101,11 +102,15 @@ const AidpGraphManagementTab: React.FC<AidpGraphManagementTabProps> = ({
   const [importOpen, setImportOpen] = useState(false);
   const [confirming, setConfirming] = useState(false);
   const [bulkSubmitting, setBulkSubmitting] = useState(false);
+  const [confirmingKey, setConfirmingKey] = useState<string | null>(null);
+  const [bulkConfirming, setBulkConfirming] = useState(false);
   const addMutation = useAddAidpGraphTriples(knowledgeBaseId);
   const deleteMutation = useDeleteAidpGraphTriples(knowledgeBaseId);
   const aliasMutation = useChangeAidpGraphAlias(knowledgeBaseId);
   const writePending =
     bulkSubmitting ||
+    bulkConfirming ||
+    confirmingKey !== null ||
     deletingKey !== null ||
     aliasMutation.isPending ||
     addSubmitting;
@@ -282,13 +287,26 @@ const AidpGraphManagementTab: React.FC<AidpGraphManagementTabProps> = ({
     {
       title: t("aidpKnowledge.detailOperation"),
       key: "actions",
-      width: 110,
+      width: 170,
       fixed: "right",
       render: (_, row) => {
         if (!actionableMapping(row)) return t("aidpKnowledge.graphReadonlyTag");
         const key = row.edge_id;
+        const confirmed = isMappingConfirmed(row);
         return (
           <div className="flex items-center gap-2 whitespace-nowrap">
+            {!confirmed && (
+              <Button
+                type="link"
+                size="small"
+                className="px-0"
+                disabled={!canEdit || writePending}
+                loading={confirmingKey === key}
+                onClick={() => void handleConfirmMapping([row], key)}
+              >
+                {t("aidpKnowledge.graphConfirm")}
+              </Button>
+            )}
             <Tooltip title={t("aidpKnowledge.graphModify")}>
               <Button
                 type="text"
@@ -372,6 +390,44 @@ const AidpGraphManagementTab: React.FC<AidpGraphManagementTabProps> = ({
           }));
   };
   const selectedItems = getSelectedItems(selectedKeys);
+  const selectedUnconfirmedMappings = mappingRows
+    .filter(actionableMapping)
+    .filter((row) => selectedKeys.includes(row.edge_id))
+    .filter((row) => !isMappingConfirmed(row));
+
+  const handleConfirmMapping = async (
+    rows: (AidpGraphMappingRecord & { entity: string; standard: string })[],
+    key?: string
+  ) => {
+    if (!canEdit || writePending || !rows.length) return;
+    if (key) setConfirmingKey(key);
+    else setBulkConfirming(true);
+    try {
+      await aliasMutation.mutateAsync({
+        action: "confirm",
+        items: rows.map((row) => ({
+          entity: row.entity,
+          standard: row.standard,
+        })),
+      });
+      message.success(
+        t("aidpKnowledge.graphConfirmMappingSuccess", { count: rows.length })
+      );
+      setSelectedKeys([]);
+      await refresh();
+    } catch (error) {
+      message.error(
+        getTripleErrorMessage(
+          error,
+          t("aidpKnowledge.graphConfirmMappingFailed")
+        )
+      );
+    } finally {
+      setConfirmingKey(null);
+      setBulkConfirming(false);
+    }
+  };
+
   const handleDelete = async (key?: string) => {
     if (!canEdit || writePending) return;
     const rows = key ? getSelectedItems([key]) : selectedItems;
@@ -522,6 +578,16 @@ const AidpGraphManagementTab: React.FC<AidpGraphManagementTabProps> = ({
           onClick={() => void handleDelete()}
         >
           {t("common.delete")}
+        </Button>
+      )}
+      {canEdit && activeTab === "mappings" && (
+        <Button
+          aria-label={t("aidpKnowledge.graphBulkConfirm")}
+          disabled={writePending || selectedUnconfirmedMappings.length === 0}
+          loading={bulkConfirming}
+          onClick={() => void handleConfirmMapping(selectedUnconfirmedMappings)}
+        >
+          {t("aidpKnowledge.graphBulkConfirm")}
         </Button>
       )}
       {activeTab !== "ordinary" && (

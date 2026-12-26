@@ -74,18 +74,21 @@ def list_tasks_impl(
     *,
     page: int = 1,
     page_size: int = 20,
-    task_type: str | None = None,
+    task_type: list[str] | None = None,
     tenant_id: str | None = None,
 ) -> dict[str, Any]:
     """Return one page of tasks.
 
-    AIDP has no sort parameter, so the page order is forwarded as-is. Sorting
-    newest-first is an upstream contract gap; the proxy must not fetch every
-    page to emulate it.
+    AIDP accepts repeated ``task_type`` query parameters, so callers pass the
+    full list of ontology task types in one request instead of filtering
+    client-side. AIDP has no sort parameter, so the page order is forwarded
+    as-is. Sorting newest-first is an upstream contract gap; the proxy must not
+    fetch every page to emulate it.
     """
     params: dict[str, Any] = {"page": page, "page_size": page_size}
-    if task_type:
-        params["task_type"] = task_type
+    task_types = [value for value in (task_type or []) if value]
+    if task_types:
+        params["task_type"] = task_types
     payload = _ontology_request(
         server_url,
         api_key,

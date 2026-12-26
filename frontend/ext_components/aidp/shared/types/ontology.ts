@@ -212,11 +212,15 @@ export interface AidpOntologyTask {
   task_type: string | null;
   status: string | null;
   progress: number | null;
-  error_message: {
-    code?: number | string;
-    message?: string | null;
-    detail?: unknown;
-  } | null;
+  description: string;
+  error_message:
+    | string
+    | {
+        code?: number | string;
+        message?: string | null;
+        detail?: unknown;
+      }
+    | null;
   start_time: number | string | null;
   end_time: number | string | null;
 }

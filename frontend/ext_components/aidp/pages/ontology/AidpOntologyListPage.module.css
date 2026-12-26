@@ -34,6 +34,29 @@
   font-size: 14px;
 }
 
+.headerActions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+.headerDivider {
+  width: 1px;
+  height: 14px;
+  background: #d9d9d9;
+}
+
+.taskCenterEntry:global(.ant-btn) {
+  padding-inline: 0;
+  color: var(--aidp-primary);
+  font-size: 14px;
+}
+
+.taskCenterEntry:global(.ant-btn):hover {
+  color: #1a7fe0;
+}
+
 .panel {
   min-width: 0;
   padding: 24px;

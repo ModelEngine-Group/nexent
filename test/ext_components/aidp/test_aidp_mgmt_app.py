@@ -3581,7 +3581,6 @@ class TestAidpGraphRoutes:
         ("triples", {"type": "alias", "items": [{"source": {"term": "A"}, "target": {"alias": " A "}}]}),
         ("triples", {"type": "terminology", "items": [{"source": {"term": "A"}, "target": {"alias": "B"}}]}),
         ("alias-mappings", {"action": "reject", "entity": "A", "standard": "B"}),
-        ("alias-mappings", {"action": "confirm", "items": [{"entity": "A", "standard": "B"}]}),
         ("alias-mappings", {"action": "edit", "items": [{"entity": "A", "standard": "B"}]}),
         ("alias-mappings/query", {}),
         ("alias-mappings/query", {"keyword": "  "}),
@@ -3592,7 +3591,7 @@ class TestAidpGraphRoutes:
         response = _client().post("/aidp-mgmt/knowledge-bases/kb-1/graph/" + path, headers=_bearer(), json=body)
         assert response.status_code == 422
 
-    @pytest.mark.parametrize("action", ["edit", "reject"])
+    @pytest.mark.parametrize("action", ["confirm", "edit", "reject"])
     @pytest.mark.parametrize("suffix", ["", "甲" * 201], ids=["short", "long"])
     def test_alias_route_requires_edit(self, monkeypatch, action, suffix):
         from ext_components.aidp.apps import aidp_triple_routes as module

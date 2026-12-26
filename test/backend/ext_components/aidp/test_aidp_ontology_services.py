@@ -145,11 +145,82 @@ def test_task_operations(transport):
         "ext_components.aidp.services.aidp_ontology_task_service"
     )
 
-    module.list_tasks_impl(SERVER, KEY, page=2, page_size=5, task_type="ontology_import")
+    module.list_tasks_impl(
+        SERVER,
+        KEY,
+        page=2,
+        page_size=5,
+        task_type=["ontology_import", "metadata_edit"],
+    )
     assert len(transport) == 1
-    assert transport[0][1]["params"] == {"page": 2, "page_size": 5, "task_type": "ontology_import"}
+    assert transport[0][1]["params"] == {
+        "page": 2,
+        "page_size": 5,
+        "task_type": ["ontology_import", "metadata_edit"],
+    }
     module.get_task_impl(SERVER, KEY, "1")
     assert len(transport) == 2
+
+
+def test_task_list_forwards_array_filter_and_reads_value_envelope(monkeypatch):
+    module = importlib.import_module(
+        "ext_components.aidp.services.aidp_ontology_task_service"
+    )
+    captured = {}
+
+    def fake_request(*args, **kwargs):
+        captured["params"] = kwargs["params"]
+        return {
+            "value": [
+                {
+                    "id": 1,
+                    "task_type": "ontology_edit",
+                    "status": "completed",
+                    "progress": 100,
+                    "description": "seed",
+                    "error_message": "",
+                    "start_time": 1797895913,
+                    "end_time": 1797896033,
+                }
+            ],
+            "next_link": "/KnowledgeBase/Tenants/aidp/Tasks?page=2&page_size=2",
+            "total_count": 4,
+        }
+
+    monkeypatch.setattr(module, "_ontology_request", fake_request)
+    result = module.list_tasks_impl(
+        SERVER,
+        KEY,
+        page=1,
+        page_size=2,
+        task_type=["ontology_edit", "metadata_index_create"],
+    )
+
+    assert captured["params"] == {
+        "page": 1,
+        "page_size": 2,
+        "task_type": ["ontology_edit", "metadata_index_create"],
+    }
+    assert result["total_count"] == 4
+    assert result["total_reliable"] is True
+    assert result["has_more"] is True
+    assert result["value"][0]["task_id"] == "1"
+    assert result["value"][0]["task_type"] == "ontology_edit"
+
+
+def test_task_list_omits_empty_array_filter(monkeypatch):
+    module = importlib.import_module(
+        "ext_components.aidp.services.aidp_ontology_task_service"
+    )
+    captured = {}
+
+    def fake_request(*args, **kwargs):
+        captured["params"] = kwargs["params"]
+        return {"value": [], "total_count": 0}
+
+    monkeypatch.setattr(module, "_ontology_request", fake_request)
+    module.list_tasks_impl(SERVER, KEY, task_type=["", ""])
+    assert captured["params"] == {"page": 1, "page_size": 20}
 
 
 def test_binding_operations(transport):

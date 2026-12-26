@@ -4,7 +4,7 @@
 
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { Descriptions, Form, Input, type FormInstance } from "antd";
+import { Alert, Descriptions, Form, Input, type FormInstance } from "antd";
 
 import type {
   AidpGraphAliasTriple,
@@ -13,6 +13,7 @@ import type {
 } from "@/ext_components/aidp/shared/types/graph";
 import drawerStyles from "@/ext_components/aidp/shared/styles/AidpOntologyDrawer.module.css";
 import { TripleDrawer } from "./TripleDrawer";
+import { isMappingConfirmed } from "./utils/mappingConfirm";
 
 interface DrawerProps<T> {
   open: boolean;
@@ -231,6 +232,14 @@ export function EditMappingDrawer({
       valid={!error}
       onSubmit={() => onSubmit(standard)}
     >
+      {mapping && !isMappingConfirmed(mapping) && (
+        <Alert
+          type="warning"
+          showIcon
+          className="mb-4"
+          title={t("aidpKnowledge.graphEditUnconfirmedHint")}
+        />
+      )}
       <div className="mb-5 break-words">
         <Descriptions
           size="small"

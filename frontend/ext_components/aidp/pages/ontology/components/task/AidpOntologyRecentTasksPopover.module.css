@@ -1,0 +1,101 @@
+.card {
+  width: 380px;
+  max-width: calc(100vw - 48px);
+  padding: 16px 16px 12px;
+  color: #191919;
+}
+
+.title {
+  margin-bottom: 12px;
+  color: #191919;
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 24px;
+}
+
+.list {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.item {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.itemLine {
+  display: flex;
+  align-items: baseline;
+  gap: 4px;
+  min-width: 0;
+  font-size: 14px;
+  line-height: 22px;
+}
+
+.itemName {
+  flex-shrink: 0;
+  color: #191919;
+}
+
+.itemId {
+  min-width: 0;
+  overflow: hidden;
+  color: #8c8c8c;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.percent {
+  flex-shrink: 0;
+  margin-left: auto;
+  color: #191919;
+  font-variant-numeric: tabular-nums;
+}
+
+.track {
+  display: block;
+  width: 100%;
+  height: 4px;
+  overflow: hidden;
+  border-radius: 2px;
+  background: #f0f0f0;
+}
+
+.bar {
+  display: block;
+  height: 100%;
+  border-radius: 2px;
+}
+
+.state {
+  padding: 16px 0;
+  color: #8c8c8c;
+  font-size: 14px;
+  text-align: center;
+}
+
+.error {
+  padding: 8px 0;
+  color: #e02128;
+  font-size: 13px;
+  line-height: 20px;
+  overflow-wrap: anywhere;
+}
+
+.viewAll {
+  margin-top: 16px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: #0067d1;
+  font-size: 14px;
+  line-height: 22px;
+  cursor: pointer;
+}
+
+.viewAll:hover {
+  color: #1a7fe0;
+}

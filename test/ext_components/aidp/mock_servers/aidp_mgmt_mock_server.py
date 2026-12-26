@@ -6297,21 +6297,21 @@ def delete_ontology_metadata(
 _KB_SIDE_PREFIX = "/KnowledgeBase/KnowledgeBases"
 _TASK_STORE: List[Dict[str, Any]] = [
     {
-        "id": "1",
+        "id": 1,
         "task_type": "metadata_index_create",
         "status": "completed",
         "progress": 100,
-        "description": "",
-        "error_message": None,
+        "description": "list_tasks_verify seed",
+        "error_message": "",
         "start_time": 1794901958,
         "end_time": 1794901958,
     },
     {
-        "id": "2",
+        "id": 2,
         "task_type": "ontology_tag_clear",
         "status": "failed",
         "progress": 50,
-        "description": "",
+        "description": "清除切片本体标签",
         "error_message": {
             "code": 1770,
             "message": "清除切片本体标签失败，请稍后重试。",
@@ -6321,11 +6321,11 @@ _TASK_STORE: List[Dict[str, Any]] = [
         "end_time": 1794902300,
     },
     {
-        "id": "3",
+        "id": 3,
         "task_type": "ontology_import",
         "status": "partial_success",
-        "progress": 100,
-        "description": "",
+        "progress": 60,
+        "description": "导入本体数据",
         "error_message": {
             "code": 1770,
             "message": "共 300 项，51 项导入失败。",
@@ -6336,6 +6336,84 @@ _TASK_STORE: List[Dict[str, Any]] = [
         },
         "start_time": 1794902400,
         "end_time": 1794902500,
+    },
+    {
+        "id": 4,
+        "task_type": "metadata_delete",
+        "status": "cancelled",
+        "progress": 60,
+        "description": "删除元数据",
+        "error_message": "",
+        "start_time": 1794902600,
+        "end_time": 1794902700,
+    },
+    {
+        "id": 5,
+        "task_type": "metadata_import",
+        "status": "completed",
+        "progress": 100,
+        "description": "导入元数据",
+        "error_message": "",
+        "start_time": 1794902800,
+        "end_time": 1794902900,
+    },
+    {
+        "id": 6,
+        "task_type": "ontology_edit",
+        "status": "running",
+        "progress": 45,
+        "description": "批量编辑本体数据",
+        "error_message": "",
+        "start_time": 1794903000,
+        "end_time": None,
+    },
+    {
+        "id": 7,
+        "task_type": "metadata_edit",
+        "status": "failed",
+        "progress": 60,
+        "description": "更新元数据",
+        "error_message": {
+            "code": 141820,
+            "message": (
+                "internal error during task execution: sample failure. Cause: "
+                "internal service error. Retry the task later; if it keeps "
+                "failing, collect logs and contact support."
+            ),
+            "detail": {"raw": "sample failure"},
+        },
+        "start_time": 1794903200,
+        "end_time": 1794903500,
+    },
+    {
+        "id": 8,
+        "task_type": "ontology_auto_extract",
+        "status": "pending",
+        "progress": 0,
+        "description": "自动抽取本体信息",
+        "error_message": "",
+        "start_time": 1794903600,
+        "end_time": None,
+    },
+    {
+        "id": 9,
+        "task_type": "kg_chunk_orthogonal",
+        "status": "completed",
+        "progress": 100,
+        "description": "非本体库任务，不应出现在本体库任务中心",
+        "error_message": "",
+        "start_time": 1794903800,
+        "end_time": 1794903900,
+    },
+    {
+        "id": 10,
+        "task_type": "ontology_chunk_unbind",
+        "status": "failed",
+        "progress": 50,
+        "description": "非本体库任务，不应出现在本体库任务中心",
+        "error_message": {"code": 1771, "message": "unbind failed"},
+        "start_time": 1794904000,
+        "end_time": 1794904100,
     },
 ]
 
@@ -6502,21 +6580,27 @@ def delete_ontology_relation(
 def list_tasks(
     page: int = Query(1, ge=1),
     page_size: int = Query(20, ge=1, le=100),
-    task_type: Optional[str] = None,
+    task_type: List[str] = Query(default=[]),
     authorization: Optional[str] = Header(default=None),
 ) -> Dict[str, Any]:
     _check_auth(authorization)
+    task_types = [value for value in task_type if value]
     rows = [
-        item for item in _TASK_STORE if not task_type or item["task_type"] == task_type
+        item
+        for item in _TASK_STORE
+        if not task_types or item["task_type"] in task_types
     ]
     total = len(rows)
     start = (page - 1) * page_size
+    next_link = None
+    if page * page_size < total:
+        query = [f"page={page + 1}", f"page_size={page_size}"]
+        query.extend(f"task_type={quote(value, safe='')}" for value in task_types)
+        next_link = f"/KnowledgeBase/Tenants/{TENANT}/Tasks?{'&'.join(query)}"
     return {
-        "page": page,
-        "page_size": page_size,
-        "task_count": total,
-        "total": total,
-        "task_list": rows[start:start + page_size],
+        "value": rows[start:start + page_size],
+        "next_link": next_link,
+        "total_count": total,
     }
 
 

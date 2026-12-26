@@ -389,17 +389,19 @@ def test_rule_and_task_routes(monkeypatch):
     monkeypatch.setattr(
         rules, "delete_ontology_rule_impl", lambda *a, **kw: True
     )
-    monkeypatch.setattr(
-        tasks,
-        "list_tasks_impl",
-        lambda *a, **kw: {
+    task_list_calls = []
+
+    def fake_task_list(*args, **kwargs):
+        task_list_calls.append(kwargs)
+        return {
             "value": [],
             "total_count": 0,
             "task_count": 0,
             "has_more": False,
             "total_reliable": True,
-        },
-    )
+        }
+
+    monkeypatch.setattr(tasks, "list_tasks_impl", fake_task_list)
     monkeypatch.setattr(tasks, "get_task_impl", lambda *a, **kw: {"task_id": "1"})
 
     client = _client()
@@ -435,9 +437,43 @@ def test_rule_and_task_routes(monkeypatch):
     assert client.get(
         "/aidp-mgmt/ontology/tasks?page=1&page_size=20", headers=_bearer()
     ).status_code == 200
+    assert task_list_calls[-1]["task_type"] is None
+    assert client.get(
+        "/aidp-mgmt/ontology/tasks?page=1&page_size=20"
+        "&task_type=ontology_import&task_type=metadata_edit",
+        headers=_bearer(),
+    ).status_code == 200
+    assert task_list_calls[-1]["task_type"] == [
+        "ontology_import",
+        "metadata_edit",
+    ]
+    assert client.get(
+        f"/aidp-mgmt/ontology/tasks?task_type={'a' * 65}", headers=_bearer()
+    ).status_code == 422
     assert client.get(
         "/aidp-mgmt/ontology/tasks/1", headers=_bearer()
     ).status_code == 200
+
+
+def test_task_list_surfaces_aidp_error_message(monkeypatch):
+    from ext_components.aidp.apps import aidp_ontology_task_routes as tasks
+
+    _allow_manager(monkeypatch)
+
+    def failing_list(*args, **kwargs):
+        raise ontology_common.AppException(
+            ontology_common.ErrorCode.AIDP_SERVICE_ERROR,
+            "upstream task list failed",
+            details={"upstream_code": 141820, "upstream_status": 500},
+        )
+
+    monkeypatch.setattr(tasks, "list_tasks_impl", failing_list)
+    response = _client().get(
+        "/aidp-mgmt/ontology/tasks?page=1&page_size=20", headers=_bearer()
+    )
+    assert response.status_code == 502
+    assert response.json()["message"] == "upstream task list failed"
+    assert response.json()["details"]["upstream_code"] == 141820
 
 
 @pytest.mark.parametrize(("status", "code", "expected"), [

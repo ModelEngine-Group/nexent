@@ -83,10 +83,13 @@ def _project_row(group: TripleGroup, row: dict) -> dict:
             "group_id": _optional_text(attrs.get("group_id")),
         }
     if group == "mappings":
+        confirmed = attrs.get("is_confirmed")
         return {
             **common, "entity": _name(head), "standard": _name(tail),
             "standard_code": _optional_text(tail["attrs"].get("term_code")),
             "group_id": _optional_text(attrs.get("group_id")), "score": attrs.get("score"),
+            "is_confirmed": confirmed if isinstance(confirmed, bool) else None,
+            "confirm_source": _optional_text(attrs.get("confirm_source")),
         }
     chunks = list(attrs.get("chunk_ids") or [])
     for node in (head, tail):
@@ -159,6 +162,8 @@ def query_graph_alias_mappings_impl(
             "entity": entity,
             "standard": standard,
             "score": score if type(score) in (int, float) else None,
+            "is_confirmed": item["is_confirmed"],
+            "confirm_source": item["confirm_source"],
         })
     return {
         "terminology": [], "ordinary": [], "mappings": rows,

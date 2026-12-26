@@ -119,7 +119,7 @@ class GraphAliasItem(TripleModel):
 
 
 class GraphAliasMappingRequest(TripleModel):
-    action: Literal["reject", "edit"]
+    action: Literal["confirm", "reject", "edit"]
     items: list[GraphAliasItem] = Batch
 
     @model_validator(mode="after")
