@@ -9403,6 +9403,7 @@
   "aidpKnowledge.graphStateUnknown": "未知",
   "aidpKnowledge.graphCanvasLoadFailed": "图谱加载失败",
   "aidpKnowledge.graphStatisticsLoadFailed": "全图统计加载失败",
+  "aidpKnowledge.mapAllLocal": "全部",
   "aidpKnowledge.mapTab": "全图浏览",
   "aidpKnowledge.mapLocal": "子图探索",
   "aidpKnowledge.mapLocate": "在全图定位",

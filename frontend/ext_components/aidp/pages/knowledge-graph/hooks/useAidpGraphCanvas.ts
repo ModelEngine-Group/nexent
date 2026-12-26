@@ -129,6 +129,7 @@ export const useAidpGraphCanvas = (
     );
     setNodeLimit(limitRef.current);
   }, []);
+  const requestIdRef = useRef(0);
   const readGraph = useGraphRead(knowledgeBaseId);
   type Cursor = {
     seeds: string[];
@@ -184,7 +185,6 @@ export const useAidpGraphCanvas = (
   const edgeRef = useRef(edgeMap);
   const layoutRef = useRef(layout);
   const mainRef = useRef(mainNodeIds);
-  const requestIdRef = useRef(0);
 
   const workerRef = useRef<Worker | null>(null);
   const [layoutPending, setLayoutPending] = useState(false);

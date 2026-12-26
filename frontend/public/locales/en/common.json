@@ -9424,6 +9424,7 @@
   "aidpKnowledge.graphStateUnknown": "Unknown",
   "aidpKnowledge.graphCanvasLoadFailed": "Failed to load the knowledge graph",
   "aidpKnowledge.graphStatisticsLoadFailed": "Failed to load whole-graph statistics",
+  "aidpKnowledge.mapAllLocal": "All loaded",
   "aidpKnowledge.mapTab": "Full graph",
   "aidpKnowledge.mapLocal": "Explore subgraph",
   "aidpKnowledge.mapLocate": "Locate in graph",

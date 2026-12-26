@@ -125,6 +125,9 @@ def _place(matrix, group, mass):
     pos[small & (strength >= (sizes[group] - 1)) & (sizes[group] > 2)] = 0
     for _ in range(3):
         pos[~small] += ((normalized @ pos - pos) * 0.19)[~small]
+    # Leave room for horizontal labels on wide screens.
+    if len(sizes) > 1:
+        centers[:, 0] *= 1.45
     return centers[group] + pos
 
 
@@ -154,6 +157,9 @@ def layout(kind, edges, relations, relation_names, docs, job_id):
     start = time.monotonic()
     n = len(kind)
     degree = np.bincount(edges.ravel(), minlength=n).astype("<u4")
+    loops = edges[:, 0] == edges[:, 1]
+    if loops.any():
+        degree -= np.bincount(edges[loops, 0], minlength=n).astype("<u4")
     if not n:
         return np.empty((0, 2), "<f4"), degree, degree, []
     a, b = edges.T

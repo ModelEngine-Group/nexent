@@ -46,6 +46,7 @@ import { getAidpErrorMessage } from "@/ext_components/aidp/shared/utils/aidpErro
 
 import AidpGraphCanvas, { type AidpGraphSelection } from "./AidpGraphCanvas";
 import GraphOverview from "./GraphOverview";
+import { useGraphRelationNames } from "./hooks/useGraphRelationNames";
 import GraphMapCanvas from "./GraphMapCanvas";
 import { localMap, kinds } from "./utils/overview";
 import { useAidpGraphCanvas } from "./hooks/useAidpGraphCanvas";
@@ -575,12 +576,18 @@ const AidpGraphCanvasTab: React.FC<AidpGraphCanvasTabProps> = ({
     ? getAidpErrorMessage(searchError, t, t("aidpKnowledge.graphSearchFailed"))
     : undefined;
 
+  const relationNames = useGraphRelationNames();
   const denseGraph = useMemo(
     () =>
       projected.nodes.length > 1500
-        ? localMap(projected.nodes, projected.edges, projected.layout)
+        ? localMap(
+            projected.nodes,
+            projected.edges,
+            projected.layout,
+            relationNames.label
+          )
         : undefined,
-    [projected.nodes, projected.edges, projected.layout]
+    [projected.nodes, projected.edges, projected.layout, relationNames]
   );
   const nodeTypeName = useCallback(
     (type: string) => {
@@ -689,7 +696,8 @@ const AidpGraphCanvasTab: React.FC<AidpGraphCanvasTabProps> = ({
             setOverview(false);
             clearSearch();
             setStatsOpen(false);
-            if (await canvas.replaceWithMains([node], expansionHop)) {
+            setHopOverride(1);
+            if (await canvas.replaceWithMains([node], 1)) {
               setMode({ kind: "all" });
               handleSelectNode(node);
               setFitSignal((v) => v + 1);
@@ -705,7 +713,7 @@ const AidpGraphCanvasTab: React.FC<AidpGraphCanvasTabProps> = ({
               value={mode.kind}
               options={[
                 {
-                  label: t("aidpKnowledge.graphViewAll"),
+                  label: t("aidpKnowledge.mapAllLocal"),
                   icon: !stacked && <Network size={14} className="inline" />,
                   value: "all",
                 },
@@ -858,6 +866,8 @@ const AidpGraphCanvasTab: React.FC<AidpGraphCanvasTabProps> = ({
                 <GraphMapCanvas
                   local
                   graph={denseGraph}
+                  onEdge={(i) => handleSelectEdge(projected.edges[i])}
+                  showRelations={showRelations}
                   selected={
                     selection?.kind === "node"
                       ? denseGraph.ids!.indexOf(selection.id)

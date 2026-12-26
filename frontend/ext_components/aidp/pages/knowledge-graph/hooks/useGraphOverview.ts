@@ -88,12 +88,19 @@ export function useGraphOverview(id: string) {
           indexMs,
           elapsedMs: performance.now() - started,
         });
-        performance.mark("graph:" + job + ":" + name);
+        performance.mark("graph:" + job + ":" + name, {
+          detail: {
+            downloadMs,
+            decodeMs,
+            indexMs,
+            elapsedMs: performance.now() - started,
+          },
+        });
       }
     } catch (error) {
+      setMap(map);
       if (!signal.aborted) {
         setFailure(error instanceof Error ? error.message : String(error));
-        setMap(map);
       }
     } finally {
       worker?.terminate();

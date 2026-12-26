@@ -50,6 +50,49 @@ export class MapPainter {
   private step = 1;
   private pointer?: { x: number; y: number; origin: Camera; moved: boolean };
   private tint = -1;
+  private relations = false;
+  setRelations(show: boolean) {
+    this.relations = show;
+    this.schedule();
+  }
+  private overview?: HTMLCanvasElement;
+  // Cache a point layer for distant views. Labels, hits and edges still use
+  // original coordinates, including all endpoints of a selected hub.
+  private makeDensity() {
+    const { xy, kind } = this.graph,
+      { x, y, w, h } = this.box;
+    const layer = document.createElement("canvas");
+    const s = 1800 / Math.max(w, h);
+    const W = (layer.width = Math.ceil(w * s) + 2);
+    const H = (layer.height = Math.ceil(h * s) + 2);
+    const ctx = layer.getContext("2d")!,
+      image = ctx.createImageData(W, H);
+    const pixels = new Uint32Array(image.data.buffer);
+    const density = new Uint32Array(pixels.length);
+    for (let i = 0; i < kind.length; i++) {
+      const px = 1 + Math.floor((xy[2 * i] - x + w / 2) * s),
+        py = 1 + Math.floor((xy[2 * i + 1] - y + h / 2) * s);
+      const k = py * W + px;
+      density[k]++;
+      const color =
+        kind[i] === 0 ? 0xe77721 : kind[i] === 2 ? 0xea578d : 0x1ba5ef;
+      if (
+        kind[i] === 0 ||
+        !pixels[k] ||
+        (kind[i] === 2 && (pixels[k] & 0xffffff) !== 0xe77721)
+      )
+        pixels[k] = color | 0xd0000000;
+    }
+    for (let i = 0; i < pixels.length; i++)
+      if (density[i]) {
+        const a = Math.min(250, 160 + 22 * density[i]);
+        pixels[i] = (a << 24) | (pixels[i] & 0xffffff);
+        if (!pixels[i - 1]) pixels[i - 1] = (pixels[i] & 0xffffff) | 0x65000000;
+        if (!pixels[i + W]) pixels[i + W] = (pixels[i] & 0xffffff) | 0x65000000;
+      }
+    ctx.putImageData(image, 0, 0);
+    return layer;
+  }
 
   constructor(
     private canvas: HTMLCanvasElement,
@@ -58,6 +101,7 @@ export class MapPainter {
   ) {
     this.ctx = canvas.getContext("2d")!;
     this.box = bounds(graph.xy);
+    if (graph.kind.length > 40000) this.overview = this.makeDensity();
     this.unit = Math.max(this.box.w, this.box.h) / 127;
     for (let i = 0; i < graph.kind.length; i++) {
       const x = this.cell(graph.xy[i * 2] - this.box.x),
@@ -234,15 +278,37 @@ export class MapPainter {
     const inside = (i: number) =>
       X(i) >= 0 && X(i) < w && Y(i) >= 0 && Y(i) < h;
     const points: number[] = [];
-    this.visit(x, y, (w / 2 + 12) / s, (h / 2 + 12) / s, (i) => {
-      if (inside(i)) points.push(i);
-    });
+    const atlas = this.overview && z < 4.5 ? this.overview : undefined;
+    if (!atlas)
+      this.visit(x, y, (w / 2 + 12) / s, (h / 2 + 12) / s, (i) => {
+        if (inside(i)) points.push(i);
+      });
     this.hits = [];
     c.clearRect(0, 0, w, h);
+    if (atlas) {
+      const box = this.box;
+      c.globalAlpha = id >= 0 ? 0.25 : 1;
+      c.drawImage(
+        atlas,
+        1,
+        1,
+        atlas.width - 2,
+        atlas.height - 2,
+        (box.x - box.w / 2 - x) * s + w / 2,
+        (box.y - box.h / 2 - y) * s + h / 2,
+        box.w * s,
+        box.h * s
+      );
+      c.globalAlpha = 1;
+    }
     const dense = points.length > 4500;
     const radius = Math.min(
       12,
-      Math.max(1.7, Math.sqrt((w * h) / Math.max(1, points.length)) * 0.11)
+      Math.max(
+        1.7,
+        Math.sqrt((w * h) / Math.max(1, atlas ? kind.length : points.length)) *
+          0.11
+      )
     );
     const dot = (i: number, r: number) => {
       c.fillStyle = colors[kind[i]];
@@ -379,6 +445,43 @@ export class MapPainter {
     };
     if (selected >= 0 && g.names) label(selected, g.names[selected]);
     if (id < 0) for (const [i, name] of g.labels) label(i, name);
+    if (
+      this.local &&
+      this.relations &&
+      !this.moving &&
+      g.ends &&
+      g.edgeNames &&
+      points.length < 500
+    ) {
+      const e = g.ends;
+      for (let j = 0; j < e.length && this.hits.length < 45; j += 2) {
+        const a = e[j],
+          b = e[j + 1];
+        if (id >= 0 && a !== id && b !== id) continue;
+        if (
+          !inside(a) ||
+          !inside(b) ||
+          Math.hypot(X(a) - X(b), Y(a) - Y(b)) < 100
+        )
+          continue;
+        const xx = (X(a) + X(b)) / 2,
+          yy = (Y(a) + Y(b)) / 2;
+        const text = g.edgeNames[j / 2].slice(0, 14),
+          ww = c.measureText(text).width / 2 + 3;
+        if (
+          this.hits.some(
+            (hit) =>
+              Math.abs(hit.x - xx) < ww + hit.w && Math.abs(hit.y - yy) < 24
+          )
+        )
+          continue;
+        this.hits.push({ x: xx, y: yy, w: ww, id: -2 - j / 2 });
+        c.fillStyle = "rgba(255,255,255,.92)";
+        c.fillRect(xx - ww, yy - 9, ww * 2, 18);
+        c.fillStyle = "#4a6385";
+        c.fillText(text, xx, yy);
+      }
+    }
     if (z > 3 && g.names) {
       for (const i of id >= 0 ? near : points) {
         if (this.hits.length >= (w * h) / 16500) break;
@@ -386,6 +489,7 @@ export class MapPainter {
       }
     }
     this.canvas.dataset.drawn = String(near.length);
+    this.canvas.dataset.selected = String(id);
     this.canvas.dataset.scale = z.toFixed(2);
     this.canvas.dataset.frame = String(++this.step);
   }

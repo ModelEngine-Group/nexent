@@ -20,16 +20,19 @@ export type Links = {
   incident: Uint32Array;
 };
 export type GraphMap = Points &
-  Partial<Links> & { names?: string[]; ids?: string[] };
+  Partial<Links> & { names?: string[]; ids?: string[]; edgeNames?: string[] };
 export const kinds = ["entity", "event", "original_text"];
 
 export function adjacency(ends: Uint32Array, count: number) {
   const offsets = new Uint32Array(count + 1);
-  for (const v of ends) offsets[v + 1]++;
+  for (let i = 0; i < ends.length; i++)
+    if (i % 2 === 0 || ends[i] !== ends[i - 1]) offsets[ends[i] + 1]++;
   for (let i = 1; i <= count; i++) offsets[i] += offsets[i - 1];
   const cursor = offsets.slice(),
     incident = new Uint32Array(ends.length);
-  for (let i = 0; i < ends.length; i++) incident[cursor[ends[i]]++] = i >>> 1;
+  for (let i = 0; i < ends.length; i++)
+    if (i % 2 === 0 || ends[i] !== ends[i - 1])
+      incident[cursor[ends[i]]++] = i >>> 1;
   return { offsets, incident };
 }
 
@@ -40,7 +43,8 @@ export function other(ends: Uint32Array, e: number, id: number) {
 export function localMap(
   nodes: AidpGraphNode[],
   edges: AidpGraphEdge[],
-  layout: GraphLayout
+  layout: GraphLayout,
+  label: (name: string) => string
 ): GraphMap {
   const ids = nodes.map((n) => n.id),
     index = new Map(ids.map((id, i) => [id, i]));
@@ -70,6 +74,7 @@ export function localMap(
     .slice(0, 60);
   return {
     xy,
+    edgeNames: edges.map((e) => label(e.relation)),
     kind,
     ids,
     names: nodes.map((n) => n.name),

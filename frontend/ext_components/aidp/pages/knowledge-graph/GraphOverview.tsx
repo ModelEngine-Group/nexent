@@ -101,24 +101,30 @@ export default function GraphOverview({
   function find(i: number) {
     select(-1);
     locate(i);
-    painter.current?.locate(i);
+    if (i === focus) painter.current?.locate(i);
     query("");
     setMissing(i < 0);
   }
   useEffect(() => {
     if (!active || !target || !map?.ids) return;
     const id = map.ids.indexOf(target);
-    choose(-1);
-    locate(id);
-    painter.current?.locate(id);
-    setMissing(id < 0);
-    onLocated();
-  }, [active, target, map, onLocated]);
-  useEffect(() => {
+    const frame = requestAnimationFrame(() => {
+      choose(-1);
+      turn(1);
+      locate(id);
+      if (id === focus) painter.current?.locate(id);
+      setMissing(id < 0);
+      onLocated();
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [active, target, map, onLocated, focus]);
+  const [displayed, setDisplayed] = useState(map?.xy);
+  if (displayed !== map?.xy) {
+    setDisplayed(map?.xy);
     choose(-1);
     locate(-1);
     turn(1);
-  }, [map?.xy]);
+  }
   const current = selected >= 0 ? selected : focus;
   const pageSize = 6;
   const draw = !!map?.kind.length;

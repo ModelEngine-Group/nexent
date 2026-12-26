@@ -3,6 +3,7 @@
 import {
   useEffect,
   useLayoutEffect,
+  useImperativeHandle,
   useRef,
   type MutableRefObject,
 } from "react";
@@ -22,6 +23,8 @@ interface Props {
   onToggleFullscreen: () => void;
   fullscreen: boolean;
   painter?: MutableRefObject<MapPainter | null>;
+  onEdge?: (i: number) => void;
+  showRelations?: boolean;
   onContext?: (i: number, x: number, y: number) => void;
 }
 
@@ -36,11 +39,12 @@ export default function GraphMapCanvas({
   onToggleFullscreen,
   painter,
   onContext,
+  onEdge,
+  showRelations = false,
 }: Props) {
   const { t } = useTranslation();
   const canvas = useRef<HTMLCanvasElement>(null),
-    fallback = useRef<MapPainter | null>(null);
-  const ref = painter ?? fallback;
+    ref = useRef<MapPainter | null>(null);
   useLayoutEffect(() => {
     const el = canvas.current!;
     const p = (ref.current = new MapPainter(el, graph, local));
@@ -62,12 +66,17 @@ export default function GraphMapCanvas({
       el.removeEventListener("wheel", wheel);
       ref.current = null;
     };
-  }, [graph, local, ref]);
+  }, [graph, local]);
+  useImperativeHandle(painter, () => ref.current!);
   useEffect(
     () => ref.current?.select(selected, tint),
     [selected, graph, ref, tint]
   );
-  useEffect(() => ref.current?.locate(focus), [focus, graph, ref]);
+  useEffect(() => ref.current?.locate(focus), [focus, graph]);
+  useEffect(
+    () => ref.current?.setRelations(showRelations),
+    [showRelations, graph]
+  );
   return (
     <>
       <canvas
@@ -95,6 +104,10 @@ export default function GraphMapCanvas({
           const { offsetX: x, offsetY: y } = e.nativeEvent;
           const i = ref.current?.up(x, y);
           if (i === undefined) return;
+          if (i < -1) {
+            onEdge?.(-i - 2);
+            return;
+          }
           if (e.button === 2 && i >= 0 && onContext) onContext(i, x, y);
           else onSelect(i);
         }}
