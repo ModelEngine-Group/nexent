@@ -246,23 +246,23 @@ export default defineConfig({
                 "collapsed": false,
                 "items": [
                   {
-                    "text": "Custom Roles",
+                    "text": "1.5 Custom Roles",
                     "link": "/en/user-guide/resource-management#_1-5-custom-roles"
                   },
                   {
-                    "text": "Permission Catalog",
+                    "text": "3.7 Permission Catalog",
                     "link": "/en/user-guide/resource-management#_3-7-permission-catalog-and-permission-points"
                   },
                   {
-                    "text": "Resource Grants",
+                    "text": "3.8 Resource Grants",
                     "link": "/en/user-guide/resource-management#_3-8-resource-grants"
                   },
                   {
-                    "text": "User Management",
+                    "text": "4.6 User Management",
                     "link": "/en/user-guide/resource-management#_4-6-user-management"
                   },
                   {
-                    "text": "User Group Management",
+                    "text": "4.7 User Group Management",
                     "link": "/en/user-guide/resource-management#_4-7-user-group-management"
                   }
                 ]
@@ -719,23 +719,23 @@ export default defineConfig({
                 "collapsed": false,
                 "items": [
                   {
-                    "text": "自定义角色",
+                    "text": "1.5 自定义角色",
                     "link": "/zh/user-guide/resource-management#_1-5-自定义角色"
                   },
                   {
-                    "text": "权限目录与权限点",
+                    "text": "3.7 权限目录与权限点",
                     "link": "/zh/user-guide/resource-management#_3-7-权限目录与权限点"
                   },
                   {
-                    "text": "资源授权",
+                    "text": "3.8 资源授权",
                     "link": "/zh/user-guide/resource-management#_3-8-资源授权"
                   },
                   {
-                    "text": "用户管理",
+                    "text": "4.6 用户管理",
                     "link": "/zh/user-guide/resource-management#_4-6-用户管理"
                   },
                   {
-                    "text": "用户组管理",
+                    "text": "4.7 用户组管理",
                     "link": "/zh/user-guide/resource-management#_4-7-用户组管理"
                   }
                 ]
