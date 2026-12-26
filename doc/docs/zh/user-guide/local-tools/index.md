@@ -85,7 +85,7 @@
 | `postgres_database` | 连接 PostgreSQL 并执行 SQL，默认端口为 `5432`。 |
 | `mssql_database` | 连接 Microsoft SQL Server 并执行 SQL，默认端口为 `1433`。 |
 
-技能提供完成一类任务的操作指南，可以在“技能管理”中添加。具体操作见[资源仓库的技能页签](../resource-repository/skill-repository.md)。
+技能提供完成一类任务的操作指南，可以在“技能管理”中添加。具体操作见[技能仓库](../resource-repository/skill-repository.md)。
 
 ## 添加本地工具 {#configure-local-tools}
 
@@ -96,7 +96,7 @@
 
 ## 添加 MCP 工具 {#configure-mcp-tools}
 
-1. 如果服务尚未接入，从“工具管理”点击“新建工具”，进入**资源仓库的 MCP 页签**。按需要选择远程链接、容器化部署或 API 转 MCP，完成服务接入。各方式的参数、认证和连通性检查见[MCP 服务接入](../../integration/integration-in/mcp.md)。
+1. 如果服务尚未接入，从“工具管理”点击“新建工具”，进入 MCP 仓库。按需要选择远程链接、容器化部署或 API 转 MCP，完成服务接入。各方式的参数、认证和连通性检查见[MCP 服务接入](../../integration/integration-in/mcp.md)。
 2. 返回智能体配置，在“工具管理”中点击“点击添加工具”，切换到“MCP 服务”。在目标服务中勾选要使用的工具。
 3. 按工具要求配置必填参数并确认选择。可以在工具配置窗口运行“工具测试”，再在智能体调试区验证实际调用。
 

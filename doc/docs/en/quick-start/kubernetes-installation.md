@@ -177,7 +177,7 @@ bash deploy.sh k8s --defaults --https-mode custom \
   --https-cert-file /path/to/fullchain.pem --https-key-file /path/to/private.key
 ```
 
-Sign in as `suadmin@nexent.com` with the password set during the first deployment. Go to **Resource Management** to create a tenant and its administrator. Sign in as the tenant administrator to configure models or agents. See the [User Guide](../user-guide/home-page).
+Sign in as `suadmin@nexent.com` with the password set during the first deployment. Under **Tenant Resources**, create a tenant and its administrator. Sign in as the tenant administrator to configure models or agents. See the [User Guide](../user-guide/home-page).
 
 ### Custom Web routes
 

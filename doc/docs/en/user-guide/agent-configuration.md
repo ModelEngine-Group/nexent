@@ -91,7 +91,7 @@ Use the **Configuration** panel to review a draft generated with NL2Agent or to 
 | Model & Prompt | Select an available model and write a prompt. |
 | Resources | Add knowledge bases, skills, tools, and collaborative agents as needed. |
 | Conversation Guide | Set the greeting and example questions shown when users open a chat. |
-| Permissions | Choose the grant scope (Private / Selected groups / Everyone in this tenant); for Selected groups, set **Can view** or **Can edit** for each group. Parent and child groups are independent. |
+| Permissions | Choose user groups and set their access permissions. |
 | [Guardrail](#guardrails) | Define matching rules and what happens when they match. |
 | Advanced Settings | Adjust options such as the maximum number of execution steps and the run summary. |
 
@@ -176,7 +176,7 @@ On the editing page, click the **Version Management** icon next to **Publish** t
 
 After publishing, open the menu in the upper-right corner of the agent's card in **Agent Configuration**.
 
-- To list the current published version, choose the listing action, upload the required icon, add up to five tags and a description if needed, and submit the request. Check its review status in the [Review center of the resource repository](./resource-repository/agent-repository.md).
+- To list the current published version, choose the listing action, upload the required icon, add up to five tags and a description if needed, and submit the request. Check its review status in the [Agent Repository](./resource-repository/agent-repository.md).
 - To evaluate the current published version, choose **Evaluate**. For the workflow, see [Agent Evaluation](./evaluation.md).
 
 ## 5. Use the agent {#use-agent}

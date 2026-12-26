@@ -80,7 +80,7 @@ If the draft has no prompt yet, Workbench saves the first generated prompt direc
 
 1. Click **Create Skill** and describe the skill's name, when to use it, and its inputs and outputs. Include the steps if it should follow a specific procedure.
 2. After the draft is generated, review the skill files shown in the conversation. Send a follow-up in the same conversation to request changes.
-3. Click **Save Skill** in the result card. Once saved, click **View My Skills** to open your list. See the [Skills tab of the resource repository](./resource-repository/skill-repository) for managing and reusing skills.
+3. Click **Save Skill** in the result card. Once saved, click **View My Skills** to open your list. See [Skill Space](./resource-repository/skill-repository) for managing and reusing skills.
 
 ![Reviewing the generated skill files and the Skill Saved card](./assets/workbench/skill-creation.png)
 

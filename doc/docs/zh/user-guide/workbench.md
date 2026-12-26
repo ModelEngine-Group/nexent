@@ -80,7 +80,7 @@
 
 1. 点击 **技能创建**，说明 Skill 的名称、适用场景、输入和输出。需要固定处理流程时，可同时列出执行步骤。
 2. 草稿生成后，检查对话中展示的 Skill 文件。如有需要，在当前对话中补充要求，请系统修改草稿。
-3. 在结果卡片点击 **保存 Skill**。保存后可通过 **查看我的 Skills** 打开列表。Skill 的管理和复用参见 [资源仓库的技能页签](./resource-repository/skill-repository)。
+3. 在结果卡片点击 **保存 Skill**。保存后可通过 **查看我的 Skills** 打开列表。Skill 的管理和复用参见 [Skill 仓库](./resource-repository/skill-repository)。
 
 ![查看生成的 Skill 文件和保存结果](./assets/workbench/skill-creation.png)
 

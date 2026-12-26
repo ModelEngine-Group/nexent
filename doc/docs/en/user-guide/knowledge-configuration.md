@@ -1,6 +1,6 @@
 # Knowledge Configuration
 
-In the Knowledge Base module, you can create and manage knowledge bases, upload files, monitor processing, maintain chunks, and generate summaries. When creating or editing a knowledge base you can set **Access** (Private, Selected groups, or Everyone in this tenant, with Can view / Can edit), and administrators, developers, and regular users all share knowledge bases through the same grant model.
+In the Knowledge Base module, you can create and manage knowledge bases, upload files, monitor processing, maintain chunks, and generate summaries. Administrators and developers can share knowledge bases with user groups, while regular users can create and manage private knowledge bases.
 
 Regular users can view **Personal Knowledge Base Capacity** at the bottom of the knowledge-base list, including current usage and the effective quota. If no limit is configured, the page shows **Unlimited**. When the quota is reached, Nexent blocks subsequent file uploads but does not delete existing data.
 
@@ -13,7 +13,8 @@ Regular users can view **Personal Knowledge Base Capacity** at the bottom of the
 |-------|-------------|
 | **Name** | Required. Must be unique and can only contain Chinese characters or lowercase letters. Spaces, slashes, and other special characters are not allowed. The system automatically checks for duplicates as you type |
 | **Embedding Model** | Choose the vector model used to embed your documents. Models fall into two groups: **Text Embedding (embedding)** and **Multimodal Embedding (multi_embedding)**. Selecting a multimodal model automatically enables vectorization of non-text content such as images. See [Embedding Model Types](#embedding-model-types) |
-| **Access** | Sets the grant scope and action: **Private** (only the creator and users with full scope), **Selected groups** (select groups in the group tree and set **Can view** or **Can edit** for each; parent and child groups are independent), or **Everyone in this tenant** (all current and future members can view and use it, no edit). Defaults to Private when unset; regular users can also adjust access on their own knowledge bases. See [Resource grants](./resource-management#32-resource-grants) for full rules |
+| **User Groups** | Select which user groups can access this knowledge base (multi-select) |
+| **In-Group Permission** | Controls what group members can do: **Edit** — upload and delete files; **Read Only** — view and search only; **Private** — only the creator can access |
 | **Preserve Source File** | When enabled, uploaded files are kept in the system for later re-processing or download. When disabled, only the vectorized data is stored |
 | **Storage Quota** | Optional. Set a storage cap for the knowledge base (switchable between GB and MB). The system raises a warning when storage usage approaches the quota |
 
@@ -174,7 +175,7 @@ Inside the tool configuration modal, you will see the list of bound knowledge ba
    | Created At | Date when the knowledge base was created |
    | Embedding Model | Name of the bound embedding model |
    | Multimodal Badge | Shown if multimodal support is enabled |
-   | Access | Current grant scope (Private / Selected groups / Everyone in this tenant) and granted groups |
+   | User Group Tags | Names of the user groups this knowledge base is visible to |
    | Permission Icon | Your current access level for this knowledge base (hover over the icon to see details) |
    | No Source File Badge | Shown when "Preserve Source File" is disabled |
 
@@ -182,7 +183,7 @@ Inside the tool configuration modal, you will see the list of bound knowledge ba
    - Click a knowledge base name to view all documents
    - Click **Details** to open the overview page for viewing and editing the summary
 
-> Click **Edit** to change the knowledge base name and adjust grant scope and per-group Can view / Can edit permission in the **Access grants** card; changes that remove your own access or downgrade it to read-only require a second confirmation
+> Click **Edit** to manage the knowledge base name, visible user groups, and in-group permissions
 
 <img src="./assets/knowledge-base/knowledge-base-permission.png" alt="Knowledge Base Permissions" style="width:50%;">
 

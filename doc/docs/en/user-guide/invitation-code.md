@@ -1,8 +1,8 @@
 # Invitation Code Guide
 
-Invitation codes control who can register on the platform: administrators issue codes to specific users or teams, who then register with the code. A code can assign one or more roles (built-in roles and custom roles of the tenant), so users receive the corresponding identity and user groups right after registration. Beta testing, targeted invitations, and phased rollouts all rely on codes to limit scope and headcount; once the service is exposed to the public internet, code-gated registration also blocks open sign-ups and protects model quotas and server resources.
+Invitation codes manage access to the platform. By issuing codes to specific users or teams, administrators can invite them to register and join the platform. Administrators can also assign a role to a code so that users receive the corresponding Administrator, Developer, or Regular User role when they register, making it easier to assign permissions by responsibility. Codes support beta testing, targeted invitations, and phased rollouts, helping teams control who can join and how many users are admitted, identify user sources, and collect feedback. When the service is accessible over the public internet, requiring a code prevents unrestricted registration and helps protect model quotas and server resources. Teams can start with a small group and gradually expand access based on feedback.
 
-Super Administrators can create Administrator, Developer, and Regular User invitation codes for a selected tenant, and can also select custom roles of that tenant. Tenant Administrators can create Developer, Regular User, or custom role invitation codes within their own tenant; whether they can create Administrator invitation codes depends on their administrator identity and invitation permissions. For a self-hosted deployment, codes are created by administrators of that deployment; you do not need to request one from the official team.
+Super Administrators can create Administrator, Developer, and Regular User invitation codes for a selected tenant. Tenant Administrators can create Developer and Regular User invitation codes within their own tenant. For a self-hosted deployment, codes are created by administrators of that deployment; you do not need to request one from the official team.
 
 For a new self-hosted deployment, follow all four steps below. Administrators of an existing tenant can start at step 3.
 
@@ -10,7 +10,7 @@ For a new self-hosted deployment, follow all four steps below. Administrators of
 
 Open your Nexent deployment and sign in:
 
-- **Email**: `suadmin@nexent.com` (username login is also supported)
+- **Email**: `suadmin@nexent.com`
 - **Default password**: `Nexent@123` (use the actual password if it was changed during deployment)
 
 > **Note**: The Super Administrator signs in directly and does not need to register or enter an invitation code.
@@ -23,51 +23,33 @@ Open **Resource Management** in the left sidebar, click **+** next to the tenant
 
 After signing in, open **Resource Management**, select the **Invitations** tab, and click **Create Invitation**. The invitation types you can create depend on your role:
 
-- **Super Administrator**: Select a tenant to create Administrator, Developer, or Regular User invitation codes for it, and multi-select custom roles of that tenant.
-- **Tenant Administrator**: Create Developer, Regular User, or custom role invitation codes within your own tenant; the server checks invitation permissions for Administrator-granting codes.
-- **Other roles**: Can create or maintain invitations only when they have both the Resource Management entry and invitation permissions (`tenant.invite:create`, etc.); default Developers and Regular Users do not have these permissions.
+- **Super Administrator**: Select a tenant to create Administrator, Developer, or Regular User invitation codes for it.
+- **Tenant Administrator**: Create Developer and Regular User invitation codes within your own tenant. You cannot create Administrator invitation codes.
 
-The invitation type and roles together determine the identity of a newly registered account:
+Developers and Regular Users cannot create invitation codes. The invitation type determines the new account's role:
 
 | Role | Description |
 | --- | --- |
-| **Administrator** | Manage tenant members, roles, user groups, and resources, and develop and use agents |
-| **Developer** | Create and configure agents, knowledge bases, MCP services, Skills, and other resources; does not manage tenant members |
-| **Regular User** | Use published agents they are granted access to and maintain their own knowledge bases |
-| **Custom role** | A role created by tenant administrators, effective with its configured menus and operations |
+| **Administrator** | Manage tenant members, user groups, and resources, and develop and use agents |
+| **Developer** | Create and configure agents, knowledge bases, and other resources; does not manage tenant members |
+| **Regular User** | Use published agents they are authorized to access and maintain their own private knowledge bases |
 
 Configure each field according to your needs:
 
 | Field | Description |
 | --- | --- |
-| **Invitation type / Roles** | Multi-select built-in roles (Administrator, Developer, Regular User) and custom roles of the tenant; immutable after creation |
-| **Invitation Code** | Uppercase letters and digits only (input is converted to uppercase and other characters are filtered); enter a custom code or leave it blank to generate one automatically; unique on the site (all codes are stored as uppercase letters and digits); a duplicate check runs asynchronously on blur |
-| **Capacity** | At least 1; the status becomes **Run Out** when exhausted |
-| **Group Names** | Groups that users join after registration; multi-select in the group tree. The tenant default group is preselected when creating a code and can be changed. An Administrator invitation without selected groups uses the tenant default group; other invitations without selected groups use the creator's user groups |
-| **Expiry Date** | Limits the validity period; blank means permanent, still limited by capacity. When editing, clearing the expiry makes the code permanent after saving |
+| **Invitation Code** | Enter a custom code using letters and numbers, or leave it blank to generate one automatically |
+| **Capacity** | The total number of uses allowed; the code becomes unavailable when this limit is reached |
+| **Group Names** | Groups that users join when registering with this code, affecting which resources they can access |
+| **Expiry Date** | The deadline for using the code; leaving it blank sets no expiry date, but the capacity limit still applies |
 
-Notes:
-
-- When editing, only capacity, user groups, and expiry date can be changed; roles and invitation type are immutable after creation and attempts to change them are rejected
-- The list shows invitation type, code, usage (including remaining times), status, groups, expiry date, and actions; statuses are **Available**, **Expired**, **Run Out**, and **Disabled**
-- Read-only viewers see an empty code; invitations that grant an Administrator role show the full code only to the Super Administrator or tenant administrators
-- Only user groups of the target tenant can be selected; when editing, a group that has been deleted is ignored on save
-- After creating the code, copy it to register your own account, or share it with invited users together with your deployment's address
-
-Creating invitations needs `tenant.invite:create`, editing needs `tenant.invite:edit`, deleting needs `tenant.invite:delete`, and viewing the list needs `tenant.invite:view`; these points are configured in role management and are held by tenant administrators by default.
+After creating the code, copy it to register your own account, or share it with invited users together with your deployment's address.
 
 ![Super Administrator invitation code entry point](./assets/user-management/invitation-suadmin.png)
 
-> **Note**: The deployment parameter `ENABLE_INVITATION` controls invitation registration. When disabled, only Administrator invitation codes can be created and used for registration; the registration dialog shows "Invitation registration is disabled. Contact your system administrator."
-
 ## IV. Register with an invitation code
 
-On the same deployment, click **Register now**, fill in email, username, password, and invitation code, and complete registration. If you are still signed in as the Super Administrator, sign out first.
-
-- **Username**: Required, 1 to 100 characters, cannot contain `@`, control characters, or special whitespace; globally unique and case-insensitive. After registration you can sign in with email or username
-- **Email**: Used for sign-in and account identification
-- **Password**: At least 8 characters with uppercase and lowercase letters and a digit, and no more than 1024 UTF-8 bytes
-- **Invitation code**: Enter the code you received
+On the same deployment, click **Register now**, enter an email address, password, and invitation code, and complete registration. If you are still signed in as the Super Administrator, sign out first. Passwords must contain at least eight characters, including uppercase and lowercase letters and a number.
 
 The Super Administrator account is for administration. Use the newly registered account for everyday work.
 

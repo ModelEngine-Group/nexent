@@ -85,7 +85,7 @@ Configure the host, port, username, password, and database name. Provide the que
 | `postgres_database` | Executes SQL against PostgreSQL on port `5432` by default. |
 | `mssql_database` | Executes SQL against Microsoft SQL Server on port `1433` by default. |
 
-Skills provide instructions for completing a type of task and are added separately from tools. See the [Skills tab of the resource repository](../resource-repository/skill-repository.md).
+Skills provide instructions for completing a type of task and are added separately from tools. See [Skill Repository](../resource-repository/skill-repository.md).
 
 ## Add local tools {#configure-local-tools}
 

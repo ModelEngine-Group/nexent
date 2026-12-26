@@ -203,7 +203,7 @@ When the prefix is omitted, the wrapper prompts for it. `push-images.sh` then pr
 ### Access Your Installation
 
 1. Open `http://<deployment-host>:3000` for HTTP or `https://<deployment-host>:3000` for HTTPS. Use the hostname on the certificate for HTTPS.
-2. Sign in as `suadmin@nexent.com` with the password set during installation. Go to **Resource Management** to create a tenant and invite a tenant administrator.
+2. Sign in as `suadmin@nexent.com` with the password set during installation. In **Tenant Resources**, create a tenant and invite a tenant administrator.
 3. Sign in as the tenant administrator to configure models and resources. See the [User Guide](../user-guide/home-page).
 
 The Docker installer sets the login cookie according to the Web HTTPS mode. It enables `Secure` for HTTPS and sets `NEXENT_AUTH_COOKIE_SECURE=false` with `--https-mode disabled`.

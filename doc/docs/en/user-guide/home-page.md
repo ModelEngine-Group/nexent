@@ -16,7 +16,7 @@ The homepage provides shortcuts to common tasks. Use the left sidebar to switch 
 | --- | --- | --- |
 | **Start Chatting** | The agent chat page, where you can select an available agent and send a message | Complete tasks with an existing agent |
 | **Quick Setup** | The agent configuration page, where you can create or configure an agent | Build your own agent |
-| **Agent Space** | Opens the **Resource repository** page at the first tab you can access, where you browse, reuse, or manage resources | Find, reuse, or manage agents, MCP services, and Skills |
+| **Agent Space** | Shared agents and agents you are authorized to manage | Find, reuse, or manage agents |
 
 Shortcuts are displayed according to your permissions. **Quick Setup** currently opens agent configuration. Model connections and knowledge bases can be prepared through the sidebar.
 
@@ -28,11 +28,11 @@ The following table groups the main entries by purpose. Available entries depend
 | --- | --- | --- |
 | Daily use | **Workbench**, **Agent Chat**, **Automation Tasks** | Work on tasks, chat with existing agents, or manage scheduled tasks |
 | Agent development | **Model Configuration**, **Knowledge Base Configuration**, **Agent Configuration**, **Memory Configuration**, **Agent Evaluation** | Prepare resources, then create, debug, and evaluate agents |
-| Resource reuse | **Agents**, **MCP**, **Skills**, and **Review center** tabs under **Resource Space** | Find, reuse, or manage agents, MCP services, and Skills and process listing requests on one page |
-| Resource and permission management | **Resource Management** | Manage resources and access within your authorized scope |
+| Resource reuse | **Agent Space**, **MCP Space**, **Skill Space** under **Resource Space** | Find and reuse agents, external tools, and skills |
+| Resource and permission management | **Resource Management**, **Asset Administrator Resource Management** | Manage resources and access within your authorized scope |
 | Observability and operations | **Observability center**, **Operations dashboard**, **System configuration** | Inspect runtime information or perform authorized operations and configuration tasks |
 
-The **Agent Space** homepage shortcut and the **Resource Space** sidebar entry open the same page (`/resource-space`); which tabs appear depends on your permission points. See the relevant guides and [Resource Management](./resource-management) for details.
+The **Agent Space** homepage shortcut and the sidebar entry under **Resource Space** open the same page. See the relevant guides for detailed instructions.
 
 ## Choose where to start
 
@@ -47,7 +47,7 @@ If no agents are available, ask your administrator or agent developer to check p
 ### Build your own agent
 
 1. Confirm that a suitable model is available. To connect another model, see [Model Configuration](./model-configuration).
-2. Click **Quick Setup**, or open **Agent Configuration**, to create and configure an agent. You can also browse the [Agents tab in the resource repository](./resource-repository/agent-repository) for reusable resources.
+2. Click **Quick Setup**, or open **Agent Configuration**, to create and configure an agent. You can also browse [Agent Space](./resource-repository/agent-repository) for reusable resources.
 3. Configure tools, skills, knowledge bases, and memory as needed. **A knowledge base is optional**: prepare one when your agent needs to retrieve information from your own materials.
 4. Debug the agent and check its results before publishing. Then verify the experience on the chat page.
 
@@ -74,7 +74,7 @@ Use the entries available in your environment. You do not need to switch to an a
 - [Agent Chat](./start-chat): Select an agent, send questions, and view results.
 - [Auto Tasks](./auto-tasks): Manage scheduled tasks.
 - [Agent Configuration](./agent-configuration): Create, configure, debug, and publish agents.
-- [Agents tab](./resource-repository/agent-repository): Find and reuse existing agents in the resource repository.
+- [Agent Space](./resource-repository/agent-repository): Find and reuse existing agents.
 - [FAQ](../quick-start/faq): Troubleshoot usage and deployment issues.
 
 You can also ask questions in [GitHub Discussions](https://github.com/ModelEngine-Group/nexent/discussions). Include your version, reproduction steps, and error messages, and hide account details, keys, and business data.
