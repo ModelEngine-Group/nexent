@@ -1056,7 +1056,6 @@ describe("personal knowledge base access", () => {
     await show(
       <KnowledgeBaseAccessCard
         knowledgeBase={{ ...kb, permission: "EDIT" }}
-        groups={[]}
         onChange={vi.fn()}
       />
     );
@@ -1072,7 +1071,7 @@ describe("personal knowledge base access", () => {
     mocks.updateKnowledgeBase.mockRejectedValueOnce(new Error("failed")).mockResolvedValue(undefined);
     await show(
       <App>
-        <KnowledgeBaseAccessCard knowledgeBase={{ ...kb, permission }} groups={[]} onChange={vi.fn()} />
+        <KnowledgeBaseAccessCard knowledgeBase={{ ...kb, permission }} onChange={vi.fn()} />
       </App>
     );
     expect(await screen.findByRole("radio", { name: "私有" })).toBeChecked();
@@ -1094,7 +1093,7 @@ describe("personal knowledge base access", () => {
 
   it.each(["READ_ONLY", ""])("hides sharing when permission is %s", async (permission) => {
     await show(
-      <KnowledgeBaseAccessCard knowledgeBase={{ ...kb, permission }} groups={[]} onChange={vi.fn()} />
+      <KnowledgeBaseAccessCard knowledgeBase={{ ...kb, permission }} onChange={vi.fn()} />
     );
     expect(screen.queryByRole("radio", { name: "指定用户组" })).toBeNull();
     expect(mocks.getResourceGrants).not.toHaveBeenCalled();

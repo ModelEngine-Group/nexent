@@ -9,7 +9,6 @@ import ResourceAccessSettings from "@/components/common/resource-grant/ResourceA
 import { useAuthorizationContext } from "@/components/providers/AuthorizationProvider";
 import { useKnowledgeGrantConfirmation } from "@/hooks/knowledge/useKnowledgeGrantConfirmation";
 import { usePermission } from "@/hooks/permission/usePermission";
-import type { Group } from "@/services/groupService";
 import knowledgeBasePollingService from "@/services/knowledgeBasePollingService";
 import knowledgeBaseService from "@/services/knowledgeBaseService";
 import {
@@ -22,7 +21,6 @@ import type { GrantDraft } from "@/types/resourceGrant";
 
 interface KnowledgeBaseAccessCardProps {
   knowledgeBase: KnowledgeBase;
-  groups: Group[];
   onChange?: (knowledgeBase: KnowledgeBase) => void;
   onAccessLost?: () => void;
 }
@@ -99,7 +97,6 @@ function KnowledgeGrantList({ id }: { id: string }) {
 
 export default function KnowledgeBaseAccessCard({
   knowledgeBase,
-  groups,
   onChange,
   onAccessLost,
 }: KnowledgeBaseAccessCardProps) {
@@ -190,11 +187,6 @@ export default function KnowledgeBaseAccessCard({
             resourceType="kb"
             resourceId={knowledgeBase.id}
             tenantId={knowledgeBase.tenant_id || user?.tenantId || null}
-            allowedGroupIds={
-              canViewGroups
-                ? groups.map((group) => group.group_id)
-                : undefined
-            }
             onSave={saveGrants}
           />
         ) : canViewGroups ? (
