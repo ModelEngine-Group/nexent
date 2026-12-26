@@ -678,8 +678,9 @@ class CoreAgent(CodeAgent):
                     "do not generate these records yourself. After emitting a code action, wait for "
                     "the actual execution result before confirming completion. A final_answer after code is a candidate; "
                     "the next response must confirm or revise it using actual execution evidence. "
-                    "SUMMARIED_RESULT is a summary; use read_execution_output(output_ref, offset=0, "
-                    "max_chars=4000) to read original text when exact details are needed. "
+                    'The runtime may send <OUTPUT preview="head_tail">, which omits the middle of the output. '
+                    "SUMMARIED_RESULT is a summary. For either form, use the provided OUTPUT_REF with "
+                    "read_execution_output(output_ref, offset=0, max_chars=4000) to read the original text. "
                     "The tool returns text, next_offset and eof; never invent an OUTPUT_REF."
                 )},
             ))
