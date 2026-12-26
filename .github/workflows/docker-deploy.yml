@@ -12,9 +12,15 @@ on:
           - development
           - production
       runner_label_json:
-        description: 'runner array in json format (e.g. ["ubuntu-latest"] or ["self-hosted"])'
+        description: 'Runner labels for a shared Docker host (e.g. ["self-hosted", "nexent-deploy"])'
         required: true
-        default: '[]'
+        type: string
+      max_parallel:
+        description: 'Maximum concurrent image builds (1 for serial builds)'
+        required: true
+        type: choice
+        default: '2'
+        options: ['1', '2', '3', '4', '5', '6', '7', '8', '9']
       app_version:
         description: 'Docker image tag to build and deploy (e.g. v1.7.1)'
         required: true
@@ -26,46 +32,89 @@ on:
         default: false
         type: boolean
 
+# Deployments share local image tags, the project directory and container names.
+concurrency:
+  group: docker-deploy
+  cancel-in-progress: false
+
+env:
+  APP_VERSION: ${{ inputs.app_version }}
+
 jobs:
-  build-web:
-    runs-on: ${{ fromJson(inputs.runner_label_json) }}
+  build:
+    name: Build ${{ matrix.image }}
+    runs-on: ${{ fromJSON(inputs.runner_label_json) }}
+    strategy:
+      fail-fast: false
+      max-parallel: ${{ fromJSON(inputs.max_parallel) }}
+      matrix:
+        image: [management, runtime, ops, gateway, mcp, web, docs, sandbox, sandbox-full]
+        exclude:
+          - image: ${{ inputs.build_full_sandbox && 'none' || 'sandbox-full' }}
+    # Each matrix job sets only its own output. GitHub combines them for deploy.
+    outputs:
+      management: ${{ steps.image.outputs.management }}
+      runtime: ${{ steps.image.outputs.runtime }}
+      ops: ${{ steps.image.outputs.ops }}
+      gateway: ${{ steps.image.outputs.gateway }}
+      mcp: ${{ steps.image.outputs.mcp }}
+      web: ${{ steps.image.outputs.web }}
+      docs: ${{ steps.image.outputs.docs }}
+      sandbox: ${{ steps.image.outputs.sandbox }}
+      sandbox-full: ${{ steps.image.outputs.sandbox-full }}
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
-      - name: Build web frontend image
-        run: docker build --build-arg MIRROR=https://registry.npmmirror.com --build-arg APK_MIRROR=tsinghua -t nexent/nexent-web:${{ github.event.inputs.app_version }} -t nexent/nexent-web -f deploy/images/dockerfiles/web/Dockerfile .
-
-  build-docs:
-    runs-on: ${{ fromJson(inputs.runner_label_json) }}
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@v4
-      - name: Build docs image
-        run: docker build --progress=plain -t nexent/nexent-docs:${{ github.event.inputs.app_version }} -t nexent/nexent-docs -f deploy/images/dockerfiles/docs/Dockerfile .
-
-  build-sandbox:
-    runs-on: ${{ fromJson(inputs.runner_label_json) }}
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@v4
-      - name: Build sandbox image
-        run: docker build --build-arg MIRROR=https://pypi.tuna.tsinghua.edu.cn/simple --build-arg APT_MIRROR=tsinghua -t nexent/nexent-sandbox:${{ github.event.inputs.app_version }} -t nexent/nexent-sandbox -f deploy/images/dockerfiles/sandbox/Dockerfile .
-      - name: Build optional full sandbox image
-        if: ${{ inputs.build_full_sandbox }}
-        run: docker build --build-arg MIRROR=https://pypi.tuna.tsinghua.edu.cn/simple --build-arg APT_MIRROR=tsinghua -t nexent/nexent-sandbox-full:${{ github.event.inputs.app_version }} -t nexent/nexent-sandbox-full -f deploy/images/dockerfiles/sandbox-full/Dockerfile .
+      - name: Build and load image
+        id: image
+        env:
+          IMAGE: ${{ matrix.image }}
+        run: |
+          bash deploy/images/build.sh --image "$IMAGE" --version "$APP_VERSION" --registry mainland --load
+          repo="nexent/nexent-$IMAGE"
+          image_id=$(docker image inspect --format '{{.Id}}' "$repo:$APP_VERSION")
+          echo "$IMAGE=$image_id" >> "$GITHUB_OUTPUT"
+          # Keep the latest aliases previously created by the standalone builds.
+          if [[ "$APP_VERSION" != latest ]]; then
+            case "$IMAGE" in
+              web|docs|sandbox|sandbox-full) docker tag "$repo:$APP_VERSION" "$repo:latest" ;;
+            esac
+          fi
 
   deploy:
-    runs-on: ${{ fromJson(inputs.runner_label_json) }}
-    needs: [ build-web, build-docs, build-sandbox ]
+    runs-on: ${{ fromJSON(inputs.runner_label_json) }}
+    needs: build
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
-      - name: Build backend and MCP proxy images on the deployment runner
+      - name: Verify local images before replacing the deployment
         env:
-          APP_VERSION: ${{ inputs.app_version }}
+          BUILD_FULL_SANDBOX: ${{ inputs.build_full_sandbox }}
+          BUILT_IMAGES: |-
+            management ${{ needs.build.outputs.management }}
+            runtime ${{ needs.build.outputs.runtime }}
+            ops ${{ needs.build.outputs.ops }}
+            gateway ${{ needs.build.outputs.gateway }}
+            mcp ${{ needs.build.outputs.mcp }}
+            web ${{ needs.build.outputs.web }}
+            docs ${{ needs.build.outputs.docs }}
+            sandbox ${{ needs.build.outputs.sandbox }}
+            sandbox-full ${{ needs.build.outputs.sandbox-full }}
         run: |
-          bash deploy/images/build.sh --images management,runtime,ops,gateway,mcp \
-            --version "$APP_VERSION" --registry mainland --load
+          while read -r image expected_id; do
+            if [[ "$image" == sandbox-full && "$BUILD_FULL_SANDBOX" != true ]]; then
+              continue
+            fi
+            ref="nexent/nexent-$image:$APP_VERSION"
+            if [[ -z "$expected_id" ]]; then
+              echo "::error::No build output for $ref. Check the build job for $image."
+              exit 1
+            fi
+            if ! local_id=$(docker image inspect --format '{{.Id}}' "$ref") || [[ "$local_id" != "$expected_id" ]]; then
+              echo "::error::$ref is missing or differs from this build. All runners must share the same Docker host."
+              exit 1
+            fi
+          done <<< "$BUILT_IMAGES"
       - name: Copy project to $HOME/nexent
         run: |
           rm -rf $HOME/nexent
@@ -75,13 +124,12 @@ jobs:
         run: |
           docker stop nexent-docs 2>/dev/null || true
           docker rm nexent-docs 2>/dev/null || true
-          docker run -d --name nexent-docs -p 4173:4173 nexent/nexent-docs
+          docker run -d --name nexent-docs -p 4173:4173 "nexent/nexent-docs:$APP_VERSION"
       - name: Ensure deploy.sh is executable
         run: chmod +x $HOME/nexent/deploy.sh $HOME/nexent/deploy/docker/deploy.sh
       - name: Deploy with deploy.sh
         env:
-          DEPLOYMENT_MODE: ${{ github.event.inputs.deployment_mode }}
-          APP_VERSION: ${{ inputs.app_version }}
+          DEPLOYMENT_MODE: ${{ inputs.deployment_mode }}
         run: |
           cd $HOME/nexent
           cp deploy/env/.env.example deploy/env/.env
@@ -96,3 +144,5 @@ jobs:
             ./deploy.sh docker --mode 1 --is-mainland N --enable-terminal N --version 2 \
               --app-version "$APP_VERSION" --image-source general --root-dir "$HOME/nexent-development-data"
           fi
+      - name: Verify docs service
+        run: docker exec nexent-docs wget -q --spider http://127.0.0.1:4173/
