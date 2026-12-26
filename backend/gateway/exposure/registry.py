@@ -13,7 +13,7 @@ import re
 from starlette.convertors import CONVERTOR_TYPES
 from starlette.routing import compile_path
 
-from permission.identity.policy import is_public_request
+from permission.identity.policy import canonical_path, is_public_request
 
 logger = logging.getLogger(__name__)
 
@@ -114,18 +114,24 @@ def default_registry(excluded=None):
         excluded = _excluded_capabilities()
     if excluded:
         excluded = set(excluded)
+        # Both northbound prefixes identify the same operation, including exclusions.
+        excluded_paths = {canonical_path(value) for value in excluded
+                          if value.startswith(("/nb/", "/api/nb/"))}
         # Known identifiers include both capability ids and raw paths: gate
         # rows may be excluded by either, so a successful path exclusion must
         # not be reported as an unknown entry.
         known = set()
         for row in document["routes"]:
             known.add(row["path"])
+            if row["path"].startswith(("/nb/", "/api/nb/")):
+                path = canonical_path(row["path"])
+                known.update((path, "/api" + path))
             if row.get("capability_id"):
                 known.add(row["capability_id"])
         kept, removed = [], []
         for row in document["routes"]:
-            # match by capability_id, or raw path for non-gate rows
-            if row.get("capability_id") in excluded or row["path"] in excluded:
+            if (row.get("capability_id") in excluded or row["path"] in excluded
+                    or canonical_path(row["path"]) in excluded_paths):
                 removed.append(row["path"])
             else:
                 kept.append(row)

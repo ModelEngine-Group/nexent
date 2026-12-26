@@ -18,14 +18,20 @@ map $request_uri $nexent_relative_request {
     ~^${WEB_PREFIX}(?<raw_query>\?.*)?$ /$raw_query;
 }
 
+# Normalize northbound aliases without decoding paths or query parameters.
+map $nexent_relative_request $nexent_northbound_canonical_request {
+    default $nexent_relative_request;
+    ~^/api(?<northbound_suffix>/nb/.*)$ $northbound_suffix;
+}
+
 # Supply the public entry only for Agent Card discovery.
 map "$request_method:$nexent_relative_request" $nexent_card_base {
     default '';
     ~^GET:/(?:api/)?nb/a2a/[^/?]+/\.well-known/agent-card\.json(?:\?|$) $scheme://$http_host${WEB_PREFIX};
 }
 map $nexent_card_base $nexent_northbound_request {
-    '' $nexent_relative_request;
-    default /_web$nexent_relative_request;
+    '' $nexent_northbound_canonical_request;
+    default /_web$nexent_northbound_canonical_request;
 }
 
 # Keep request path encoding in logs and omit the query string.

@@ -108,20 +108,25 @@ check_forward /api/agent/run /_web/api/agent/run 5013
 check_forward /api/agent/nl2agent/run /_web/api/agent/nl2agent/run 5013
 check_forward /api/skills/nl2skill/run /_web/api/skills/nl2skill/run 5013
 check_forward /nb/v1/agents /nb/v1/agents 5013
-check_forward /api/nb/v1/agents /api/nb/v1/agents 5013
+check_forward /api/nb/v1/agents /nb/v1/agents 5013
 for route in /nb /api/nb; do
+    check_forward "$route/v1/monitoring/agents/summary?start_date=2026-12-23&end_date=2026-12-23" \
+        '/nb/v1/monitoring/agents/summary?start_date=2026-12-23&end_date=2026-12-23' 5013
+    check_forward "$route/v1/file/download/a%2Fb%20c?signature=A%2BB&key=x&key=y" \
+        '/nb/v1/file/download/a%2Fb%20c?signature=A%2BB&key=x&key=y' 5013
     card="$route/a2a/example/.well-known/agent-card.json?key=a%2Fb"
+    upstream_card='/nb/a2a/example/.well-known/agent-card.json?key=a%2Fb'
     for method in GET POST; do
         result=$(curl -kfSs -X "$method" -w '|%header{x-probe-web-base}' \
             -H 'Host: web.example:30000' -H 'X-Nexent-Web-Base: https://ignored.invalid' "$base$prefix$card")
         if [ "$method" = GET ]; then
-            test "$result" = "/_web$card|web.example:30000|||5013|||$scheme://web.example:30000$prefix"
+            test "$result" = "/_web$upstream_card|web.example:30000|||5013|||$scheme://web.example:30000$prefix"
         else
-            test "$result" = "$card|web.example:30000|||5013|||"
+            test "$result" = "$upstream_card|web.example:30000|||5013|||"
         fi
     done
-    check_forward "$route/a2a/example/.well-known/agent-card.json/" "$route/a2a/example/.well-known/agent-card.json/" 5013
-    check_forward "$route/a2a/example/message:send" "$route/a2a/example/message:send" 5013
+    check_forward "$route/a2a/example/.well-known/agent-card.json/" /nb/a2a/example/.well-known/agent-card.json/ 5013
+    check_forward "$route/a2a/example/message:send" /nb/a2a/example/message:send 5013
 done
 check_forward '/api/web_branding/assets/locales/en/custom.json?version=123' '/api/web_branding/assets/locales/en/custom.json?version=123' 5013
 check_forward '/locales/en/custom.json?version=123' '/api/web_branding/assets/locales/en/custom.json?version=123' 5013
