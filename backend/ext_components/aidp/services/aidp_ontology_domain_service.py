@@ -156,7 +156,7 @@ def _request_entity_page(
     kind: str | None,
     tenant_id: str | None,
 ) -> dict[str, Any]:
-    params: dict[str, Any] = {"page": page, "size": page_size}
+    params: dict[str, Any] = {"page": page, "page_size": page_size}
     if keyword and keyword.strip():
         params["keyword"] = keyword.strip()
     if kind:
@@ -345,11 +345,11 @@ def list_ontology_relations_impl(
     domain_id: str,
     *,
     page: int = 1,
-    size: int = 100,
+    page_size: int = 100,
     relation_type: str | None = None,
     tenant_id: str | None = None,
 ) -> dict[str, Any]:
-    params: dict[str, Any] = {"page": page, "size": size}
+    params: dict[str, Any] = {"page": page, "page_size": page_size}
     if relation_type:
         params["relation_type"] = relation_type
     payload = _ontology_request(
@@ -361,7 +361,7 @@ def list_ontology_relations_impl(
         params=params,
     )
     _log_business_failure(payload, "list-ontology-relations")
-    envelope = _list_envelope(payload, page=page, page_size=size)
+    envelope = _list_envelope(payload, page=page, page_size=page_size)
     envelope["value"] = [_normalize_relation(item) for item in envelope["value"]]
     return envelope
 

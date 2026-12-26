@@ -118,7 +118,7 @@ class AidpOntologyService {
     return jsonRequest<AidpOntologyEntityListResponse>(
       buildUrl(API_ENDPOINTS.aidpMgmt.ontology.entities(domainId), {
         page,
-        size: pageSize,
+        page_size: pageSize,
         keyword: keyword?.trim() || undefined,
         kind,
       }),

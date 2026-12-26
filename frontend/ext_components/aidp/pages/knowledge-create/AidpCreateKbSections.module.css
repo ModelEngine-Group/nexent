@@ -110,6 +110,13 @@
   min-height: 32px;
 }
 
+.formGrid :global(.ant-form-item-extra) {
+  margin-top: 6px;
+  color: var(--aidp-secondary);
+  font-size: var(--aidp-caption-size);
+  line-height: var(--aidp-caption-line-height);
+}
+
 .formGrid {
   display: grid;
   grid-template-columns: minmax(0, 1fr);

@@ -243,7 +243,7 @@ async def _list_all_relations(
     *,
     page_size: int = 100,
 ) -> list[dict[str, Any]]:
-    """Page through all Relations; AIDP rejects size > 100."""
+    """Page through all Relations; AIDP rejects page_size > 100."""
     rows: list[dict[str, Any]] = []
     page = 1
     while page <= 100:
@@ -254,7 +254,7 @@ async def _list_all_relations(
             api_key,
             domain_id,
             page=page,
-            size=page_size,
+            page_size=page_size,
             lane="control-io",
             owner="config",
         )

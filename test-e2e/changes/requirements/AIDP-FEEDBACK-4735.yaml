@@ -1,0 +1,33 @@
+schema_version: '1.0'
+change:
+  change_id: AIDP-FEEDBACK-4735
+  change_type: requirement
+  requirement_id: AIDP-FEEDBACK-4735
+  title: AIDP 客户反馈与本体分页适配
+  description: 说明切片长度、重叠和模型选择，优化导入与商用映射查询，按 UTC+8 秒发送日期筛选，在来源展示检索通道并隐藏三个系统标识，支持切片列表图表预览，适配实体与关系分页。
+  affected_features:
+    existing: [V5-PW-KB-AIDP-01, AIDP-RETRIEVAL]
+    added: []
+    modified: [F-065]
+    retired: []
+  affected_cases:
+    existing: []
+    added: []
+    modified: [AIDP-RET-PROTOCOL-D2-001, UT-FE-AUTO-82166F602745F6D7, V5-BASELINE-KB-AIDP-CHUNK-D4-001]
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    behaviors:
+      - 固定文件引用下载成功后直接返回，不再按文件名猜测附件路径发起第二次下载。
+      - 实体与关系列表统一使用 page 和 page_size 分页，仅按 value 和 total_count 读取列表与总数，保留过滤条件与分页边界处理。
+      - 验证日期出站类型、映射查询回退，保留来源原始元数据供历史消息和下载使用。
+    test_selectors:
+      - test/backend/ext_components/aidp/test_aidp_ontology_services.py
+      - test/backend/ext_components/aidp/test_aidp_ontology_routes.py
+      - test/ext_components/aidp/test_aidp_mgmt_mock_server.py
+      - test/ext_components/aidp/test_aidp_graph_service.py
+      - test/sdk/test_aidp_retrieval_config.py
+      - frontend/tests/workbench/StreamCancellation.test.ts
+      - frontend/tests/workbench/KnowledgeSourcesPanel.test.tsx
+    reason: 上游分页与响应转换由服务及路由测试验证。来源原始快照沿用既有测试，展示过滤与图片、表格预览通过独立浏览器核对。
+  notes: 来源仅在 AIDP 界面隐藏顶层 file_uuid、graph_id、kds_id。普通切片沿用文本展示。图片按需通过鉴权代理加载，表格仅渲染清洗后的内容，失败保留可读文本。不新增兄弟实体接口或部署配置。

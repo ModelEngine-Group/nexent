@@ -49,6 +49,7 @@ import type { SourceAttributes } from "@/types/source";
 import {
   AIDP_RETRIEVAL_METHOD_LABEL_KEYS,
   getAidpRetrievalMethods,
+  getVisibleSourceMetadata,
   getSourceLabel,
   getSourceProvider,
   isAidpSource,
@@ -614,6 +615,7 @@ const SourceListItem = memo(function SourceListItem({
         } finally {
           URL.revokeObjectURL(url);
         }
+        return;
       } else if (isAidp && aidpFileIdentity) {
         const response = await aidpKnowledgeService.downloadDoc(
           aidpFileIdentity.kdsId,
@@ -724,11 +726,13 @@ const SourceListItem = memo(function SourceListItem({
           aidpFileIdentity.fileUuid
         )
       : undefined
-    : item.fileRef ? undefined : getLocalFilePreviewUrl(
-        item.url,
-        item.filename || item.title,
-        item.objectName
-      );
+    : item.fileRef
+      ? undefined
+      : getLocalFilePreviewUrl(
+          item.url,
+          item.filename || item.title,
+          item.objectName
+        );
 
   if (item.sourceType === "document") {
     const documentContent = (
@@ -764,9 +768,14 @@ const SourceListItem = memo(function SourceListItem({
             <button
               type="button"
               onClick={() =>
-                item.fileRef ? void handlePreview() : previewUrl && window.open(previewUrl, "_blank", "noopener,noreferrer")
+                item.fileRef
+                  ? void handlePreview()
+                  : previewUrl &&
+                    window.open(previewUrl, "_blank", "noopener,noreferrer")
               }
-              disabled={isPreviewing || isDownloading || (!item.fileRef && !previewUrl)}
+              disabled={
+                isPreviewing || isDownloading || (!item.fileRef && !previewUrl)
+              }
               className="group flex min-w-0 flex-1 items-start gap-2 text-left transition-colors hover:text-primary disabled:cursor-default disabled:hover:text-foreground"
               aria-label={t("chat.sources.preview", {
                 name: item.filename || item.title || t("chat.sources.document"),
@@ -793,7 +802,7 @@ const SourceListItem = memo(function SourceListItem({
             </button>
           )}
         </div>
-        <SourceMetadata metadata={item.sourceMetadata} />
+        <SourceMetadata metadata={getVisibleSourceMetadata(item)} />
         <SourceFooter item={item} sourceLabel={sourceLabel} />
         {downloadError && (
           <p className="pt-2 text-xs text-destructive">{downloadError}</p>
@@ -845,7 +854,7 @@ const SourceListItem = memo(function SourceListItem({
             />
           </div>
         </a>
-        <SourceMetadata metadata={item.sourceMetadata} />
+        <SourceMetadata metadata={getVisibleSourceMetadata(item)} />
         <SourceFooter item={item} sourceLabel={sourceLabel} />
       </li>
     );
@@ -871,7 +880,7 @@ const SourceListItem = memo(function SourceListItem({
         selected={selected}
         highlightTerms={highlightTerms}
       />
-      <SourceMetadata metadata={item.sourceMetadata} />
+      <SourceMetadata metadata={getVisibleSourceMetadata(item)} />
       <SourceFooter item={item} sourceLabel={sourceLabel} />
     </li>
   );
@@ -986,7 +995,7 @@ const ImageListItem = memo(function ImageListItem({
             {item.filename || item.title}
           </p>
         )}
-        <SourceMetadata metadata={item.sourceMetadata} />
+        <SourceMetadata metadata={getVisibleSourceMetadata(item)} />
         <SourceFooter
           item={item}
           sourceLabel={getSourceLabel(item, {

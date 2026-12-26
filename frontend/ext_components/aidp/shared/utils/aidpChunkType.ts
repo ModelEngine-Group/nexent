@@ -32,7 +32,7 @@ export const isAidpChunkEditable = (
 export const deriveAidpImageFileId = (
   fileUrl?: string | null
 ): string | undefined => {
-  if (!fileUrl) return undefined;
+  if (typeof fileUrl !== "string") return undefined;
   const trimmed = fileUrl.trim();
   if (!trimmed || trimmed.toLowerCase() === "null") return undefined;
   const parts = trimmed.split("/").filter(Boolean);

@@ -30,9 +30,6 @@ PAYLOAD = {
     "value": [
         {"id": 1, "name": "Demo", "rule_id": "1", "kds_id": "kb", "field_name": "f"}
     ],
-    "items": [
-        {"api_name": "Phone", "entity_id": "1", "rule_id": "1", "id": 1}
-    ],
     "task_list": [{"id": "1", "status": "completed"}],
     "result": {"imported_count": 1},
     "total": 1,
@@ -84,12 +81,51 @@ def test_domain_and_entity_operations(transport):
     module.update_ontology_entity_impl(SERVER, KEY, "1", "2", {"display_name": "x"})
     module.delete_ontology_entity_impl(SERVER, KEY, "1", "2")
     module.list_ontology_relations_impl(
-        SERVER, KEY, "1", page=2, size=5, relation_type="is_a"
+        SERVER, KEY, "1", page=2, page_size=5, relation_type="is_a"
     )
     module.create_ontology_relation_impl(SERVER, KEY, "1", {"api_name": "r"})
     module.delete_ontology_relation_impl(SERVER, KEY, "1", "2")
 
     assert len(transport) == 13
+
+
+def test_entity_pagination_preserves_filters_and_total(monkeypatch):
+    from ext_components.aidp.services import aidp_ontology_domain_service as module
+
+    row = {"entity_id": "42", "api_name": "Phone"}
+
+    def request(server, key, method, path, *, operation, params):
+        assert method == "GET" and path.endswith("/7/Entities")
+        assert params == {"page": 2, "page_size": 1, "keyword": "Phone", "kind": "entity"}
+        return {"value": [row], "total_count": 3, "next_link": "page-3"}
+
+    monkeypatch.setattr(module, "_ontology_request", request)
+    result = module.list_ontology_entities_impl(
+        SERVER, KEY, "7", keyword=" Phone ", kind="entity", page=2, page_size=1
+    )
+    assert result == {"value": [row], "total_count": 3, "has_more": True, "total_reliable": True}
+
+
+def test_relation_pagination_normalizes_last_page(monkeypatch):
+    from ext_components.aidp.services import aidp_ontology_domain_service as module
+
+    def request(server, key, method, path, *, operation, params):
+        assert method == "GET" and path.endswith("/7/Relations")
+        assert params == {"page": 2, "page_size": 2, "relation_type": "is-a"}
+        return {
+            "value": [{"relation_id": 3, "subject_entity": {"id": 4}}],
+            "total_count": 3,
+            "next_link": None,
+        }
+
+    monkeypatch.setattr(module, "_ontology_request", request)
+    result = module.list_ontology_relations_impl(
+        SERVER, KEY, "7", page=2, page_size=2, relation_type="is-a"
+    )
+    assert result["total_count"] == 3
+    assert result["has_more"] is False
+    assert result["value"][0]["relation_id"] == "3"
+    assert result["value"][0]["subject_entity"]["entity_id"] == "4"
 
 
 def test_domain_delete_tolerates_not_found(transport, monkeypatch):

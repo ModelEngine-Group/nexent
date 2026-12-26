@@ -739,6 +739,7 @@ const AidpSemanticChunksPanel: React.FC<AidpSemanticChunksPanelProps> = ({
           displayChunks.map((chunk, index) => (
             <AidpChunkCard
               key={chunk.chunk_id}
+              kdsId={kdsId}
               chunk={chunk}
               index={offset + index + 1}
               selected={selectedIds.includes(chunk.chunk_id)}

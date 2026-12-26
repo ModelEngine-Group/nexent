@@ -193,42 +193,24 @@ def _list_envelope(
     page: int,
     page_size: int,
 ) -> dict[str, Any]:
-    """Normalize every AIDP list envelope into one Nexent shape.
+    """Normalize AIDP's value/total_count list response, optionally wrapped in data.
 
-    The deployed service uses three envelopes in this module:
-    ``value/next_link/total_count`` (domains, rules, domain bindings),
-    ``items/next_link/page/page_size/total`` (entities, relations), and
-    ``value/has_next/next_link/total_count`` (Metadata fields). Items and totals
-    may sit at the top level or inside a ``data`` wrapper, so both levels are
-    inspected. Tasks are normalized separately because they use ``task_list``.
+    Metadata fields also supply has_next. Tasks use a separate task_list parser.
     """
-    data = payload.get("data") if isinstance(payload, dict) else None
-    source = (
-        data
-        if isinstance(data, dict)
-        else (payload if isinstance(payload, dict) else {})
-    )
-    raw_items = source.get("items")
+    payload = payload if isinstance(payload, dict) else {}
+    data = payload.get("data")
+    source = data if isinstance(data, dict) else payload
+    raw_items = source.get("value")
     if not isinstance(raw_items, list):
-        raw_items = source.get("value")
-    if not isinstance(raw_items, list) and isinstance(payload, dict):
-        raw_items = payload.get("items")
-        if not isinstance(raw_items, list):
-            raw_items = payload.get("value")
+        raw_items = payload.get("value")
     items = (
         [item for item in raw_items if isinstance(item, dict)]
         if isinstance(raw_items, list)
         else []
     )
-    # AIDP's ontology-domain list exposes `total`; most other endpoints use
-    # `total_count`. Accept both, preferring `total`.
-    raw_total = source.get("total")
+    raw_total = source.get("total_count")
     if raw_total is None:
-        raw_total = source.get("total_count")
-    if raw_total is None and isinstance(payload, dict):
-        raw_total = payload.get("total")
-        if raw_total is None:
-            raw_total = payload.get("total_count")
+        raw_total = payload.get("total_count")
     total_reliable = isinstance(raw_total, int) and not isinstance(raw_total, bool)
     total = raw_total if total_reliable else (page - 1) * page_size + len(items)
     # `has_next` is authoritative when present (Metadata list). `next_link` is

@@ -2,7 +2,7 @@
 
 "use client";
 
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { Alert, Button, Drawer, Spin, Tooltip } from "antd";
 import {
@@ -16,14 +16,13 @@ import {
 import type { AidpChunk } from "@/ext_components/aidp/shared/types/chunks";
 import type { AidpOntologyMetadataField } from "@/ext_components/aidp/shared/types/ontology";
 import { useAidpChunkDetail } from "./hooks/useAidpFileChunks";
-import aidpKnowledgeService from "@/ext_components/aidp/shared/services/aidpKnowledgeService";
+import AidpChunkImage from "./AidpChunkImage";
 import { getAidpErrorMessage } from "@/ext_components/aidp/shared/utils/aidpErrorUtils";
 import {
-  deriveAidpImageFileId,
   isAidpChunkEditable,
   normalizeAidpChunkType,
 } from "@/ext_components/aidp/shared/utils/aidpChunkType";
-import { sanitizeAidpTableHtml } from "@/ext_components/aidp/shared/utils/aidpTableHtml";
+import AidpChunkTable from "./AidpChunkTable";
 import { formatAidpDateTime } from "@/ext_components/aidp/shared/utils/aidpTime";
 import { formatAidpMetadataValue } from "@/ext_components/aidp/shared/utils/aidpMetadataDate";
 import styles from "./AidpSemanticChunks.module.css";
@@ -42,34 +41,6 @@ interface AidpChunkDetailDrawerProps {
   onNavigate: (chunkId: number) => void;
   onEdit: (chunk: AidpChunk) => void;
 }
-
-/**
- * TABLE chunks currently carry only text. When AIDP formats it as pipe-
- * separated rows, render a real table; otherwise fall back to the raw text.
- */
-const parsePipeTable = (
-  text: string
-): { caption: string; rows: string[][] } | null => {
-  const lines = text
-    .split(/\r?\n/)
-    .map((line) => line.trim())
-    .filter(Boolean);
-  const tableLines = lines.filter((line) => line.includes("|"));
-  if (tableLines.length < 2) return null;
-  const rows = tableLines.map((line) =>
-    line.split("|").map((cell) => cell.trim())
-  );
-  const columns = Math.max(...rows.map((row) => row.length));
-  if (columns < 2) return null;
-  const caption = lines.filter((line) => !line.includes("|")).join(" ");
-  return {
-    caption,
-    rows: rows.map((row) => [
-      ...row,
-      ...Array.from({ length: columns - row.length }, () => ""),
-    ]),
-  };
-};
 
 /**
  * Read-only chunk detail in the same right-side drawer as the edit form.
@@ -129,66 +100,7 @@ const AidpChunkDetailDrawer: React.FC<AidpChunkDetailDrawerProps> = ({
   const tags = chunk?.tag ?? [];
   const text = chunk?.chunk_text ?? "";
   const chunkType = normalizeAidpChunkType(chunk?.chunk_type);
-  // Real AIDP formats TABLE chunks as "<title>\n\n<table>...</table>"; older
-  // fixtures used pipe-separated rows. Prefer the sanitized HTML, fall back
-  // to the pipe parser, then to the raw text.
-  const tableHtml = chunkType === "TABLE" ? sanitizeAidpTableHtml(text) : null;
-  const tableData =
-    chunkType === "TABLE" && !tableHtml ? parsePipeTable(text) : null;
-  // Mount the sanitized DOM directly; no HTML string is injected.
-  const mountTable = useCallback(
-    (node: HTMLDivElement | null) => {
-      if (node && tableHtml) {
-        node.replaceChildren(tableHtml.table.cloneNode(true));
-      }
-    },
-    [tableHtml]
-  );
   const editable = isAidpChunkEditable(chunk);
-  const imageFileId =
-    chunkType === "IMAGE" ? deriveAidpImageFileId(chunk?.file_url) : undefined;
-
-  const [image, setImage] = useState<{
-    fileId?: string;
-    url: string | null;
-    failed: boolean;
-  }>({ fileId: imageFileId, url: null, failed: false });
-  // Reset the picture when a different chunk image is shown; adjusting state
-  // during render keeps the synchronous reset out of the effect below.
-  if (image.fileId !== imageFileId) {
-    setImage({ fileId: imageFileId, url: null, failed: false });
-  }
-  const imageLoading =
-    !!imageFileId &&
-    image.fileId === imageFileId &&
-    !image.url &&
-    !image.failed;
-
-  // Load the picture through the authenticated proxy: an <img> tag cannot
-  // carry the Authorization header, so the bytes arrive as a blob object URL.
-  useEffect(() => {
-    if (!imageFileId) return;
-    const controller = new AbortController();
-    let objectUrl: string | undefined;
-    aidpKnowledgeService
-      .fetchChunkImage(kdsId, imageFileId, controller.signal)
-      .then(async (response) => {
-        const blob = await response.blob();
-        if (controller.signal.aborted) return;
-        objectUrl = URL.createObjectURL(blob);
-        setImage({ fileId: imageFileId, url: objectUrl, failed: false });
-      })
-      .catch((error) => {
-        if (!controller.signal.aborted) {
-          setImage({ fileId: imageFileId, url: null, failed: true });
-        }
-        void error;
-      });
-    return () => {
-      controller.abort();
-      if (objectUrl) URL.revokeObjectURL(objectUrl);
-    };
-  }, [kdsId, imageFileId]);
 
   // Export only the detail response, without adding fields the UI does not
   // have. The file name follows the chunk id so downloads remain distinguishable.
@@ -310,73 +222,14 @@ const AidpChunkDetailDrawer: React.FC<AidpChunkDetailDrawerProps> = ({
                 </div>
               </div>
 
-              {chunkType === "IMAGE" && (
-                <div className={styles.detailImageWrap}>
-                  {imageLoading ? (
-                    <div className={styles.detailImagePlaceholder}>
-                      <Spin size="small" />
-                    </div>
-                  ) : image.url ? (
-                    <img
-                      className={styles.detailImage}
-                      src={image.url}
-                      alt={t("aidpKnowledge.chunkImageAlt")}
-                    />
-                  ) : image.failed ? (
-                    <div className={styles.detailImageFallback}>
-                      {t("aidpKnowledge.chunkImageUnavailable")}
-                    </div>
-                  ) : null}
-                </div>
+              {chunk && chunkType === "IMAGE" && (
+                <AidpChunkImage kdsId={kdsId} chunk={chunk} />
               )}
-
-              {tableHtml ? (
-                <div className={styles.chunkTableWrap}>
-                  {tableHtml.caption && (
-                    <div className={styles.chunkTableCaption}>
-                      {tableHtml.caption}
-                    </div>
-                  )}
-                  <div
-                    ref={mountTable}
-                    className={styles.chunkTableScroll}
-                    // Built from a table-only whitelist and mounted as DOM
-                    // nodes; no HTML string is injected.
-                  />
-                </div>
-              ) : tableData ? (
-                <div className={styles.chunkTableWrap}>
-                  {tableData.caption && (
-                    <div className={styles.chunkTableCaption}>
-                      {tableData.caption}
-                    </div>
-                  )}
-                  <div className={styles.chunkTableScroll}>
-                    <table className={styles.chunkTable}>
-                      <thead>
-                        <tr>
-                          {tableData.rows[0].map((cell, index) => (
-                            <th key={index}>{cell}</th>
-                          ))}
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {tableData.rows.slice(1).map((row, rowIndex) => (
-                          <tr key={rowIndex}>
-                            {row.map((cell, cellIndex) => (
-                              <td key={cellIndex}>{cell}</td>
-                            ))}
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                </div>
-              ) : (
+              <AidpChunkTable text={text} enabled={chunkType === "TABLE"}>
                 <div className={styles.detailTextBlock}>
                   {text || t("aidpKnowledge.chunkTextEmpty")}
                 </div>
-              )}
+              </AidpChunkTable>
 
               <section className={styles.detailSection}>
                 <h3 className={styles.detailSectionTitle}>

@@ -30,6 +30,7 @@ import {
   AIDP_CHUNK_TOKEN_MIN,
   AIDP_OVERLAP_PERCENT_MAX,
   AIDP_OVERLAP_PERCENT_MIN,
+  chunkOverlapTokens,
 } from "@/ext_components/aidp/shared/utils/aidpChunking";
 import styles from "@/ext_components/aidp/pages/knowledge-create/AidpCreateKbSections.module.css";
 import typography from "@/ext_components/aidp/shared/styles/aidpKnowledgeTypography.module.css";
@@ -83,6 +84,11 @@ const AidpCreateKbSections: React.FC<AidpCreateKbSectionsProps> = ({
   const { aidpPocMode } = useDeployment();
   const graphEnabled = Form.useWatch("is_exist_graph", form) === true;
   const captionEnabled = Form.useWatch("caption_enable", form) === true;
+  const legalMode = Form.useWatch("chunk_mode", form) === 1;
+  const length = Form.useWatch("chunk_token_num", form);
+  const overlap = Form.useWatch("chunk_overlap_percent", form);
+  const showEstimate =
+    !legalMode && Number.isFinite(length) && Number.isFinite(overlap);
   const summaryEnabled = Form.useWatch("summary_enable", form) === true;
   const [expanded, setExpanded] = useState<Record<CollapsibleSection, boolean>>(
     {
@@ -476,8 +482,9 @@ const AidpCreateKbSections: React.FC<AidpCreateKbSectionsProps> = ({
             <div className={styles.formGrid}>
               <Form.Item
                 name="chunk_mode"
+                extra={legalMode && t("aidpKnowledge.createChunkLegalGuide")}
                 label={t("aidpKnowledge.createChunkMode")}
-                className={styles.firstColumn}
+                className={styles.fullSpan}
                 rules={[{ required: true }]}
               >
                 <AidpChunkModeChoices />
@@ -487,6 +494,7 @@ const AidpCreateKbSections: React.FC<AidpCreateKbSectionsProps> = ({
           <div className={styles.formGrid}>
             <Form.Item
               name="chunk_token_num"
+              extra={!legalMode && t("aidpKnowledge.createChunkLengthGuide")}
               label={label(
                 t("aidpKnowledge.createChunkTokenNum"),
                 t("aidpKnowledge.createChunkTokenHint")
@@ -521,6 +529,12 @@ const AidpCreateKbSections: React.FC<AidpCreateKbSectionsProps> = ({
             </Form.Item>
             <Form.Item
               name="chunk_overlap_percent"
+              extra={
+                showEstimate &&
+                t("aidpKnowledge.createChunkOverlapGuide", {
+                  tokens: chunkOverlapTokens(length, overlap),
+                })
+              }
               label={label(
                 t("aidpKnowledge.createOverlapPercent"),
                 t("aidpKnowledge.createOverlapPercentHint")

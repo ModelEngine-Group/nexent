@@ -20,9 +20,8 @@ import { appPath } from "../runner/runtime-config";
  * - create success "知识库已创建"               AidpCreateKbPage.tsx:295 (createKbSuccess)
  * - name placeholder "知识库名称"               AidpCreateKbSections.tsx:228 (kbNamePlaceholder)
  * - description placeholder "请输入知识库描述"   AidpCreateKbSections.tsx:247 (kbDescriptionPlaceholder)
- * - permission select "组内权限" / PRIVATE      AidpKnowledgeBaseModalParts.tsx:128,156
  * - collapsible panels aidp-create-*-panel      AidpCreateKbSections.tsx:150,469,562,643
- * - chunk mode cards 智能分片 / 法律条文         AidpChunkModeChoices.tsx:39,50
+ * - chunk mode cards 智能切片 / 法律条文         AidpChunkModeChoices.tsx:39,50
  * - slider spinbutton aria-labels               AidpSliderNumberField.tsx:59 + Sections ariaLabel
  * - detail tabs 已上传文件 / 详细信息            AidpKnowledgeFilesPage.tsx:668,672
  * - detail config heading "配置参数"            AidpKnowledgeDetailInformation.tsx:133
@@ -84,7 +83,7 @@ export class AidpKnowledgePage {
   // ---- Create page helpers ----
 
   /** Expand a collapsible create-page section by its stable panel id. */
-  private async expandCreateSection(panel: "chunk" | "vector" | "retrieval"): Promise<void> {
+  private async expandCreateSection(panel: "chunk" | "vector"): Promise<void> {
     const toggle = this.page.locator(`button[aria-controls='aidp-create-${panel}-panel']`);
     await expect(toggle).toBeVisible();
     if ((await toggle.getAttribute("aria-expanded")) !== "true") {
@@ -121,26 +120,23 @@ export class AidpKnowledgePage {
   }
 
   /**
-   * Open the create page and read the AIDP chunk defaults without editing.
-   * Returns canonical numeric strings (chunkTokens / overlapPercent / topk /
-   * similarity); the overlap display carries a precision zero ("10.0") which
-   * is normalized to its numeric value "10".
+   * Read the defaults, verify the live estimate, then restore the original length.
+   * Normalize the displayed overlap percentage ("10.0") to its numeric value.
    */
-  async openCreatePageAndReadChunkDefaults(): Promise<{
-    chunkTokens: string;
-    overlapPercent: string;
-    topk: string;
-    similarity: string;
-  }> {
+  async openCreatePageAndReadChunkDefaults() {
     await this.page.goto(appPath("/knowledges/create"), { waitUntil: "domcontentloaded" });
     await expect(this.page.getByText("创建知识库", { exact: true }).first()).toBeVisible();
     await this.expandCreateSection("chunk");
-    const chunkTokens = await this.readSlider("文本切片最长token");
-    const overlapPercent = await this.readSlider("相邻切片重叠字符百分比");
-    await this.expandCreateSection("retrieval");
-    const topk = await this.readSlider("向量检索TOP K值");
-    const similarity = await this.readSlider("相似度阈值");
-    return { chunkTokens, overlapPercent, topk, similarity };
+    const chunkTokens = await this.readSlider("每个切片的最大长度");
+    const overlapPercent = await this.readSlider("相邻切片重叠比例");
+    await expect(this.page.locator("#aidp-create-retrieval-panel")).toHaveCount(0);
+    const panel = this.page.locator("#aidp-create-chunk-panel");
+    await expect(panel.getByText(/约 51 个 token/)).toBeVisible();
+    await this.setSlider("每个切片的最大长度", 1024);
+    await expect(panel.getByText(/约 102 个 token/)).toBeVisible();
+    await this.setSlider("每个切片的最大长度", Number(chunkTokens));
+    await expect(panel.getByText(/约 51 个 token/)).toBeVisible();
+    return { chunkTokens, overlapPercent };
   }
 
   /**
@@ -166,18 +162,17 @@ export class AidpKnowledgePage {
   /** Prove the create page chunk mode cards render and smart splitting is preselected. */
   async expectChunkModeCards(): Promise<void> {
     await this.expandCreateSection("chunk");
-    await expect(this.page.getByText("智能分片", { exact: true })).toBeVisible();
+    await expect(this.page.getByText("智能切片", { exact: true })).toBeVisible();
     await expect(this.page.getByText("法律条文", { exact: true })).toBeVisible();
     const smartCard = this.page
       .locator("label.ant-radio-wrapper")
-      .filter({ has: this.page.getByText("智能分片", { exact: true }) });
+      .filter({ has: this.page.getByText("智能切片", { exact: true }) });
     await expect(smartCard.locator("input[type='radio']")).toBeChecked();
   }
 
   /**
    * Fill and submit the create form for a run-owned knowledge base.
-   * Selects PRIVATE scope (a safe, deletable default) and explicitly chooses
-   * the embedding model by its visible label so the parameter drives selection.
+   * Leave resource grants at their defaults and explicitly select the embedding model.
    */
   async createKnowledgeBase(input: {
     name: string;
@@ -187,16 +182,23 @@ export class AidpKnowledgePage {
     await this.page.getByPlaceholder("知识库名称").fill(input.name);
     await this.page.getByPlaceholder("请输入知识库描述").fill(input.description);
 
-    // Tenant admins default to READ_ONLY; force PRIVATE so no group grant is
-    // required and the run-owned KB stays cleanly deletable.
-    const permission = this.page
-      .locator(".ant-form-item")
-      .filter({ hasText: "组内权限" })
-      .getByRole("combobox");
-    await this.selectOption(permission, "私有 — 仅创建者可见");
-
-    // The embedding model lives in the collapsed vector section.
     await this.expandCreateSection("vector");
+    const vector = this.page.locator("#aidp-create-vector-panel");
+    await expect(vector.locator(".ant-form-item-extra")).toHaveCount(0);
+    const tooltip = this.page.getByRole("tooltip");
+    await vector.getByLabel(/知识库向量检索/).hover();
+    await expect(tooltip.filter({ hasText: /向量检索.*文档片段/ })).toBeVisible();
+    await vector.getByLabel(/文档中的图片/).hover();
+    await expect(tooltip.filter({ hasText: /文档中的图片.*用于检索.*仅需检索正文.*保持关闭/ })).toBeVisible();
+    const captions = vector.getByRole("switch", { name: "启用视觉语言模型" });
+    const vlm = vector.locator("#aidp-create-vlm-model");
+    await expect(captions).not.toBeChecked();
+    await expect(vlm).toBeDisabled();
+    await captions.click();
+    await expect(vlm).toBeEnabled();
+    await captions.click();
+    await expect(captions).not.toBeChecked();
+    await expect(vlm).toBeDisabled();
     const embedding = this.page
       .locator(".ant-form-item")
       .filter({ hasText: "向量化模型" })
@@ -230,11 +232,11 @@ export class AidpKnowledgePage {
       .filter({ has: this.page.getByRole("heading", { name: "配置参数", exact: true }) });
     const tokenValue = config
       .locator("dt")
-      .filter({ hasText: "文本切片最长token" })
+      .filter({ hasText: "每个切片的最大长度" })
       .locator("xpath=following-sibling::dd[1]");
     const overlapValue = config
       .locator("dt")
-      .filter({ hasText: "相邻切片重叠字符百分比" })
+      .filter({ hasText: "相邻切片重叠比例" })
       .locator("xpath=following-sibling::dd[1]");
     await expect(tokenValue).toBeVisible();
     await expect(overlapValue).toBeVisible();
@@ -243,8 +245,8 @@ export class AidpKnowledgePage {
     const order = await this.page.evaluate(() => {
       const labels = Array.from(document.querySelectorAll("dt")).map((node) => node.textContent || "");
       return {
-        token: labels.findIndex((text) => text.includes("文本切片最长token")),
-        overlap: labels.findIndex((text) => text.includes("相邻切片重叠字符百分比")),
+        token: labels.findIndex((text) => text.includes("每个切片的最大长度")),
+        overlap: labels.findIndex((text) => text.includes("相邻切片重叠比例")),
       };
     });
     if (order.token < 0 || order.overlap < 0 || order.token >= order.overlap) {
@@ -273,7 +275,7 @@ export class AidpKnowledgePage {
     await this.page.getByRole("button", { name: "编辑切片方式", exact: true }).click();
     const dialog = this.settingDialog("编辑切片方式");
     await expect(dialog).toBeVisible();
-    await expect(dialog.getByText("智能分片", { exact: true })).toBeVisible();
+    await expect(dialog.getByText("智能切片", { exact: true })).toBeVisible();
     await expect(dialog.getByText("法律条文", { exact: true })).toBeVisible();
     await dialog.getByRole("button", { name: "取消", exact: true }).click();
     await expect(dialog).toBeHidden();
@@ -281,10 +283,10 @@ export class AidpKnowledgePage {
 
   /** Open the chunk-token editor, set the token value and save, waiting for the success toast. */
   async saveChunkToken(value: number): Promise<void> {
-    await this.page.getByRole("button", { name: "编辑文本切片最长token", exact: true }).click();
-    const dialog = this.settingDialog("编辑文本切片最长token");
+    await this.page.getByRole("button", { name: "编辑每个切片的最大长度", exact: true }).click();
+    const dialog = this.settingDialog("编辑每个切片的最大长度");
     await expect(dialog).toBeVisible();
-    await this.setSlider("文本切片最长token", value);
+    await this.setSlider("每个切片的最大长度", value);
     await dialog.getByRole("button", { name: "确定", exact: true }).click();
     await expect(this.page.getByText("配置已更新", { exact: true })).toBeVisible();
     await expect(dialog).toBeHidden();
@@ -299,11 +301,11 @@ export class AidpKnowledgePage {
    * boundary is proven by the D2 contract case.
    */
   async openOverlapEditorAndExpectOutOfRangeConstrained(): Promise<void> {
-    await this.page.getByRole("button", { name: "编辑相邻切片重叠字符百分比", exact: true }).click();
-    const dialog = this.settingDialog("编辑相邻切片重叠字符百分比");
+    await this.page.getByRole("button", { name: "编辑相邻切片重叠比例", exact: true }).click();
+    const dialog = this.settingDialog("编辑相邻切片重叠比例");
     await expect(dialog).toBeVisible();
-    await this.setSlider("相邻切片重叠字符百分比", 60);
-    const input = this.page.getByRole("spinbutton", { name: "相邻切片重叠字符百分比", exact: true });
+    await this.setSlider("相邻切片重叠比例", 60);
+    const input = this.page.getByRole("spinbutton", { name: "相邻切片重叠比例", exact: true });
     // The field renders with one decimal (precision 1); compare numerically.
     const constrained = Number(await input.inputValue());
     if (constrained !== 40) {

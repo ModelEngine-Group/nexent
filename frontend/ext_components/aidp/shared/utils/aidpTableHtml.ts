@@ -52,11 +52,11 @@ const decodeEntities = (text: string): string =>
       const key = entity.toLowerCase();
       if (key.startsWith("#x")) {
         const code = Number.parseInt(key.slice(2), 16);
-        return Number.isFinite(code) ? String.fromCodePoint(code) : match;
+        return code <= 0x10ffff ? String.fromCodePoint(code) : match;
       }
       if (key.startsWith("#")) {
         const code = Number.parseInt(key.slice(1), 10);
-        return Number.isFinite(code) ? String.fromCodePoint(code) : match;
+        return code <= 0x10ffff ? String.fromCodePoint(code) : match;
       }
       return NAMED_ENTITIES[key] ?? match;
     }
@@ -138,7 +138,8 @@ export const sanitizeAidpTableHtml = (raw: string): AidpTableHtml | null => {
     }
 
     const parent = currentParent(stack);
-    if (parent) parent.appendChild(document.createTextNode(decodeEntities(token)));
+    if (parent)
+      parent.appendChild(document.createTextNode(decodeEntities(token)));
   }
 
   const clean = table;

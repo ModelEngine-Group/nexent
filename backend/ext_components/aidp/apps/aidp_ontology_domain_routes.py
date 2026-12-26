@@ -32,7 +32,6 @@ from ext_components.aidp.apps.aidp_ontology_models import (
     OntologyRelationRequest,
 )
 from ext_components.aidp.apps.aidp_ontology_validation import (
-    _bad_request,
     _domain_id_path,
     _require_ontology_manager,
 )
@@ -268,13 +267,11 @@ async def list_ontology_entities(
     domain_id: Annotated[str, _domain_id_path()],
     page: Annotated[int, Query(ge=1)] = 1,
     page_size: Annotated[int, Query(ge=1, le=100)] = 20,
-    size: Annotated[int | None, Query(ge=1, le=100)] = None,
     keyword: Annotated[str | None, Query(max_length=128)] = None,
     kind: Annotated[Literal["type", "entity"] | None, Query()] = None,
 ) -> JSONResponse:
     await _auth(request)
     server_url, api_key = _credentials()
-    page_size = size or page_size
     envelope = await run_blocking(
         "aidp-ontology-entity-list",
         list_ontology_entities_impl,
@@ -518,8 +515,7 @@ async def list_ontology_relations(
     request: Request,
     domain_id: Annotated[str, _domain_id_path()],
     page: Annotated[int, Query(ge=1)] = 1,
-    # AIDP rejects Relations size > 100 with a 422 before pagination starts.
-    size: Annotated[int, Query(ge=1, le=100)] = 100,
+    page_size: Annotated[int, Query(ge=1, le=100)] = 100,
     relation_type: Annotated[Literal["is", "is-a"] | None, Query()] = None,
 ) -> JSONResponse:
     await _auth(request)
@@ -531,7 +527,7 @@ async def list_ontology_relations(
         api_key,
         domain_id,
         page=page,
-        size=size,
+        page_size=page_size,
         relation_type=relation_type,
         lane="control-io",
         owner="config",

@@ -32,7 +32,6 @@ _TRANSPORT_PAYLOAD = {
             "api_name": "Phone",
         }
     ],
-    "items": [{"api_name": "Phone", "entity_id": "1", "id": 1}],
     "task_list": [{"id": "1", "status": "completed"}],
     "total": 1,
     "total_count": 1,
@@ -89,6 +88,28 @@ def test_list_domains_route(monkeypatch):
     )
     assert response.status_code == 200
     assert isinstance(response.json()["value"], list)
+
+
+@pytest.mark.parametrize("resource,default_size", [("entities", 20), ("relations", 100)])
+def test_ontology_page_size(monkeypatch, resource, default_size):
+    from ext_components.aidp.services import aidp_ontology_domain_service as service
+
+    request = MagicMock(return_value={"value": [], "total_count": 0, "next_link": None})
+    monkeypatch.setattr(service, "_ontology_request", request)
+    url = f"/aidp-mgmt/ontology/domains/7/{resource}"
+    client = _client()
+    response = client.get(url, params={"page": 2, "page_size": 7}, headers=_bearer())
+    assert response.status_code == 200
+    assert request.call_args.kwargs["params"] == {"page": 2, "page_size": 7}
+    assert response.json() == {"value": [], "total_count": 0, "has_more": False, "total_reliable": True}
+    invalid = client.get(url, params={"page_size": 101}, headers=_bearer())
+    assert invalid.status_code == 422
+    request.assert_called_once()
+
+    # FastAPI ignores unknown query parameters. Only page_size sets the page length.
+    response = client.get(url, params={"size": 7}, headers=_bearer())
+    assert response.status_code == 200
+    assert request.call_args.kwargs["params"] == {"page": 1, "page_size": default_size}
 
 
 def _allow_manager(monkeypatch):
@@ -620,13 +641,13 @@ def test_log_business_failure(caplog):
     "payload,page,page_size,expected",
     [
         (
-            {"value": [{"id": 1}], "total_count": 1},
+            {"value": [{"id": 1}], "total_count": 1, "items": [], "total": 100},
             1,
             20,
             (1, 1, False),
         ),
         (
-            {"items": [{"id": 1}], "total": 2},
+            {"value": [{"id": 1}], "total_count": 2, "next_link": "unused"},
             1,
             20,
             (1, 2, False),
@@ -638,13 +659,13 @@ def test_log_business_failure(caplog):
             (1, 30, True),
         ),
         (
-            {"items": [{"id": 1}], "total": 21},
+            {"value": [{"id": 1}], "total_count": 21, "next_link": None},
             2,
             20,
             (1, 21, False),
         ),
         (
-            {"items": [], "total": 41},
+            {"value": [], "total_count": 41, "next_link": None},
             3,
             20,
             (0, 41, False),
@@ -1291,7 +1312,7 @@ def test_common_error_and_envelope_fallbacks(client):
     assert envelope["total_count"] == 5
 
     fallback = module._list_envelope(
-        {"items": [{"id": 1}]},
+        {"value": [{"id": 1}]},
         page=1,
         page_size=1,
     )

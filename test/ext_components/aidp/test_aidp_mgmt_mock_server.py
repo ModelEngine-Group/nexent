@@ -31,6 +31,28 @@ def mock_aidp_server(tmp_path, monkeypatch):
         sys.modules.pop(module_name, None)
 
 
+@pytest.mark.parametrize("resource", ["Entities", "Relations"])
+def test_ontology_lists_follow_page_size_and_new_envelope(mock_aidp_server, resource):
+    server = mock_aidp_server
+    server._ONTOLOGY_DOMAINS["7"] = {"id": "7"}
+    server._ONTOLOGY_ENTITIES["7"] = [{"entity_id": str(i)} for i in range(3)]
+    server._ONTOLOGY_RELATIONS["7"] = [
+        {"relation_id": str(i), "api_name": "is-a", "subject_entity": {}} for i in range(3)
+    ]
+    path = f"{server._ONTOLOGY_PREFIX}/7/{resource}"
+    headers = {"Authorization": "Bearer mock-aidp-key"}
+    with TestClient(server.app) as client:
+        page = client.get(path, params={"page": 2, "page_size": 1}, headers=headers).json()
+        assert set(page) == {"value", "total_count", "next_link"}
+        assert page["total_count"] == 3
+        assert len(page["value"]) == 1
+        key = "entity_id" if resource == "Entities" else "relation_id"
+        assert page["value"][0][key] == "1"
+        last = client.get(page["next_link"], headers=headers).json()
+        assert last["value"][0][key] == "2"
+        assert last["next_link"] is None
+
+
 def test_file_listing_filters_before_pagination(mock_aidp_server):
     server = mock_aidp_server
     server._KNOWLEDGE_BASES["kb-1"] = {"kds_name": "测试知识库"}

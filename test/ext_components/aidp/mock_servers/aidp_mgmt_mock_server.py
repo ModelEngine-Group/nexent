@@ -76,7 +76,7 @@ import uuid
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Literal, Optional
-from urllib.parse import quote
+from urllib.parse import quote, urlencode
 
 from fastapi import Body, FastAPI, File, Form, Header, HTTPException, Query, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
@@ -5702,18 +5702,31 @@ def delete_ontology_domain(
     return JSONResponse(status_code=204, content=None)
 
 
+def _ontology_list_page(
+    path: str, rows: List[Dict[str, Any]], page: int, page_size: int, **filters: Optional[str],
+) -> Dict[str, Any]:
+    start = (page - 1) * page_size
+    next_link = None
+    if start + page_size < len(rows):
+        params = {"page": page + 1, "page_size": page_size, **{k: v for k, v in filters.items() if v}}
+        next_link = f"{path}?{urlencode(params)}"
+    return {
+        "value": rows[start:start + page_size],
+        "total_count": len(rows),
+        "next_link": next_link,
+    }
+
+
 @app.get(f"{_ONTOLOGY_PREFIX}/{{domain_id}}/Entities")
 def list_ontology_entities(
     domain_id: str,
     page: int = Query(1, ge=1),
     page_size: int = Query(20, ge=1, le=100),
-    size: Optional[int] = Query(None, ge=1, le=100),
     keyword: Optional[str] = None,
     kind: Optional[str] = None,
     authorization: Optional[str] = Header(default=None),
 ) -> Dict[str, Any]:
     _check_auth(authorization)
-    page_size = size or page_size
     _ontology_domain_or_404(domain_id)
     items = list(_ONTOLOGY_ENTITIES.get(str(domain_id), []))
     if kind:
@@ -5726,24 +5739,14 @@ def list_ontology_entities(
             if needle in str(item.get("api_name", "")).lower()
             or needle in str(item.get("display_name", "")).lower()
         ]
-    total = len(items)
-    start = (page - 1) * page_size
-    page_items = items[start:start + page_size]
-    next_link = (
-        f"{_ONTOLOGY_PREFIX}/{domain_id}/Entities?page={page + 1}&page_size={page_size}"
-        if start + page_size < total
-        else None
+    result = _ontology_list_page(
+        f"{_ONTOLOGY_PREFIX}/{domain_id}/Entities", items, page, page_size,
+        keyword=keyword, kind=kind,
     )
-    return {
-        "items": [
-            _public_entity_with_relations(str(domain_id), item)
-            for item in page_items
-        ],
-        "page": page,
-        "page_size": page_size,
-        "total": total,
-        "next_link": next_link,
-    }
+    result["value"] = [
+        _public_entity_with_relations(str(domain_id), item) for item in result["value"]
+    ]
+    return result
 
 
 @app.put(f"{_ONTOLOGY_PREFIX}/{{domain_id}}/Entities")
@@ -6429,22 +6432,17 @@ def _public_entity_with_relations(
 def list_ontology_relations(
     domain_id: str,
     page: int = Query(1, ge=1),
-    size: int = Query(100, ge=1, le=100),
+    page_size: int = Query(100, ge=1, le=100),
     relation_type: Optional[str] = None,
     authorization: Optional[str] = Header(default=None),
 ) -> Dict[str, Any]:
     _check_auth(authorization)
     _ontology_domain_or_404(domain_id)
     rows = _relation_rows(domain_id, relation_type)
-    total = len(rows)
-    start = (page - 1) * size
-    return {
-        "items": rows[start:start + size],
-        "page": page,
-        "page_size": size,
-        "total": total,
-        "next_link": None,
-    }
+    return _ontology_list_page(
+        f"{_ONTOLOGY_PREFIX}/{domain_id}/Relations", rows, page, page_size,
+        relation_type=relation_type,
+    )
 
 
 @app.put(f"{_ONTOLOGY_PREFIX}/{{domain_id}}/Relations")
