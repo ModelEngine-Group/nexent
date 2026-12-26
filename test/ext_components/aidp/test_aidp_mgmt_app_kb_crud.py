@@ -25,12 +25,13 @@ class TestCreateKnowledgeBase:
             return_value=aidp_result,
         )
 
-    def test_create_persists_permission_and_returns_edit(self):
+    @pytest.mark.parametrize("kds_id", [0, 4])
+    def test_create_persists_permission_and_returns_edit(self, kds_id):
         from ext_components.aidp.services import aidp_permission_service
         client = _client()
         from ext_components.aidp.apps import aidp_mgmt_app
 
-        with self._patch_create(), \
+        with self._patch_create({"kds_id": kds_id, "is_personal": 0}), \
              patch.object(aidp_permission_service.aidp_permission_db, "get_permission_by_kb_id", return_value=None), \
              patch.object(aidp_permission_service, "create_permission_with_grants", return_value=1) as mock_create, \
              patch.object(aidp_permission_service, "update_resource_status", return_value=True) as mock_status, \
@@ -48,13 +49,14 @@ class TestCreateKnowledgeBase:
         assert response.status_code == HTTPStatus.OK
         body = response.json()
         assert body["permission"] == "EDIT"
-        assert body["kds_id"] == "kb-new"
+        assert body["kds_id"] == str(kds_id)
         mock_create.assert_called_once()
         kwargs = mock_create.call_args.kwargs
-        assert kwargs["kb_id"] == "kb-new"
+        assert kwargs["kb_id"] == str(kds_id)
         assert kwargs["grants"] == [(1, "edit"), (2, "edit")]
         assert kwargs["tenant_id"] == TENANT_ID and kwargs["owner_user_id"] == USER_ID
         # status was flipped to ACTIVE on success
+        assert mock_status.call_args.kwargs["kb_id"] == str(kds_id)
         assert mock_status.call_args.kwargs["status"] == "ACTIVE"
 
     def test_create_returns_409_when_active_record_exists(self):

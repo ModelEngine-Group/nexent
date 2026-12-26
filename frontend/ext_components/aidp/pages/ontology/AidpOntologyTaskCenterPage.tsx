@@ -12,7 +12,6 @@ import {
   Breadcrumb,
   Button,
   ConfigProvider,
-  Input,
   Pagination,
   Popover,
   Select,
@@ -20,7 +19,7 @@ import {
   Tooltip,
   type TableColumnsType,
 } from "antd";
-import { ReloadOutlined, SearchOutlined } from "@ant-design/icons";
+import { ReloadOutlined } from "@ant-design/icons";
 
 import { useAidpQueryScope } from "@/ext_components/aidp/shared/hooks/useAidpQueryScope";
 import { aidpKnowledgeVisualTheme } from "@/ext_components/aidp/shared/styles/aidpKnowledgeVisualTheme";
@@ -28,10 +27,7 @@ import typography from "@/ext_components/aidp/shared/styles/aidpKnowledgeTypogra
 import tableStyles from "@/ext_components/aidp/shared/styles/AidpOntologyTable.module.css";
 import aidpOntologyService from "@/ext_components/aidp/shared/services/aidpOntologyService";
 import type { AidpOntologyTask } from "@/ext_components/aidp/shared/types/ontology";
-import {
-  formatAidpDateTime,
-  parseAidpDateTime,
-} from "@/ext_components/aidp/shared/utils/aidpTime";
+import { formatAidpDateTime } from "@/ext_components/aidp/shared/utils/aidpTime";
 import { getAidpErrorMessage } from "@/ext_components/aidp/shared/utils/aidpErrorUtils";
 import {
   ONTOLOGY_TASK_STATUS_COLOR,
@@ -47,24 +43,6 @@ import styles from "./AidpOntologyTaskCenterPage.module.css";
 
 const PAGE_SIZE_OPTIONS = [10, 20, 50, 100] as const;
 const DEFAULT_PAGE_SIZE = 10;
-
-const SUMMARY_STATUSES: {
-  status: OntologyTaskStatus;
-  labelKey: string;
-}[] = [
-  { status: "queued", labelKey: "aidpKnowledge.ontologyTaskStatQueued" },
-  { status: "running", labelKey: "aidpKnowledge.ontologyTaskStatRunning" },
-  { status: "success", labelKey: "aidpKnowledge.ontologyTaskStatSuccess" },
-  { status: "failed", labelKey: "aidpKnowledge.ontologyTaskStatFailed" },
-  {
-    status: "partial_success",
-    labelKey: "aidpKnowledge.ontologyTaskStatPartial",
-  },
-  {
-    status: "terminated",
-    labelKey: "aidpKnowledge.ontologyTaskStatTerminated",
-  },
-];
 
 interface TaskRow {
   key: string;
@@ -90,9 +68,6 @@ const toTaskRow = (task: AidpOntologyTask, index: number): TaskRow => ({
   error: ontologyTaskErrorInfo(task.error_message),
 });
 
-const timeValue = (value: AidpOntologyTask["start_time"]): number =>
-  parseAidpDateTime(value)?.valueOf() ?? 0;
-
 const AidpOntologyTaskCenterPage: React.FC = () => {
   const { t, i18n } = useTranslation();
   const params = useParams();
@@ -104,8 +79,6 @@ const AidpOntologyTaskCenterPage: React.FC = () => {
   }>({ page: 1 });
   const [pageSize, setPageSize] = useState(DEFAULT_PAGE_SIZE);
   const [taskType, setTaskType] = useState<string>();
-  const [statusFilter, setStatusFilter] = useState<string>("all");
-  const [keyword, setKeyword] = useState("");
   const [detailKey, setDetailKey] = useState<string | null>(null);
 
   const selectedTypes = useMemo(
@@ -135,34 +108,6 @@ const AidpOntologyTaskCenterPage: React.FC = () => {
   const totalCount = tasksQuery.data?.total_count ?? lastTotal ?? 0;
   const totalReliable = tasksQuery.data?.total_reliable !== false;
   const pageCount = Math.max(1, Math.ceil(totalCount / pageSize));
-
-  const counts = useMemo(() => {
-    const result: Record<OntologyTaskStatus, number> = {
-      queued: 0,
-      running: 0,
-      success: 0,
-      failed: 0,
-      partial_success: 0,
-      terminated: 0,
-    };
-    rows.forEach((row) => {
-      result[row.status] += 1;
-    });
-    return result;
-  }, [rows]);
-
-  const visibleRows = useMemo(() => {
-    const query = keyword.trim().toLowerCase();
-    if (!query) return rows;
-    return rows.filter((row) => {
-      const name = ontologyTaskTypeLabel(t, row.task_type);
-      return (
-        name.toLowerCase().includes(query) ||
-        row.task_type.toLowerCase().includes(query) ||
-        row.task_id.toLowerCase().includes(query)
-      );
-    });
-  }, [keyword, rows, t]);
 
   const errorMessage = tasksQuery.isError
     ? getAidpErrorMessage(
@@ -209,10 +154,17 @@ const AidpOntologyTaskCenterPage: React.FC = () => {
 
   const columns: TableColumnsType<TaskRow> = [
     {
-      title: t("aidpKnowledge.ontologyTaskColumnName"),
+      title: t("aidpKnowledge.ontologyTaskColumnId"),
+      dataIndex: "task_id",
+      key: "task_id",
+      width: 100,
+      render: (value: string) => value || "—",
+    },
+    {
+      title: t("aidpKnowledge.ontologyTaskColumnType"),
       dataIndex: "task_type",
-      key: "name",
-      width: 150,
+      key: "task_type",
+      width: 184,
       filters: [
         { value: "", text: t("aidpKnowledge.taskAll") },
         ...ONTOLOGY_TASK_TYPES.map((value) => ({
@@ -231,17 +183,9 @@ const AidpOntologyTaskCenterPage: React.FC = () => {
       ),
     },
     {
-      title: t("aidpKnowledge.ontologyTaskColumnId"),
-      dataIndex: "task_id",
-      key: "task_id",
-      width: 110,
-      render: (value: string) => value || "—",
-    },
-    {
       title: t("aidpKnowledge.ontologyTaskColumnDescription"),
       dataIndex: "description",
       key: "description",
-      width: 360,
       render: (value: string) => (
         <Tooltip title={value || undefined} placement="topLeft">
           <span className={styles.descriptionCell}>{value || "—"}</span>
@@ -252,17 +196,7 @@ const AidpOntologyTaskCenterPage: React.FC = () => {
       title: t("aidpKnowledge.ontologyTaskColumnStatus"),
       dataIndex: "status",
       key: "status",
-      width: 260,
-      filters: [
-        { value: "all", text: t("aidpKnowledge.taskAll") },
-        ...SUMMARY_STATUSES.map(({ status: value }) => ({
-          value,
-          text: ontologyTaskStatusLabel(t, value),
-        })),
-      ],
-      filterMultiple: false,
-      filteredValue: statusFilter === "all" ? [] : [statusFilter],
-      onFilter: (value, record) => value === "all" || record.status === value,
+      width: 200,
       render: (_value: OntologyTaskStatus, record: TaskRow) =>
         renderStatus(record),
     },
@@ -271,7 +205,6 @@ const AidpOntologyTaskCenterPage: React.FC = () => {
       dataIndex: "start_time",
       key: "start_time",
       width: 180,
-      sorter: (a, b) => timeValue(a.start_time) - timeValue(b.start_time),
       render: (value: AidpOntologyTask["start_time"]) =>
         formatAidpDateTime(value),
     },
@@ -280,21 +213,13 @@ const AidpOntologyTaskCenterPage: React.FC = () => {
       dataIndex: "end_time",
       key: "end_time",
       width: 180,
-      sorter: (a, b) => timeValue(a.end_time) - timeValue(b.end_time),
       render: (value: AidpOntologyTask["end_time"]) =>
         value ? formatAidpDateTime(value) : "—",
     },
     {
-      title: t("aidpKnowledge.ontologyTaskColumnCreator"),
-      dataIndex: "creator",
-      key: "creator",
-      width: 110,
-      render: () => "—",
-    },
-    {
       title: t("aidpKnowledge.ontologyColumnActions"),
       key: "actions",
-      width: 110,
+      width: 88,
       fixed: "right",
       render: (_value, record) => (
         <Popover
@@ -366,88 +291,46 @@ const AidpOntologyTaskCenterPage: React.FC = () => {
     },
   ];
 
-  const summaryItems = SUMMARY_STATUSES.filter(
-    ({ status }) =>
-      (status !== "partial_success" && status !== "terminated") ||
-      counts[status] > 0
-  ).map((item) => ({
-    status: item.status,
-    label: t(item.labelKey, { count: counts[item.status] }),
-  }));
-
   return (
     <ConfigProvider theme={aidpKnowledgeVisualTheme}>
       <div
         className={`${typography.page} ${styles.page} flex h-full min-h-0 w-full flex-col gap-4 overflow-y-auto`}
       >
-        <Breadcrumb
-          items={[
-            {
-              title: (
-                <Link
-                  href={`/${locale}/knowledges/ontology`}
-                  className={typography.breadcrumbLink}
-                >
-                  {t("aidpKnowledge.ontologyTitle")}
-                </Link>
-              ),
-            },
-            {
-              title: (
-                <span className={typography.pageTitle}>
-                  {t("aidpKnowledge.ontologyTaskCenterTitle")}
-                </span>
-              ),
-            },
-          ]}
-        />
+        <div className="flex items-center justify-between gap-4">
+          <Breadcrumb
+            items={[
+              {
+                title: (
+                  <Link
+                    href={`/${locale}/knowledges/ontology`}
+                    className={typography.breadcrumbLink}
+                  >
+                    {t("aidpKnowledge.ontologyTitle")}
+                  </Link>
+                ),
+              },
+              {
+                title: (
+                  <span className={typography.pageTitle}>
+                    {t("aidpKnowledge.ontologyTaskCenterTitle")}
+                  </span>
+                ),
+              },
+            ]}
+          />
+          <Button
+            aria-label={t("aidpKnowledge.refresh")}
+            icon={<ReloadOutlined spin={tasksQuery.isFetching} />}
+            disabled={tasksQuery.isFetching}
+            onClick={() => {
+              setDetailKey(null);
+              void tasksQuery.refetch();
+            }}
+          />
+        </div>
         <section
           className={`${styles.panel} flex min-h-[360px] flex-1 flex-col`}
         >
-          <div className={styles.toolbar}>
-            <Input
-              allowClear
-              className={styles.searchInput}
-              prefix={<SearchOutlined />}
-              placeholder={t("aidpKnowledge.ontologyTaskSearchPlaceholder")}
-              value={keyword}
-              onChange={(event) => {
-                setKeyword(event.target.value);
-                setDetailKey(null);
-              }}
-            />
-            <Button
-              aria-label={t("aidpKnowledge.refresh")}
-              icon={<ReloadOutlined spin={tasksQuery.isFetching} />}
-              disabled={tasksQuery.isFetching}
-              onClick={() => {
-                setDetailKey(null);
-                void tasksQuery.refetch();
-              }}
-            />
-            <div className={styles.statusSummary}>
-              <span className={styles.statusSummaryLabel}>
-                {t("aidpKnowledge.ontologyTaskStatusSummary")}
-              </span>
-              <span className={styles.statusSummaryItem}>
-                {t("aidpKnowledge.ontologyTaskStatTotal", {
-                  count: rows.length,
-                })}
-              </span>
-              {summaryItems.map((item) => (
-                <span key={item.status} className={styles.statusSummaryItem}>
-                  <span
-                    className={styles.statusDot}
-                    style={{
-                      background: ONTOLOGY_TASK_STATUS_COLOR[item.status],
-                    }}
-                    aria-hidden="true"
-                  />
-                  {item.label}
-                </span>
-              ))}
-            </div>
-          </div>
           {errorMessage && (
             <Alert
               type="error"
@@ -462,13 +345,13 @@ const AidpOntologyTaskCenterPage: React.FC = () => {
               rowKey="key"
               size="middle"
               columns={columns}
-              dataSource={visibleRows}
+              dataSource={rows}
               loading={tasksQuery.isLoading}
               pagination={false}
               tableLayout="fixed"
-              scroll={{ x: 1460 }}
+              scroll={{ x: 1120 }}
               onChange={(_pagination, filters) => {
-                const selectedType = filters.name?.[0];
+                const selectedType = filters.task_type?.[0];
                 const nextType =
                   typeof selectedType === "string" && selectedType
                     ? selectedType
@@ -477,20 +360,12 @@ const AidpOntologyTaskCenterPage: React.FC = () => {
                   setTaskType(nextType);
                   setPagination({ page: 1 });
                 }
-                const selectedStatus = filters.status?.[0];
-                setStatusFilter(
-                  typeof selectedStatus === "string" && selectedStatus
-                    ? selectedStatus
-                    : "all"
-                );
                 setDetailKey(null);
               }}
               locale={{
                 emptyText: tasksQuery.isError
                   ? null
-                  : keyword.trim() || statusFilter !== "all"
-                    ? t("aidpKnowledge.ontologyTaskSearchEmpty")
-                    : t("aidpKnowledge.ontologyTaskEmpty"),
+                  : t("aidpKnowledge.ontologyTaskEmpty"),
               }}
             />
           </div>
@@ -498,7 +373,7 @@ const AidpOntologyTaskCenterPage: React.FC = () => {
             <div className={styles.footer}>
               <span>
                 {t("aidpKnowledge.ontologyTaskTotal", {
-                  count: totalReliable ? totalCount : visibleRows.length,
+                  count: totalReliable ? totalCount : rows.length,
                 })}
               </span>
               <div className={styles.footerRight}>

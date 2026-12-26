@@ -145,7 +145,7 @@ export default function AidpKnowledgeSelectorModal({
         );
 
         for (const item of items) {
-          const id = String(item.kds_id);
+          const id = item.kds_id;
           if (!nameMap.current.has(id)) {
             nameMap.current.set(id, item.kds_name || id);
           }
@@ -181,7 +181,7 @@ export default function AidpKnowledgeSelectorModal({
     if (!kw) return pageItems;
     return pageItems.filter((item) => {
       const n = String(item.kds_name || "").toLowerCase();
-      const i = String(item.kds_id || "").toLowerCase();
+      const i = item.kds_id.toLowerCase();
       const d = String(item.description || "").toLowerCase();
       return n.includes(kw) || i.includes(kw) || d.includes(kw);
     });
@@ -203,7 +203,7 @@ export default function AidpKnowledgeSelectorModal({
   // Toggle selection
   // ------------------------------------------------------------------
   const handleToggle = (item: AidpKnowledgeBaseItem, checked: boolean) => {
-    const id = String(item.kds_id);
+    const id = item.kds_id;
     if (checked) {
       if (tempSelectedIds.length >= maxSelect) {
         message.warning(
@@ -276,7 +276,7 @@ export default function AidpKnowledgeSelectorModal({
       ) : (
         <ResourceCollection>
           {filteredItems.map((item) => {
-            const id = String(item.kds_id);
+            const id = item.kds_id;
             const checked = selectedIds.has(id);
             return (
               <ResourceItem

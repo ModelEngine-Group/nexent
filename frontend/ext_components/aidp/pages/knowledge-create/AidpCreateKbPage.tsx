@@ -325,15 +325,15 @@ const AidpCreateKbPage: React.FC = () => {
       });
 
       message.success(t("aidpKnowledge.createKbSuccess"));
-      const createdId = String(created.kds_id || "");
-      if (createdId && selectedDomainId) {
+      const createdId = created.kds_id;
+      if (selectedDomainId) {
         try {
           await aidpOntologyService.createBinding(selectedDomainId, createdId);
         } catch {
           message.warning(t("aidpKnowledge.createBindingFailed"), 8);
         }
       }
-      if (createdId) openCreatedKb(createdId);
+      openCreatedKb(createdId);
     } catch (error) {
       if (scrollToFirstAidpFormError(form, error, { defer: true })) {
         const fields = (

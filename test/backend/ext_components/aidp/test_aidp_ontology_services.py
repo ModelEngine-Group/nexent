@@ -223,12 +223,14 @@ def test_task_list_omits_empty_array_filter(monkeypatch):
     assert captured["params"] == {"page": 1, "page_size": 20}
 
 
-def test_binding_operations(transport):
+def test_binding_operations(transport, monkeypatch):
     module = importlib.import_module(
         "ext_components.aidp.services.aidp_ontology_binding_service"
     )
 
-    module.list_ontology_bindings_impl(SERVER, KEY, domain_id="1")
+    monkeypatch.setitem(PAYLOAD, "value", [{"kb_id": 0, "domain_id": 1}])
+    bindings = module.list_ontology_bindings_impl(SERVER, KEY, domain_id="1", kds_id="0")
+    assert bindings == [{"kds_id": "0", "od_id": "1", "binding_type": "ontology"}]
     module.create_ontology_binding_impl(SERVER, KEY, domain_id="1", kds_id="kb")
     module.delete_ontology_binding_impl(SERVER, KEY, domain_id="1", kds_id="kb")
     assert len(transport) == 3

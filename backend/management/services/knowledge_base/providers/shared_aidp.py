@@ -3,13 +3,16 @@
 
 import logging
 
+from infrastructure.rdb.client import get_db_session
+
 from contracts.constants.environment import AIDP_API_KEY, AIDP_SERVER_URL
 from ext_components.aidp.database.aidp_permission_db import soft_delete_permission
 from ext_components.aidp.services import aidp_service
 from ext_components.aidp.services.aidp_access_service import (
-    invalidate_aidp_catalog_cache, invalidate_aidp_doc_count_cache, invalidate_aidp_kb_detail_cache,
+    invalidate_aidp_catalog_cache,
+    invalidate_aidp_doc_count_cache,
+    invalidate_aidp_kb_detail_cache,
 )
-from infrastructure.rdb.client import get_db_session
 from management.db.agent.repository import query_knowledge_binding_agents
 from management.db.conversation.repository import remove_conversation_knowledge_bindings
 from management.db.tool.repository import remove_tool_knowledge_references
@@ -26,9 +29,9 @@ def list_existing_aidp_kb_names() -> dict[str, str | None]:
     """Read knowledge base IDs and names from the upstream deletion preview catalog."""
     catalog = aidp_service.fetch_all_aidp_knowledge_bases_impl(AIDP_SERVER_URL, AIDP_API_KEY)
     return {
-        str(kb_id): row.get("kds_name") or row.get("name")
+        row["kds_id"]: row.get("kds_name") or row.get("name")
         for row in catalog["value"]
-        if (kb_id := row.get("kds_id") or row.get("id"))
+        if isinstance(row, dict) and row.get("kds_id") is not None
     }
 
 

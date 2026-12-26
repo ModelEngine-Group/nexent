@@ -287,7 +287,7 @@ const AidpGraphManagementTab: React.FC<AidpGraphManagementTabProps> = ({
     {
       title: t("aidpKnowledge.detailOperation"),
       key: "actions",
-      width: 170,
+      width: 150,
       fixed: "right",
       render: (_, row) => {
         if (!actionableMapping(row)) return t("aidpKnowledge.graphReadonlyTag");
@@ -799,7 +799,7 @@ const AidpGraphManagementTab: React.FC<AidpGraphManagementTabProps> = ({
             <TripleTable<AidpGraphMappingRecord>
               key={`mappings-${searchKeyword}-${page}-${pageSize}`}
               {...tableProps}
-              columns={mappingHeaders}
+              {...mappingHeaders}
               dataSource={mappingRows}
               rowSelection={{
                 getCheckboxProps: (record) => ({
@@ -849,14 +849,14 @@ const AidpGraphManagementTab: React.FC<AidpGraphManagementTabProps> = ({
         <TripleTable<AidpGraphOrdinaryTripleRecord>
           key={tableKey}
           {...tableProps}
-          columns={ordinaryHeaders}
+          {...ordinaryHeaders}
           dataSource={ordinaryRows}
         />
       ) : activeTab === "terminology" ? (
         <TripleTable<AidpGraphTerminologyRecord>
           key={tableKey}
           {...tableProps}
-          columns={termHeaders}
+          {...termHeaders}
           dataSource={terminologyRows}
           rowSelection={{
             getCheckboxProps: (record) => ({
@@ -870,7 +870,7 @@ const AidpGraphManagementTab: React.FC<AidpGraphManagementTabProps> = ({
         <TripleTable<AidpGraphMappingRecord>
           key={tableKey}
           {...tableProps}
-          columns={mappingHeaders}
+          {...mappingHeaders}
           dataSource={mappingRows}
           rowSelection={{
             getCheckboxProps: (record) => ({
