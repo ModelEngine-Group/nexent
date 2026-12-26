@@ -232,15 +232,14 @@ export function EditMappingDrawer({
       valid={!error}
       onSubmit={() => onSubmit(standard)}
     >
-      {mapping && !isMappingConfirmed(mapping) && (
-        <Alert
-          type="warning"
-          showIcon
-          className="mb-4"
-          title={t("aidpKnowledge.graphEditUnconfirmedHint")}
-        />
-      )}
-      <div className="mb-5 break-words">
+      <div className="mb-5 flex flex-col gap-4 break-words">
+        {mapping && !isMappingConfirmed(mapping) && (
+          <Alert
+            type="warning"
+            showIcon
+            title={t("aidpKnowledge.graphEditUnconfirmedHint")}
+          />
+        )}
         <Descriptions
           size="small"
           column={1}

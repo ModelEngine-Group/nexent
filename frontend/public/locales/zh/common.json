@@ -7005,7 +7005,6 @@
   "aidpKnowledge.graphPrevPage": "上一页",
   "aidpKnowledge.graphReadonly": "你可以查看三元组，但没有编辑权限。",
   "aidpKnowledge.graphReadonlyTag": "只读",
-  "aidpKnowledge.graphDeleteMappingHint": "删除映射后，标准术语会保留。",
   "aidpKnowledge.graphRelationAliasOf": "别名映射",
   "aidpKnowledge.graphRelationChunkHop": "共享标准术语",
   "aidpKnowledge.graphRelationCite": "被引用",

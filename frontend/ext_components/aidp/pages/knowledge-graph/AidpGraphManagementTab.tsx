@@ -474,13 +474,7 @@ const AidpGraphManagementTab: React.FC<AidpGraphManagementTabProps> = ({
                   { count }
                 )}
           </p>
-          <p>
-            {t(
-              mapping
-                ? "aidpKnowledge.graphDeleteMappingHint"
-                : "aidpKnowledge.graphDeleteTerminologyHint"
-            )}
-          </p>
+          {!mapping && <p>{t("aidpKnowledge.graphDeleteTerminologyHint")}</p>}
         </div>
       ),
       onOk: async () => {

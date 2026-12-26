@@ -7080,7 +7080,6 @@
   "aidpKnowledge.graphPrevPage": "Previous",
   "aidpKnowledge.graphReadonly": "You can view triples but do not have permission to edit them.",
   "aidpKnowledge.graphReadonlyTag": "Read-only",
-  "aidpKnowledge.graphDeleteMappingHint": "The standard term will be kept.",
   "aidpKnowledge.graphRelationAliasOf": "Alias of",
   "aidpKnowledge.graphRelationChunkHop": "Shares a standard term with",
   "aidpKnowledge.graphRelationCite": "Cited by",
