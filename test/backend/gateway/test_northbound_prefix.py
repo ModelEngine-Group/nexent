@@ -102,3 +102,22 @@ async def test_aliases_respect_capability_exclusions_and_methods(edge, prefix):
         })
         assert response.status_code == 200
         assert lookups == reached == []
+
+
+@pytest.mark.parametrize("excluded_prefix", ["", "/api"])
+@pytest.mark.parametrize("method,path,template", [
+    ("GET", "/nb/v1/models", "/nb/v1/models"),
+    ("GET", SUMMARY, SUMMARY),
+    ("DELETE", "/nb/v1/conversations/42", "/nb/v1/conversations/{conversation_id}"),
+])
+async def test_path_exclusions_disable_both_prefixes(edge, caplog, excluded_prefix, method, path, template):
+    async with edge(excluded=(excluded_prefix + template,)) as (client, lookups, reached):
+        for prefix in ("", "/api"):
+            response = await client.request(method, prefix + path,
+                                            headers={"Authorization": "Bearer fixture-key"})
+            assert response.status_code == 404
+            assert lookups == reached == []
+        assert not any("matched nothing" in record.message for record in caplog.records)
+        response = await client.get("/nb/v1/agents", headers={"Authorization": "Bearer fixture-key"})
+        assert response.status_code == 200
+        assert len(lookups) == len(reached) == 1

@@ -28,6 +28,7 @@ change:
     - Render canonical northbound forwarding and preserve Agent Card marking.
     - Preserve existing Web configuration defaults, timeout and unrelated routes.
     - Both Gateway prefixes share canonical signed requests, API-key validation, capability exclusions and method checks without relaxing raw-path validation.
+    - Raw-path exclusions using either northbound prefix disable both aliases, including canonical-only routes and parameter templates; unrelated operations remain available and valid aliases do not emit unknown-entry warnings.
     - Direct and Web Agent Card public bases remain valid after canonical forwarding.
     reason: Strengthen Web render and Agent Card tests, add focused Gateway UT, and extend the existing actual-network D3 instead of adding a duplicate Case.
     test_selectors:
