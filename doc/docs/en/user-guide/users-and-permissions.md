@@ -1,16 +1,8 @@
 # Users and Permissions
 
-This page covers managing users, user groups, custom roles, and resource grants. All features are entered from the **Resource Management** page. For the basic role system and tab access, see [Resource Management](./resource-management).
+Users, user groups, custom roles, and resource grants are managed from the **Resource Management** page. For the basic role system, see [Resource Management](./resource-management).
 
-## Page Navigation
-
-- [I. User Management](#i-user-management) - Edit, reset password, delete, and bulk import
-- [II. User Group Management](#ii-user-group-management) - Organization tree, members, and grants
-- [III. Custom Roles](#iii-custom-roles) - Multi-role rules, permission configuration, and binding
-- [IV. Permission Catalog](#iv-permission-catalog-and-permission-points) - Actions, resources, and dependencies
-- [V. Resource Grants](#v-resource-grants) - Scopes, resolution, and defaults
-
-## I. User Management
+## User Management
 
 Entry: **Resource Management → Users**. Administrators and the Super Administrator manage tenant members; read-only identities can only view. The list supports search by email/username and filters by role and group; row actions are edit, reset password, and delete, plus Excel bulk import and bulk deletion.
 
@@ -60,13 +52,15 @@ The result shows created and updated counts; initial passwords appear only in th
 | Username | 1 to 100 characters, no `@`, control characters, or special whitespace |
 | Password | At least 8 characters with uppercase, lowercase, and digits; at most 1024 bytes in UTF-8 |
 | Registration | Requires email, username, password, and invitation code |
-## II. User Group Management
+## User Group Management
 
 Entry: **Resource Management → Groups**. Administrators and the Super Administrator maintain tenant user groups; other roles holding `group:view` can view the group tree, members, and resources granted to a group but cannot modify them.
 
 The tab shows the organization tree on the left and details on the right: the tree supports search, create, edit, move, delete, and bulk actions; selecting a group shows member statistics, the **Members** list, and **Resources granted to this group** on the right.
 
 Parent and child groups only express organizational ownership; **their resource grants are independent**. When a user belongs to several groups, the highest grant among them applies. Each tenant has exactly one **default user group** (created with the tenant), used by administrator invitations, invitations without selected groups, and API keys without selected groups.
+
+![Tenant and User Group Relationship](./assets/user-management/tenant-usergroup.png)
 
 ### Group Parameters
 
@@ -91,7 +85,7 @@ Parent and child groups only express organizational ownership; **their resource 
 - Only direct members can be removed here; child-group members are read-only and must be removed in their own group
 - The **Resources granted to this group** tab lists granted resources and actions, searchable by name and filterable by resource type
 - After membership changes, resource access is resolved from the latest membership on the next request
-## III. Custom Roles
+## Custom Roles
 
 ### Multi-role and Special Identities
 
@@ -107,11 +101,11 @@ A user can hold multiple ordinary roles (for example, Administrator + Developer)
 
 ### Creating and Managing Custom Roles
 
-Besides built-in roles, tenant administrators and the Super Administrator can create **custom roles** for a tenant and grant menus and operations granularly. A custom role is valid only in its tenant, and users assigned the role receive the corresponding menus and permission points. For the full list of permission points, see [Permission Catalog and Permission Points](#iv-permission-catalog-and-permission-points).
+Besides built-in roles, tenant administrators and the Super Administrator can create **custom roles** for a tenant and grant menus and operations granularly. A custom role is valid only in its tenant, and users assigned the role receive the corresponding menus and permission points. For the full list of permission points, see [Permission Catalog and Permission Points](#permission-catalog-and-permission-points).
 
 Entry: **Resource Management → Roles** (visible only to tenant administrators and the Super Administrator), where you create, edit, copy, and delete roles and bind users. Each tenant can create at most **50** custom roles; role names are up to 50 characters and unique within the tenant; a role with members must have them unbound before deletion.
 
-#### Permission Rules
+### Permission Rules
 
 | Rule | Description |
 | --- | --- |
@@ -122,11 +116,11 @@ Entry: **Resource Management → Roles** (visible only to tenant administrators 
 | Fixed menus | Workbench, Agent Chat, and Automation Tasks are visible to every role and cannot be hidden |
 | Effect timing | Saving refreshes the permission cache immediately; signed-in users of the role are evaluated with the new permissions on their next request |
 
-#### Binding and Unbinding Users
+### Binding and Unbinding Users
 
 Add users of the tenant to a role via **Bind users** in the role list. Binding is additive and existing roles stay; users who already hold the role are skipped. Click the role name or member count to view members and unbind them (custom roles only). A user must keep at least one role, so unbinding the last role is rejected.
 
-## IV. Permission Catalog and Permission Points
+## Permission Catalog and Permission Points
 
 The permission catalog consists of actions, permission points, and menus:
 
@@ -159,7 +153,7 @@ Dependencies between permission points:
 - **Create** and **edit** of agent, knowledge base, and evaluation depend on **use** of model
 - **Create** and **edit** of agent market, MCP market, and skill market depend on **view** of agent, MCP service, and skill respectively
 
-## V. Resource Grants
+## Resource Grants
 
 Knowledge bases, agents, MCP services, Skills, models, and AIDP knowledge bases record grants in `resource_grant_t`. Each record contains a **grant scope** and an **action**:
 
@@ -263,3 +257,10 @@ Agent and knowledge base access use the unified **Access** component, split into
 - The system records how many users a grant covers
 
 > The legacy **In-group permission** (Private / Read-only / Editable) and **User group** fields have been replaced by the new grant model; existing knowledge base grants were converted during upgrade.
+
+Legacy permission settings (for reference on pre-upgrade versions):
+
+<div style="display: flex; gap: 20px;">
+  <img src="./assets/user-management/agent-permission.png" alt="Legacy agent permission settings" style="width: 45%;">
+  <img src="./assets/user-management/kb-permission-1.png" alt="Legacy knowledge base permission settings" style="width: 45%;">
+</div>
