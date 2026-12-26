@@ -53,6 +53,15 @@ def test_ut_sdk_fps_031_one_complete_code_block_per_step(language):
         assert ("必须相邻" if language == "zh" else "consecutively with whitespace only") not in text
 
 
+@pytest.mark.parametrize("language", ["zh", "en"])
+def test_truncated_print_guidance_reuses_saved_text(language):
+    prompt = _prompt(language, "cores/smolagents/chat.yaml")
+    for role in ("system_sections", "worker_sections"):
+        rules = prompt[role]["code_norms"]
+        assert "len(result)" in rules and "result[start:end]" in rules
+        assert ("不要重复调用" if language == "zh" else "do not repeat the tool call") in rules
+
+
 @pytest.mark.parametrize(("language", "field"), [("en", "description"), ("zh", "description_zh")])
 def test_ut_sdk_fps_032_parallel_example_is_owned_by_the_code_protocol(language, field):
     text = _tool_text("parallel_executor.py", "ParallelExecutorTool", field)
