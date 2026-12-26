@@ -80,6 +80,8 @@ For a fresh online installation, the Bash menu prompts you for deployment option
 | `terminal` | No | Provides OpenSSH for the agent terminal tool. |
 | `monitoring` | No | Sends telemetry to the selected OpenTelemetry backend. |
 
+If the deployment summary lists `data-process`, check your installer version. In v2.9.3, this component is enabled by default to parse files and import them into knowledge bases. On this branch, Management prepares the files and Runtime handles indexing and retrieval. Select `application` and omit `data-process` from `--components`. Before upgrading an older installation, let queued tasks and in-flight imports finish.
+
 **Sandbox mode** defaults to the `lightweight` image. Choose `full` if your Skills require document processing, design, or frontend build tools. Runtime creates and reuses sandbox containers according to the execution policy.
 
 **Port policy** defaults to `development`, which publishes database and internal service ports on the host for debugging. With `production`, these ports stay on the container network. The base application publishes Web, Gateway, and Ops on ports 3000, 5013, and 5016 by default.
