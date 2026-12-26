@@ -3138,6 +3138,39 @@
       ]
     },
     {
+      "method": "GET",
+      "path": "/api/grant/config",
+      "transport": "http",
+      "target": "management",
+      "source": "backend/management/api/permission/grants.py",
+      "route_id": "route-1e45fa23f4bee8fe",
+      "credential_kinds": [
+        "session"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/grant/list",
+      "transport": "http",
+      "target": "management",
+      "source": "backend/management/api/permission/grants.py",
+      "route_id": "route-0bed99d327e20520",
+      "credential_kinds": [
+        "session"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/grant/list_by_group",
+      "transport": "http",
+      "target": "management",
+      "source": "backend/management/api/permission/grants.py",
+      "route_id": "route-7f1f27f2d0def2b9",
+      "credential_kinds": [
+        "session"
+      ]
+    },
+    {
       "method": "POST",
       "path": "/api/groups",
       "transport": "http",
@@ -3848,17 +3881,6 @@
       "target": "management",
       "source": "backend/management/api/mcp/management.py",
       "route_id": "route-f8fad53abae4298e",
-      "credential_kinds": [
-        "session"
-      ]
-    },
-    {
-      "method": "GET",
-      "path": "/api/mcp-tools/community/tags/stats",
-      "transport": "http",
-      "target": "management",
-      "source": "backend/management/api/mcp/management.py",
-      "route_id": "route-fe36d3be129707cc",
       "credential_kinds": [
         "session"
       ]
@@ -5836,17 +5858,6 @@
       ]
     },
     {
-      "method": "GET",
-      "path": "/api/repository/agent/tags",
-      "transport": "http",
-      "target": "management",
-      "source": "backend/management/api/agent/repository.py",
-      "route_id": "route-1e8e1a0358765337",
-      "credential_kinds": [
-        "session"
-      ]
-    },
-    {
       "method": "POST",
       "path": "/api/repository/agent/{agent_id}/versions/{version_no}",
       "transport": "http",
@@ -5952,17 +5963,6 @@
       "target": "management",
       "source": "backend/management/api/skill/repository.py",
       "route_id": "route-5acb7ca014aa404c",
-      "credential_kinds": [
-        "session"
-      ]
-    },
-    {
-      "method": "GET",
-      "path": "/api/repository/skill/tags",
-      "transport": "http",
-      "target": "management",
-      "source": "backend/management/api/skill/repository.py",
-      "route_id": "route-edafbdcd0cd3c78e",
       "credential_kinds": [
         "session"
       ]

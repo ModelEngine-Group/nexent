@@ -43,10 +43,7 @@ export default function ResourceTagChips({
   options,
 }: ResourceTagChipsProps) {
   const [assignments, setAssignments] = useState<TagAssignmentValue[]>([]);
-  // The options object is recreated on every render by callers that omit it;
-  // compare its serialized form so an effect only reruns when its content
-  // actually changes (and the assignment cache dedupes repeated reads).
-  const optionsKey = JSON.stringify(options ?? {});
+  const { provider, knowledgeBaseId } = options ?? {};
 
   useEffect(() => {
     let cancelled = false;
@@ -54,7 +51,7 @@ export default function ResourceTagChips({
     const refresh = () => {
       const currentRequest = ++requestId;
       tagManagementApi
-        .getAssignments(resourceType, resourceId, options ?? {})
+        .getAssignments(resourceType, resourceId, { provider, knowledgeBaseId })
         .then((result) => {
           if (cancelled || currentRequest !== requestId) return;
           setAssignments(result.assignments ?? []);
@@ -74,7 +71,7 @@ export default function ResourceTagChips({
       cancelled = true;
       unsubscribe();
     };
-  }, [resourceType, resourceId, optionsKey, refreshKey]);
+  }, [resourceType, resourceId, provider, knowledgeBaseId, refreshKey]);
 
   if (assignments.length === 0) return emptyText ?? null;
   return (

@@ -39,12 +39,14 @@ mgmt_app.McpNotFoundError = McpNotFoundError
 mgmt_app.McpValidationError = McpValidationError
 mgmt_app.McpNameConflictError = McpNameConflictError
 mgmt_app.UnauthorizedError = UnauthorizedError
+mgmt_app.ForbiddenError = ForbiddenError
 
 app = FastAPI()
 app.include_router(router)
 client = TestClient(app)
 
 AUTH_HEADER = {"Authorization": "Bearer test_token"}
+EDIT_REFUSED = "No permission to edit this MCP service"
 
 
 def test_batch_delete_dispatches_unique_targets_and_keeps_partial_results():
@@ -107,7 +109,7 @@ class TestCommunityList:
         assert resp.status_code == HTTPStatus.OK
         assert resp.json()["status"] == "success"
         mock_list.assert_called_once_with(
-            tenant_id="tid", user_id="uid", search=None, tag=None,
+            tenant_id="tid", user_id="uid", search=None, tag_predicates=[],
             transport_type=None, cursor=None, limit=30,
         )
 
@@ -118,10 +120,17 @@ class TestCommunityList:
         mock_auth.return_value = ("uid", "tid", "en")
         mock_list.return_value = {"count": 0, "nextCursor": None, "items": []}
         resp = client.get(
-            "/mcp-tools/community/list?tag=python&transport_type=url",
+            "/mcp-tools/community/list",
+            params={"tag_predicates": '[{"definition_id":4,"value_ids":[7,8]}]', "transport_type":"url"},
             headers=AUTH_HEADER,
         )
         assert resp.status_code == HTTPStatus.OK
+        assert mock_list.call_args.kwargs["tag_predicates"][0].value_ids == [7, 8]
+        for invalid in ("not-json", "{}", '[{"definition_id":1,"value_ids":[]}]'):
+            response = client.get("/mcp-tools/community/list", params={"tag_predicates": invalid}, headers=AUTH_HEADER)
+            assert response.status_code == 422
+        assert mock_list.call_count == 1
+
 
     @patch('management.api.mcp.management.get_current_user_info')
     @patch('management.api.mcp.management.list_community_mcp_services')
@@ -143,7 +152,7 @@ class TestCommunityList:
         assert resp.status_code == HTTPStatus.OK
         assert resp.json()["data"]["total"] == 7
         mock_list.assert_called_once_with(
-            tenant_id="tid", user_id="uid", search=None, tag=None,
+            tenant_id="tid", user_id="uid", search=None, tag_predicates=[],
             transport_type=None, cursor=None, page=2, limit=6, deployment_type="api",
         )
 
@@ -162,42 +171,6 @@ class TestCommunityList:
         mock_auth.return_value = ("uid", "tid", "en")
         mock_list.side_effect = RuntimeError("unexpected")
         resp = client.get("/mcp-tools/community/list", headers=AUTH_HEADER)
-        assert resp.status_code == HTTPStatus.INTERNAL_SERVER_ERROR
-
-
-# ============================================================================
-# GET /mcp-tools/community/tags/stats
-# ============================================================================
-
-class TestCommunityTagStats:
-    """Test GET /mcp-tools/community/tags/stats"""
-
-    @patch('management.api.mcp.management.get_current_user_info')
-    @patch('management.api.mcp.management.list_community_mcp_tag_stats')
-    def test_tag_stats(self, mock_stats, mock_auth):
-        """Test community tag statistics retrieval (tenant-scoped)."""
-        mock_auth.return_value = ("uid", "tid", "en")
-        mock_stats.return_value = [{"tag": "python", "count": 10}]
-        resp = client.get("/mcp-tools/community/tags/stats", headers=AUTH_HEADER)
-        assert resp.status_code == HTTPStatus.OK
-        assert resp.json()["data"][0]["tag"] == "python"
-        mock_stats.assert_called_once_with(tenant_id="tid")
-
-    @patch('management.api.mcp.management.get_current_user_info')
-    @patch('management.api.mcp.management.list_community_mcp_tag_stats')
-    def test_tag_stats_unauthorized(self, mock_stats, mock_auth):
-        """Test tag stats returns 401 on UnauthorizedError."""
-        mock_auth.side_effect = UnauthorizedError("unauthorized")
-        resp = client.get("/mcp-tools/community/tags/stats", headers=AUTH_HEADER)
-        assert resp.status_code == HTTPStatus.UNAUTHORIZED
-
-    @patch('management.api.mcp.management.get_current_user_info')
-    @patch('management.api.mcp.management.list_community_mcp_tag_stats')
-    def test_tag_stats_server_error(self, mock_stats, mock_auth):
-        """Test tag stats returns 500 on unexpected error."""
-        mock_auth.return_value = ("uid", "tid", "en")
-        mock_stats.side_effect = RuntimeError("unexpected")
-        resp = client.get("/mcp-tools/community/tags/stats", headers=AUTH_HEADER)
         assert resp.status_code == HTTPStatus.INTERNAL_SERVER_ERROR
 
 
@@ -408,6 +381,22 @@ class TestCommunityPublish:
 
     @patch('management.api.mcp.management.get_current_user_info')
     @patch('management.api.mcp.management.publish_community_mcp_service')
+    def test_publish_refuses_a_viewer_of_the_source_service(self, mock_publish, mock_auth):
+        """Publishing copies the service content, so a caller who may only view it is refused."""
+        mock_auth.return_value = ("uid", "tid", "en")
+        mock_publish.side_effect = ForbiddenError(EDIT_REFUSED)
+        resp = client.post("/mcp-tools/community/publish", json={
+            "mcp_id": 1, "name": "svc", "description": "d",
+            "tags": [], "mcp_server": "http://srv", "config_json": None,
+        }, headers=AUTH_HEADER)
+        assert resp.status_code == HTTPStatus.FORBIDDEN
+        assert resp.json()["detail"] == EDIT_REFUSED
+        # The edit right is decided for the caller, the tenant and the service of this request.
+        arguments = mock_publish.call_args.kwargs
+        assert (arguments["user_id"], arguments["tenant_id"], arguments["mcp_id"]) == ("uid", "tid", 1)
+
+    @patch('management.api.mcp.management.get_current_user_info')
+    @patch('management.api.mcp.management.publish_community_mcp_service')
     def test_publish_name_conflict(self, mock_publish, mock_auth):
         """Test publishing fails on name conflict."""
         mock_auth.return_value = ("uid", "tid", "en")
@@ -490,6 +479,22 @@ class TestCommunityUpdate:
             "registry_json": None,
         }, headers=AUTH_HEADER)
         assert resp.status_code == HTTPStatus.NOT_FOUND
+
+    @patch('management.api.mcp.management.get_current_user_info')
+    @patch('management.api.mcp.management.update_community_mcp_service')
+    def test_update_of_the_sharing_flags_refuses_a_viewer_of_the_source_service(self, mock_update, mock_auth):
+        """The sharing flags are written onto the source service, which needs the edit right."""
+        mock_auth.return_value = ("uid", "tid", "en")
+        mock_update.side_effect = ForbiddenError(EDIT_REFUSED)
+        resp = client.put("/mcp-tools/community/update", json={
+            "market_id": 5, "name": "x",
+            "description": "d", "tags": [],
+            "registry_json": None, "shared_fields": {"serverUrl": True},
+        }, headers=AUTH_HEADER)
+        assert resp.status_code == HTTPStatus.FORBIDDEN
+        assert resp.json()["detail"] == EDIT_REFUSED
+        arguments = mock_update.call_args.kwargs
+        assert (arguments["user_id"], arguments["tenant_id"], arguments["market_id"]) == ("uid", "tid", 5)
 
     @patch('management.api.mcp.management.get_current_user_info')
     @patch('management.api.mcp.management.update_community_mcp_service')
@@ -693,6 +698,21 @@ class TestCreateCommunity:
 
     @patch('management.api.mcp.management.get_current_user_info')
     @patch('management.api.mcp.management.publish_community_mcp_service')
+    def test_create_refuses_a_viewer_of_the_source_service(self, mock_publish, mock_auth):
+        """A listing is a copy of the service content, so its creation needs the edit right."""
+        mock_auth.return_value = ("uid", "tid", "en")
+        mock_publish.side_effect = ForbiddenError(EDIT_REFUSED)
+        resp = client.post("/mcp-tools/community", json={
+            "mcp_id": 1, "name": "svc", "description": "d",
+            "tags": [], "mcp_server": "http://srv", "config_json": None,
+        }, headers=AUTH_HEADER)
+        assert resp.status_code == HTTPStatus.FORBIDDEN
+        assert resp.json()["detail"] == EDIT_REFUSED
+        arguments = mock_publish.call_args.kwargs
+        assert (arguments["user_id"], arguments["tenant_id"], arguments["mcp_id"]) == ("uid", "tid", 1)
+
+    @patch('management.api.mcp.management.get_current_user_info')
+    @patch('management.api.mcp.management.publish_community_mcp_service')
     def test_create_validation_error(self, mock_publish, mock_auth):
         """Test create fails with validation error."""
         mock_auth.return_value = ("uid", "tid", "en")
@@ -772,6 +792,21 @@ class TestUpdateCommunityByMarketId:
             "registry_json": None,
         }, headers=AUTH_HEADER)
         assert resp.status_code == HTTPStatus.NOT_FOUND
+
+    @patch('management.api.mcp.management.get_current_user_info')
+    @patch('management.api.mcp.management.update_community_mcp_service')
+    def test_update_by_market_id_refuses_a_viewer_of_the_source_service(self, mock_update, mock_auth):
+        """The sharing flags are written onto the source service, which needs the edit right."""
+        mock_auth.return_value = ("uid", "tid", "en")
+        mock_update.side_effect = ForbiddenError(EDIT_REFUSED)
+        resp = client.put("/mcp-tools/community/5", json={
+            "market_id": 5, "name": "x", "description": "d", "tags": [],
+            "registry_json": None, "shared_fields": {"serverUrl": True},
+        }, headers=AUTH_HEADER)
+        assert resp.status_code == HTTPStatus.FORBIDDEN
+        assert resp.json()["detail"] == EDIT_REFUSED
+        arguments = mock_update.call_args.kwargs
+        assert (arguments["user_id"], arguments["tenant_id"], arguments["market_id"]) == ("uid", "tid", 5)
 
     @patch('management.api.mcp.management.get_current_user_info')
     @patch('management.api.mcp.management.update_community_mcp_service')

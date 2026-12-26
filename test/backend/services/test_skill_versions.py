@@ -11,6 +11,7 @@ import pytest
 
 from contracts.errors.exceptions import ForbiddenError, SkillException
 from management.services.skill import versions as sv
+from test.common.skill_grants import SkillGrants
 
 
 def test_catalog_excludes_credentials_and_retains_attachments(mocker):
@@ -93,8 +94,8 @@ def test_history_marks_database_time_as_utc(mocker):
 
 def test_latest_snapshot_requires_skill_visibility(mocker):
     skill = dict(tenant_id="t", skill_id=17, created_by="owner", content="old")
-    mocker.patch.object(sv, "_get_user_role", return_value="user")
-    mocker.patch.object(sv, "query_group_ids_by_user", return_value=[])
+    SkillGrants(mocker)
+    mocker.patch("management.services.skill.permission.get_user_role_by_tenant", return_value="USER")
     mocker.patch.object(sv, "get_db_session", return_value=nullcontext(mocker.Mock()))
     package = mocker.patch.object(sv, "latest_package", return_value=dict(
         number=6, description="current", content="new", files=[]))

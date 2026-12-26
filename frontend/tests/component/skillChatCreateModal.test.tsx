@@ -1,6 +1,12 @@
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import { App } from "antd";
 import { beforeEach, expect, test, vi } from "vitest";
 import SkillChatCreateModal from "@/components/skill/SkillChatCreateModal";
@@ -21,13 +27,16 @@ vi.mock("@/app/newchat/assistant-ui/nl2skill-chat-panel", () => ({
   Nl2SkillChatPanel: ({
     onStreamEvent,
     getDraftSnapshot,
+    onNewSession,
     onSkillFileSelect,
   }: {
     onStreamEvent: (event: SkillCreationEvent) => void;
     getDraftSnapshot: () => Record<string, unknown>;
+    onNewSession: () => void;
     onSkillFileSelect: (path: string) => void;
   }) => (
     <div>
+      <button onClick={onNewSession}>New conversation</button>
       <button
         onClick={() => {
           onStreamEvent({ type: "agent_new_run" });
@@ -68,20 +77,16 @@ vi.mock("@/app/newchat/assistant-ui/nl2skill-chat-panel", () => ({
 vi.mock("@/components/skill/SkillChatEditor", () => ({
   default: ({
     payload,
-    open,
     running,
     selectedPath,
-    onNew,
     onDraftChange,
     onSaved,
     onBusyChange,
     onDraftHeaderChange,
   }: {
     payload: SkillChatPayload | null;
-    open: boolean;
     running: boolean;
     selectedPath: string;
-    onNew: () => void;
     onDraftChange: (payload: SkillChatPayload) => void;
     onSaved: (payload: SkillChatPayload) => void;
     onBusyChange: (value: boolean) => void;
@@ -95,7 +100,6 @@ vi.mock("@/components/skill/SkillChatEditor", () => ({
       <output aria-label="Generated name">{payload?.name ?? "empty"}</output>
       <output aria-label="Selected file">{selectedPath}</output>
       <output aria-label="Run status">{String(running)}</output>
-      <output aria-label="Editor open">{String(open)}</output>
       <button
         disabled={!payload}
         onClick={() =>
@@ -112,7 +116,6 @@ vi.mock("@/components/skill/SkillChatEditor", () => ({
       <button disabled={!payload} onClick={() => onSaved(payload!)}>
         Save skill
       </button>
-      <button onClick={onNew}>New skill</button>
       <button onClick={() => onBusyChange(true)}>Start saving</button>
       <button
         onClick={() =>
@@ -137,7 +140,6 @@ function show() {
     open: true,
     onClose: vi.fn(),
     onSuccess: vi.fn(),
-    onOpenSkill: vi.fn(),
   };
   const result = render(
     <App>
@@ -173,7 +175,7 @@ test("opens an independent dialog and feeds generated content to its editor", as
   expect(screen.getByLabelText("Generated name")).toHaveTextContent(
     "generated-skill"
   );
-  expect(screen.getByText("skillChat.summary")).toBeVisible();
+  expect(screen.queryByText("skillChat.summary")).not.toBeInTheDocument();
   fireEvent.click(screen.getByText("Open reference"));
   expect(screen.getByLabelText("Selected file")).toHaveTextContent(
     "references/guide.txt"
@@ -197,17 +199,14 @@ test("passes manual edits back to the next conversation draft snapshot", () => {
     },
   ]);
 });
-test("refreshes Mine after saving and opens the result without leaving for the workbench", async () => {
+test("closes and refreshes Mine after saving without rendering a summary", async () => {
   const { props } = show();
   fireEvent.click(screen.getByText("Generate skill"));
   fireEvent.click(screen.getByText("Save skill"));
   expect(props.onClose).toHaveBeenCalledTimes(1);
   expect(screen.queryByText("skillChat.discardTitle")).not.toBeInTheDocument();
   await waitFor(() => expect(props.onSuccess).toHaveBeenCalledTimes(1));
-  fireEvent.click(
-    screen.getByRole("button", { name: "skillChat.openRepository" })
-  );
-  expect(props.onOpenSkill).toHaveBeenCalledWith("generated-skill");
+  expect(screen.queryByText("skillChat.summary")).not.toBeInTheDocument();
 });
 
 test("closes after saving even when refreshing the repository fails", async () => {
@@ -219,18 +218,63 @@ test("closes after saving even when refreshing the repository fails", async () =
   await waitFor(() => expect(props.onSuccess).toHaveBeenCalledTimes(1));
   expect(screen.queryByText("skillChat.discardTitle")).not.toBeInTheDocument();
 });
-test("closing an empty dialog returns directly to the repository", () => {
+test("closing an empty dialog returns directly to the repository", async () => {
   const { props } = show();
   fireEvent.click(screen.getByRole("button", { name: "common.close" }));
-  expect(props.onClose).toHaveBeenCalledTimes(1);
+  await waitFor(() => expect(props.onClose).toHaveBeenCalledTimes(1));
 });
+test("starts a fresh chat and draft only after confirming discard", async () => {
+  const { props } = show();
+  const chat = screen.getByText("Generate skill");
+  const editor = screen.getByLabelText("Generated name");
+  fireEvent.click(chat);
+  fireEvent.click(screen.getByText("New conversation"));
+  fireEvent.click(await screen.findByRole("button", { name: "common.cancel" }));
+  expect(screen.getByText("Generate skill")).toBe(chat);
+  expect(screen.getByLabelText("Generated name")).toBe(editor);
+  expect(editor).toHaveTextContent("generated-skill");
+  await waitFor(() =>
+    expect(screen.queryByText("skillChat.discardTitle")).toBeNull()
+  );
+  fireEvent.click(screen.getByText("New conversation"));
+  fireEvent.click(
+    await screen.findByRole("button", { name: "common.confirm" })
+  );
+  await waitFor(() =>
+    expect(screen.getByLabelText("Generated name")).toBeEmptyDOMElement()
+  );
+  expect(screen.getByText("Generate skill")).not.toBe(chat);
+  expect(screen.getByLabelText("Generated name")).not.toBe(editor);
+  expect(props.onClose).not.toHaveBeenCalled();
+});
+
+test("the top-right close button cancels only the draft prompt", async () => {
+  const { props } = show();
+  fireEvent.click(screen.getByText("Generate skill"));
+  fireEvent.click(screen.getByRole("button", { name: "common.close" }));
+  const keep = await screen.findByRole("button", { name: "skillDraft.keep" });
+  const dialog = keep.closest<HTMLElement>('[role="dialog"]')!;
+  const prompt = within(dialog);
+  expect(prompt.queryByRole("button", { name: "common.cancel" })).toBeNull();
+  await waitFor(() => expect(keep).toBeVisible());
+  expect(
+    prompt.getByRole("button", { name: "skillDraft.discard" })
+  ).toBeVisible();
+  fireEvent.click(prompt.getByRole("button", { name: "common.close" }));
+  await waitFor(() => expect(dialog).not.toBeInTheDocument());
+  expect(props.onClose).not.toHaveBeenCalled();
+  expect(screen.getByLabelText("Generated name")).toHaveTextContent(
+    "generated-skill"
+  );
+});
+
 test("requires explicit confirmation before discarding generated edits", async () => {
   const { props } = show();
   fireEvent.click(screen.getByText("Generate skill"));
   fireEvent.click(screen.getByRole("button", { name: "common.close" }));
   expect(props.onClose).not.toHaveBeenCalled();
   fireEvent.click(
-    await screen.findByRole("button", { name: "common.confirm" })
+    await screen.findByRole("button", { name: "skillDraft.discard" })
   );
   await waitFor(() => expect(props.onClose).toHaveBeenCalledTimes(1));
 });

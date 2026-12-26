@@ -3,13 +3,14 @@
 
 from datetime import UTC
 
-from sqlalchemy import bindparam, text
+from sqlalchemy import String, bindparam, text
 
 # isort: split
 from contracts.errors.trajectory import QueryError
-from infrastructure.rdb.agent_record import AgentInfo
 from contracts.system.trajectory import filter_values
 from ops.db.trajectory.catalog import _session
+
+from infrastructure.rdb.agent_record import AgentInfo
 from infrastructure.rdb.trajectory.models import TrajectoryStatistics
 from infrastructure.rdb.trajectory.repository import scope_uuid
 
@@ -40,7 +41,8 @@ def _contains_pattern(value):
 
 
 def _statement(sql):
-    return text(sql).bindparams(bindparam("tenants", expanding=True))
+    # An empty global scope must expand to a varchar subquery on PostgreSQL.
+    return text(sql).bindparams(bindparam("tenants", expanding=True, type_=String(100)))
 
 
 def _iso(value):
@@ -63,8 +65,10 @@ def _conversation_page(match, status, sort_by):
         AND EXISTS (SELECT 1 FROM {EXECUTIONS} b
                     WHERE b.conversation_id=s.conversation_id AND b.delete_flag='N' AND ({match}))
     """
+    # Carry only the selected sort key through the materialized candidate set.
+    started = ", l.started_at AS sort_value" if sort_by == "started_at" else ""
     eligible = f"""
-        SELECT s.*, l.trajectory_id, l.started_at
+        SELECT s.*, l.trajectory_id{started}
         FROM scope s
         CROSS JOIN LATERAL (
             SELECT b.trajectory_id, b.started_at, b.status
@@ -75,7 +79,7 @@ def _conversation_page(match, status, sort_by):
         WHERE TRUE {status} {matches}
     """
     if sort_by == "started_at":
-        candidates = f"SELECT eligible.*, started_at AS sort_value FROM ({eligible}) eligible"
+        candidates = eligible
     else:
         metric = {"duration_ms": "duration_ms", "total_tokens": "total_tokens"}[sort_by]
         candidates = f"""
@@ -164,6 +168,9 @@ class ExecutionCatalog:
                     SELECT DISTINCT ON (s.conversation_id) s.* FROM ({scope}) s
                     ORDER BY s.conversation_id, s.tenant_id COLLATE "C"
                 """
+            else:
+                # Probe the conversation/turn index in key order before sorting the final page.
+                scope += " ORDER BY b.conversation_id"
         else:
             sort_column = {
                 "started_at": "started_at", "duration_ms": "duration_ms", "total_tokens": "total_tokens",
@@ -193,7 +200,9 @@ class ExecutionCatalog:
             ),
             totals AS (SELECT count(*) AS total FROM candidates)
             SELECT totals.total, p.user_id, p.tenant_id, u.user_email AS user_name, c.conversation_title,
-                   e.*, {fields}
+                   e.trajectory_id, e.conversation_id, e.agent_id, e.agent_version_no, e.models, e.status,
+                   e.started_at, e.finished_at, e.duration_ms, e.input_tokens, e.output_tokens, e.total_tokens,
+                   {fields}
             FROM totals LEFT JOIN page p ON TRUE
             LEFT JOIN {EXECUTIONS} e ON e.trajectory_id=p.trajectory_id
             LEFT JOIN nexent.conversation_record_t c ON c.conversation_id=p.conversation_id
@@ -202,6 +211,8 @@ class ExecutionCatalog:
             ORDER BY {_page_order('p', sort_order, view)}
         """
         with _session() as session:
+            # Compiling this one-off paged query can consume most of its two-second budget.
+            session.execute(text("SET LOCAL jit = off"))
             rows = session.execute(_statement(sql), params).mappings().all()
         total = rows[0]["total"]
         items = [self._dto(dict(row), view) for row in rows if row["trajectory_id"] is not None]

@@ -86,7 +86,7 @@ class TestFileSummaryEndpoints:
                           return_value={"kds_id": "kb-summary"}) as create_kb, \
              patch.object(aidp_permission_service.aidp_permission_db,
                           "get_permission_by_kb_id", return_value=None), \
-             patch.object(aidp_permission_service, "create_permission", return_value=1), \
+             patch.object(aidp_permission_service, "create_permission_with_grants", return_value=1), \
              patch.object(aidp_permission_service, "update_resource_status", return_value=True):
             response = _client().post(
                 "/aidp-mgmt/knowledge-bases", headers=_bearer(), json=body

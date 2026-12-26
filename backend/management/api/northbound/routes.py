@@ -58,7 +58,7 @@ from nexent.storage.errors import Conflict, DeadlineExceeded, ScopeDenied
 from contracts.errors.exceptions import ManagementReadBusyError
 from pydantic import ValidationError as PydanticValidationError
 from contracts.constants.constants import NORTHBOUND_SERVICE_NAME
-from contracts.knowledge.scope import HybridSearchRequest
+from contracts.knowledge.scope import HybridSearchRequest, KnowledgeBaseGrantRequest
 from management.services.permission.api_keys import api_key_actor
 from management.services.a2a.service import (
     A2AServerServiceError,
@@ -874,11 +874,14 @@ async def create_new_index(
         group_ids = None
         embedding_model_id = None
         preserve_source_file = None
+        grant = None
         if body:
             ingroup_permission = body.get("ingroup_permission")
             group_ids = body.get("group_ids")
             embedding_model_id = body.get("embedding_model_id")
             preserve_source_file = body.get("preserve_source_file")
+            if body.get("grant") is not None:
+                grant = KnowledgeBaseGrantRequest.model_validate(body["grant"])
 
         if isinstance(embedding_model_id, bool) or not isinstance(embedding_model_id, int):
             raise ValueError("embedding_model_id must be an integer")
@@ -891,6 +894,7 @@ async def create_new_index(
             group_ids=group_ids,
             embedding_model_id=embedding_model_id,
             preserve_source_file=preserve_source_file,
+            grant=grant,
         )
     except AppException:
         # Preserve the standard error code/details for knowledge resource limits.

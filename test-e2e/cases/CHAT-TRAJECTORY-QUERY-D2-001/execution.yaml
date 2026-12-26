@@ -30,6 +30,14 @@ notes: Self-contained HTTP contract with actual FastAPI routing, ThreadManager a
   multi-batch archive with the production writer and reads a cold snapshot with default budgets.
   The pagination regression controls the SQL page and total while checking only page tenants and Agents
   are enriched, skipped past-end pages retain the exact total, and an unauthorized query never reaches SQL.
+  The progressive snapshot uses the same private writer with a smaller byte step. Both the default and
+  lowered in-memory span thresholds exercise HTTP continuation, sequential pagination, direct lookup of
+  the last node, authorization, ancestor metrics and repeated Unicode content ranges. The fixture owns
+  its snapshot cache and temporary storage. A second isolated service shares only the fixture store, catalog and references.
+  Replacing an owned temporary OTLP file with identical bytes on a new inode forces a cold checksum read.
+  The test verifies the range and cursor binding before any content is returned.
+  The message fixture exceeds the response budget with synthetic UTF-8 previews
+  and checks that later messages and executions remain outside the original detail snapshot.
 acceptance_bindings:
   AC-REG-STEP: [test_trj_query_facets_and_only_declared_trajectory_routes]
   AC-08:
@@ -96,3 +104,8 @@ acceptance_bindings:
   - test_trj_query_many_large_bodies_use_bounded_pages
   AC-15:
   - test_trj_query_pg_paginates_before_enriching_matches
+  AC-16:
+  - test_trj_query_progressive_snapshot_resumes_authorized_batches
+  - test_trj_query_cold_content_verification_pins_original_range
+  AC-17:
+  - test_trj_query_message_byte_pages_keep_original_bounds

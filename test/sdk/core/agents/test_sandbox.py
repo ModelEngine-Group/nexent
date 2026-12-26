@@ -60,7 +60,6 @@ build_python_executor = sandbox_module.build_python_executor
 release_python_executor = sandbox_module.release_python_executor
 ShellPolicy = sandbox_module.ShellPolicy
 SandboxSkillScriptRunner = sandbox_module.SandboxSkillScriptRunner
-seed_pnpm_offline_store = sandbox_module._seed_pnpm_offline_store
 
 
 @pytest.fixture(autouse=True)
@@ -76,61 +75,6 @@ def mock_container_tls_transport(monkeypatch, request):
         import requests
         return SimpleNamespace(http=requests, ssl_context=object(), close=MagicMock())
     monkeypatch.setattr(sandbox_module, 'load_container_tls', transport)
-
-
-def test_seed_pnpm_offline_store_creates_read_only_workspace_store():
-    container = MagicMock()
-    container.exec_run.side_effect = [
-        SimpleNamespace(exit_code=0),
-        SimpleNamespace(exit_code=1),
-        SimpleNamespace(exit_code=0),
-        SimpleNamespace(exit_code=0),
-        SimpleNamespace(exit_code=0),
-    ]
-
-    seed_pnpm_offline_store(container)
-
-    assert container.exec_run.call_args_list[-3:] == [
-        call(["mkdir", "-p", sandbox_module.SANDBOX_PNPM_STORE_PATH], user="root"),
-        call(
-            [
-                "cp",
-                "-a",
-                f"{sandbox_module.SANDBOX_PNPM_STORE_SOURCE}/.",
-                sandbox_module.SANDBOX_PNPM_STORE_PATH,
-            ],
-            user="root",
-        ),
-        call(
-            ["chmod", "-R", "a-w", sandbox_module.SANDBOX_PNPM_STORE_PATH],
-            user="root",
-        ),
-    ]
-
-
-def test_seed_pnpm_offline_store_reuses_existing_store():
-    container = MagicMock()
-    container.exec_run.side_effect = [
-        SimpleNamespace(exit_code=0),
-        SimpleNamespace(exit_code=0),
-    ]
-
-    seed_pnpm_offline_store(container)
-
-    assert container.exec_run.call_count == 2
-
-
-def test_seed_pnpm_offline_store_reports_preparation_failure():
-    container = MagicMock()
-    container.exec_run.side_effect = [
-        SimpleNamespace(exit_code=0),
-        SimpleNamespace(exit_code=1),
-        SimpleNamespace(exit_code=0),
-        SimpleNamespace(exit_code=9),
-    ]
-
-    with pytest.raises(RuntimeError, match="Failed to prepare pnpm offline store with cp"):
-        seed_pnpm_offline_store(container)
 
 
 def test_docker_bridge_gateway_returns_concrete_ipv4_address():
@@ -559,8 +503,8 @@ class TestSandboxSkillScriptRunner:
                 "PNPM_CONFIG_OFFLINE": "true",
                 "npm_config_offline": "true",
                 "COREPACK_ENABLE_NETWORK": "0",
-                "PNPM_CONFIG_STORE_DIR": sandbox_module.SANDBOX_PNPM_STORE_PATH,
-                "npm_config_store_dir": sandbox_module.SANDBOX_PNPM_STORE_PATH,
+                "PNPM_CONFIG_STORE_DIR": sandbox_module.SANDBOX_PNPM_STORE_SOURCE,
+                "npm_config_store_dir": sandbox_module.SANDBOX_PNPM_STORE_SOURCE,
                 "PIP_USER": "1",
                 "PYTHONPATH": (
                     f"{workspace}/skills/report-"
@@ -1133,7 +1077,8 @@ class _FakeExecutor:
 class TestHostToolBridge:
     """Remote code gets a proxy while the live tool remains in the host."""
 
-    def test_host_tool_is_not_serialized_and_proxy_calls_live_instance(self):
+    @pytest.mark.parametrize("docker_callback_host", [None, "127.0.0.1"])
+    def test_host_tool_is_not_serialized_and_proxy_calls_live_instance(self, docker_callback_host):
         class FakeRemoteExecutor:
             def __init__(self):
                 self.sent_tools = None
@@ -1161,9 +1106,12 @@ class TestHostToolBridge:
                 raise AssertionError("Host tools must not be serialized")
 
         executor = FakeRemoteExecutor()
+        if docker_callback_host:
+            executor.container = object()
         sandbox_module._install_host_tool_bridge(
             executor,
             sandbox_module.logging.getLogger("test_sandbox"),
+            docker_callback_host=docker_callback_host,
         )
         remote_tool = object()
         executor.send_tools({"host_add": HostTool(), "remote_tool": remote_tool})
@@ -1654,7 +1602,17 @@ class TestPoolManagerLogic:
             }
         }
 
-    def test_system_docker_uses_one_container_and_distinct_kernel_leases(self, monkeypatch):
+    @pytest.mark.parametrize(
+        "offline, containerized, expected_host",
+        [
+            pytest.param(True, True, "172.20.0.5", id="offline-container-runtime"),
+            pytest.param(True, False, None, id="offline-host-runtime"),
+            pytest.param(False, True, None, id="online-container-runtime"),
+        ],
+    )
+    def test_system_docker_uses_one_container_and_distinct_kernel_leases(
+        self, monkeypatch, offline, containerized, expected_host,
+    ):
         """SYSTEM Docker shares one container while isolating each run by kernel."""
         pm = self._build_pool()
         logger = sandbox_module.logging.getLogger("test_sandbox")
@@ -1679,13 +1637,27 @@ class TestPoolManagerLogic:
         leases = iter([MagicMock(kernel_id="kernel-1"), MagicMock(kernel_id="kernel-2")])
         leased_executors = []
         bridge_timeouts = []
+        callback_hosts = []
+        cfg.network_disabled = offline
+        members = {"sandbox": {"IPv4Address": "172.20.0.6/16"}}
+        runtime = SimpleNamespace(id="runtime") if containerized else None
+        if runtime:
+            members[runtime.id] = {"IPv4Address": "172.20.0.5/16"}
+        network = SimpleNamespace(attrs={"Containers": members})
+        monkeypatch.setattr(
+            sandbox_module, "_check_managed_docker_network",
+            lambda config, container: (network, runtime),
+        )
 
         def install_bridge(
             executor,
             logger_,
             request_timeout_seconds=None,
             cancellation_scope=None,
+            *,
+            docker_callback_host=None,
         ):
+            callback_hosts.append(docker_callback_host)
             leased_executors.append(executor)
             bridge_timeouts.append(request_timeout_seconds)
             return executor
@@ -1708,6 +1680,11 @@ class TestPoolManagerLogic:
         assert ex1 is not ex2
         assert leased_executors == [ex1, ex2]
         assert bridge_timeouts == [600, 600]
+        assert callback_hosts == [expected_host] * 2
+        if offline and containerized:
+            members["runtime"].clear()
+            with pytest.raises(sandbox_module.SandboxBackendUnavailableError, match="no verified IPv4"):
+                pm.acquire(cfg, logger, host_tools_exist=True)
         assert lease_timeouts == [120, 120]
         assert pm._system_containers["img:latest"] is owner
         pm.release(ex1, logger)
@@ -4418,7 +4395,7 @@ class TestPoolManagerMultipleSystemContainers:
         monkeypatch.setattr(
             sandbox_module,
             "_install_host_tool_bridge",
-            lambda ex, _logger, request_timeout_seconds=None, cancellation_scope=None: ex,
+            lambda ex, _logger, request_timeout_seconds=None, cancellation_scope=None, *, docker_callback_host=None: ex,
         )
         monkeypatch.setattr(sandbox_module, "_wrap_executor", lambda ex, c, l: ex)
 
@@ -4613,8 +4590,9 @@ class TestAcquireSharedDockerKernelHostTools:
         bridge_installed = [False]
 
         def mock_install_bridge(
-            ex, l, request_timeout_seconds=None, cancellation_scope=None
+            ex, l, request_timeout_seconds=None, cancellation_scope=None, *, docker_callback_host=None
         ):
+            assert docker_callback_host is None
             bridge_installed[0] = True
             return ex
 
@@ -4660,7 +4638,9 @@ class TestBuildDockerExecutorNetworkModes:
 
     @pytest.mark.parametrize("host_tools_exist", [True, False])
     @pytest.mark.parametrize("drive", ["", "C:"])
-    def test_session_callback_mapping_for_current_or_later_workers(self, monkeypatch, host_tools_exist, drive):
+    @pytest.mark.parametrize("scope", [SandboxScope.SESSION, SandboxScope.SYSTEM])
+    @pytest.mark.parametrize("offline", [False, True])
+    def test_callback_mapping_for_current_or_later_workers(self, monkeypatch, host_tools_exist, drive, scope, offline):
         monkeypatch.setattr(sandbox_module, "Path", MagicMock())
         sandbox_module.Path.return_value.resolve.return_value.drive = drive
         pool = SandboxPoolManager.get_instance()
@@ -4685,20 +4665,23 @@ class TestBuildDockerExecutorNetworkModes:
         monkeypatch.setattr(sandbox_module, "_is_containerized_runtime", lambda: False)
         monkeypatch.setattr(
             pool,
-            "_build_session_docker_executor",
-            lambda config, logger_, kwargs: captured.update(kwargs) or executor,
+            "_build_system_docker_executor" if scope == SandboxScope.SYSTEM else "_build_session_docker_executor",
+            lambda config, logger_, kwargs, **options: captured.update(kwargs) or executor,
         )
         monkeypatch.setattr(sandbox_module, "_install_host_tool_bridge", lambda item, *args, **kwargs: item)
         monkeypatch.setattr(sandbox_module, "_wrap_executor", lambda item, config, logger_: item)
 
         result = pool._build_docker_executor(
-            SandboxConfig(level=SandboxLevel.DOCKER, scope=SandboxScope.SESSION),
+            SandboxConfig(level=SandboxLevel.DOCKER, scope=scope, network_disabled=offline),
             MagicMock(),
             host_tools_exist=host_tools_exist,
         )
 
         assert result is executor
-        if drive:
+        if offline:
+            assert captured["environment"]["PNPM_CONFIG_STORE_DIR"] == "/opt/nexent/pnpm-store"
+            assert captured["environment"]["npm_config_store_dir"] == "/opt/nexent/pnpm-store"
+        if drive or (scope == SandboxScope.SYSTEM and offline and not host_tools_exist):
             assert "extra_hosts" not in captured
             bridge_network.reload.assert_not_called()
         else:
@@ -5530,31 +5513,45 @@ class TestTargetedSandboxCoverage:
         assert result is executor
         lease.assert_called_once_with(ANY, ANY, group)
 
-    def test_system_docker_creates_missing_network(self, monkeypatch):
-        pool = SandboxPoolManager.get_instance()
-        monkeypatch.setattr(sandbox_module, "_is_containerized_runtime", lambda: True)
-        executor = SimpleNamespace(__call__=MagicMock(return_value="ok"))
-        networks = SimpleNamespace(
-            get=MagicMock(side_effect=KeyError("missing")),
-            create=MagicMock(),
-        )
-
+    @pytest.mark.parametrize(
+        ("network_disabled", "expected_network"),
+        [(True, sandbox_module.SANDBOX_NETWORK_NAME), (False, None)],
+        ids=["offline", "online"],
+    )
+    def test_system_docker_creates_missing_network(self, monkeypatch, network_disabled, expected_network):
         class NotFound(KeyError):
             pass
 
-        networks.get.side_effect = NotFound("missing")
+        pool = SandboxPoolManager.get_instance()
+        monkeypatch.setattr(sandbox_module, "_is_containerized_runtime", lambda: True)
+        executor = SimpleNamespace(__call__=MagicMock(return_value="ok"))
+        network = MagicMock(attrs={"Internal": True, "Containers": {}})
+        networks = SimpleNamespace(
+            get=MagicMock(side_effect=NotFound("missing")),
+            create=MagicMock(return_value=network),
+        )
+        runtime = SimpleNamespace(id="runtime-id")
+        client = SimpleNamespace(
+            networks=networks,
+            containers=SimpleNamespace(get=MagicMock(return_value=runtime)),
+        )
         docker_module = SimpleNamespace(
-            from_env=lambda: SimpleNamespace(networks=networks),
+            from_env=lambda: client,
             errors=SimpleNamespace(NotFound=NotFound),
         )
         remote_module = SimpleNamespace(DockerExecutor=MagicMock())
         monkeypatch.setitem(sys.modules, "docker", docker_module)
         monkeypatch.setitem(sys.modules, "smolagents.remote_executors", remote_module)
-        monkeypatch.setattr(pool, "_build_system_docker_executor", MagicMock(return_value=executor))
+        builder = MagicMock(return_value=executor)
+        monkeypatch.setattr(pool, "_build_system_docker_executor", builder)
 
-        result = pool._build_docker_executor(
-            SandboxConfig(level=SandboxLevel.DOCKER, scope=SandboxScope.SYSTEM), MagicMock()
+        config = SandboxConfig(
+            level=SandboxLevel.DOCKER,
+            scope=SandboxScope.SYSTEM,
+            network_disabled=network_disabled,
+            failure_policy="error",
         )
+        result = pool._build_docker_executor(config, MagicMock())
 
         assert result is executor
         networks.create.assert_called_once_with(
@@ -5562,11 +5559,13 @@ class TestTargetedSandboxCoverage:
             driver="bridge",
             internal=True,
         )
+        network.connect.assert_called_once_with(runtime, aliases=["nexent-runtime"])
+        assert builder.call_args.args[2].get("network") == expected_network
 
     def test_online_system_sandbox_uses_bridge_and_package_install_environment(self, monkeypatch):
         pool = SandboxPoolManager.get_instance()
         executor = SimpleNamespace(__call__=MagicMock(return_value="ok"))
-        network = MagicMock(attrs={"Internal": True, "Containers": {}})
+        network = MagicMock(attrs={"IPAM": {"Config": [{"Gateway": "172.17.0.1"}]}})
         docker_module = SimpleNamespace(
             from_env=lambda: SimpleNamespace(networks=SimpleNamespace(get=MagicMock(return_value=network))),
             errors=SimpleNamespace(NotFound=KeyError),

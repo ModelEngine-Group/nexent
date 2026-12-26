@@ -85,6 +85,12 @@ journey("PW-PROMPT-01", async (context) => {
         expect(completed.ok()).toBeTruthy();
         const error = await completed.finished();
         if (error) throw error;
+        const preview = generationPanel.getByTestId("prompt-generation").last();
+        await expect(preview).toContainText(token, { timeout: 120_000 });
+        await expect(prompt).toHaveValue(baseDuty);
+        const apply = preview.getByRole("button", { name: "确认应用", exact: true });
+        await expect(apply).toBeEnabled();
+        await apply.click();
         aiCalls += 1;
         return "one real NL2Agent Prompt revision completed through the product UI";
       },

@@ -12,6 +12,8 @@ import pytest
 from sqlalchemy import inspect, select
 
 from management.db.models import AgentInfo
+from permission.authorization.agent_debug import read_agent_grant_items
+from permission.authorization.grants import GrantScope
 from infrastructure.rdb.agent_record import AgentRelation
 from infrastructure.rdb.tag_records import (
     ResourceTagAssignment, TagBucket, TagBucketResourceType, TagDefinition, TagValue,
@@ -109,7 +111,7 @@ def test_update_configuration_sections_and_reject_forbidden_patch(monkeypatch):
             "nl2a_read_agent_configuration(section='model')",
             patch("model", {"model_ids": [model_id]}),
             patch("collaborators", {"add": [{"agent_id": extra_id, "version_no": 1}]}),
-            patch("permissions", {"ingroup_permission": "READ_ONLY", "is_main_agent": False}),
+            patch("permissions", {"grant": {"scope": "all", "items": []}, "is_main_agent": False}),
             patch("tags", {"add": [12]}),
             patch("guardrails", {"enabled": True, "upsert_rules": [
                 {"name": "redact", "pattern": "fixture-private", "severity": "mask"},
@@ -134,6 +136,7 @@ def test_update_configuration_sections_and_reject_forbidden_patch(monkeypatch):
             assert agent.version_no == 0 and agent.model_ids == [model_id]
             assert agent.prompt == original_prompt and agent.model_params_override == original_params
             assert agent.ingroup_permission == "READ_ONLY" and agent.is_main_agent is False
+            assert read_agent_grant_items(session, tenant_id=tenant, agent_id=runtime.agent_id) is GrantScope.ALL
             assert agent.max_steps == 14 and agent.provide_run_summary and agent.allow_chat_metadata
             assert agent.enable_protocol_repair_retry
             assert agent.verification_config["enabled"] and agent.verification_config["max_final_rounds"] == 3

@@ -8,7 +8,7 @@ import { useTranslation } from "react-i18next";
 
 function isOfficialSkill(skill: Skill) {
   const source = (skill.source || "").trim();
-  return source === "official" || source === "官方";
+  return source === "official";
 }
 
 export function useSkillList(options?: {

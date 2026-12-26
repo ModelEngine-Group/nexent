@@ -4,4 +4,18 @@ implementations:
 - framework: vitest
   file: test.test.tsx
   selector: UT-FE-021
-notes: V5 source binding migrated; runtime parity is not yet certified.
+acceptance_bindings:
+  AC-01:
+  - UT-FE-021 version card > disables rollback and deletion for the current version
+  AC-02:
+  - UT-FE-021 version card > cancels rollback without writing
+  - UT-FE-021 version card > cancels delete without writing
+  AC-03:
+  - UT-FE-021 version card > confirms rollback once and refreshes the lists
+  - UT-FE-021 version card > confirms delete once and refreshes the lists
+  AC-04:
+  - UT-FE-021 version card > keeps the dialog open on failed rollback
+  - UT-FE-021 version card > keeps the dialog open on failed delete
+  AC-05:
+  - UT-FE-021 Agent repository version actions > permits a developer to take down only their own shared tenant listing
+  - UT-FE-021 Agent repository version actions > prefers the current version, otherwise uses a shared version only

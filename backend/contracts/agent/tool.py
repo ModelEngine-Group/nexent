@@ -3,7 +3,9 @@
 from enum import Enum
 from typing import Any, Dict, List, Literal, Optional
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
+
+from contracts.access.resource_grant import ResourceGrantRequest
 
 
 class McpDeleteTarget(BaseModel):
@@ -206,6 +208,10 @@ class AddMcpServiceRequest(BaseModel):
     ingroup_permission: Optional[str] = Field(
         None, description="Permission level: EDIT, READ_ONLY, PRIVATE"
     )
+    # Explicit grants; ``grant`` wins when it is sent with the two legacy fields above.
+    grant: Optional[ResourceGrantRequest] = Field(
+        None, description="Explicit grants of this MCP service"
+    )
     shared_fields: Optional[Dict[str, Any]] = Field(
         None, description="JSON object of field-level sharing flags"
     )
@@ -247,6 +253,10 @@ class AddContainerMcpServiceRequest(BaseModel):
     ingroup_permission: Optional[str] = Field(
         None, description="Permission level: EDIT, READ_ONLY, PRIVATE"
     )
+    # Explicit grants; ``grant`` wins when it is sent with the two legacy fields above.
+    grant: Optional[ResourceGrantRequest] = Field(
+        None, description="Explicit grants of this MCP service"
+    )
     shared_fields: Optional[Dict[str, Any]] = Field(
         None, description="JSON object of field-level sharing flags"
     )
@@ -263,7 +273,7 @@ class UpdateMcpServiceRequest(BaseModel):
     """Request model for updating an MCP service"""
 
     mcp_id: int = Field(..., gt=0, description="MCP record ID")
-    name: str = Field(..., min_length=1, description="New MCP service name")
+    name: Optional[str] = Field(None, min_length=1, description="Required except for grant-only updates")
     description: Optional[str] = Field(None, description="MCP service description")
     server_url: Optional[str] = Field(None, description="New MCP server URL")
     tags: List[str] = Field(default_factory=list, description="MCP tags")
@@ -284,6 +294,10 @@ class UpdateMcpServiceRequest(BaseModel):
     ingroup_permission: Optional[str] = Field(
         None, description="Permission level: EDIT, READ_ONLY, PRIVATE"
     )
+    # Explicit grants; ``grant`` wins when it is sent with the two legacy fields above.
+    grant: Optional[ResourceGrantRequest] = Field(
+        None, description="Explicit grants of this MCP service"
+    )
     shared_fields: Optional[Dict[str, Any]] = Field(
         None, description="JSON object of field-level sharing flags"
     )
@@ -299,6 +313,12 @@ class UpdateMcpServiceRequest(BaseModel):
         if isinstance(value, str):
             return value.strip()
         return value
+
+    @model_validator(mode="after")
+    def validate_grant_only_update(self):
+        if self.name is None and (self.grant is None or self.model_fields_set != {"mcp_id", "grant"}):
+            raise ValueError("A service name is required unless only the grant is updated")
+        return self
 
 
 class EnableMcpServiceRequest(BaseModel):
@@ -334,25 +354,11 @@ class TestMcpConnectionRequest(BaseModel):
     )
 
 
-class ListMcpServicesQuery(BaseModel):
-    """Query parameters for listing MCP services"""
-
-    tag: Optional[str] = Field(None, description="Filter by tag")
-
-    @field_validator("tag", mode="before")
-    @classmethod
-    def _strip_tag(cls, value: Any):
-        if isinstance(value, str):
-            stripped = value.strip()
-            return stripped or None
-        return value
-
-
 class CommunityListRequest(BaseModel):
     """Request model for listing community MCP services"""
 
     search: Optional[str] = Field(None, description="Search keyword")
-    tag: Optional[str] = Field(None, description="Filter by tag")
+    tag_predicates: Optional[str] = Field(None, description="JSON list of resource tag predicates")
     transport_type: Optional[str] = Field(
         None, description="Filter by transport: url or container"
     )
@@ -362,7 +368,7 @@ class CommunityListRequest(BaseModel):
     page: Optional[int] = Field(None, ge=1, description="Offset pagination page")
     limit: int = Field(default=30, ge=1, le=100, description="Items per page")
 
-    @field_validator("search", "tag", "cursor", "transport_type", mode="before")
+    @field_validator("search", "tag_predicates", "cursor", "transport_type", mode="before")
     @classmethod
     def _strip_text(cls, value: Any):
         if isinstance(value, str):

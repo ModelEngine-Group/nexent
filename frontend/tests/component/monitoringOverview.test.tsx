@@ -53,14 +53,15 @@ describe("Overview current resources", () => {
       .mockResolvedValueOnce(
         new Response(JSON.stringify({ data: { current_skill_count: 0 } }))
       )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ data: { current_service_count: 0 } }))
+      )
       .mockRejectedValueOnce(new Error("Skill count unavailable"));
     const queryClient = new QueryClient({
       defaultOptions: { queries: { retry: false } },
     });
     const directories = {
       tenant: "a",
-      mcpCatalog: { isError: false, isFetching: false },
-      mcpServiceCount: 0,
       scope: { isError: false },
       inventory: {
         data: [agent, model],
@@ -90,7 +91,7 @@ describe("Overview current resources", () => {
     const mcpCard = within(
       screen.getByText("ops.monitoring.count.mcp").parentElement!
     );
-    expect(mcpCard.getByText("0")).toBeVisible();
+    expect(await mcpCard.findByText("0")).toBeVisible();
     await act(async () => {
       await queryClient.refetchQueries({ queryKey: ["monitoringOverview"] });
     });
@@ -127,8 +128,9 @@ describe("Overview user Token usage", () => {
     const panel = screen.getByRole("region", {
       name: "ops.monitoring.tokenUsage.title",
     });
-    expect(within(panel).getByText("ops.monitoring.tokenUsage.tenantRequired"))
-      .toBeVisible();
+    expect(
+      within(panel).getByText("ops.monitoring.tokenUsage.tenantRequired")
+    ).toBeVisible();
     expect(within(panel).queryByRole("textbox")).not.toBeInTheDocument();
     expect(fetch).not.toHaveBeenCalled();
   });
@@ -182,8 +184,12 @@ describe("Overview user Token usage", () => {
 
     expect(await screen.findByRole("alert")).toHaveTextContent("ops.loadError");
     fireEvent.click(screen.getByRole("button", { name: "common.refresh" }));
-    const missingRow = await screen.findByRole("row", { name: /No reported usage/ });
-    expect(within(missingRow).getAllByText("—", { exact: true })).toHaveLength(4);
+    const missingRow = await screen.findByRole("row", {
+      name: /No reported usage/,
+    });
+    expect(within(missingRow).getAllByText("—", { exact: true })).toHaveLength(
+      4
+    );
     const zeroRow = screen.getByRole("row", { name: /Known zero/ });
     expect(within(zeroRow).getAllByText("0", { exact: true })).toHaveLength(4);
     expect(fetch).toHaveBeenCalledTimes(2);
@@ -278,8 +284,6 @@ describe("Overview trend empty states", () => {
     });
     const directories = {
       tenant: "a",
-      mcpCatalog: { isError: false, isFetching: false },
-      mcpServiceCount: 0,
       scope: { isError: false },
       inventory: {
         data: [agent, model],
@@ -353,40 +357,48 @@ describe("Latency percentile monitoring", () => {
   it.each([
     [false, "ops.monitoring.latency.noFacts"],
     [true, "ops.monitoring.latency.noSamples"],
-  ])("keeps the empty state compact with retained facts=%s", (hasFacts, message) => {
-    const empty = { sample_count: 0, p50_ms: null, p95_ms: null, p99_ms: null };
-    render(
-      <LatencyPercentiles
-        metric="agent_duration"
-        metrics={["agent_duration"]}
-        onChange={vi.fn()}
-        payload={{
-          data: {
-            summary: empty,
-            days: [
-              { statistic_date: "2026-12-13", has_facts: hasFacts, ...empty },
-              { statistic_date: "2026-12-14", has_facts: false, ...empty },
-            ],
-          },
-        }}
-        failed={false}
-        loading={false}
-        hasRange
-        onRetry={vi.fn()}
-      />
-    );
+  ])(
+    "keeps the empty state compact with retained facts=%s",
+    (hasFacts, message) => {
+      const empty = {
+        sample_count: 0,
+        p50_ms: null,
+        p95_ms: null,
+        p99_ms: null,
+      };
+      render(
+        <LatencyPercentiles
+          metric="agent_duration"
+          metrics={["agent_duration"]}
+          onChange={vi.fn()}
+          payload={{
+            data: {
+              summary: empty,
+              days: [
+                { statistic_date: "2026-12-13", has_facts: hasFacts, ...empty },
+                { statistic_date: "2026-12-14", has_facts: false, ...empty },
+              ],
+            },
+          }}
+          failed={false}
+          loading={false}
+          hasRange
+          onRetry={vi.fn()}
+        />
+      );
 
-    expect(screen.getByRole("status")).toHaveTextContent(message);
-    expect(
-      screen.queryByText("ops.monitoring.latency.available")
-    ).not.toBeInTheDocument();
-    expect(
-      screen.queryByRole("group", { name: "ops.monitoring.latency.daily" })
-    ).not.toBeInTheDocument();
-    expect(
-      screen.queryByText("ops.monitoring.latency.daily")
-    ).not.toBeInTheDocument();
-  });
+      expect(screen.getByRole("status")).toHaveTextContent(message);
+      expect(
+        screen.queryByText("ops.monitoring.latency.available")
+      ).not.toBeInTheDocument();
+      expect(
+        screen.queryByRole("group", { name: "ops.monitoring.latency.daily" })
+      ).not.toBeInTheDocument();
+      expect(
+        screen.queryByText("ops.monitoring.latency.daily")
+      ).not.toBeInTheDocument();
+    }
+  );
 
   it("shows the unavailable state and lets the operator retry it", () => {
     const retry = vi.fn();

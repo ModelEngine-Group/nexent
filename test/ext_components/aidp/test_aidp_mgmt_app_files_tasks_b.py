@@ -48,27 +48,19 @@ class TestUploadTaskRetryEndpoint:
         assert response.json() == upstream_result
         retry_docs.assert_called_once_with(SERVER_URL, API_KEY, "kb-1", [{"file_uuid": file_uuid, "only_retry_graph": False}])
 
-    def test_retry_requires_edit_permission(self):
+    def test_retry_requires_edit_permission(self, aidp_grant_db):
         from ext_components.aidp.services import aidp_permission_service
         client = _client()
         from ext_components.aidp.apps import aidp_mgmt_app
 
-        # Exercise the real permission matrix: a DEV user who matched the
-        # record's group resolves to READ_ONLY, which must not satisfy the
-        # endpoint's EDIT requirement.
-        readonly_row = {
-            "kb_id": "kb-1",
-            "owner_user_id": "another-owner",
-            "ingroup_permission": "READ_ONLY",
-            "group_ids": [7],
-        }
-        with patch.object(aidp_permission_service, "_get_permission_record",
-                          return_value=readonly_row), \
-             patch.object(aidp_permission_service, "_get_user_role",
-                          return_value="DEV"), \
-             patch.object(aidp_permission_service, "_get_user_groups",
-                          return_value=[7]), \
-             patch.object(aidp_mgmt_app, "retry_aidp_docs_impl") as retry_docs:
+        aidp_grant_db.group(7, tenant_id=TENANT_ID)
+        aidp_grant_db.member(USER_ID, 7)
+        aidp_grant_db.register("kb-1", owner="another-owner", tenant_id=TENANT_ID)
+        aidp_grant_db.role(USER_ID, "DEV", tenant_id=TENANT_ID)
+        assert aidp_permission_service.replace_grants(
+            kb_id="kb-1", tenant_id=TENANT_ID, grants=[(7, "view")], actor_id="another-owner",
+        )
+        with patch.object(aidp_mgmt_app, "retry_aidp_docs_impl") as retry_docs:
             response = client.post(
                 "/aidp-mgmt/knowledge-bases/kb-1/upload-tasks/retry",
                 headers=_bearer(),

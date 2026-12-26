@@ -446,6 +446,21 @@ class ModeSwitch:
                 raise ValueError("Gateway deployment mode must be an object")
             return payload
 
+    @staticmethod
+    def _a2a_snapshot_timeout():
+        """Read the same validated DB snapshot used by Management, without writing it."""
+        probe = """
+from infrastructure.system_configuration.database import configuration_database
+from infrastructure.system_configuration.repository import SystemConfigurationRepository
+with configuration_database.session() as session:
+    snapshot = SystemConfigurationRepository().load_snapshot(session, read_only=True)
+    print(snapshot.get("A2A_AGENT_INVOCATION_TIMEOUT_SECONDS"))
+"""
+        value = subprocess.check_output(
+            ["docker", "exec", "nexent-management", "python", "-c", probe],
+            text=True, timeout=20)
+        return float(value.strip())
+
     def verify(self, updates, label):
         """Prove runtime flags through the authenticated Gateway and container state."""
         expected_aidp = updates.get("ENABLE_AIDP_KNOWLEDGE", "false") == "true"
@@ -471,8 +486,9 @@ class ModeSwitch:
                     expected_timeout = float(updates.get(
                         A2A_TIMEOUT_KEY, self.baseline_values.get(A2A_TIMEOUT_KEY, A2A_DEFAULT_TIMEOUT)))
                     if management is not None:
-                        a2a_timeout = float(management.get(A2A_TIMEOUT_KEY, A2A_DEFAULT_TIMEOUT))
-                    a2a_matched = a2a_timeout == expected_timeout
+                        a2a_timeout = self._a2a_snapshot_timeout()
+                    # The previous Management may be missing or stale before Daily deploys.
+                    a2a_matched = a2a_timeout is not None and (label == "local" or a2a_timeout == expected_timeout)
                 matched = all(all(values.get(key, "false" if key.endswith("ENABLED") or key == "ENABLE_AIDP_KNOWLEDGE"
                                                           else "") == value for key, value in expected.items())
                               for values in actual)
@@ -500,6 +516,8 @@ class ModeSwitch:
                     tfp_matched = tfp_matched and all(item.get("Destination") != self.tfp_workspace.as_posix()
                                                      for item in runtime.get("Mounts", []))
                 if data.get("enable_aidp_knowledge") is expected_aidp and matched and tfp_matched and a2a_matched and core_matched:
+                    if label == "local" and self.a2a_retry_requested:
+                        self.baseline_values[A2A_TIMEOUT_KEY] = str(a2a_timeout)
                     if label == "local" and self.tfp_requested:
                         self.tfp_baseline = tfp_actual
                         self.tfp_baseline_mount = workspace, mount

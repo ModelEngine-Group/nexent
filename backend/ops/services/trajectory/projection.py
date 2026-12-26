@@ -39,6 +39,14 @@ def manifest_runs(meta):
     return runs
 
 
+def model_ttft_samples(nodes):
+    """Preserve every valid model sample, including zero and repeated timings."""
+    return [
+        value for node in nodes if node["kind"] == "model"
+        and (value := finite_number(node.get("ttft_ms"))) is not None
+    ]
+
+
 def execution_values(conversation_id, run, nodes=(), root=None):
     state = run["capture_state"]
     status = (
@@ -86,6 +94,7 @@ def execution_values(conversation_id, run, nodes=(), root=None):
         if run.get("finished_at")
         else None,
         "duration_ms": root_node.get("duration_ms"),
+        "ttft_samples": model_ttft_samples(models) if status in {"success", "error", "cancelled", "partial"} else None,
         **tokens,
     }
 
@@ -192,11 +201,6 @@ class Projector:
                     RecursionError,
                 ):
                     corrupt = True
-                samples.extend(
-                    n["ttft_ms"]
-                    for n in nodes
-                    if n["kind"] == "model" and n.get("ttft_ms") is not None
-                )
             # Recheck the current manifest under the same conversation lock used by
             # cleanup; a delayed parser must never republish a removed execution.
             with self.store._session(identity) as directory:
@@ -221,10 +225,12 @@ class Projector:
                 if corrupt and values["status"] != "expired":
                     values["status"] = "corrupt"
                     values["capture_status"] = "corrupt"
+                    values["ttft_samples"] = None
                 elif not complete and values["status"] in {"success", "error", "cancelled"}:
                     values["status"] = "partial"
                     values["capture_status"] = "incomplete"
                 self.repository.sync(identity, values)
+                samples.extend(values["ttft_samples"] or [])
             if collector and values["status"] in {"success", "error", "cancelled", "partial"}:
                 self.step_worker.submit(identity, current, collector.rows)
             run_id = evidence.run_id if not corrupt and values["status"] in {"success", "partial"} else None

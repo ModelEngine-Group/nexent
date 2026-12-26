@@ -566,7 +566,7 @@ describe("NL2A-RESOURCE-D1-001", () => {
           1,
           42,
           name === "aidp_search"
-            ? { kds_list: '["001"]' }
+            ? { index_names: ["001"] }
             : { index_names: ["expense_index"] },
           true,
         ),

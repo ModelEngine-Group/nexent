@@ -1,0 +1,32 @@
+schema_version: '1.0'
+change:
+  change_id: REPOSITORY-TAG-CLEANUP-20261224
+  change_type: requirement
+  requirement_id: PR-4716
+  title: 移除智能体和技能仓库的标签统计端点
+  description: 清理旧标签统计接口及聚合实现，列表保留结构化筛选，我的技能归属计数保持独立。
+  affected_features:
+    existing: [AGENT-REPO-SORT-MAIN-TAG]
+    added: []
+    modified: [F-069, F-079, F-184]
+    retired: []
+  affected_cases:
+    existing: []
+    added: []
+    modified: [API-083, API-AUTO-13ACE833D2DCAA16, API-AUTO-3B93C0FC608E9BAE, UT-FE-AUTO-BDCB78698B859A58, API-AUTO-8CFB0598A62F2E58, AGENT-REPO-SORT-MAIN-TAG-D4-001]
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    behaviors:
+    - 仓库列表、详情和我的资源路由仍然可用，网关与管理服务不再声明标签统计路由。
+    - 结构化筛选条件的校验、租户可见性和技能归属计数不变。
+    test_selectors:
+    - test/backend/app/test_agent_repository_app.py
+    - test/backend/app/test_skill_repository_app.py
+    - test/backend/gateway/test_exposure.py
+    - test/backend/gateway/test_generate_exposure_registry.py
+    - test/backend/services/test_agent_repository_service.py
+    - test/backend/services/test_skill_repository_service.py
+    - test/backend/database/test_skill_repository_catalog_filters.py
+    - test/backend/database/test_skill_repository_db.py
+    reason: 用路由注册断言替代旧统计测试，复用已有列表权限、过滤及计数测试，并验证网关快照与路由声明一致。

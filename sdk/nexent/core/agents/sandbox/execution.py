@@ -581,7 +581,9 @@ class SandboxSkillScriptRunner:
             # The image seed is already read-only under /opt/nexent. Never grant the shared mount.
             store = f"{workspace_dir}/tmp/pnpm-store" if self._network_enabled else SANDBOX_PNPM_STORE_SOURCE
         else:
-            store = self._resolve_network_pnpm_store(workspace_dir) if self._network_enabled else SANDBOX_PNPM_STORE_PATH
+            store = SANDBOX_PNPM_STORE_PATH if self.execution_backend == "kubernetes" else SANDBOX_PNPM_STORE_SOURCE
+            if self._network_enabled:
+                store = self._resolve_network_pnpm_store(workspace_dir)
         execution_environment = {
             "NEXENT_WORKSPACE": workspace_dir,
             "NEXENT_OUTPUT_DIR": output_dir,
@@ -1344,6 +1346,8 @@ def _install_host_tool_bridge(
     logger_: logging.Logger,
     request_timeout_seconds: Optional[float] = None,
     cancellation_scope: Optional[RunCancellationScope] = None,
+    *,
+    docker_callback_host: str | None = None,
 ) -> Any:
     """Keep Nexent tools local while code runs in a remote executor."""
     if getattr(executor, "_nexent_tool_bridge_installed", False):
@@ -1372,7 +1376,7 @@ def _install_host_tool_bridge(
         if host_tools:
             bridge.register(host_tools)
             bridge_host = (
-                bridge._bridge_host()
+                (docker_callback_host or bridge._bridge_host())
                 if getattr(executor, "container", None) is not None
                 else "127.0.0.1"
             )
@@ -1881,35 +1885,6 @@ def _remove_session_network(network: Any, runtime: Any, logger_: logging.Logger)
         network.remove()
     except Exception as exc:
         logger_.warning("Unable to clean up Docker session control network %s: %s", network.id, type(exc).__name__)
-
-
-def _seed_pnpm_offline_store(container: Any) -> None:
-    """Seed a read-only pnpm store on the workspace filesystem when available."""
-    source_check = container.exec_run(
-        ["test", "-d", f"{SANDBOX_PNPM_STORE_SOURCE}/v3"],
-        user="root",
-    )
-    if getattr(source_check, "exit_code", None) != 0:
-        return
-
-    target_check = container.exec_run(
-        ["test", "-d", f"{SANDBOX_PNPM_STORE_PATH}/v3"],
-        user="root",
-    )
-    if getattr(target_check, "exit_code", None) == 0:
-        return
-
-    commands = [
-        ["mkdir", "-p", SANDBOX_PNPM_STORE_PATH],
-        ["cp", "-a", f"{SANDBOX_PNPM_STORE_SOURCE}/.", SANDBOX_PNPM_STORE_PATH],
-        ["chmod", "-R", "a-w", SANDBOX_PNPM_STORE_PATH],
-    ]
-    for command in commands:
-        result = container.exec_run(command, user="root")
-        if getattr(result, "exit_code", None) != 0:
-            raise RuntimeError(
-                f"Failed to prepare pnpm offline store with {command[0]}"
-            )
 
 
 def _kernel_gateway_command(hostname: Optional[str] = None) -> list[str]:
@@ -2538,9 +2513,7 @@ class _JupyterKernelLease:
         if getattr(self, "_nexent_online_user_site", False):
             code_action = _ONLINE_USER_SITE_BOOTSTRAP + code_action
         if self._task_state is not None:
-            from nexent.core.agents.sandbox.run_state import python_owner
-
-            with self._task_state.reserve(write=True, owner=python_owner.get()):
+            with self._task_state.reserve_python(getattr(self, "kernel_id", None)):
                 self._validate_task()
                 try:
                     result = self.run_code_raise_errors(code_action)
@@ -3386,7 +3359,13 @@ class SandboxPoolManager:
                 "container",
             ):
                 return container_executor
-            _check_managed_docker_network(config, container_executor.container)
+            managed = _check_managed_docker_network(config, container_executor.container)
+            callback_host = None
+            if host_tools_exist and config.network_disabled and managed is not None:
+                # Offline kernels cannot resolve hostnames. Use the verified Runtime endpoint only.
+                network, runtime = managed
+                if runtime is not None:
+                    callback_host = str(ipaddress.IPv4Address(_docker_endpoint_ip(network, runtime.id)))
             try:
                 self._check_system_startup_cancelled(cancellation_scope)
                 # Revalidate immediately before creating the kernel. This closes
@@ -3437,7 +3416,7 @@ class SandboxPoolManager:
             if host_tools_exist:
                 lease = _install_host_tool_bridge(
                     lease, logger_, request_timeout_seconds=config.host_tool_timeout_seconds,
-                    cancellation_scope=cancellation_scope,
+                    cancellation_scope=cancellation_scope, docker_callback_host=callback_host,
                 )
             if environment is not None and environment.task_workspace is not None:
                 if environment.docker_references is not None:
@@ -3964,7 +3943,6 @@ class SandboxPoolManager:
                     alias=container_name,
                 )
             _check_managed_docker_network(config, container)
-            _seed_pnpm_offline_store(container)
             container.reload()
             if not containerized_runtime:
                 connection_port = _published_sandbox_port(container)
@@ -4124,7 +4102,6 @@ class SandboxPoolManager:
                 network_settings.get("Ports"),
                 sorted(network_settings.get("Networks", {})),
             )
-            _seed_pnpm_offline_store(container)
             connection_port = SANDBOX_JUPYTER_PORT if containerized_runtime else _published_sandbox_port(container)
             tls_client = load_container_tls(
                 container, timeout=max(10, config.timeout_seconds),
@@ -4250,9 +4227,9 @@ class SandboxPoolManager:
         }
         # Docker Desktop on Windows supplies the Windows host address. Its
         # Linux bridge gateway reaches the VM, which does not serve Runtime callbacks.
-        # A later SESSION sibling may need callbacks even when the first worker
-        # has no host tools. ExtraHosts can only be set when creating the owner.
-        needs_gateway = host_tools_exist or config.scope == SandboxScope.SESSION
+        # ExtraHosts is fixed at creation. A SESSION sibling or a later lease on
+        # a pre-acquired online SYSTEM owner can be the first to use host tools.
+        needs_gateway = host_tools_exist or config.scope == SandboxScope.SESSION or not config.network_disabled
         if (needs_gateway and session_container_group is None
                 and not _is_containerized_runtime() and not Path().resolve().drive):
             import docker
@@ -4261,10 +4238,12 @@ class SandboxPoolManager:
             container_run_kwargs["extra_hosts"] = {
                 "host.docker.internal": _docker_bridge_gateway(docker_client)
             }
-        if not config.network_disabled:
-            container_environment = dict(container_run_kwargs.get("environment") or {})
-            container_environment.update(_ONLINE_PACKAGE_ENV)
-            container_run_kwargs["environment"] = container_environment
+        # Use the image's read-only seed directly. A shared workspace can contain
+        # a partial copy from a failed start or packages from a different image.
+        container_run_kwargs["environment"] = {
+            "PNPM_CONFIG_STORE_DIR": SANDBOX_PNPM_STORE_SOURCE,
+            "npm_config_store_dir": SANDBOX_PNPM_STORE_SOURCE,
+        } if config.network_disabled else dict(_ONLINE_PACKAGE_ENV)
         mapping = config.docker_workspace()
         if mapping is not None:
             from docker.types import Mount

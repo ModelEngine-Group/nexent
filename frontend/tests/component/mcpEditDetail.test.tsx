@@ -52,7 +52,15 @@ vi.mock("@/services/mcpToolsService", () => ({
   testMcpConnectionService: actions.testConnection,
 }));
 vi.mock("@/components/providers/AuthorizationProvider", () => ({
-  useAuthorizationContext: () => ({ user: { tenantId: "tenant-1" } }),
+  useAuthorizationContext: () => ({
+    user: { tenantId: "tenant-1", roles: ["USER"] },
+  }),
+}));
+vi.mock("@/components/common/resource-grant/ResourceGrantTable", () => ({
+  default: () => <div>resourceGrant.group</div>,
+}));
+vi.mock("@/components/common/resource-grant/ResourceGrantField", () => ({
+  ResourceGrantField: () => <div>resourceGrant.title</div>,
 }));
 vi.mock("@/hooks/permission/usePermission", () => ({
   usePermission: () => ({ isReady: true, can: () => true }),
@@ -69,8 +77,9 @@ vi.mock("@/hooks/useTagManagement", () => ({
   useTagDefinitions: () => ({ refresh: vi.fn() }),
 }));
 vi.mock("@/components/tag/ResourceTagChips", () => ({ default: () => null }));
-vi.mock("@/components/tag/ResourceTagAssignmentModal", () => ({
-  default: () => null,
+vi.mock("@/components/tag/ResourceTagPicker", () => ({
+  default: ({ open }: { open: boolean }) =>
+    open ? <button>tagManagement.action.addTags</button> : null,
 }));
 vi.mock("@/components/tag/TagDefinitionManagementModal", () => ({
   default: () => null,
@@ -200,7 +209,7 @@ test("the edit drawer follows the creation field order with the saved type selec
     screen.getByLabelText("mcpTools.addModal.serverUrl"),
     screen.getByLabelText("mcpTools.editDetail.headerName"),
     screen.getByLabelText("mcpTools.addModal.bearerTokenOptional"),
-    screen.getByRole("button", { name: "tagManagement.action.editTags" }),
+    screen.getByRole("button", { name: "tagManagement.action.addTags" }),
   ];
   fields.slice(1).forEach((field, index) => {
     expect(
@@ -293,6 +302,7 @@ test("saves header edits through the permissions step and cannot test unsaved cr
 
 test("a read-only service has no delete action and cannot edit or test its configuration", () => {
   openDetail({ permission: "READ_ONLY" });
+  expect(screen.queryByText("resourceGrant.title")).toBeNull();
   expect(
     screen.getByLabelText("mcpTools.editDetail.headerValue")
   ).toBeDisabled();

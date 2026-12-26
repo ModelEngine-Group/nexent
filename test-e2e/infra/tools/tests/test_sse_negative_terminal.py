@@ -1,3 +1,4 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Negative terminals must never make ordinary streams pass."""
 import importlib.util
 from pathlib import Path
@@ -27,3 +28,15 @@ class TerminalTests(unittest.TestCase):
                        [{'data': {'type': 'error', 'content': 'error'}}, {'data': {'type': 'step_count'}}]):
             with self.assertRaises(AssertionError):
                 module.assert_terminal_event(events, allow_error=True)
+
+
+    def test_metrics_after_error_do_not_change_the_business_terminal(self):
+        error = {"data": {"type": "error", "content": "provider failed"}}
+        metrics = {"data": {"type": "turn_metrics"}}
+        self.assertTrue(module.ends_with_root_error([error, metrics]))
+        self.assertFalse(module.ends_with_root_error([error, {"data": {"type": "final_answer"}}, metrics]))
+        self.assertFalse(module.ends_with_root_error([metrics]))
+        for field in ({"depth": 1}, {"invocation_id": "child"}, {"content": " "}):
+            self.assertFalse(module.ends_with_root_error([{"data": {**error["data"], **field}}, metrics]))
+        with self.assertRaises(AssertionError):
+            module.assert_terminal_event([error, metrics])

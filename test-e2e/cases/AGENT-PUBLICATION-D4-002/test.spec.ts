@@ -71,7 +71,7 @@ journey("AGENT-PUBLICATION-D4-002", async (context) => {
       async () => {
         const pages = page.context().pages().length;
         await publication.content
-          .getByRole("link", { name: "体验", exact: true })
+          .getByRole("button", { name: "体验", exact: true })
           .click();
         await expect(page).toHaveURL(
           new RegExp(`/zh/newchat\\?agent_id=${agentId}$`),
@@ -102,9 +102,8 @@ journey("AGENT-PUBLICATION-D4-002", async (context) => {
         await page.goto(editorUrl);
         await publication.open();
         await expect(
-          publication.content.getByRole("link", { name: "体验", exact: true }),
-        ).toHaveAttribute(
-          "href",
+          publication.content.getByRole("textbox", { name: "智能体链接", exact: true }),
+        ).toHaveValue(
           new URL(`/zh/newchat?agent_id=${agentId}`, editorUrl).href,
         );
         return "return navigation preserves correct published access link";

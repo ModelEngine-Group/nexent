@@ -79,6 +79,7 @@ COPY \
     infrastructure/rdb/orm.py \
     infrastructure/rdb/repository_review_fields.py \
     infrastructure/rdb/resource_denylist.py \
+    infrastructure/rdb/resource_grants.py \
     infrastructure/rdb/resource_review_model.py \
     infrastructure/rdb/skill_execution_records.py \
     infrastructure/rdb/tenant_config_record.py \

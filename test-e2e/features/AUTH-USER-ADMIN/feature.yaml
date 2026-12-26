@@ -24,7 +24,9 @@ feature:
   - rule_id: AUTH-USER-ADMIN-RULE-04
     description: Upgrade the installed account and permission tables without changing
       existing account roles or active role permissions. Backfill resource grants
-      and user-group paths without duplicating data on replay.
+      and user-group paths without duplicating data on replay. After imported display
+      names, fill missing active usernames from valid email local parts only when
+      unique among candidates and unclaimed by active users ignoring case.
   required_test_stages:
   - D2
   - D3
@@ -32,5 +34,6 @@ feature:
   source:
     requirement_ids:
     - AUTH-USER-ADMIN-20261207
+    - AUTH-EMAIL-USERNAME-20261222
     notes: User management enhancement handoff, required password change, reset and
       batch deletion.

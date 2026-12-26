@@ -52,7 +52,9 @@ def _reranker(binding, tenant_id):
 def _current_grant(binding, actor, client):
     """Preparation runs on a managed worker; the AgentOS client bounds and closes HTTP."""
     return asyncio.run(client.authorize_knowledge_search(
-        KnowledgeSearchAuthorization(knowledge_ids=[ref.knowledge_id for ref in binding.allowed]),
+        KnowledgeSearchAuthorization(
+            knowledge_ids=[ref.knowledge_id for ref in binding.allowed], include_grants_in_revision=True,
+        ),
         actor.user_id, actor.tenant_id))
 
 

@@ -513,7 +513,8 @@ def parse_nodes(
             node["attributes"]["nexent.core_type"] = core
         node["attributes"].update(version_availability)
         nodes[identity] = node
-    attach_argument_rejections(spans, nodes, aliases)
+    for _ in attach_argument_rejections(spans, nodes, aliases):
+        pass
     # Fold sandbox implementation phases only when an initialization ancestor exists.
     for node in nodes.values():
         if node["kind"] != "phase" or node["name"] not in {"agent.sandbox.warmup", "agent.sandbox.workspace"}:
@@ -685,6 +686,12 @@ def _target_key(value) -> bytes | None:
 
 def _execution_facts(nodes, spans, aliases, input_targets):
     ordered = sorted(spans.items(), key=lambda pair: finite_number(pair[1][0].get("startTimeUnixNano"), integer=True) or 0)
+    for _ in iter_execution_facts(nodes, ordered, aliases, input_targets):
+        pass
+
+
+def iter_execution_facts(nodes, ordered, aliases, input_targets):
+    """Yield updated nodes in call order, including earlier failures resolved by a later call."""
     previous, pending = {}, {}
     for order, (key, (span, attrs)) in enumerate(ordered):
         node = nodes.get(aliases[key])
@@ -709,9 +716,11 @@ def _execution_facts(nodes, spans, aliases, input_targets):
             "rejection": rejection, "business_status": "rejected" if rejection else status,
         }
         if not (dispatched or rejection):
+            yield node
             continue
         name = rejection.get("tool_name") if rejection else node["name"]
         if not name:
+            yield node
             continue
         target = (span["traceId"], agent["id"], name, attrs.get("nexent.attempt_id"))
         target_key = None
@@ -724,6 +733,7 @@ def _execution_facts(nodes, spans, aliases, input_targets):
         if rejection:
             facts["request_id"] = rejection.get("request_id")
             pending.setdefault(target, []).append((facts, target_key))
+            yield node
             continue
         before = previous.get(target)
         current = {slot: _body_key(node, attrs, slot) for slot in ("input", "output")}
@@ -740,4 +750,7 @@ def _execution_facts(nodes, spans, aliases, input_targets):
                 if prior is None or target_key is None or (prior and prior != target_key):
                     pending.setdefault(target, []).append((failure, prior))
                 else:
-                    failure["recovered_by"] = node["id"]
+                    recovered = nodes[failure["node_id"]]
+                    recovered["_facts"]["recovered_by"] = node["id"]
+                    yield recovered
+        yield node

@@ -289,11 +289,11 @@ journey("RESOURCE-CONFIG-JOURNEY-D4-001", async ({ page, contract }) => {
     (fixture.draft as any).skills = [skill];
     await page.route("**/api/tool/list*", (route) => route.fulfill({ json: [tool] }));
     await page.route("**/api/skills?*", (route) => route.fulfill({ json: { skills: [skill] } }));
-    await page.route("**/api/tool/search", async (route) => {
+    await page.route((url) => url.pathname === "/api/tool/search", async (route) => {
       expect(route.request().postDataJSON()).toEqual({ tool_id: 77, agent_id: 42 });
       await route.fulfill({ json: { params: {}, enabled: true } });
     });
-    await page.route("**/api/tool/update", async (route) => {
+    await page.route((url) => url.pathname === "/api/tool/update", async (route) => {
       bindingWrites.push(route.request().postDataJSON());
       await route.fulfill({ json: { success: true } });
     });
@@ -326,9 +326,11 @@ journey("RESOURCE-CONFIG-JOURNEY-D4-001", async ({ page, contract }) => {
     await retainedSkill.getByRole("button", { name: /移除/ }).click();
     await page.getByRole("dialog").getByRole("button", { name: /确定/ }).click();
     await expect(retainedSkill).toHaveCount(0);
-    await expect.poll(() => fixture.updates.length).toBeGreaterThan(0);
-    await expect.poll(() => bindingWrites.length).toBe(1);
-    expect(bindingWrites).toEqual([{ tool_id: 77, agent_id: 42, params: {}, enabled: false }]);
+    await expect.poll(() => fixture.updates).toEqual([
+      { agent_id: 42, enabled_tool_ids: [] },
+      { agent_id: 42, enabled_skill_ids: [], skill_instances: [] },
+    ]);
+    expect(bindingWrites).toEqual([]);
     expect(fixture.unexpectedWrites).toEqual([]);
     expect(fixture.creationAttempts).toEqual([]);
   });

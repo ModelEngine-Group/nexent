@@ -51,6 +51,7 @@ async def test_automation_snapshot_distinguishes_proposing_from_executing(prepar
     request = AgentRequest(
         query=query, agent_id=7, conversation_id=42, entrypoint="automation", enable_automation_tool=True,
     )
+    mocker.patch.object(evaluation_snapshot, "_require_agent_runnable")
     memory_policy = AsyncMock(return_value=True)
     mocker.patch.object(memory_io, "optional_memory_io", new=memory_policy)
     mocker.patch.object(run_controls, "validate_agent_model_selection")

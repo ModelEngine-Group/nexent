@@ -43,6 +43,8 @@ async def confirm_proposal(
                 task = await read("automation-confirmation-enrich", enrich_task, existing_task, tenant_id, user_id)
                 await read("automation-confirmation-card", update_card, proposal, task, user_id)
                 return task
+    if proposal and proposal["status"] == AutomationProposalStatus.EXPIRED.value:
+        raise AutomationNotFoundError.expired_proposal()
     if not proposal or proposal["status"] != AutomationProposalStatus.PENDING.value:
         raise AutomationNotFoundError("Automation proposal does not exist or is not pending.")
     expires_at = proposal.get("expires_at")
@@ -54,9 +56,11 @@ async def confirm_proposal(
             user_id,
             AutomationProposalStatus.EXPIRED.value,
         )
-        raise AutomationNotFoundError("Automation proposal has expired.")
+        raise AutomationNotFoundError.expired_proposal()
 
     proposed_task = proposal["proposed_task"]
+    trigger = parse_trigger(proposed_task["schedule_trigger"])
+    trigger.ensure_future_once(clock())
     instruction = request.instruction or proposed_task["instruction"]
     resolution = await resolve_capabilities(
         agent_id=proposal["agent_id"],
@@ -76,7 +80,7 @@ async def confirm_proposal(
         agent_id=proposal["agent_id"],
         instruction=instruction,
         original_instruction=proposed_task.get("original_instruction") or instruction,
-        schedule_trigger=parse_trigger(proposed_task["schedule_trigger"]),
+        schedule_trigger=trigger,
         conversation_id=proposal["conversation_id"],
         agent_version_no=proposed_task.get("agent_version_no"),
         model_id=proposed_task.get("model_id"),

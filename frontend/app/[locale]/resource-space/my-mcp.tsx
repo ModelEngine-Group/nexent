@@ -4,6 +4,7 @@
 
 
 import { useRepositoryTagPredicates } from "@/hooks/useRepositoryTagPredicates";
+import { resourceItemsPerPage } from "@/const/resource";
 import { REPOSITORY_DEPLOYMENT_FILTERS } from "@/const/resourceRepository";
 
 import { useRepositoryPresentation } from "@/hooks/useRepositoryPresentation";
@@ -326,7 +327,8 @@ export function MyMcp({
     /* eslint-enable react-hooks/set-state-in-effect */
   }, [search, tagPredicates]);
 
-  const itemsPerPage = presentation ? pageSize : pageSize - 1;
+  const showCreateCard = !batchMode && (!presentation || cardLayout);
+  const itemsPerPage = resourceItemsPerPage(pageSize, showCreateCard);
   const totalPages = Math.max(
     1,
     Math.ceil(filteredItems.length / itemsPerPage)
@@ -805,7 +807,7 @@ export function MyMcp({
             pageSize={pageSize}
             onPageSizeChange={presentation ? setPageSize : undefined}
             createCard={
-              !batchMode && (!presentation || cardLayout) ? (
+              showCreateCard ? (
                 <AddMcpServiceCard onClick={onAdd} />
               ) : undefined
             }

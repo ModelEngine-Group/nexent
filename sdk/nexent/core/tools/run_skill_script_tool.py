@@ -25,6 +25,7 @@ class RunSkillScriptTool(Tool):
     description = (
         "Execute a script for an enabled skill in the configured sandbox. "
         "Use runtime metadata to identify the backend. "
+        "In Python, assign result = run_skill_script(...) then print(result) on the next line. "
         "Use source='skill' for scripts bundled with the skill and source='workspace' "
         "only for Python or Node.js scripts generated in the current run workspace. "
         "For source='workspace', script_path is workspace-root-relative: a script written "
@@ -75,6 +76,7 @@ class RunSkillScriptTool(Tool):
         artifact_path_resolver: Optional[Callable[[str], str]] = None,
         artifact_uploader: Optional[Callable[[List[Dict[str, Any]]], List[Dict[str, Any]]]] = None,
         skill_id_by_name: Optional[Dict[str, str | int]] = None,
+        prepare_skill: Callable[[str], None] | None = None,
     ):
         """Initialize the tool with local skills directory and agent context.
         Args:
@@ -91,6 +93,7 @@ class RunSkillScriptTool(Tool):
         """
         super().__init__()
         self.skill_manager = None
+        self.prepare_skill = prepare_skill
         self.local_skills_dir = local_skills_dir
         self.agent_id = agent_id
         self.tenant_id = tenant_id
@@ -295,6 +298,8 @@ class RunSkillScriptTool(Tool):
                 )
             if self.requires_isolation and self.execution_backend is None:
                 raise PermissionError("Skill scripts require an authorized sandbox execution backend")
+            if normalized_source == "skill" and self.prepare_skill is not None:
+                self.prepare_skill(skill_name)
             manager = self._get_skill_manager()
             if self.execution_backend is not None:
                 backend_kwargs = dict(

@@ -1,6 +1,7 @@
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
 // Knowledge base related type definitions
+import type { GrantPayload, GrantScope } from "./resourceGrant";
 
 import {
   DOCUMENT_ACTION_TYPES,
@@ -38,6 +39,7 @@ export interface KnowledgeBase {
   embeddingModelId?: number | null;
   is_multimodal?: boolean;
   knowledge_sources?: string;
+  grant_scope?: GrantScope;
   ingroup_permission?: string;
   group_ids?: number[];
   store_size?: string;
@@ -78,6 +80,7 @@ export interface KnowledgeBaseCreateParams {
   // Group permission and user groups for new knowledge bases
   ingroup_permission?: string;
   group_ids?: number[];
+  grant?: GrantPayload;
   preserve_source_file?: boolean;
   // Per-KB soft storage quota in bytes (null = unlimited)
   quota_limit_bytes?: number | null;
@@ -150,7 +153,11 @@ export type DocumentAction =
       payload: { kbId: string; isLoading: boolean };
     }
   | { type: typeof DOCUMENT_ACTION_TYPES.CLEAR_DOCUMENTS; payload?: undefined }
-  | { type: typeof DOCUMENT_ACTION_TYPES.ERROR; payload: string; kbId?: string };
+  | {
+      type: typeof DOCUMENT_ACTION_TYPES.ERROR;
+      payload: string;
+      kbId?: string;
+    };
 
 // Knowledge base state interface
 export interface KnowledgeBaseState {

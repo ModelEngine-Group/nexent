@@ -1,0 +1,29 @@
+schema_version: '1.0'
+change:
+  change_id: WB-SKILL-RUN-SNAPSHOT-20261224
+  change_type: requirement
+  requirement_id: WB-SKILL-RUN-SNAPSHOT-20261224
+  title: Reuse one verified Skill file capture per public Workbench turn
+  description: Stage the captured bundle within the owning Runtime after rechecking the current Workbench mount and binding revision. A later turn captures source edits.
+  affected_features:
+    existing: []
+    added: []
+    modified: [WB-CONTROLS]
+    retired: []
+  affected_cases:
+    existing: []
+    added: []
+    modified: [WB-CONTROLS-D3-001]
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    behaviors:
+    - The first-turn and follow-up ingress hand off only their own captured Skill bytes to the Runtime materializer.
+    - The local handoff remains private to the Runtime and is released after materialization.
+    - Current authorization and mount configuration still determine whether the pinned revision can be used.
+    reason: Prove the local handoff and its lifecycle with unit tests, plus real capture, revalidation and SDK guide reads with the existing Workbench D3 integration.
+    test_selectors:
+    - test/backend/runtime/test_conversation_ingress.py::test_local_workbench_hands_captured_skills_to_admission_without_serializing
+    - test/backend/runtime/test_first_conversation.py::test_preparation_admits_or_records_safe_first_turn_failure
+    - test/backend/app/test_agentos_prepared_run.py::test_run_releases_workbench_capture_after_materialization
+  notes: See STARTUP-R05 in the runtime-agent-startup-optimization SPEC. The D3 fixture owns its in-memory catalog and temporary files. The local model comparison supplies deployment and latency evidence.

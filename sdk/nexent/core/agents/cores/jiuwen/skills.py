@@ -2,9 +2,10 @@
 
 """Load authorized skill snapshots with Jiuwen's native skill rail."""
 
-from pathlib import Path
 import logging
+from pathlib import Path
 
+from openjiuwen.core.single_agent.skills.skill_manager import Skill
 from openjiuwen.harness.rails.skills.skill_use_rail import SkillUseRail
 from openjiuwen.harness.prompts.builder import PromptSection
 from openjiuwen.harness.prompts.sections import SectionName
@@ -20,12 +21,13 @@ class NexentSkillRail(SkillUseRail):
     """Keep native skill discovery/prompt lifecycle without adding host shell tools."""
 
     def __init__(self, directories: list[str], names: list[str], *, authorized_by_root=None,
-                 skill_name_to_id=None, skill_tools=None):
+                 skill_name_to_id=None, skill_tools=None, catalog=None):
         super().__init__(directories, enabled_skills=names, skill_mode="all", include_tools=False, enable_cache=False)
         self._roots = tuple(Path(directory).resolve() for directory in directories)
         self._names = frozenset(names)
         self._skill_name_to_id = dict(skill_name_to_id or {})
         self._skill_tools = dict(skill_tools or {})
+        self._catalog = catalog
         authorization = authorized_by_root if authorized_by_root is not None else {
             directory: names for directory in directories
         }
@@ -36,6 +38,18 @@ class NexentSkillRail(SkillUseRail):
         # The upstream init would additionally register an unscoped skill tool.
         self.system_prompt_builder = agent.system_prompt_builder
         self.attachment_manager = agent.prompt_attachment_manager
+
+    async def _prepare_skills(self):
+        if self._catalog is None:
+            await super()._prepare_skills()
+            return
+        self.skills = [Skill(name=name, description=description, directory=path)
+                       for name, (path, description) in sorted(self._catalog.items())]
+
+    def _build_skills_snapshot_signature(self):
+        if self._catalog is None:
+            return super()._build_skills_snapshot_signature()
+        return tuple((str(path), 0.0) for path, _ in self._catalog.values())
 
     def _build_skills_section(self, skills=None, query=None):
         """Use the native skill list with the registered Nexent tool names only."""

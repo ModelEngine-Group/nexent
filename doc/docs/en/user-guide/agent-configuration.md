@@ -176,7 +176,7 @@ On the editing page, click the **Version Management** icon next to **Publish** t
 
 After publishing, open the menu in the upper-right corner of the agent's card in **Agent Configuration**.
 
-- To list the current published version, choose the listing action, upload the required icon, add up to five tags and a description if needed, and submit the request. Check its review status in the [Agent Repository](./resource-repository/agent-repository.md).
+- To list the current published version, choose **Apply to list**, upload the required icon, add up to five tags and a description if needed, and submit the request. Check its review status in the [Review center](./resource-management#repository-review).
 - To evaluate the current published version, choose **Evaluate**. For the workflow, see [Agent Evaluation](./evaluation.md).
 
 ## 5. Use the agent {#use-agent}

@@ -1,5 +1,6 @@
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
+import type { TagResourcePredicate } from "@/types/tagManagement";
 import { submitResourceReview } from "./resourceReviewService";
 import log from "@/lib/logger";
 import { fetchWithAuth } from "@/lib/auth";
@@ -17,13 +18,13 @@ import type {
   McpContainerConfigPayload,
   McpContainerServerEntry,
   CommunityMcpCard,
-  McpTagStat,
   McpServiceItem,
   McpServerListRecord,
   ToggleMcpServicePayload,
   UpdateMcpServicePayload,
 } from "@/types/mcpTools";
 import type { McpTool } from "@/types/agentConfig";
+import type { GrantPayload } from "@/types/resourceGrant";
 
 export type McpToolsApiResult<T> = {
   success: boolean;
@@ -51,8 +52,7 @@ type AddContainerMcpToolPayload = {
   market_id?: number;
   port: number;
   mcp_config: McpContainerConfigPayload;
-  group_ids?: string;
-  ingroup_permission?: string;
+  grant?: GrantPayload;
   shared_fields?: Record<string, boolean>;
 };
 
@@ -75,7 +75,7 @@ export const fetchCommunityMcpCards = async (params: {
   cursor?: string | null;
   page?: number;
   transportType?: McpTransportType;
-  tag?: string;
+  tag_predicates?: TagResourcePredicate[];
   limit?: number;
 }) => {
   const result = await listCommunityMcpTools({
@@ -85,7 +85,7 @@ export const fetchCommunityMcpCards = async (params: {
     page: params.page,
     transport_type: params.transportType,
     deployment_type: params.deploymentType,
-    tag: params.tag?.trim() || undefined,
+    tag_predicates: params.tag_predicates,
     limit: params.limit ?? 30,
   });
 
@@ -101,24 +101,6 @@ export const fetchCommunityMcpCards = async (params: {
     nextCursor: string | null;
     total?: number;
   }>;
-};
-
-export const fetchCommunityMcpTagStats = async () => {
-  try {
-    const response = await fetchWithAuth(
-      API_ENDPOINTS.mcpTools.communityTagsStats
-    );
-    const data = await parseJson<ApiEnvelope<McpTagStat[]>>(response);
-    if (data.status !== "success") {
-      throw new Error("Failed to load community MCP tag stats");
-    }
-    return { success: true, data: data.data } as McpToolsApiResult<
-      McpTagStat[]
-    >;
-  } catch (error) {
-    log.error("fetchCommunityMcpTagStats failed", error);
-    throw error;
-  }
 };
 
 export const checkMcpContainerPortConflictService = async (payload: {
@@ -321,7 +303,7 @@ export const addContainerMcpToolServiceStream = async (
   throw new Error("Container MCP deployment ended before completion");
 };
 
-export const listMcpTools = async (params?: { tag?: string }) => {
+export const listMcpTools = async () => {
   const { getMcpServerList } = await import("./mcpService");
   const res = await getMcpServerList();
 
@@ -383,7 +365,7 @@ type CommunityMcpListPayload = {
   deployment_type?: "remote_link" | "container" | "api";
   sort_by_published_time?: boolean;
   search?: string;
-  tag?: string;
+  tag_predicates?: TagResourcePredicate[];
   transport_type?: McpTransportType;
   cursor?: string;
   page?: number;
@@ -442,7 +424,8 @@ const buildCommunityMcpListUrl = (
   if (payload.sort_by_published_time)
     query.set("sort_by_published_time", "true");
   if (payload.search) query.set("search", payload.search);
-  if (payload.tag) query.set("tag", payload.tag);
+  if (payload.tag_predicates?.length)
+    query.set("tag_predicates", JSON.stringify(payload.tag_predicates));
   if (payload.transport_type)
     query.set("transport_type", payload.transport_type.toString());
   if (payload.deployment_type)
@@ -634,7 +617,7 @@ export const addMcpToolService = async (payload: AddMcpServicePayload) => {
 };
 
 export const updateMcpToolService = async (
-  payload: UpdateMcpServicePayload
+  payload: UpdateMcpServicePayload | { mcp_id: number; grant: GrantPayload }
 ) => {
   try {
     const response = await fetchWithAuth(API_ENDPOINTS.mcp.update, {

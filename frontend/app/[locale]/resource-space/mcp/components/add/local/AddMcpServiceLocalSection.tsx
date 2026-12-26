@@ -9,7 +9,6 @@ import {
   Form,
   Input,
   InputNumber,
-  Select,
   Upload,
 } from "antd";
 import type { UploadFile } from "antd";
@@ -19,18 +18,14 @@ import { McpDeploymentType, McpTransportType } from "@/const/mcpTools";
 import type { LocalAddMcpDraft } from "@/types/mcpTools";
 import { useMcpAddLocal } from "@/hooks/mcpTools/useMcpAddLocal";
 import { useMcpFormRules } from "@/hooks/mcpTools/useMcpFormRules";
-import { useGroupList } from "@/hooks/group/useGroupList";
+import ResourceGrantTable from "@/components/common/resource-grant/ResourceGrantTable";
 import { useAuthorizationContext } from "@/components/providers/AuthorizationProvider";
-import McpGroupSelectionTable from "../../shared/McpGroupSelectionTable";
 import McpDeploymentCards from "../../shared/McpDeploymentCards";
 import McpConfigurationSteps from "../../shared/McpConfigurationSteps";
 import { usePermission } from "@/hooks/permission/usePermission";
-import { Can } from "@/components/permission/Can";
 import McpContainerLogsModal from "@/components/mcp/McpContainerLogsModal";
-import ResourceTagAssignmentModal from "@/components/tag/ResourceTagAssignmentModal";
-import TagChips from "@/components/tag/TagChips";
+import TagPicker from "@/components/tag/TagPicker";
 import { useTagDefinitions, useTagLibraries } from "@/hooks/useTagManagement";
-import McpTagField from "../../shared/McpTagField";
 import { testMcpConnectionService } from "@/services/mcpToolsService";
 
 const VALIDATION_FIELDS_BY_DEPLOYMENT: Record<
@@ -78,8 +73,6 @@ const createInitialDraft = (): LocalAddMcpDraft => ({
   containerPort: undefined,
   uploadImageFile: null,
   tags: [],
-  groupIds: [],
-  ingroupPermission: "READ_ONLY",
 });
 
 interface AddMcpServiceLocalSectionProps {
@@ -116,44 +109,24 @@ export default function AddMcpServiceLocalSection({
   const [logsOpen, setLogsOpen] = useState(false);
   const [step, setStep] = useState(0);
   const [testingConnection, setTestingConnection] = useState(false);
-  const [tagsOpen, setTagsOpen] = useState(false);
-  const [tagSelection, setTagSelection] = useState<Record<number, number[]>>(
-    {}
-  );
-  const tagLibraries = useTagLibraries({ enabled: tagsOpen });
+  const [tagSelection, setTagSelection] = useState<number[]>([]);
+  const tagLibraries = useTagLibraries();
   const defaultTagLibrary = tagLibraries.data?.find(
     (library) => library.bucket_key === "default_resource"
   );
   const tagDefinitions = useTagDefinitions(
     defaultTagLibrary?.bucket_id ?? null
   );
-  const selectedTags = (tagDefinitions.data ?? []).flatMap((definition) =>
-    (definition.values ?? [])
-      .filter((value) =>
-        tagSelection[definition.definition_id]?.includes(value.value_id)
-      )
-      .map((value) => ({
-        definition_id: definition.definition_id,
-        definition_key: definition.definition_key,
-        definition_name: definition.definition_name,
-        selection_mode: definition.selection_mode,
-        value_id: value.value_id,
-        display_value: value.display_value,
-        value_status: value.status,
-      }))
-  );
   const { isReady, can } = usePermission();
   const canSelectGroups = isReady && can("group:view");
   const { user } = useAuthorizationContext();
   const tenantId = user?.tenantId || null;
-  const { data: groupData, isLoading: loadingGroups } = useGroupList(tenantId);
-  const groups = groupData?.groups || [];
   const { submit, submitting } = useMcpAddLocal({
     enableOnCreate,
     onSuccess: (name, mcpId) => {
       setDraft(createInitialDraft());
       setDeploymentType(McpDeploymentType.REMOTE_LINK);
-      setTagSelection({});
+      setTagSelection([]);
       form.resetFields();
       onAdded(name, mcpId);
     },
@@ -182,8 +155,6 @@ export default function AddMcpServiceLocalSection({
         nextType === McpDeploymentType.LOCAL_IMAGE
           ? draft.uploadImageFile
           : null,
-      groupIds: draft.groupIds,
-      ingroupPermission: "READ_ONLY" as "EDIT" | "READ_ONLY" | "PRIVATE",
     });
     setDeploymentType(nextType);
     form.setFieldValue("transportType", nextTransport);
@@ -215,13 +186,6 @@ export default function AddMcpServiceLocalSection({
     },
   });
 
-  const handlePermissionChange = (value: string) => {
-    const permission = value as "EDIT" | "READ_ONLY" | "PRIVATE";
-    patchDraft({ ingroupPermission: permission });
-    if (permission === "PRIVATE") {
-      patchDraft({ groupIds: [] });
-    }
-  };
 
   const validateConfiguration = async () => {
     try {
@@ -243,7 +207,7 @@ export default function AddMcpServiceLocalSection({
       setDeploymentStarted(true);
       setDeployedContainerId(null);
     }
-    await submit(draft, Object.values(tagSelection).flat());
+    await submit(draft, tagSelection);
   };
 
   const handleTestConnection = async () => {
@@ -278,7 +242,6 @@ export default function AddMcpServiceLocalSection({
   const isContainer = deploymentType === McpDeploymentType.CONTAINER;
   const isLocalImage = deploymentType === McpDeploymentType.LOCAL_IMAGE;
   const isRemote = deploymentType === McpDeploymentType.REMOTE_LINK;
-  const isGroupSelectDisabled = draft.ingroupPermission === "PRIVATE" || isApi;
   const urlPlaceholder = isApi
     ? "mcpConfig.openapiService.form.serverUrlPlaceholder"
     : "mcpConfig.addServer.urlPlaceholder";
@@ -481,67 +444,27 @@ export default function AddMcpServiceLocalSection({
                   />
                 </Form.Item>
               )}
-              <McpTagField
-                disabled={submitting}
-                onEdit={() => setTagsOpen(true)}
-              >
-                {selectedTags.length > 0 ? (
-                  <TagChips assignments={selectedTags} max={4} singleLine />
-                ) : (
-                  <span className="text-sm text-muted-foreground">—</span>
-                )}
-              </McpTagField>
-            </div>
-            {canSelectGroups && (
-              <div hidden={!showGroupStep}>
-                <Can permission="kb:view">
-                  <Form.Item
-                    htmlFor="add-mcp-group-permission"
-                    label={t("mcpTools.addModal.groupPermission")}
-                  >
-                    <Select
-                      id="add-mcp-group-permission"
-                      value={draft.ingroupPermission ?? "READ_ONLY"}
-                      onChange={handlePermissionChange}
-                      disabled={isApi}
-                      options={[
-                        {
-                          value: "READ_ONLY",
-                          label: t(
-                            "knowledgeBase.ingroup.permission.READ_ONLY"
-                          ),
-                        },
-                        {
-                          value: "EDIT",
-                          label: t("knowledgeBase.ingroup.permission.EDIT"),
-                        },
-                        {
-                          value: "PRIVATE",
-                          label: t("knowledgeBase.ingroup.permission.PRIVATE"),
-                        },
-                      ]}
-                    />
-                  </Form.Item>
-                </Can>
-                <Form.Item
-                  label={t("tenantResources.groups.selectGroup")}
-                  extra={
-                    isApi
-                      ? t("mcpTools.detail.groupPermissionUnsupported")
-                      : undefined
+              <Form.Item label={t("mcpTools.form.tagsOptional")}>
+                <TagPicker
+                  definitions={tagDefinitions.data ?? []}
+                  loading={
+                    tagLibraries.loading || tagDefinitions.loading || submitting
                   }
-                >
-                  <McpGroupSelectionTable
-                    groups={groups}
-                    loading={loadingGroups}
-                    selectedGroupIds={
-                      isGroupSelectDisabled ? [] : (draft.groupIds ?? [])
-                    }
-                    disabled={isGroupSelectDisabled}
-                    onChange={(groupIds) => patchDraft({ groupIds })}
-                  />
-                </Form.Item>
-              </div>
+                  value={tagSelection}
+                  onChange={setTagSelection}
+                />
+              </Form.Item>
+            </div>
+            {showGroupStep && (
+              <ResourceGrantTable
+                resourceType="mcp"
+                tenantId={tenantId}
+                savedGrant={{ scope: "groups", items: [] }}
+                readOnly={false}
+                value={draft.grant ?? null}
+                onChange={(grant) => patchDraft({ grant: grant ?? undefined })}
+                disabled={submitting}
+              />
             )}
           </Form>
         </div>
@@ -603,17 +526,6 @@ export default function AddMcpServiceLocalSection({
             containerId={deployedContainerId}
           />
         )}
-        <ResourceTagAssignmentModal
-          open={tagsOpen}
-          onClose={() => setTagsOpen(false)}
-          resourceType="mcp_service"
-          resourceId=""
-          definitions={tagDefinitions.data ?? []}
-          definitionsLoading={tagLibraries.loading || tagDefinitions.loading}
-          canEdit
-          initialSelection={tagSelection}
-          onConfirmSelection={setTagSelection}
-        />
       </div>
     </ConfigProvider>
   );

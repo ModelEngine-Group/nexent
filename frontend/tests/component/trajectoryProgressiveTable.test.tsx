@@ -220,6 +220,39 @@ it("limits the automatic search for the first row to two 64 KiB chunks", async (
   ]);
 });
 
+it("releases the model projection when a large prefix rolls into the text window", async () => {
+  const source =
+    " ".repeat(16 * chunkSize) +
+    '{"messages":[{"role":"user","content":"tail"}]}';
+  const { reference, read } = archive(source);
+  content.mockImplementation(async (_conversation, _id, offset) =>
+    read(offset)
+  );
+  const view = render(modelBody("input", reference));
+  await screen.findByRole("button", {
+    name: "trajectory.loadRemainingContent",
+  });
+  await waitFor(() => expect(content).toHaveBeenCalledTimes(2));
+  for (let index = 2; index <= 16; index++)
+    await act(async () => {
+      fireEvent.click(
+        screen.getByRole("button", { name: "trajectory.loadRemainingContent" })
+      );
+    });
+  expect(content).toHaveBeenCalledTimes(17);
+  expect(screen.getByText("trajectory.windowedContent")).toBeVisible();
+  expect(screen.queryByRole("table")).toBeNull();
+  expect(screen.queryByText("JSON")).toBeNull();
+  expect(view.container.querySelector("pre code")?.textContent).toBe(
+    source.slice(14 * chunkSize)
+  );
+  await userEvent.click(
+    screen.getByRole("button", { name: "trajectory.previousChunk" })
+  );
+  expect(content.mock.calls.at(-1)?.[2]).toBe(13 * chunkSize);
+  expect(screen.queryByText("trajectory.tableAwaitingContent")).toBeNull();
+});
+
 it.each(["trajectory.text", "JSON"])(
   "keeps successful rows on error and the user's %s mode when a retried read completes",
   async (mode) => {

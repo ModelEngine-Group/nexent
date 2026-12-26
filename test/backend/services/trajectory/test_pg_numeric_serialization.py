@@ -92,4 +92,7 @@ def test_pg_token_numbers_survive_json_responses_and_fresh_paging(
         page_size=1,
     )
     assert second["items"] == [] and second["total"] == 1
-    assert session.execute.call_count == 2
+    settings = session.execute.call_args_list[::2]
+    queries = session.execute.call_args_list[1::2]
+    assert [str(call.args[0]) for call in settings] == ["SET LOCAL jit = off"] * 2
+    assert [call.args[1]["offset"] for call in queries] == [0, 1]

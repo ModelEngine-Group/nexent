@@ -13,6 +13,7 @@ import {
   parseContainerMcpConfigJson,
 } from "@/services/mcpToolsService";
 import { getMcpAddErrorMessage } from "@/lib/mcpTools";
+import { toGrantPayload } from "@/services/resourceGrantService";
 import { checkContainerPortAvailable } from "./useContainerPortAvailability";
 import {
   McpDeploymentType,
@@ -111,6 +112,8 @@ export function useMcpAddLocal({
     setSubmitting(true);
     try {
       let mcpId: number | undefined;
+      // All deployment types submit the selected group permissions with the service.
+      const grant = draft.grant ? toGrantPayload(draft.grant) : undefined;
       let createdServiceName = trimmedName;
       let createdContainerId: string | undefined;
       // Embed creator identity so the "我的" card can display the developer
@@ -145,13 +148,8 @@ export function useMcpAddLocal({
           : undefined;
 
         const result = await uploadMcpImageStream(
-          file,
-          draft.containerPort,
-          trimmedName,
-          envVars,
-          undefined,
-          draft.groupIds?.join(","),
-          draft.ingroupPermission,
+          file, draft.containerPort, trimmedName, envVars,
+          undefined, grant,
           draft.sharedFields ? JSON.stringify(draft.sharedFields) : undefined,
           (containerId) => onContainerStarted?.(containerId)
         );
@@ -181,8 +179,7 @@ export function useMcpAddLocal({
             registry_json: registryJson,
             port: draft.containerPort as number,
             mcp_config: mcpConfig,
-            group_ids: draft.groupIds?.join(",") ?? undefined,
-            ingroup_permission: draft.ingroupPermission ?? undefined,
+            grant,
             shared_fields: draft.sharedFields ?? undefined,
           },
           (result) => {
@@ -203,8 +200,7 @@ export function useMcpAddLocal({
           config_json: configJson,
           registry_json: registryJson,
           enabled: enableOnCreate,
-          group_ids: draft.groupIds?.join(",") ?? undefined,
-          ingroup_permission: draft.ingroupPermission ?? undefined,
+          grant,
           shared_fields: draft.sharedFields ?? undefined,
           ssl_verify: draft.sslVerify ?? true,
         });
@@ -214,22 +210,31 @@ export function useMcpAddLocal({
       message.success(t("mcpTools.add.success"));
       if (tagValueIds.length > 0) {
         try {
-          const servers = await getMcpServerList(user?.tenantId);
-          const records: McpServerListRecord[] = servers.data;
-          const matches = records.filter(
-            (server) =>
-              server.service_name === createdServiceName &&
-              (isContainer || isLocalImage
-                ? Boolean(createdContainerId) &&
-                  server.container_id === createdContainerId
-                : server.mcp_url === draft.serverUrl.trim())
-          );
-          if (!servers.success || matches.length !== 1 || !matches[0].mcp_id) {
-            throw new Error("Created MCP service could not be identified");
+          // Some container streams only return a container ID. Prefer the
+          // created service ID whenever the response includes one.
+          if (!mcpId) {
+            const servers = await getMcpServerList(user?.tenantId);
+            const records: McpServerListRecord[] = servers.data;
+            const matches = records.filter(
+              (server) =>
+                server.service_name === createdServiceName &&
+                (isContainer || isLocalImage
+                  ? Boolean(createdContainerId) &&
+                    server.container_id === createdContainerId
+                  : server.mcp_url === draft.serverUrl.trim())
+            );
+            if (
+              !servers.success ||
+              matches.length !== 1 ||
+              !matches[0].mcp_id
+            ) {
+              throw new Error("Created MCP service could not be identified");
+            }
+            mcpId = matches[0].mcp_id;
           }
           await tagManagementApi.replaceAssignments(
             "mcp_service",
-            String(matches[0].mcp_id),
+            String(mcpId),
             { value_ids: tagValueIds }
           );
         } catch (error) {

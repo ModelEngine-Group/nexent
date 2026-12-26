@@ -1,5 +1,6 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
+from contracts.errors.exceptions import ResourceBindingError
 import json
 import logging
 from http import HTTPStatus
@@ -40,7 +41,6 @@ from management.services.repository.agent.listing import (
     get_agent_repository_listing_detail_impl,
     import_agent_from_repository_impl,
     list_agent_repository_listings_impl,
-    list_agent_repository_tag_stats_impl,
     list_my_editable_agents_impl,
     list_official_agent_management_impl,
     update_agent_repository_status_impl,
@@ -185,7 +185,6 @@ async def list_agent_repository_listings_api(
         None,
         description="Structured tag predicates encoded as JSON",
     ),
-    tag: Optional[str] = Query(None, description="Filter by an exact tag"),
     sort_by_update_time: bool = Query(False, description="Sort by repository publish time descending"),
     sort_by_published_time: bool = Query(False, description="Sort by actual approval time descending"),
     sort_by_downloads: bool = Query(False, description="Sort by cumulative agent copies descending"),
@@ -214,8 +213,6 @@ async def list_agent_repository_listings_api(
         predicates = _parse_tag_predicates(tag_predicates)
         if predicates:
             filters["tag_predicates"] = predicates
-        if tag:
-            filters["tag"] = tag
         if ownership:
             filters["ownership"] = ownership
         result = list_agent_repository_listings_impl(tenant_id, **filters)
@@ -226,20 +223,6 @@ async def list_agent_repository_listings_api(
     except ValueError as e:
         logger.warning(f"Invalid agent repository listings request parameters: {str(e)}")
         raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=str(e))
-
-
-@agent_repository_router.get("/tags")
-async def list_agent_repository_tag_stats_api(authorization: str = Header(None)):
-    """List shared repository tag values with counts for the caller tenant."""
-    try:
-        _, tenant_id = get_current_user_id(authorization)
-        return JSONResponse(
-            status_code=HTTPStatus.OK,
-            content={"items": list_agent_repository_tag_stats_impl(tenant_id)},
-        )
-    except UnauthorizedError as e:
-        logger.warning(f"Unauthorized agent repository tag-stat access: {str(e)}")
-        raise HTTPException(status_code=HTTPStatus.UNAUTHORIZED, detail=str(e))
 
 
 @agent_repository_router.get("/mine")
@@ -505,6 +488,14 @@ async def import_agent_from_repository_api(
     except AgentToolImportError as e:
         logger.warning("Agent repository tool validation failed (id=%s): %s", agent_repository_id, e)
         raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=str(e))
+    except ResourceBindingError as exc:
+        # A tool of the listing belongs to an MCP service the installer cannot use.
+        logger.warning(
+            "Agent repository import refused, a tool service is not visible (id=%s, code=%s)",
+            agent_repository_id,
+            exc.code,
+        )
+        raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail={"code": exc.code})
     except ValueError as e:
         logger.warning(f"Agent repository listing not found for import (id={agent_repository_id}): {str(e)}")
         raise HTTPException(status_code=HTTPStatus.NOT_FOUND, detail=str(e))

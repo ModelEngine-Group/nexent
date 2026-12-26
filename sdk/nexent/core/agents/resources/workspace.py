@@ -275,6 +275,9 @@ class WorkspaceResources:
         language = getattr(self.observer, "lang", "en")
         mapping = getattr(self, "workspace_mapping", None)
         display_workspace = mapping.container_root if mapping is not None else workspace
+        if getattr(getattr(self, "core_run_info", None), "_sandbox_commands", None) is not None:
+            # Shell operands are run-relative. The model and replayed task need no host or container path.
+            display_workspace = "."
         workspace_note = render_user_context(language, "workspace_note", {"workspace": display_workspace})
         self._initialize_sandbox_workspaces()
         return query + workspace_note
@@ -640,13 +643,18 @@ class WorkspaceResources:
                 continue
             try:
                 upload_path = str(mapping.to_container(path)) if mapping is not None else str(path)
-                upload_tool.forward(upload_path, relative.as_posix())
+                if commands is not None:
+                    # Shell outputs include empty files and must not emit host-path progress cards.
+                    artifact = upload_tool.upload_artifact(upload_path, relative.as_posix())
+                    self._record_workspace_upload(artifact)
+                else:
+                    upload_tool.forward(upload_path, relative.as_posix())
             except Exception as exc:
                 logger.error("Failed to upload workspace output %s: %s", path, exc)
                 self.observer.add_message(
                     "",
                     ProcessType.WARNING,
-                    f"Failed to upload output file {relative}: {exc}",
+                    f"Failed to upload output file {relative.as_posix()}. Check the file and try again.",
                 )
 
         if self._workspace_uploads:

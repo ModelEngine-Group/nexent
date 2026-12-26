@@ -187,17 +187,9 @@ export class AgentPage {
     semanticToolName = "knowledge_base_search",
   ): Promise<Record<string, unknown>> {
     await this.openBasic();
-    // Knowledge binding lives in the 知识库管理 section; selection goes
-    // through the AddKnowledgeDrawer (rows are CheckMark buttons with
-    // aria-pressed, not checkboxes) and the drawer's 确认 drives the real
-    // autosave. The autosave is two requests: POST /api/agent/update
-    // (enabled tool ids) followed by POST /api/tool/update carrying the
-    // tool's own params (index_names / kds_list). The tool-config request is
-    // the one that proves the selection, so it is captured and returned.
+    // Capture the binding and its tool-specific indices from the same successful draft save.
     await this.openSection("知识库管理");
     const toolId = await this.toolIdBySemanticName(semanticToolName);
-    const selectionParam =
-      semanticToolName === "aidp_search" ? "kds_list" : "index_names";
     await this.page.getByTestId("agent-knowledge-base-add-entry").click();
     const drawer = this.page.getByRole("dialog");
     await expect(drawer.getByPlaceholder("搜索知识库名称及描述")).toBeVisible();
@@ -209,35 +201,22 @@ export class AgentPage {
     // selection (the old CheckMark button/aria-pressed shape was replaced).
     await item.click();
     await expect(item).toHaveAttribute("aria-selected", "true");
-    const toolSaves: Record<string, unknown>[] = [];
-    const captureToolSave = (response: Response) => {
+    const saved = this.page.waitForResponse((response) => {
       const request = response.request();
-      if (request.method() !== "POST") return;
-      if (!new URL(request.url()).pathname.endsWith("/api/tool/update")) return;
-      try {
-        toolSaves.push((request.postDataJSON() ?? {}) as Record<string, unknown>);
-      } catch {
-        // A body-less request cannot carry the selection; skip it.
-      }
-    };
-    this.page.on("response", captureToolSave);
-    try {
-      await drawer.getByRole("button", { name: "确认", exact: true }).click();
-      const selected = this.page.getByTestId("agent-selected-knowledge-base-name").filter({ hasText: knowledgeBaseName });
-      await expect(selected).toBeVisible();
-      const hasSelection = (payload: Record<string, unknown>) => {
-        if (Number(payload.tool_id) !== toolId) return false;
-        const params = payload.params as Record<string, unknown> | undefined;
-        const value = params?.[selectionParam];
-        return typeof value === "string"
-          ? value.length > 2
-          : Array.isArray(value) && value.length > 0;
-      };
-      await expect.poll(() => toolSaves.some(hasSelection), { timeout: 30_000 }).toBe(true);
-      return toolSaves.filter(hasSelection).pop() ?? {};
-    } finally {
-      this.page.off("response", captureToolSave);
-    }
+      if (request.method() !== "POST" || !new URL(response.url()).pathname.endsWith("/api/agent/update")) return false;
+      const body = request.postDataJSON();
+      return body.enabled_tool_ids?.includes(toolId) && body.tool_params?.[toolId] !== undefined;
+    });
+    const [response] = await Promise.all([
+      saved,
+      drawer.getByRole("button", { name: "确认", exact: true }).click(),
+    ]);
+    expect(response.ok()).toBe(true);
+    const body = response.request().postDataJSON();
+    const params = body.tool_params[toolId];
+    expect(params.index_names).toEqual(expect.arrayContaining([expect.any(String)]));
+    await expect(this.page.getByTestId("agent-selected-knowledge-base-name").filter({ hasText: knowledgeBaseName })).toBeVisible();
+    return { agent_id: body.agent_id, tool_id: toolId, params, enabled: true };
   }
 
   /**
@@ -355,6 +334,13 @@ export class AgentPage {
       await addEntry.click();
       const drawer = this.page.getByRole("dialog", { name: "添加模型", exact: true });
       const choice = drawer.getByRole("checkbox", { name: displayName, exact: true });
+      // The drawer only renders models from its active provider.
+      const providers = drawer.getByRole("button", { name: /›$/ });
+      await expect(providers.first().or(choice).first()).toBeVisible();
+      for (const provider of await providers.all()) {
+        if (await choice.isVisible()) break;
+        await provider.click();
+      }
       await expect(choice).toBeVisible();
       if (!(await choice.isChecked())) await choice.click();
       const saved = this.page.waitForResponse(r => r.url().includes("/api/agent/update") && r.request().method() === "POST" && Array.isArray(r.request().postDataJSON()?.model_ids) && r.request().postDataJSON().model_ids.length > 0);

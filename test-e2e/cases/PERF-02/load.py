@@ -26,7 +26,7 @@ from shared.sse import assert_terminal_event, read_sse
 
 
 TIERS = ((10, 30), (25, 30), (50, 120))
-SERVICES = ("nexent-gateway", "nexent-config", "nexent-runtime", "nexent-postgresql")
+SERVICES = ("nexent-gateway", "nexent-management", "nexent-runtime", "nexent-postgresql")
 
 
 def docker_json(*args):

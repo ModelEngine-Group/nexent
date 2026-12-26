@@ -12,6 +12,7 @@ const budgetMaximum = 1_000_000;
 
 export async function prepareControls(page: Page, histories: Array<Record<string, any>> = []) {
   const base = await prepareWorkbench(page, 1, { reasoning: true, histories });
+  base.authorization.permissions.push("skill:view");
   const state = { ...base, delayedRunId: "", requests: [] as Array<{ path: string; body: any; effective: any; explicit: any }>,
     unavailable: false, delayed: false, release: () => {}, configDelay: 0,
     omitEffortDefault: false, omitBudgetDefault: false, omitSamplingDefaults: false, effortModelName: "Effort B",

@@ -278,6 +278,8 @@ async def get_snapshot(
     snapshot_id: Annotated[str | None, Query(max_length=8192)] = None,
     node_id: Annotated[str | None, Query(max_length=256)] = None,
     limit: Annotated[int, Query(ge=1, le=500)] = 200,
+    progressive: bool = False,
+    resume_cursor: Annotated[str | None, Query(max_length=8192)] = None,
 ):
     return await dispatch(
         request,
@@ -292,7 +294,10 @@ async def get_snapshot(
             snapshot_id=snapshot_id,
             node_id=node_id,
             limit=limit,
+            progressive=progressive,
+            resume_cursor=resume_cursor,
         ),
+        request_owned=progressive,
     )
 
 
@@ -304,13 +309,17 @@ async def get_content(
     authorization: str | None = Header(None),
     offset: Annotated[int, Query(ge=0)] = 0,
     limit: Annotated[int, Query(ge=4, le=1048576)] = 1048576,
+    progressive: bool = False,
+    resume_cursor: Annotated[str | None, Query(max_length=8192)] = None,
 ):
     return await dispatch(
         request,
         authorization,
         lambda service, actor: service.content(
-            actor, conversation_id, content_id, offset=offset, limit=limit
+            actor, conversation_id, content_id, offset=offset, limit=limit,
+            progressive=progressive, resume_cursor=resume_cursor,
         ),
+        request_owned=progressive,
     )
 
 

@@ -37,6 +37,11 @@ def metadata_client(mocker):
 
 
 @pytest.fixture(autouse=True)
+def knowledge_functional_permissions(monkeypatch):
+    monkeypatch.setattr("permission.authorization.dac.get_role_permissions", lambda _, tenant_id=None: {"kb:view", "kb:edit"})
+
+
+@pytest.fixture(autouse=True)
 def _prepared_evaluation_config_snapshot(prepared_evaluation_config_snapshot):
     return prepared_evaluation_config_snapshot
 

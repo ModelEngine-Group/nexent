@@ -9,6 +9,8 @@ implementations:
 acceptance_bindings:
   AC-01: [test_workbench_skill_snapshot]
   AC-02: [test_workbench_skill_snapshot_rejects_changes]
+  AC-03: [test_local_workbench_captures_once_and_uses_edits_on_the_next_turn]
+  AC-04: [test_public_chat_skill_files_are_staged_on_first_use]
 preparation:
   families: []
   anchors: false

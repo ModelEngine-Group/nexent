@@ -191,7 +191,6 @@ def _apply_skill_repository_filters(
     skill_ids: Optional[List[int]],
     publisher_skill_ids: Optional[Dict[str, List[int]]] = None,
     search: Optional[str],
-    tag: Optional[str],
 ):
     query = query.filter(SkillRepository.delete_flag != "Y")
     if publisher_tenant_id is not None:
@@ -214,8 +213,6 @@ def _apply_skill_repository_filters(
         query = query.filter(or_(*scoped_predicates) if scoped_predicates else false())
     if category_id is not None:
         query = query.filter(SkillRepository.category_id == category_id)
-    if tag and tag.strip():
-        query = query.filter(SkillRepository.tags.any(tag.strip()))
 
     keyword = (search or "").strip()
     if keyword:
@@ -242,7 +239,6 @@ def list_skill_repository_summaries(
     page: int = 1,
     page_size: int = 10,
     search: Optional[str] = None,
-    tag: Optional[str] = None,
     sort_by_update_time: bool = False,
     publisher_skill_ids: Optional[Dict[str, List[int]]] = None,
     sort_by_published_time: bool = False,
@@ -281,7 +277,6 @@ def list_skill_repository_summaries(
             skill_ids=skill_ids,
             category_id=category_id,
             search=search,
-            tag=tag,
             publisher_skill_ids=publisher_skill_ids,
         )
 
@@ -363,29 +358,6 @@ def list_skill_repository_skill_refs(
         }
         for row in rows
     ]
-
-
-def list_skill_repository_tag_stats(publisher_tenant_id: Optional[str] = None) -> List[Dict[str, Any]]:
-    """Return shared repository tags and their listing counts for one tenant."""
-    with get_db_session() as session:
-        rows = (
-            session.query(
-                func.unnest(SkillRepository.tags).label("tag"),
-                func.count(SkillRepository.skill_repository_id).label("count"),
-            )
-            .filter(
-                SkillRepository.delete_flag != "Y",
-                or_(
-                    publisher_tenant_id is None,
-                    SkillRepository.publisher_tenant_id == publisher_tenant_id,
-                ),
-                SkillRepository.status == "shared",
-            )
-            .group_by("tag")
-            .order_by("tag")
-            .all()
-        )
-    return [{"tag": str(row.tag), "count": int(row.count)} for row in rows if row.tag]
 
 
 def update_skill_repository_by_id(

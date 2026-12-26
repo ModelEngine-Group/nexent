@@ -30,7 +30,7 @@ journey("JIUWEN-AGENT-CREATOR-D4-001", async ({ page, expect, contract }) => {
           complete: "Complete",
           failed: "Execution failed",
         };
-  const container = config.container || "nexent-config";
+  const container = config.container || "nexent-management";
   const target =
     "/tmp/agent_card_" + randomUUID().replaceAll("-", "").slice(0, 12);
   const privateState = join(contract.caseDir, "private-state.json");

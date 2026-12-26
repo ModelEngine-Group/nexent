@@ -15,7 +15,7 @@ python_owner = ContextVar("sandbox_python_owner", default=None)
 class SandboxRunState:
     """One root owns cleanup. Children share reservations and unresolved references."""
 
-    def __init__(self, root):
+    def __init__(self, root, *, parallel_python=False):
         self.root = root
         self._lock = Lock()
         self._closed = False
@@ -23,6 +23,8 @@ class SandboxRunState:
         self._owns_hold = False
         self._readers = 0
         self._writer = None
+        self._parallel_python = parallel_python
+        self._kernels = {}
         self._generation = None
         self._pending = {}
         self.last_append = None
@@ -54,7 +56,8 @@ class SandboxRunState:
         """
         with self._lock:
             pending = self._pending.get(execution_id)
-            if (pending is None or pending.reconciling or not self._frozen or self._writer or self._readers
+            if (pending is None or pending.reconciling or not self._frozen
+                    or self._writer or self._readers or self._kernels
                     or (discard and (not self._closed or pending.session_probe is None))
                     or (not discard and not callable(verify))):
                 return False
@@ -82,14 +85,36 @@ class SandboxRunState:
         return pending, outcome
 
     @contextmanager
+    def reserve_python(self, kernel_id):
+        """Share a pinned run only across distinct kernels, never with a workspace operation."""
+        if not self._parallel_python or not kernel_id or not self._generation:
+            with self.reserve(write=True, owner=python_owner.get()):
+                yield
+            return
+        with self._lock:
+            if self._closed or self._frozen or self._writer or self._readers or kernel_id in self._kernels:
+                raise RuntimeError("Sandbox workspace busy or retained")
+            self._kernels[kernel_id] = python_owner.get() or object()
+        try:
+            yield
+        finally:
+            with self._lock:
+                if self._writer:
+                    # A synchronous callback outlived this kernel invocation.
+                    self._frozen = self.root._retain_workspace = True
+                self._kernels.pop(kernel_id)
+
+    @contextmanager
     def reserve(self, *, write=False, owner=None):
         with self._lock:
             parent = self._writer
-            if (self._closed or self._frozen or (parent and parent is not callback_owner.get())
-                    or (write and self._readers)):
+            callback = callback_owner.get()
+            borrowing = len(self._kernels) == 1 and next(iter(self._kernels.values())) is callback
+            if (self._closed or self._frozen or (parent and parent is not callback)
+                    or (self._kernels and not borrowing) or (write and self._readers)):
                 raise RuntimeError("Sandbox workspace busy or retained")
             # A synchronous callback borrows the writer, even for a read.
-            if write or parent:
+            if write or parent or borrowing:
                 self._writer = current = owner or object()
             else:
                 self._readers += 1
@@ -97,7 +122,7 @@ class SandboxRunState:
             yield
         finally:
             with self._lock:
-                if write or parent:
+                if write or parent or borrowing:
                     if self._writer is current:
                         self._writer = parent
                     else:
@@ -119,5 +144,5 @@ class SandboxRunState:
     def close(self):
         with self._lock:
             self._closed = True
-            if self._readers or self._writer or self._pending:
+            if self._readers or self._writer or self._kernels or self._pending:
                 self.root._retain_workspace = True

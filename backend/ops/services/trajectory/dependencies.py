@@ -85,10 +85,22 @@ def get_service():
     return _service
 
 
+def expire_preparations():
+    """Sweep abandoned jobs and completed indexes without initializing the read service."""
+    with _lock:
+        service = _service
+    if service is not None:
+        service.preparations.expire()
+        service.summaries.expire()
+
+
 def reset_service():
     """Release process-local clients after all managed workers and readers have stopped."""
     global _service, _cache_client, _step_index
     with _lock:
+        if _service is not None:
+            _service.preparations.expire(all_entries=True)
+            _service.summaries.expire(all_entries=True)
         _service = None
         index, _step_index = _step_index, None
         cache, _cache_client = _cache_client, None

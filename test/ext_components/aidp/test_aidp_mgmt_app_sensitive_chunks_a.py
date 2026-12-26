@@ -449,7 +449,7 @@ class TestKnowledgeBaseSensitiveIntercept:
         ) as mock_create, \
              patch.object(aidp_permission_service.aidp_permission_db, "get_permission_by_kb_id",
                           return_value=None), \
-             patch.object(aidp_permission_service, "create_permission", return_value=1), \
+             patch.object(aidp_permission_service, "create_permission_with_grants", return_value=1), \
              patch.object(aidp_permission_service, "update_resource_status", return_value=True):
             response = client.post(
                 "/aidp-mgmt/knowledge-bases",

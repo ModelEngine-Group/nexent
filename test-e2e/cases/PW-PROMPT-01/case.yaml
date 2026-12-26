@@ -29,7 +29,7 @@ case:
     action: 点击生成提示词，在输入框要求只修订职责Prompt并保留run_id标记，其他配置不变。
     expected: 未请求修改的名称、作者、描述、模型、工具、技能、子智能体、开场白和示例问题保持不变。
   - order: 4
-    action: 提交并确认真实POST /agent/nl2agent/run请求成功且流式响应完成。
+    action: 提交并确认真实POST /agent/nl2agent/run请求成功且流式响应完成，检查预览包含标记且原职责未变，再点击「确认应用」。
     expected: 真实智能生成请求完成且职责Prompt发生预期修订。
   - order: 5
     action: 等待职责Prompt回写为非空新内容并含标记，核对描述、模型和资源绑定未被覆盖。
@@ -58,7 +58,7 @@ case:
   - 在模型与提示词区定位统一职责Prompt编辑器，并确认智能生成面板的生成提示词建议可见。
   - 录入固定基础Prompt，等待autosave并核对无关配置不变。
   - 点击生成提示词，在输入框要求只修订职责Prompt并保留run_id标记，其他配置不变。
-  - 提交并确认真实POST /agent/nl2agent/run请求成功且流式响应完成。
+  - 提交并确认真实POST /agent/nl2agent/run请求成功且流式响应完成，检查预览包含标记且原职责未变，再点击「确认应用」。
   - 等待职责Prompt回写为非空新内容并含标记，核对描述、模型和资源绑定未被覆盖。
   - 在当前统一Prompt编辑器内手动追加固定标记并等待autosave。
   - 切换至另一Agent再切回，核对最终职责Prompt。

@@ -40,7 +40,7 @@ vi.mock("@/hooks/agentRepository/useAgentRepositoryListings", () => ({
   useImportAgentFromRepository: () => ({ mutateAsync: importAgent }),
 }));
 
-it("displays the server's knowledge and skill copy names when installing an official Agent", async () => {
+it("displays the server's knowledge and skill copy names when creating an agent from an official template", async () => {
   precheck.mockReturnValue({
     has_abnormal: true,
     percent: 50,
@@ -91,6 +91,11 @@ it("displays the server's knowledge and skill copy names when installing an offi
     </ConfigProvider>
   );
 
+  const drawer = await screen.findByRole("dialog");
+  expect(drawer.closest(".ant-drawer-right")).toBeInTheDocument();
+  expect(drawer).not.toHaveTextContent("%");
+  expect(drawer).toHaveTextContent("Configuration progress · 0/2 ready");
+  expect(drawer).toHaveTextContent("Configuration checklist");
   const createKnowledgeBase = await screen.findByRole("radio", {
     name: /Create a new knowledge base.*FAQ Copy 2/,
   });
@@ -98,7 +103,9 @@ it("displays the server's knowledge and skill copy names when installing an offi
     screen.getByRole("radio", { name: /Install as new skill.*Invoices Copy 3/ })
   ).toBeChecked();
   await userEvent.click(createKnowledgeBase);
-  await userEvent.click(screen.getByRole("button", { name: "Copy" }));
+  await userEvent.click(
+    screen.getByRole("button", { name: "Create from template" })
+  );
   await waitFor(() =>
     expect(importAgent).toHaveBeenCalledExactlyOnceWith({
       agentRepositoryId: 10,

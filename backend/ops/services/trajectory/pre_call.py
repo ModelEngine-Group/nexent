@@ -1,6 +1,8 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Project the intervals before and after physical calls without changing the original trace."""
 
+from nexent.monitor.trajectory.reader import READ_CHECKPOINT
+
 from .primitives import finite_number
 from .runtime_preparation import group_runtime
 
@@ -21,7 +23,7 @@ def _phase(root, name, status, started, finished, duration):
     }
 
 
-def group_call_phases(nodes, root_id, spans, aliases, check, runtime_details):
+def group_call_phases(nodes, root_id, spans, aliases, check, runtime_details, *, indexed=False):
     """Use complete physical boundaries before simplification or pagination can hide calls."""
     root = nodes[root_id]
     if root["kind"] != "agent" or not root["started_at"] or not root["finished_at"]:
@@ -32,14 +34,16 @@ def group_call_phases(nodes, root_id, spans, aliases, check, runtime_details):
     start = end = first = last = None
     valid_ends = True
     recorded, setup = set(), []
-    for key, (span, attrs) in spans.items():
+    for index, (key, (span, attrs)) in enumerate(spans.items()):
+        if index and index % 256 == 0:
+            yield READ_CHECKPOINT
         node = nodes.get(aliases[key])
         if node is None:
             continue
         check()
         begin = finite_number(span.get("startTimeUnixNano"), integer=True)
         finish = finite_number(span.get("endTimeUnixNano"), integer=True)
-        if node is root:
+        if node["id"] == root_id:
             if span.get("name") != "agent.run" and not attrs.get("nexent.trajectory.root"):
                 return nodes
             start, end = begin, finish
@@ -56,6 +60,9 @@ def group_call_phases(nodes, root_id, spans, aliases, check, runtime_details):
             if node["parent_id"] == root_id and node["name"] in (PRE_CALL, POST_CALL):
                 recorded.add(node["name"])
             elif not node["_models"] and not node["_tools"] and begin is not None and finish is not None:
+                if indexed:
+                    check(retained=768 + 4 * (len(node["id"]) + len(node["name"]) + len(node["parent_id"] or "")))
+                    node = {key: node[key] for key in ("id", "name", "parent_id")}
                 setup.append((node, begin, finish))
 
     if start is None or end is None or end < start:
@@ -82,7 +89,10 @@ def group_call_phases(nodes, root_id, spans, aliases, check, runtime_details):
                 step["attributes"]["nexent.agent_run_id"] = run_id
         contained = [item for item in setup if start <= item[1] <= item[2] <= stop]
         group_runtime(nodes, step, start, stop, contained, runtime_details)
-        nodes = {root_id: root, step["id"]: step, **nodes}
+        if not indexed:
+            nodes = {root_id: root, step["id"]: step, **nodes}
+        else:
+            nodes[step["id"]] = step
 
     if not valid_ends or last is None or last[0] >= end or POST_CALL in recorded:
         return nodes

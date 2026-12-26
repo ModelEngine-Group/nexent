@@ -177,29 +177,21 @@ export default defineConfig({
                 "collapsed": false,
                 "items": [
                   {
-                    "text": "Agent Space",
+                    "text": "Agent Repository",
                     "link": "/en/user-guide/resource-repository/agent-repository"
                   },
                   {
-                    "text": "MCP Space",
+                    "text": "MCP Repository",
                     "link": "/en/user-guide/resource-repository/mcp-repository"
                   },
                   {
-                    "text": "Skill Space",
+                    "text": "Skill Repository",
                     "link": "/en/user-guide/resource-repository/skill-repository",
                     "collapsed": false,
                     "items": [
                       {
                         "text": "Official Skills",
                         "link": "/en/user-guide/resource-repository/official-skills"
-                      },
-                      {
-                        "text": "Using create-docx",
-                        "link": "/en/user-guide/resource-repository/create-docx"
-                      },
-                      {
-                        "text": "Custom File Generation Skills",
-                        "link": "/en/user-guide/resource-repository/custom-file-generation-skill"
                       }
                     ]
                   }
@@ -242,7 +234,30 @@ export default defineConfig({
               },
               {
                 "text": "Resource Management",
-                "link": "/en/user-guide/resource-management"
+                "link": "/en/user-guide/resource-management",
+                "collapsed": false,
+                "items": [
+                  {
+                    "text": "User Management",
+                    "link": "/en/user-guide/users-and-permissions#user-management"
+                  },
+                  {
+                    "text": "User Group Management",
+                    "link": "/en/user-guide/users-and-permissions#user-group-management"
+                  },
+                  {
+                    "text": "Custom Roles",
+                    "link": "/en/user-guide/users-and-permissions#custom-roles"
+                  },
+                  {
+                    "text": "Permission Catalog",
+                    "link": "/en/user-guide/users-and-permissions#permission-catalog-and-permission-points"
+                  },
+                  {
+                    "text": "Resource Grants",
+                    "link": "/en/user-guide/users-and-permissions#resource-grants"
+                  }
+                ]
               },
               {
                 "text": "Operations Management",
@@ -642,14 +657,6 @@ export default defineConfig({
                       {
                         "text": "官方 Skill",
                         "link": "/zh/user-guide/resource-repository/official-skills"
-                      },
-                      {
-                        "text": "create-docx 使用示例",
-                        "link": "/zh/user-guide/resource-repository/create-docx"
-                      },
-                      {
-                        "text": "自定义文件生成 Skill",
-                        "link": "/zh/user-guide/resource-repository/custom-file-generation-skill"
                       }
                     ]
                   }
@@ -692,7 +699,30 @@ export default defineConfig({
               },
               {
                 "text": "资源管理",
-                "link": "/zh/user-guide/resource-management"
+                "link": "/zh/user-guide/resource-management",
+                "collapsed": false,
+                "items": [
+                  {
+                    "text": "用户管理",
+                    "link": "/zh/user-guide/users-and-permissions#用户管理"
+                  },
+                  {
+                    "text": "用户组管理",
+                    "link": "/zh/user-guide/users-and-permissions#用户组管理"
+                  },
+                  {
+                    "text": "自定义角色",
+                    "link": "/zh/user-guide/users-and-permissions#自定义角色"
+                  },
+                  {
+                    "text": "权限目录与权限点",
+                    "link": "/zh/user-guide/users-and-permissions#权限目录与权限点"
+                  },
+                  {
+                    "text": "资源授权",
+                    "link": "/zh/user-guide/users-and-permissions#资源授权"
+                  }
+                ]
               },
               {
                 "text": "运维管理",

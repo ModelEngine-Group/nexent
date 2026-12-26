@@ -1,0 +1,26 @@
+schema_version: '1.0'
+change:
+  change_id: DEPLOY-DOCKER-MANAGEMENT-PREFLIGHT-20261225
+  change_type: requirement
+  requirement_id: DEPLOY-DOCKER-MANAGEMENT-PREFLIGHT-20261225
+  title: Docker 升级允许仍在等待迁移的管理容器进入预检
+  description: 只要原管理容器属于 nexent 项目、唯一且运行中，健康检查未就绪也可以进入升级。保留其他安全检查及切换后服务就绪要求。
+  affected_features:
+    existing: []
+    added: []
+    modified: [F-173]
+    retired: []
+  affected_cases:
+    existing: []
+    added: []
+    modified: [DEPLOY-UPGRADE-D5-001]
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    behaviors:
+    - 覆盖新旧管理容器处于 running 时的升级路径，包含健康状态为 starting 和 unhealthy 的情况。
+    - 保持非运行状态、状态查询失败、项目归属冲突及新旧管理容器并存时的预检拦截。
+    reason: 原单测将等待迁移的运行中容器归为异常。调整入口断言，另由 test/deploy/test_docker_online_upgrade.py 校验完整 Docker 升级命令顺序。
+    test_selectors:
+    - test/backend/deploy/test_online_upgrade.py
+  notes: F-173-RULE-15 复用手工 D5 的 AC-05，需在独占停写的测试环境核对迁移、切换和就绪失败。Kubernetes 预检和回退行为保持不变。

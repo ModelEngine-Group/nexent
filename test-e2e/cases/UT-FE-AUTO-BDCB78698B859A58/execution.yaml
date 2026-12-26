@@ -4,4 +4,15 @@ implementations:
 - framework: vitest
   file: test.test.tsx
   selector: UT-FE-AUTO-BDCB78698B859A58
-notes: V5 source binding migrated; runtime parity is not yet certified.
+notes: Uses the real frontend URL builders without network requests.
+acceptance_bindings:
+  AC-1:
+  - Agent/Skill 仓库 结构化标签查询参数与端点 > UT-FE-AUTO-BDCB78698B859A58 agentRepository.listings 序列化 tag_predicates/search_tag_predicates
+  - Agent/Skill 仓库 结构化标签查询参数与端点 > skillRepository.listings 返回 /repository/skill 并附加 tag_predicates
+  - Agent/Skill 仓库 结构化标签查询参数与端点 > skillRepository.mineSkills 返回 /repository/skill/mine 并附加 tag_predicates
+  AC-2:
+  - Agent/Skill 仓库 结构化标签查询参数与端点 > 仓库不再提供旧的标签统计入口
+  AC-3:
+  - Agent/Skill 仓库 结构化标签查询参数与端点 > 空数组 tag_predicates/search_tag_predicates 不追加查询参数
+  - Agent/Skill 仓库 结构化标签查询参数与端点 > undefined/null params 不产生查询串与多余 '?'
+  - Agent/Skill 仓库 结构化标签查询参数与端点 > 相同参数仅出现一次，无重复参数

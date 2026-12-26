@@ -66,3 +66,38 @@ it("keeps partial output and a distinct error in their own sections", () => {
     "Upload failed"
   );
 });
+
+vi.mock("react-i18next", () => ({
+  useTranslation: () => ({ t: (key: string) => key }),
+}));
+
+it.each([
+  ["running", undefined, "memoryRetrieving"],
+  ["complete", "Found 3 relevant memories:\nprivate detail", "memoryRetrieved"],
+  ["complete", "No relevant memories found.", "memoryEmpty"],
+  ["complete", "Vector memory unavailable. Continuing with other available context.", "memoryUnavailable"],
+  ["complete", "Memory search failed: provider", "memoryFailed"],
+  ["incomplete", undefined, "memoryFailed"],
+  ["cancelled", undefined, "memoryCancelled"],
+])("shows memory status %s for %s", (state, result, key) => {
+  render(
+    <ToolFallback
+      {...({
+        toolName: "search_memory",
+        toolCallId: "memory",
+        args: {},
+        argsText: "{}",
+        result,
+        status: state === "cancelled"
+          ? { type: "incomplete", reason: "cancelled" }
+          : { type: state },
+      } as React.ComponentProps<typeof ToolFallback>)}
+    />
+  );
+  const trigger = screen.getByRole("button", { name: "chatStreamHandler." + key });
+  expect(screen.queryByText(/private detail/)).toBeNull();
+  if (result?.includes("private detail")) {
+    fireEvent.click(trigger);
+    expect(screen.getByText(/private detail/)).toBeVisible();
+  }
+});

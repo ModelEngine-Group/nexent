@@ -187,20 +187,13 @@ def query_tool_instances_by_id(agent_id: int, tool_id: int, tenant_id: str, vers
             return None
 
 
-def query_tools_by_ids(tool_id_list: List[int]):
-    """
-    Query ToolInfo in the database based on tool_id_list.
-    :param tool_id_list: List of tool IDs
-    :return: List of ToolInfo objects
-    """
+def query_tools_by_ids(tool_id_list: List[int], *, include_deleted: bool = False):
+    """Read active Tool definitions, including deleted rows for explicit bindings when requested."""
     with get_db_session() as session:
-        tools = (
-            session.query(ToolInfo)
-            .filter(ToolInfo.tool_id.in_(tool_id_list))
-            .filter(ToolInfo.delete_flag != "Y")
-            .all()
-        )
-        return [as_dict(tool) for tool in tools]
+        query = session.query(ToolInfo).filter(ToolInfo.tool_id.in_(tool_id_list))
+        if not include_deleted:
+            query = query.filter(ToolInfo.delete_flag != "Y")
+        return [as_dict(tool) for tool in query.all()]
 
 
 def query_tools_by_source_and_usage(tenant_id: str, source: str, usage: str):

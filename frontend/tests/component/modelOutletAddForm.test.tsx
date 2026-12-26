@@ -26,7 +26,24 @@ vi.mock("../../services/modelProfileService", () => api);
 const translate = vi.hoisted(() =>
   vi.fn((key: string, _options?: unknown) => key)
 );
-vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: translate }) }));
+vi.mock("react-i18next", () => ({
+  useTranslation: () => ({ t: translate, i18n: { language: "en" } }),
+}));
+vi.mock("@/components/providers/AuthorizationProvider", () => ({
+  useAuthorizationContext: () => ({ user: { tenantId: "tenant-1" } }),
+}));
+vi.mock("@/services/groupService", () => ({
+  fetchGroupTree: async () => [{ group_id: 7, group_name: "Sales" }],
+}));
+vi.mock("@/services/resourceGrantService", async (original) => ({
+  ...(await original<typeof import("@/services/resourceGrantService")>()),
+  getGrantConfig: async () => ({
+    actions: [{ code: "use", name_en: "Can use" }],
+    scopes: [],
+    default_action: "use",
+  }),
+  getResourceGrants: async () => ({ scope: "all", items: [] }),
+}));
 
 const preview = {
   catalog_revision: "catalog-v1",
@@ -123,6 +140,26 @@ beforeEach(() => {
 });
 
 describe("LLM outlet onboarding", () => {
+  it("saves inline model grants together with the outlet", async () => {
+    setup();
+    fillIdentity();
+    expect(
+      screen.getByRole("radio", { name: "resourceGrant.tenantPublic" })
+    ).toBeChecked();
+    fireEvent.click(
+      screen.getByRole("radio", { name: "resourceGrant.specificGroups" })
+    );
+    fireEvent.click(await screen.findByRole("checkbox", { name: "Sales" }));
+    expect(api.createModelOutlet).not.toHaveBeenCalled();
+    await waitForSaveReady();
+    fireEvent.click(saveButton());
+    await waitFor(() => expect(api.createModelOutlet).toHaveBeenCalledOnce());
+    expect(api.createModelOutlet.mock.calls[0][0].grant).toEqual({
+      scope: "groups",
+      items: [{ group_id: 7, action: "use" }],
+    });
+  });
+
   it("S-01 keeps credentials out of preview and completes without an automatic probe", async () => {
     const callbacks = setup();
     fillIdentity();

@@ -1,13 +1,15 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Projection arithmetic and archive reconciliation use controlled database collaborators."""
 
+from contextlib import nullcontext
 from unittest.mock import Mock
 from uuid import uuid4
 
 import pytest
-
 from nexent.monitor.trajectory.reader import PREVIEW_BYTES
 from nexent.monitor.trajectory.store import CaptureIdentity, TrajectoryFileStore
+from ops.db.trajectory.queries import ExecutionCatalog
+
 from test.backend.services.trajectory.test_nodes import request, span
 
 
@@ -42,6 +44,7 @@ def test_projection_keeps_zero_and_unknown_categories_separate():
     ]
     result = execution_values("1", run, nodes, "root")
     assert result["models"] == ["m"]
+    assert result["ttft_samples"] == []
     assert (
         result["input_tokens"] is None
         and result["output_tokens"] == 5
@@ -49,7 +52,8 @@ def test_projection_keeps_zero_and_unknown_categories_separate():
     )
     assert result["duration_ms"] == 1000 and result["agent_version_no"] == 0
     run["capture_state"] = "expired"
-    assert execution_values("1", run, nodes, "root")["status"] == "expired"
+    expired = execution_values("1", run, nodes, "root")
+    assert expired["status"] == "expired" and expired["ttft_samples"] is None
 
 
 def test_projection_rejects_model_overflow():
@@ -249,6 +253,7 @@ def test_projection_retains_metrics_for_large_jiuwen_archive(
         5 * model_count,
     )
     assert samples == [0] + [5] * (model_count - 1)
+    assert values["ttft_samples"] == samples
 
 
 def test_current_records_never_open_files():
@@ -356,6 +361,7 @@ def test_projection_schema_only_has_approved_business_fields():
         "input_tokens",
         "output_tokens",
         "total_tokens",
+        "ttft_samples",
     }
     for key in ("legacy_tenant_id", "legacy_user_message_id", "legacy_assistant_message_id"):
         assert TrajectoryExecution.__table__.columns[key].nullable
@@ -382,20 +388,10 @@ def test_projection_schema_only_has_approved_business_fields():
 def test_pg_queries_aggregate_nulls_match_same_execution_and_search_conversation_only(
     mocker, status,
 ):
-    from contextlib import contextmanager
-
-    from ops.db.trajectory.queries import ExecutionCatalog
-
     session = Mock()
-    session.execute.return_value.mappings.return_value.all.return_value = [
-        {"trajectory_id": None, "total": 15},
-    ]
+    session.execute.return_value.mappings.return_value.all.return_value = [{"trajectory_id": None, "total": 15}]
 
-    @contextmanager
-    def scoped():
-        yield session
-
-    mocker.patch("ops.db.trajectory.queries._session", scoped)
+    mocker.patch("ops.db.trajectory.queries._session", lambda: nullcontext(session))
     result = ExecutionCatalog().list_records(
         ["t"],
         {"id_query": " 12 ", "conversation_query": r"月报_10%\x", "agent_id": "7", "model": "m", "status": status},
@@ -406,7 +402,8 @@ def test_pg_queries_aggregate_nulls_match_same_execution_and_search_conversation
         sort_order="desc",
     )
     assert result == ([], 15)
-    session.execute.assert_called_once()
+    assert session.execute.call_count == 2
+    assert str(session.execute.call_args_list[0].args[0]) == "SET LOCAL jit = off"
     statement, params = session.execute.call_args.args
     sql = str(statement)
     assert "CAST(b.conversation_id AS varchar) LIKE :id_query" in sql
@@ -428,20 +425,16 @@ def test_pg_queries_aggregate_nulls_match_same_execution_and_search_conversation
 
 @pytest.mark.parametrize("view", ["conversation", "execution"])
 @pytest.mark.parametrize("sort_order", ["asc", "desc"])
-def test_pg_query_orders_nulls_and_ties_before_paging(mocker, view, sort_order):
-    from contextlib import nullcontext
-
-    from ops.db.trajectory.queries import ExecutionCatalog
-
+@pytest.mark.parametrize("tenants", [["t"], ["t", "u"]])
+def test_pg_query_orders_nulls_and_ties_before_paging(mocker, view, sort_order, tenants):
     session = Mock()
-    session.execute.return_value.mappings.return_value.all.return_value = [
-        {"trajectory_id": None, "total": 0},
-    ]
+    session.execute.return_value.mappings.return_value.all.return_value = [{"trajectory_id": None, "total": 0}]
     mocker.patch("ops.db.trajectory.queries._session", lambda: nullcontext(session))
 
     assert ExecutionCatalog().list_records(
-        ["t"], {}, view=view, limit=5, offset=10, sort_by="started_at", sort_order=sort_order,
+        tenants, {}, view=view, limit=5, offset=10, sort_by="started_at", sort_order=sort_order,
     ) == ([], 0)
+    assert str(session.execute.call_args_list[0].args[0]) == "SET LOCAL jit = off"
     statement, _ = session.execute.call_args.args
     sql = str(statement)
     paging_sort = sql.split("LIMIT :limit OFFSET :offset", 1)[0]
@@ -450,14 +443,14 @@ def test_pg_query_orders_nulls_and_ties_before_paging(mocker, view, sort_order):
     assert "c.trajectory_id" in paging_sort.rsplit("ORDER BY", 1)[-1]
     if view == "conversation":
         assert "ranking.sort_value" not in sql
+        assert "l.started_at AS sort_value" in sql
+        order = "ORDER BY b.conversation_id" if len(tenants) == 1 else "ORDER BY s.conversation_id, s.tenant_id"
+        assert order in sql.split("candidates AS MATERIALIZED", 1)[0]
     else:
         assert "c.readable, c.trajectory_id" in paging_sort
 
 
 def test_pg_page_rechecks_each_tenant_association_for_shared_execution(mocker):
-    from contextlib import nullcontext
-
-    from ops.db.trajectory.queries import ExecutionCatalog
     from ops.services.trajectory.primitives import QueryError
 
     run_id = "00000000-0000-0000-0000-000000000001"

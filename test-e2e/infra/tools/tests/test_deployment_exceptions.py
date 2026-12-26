@@ -397,7 +397,9 @@ def test_a2a_retry_profile_verifies_timeout_and_restoration(tmp_path, monkeypatc
     async def deployment_mode():
         return {"enable_aidp_knowledge": False}
 
-    management_env = ["A2A_AGENT_INVOCATION_TIMEOUT_SECONDS=900"]
+    management_env = ["A2A_AGENT_INVOCATION_TIMEOUT_SECONDS=10"]
+    snapshot = 900.0
+    monkeypatch.setattr(switch, "_a2a_snapshot_timeout", lambda: snapshot)
     monkeypatch.setattr(switch, "_gateway_deployment_mode", deployment_mode)
     monkeypatch.setattr(modes.time, "sleep", lambda _: None)
     monkeypatch.setattr(modes.subprocess, "check_output", lambda *_args, **_kwargs: json.dumps([
@@ -406,12 +408,12 @@ def test_a2a_retry_profile_verifies_timeout_and_restoration(tmp_path, monkeypatc
     ]))
 
     with pytest.raises(RuntimeError, match="mode mismatch"):
-        switch.verify({"A2A_AGENT_INVOCATION_TIMEOUT_SECONDS": "3"}, "a2a-retry-timeout")
-    management_env[:] = ["A2A_AGENT_INVOCATION_TIMEOUT_SECONDS=3"]
-    switch.verify({"A2A_AGENT_INVOCATION_TIMEOUT_SECONDS": "3"}, "a2a-retry-timeout")
+        switch.verify({"A2A_AGENT_INVOCATION_TIMEOUT_SECONDS": "10"}, "a2a-retry-timeout")
+    snapshot = 10.0
+    switch.verify({"A2A_AGENT_INVOCATION_TIMEOUT_SECONDS": "10"}, "a2a-retry-timeout")
     with pytest.raises(RuntimeError, match="mode mismatch"):
         switch.verify({}, "restore-local")
-    management_env.clear()
+    snapshot = 900.0
     switch.verify({}, "restore-local")
 
 
@@ -488,7 +490,7 @@ async def test_shared_login_and_api_use_gateway_while_readiness_keeps_downstream
     assert service_url("config") == "http://isolated-fixture.local:5020"
 
 
-def campaign_fixture(tmp_path):
+def campaign_fixture(tmp_path, *, a2a=False):
     repo, home = tmp_path / "repo", tmp_path / "home"
     import shutil
     shutil.copytree(REPO / "test-e2e/infra/config", repo / "test-e2e/infra/config")
@@ -497,7 +499,7 @@ def campaign_fixture(tmp_path):
     rules.pop("isolated_core_cases", None)
     rules.pop("dual_core_cases", None)
     rules['cases'] = {key: value for key, value in rules['cases'].items()
-                      if key in {'CTR-047', 'PW-KB-AIDP-01'}}
+                      if key in ({'CTR-038'} if a2a else {'CTR-047', 'PW-KB-AIDP-01'})}
     catalog_path.write_text(yaml.safe_dump(rules), encoding='utf-8')
     (repo / ".git").mkdir()
     env_path = repo / "deploy/env/.env"
@@ -511,6 +513,56 @@ def campaign_fixture(tmp_path):
                 "status": "active", "execution": {}} for case_id in ["CTR-047", "PW-KB-AIDP-01", "PW-KB-LOCAL-01"]]
     settings = {"hooks": {"deploy": [["deploy"]], "preflight": [["wait"]]}, "notify": True}
     return repo, home, env_path, original, records, settings
+
+
+def test_daily_a2a_reads_baseline_only_after_local_preflight(tmp_path, monkeypatch):
+    repo, home, env_path, original, records, settings = campaign_fixture(tmp_path, a2a=True)
+    settings.update(notify=False)
+    settings["hooks"]["build"] = [["offline-build"]]
+    records = [records[-1], dict(records[0], case_id="CTR-038")]
+    hooks, snapshots, groups = [], [], []
+
+    def snapshot():
+        if hooks[:3] != ["build", "deploy", "preflight"]:
+            raise subprocess.CalledProcessError(1, ["docker", "exec"])
+        # The new Management's persisted value differs from the default and .env.
+        value = 10.0 if env_path.read_bytes() != original else 73.0
+        snapshots.append(value)
+        return value
+
+    async def deployment_mode(_self):
+        return {"enable_aidp_knowledge": False}
+
+    def command(args, **kwargs):
+        if args[0] == "git":
+            return ""
+        assert args[:2] == ["docker", "inspect"]
+        return json.dumps([{"Name": f"/nexent-{name}", "Config": {"Env": []}}
+                           for name in ("management", "runtime")])
+
+    def execute(repo, home, selected, settings, *, directory, on_result=None):
+        groups.append(directory.name)
+        rows = [{"case_id": row["case_id"], "stage": row["stage"], "result": "PASS"} for row in selected]
+        for row in rows:
+            on_result(dict(row))
+        finalize(directory, selected, rows)
+        return 0
+
+    monkeypatch.setattr(modes.ModeSwitch, "_a2a_snapshot_timeout", staticmethod(snapshot))
+    monkeypatch.setattr(modes.ModeSwitch, "_gateway_deployment_mode", deployment_mode)
+    monkeypatch.setattr(modes.subprocess, "check_output", command)
+    monkeypatch.setattr(modes.time, "sleep", lambda _: None)
+    monkeypatch.setattr(modes, "fingerprint", lambda _: {"head": "fixture"})
+    with patch("report_ownership.enrich", side_effect=lambda repo, rows, head: (rows, [])), \
+            patch("static_assets.inventory", return_value=[]):
+        assert modes.execute_campaign(
+            repo, home, records, settings, daily=True, publish_latest=False,
+            execute_one=execute, all_records=records, hook=lambda name, *args: hooks.append(name),
+            machine_env=lambda *args: {"NEXENT_TEST_ASSETS_CONTAINER_HOST": "127.0.0.1"}) == 0
+    assert groups == ["local", modes.A2A_RETRY_PROFILE]
+    assert snapshots == [73.0, 10.0, 73.0]
+    assert env_path.read_bytes() == original
+    assert not (home / modes.MARKER).exists()
 
 
 @pytest.mark.parametrize("failed_phase", [None, "local", "jiuwen", "restore-local"])

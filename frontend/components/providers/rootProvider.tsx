@@ -10,6 +10,7 @@ import "dayjs/locale/zh-cn";
 import { useTranslation } from "react-i18next";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { DiagnosisProvider } from "@/hooks/evolution/diagnosis";
+import TagManagementProvider from "@/components/tag/TagManagementProvider";
 import { queryClient } from "@/lib/queryClient";
 import { NotFoundRouteContext } from "@/lib/notFoundRoute";
 
@@ -120,7 +121,7 @@ export function RootProvider({ children }: { children: ReactNode }) {
             <DeploymentProvider>
               <AuthorizationProvider>
                 <AppReadyWrapper>
-                  <>{children}</>
+                  <TagManagementProvider>{children}</TagManagementProvider>
                 </AppReadyWrapper>
                 <LoginModal />
                 <RegisterModal />

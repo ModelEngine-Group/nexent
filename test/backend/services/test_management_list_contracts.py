@@ -8,6 +8,8 @@ import pytest
 
 from contracts.agent.requests import AgentUnavailableReason as Reason
 from management.services.agent import catalog as management, read, versions
+from permission.authorization.grants import GrantAction
+from test.common.agent_grants import AgentGrants
 
 
 def agent(number, **overrides):
@@ -31,8 +33,13 @@ def sources(mocker):
     ]
     for module in [management, versions]:
         mocker.patch.object(module, "query_all_agent_info_by_tenant_id", side_effect=lambda **kw: deepcopy(agents))
-        mocker.patch.object(module, "query_group_ids_by_user", return_value=[7])
         mocker.patch.object(module, "enrich_cas_usernames")
+    # The reader may edit Agents 1 and 2 and view Agent 3; Agent 6 carries no grant,
+    # whatever the legacy group columns of the rows claim.
+    grants = AgentGrants(mocker)
+    grants.grant(1, GrantAction.EDIT)
+    grants.grant(2, GrantAction.EDIT)
+    grants.grant(3, GrantAction.VIEW)
     mocker.patch.object(management, "get_server_agent_ids", return_value={1})
     mocker.patch.object(management.TagManagementDB, "list_resource_assignment_display_values_by_ids", return_value={})
     mocker.patch.object(management, "query_version_labels", return_value={1: "Release three", 2: "Release one"})
@@ -53,14 +60,20 @@ def sources(mocker):
     batch_models = mocker.patch.object(read, "get_model_records_by_ids", side_effect=lambda ids: {
         mid: models[mid] for mid in ids if mid in models
     })
-    return agents, batch_versions, batch_snapshots, batch_tools, batch_models
+    return agents, batch_versions, batch_snapshots, batch_tools, batch_models, grants
 
 
-@pytest.mark.parametrize("role,expected_ids", [("ADMIN", [1, 2, 3, 6]), ("USER", [1, 2])])
-def test_draft_list_visibility_deletion_duplicates_and_metadata(mocker, sources, role, expected_ids):
+@pytest.mark.parametrize(
+    "role,expected_ids,expected_permissions",
+    [("ADMIN", [1, 2, 3, 6], ["EDIT"] * 4), ("USER", [1, 2, 3], ["EDIT", "EDIT", "READ_ONLY"])],
+)
+def test_draft_list_visibility_deletion_duplicates_and_metadata(
+    mocker, sources, role, expected_ids, expected_permissions,
+):
     mocker.patch.object(management, "get_user_tenant_by_user_id", return_value={"user_role": role})
     result = management._list_all_agent_info_sync("a", "reader")
     assert [row["agent_id"] for row in result] == expected_ids
+    assert [row["permission"] for row in result] == expected_permissions
     assert result[0]["model_ids"] == [1]
     assert result[0]["model_names"] == ["LLM"]
     assert result[0]["is_a2a_server"] is True
@@ -112,21 +125,23 @@ def test_opt_in_label_changes_only_optional_metadata(mocker, sources):
 
 
 @pytest.mark.parametrize("role,expected_ids", [("ADMIN", [1, 2, 3, 6]), ("USER", [1, 2, 3])])
-def test_published_list_preserves_fallback_and_its_distinct_visibility(mocker, sources, role, expected_ids):
+def test_published_list_preserves_fallback_and_grant_based_visibility(mocker, sources, role, expected_ids):
+    """The published list shows the same granted Agents as the draft list."""
+    from management.services.knowledge_base import scope
+
     mocker.patch.object(versions, "get_user_tenant_by_user_id", return_value={"user_role": role})
     knowledge_sources = mocker.patch.object(
-        versions,
-        "_published_knowledge_sources",
-        side_effect=lambda agent_id, _tenant_id, _version_no: {"local": agent_id == 1, "aidp": False},
+        scope, "get_published_knowledge_sources",
+        side_effect=lambda selected, _: {
+            agent_id: {"local": agent_id == 1, "aidp": False} for agent_id in selected
+        },
     )
     result = versions._list_published_agents_sync("a", "reader")
     assert [row["agent_id"] for row in result] == expected_ids
     assert [row["knowledge_sources"] for row in result] == [
         {"local": agent_id == 1, "aidp": False} for agent_id in expected_ids
     ]
-    assert knowledge_sources.call_args_list == [
-        mocker.call(agent_id, "a", 3 if agent_id == 1 else 1) for agent_id in expected_ids
-    ]
+    knowledge_sources.assert_called_once_with({aid: 3 if aid == 1 else 1 for aid in expected_ids}, "a")
     assert result[0]["current_version_no"] == 3
     assert result[0]["version_name"] == "Release three"
     assert result[0]["model_ids"] == [1]
@@ -140,7 +155,7 @@ def test_published_list_preserves_fallback_and_its_distinct_visibility(mocker, s
 
 
 def test_collaborator_candidates_keep_eligible_child_agents_and_skip_knowledge(mocker, sources):
-    agents, _, full_snapshots, _, _ = sources
+    agents, _, full_snapshots, _, _, _ = sources
     agents[0]["is_main_agent"] = False
     agents[2]["model_ids"] = [2]
     mocker.patch.object(versions, "get_user_tenant_by_user_id", return_value={"user_role": "USER"})
@@ -178,7 +193,7 @@ async def test_collaborator_candidates_use_managed_read(mocker):
 
 def test_collaborator_candidates_skip_tags_when_none_are_available(mocker):
     entry = {"unavailable_reasons": [Reason.MODEL_DELETED]}
-    mocker.patch.object(versions, "_collect_published_agents", return_value=([entry], {}, (), False))
+    mocker.patch.object(versions, "_collect_published_agents", return_value=([entry], {}, {}))
     project_tags = mocker.patch.object(versions, "project_authorized_resource_tags")
 
     assert versions._list_collaborator_candidates_sync(["a"], "reader") == []
@@ -188,7 +203,7 @@ def test_collaborator_candidates_skip_tags_when_none_are_available(mocker):
 def test_collaborator_candidates_preserve_version_when_tags_fail(mocker):
     raw = agent(7, name=None, description=None, version_name="Release one")
     entry = {"raw_agent": raw, "unavailable_reasons": []}
-    mocker.patch.object(versions, "_collect_published_agents", return_value=([entry], {}, (), False))
+    mocker.patch.object(versions, "_collect_published_agents", return_value=([entry], {}, {}))
     project_tags = mocker.patch.object(
         versions, "project_authorized_resource_tags", side_effect=RuntimeError("tags unavailable"),
     )
@@ -243,7 +258,9 @@ async def test_discovery_search_excludes_duplicates_and_sub_agents_before_enrich
 ):
     sources[0][1]["description"] = "Department finance duplicate"
     sources[0][2]["author"] = "Finance owner"
-    sources[0][5].update(group_ids="7", is_main_agent=False, description="Finance assistant")
+    # Agent 6 is granted but configured as a sub-agent, so discovery leaves it out.
+    sources[5].grant(6)
+    sources[0][5].update(is_main_agent=False, description="Finance assistant")
     tag_projection = mocker.patch.object(
         versions, "project_authorized_resource_tags", side_effect=RuntimeError("tags unavailable"),
     )
@@ -291,10 +308,18 @@ async def test_chat_published_lookup_is_targeted_and_prefers_the_callers_tenant(
     assert [call.args for call in fetch_one.call_args_list] == [(tenant, "reader", 3) for tenant in checked]
 
 
-async def test_chat_published_lookup_checks_visibility_and_resolves_only_the_target(mocker, sources):
+@pytest.mark.parametrize("invalid_dependencies", [False, True], ids=["configured", "invalid-dependencies"])
+async def test_chat_published_lookup_checks_visibility_and_resolves_only_the_target(mocker, sources, invalid_dependencies):
+    from management.services.knowledge_base import scope
+
     agents, batch_versions, batch_snapshots, *_ = sources
     mocker.patch.object(versions, "get_user_tenant_by_user_id", return_value={"user_role": "USER"})
-    mocker.patch.object(versions, "_published_knowledge_sources", return_value={"local": True, "aidp": False})
+    resolve_sources = mocker.patch.object(
+        scope, "get_agent_knowledge_sources",
+        return_value={"local": True, "aidp": False},
+        side_effect=versions.ValidationError("invalid dependency") if invalid_dependencies else None,
+    )
+    resolve_batch = mocker.patch.object(scope, "get_published_knowledge_sources")
     by_ids = mocker.patch.object(versions, "query_agent_info_by_ids", side_effect=lambda tenant, ids: [
         deepcopy(row) for row in agents if row["tenant_id"] == tenant and row["agent_id"] in ids
     ])
@@ -304,8 +329,10 @@ async def test_chat_published_lookup_checks_visibility_and_resolves_only_the_tar
 
     assert visible is not None
     assert visible["current_version_no"] == 3
-    assert visible["knowledge_sources"] == {"local": True, "aidp": False}
+    assert visible["knowledge_sources"] == {"local": not invalid_dependencies, "aidp": False}
     assert hidden is None
+    resolve_sources.assert_called_once_with(1, "a", 3)
+    resolve_batch.assert_not_called()
     assert [call.args for call in by_ids.call_args_list] == [("a", [1]), ("a", [6])]
     assert [call.args for call in batch_versions.call_args_list] == [([1], "a"), ([], "a")]
     assert [call.args for call in batch_snapshots.call_args_list] == [({1: 3}, "a"), ({}, "a")]

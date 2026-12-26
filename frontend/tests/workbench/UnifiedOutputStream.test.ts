@@ -6,6 +6,7 @@ import type {
   ChatModelRunResult,
 } from "@assistant-ui/react";
 import { ReadableStream } from "node:stream/web";
+import retryAnswerHistory from "./fixtures/retry-answer-history.json";
 
 const runAgent = vi.hoisted(() => vi.fn());
 vi.mock("@/services/conversationService", () => ({
@@ -376,6 +377,81 @@ it("rolls back a rejected preview before displaying the accepted answer", async 
   ]);
 });
 
+it.each(["envelope", "direct"])(
+  "keeps retry reasoning before the accepted %s answer in live chat and history",
+  async (answerFormat) => {
+    const warning = { type: "warning", content: "Mixed code and answer" };
+    const retryStep = {
+      type: "step_count",
+      content: "Step 2 ",
+      step_id: "retry",
+    };
+    const thought = {
+      type: "model_output_deep_thinking",
+      content: "Retry thought",
+      step_id: "retry",
+    };
+    const answer = {
+      type: "final_answer",
+      content: "Accepted",
+      step_id: "retry",
+      answer_phase: "complete",
+      reclassify_step: answerFormat === "direct",
+    };
+    const results = await consume([
+      {
+        type: "final_answer",
+        content: "Rejected candidate",
+        step_id: "failed",
+        answer_phase: "delta",
+      },
+      warning,
+      retryStep,
+      thought,
+      {
+        type:
+          answerFormat === "direct" ? "model_output_thinking" : "final_answer",
+        content: answer.content,
+        step_id: answer.step_id,
+        ...(answerFormat === "envelope" && { answer_phase: "delta" }),
+      },
+      { ...answer, content: "" },
+    ]);
+    const projectOrder = (
+      parts: readonly { type: string; text?: string }[] = []
+    ) => parts.map((part) => [part.type, part.text]);
+    const expected = [
+      ["text", "Mixed code and answer"],
+      ["reasoning", "Step 2 Retry thought"],
+      ["text", "Accepted"],
+    ];
+    expect(projectOrder(results.at(-1)?.content)).toEqual(expected);
+    expect(results.at(-1)?.content?.[0]).toMatchObject({ isWarning: true });
+
+    const { RemoteConversationHistoryAdapter } =
+      await import("@/app/newchat/adapter/conversation-thread-list-adapter");
+    const detail = {
+      conversation_id: "42",
+      conversation_title: "Retry",
+      message: [
+        {
+          role: "assistant",
+          message_id: 10,
+          status: "completed",
+          // FAF-D2-001 verifies this fixture against projected saved history.
+          message: retryAnswerHistory,
+        },
+      ],
+    } as unknown as import("@/types/conversation").ApiConversationDetail;
+    const history = await new RemoteConversationHistoryAdapter(
+      () => "42",
+      async () => ({ remoteId: "42", externalId: "42" }),
+      async () => detail
+    ).load();
+    expect(projectOrder(history.messages[0].message.content)).toEqual(expected);
+  }
+);
+
 it("keeps a failed partial preview unconfirmed", async () => {
   const result = (
     await consume([
@@ -547,4 +623,30 @@ it("owns live usage per message and clears it for the next turn", async () => {
     -1
   )!;
   expect(fresh.metadata?.custom?.stepTokenCounts).toEqual([]);
+});
+
+it.each([false, true])("updates one legacy memory status without leaking raw data (tail=%s)", async (tail) => {
+  const events = ["<MEM_START>", "<MEM_DONE>"].map((message) => ({
+    type: "memory_search",
+    content: JSON.stringify({ message, detail: "private detail" }),
+  }));
+  const result = (await consume([
+    { type: "memory_search", content: "malformed" },
+    ...events,
+  ], tail)).at(-1)!;
+  expect(result.content).toMatchObject([
+    { type: "data", name: "memory-search", data: "memoryRetrieved" },
+  ]);
+  expect(JSON.stringify(result)).not.toContain("private detail");
+});
+
+it("shows a failed memory lookup without replacing the answer", async () => {
+  const result = (await consume([
+    { type: "memory_search", content: "<MEM_FAILED>" },
+    { type: "final_answer", content: "Answer" },
+  ])).at(-1)!;
+  expect(result.content).toMatchObject([
+    { type: "data", name: "memory-search", data: "memoryFailed" },
+    { type: "text", text: "Answer" },
+  ]);
 });

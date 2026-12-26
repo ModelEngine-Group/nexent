@@ -21,12 +21,10 @@ from tools.skill.execution import capture_skill_files
 from permission.authorization.workbench_skills import _to_group_id_set
 from management.db.agent.version import lock_agent_versions
 from management.db.evolution.repository import bound_tools
-from management.db.identity.group import query_group_ids_by_user
 from management.db.identity.user_tenant import get_user_role_by_tenant
 from management.db.skill.repository import get_skill_by_id
 from management.services.evolution.context import conflict, fail, require_edit, tool_targets
-from management.services.skill.permission import _can_edit_skill, _can_manage_skill_access
-from permission.authorization.workbench_skills import can_view_skill
+from management.services.skill.permission import _can_edit_skill, _can_manage_skill_access, skill_access
 from nexent.skills.skill_loader import SkillLoader
 
 KINDS = {
@@ -262,7 +260,7 @@ def _can_read_source(source_id, tenant, user, role):
     )
 
 
-def _review(session, agent, tenant, user, kind, binding, live, request, role, groups, allowed_sources=None):
+def _review(session, agent, tenant, user, kind, binding, live, request, role, allowed_sources=None):
     from infrastructure.rdb.orm import as_dict
 
     model, _, field = KINDS[kind]
@@ -272,7 +270,7 @@ def _review(session, agent, tenant, user, kind, binding, live, request, role, gr
     manager = has_any_role(role, CAN_EDIT_ALL_USER_ROLES)
     show_body = False
     if kind == "skill":
-        if not can_view_skill(skill=source, user_id=user, user_role=role, user_group_ids=groups):
+        if skill_access(source, user, tenant) is None:
             return None
         manager = _can_manage_skill_access(source, user)
         show_body = _can_edit_skill(source, user)
@@ -373,7 +371,6 @@ def resource_versions(agent, tenant, user, request=None):
     if draft_info.get("origin") == "SYSTEM":
         fail("agent_edit_required", ErrorCode.COMMON_FORBIDDEN)
     role = get_user_role_by_tenant(user_id=user, tenant_id=tenant)
-    groups = set(query_group_ids_by_user(user) or [])
     result = []
     allowed_sources = {}
     with get_db_session() as session, bound_ambient_session(session):
@@ -391,7 +388,7 @@ def resource_versions(agent, tenant, user, request=None):
                         or getattr(binding, "is_skill_dependency_only", False)):
                     continue
                 item = _review(session, agent, tenant, user, kind, binding, draft[0].current_version_no,
-                               request, role, groups, allowed_sources)
+                               request, role, allowed_sources)
                 if item and request:
                     return item
                 if item:

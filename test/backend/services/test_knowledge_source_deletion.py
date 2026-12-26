@@ -121,6 +121,17 @@ def test_existing_null_version_intent_never_deletes_the_mutable_object(setup):
     assert s.records.get(HISTORY, 17, context=context())["status"] == "COMMITTED"
 
 
+def test_confirmed_but_visible_source_is_reported_without_replay(setup, caplog):
+    s = setup
+    s.objects.stat.side_effect = [s.metadata, s.metadata, s.metadata, NotFound()]
+    for _ in range(2):
+        assert s.deletion.advance(s.row(), context=context())["stage"] == "DELETE_SOURCE_DELETING"
+    assert "knowledge_source_still_visible" in caplog.text
+    assert s.records.get(HISTORY, 17, context=context())["status"] == "COMMITTED"
+    assert s.deletion.advance(s.row(), context=context())["status"] == "DELETED"
+    s.objects.delete.assert_called_once()
+
+
 def test_unknown_delete_is_only_probed_and_never_replayed(setup):
     s = setup
     s.objects.delete.side_effect = OutcomeUnknown()

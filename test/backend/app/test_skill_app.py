@@ -142,6 +142,17 @@ sys.modules["permission.authorization.dependencies"] = permissions_depends_mock
 sys.modules["permission.authorization.models"] = permissions_models_mock
 sys.modules["permission.resources.access"] = permissions_resource_access_mock
 
+# The Skill routes hand a request's ``grant`` field and the caller's access to
+# these two collaborators. Both are replaced: this suite exercises routing,
+# not the grant table, which has its own suites. Every skill counts as visible.
+services_skill_access_mock = types.ModuleType("infrastructure.skill_access")
+services_skill_access_mock.skill_grant_items = MagicMock(return_value=None)
+services_skill_access_mock.grant_request_items = MagicMock(side_effect=lambda grant: [(i.group_id, i.action) for i in grant.items])
+sys.modules["infrastructure.skill_access"] = services_skill_access_mock
+services_skill_permission_mock = types.ModuleType("management.services.skill.permission")
+services_skill_permission_mock.skill_access = MagicMock(return_value="edit")
+sys.modules["management.services.skill.permission"] = services_skill_permission_mock
+
 class SkillException(Exception):
     pass
 class AppException(Exception):
@@ -176,6 +187,7 @@ class MockSkillCreateRequest(BaseModel):
     config_schemas: Optional[Dict[str, Any]] = None
     config_values: Optional[Dict[str, Any]] = None
     files: Optional[List[Dict[str, str]]] = None
+    grant: Optional[Dict[str, Any]] = None
     group_ids: Optional[List[int]] = None
     ingroup_permission: Optional[str] = None
 
@@ -196,6 +208,7 @@ class MockSkillUpdateRequest(BaseModel):
     config_schemas: Optional[Dict[str, Any]] = None
     config_values: Optional[Dict[str, Any]] = None
     files: Optional[List[MockSkillFileData]] = None
+    grant: Optional[Dict[str, Any]] = None
     deleted_files: Optional[List[str]] = None
     group_ids: Optional[List[int]] = None
     ingroup_permission: Optional[str] = None
@@ -277,6 +290,9 @@ def setup_function():
     sys.modules['management.services.conversation.creation_history'] = services_creation_history_mock
     sys.modules['management.services.permission.asset_owner'] = services_asset_owner_visibility_mock
     sys.modules['management.services.agent.authorization'] = services_agent_draft_permission_mock
+    sys.modules['management.services.skill.permission'] = services_skill_permission_mock
+    sys.modules['infrastructure.skill_access'] = services_skill_access_mock
+# Keeps the legacy ASSET_OWNER visibility stub permissive for every detail route.
 services_asset_owner_visibility_mock.can_view_skill = MagicMock(return_value=True)
 
 # Mock utils
@@ -499,6 +515,62 @@ class TestCreateSkillEndpoint:
 
                 assert response.status_code == 400
 
+    def test_create_skill_hands_the_requested_grant_to_the_service(self, mocker):
+        """The request's ``grant`` field is converted once and reaches the service as ``grant_items``."""
+        mocker.patch("management.api.skill.skill.get_current_user_id", return_value=("user123", "tenant123"))
+        service = mocker.patch("management.api.skill.skill.SkillService").return_value
+        service.create_skill.return_value = {"skill_id": 1, "name": "new_skill"}
+        convert = mocker.patch.object(skill_app, "skill_grant_items", return_value=[(7, "edit"), (8, "view")])
+        grant = {"scope": "groups", "items": [{"group_id": 7, "action": "edit"}, {"group_id": 8, "action": "view"}]}
+        app = FastAPI()
+        app.include_router(skill_app.router)
+
+        response = TestClient(app).post(
+            "/skills",
+            json={"name": "new_skill", "description": "A new skill", "content": "# Content", "grant": grant},
+            headers={"Authorization": "Bearer token123"},
+        )
+
+        assert response.status_code == 201
+        convert.assert_called_once()
+        assert convert.call_args.args[0].grant == grant
+        service.create_skill.assert_called_once_with(
+            {
+                "name": "new_skill",
+                "description": "A new skill",
+                "content": "# Content",
+                "tool_ids": [],
+                "tags": [],
+                "source": "custom",
+                "config_schemas": None,
+                "config_values": None,
+                "files": [],
+            },
+            tenant_id="tenant123",
+            user_id="user123",
+            grant_items=[(7, "edit"), (8, "view")],
+        )
+
+    def test_create_skill_without_grant_fields_states_no_grant(self, mocker):
+        """A request without ``grant`` or the legacy group fields leaves the grants to the service."""
+        mocker.patch("management.api.skill.skill.get_current_user_id", return_value=("user123", "tenant123"))
+        service = mocker.patch("management.api.skill.skill.SkillService").return_value
+        service.create_skill.return_value = {"skill_id": 1, "name": "new_skill"}
+        convert = mocker.patch.object(skill_app, "skill_grant_items", return_value=None)
+        app = FastAPI()
+        app.include_router(skill_app.router)
+
+        response = TestClient(app).post(
+            "/skills",
+            json={"name": "new_skill", "description": "A new skill", "content": "# Content"},
+            headers={"Authorization": "Bearer token123"},
+        )
+
+        assert response.status_code == 201
+        convert.assert_called_once()
+        assert convert.call_args.args[0].grant is None
+        assert service.create_skill.call_args.kwargs["grant_items"] is None
+
 
 # ===== Create Skill From File Endpoint Tests =====
 class TestCreateSkillFromFileEndpoint:
@@ -518,7 +590,9 @@ class TestCreateSkillFromFileEndpoint:
 
         upload = UploadFile(filename="skill.md", file=io.BytesIO(b"content"))
         with pytest.raises(AppException):
-            await skill_app.create_skill_from_file(file=upload, http_request=None, authorization="token")
+            await skill_app.create_skill_from_file(
+                file=upload, grant=None, http_request=None, authorization="token"
+            )
 
     def test_upload_zip_file_success(self, mocker):
         """Test successful skill upload from ZIP file."""
@@ -728,7 +802,8 @@ class TestGetSkillFileTreeEndpoint:
         service.get_skill_file_tree.return_value = {"name": "demo", "type": "directory", "children": []}
         mocker.patch.object(skill_app, "SkillService", return_value=service)
 
-        response = await skill_app.get_skill_file_tree("demo", authorization="token")
+        mocker.patch.object(skill_app, "skill_access", return_value="view")
+        response = await skill_app.get_skill_file_tree("demo", http_request=None, authorization="token")
 
         assert response.status_code == 200
         service.get_skill_visibility_metadata.assert_called_once_with("demo")
@@ -2533,7 +2608,7 @@ class TestSkillAppRemainingExceptionMappings:
         service.get_skill_visibility_metadata.return_value = None
         mocker.patch.object(skill_app, "SkillService", return_value=service)
 
-        kwargs = {"skill_name": "missing", "authorization": "token"}
+        kwargs = {"skill_name": "missing", "http_request": None, "authorization": "token"}
         if endpoint is skill_app.get_skill_file_content:
             kwargs["file_path"] = "README.md"
         with pytest.raises(skill_app.HTTPException) as exc_info:
@@ -2561,7 +2636,7 @@ class TestSkillAppRemainingExceptionMappings:
     ):
         mocker.patch.object(skill_app, "get_current_user_id", side_effect=error)
 
-        kwargs = {"skill_name": "demo", "authorization": "token"}
+        kwargs = {"skill_name": "demo", "http_request": None, "authorization": "token"}
         if endpoint is skill_app.get_skill_file_content:
             kwargs["file_path"] = "README.md"
         with pytest.raises(skill_app.HTTPException) as exc_info:

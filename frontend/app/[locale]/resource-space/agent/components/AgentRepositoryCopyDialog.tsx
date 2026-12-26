@@ -3,7 +3,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { App, Button, Modal, Radio, Select, Space, Spin, Tag } from "antd";
+import { App, Button, Drawer, Progress, Radio, Select, Space, Spin, Tag } from "antd";
 import {
   AlertCircle,
   CheckCircle2,
@@ -33,6 +33,7 @@ import {
   getRepositoryRequirementTypeOrder,
 } from "@/lib/agentRepositoryLabels";
 import log from "@/lib/logger";
+import { getResourceNotVisibleMessage } from "@/lib/resourceBindingError";
 import type {
   AgentRepositoryListingItem,
   RepositoryImportRequirementItem,
@@ -211,7 +212,6 @@ export function AgentRepositoryCopyDialog({
     availableEmbeddingModels,
   ]);
 
-  const percent = precheck?.percent ?? 0;
   const hasAbnormal = precheck?.has_abnormal ?? false;
 
   const handleOpenActivate = (type: RepositoryImportRequirementType) => {
@@ -308,7 +308,10 @@ export function AgentRepositoryCopyDialog({
         return;
       }
       log.error("Failed to import agent from repository:", error);
-      message.error(t("agentRepository.copy.failed"));
+      message.error(
+        getResourceNotVisibleMessage(error, t) ||
+          t("agentRepository.copy.failed")
+      );
     }
   };
 
@@ -324,12 +327,13 @@ export function AgentRepositoryCopyDialog({
   };
 
   return (
-    <Modal
+    <Drawer
       open={open}
-      onCancel={handleClose}
+      onClose={handleClose}
       title={t("agentRepository.copy.title", { name: listingTitle })}
-      centered
-      width={520}
+      placement="right"
+      size="min(560px, 100vw)"
+      closable={{ placement: "end", "aria-label": t("common.close") }}
       destroyOnHidden
       footer={
         <div className="flex justify-end gap-2">
@@ -351,9 +355,6 @@ export function AgentRepositoryCopyDialog({
           </Button>
         </div>
       }
-      styles={{
-        body: { maxHeight: "70vh", overflowY: "auto", paddingTop: 8 },
-      }}
     >
       {isLoading ? (
         <div className="flex items-center justify-center py-12">
@@ -371,14 +372,9 @@ export function AgentRepositoryCopyDialog({
       ) : precheck ? (
         <div className="space-y-4">
           <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2">
-              <span className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-                {t("agentRepository.copy.configList")}
-              </span>
-              <span className="rounded-md bg-primary/10 px-2 py-0.5 text-xs font-medium text-primary">
-                {t("agentRepository.copy.percent", { percent })}
-              </span>
-            </div>
+            <span className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+              {t("agentRepository.copy.configList")}
+            </span>
             <button
               type="button"
               onClick={() => refetch()}
@@ -407,17 +403,14 @@ export function AgentRepositoryCopyDialog({
           ) : null}
 
           <div className="space-y-1.5">
-            <div className="h-2 w-full overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800">
-              <div
-                className="h-full rounded-full bg-primary transition-all"
-                style={{ width: `${percent}%` }}
-              />
-            </div>
             <div className="flex items-center justify-between text-xs text-slate-500">
               <span>
-                {t("agentRepository.copy.availableCount", {
-                  count: availableItems.length,
-                })}
+                {precheck.items.length > 0
+                  ? t("agentRepository.copy.progress", {
+                      ready: availableItems.length,
+                      total: precheck.items.length,
+                    })
+                  : t("agentRepository.copy.availableCount", { count: 0 })}
               </span>
               <span>
                 {t("agentRepository.copy.pendingCount")}{" "}
@@ -430,6 +423,13 @@ export function AgentRepositoryCopyDialog({
                 </span>
               </span>
             </div>
+            {precheck.items.length > 0 && (
+              <Progress
+                percent={(availableItems.length / precheck.items.length) * 100}
+                showInfo={false}
+                aria-label={t("agentRepository.copy.configList")}
+              />
+            )}
           </div>
 
           {hasSkillConflicts ? (
@@ -673,7 +673,7 @@ export function AgentRepositoryCopyDialog({
           ) : null}
         </div>
       ) : null}
-    </Modal>
+    </Drawer>
   );
 }
 

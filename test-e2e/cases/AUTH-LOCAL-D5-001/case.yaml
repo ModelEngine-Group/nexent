@@ -29,8 +29,8 @@ case:
     expected: Repeat skips existing data. Duplicate source IDs and conflicting emails warn with IDs and emails and allow apply to commit; dry-run leaves no writes.
   - order: 3
     action: Make the source audit relation fail on reads and migrate accounts through
-      the host CLI.
-    expected: Migration succeeds without reading audit rows, creating an audit archive
+      the Shell worker. Include scrypt, special characters, invalid metadata and unsupported identities.
+    expected: Supported hashes and escaped metadata survive the transfer. Invalid records roll back. Migration succeeds without reading audit rows, creating an audit archive
       or reporting audit counts.
   - order: 4
     action: Execute the consolidated 001 against old account/membership schemas and
@@ -53,8 +53,8 @@ case:
     action: Reuse an email after historical account deletion, vary source presence/order, exclude all-inactive and banned identities, and submit genuinely conflicting active accounts.
     expected: Original source and membership rows remain. The unavailable SPEED system record keeps no role grants, inactive historical associations do not block SU preflight, and conflicting active emails produce warnings while accounts and credentials remain stored.
   - order: 10
-    action: Execute Docker Shell orchestration without any host Python before application SQL. Include completed/fresh targets, stopped source, removed source with original storage, an empty recovery directory, failed import and preview.
-    expected: The host invokes only Shell and platform CLIs. Docker recovers a removed DB from its original storage and rejects an empty directory. The worker owns one atomic schema/credential transaction. Failed import preserves the recovered source, committed success removes its container and preserves storage, and credentials are never printed or stored as snapshots.
+    action: Run Docker source discovery and ordered migration in one Shell invocation using psql with a real v2.5.0 membership index before the account bundle and a later migration after it. Force a post-import SQL error in an isolated target. Include completed/fresh targets, stopped source, removed source with original storage, an empty recovery directory, failed import and preview.
+    expected: A later SQL failure returns no cleanup receipt and preserves the committed credentials for retry. The earlier index succeeds with legacy columns present. The original bundle checksum is recorded only after success and later SQL sees imported credentials. Account transfer needs no Python on the host or in the worker. Docker recovers a removed DB from its original storage and rejects an empty directory. The worker owns one atomic schema/credential transaction. Failed import preserves the recovered source, committed success removes its container and preserves storage, and credentials are never printed or stored as snapshots.
   - order: 11
     action: Migrate empty/passwordless source data, inspect existing empty/partial account tables, and migrate an unavailable source identity with a local provider binding.
     expected: Coverage warnings contain the user ID and available email. New imports commit and preserve profiles and memberships; existing incomplete tables skip without source access or writes. Existing hashes and token versions survive, and an unavailable provider-bound account row remains in PostgreSQL with its original ID and credential data.

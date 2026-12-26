@@ -20,8 +20,9 @@ usage() {
   if [ "$DEPLOYMENT_LANGUAGE" = "zh" ]; then
     cat <<'USAGE'
 用法：
-  bash deploy.sh [--load-images] [--push-images] [--reuse-from DIR] [--image-registry-prefix PREFIX] [--config|--defaults] docker [Docker 部署选项]
-  bash deploy.sh [--load-images] [--push-images] [--reuse-from DIR] [--image-registry-prefix PREFIX] [--config|--defaults] k8s [K8s 部署选项]
+  bash deploy.sh --rollback docker|k8s [--backup-dir POINT] [--reuse-from DIR] [--verify-script PATH]
+  bash deploy.sh [--backup-dir PATH] [--load-images] [--push-images] [--reuse-from DIR] [--image-registry-prefix PREFIX] [--config|--defaults] docker [Docker 部署选项]
+  bash deploy.sh [--backup-dir PATH] [--load-images] [--push-images] [--reuse-from DIR] [--image-registry-prefix PREFIX] [--config|--defaults] k8s [K8s 部署选项]
 
 USAGE
     if [ "$DEPLOY_WRAPPER_DEFAULT_CONFIG_MODE" = "defaults" ]; then
@@ -33,18 +34,24 @@ USAGE
 USAGE
     else
       cat <<'USAGE'
-此根入口只转发到目标专用部署脚本。
+自动识别首次安装和已有应用升级。
 实现：deploy/deploy.sh
 
 USAGE
     fi
     cat <<'USAGE'
 选项：
+  --rollback       默认从 ~/nexent-backups 查找当前实例最近的升级备份，直接覆盖，不另存新版数据。
+                   自定义位置需用 --backup-dir 指定包含 config/rollback.json 的具体升级目录。
+  --backup-dir PATH  可选，升级备份目录默认为 ~/nexent-backups。首次安装不备份。
+                   升级前的 Management/Config 镜像为 :latest 时跳过自动备份，不支持回退到 :latest。
+                   升级前请暂停写入。仅备份 PostgreSQL、技能和必要配置，其他存储原地保留。
+  --verify-script PATH  使用可执行脚本验收升级，默认由运维手动验收。
   --load-images    部署前从 ./images 加载 Docker 镜像 tar 文件。
                    默认关闭。
   --push-images    部署前调用 push-images.sh 推送镜像。
-  --reuse-from DIR 从已有离线部署包复用 .env、monitoring.env 和目标部署选项。
-                   仅离线部署包入口可用，且会覆盖当前包中的对应文件。
+  --reuse-from DIR 从旧部署根目录复用 .env、monitoring.env 和目标平台的 deploy.options。
+                   源码和离线包均支持，会覆盖当前目录中的对应文件。
                    导入的 .env 会自动补充当前 .env.example 中的新变量。
   --image-registry-prefix PREFIX
                    镜像仓库前缀，例如 registry.example.com/nexent。
@@ -57,8 +64,9 @@ USAGE
 
   cat <<'USAGE'
 Usage:
-  bash deploy.sh [--load-images] [--push-images] [--reuse-from DIR] [--image-registry-prefix PREFIX] [--config|--defaults] docker [docker deploy options]
-  bash deploy.sh [--load-images] [--push-images] [--reuse-from DIR] [--image-registry-prefix PREFIX] [--config|--defaults] k8s [k8s deploy options]
+  bash deploy.sh --rollback docker|k8s [--backup-dir POINT] [--reuse-from DIR] [--verify-script PATH]
+  bash deploy.sh [--backup-dir PATH] [--load-images] [--push-images] [--reuse-from DIR] [--image-registry-prefix PREFIX] [--config|--defaults] docker [docker deploy options]
+  bash deploy.sh [--backup-dir PATH] [--load-images] [--push-images] [--reuse-from DIR] [--image-registry-prefix PREFIX] [--config|--defaults] k8s [k8s deploy options]
 
 USAGE
   if [ "$DEPLOY_WRAPPER_DEFAULT_CONFIG_MODE" = "defaults" ]; then
@@ -70,18 +78,24 @@ Implementation: deploy/deploy.sh
 USAGE
   else
     cat <<'USAGE'
-This root entrypoint only forwards to the target-specific deploy script.
+Automatically detect a fresh installation or an existing application upgrade.
 Implementation: deploy/deploy.sh
 
 USAGE
   fi
   cat <<'USAGE'
 Options:
+  --rollback       Restore this instance's latest upgrade in ~/nexent-backups without saving new data.
+                   For custom locations, pass the exact directory containing config/rollback.json to --backup-dir.
+  --backup-dir PATH  Optional upgrade backup directory (default: ~/nexent-backups). Fresh installs skip backup.
+                   Upgrades from Management/Config :latest skip automatic backup. Rollback to :latest is unsupported.
+                   Pause writes. Only PostgreSQL, Skills and selected configuration are backed up.
+  --verify-script PATH  Executable acceptance check for upgrades (default: manual verification).
   --load-images    Load Docker image tar files from ./images before deploying.
                    Defaults to off.
   --push-images    Run push-images.sh before deploying.
-  --reuse-from DIR Reuse .env, monitoring.env, and target deployment options
-                   from an existing offline package. Offline entrypoint only.
+  --reuse-from DIR Import .env, monitoring.env and platform deploy.options from a previous deployment root.
+                   Available in source checkouts and offline packages. Overwrites matching local files.
                    The imported .env receives new variables from the current template.
   --image-registry-prefix PREFIX
                    Image registry prefix, e.g. registry.example.com/nexent.
@@ -96,6 +110,31 @@ if [ "${1:-}" = "--help" ] || [ "${1:-}" = "-h" ] || [ $# -eq 0 ]; then
   exit 0
 fi
 
+# Git Bash can expose a Store alias for python3 alongside a working python.
+recovery_python() {
+  local candidate
+  for candidate in python3 python; do
+    if "$candidate" -c 'import sys; sys.exit(sys.version_info < (3, 9))' >/dev/null 2>&1; then
+      printf '%s' "$candidate"
+      return 0
+    fi
+  done
+  deployment_error "Upgrade and rollback require Python 3.9 or later."
+  return 1
+}
+
+for argument in "$@"; do
+  if [ "$argument" = --rollback ]; then
+    export DEPLOYMENT_LANGUAGE
+    interpreter=$(recovery_python)
+    exec "$interpreter" -B "$SCRIPT_DIR/deploy/common/rollback.py" restore "$@"
+  fi
+done
+
+UPGRADE=false
+UPGRADE_BACKUP_DIR=""
+UPGRADE_DATA_DIR=""
+unset NEXENT_UPGRADE_DIR NEXENT_UPGRADE_VERIFY_SCRIPT NEXENT_UPGRADE_SKIP_BACKUP UPGRADE_CONFIG_SAVED
 LOAD_IMAGES="false"
 PUSH_IMAGES="false"
 REUSE_FROM=""
@@ -107,6 +146,23 @@ FORWARD_ARGS=()
 
 while [ $# -gt 0 ]; do
   case "$1" in
+    --backup-dir=*)
+      UPGRADE_BACKUP_DIR="${1#*=}"
+      [ -n "$UPGRADE_BACKUP_DIR" ] || { deployment_error "--backup-dir requires a path"; exit 1; }
+      shift ;;
+    --backup-dir|--verify-script)
+      if [ -z "${2:-}" ] || [[ "$2" == --* ]]; then
+        deployment_error "$1 requires a path"
+        exit 1
+      fi
+      if [ "$1" = --backup-dir ]; then
+        UPGRADE_BACKUP_DIR="$2"
+      else
+        [ -f "$2" ] && [ -x "$2" ] || { deployment_error "Expected an executable verification script"; exit 1; }
+        NEXENT_UPGRADE_VERIFY_SCRIPT="$(cd "$(dirname "$2")" && pwd -P)/$(basename "$2")"
+        export NEXENT_UPGRADE_VERIFY_SCRIPT
+      fi
+      shift 2 ;;
     --load-images)
       LOAD_IMAGES="true"
       shift
@@ -116,7 +172,7 @@ while [ $# -gt 0 ]; do
       shift
       ;;
     --reuse-from)
-      if [ $# -lt 2 ]; then
+      if [ -z "${2:-}" ] || [[ "$2" == --* ]]; then
         if [ "$DEPLOYMENT_LANGUAGE" = "zh" ]; then
           echo "错误：--reuse-from 需要一个目录" >&2
         else
@@ -234,27 +290,27 @@ reuse_deployment_files() {
 
   if [ ! -d "$source_input" ]; then
     if [ "$DEPLOYMENT_LANGUAGE" = "zh" ]; then
-      echo "错误：已有部署包目录不存在或不是目录：$source_input" >&2
+      echo "错误：旧部署目录不存在或不是目录：$source_input" >&2
     else
-      echo "Error: existing deployment package directory does not exist or is not a directory: $source_input" >&2
+      echo "Error: previous deployment directory does not exist or is not a directory: $source_input" >&2
     fi
     return 1
   fi
 
   source_root="$(cd "$source_input" 2>/dev/null && pwd -P)" || {
     if [ "$DEPLOYMENT_LANGUAGE" = "zh" ]; then
-      echo "错误：无法读取已有部署包目录：$source_input" >&2
+      echo "错误：无法读取旧部署目录：$source_input" >&2
     else
-      echo "Error: cannot read existing deployment package directory: $source_input" >&2
+      echo "Error: cannot read previous deployment directory: $source_input" >&2
     fi
     return 1
   }
   current_root="$(cd "$SCRIPT_DIR" && pwd -P)"
   if [ "$source_root" = "$current_root" ]; then
     if [ "$DEPLOYMENT_LANGUAGE" = "zh" ]; then
-      echo "错误：已有部署包目录不能与当前部署包目录相同。" >&2
+      echo "错误：旧部署目录不能与当前部署目录相同。" >&2
     else
-      echo "Error: existing deployment package directory must differ from the current package directory." >&2
+      echo "Error: previous deployment directory must differ from the current deployment directory." >&2
     fi
     return 1
   fi
@@ -262,9 +318,9 @@ reuse_deployment_files() {
   source_file="$source_root/deploy/env/.env"
   if [ ! -f "$source_file" ] || [ ! -r "$source_file" ]; then
     if [ "$DEPLOYMENT_LANGUAGE" = "zh" ]; then
-      echo "错误：已有部署包中缺少可读的 deploy/env/.env：$source_root" >&2
+      echo "错误：旧部署中缺少可读的 deploy/env/.env：$source_root" >&2
     else
-      echo "Error: existing deployment package does not contain a readable deploy/env/.env: $source_root" >&2
+      echo "Error: previous deployment does not contain a readable deploy/env/.env: $source_root" >&2
     fi
     return 1
   fi
@@ -273,9 +329,9 @@ reuse_deployment_files() {
     source_file="$source_root/$relative_path"
     if [ -e "$source_file" ] && { [ ! -f "$source_file" ] || [ ! -r "$source_file" ]; }; then
       if [ "$DEPLOYMENT_LANGUAGE" = "zh" ]; then
-        echo "错误：已有部署包文件不可读：$relative_path" >&2
+        echo "错误：旧部署文件不可读：$relative_path" >&2
       else
-        echo "Error: existing deployment package file is not readable: $relative_path" >&2
+        echo "Error: previous deployment file is not readable: $relative_path" >&2
       fi
       return 1
     fi
@@ -284,9 +340,9 @@ reuse_deployment_files() {
   mkdir -p "$SCRIPT_DIR/deploy/env" "$SCRIPT_DIR/deploy/$target"
   cp -p "$source_root/deploy/env/.env" "$SCRIPT_DIR/deploy/env/.env"
   if [ "$DEPLOYMENT_LANGUAGE" = "zh" ]; then
-    echo "已复用已有部署包文件：deploy/env/.env"
+    echo "已复用旧部署文件：deploy/env/.env"
   else
-    echo "Reused existing deployment package file: deploy/env/.env"
+    echo "Reused previous deployment file: deploy/env/.env"
   fi
   deployment_merge_env_from_example \
     "$SCRIPT_DIR/deploy/env/.env" \
@@ -299,48 +355,58 @@ reuse_deployment_files() {
       mkdir -p "$(dirname "$destination_file")"
       cp -p "$source_file" "$destination_file"
       if [ "$DEPLOYMENT_LANGUAGE" = "zh" ]; then
-        echo "已复用已有部署包文件：$relative_path"
+        echo "已复用旧部署文件：$relative_path"
       else
-        echo "Reused existing deployment package file: $relative_path"
+        echo "Reused previous deployment file: $relative_path"
       fi
     elif [ "$DEPLOYMENT_LANGUAGE" = "zh" ]; then
-      echo "警告：已有部署包中未找到可选文件：$relative_path" >&2
+      echo "警告：旧部署中未找到可选文件：$relative_path" >&2
     else
-      echo "Warning: optional file not found in existing deployment package: $relative_path" >&2
+      echo "Warning: optional file not found in previous deployment: $relative_path" >&2
     fi
   done
 }
 
-if DEPLOYMENT_TARGET="$(detect_deployment_target)"; then
-  deployment_start_log "$SCRIPT_DIR" "${FORWARD_ARGS[@]}"
+if ! DEPLOYMENT_TARGET="$(detect_deployment_target)"; then
+  if [ -n "$REUSE_FROM" ]; then
+    deployment_error "--reuse-from requires a docker or k8s deployment target."
+  fi
+  usage >&2
+  exit 1
+fi
+for argument in "${FORWARD_ARGS[@]}"; do
+  case "$argument" in
+    --help|-h)
+      usage
+      if [ -f "$SCRIPT_DIR/deploy/$DEPLOYMENT_TARGET/deploy.sh" ]; then
+        bash "$SCRIPT_DIR/deploy/$DEPLOYMENT_TARGET/deploy.sh" --help
+      fi
+      exit 0 ;;
+  esac
+done
+deployment_start_log "$SCRIPT_DIR" "${FORWARD_ARGS[@]}"
+source "$SCRIPT_DIR/deploy/common/upgrade.sh"
+if ! upgrade_detect "$DEPLOYMENT_TARGET" "${REUSE_FROM:-$SCRIPT_DIR}" "${FORWARD_ARGS[@]}"; then
+  deployment_error "Cannot determine a safe deployment mode. Check the $DEPLOYMENT_TARGET context, permissions and existing resources."
+  exit 1
+fi
+if [ "$UPGRADE" = true ]; then
+  NEXENT_RECOVERY_PYTHON=$(recovery_python)
+  export NEXENT_RECOVERY_PYTHON
+  upgrade_begin "$DEPLOYMENT_TARGET" "${REUSE_FROM:-$SCRIPT_DIR}" "$UPGRADE_BACKUP_DIR" "${FORWARD_ARGS[@]}"
+  DEPLOY_CONFIG_MODE="${DEPLOY_CONFIG_MODE:-defaults}"
+elif [ -n "$UPGRADE_BACKUP_DIR${NEXENT_UPGRADE_VERIFY_SCRIPT:-}" ]; then
+  deployment_warn "Skipping upgrade backup and verification options for this operation."
 fi
 
 if [ -n "$REUSE_FROM" ]; then
-  if [ "$DEPLOYMENT_OFFLINE" != "true" ]; then
-    if [ "$DEPLOYMENT_LANGUAGE" = "zh" ]; then
-      echo "错误：--reuse-from 仅支持离线部署包入口。" >&2
-    else
-      echo "Error: --reuse-from is supported only by the offline package entrypoint." >&2
-    fi
-    exit 1
-  fi
-  if ! DEPLOYMENT_TARGET="$(detect_deployment_target)"; then
-    if [ "$DEPLOYMENT_LANGUAGE" = "zh" ]; then
-      echo "错误：--reuse-from 需要指定 docker 或 k8s 部署目标。" >&2
-    else
-      echo "Error: --reuse-from requires a docker or k8s deployment target." >&2
-    fi
-    exit 1
-  fi
   reuse_deployment_files "$REUSE_FROM" "$DEPLOYMENT_TARGET"
 fi
 
-if [ "${#FORWARD_ARGS[@]}" -eq 0 ]; then
-  usage
-  exit 0
-fi
-
 deployment_ensure_root_env "$SCRIPT_DIR" "$SCRIPT_DIR/docker" || exit 1
+if [ "$DEPLOYMENT_TARGET" = docker ] && [ -n "$UPGRADE_DATA_DIR" ]; then
+  deployment_update_env_var_file "$SCRIPT_DIR/deploy/env/.env" ROOT_DIR "$UPGRADE_DATA_DIR"
+fi
 
 if [ "$LOAD_IMAGES" = "true" ] && [ "$PUSH_IMAGES" != "true" ]; then
   LOAD_SCRIPT="$SCRIPT_DIR/load-images.sh"
@@ -350,10 +416,6 @@ if [ "$LOAD_IMAGES" = "true" ] && [ "$PUSH_IMAGES" != "true" ]; then
     else
       echo "Error: --load-images requires $LOAD_SCRIPT" >&2
     fi
-    exit 1
-  fi
-  if ! DEPLOYMENT_TARGET="$(detect_deployment_target)"; then
-    echo "Error: --load-images requires a docker or k8s deployment target." >&2
     exit 1
   fi
   deployment_log "Loading offline images for $DEPLOYMENT_TARGET..."
@@ -381,6 +443,13 @@ if [ -n "$IMAGE_REGISTRY_PREFIX" ]; then
   if [ -n "$IMAGE_REGISTRY_PREFIX" ]; then
     FORWARD_ARGS+=("--image-registry-prefix" "$IMAGE_REGISTRY_PREFIX")
   fi
+fi
+
+if [ "$UPGRADE" = true ]; then
+  # Keep the wrapper alive to release the cross-process lock on every exit.
+  NEXENT_DEPLOYMENT_OFFLINE="$DEPLOYMENT_OFFLINE" NEXENT_DEPLOY_CONFIG_MODE="$DEPLOY_CONFIG_MODE" \
+    bash "$SCRIPT_DIR/deploy/deploy.sh" "${FORWARD_ARGS[@]}"
+  exit $?
 fi
 
 if [ -n "$DEPLOY_CONFIG_MODE" ]; then

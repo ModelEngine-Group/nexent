@@ -1,8 +1,9 @@
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
+import { readPreparedTrajectory } from "@/services/trajectoryPreparation";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Alert, Spin, Button, Drawer } from "antd";
-import { Clock3, Sparkles } from "lucide-react";
+import { Alert, Spin, Button, Drawer, Progress } from "antd";
+import { ChevronDown, Clock3, Sparkles } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { MAX_TRAJECTORY_SEGMENTS } from "@/const/trajectory";
 import {
@@ -148,6 +149,7 @@ export function TrajectoryDrawer({
   const complete = !query.hasNextPage && !query.hasPreviousPage;
   const empty = !nodes.length && complete;
   const availability = pages?.[0]?.directory?.availability ?? row.availability;
+  const refresh = empty && availability === "unarchived" && onReset;
   const emptyAvailability = pages?.some(
     ({ run }) => run?.availability === "partial"
   )
@@ -203,7 +205,22 @@ export function TrajectoryDrawer({
               </span>
             </div>
           </header>
-          {!imported && query.isPending && (
+          {!imported && query.progress !== null && (
+            <div
+              role="status"
+              className="flex shrink-0 items-center gap-3 px-6 py-2 text-sm"
+            >
+              <span>{t("trajectory.preparingSnapshot")}</span>
+              <Progress
+                aria-label={t("trajectory.preparingSnapshot")}
+                className="min-w-0 max-w-xs flex-1"
+                size="small"
+                status="active"
+                percent={query.progress}
+              />
+            </div>
+          )}
+          {!imported && query.isPending && query.progress === null && (
             <div className="p-6 text-center">
               <Spin />
             </div>
@@ -223,26 +240,51 @@ export function TrajectoryDrawer({
                   />
                 )}
               <div className="trajectory-detail-grid">
-                <TrajectoryTimeline
-                  nodes={nodes}
-                  imported={!!imported}
-                  unavailable={runsWithoutNodes}
-                  bodyRevision={contentRevision}
-                  selected={selected?.id}
-                  complete={complete}
-                  cache={cache}
-                  onSelect={(node) => setSelectedId(node.id)}
-                  fillViewport={
-                    !query.hasPreviousPage &&
-                    pages.length < MAX_TRAJECTORY_SEGMENTS
-                  }
-                  onEndReached={
-                    canPage && query.hasNextPage ? loadNext : undefined
-                  }
-                  onStartReached={
-                    canPage && query.hasPreviousPage ? loadPrevious : undefined
-                  }
-                />
+                <div className="trajectory-timeline-panel">
+                  <TrajectoryTimeline
+                    nodes={nodes}
+                    imported={!!imported}
+                    unavailable={runsWithoutNodes}
+                    bodyRevision={contentRevision}
+                    selected={selected?.id}
+                    complete={complete}
+                    cache={cache}
+                    onSelect={(node) => setSelectedId(node.id)}
+                    fillViewport={
+                      !query.hasPreviousPage &&
+                      pages.length < MAX_TRAJECTORY_SEGMENTS
+                    }
+                    onEndReached={
+                      canPage && query.hasNextPage ? loadNext : undefined
+                    }
+                    onStartReached={
+                      canPage && query.hasPreviousPage
+                        ? loadPrevious
+                        : undefined
+                    }
+                  />
+                  {(query.hasNextPage || refresh) && (
+                    <footer className="trajectory-segment-navigation">
+                      {refresh && (
+                        <Button onClick={refresh}>
+                          {t("trajectory.refreshData")}
+                        </Button>
+                      )}
+                      {query.hasNextPage && (
+                        <Button
+                          color="primary"
+                          variant="filled"
+                          icon={<ChevronDown size={16} aria-hidden />}
+                          disabled={query.isFetching}
+                          loading={query.isFetchingNextPage}
+                          onClick={loadNext}
+                        >
+                          {t("trajectory.loadMore")}
+                        </Button>
+                      )}
+                    </footer>
+                  )}
+                </div>
                 {!selected && focusSource && (
                   <span>
                     {t(
@@ -274,26 +316,6 @@ export function TrajectoryDrawer({
                   />
                 )}
               </div>
-              <footer className="trajectory-segment-navigation">
-                <small>
-                  {t("trajectory.loadedRange")} · {nodes.length}{" "}
-                  {t("trajectory.nodes")}
-                </small>
-                {empty && availability === "unarchived" && onReset && (
-                  <Button onClick={onReset}>
-                    {t("trajectory.refreshData")}
-                  </Button>
-                )}
-                {query.hasNextPage && (
-                  <Button
-                    disabled={query.isFetching}
-                    loading={query.isFetchingNextPage}
-                    onClick={loadNext}
-                  >
-                    {t("trajectory.loadMore")}
-                  </Button>
-                )}
-              </footer>
             </>
           )}
         </div>
@@ -340,14 +362,18 @@ export function ExecutionDrawer({
     refetchOnReconnect: false,
     initialPageParam: undefined as string | undefined,
     queryFn: async ({ pageParam, signal }) => {
-      const page = await trajectoryService.snapshot(
-        {
-          conversation_id: conversationId,
-          trajectory_id,
-          tenant_id: row?.tenant_id,
-          user_id: row?.user_id,
-        },
-        pageParam ? { cursor: pageParam } : { node_id },
+      const page = await readPreparedTrajectory(
+        (resume_cursor) =>
+          trajectoryService.snapshot(
+            {
+              conversation_id: conversationId,
+              trajectory_id,
+              tenant_id: row?.tenant_id,
+              user_id: row?.user_id,
+            },
+            { ...(pageParam ? { cursor: pageParam } : { node_id }), resume_cursor },
+            signal
+          ),
         signal
       );
       const node = page.nodes.find((n) => n.id === node_id);

@@ -171,6 +171,8 @@ class KnowledgeBaseDeletionCoordinator:
                             if (file['stage'] in {'DELETE_ACCEPTED', 'DELETE_SOURCE_DELETING'}
                                     and (file['deletion_request'] or {}).get('scope') == 'source_only'):
                                 # The existing file dispatcher advances the original deletion owner.
+                                if file['stage'] == 'DELETE_SOURCE_DELETING':
+                                    block_reason = block_reason or 'reconciliation'
                                 complete = False
                                 continue
                             try:
@@ -193,6 +195,10 @@ class KnowledgeBaseDeletionCoordinator:
                                 block_reason = block_reason or reason
                                 complete = False
                                 continue
+                            # A reserved source write can only be observed, never replayed.
+                            # Use the existing blocked receipt and scheduled reconciliation.
+                            if result['stage'] == 'DELETE_SOURCE_DELETING':
+                                block_reason = block_reason or 'reconciliation'
                             complete &= result['status'] == 'DELETED' and result['stage'] == 'DELETE_DONE'
                         if page.next_cursor is None:
                             break

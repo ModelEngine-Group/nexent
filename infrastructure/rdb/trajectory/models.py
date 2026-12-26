@@ -112,6 +112,10 @@ class TrajectoryExecution(TableBase):
         BigInteger,
         comment="Output tokens; NULL if any model call has unknown output usage",
     )
+    ttft_samples = Column(
+        ARRAY(Double),
+        comment="Verified model TTFT values in ms including zero; NULL pending, empty array for no samples",
+    )
     total_tokens = Column(
         BigInteger,
         comment="Total tokens; NULL if any model call has unknown total usage",

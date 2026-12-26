@@ -1,6 +1,7 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Separate conversation source completeness from the currently returned page."""
 
+import json
 from copy import deepcopy
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
@@ -290,3 +291,111 @@ def test_conversation_response_enforces_combined_byte_budget(service, character,
     with pytest.raises(QueryError, match="conversation_page_budget_exceeded") as error:
         view(service)
     assert error.value.status == 503 and error.value.retry_after == 2
+
+
+def test_conversation_byte_boundary_advances_from_last_returned_execution(service):
+    meta = service.archive.manifest.return_value
+    for run in meta["runs"]:
+        run["safe_error"] = "中" * 360_000
+
+    first = view(service)
+    assert [r["turn_no"] for r in first["executions"]] == [1]
+    assert first["coverage"]["conversation"]["has_more"] is True
+    assert first["coverage"]["retention_window"]["execution_count"] == 2
+    assert "messages" not in first and "message_cursor" not in first
+    assert first["coverage"]["chat"]["has_more"] is None
+    meta["runs"].append(
+        {**meta["runs"][0], "turn_no": 3, "publication_no": 3, "trajectory_id": str(uuid4())}
+    )
+    meta["publication_no"] = 3
+    last = view(service, cursor=first["next_cursor"])
+    assert [r["turn_no"] for r in last["executions"]] == [2]
+    assert last["coverage"]["conversation"]["has_more"] is False
+    assert last["next_cursor"] is None
+    service.catalog.messages.assert_not_called()
+
+
+def test_combined_page_accepts_exact_budget_and_keeps_overflow_item(service):
+    service.catalog.messages.return_value = messages()
+    runs = service.archive.manifest.return_value["runs"]
+    runs[0]["safe_error"] = ""
+    initial = view(service, include="messages")
+    budget = 2 * 1024 * 1024 - 8192
+    initial_size = len(json.dumps(initial, ensure_ascii=False).encode())
+    runs[0]["safe_error"] = "x" * (budget - initial_size)
+    exact = view(service, include="messages")
+    assert len(json.dumps(exact, ensure_ascii=False).encode()) == budget
+    assert exact["next_cursor"] is exact["message_cursor"] is None
+
+    runs[0]["safe_error"] += "x"
+    split = view(service, include="messages")
+    assert [item["turn_no"] for item in split["executions"]] == [1, 2]
+    assert [message["message_id"] for message in split["messages"]] == ["1"]
+    assert split["message_cursor"] and split["next_cursor"] is None
+    assert service.catalog.messages.call_count == 3
+
+
+def test_message_pages_fit_escaped_utf8_and_issue_references_only_for_returned_rows(
+    service, mocker
+):
+    # A 4 KiB preview can occupy much more space after JSON escaping.
+    rows = [
+        {"message_id": str(i), "preview": "\x01" * 4096, "char_count": 4100, "hash": str(i)}
+        for i in range(1, 201)
+    ]
+    service.catalog.message_upper.return_value = len(rows)
+    service.catalog.messages.side_effect = lambda _, upper, after, limit: rows[
+        int(after) : upper
+    ][: limit + 1]
+    issue = mocker.patch.object(service.references, "issue", wraps=service.references.issue)
+    received = []
+    cursor = None
+    for _ in range(5):
+        page = view(service, include="messages", message_cursor=cursor, limit=200)
+        assert len(json.dumps(page, ensure_ascii=False).encode()) <= 2 * 1024 * 1024 - 8192
+        assert [r["turn_no"] for r in page["executions"]] == [1, 2]
+        assert page["messages"] and page["next_cursor"] is None
+        for msg in page["messages"]:
+            assert "hash" not in msg and not msg["complete"]
+            ref = service.references.resolve(msg["content_id"], "content")
+            assert ref["message_id"] == ref["message_hash"] == msg["message_id"]
+            received.append(msg["message_id"])
+        cursor = page["message_cursor"]
+        assert page["coverage"]["chat"]["has_more"] == bool(cursor)
+        if cursor is None:
+            break
+    assert received == [row["message_id"] for row in rows]
+    assert service.catalog.messages.call_count == 3
+    assert sum(call.args[0] == "content" for call in issue.call_args_list) == len(rows)
+
+
+def test_combined_page_always_advances_the_requested_stream(service):
+    for run in service.archive.manifest.return_value["runs"]:
+        run["safe_error"] = "x" * 1_100_000
+    message = {**messages()[0], "preview": "y" * 1_100_000}
+    service.catalog.messages.side_effect = (
+        lambda _, upper, after, limit: [] if after else [message]
+    )
+    first = view(service, include="messages")
+    assert [r["turn_no"] for r in first["executions"]] == [1]
+    assert not first["messages"] and first["message_cursor"]
+    assert first["coverage"]["chat"]["has_more"] is True
+    second = view(service, include="messages", cursor=first["next_cursor"])
+    assert [r["turn_no"] for r in second["executions"]] == [2]
+    assert second["next_cursor"] is None
+    chat = view(service, include="messages", message_cursor=first["message_cursor"])
+    assert [m["message_id"] for m in chat["messages"]] == ["1"]
+    assert chat["message_cursor"] is None
+    assert chat["coverage"]["chat"]["has_more"] is False
+    assert not chat["executions"] and chat["next_cursor"]
+    last = view(service, include="messages", cursor=chat["next_cursor"])
+    assert [r["turn_no"] for r in last["executions"]] == [2]
+    assert last["messages"] == []
+    assert last["next_cursor"] is last["message_cursor"] is None
+
+
+def test_oversized_conversation_without_items_cannot_issue_a_continuation(service):
+    service.archive.manifest.return_value = None
+    service.catalog.resolve.return_value["conversation_title"] = "x" * (2 * 1024 * 1024)
+    with pytest.raises(QueryError, match="conversation_page_budget_exceeded"):
+        view(service, include="messages")

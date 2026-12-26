@@ -9,12 +9,25 @@ import os
 from pathlib import Path
 import secrets
 import subprocess
+import sys
 from tempfile import TemporaryDirectory
 import threading
 import time
 
 import jwt
 import pytest
+
+try:
+    import fcntl  # noqa: F401
+except ModuleNotFoundError:  # Branding imports POSIX file locking at module import.
+    fcntl = type(sys)("fcntl")
+    fcntl.LOCK_SH, fcntl.LOCK_EX, fcntl.LOCK_UN = 1, 2, 8
+
+    def _unavailable_flock(*_args, **_kwargs):
+        raise RuntimeError("Branding file locking is unavailable on this platform")
+
+    fcntl.flock = _unavailable_flock
+    sys.modules["fcntl"] = fcntl
 
 from shared.candidate_web import candidate_web, docker_host, serve
 from shared.config import repo_root
@@ -32,6 +45,20 @@ def running_web(monkeypatch, tmp_path):
     from gateway.application import create_gateway_app
     from gateway.utils.configuration import GatewaySettings
     from management.api.configuration import web_branding
+    if os.name == "nt":
+        from management.services.configuration.web_branding import BrandingStore
+
+        lock = threading.RLock()
+
+        @contextmanager
+        def _lock(self, mode):
+            with lock:
+                self.root.mkdir(parents=True, exist_ok=True)
+                if self.pending.exists():
+                    self._finish_write()
+                yield
+
+        monkeypatch.setattr(BrandingStore, "_lock", _lock)
 
     bind_address, container_host = docker_host()
     prefix = os.environ.get("NEXENT_STATIC_WEB_BASE_PATH", "").rstrip("/")
@@ -41,6 +68,7 @@ def running_web(monkeypatch, tmp_path):
     monkeypatch.setattr(environment, "JWT_SECRET", secret)
     monkeypatch.setattr(environment, "PROJECT_CONFIG_DIR", tmp_path)
     monkeypatch.setattr(environment, "FILE_UPLOAD_SIZE_LIMIT", 10)
+    monkeypatch.setattr(environment, "DISABLE_FILE_PREVIEW", False)
     app = create_app(enable_monitoring=False, gateway_identity_audience="management")
     app.include_router(web_branding.router)
 
@@ -101,7 +129,9 @@ def test_super_admin_project_config_asset_persistence(web, project_dir):
     client, credential, container = web
     defaults = repo_root() / "frontend/public"
     before = public_asset(client, ZH).json()
-    assert before == json.loads((defaults / ZH).read_text(encoding="utf-8")) | {"FILE_UPLOAD_SIZE_LIMIT": 10}
+    assert before == json.loads((defaults / ZH).read_text(encoding="utf-8")) | {
+        "FILE_UPLOAD_SIZE_LIMIT": 10, "DISABLE_FILE_PREVIEW": False,
+    }
     for name in (SYSTEM, SECONDARY, *OPTIONAL):
         packaged = defaults / (SYSTEM if name in OPTIONAL else name)
         assert public_asset(client, name).content == packaged.read_bytes()
@@ -180,8 +210,12 @@ def test_fixed_brand_files_survive_restart_and_follow_volume_edits(monkeypatch, 
     (ignored.parents[2] / "upload-limit").write_text("10")
 
     def verify_files(client, expected_zh, system):
-        assert public_asset(client, ZH).json() == expected_zh | {"FILE_UPLOAD_SIZE_LIMIT": 10}
-        assert public_asset(client, EN).json() == json.loads((defaults / EN).read_text()) | {"FILE_UPLOAD_SIZE_LIMIT": 10}
+        assert public_asset(client, ZH).json() == expected_zh | {
+            "FILE_UPLOAD_SIZE_LIMIT": 10, "DISABLE_FILE_PREVIEW": False,
+        }
+        assert public_asset(client, EN).json() == json.loads((defaults / EN).read_text(encoding="utf-8")) | {
+            "FILE_UPLOAD_SIZE_LIMIT": 10, "DISABLE_FILE_PREVIEW": False,
+        }
         assert public_asset(client, SYSTEM).content == system
         assert public_asset(client, SECONDARY).content == (defaults / SECONDARY).read_bytes()
         for name in OPTIONAL:
@@ -194,7 +228,7 @@ def test_fixed_brand_files_survive_restart_and_follow_volume_edits(monkeypatch, 
     with running_web(monkeypatch, project_dir) as (client, credential, _):
         verify_files(client, legacy, PNG)
         assert not (project_dir / EN).exists() and not (project_dir / SECONDARY).exists()
-        assert json.loads((project_dir / ZH).read_text()) == legacy
+        assert json.loads((project_dir / ZH).read_text(encoding="utf-8")) == legacy
         client.cookies.set("nexent_access_token", credential("editor"))
         post = client.post("api/config/project-config", data={"configZh": '{"productName":"新名称"}', "configEn": "{}"})
         assert post.status_code == 200
@@ -224,4 +258,4 @@ def test_concurrent_project_edits_preserve_independent_fields(web, project_dir):
     assert [response.status_code for response in responses] == [200, 200]
     visible = public_asset(client, ZH).json()
     assert (visible["homeTitle"], visible["productName"]) == ("系统首页", "并发保存")
-    assert json.loads((project_dir / ZH).read_text()) == visible
+    assert json.loads((project_dir / ZH).read_text(encoding="utf-8")) == visible

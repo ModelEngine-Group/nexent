@@ -107,6 +107,7 @@ def is_simple_whitelisted_action(
     imports: Mapping[str, str] | None = None,
     *, knowledge_search_names: frozenset[str] = frozenset(),
     delegate_names: frozenset[str] = frozenset(),
+    bound_script: bool = False,
     parallel_delegation: bool = False,
 ) -> bool:
     """Admit a complete positive grammar before executing any part of an action."""
@@ -232,7 +233,12 @@ def is_simple_whitelisted_action(
             print_call = name == "print"
         return all(data(arg) or (
             print_call and isinstance(arg, ast.Call) and isinstance(arg.func, ast.Name)
-            and arg.func.id in knowledge_search_names | delegate_names and call(arg, False)
+            and (arg.func.id in knowledge_search_names | delegate_names or (
+                bound_script and arg.func.id == "run_skill_script" and len(node.args) == 1
+                and not node.keywords and all(isinstance(value, ast.Constant) for value in (
+                    *arg.args, *(kw.value for kw in arg.keywords)
+                ))
+            )) and call(arg, False)
         ) for arg in node.args) and all(
             keyword.arg is not None and data(keyword.value) for keyword in node.keywords
         )
@@ -461,6 +467,7 @@ class DeferredToolExecutor:
                     code, allowed, self.local.state, self._active_imports(),
                     knowledge_search_names=self.knowledge_search_names,
                     delegate_names=self._delegate_names,
+                    bound_script="run_skill_script" in allowed,
                     parallel_delegation=(
                         self._parallel_executor is not None
                         and self._tools.get("parallel_executor") is self._parallel_executor

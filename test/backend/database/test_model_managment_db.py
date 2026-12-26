@@ -187,8 +187,12 @@ def test_create_model_record(monkeypatch):
     monkeypatch.setattr("infrastructure.rdb.model_records.add_creation_tracking", lambda x, uid: x)
     monkeypatch.setattr("infrastructure.rdb.model_records.func.current_timestamp", MagicMock())
 
+    mock_result.scalar_one.return_value = 17
+    save_grant = MagicMock()
+    monkeypatch.setattr(model_mgmt_db, "save_model_grant", save_grant)
     model_data = {"model_name": "test", "model_type": "llm"}
     result = model_mgmt_db.create_model_record(model_data, user_id="u1", tenant_id="t1")
+    save_grant.assert_called_once_with(session, tenant_id="t1", model_id=17, actor_id="u1", grant=None)
 
     assert result is True
     session.execute.assert_called_once()
@@ -212,7 +216,7 @@ def test_update_model_record(monkeypatch):
     mock_ctx = MagicMock()
     mock_ctx.__enter__.return_value = session
     mock_ctx.__exit__.return_value = None
-    monkeypatch.setattr("infrastructure.rdb.model_records.get_db_session", lambda: mock_ctx)
+    monkeypatch.setattr("infrastructure.rdb.model_records.get_db_session", lambda db_session=None: mock_ctx)
 
     # Mock clean_string_values and add_update_tracking
     # Patch the class attribute: ``db_client`` is an instance and the helper is a
@@ -277,7 +281,12 @@ def test_delete_model_record(monkeypatch):
     monkeypatch.setattr("infrastructure.rdb.model_records.add_update_tracking", lambda x, uid: x)
     monkeypatch.setattr("infrastructure.rdb.model_records.func.current_timestamp", MagicMock())
 
+    revoke = MagicMock()
+    monkeypatch.setattr(model_mgmt_db.grant_storage, "delete", revoke)
     result = model_mgmt_db.delete_model_record(1, user_id="u1", tenant_id="t1")
+    revoke.assert_called_once_with(
+        session, tenant_id="t1", resource_type=model_mgmt_db.ResourceType.MODEL, resource_id="1", actor_id="u1"
+    )
 
     assert result is True
     session.execute.assert_called_once()

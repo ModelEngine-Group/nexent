@@ -195,19 +195,166 @@ describe("automatic trajectory body loading", () => {
     expect(content).toHaveBeenCalledTimes(1);
   });
 
-  it("keeps the accepted prefix and stops when the body reaches its byte budget", async () => {
+  it("evicts old search entries without interrupting a small preview", async () => {
     content
       .mockResolvedValueOnce(chunk("中文", 0))
       .mockResolvedValueOnce(chunk("后续", 6, true));
-    const view = mount(undefined, new BodyCache(6));
+    const cache = new BodyCache(6);
+    const view = mount(undefined, cache);
     await waitFor(() => expect(view.text()).toContain("中文"));
     fireEvent.wheel(view.pre(), { deltaY: 1 });
-    expect(await screen.findByRole("alert")).toHaveTextContent(
-      "trajectory.errors.body_budget_exceeded"
-    );
-    expect(view.text()).toContain("中文");
-    expect(view.text()).not.toContain("后续");
+    await waitFor(() => expect(view.text()).toContain("中文后续"));
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(cache.get("node:input:0")).toBeUndefined();
+    expect(cache.get("node:input:6")).toBe("后续");
+    expect(cache.bytes).toBe(6);
     expect(content).toHaveBeenCalledTimes(2);
+  });
+
+  it("searches contiguous UTF-8 chunks in byte order without joining gaps or stale snapshots", () => {
+    const cache = new BodyCache();
+    cache.setChunk("node:input:", chunk("A", 0), true);
+    cache.setChunk("node:input:", chunk("C", 4, true), false);
+    cache.setChunk("node:output:", chunk("B", 1, true), true);
+    expect(cache.matches("node:", "ac")).toBe(false);
+    expect(cache.matches("node:", "ab")).toBe(false);
+    cache.setChunk("node:input:", chunk("中", 1), false);
+    expect(cache.matches("node:", "a中c")).toBe(true);
+    cache.setChunk("node:input:", chunk("Z", 0, true), true);
+    expect(cache.matches("node:", "中c")).toBe(false);
+    expect(cache.matches("node:", "b")).toBe(true);
+    expect(cache.bytes).toBe(4);
+  });
+
+  it("reads past 16 MiB with bounded DOM and search cache, then reopens an evicted UTF-8 block", async () => {
+    const size = 64 * 1024;
+    const total = 256 * size + 5;
+    const firstEnd = size - 2;
+    const read = (offset: number) => {
+      const end = offset === 0 ? firstEnd : Math.min(total, offset + size);
+      const prefix = offset === firstEnd ? "😀" : "";
+      const text = prefix + "a".repeat(end - offset - (prefix ? 4 : 0));
+      return {
+        ...chunk(text, offset, end === total),
+        byte_count: total,
+        char_count: total - 3,
+      };
+    };
+    content.mockImplementation(async (_conversation, _id, offset) =>
+      read(offset)
+    );
+    const cache = new BodyCache();
+    const view = mount({ ...body("", false), byte_count: total }, cache);
+    const next = await screen.findByRole("button", {
+      name: "trajectory.nextChunk",
+    });
+    const previous = screen.getByRole("button", {
+      name: "trajectory.previousChunk",
+    });
+    expect(previous).toBeDisabled();
+    expect(view.pre()).toHaveClass("is-wrapped");
+    expect(screen.queryByText("JSON")).toBeNull();
+    for (let index = 1; index <= 256; index++) {
+      await act(async () => {
+        fireEvent.click(next);
+      });
+      expect(content.mock.calls.at(-1)?.[2]).toBe(
+        firstEnd + (index - 1) * size
+      );
+      expect(
+        view.pre().querySelectorAll("[data-offset]").length
+      ).toBeLessThanOrEqual(3);
+      expect(cache.bytes).toBeLessThanOrEqual(cache.limit);
+    }
+    expect(cache.get("node:input:0")).toBeUndefined();
+    expect(next).toBeDisabled();
+    expect(previous).toBeEnabled();
+    expect(view.text()?.length).toBe(2 * size + 7);
+    expect(screen.queryByRole("alert")).toBeNull();
+    const user = userEvent.setup();
+    await user.click(
+      screen.getByRole("button", { name: "trajectory.copyWindow" })
+    );
+    expect(await navigator.clipboard.readText()).toBe(view.text());
+
+    for (let index = 253; index >= 0; index--) {
+      await act(async () => {
+        fireEvent.click(previous);
+      });
+      expect(content.mock.calls.at(-1)?.[2]).toBe(
+        index ? firstEnd + (index - 1) * size : 0
+      );
+    }
+    expect(view.text()).toContain("😀");
+    expect(previous).toBeDisabled();
+    expect(next).toBeEnabled();
+    expect(content).toHaveBeenCalledTimes(511);
+  });
+
+  it("retries a failed reverse read at the recorded byte boundary and rejects gaps", async () => {
+    const total = 2 * 1024 * 1024;
+    const ranges = ["开", "😀", "中", "文"].map((text, index) => ({
+      ...chunk(text, [0, 3, 7, 10][index]),
+      byte_count: total,
+    }));
+    for (const range of ranges) content.mockResolvedValueOnce(range);
+    const view = mount(undefined, new BodyCache(4));
+    await screen.findByText("trajectory.windowedContent");
+    for (let index = 0; index < 3; index++)
+      await act(async () => {
+        fireEvent.wheel(view.pre(), { deltaY: 1 });
+      });
+    expect(view.text()).toBe("😀中文");
+    content
+      .mockResolvedValueOnce(chunk("wrong", 0))
+      .mockResolvedValueOnce(ranges[0]);
+    fireEvent.wheel(view.pre(), { deltaY: -1 });
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "trajectory.errors.invalid_parameters"
+    );
+    expect(view.text()).toBe("😀中文");
+    await userEvent.click(
+      screen.getByRole("button", { name: "trajectory.retry" })
+    );
+    await waitFor(() => expect(view.text()).toBe("开😀中"));
+    expect(content.mock.calls.map((call) => call[2])).toEqual([
+      0, 3, 7, 10, 0, 0,
+    ]);
+  });
+
+  it("holds a retained line in place while scrolling across both window edges", async () => {
+    content.mockImplementation(async (_conversation, _id, offset) => ({
+      ...chunk("ABCD"[offset], offset),
+      byte_count: 2 * 1024 * 1024,
+    }));
+    const view = mount();
+    await screen.findByText("trajectory.windowedContent");
+    for (let index = 0; index < 2; index++)
+      await act(async () => {
+        fireEvent.wheel(view.pre(), { deltaY: 1 });
+      });
+    const pre = view.pre();
+    Object.defineProperties(pre, {
+      clientHeight: { configurable: true, value: 100 },
+      scrollHeight: { configurable: true, value: 300 },
+    });
+    const anchor = pre.querySelector<HTMLElement>('[data-offset="1"]')!;
+    vi.spyOn(anchor, "getBoundingClientRect").mockImplementation(
+      () =>
+        new DOMRect(
+          0,
+          (anchor.previousElementSibling ? 100 : 0) - pre.scrollTop,
+          100,
+          100
+        )
+    );
+    fireEvent.scroll(pre, { target: { scrollTop: 200 } });
+    await waitFor(() => expect(view.text()).toBe("BCD"));
+    expect(pre.scrollTop).toBe(100);
+    fireEvent.scroll(pre, { target: { scrollTop: 0 } });
+    await waitFor(() => expect(view.text()).toBe("ABC"));
+    expect(pre.scrollTop).toBe(100);
+    expect(content.mock.calls.map((call) => call[2])).toEqual([0, 1, 2, 3, 0]);
   });
 
   it("discards a late result after unmounting", async () => {

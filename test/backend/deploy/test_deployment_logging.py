@@ -8,8 +8,40 @@ import shutil
 import subprocess
 
 import pytest
+import yaml
 
 from .test_workbench_publication import BASH, REPO, run_shell, shell_function
+
+
+@pytest.mark.parametrize("setting", [
+    "", "LOG_DIR=\n", "LOG_DIR=logs\n", 'LOG_DIR="/mnt/nexent-data/logs"\n',
+    "LOG_DIR='/mnt/nexent-data/logs'\r\n", "LOG_DIR=/mnt/nexent-data/logs\n",
+])
+def test_docker_log_dir_is_fixed_and_silent(tmp_path, setting):
+    env_file = tmp_path / ".env"
+    original = ("KEEP=yes\n" + setting).encode()
+    env_file.write_bytes(original)
+    script = "\n".join(shell_function("docker", name) for name in ("update_env_var", "persist_log_dir"))
+    result = run_shell(script + r'''
+set -e
+persist_log_dir
+persist_log_dir
+test "$(deployment_get_env_var_file "$ROOT_ENV_FILE" LOG_DIR)" = /mnt/nexent-data/logs
+''', dict(os.environ, ROOT_ENV_FILE=str(env_file)))
+    assert result.returncode == 0, result.stderr
+    assert result.stdout == result.stderr == ""
+    expected = original if "/mnt/nexent-data/logs" in setting else b'KEEP=yes\nLOG_DIR="/mnt/nexent-data/logs"\n'
+    assert env_file.read_bytes() == expected
+
+
+@pytest.mark.parametrize("suffix", ["", ".prod", ".dev"])
+def test_compose_pins_docker_log_directory(suffix):
+    compose = REPO / f"deploy/docker/compose/docker-compose{suffix}.yml"
+    services = yaml.safe_load(compose.read_text(encoding="utf-8"))["services"]
+    names = ["nexent-management-dev"] if suffix == ".dev" else ["nexent-management", "nexent-runtime", "nexent-mcp"]
+    for name in names:
+        assert services[name]["environment"]["LOG_DIR"] == "/mnt/nexent-data/logs"
+        assert "${ROOT_DIR}/logs:/mnt/nexent-data/logs" in services[name]["volumes"]
 
 
 @pytest.mark.parametrize("target,status", [("docker", 0), ("k8s", 17)])
@@ -20,8 +52,13 @@ def test_entrypoint_keeps_offline_and_platform_output_in_one_private_log(tmp_pat
     root = tmp_path / "offline package"
     for path in ("common", "env", target):
         (root / "deploy" / path).mkdir(parents=True)
-    for source in ("deploy.sh", "deploy/deploy.sh", "deploy/common/common.sh"):
+    for source in ("deploy.sh", "deploy/deploy.sh", "deploy/common/common.sh", "deploy/common/upgrade.sh"):
         shutil.copyfile(REPO / source, root / source)
+    for tool in ("docker", "kubectl", "helm"):
+        (root / tool).write_text("#!/bin/sh\nexit 0\n")
+        (root / tool).chmod(0o755)
+    monkeypatch.setenv("PATH", f"{root}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.setenv("HOME", str(tmp_path))
     (root / "deploy/env/.env.example").write_text("", encoding="utf-8")
     (root / f"{image_action}-images.sh").write_text(
         f"printf 'image {image_action} details\\n'\n", encoding="utf-8"

@@ -8,30 +8,55 @@ import { journey } from "../../infra/automation/d4/runner/journey";
 const baseUrl = process.env.NEXENT_BASE_URL ?? "http://localhost:3000";
 const repository = process.env.NEXENT_REPO ?? process.cwd();
 
+type PageChunkHold = {
+  chunks: string[];
+  gate: Promise<void>;
+  release: () => void;
+};
+
+// The SPA routes are lazy `import()` page modules. A navigation request for
+// `/zh/models` or `/zh/resource-manage` is only a document request on a full
+// load; in-app navigation fetches the route's `assets/page-*.js` chunk instead.
+async function holdPageChunks(tab: Page): Promise<PageChunkHold> {
+  const hold: PageChunkHold = { chunks: [], gate: Promise.resolve(), release: () => {} };
+  await tab.route((url) => /\/assets\/page-[^/]+\.js$/.test(url.pathname), async (route) => {
+    hold.chunks.push(new URL(route.request().url()).pathname);
+    await hold.gate;
+    await route.continue();
+  });
+  return hold;
+}
+
+function pauseChunks(hold: PageChunkHold): void {
+  hold.gate = new Promise<void>((resolve) => { hold.release = resolve; });
+}
+
 journey("NAV-MENU-D4-002", async ({ page, contract }) => {
   await contract.precondition(contract.expectedIds("preconditions")[0], async () => {
     expect((await page.request.get(baseUrl)).ok()).toBe(true);
   });
 
   const writes: string[] = [];
-  const releases: Array<() => void> = [];
+  const holds: PageChunkHold[] = [];
   const pages: Page[] = [];
   contract.deferCleanup(async () => {
-    releases.forEach((release) => release());
-    await Promise.all(pages.map((tab) => tab.close()));
+    holds.forEach((hold) => hold.release());
+    await Promise.all(pages.filter((tab) => tab !== page).map((tab) => tab.close()));
   });
+
+  // Keep both locale tabs in the journey's traced context so a failed check
+  // leaves a screenshot and a trace of the tab that actually showed the skeleton.
+  const context = page.context();
+  await context.addCookies([{
+    name: "nexent_token_expires_at",
+    value: String(Math.floor(Date.now() / 1000) + 3600),
+    url: baseUrl,
+  }]);
 
   await contract.step(contract.expectedIds("steps")[0], async () => {
     await contract.assertion(contract.expectedIds("assertions")[0], async () => {
       for (const locale of ["zh", "en"]) {
-        const context = await page.context().browser()!.newContext();
-        contract.deferCleanup(() => context.close());
-        await context.addCookies([{
-          name: "nexent_token_expires_at",
-          value: String(Math.floor(Date.now() / 1000) + 3600),
-          url: baseUrl,
-        }]);
-        const tab = await context.newPage();
+        const tab = pages.length === 0 ? page : await context.newPage();
         pages.push(tab);
         const labels = JSON.parse(fs.readFileSync(path.join(repository, `frontend/public/locales/${locale}/common.json`), "utf8"));
         const json = (route: Route, body: unknown) => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(body) });
@@ -48,15 +73,15 @@ journey("NAV-MENU-D4-002", async ({ page, contract }) => {
         await tab.route("**/api/agent/list/page?*", (route) => json(route, { items: [], pagination: { page: 1, page_size: 10, total: 0, total_pages: 0 } }));
         await tab.goto(`${baseUrl}/${locale}/agents`);
         const nav = tab.getByRole("navigation");
-        await expect(nav.getByRole("button", { name: labels["sidebar.modelConfig"], exact: true })).toBeVisible();
-        let release!: () => void;
-        const held = new Promise<void>((resolve) => { release = resolve; });
-        releases.push(release);
-        await tab.route((url) => url.pathname === `/${locale}/models` || url.pathname === `/${locale}/resource-manage`, async (route) => {
-          await held;
-          await route.continue();
-        });
-        await nav.getByRole("button", { name: labels["sidebar.modelConfig"], exact: true }).press("Enter");
+        const modelButton = nav.getByRole("button", { name: labels["sidebar.modelConfig"], exact: true });
+        await expect(modelButton).toBeVisible();
+        await expect(modelButton).toBeEnabled();
+        await expect(tab.locator(".route-loading-skeleton")).toHaveCount(0);
+        const hold = await holdPageChunks(tab);
+        holds.push(hold);
+        pauseChunks(hold);
+        await modelButton.press("Enter");
+        await expect.poll(() => hold.chunks.length, { message: `hold the ${locale} models page chunk` }).toBeGreaterThan(0);
         const skeleton = tab.locator(".route-loading-skeleton:visible");
         await expect(skeleton).toBeVisible();
         await expect(skeleton.getByRole("heading")).toHaveText(labels["sidebar.modelConfig"]);
@@ -84,9 +109,12 @@ journey("NAV-MENU-D4-002", async ({ page, contract }) => {
       for (const [index, tab] of pages.entries()) {
         const locale = index === 0 ? "zh" : "en";
         const labels = JSON.parse(fs.readFileSync(path.join(repository, `frontend/public/locales/${locale}/common.json`), "utf8"));
+        const hold = holds[index];
+        const chunkCount = hold.chunks.length;
         await tab.getByRole("navigation").getByRole("button", { name: labels["sidebar.resourceManage"], exact: true }).press("Enter");
+        await expect.poll(() => hold.chunks.length, { message: `hold the ${locale} resource-manage page chunk` }).toBeGreaterThan(chunkCount);
         await expect(tab.locator(".route-loading-skeleton:visible").getByRole("heading")).toHaveText(labels["sidebar.resourceManage"]);
-        releases[index]();
+        hold.release();
         await expect(tab).toHaveURL(new RegExp(`/${locale}/resource-manage$`));
         await expect(tab.locator(".route-loading-skeleton")).toHaveCount(0);
         await expect(tab.getByRole("main").getByRole("heading").first()).toBeVisible();
@@ -100,18 +128,18 @@ journey("NAV-MENU-D4-002", async ({ page, contract }) => {
       for (const [index, tab] of pages.entries()) {
         const locale = index === 0 ? "zh" : "en";
         const labels = JSON.parse(fs.readFileSync(path.join(repository, `frontend/public/locales/${locale}/common.json`), "utf8"));
-        let release!: () => void;
-        const held = new Promise<void>((resolve) => { release = resolve; });
-        releases.push(release);
-        await tab.route((url) => url.pathname === `/${locale}/users`, async (route) => { await held; await route.continue(); });
+        const hold = holds[index];
+        pauseChunks(hold);
+        const chunkCount = hold.chunks.length;
         await tab.getByRole("button", { name: labels["accountMenu.open"], exact: true }).click();
         await tab.getByRole("link", { name: labels["profile.title"], exact: true }).click();
+        await expect.poll(() => hold.chunks.length, { message: `hold the ${locale} users page chunk` }).toBeGreaterThan(chunkCount);
         const skeleton = tab.locator(".route-loading-skeleton:visible");
         await expect(skeleton).toHaveAttribute("data-layout", "table");
         await expect(skeleton.locator(".route-skeleton-title")).toBeVisible();
         await expect(skeleton.getByRole("heading")).toHaveCount(0);
         await expect(skeleton).toHaveText("");
-        release();
+        hold.release();
         await expect(tab).toHaveURL(new RegExp(`/${locale}/users$`));
         await expect(tab.locator(".route-loading-skeleton")).toHaveCount(0);
       }

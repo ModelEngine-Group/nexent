@@ -15,8 +15,8 @@ async def test_mcp_list_preserves_origin_and_reports_actual_publication(mocker, 
         "source": "local", "market_id": 41, "created_by": "owner", "group_ids": None,
         "enabled": False, "tags": [],
     }])
-    mocker.patch.object(service, "get_user_tenant_by_user_id", return_value={"user_role": "ADMIN"})
-    mocker.patch.object(service, "query_group_ids_by_user", return_value=[])
+    mocker.patch.object(service, "get_user_role_by_tenant", return_value=("ADMIN",))
+    mocker.patch.object(service, "resolve_mcp_grants", return_value={3: service.GrantAction.EDIT})
     manager = mocker.patch.object(service, "MCPContainerManager")
     manager.return_value.list_mcp_containers.return_value = []
     lookup = mocker.patch("management.db.mcp.market.get_shared_mcp_market_ids", return_value=shared_ids)
@@ -28,19 +28,21 @@ async def test_mcp_list_preserves_origin_and_reports_actual_publication(mocker, 
 
 @pytest.mark.asyncio
 async def test_mcp_list_resolves_author_for_visible_records_only(mocker):
-    def record(name, creator, groups=None):
+    def record(mcp_id, name, creator):
         return {
             "mcp_name": name, "mcp_server": "https://fixture.invalid",
-            "created_by": creator, "group_ids": groups,
+            "created_by": creator, "mcp_id": mcp_id,
         }
 
     mocker.patch.object(service, "get_mcp_records_by_tenant", return_value=[
-        record("uploaded-image", "owner"),
-        record("unknown-author", "deleted-user"),
-        record("hidden", "other-user", "other-group"),
+        record(1, "uploaded-image", "owner"),
+        record(2, "unknown-author", "deleted-user"),
+        record(3, "hidden", "other-user"),
     ])
-    mocker.patch.object(service, "get_user_tenant_by_user_id", return_value={})
-    mocker.patch.object(service, "query_group_ids_by_user", return_value=[])
+    mocker.patch.object(service, "get_user_role_by_tenant", return_value=("DEV",))
+    mocker.patch.object(service, "resolve_mcp_grants", return_value={
+        1: service.GrantAction.EDIT, 2: service.GrantAction.VIEW,
+    })
     manager = mocker.patch.object(service, "MCPContainerManager")
     manager.return_value.list_mcp_containers.return_value = []
     lookup = mocker.patch.object(

@@ -7,6 +7,7 @@ import {
   screen,
   waitFor,
 } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { App, ConfigProvider } from "antd";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { Document, KnowledgeBase } from "@/types/knowledgeBase";
@@ -154,7 +155,12 @@ function buildPage() {
 // A fresh element is needed per rerender: React skips updating an element it
 // rendered unchanged.
 function renderKnowledgePage() {
-  const view = render(buildPage());
+  const client = new QueryClient();
+  const view = render(buildPage(), {
+    wrapper: ({ children }) => (
+      <QueryClientProvider client={client}>{children}</QueryClientProvider>
+    ),
+  });
   return { ...view, rerenderPage: () => view.rerender(buildPage()) };
 }
 

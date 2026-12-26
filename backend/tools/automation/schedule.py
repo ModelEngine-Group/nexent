@@ -1,7 +1,7 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Calculate automation fire times without constructing the scheduler."""
 
-from datetime import datetime, timezone
+from datetime import datetime
 
 from contracts.agent.automation import ScheduleTrigger
 from contracts.errors.exceptions import AutomationScheduleInvalidError
@@ -36,20 +36,12 @@ def advance_scheduled_task(task: dict, after: datetime, *, compute_next=compute_
     return fire_count, next_fire_at, status
 
 
-def _as_utc(value: datetime) -> datetime:
-    return value.astimezone(timezone.utc) if value.tzinfo else value.replace(tzinfo=timezone.utc)
-
-
 def validate_schedule_policy(trigger: ScheduleTrigger, now: datetime) -> None:
-    if trigger.mode.value == "ONCE" and _as_utc(trigger.start_at) <= _as_utc(now):
-        raise AutomationScheduleInvalidError(
-            "Automation execution time must be in the future.",
-            details={"start_at": trigger.start_at.isoformat()},
-        )
+    trigger.ensure_future_once(now)
     if trigger.rule_type.value == "CRON" and not is_valid_cron_expression(trigger.cron_expr or ""):
         raise AutomationScheduleInvalidError(
             "Automation cron expression is invalid.",
-            details={"cron_expr": trigger.cron_expr},
+            details={"reason": "INVALID_CRON_EXPRESSION", "cron_expr": trigger.cron_expr},
         )
     if trigger.rule_type.value == "INTERVAL" and trigger.interval_seconds is not None:
         minimum = int(
@@ -59,6 +51,7 @@ def validate_schedule_policy(trigger: ScheduleTrigger, now: datetime) -> None:
             raise AutomationScheduleInvalidError(
                 f"Automation interval must be at least {minimum} seconds.",
                 details={
+                    "reason": "INTERVAL_TOO_SHORT",
                     "min_interval_seconds": minimum,
                     "interval_seconds": trigger.interval_seconds,
                 },

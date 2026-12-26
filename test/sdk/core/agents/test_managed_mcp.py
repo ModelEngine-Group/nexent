@@ -317,6 +317,23 @@ class _SlowConnectContext:
         return False
 
 
+def test_mcp_session_startup_retries_until_ready_before_deadline(monkeypatch):
+    from nexent.core.agents.resources import mcp as mcp_resource
+
+    manager = MagicMock(spec=ThreadManager)
+    collection = _blocking_collection(manager, RunCancellationScope(), None, connect_timeout_seconds=1)
+    # Simulate one pending poll followed by readiness without starting a worker.
+    wait = MagicMock(side_effect=[False, True])
+    monkeypatch.setattr(collection._ready, "wait", wait)
+    clock = SimpleNamespace(monotonic=MagicMock(side_effect=[0.0, 0.05]))
+    monkeypatch.setattr(mcp_resource, "time", clock)
+
+    with collection as session:
+        assert session is collection
+        assert wait.call_count == 2
+        manager.submit.assert_called_once()
+
+
 def test_ut_sdk_mcp_connection_deadline_only_covers_session_startup():
     """The connect deadline bounds lazy session setup on first tool call."""
     manager = _manager()

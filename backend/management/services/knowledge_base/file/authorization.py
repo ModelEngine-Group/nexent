@@ -4,6 +4,7 @@
 from management.services.knowledge_base.owner_cleanup import has_cleanup_authority
 from nexent.storage.errors import ScopeDenied
 from nexent.storage.models import Comparison, PageRequest, RecordQuery
+from infrastructure.rdb.knowledge_search_records import attach_knowledge_grants
 from permission.authorization.dac import resolve_knowledge_permissions
 
 
@@ -78,7 +79,7 @@ class KnowledgeFileAuthorization:
             return [rows[key] for key in knowledge_ids]
         member, groups = self.identity(context=context)
         permissions = resolve_knowledge_permissions(
-            ordinary,
+            attach_knowledge_grants([dict(row) for row in ordinary]),
             self.user_id,
             self.records.scope.tenant_id,
             member,

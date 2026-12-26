@@ -33,17 +33,20 @@ def test_new_answer_delta_replaces_only_previous_answer_in_same_invocation():
 
 
 def test_empty_legacy_completion_promotes_fragments_once_with_scoped_ownership():
+    rejected = unit("final_answer", "Rejected", "previous")
+    sibling_answer = unit("final_answer", "Child result", "previous", "child")
+    warning = unit("warning", "Mixed code and answer", "previous")
     first = unit("model_output_thinking", "", _content_fragments=["Hello ", "世界"])
     code = unit("model_output_code", "!")
     deep = unit("model_output_deep_thinking", "Keep reasoning")
     sibling = unit("model_output_thinking", "Child body", invocation="child")
     other_step = unit("model_output_thinking", "Earlier thought", "earlier")
-    units = [first, deep, code, sibling, other_step]
+    units = [rejected, sibling_answer, warning, deep, first, code, sibling, other_step]
 
     assert not resolve_answer_completion(units, {
         "answer_phase": "complete", "reclassify_step": True, "step_id": "current", "content": "",
     })
-    assert units == [first, deep, sibling, other_step]
+    assert units == [sibling_answer, warning, deep, first, sibling, other_step]
     assert first["type"] == first["unit_type"] == "final_answer"
     assert first["content"] == first["unit_content"] == ""
     assert "".join(first["_content_fragments"]) == "Hello 世界!"

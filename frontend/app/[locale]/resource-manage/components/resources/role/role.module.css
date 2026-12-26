@@ -12,16 +12,47 @@
   flex-direction: column;
   height: 100%;
   min-height: 0;
+  overflow: hidden;
 }
 
 /* ---------- List ---------- */
 
 .toolbar {
   display: flex;
+  flex-shrink: 0;
   flex-wrap: wrap;
   align-items: center;
   gap: 12px;
   margin-bottom: 16px;
+}
+
+/*
+ * The table body is the only vertical scroller: the toolbar above and the
+ * pagination below stay in view at every page size. antd sets no height on
+ * its table parts, so this flex chain passes the tab pane's height down to
+ * `.ant-table-body` (which antd bounds and scrolls because `scroll.y` is set).
+ */
+.table {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+.table,
+.table :global(.ant-spin),
+.table :global(.ant-spin-container),
+.table :global(.ant-table),
+.table :global(.ant-table-container) {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.table :global(.ant-table-header) {
+  flex-shrink: 0;
+}
+
+.table :global(.ant-table-body) {
+  min-height: 0;
 }
 
 .toolbarSearch {
@@ -52,6 +83,7 @@
 
 .paginationBar {
   display: flex;
+  flex-shrink: 0;
   align-items: center;
   justify-content: space-between;
   gap: 12px;

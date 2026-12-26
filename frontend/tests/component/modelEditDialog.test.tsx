@@ -2,7 +2,7 @@
 
 import {
   fireEvent,
-  render,
+  render as renderView,
   screen,
   waitFor,
   within,
@@ -10,13 +10,50 @@ import {
 import userEvent from "@testing-library/user-event";
 import { expect, it, vi } from "vitest";
 import { App, Drawer } from "antd";
-import { useState } from "react";
+import { useState, type ReactElement } from "react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
 import { ModelEditDialog } from "../../app/[locale]/models/components/model/ModelEditDialog";
 import type { ModelOption } from "@/types/modelConfig";
 
+vi.mock("@/components/providers/AuthorizationProvider", () => ({
+  useAuthorizationContext: () => ({ user: { tenantId: "tenant-1" } }),
+}));
+const grants = vi.hoisted(() => ({
+  getResourceGrants: vi.fn(async () => ({
+    scope: "all",
+    items: [] as unknown[],
+  })),
+  fetchGroupTree: vi.fn(async () => [
+    { group_id: 1, group_name: "Sales" },
+    { group_id: 2, group_name: "Engineering" },
+  ]),
+}));
+vi.mock("@/services/resourceGrantService", async (original) => ({
+  ...(await original<typeof import("@/services/resourceGrantService")>()),
+  getResourceGrants: grants.getResourceGrants,
+  getGrantConfig: async () => ({
+    default_action: "use",
+    actions: [{ code: "use", name_en: "Can use" }],
+    scopes: [{ code: "all" }, { code: "groups" }],
+  }),
+}));
+vi.mock("@/services/groupService", () => ({
+  fetchGroupTree: grants.fetchGroupTree,
+}));
+
+function render(ui: ReactElement) {
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false, staleTime: Infinity } },
+  });
+  return renderView(
+    <QueryClientProvider client={client}>{ui}</QueryClientProvider>
+  );
+}
+
 vi.mock("react-i18next", () => ({
   useTranslation: () => ({
+    i18n: { language: "en" },
     t: (key: string, options?: { defaultValue?: string }) =>
       options?.defaultValue ?? key,
   }),
@@ -68,12 +105,17 @@ function renderDialog(props?: {
 it("routes tenant edits through the manage endpoint and persists a retyped model_type", async () => {
   const user = userEvent.setup();
   renderDialog({ tenantId: "tenant-1" });
+  expect(
+    screen.queryByRole("radio", { name: "resourceGrant.tenantPublic" })
+  ).not.toBeInTheDocument();
+  expect(grants.getResourceGrants).not.toHaveBeenCalled();
 
   await user.click(screen.getByRole("combobox"));
   await user.click(await screen.findByRole("option", { name: "rerank" }));
   await user.click(screen.getByRole("button", { name: "保存" }));
 
   await waitFor(() => expect(updateManageTenantModel).toHaveBeenCalledOnce());
+  expect(updateManageTenantModel.mock.calls[0][0]).not.toHaveProperty("grant");
   expect(updateManageTenantModel.mock.calls[0][0]).toMatchObject({
     tenantId: "tenant-1",
     currentDisplayName: "Qwen2.5",
@@ -96,10 +138,16 @@ it("omits model_type when the type is unchanged in a tenant edit", async () => {
 it("keeps personal edits on the single-model endpoint", async () => {
   const user = userEvent.setup();
   renderDialog();
+  expect(
+    await screen.findByRole("radio", { name: "resourceGrant.tenantPublic" })
+  ).toBeChecked();
+  expect(await screen.findByRole("checkbox", { name: "Sales" })).toBeDisabled();
+  expect(screen.getByRole("checkbox", { name: "Sales" })).toBeChecked();
 
   await user.click(screen.getByRole("button", { name: "保存" }));
 
   await waitFor(() => expect(updateSingleModel).toHaveBeenCalledOnce());
+  expect(updateSingleModel.mock.calls[0][0]).not.toHaveProperty("grant");
   expect(updateSingleModel.mock.calls[0][0]).toMatchObject({
     currentDisplayName: "Qwen2.5",
   });
@@ -196,4 +244,93 @@ it("submits an explicitly entered replacement key", async () => {
     "apiKey",
     "replacement-fixture"
   );
+});
+
+it("edits model use inline and submits only the selected group ids and use action", async () => {
+  renderDialog();
+  fireEvent.click(
+    await screen.findByRole("radio", { name: "resourceGrant.specificGroups" })
+  );
+  expect(
+    await screen.findByRole("checkbox", { name: "Sales" })
+  ).toBeInTheDocument();
+  expect(grants.fetchGroupTree).toHaveBeenCalledWith("tenant-1");
+  expect(screen.getAllByRole("dialog")).toHaveLength(1);
+  expect(
+    screen.getByRole("columnheader", { name: "resourceGrant.permission" })
+  ).toBeInTheDocument();
+  expect(screen.queryByText("resourceGrant.batchPermission")).toBeNull();
+  expect(screen.queryByText("resourceGrant.apply")).toBeNull();
+  const access = within(
+    screen.getByRole("region", { name: "resourceGrant.scope" })
+  );
+  expect(access.queryByRole("combobox")).toBeNull();
+  fireEvent.click(access.getAllByRole("checkbox")[0]);
+  expect(access.getByRole("checkbox", { name: "Sales" })).toBeChecked();
+  expect(access.getByRole("checkbox", { name: "Engineering" })).toBeChecked();
+  fireEvent.change(access.getByPlaceholderText("resourceGrant.search"), {
+    target: { value: "sales" },
+  });
+  expect(access.queryByRole("checkbox", { name: "Engineering" })).toBeNull();
+  fireEvent.click(access.getByRole("checkbox", { name: "Sales" }));
+  fireEvent.click(
+    access.getByRole("radio", { name: "resourceGrant.tenantPublic" })
+  );
+  expect(access.queryByPlaceholderText("resourceGrant.search")).toBeNull();
+  expect(access.getByRole("checkbox", { name: "Sales" })).toBeChecked();
+  expect(access.getByRole("checkbox", { name: "Sales" })).toBeDisabled();
+  fireEvent.click(
+    access.getByRole("radio", { name: "resourceGrant.specificGroups" })
+  );
+  expect(
+    await access.findByRole("checkbox", { name: "Engineering" })
+  ).toBeChecked();
+  expect(updateSingleModel).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "保存" }));
+  await waitFor(() => expect(updateSingleModel).toHaveBeenCalledOnce());
+  expect(updateSingleModel.mock.calls[0][0].grant).toEqual({
+    scope: "groups",
+    items: [{ group_id: 2, action: "use" }],
+  });
+});
+
+it("loads a restricted model and can explicitly restore everyone", async () => {
+  grants.getResourceGrants.mockResolvedValueOnce({
+    scope: "groups",
+    items: [
+      { group_id: 1, group_name: "Sales", group_path: "Sales", action: "use" },
+    ],
+  });
+  renderDialog();
+  expect(await screen.findByRole("checkbox", { name: "Sales" })).toBeChecked();
+  expect(grants.getResourceGrants).toHaveBeenCalledWith(
+    "model",
+    "42",
+    "tenant-1"
+  );
+  fireEvent.click(
+    screen.getByRole("radio", { name: "resourceGrant.tenantPublic" })
+  );
+  fireEvent.click(screen.getByRole("button", { name: "保存" }));
+  await waitFor(() => expect(updateSingleModel).toHaveBeenCalledOnce());
+  expect(updateSingleModel.mock.calls[0][0].grant).toEqual({
+    scope: "all",
+    items: [],
+  });
+});
+
+it("does not assume everyone when loading stored grants fails", async () => {
+  grants.getResourceGrants.mockRejectedValueOnce(new Error("unavailable"));
+  renderDialog();
+  expect(
+    await screen.findByText("resourceGrant.loadFailed")
+  ).toBeInTheDocument();
+  expect(
+    screen.queryByRole("radio", { name: "resourceGrant.tenantPublic" })
+  ).toBeNull();
+  fireEvent.click(screen.getByText("resourceGrant.retry"));
+  expect(
+    await screen.findByRole("radio", { name: "resourceGrant.tenantPublic" })
+  ).toBeChecked();
+  expect(updateSingleModel).not.toHaveBeenCalled();
 });

@@ -912,7 +912,7 @@ function parseSseChunk(line: string): SseChunk | HumanInteractionEvent | null {
  * | picture_web                  | text         | Web search image references        |
  * | card                         | text         | Card-rendered content              |
  * | tool                         | tool-call    | Tool invocation                    |
- * | memory_search                | text         | Memory search status               |
+ * | memory_search                | data         | Legacy memory status               |
  * | max_steps_reached            | text         | Max steps limit reached            |
  * | verification                  | text         | ReAct self-verification status     |
  * | files                        | (attachment) | File upload completion             |
@@ -968,7 +968,6 @@ function mapChunkType(type: string): AssistantPartType | null {
     case "nl2a_state":
     case "files":
     case "skill_files": // Backward compatibility during rolling upgrades
-    case "memory_search":
     case "plan":
     case "plan_step_update":
     case "execution_logs":
@@ -2751,6 +2750,19 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
     >();
     const removeContentPart = (index: number) => {
       contentParts.splice(index, 1);
+      for (const [path, partIndex] of nl2SkillFilePartIndices) {
+        if (partIndex === index) nl2SkillFilePartIndices.delete(path);
+        else if (partIndex > index) {
+          nl2SkillFilePartIndices.set(path, partIndex - 1);
+        }
+      }
+      if (nl2SkillSummaryPartIndex === index) nl2SkillSummaryPartIndex = null;
+      else if (
+        nl2SkillSummaryPartIndex !== null &&
+        nl2SkillSummaryPartIndex > index
+      ) {
+        nl2SkillSummaryPartIndex -= 1;
+      }
       for (const slot of invocationSlots.values()) {
         if (slot.reasoningIdx === index) slot.reasoningIdx = null;
         else if (slot.reasoningIdx !== null && slot.reasoningIdx > index) {
@@ -3076,6 +3088,43 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
       if (verificationPanel) verificationPanel.completed = true;
     };
 
+    // Older servers send status markers instead of a search_memory tool.
+    const updateMemoryStatus = (chunk: SseChunk): boolean => {
+      let marker: unknown = chunk.content;
+      if (chunk.content?.startsWith("{")) {
+        try {
+          marker = JSON.parse(chunk.content)?.message;
+        } catch {
+          return false;
+        }
+      }
+      const data =
+        marker === "<MEM_START>"
+          ? "memoryRetrieving"
+          : marker === "<MEM_DONE>"
+            ? "memoryRetrieved"
+            : marker === "<MEM_FAILED>"
+              ? "memoryFailed"
+              : null;
+      if (!data) return false;
+      const existing = contentParts.findLastIndex(
+        (part) =>
+          part.type === "data" &&
+          part.name === "memory-search" &&
+          part.invocation_id === chunk.invocation_id &&
+          part.data === "memoryRetrieving"
+      );
+      const part = {
+        type: "data",
+        name: "memory-search",
+        data,
+        invocation_id: chunk.invocation_id,
+      };
+      if (existing < 0) contentParts.push(part);
+      else contentParts[existing] = part;
+      return true;
+    };
+
     const updateHistorySummary = (raw: string): boolean => {
       let payload: Record<string, unknown>;
       try {
@@ -3377,6 +3426,10 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
             if (attachSandboxExecution(contentParts, chunk)) {
               yield buildStreamResult(contentParts);
             }
+            continue;
+          }
+          if (chunk.type === "memory_search") {
+            if (updateMemoryStatus(chunk)) yield buildStreamResult(contentParts);
             continue;
           }
           if (chunk.type === "execution_logs") {
@@ -3896,6 +3949,8 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
             if (attachSandboxExecution(contentParts, chunk)) {
               yield buildStreamResult(contentParts);
             }
+          } else if (chunk.type === "memory_search") {
+            if (updateMemoryStatus(chunk)) yield buildStreamResult(contentParts);
           } else if (chunk.type === "execution_logs") {
             attachExecutionLogsToTool(contentParts, chunk);
             completeTrailingToolCalls(contentParts);

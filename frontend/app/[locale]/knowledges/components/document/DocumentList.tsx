@@ -40,7 +40,6 @@ import {
   Upload,
   AlertCircle,
   Settings2,
-  Tag,
 } from "lucide-react";
 import { NAME_CHECK_STATUS } from "@/const/agentConfig";
 import { MarkdownRenderer } from "@/components/common/markdownRenderer";
@@ -62,6 +61,8 @@ import {
   extractObjectNameFromUrl,
   storageService,
 } from "@/services/storageService";
+import type { GrantDraft } from "@/types/resourceGrant";
+import ResourceAccessSettings from "@/components/common/resource-grant/ResourceAccessSettings";
 import type { Document, KnowledgeBase } from "@/types/knowledgeBase";
 import { useFilePreviewDisabled } from "@/hooks/useFilePreviewDisabled";
 import type { KBQuotaStatus } from "@/types/quota";
@@ -82,9 +83,8 @@ import DocumentStatus from "./DocumentStatus";
 import DocumentChunk from "./DocumentChunk";
 import UploadArea, { type UploadAreaRef } from "../upload/UploadArea";
 import UploadFormatsPopover from "../upload/UploadFormatsPopover";
-import ResourceTagAssignmentModal from "@/components/tag/ResourceTagAssignmentModal";
+import ResourceTagPicker from "@/components/tag/ResourceTagPicker";
 import TagChips from "@/components/tag/TagChips";
-import TagDefinitionManagementModal from "@/components/tag/TagDefinitionManagementModal";
 import GroupedTagFilter from "@/components/tag/GroupedTagFilter";
 import KnowledgeBaseDetailTags from "../knowledge/KnowledgeBaseDetailTags";
 import KnowledgeBaseDetailTitle from "../knowledge/KnowledgeBaseDetailTitle";
@@ -109,6 +109,7 @@ interface DocumentListProps {
   onDeleteKnowledgeBase?: () => void;
   onCatalogKnowledgeBaseChange?: (knowledgeBase: KnowledgeBase) => void;
   onCatalogRefresh?: () => void;
+  onAccessLost?: () => void;
   // Internal knowledge base ID / Elasticsearch index name
   knowledgeBaseId?: string;
   modelMismatch?: boolean;
@@ -123,6 +124,8 @@ interface DocumentListProps {
   onRefresh?: () => void;
 
   // Group permission and user groups for create mode
+  grant?: GrantDraft;
+  onGrantChange?: (grant: GrantDraft | undefined) => void;
   ingroupPermission?: string;
   onIngroupPermissionChange?: (value: string) => void;
   selectedGroupIds?: number[];
@@ -175,6 +178,7 @@ const DocumentListContainer = forwardRef<DocumentListRef, DocumentListProps>(
       onDeleteKnowledgeBase,
       onCatalogKnowledgeBaseChange,
       onCatalogRefresh,
+      onAccessLost,
       modelMismatch = false,
       currentModel = "",
       knowledgeBaseModel = "",
@@ -186,6 +190,8 @@ const DocumentListContainer = forwardRef<DocumentListRef, DocumentListProps>(
       onChunkCountChange,
       onRefresh,
       // Group permission and user groups for create mode
+      grant,
+      onGrantChange,
       ingroupPermission,
       onIngroupPermissionChange,
       selectedGroupIds,
@@ -289,7 +295,6 @@ const DocumentListContainer = forwardRef<DocumentListRef, DocumentListProps>(
     const [documentSearch, setDocumentSearch] = useState("");
     const [chunkDocumentId, setChunkDocumentId] = useState<string>();
 
-    const [tagManagementOpen, setTagManagementOpen] = useState(false);
     const [documentPredicates, setDocumentPredicates] = useState<
       TagDocumentPredicate[]
     >([]);
@@ -300,18 +305,6 @@ const DocumentListContainer = forwardRef<DocumentListRef, DocumentListProps>(
       () => documents.flatMap((document) => document.tags ?? []),
       [documents]
     );
-    const loadDocumentTagCounts = useCallback(async () => {
-      const counts = new Map<number, number>();
-      for (const document of documents) {
-        const valueIds = new Set(
-          document.tags?.map(({ value_id }) => value_id)
-        );
-        for (const valueId of valueIds) {
-          counts.set(valueId, (counts.get(valueId) ?? 0) + 1);
-        }
-      }
-      return counts;
-    }, [documents]);
 
     const activeDocumentIds = useMemo(() => {
       if (documentPredicates.length === 0) return null;
@@ -1054,12 +1047,8 @@ const DocumentListContainer = forwardRef<DocumentListRef, DocumentListProps>(
                   <div className="mb-3 flex flex-wrap items-center gap-2">
                     <GroupedTagFilter
                       label={t("document.tagFilter.placeholder")}
-                      title={t("document.tagFilter.placeholder")}
-                      titleExtra={
-                        <code className="rounded-md bg-[var(--color-fill)] px-1.5 py-0.5 text-xs text-[var(--color-text-secondary)]">
-                          knowledge_content
-                        </code>
-                      }
+                      title={t("tagManagement.groupedFilter.documentTitle")}
+                      documentTags
                       description={t("document.tagFilter.description")}
                       definitions={assignDefinitions ?? []}
                       loading={tagLibrariesLoading || assignDefinitionsLoading}
@@ -1071,23 +1060,11 @@ const DocumentListContainer = forwardRef<DocumentListRef, DocumentListProps>(
                       assignedTags={assignedDocumentTags}
                       value={documentPredicates}
                       onChange={setDocumentPredicates}
-                      loadCounts={loadDocumentTagCounts}
                       onOpenChange={(open) => {
                         if (open) setTagsUiRequested(true);
                       }}
                       onClick={(event) => event.stopPropagation()}
                     />
-                    {!isReadOnlyMode && (
-                      <Button
-                        icon={<Tag size={16} />}
-                        onClick={() => {
-                          setTagsUiRequested(true);
-                          setTagManagementOpen(true);
-                        }}
-                      >
-                        {t("knowledgeBase.button.tagManagement")}
-                      </Button>
-                    )}
                   </div>
                 )}
               </>
@@ -1379,6 +1356,25 @@ const DocumentListContainer = forwardRef<DocumentListRef, DocumentListProps>(
                         onPreserveSourceFileChange={onPreserveSourceFileChange}
                         quotaLimitBytes={quotaLimitBytes}
                         onQuotaLimitBytesChange={onQuotaLimitBytesChange}
+                        grantField={
+                          onGrantChange && (
+                            <section
+                              aria-labelledby="kb-create-access"
+                              className="space-y-3 border-t border-[var(--color-border-separator)] px-6 py-5"
+                            >
+                              <h3 id="kb-create-access" className="text-body-3 font-semibold">
+                                {t("knowledgeBase.detail.access")}
+                              </h3>
+                              <ResourceAccessSettings
+                                resourceType="kb"
+                                tenantId={tenantId}
+                                value={grant}
+                                onDraftChange={onGrantChange}
+                                readOnly={hasDocuments}
+                              />
+                            </section>
+                          )
+                        }
                         permission={ingroupPermission}
                         onPermissionChange={(value) =>
                           onIngroupPermissionChange?.(value)
@@ -1602,6 +1598,7 @@ const DocumentListContainer = forwardRef<DocumentListRef, DocumentListProps>(
                                   <Popover
                                     trigger="click"
                                     placement="bottomRight"
+                                    align={{ overflow: { adjustX: true, adjustY: true, shiftX: true, shiftY: true } }}
                                     open={assignDocId === doc.id}
                                     onOpenChange={(open) => {
                                       if (open && knowledgeBaseId) {
@@ -1618,7 +1615,7 @@ const DocumentListContainer = forwardRef<DocumentListRef, DocumentListProps>(
                                     content={
                                       <>
                                         {assignDocId === doc.id && (
-                                          <ResourceTagAssignmentModal
+                                          <ResourceTagPicker
                                             open
                                             onClose={() =>
                                               setAssignDocId((current) =>
@@ -1641,8 +1638,7 @@ const DocumentListContainer = forwardRef<DocumentListRef, DocumentListProps>(
                                             }
                                             panelHeading={{
                                               title: t(
-                                                "tagManagement.assignmentPanel.document",
-                                                { name: doc.name }
+                                                "tagManagement.assignmentPanel.document"
                                               ),
                                               description: t(
                                                 "tagManagement.assignmentPanel.documentHint"
@@ -1909,7 +1905,7 @@ const DocumentListContainer = forwardRef<DocumentListRef, DocumentListProps>(
                   <KnowledgeBaseAccessCard
                     knowledgeBase={catalogKnowledgeBase}
                     groups={groups}
-                    allGroups={groupData?.groups ?? []}
+                    onAccessLost={onAccessLost}
                     onChange={
                       isReadOnlyMode ? undefined : onCatalogKnowledgeBaseChange
                     }
@@ -1920,17 +1916,6 @@ const DocumentListContainer = forwardRef<DocumentListRef, DocumentListProps>(
           )}
         </div>
         {/* File preview drawer */}
-        <TagDefinitionManagementModal
-          open={tagManagementOpen}
-          onClose={() => {
-            setTagManagementOpen(false);
-            void refreshAssignDefinitions();
-          }}
-          bucketId={documentLibrary?.bucket_id ?? 0}
-          bucketName={documentLibrary?.bucket_name ?? ""}
-          canManage={!isReadOnlyMode}
-          documentTags
-        />
 
         {selectedFile && (
           <FilePreviewDrawer

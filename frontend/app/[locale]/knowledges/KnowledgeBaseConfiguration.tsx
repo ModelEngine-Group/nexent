@@ -3,6 +3,8 @@
 "use client";
 
 import type React from "react";
+import type { GrantDraft } from "@/types/resourceGrant";
+import { toGrantPayload } from "@/services/resourceGrantService";
 import type { TFunction } from "i18next";
 import {
   useState,
@@ -300,9 +302,7 @@ function DataConfig({ isActive }: DataConfigProps) {
   // Create mode state
   const [isCreatingMode, setIsCreatingMode] = useState(false);
   const [newKbName, setNewKbName] = useState("");
-  const [newKbIngroupPermission, setNewKbIngroupPermission] =
-    useState<string>("READ_ONLY");
-  const [newKbGroupIds, setNewKbGroupIds] = useState<number[]>([]);
+  const [newKbGrant, setNewKbGrant] = useState<GrantDraft>();
   const [newKbPreserveSourceFile, setNewKbPreserveSourceFile] =
     useState<boolean>(true);
   const [newKbQuotaBytes, setNewKbQuotaBytes] = useState<number | null>(null);
@@ -938,6 +938,13 @@ function DataConfig({ isActive }: DataConfigProps) {
     });
   }, [fetchKnowledgeBases, listPage, listPageSize, searchQuery]);
 
+  const returnToCatalog = () => {
+    selectKnowledgeBase(null);
+    setIsCreatingMode(false);
+    setHasClickedUpload(false);
+    setUploadFiles([]);
+  };
+
   // Handle new knowledge base creation
   const handleCreateNew = () => {
     // Clear active knowledge base selection when entering create mode
@@ -947,8 +954,7 @@ function DataConfig({ isActive }: DataConfigProps) {
     // Generate the default name without probing hidden tenant knowledge bases.
     const defaultName = generateVisibleKbName(kbState.knowledgeBases);
     setNewKbName(defaultName);
-    setNewKbIngroupPermission("READ_ONLY");
-    setNewKbGroupIds([]);
+    setNewKbGrant(undefined);
     setNewKbPreserveSourceFile(true);
     setNewKbQuotaBytes(null);
     // Clear the previous choice; the load effect picks the default once the
@@ -1011,6 +1017,10 @@ function DataConfig({ isActive }: DataConfigProps) {
     const filesToUpload = selectedFiles;
 
     if (isCreatingMode) {
+      if (newKbGrant?.scope === "groups" && !newKbGrant.items.length) {
+        message.warning(t("resourceGrant.selectGroupsHint"));
+        return;
+      }
       if (!newKbName || newKbName.trim() === "") {
         message.warning(t("knowledgeBase.message.nameRequired"));
         return;
@@ -1055,11 +1065,12 @@ function DataConfig({ isActive }: DataConfigProps) {
           newKbName.trim(),
           t("knowledgeBase.description.default"),
           "elasticsearch",
-          newKbIngroupPermission,
-          newKbIngroupPermission === "PRIVATE" ? [] : newKbGroupIds,
+          undefined,
+          undefined,
           selectedModelId,
           newKbPreserveSourceFile,
-          newKbQuotaBytes
+          newKbQuotaBytes,
+          newKbGrant ? toGrantPayload(newKbGrant) : undefined
         );
         knowledgeBaseCreated = true;
         knowledgeBasePollingService.triggerKnowledgeBaseListUpdate(true);
@@ -1376,6 +1387,7 @@ function DataConfig({ isActive }: DataConfigProps) {
                       loading={hasClickedUpload || docState.isUploading}
                       disabled={
                         !newKbName.trim() ||
+                        (newKbGrant?.scope === "groups" && !newKbGrant.items.length) ||
                         !newKbEmbeddingModel ||
                         !uploadFiles.length ||
                         modelsFetching ||
@@ -1420,10 +1432,8 @@ function DataConfig({ isActive }: DataConfigProps) {
                   selectedFiles={uploadFiles}
                   hasDocuments={hasClickedUpload || docState.isUploading}
                   // Group permission and user groups for create mode
-                  ingroupPermission={newKbIngroupPermission}
-                  onIngroupPermissionChange={setNewKbIngroupPermission}
-                  selectedGroupIds={newKbGroupIds}
-                  onSelectedGroupIdsChange={setNewKbGroupIds}
+                  grant={newKbGrant}
+                  onGrantChange={setNewKbGrant}
                   preserveSourceFile={newKbPreserveSourceFile}
                   onPreserveSourceFileChange={setNewKbPreserveSourceFile}
                   quotaLimitBytes={newKbQuotaBytes}
@@ -1467,12 +1477,7 @@ function DataConfig({ isActive }: DataConfigProps) {
                   className="!inline-flex !h-10 min-w-0 max-w-full !gap-2 !rounded-lg !bg-white !px-3 hover:!bg-[var(--color-select)]"
                   aria-label={t("knowledgeBase.page.back")}
                   title={t("knowledgeBase.page.back")}
-                  onClick={() => {
-                    selectKnowledgeBase(null);
-                    setIsCreatingMode(false);
-                    setHasClickedUpload(false);
-                    setUploadFiles([]);
-                  }}
+                  onClick={returnToCatalog}
                 >
                   <ArrowLeft size={14} className="shrink-0" aria-hidden />
                   <span className="flex size-5 shrink-0 items-center justify-center rounded bg-[var(--color-select)] text-[var(--color-brand)]">
@@ -1491,6 +1496,10 @@ function DataConfig({ isActive }: DataConfigProps) {
                   knowledgeBaseName={viewingKbName}
                   catalogKnowledgeBase={kbState.activeKnowledgeBase}
                   onCatalogRefresh={refreshKnowledgeBaseCatalog}
+                  onAccessLost={() => {
+                    returnToCatalog();
+                    refreshKnowledgeBaseCatalog();
+                  }}
                   onDeleteKnowledgeBase={() =>
                     void handleDelete(kbState.activeKnowledgeBase!.id)
                   }

@@ -44,6 +44,10 @@ import {
   X,
 } from "lucide-react";
 import { useAuthorizationContext } from "@/components/providers/AuthorizationProvider";
+import {
+  GroupGrantCount,
+  GroupResourceGrants,
+} from "@/components/common/resource-grant/GroupResourceGrants";
 import { isTenantAdmin } from "@/lib/roles";
 import { useGroupTree } from "@/hooks/group/useGroupTree";
 import {
@@ -83,7 +87,8 @@ const CARD_SURFACE =
  * internals, matching how the sibling panels on this page size their tables
  * (`scroll={{ y: "calc(100vh - ...)" }}`) and how TenantList caps its list.
  */
-const ROW_MAX_HEIGHT = "calc(100vh - 360px)";
+const ROW_MAX_HEIGHT = "max(360px, calc(100vh - 360px))";
+const TREE_THEME = { components: { Tree: { titleHeight: 34 } } };
 
 /**
  * Control height shared by the toolbar search box and the create button.
@@ -244,7 +249,7 @@ function GroupTreeBox({
         ) : isEmpty ? (
           <Empty description={emptyText} />
         ) : (
-          children
+          <ConfigProvider theme={TREE_THEME}>{children}</ConfigProvider>
         )}
       </div>
       {footer}
@@ -291,7 +296,8 @@ export default function GroupList({
     // Member lists are one query per group and are not derived from the tree.
     queryClient.invalidateQueries({ queryKey: ["group-members"] });
     queryClient.invalidateQueries({ queryKey: ["groups"] });
-  }, [refetch, queryClient]);
+    queryClient.invalidateQueries({ queryKey: ["grants-by-group", tenantId] });
+  }, [refetch, queryClient, tenantId]);
 
   // Re-read when the owner activates this tab or when the tenant changes
   // under a standing refresh request.
@@ -306,10 +312,12 @@ export default function GroupList({
   // group's number for a moment.
   const [subtreeMembers, setSubtreeMembers] = useState<{
     groupId: number;
-    count: number;
+    total: number | null;
+    direct: number | null;
   } | null>(null);
   const reportSubtreeMembers = useCallback(
-    (groupId: number, count: number) => setSubtreeMembers({ groupId, count }),
+    (groupId: number, total: number | null, direct: number | null) =>
+      setSubtreeMembers({ groupId, total, direct }),
     []
   );
 
@@ -494,10 +502,21 @@ export default function GroupList({
     [flat, effectiveSelectedId]
   );
 
+  const counts =
+    subtreeMembers?.groupId === effectiveSelectedId ? subtreeMembers : null;
+  const direct = counts?.direct ?? selectedGroup?.user_count ?? 0;
+  const total = childCount === 0 ? direct : counts?.total;
+  const memberCount = (count: number | null | undefined) =>
+    count == null ? "—" : t("tenantResources.groups.memberCount", { count });
+
   const detailPane = selectedGroup ? (
     <div className="flex min-h-0 flex-1 flex-col">
+      <Text type="secondary" className="mb-1 break-words !text-xs">
+        {t("tenantResources.groups.locationLabel")}:{" "}
+        <span>{getFullNamePath(selectedGroup, byId)}</span>
+      </Text>
       <div className="flex items-center gap-2">
-        <Title level={5} className="!m-0">
+        <Title level={5} className="!m-0 min-w-0 break-words">
           {selectedGroup.group_name}
         </Title>
         <Tag color="geekblue">
@@ -547,34 +566,21 @@ export default function GroupList({
           </Button>
         )
       )}
-      <div className="mt-2 mb-3 flex flex-wrap gap-x-6 gap-y-1 text-xs">
+      <div className="mt-2 mb-3 flex flex-wrap items-center gap-x-5 gap-y-1">
         <Text type="secondary">
-          {t("tenantResources.groups.locationLabel")}:{" "}
-          <Text>{getFullNamePath(selectedGroup, byId)}</Text>
+          {t("tenantResources.groups.subtreeMembersLabel")}{" "}
+          <Text strong>{memberCount(total)}</Text>
         </Text>
         <Text type="secondary">
-          {t("tenantResources.groups.directMembersLabel")}:{" "}
-          <Text>
-            {t("tenantResources.groups.memberCount", {
-              count: selectedGroup.user_count ?? 0,
-            })}
-          </Text>
+          {t("tenantResources.groups.directMembersLabel")}{" "}
+          <Text>{memberCount(direct)}</Text>
         </Text>
-        {/* Without child groups the subtree is the group itself, so the direct
-            count already is the total and a second number would repeat it. */}
-        {childCount > 0 &&
-          subtreeMembers?.groupId === selectedGroup.group_id && (
-            <Text type="secondary">
-              {t("tenantResources.groups.subtreeMembersLabelPrefix")}
-              <Text>
-                {t("tenantResources.groups.memberCount", {
-                  count: subtreeMembers.count,
-                })}
-              </Text>
-            </Text>
-          )}
         <Text type="secondary">
-          {t("tenantResources.groups.childGroupsLabel")}:{" "}
+          {t("tenantResources.groups.descendantMembersLabel")}{" "}
+          <Text>{memberCount(total == null ? null : total - direct)}</Text>
+        </Text>
+        <Text type="secondary">
+          {t("tenantResources.groups.childGroupsLabel")}{" "}
           <Text>
             {t("tenantResources.groups.childCount", { count: childCount })}
           </Text>
@@ -586,7 +592,11 @@ export default function GroupList({
         items={[
           {
             key: "members",
-            label: t("tenantResources.groups.memberTab"),
+            label:
+              t("tenantResources.groups.memberTab") +
+              (total == null
+                ? ""
+                : t("tenantResources.groups.tabCount", { count: total })),
             children: (
               <GroupMembersPanel
                 group={selectedGroup}
@@ -601,12 +611,21 @@ export default function GroupList({
           },
           {
             key: "grants",
-            label: t("tenantResources.groups.grantTab"),
-            // Placeholder only: the grant list belongs to the resource-grant
-            // block and must not issue any request here.
-            children: (
-              <Empty
-                description={t("tenantResources.groups.grantPlaceholder")}
+            label: (
+              <>
+                {t("tenantResources.groups.grantTab")}
+                {tenantId && (
+                  <GroupGrantCount
+                    tenantId={tenantId}
+                    groupId={selectedGroup.group_id}
+                  />
+                )}
+              </>
+            ),
+            children: tenantId && (
+              <GroupResourceGrants
+                tenantId={tenantId}
+                groupId={selectedGroup.group_id}
               />
             ),
           },

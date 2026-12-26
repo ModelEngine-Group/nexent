@@ -1,0 +1,70 @@
+schema_version: '1.0'
+stage: D5
+module: V5-BASELINE
+case:
+  case_id: DEPLOY-WEB-K8S-D5-001
+  feature_id: F-173
+  business_rule_ids: [F-173-RULE-09, F-173-RULE-10]
+  requirement_ids: [WEB-NGINX-STATIC-20261202, WEB-HELM-LOG-PERSISTENCE-20261203, WEB-K8S-NODEPORT-20261208]
+  title: 离线 Helm 部署 Web，验证 NodePort、证书切换与双副本日志
+  type: DEPLOYMENT
+  priority: P0
+  status: active
+  automation: automated
+  objective: 验证真实 Kubernetes 环境的单协议入口、会话、探针及替换 Pod 后的日志保留。
+  preconditions:
+  - 专用离线 Kubernetes 虚拟机快照包含当前安装包、Helm 和可用的持久卷，控制机可访问节点 TCP 30000。
+  test_data:
+    entry: NodePort 30000 转发到 Web 3000。
+    https_certificate_settings: [self-signed, custom]
+  steps:
+  - order: 1
+    action: 克隆独占虚拟机，核对无原实例且无法访问公共仓库，执行当前离线包的 Helm 安装。
+    expected: Web 以 Nginx 提供唯一 HTTP 入口，NodePort、Service、探针和目标端口匹配。
+  - order: 2
+    action: 检查静态资源、登录、会话刷新和语音 WebSocket，使用同一参数重新部署并再次验证。
+    expected: HTTP 和 ws 可用，HTTPS 和 wss 不提供应用服务，重复部署后仍就绪。
+  - order: 3
+    action: 保持连接，切换自签 HTTPS、HTTP 和自有证书 HTTPS，核对旧连接、证书指纹及 Pod UID。
+    expected: 旧连接关闭，协议不同时提供，探针与所选协议一致，替换后保留原日志。
+  - order: 4
+    action: 分别用缺失、无效和不匹配的证书 Secret 启动，修复后验证恢复，结束后核对克隆资源回收。
+    expected: 无效证书时没有就绪后端，修复后可用，测试虚拟机被删除。
+  - order: 5
+    action: 首次协议切换前扩至两个 Web 副本，分别发出带标记的请求，并发轮转访问、错误和 crond 日志，恢复副本数并切换协议。
+    expected: 每个副本仅写自己的 UID 目录，旧日志可从只读历史目录读取，替换后按原 UID 读取之前的 HEAD 请求。
+  expected_results:
+  - 离线安装与重复部署成功，最终测试资源全部回收。
+  - NodePort 30000 正确转发，探针、页面和会话可用。
+  - 证书异常时不降级为明文服务，修复后恢复。
+  - 双副本轮转独立，替换后的 Pod 可读取原访问记录。
+  forbidden_side_effects:
+  - 删除或修改测试范围以外的资源，或遗留本次创建的虚拟机。
+  - 同时对外提供 HTTP 和 HTTPS，或在证书失效时提供明文页面。
+  acceptance:
+  - id: AC-01
+    description: 验证单 Nginx 服务、NodePort 30000 的协议互斥、WebSocket、探针、协议切换和证书处理。
+    steps: [1, 2, 3, 4]
+    expected_results: [2, 3]
+    forbidden_side_effects: [2]
+  - id: AC-06
+    description: 验证当前离线包的全新安装、同版本重复部署和测试资源回收。
+    steps: [1, 2, 3, 4]
+    expected_results: [1]
+    forbidden_side_effects: [1]
+  - id: AC-07
+    description: 验证两个 Helm Web Pod 独立写入和轮转日志，HTTP 切换到 HTTPS 后新 Pod 可按旧 UID 读取原访问日志。
+    steps: [3, 5]
+    expected_results: [4]
+    forbidden_side_effects: [1]
+  risk_type: DEPLOYMENT
+  risk: 离线交付缺少镜像、端口或探针配置错误、证书未生效。
+  condition: [环境只属于本次测试且无法访问公共镜像仓库。]
+  metrics: [Web 进程与监听端口、部署退出码、协议切换采样、证书指纹、资源回收收据。]
+  thresholds: [部署退出码为零，Kubernetes 对外仅使用 30000，协议同时可用次数为零，无效证书对应的就绪后端数为零。]
+  recovery_expectations: [修正测试证书后，当前版本能重新提供选定协议的服务；完成或失败后均释放本次测试实例。]
+  source:
+    spec_path: nexent-doc/docs/Developing/deploy-nginx-static-web/proposal.md
+    primary_domain: deployment
+    preparation_plan: 测试使用当前版本离线包、独占环境模板、专用登录账户和证书。每个部署参数单独克隆空环境并验证归属。
+    cleanup_plan: 每个部署样本都回收自己的虚拟机并核对资源清单。

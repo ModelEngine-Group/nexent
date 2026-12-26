@@ -1,6 +1,7 @@
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
 import { API_ENDPOINTS, fetchWithErrorHandling } from "@/services/api";
+import { readPreparedTrajectory } from "@/services/trajectoryPreparation";
 import type {
   ImportedTrajectory,
   SavedTrajectory,
@@ -17,6 +18,7 @@ import type {
   SnapshotPage,
   StepSearchPage,
   StepSearchRequest,
+  SnapshotPreparation,
   TrajectoryFacet,
   TrajectoryFilters,
   TrajectoryRecord,
@@ -217,15 +219,21 @@ export const trajectoryService = {
   snapshot: (
     row: Pick<TrajectoryRecord, "conversation_id" | "trajectory_id"> &
       Partial<Pick<TrajectoryRecord, "tenant_id" | "user_id">>,
-    params: { snapshot_id?: string; cursor?: string; node_id?: string },
+    params: {
+      snapshot_id?: string;
+      cursor?: string;
+      node_id?: string;
+      resume_cursor?: string;
+    },
     signal?: AbortSignal
   ) =>
-    read<SnapshotPage>(
+    read<SnapshotPage | SnapshotPreparation>(
       queryUrl(API_ENDPOINTS.trajectory.snapshot(row.conversation_id), {
         tenant_id: row.tenant_id,
         target_user_id: row.user_id,
         trajectory_id: row.trajectory_id,
         limit: 500,
+        progressive: true,
         ...params,
       }),
       signal
@@ -236,11 +244,20 @@ export const trajectoryService = {
     offset: number,
     signal?: AbortSignal
   ) =>
-    read<ContentChunk>(
-      queryUrl(API_ENDPOINTS.trajectory.content(conversationId, contentId), {
-        offset,
-        limit: 65536,
-      }),
+    readPreparedTrajectory(
+      (resumeCursor) =>
+        read<ContentChunk | SnapshotPreparation>(
+          queryUrl(
+            API_ENDPOINTS.trajectory.content(conversationId, contentId),
+            {
+              offset,
+              limit: 65536,
+              progressive: true,
+              resume_cursor: resumeCursor,
+            }
+          ),
+          signal
+        ),
       signal
     ),
   async cleanup(

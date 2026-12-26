@@ -1,9 +1,9 @@
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
-import type { ReactNode } from "react";
+import { useEffect, useRef, type ReactNode } from "react";
 
 import { Button, Pagination, Table, Tag, Tooltip } from "antd";
-import type { ColumnsType, TableProps } from "antd/es/table";
+import type { ColumnsType, TableProps, TableRef } from "antd/es/table";
 import { Copy, Edit, Trash2, UserPlus } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
@@ -42,6 +42,8 @@ interface RoleTableProps {
   page: number;
   pageSize: number;
   total: number;
+  /** Applied search keyword, so a new query starts at the top of its rows. */
+  keyword: string;
   /** A search keyword or type filter is active. */
   filtered: boolean;
   onResizeColumn: (key: RoleColumnKey, width: number) => void;
@@ -71,6 +73,7 @@ export default function RoleTable({
   page,
   pageSize,
   total,
+  keyword,
   filtered,
   onResizeColumn,
   onTableChange,
@@ -85,6 +88,17 @@ export default function RoleTable({
   onRetry,
 }: RoleTableProps) {
   const { t } = useTranslation();
+  const tableRef = useRef<TableRef>(null);
+
+  // The table body scrolls independently of the pagination bar, so start each
+  // new result set at its first row instead of keeping the previous scroll.
+  useEffect(() => {
+    const body =
+      tableRef.current?.nativeElement?.querySelector<HTMLElement>(
+        ".ant-table-body"
+      );
+    if (body) body.scrollTop = 0;
+  }, [page, pageSize, keyword, roleType, sortBy, sortOrder]);
 
   const sortOrderFor = (key: RoleSortField) =>
     sortBy === key ? (sortOrder === "asc" ? "ascend" : "descend") : null;
@@ -271,6 +285,8 @@ export default function RoleTable({
   return (
     <>
       <Table<RoleSummary>
+        ref={tableRef}
+        className={styles.table}
         rowKey="role_id"
         loading={loading && roles.length > 0}
         columns={columns}
@@ -278,7 +294,7 @@ export default function RoleTable({
         pagination={false}
         onChange={onTableChange}
         tableLayout="fixed"
-        scroll={{ x: tableWidth }}
+        scroll={{ x: tableWidth, y: "100%" }}
         rowClassName={() => styles.row}
         locale={{ emptyText }}
         components={{ header: { cell: ResizableTableHeader } }}

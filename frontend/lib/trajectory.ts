@@ -1,6 +1,7 @@
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
 import type {
+  ContentChunk,
   DirectoryField,
   TrajectoryFilters,
   TrajectoryNode,
@@ -99,7 +100,10 @@ export function filterTree(
 
 /** An execution-scoped LRU. Account for both UTF-8 payload and JS string storage. */
 export class BodyCache {
-  private entries = new Map<string, { text: string; size: number }>();
+  private entries = new Map<
+    string,
+    { text: string; size: number; nextKey?: string }
+  >();
   bytes = 0;
   constructor(readonly limit = 32 * 1024 * 1024) {}
   get(key: string): string | undefined {
@@ -112,7 +116,8 @@ export class BodyCache {
   set(
     key: string,
     text: string,
-    utf8Bytes = new TextEncoder().encode(text).length
+    utf8Bytes = new TextEncoder().encode(text).length,
+    nextKey?: string
   ): boolean {
     const size = Math.max(text.length * 2, utf8Bytes);
     if (size > this.limit) return false;
@@ -127,21 +132,47 @@ export class BodyCache {
       this.bytes -= this.entries.get(key)!.size;
       this.entries.delete(key);
     }
-    this.entries.set(key, { text, size });
+    this.entries.set(key, { text, size, nextKey });
     this.bytes += size;
     return true;
+  }
+  setChunk(prefix: string, chunk: ContentChunk, fresh: boolean): void {
+    if (fresh) {
+      // A new reference must not match a suffix from an older snapshot.
+      for (const [key, entry] of this.entries) {
+        if (key.startsWith(prefix)) {
+          this.entries.delete(key);
+          this.bytes -= entry.size;
+        }
+      }
+    }
+    this.set(
+      prefix + chunk.offset,
+      chunk.text,
+      chunk.next_offset - chunk.offset,
+      chunk.complete ? undefined : prefix + chunk.next_offset
+    );
   }
   clear(): void {
     this.entries.clear();
     this.bytes = 0;
   }
   matches(prefix: string, query: string): boolean {
-    for (const [key, value] of this.entries)
-      if (
-        key.startsWith(prefix) &&
-        value.text.toLocaleLowerCase().includes(query)
-      )
-        return true;
+    for (const [key, value] of this.entries) {
+      if (!key.startsWith(prefix)) continue;
+      const text = value.text.toLocaleLowerCase();
+      if (text.includes(query)) return true;
+      if (!value.nextKey || query.length < 2) continue;
+      // Search the contiguous boundary only. LRU order is not byte order.
+      const suffix = text.slice(1 - query.length);
+      let start = "";
+      let next = this.entries.get(value.nextKey);
+      while (next?.text && start.length < query.length - 1) {
+        start += next.text.slice(0, query.length - 1 - start.length);
+        next = next.nextKey ? this.entries.get(next.nextKey) : undefined;
+      }
+      if ((suffix + start.toLocaleLowerCase()).includes(query)) return true;
+    }
     return false;
   }
 }

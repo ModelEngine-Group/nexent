@@ -28,6 +28,8 @@ from tools.snapshot.compiler import compile_snapshot
 from web.server.agent_attachment_input import export_conversation_history
 from tools.snapshot.models import export_model_binding as _export_model
 from tools.automation.prompt_text import render_automation_execution_query
+from permission.authorization.agent_debug import require_agent_runnable
+from infrastructure.rdb.account_access import get_user_role_by_tenant
 from management.db.conversation.repository import get_conversation, get_historical_context
 from nexent.core.agents.prompt.context_inputs import prepend_current_time
 from management.services.configuration.user.memory import get_memory_switch
@@ -37,11 +39,33 @@ if TYPE_CHECKING:
     from management.services.agent.workbench import PreparedWorkbench
 
 
+def _require_agent_runnable(agent_id: int, tenant_id: str, version_no: int | None, user_id: str) -> None:
+    """Deny a native run when the caller holds no grant to the Agent.
+
+    The row is read at the version the run compiles, so the decision covers
+    the same Agent that ``create_agent_run_info`` uses.
+    """
+    from infrastructure.rdb.agent_snapshot_records import search_agent_info_by_agent_id
+    from management.services.knowledge_base.scope import resolve_root_version
+
+    agent = search_agent_info_by_agent_id(
+        agent_id, tenant_id, resolve_root_version(agent_id, tenant_id, version_no, False),
+    )
+    require_agent_runnable(
+        agent, user_id=user_id, user_role=get_user_role_by_tenant(user_id=user_id, tenant_id=tenant_id),
+    )
+
+
 async def prepare_evaluation_snapshot(
     request: EvaluationAgentRun, user_id: str, tenant_id: str, *, evaluation_prompt: str | None = None,
 ):
     from management.services.agent.preparation.run import create_agent_run_info
 
+    # An evaluation case is a run of the Agent, so it needs a grant like a chat turn.
+    await run_blocking(
+        "snapshot-evaluation-grant", _require_agent_runnable,
+        request.agent_id, tenant_id, request.version_no, user_id, lane="control-io", owner="management",
+    )
     history = AgentRequest(
         agent_id=request.agent_id, query=request.query, history=request.history, is_debug=True,
     ).history
@@ -326,6 +350,12 @@ async def prepare_conversation_snapshot(
         request.agent_id is None or request.entrypoint == "workbench" or conversation.get("workbench_config") is not None
     )):
         return None
+    if workbench is None:
+        # Workbench runs are authorized while their Agent mounts are resolved.
+        await run_blocking(
+            "snapshot-conversation-grant", _require_agent_runnable,
+            request.agent_id, tenant_id, request.version_no, user_id, lane="control-io", owner="management",
+        )
     if workbench is None and native_knowledge is None and (
         request.knowledge_scope is not None or isinstance(conversation.get("knowledge_scope"), dict)
     ):

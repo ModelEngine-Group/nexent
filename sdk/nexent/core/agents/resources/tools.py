@@ -295,6 +295,8 @@ class ToolResources:
             if params.get("publish_file_artifacts"):
                 kwargs["artifact_path_resolver"] = self._resolve_skill_artifact_path
                 kwargs["artifact_uploader"] = self._upload_skill_artifacts
+            if tool_config._prepare_skill is not None:
+                kwargs["prepare_skill"] = tool_config._prepare_skill
             return RunSkillScriptTool(**kwargs)
         elif class_name == "ReadSkillMdTool":
             from nexent.core.tools.read_skill_md_tool import ReadSkillMdTool
@@ -313,6 +315,8 @@ class ToolResources:
                 kwargs["isolated_skills_root"] = True
             if params.get("shared_config_skill_names"):
                 kwargs["shared_config_skill_names"] = params["shared_config_skill_names"]
+            if tool_config._prepare_skill is not None:
+                kwargs["prepare_skill"] = tool_config._prepare_skill
             return ReadSkillMdTool(**kwargs)
         elif class_name == "ReadSkillConfigTool":
             from nexent.core.tools.read_skill_config_tool import ReadSkillConfigTool
@@ -328,6 +332,8 @@ class ToolResources:
                 kwargs["authorized_skill_names"] = params["authorized_skill_names"]
             if params.get("isolated_skills_root"):
                 kwargs["isolated_skills_root"] = True
+            if tool_config._prepare_skill is not None:
+                kwargs["prepare_skill"] = tool_config._prepare_skill
             return ReadSkillConfigTool(**kwargs)
         elif class_name == "DownloadFromS3Tool":
             from nexent.core.tools.download_from_s3_tool import DownloadFromS3Tool

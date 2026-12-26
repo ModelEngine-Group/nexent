@@ -4,7 +4,7 @@ import logging
 import os
 import re
 from pathlib import Path
-from typing import Optional, Tuple
+from typing import Callable, Optional, Tuple
 
 from smolagents.tools import Tool
 
@@ -61,6 +61,7 @@ class ReadSkillMdTool(Tool):
         isolated_skills_root: bool = False,
         skill_id_by_name: Optional[dict[str, str | int]] = None,
         shared_config_skill_names: Optional[list[str]] = None,
+        prepare_skill: Callable[[str], None] | None = None,
     ):
         """Initialize the tool with local skills directory and agent context.
 
@@ -72,6 +73,7 @@ class ReadSkillMdTool(Tool):
         """
         super().__init__()
         self.skill_manager = None
+        self.prepare_skill = prepare_skill
         self.local_skills_dir = local_skills_dir
         self.agent_id = agent_id
         self.tenant_id = tenant_id
@@ -162,6 +164,8 @@ class ReadSkillMdTool(Tool):
         try:
             if self.authorized_skill_names is not None and skill_name not in self.authorized_skill_names:
                 return "Skill access is not authorized"
+            if self.prepare_skill is not None:
+                self.prepare_skill(skill_name)
             manager = self._get_skill_manager()
 
             # If skill_name is empty, read directly from local_skills_dir

@@ -1,22 +1,33 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
+import json
 import logging
 from http import HTTPStatus
 from typing import Any, Dict, Literal, Optional
 
 from fastapi import APIRouter, File, Form, Header, HTTPException, Query, Request, UploadFile
+from pydantic import ValidationError as PydanticValidationError
 from starlette.responses import JSONResponse, Response
 
 from contracts.constants.constants import ASSET_OWNER_SKILL_VIEW_DENIED, _NOT_FOUND_TEXT
-from contracts.errors.exceptions import AppException, ForbiddenError, SkillException, UnauthorizedError
+from contracts.errors.exceptions import (
+    AppException,
+    ForbiddenError,
+    SkillException,
+    UnauthorizedError,
+    ValidationError,
+)
 from contracts.constants.environment import ENABLE_AGENT_WORKBENCH
+from contracts.access.resource_grant import ResourceGrantRequest
 from contracts.agent.skill import SkillCreateRequest, SkillInstanceInfoRequest, SkillUpdateRequest
+from infrastructure.skill_access import grant_request_items, skill_grant_items
+from management.services.skill.permission import skill_access
 from permission.authorization.dependencies import require
 from permission.authorization.models import CurrentUser
 from contracts.errors.exceptions import RunModelControlsError
 from management.services.permission.asset_owner import can_view_skill
 from web.server.security_audit import AUDIT_DETAIL_LIST_LIMIT, record_security_event
-from contracts.errors.exceptions import AgentDraftEditError, ResourceBindingError, ValidationError
+from contracts.errors.exceptions import AgentDraftEditError, ResourceBindingError
 from management.services.agent.authorization import require_agent_draft_edit
 from management.services.conversation.creation_history import (
     prepare_creation_history,
@@ -54,6 +65,7 @@ def _build_skill_update_data(request: SkillUpdateRequest) -> Dict[str, Any]:
         "source",
         "group_ids",
         "ingroup_permission",
+        "grant",
         "config_schemas",
         "config_values",
     ):
@@ -69,6 +81,33 @@ def _build_skill_update_data(request: SkillUpdateRequest) -> Dict[str, Any]:
     if request.deleted_files is not None:
         update_data["deleted_files"] = request.deleted_files
     return update_data
+
+
+def _form_grant(grant: Optional[str]) -> Optional[ResourceGrantRequest]:
+    """Validate the JSON ``grant`` field of a multipart request like a JSON body field."""
+    if not grant:
+        return None
+    try:
+        return ResourceGrantRequest.model_validate_json(grant)
+    except PydanticValidationError as exc:
+        raise HTTPException(status_code=HTTPStatus.UNPROCESSABLE_ENTITY, detail=json.loads(exc.json())) from exc
+
+
+def _skill_not_found(identifier) -> HTTPException:
+    return HTTPException(status_code=404, detail=f"Skill not found: {identifier}")
+
+
+def _require_visible_skill(skill: Dict[str, Any], user_id: str, identifier, http_request: Request) -> None:
+    """Refuse a skill the caller holds no grant for.
+
+    Access comes from the unified grant table. The skill is answered as not
+    found, the same way the list leaves it out. A reader of the whole tenant
+    inventory (``resource.inventory:read``) keeps reading every skill.
+    """
+    if resource_read_tenant(http_request, shared=True):
+        return
+    if skill_access(skill, user_id) is None:
+        raise _skill_not_found(identifier)
 
 
 @router.get("")
@@ -205,13 +244,17 @@ async def create_skill(
             "tool_ids": tool_ids,
             "tags": request.tags,
             "source": request.source,
-            "group_ids": request.group_ids,
-            "ingroup_permission": request.ingroup_permission,
             "config_schemas": request.config_schemas,
             "config_values": request.config_values,
             "files": request.files if request.files else [],
         }
-        skill = service.create_skill(skill_data, tenant_id=tenant_id, user_id=user_id)
+        # ``grant`` states the grants; the legacy group fields are still converted.
+        skill = service.create_skill(
+            skill_data,
+            tenant_id=tenant_id,
+            user_id=user_id,
+            grant_items=skill_grant_items(request),
+        )
         # Skill body/description/config_values are free-form content and
         # never reach the log; name and source identify the skill.
         record_security_event(
@@ -226,6 +269,9 @@ async def create_skill(
         raise HTTPException(status_code=401, detail=str(e))
     except AppException:
         raise
+    except ValidationError as e:
+        # A grant the grant service refuses answers as it does for every other resource type.
+        raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail={"code": "VALIDATION_ERROR"}) from e
     except SkillException as e:
         error_msg = str(e).lower()
         if "already exists" in error_msg:
@@ -242,6 +288,7 @@ async def create_skill_from_file(
     file: UploadFile = File(..., description="SKILL.md file or ZIP archive"),
     skill_name: Optional[str] = Form(None, description="Optional skill name override"),
     source: Optional[str] = Form("custom", description="Skill source"),
+    grant: Optional[str] = Form(None, description="Grants of the new skill as JSON"),
     authorization: Optional[str] = Header(None),
 ) -> JSONResponse:
     """Create a skill from file upload.
@@ -252,6 +299,9 @@ async def create_skill_from_file(
     """
     try:
         user_id, tenant_id = get_current_user_id(authorization)
+        # An invalid grant is refused before any file is parsed or written.
+        grant_request = _form_grant(grant)
+        grant_items = None if grant_request is None else grant_request_items(grant_request)
 
         service = SkillService(tenant_id=tenant_id)
         content = await file.read()
@@ -270,6 +320,7 @@ async def create_skill_from_file(
             source=source,
             user_id=user_id,
             tenant_id=tenant_id,
+            grant_items=grant_items,
         )
         # File content never reaches the log; filename/source identify the upload.
         record_security_event(
@@ -280,11 +331,17 @@ async def create_skill_from_file(
             details={"filename": file.filename, "skill_name": skill_name, "source": source},
         )
         return JSONResponse(content=skill, status_code=201)
+    except HTTPException:
+        # The grant of an invalid upload was refused above; keep its 422.
+        raise
     except UnauthorizedError as e:
         logger.warning(f"Unauthorized: {e}")
         raise HTTPException(status_code=401, detail=str(e))
     except AppException:
         raise
+    except ValidationError as e:
+        # A grant the grant service refuses answers as it does for every other resource type.
+        raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail={"code": "VALIDATION_ERROR"}) from e
     except ForbiddenError as e:
         raise HTTPException(status_code=403, detail=str(e))
     except SkillException as e:
@@ -299,18 +356,21 @@ async def create_skill_from_file(
 
 
 @router.get("/{skill_name}/files")
-async def get_skill_file_tree(skill_name: str, authorization: Optional[str] = Header(None)) -> JSONResponse:
+async def get_skill_file_tree(
+    skill_name: str, http_request: Request, authorization: Optional[str] = Header(None)
+) -> JSONResponse:
     """Get file tree structure of a skill."""
     try:
-        _, tenant_id = get_current_user_id(authorization)
+        user_id, tenant_id = get_current_user_id(authorization)
         service = SkillService(tenant_id=tenant_id)
         skill = service.get_skill_visibility_metadata(skill_name)
         if not skill:
-            raise HTTPException(status_code=404, detail=f"Skill not found: {skill_name}")
+            raise _skill_not_found(skill_name)
 
         denied = _asset_owner_skill_view_denied_response(skill, tenant_id)
         if denied:
             return denied
+        _require_visible_skill(skill, user_id, skill_name, http_request)
 
         tree = service.get_skill_file_tree(skill_name)
         if not tree:
@@ -331,7 +391,7 @@ async def get_skill_file_tree(skill_name: str, authorization: Optional[str] = He
 
 @router.get("/{skill_name}/files/{file_path:path}")
 async def get_skill_file_content(
-    skill_name: str, file_path: str, authorization: Optional[str] = Header(None)
+    skill_name: str, file_path: str, http_request: Request, authorization: Optional[str] = Header(None)
 ) -> JSONResponse:
     """Get content of a specific file within a skill.
 
@@ -340,15 +400,16 @@ async def get_skill_file_content(
         file_path: Relative path to the file within the skill directory
     """
     try:
-        _, tenant_id = get_current_user_id(authorization)
+        user_id, tenant_id = get_current_user_id(authorization)
         service = SkillService(tenant_id=tenant_id)
         skill = service.get_skill(skill_name)
         if not skill:
-            raise HTTPException(status_code=404, detail=f"Skill not found: {skill_name}")
+            raise _skill_not_found(skill_name)
 
         denied = _asset_owner_skill_view_denied_response(skill, tenant_id)
         if denied:
             return denied
+        _require_visible_skill(skill, user_id, skill_name, http_request)
 
         content = service.get_skill_file_content(skill_name, file_path)
         if content is None:
@@ -478,7 +539,7 @@ async def get_skill_instance(
 ) -> JSONResponse:
     """Get a specific skill instance for an agent."""
     try:
-        _, tenant_id = get_current_user_id(authorization)
+        user_id, tenant_id = get_current_user_id(authorization)
 
         service = SkillService(tenant_id=tenant_id)
         instance = service.get_skill_instance(
@@ -496,7 +557,7 @@ async def get_skill_instance(
             raise HTTPException(
                 status_code=404, detail=f"Skill instance not found for agent {agent_id} and skill {skill_id}"
             )
-        if skill:
+        if skill and skill_access(skill, user_id) is not None:
             _project_instance(instance, skill, tenant_id, merge_template=True)
 
         return JSONResponse(content=instance)
@@ -597,7 +658,7 @@ async def list_skill_instances(
 ) -> JSONResponse:
     """List all skill instances for a specific agent."""
     try:
-        _, tenant_id = get_current_user_id(authorization)
+        user_id, tenant_id = get_current_user_id(authorization)
 
         service = SkillService(tenant_id=tenant_id)
 
@@ -605,7 +666,7 @@ async def list_skill_instances(
 
         for instance in instances:
             skill = service.get_skill_by_id(instance.get("skill_id"), tenant_id)
-            if skill:
+            if skill and skill_access(skill, user_id) is not None:
                 _project_instance(instance, skill, tenant_id)
 
         return JSONResponse(content={"instances": instances})
@@ -635,15 +696,18 @@ async def scan_and_update_skill(authorization: Optional[str] = Header(None)):
 
 
 @router.get("/{skill_id:int}")
-async def get_skill_by_id(skill_id: int, authorization: Optional[str] = Header(None),
-                          latest: bool = False) -> JSONResponse:
-    """Get a skill, optionally including the current immutable package for the editor."""
+async def get_skill_by_id(
+    skill_id: int, http_request: Request, authorization: Optional[str] = Header(None),
+    latest: bool = False,
+) -> JSONResponse:
+    """Get a specific skill by ID."""
     try:
         user_id, tenant_id = get_current_user_id(authorization)
         service = SkillService(tenant_id=tenant_id)
         skill = service.get_skill_by_id(skill_id, tenant_id=tenant_id)
         if not skill:
-            raise HTTPException(status_code=404, detail=f"Skill not found: {skill_id}")
+            raise _skill_not_found(skill_id)
+        _require_visible_skill(skill, user_id, skill_id, http_request)
         if latest:
             from management.services.skill.versions import include_latest
 
@@ -711,6 +775,9 @@ async def update_skill_by_id(
         raise HTTPException(status_code=401, detail=str(e))
     except ForbiddenError as e:
         raise HTTPException(status_code=403, detail=str(e))
+    except ValidationError as e:
+        # A grant the grant service refuses answers as it does for every other resource type.
+        raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail={"code": "VALIDATION_ERROR"}) from e
     except SkillException as e:
         if _NOT_FOUND_TEXT in str(e).lower():
             raise HTTPException(status_code=404, detail=str(e))
@@ -723,14 +790,17 @@ async def update_skill_by_id(
 
 
 @router.get("/{skill_name}")
-async def get_skill(skill_name: str, authorization: Optional[str] = Header(None)) -> JSONResponse:
+async def get_skill(
+    skill_name: str, http_request: Request, authorization: Optional[str] = Header(None)
+) -> JSONResponse:
     """Get a specific skill by name."""
     try:
-        _, tenant_id = get_current_user_id(authorization)
+        user_id, tenant_id = get_current_user_id(authorization)
         service = SkillService(tenant_id=tenant_id)
         skill = service.get_skill(skill_name, tenant_id=tenant_id)
         if not skill:
-            raise HTTPException(status_code=404, detail=f"Skill not found: {skill_name}")
+            raise _skill_not_found(skill_name)
+        _require_visible_skill(skill, user_id, skill_name, http_request)
         return JSONResponse(content=skill)
     except HTTPException:
         raise
@@ -768,6 +838,8 @@ async def update_skill(
             update_data["config_schemas"] = request.config_schemas
         if request.config_values is not None:
             update_data["config_values"] = request.config_values
+        if request.grant is not None:
+            update_data["grant"] = request.grant
         if request.files is not None:
             update_data["files"] = [f.model_dump() for f in request.files]
         if request.deleted_files is not None:
@@ -795,6 +867,9 @@ async def update_skill(
         raise HTTPException(status_code=401, detail=str(e))
     except ForbiddenError as e:
         raise HTTPException(status_code=403, detail=str(e))
+    except ValidationError as e:
+        # A grant the grant service refuses answers as it does for every other resource type.
+        raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail={"code": "VALIDATION_ERROR"}) from e
     except SkillException as e:
         if _NOT_FOUND_TEXT in str(e).lower():
             raise HTTPException(status_code=404, detail=str(e))

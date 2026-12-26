@@ -313,21 +313,25 @@ def test_preparation_uses_the_full_execution_before_pagination(tmp_path, root_en
     assert page["next_cursor"] is None
 
 
-def test_exact_lookup_recovers_folded_executor_without_changing_display(tmp_path):
+@pytest.mark.parametrize("progressive", [False, True])
+def test_exact_lookup_recovers_folded_executor_without_changing_display(tmp_path, monkeypatch, progressive):
+    from ops.services.trajectory import span_index
+
+    monkeypatch.setattr(span_index, "MEMORY_SPANS", 1)
     service, run_id = capture(tmp_path, [
         ("root", "AGENT", {}),
         ("python_interpreter", "TOOL", {"output.value": "ok"}),
         ("code.execute", "CHAIN", {"input.value": "print(1)", "nexent.node.kind": "phase", "nexent.parent_record_id": "python_interpreter"}),
     ])
     # A single completed wrapper is folded only if it owns the code phase.
-    regular = service.snapshot(ACTOR, "1", run_id)
+    regular = service.snapshot(ACTOR, "1", run_id, progressive=progressive)
     assert "python_interpreter" not in [n["id"] for n in regular["nodes"]]
-    original = service.snapshot(ACTOR, "1", run_id, node_id="python_interpreter", limit=1)
+    original = service.snapshot(ACTOR, "1", run_id, progressive=progressive, node_id="python_interpreter", limit=1)
     assert original["nodes"][0]["source"]["span_id"] == "0000000000000002"
     assert original["nodes"][0]["output"]["text"] == "ok"
     assert [n["id"] for n in original["context_nodes"]] == ["root"]
-    following = service.snapshot(ACTOR, "1", run_id, cursor=original["next_cursor"])
+    following = service.snapshot(ACTOR, "1", run_id, progressive=progressive, cursor=original["next_cursor"])
     assert following["nodes"][0]["parent_id"] == "python_interpreter"
     assert [
-        n["id"] for n in service.snapshot(ACTOR, "1", run_id)["nodes"]
+        n["id"] for n in service.snapshot(ACTOR, "1", run_id, progressive=progressive)["nodes"]
     ] == [n["id"] for n in regular["nodes"]]

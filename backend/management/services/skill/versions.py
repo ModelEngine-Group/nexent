@@ -11,14 +11,12 @@ from infrastructure.rdb.client import get_db_session
 from infrastructure.rdb.resource_versions import ResourceVersion, checked_version, latest_skill_id, unpack
 from infrastructure.rdb.skill_execution_records import SkillInfo, SkillInstance
 from tools.skill.execution import capture_skill_files, read_skill_directory, skill_path_segment
-from management.db.identity.group import query_group_ids_by_user
 from management.db.repository.transactions import repository_unit_of_work
 from management.db.skill.repository import get_skill_by_id
 from management.services.agent.resource_versions import (
     compatible, new_version, safe_files, skill_manifest,
 )
-from management.services.skill.permission import _can_edit_skill, _get_user_role
-from permission.authorization.workbench_skills import can_view_skill
+from management.services.skill.permission import _can_edit_skill, skill_access
 from nexent.skills.skill_loader import SkillLoader
 
 
@@ -126,8 +124,7 @@ def latest_package(session, tenant, rid):
 def include_latest(skill, tenant, user):
     if skill.get("source") == "official" or skill.get("tenant_id") != tenant:
         return
-    if not user or not can_view_skill(skill=skill, user_id=user, user_role=_get_user_role(user),
-                                      user_group_ids=set(query_group_ids_by_user(user) or [])):
+    if not user or skill_access(skill, user, tenant) is None:
         raise ForbiddenError("Skill unavailable")
     with get_db_session() as session:
         package = latest_package(session, tenant, skill["skill_id"])

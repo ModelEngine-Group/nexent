@@ -2,16 +2,18 @@
 
 """Knowledge-base permission resolution and reusable permission requirements."""
 
-from contracts.constants.environment import IS_SPEED_MODE
-from management.db.knowledge_base.repository import get_knowledge_record
 import logging
 from typing import List, Optional
 
 from contracts.constants.constants import ASSET_OWNER_TENANT_ID, PERMISSION_EDIT
-from contracts.access.roles import roles_from_record
-from management.db.identity.group import query_group_ids_by_user
-from infrastructure.rdb.membership import get_user_tenant_by_user_id
+from contracts.constants.environment import IS_SPEED_MODE
+from infrastructure.rdb.account_access import query_group_ids_by_user_in_tenant
+from infrastructure.rdb.knowledge_search_records import attach_knowledge_grants
+from management.db.identity.user_tenant import get_user_tenant_by_user_id
+from management.db.knowledge_base.repository import get_knowledge_metadata_by_index_names, get_knowledge_record
+from management.services.permission.resource_grants import build_grant_list
 from permission.authorization.dac import resolve_knowledge_permissions
+from permission.authorization.grants import ResourceType
 
 logger = logging.getLogger("knowledge_base_permission_service")
 
@@ -22,26 +24,32 @@ def resolve_knowledge_base_permission(
     index_name: str,
     user_id: str,
     tenant_id: Optional[str] = None,
+    *,
+    write_permission: str = "kb:edit",
 ) -> Optional[str]:
     """Resolve the current user's permission for one knowledge base."""
     record = get_knowledge_record({"index_name": index_name})
     if not record:
         raise ValueError(f"Knowledge base '{index_name}' not found")
 
-    return resolve_knowledge_base_permissions([dict(record, index_name=index_name)], user_id, tenant_id)[index_name]
+    return resolve_knowledge_base_permissions(
+        [dict(record, index_name=index_name)], user_id, tenant_id, write_permission=write_permission,
+    )[index_name]
 
 
 def resolve_knowledge_base_permissions(
-    records: List[dict], user_id: str, tenant_id: Optional[str] = None,
+    records: List[dict], user_id: str, tenant_id: Optional[str] = None, *, write_permission: str = "kb:edit",
 ) -> dict[str, Optional[str]]:
     """Resolve a page with one role lookup and one group lookup."""
     if not records:
         return {}
     user_tenant = get_user_tenant_by_user_id(user_id)
-    groups = query_group_ids_by_user(user_id) if user_tenant or IS_SPEED_MODE else []
+    actor_tenant = str((user_tenant or {}).get("tenant_id") or tenant_id or "")
+    groups = query_group_ids_by_user_in_tenant(user_id, actor_tenant) if user_tenant or IS_SPEED_MODE else []
+    attach_knowledge_grants([record for record in records if "knowledge_grants" not in record])
     return resolve_knowledge_permissions(
         records, user_id, tenant_id, user_tenant, groups,
-        speed_mode=IS_SPEED_MODE, asset_owner_tenant_id=ASSET_OWNER_TENANT_ID,
+        speed_mode=IS_SPEED_MODE, asset_owner_tenant_id=ASSET_OWNER_TENANT_ID, write_permission=write_permission,
     )
 
 
@@ -53,9 +61,10 @@ def require_knowledge_base_permission(
     *,
     accepted_permissions: Optional[set[str]],
     error_message: str,
+    write_permission: str = "kb:edit",
 ) -> str:
     """Resolve one permission and enforce the accepted permission set."""
-    permission = resolve_knowledge_base_permission(index_name, user_id, tenant_id)
+    permission = resolve_knowledge_base_permission(index_name, user_id, tenant_id, write_permission=write_permission)
     if permission is None or (
         accepted_permissions is not None and permission not in accepted_permissions
     ):
@@ -91,31 +100,28 @@ def require_knowledge_base_read_permission(
     )
 
 
+def list_knowledge_grants(index_name, user_id, tenant_id, *, page=None, page_size=None):
+    record = get_knowledge_record({"index_name": index_name})
+    if not record:
+        raise ValueError(f"Knowledge base '{index_name}' not found")
+    if resolve_knowledge_base_permissions([record], user_id, tenant_id).get(index_name) is None:
+        raise PermissionError("No permission to access this knowledge base")
+    return build_grant_list(
+        ResourceType.KB, index_name, record["tenant_id"], record.get("knowledge_grants", []),
+        page=page, page_size=page_size,
+    )
+
+
 def filter_accessible_indices(
     index_names: List[str],
     user_id: str,
     tenant_id: Optional[str] = None,
 ) -> List[str]:
     """Return the input-order subset for which the user has read access."""
-    accessible = []
-    for index_name in index_names:
-        try:
-            permission = resolve_knowledge_base_permission(
-                index_name, user_id, tenant_id
-            )
-        except ValueError:
-            logger.warning(
-                "Knowledge base '%s' not found during permission check, skipping",
-                index_name,
-            )
-            continue
-        except Exception as exc:
-            logger.warning(
-                "Permission check failed for knowledge base '%s': %s",
-                index_name,
-                exc,
-            )
-            continue
-        if permission is not None:
-            accessible.append(index_name)
-    return accessible
+    try:
+        records = get_knowledge_metadata_by_index_names(index_names)
+        permissions = resolve_knowledge_base_permissions(records, user_id, tenant_id)
+    except Exception:
+        logger.exception("Unable to authorize knowledge search scope")
+        return []
+    return [index_name for index_name in index_names if permissions.get(index_name) is not None]
