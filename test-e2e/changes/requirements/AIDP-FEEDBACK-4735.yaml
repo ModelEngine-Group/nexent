@@ -4,7 +4,7 @@ change:
   change_type: requirement
   requirement_id: AIDP-FEEDBACK-4735
   title: AIDP 客户反馈与本体分页适配
-  description: 说明切片长度、重叠和模型选择，优化导入与商用映射查询，按 UTC+8 秒发送日期筛选，在来源展示检索通道并隐藏三个系统标识，支持切片列表图表预览，适配实体与关系分页。
+  description: 说明切片长度、重叠和模型选择，优化导入与商用映射查询，按 UTC+8 秒发送日期筛选，在来源展示检索通道并隐藏三个系统标识，支持切片列表图表预览，统一本体分页，按需获取实体属性，补充 AIDP 原文件北向下载说明。
   affected_features:
     existing: [V5-PW-KB-AIDP-01, AIDP-RETRIEVAL]
     added: []
@@ -19,13 +19,16 @@ change:
     decision: strengthen
     behaviors:
       - 固定文件引用下载成功后直接返回，不再按文件名猜测附件路径发起第二次下载。
-      - 实体与关系列表统一使用 page 和 page_size 分页，仅按 value 和 total_count 读取列表与总数，保留过滤条件与分页边界处理。
-      - 验证日期出站类型、映射查询回退，保留来源原始元数据供历史消息和下载使用。
+      - 本体库、实体、关系、元数据字段和绑定列表按 value 和 total_count 分页。实体详情只请求单个实体，编辑沿用列表关系 ID。
+      - 映射按别名精确查询，成功且总数为零才查标准词，失败直接报错。
+      - 验证日期出站类型，保留来源原始元数据供历史消息和下载使用。
     test_selectors:
       - test/backend/ext_components/aidp/test_aidp_ontology_services.py
       - test/backend/ext_components/aidp/test_aidp_ontology_routes.py
       - test/ext_components/aidp/test_aidp_mgmt_mock_server.py
       - test/ext_components/aidp/test_aidp_graph_service.py
+      - test/ext_components/aidp/test_aidp_mgmt_app.py
+      - test/backend/app/test_northbound_app.py::TestAidpFileDownload
       - test/sdk/test_aidp_retrieval_config.py
       - frontend/tests/workbench/StreamCancellation.test.ts
       - frontend/tests/workbench/KnowledgeSourcesPanel.test.tsx

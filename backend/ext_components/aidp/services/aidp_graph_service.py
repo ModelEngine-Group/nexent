@@ -33,7 +33,7 @@ def _graph_request(
     server_url: str, api_key: str, endpoint: str, kds_id: str, payload: dict,
     *, retry: bool = False, timeout: float = _AIDP_READ_TIMEOUT_SECONDS,
 ) -> dict:
-    """Only Edges is safe to replay. Writes may already have committed on timeout."""
+    """Only read-only queries are safe to replay. Writes may already have committed on timeout."""
     tenant = quote(_resolve_tenant_id(), safe="")
     path = f"/KnowledgeBase/Tenants/{tenant}/KnowledgeBases/{quote(kds_id, safe='')}/{endpoint}"
     raw = _request_aidp_json(
@@ -133,86 +133,36 @@ def query_graph_triples_impl(
     }
 
 
-def _alias_mapping_rows(data: dict) -> tuple[list[dict], int | None]:
-    mappings = data.get("mappings")
-    if not isinstance(mappings, list):
-        raise AppException(
-            ErrorCode.AIDP_RESPONSE_ERROR,
-            "AIDP AliasMappings Query response is missing mappings",
+def query_graph_alias_mappings_impl(
+    server_url: str, api_key: str, kds_id: str, keyword: str, page: int = 1, page_size: int = 20,
+) -> dict:
+    """Try the exact alias first, then the standard term only if no alias matches."""
+    offset = (page - 1) * page_size
+
+    def query(field: str) -> dict:
+        return _graph_request(
+            server_url, api_key, "Triples/AliasMappings/Query", kds_id,
+            {field: keyword, "offset": offset, "limit": page_size},
+            retry=True,
         )
+
+    data = query("entity")
+    if data["total"] == 0:
+        data = query("term")
+
     rows = []
-    for item in mappings:
-        if not isinstance(item, dict):
-            raise AppException(ErrorCode.AIDP_RESPONSE_ERROR, "Invalid AIDP alias mapping record")
-        entity = _optional_text(item.get("entity"))
-        standard = _optional_text(item.get("standard"))
-        if not entity or not standard:
-            raise AppException(ErrorCode.AIDP_RESPONSE_ERROR, "Invalid AIDP alias mapping record")
-        score = item.get("score")
-        if isinstance(score, bool) or not isinstance(score, (int, float)):
-            score = None
+    for item in data["mappings"]:
+        entity, standard, score = item["entity"], item["standard"], item["score"]
         rows.append({
             "edge_id": f"{entity}__alias_of__{standard}",
             "relation": "alias_of",
             "entity": entity,
             "standard": standard,
-            "standard_code": None,
-            "group_id": None,
-            "score": score,
+            "score": score if type(score) in (int, float) else None,
         })
-    total = data.get("total")
-    if isinstance(total, bool) or not isinstance(total, int) or total < 0:
-        total = None
-    return rows, total
-
-
-def query_graph_alias_mappings_impl(
-    server_url: str, api_key: str, kds_id: str, keyword: str, page: int = 1, page_size: int = 20,
-) -> dict:
-    """Search alias mappings by an exact alias or standard term.
-
-    AIDP's Query endpoint rejects an empty filter with HTTP 500 and requires
-    exact, case-sensitive names. The single keyword is tried as the alias
-    first; an empty result falls back to the standard term.
-    """
-    normalized_keyword = keyword.strip() if isinstance(keyword, str) else ""
-    if not normalized_keyword:
-        raise AppException(ErrorCode.COMMON_PARAMETER_INVALID, "keyword is required")
-    offset = (page - 1) * page_size
-    if offset > MAX_PAGE_OFFSET:
-        raise AppException(
-            ErrorCode.COMMON_PARAMETER_INVALID,
-            f"Alias mapping offset cannot exceed {MAX_PAGE_OFFSET}",
-        )
-
-    def query(field: str) -> tuple[list[dict], int | None]:
-        data = _graph_request(
-            server_url, api_key, "Triples/AliasMappings/Query", kds_id,
-            {field: normalized_keyword, "offset": offset, "limit": page_size},
-            retry=True,
-        )
-        return _alias_mapping_rows(data)
-
-    rows: list[dict] = []
-    total: int | None = None
-    entity_error: AppException | None = None
-    try:
-        rows, total = query("entity")
-    except AppException as exc:
-        # Query answers 500 for a missing entity on some builds; the same
-        # value may still be an exact standard term, so try it before failing.
-        entity_error = exc
-    if not rows and (total is None or total == 0):
-        try:
-            rows, total = query("term")
-        except AppException:
-            if entity_error:
-                raise entity_error
-            raise
-    has_more = offset + page_size < total if total is not None else len(rows) >= page_size
     return {
         "terminology": [], "ordinary": [], "mappings": rows,
-        "total_edge_count": total, "has_more": has_more,
+        "total_edge_count": data["total"], "has_more": offset + page_size < data["total"],
     }
 
 

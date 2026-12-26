@@ -9,6 +9,7 @@ import type {
   AidpOntologyDomainListResponse,
   AidpOntologyEntity,
   AidpOntologyEntityCreatePayload,
+  AidpOntologyEntityDetail,
   AidpOntologyEntityListResponse,
   AidpOntologyEntityUpdatePayload,
   AidpOntologyExportPayload,
@@ -126,8 +127,11 @@ class AidpOntologyService {
     );
   }
 
-  getEntity(domainId: string, entityId: string): Promise<AidpOntologyEntity> {
-    return jsonRequest<AidpOntologyEntity>(
+  getEntity(
+    domainId: string,
+    entityId: string
+  ): Promise<AidpOntologyEntityDetail> {
+    return jsonRequest<AidpOntologyEntityDetail>(
       API_ENDPOINTS.aidpMgmt.ontology.entity(domainId, entityId)
     );
   }

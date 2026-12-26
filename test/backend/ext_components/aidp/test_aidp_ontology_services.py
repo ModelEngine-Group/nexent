@@ -34,7 +34,7 @@ PAYLOAD = {
     "result": {"imported_count": 1},
     "total": 1,
     "total_count": 1,
-    "has_next": False,
+    "entity": {"api_name": "Phone", "properties": []},
     "folder_path": "/",
     "count": 1,
 }
@@ -81,7 +81,7 @@ def test_domain_and_entity_operations(transport):
     module.update_ontology_entity_impl(SERVER, KEY, "1", "2", {"display_name": "x"})
     module.delete_ontology_entity_impl(SERVER, KEY, "1", "2")
     module.list_ontology_relations_impl(
-        SERVER, KEY, "1", page=2, page_size=5, relation_type="is_a"
+        SERVER, KEY, "1", page=2, page_size=5, relation_type="is-a"
     )
     module.create_ontology_relation_impl(SERVER, KEY, "1", {"api_name": "r"})
     module.delete_ontology_relation_impl(SERVER, KEY, "1", "2")
@@ -103,7 +103,7 @@ def test_entity_pagination_preserves_filters_and_total(monkeypatch):
     result = module.list_ontology_entities_impl(
         SERVER, KEY, "7", keyword=" Phone ", kind="entity", page=2, page_size=1
     )
-    assert result == {"value": [row], "total_count": 3, "has_more": True, "total_reliable": True}
+    assert result == {"value": [row], "total_count": 3, "has_more": True}
 
 
 def test_relation_pagination_normalizes_last_page(monkeypatch):

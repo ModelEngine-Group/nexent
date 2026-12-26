@@ -13,7 +13,7 @@ The conversation and chat API provides complete conversation lifecycle managemen
 | **Stop conversation** | Interrupt ongoing streaming response |
 | **Session cleanup** | Delete a single conversation or delete conversations in batch (cascades to messages and bound automation tasks) |
 | **Automation task query** | List scheduled automation tasks of the current user and query task details |
-| **File download** | Download conversation attachments or knowledge base files, in presigned-URL or byte-stream mode |
+| **File download** | Get a presigned URL or byte stream for an object in storage. AIDP original files and images are streamed directly. |
 
 > For other capabilities (such as Agent discovery, model listing, API Key management, health check, file fetching, knowledge base management, and the A2A protocol), see [Other Available Endpoints](#other-available-endpoints) below.
 
@@ -104,8 +104,10 @@ See [Error Codes](#error-codes) below for the full `code` mapping.
 | `/nb/v1/automations` | GET | List automation tasks of the current user |
 | `/nb/v1/automations/{task_id}` | GET | Get automation task details |
 | `/nb/v1/file/download/{object_name}` | GET | Download a file (presigned URL or byte stream) |
+| `/nb/v1/knowledge-bases/{kds_id}/files/{file_uuid}/download` | GET | Download the current version of an original file in an AIDP knowledge base |
+| `/nb/v1/knowledge-bases/{kb_id}/images/{image_id}/download?source=aidp` | GET | Download the original image of an AIDP knowledge base retrieval hit |
 
-> Sections whose title is prefixed with 🆕 are recently added APIs: session cleanup (2), automation task query (2), and file download (1).
+> 🆕 marks recently added endpoints.
 
 ## Start Conversation
 
@@ -971,6 +973,45 @@ curl "https://your-nexent-domain.com/nb/v1/file/download/knowledge_base/42/abc12
 
 > The presigned URL returned in `ignore` mode allows **anyone** holding the URL to download within its validity period. Treat it like a password: do not write it to logs or anywhere visible to the frontend.
 
+## 🆕 Download an Original File from an AIDP Knowledge Base
+
+Download the **current version** of the original file. If several retrieved chunks come from the same document, download the file once.
+
+```http
+GET /nb/v1/knowledge-bases/{kds_id}/files/{file_uuid}/download
+```
+
+Use a Nexent northbound API key whose owner has read access to the knowledge base in the current tenant. The URL contains no credentials. Send the `Authorization` header with every request.
+
+| Path parameter | Type | Description |
+|------|------|------|
+| `kds_id` | string | ID of the AIDP knowledge base containing the file |
+| `file_uuid` | UUID | AIDP file UUID, with hyphens or as 32 hexadecimal digits |
+
+Both path parameters are required. There are no query parameters. When the northbound base URL is configured and the retrieval metadata contains both IDs, the retrieval tool includes `northbound_api_download_url` in the result. Send an authenticated GET request to that URL.
+
+### Example request
+
+Replace the domain, knowledge base ID and file UUID with your own values. Choose an output filename that matches the original file type.
+
+```bash
+curl --fail --show-error --output manual.pdf \
+  -H "Authorization: Bearer ${NEXENT_API_KEY}" \
+  "https://your-nexent-domain.com/nb/v1/knowledge-bases/kb-42/files/4e779b95-bc61-4d2d-bec4-3405717e1836/download"
+```
+
+### Response
+
+A successful request returns `200` and the file as a byte stream. `Content-Type` defaults to `application/octet-stream` if AIDP omits it. Nexent forwards `Content-Disposition` and `X-File-Size` when AIDP provides them.
+
+| Status | Description |
+|------|------|
+| 401 | Missing or invalid northbound API key |
+| 403 | The user lacks read access to the knowledge base |
+| 404 | The knowledge base was not found in this tenant or the file was not found in that knowledge base |
+| 422 | Invalid `file_uuid` format |
+| 502 | Failed to retrieve the original file from AIDP |
+
 ## 🆕 Download a Knowledge Base Image
 
 Download the PNG original of an AIDP image chunk returned by knowledge base retrieval. AIDP serves image chunks through `ViewImage` by image file ID; this endpoint uses the northbound API key instead of AIDP credentials, so the caller does not need an AIDP API key.
@@ -1132,6 +1173,7 @@ Beyond the conversation and chat APIs, the northbound API also provides the foll
 | `/nb/v1/api-keys` | DELETE | Revoke an API Key |
 | `/nb/v1/api-users/batch` | POST | Batch-create northbound caller accounts |
 | `/nb/v1/file/fetch?presigned_url=...` | GET | Proxy-fetch file content via a presigned URL (for object storage reachable only from the container network; verified by signature, no API Key required) |
+| `/nb/v1/knowledge-bases/{kds_id}/files/{file_uuid}/download` | GET | Download the current version of an original file in an AIDP knowledge base |
 | `/nb/v1/knowledge-bases/{kb_id}/images/{image_id}/download?source=aidp` | GET | Download the original image of an AIDP knowledge base retrieval hit |
 | `/nb/v1/knowledge/*` | — | Knowledge base asset APIs (indices, chunks, hybrid search, file upload/download), restricted to the asset-owner tenant |
 

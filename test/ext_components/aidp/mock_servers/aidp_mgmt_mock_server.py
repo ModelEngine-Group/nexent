@@ -4920,7 +4920,7 @@ def graph_query_mappings(
             "standard": standard,
             "score": float(edge.get("score", 1.0)),
             "is_confirmed": confirmed,
-            "confrim_source": "mock",
+            "confirm_source": "manual" if confirmed else None,
             "chunks": [],
         })
     return _graph_ok({
@@ -5812,8 +5812,12 @@ def get_ontology_entity(
         if str(item.get("entity_id")) == str(entity_id):
             # Confirmed contract: named `entity` wrapper, no id inside, and a
             # permanently empty neighbor list.
-            entity = _public_entity_with_relations(str(domain_id), item)
-            entity.pop("entity_id", None)
+            entity = {
+                key: item[key] for key in (
+                    "api_name", "display_name", "description", "properties", "sources", "create_time", "update_time",
+                ) if key in item
+            }
+            entity.setdefault("properties", [])
             return {"entity": entity, "neighbor": []}
     raise HTTPException(status_code=404, detail="Entity not found")
 
@@ -6044,7 +6048,6 @@ def list_ontology_metadata(
         "value": page_items,
         "total_count": total,
         "next_link": next_link,
-        "has_next": next_link is not None,
     }
 
 
@@ -6424,6 +6427,8 @@ def _public_entity_with_relations(
     domain_id: str, item: Dict[str, Any]
 ) -> Dict[str, Any]:
     entity = _public_entity(item)
+    for key in ("properties", "primary_properties", "update_time"):
+        entity.pop(key, None)
     entity.update(_entity_relation_columns(domain_id, item.get("entity_id")))
     return entity
 

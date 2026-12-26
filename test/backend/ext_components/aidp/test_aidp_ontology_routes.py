@@ -35,7 +35,6 @@ _TRANSPORT_PAYLOAD = {
     "task_list": [{"id": "1", "status": "completed"}],
     "total": 1,
     "total_count": 1,
-    "has_next": False,
     "folder_path": "/",
 }
 
@@ -77,7 +76,6 @@ def test_list_domains_route(monkeypatch):
             "value": [{"id": 1, "name": "Demo", "description": "d"}],
             "total_count": 1,
             "has_more": False,
-            "total_reliable": True,
         },
     )
     monkeypatch.setattr(
@@ -101,7 +99,7 @@ def test_ontology_page_size(monkeypatch, resource, default_size):
     response = client.get(url, params={"page": 2, "page_size": 7}, headers=_bearer())
     assert response.status_code == 200
     assert request.call_args.kwargs["params"] == {"page": 2, "page_size": 7}
-    assert response.json() == {"value": [], "total_count": 0, "has_more": False, "total_reliable": True}
+    assert response.json() == {"value": [], "total_count": 0, "has_more": False}
     invalid = client.get(url, params={"page_size": 101}, headers=_bearer())
     assert invalid.status_code == 422
     request.assert_called_once()
@@ -209,11 +207,10 @@ def test_entity_and_relation_routes(monkeypatch):
             "value": [{"api_name": "Phone"}],
             "total_count": 1,
             "has_more": False,
-            "total_reliable": True,
         },
     )
     monkeypatch.setattr(
-        routes, "get_ontology_entity_impl", lambda *a, **kw: {"api_name": "Phone"}
+        routes, "get_ontology_entity_impl", lambda *a, **kw: {"api_name": "Phone", "properties": []}
     )
     monkeypatch.setattr(
         routes,
@@ -638,43 +635,16 @@ def test_log_business_failure(caplog):
 
 
 @pytest.mark.parametrize(
-    "payload,page,page_size,expected",
-    [
-        (
-            {"value": [{"id": 1}], "total_count": 1, "items": [], "total": 100},
-            1,
-            20,
-            (1, 1, False),
-        ),
-        (
-            {"value": [{"id": 1}], "total_count": 2, "next_link": "unused"},
-            1,
-            20,
-            (1, 2, False),
-        ),
-        (
-            {"data": {"value": [{"id": 1}], "has_next": True, "total_count": 30}},
-            1,
-            20,
-            (1, 30, True),
-        ),
-        (
-            {"value": [{"id": 1}], "total_count": 21, "next_link": None},
-            2,
-            20,
-            (1, 21, False),
-        ),
-        (
-            {"value": [], "total_count": 41, "next_link": None},
-            3,
-            20,
-            (0, 41, False),
-        ),
-    ],
+    "page,total,expected_more",
+    [(1, 0, False), (1, 2, False), (1, 3, True), (2, 3, False), (2, 4, False), (3, 4, False)],
 )
-def test_list_envelope_variants(payload, page, page_size, expected):
-    envelope = ontology_common._list_envelope(payload, page=page, page_size=page_size)
-    assert (len(envelope["value"]), envelope["total_count"], envelope["has_more"]) == expected
+def test_list_envelope_uses_requested_page_and_total(page, total, expected_more):
+    page_size = 2
+    values = [{"id": i} for i in range((page - 1) * page_size, min(total, page * page_size))]
+    payload = {"value": values, "total_count": total, "next_link": "unused"}
+    assert ontology_common._list_envelope(payload, page=page, page_size=page_size) == {
+        "value": values, "total_count": total, "has_more": expected_more,
+    }
 
 
 def test_domain_and_entity_updates_require_a_change():
@@ -991,29 +961,35 @@ def test_entity_update_applies_relation_delta_without_scan(monkeypatch):
     assert removals == ["8"]
 
 
-def test_relation_maps_attach_relation_ids_to_all_relation_kinds():
-    from ext_components.aidp.apps import aidp_ontology_common as common
+def test_entity_list_owns_relations_and_detail_does_not_scan(monkeypatch):
+    from ext_components.aidp.services import aidp_ontology_domain_service as service
 
-    parents, children, synonyms = common._relation_maps(
-        [
-            {
-                "relation_id": "8",
-                "api_name": "is",
-                "subject_entity": {"entity_id": "1", "display_name": "A"},
-                "object_entity": {"entity_id": "2", "display_name": "B"},
-            },
-            {
-                "relation_id": "9",
-                "api_name": "is-a",
-                "subject_entity": {"entity_id": "3", "display_name": "C"},
-                "object_entity": {"entity_id": "1", "display_name": "A"},
-            },
-        ]
-    )
-    assert parents["3"][0]["relation_id"] == "9"
-    assert children["1"][0]["relation_id"] == "9"
-    assert synonyms["1"][0]["relation_id"] == "8"
-    assert synonyms["2"][0]["relation_id"] == "8"
+    links = {
+        "parent_entities": [{"entity_id": 2, "relation_id": 8}],
+        "child_entities": [{"entity_id": 3, "relation_id": 9}],
+        "synonym_entities": [{"entity_id": 4, "relation_id": 10}],
+    }
+    properties = [{"api_name": "color", "data_type": "str", "value": "blue"}]
+    listing = {"id": 1, "kind": "entity", "api_name": "Phone", **links}
+    detail = {"api_name": "Phone", "properties": properties, "update_time": 123}
+    request = MagicMock(side_effect=[
+        {"value": [listing], "total_count": 1, "next_link": None},
+        {"entity": detail, "neighbor": []},
+    ])
+    monkeypatch.setattr(service, "_ontology_request", request)
+    client = _client()
+    url = "/aidp-mgmt/ontology/domains/7/entities"
+    row, = client.get(url, headers=_bearer()).json()["value"]
+    assert row["entity_id"] == "1"
+    assert {key: row[key] for key in links} == links
+    result = client.get(f"{url}/1", headers=_bearer()).json()
+    assert result["entity_id"] == "1"
+    assert result["properties"] == properties
+    assert result["update_time"] == 123
+    assert not links.keys() & result.keys()
+    assert [call.kwargs["operation"] for call in request.call_args_list] == [
+        "list-ontology-entities", "get-ontology-entity",
+    ]
 
 
 class _Code:
@@ -1290,7 +1266,7 @@ def test_batch_service_functions_and_fallbacks(monkeypatch):
     ).status_code == 200
 
 
-def test_common_error_and_envelope_fallbacks(client):
+def test_ontology_request_propagates_upstream_errors(client):
     module = ontology_common
     client.request.return_value = _response(
         400, json_body={"error": {"code": 9999, "message": "bad"}}
@@ -1302,21 +1278,6 @@ def test_common_error_and_envelope_fallbacks(client):
     client.request.return_value = _response(500, json_body={"error": {"message": "down"}})
     with pytest.raises(module.AppException):
         module._ontology_request("http://aidp.example", "key", "GET", "/x", operation="op")
-
-    envelope = module._list_envelope(
-        {"data": {}, "value": [{"id": 1}], "total_count": 5},
-        page=1,
-        page_size=20,
-    )
-    assert envelope["value"][0]["id"] == 1
-    assert envelope["total_count"] == 5
-
-    fallback = module._list_envelope(
-        {"value": [{"id": 1}]},
-        page=1,
-        page_size=1,
-    )
-    assert fallback["has_more"] is True
 
 
 def test_duplicate_rename(monkeypatch):

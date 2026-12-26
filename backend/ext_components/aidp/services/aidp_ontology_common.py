@@ -188,46 +188,17 @@ def _log_business_failure(payload: Any, operation: str) -> None:
 
 
 def _list_envelope(
-    payload: Any,
+    payload: dict[str, Any],
     *,
     page: int,
     page_size: int,
 ) -> dict[str, Any]:
-    """Normalize AIDP's value/total_count list response, optionally wrapped in data.
-
-    Metadata fields also supply has_next. Tasks use a separate task_list parser.
-    """
-    payload = payload if isinstance(payload, dict) else {}
-    data = payload.get("data")
-    source = data if isinstance(data, dict) else payload
-    raw_items = source.get("value")
-    if not isinstance(raw_items, list):
-        raw_items = payload.get("value")
-    items = (
-        [item for item in raw_items if isinstance(item, dict)]
-        if isinstance(raw_items, list)
-        else []
-    )
-    raw_total = source.get("total_count")
-    if raw_total is None:
-        raw_total = payload.get("total_count")
-    total_reliable = isinstance(raw_total, int) and not isinstance(raw_total, bool)
-    total = raw_total if total_reliable else (page - 1) * page_size + len(items)
-    # `has_next` is authoritative when present (Metadata list). `next_link` is
-    # NOT a terminator: AIDP returns it even for an empty last page, so page
-    # math wins whenever the total is trustworthy.
-    has_next = source.get("has_next")
-    if isinstance(has_next, bool):
-        has_more = has_next
-    elif total_reliable:
-        has_more = page * page_size < total
-    else:
-        has_more = len(items) >= page_size
+    """Use the requested page and the AIDP total to determine whether to continue."""
+    total = payload["total_count"]
     return {
-        "value": items,
+        "value": payload["value"],
         "total_count": total,
-        "has_more": has_more,
-        "total_reliable": total_reliable,
+        "has_more": page * page_size < total,
     }
 
 

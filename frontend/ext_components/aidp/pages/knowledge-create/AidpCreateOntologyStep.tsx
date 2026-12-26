@@ -212,7 +212,7 @@ const AidpCreateOntologyStep: React.FC<AidpCreateOntologyStepProps> = ({
           pageSize={pageSize}
           pageSizeOptions={[10]}
           total={total}
-          totalReliable={query.data?.total_reliable !== false}
+          totalReliable
           hasMore={query.data?.has_more ?? false}
           showTotal
           onPageChange={setPage}

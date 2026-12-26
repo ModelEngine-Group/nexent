@@ -53,6 +53,25 @@ def test_ontology_lists_follow_page_size_and_new_envelope(mock_aidp_server, reso
         assert last["next_link"] is None
 
 
+def test_ontology_entity_properties_and_links_come_from_distinct_endpoints(mock_aidp_server):
+    server = mock_aidp_server
+    server._ONTOLOGY_DOMAINS["7"] = {"id": "7"}
+    properties = [{"api_name": "color", "value": "blue"}]
+    server._ONTOLOGY_ENTITIES["7"] = [{"entity_id": "1", "api_name": "Phone", "properties": properties}]
+    server._ONTOLOGY_RELATIONS["7"] = [{
+        "relation_id": "8", "api_name": "is-a",
+        "subject_entity": {"entity_id": "1"}, "object_entity": {"entity_id": "2"},
+    }]
+    path = f"{server._ONTOLOGY_PREFIX}/7/Entities"
+    headers = {"Authorization": "Bearer mock-aidp-key"}
+    with TestClient(server.app) as client:
+        row, = client.get(path, headers=headers).json()["value"]
+        assert row["parent_entities"] == [{"entity_id": "2", "relation_id": "8"}]
+        assert "properties" not in row
+        detail = client.get(f"{path}/1", headers=headers).json()
+        assert detail == {"entity": {"api_name": "Phone", "properties": properties}, "neighbor": []}
+
+
 def test_file_listing_filters_before_pagination(mock_aidp_server):
     server = mock_aidp_server
     server._KNOWLEDGE_BASES["kb-1"] = {"kds_name": "测试知识库"}
@@ -1474,6 +1493,7 @@ def test_graph_alias_lifecycle_and_pagination(mock_aidp_server):
     assert post("Delete", {"items": [add]}).status_code == 422
     assert post("Delete", {"type": "alias", "items": [add]}).status_code == 422
     filters = {"entity": "City Hall", "confirmed": True}
+    assert post(query, filters).json()["data"]["mappings"][0]["confirm_source"] == "manual"
     data = post(query, dict(filters, limit=0)).json()["data"]
     assert data == {"mappings": [], "total": 1}
     assert post(query, dict(filters, offset=1)).json()["data"]["mappings"] == []

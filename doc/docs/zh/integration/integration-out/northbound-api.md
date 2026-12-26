@@ -13,7 +13,7 @@ Nexent 平台提供北向 RESTful API，允许外部业务系统通过 HTTP 协�
 | **停止对话** | 中断正在进行的流式响应 |
 | **会话清理** | 删除单个对话或批量删除对话（级联清理消息与关联的自动化任务） |
 | **自动化任务查询** | 列出当前用户的定时自动化任务，查询任务详情 |
-| **文件下载** | 下载对话附件或知识库文件，支持预签名 URL 与字节流两种模式 |
+| **文件下载** | 对象存储文件支持预签名 URL 或字节流。AIDP 知识库原文件及图片直接返回字节流 |
 
 > 其他能力（如 Agent 发现、模型列表、API Key 管理、健康检查、文件获取、知识库管理、A2A 协议等）见下文 [其他可用接口](#其他可用接口)。
 
@@ -104,8 +104,10 @@ curl -X POST "https://your-nexent-domain.com/nb/v1/chat/run" \
 | `/nb/v1/automations` | GET | 列出当前用户的自动化任务 |
 | `/nb/v1/automations/{task_id}` | GET | 获取自动化任务详情 |
 | `/nb/v1/file/download/{object_name}` | GET | 下载文件（预签名 URL 或字节流） |
+| `/nb/v1/knowledge-bases/{kds_id}/files/{file_uuid}/download` | GET | 下载 AIDP 知识库原文件的当前版本 |
+| `/nb/v1/knowledge-bases/{kb_id}/images/{image_id}/download?source=aidp` | GET | 下载 AIDP 知识库检索命中的图片原图 |
 
-> 标题前带 🆕 的章节为近期新增接口：会话清理（2 个）、自动化任务查询（2 个）、文件下载（1 个）。
+> 🆕 标记近期新增的接口。
 
 ## ▶️ 启动对话
 
@@ -971,6 +973,45 @@ curl "https://your-nexent-domain.com/nb/v1/file/download/knowledge_base/42/abc12
 
 > `ignore` 模式返回的预签名 URL 在有效期内**任何人**凭 URL 都能下载，请像保管密码一样保管，不要写入日志或前端可见的位置。
 
+## 🆕 下载 AIDP 知识库原文件
+
+下载指定知识库中原文件的**当前版本**。同一文档有多个命中切片时，只需下载一次。
+
+```http
+GET /nb/v1/knowledge-bases/{kds_id}/files/{file_uuid}/download
+```
+
+使用 Nexent 北向 API Key，所属用户须对当前租户下的目标知识库有读取权限。链接本身不含凭证，每次请求都要携带 `Authorization` 请求头。
+
+| 路径参数 | 类型 | 说明 |
+|------|------|------|
+| `kds_id` | string | 文件所在的 AIDP 知识库 ID |
+| `file_uuid` | UUID | AIDP 原文件的 UUID，可使用带连字符的格式或 32 位十六进制字符串 |
+
+两个路径参数均为必填项，无需查询参数。配置北向访问地址后，若检索命中的元数据同时包含这两个字段，检索工具会在结果中提供 `northbound_api_download_url`。调用方可直接对该地址发起带鉴权头的 GET 请求。
+
+### 请求示例
+
+将示例中的域名、知识库 ID 和文件 UUID 替换为实际值，按原文件类型指定保存文件名。
+
+```bash
+curl --fail --show-error --output manual.pdf \
+  -H "Authorization: Bearer ${NEXENT_API_KEY}" \
+  "https://your-nexent-domain.com/nb/v1/knowledge-bases/kb-42/files/4e779b95-bc61-4d2d-bec4-3405717e1836/download"
+```
+
+### 响应
+
+成功时返回 `200` 和文件字节流。`Content-Type` 沿用上游的文件类型，缺省为 `application/octet-stream`。上游提供 `Content-Disposition` 或 `X-File-Size` 时一并返回。
+
+| 状态码 | 说明 |
+|------|------|
+| 401 | 北向 API Key 缺失或无效 |
+| 403 | 当前用户没有目标知识库的读取权限 |
+| 404 | 当前租户下找不到知识库，或指定知识库中找不到该文件 |
+| 422 | `file_uuid` 格式不正确 |
+| 502 | 从 AIDP 获取原文件失败 |
+
 ## 🆕 下载知识库图片
 
 下载 AIDP 知识库检索命中图片切片对应的 PNG 原图。图片切片由 AIDP `ViewImage` 按图片文件 ID 提供，本接口用北向 API Key 代替 AIDP 凭证，调用方无需持有 AIDP API Key。
@@ -1126,6 +1167,7 @@ curl -X POST "https://your-nexent-domain.com/nb/v1/monitoring/models/refresh" \
 | `/nb/v1/api-keys` | DELETE | 吊销 API Key |
 | `/nb/v1/api-users/batch` | POST | 批量创建北向调用账户 |
 | `/nb/v1/file/fetch?presigned_url=...` | GET | 通过预签名 URL 代理获取文件内容（对象存储仅容器网络可达时使用；由签名校验，无需 API Key） |
+| `/nb/v1/knowledge-bases/{kds_id}/files/{file_uuid}/download` | GET | 下载 AIDP 知识库原文件的当前版本 |
 | `/nb/v1/knowledge-bases/{kb_id}/images/{image_id}/download?source=aidp` | GET | 下载 AIDP 知识库检索命中的图片原图 |
 | `/nb/v1/knowledge/*` | — | 知识库资产接口（索引、分块、混合检索、文件上传/下载），仅限资产属主租户 |
 

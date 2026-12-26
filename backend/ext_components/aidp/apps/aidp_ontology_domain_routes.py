@@ -19,9 +19,7 @@ from ext_components.aidp.apps.aidp_ontology_common import (
     _add_entity_relation,
     _binding_count,
     _domain_summary,
-    _enrich_entity_rows,
     _entity_summary,
-    _optional_count,
     _remove_entity_relation,
 )
 from ext_components.aidp.apps.aidp_ontology_models import (
@@ -168,7 +166,7 @@ async def get_ontology_domain(
                 lane="control-io",
                 owner="config",
             )
-            return _optional_count(envelope.get("total_count"))
+            return envelope["total_count"]
         except AppException as error:
             logger.warning("AIDP entity count unavailable for %s: %s", domain_id, error)
             return None
@@ -186,7 +184,7 @@ async def get_ontology_domain(
                 lane="control-io",
                 owner="config",
             )
-            return _optional_count(envelope.get("total_count"))
+            return envelope["total_count"]
         except AppException as error:
             logger.warning(
                 "AIDP metadata count unavailable for %s: %s", domain_id, error
@@ -389,19 +387,18 @@ async def get_ontology_entity(
         lane="control-io",
         owner="config",
     )
-    row = dict(result)
-    row["entity_id"] = entity_id
-    enriched = await _enrich_entity_rows(
-        server_url,
-        api_key,
-        domain_id,
-        [row],
-        "entity",
-        detail_by_id={str(entity_id): result},
-    )
+    # Relations belong to the selected list row. Detail supplies the editable fields.
     return JSONResponse(
         status_code=HTTPStatus.OK,
-        content=_entity_summary(enriched[0], entity_id=entity_id),
+        content={
+            "entity_id": entity_id,
+            "api_name": result["api_name"],
+            "display_name": result.get("display_name"),
+            "description": result.get("description", ""),
+            "properties": result["properties"],
+            "create_time": result.get("create_time"),
+            "update_time": result.get("update_time"),
+        },
     )
 
 
@@ -453,7 +450,7 @@ async def update_ontology_entity(
             lane="control-io",
             owner="config",
         )
-    # The caller already computed the delta from the detail response; apply
+    # The caller already computed the delta from the selected list row; apply
     # it directly instead of reading Relations back to diff. A failed relation
     # write leaves the entity fields saved, so report a partial success.
     relation_error: str | None = None

@@ -145,16 +145,16 @@ def delete_ontology_domain_impl(
         raise
 
 
-def _request_entity_page(
+def list_ontology_entities_impl(
     server_url: str,
     api_key: str,
     domain_id: str,
     *,
-    page: int,
-    page_size: int,
-    keyword: str | None,
-    kind: str | None,
-    tenant_id: str | None,
+    page: int = 1,
+    page_size: int = 20,
+    keyword: str | None = None,
+    kind: str | None = None,
+    tenant_id: str | None = None,
 ) -> dict[str, Any]:
     params: dict[str, Any] = {"page": page, "page_size": page_size}
     if keyword and keyword.strip():
@@ -173,34 +173,6 @@ def _request_entity_page(
     return _list_envelope(payload, page=page, page_size=page_size)
 
 
-def list_ontology_entities_impl(
-    server_url: str,
-    api_key: str,
-    domain_id: str,
-    *,
-    page: int = 1,
-    page_size: int = 20,
-    keyword: str | None = None,
-    kind: str | None = None,
-    tenant_id: str | None = None,
-) -> dict[str, Any]:
-    """Request one entity page.
-
-    AIDP filters by ``kind`` server-side and returns the filtered total, so the
-    page is passed through as-is instead of aggregating every page locally.
-    """
-    return _request_entity_page(
-        server_url,
-        api_key,
-        domain_id,
-        page=page,
-        page_size=page_size,
-        keyword=keyword,
-        kind=kind,
-        tenant_id=tenant_id,
-    )
-
-
 def get_ontology_entity_impl(
     server_url: str,
     api_key: str,
@@ -216,17 +188,7 @@ def get_ontology_entity_impl(
         f"{_get_ontology_path(tenant_id)}/{_domain_id_value(domain_id)}/Entities/{entity_id}",
         operation="get-ontology-entity",
     )
-    # Confirmed contract: {"entity": {...}, "neighbor": []}. The entity object
-    # itself carries no id, so callers keep the path id.
-    data = payload.get("data") if isinstance(payload, dict) else None
-    if isinstance(data, dict):
-        return data
-    entity = payload.get("entity") if isinstance(payload, dict) else None
-    return (
-        entity
-        if isinstance(entity, dict)
-        else (payload if isinstance(payload, dict) else {})
-    )
+    return payload["entity"]
 
 
 def create_ontology_entity_impl(

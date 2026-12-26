@@ -180,7 +180,6 @@ const AidpOntologyListPage: React.FC = () => {
 
   const domains = query.data?.value ?? [];
   const total = query.data?.total_count ?? domains.length;
-  const totalReliable = query.data?.total_reliable !== false;
   const hasMore = query.data?.has_more ?? false;
   const errorMessage = query.error
     ? getAidpErrorMessage(
@@ -574,7 +573,7 @@ const AidpOntologyListPage: React.FC = () => {
                 pageSize={pageSize}
                 pageSizeOptions={PAGE_SIZE_OPTIONS}
                 total={total}
-                totalReliable={totalReliable}
+                totalReliable
                 hasMore={hasMore}
                 onPageChange={setPage}
                 onPageSizeChange={(nextSize) => {
