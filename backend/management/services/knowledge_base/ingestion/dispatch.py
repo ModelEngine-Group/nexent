@@ -18,7 +18,7 @@ from agentos.errors import (
 from management.services.knowledge_base.deletion.journal import DeletionPhaseChanged
 from management.services.knowledge_base.ingestion.journal import IngestionPhaseChanged
 from nexent.core.concurrency import ThreadCapacityExceeded, ThreadQueueTimedOut, run_blocking
-from nexent.storage.errors import DeadlineExceeded, InvalidInput, ScopeDenied
+from nexent.storage.errors import DeadlineExceeded, InvalidInput, ScopeDenied, Unavailable
 from nexent.storage.models import OperationContext, PageRequest, RecordQuery, Sort
 
 from agentos.identity import ServicePrincipal
@@ -30,6 +30,10 @@ from infrastructure.rdb.knowledge_base_dispatch import DATASET as BASES
 from infrastructure.rdb.knowledge_ingestion_dispatch import DATASET
 
 logger = logging.getLogger(__name__)
+
+
+class _DiscoveryFailure(Exception):
+    """Only a read-only scan may be retried. Never replay worker actions."""
 
 
 def default_coordinator():
@@ -93,6 +97,8 @@ async def dispatch_once(coordinator, *, stop, cursor=None):
         )
     except (ThreadCapacityExceeded, ThreadQueueTimedOut):
         return 0, cursor
+    except (Unavailable, DeadlineExceeded) as error:
+        raise _DiscoveryFailure(context.operation_id) from error
 
     async def advance(row):
         operation = OperationContext(
@@ -157,6 +163,8 @@ async def dispatch_bases_once(coordinator, *, stop, cursor=None):
                                   lane='data-process', owner='management.knowledge_base')
     except (ThreadCapacityExceeded, ThreadQueueTimedOut):
         return 0, cursor
+    except (Unavailable, DeadlineExceeded) as error:
+        raise _DiscoveryFailure(context.operation_id) from error
     selected = default_base_deletion_coordinator(coordinator) if page.items else None
 
     async def advance(row):
@@ -196,10 +204,22 @@ async def serve(coordinator, *, stop, poll_seconds=1):
         raise InvalidInput()
     async def poll(dispatch):
         cursor = None
+        delay = poll_seconds
         while not stop.is_set():
-            _, cursor = await dispatch(coordinator, stop=stop, cursor=cursor)
-            if not stop.is_set():
-                await asyncio.sleep(poll_seconds)
+            try:
+                _, cursor = await dispatch(coordinator, stop=stop, cursor=cursor)
+            except _DiscoveryFailure as error:
+                logger.warning(
+                    "knowledge_discovery_retry operation_id=%s exception_type=%s delay_seconds=%s",
+                    error, type(error.__cause__).__name__, delay,
+                )
+                if not stop.is_set():
+                    await asyncio.sleep(delay)
+                delay = min(30, delay * 2)
+            else:
+                delay = poll_seconds
+                if not stop.is_set():
+                    await asyncio.sleep(delay)
 
     tasks = [asyncio.create_task(poll(dispatch)) for dispatch in (dispatch_once, dispatch_bases_once)]
     try:

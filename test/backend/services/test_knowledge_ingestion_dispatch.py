@@ -126,6 +126,16 @@ async def test_serve_preserves_cursor_then_wraps_without_replaying_submit(cycle)
     ]
 
 
+@pytest.mark.parametrize("error", [Unavailable(), DeadlineExceeded()])
+async def test_file_discovery_resumes_after_transient_failure(cycle, error):
+    stop = Event()
+    cycle.records.query.side_effect = [error, Page(tuple(cycle.rows[:1]), None)]
+    cycle.coordinator.advance.side_effect = lambda *args, **kwargs: stop.set()
+    await asyncio.wait_for(dispatch.serve(cycle.coordinator, stop=stop, poll_seconds=0.01), timeout=1)
+    assert cycle.records.query.call_count == 2
+    cycle.coordinator.advance.assert_awaited_once()
+
+
 async def test_base_deletion_runs_while_another_base_is_ingesting(cycle, monkeypatch):
     stop = Event()
     ingesting = asyncio.Event()

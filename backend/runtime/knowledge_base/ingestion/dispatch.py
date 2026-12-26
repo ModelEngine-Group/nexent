@@ -12,7 +12,7 @@ from uuid import uuid4
 from agentos.knowledge.protocol import KnowledgeJobLookup
 from agentos.errors import RuntimeUpstreamError
 from nexent.core.concurrency import ThreadCapacityExceeded, ThreadQueueTimedOut, run_blocking
-from nexent.storage.errors import InvalidInput, OperationCancelled, ScopeDenied
+from nexent.storage.errors import DeadlineExceeded, InvalidInput, OperationCancelled, ScopeDenied, Unavailable
 from nexent.storage.models import OperationContext, PageRequest, RecordQuery, Sort
 
 from agentos.identity import ServicePrincipal
@@ -22,6 +22,10 @@ from runtime.knowledge_base.ports.resources import knowledge_dispatch_ports
 from infrastructure.rdb.knowledge_dispatch import DATASET
 
 logger = logging.getLogger(__name__)
+
+
+class _DiscoveryFailure(Exception):
+    """Only a read-only scan may be retried. Never replay worker actions."""
 
 
 def _owner(owner_id):
@@ -54,6 +58,8 @@ async def _dispatch_page(workers, *, owner_id, stop, cursor):
         )
     except (ThreadCapacityExceeded, ThreadQueueTimedOut):
         return 0, cursor
+    except (Unavailable, DeadlineExceeded) as error:
+        raise _DiscoveryFailure(context.operation_id) from error
 
     async def process(row):
         actor = ServicePrincipal(row["user_id"], row["tenant_id"])
@@ -94,10 +100,22 @@ async def serve(workers, *, owner_id, stop, poll_seconds=1):
             or not 0.01 <= poll_seconds <= 30):
         raise InvalidInput()
     cursor = None
+    delay = poll_seconds
     while not stop.is_set():
-        _, cursor = await _dispatch_page(workers, owner_id=owner_id, stop=stop, cursor=cursor)
-        if not stop.is_set():
-            await asyncio.sleep(poll_seconds)
+        try:
+            _, cursor = await _dispatch_page(workers, owner_id=owner_id, stop=stop, cursor=cursor)
+        except _DiscoveryFailure as error:
+            logger.warning(
+                "knowledge_discovery_retry operation_id=%s exception_type=%s delay_seconds=%s",
+                error, type(error.__cause__).__name__, delay,
+            )
+            if not stop.is_set():
+                await asyncio.sleep(delay)
+            delay = min(30, delay * 2)
+        else:
+            delay = poll_seconds
+            if not stop.is_set():
+                await asyncio.sleep(delay)
 
 
 def default_workers():

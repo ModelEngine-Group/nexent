@@ -68,9 +68,30 @@ async def test_stop_between_jobs_does_not_start_next_upload(cycle):
     cycle.worker.process.assert_awaited_once()
 
 
-async def test_scan_error_exits_without_execution_or_retry(cycle):
-    cycle.records.query.side_effect = Unavailable()
-    with pytest.raises(Unavailable):
+async def test_transient_scan_error_keeps_cursor_and_recovers(cycle, monkeypatch):
+    stop = Event()
+    delays = []
+    async def sleep(seconds):
+        delays.append(seconds)
+        if len(delays) == 4:
+            stop.set()
+
+    cycle.records.query.side_effect = [
+        SimpleNamespace(items=(), next_cursor="second"), Unavailable(), Unavailable(),
+        SimpleNamespace(items=(), next_cursor=None),
+    ]
+    monkeypatch.setattr(dispatch.asyncio, "sleep", sleep)
+    await dispatch.serve(cycle.workers, owner_id="owner", stop=stop)
+    assert [call.args[2].cursor for call in cycle.records.query.call_args_list] == [
+        None, "second", "second", "second",
+    ]
+    assert delays == [1, 1, 2, 1]
+    cycle.worker.process.assert_not_awaited()
+
+
+async def test_unexpected_scan_error_still_fails(cycle):
+    cycle.records.query.side_effect = InvalidInput()
+    with pytest.raises(InvalidInput):
         await dispatch.serve(cycle.workers, owner_id="owner", stop=Event())
     cycle.records.query.assert_called_once()
     cycle.worker.process.assert_not_awaited()
