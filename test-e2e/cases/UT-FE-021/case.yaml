@@ -6,12 +6,12 @@ case:
   feature_id: V5-UT-FE-021
   business_rule_ids:
   - V5-UT-FE-021-RULE-01
-  title: 版本列表、compare diff、rollback/status/delete 确认
+  title: 智能体版本状态、差异对比、回滚及删除确认
   type: FE-COMP
   priority: P1
   status: active
   automation: automated
-  objective: 版本列表、compare diff、rollback/status/delete 确认
+  objective: 智能体版本状态、差异对比、回滚及删除确认
   preconditions:
   - 本地依赖/组件测试环境可运行；不要求外部模型服务在线。
   - 设置 NEXENT_TEST_HOME，目录不位于 Nexent Git 仓库内。
@@ -21,44 +21,69 @@ case:
     legacy_asset_declaration: '- ${NEXENT_TEST_HOME}/assets/agents/'
   steps:
   - order: 1
-    action: 在组件测试环境加载“版本列表、compare diff、rollback/status/delete 确认”对应页面/组件，注入最小 props、store 和本地固定测试数据。
-    expected: 功能结果与代码契约一致，测试过程无未处理异常。
+    action: 打开当前版本的操作菜单，检查回滚和删除入口。
+    expected: 当前版本禁止回滚和删除。
   - order: 2
-    action: 首次渲染后检查默认值、按钮启停状态、字段显隐、loading/empty/error 状态是否符合设计。
-    expected: 关键状态在 API 返回、数据库/存储和后续读取中保持一致。
+    action: 对历史版本发起回滚，在差异表核对当前版与目标版后取消。另打开删除确认框并取消。
+    expected: 对比请求携带正确版本号，差异表展示两个版本的不同名称，取消关闭弹窗且不写入。
   - order: 3
-    action: 使用真实用户事件模拟 click / fill / select / checkbox / keyboard，而不是直接修改组件内部状态。
-    expected: 失败路径返回明确错误，不出现半写入、重复副作用或跨租户泄露。
+    action: 分别确认回滚和删除历史版本，模拟成功响应。
+    expected: 操作只提交一次且目标正确，成功后关闭弹窗并刷新版本和智能体列表，回滚还刷新详情。
   - order: 4
-    action: 对每个关键表单字段分别输入有效值与非法值，检查前端校验文案、按钮 disabled 状态和请求参数。
-    expected: 日志、Trace、报告中不出现明文 API Key/Token/Password/模型密钥。
+    action: 分别拒绝回滚和删除请求。
+    expected: 展示错误并保留可重试的确认框，不显示成功提示或触发成功刷新。
   - order: 5
-    action: 触发保存/删除/切换/刷新等动作，断言 service 调用次数、参数和组件状态迁移。
-    expected: 日志、Trace、报告中不出现明文 API Key/Token/Password/模型密钥。
-  - order: 6
-    action: 模拟接口 4xx/5xx/timeout，验证错误提示、重试入口和页面状态不会被错误提交。
-    expected: 日志、Trace、报告中不出现明文 API Key/Token/Password/模型密钥。
-  - order: 7
-    action: 对防抖/取消/卸载场景使用 fake timer 或 AbortSignal 检查旧请求不会覆盖新状态。
-    expected: 日志、Trace、报告中不出现明文 API Key/Token/Password/模型密钥。
-  - order: 8
-    action: 重新渲染或模拟刷新后的初始数据加载，确认回显与服务端数据映射一致。
-    expected: 日志、Trace、报告中不出现明文 API Key/Token/Password/模型密钥。
+    action: 检查开发者下架权限和申请预填版本的选择。
+    expected: 仅允许下架本租户本人已共享的版本，预填优先匹配当前版本，否则仅回退到已共享版本。
   expected_results:
-  - 功能结果与代码契约一致，测试过程无未处理异常。
-  - 关键状态在 API 返回、数据库/存储和后续读取中保持一致。
-  - 失败路径返回明确错误，不出现半写入、重复副作用或跨租户泄露。
-  - 日志、Trace、报告中不出现明文 API Key/Token/Password/模型密钥。
+  - 当前版本禁止回滚和删除。
+  - 对比请求携带正确版本号，差异表展示两个版本的不同名称，取消关闭弹窗且不写入。
+  - 操作只提交一次且目标正确，成功后关闭弹窗并刷新版本和智能体列表，回滚还刷新详情。
+  - 展示错误并保留可重试的确认框，不显示成功提示或触发成功刷新。
+  - 仅允许下架本租户本人已共享的版本，预填优先匹配当前版本，否则仅回退到已共享版本。
   forbidden_side_effects: []
   source:
     legacy_workbook_sha256: aa4b32414d30f12b3b64e14236268145e556bd7cfc5d3eb8df80731608ebc022
     legacy_sheet: 02_测试用例基线
     legacy_row: 334
-  unit_boundary: 版本UI
+    notes: 挂载真实版本卡片和弹窗，替换版本服务与缓存回调，校验组件边界的操作和刷新。
+  unit_boundary: 版本卡片、对比弹窗和删除确认框
   inputs:
   - '- ${NEXENT_TEST_HOME}/assets/agents/'
   assertions:
-  - 功能结果与代码契约一致，测试过程无未处理异常。
-  - 关键状态在 API 返回、数据库/存储和后续读取中保持一致。
-  - 失败路径返回明确错误，不出现半写入、重复副作用或跨租户泄露。
-  - 日志、Trace、报告中不出现明文 API Key/Token/Password/模型密钥。
+  - 当前版本禁止回滚和删除。
+  - 对比请求携带正确版本号，差异表展示两个版本的不同名称，取消关闭弹窗且不写入。
+  - 操作只提交一次且目标正确，成功后关闭弹窗并刷新版本和智能体列表，回滚还刷新详情。
+  - 展示错误并保留可重试的确认框，不显示成功提示或触发成功刷新。
+  - 仅允许下架本租户本人已共享的版本，预填优先匹配当前版本，否则仅回退到已共享版本。
+  acceptance:
+  - id: AC-01
+    description: 当前版本禁止回滚和删除。
+    steps:
+    - 1
+    expected_results:
+    - 1
+  - id: AC-02
+    description: 对比请求携带正确版本号，差异表展示两个版本的不同名称，取消关闭弹窗且不写入。
+    steps:
+    - 2
+    expected_results:
+    - 2
+  - id: AC-03
+    description: 操作只提交一次且目标正确，成功后关闭弹窗并刷新版本和智能体列表，回滚还刷新详情。
+    steps:
+    - 3
+    expected_results:
+    - 3
+  - id: AC-04
+    description: 展示错误并保留可重试的确认框，不显示成功提示或触发成功刷新。
+    steps:
+    - 4
+    expected_results:
+    - 4
+  - id: AC-05
+    description: 仅允许下架本租户本人已共享的版本，预填优先匹配当前版本，否则仅回退到已共享版本。
+    steps:
+    - 5
+    expected_results:
+    - 5

@@ -2,6 +2,7 @@
 """Delete one fenced source once, then commit its charge, file and KB metadata together."""
 
 import hashlib
+import logging
 from datetime import UTC, datetime
 
 from contracts.knowledge.scope import STORAGE_LEDGER_DATASET as LEDGER
@@ -30,6 +31,9 @@ from nexent.storage.models import (
     WriteOutcome,
 )
 from pydantic import ValidationError
+
+
+logger = logging.getLogger(__name__)
 
 
 class SourceDeletion:
@@ -168,5 +172,9 @@ class SourceDeletion:
             if receipt.outcome is not WriteOutcome.CONFIRMED or not receipt.deleted:
                 raise OutcomeUnknown(operation_id=context.operation_id)
             if self._stat(row, context) is not None:
+                logger.warning(
+                    "knowledge_source_still_visible knowledge_id=%s file_id=%s operation_id=%s",
+                    row['knowledge_id'], row['file_id'], context.operation_id,
+                )
                 return row
         return self._finish(row, context)

@@ -3,7 +3,7 @@ schema_version: 1
 profiles:
   a2a-retry-timeout:
     environment:
-      A2A_AGENT_INVOCATION_TIMEOUT_SECONDS: '3'
+      A2A_AGENT_INVOCATION_TIMEOUT_SECONDS: '10'
   modelengine:
     environment:
       MODEL_ENGINE_ENABLED: 'true'

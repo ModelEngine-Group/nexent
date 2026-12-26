@@ -61,7 +61,7 @@ journey("AGENT-PUBLICATION-D4-001", async (context) => {
         await expect(page.getByTestId("agent-publication-empty")).toBeVisible();
         await expect(publication.content).toHaveCount(0);
         await expect(
-          page.getByRole("link", { name: "体验", exact: true }),
+          page.getByRole("button", { name: "体验", exact: true }),
         ).toHaveCount(0);
         return "draft exposes only the empty publication state";
       },
@@ -117,7 +117,7 @@ journey("AGENT-PUBLICATION-D4-001", async (context) => {
         for (const [title, child] of [
           [
             "体验与分享",
-            publication.content.getByRole("link", {
+            publication.content.getByRole("button", {
               name: "体验",
               exact: true,
             }),

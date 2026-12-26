@@ -1,0 +1,38 @@
+schema_version: '1.0'
+change:
+  change_id: KB-DISPATCH-RECOVERY-20261226
+  change_type: bugfix
+  bug_id: KB-DISPATCH-RECOVERY-20261226
+  title: Recover knowledge discovery and report unconfirmed source removal
+  description: Preserve the read cursor after transient discovery failures and project outstanding source deletion as blocked for reconciliation.
+  observed_behavior: A failed scan stopped background work. A source that remained visible after DELETE left the parent receipt pending indefinitely.
+  expected_behavior: Retry only transient discovery reads with capped backoff. Preserve deletion ownership and resume after confirmed absence without replaying a write.
+  escaped_stage: D4
+  coverage_gap:
+    type: missing_boundary
+    description: The normal journey covers cleanup but cannot induce a timed database outage or simulate a successful DELETE followed by a visible source.
+  feature_contract_changed: false
+  affected_features:
+    existing: [DPR-KNOWLEDGE, V5-PW-AGENT-02]
+    modified: []
+    added: []
+    retired: []
+  affected_cases:
+    existing: [PW-AGENT-02]
+    modified: []
+    added: []
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    behaviors:
+    - Preserve independent cursors and resume after transient failures in all three discovery scans.
+    - Keep worker failures and non-transient scan errors observable.
+    - Keep charges and deletion intent until the source is absent and report outstanding reconciliation.
+    reason: Controlled failures require unit fixtures. The existing D4 journey exercises live cleanup through the shared worker.
+    test_selectors:
+    - test/backend/services/test_knowledge_dispatch.py
+    - test/backend/services/test_knowledge_ingestion_dispatch.py
+    - test/backend/services/test_knowledge_base_dispatch.py
+    - test/backend/services/test_knowledge_base_deletion_parent.py
+    - test/backend/services/test_knowledge_source_deletion.py
+  notes: DPR-003. No new HTTP surface or storage schema. A source in DELETE_SOURCE_DELETING is never deleted a second time by the dispatcher.

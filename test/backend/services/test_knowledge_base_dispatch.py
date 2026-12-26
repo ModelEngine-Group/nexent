@@ -70,6 +70,21 @@ async def test_parent_cleanup_error_is_logged_and_does_not_block_next_base(disco
     assert "knowledge_base_cleanup_dispatch_item_failed knowledge_id=2" in caplog.text
 
 
+async def test_base_scan_recovers_without_stopping_file_dispatch(discovery, monkeypatch):
+    import asyncio
+    from nexent.storage.errors import Unavailable
+
+    stop = Event()
+    files = AsyncMock(return_value=(0, None))
+    monkeypatch.setattr(dispatch, "dispatch_once", files)
+    discovery.records.query.side_effect = [Unavailable(), discovery.records.query.return_value]
+    discovery.selected.request_owner_cleanup.side_effect = lambda *a, **kw: stop.set()
+    await asyncio.wait_for(dispatch.serve(object(), stop=stop, poll_seconds=0.01), 1)
+    assert discovery.records.query.call_count == 2
+    assert files.await_count >= 1
+    discovery.selected.request_owner_cleanup.assert_awaited_once()
+
+
 async def test_single_lifespan_loop_keeps_both_cursors_without_starvation(monkeypatch):
     stop, files, bases = Event(), [], []
 

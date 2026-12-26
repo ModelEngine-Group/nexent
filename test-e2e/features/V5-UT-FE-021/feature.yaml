@@ -4,12 +4,12 @@ module:
   name: Migrated V5 baseline
 feature:
   feature_id: V5-UT-FE-021
-  name: 版本列表、compare diff、rollback/status/delete 确认
+  name: 智能体版本状态、差异对比、回滚及删除确认
   status: active
-  description: 版本列表、compare diff、rollback/status/delete 确认
+  description: 智能体版本状态、差异对比、回滚及删除确认
   business_rules:
   - rule_id: V5-UT-FE-021-RULE-01
-    description: 版本列表、compare diff、rollback/status/delete 确认
+    description: 智能体版本状态、差异对比、回滚及删除确认
   required_test_stages:
   - D1
   source:

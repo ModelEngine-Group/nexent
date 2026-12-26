@@ -108,23 +108,75 @@ journey(
         expect((await deployment.json()).agent_core).toBe("jiuwen");
       },
     );
-    const pending = () =>
-      page.waitForResponse(
-        (r) =>
-          r.request().method() === "POST" && r.url().includes("/nl2agent/run"),
+    // Read a copy as chunks arrive. Chromium may evict a long SSE body
+    // before Playwright can fetch it with Network.getResponseBody.
+    type Capture = { events: any[]; done: boolean; failure?: string };
+    let active: Capture | undefined;
+    await page.exposeFunction("__creatorStream", (kind: string, data: string) => {
+      if (!active || active.done) return;
+      if (kind === "data") {
+        try {
+          active.events.push(JSON.parse(data));
+        } catch {
+          active.failure = "Invalid JSON in creator SSE event";
+        }
+      } else if (kind === "error") {
+        active.failure = "Creator SSE reader failed";
+      } else {
+        active.done = true;
+      }
+    });
+    await page.addInitScript(() => {
+      const original = window.fetch.bind(window);
+      window.fetch = async (input, init) => {
+        const response = await original(input, init);
+        const method = init?.method ?? (input instanceof Request ? input.method : "GET");
+        if (method.toUpperCase() === "POST" && response.url.includes("/nl2agent/run") && response.ok) {
+          const emit = (window as any).__creatorStream;
+          const reader = response.clone().body?.pipeThrough(new TextDecoderStream()).getReader();
+          void (async () => {
+            if (!reader) throw new Error("Missing SSE body");
+            let buffer = "";
+            for (;;) {
+              const { done, value } = await reader.read();
+              const lines = (buffer + (value ?? "")).split(/\r?\n/);
+              buffer = done ? "" : lines.pop()!;
+              for (const line of lines) {
+                if (!line.startsWith("data:")) continue;
+                const data = line.slice(5).trim();
+                if (data === "[DONE]") {
+                  void reader.cancel();
+                  return emit("done", "");
+                }
+                if (data) await emit("data", data);
+              }
+              if (done) return emit("done", "");
+            }
+          })().catch(() => emit("error", ""));
+        }
+        return response;
+      };
+    });
+    const pending = () => {
+      active = { events: [], done: false };
+      return page.waitForResponse(
+        (r) => r.request().method() === "POST" && r.url().includes("/nl2agent/run"),
         { timeout: 30000 },
       );
+    };
     const receive = async (promise: ReturnType<typeof pending>) => {
       const response = await promise;
       expect(response.ok()).toBe(true);
-      cid ||=
-        response.request().postDataJSON().conversation_id ||
+      cid ||= response.request().postDataJSON().conversation_id ||
         Number(response.headers()["conversation_id"]);
-      const events = (await response.text())
-        .split(/\r?\n/)
-        .filter((l) => l.startsWith("data:") && l.slice(5).trim() !== "[DONE]")
-        .map((l) => JSON.parse(l.slice(5)));
-      expect(events.filter((e) => e.type === "error")).toEqual([]);
+      const capture = active!;
+      await expect.poll(() => capture.done || !!capture.failure, {
+        timeout: 480000, message: "Waiting for creator SSE completion",
+      }).toBe(true);
+      if (capture.failure) throw new Error(capture.failure);
+      const { events } = capture;
+      expect(events.length, "Empty creator SSE response").toBeGreaterThan(0);
+      expect(events.filter((e) => e.type === "error"), "Creator returned an SSE error").toEqual([]);
       streams.push(...events);
       return events;
     };

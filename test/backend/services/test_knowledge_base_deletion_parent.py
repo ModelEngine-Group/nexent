@@ -353,6 +353,22 @@ def test_file_cleanup_failure_leaves_base_pending_and_advances_next_file(parent,
     p.client.delete_knowledge_base.assert_not_awaited()
 
 
+def test_source_still_present_blocks_base_for_reconciliation(parent, monkeypatch):
+    p = parent
+    file = {
+        "file_id": "a" * 32, "status": "DELETE_REQUESTED", "stage": "DELETE_SOURCE_DELETING",
+        "deletion_request": {"scope": "full"},
+    }
+    monkeypatch.setattr(p.coordinator, "_page", lambda *args: Page((file,)))
+    p.files.request.return_value = file
+    asyncio.run(p.coordinator.request("kb-one", p.s.actor))
+    saved = p.s.records.get(KB, 1, context=context())["deletion_request"]
+    assert saved["phase"] == "files"
+    assert saved["block_reason"] == "reconciliation"
+    assert saved["next_attempt_at"] > 0
+    p.client.delete_knowledge_base.assert_not_awaited()
+
+
 def test_inflight_source_only_delete_keeps_its_owner_while_other_files_advance(parent, monkeypatch):
     p = parent
     other_file = 'b' * 32

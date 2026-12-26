@@ -307,7 +307,7 @@ async def test_worker_retry_requires_actual_deletion_success(monkeypatch, recove
     monkeypatch.setattr(asset_cleanup.asyncio, "sleep", AsyncMock())
     original = httpx.Response(202, json={"status": "pending", "knowledge_id": 123})
     blocked = httpx.Response(200, json={"status": "blocked", "phase": "files", "reason": "authorization"})
-    sequence = [blocked] * 9 + [httpx.Response(200, json={"status": "success"})] if recovers else [blocked] * 31
+    sequence = [blocked] * 35 + [httpx.Response(200, json={"status": "success"})] if recovers else [blocked] * 91
     api = SimpleNamespace(get=AsyncMock(side_effect=sequence))
     record = {}
     if recovers:
@@ -428,3 +428,23 @@ async def test_unpublish_owned_skill_before_deleting_source(monkeypatch):
         ("reviewer", "PATCH", "/repository/skill/7/status", {"status": "not_shared"}),
         ("author", "DELETE", "/skills/one", None),
     ]
+
+
+@pytest.mark.asyncio
+async def test_deletion_retries_only_transient_receipt_errors(monkeypatch):
+    monkeypatch.setattr(asset_cleanup.asyncio, "sleep", AsyncMock())
+    original = httpx.Response(202, json={"status": "pending", "knowledge_id": 123})
+    api = SimpleNamespace(get=AsyncMock(side_effect=[
+        httpx.ReadTimeout("read"), httpx.Response(503),
+        httpx.Response(200, json={"status": "pending", "phase": "files"}),
+        httpx.Response(200, json={"status": "success"}),
+    ]))
+    record = {}
+    await asset_cleanup.confirm_index_deletion(api, "/indices/owned", original, record)
+    assert record["deletion_phase"] == "files"
+    assert record["deletion_polls"] == 4
+    assert record["deletion_status"] == "success"
+    api.get = AsyncMock(return_value=httpx.Response(403))
+    with pytest.raises(RuntimeError, match="lookup failed"):
+        await asset_cleanup.confirm_index_deletion(api, "/indices/owned", original)
+    api.get.assert_awaited_once()
