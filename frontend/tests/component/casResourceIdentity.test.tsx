@@ -10,6 +10,7 @@ import type { ReactElement } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "@/services/api";
+import { roleLabelKey } from "@/lib/roles";
 import { ASSET_OWNER_TENANT_ID, DEFAULT_TENANT_ID } from "@/const/auth";
 import UserList from "../../app/[locale]/resource-manage/components/resources/UserList";
 import UserImportDrawer from "../../app/[locale]/resource-manage/components/resources/UserImportDrawer";
@@ -38,6 +39,7 @@ const fixtures = vi.hoisted(() => ({
   previewDeletion: vi.fn(),
   deleteUsers: vi.fn(),
   previewImport: vi.fn(),
+  getRoleOptions: vi.fn().mockResolvedValue([]),
   executeImport: vi.fn(),
   downloadImport: vi.fn(),
   verifyReset: vi.fn(),
@@ -198,7 +200,7 @@ vi.mock("@/hooks/useConfirmModal", () => ({
   useConfirmModal: () => ({ confirm: fixtures.confirm }),
 }));
 vi.mock("@/services/roleService", () => ({
-  getRoleOptions: async () => [],
+  getRoleOptions: fixtures.getRoleOptions,
 }));
 vi.mock("@/services/userService", () => ({
   updateUser: fixtures.updateUser,
@@ -274,6 +276,45 @@ function groupView() {
   );
 }
 describe("resource identity operations", () => {
+  it("shows tenant role names in the import preview and completed rows", async () => {
+    fixtures.getRoleOptions.mockResolvedValueOnce([
+      { role_id: "R1", role_name: "测试", is_builtin: false },
+    ]);
+    const row = {
+      line: 2,
+      email: "custom-role@example.test",
+      name: "Role tester",
+      action: "create",
+      groups: "",
+    };
+    fixtures.previewImport.mockResolvedValueOnce({
+      batch_id: "tenant-roles",
+      summary: { problem: 0 },
+      rows: [{ ...row, roles: "R1" }],
+    });
+    fixtures.executeImport.mockResolvedValueOnce({
+      summary: { create: 1 },
+      rows: [{ ...row, roles: "USER, R1, R999" }],
+      result_available: true,
+    });
+
+    renderInClient(<UserList tenantId="tenant" />);
+    fireEvent.click(
+      screen.getByRole("button", { name: "tenantResources.userImport.title" })
+    );
+    const dialog = within(await screen.findByRole("dialog"));
+    fireEvent.change(document.querySelector('input[type="file"]')!, {
+      target: { files: [new File(["fixture"], "users.xlsx")] },
+    });
+    expect(await dialog.findByText("测试")).toBeVisible();
+    fireEvent.click(
+      dialog.getByRole("button", { name: "tenantResources.userImport.confirm" })
+    );
+    const result = await dialog.findByText(/user\.role\.user.*测试.*R999/);
+    expect(result).toBeVisible();
+    expect(result).not.toHaveTextContent("R1");
+  });
+
   it.each([ASSET_OWNER_TENANT_ID, DEFAULT_TENANT_ID])(
     "hides import from the virtual tenant %s even for platform administrators",
     (tenantId) => {
@@ -315,6 +356,7 @@ describe("resource identity operations", () => {
     render(
       <UserImportDrawer
         tenantId="tenant"
+        roleLabel={(role) => role}
         onClose={vi.fn()}
         onImported={onImported}
       />
@@ -380,6 +422,7 @@ describe("resource identity operations", () => {
     render(
       <UserImportDrawer
         tenantId="tenant"
+        roleLabel={(role) => roleLabelKey(role) ?? role}
         onClose={vi.fn()}
         onImported={vi.fn()}
       />

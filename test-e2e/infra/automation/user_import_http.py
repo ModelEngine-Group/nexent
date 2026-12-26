@@ -17,11 +17,13 @@ PATH = "/api/users/import"
 @pytest.fixture
 def import_client(user_admin, monkeypatch):
     from contracts.constants.constants import TENANT_ID
-    from infrastructure.rdb.client import get_db_session
+    from infrastructure.rdb.client import db_client, get_db_session
     from infrastructure.rdb.tenant_config_record import TenantConfig
     from infrastructure.rdb.account_record import TenantGroupInfo, TenantGroupUser
+    from management.db.identity.models import Role
     from management.services.identity import user_import
 
+    Role.__table__.create(db_client.engine, checkfirst=True)
     cache = user_import.ImportCache()
     monkeypatch.setattr(user_import, "_CACHE", cache)
     with get_db_session() as session:

@@ -180,6 +180,17 @@ def test_import_applies_roles_and_group_changes_without_resetting_existing_passw
         importing.export_result(OWNER, batch)
 
 
+def test_renamed_role_invalidates_preview_before_account_creation(store, cache, mocker):
+    lookup = mocker.patch.object(importing, "live_custom_roles", return_value={"R10001": "测试"})
+    batch = preview(row(2, "Reviewer", "reviewer@example.com", roles="测试"))
+    assert batch["rows"][0]["issues"] == []
+    lookup.return_value = {"R10001": "已改名"}
+    with pytest.raises(ImportBatchError, match="preview_changed"):
+        importing.execute_import(OWNER, batch["batch_id"])
+    store.create.assert_not_called()
+    store.membership.assert_not_called()
+
+
 @pytest.mark.parametrize(("change", "code"), [
     ("account_changed", "preview_changed"),
     ("last_admin", "last_admin"),

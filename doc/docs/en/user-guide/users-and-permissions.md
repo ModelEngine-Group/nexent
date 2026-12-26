@@ -6,7 +6,9 @@ Users, user groups, custom roles, and resource grants are managed from the **Res
 
 Entry: **Resource Management → Users**. Administrators and the Super Administrator manage tenant members; read-only identities can only view. The list supports search by email/username and filters by role and group; row actions are edit, reset password, and delete, plus Excel bulk import and bulk deletion.
 
-![User list](./assets/users-and-permissions/users-list.png)
+You can select multiple roles and user groups. Each filter shows as many names as fit. In the example below, `+3` means three more groups are selected. Open the dropdown to review all selections.
+
+![Three role names are visible and +3 represents the three remaining selected groups](./assets/users-and-permissions/users-list.png)
 
 ### Edit User
 
@@ -42,11 +44,17 @@ Template fields:
 | --- | --- |
 | Username | Required for new users, up to 100 characters, no `@` or special whitespace; kept unchanged on update |
 | Email | Required; the system decides create vs. update by email; no duplicates within the file |
-| Roles | Built-in role names/codes or custom role IDs (R-prefixed), comma-separated; empty defaults to Regular User on create, keeps roles on update |
+| Roles | Enter a built-in role name or code, or a custom role name or ID from the selected tenant. Separate roles with commas. A blank cell assigns the Regular User role to a new account and keeps existing roles on update. |
 | Groups | Existing groups with unique names in the tenant, comma-separated; wrap names containing commas or quotes in double quotes and double the inner quotes |
 | Password | Optional on create (randomly generated when empty); manual passwords need at least 8 characters with uppercase, lowercase, and digits; ignored on update |
 
+For example, if your tenant has a custom role named `Test`, enter `Test` in the **Roles** column or `DEV,Test` to assign both Developer and Test. Use the role ID if the name contains a comma or matches another role.
+
 The result shows created and updated counts; initial passwords appear only in this result and can be downloaded once within **10 minutes**, expiring when the dialog closes.
+
+Check the role names in **Import results**. The first row shows Test, and the second shows both Developer and Test.
+
+![The Roles column in Import results shows the custom role name Test](./assets/users-and-permissions/user-import-result.png)
 
 ### Login and Registration Fields
 

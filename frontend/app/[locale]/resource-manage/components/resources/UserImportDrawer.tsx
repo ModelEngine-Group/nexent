@@ -21,7 +21,6 @@ import { Trans, useTranslation } from "react-i18next";
 
 import { USER_ROLES } from "@/const/auth";
 import { getTenantResourceLimitMessage } from "@/const/errorMessageI18n";
-import { roleLabelKey } from "@/lib/roles";
 import { ApiError } from "@/services/api";
 import {
   closeUserImport,
@@ -38,6 +37,7 @@ import PasswordVisibilityButton from "./PasswordVisibilityButton";
 
 interface Props {
   tenantId: string;
+  roleLabel: (role: string) => string;
   onClose: () => void;
   onImported: () => void;
 }
@@ -77,6 +77,7 @@ function ImportResultPassword({ password }: { password: string }) {
 
 export default function UserImportDrawer({
   tenantId,
+  roleLabel,
   onClose,
   onImported,
 }: Props) {
@@ -165,10 +166,7 @@ export default function UserImportDrawer({
       .split(/[,，]/)
       .map((value) => value.trim())
       .filter(Boolean)
-      .map((role) => {
-        const key = roleLabelKey(role);
-        return key ? t(key) : role;
-      })
+      .map(roleLabel)
       .join(t(prefix + "valueSeparator"));
   const roleColumn = {
     title: t(prefix + "roles"),

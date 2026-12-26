@@ -1,0 +1,39 @@
+schema_version: '1.0'
+change:
+  change_id: USER-IMPORT-CUSTOM-ROLE-NAMES
+  change_type: bugfix
+  bug_id: USER-IMPORT-CUSTOM-ROLE-NAMES
+  title: Resolve tenant role names in Excel user imports
+  description: Use the selected tenant's active role names and IDs during preview and execution.
+  observed_behavior: A valid custom role name such as 测试 produces role_unknown.
+  expected_behavior: The selected tenant's role name resolves to its active ID and stale mappings block execution.
+  escaped_stage: unknown
+  coverage_gap:
+    type: missing_assertion
+    description: Existing tests exercise custom IDs and built-in labels but never submit a tenant role by name.
+  feature_contract_changed: true
+  affected_features:
+    existing: []
+    added: []
+    modified: [USER-IMPORT]
+    retired: []
+  affected_cases:
+    existing: [USER-IMPORT-D2-010, USER-IMPORT-D3-004]
+    added: []
+    modified: [USER-IMPORT-D2-002]
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    test_selectors:
+    - test/backend/services/test_user_import.py
+    - test/backend/database/test_custom_role_db.py
+    - test/backend/services/test_user_import_transaction.py
+    behaviors:
+    - Resolve names, codes and IDs in a mixed list and reject unavailable roles.
+    - Exclude deleted and foreign roles and recheck the plan before writing.
+    reason: The prior ID-only assertion cannot detect rejection of a custom display name.
+  notes: >-
+    See docs/Developing/auth-user-import-roles/design.md and USER-IMPORT-RULE-006.
+    The username SPEC covers a separate field. D2-002 owns workbook preview and stale data.
+    D2-010 covers assignment and transaction behavior. D3-004 shares the import fixture and checks credentials.
+    The fixtures create and release their own disposable databases.

@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 
 from contracts.constants.constants import ASSET_OWNER_TENANT_ID, DEFAULT_TENANT_ID, TENANT_ADMIN_ROLES
 from contracts.errors.exceptions import InvalidUsernameError, NotFoundException
-from contracts.access.roles import ORDINARY_ROLES, SPECIAL_ROLES, has_any_role, normalize_roles
+from contracts.access.roles import CUSTOM_ROLE_PATTERN, ORDINARY_ROLES, SPECIAL_ROLES, has_any_role, normalize_roles
 from infrastructure.rdb.client import get_db_session
 from infrastructure.system_configuration.runtime import get_config_snapshot
 from management.db.configuration.tenant import tenant_exists
@@ -22,7 +22,7 @@ from management.db.identity.group import add_user_to_group, lock_tenant_groups
 from infrastructure.rdb.membership import active_admin_count, lock_tenants, locked_members
 from infrastructure.rdb.account_record import TenantGroupInfo, TenantGroupUser, UserAccount, UserTenant
 from management.db.identity.roles import write_roles
-from management.db.identity.custom_role import live_custom_role_ids
+from management.db.identity.custom_role import live_custom_roles
 from management.db.identity.user_tenant import get_user_tenant_by_user_id, insert_user_tenant
 from management.services.identity.managed_deletion import bulk_user_operation, check_managed_user_scope
 from management.services.identity.user_import_cache import ImportBatchError, ImportCache
@@ -94,13 +94,29 @@ def _group_display(name):
     return name
 
 
-def _choices(row, groups, issues, *, compound_names, custom_roles=frozenset()):
+def _role_options(custom_roles):
+    """Index exact tenant names once per batch and keep role codes unambiguous."""
+    options = {code: code for code in ORDINARY_ROLES | custom_roles.keys()}
+    for role_id, name in custom_roles.items():
+        if name.upper() in SPECIAL_ROLES or CUSTOM_ROLE_PATTERN.fullmatch(name.upper()):
+            continue
+        if name.upper() in ORDINARY_ROLES or name.casefold() in _ROLE_LABELS or name in options:
+            options[name] = None
+        else:
+            options[name] = role_id
+    return options
+
+
+def _choices(row, groups, issues, *, compound_names, role_options):
     role_names = _split(row.roles)
     roles = []
     for name in role_names:
-        role = _ROLE_LABELS.get(name.casefold(), name.upper())
-        if role in ORDINARY_ROLES or role in custom_roles:
+        code = _ROLE_LABELS.get(name.casefold(), name.upper())
+        role = role_options.get(name, role_options.get(code))
+        if role:
             roles.append(role)
+        elif name in role_options:
+            issues.append({"code": "role_ambiguous", "value": name[:100]})
         else:
             issues.append({"code": "role_unknown", "value": name[:100]})
     if row.roles and not role_names:
@@ -155,7 +171,7 @@ def _plan(session, owner, rows, *, lock=False):
     ).order_by(TenantGroupInfo.group_id)
     for name, group_id in session.execute(group_query):
         groups[name].append(group_id)
-    custom_roles = live_custom_role_ids(session, tenant_id)
+    role_options = _role_options(live_custom_roles(session, tenant_id))
     compound_names = defaultdict(list)
     for name in groups:
         pieces = [(part.strip(), False) for part in _GROUP_DELIMITER.split(name)]
@@ -198,7 +214,7 @@ def _plan(session, owner, rows, *, lock=False):
                 issues.append({"code": "name_unavailable"})
         if has_any_role(old_roles, SPECIAL_ROLES):
             issues.append({"code": "account_protected"})
-        roles, group_ids = _choices(row, groups, issues, compound_names=compound_names, custom_roles=custom_roles)
+        roles, group_ids = _choices(row, groups, issues, compound_names=compound_names, role_options=role_options)
         if not target and row.password and not validate_password_strength(row.password):
             issues.append({"code": "password_weak"})
         new_roles = roles or old_roles or ("USER",)

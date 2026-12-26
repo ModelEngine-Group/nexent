@@ -6,7 +6,7 @@ from io import BytesIO
 import pytest
 from openpyxl import Workbook, load_workbook
 
-from management.services.identity.user_import import _choices
+from management.services.identity.user_import import _choices, _role_options
 from management.services.identity.user_import_cache import ImportBatchError, ImportCache
 from management.services.identity.user_import_workbook import (
     INPUT_HEADERS, ImportRow, ImportWorkbookError, read_import_workbook, write_import_template, write_workbook,
@@ -81,7 +81,9 @@ def test_template_keeps_instructions_and_sample_out_of_import_rows():
 def test_role_codes_and_literal_group_names_are_tenant_scoped_inputs():
     row = ImportRow(2, "Name", "account@example.com", "开发者,USER, R10001", "Team，Ambiguous,Missing", "", ())
     issues = []
-    roles, groups = _choices(row, {"Team": [7], "Ambiguous": [9, 10]}, issues, compound_names={})
+    roles, groups = _choices(
+        row, {"Team": [7], "Ambiguous": [9, 10]}, issues, compound_names={}, role_options=_role_options({}),
+    )
     assert roles == ("DEV", "USER") and groups == [7]
     assert [issue["code"] for issue in issues] == ["role_unknown", "group_ambiguous", "group_unknown"]
 
@@ -109,10 +111,25 @@ def test_password_result_is_consumed_only_after_successful_export_and_expires():
 
 
 def test_import_accepts_live_tenant_custom_roles():
-    """Custom role ids are validated against the tenant's live roles, not a static whitelist."""
-    row = ImportRow(2, "Name", "account@example.com", "开发者,R10001,R9999", "", "", ())
+    row = ImportRow(2, "Name", "account@example.com", "开发者,测试，r10001,R9999", "", "", ())
     issues = []
-    roles, _ = _choices(row, {}, issues, compound_names={}, custom_roles=frozenset({"R10001"}))
+    roles, _ = _choices(row, {}, issues, compound_names={}, role_options=_role_options({"R10001": "测试"}))
     assert roles == ("DEV", "R10001")
-    assert [issue["code"] for issue in issues] == ["role_unknown"]
-    assert issues[0]["value"] == "R9999"
+    assert issues == [{"code": "role_unknown", "value": "R9999"}]
+
+
+def test_custom_role_name_resolves_to_its_id():
+    row = ImportRow(2, "Name", "account@example.com", "测试", "", "", ())
+    issues = []
+    roles, _ = _choices(row, {}, issues, compound_names={}, role_options=_role_options({"R10001": "测试"}))
+    assert roles == ("R10001",)
+    assert not issues
+
+
+def test_ambiguous_custom_role_does_not_grant_admin():
+    row = ImportRow(2, "Name", "account@example.com", "管理员,SU,R10001", "", "", ())
+    issues = []
+    options = _role_options({"R10001": "管理员"})
+    roles, _ = _choices(row, {}, issues, compound_names={}, role_options=options)
+    assert roles == ("R10001",)
+    assert issues == [{"code": "role_ambiguous", "value": "管理员"}, {"code": "role_unknown", "value": "SU"}]

@@ -19,7 +19,7 @@ feature:
   - rule_id: USER-IMPORT-RULE-005
     description: "Updates preserve existing passwords."
   - rule_id: USER-IMPORT-RULE-006
-    description: "The temporary import accepts built-in role codes or labels and existing unique flat group names."
+    description: "Import accepts built-in role codes or labels, active custom role names or IDs in the selected tenant, and unique existing group names. Execution rechecks the role mapping before writing."
   - rule_id: USER-IMPORT-RULE-007
     description: "New accounts use a valid supplied password or a generated password."
   - rule_id: USER-IMPORT-RULE-008
