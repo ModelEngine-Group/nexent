@@ -4,194 +4,48 @@ title: Skill Repository
 
 # Skill Repository
 
-A Skill is a core mechanism in Nexent for extending agent capabilities. The Skill Repository lets people in the same tenant browse, copy, manage, and review Skills. Each Skill can package tools, configuration, and usage documentation into a reusable unit of capability.
+A tool performs an operation. A skill uses `SKILL.md` to explain when and how to carry out a task. It can also include scripts, reference files, and configuration parameters.
 
-## Table of Contents
+Open **Resource Space → Skills** and choose the starting point for your task.
 
-- [Skills vs. Tools](#the-relationship-between-skills-and-tools): Understanding the core concepts
-- [UI Differences Between Admins and Developers](#-ui-differences-between-admins-and-developers): Available features by role
-- [Repository](#-repository): Browse, copy, and take down listed Skills
-- [My Skills](#-my-skills): Create, edit, and apply to list Skills
-- [Review Center](#-review-center): Admin review of Skill listing requests
-- [Using Skills](#-using-skills): How to use skills in agent development
-- [Skill Upload Guide](#-skill-upload-guide): SKILL.md format, ZIP structure, special tags, and writing standards
-- [NL-to-Skill](#-nl-to-skill): Automatically generate skills from natural language descriptions
+| Task | Where to start |
+| --- | --- |
+| Reuse a shared skill | [Repository → Install](#install-skill) |
+| Import an existing `SKILL.md` or ZIP package | [Mine → Create skill → Create from import](#import-skill) |
+| Describe a skill in natural language | [Mine → Create skill → Create with chat](#nl-to-skill) |
+| Use a skill in an agent | [Agent Configuration → Skills](#use-skill) |
 
-## The Relationship Between Skills and Tools
+## Install a shared skill {#install-skill}
 
-In Nexent, **Tools** and **Skills** are two distinct layers. Understanding their differences helps you configure agent capabilities more effectively.
+1. In **Repository**, search by name, description, or tag. Select **Others** to see skills listed by other members.
+2. Open a card to inspect the instructions and files. Check the intended use, required tools, parameters, and any data the scripts read or change.
+3. Click **Install** and check the name. If it conflicts with an existing skill, rename the copy before confirming. Find the installed copy in **Mine**. If the status is **Installed**, look for the existing copy there.
 
-A **Tool** is a single atomic operation the agent can call, such as `read_file` or `tavily_search`. When a tool is enabled for an agent, the LLM searches through the tool list on every turn — meaning even if a tool is completely unnecessary for the current conversation, the LLM still consumes context tokens to "see" it.
+## Import skill files {#import-skill}
 
-A **Skill** bundles the capabilities of multiple tools into a complete workflow, complete with parameter configuration and usage documentation via `SKILL.md`. The LLM does not need to "see" all tools in advance. Based on the user's actual needs, it decides whether to activate a skill. Only when activated does the system load the corresponding toolset — effectively saving Token consumption.
+Under **Mine**, click **Create skill** and select **Create from import**. If you have no files yet, choose [Create with chat](#nl-to-skill).
 
-| Dimension | Tool | Skill |
-|-----------|------|-------|
-| Granularity | Single atomic operation | Bundle of multiple tools + configuration + documentation |
-| Token consumption | Occupies context on every turn | Loaded only when activated |
-| Parameters | Fixed parameter schema | Customizable parameter templates |
-| Distribution | Code-level | ZIP package distribution, plug-and-play |
+![Choose how to create a skill under Mine](../assets/resource-repository/skill-create.png)
 
-**Analogy**: Tools are individual items like a screwdriver, hammer, or saw. A Skill is a toolbox — with tools pre-matched for a work scenario and accompanied by usage instructions. Open the right toolbox for the task at hand.
+1. Click **Add file** and select a single `SKILL.md` or a ZIP package. Include scripts, configuration, and reference files in the ZIP, preserving their relative paths. See the [Skill Upload Guide](#skill-upload-guide).
+2. Click **Parse file**. Check the skill name, description, and file list. If the description looks wrong, check `description` at the top of `SKILL.md`.
+3. Click **Next**, select the user groups that need access, and confirm creation. Parsing happens locally. Files are uploaded only when you confirm creation. A local draft or parsed preview is still private to your device.
 
-## 👥 UI Differences Between Admins and Developers
+![Check the parsed skill and continue to group selection](../assets/resource-repository/skill-import.png)
 
-The tabs shown at the top of **Skill Repository** depend on your role:
+## Configure a skill for an agent {#use-skill}
 
-| Role | Visible tabs | Additional capabilities |
-|------|--------------|-------------------------|
-| **Developer** | Repository, My Skills | Browse shared Skills, copy a Skill, manage Skills they can edit, and apply for listing |
-| **Admin** | Repository, My Skills, Review Center | All developer capabilities, plus reviewing listing requests and taking down repository Skills |
+1. Open the target agent in [Agent Configuration](../agent-configuration#edit-agent) and add the skill under **Skills**.
+2. Fill in required parameters and save. Each agent can use different settings for the same skill. If it depends on external services, check that the tools and credentials are available.
+3. Debug the agent with a request that matches the skill description. Check the answer and tool results. If an installed skill is missing, check your account and group permissions.
 
-> The Review Center is available only to admins (including multi-role users who hold the Admin role). Developers track their own requests from **My Skills**.
+## Edit and list a skill
 
-**Developer view** (Repository / My Skills):
+In **Mine**, open a skill you can edit. Review `SKILL.md`, parameters, and supporting files, then save your changes. Remove secrets and personal data before sharing.
 
-<div style="display: flex; justify-content: left;">
-  <img src="../assets/resource-repository/skill_dev_en.png" style="width: 80%; height: auto;" alt="Developer tabs" />
-</div>
+With listing permission, open the skill's actions menu, choose **Apply for listing**, add an optional note, and confirm. Check an existing request by skill name in the [Review center](../resource-management#repository-review). Once approved, members with access can install it from **Repository**. Users with delisting permission can remove it from the repository to stop new installations.
 
-**Admin view** (Repository / My Skills / Review Center):
-
-<div style="display: flex; justify-content: left;">
-  <img src="../assets/resource-repository/skill_admin_en.png" style="width: 80%; height: auto;" alt="Admin tabs" />
-</div>
-
----
-
-## 📦 Repository
-
-The **Repository** tab lists Skills that have been listed and shared within the current tenant. Developers and admins in the current tenant can browse them, view their details, and copy them to **My Skills** before editing.
-
-> A shared Skill must be copied to **My Skills** before it can be edited.
-
-### Browse and Search
-
-- Browse listed Skills as cards
-- Search by **Skill name, description, or tag**, with structured filtering against the tag library
-- Cards show a summary such as name, description, tags, source, and download count
-
-<div style="display: flex; justify-content: left;">
-  <img src="../assets/resource-repository/skill_repo_search_en.png" style="width: 80%; height: auto;" alt="Repository list" />
-</div>
-
-### View Details
-
-Click **Details** on a Skill card to view its basic information, including its name, creator, description, tags, install count, and last updated time. Details are read-only; copy the Skill to **My Skills** to make changes.
-
-<div style="display: flex; justify-content: left;">
-  <img src="../assets/resource-repository/skill_repo_detail_en.png" style="width: 80%; height: auto;" alt="Skill details" />
-</div>
-
-### Copy a Skill
-
-1. Click **Copy** on the target Skill card.
-2. Enter a new Skill name. If the name already exists, choose another name and try again.
-3. After copying, the Skill appears in **My Skills**, where you can edit it, configure it, or apply for listing.
-
-### Admin Take-Down
-
-Admins can choose **Take Down** from the more-actions menu on a repository Skill card. The Skill is then no longer available for developers and admins in the current tenant to browse or copy. Existing personal copies are not affected.
-
----
-
-## 🧑 My Skills
-
-Use **My Skills** to manage Skills that you can edit, including Skills you created and Skills for which you have been granted edit permission.
-
-### Filter and Search
-
-- **All / Created by me / Others** filters Skills by ownership
-- Search by Skill name, description, or tag, with structured filtering against the tag library
-- Browse Skills as cards with pagination
-
-<div style="display: flex; justify-content: left;">
-  <img src="../assets/resource-repository/skill_mine_en.png" style="width: 80%; height: auto;" alt="My Skills list" />
-</div>
-
-### Create, Upload, and Edit
-
-Click **Create Skill** from **My Skills** to choose one of the following:
-
-- **Interactive creation**: Work with the Skill builder through natural language to generate or improve a Skill.
-- **Upload a Skill file**: Upload a single `SKILL.md` file or a ZIP archive containing the complete Skill structure.
-
-Use **Edit** on a Skill card to update its name, description, tags, group permissions, `SKILL.md` body, and additional files. See the [Skill Upload Guide](#-skill-upload-guide) for file-format and upload rules.
-
-### Apply for Listing
-
-You can apply to list a Skill that you are allowed to edit in the tenant repository:
-
-1. Click **Apply for Listing** in the more-actions menu of the Skill card.
-2. Optionally provide a listing note to help the admin understand the request.
-3. Click **Submit request** and wait for an admin review.
-
-The card shows **Pending review** after submission. A Skill has only one pending listing record at a time.
-
-<div style="display: flex; justify-content: left;">
-  <img src="../assets/resource-repository/skill_list_en.png" style="width: 80%; height: auto;" alt="Apply for listing" />
-</div>
-
-### View Review Progress
-
-Open the review-status dialog from a Skill with a submitted request to view its status, submission time, listing note, and reviewer comment (when provided).
-
-- **Pending review**: You can cancel the listing request.
-- **Listed**: You can take the Skill down.
-- **Rejected**: Edit the Skill first, then cancel the current listing request and submit a new one.
-
-Review results (approved / rejected) are pushed to the applicant via **in-app notifications**; selecting the notification opens the review status of the corresponding Skill directly.
-
-<div style="display: flex; justify-content: left;">
-  <img src="../assets/resource-repository/skill_under_review_en.png" style="width: 80%; height: auto;" alt="Review progress" />
-</div>
-
----
-
-## ✅ Review Center
-
-The **Review Center** is available only to admins and is used to process Skill listing requests submitted by developers in the current tenant.
-
-### Pending Review Queue
-
-The queue shows information such as the Skill name, submitter, listing note, and submission time. The tab badge shows the number of requests waiting for review.
-
-### Review Actions
-
-1. Click **Details** to inspect the Skill's basic information.
-2. Click **Approve** and confirm to list the Skill in the **Repository**.
-3. Click **Reject** to optionally add a review comment. The submitter can view the comment in **My Skills**, update the Skill, and submit a new request.
-
-<div style="display: flex; justify-content: left;">
-  <img src="../assets/resource-repository/skill_approve_en.png" style="width: 80%; height: auto;" alt="Review confirmation" />
-</div>
-
----
-
-## Using Skills
-
-### Configuring Skills for an Agent
-
-1. Open the **[Agent Configuration](../agent-configuration.md)** page.
-2. In **Select Tools**, switch to the **Skills** tab and click **Select Skills**.
-3. Select the Skill you want to configure; select it again to remove it.
-4. If the Skill has required parameters, its configuration dialog opens automatically. Complete and save the parameters before the Skill is added to the current agent.
-5. For an added Skill, click the gear icon to update the parameters used by the current agent.
-6. Save the agent configuration.
-
-<div style="display: flex; justify-content: left;">
-  <img src="../assets/resource-repository/skill_using_en.png" style="width: 80%; height: auto;" alt="Skills tab in agent configuration" />
-</div>
-
-### Viewing Installed Skills
-
-The **Skills** tab in **Select Skills** lists the official and custom Skills available to the current tenant. You can add them to the current agent from this tab.
-
-<div style="display: flex; justify-content: left;">
-  <img src="../assets/resource-repository/skill_select_en.png" style="width: 80%; height: auto;" alt="Select Skills dialog" />
-</div>
-
-> Different agents can save separate parameter configurations for the same Skill.
+To manage multiple skills, click **Manage in bulk** in **Mine**. Select skills and check the count beside each listing, delisting, or deletion action. These counts work like [MCP batch actions](./mcp-repository#batch).
 
 ## Skill Upload Guide
 
@@ -423,7 +277,7 @@ query:
 
 ### Learning from Existing Skills
 
-When writing your own skills, refer to the source files of the platform's built-in official skills. After installing official skills (see [Official Skills](./official-skills)), open the corresponding skill in **My Skills** to inspect its complete structure:
+When writing your own skills, refer to the source files of the platform's built-in official skills. After installing official skills (see [Official Skills](./official-skills)), open the corresponding skill in **Skills → Mine** to inspect its complete structure:
 
 | Official Skill | Reference Value |
 |-----------|-----------------|
@@ -447,54 +301,13 @@ Check that `config/schema.yaml` is formatted correctly. Ensure each field has bo
 
 The skill description should be written in the YAML frontmatter's `description` field, not in the Markdown body section. Body content is not parsed as the skill description.
 
-## NL-to-Skill
+## Create a skill with chat (NL-to-Skill) {#nl-to-skill}
 
-NL-to-Skill is an intelligent creation feature provided by Nexent. You simply describe a skill requirement in natural language, and the system automatically generates a complete skill package — including skill definition, parameter configuration, and even accompanying script code. The entire generation process is visible in real time, as if an AI assistant is writing code for you.
+1. In **Skills → Mine**, select **Create skill → Create with chat**. Choose a model in the left input area. Describe the task, inputs, output format, and constraints.
+2. Check the name, description, and generated files on the right. Request changes in chat or edit `SKILL.md` directly. To resume a conversation, open **History**.
+3. Review the files and parameters, click **Next**, select user groups, and confirm creation. Find the saved skill in **Mine**, then [add it to an agent](#use-skill) for testing.
 
-In simple terms:
-
-> You say "I want a skill that can search GitHub repositories and extract Star counts," and the system automatically generates a complete, usable skill for you.
-
-<div style="display: flex; justify-content: left;">
-  <img src="../assets/resource-repository/skill_create_en.png" style="width: 80%; height: auto;" alt="NL-to-Skill creation interface" />
-</div>
-
-### Quick Start
-
-#### Step 1: Open the Conversational Creation Panel
-
-In **My Skills**, click **Create Skill** and choose **Interactive creation** to open the conversational creation panel (same experience as Agent Chat). The panel lets you pick the model used for generation and provides a history toolbar to view, resume, or restart previous creation sessions.
-
-#### Step 2: Describe Your Requirement
-
-In the input box, describe the skill you want in natural language. The clearer your description, the better the generated result.
-
-**Good examples**:
-- "Create a skill that searches GitHub repositories by keywords and returns Star counts, descriptions, and links"
-- "Create a skill that reads an Excel file, calculates statistics for each column, and generates a chart"
-- "Create a skill that extracts order numbers, amounts, and dates from emails and compiles them into a table"
-
-**Bad examples**:
-- "Help me make a chat skill" (too vague)
-- "Search tool" (lacks specific capability description)
-
-#### Step 3: Watch the Generation Process
-
-After you send the requirement, the panel displays the AI's analysis and writing process in real time:
-- See the AI analyzing your requirement
-- See it writing the skill definition file
-- See it planning the parameter structure
-
-This process is like watching AI write code live. You can click "Stop" at any time to interrupt.
-
-#### Step 4: Preview and Save
-
-After generation completes, the system displays the complete skill content:
-- Skill name and description
-- Parameter list (what each parameter is, whether required)
-- Usage examples
-
-You can keep refining the skill by describing changes in the conversation; once the content meets your expectations, save the skill to **My Skills**.
+![Describe the task on the left and review skill files on the right](../assets/resource-repository/skill-chat.png)
 
 ### Writing Tips
 
@@ -598,12 +411,6 @@ The following types of skills may be beyond its capabilities:
 
 When encountering requirements that cannot be fulfilled, the system will provide a prompt. You can consider creating manually or contacting technical support.
 
-#### Modifying Skills
-
-In **My Skills**, find the Skill you want to change and click **Edit**. On the agent configuration page, you can also click the pencil icon for a Skill that you are allowed to edit. The system loads its basic information, `SKILL.md` body, and additional files. You can refine the content with natural language in the conversational creation panel, or edit the files directly and save your changes.
-
-When creating or uploading a Skill, if its name already exists, the system prompts you to change the name before submitting again.
-
 ## Security and Best Practices
 
 - **Knowledge base access control**: When importing skills containing knowledge base tools, actual search scope is limited by the current user's permissions
@@ -617,6 +424,6 @@ When creating or uploading a Skill, if its name already exists, the system promp
 
 - [Agent Configuration](../agent-configuration.md)
 - [Local Tools Overview](../local-tools/index.md)
-- [MCP Space](./mcp-repository.md)
+- [MCP Repository](./mcp-repository.md)
 - [Official Skills](./official-skills.md)
 - [Skills System Overview](/en/backend/skills/overview)
