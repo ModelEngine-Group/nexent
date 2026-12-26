@@ -6,6 +6,8 @@ Users, user groups, custom roles, and resource grants are managed from the **Res
 
 Entry: **Resource Management → Users**. Administrators and the Super Administrator manage tenant members; read-only identities can only view. The list supports search by email/username and filters by role and group; row actions are edit, reset password, and delete, plus Excel bulk import and bulk deletion.
 
+![User list](./assets/users-and-permissions/users-list.png)
+
 ### Edit User
 
 Modify a user's roles and groups:
@@ -21,6 +23,8 @@ Click **Reset password** in the row actions, in two steps: verify the administra
 - The user's existing sessions end after the reset, and the temporary password must be changed at next login
 - You cannot reset your own or the Super Administrator's password; non-super administrators cannot reset Administrator passwords
 - Enterprise login (CAS/OAuth) accounts have no local password and cannot be reset
+
+![Reset password](./assets/users-and-permissions/reset-password.png)
 
 ### Delete Users
 
@@ -61,6 +65,8 @@ The tab shows the organization tree on the left and details on the right: the tr
 Parent and child groups only express organizational ownership; **their resource grants are independent**. When a user belongs to several groups, the highest grant among them applies. Each tenant has exactly one **default user group** (created with the tenant), used by administrator invitations, invitations without selected groups, and API keys without selected groups.
 
 ![Tenant and User Group Relationship](./assets/user-management/tenant-usergroup.png)
+
+![Group tree and member management](./assets/users-and-permissions/groups-tree.png)
 
 ### Group Parameters
 
@@ -105,6 +111,8 @@ Besides built-in roles, tenant administrators and the Super Administrator can cr
 
 Entry: **Resource Management → Roles** (visible only to tenant administrators and the Super Administrator), where you create, edit, copy, and delete roles and bind users. Each tenant can create at most **50** custom roles; role names are up to 50 characters and unique within the tenant; a role with members must have them unbound before deletion.
 
+![Role list](./assets/users-and-permissions/roles-list.png)
+
 ### Permission Rules
 
 | Rule | Description |
@@ -115,6 +123,8 @@ Entry: **Resource Management → Roles** (visible only to tenant administrators 
 | Hidden menus / tabs | Hiding a menu clears all its permissions and other points that depend on them; the hidden state is saved with the role |
 | Fixed menus | Workbench, Agent Chat, and Automation Tasks are visible to every role and cannot be hidden |
 | Effect timing | Saving refreshes the permission cache immediately; signed-in users of the role are evaluated with the new permissions on their next request |
+
+![Create role and configure permissions](./assets/users-and-permissions/role-create.png)
 
 ### Binding and Unbinding Users
 
@@ -196,6 +206,8 @@ When accessing a resource, effective permission is resolved in this order:
 
 - Choose the scope first (selected groups / everyone in this tenant / private), then select groups and set actions; parent and child groups are independent and must be selected separately
 - Without edit permission the grant is view-only; a save that removes your own access or downgrades it to read-only asks for a second confirmation
+
+![Set access](./assets/users-and-permissions/resource-grant.png)
 
 ### Default Grants
 
