@@ -64,8 +64,6 @@
 
 用户组的上下级只表示组织归属，**父子组的资源授权相互独立**；用户加入多个用户组时，资源权限按各用户组授权取最高。每个租户有且只有一个**默认用户组**（创建租户时自动生成），创建管理员邀请码、未指定用户组的邀请码与 API Key 会使用该组作为默认归属。
 
-![租户与用户组关系](./assets/user-management/tenant-usergroup.png)
-
 ![用户组组织树与成员管理](./assets/users-and-permissions/groups-tree.png)
 
 ### 用户组参数

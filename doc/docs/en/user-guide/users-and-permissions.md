@@ -64,8 +64,6 @@ The tab shows the organization tree on the left and details on the right: the tr
 
 Parent and child groups only express organizational ownership; **their resource grants are independent**. When a user belongs to several groups, the highest grant among them applies. Each tenant has exactly one **default user group** (created with the tenant), used by administrator invitations, invitations without selected groups, and API keys without selected groups.
 
-![Tenant and User Group Relationship](./assets/user-management/tenant-usergroup.png)
-
 ![Group tree and member management](./assets/users-and-permissions/groups-tree.png)
 
 ### Group Parameters
