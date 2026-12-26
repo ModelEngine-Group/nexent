@@ -61,6 +61,10 @@ notes: >-
   without waiting minutes, while the remaining command cases invoke the real
   module entry point. Launcher call order and failure tolerance across every
   startup mode stay covered by test/backend/deploy/test_ops_monitoring_bootstrap.py.
+  AC-16 also exports AIDP_API_KEY, AIDP_SERVER_URL and a competing AIDP_TENANT_ID
+  in the process environment while preparing the real deploy/env/.env, asserting
+  that missing template keys persist the exported values and that a customised
+  .env key remains authoritative.
   AC-19 runs when a Docker daemon, Compose v2, nexent/nexent-management:latest
   (override with NEXENT_E2E_MANAGEMENT_IMAGE) and postgres:15-alpine (override
   with NEXENT_E2E_POSTGRES_IMAGE) are available; otherwise it skips unless

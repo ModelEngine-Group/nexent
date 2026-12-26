@@ -1668,6 +1668,7 @@ def test_old_env_values_survive_deployment_merge_and_import(engine, tmp_path):
         {
             "MAX_TENANT_COUNT": "500",
             "AGENT_AUTOMATION_POLL_INTERVAL_SECONDS": "7",
+            "AIDP_TENANT_ID": "customer-tenant",
             "EXISTING_ONLY": "keep",
         },
     )
@@ -1677,7 +1678,11 @@ def test_old_env_values_survive_deployment_merge_and_import(engine, tmp_path):
 set -e
 source "{COMMON_SH}"
 unset {unset_keys}
+unset MODEL_ENGINE_ENABLED
 deployment_source_root_env "{project_root}" "{project_root}/docker"
+printf 'AIDP_API_KEY=%s\n' "$AIDP_API_KEY"
+printf 'AIDP_SERVER_URL=%s\n' "$AIDP_SERVER_URL"
+printf 'AIDP_TENANT_ID=%s\n' "$AIDP_TENANT_ID"
 export PYTHONPATH="{python_path}"
 export NEXENT_CONFIG_DATABASE_APPLICATION_NAME="nexent-old-env-merge"
 exec "{sys.executable}" -m deploy.common.bootstrap.import_env_system_config
@@ -1687,12 +1692,26 @@ exec "{sys.executable}" -m deploy.common.bootstrap.import_env_system_config
         capture_output=True,
         text=True,
         timeout=120,
+        env={
+            **os.environ,
+            "AIDP_API_KEY": "customer-aidp-key",
+            "AIDP_SERVER_URL": "https://aidp.customer.example.internal",
+            "AIDP_TENANT_ID": "process-tenant",
+        },
     )
 
     assert result.returncode == 0, result.stderr
     assert "will retry on the next start" not in result.stderr
+    assert "AIDP_API_KEY=customer-aidp-key" in result.stdout
+    assert "AIDP_SERVER_URL=https://aidp.customer.example.internal" in result.stdout
+    assert "AIDP_TENANT_ID=customer-tenant" in result.stdout
     assert "MAX_TENANT_COUNT=500" in old_env.read_text(encoding="utf-8")
     assert "EXISTING_ONLY=keep" in old_env.read_text(encoding="utf-8")
+    assert "AIDP_API_KEY='customer-aidp-key'" in old_env.read_text(encoding="utf-8")
+    assert "AIDP_SERVER_URL='https://aidp.customer.example.internal'" in old_env.read_text(encoding="utf-8")
+    assert "AIDP_TENANT_ID=customer-tenant" in old_env.read_text(encoding="utf-8")
+    assert "mock-aidp-key" not in old_env.read_text(encoding="utf-8")
+    assert "MODEL_ENGINE_ENABLED=false" in old_env.read_text(encoding="utf-8")
     assert _value(engine, "MAX_TENANT_COUNT") == 500
     assert _value(engine, "AGENT_AUTOMATION_POLL_INTERVAL_SECONDS") == 7
     assert _value(engine, "MAX_USERS_PER_TENANT") == DEFAULT_CATALOG.defaults[

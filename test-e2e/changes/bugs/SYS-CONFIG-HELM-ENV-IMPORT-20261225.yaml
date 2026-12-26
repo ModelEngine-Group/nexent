@@ -3,30 +3,43 @@ change:
   change_id: SYS-CONFIG-HELM-ENV-IMPORT-20261225
   change_type: bugfix
   bug_id: SYS-CONFIG-HELM-ENV-IMPORT-20261225
-  title: Import environment-managed system settings before the Helm SQL migration Job
+  title: Preserve environment-managed settings and deployment environment values during upgrades
   description: >-
     Route the Helm active-release SQL migration Job through the shared backend launcher so it
-    imports environment-changed managed settings before SQL seeding, and package the shared
-    import bootstrap files in both backend service images.
+    imports environment-changed managed settings before SQL seeding, package the shared import
+    bootstrap and account migration tools in both backend service images, and persist
+    operator-provided process environment values instead of template defaults when preparing
+    deploy/env/.env.
   observed_behavior: >-
     The Helm active-release SQL migration Job executed run-sql-migrations.sh directly and received
     only the PostgreSQL connection variables. A direct Helm upgrade therefore skipped the
     one-time environment import, so values the operator had changed in .env, including
     MAX_CONVERSATION_TURNS and MAX_CONVERSATIONS_PER_USER, were replaced by the SQL seed defaults.
-    The runtime image used by the default Job also lacked the shared bootstrap import modules.
+    The runtime image used by the default Job also lacked the shared bootstrap import modules and
+    the deploy/sql/tools/supabase_to_postgres account migration tools, so a fresh Helm install or a
+    replayed legacy account migration Job failed at preserve_legacy_emails.sql. Separately,
+    preparing deploy/env/.env appended .env.example defaults for missing keys even when the
+    operator had provided the key through the process environment, and sourcing that file then
+    replaced values such as AIDP_API_KEY and MODEL_ENGINE_ENABLED with the template defaults.
   expected_behavior: >-
     The Helm active-release SQL migration Job inherits the deployment ConfigMap and Secrets and
     runs the shared start-backend launcher in migrate mode, which imports untouched environment
     values before the SQL migration runner. Page-saved values remain authoritative and invalid
     environment values fall back for their own key. Both Management and Runtime images can run
-    the shared import command.
+    the shared import command and the SQL migration path including the account migration tools.
+    Deployment .env preparation keeps existing .env values authoritative, writes non-empty
+    operator process environment values for missing template keys instead of template defaults,
+    and still fills the remaining missing keys from .env.example.
   escaped_stage: D3
   coverage_gap:
     type: missing_boundary
     description: >-
       SYS-CONFIG-ENV-IMPORT-D3-001 covered the import CLI, startup launcher, Docker deployment
       and Compose upgrade, but had no Helm active-release migration Job boundary or assertion
-      that its container receives the deployment environment and runs the launcher.
+      that its container receives the deployment environment and runs the launcher. Its legacy
+      .env step also did not assert that exported process environment values beat template
+      defaults, and the image and .env merge tests did not assert the Runtime account migration
+      tools or the operator environment value precedence.
   feature_contract_changed: false
   affected_features:
     existing: [SYSTEM-CONFIGURATION]
@@ -41,18 +54,21 @@ change:
   traditional_ut:
     decision: strengthen
     test_selectors:
+      - test/backend/deploy/test_deployment_env_merge.py
       - test/backend/deploy/test_backend_launchers.py
       - test/backend/deploy/test_service_image_sources.py
       - test/backend/deploy/test_ops_monitoring_bootstrap.py
     behaviors:
       - Render the real Helm chart and assert the active-release SQL migration Job uses the shared start-backend launcher with migrate mode and the deployment ConfigMap and Secret envFrom sources.
       - Keep the paused bootstrap Job and runtime-only Helm rendering behavior intact while the migration Job inherits the same environment sources.
-      - Package the shared system configuration environment import modules in the common backend image layer used by both Management and Runtime.
+      - Package the shared system configuration environment import modules and the account migration tools in the common backend image layer used by both Management and Runtime.
+      - Preserve existing .env values and customised keys, write non-empty process environment values instead of template defaults for missing keys, keep empty process values on the template default, preserve legacy MCP token migration and keep fresh .env template comments.
     reason: >-
       The Helm templates and shared image packaging are deployment contracts; manifest rendering
-      and image-source assertions catch missing launcher, environment or image wiring before the
-      real database flow. The existing launcher order and failure-tolerance unit tests remain the
-      regression proof for start-backend.sh.
+      and image-source assertions catch missing launcher, environment, image or migration tool
+      wiring before the real database flow. The .env merge regression exercises the real
+      deployment shell helper, and the existing launcher order and failure-tolerance unit tests
+      remain the regression proof for start-backend.sh.
   notes: >-
     No sibling nexent-doc checkout exists, so this lightweight bugfix record holds the design and
     verification evidence. SYSTEM-CONFIGURATION already requires the one-time upgrade import, so
@@ -75,6 +91,22 @@ change:
     38 active keys. Helm revision 3 wrote 0 values, logged "migration target is current. Skipping
     application SQL." and preserved all stored values. The isolated kind cluster, port-forward,
     temporary files and test PostgreSQL container were removed; the existing kind-dev nexent
-    devspace release was not modified. The default Runtime image still lacks the pre-existing
-    deploy/sql/tools/supabase_to_postgres packaging used by older migration replays; that is
-    outside this fix and does not affect the tested v2.9.1 upgrade path, which skips old migrations.
+    devspace release was not modified. Stress re-verification found two adjacent gaps that are
+    fixed here. The default Runtime image used by the Helm migration Job lacked
+    deploy/sql/tools/supabase_to_postgres, so a fresh install failed when
+    v2.9.0_merged_migrations.sql included preserve_legacy_emails.sql; the shared
+    backend-common-files layer now packages the account migration tools for both images, and a
+    second isolated kind verification passed a fresh install (init plus all 64 migrations, 38
+    values imported) and a v2.9.1-to-current upgrade (37 values imported, page value preserved,
+    second upgrade wrote 0 values).
+    deploy/common/common.sh also appended .env.example defaults for missing keys even when the
+    operator exported the key in the process environment, and sourcing .env then replaced values
+    such as AIDP_API_KEY and MODEL_ENGINE_ENABLED; the merge now persists non-empty process
+    environment values for missing keys and applies them when creating a new .env from the
+    example, while existing .env values remain authoritative. Traditional UT covers both fixes
+    (test_deployment_env_merge.py and the shared image packaging assertion). SYS-CONFIG-ENV-IMPORT-D3-001
+    AC-16 now also asserts exported process values are persisted instead of template defaults
+    while customised .env keys keep their values, and the full D3 case (53 tests, including the
+    Docker Compose upgrade path) passed on WSL Ubuntu. A process value containing both a single
+    quote and a backtick is written Bash-safe, but Compose's dotenv parser keeps the backslash
+    before the backtick; that uncommon value combination is accepted as a Compose syntax boundary.

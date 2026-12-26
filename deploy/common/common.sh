@@ -492,6 +492,61 @@ deployment_require_env_example() {
   fi
 }
 
+DEPLOYMENT_ENV_AWK_HELPERS='
+function assignment_key(line, normalized) {
+  normalized = line
+  sub(/^[[:space:]]*/, "", normalized)
+  sub(/^export[[:space:]]+/, "", normalized)
+  if (normalized !~ /^[A-Za-z_][A-Za-z0-9_]*[[:space:]]*=/) {
+    return ""
+  }
+  sub(/[[:space:]]*=.*/, "", normalized)
+  return normalized
+}
+function escape_double_quoted(value, out, i, ch) {
+  out = ""
+  for (i = 1; i <= length(value); i++) {
+    ch = substr(value, i, 1)
+    if (ch == "\\" || ch == "\"" || ch == "$" || ch == "`") {
+      out = out "\\"
+    }
+    out = out ch
+  }
+  return out
+}
+function env_assignment(key, value) {
+  if (index(value, "\047") > 0) {
+    return key "=\"" escape_double_quoted(value) "\""
+  }
+  return key "=\047" value "\047"
+}
+'
+
+deployment_apply_process_env_defaults() {
+  local env_file="$1"
+  local temp_file
+
+  temp_file="$(mktemp "${env_file}.XXXXXX")" || return 1
+  if ! awk "$DEPLOYMENT_ENV_AWK_HELPERS"'
+    {
+      key = assignment_key($0)
+      if (key != "" && (key in ENVIRON) && ENVIRON[key] != "") {
+        print env_assignment(key, ENVIRON[key])
+      } else {
+        print $0
+      }
+    }
+  ' "$env_file" > "$temp_file"; then
+    rm -f "$temp_file"
+    return 1
+  fi
+  cat "$temp_file" > "$env_file" || {
+    rm -f "$temp_file"
+    return 1
+  }
+  rm -f "$temp_file"
+}
+
 deployment_merge_env_from_example() {
   local env_file="$1"
   local example_file="$2"
@@ -505,17 +560,7 @@ deployment_merge_env_from_example() {
     return 1
   fi
 
-  missing_assignments="$(awk '
-    function assignment_key(line, normalized) {
-      normalized = line
-      sub(/^[[:space:]]*/, "", normalized)
-      sub(/^export[[:space:]]+/, "", normalized)
-      if (normalized !~ /^[A-Za-z_][A-Za-z0-9_]*[[:space:]]*=/) {
-        return ""
-      }
-      sub(/[[:space:]]*=.*/, "", normalized)
-      return normalized
-    }
+  missing_assignments="$(awk "$DEPLOYMENT_ENV_AWK_HELPERS"'
     FILENAME == ARGV[1] {
       key = assignment_key($0)
       if (key != "") {
@@ -531,7 +576,9 @@ deployment_merge_env_from_example() {
     {
       key = assignment_key($0)
       if (key != "" && !(key in existing)) {
-        if (key == "NEXENT_MCP_INTERNAL_TOKEN" && legacy_mcp_token != "") {
+        if ((key in ENVIRON) && ENVIRON[key] != "") {
+          print env_assignment(key, ENVIRON[key])
+        } else if (key == "NEXENT_MCP_INTERNAL_TOKEN" && legacy_mcp_token != "") {
           print legacy_mcp_token
         } else {
           print $0
@@ -590,6 +637,7 @@ deployment_ensure_root_env() {
     deployment_log "$(deployment_i18n env.created_from_docker)"
   else
     cp "$root_example" "$root_env"
+    deployment_apply_process_env_defaults "$root_env" || return 1
     deployment_log "$(deployment_i18n env.created_from_example)"
   fi
 

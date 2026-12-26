@@ -168,6 +168,7 @@ COPY deploy/common/bootstrap/__init__.py \
      deploy/common/bootstrap/environment_values.py \
      deploy/common/bootstrap/import_env_system_config.py \
      /opt/deploy/common/bootstrap/
+COPY deploy/sql/tools/supabase_to_postgres /opt/deploy/sql/tools/supabase_to_postgres
 
 FROM management-base AS management
 
@@ -192,7 +193,6 @@ COPY frontend/public/locales/en/custom.json /opt/frontend/public/locales/en/
 
 ENV NEXENT_SQL_STARTUP_MODE=migrate
 COPY deploy/sql/tools/*.py /opt/deploy/sql/tools/
-COPY deploy/sql/tools/supabase_to_postgres /opt/deploy/sql/tools/supabase_to_postgres
 COPY deploy/sql/init.sql /opt/nexent/sql/init.sql
 COPY deploy/sql/migrations /opt/nexent/sql/migrations
 COPY deploy/sql/migrations/v2.9.0_merged_migrations.sql /opt/deploy/sql/migrations/v2.9.0_merged_migrations.sql

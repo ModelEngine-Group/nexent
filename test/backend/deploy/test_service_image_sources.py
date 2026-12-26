@@ -95,6 +95,18 @@ def test_shared_images_package_the_system_configuration_environment_import():
         assert "COPY --link --from=backend-common-files /opt/ /opt/" in section.splitlines()
 
 
+def test_shared_images_package_the_account_migration_tools():
+    dockerfile = (ROOT / "deploy/images/dockerfiles/main/Dockerfile").read_text(encoding="utf-8")
+    common = dockerfile.split("FROM scratch AS backend-common-files\n", 1)[1].split("\nFROM ", 1)[0]
+    assert "COPY deploy/sql/tools/supabase_to_postgres /opt/deploy/sql/tools/supabase_to_postgres" in (
+        common.splitlines()
+    )
+    assert (ROOT / "deploy/sql/tools/supabase_to_postgres/preserve_legacy_emails.sql").is_file()
+    for role in ("management", "runtime"):
+        section = dockerfile.split(f" AS {role}\n", 1)[1].split("\nFROM ", 1)[0]
+        assert "COPY --link --from=backend-common-files /opt/ /opt/" in section.splitlines()
+
+
 def test_independent_images_do_not_package_other_service_implementations():
     dockerfile = (ROOT / "deploy/images/dockerfiles/main/Dockerfile").read_text(encoding="utf-8")
     copies = [line.split() for line in dockerfile.replace("\\\n", " ").splitlines() if line.startswith("COPY ")]
@@ -108,7 +120,10 @@ def test_independent_images_do_not_package_other_service_implementations():
     common = dockerfile.split("FROM scratch AS backend-common-files\n", 1)[1].split("\nFROM ", 1)[0]
     sql_sources = [source for line in (runtime + common).splitlines() if line.startswith("COPY deploy/sql/")
                    for source in line.split()[1:-1]]
-    assert sql_sources == ["deploy/sql/tools/runtime/backfill_knowledge_vector_media_kind.py"]
+    assert sql_sources == [
+        "deploy/sql/tools/runtime/backfill_knowledge_vector_media_kind.py",
+        "deploy/sql/tools/supabase_to_postgres",
+    ]
 
 
 @pytest.mark.parametrize("role", ["management", "runtime"])
