@@ -8,6 +8,7 @@ import copy
 import importlib
 import sys
 from pathlib import Path
+from unittest.mock import MagicMock
 
 import pytest
 
@@ -30,7 +31,7 @@ PAYLOAD = {
     "value": [
         {"id": 1, "name": "Demo", "rule_id": "1", "kds_id": "kb", "field_name": "f"}
     ],
-    "task_list": [{"id": "1", "status": "completed"}],
+    "next_link": None,
     "result": {"imported_count": 1},
     "total": 1,
     "total_count": 1,
@@ -140,26 +141,37 @@ def test_domain_delete_tolerates_not_found(transport, monkeypatch):
     assert module.delete_ontology_domain_impl(SERVER, KEY, "1") is True
 
 
-def test_task_operations(transport):
+def test_task_operations(monkeypatch):
+    """The final page keeps the filtered total and normalizes the task ID."""
     module = importlib.import_module(
         "ext_components.aidp.services.aidp_ontology_task_service"
     )
 
-    module.list_tasks_impl(
+    request = MagicMock(
+        side_effect=[
+            {"value": [{"id": 6, "status": "completed"}], "total_count": 6, "next_link": None},
+            {"id": 6, "status": "completed"},
+        ]
+    )
+    monkeypatch.setattr(module, "_ontology_request", request)
+    result = module.list_tasks_impl(
         SERVER,
         KEY,
         page=2,
         page_size=5,
         task_type=["ontology_import", "metadata_edit"],
     )
-    assert len(transport) == 1
-    assert transport[0][1]["params"] == {
+    request.assert_called_once()
+    assert request.call_args.kwargs["params"] == {
         "page": 2,
         "page_size": 5,
         "task_type": ["ontology_import", "metadata_edit"],
     }
-    module.get_task_impl(SERVER, KEY, "1")
-    assert len(transport) == 2
+    assert result["total_count"] == 6
+    assert result["has_more"] is False
+    assert result["value"][0]["task_id"] == "6"
+    assert module.get_task_impl(SERVER, KEY, "6")["task_id"] == "6"
+    assert request.call_count == 2
 
 
 def test_task_list_forwards_array_filter_and_reads_value_envelope(monkeypatch):
@@ -181,9 +193,10 @@ def test_task_list_forwards_array_filter_and_reads_value_envelope(monkeypatch):
                     "error_message": "",
                     "start_time": 1797895913,
                     "end_time": 1797896033,
-                }
+                },
+                {"id": 2, "task_type": "metadata_index_create", "status": "pending"},
             ],
-            "next_link": "/KnowledgeBase/Tenants/aidp/Tasks?page=2&page_size=2",
+            "next_link": "?page=2&page_size=2",
             "total_count": 4,
         }
 
@@ -202,9 +215,9 @@ def test_task_list_forwards_array_filter_and_reads_value_envelope(monkeypatch):
         "task_type": ["ontology_edit", "metadata_index_create"],
     }
     assert result["total_count"] == 4
-    assert result["total_reliable"] is True
+    assert set(result) == {"value", "total_count", "has_more"}
     assert result["has_more"] is True
-    assert result["value"][0]["task_id"] == "1"
+    assert [task["task_id"] for task in result["value"]] == ["1", "2"]
     assert result["value"][0]["task_type"] == "ontology_edit"
 
 
@@ -216,10 +229,11 @@ def test_task_list_omits_empty_array_filter(monkeypatch):
 
     def fake_request(*args, **kwargs):
         captured["params"] = kwargs["params"]
-        return {"value": [], "total_count": 0}
+        return {"value": [], "next_link": None, "total_count": 0}
 
     monkeypatch.setattr(module, "_ontology_request", fake_request)
-    module.list_tasks_impl(SERVER, KEY, task_type=["", ""])
+    result = module.list_tasks_impl(SERVER, KEY, task_type=["", ""])
+    assert result == {"value": [], "total_count": 0, "has_more": False}
     assert captured["params"] == {"page": 1, "page_size": 20}
 
 

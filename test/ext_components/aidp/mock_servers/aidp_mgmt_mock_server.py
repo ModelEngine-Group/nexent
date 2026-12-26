@@ -6592,11 +6592,7 @@ def list_tasks(
     ]
     total = len(rows)
     start = (page - 1) * page_size
-    next_link = None
-    if page * page_size < total:
-        query = [f"page={page + 1}", f"page_size={page_size}"]
-        query.extend(f"task_type={quote(value, safe='')}" for value in task_types)
-        next_link = f"/KnowledgeBase/Tenants/{TENANT}/Tasks?{'&'.join(query)}"
+    next_link = f"?page={page + 1}&page_size={page_size}" if page * page_size < total else None
     return {
         "value": rows[start:start + page_size],
         "next_link": next_link,

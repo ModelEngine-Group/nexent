@@ -32,7 +32,7 @@ _TRANSPORT_PAYLOAD = {
             "api_name": "Phone",
         }
     ],
-    "task_list": [{"id": "1", "status": "completed"}],
+    "next_link": None,
     "total": 1,
     "total_count": 1,
     "folder_path": "/",
@@ -367,6 +367,7 @@ def test_metadata_routes(monkeypatch):
 def test_rule_and_task_routes(monkeypatch):
     from ext_components.aidp.apps import aidp_ontology_rule_routes as rules
     from ext_components.aidp.apps import aidp_ontology_task_routes as tasks
+    from ext_components.aidp.services import aidp_ontology_task_service as task_service
 
     _allow_manager(monkeypatch)
     monkeypatch.setattr(
@@ -389,19 +390,8 @@ def test_rule_and_task_routes(monkeypatch):
     monkeypatch.setattr(
         rules, "delete_ontology_rule_impl", lambda *a, **kw: True
     )
-    task_list_calls = []
-
-    def fake_task_list(*args, **kwargs):
-        task_list_calls.append(kwargs)
-        return {
-            "value": [],
-            "total_count": 0,
-            "task_count": 0,
-            "has_more": False,
-            "total_reliable": True,
-        }
-
-    monkeypatch.setattr(tasks, "list_tasks_impl", fake_task_list)
+    task_request = MagicMock(return_value={"value": [], "next_link": None, "total_count": 0})
+    monkeypatch.setattr(task_service, "_ontology_request", task_request)
     monkeypatch.setattr(tasks, "get_task_impl", lambda *a, **kw: {"task_id": "1"})
 
     client = _client()
@@ -434,19 +424,22 @@ def test_rule_and_task_routes(monkeypatch):
     assert client.delete(
         "/aidp-mgmt/ontology/domains/1/rules/2", headers=_bearer()
     ).status_code == 200
-    assert client.get(
+    response = client.get(
         "/aidp-mgmt/ontology/tasks?page=1&page_size=20", headers=_bearer()
-    ).status_code == 200
-    assert task_list_calls[-1]["task_type"] is None
+    )
+    assert response.status_code == 200
+    assert response.json() == {"value": [], "total_count": 0, "has_more": False}
+    assert task_request.call_args.kwargs["params"] == {"page": 1, "page_size": 20}
     assert client.get(
-        "/aidp-mgmt/ontology/tasks?page=1&page_size=20"
+        "/aidp-mgmt/ontology/tasks?page=2&page_size=5"
         "&task_type=ontology_import&task_type=metadata_edit",
         headers=_bearer(),
     ).status_code == 200
-    assert task_list_calls[-1]["task_type"] == [
-        "ontology_import",
-        "metadata_edit",
-    ]
+    assert task_request.call_args.kwargs["params"] == {
+        "page": 2,
+        "page_size": 5,
+        "task_type": ["ontology_import", "metadata_edit"],
+    }
     assert client.get(
         f"/aidp-mgmt/ontology/tasks?task_type={'a' * 65}", headers=_bearer()
     ).status_code == 422

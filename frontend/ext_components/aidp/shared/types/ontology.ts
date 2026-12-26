@@ -228,9 +228,7 @@ export interface AidpOntologyTask {
 export interface AidpOntologyTaskListResponse {
   value: AidpOntologyTask[];
   total_count: number;
-  task_count: number | null;
   has_more: boolean;
-  total_reliable: boolean;
 }
 
 export interface AidpOntologyExportPayload {

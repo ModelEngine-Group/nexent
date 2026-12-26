@@ -106,8 +106,6 @@ const AidpOntologyTaskCenterPage: React.FC = () => {
     [tasksQuery.data?.value]
   );
   const totalCount = tasksQuery.data?.total_count ?? lastTotal ?? 0;
-  const totalReliable = tasksQuery.data?.total_reliable !== false;
-  const pageCount = Math.max(1, Math.ceil(totalCount / pageSize));
 
   const errorMessage = tasksQuery.isError
     ? getAidpErrorMessage(
@@ -372,12 +370,10 @@ const AidpOntologyTaskCenterPage: React.FC = () => {
           {(totalCount > 0 || page > 1) && (
             <div className={styles.footer}>
               <span>
-                {t("aidpKnowledge.ontologyTaskTotal", {
-                  count: totalReliable ? totalCount : rows.length,
-                })}
+                {t("aidpKnowledge.ontologyTaskTotal", { count: totalCount })}
               </span>
               <div className={styles.footerRight}>
-                {totalReliable && pageCount > 1 && (
+                {totalCount > pageSize && (
                   <Pagination
                     size="small"
                     current={page}

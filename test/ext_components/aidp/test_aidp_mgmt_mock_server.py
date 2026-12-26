@@ -1627,24 +1627,24 @@ def test_task_listing_supports_repeated_task_type_filter(mock_aidp_server):
     client = TestClient(server.app)
     headers = {"Authorization": f"Bearer {server.EXPECTED_API_KEY}"}
 
-    response = client.get(
-        f"/KnowledgeBase/Tenants/{server.TENANT}/Tasks",
-        params=[
-            ("page", "1"),
-            ("page_size", "1"),
-            ("task_type", "ontology_edit"),
-            ("task_type", "metadata_edit"),
-        ],
-        headers=headers,
-    )
+    path = f"/KnowledgeBase/Tenants/{server.TENANT}/Tasks"
+    params = {"page_size": 1, "task_type": ["ontology_edit", "metadata_edit"]}
 
+    response = client.get(path, params={**params, "page": 1}, headers=headers)
     assert response.status_code == 200, response.text
     body = response.json()
     assert set(body) == {"value", "next_link", "total_count"}
     assert body["total_count"] == 2
     assert len(body["value"]) == 1
-    assert "task_type=ontology_edit" in body["next_link"]
-    assert "task_type=metadata_edit" in body["next_link"]
-    assert {"kg_chunk_orthogonal", "ontology_chunk_unbind"}.isdisjoint(
-        {item["task_type"] for item in body["value"]}
-    )
+    assert body["next_link"] == "?page=2&page_size=1"
+
+    response = client.get(path, params={**params, "page": 2}, headers=headers)
+    assert response.status_code == 200, response.text
+    last = response.json()
+    assert last["next_link"] is None
+    assert last["total_count"] == 2
+    assert len(last["value"]) == 1
+    assert {body["value"][0]["task_type"], last["value"][0]["task_type"]} == {
+        "ontology_edit",
+        "metadata_edit",
+    }
