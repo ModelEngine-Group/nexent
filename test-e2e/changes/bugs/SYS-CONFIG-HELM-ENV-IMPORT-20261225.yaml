@@ -1,0 +1,80 @@
+schema_version: '1.0'
+change:
+  change_id: SYS-CONFIG-HELM-ENV-IMPORT-20261225
+  change_type: bugfix
+  bug_id: SYS-CONFIG-HELM-ENV-IMPORT-20261225
+  title: Import environment-managed system settings before the Helm SQL migration Job
+  description: >-
+    Route the Helm active-release SQL migration Job through the shared backend launcher so it
+    imports environment-changed managed settings before SQL seeding, and package the shared
+    import bootstrap files in both backend service images.
+  observed_behavior: >-
+    The Helm active-release SQL migration Job executed run-sql-migrations.sh directly and received
+    only the PostgreSQL connection variables. A direct Helm upgrade therefore skipped the
+    one-time environment import, so values the operator had changed in .env, including
+    MAX_CONVERSATION_TURNS and MAX_CONVERSATIONS_PER_USER, were replaced by the SQL seed defaults.
+    The runtime image used by the default Job also lacked the shared bootstrap import modules.
+  expected_behavior: >-
+    The Helm active-release SQL migration Job inherits the deployment ConfigMap and Secrets and
+    runs the shared start-backend launcher in migrate mode, which imports untouched environment
+    values before the SQL migration runner. Page-saved values remain authoritative and invalid
+    environment values fall back for their own key. Both Management and Runtime images can run
+    the shared import command.
+  escaped_stage: D3
+  coverage_gap:
+    type: missing_boundary
+    description: >-
+      SYS-CONFIG-ENV-IMPORT-D3-001 covered the import CLI, startup launcher, Docker deployment
+      and Compose upgrade, but had no Helm active-release migration Job boundary or assertion
+      that its container receives the deployment environment and runs the launcher.
+  feature_contract_changed: false
+  affected_features:
+    existing: [SYSTEM-CONFIGURATION]
+    added: []
+    modified: []
+    retired: []
+  affected_cases:
+    existing: [SYS-CONFIG-MANAGEMENT-D2-001, SYS-CONFIG-HOT-REFRESH-D3-001, SYS-CONFIG-JOURNEY-D4-001]
+    added: []
+    modified: [SYS-CONFIG-ENV-IMPORT-D3-001]
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    test_selectors:
+      - test/backend/deploy/test_backend_launchers.py
+      - test/backend/deploy/test_service_image_sources.py
+      - test/backend/deploy/test_ops_monitoring_bootstrap.py
+    behaviors:
+      - Render the real Helm chart and assert the active-release SQL migration Job uses the shared start-backend launcher with migrate mode and the deployment ConfigMap and Secret envFrom sources.
+      - Keep the paused bootstrap Job and runtime-only Helm rendering behavior intact while the migration Job inherits the same environment sources.
+      - Package the shared system configuration environment import modules in the common backend image layer used by both Management and Runtime.
+    reason: >-
+      The Helm templates and shared image packaging are deployment contracts; manifest rendering
+      and image-source assertions catch missing launcher, environment or image wiring before the
+      real database flow. The existing launcher order and failure-tolerance unit tests remain the
+      regression proof for start-backend.sh.
+  notes: >-
+    No sibling nexent-doc checkout exists, so this lightweight bugfix record holds the design and
+    verification evidence. SYSTEM-CONFIGURATION already requires the one-time upgrade import, so
+    no Feature rule change is needed. SYS-CONFIG-ENV-IMPORT-D3-001 is strengthened with AC-20:
+    the real Helm chart is rendered, its migration Job environment is resolved exactly as
+    Kubernetes merges envFrom and explicit env, and the rendered command is executed against the
+    real PostgreSQL database at the v2.9.1 baseline. The other listed Cases are selected unchanged
+    for regression. WSL Ubuntu 24.04 verification used an isolated kind v1.37.0 cluster with a real
+    PostgreSQL 15 Pod and a runtime-only Helm release (nexent-config disabled). The v2.9.1 baseline
+    database was seeded from the old chart's rendered SQL ConfigMap (init.sql plus migrations through
+    v2.9.1_024, 19 active configuration keys). Helm revision 1 (old chart) completed its migration
+    Job without importing the environment and left MAX_CONVERSATIONS_PER_USER=1000 and
+    MAX_CONVERSATION_TURNS=100 despite nexent-env carrying 5000 and 999, proving the gap. After
+    saving MAX_CONVERSATION_TURNS=321 from the page, Helm revision 2 (current chart) completed
+    e2e-upgrade-sql-migrate-2 through start-backend.sh: the Job log recorded "System configuration
+    environment import finished; 37 values written" before "[sql-migrations] migration check
+    complete", applied the v2.9.2 migrations including
+    v2.9.2_003_system_configuration_hot_batch2.sql, and stored MAX_CONVERSATIONS_PER_USER=5000,
+    MAX_CONVERSATION_TURNS=321 (updated_by=operator), NORTHBOUND_IDEMPOTENCY_TTL_SECONDS=1800 and
+    38 active keys. Helm revision 3 wrote 0 values, logged "migration target is current. Skipping
+    application SQL." and preserved all stored values. The isolated kind cluster, port-forward,
+    temporary files and test PostgreSQL container were removed; the existing kind-dev nexent
+    devspace release was not modified. The default Runtime image still lacks the pre-existing
+    deploy/sql/tools/supabase_to_postgres packaging used by older migration replays; that is
+    outside this fix and does not affect the tested v2.9.1 upgrade path, which skips old migrations.

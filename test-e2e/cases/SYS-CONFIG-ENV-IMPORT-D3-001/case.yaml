@@ -11,11 +11,11 @@ case:
   priority: P0
   status: active
   automation: automated
-  objective: Prove the one-time upgrade import against a real PostgreSQL database, the real import CLI, the real SQL migration runner, the real deployment .env preparation and the real Docker deploy publication function, including both managed batches, the exact v2.9.0-tag-to-v2.9.2 upgrade path, page-value precedence, MMR cross-field validation, timestamp idempotency, soft-delete non-resurrection, fresh-install table creation, startup that never blocks and the real container deployment upgrade through the built management image and Compose.
-  preconditions: [An isolated PostgreSQL database is available with owned cleanup, and a Docker daemon with Compose v2 plus the built management and PostgreSQL images is available for the real-container publication scenario.]
+  objective: Prove the one-time upgrade import against a real PostgreSQL database, the real import CLI, the real SQL migration runner, the real deployment .env preparation, the real Docker deploy publication function and the real Helm SQL migration Job manifest, including both managed batches, the exact v2.9.0-tag-to-v2.9.2 upgrade path, page-value precedence, MMR cross-field validation, timestamp idempotency, soft-delete non-resurrection, fresh-install table creation, startup that never blocks and the real container deployment upgrade through the built management image and Compose.
+  preconditions: [An isolated PostgreSQL database is available with owned cleanup, Helm is available for the rendered Kubernetes migration Job scenario, and a Docker daemon with Compose v2 plus the built management and PostgreSQL images is available for the real-container publication scenario.]
   test_data:
     environment: Managed environment values deliberately differ from the built-in defaults, and one key is already changed in the database.
-    scenarios: [environment import, default fallback, page value precedence, repeat startup, exact v2.9.0 upgrade to batch two, all batch-two keys, invalid value fallback, MMR cross-field convergence, retired and non-scalar keys, soft-delete non-resurrection, fresh install, table shape parity, untouched environment, legacy .env merge, real docker deploy publication, real Docker Compose container upgrade publication, concurrency, seed after import, startup command, legacy and visibility boolean spellings, audit fields, rollback, launcher order]
+    scenarios: [environment import, default fallback, page value precedence, repeat startup, exact v2.9.0 upgrade to batch two, all batch-two keys, invalid value fallback, MMR cross-field convergence, retired and non-scalar keys, soft-delete non-resurrection, fresh install, table shape parity, untouched environment, legacy .env merge, real docker deploy publication, real Docker Compose container upgrade publication, real Helm migration Job wiring, concurrency, seed after import, startup command, legacy and visibility boolean spellings, audit fields, rollback, launcher order]
   steps:
   - order: 1
     action: Restore untouched SQL seed rows, set managed environment values including a blank and a whitespace-only definition, and run the import.
@@ -74,6 +74,9 @@ case:
   - order: 19
     action: Build an isolated Compose project from the real compose files, start a real PostgreSQL container, apply the exact v2.9.0 baseline through the built management image, save one page-owned value, set user values for every managed key (including a fractional RUNTIME_PARALLEL_EXECUTOR_TIMEOUT_SECONDS and conflicting MMR values), then run the real `publish_shared_workbench` against the real image and containers twice.
     expected: The first real container publication imports every untouched managed value before migrating, retains the page-owned value, converges the MMR pair, applies v2.9.0_020 and batch two, replays the merged migration, publishes Workbench and persists the fractional parallel timeout; the second publication writes zero values and skips every migration without changing stored rows.
+  - order: 20
+    action: Render the real Helm application chart with user values for first-batch and batch-two managed keys in `nexent-env`, resolve the migration Job environment exactly as Kubernetes merges its ConfigMap and Secret sources and explicit env, then execute the rendered Job command with its environment against a real PostgreSQL database prepared at the v2.9.1 baseline and one page-owned value.
+    expected: The rendered active-release SQL migration Job uses `start-backend.sh` with `NEXENT_SQL_STARTUP_MODE=migrate` and inherits `nexent-config`, `nexent-env`, `nexent-monitoring-env` and `nexent-secrets` through `envFrom`; executing its command imports the environment values before the migration runner, keeps the page-owned value, imports the batch-two value and applies the later migration.
   expected_results:
   - Environment values already changed by the operator are imported without page re-entry, and an unset or blank definition falls back to the built-in default.
   - A value already changed in the page is never overwritten by the environment, including a restored default, an operator id of system and an operator-owned row with untouched timestamps, while an empty updater is still seeded.
@@ -94,12 +97,14 @@ case:
   - Conflicting MMR environment values are converged to a valid pair before commit, page-saved values win, and the shared repository loads the resulting snapshot.
   - The real docker deploy publication path runs the import CLI before the migration runner and launches the management commands with the merged .env values.
   - The real Docker Compose upgrade starts the built management image against a real PostgreSQL container, imports 37 untouched managed values while preserving one page-owned value, converges the MMR pair, stores the fractional parallel executor timeout, publishes Workbench, and is idempotent on the second publication.
+  - The real Helm chart renders an active-release SQL migration Job that uses the shared startup launcher and receives the deployment environment, and executing that rendered command against a v2.9.1 database imports environment values before applying the later migration while preserving a page-owned value.
   forbidden_side_effects:
   - No environment fallback at runtime, no partial batch write, no invalid MMR cross-field pair, no restored retired or soft-deleted key, no rewritten environment or Secret definition, no extra column or table and no unowned resource left behind.
   integration_boundary:
   - Real PostgreSQL protocol through the shared system configuration table, real import CLI and real SQL migration runner
   - Real deployment .env preparation, real docker deploy publication function, real startup launcher and startup command process against that database
   - Real Docker Compose upgrade with the built management image, a real PostgreSQL container, the real start-backend.sh entrypoint, the real import CLI, the real migration runner and the real management publication commands
+  - Real Helm chart rendering and Kubernetes container environment resolution for the SQL migration Job, with the rendered command executed against the real PostgreSQL database
   observations: [Database rows, create_time and update_time gap, audit fields, imported values, MMR pair validity, table shape including indexes, launcher call order, publication call order, command exit codes, container migration ledger timestamps and cleanup receipts]
   cleanup:
   - Restore managed values and timestamps, remove test-owned keys, injected triggers and stub launchers, recreate the table after the fresh-install cases, terminate the backend an abandoned deadline left behind, close the owned database pool, and remove test-owned Compose project containers, networks, volumes and temporary directories.
@@ -202,4 +207,9 @@ case:
     description: The real Docker Compose upgrade runs the built management image against a real PostgreSQL container, imports every untouched managed value while preserving page values and MMR validity, publishes Workbench, and is idempotent on the next publication.
     steps: [19]
     expected_results: [19]
+    forbidden_side_effects: [1]
+  - id: AC-20
+    description: The rendered Helm active-release SQL migration Job uses the shared startup launcher, inherits the deployment environment and imports first-batch and batch-two values before the SQL migration while preserving a page-owned value.
+    steps: [20]
+    expected_results: [20]
     forbidden_side_effects: [1]

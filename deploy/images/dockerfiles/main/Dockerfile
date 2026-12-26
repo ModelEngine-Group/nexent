@@ -164,6 +164,10 @@ COPY backend/tools/nl2agent /opt/backend/tools/nl2agent
 COPY backend/tools/__init__.py /opt/backend/tools/
 COPY VERSION /opt/nexent/VERSION
 COPY --chmod=0755 deploy/common/run-sql-migrations.sh deploy/common/start-backend.sh /opt/nexent/scripts/
+COPY deploy/common/bootstrap/__init__.py \
+     deploy/common/bootstrap/environment_values.py \
+     deploy/common/bootstrap/import_env_system_config.py \
+     /opt/deploy/common/bootstrap/
 
 FROM management-base AS management
 

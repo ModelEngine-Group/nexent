@@ -509,7 +509,16 @@ def test_helm_sql_is_migrated_independently_of_management(chart_dirs: dict[str, 
                and document["metadata"]["labels"].get("app") == "nexent-sql-migrate")
     pod = job["spec"]["template"]["spec"]
     migrator = pod["containers"][0]
-    assert migrator["command"] == ["/opt/nexent/scripts/run-sql-migrations.sh", "--migrate"]
+    assert migrator["command"] == ["/opt/nexent/scripts/start-backend.sh", "true"]
+    assert migrator["envFrom"] == [
+        {"configMapRef": {"name": "nexent-config"}},
+        {"secretRef": {"name": "nexent-env"}},
+        {"secretRef": {"name": "nexent-monitoring-env"}},
+        {"secretRef": {"name": "nexent-secrets"}},
+    ]
+    migrator_env = {item["name"]: item.get("value") for item in migrator["env"]}
+    assert migrator_env["NEXENT_SQL_STARTUP_MODE"] == "migrate"
+    assert migrator_env["NEXENT_SQL_SKIP_IF_CURRENT"] == "true"
     assert migrator["volumeMounts"] == [{"name": "nexent-sql-files", "mountPath": "/opt/nexent/sql", "readOnly": True}]
     assert pod["automountServiceAccountToken"] is False
 
@@ -552,10 +561,17 @@ def test_helm_renders_the_migration_job_when_management_is_disabled(chart_dirs: 
     job, = [doc for doc in docs if doc.get("kind") == "Job"]
     migrator = job["spec"]["template"]["spec"]["containers"][0]
     assert migrator["image"].endswith(":runtime-release")
-    assert "envFrom" not in migrator
+    assert migrator["command"] == ["/opt/nexent/scripts/start-backend.sh", "true"]
+    assert migrator["envFrom"] == [
+        {"configMapRef": {"name": "nexent-config"}},
+        {"secretRef": {"name": "nexent-env"}},
+        {"secretRef": {"name": "nexent-monitoring-env"}},
+        {"secretRef": {"name": "nexent-secrets"}},
+    ]
     assert {entry["name"] for entry in migrator["env"]} == {
         "POSTGRES_HOST", "POSTGRES_PORT", "POSTGRES_USER", "POSTGRES_DB",
         "NEXENT_POSTGRES_PASSWORD", "NEXENT_SQL_SKIP_IF_CURRENT",
+        "NEXENT_SQL_STARTUP_MODE",
     }
 
 

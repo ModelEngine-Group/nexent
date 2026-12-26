@@ -79,6 +79,22 @@ def test_independent_target_installs_deployment_plugins_without_peer_sources(ser
     assert (ROOT / "backend/tools/langchain").is_dir()
 
 
+def test_shared_images_package_the_system_configuration_environment_import():
+    dockerfile = (ROOT / "deploy/images/dockerfiles/main/Dockerfile").read_text(encoding="utf-8")
+    common = dockerfile.split("FROM scratch AS backend-common-files\n", 1)[1].split("\nFROM ", 1)[0]
+    normalized = common.replace("\\\n", " ")
+    for source in (
+        "deploy/common/bootstrap/__init__.py",
+        "deploy/common/bootstrap/environment_values.py",
+        "deploy/common/bootstrap/import_env_system_config.py",
+    ):
+        assert source in normalized
+    assert "/opt/deploy/common/bootstrap/" in normalized
+    for role in ("management", "runtime"):
+        section = dockerfile.split(f" AS {role}\n", 1)[1].split("\nFROM ", 1)[0]
+        assert "COPY --link --from=backend-common-files /opt/ /opt/" in section.splitlines()
+
+
 def test_independent_images_do_not_package_other_service_implementations():
     dockerfile = (ROOT / "deploy/images/dockerfiles/main/Dockerfile").read_text(encoding="utf-8")
     copies = [line.split() for line in dockerfile.replace("\\\n", " ").splitlines() if line.startswith("COPY ")]

@@ -4,7 +4,7 @@ implementations:
 - framework: pytest
   file: test.py
   selector: test_
-timeout_seconds: 180
+timeout_seconds: 240
 acceptance_bindings:
   AC-01: [test_upgrade_imports_environment_values_over_sql_defaults, test_unset_keys_are_written_with_the_catalog_default, test_blank_environment_value_is_treated_as_unset]
   AC-02: [test_page_value_wins_over_environment_value, test_page_save_back_to_the_default_still_wins_over_the_environment, test_page_save_by_an_operator_named_system_still_wins, test_operator_owned_row_with_untouched_timestamps_is_not_imported, test_row_with_an_empty_updater_is_treated_as_seeded, test_page_owned_key_with_an_invalid_environment_value_is_never_read]
@@ -25,6 +25,7 @@ acceptance_bindings:
   AC-17: [test_conflicting_mmr_environment_values_are_imported_as_a_valid_pair, test_page_saved_mmr_final_wins_over_conflicting_environment_candidate, test_page_saved_mmr_candidate_wins_over_conflicting_environment_final]
   AC-18: [test_real_docker_deploy_publication_imports_before_migrations]
   AC-19: [test_real_docker_compose_upgrade_imports_env_and_publishes_workbench]
+  AC-20: [test_helm_migration_job_imports_environment_before_sql_migration]
 preparation:
   families: []
   anchors: false
@@ -73,4 +74,8 @@ notes: >-
   containers. It asserts all 38 stored keys, page precedence, MMR convergence,
   migration ledger replay, Workbench publication and second-run idempotency,
   and removes its own project containers, network and volumes.
+  AC-20 renders the real Helm application chart with base64 environment data,
+  resolves the migration Job container environment from its ConfigMap and
+  Secret envFrom entries plus explicit overrides, and executes the rendered
+  Job command against the real PostgreSQL database at the v2.9.1 baseline.
   No shared assets are retained.
