@@ -670,7 +670,7 @@ const AidpGraphCanvasTab: React.FC<AidpGraphCanvasTabProps> = ({
           typeName={nodeTypeName}
           fullscreen={fullscreenActive}
           onToggleFullscreen={() => void toggleFullscreen()}
-          statistics={
+          statistics={(loadedNodes, loadedEdges) => (
             <GraphPanel
               side="stats"
               open={statsRequested}
@@ -687,11 +687,11 @@ const AidpGraphCanvasTab: React.FC<AidpGraphCanvasTabProps> = ({
                 chunkCount={chunkCount}
                 knowledgeScope={knowledgeScope}
                 nodeTypeName={nodeTypeName}
-                loadedNodes={statsQuery.data?.total_node_count ?? 0}
-                loadedEdges={statsQuery.data?.total_edge_count ?? 0}
+                loadedNodes={loadedNodes}
+                loadedEdges={loadedEdges}
               />
             </GraphPanel>
-          }
+          )}
           onExplore={async (node) => {
             setOverview(false);
             clearSearch();

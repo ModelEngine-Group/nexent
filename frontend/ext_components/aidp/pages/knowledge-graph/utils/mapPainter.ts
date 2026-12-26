@@ -56,6 +56,31 @@ export class MapPainter {
     this.schedule();
   }
   private overview?: HTMLCanvasElement;
+  private edgePreview?: HTMLCanvasElement;
+
+  // A large subgraph can have thousands of long lines that cross the viewport.
+  // Rasterise their world-space projection once while moving. As soon as the
+  // camera rests, paint the visible edges and their labels at native resolution.
+  private previewEdges(ends: Uint32Array) {
+    const { x, y, w, h } = this.box;
+    const { xy } = this.graph;
+    const scale = 1200 / Math.max(w, h);
+    const layer = document.createElement("canvas");
+    layer.width = Math.ceil(w * scale);
+    layer.height = Math.ceil(h * scale);
+    const ctx = layer.getContext("2d")!;
+    ctx.strokeStyle = "rgba(109,149,201,.48)";
+    ctx.lineWidth = 0.8;
+    ctx.beginPath();
+    for (let j = 0; j < ends.length; j += 2) {
+      const a = ends[j] * 2,
+        b = ends[j + 1] * 2;
+      ctx.moveTo((xy[a] - x + w / 2) * scale, (xy[a + 1] - y + h / 2) * scale);
+      ctx.lineTo((xy[b] - x + w / 2) * scale, (xy[b + 1] - y + h / 2) * scale);
+    }
+    ctx.stroke();
+    return layer;
+  }
   // Cache a point layer for distant views. Labels, hits and edges still use
   // original coordinates, including all endpoints of a selected hub.
   private makeDensity() {
@@ -367,7 +392,19 @@ export class MapPainter {
       context.putImageData(image, 0, 0);
       c.drawImage(layer, 0, 0, w, h);
     }
-    if (this.local && id < 0 && g.ends) {
+    if (this.local && id < 0 && g.ends && this.moving && g.ends.length > 3000) {
+      const layer = (this.edgePreview ??= this.previewEdges(g.ends));
+      const box = this.box;
+      c.globalAlpha = Math.min(1, 3 / z);
+      c.drawImage(
+        layer,
+        (box.x - box.w / 2 - x) * s + w / 2,
+        (box.y - box.h / 2 - y) * s + h / 2,
+        box.w * s,
+        box.h * s
+      );
+      c.globalAlpha = 1;
+    } else if (this.local && id < 0 && g.ends) {
       c.strokeStyle = "#87a6cd";
       c.globalAlpha = 0.37;
       c.lineWidth = 0.7;

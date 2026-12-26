@@ -36,7 +36,7 @@ interface Props {
   onToggleFullscreen: () => void;
   onExplore: (node: AidpGraphNode) => void;
   typeName: (type: string) => string;
-  statistics: React.ReactNode;
+  statistics: (loadedNodes: number, loadedEdges: number) => React.ReactNode;
   onLocated: () => void;
 }
 const number = (v: number) => v.toLocaleString();
@@ -267,7 +267,7 @@ export default function GraphOverview({
               />
             </div>
           )}
-          {statistics}
+          {statistics(map?.kind.length ?? 0, (map?.ends?.length ?? 0) / 2)}
         </div>
         {shown && (
           <aside className="z-10 flex w-[min(355px,45%)] shrink-0 flex-col gap-3 overflow-auto border-l border-slate-200 bg-white p-4 text-sm">
