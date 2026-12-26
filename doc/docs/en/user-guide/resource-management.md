@@ -96,38 +96,37 @@ A user can hold multiple ordinary roles (for example, Administrator + Developer)
 
 Besides built-in roles, tenant administrators and the Super Administrator can create **custom roles** for a tenant and grant menus and operations granularly. A custom role is valid only in its tenant, and users assigned the role receive the corresponding menus and permission points. For the full list of permission points, see [Permission Catalog and Permission Points](#_3-7-permission-catalog-and-permission-points).
 
-#### Role Management
+Entry: **Resource Management → Roles** (visible only to tenant administrators and the Super Administrator). The list supports name search, type filtering, and sorting; row actions are bind users, edit, copy, and delete. Built-in roles are read-only, and only **Developer** and **Regular User** can be copied; custom roles can be edited, bound, copied, and deleted.
 
-Entry: Resource Management → Roles (the tab is visible only to tenant administrators and the Super Administrator).
+#### Role Parameters
 
-- **Toolbar**: role name search, refresh, column settings (tick columns to show; role name is required, with **Restore default columns**) and the primary **Create role** button; creating is disabled with the tooltip "Custom role limit reached" once the limit is reached
-- **Clearing search**: clicking the clear icon, or deleting the text with Backspace until the box is empty, both drop the applied keyword, return to page 1, and re-query the list — the view never stays on stale search results
-- **List**: shows role name, description, type (built-in/custom), member count, creation time, update time, and actions; clicking a role name opens the details drawer; supports filtering by type, sorting by member count/creation time/update time, and dragging column widths; pagination offers 10/20/50 page sizes, quick jump, and a "total N" summary; with 20/50 rows per page the table body scrolls independently inside the table while the toolbar and pagination stay visible, and the body scrolls back to the top after changing page, page size, search, filter, or sort; empty, filtered-empty, load-failed retry, and loading skeleton states are provided
-- **Row actions**: bind users, edit, copy, and delete (icon buttons); only custom roles can be edited, bound, or deleted, while built-in roles open as a read-only details view; among built-in roles only **Developer** and **Regular User** can be copied, while Administrator cannot; every custom role can be copied, and the copy is named "original name - Copy"; when that would exceed 50 characters the original name is truncated first so the total stays within the limit
-- **Create a role (two steps)**: the drawer is titled **Create role** with a step bar **Create role → Bind users**. Step 1 enters the role name (required, up to 50 characters, with a character counter) and optional description (up to 200 characters) and configures permissions; you cannot move to step 2 until the name passes validation, and step-bar navigation is subject to the same validation; step 2 optionally binds users, which can also be done later on the Users tab or from the role list
-- **Edit and view**: edit and details share one drawer layout with controls disabled in details; the drawer shows the member count, which opens the member list of the role; the role name cannot be empty, cannot exceed 50 characters, cannot contain `<`, `>`, or control characters, and must be unique within the tenant
-- **Limit**: Each tenant can create at most **50** custom roles; creating is disabled after the limit is reached
-- **Delete**: A role with members cannot be deleted; unbind members first. A second confirmation appears before deletion, which cannot be undone
-
-#### Permission Editor
-
-The permission editor inside the role drawer groups permissions by menu: the permission catalog is on the left and the **menu preview** is on the right. Each menu is a card in the catalog, and each card is a **resource × action** matrix: resources of the menu as rows and actions such as view, create, edit, delete, use, audit, and full scope as columns; hover any permission point to see its description.
-
-| Element | Description |
+| Parameter | Rule |
 | --- | --- |
-| **Full scope (`full_scope`)** | A pure UI select-all toggle: it reads as checked only while every concrete action of the resource is selected and is not stored by itself; it never locks a dependency and does not change the checked state of other permission points |
-| **Automatic dependency completion** | Selecting edit, delete, use, and similar actions automatically adds their dependencies and highlights what changed; if dependencies are still missing on save, a **Missing dependencies** confirmation lists them, and **Complete and save** adds them and saves |
-| **Dependency protection** | A permission point required by another selected permission stays checked and locked, with the tooltip "This permission is required by …; remove those permissions first" |
-| **Hidden menus / tabs** | Hiding a menu clears every permission under it and also clears permissions that depend on them (the message reports how many were cleared); permissions under a hidden menu or tab cannot be selected and the tooltip asks you to restore the menu in the preview first; hidden state is saved with the role |
-| **Menu preview** | Fixed on the right; shows the menus and tabs the role will see after login; Workbench, Agent Chat, and Automation Tasks are fixed menus visible to every role and cannot be hidden |
-| **Eye button** | Every menu and tab has an eye button (tooltip hide menu / show menu; tabs can be hidden individually); hidden rows are dimmed with a **Menu hidden** badge, and tab rows show **Tab hidden** |
-| **Shared permission refresh** | Saving refreshes the permission cache immediately; logged-in users of the role are evaluated with the new permissions on their next request |
+| Role name | Required; up to 50 characters; cannot contain `<`, `>`, or control characters; unique within the tenant |
+| Description | Optional, up to 200 characters |
+| Permissions | Select permission points in a resource × action matrix; dependencies below |
+| Limit | At most **50** custom roles per tenant; creating is disabled at the limit |
+| Copy | The copy is named "original name - Copy"; overlong names are truncated so the total stays within 50 characters |
+| Delete | A role with members cannot be deleted; unbind all members first; deletion cannot be undone |
+
+Creating a role takes two steps: name, description, and permissions first, then optional user binding; users can also be bound later on the Users tab or from the role list.
+
+#### Permission Rules
+
+| Rule | Description |
+| --- | --- |
+| Full scope (`full_scope`) | Selects all actions of a resource; shown as checked only when every concrete action is checked; not saved on its own |
+| Dependency auto-fill | Checking edit, delete, use, etc. auto-selects their dependencies; missing dependencies at save are listed and filled after confirmation |
+| Dependency lock | A point depended on by other checked points stays checked and locked until the dependents are unchecked |
+| Hidden menus / tabs | Hiding a menu clears all its permissions and other points that depend on them; the hidden state is saved with the role |
+| Fixed menus | Workbench, Agent Chat, and Automation Tasks are visible to every role and cannot be hidden |
+| Effect timing | Saving refreshes the permission cache immediately; signed-in users of the role are evaluated with the new permissions on their next request |
 
 #### Binding and Unbinding Users
 
-- **Bind users**: the **Bind users** drawer (titled **Bind users · role name**, 880 wide) lets you search, filter by user group, and page through users of the tenant; the footer shows the selected count and a **Bind** button; the hint says "Selected users receive this role; their existing roles stay. You can also change this later from the Users tab." Binding results are reported in three ways: if any user fails, it warns "N users could not be bound; check and try again"; users who already hold the role are skipped — when all are skipped it warns "N users already have this role and were skipped", and when some were bound it warns "Bound N users; M users already had this role and were skipped"; when everything succeeds it reports success. After binding, the role's member list opens automatically
-- **Member list**: click a role name or member count to open the **Member list** drawer (titled **role name · Members**, 880 wide) with columns for username, email, user groups, current roles, and actions; it supports search, filtering by user group, and pagination with a "total N" footer; only custom roles show the unbind icon (built-in roles have no action column); the empty state hints to add members via **Bind users**
-- **Unbinding limits**: a user must keep at least one role after unbinding, and unbinding the last role is rejected; the Super Administrator never coexists with custom roles and does not appear in a custom role's member list
+- **Bind**: open **Bind users** from the role list, search, filter by group, and select users of the tenant; binding is additive and existing roles stay; users who already hold the role are skipped with a count
+- **Member list**: click the role name or member count to view members (username, email, groups, current roles) with search and group filtering; only custom roles allow unbinding
+- **Unbind limits**: a user must keep at least one role; unbinding the last role is rejected; the Super Administrator never coexists with custom roles
 
 ## II. Tab Access Permissions
 
@@ -292,12 +291,16 @@ When accessing a resource, effective permission is resolved in this order:
 
 #### Grant Entry and Interaction
 
-- **Entries inside Resource Management**: the shield **Set access** icon button (`ResourceGrantAction`) in the action column of the model, knowledge base, agent, MCP service, and skill lists. The button renders only when all of the following hold: a tenant is selected and the resource ID is valid; non-model resources belong to the current tenant; knowledge bases require `kb:edit` and models require `model:edit`; it is disabled in read-only mode or when the tenant does not allow operations. Model grants can target an explicit tenant; other resources are limited to the current tenant
-- **Other entries**: the **Access grants** card on knowledge base details; the **Permissions** step when editing an agent; MCP service details and the Skill create/details dialog; the grant field in the AIDP knowledge base create/edit page
-- **Grant dialog**: choose the scope first (Selected groups / Everyone in this tenant / Private), then select user groups in the group tree and set **Can view / Can edit** or **Can use**; supports searching groups, bulk permission assignment, and expanding groups to show covered member counts; parent and child groups are independent and must be selected separately ("Parent groups and subgroups have independent permissions. Select each group and set its permissions separately.")
-- **Read-only view**: without edit permission the button becomes **View access**; for Skills the server must also return the can-manage-grants flag, otherwise the grant field is read-only
-- **Save and confirmation**: saving refreshes the grant cache; changing knowledge base access may show a second confirmation (for example, making it private, downgrading to read-only, or revoking your own access), and only submits after confirmation
-- **Lost access**: if access is already gone when opening knowledge base details, the page shows "You no longer have access to this knowledge base"
+| Entry | Location |
+| --- | --- |
+| Resource Management | The **Set access** row action in the model, knowledge base, agent, MCP service, and skill lists (knowledge bases need `kb:edit`, models need `model:edit`; models can target another tenant, other resources are limited to the current tenant) |
+| Knowledge base | The **Access** section of the create panel and the details page |
+| Agent | The **Permissions** step of Agent Configuration |
+| MCP / Skill | Service details, skill create and details dialogs |
+| AIDP knowledge base | The permissions section of the create and edit pages |
+
+- Choose the scope first (selected groups / everyone in this tenant / private), then select groups and set actions; parent and child groups are independent and must be selected separately
+- Without edit permission the grant is view-only; a save that removes your own access or downgrades it to read-only asks for a second confirmation
 
 #### Default Grants
 
@@ -457,100 +460,84 @@ On the "Memory Settings" tab of Resource Management, admins can control the **te
 
 ### 4.6 User Management
 
-Administrators and the Super Administrator manage tenant members under **Resource Management → Users**; read-only identities can only view.
-
-#### Viewing and Filtering
-
-- The toolbar runs left to right: search box (placeholder **Search by email or username**, or **Search username** for CAS accounts), **Import users** button (shown only when the account can manage users and the current tenant is not the default tenant), multi-select role filter (placeholder **Role**, collapsing to "Role N" when multiple are selected), multi-select group filter (placeholder **User Group**, tree drop-down), and the **Clear filters** link (disabled without filters)
-- The list shows username (display name preferred, falling back to username), email (falls back to username when missing), role tags (first two plus a collapsed count with a hover tooltip), group tags (unresolvable group IDs are dropped and `-` is shown when none resolve), and actions
-- The list uses a compact fixed-layout table with 10 rows per page by default and 10/20/50/100 options remembered per table; the action column is hidden without management permission or in read-only mode
-- Roles are shown as tags; multiple roles and custom roles display their role names; for managers the role filter options come from assignable roles, while read-only identities build them from roles already present in the list
+Entry: **Resource Management → Users**. Administrators and the Super Administrator manage tenant members; read-only identities can only view. The list supports search by email/username and filters by role and group; row actions are edit, reset password, and delete, plus Excel bulk import and bulk deletion.
 
 #### Edit User
 
-Click **Edit** in a user row to modify the user's roles and user groups:
+Modify a user's roles and groups:
 
-- **Roles**: choose from assignable roles (see below); built-in roles and custom roles are shown as a multi-select, and at least one role is required
-- **User groups**: multi-select in the group tree; selected groups are added and existing groups are kept
-- The row **Edit** action is disabled for the Super Administrator; non-super administrators can only manage members of their own tenant
-- Removing your own Administrator role is disabled with the message "You cannot remove your own administrator role"; if the tenant would have no active administrator the change is rejected with "A tenant must keep at least one active administrator"
-- Adding administrators beyond the **max administrators per tenant** setting shows "The tenant has reached the maximum number of administrators"
-- Assignable roles: ordinary built-in roles and custom roles of the tenant; the Super Administrator is not assignable; platform API accounts can only be assigned Developer, Regular User, or a custom role
-- Concurrent role update conflicts show "Role update conflict. Refresh the list and try again."
-
-#### Delete User
-
-- Members other than yourself and the Super Administrator can be deleted; when management is allowed the table has a checkbox column (yourself and the Super Administrator cannot be selected), and once rows are selected a header bar shows **N selected**, **Clear selection**, and **Delete selected**; at most 500 users can be selected, otherwise "Select up to 500 users." is shown
-- Before deletion the impact is shown: the count and details of personal knowledge bases to be deleted (while counting it shows "Counting personal knowledge bases…", and failures report that details are temporarily unavailable); shared knowledge bases are kept
-- Users who cannot be deleted are listed with reasons (current account, user not found, not in the selected tenant, Super Administrator); the deletion does not run in that case
-- A tenant can run only one user import or bulk deletion at a time; conflicts show "A user import or bulk deletion is already in progress for this tenant. Try again later."
-- The row **Reset password** action is disabled for yourself and the Super Administrator; non-super administrators cannot reset Administrator passwords; **Delete** is disabled for yourself and the Super Administrator
+- **Roles**: multi-select built-in roles and custom roles of the tenant, at least one required; the Super Administrator is not assignable; platform API accounts can only be assigned Developer, Regular User, or a custom role
+- **Groups**: multi-select in the group tree; existing groups stay
+- Limits: you cannot remove your own Administrator role; a tenant must keep at least one active Administrator; new administrators cannot exceed the max-administrators-per-tenant setting; the Super Administrator cannot be edited, and non-super administrators manage only their own tenant
 
 #### Reset Password
 
-Administrators click **Reset password** in a user row:
+Click **Reset password** in the row actions, in two steps: verify the administrator's own login password, then set the new password (typed or randomly generated).
 
-1. **Verify administrator identity**: enter your own login password; a wrong password prompts to retry
-2. **Set a new password**: enter manually or click **Generate** and copy it (if the clipboard is unavailable, copy manually)
+- The user's existing sessions end after the reset, and the temporary password must be changed at next login
+- You cannot reset your own or the Super Administrator's password; non-super administrators cannot reset Administrator passwords
+- Enterprise login (CAS/OAuth) accounts have no local password and cannot be reset
 
-- After reset, existing sessions of the user end and they must change the temporary password at next login
-- Enterprise login accounts have no local password and cannot have their password reset
-- After verification expires, close the dialog and start again
+#### Delete Users
+
+- Members other than yourself and the Super Administrator can be deleted; checkbox bulk deletion supports up to **500** users at a time
+- The confirmation shows the impact: personal knowledge bases deleted along with the user (count and details); shared knowledge bases are kept
+- A tenant can run only one import or bulk deletion at a time
 
 #### Bulk Import Users (Excel)
 
-Click **Import users**, download the template, fill in the `.xlsx` file, and upload it through three steps: upload file → check content → confirm import:
+Click **Import users** to download the template, fill it in, and upload the `.xlsx` file in three steps: upload → check → confirm. At most **500 rows** and **2 MB** per file; rows with errors must be fixed and re-uploaded before the whole batch can be imported.
 
-- **Limits**: `.xlsx` only, up to **500 rows** per import, file no larger than **2 MB** (uncompressed no larger than 16 MB); one import at a time per tenant
-- **Template columns**: username, email, role, user group, password; headers must match the template
-- **Username**: required for new users, at most 100 characters, cannot contain `@` or special whitespace; kept unchanged on update
-- **Email**: required; the system uses email to decide create or update; must be unique within the file
-- **Role**: built-in role name/code or custom role ID of the tenant (starting with `R`), comma-separated for multiple; empty means Regular User for new users and keeps existing roles on update
-- **User group**: existing user groups with unique names in the tenant, comma-separated; wrap a name containing commas or double quotes in double quotes and double inner quotes
-- **Password**: optional for new users (randomly generated when empty); manually entered passwords need at least 8 characters with uppercase, lowercase, and digits, and no more than 1024 UTF-8 bytes; ignored on update
-- **Check result**: shows counts of new, updated, and invalid rows; if any row is invalid, fix and re-upload; the whole batch imports only when all rows pass
-- **Invalid reasons**: such as invalid email format, duplicate email in the file, email already used by another tenant or account, invalid username, unsupported role, duplicate or unquoted group name, weak password, cannot remove own Administrator role, etc.
-- **Batch validation**: after import the tenant must keep at least one built-in Administrator and cannot exceed the administrator limit; check results expire when data changes and must be checked again
-- **Import result**: shows new and updated counts; initial passwords are shown only in this result and can be downloaded once within 10 minutes; they are invalid after closing the dialog
+Template fields:
+
+| Field | Rule |
+| --- | --- |
+| Username | Required for new users, up to 100 characters, no `@` or special whitespace; kept unchanged on update |
+| Email | Required; the system decides create vs. update by email; no duplicates within the file |
+| Roles | Built-in role names/codes or custom role IDs (R-prefixed), comma-separated; empty defaults to Regular User on create, keeps roles on update |
+| Groups | Existing groups with unique names in the tenant, comma-separated; wrap names containing commas or quotes in double quotes and double the inner quotes |
+| Password | Optional on create (randomly generated when empty); manual passwords need at least 8 characters with uppercase, lowercase, and digits; ignored on update |
+
+The result shows created and updated counts; initial passwords appear only in this result and can be downloaded once within **10 minutes**, expiring when the dialog closes.
 
 #### Login and Registration Fields
 
-- Login supports **email or username**; usernames are globally unique and case-insensitive
-- Registration requires email, username, password, and invitation code; the username must be 1 to 100 characters and cannot contain `@`, control characters, or special whitespace
-- Passwords need at least 8 characters with uppercase letters, lowercase letters, and digits, and no more than 1024 UTF-8 bytes
+| Field | Rule |
+| --- | --- |
+| Login account | **Email or username**; usernames are globally unique and case-insensitive |
+| Username | 1 to 100 characters, no `@`, control characters, or special whitespace |
+| Password | At least 8 characters with uppercase, lowercase, and digits; at most 1024 bytes in UTF-8 |
+| Registration | Requires email, username, password, and invitation code |
 
 ### 4.7 User Group Management
 
-Administrators and the Super Administrator maintain tenant user groups under **Resource Management → Groups**; other roles that can enter Resource Management and hold `group:view` can view the group tree, members, and resources granted to the group but cannot modify them.
+Entry: **Resource Management → Groups**. Administrators and the Super Administrator maintain tenant user groups; other roles holding `group:view` can view the group tree, members, and resources granted to a group but cannot modify them.
 
-The tab uses a **left organization tree + right details** layout: the **Group structure** card on the left (title shows the count) and the details panel of the selected group on the right; the top toolbar contains a search box (placeholder **Search group name**), a refresh button, and the primary **Create New Group** button.
+The tab shows the organization tree on the left and details on the right: the tree supports search, create, edit, move, delete, and bulk actions; selecting a group shows member statistics, the **Members** list, and **Resources granted to this group** on the right.
 
-#### Group Tree and Hierarchy
+#### Group Parameters
 
-- The left side shows the **Group structure** tree with up to **5 levels**; supports creating top-level and child groups, editing names and descriptions, moving, deleting, and bulk operations
-- Sibling group names cannot repeat; a name cannot contain `/` and cannot exceed 100 characters; each tenant has at most 1000 user groups by default (configurable via `MAX_GROUPS_PER_TENANT` in System Configuration)
-- Nodes show a group icon, direct member count, deduplicated member count including child groups (tooltip "Deduplicated member count including child groups"), a **Level N** tag, and the full path (Location); row actions are new child group, edit, move, and delete
-- **Bulk actions mode**: click **Bulk actions** at the top right of the tree to enter edit mode; a hint bar appears with "Tick groups to move or delete them; hold the handle left of a name to drag it to a new level."; nodes show checkboxes and drag handles, blank space becomes the drop target for the top level, and the action bar provides **Move**, **Delete**, and **Clear selection** together with the selected count; click **Done** to exit. Browsing mode only allows selecting nodes and the usual node actions, with no checkboxes or drag handles
-- In edit mode, hold the handle to the left of a name to drag a group to a new level; or use **Move** to select a new parent group, which moves child groups together; bulk move offers **Move to top level (no parent group)** and lists the groups that could not be moved
+| Parameter | Rule |
+| --- | --- |
+| Depth | Up to **5** levels; moving carries child groups along and the resulting depth cannot exceed the limit |
+| Name | Required, up to 100 characters, no `/`; unique among siblings |
+| Description | Optional |
+| Parent group | Optional; none means top level |
+| Limit | At most **1000** groups per tenant by default (configurable via `MAX_GROUPS_PER_TENANT`) |
 
-#### Create and Edit Groups
+#### Create, Move, and Delete
 
-- **Create New Group**: a two-step drawer with the step bar **Create Group → Bind users**. Step 1 enters name, optional description, and optional parent group; step 2 optionally binds users with search, pagination, and a selected count
-- **Edit Group**: a dialog to change the name and description
-- **Move Group**: the dialog shows the current location and lets you pick a new parent group (the group being moved is disabled), with the hint "Select a new parent group. Its child groups will move together with it."
-- **Delete Group**: a confirmation dialog opens. An empty group shows a plain **Delete** button; a group with child groups or members unfolds the cascade impact (child groups to delete and member bindings to unbind), the button becomes **Cascade delete**, and it stays disabled until "I understand this will also delete N child groups and unbind M member bindings" is ticked. If a plain delete is refused because someone joined the group after the dialog opened, the dialog switches in place to the cascade confirmation and refetches the impact. The impact is re-verified right before execution and a changed scope requires ticking the checkbox again; member bindings are counted per row, so a user in several groups counts once per group; after deletion the group's access to resources ends, while the resources themselves remain
-- **Bulk delete**: shows the number of selected groups, total groups including child groups, and member bindings to be removed; a confirmation checkbox is required before deletion, which cannot be undone
-- The deletion impact comes from a server preview; if the preview fails the page notes that the figures are local estimates, and a changed scope asks for confirmation again
+- **Create**: two steps — name, description, and parent group first, then optional user binding
+- **Move**: choose a new parent; child groups move along; bulk move can target the top level
+- **Delete**: an empty group confirms directly; a group with children or members requires **cascade deletion** — the dialog lists the child groups to delete and member bindings to unbind, and executes only after the confirmation checkbox is ticked. Bindings are counted per row (a user in several groups counts once per group); the group's resource grants end with it, while the resources themselves remain
+- **Bulk actions**: bulk move and bulk delete are supported, with the same checkbox confirmation; deletion cannot be undone
 
-#### Details Panel and Member Management
+#### Member Management
 
-- **Overview**: group name and description (**No Description** when empty; hover to edit), statistics including total members with child groups, direct members, subgroup members, and child group count
-- **Members tab**: titled **Members N**; shows direct members, child group members, and the deduplicated total including child groups
-- The members panel toolbar has a search box (placeholder **Search email or name**) with **Reset**, a bulk remove toggle, and **Add member**; in bulk mode it shows the selected count plus **Remove member**, **Clear selection**, and **Done**
-- Columns are member name (draggable width), email, roles, groups, and actions (remove); direct members can be removed while child group members are read-only with a tooltip to remove them in their own group; the footer shows "N people", and partial failures loading child group members are reported separately as an incomplete list
-- **Add member**: a dialog that selects target groups (searchable) and searches users, showing the selected user count before confirming
-- **Resources granted to this group tab**: lists resources of all types granted to the group with their actions; supports searching by resource name and filtering by resource type (knowledge base, AIDP knowledge base, agent, MCP, skill, model)
-- After adding or removing members or creating child groups, resource access is resolved from the latest membership on the next request; switching back to the **Groups** tab from another tab re-reads the tree and member counts
+- The member list covers direct and child-group members (name, email, roles, groups) with search, add member, and bulk remove
+- Only direct members can be removed here; child-group members are read-only and must be removed in their own group
+- The **Resources granted to this group** tab lists granted resources and actions, searchable by name and filterable by resource type
+- After membership changes, resource access is resolved from the latest membership on the next request
 
 ### 4.8 Filter and Locate Resources
 
