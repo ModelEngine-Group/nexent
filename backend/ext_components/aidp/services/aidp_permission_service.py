@@ -30,9 +30,7 @@ from typing import Any, Iterable, Sequence
 
 from infrastructure.rdb import account_access
 from infrastructure.rdb.client import get_db_session
-from permission.authorization import grant_storage
-from permission.authorization.full_scope import has_full_scope
-from permission.authorization.grants import GrantAction, GrantRecord, GrantScope, ResourceType, resolve_access
+
 from ext_components.aidp.consts.aidp_exceptions import (
     AidpGroupValidationError,
     AidpKbConflictError,
@@ -40,6 +38,10 @@ from ext_components.aidp.consts.aidp_exceptions import (
     AidpKbPermissionDeniedError,
 )
 from ext_components.aidp.database import aidp_permission_db
+from permission.authorization import grant_storage
+from permission.authorization.full_scope import has_full_scope
+from permission.authorization.grants import GrantAction, GrantRecord, GrantScope, ResourceType, resolve_access
+
 
 logger = logging.getLogger("aidp_permission_service")
 
@@ -405,7 +407,7 @@ def _intersect_accessible_rows(
     for remote_item in remote_items:
         if not isinstance(remote_item, dict):
             continue
-        raw_kds_id = remote_item.get("kds_id") or remote_item.get("id")
+        raw_kds_id = remote_item.get("kds_id")
         if raw_kds_id is None:
             continue
         kds_id = str(raw_kds_id)

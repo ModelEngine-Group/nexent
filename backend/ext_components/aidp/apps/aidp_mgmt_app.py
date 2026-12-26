@@ -47,11 +47,10 @@ from pydantic import (
 from sqlalchemy.exc import IntegrityError
 from starlette.background import BackgroundTask
 
+from contracts.access.resource_grant import GroupGrantRequest
 from contracts.constants.environment import AIDP_API_KEY, AIDP_SERVER_URL
 from contracts.errors.codes import ErrorCode
-from contracts.errors.exceptions import AppException, UnauthorizedError, ValidationError
-from contracts.access.resource_grant import GroupGrantRequest
-from contracts.access.roles import has_any_role
+from contracts.errors.exceptions import AppException, ValidationError
 from ext_components.aidp.apps.aidp_chunk_routes import aidp_chunk_router
 from ext_components.aidp.apps.aidp_folder_routes import aidp_folder_router
 from ext_components.aidp.apps.aidp_mgmt_common import (
@@ -107,11 +106,11 @@ from ext_components.aidp.services.aidp_service import (
     update_aidp_kb_impl,
     upload_aidp_docs_impl,
 )
+from management.services.identity.display import enrich_cas_usernames
 from management.services.knowledge_base.providers.shared_aidp import (
     delete_aidp_kb_impl,
     get_bound_agents,
 )
-from management.services.identity.display import enrich_cas_usernames
 
 
 aidp_mgmt_router = APIRouter(prefix="/aidp-mgmt")
@@ -1010,17 +1009,12 @@ async def create_knowledge_base(
             f"Failed to create AIDP knowledge base: {exc}",
         )
 
-    kds_id = aidp_result.get("kds_id") or aidp_result.get("id")
-    if not kds_id:
+    kds_id = aidp_result.get("kds_id")
+    if kds_id is None:
         raise AppException(
             ErrorCode.AIDP_SERVICE_ERROR,
             "AIDP did not return a kds_id for the created knowledge base",
         )
-    # Normalize to string. AIDP may return kds_id as int or str; the DB
-    # schema declares ``kb_id VARCHAR(64)``, so PostgreSQL rejects a
-    # mixed-type comparison (``varchar = integer``) with an
-    # ``UndefinedFunction`` error. Cast once here so every downstream
-    # use (DB lookup, permission record insert, log messages) is a str.
     kds_id = str(kds_id)
 
     if aidp_permission_db.get_permission_by_kb_id(kds_id, tenant_id):
@@ -1062,9 +1056,10 @@ async def create_knowledge_base(
     )
     invalidate_aidp_catalog_cache(server_url, api_key)
 
-    aidp_result = dict(aidp_result or {})
-    aidp_result["permission"] = EDIT
-    return JSONResponse(status_code=HTTPStatus.OK, content=aidp_result)
+    return JSONResponse(
+        status_code=HTTPStatus.OK,
+        content={**aidp_result, "kds_id": kds_id, "permission": EDIT},
+    )
 
 
 class KnowledgeBaseBatchReadRequest(BaseModel):

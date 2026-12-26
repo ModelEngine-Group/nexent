@@ -8,8 +8,8 @@ import { AidpKnowledgePage } from "../../infra/automation/d4/pages/aidp-knowledg
  * V5-BASELINE-KB-AIDP-CHUNK-D4-001 — AIDP knowledge base chunk settings, end to end.
  *
  * Proves the user-visible chunk configuration introduced by commit 01400d399:
- * the create page shows the AIDP defaults (512 tokens, 10 percent overlap,
- * Top K 10, similarity 0) instead of the retired 1024 / 12.5 percent pair, the
+ * The form shows 512 tokens and 10 percent overlap. The creation request
+ * retains Top K 10 and similarity 0 without exposing those controls. The
  * Information tab lists chunk tokens and overlap in create order with stored
  * values, the chunk-mode edit modal reuses the create page mode cards, an
  * edited chunk token survives a full page reload, and an out-of-range overlap
@@ -24,7 +24,7 @@ const RETIRED_CHUNK_TOKENS = "1024";
 const RETIRED_OVERLAP_PERCENT = "12.5";
 const EXPECTED_CHUNK_TOKENS = "512";
 const EXPECTED_OVERLAP_PERCENT = "10";
-const EXPECTED_TOPK = "10";
+const EXPECTED_TOPK = 10;
 const EDIT_TO_CHUNK_TOKENS = 1024;
 
 journey("V5-BASELINE-KB-AIDP-CHUNK-D4-001", async (context) => {
@@ -96,13 +96,7 @@ journey("V5-BASELINE-KB-AIDP-CHUNK-D4-001", async (context) => {
         `create page overlap must default to ${EXPECTED_OVERLAP_PERCENT} percent, got ${observedDefaults.overlapPercent}`
       );
     }
-    if (observedDefaults.topk !== EXPECTED_TOPK) {
-      throw new Error(`create page Top K must default to ${EXPECTED_TOPK}, got ${observedDefaults.topk}`);
-    }
-    if (Number(observedDefaults.similarity) !== 0) {
-      throw new Error(`create page similarity must default to 0, got ${observedDefaults.similarity}`);
-    }
-    return `chunk=${observedDefaults.chunkTokens}, overlap=${observedDefaults.overlapPercent}%, topk=${observedDefaults.topk}, similarity=${observedDefaults.similarity}`;
+    return `chunk=${observedDefaults.chunkTokens}, overlap=${observedDefaults.overlapPercent}%`;
   });
 
   // Step 2 — chunk mode cards.
@@ -113,10 +107,19 @@ journey("V5-BASELINE-KB-AIDP-CHUNK-D4-001", async (context) => {
 
   // Step 3 — create the run-owned knowledge base.
   await contract.step(contract.expectedIds("steps")[2], async () => {
-    await aidp.createKnowledgeBase({
-      name: kbName,
-      description: `chunk settings journey ${runTag}`,
-      embeddingModelLabel: "bge-m3",
+    const [request] = await Promise.all([
+      page.waitForRequest((req) =>
+        req.method() === "POST" && new URL(req.url()).pathname.endsWith("/aidp-mgmt/knowledge-bases")
+      ),
+      aidp.createKnowledgeBase({
+        name: kbName,
+        description: `chunk settings journey ${runTag}`,
+        embeddingModelLabel: "bge-m3",
+      }),
+    ]);
+    expect(request.postDataJSON()).toMatchObject({
+      name: kbName, chunk_token_num: 512, chunk_overlap_num: 51,
+      topk: EXPECTED_TOPK, similarity: 0, caption_enable: 0, vlm_model: "",
     });
     return `knowledge base ${kbName} created`;
   });
@@ -211,8 +214,7 @@ journey("V5-BASELINE-KB-AIDP-CHUNK-D4-001", async (context) => {
   await contract.assertion(contract.expectedIds("assertions")[0], async () => {
     if (observedDefaults.chunkTokens !== EXPECTED_CHUNK_TOKENS
       || observedDefaults.overlapPercent !== EXPECTED_OVERLAP_PERCENT
-      || observedDefaults.topk !== EXPECTED_TOPK
-      || Number(observedDefaults.similarity) !== 0) {
+    ) {
       throw new Error(`create defaults drifted: ${JSON.stringify(observedDefaults)}`);
     }
     return `create page defaults are ${EXPECTED_CHUNK_TOKENS}/${EXPECTED_OVERLAP_PERCENT}%/${EXPECTED_TOPK}/0`;

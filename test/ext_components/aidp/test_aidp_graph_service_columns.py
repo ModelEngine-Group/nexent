@@ -38,6 +38,7 @@ class TestEdgeColumns:
         assert (mapping["entity"], mapping["standard"]) == ("Alias", "Standard")
         assert mapping["standard_code"] == "T1"
         assert mapping["score"] == 0
+        assert mapping["is_confirmed"] is False and mapping["confirm_source"] is None
         assert self.request.call_args.args[-1]["relation_filter"] == {"relation": "alias_of"}
 
     def test_nullable_relation_and_sparse_properties(self):
@@ -50,6 +51,14 @@ class TestEdgeColumns:
         assert first["relation"] is None and first["weight"] == 0
         assert first["chunk_ids"] == ["x", "0"] and first["target_type"] == "original_text"
         assert second["target_type"] == "event" and second["chunk_ids"] == []
+
+    def test_mapping_projects_confirm_source_without_assuming_a_source(self):
+        pending, confirmed = self.read("mappings", [
+            row(endpoint("Alias"), "alias_of", endpoint("Term"), is_confirmed=False, confirm_source=""),
+            row(endpoint("Alias2"), "alias_of", endpoint("Term"), is_confirmed=True, confirm_source="manual"),
+        ])
+        assert pending["confirm_source"] is None
+        assert confirmed["is_confirmed"] is True and confirmed["confirm_source"] == "manual"
 
     def test_mapping_uses_endpoint_roles_and_never_invents_a_score(self):
         link = row(endpoint("A", is_standard=True), "alias_of", endpoint("B"), weight=1)

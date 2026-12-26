@@ -1,0 +1,44 @@
+schema_version: '1.0'
+change:
+  change_id: AIDP-FEEDBACK-4735
+  change_type: requirement
+  requirement_id: AIDP-FEEDBACK-4735
+  title: AIDP 客户反馈与本体分页适配
+  description: 说明切片长度、重叠和模型选择，保留编号为 0 的知识库，优化导入与商用映射查询，支持单条和批量确认映射，按 AIDP 新版分页结构展示本体异步任务，按 UTC+8 秒发送日期筛选，在来源展示检索通道并隐藏三个系统标识，支持切片列表图表预览，统一本体分页，按需获取实体属性，补充 AIDP 原文件北向下载说明。
+  affected_features:
+    existing: [V5-PW-KB-AIDP-01, AIDP-RETRIEVAL]
+    added: []
+    modified: [F-065]
+    retired: []
+  affected_cases:
+    existing: []
+    added: []
+    modified: [AIDP-RET-PROTOCOL-D2-001, UT-FE-AUTO-82166F602745F6D7, V5-BASELINE-KB-AIDP-CHUNK-D4-001]
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    behaviors:
+      - 固定文件引用下载成功后直接返回，不再按文件名猜测附件路径发起第二次下载。
+      - 本体库、实体、关系、元数据字段和绑定列表按 value 和 total_count 分页。实体详情只请求单个实体，编辑沿用列表关系 ID。
+      - 映射按别名精确查询，成功且总数为零才查标准词，失败直接报错。单条和批量确认只提交未确认的映射。
+      - 数字 0 是有效的知识库 ID。创建、权限过滤、分页去重、本体绑定和删除用户前的资源预览均保留该库。
+      - 任务列表按任务类型请求服务端分页，保留进度与失败详情。
+      - 验证日期出站类型，保留来源原始元数据供历史消息和下载使用。
+    test_selectors:
+      - test/backend/ext_components/aidp/test_aidp_ontology_services.py
+      - test/backend/ext_components/aidp/test_aidp_ontology_routes.py
+      - test/ext_components/aidp/test_aidp_mgmt_mock_server.py
+      - test/ext_components/aidp/test_aidp_graph_service.py
+      - test/ext_components/aidp/test_aidp_mgmt_app.py
+      - test/ext_components/aidp/test_aidp_mgmt_app_kb_crud.py
+      - test/ext_components/aidp/test_aidp_service.py
+      - test/ext_components/aidp/test_aidp_access_service.py
+      - test/ext_components/aidp/test_aidp_permission_service.py
+      - test/backend/services/test_managed_user_actions.py
+      - test/ext_components/aidp/test_aidp_graph_service_columns.py
+      - test/backend/app/test_northbound_app.py::TestAidpFileDownload
+      - test/sdk/test_aidp_retrieval_config.py
+      - frontend/tests/workbench/StreamCancellation.test.ts
+      - frontend/tests/workbench/KnowledgeSourcesPanel.test.tsx
+    reason: 上游分页与响应转换由服务及路由测试验证。AIDP 异步任务返回 value、total_count 和 next_link。Nexent 根据请求页码、每页条数和总数判断是否还有下一页，翻页时保留任务类型筛选。来源原始快照沿用既有测试，展示过滤、图片加载、表格备注读写、目录读取时的导入和取消、映射搜索和确认、编辑提示间距、单条与批量删除确认框、任务中心筛选与分页通过独立浏览器核对。
+  notes: 来源仅在 AIDP 界面隐藏顶层 file_uuid、graph_id、kds_id。普通切片沿用文本展示。图片按需通过鉴权代理加载，表格仅渲染清洗后的内容，保留表前和表后文字。目录读取完成后才可提交，取消后不再接收旧批次文件。同词搜索翻页后只请求首页。不新增兄弟实体接口或部署配置。

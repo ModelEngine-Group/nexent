@@ -14,6 +14,7 @@ import {
   Dropdown,
   Empty,
   Input,
+  Popover,
   Segmented,
   Skeleton,
   Table,
@@ -27,6 +28,7 @@ import {
   ClockCircleOutlined,
   DownOutlined,
   MoreOutlined,
+  ProfileOutlined,
   ReloadOutlined,
   SearchOutlined,
   TableOutlined,
@@ -55,6 +57,7 @@ import type { AidpOntologyDomain } from "@/ext_components/aidp/shared/types/onto
 import AidpOntologyDomainDrawer from "./components/common/AidpOntologyDomainDrawer";
 import AidpOntologyDeleteModal from "./components/common/AidpOntologyDeleteModal";
 import AidpOntologyGuide from "./components/common/AidpOntologyGuide";
+import AidpOntologyRecentTasksPopover from "./components/task/AidpOntologyRecentTasksPopover";
 import styles from "./AidpOntologyListPage.module.css";
 import tableStyles from "@/ext_components/aidp/shared/styles/AidpOntologyTable.module.css";
 
@@ -103,6 +106,7 @@ const AidpOntologyListPage: React.FC = () => {
     return "cards";
   });
   const [guideExpanded, setGuideExpanded] = useState(true);
+  const [taskCenterOpen, setTaskCenterOpen] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [editing, setEditing] = useState<AidpOntologyDomain | null>(null);
   const [deletingDomain, setDeletingDomain] =
@@ -180,7 +184,6 @@ const AidpOntologyListPage: React.FC = () => {
 
   const domains = query.data?.value ?? [];
   const total = query.data?.total_count ?? domains.length;
-  const totalReliable = query.data?.total_reliable !== false;
   const hasMore = query.data?.has_more ?? false;
   const errorMessage = query.error
     ? getAidpErrorMessage(
@@ -222,6 +225,11 @@ const AidpOntologyListPage: React.FC = () => {
   const openCreate = () => {
     if (!canManage) return;
     router.push(`/${locale}/knowledges/ontology/create`);
+  };
+
+  const openTaskCenter = () => {
+    setTaskCenterOpen(false);
+    router.push(`/${locale}/knowledges/ontology/tasks`);
   };
 
   const openEdit = (domain: AidpOntologyDomain) => {
@@ -496,19 +504,46 @@ const AidpOntologyListPage: React.FC = () => {
               {t("aidpKnowledge.ontologyTitle")}
             </h1>
           </div>
-          <Button
-            type="link"
-            size="small"
-            className={styles.guideToggle}
-            icon={guideExpanded ? <UpOutlined /> : <DownOutlined />}
-            iconPlacement="end"
-            onClick={toggleGuide}
-            aria-expanded={guideExpanded}
-          >
-            {guideExpanded
-              ? t("aidpKnowledge.guideCollapse")
-              : t("aidpKnowledge.ontologyGuideExpand")}
-          </Button>
+          <div className={styles.headerActions}>
+            <Button
+              type="link"
+              size="small"
+              className={styles.guideToggle}
+              icon={guideExpanded ? <UpOutlined /> : <DownOutlined />}
+              iconPlacement="end"
+              onClick={toggleGuide}
+              aria-expanded={guideExpanded}
+            >
+              {guideExpanded
+                ? t("aidpKnowledge.guideCollapse")
+                : t("aidpKnowledge.ontologyGuideExpand")}
+            </Button>
+            <span className={styles.headerDivider} aria-hidden="true" />
+            <Popover
+              trigger="hover"
+              placement="bottomRight"
+              arrow={false}
+              open={taskCenterOpen}
+              onOpenChange={setTaskCenterOpen}
+              styles={{ container: { padding: 0 } }}
+              content={
+                <AidpOntologyRecentTasksPopover
+                  open={taskCenterOpen}
+                  onViewAll={openTaskCenter}
+                />
+              }
+            >
+              <Button
+                type="link"
+                size="small"
+                className={styles.taskCenterEntry}
+                icon={<ProfileOutlined />}
+                onClick={openTaskCenter}
+              >
+                {t("aidpKnowledge.ontologyTaskCenterTitle")}
+              </Button>
+            </Popover>
+          </div>
         </div>
         {guideExpanded && <AidpOntologyGuide />}
         <section
@@ -574,7 +609,7 @@ const AidpOntologyListPage: React.FC = () => {
                 pageSize={pageSize}
                 pageSizeOptions={PAGE_SIZE_OPTIONS}
                 total={total}
-                totalReliable={totalReliable}
+                totalReliable
                 hasMore={hasMore}
                 onPageChange={setPage}
                 onPageSizeChange={(nextSize) => {

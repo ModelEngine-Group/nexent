@@ -98,7 +98,7 @@ export const useAidpChunkSearch = (
   });
 };
 
-/** Read one chunk; only issued while a detail view is open. */
+/** Read one chunk for the drawer or a visible search hit missing its image path. */
 export const useAidpChunkDetail = (id: string, chunkId: number | null) => {
   const scope = useAidpQueryScope();
   return useQuery<AidpChunk>({
@@ -122,6 +122,26 @@ export const useAidpChunkDetail = (id: string, chunkId: number | null) => {
     },
     enabled: scope.enabled && !!id && chunkId !== null,
     refetchOnWindowFocus: false,
+    retry: false,
+  });
+};
+
+/** Share the authenticated image between its card and drawer while mounted. */
+export const useAidpChunkImage = (id: string, fileId = "") => {
+  const scope = useAidpQueryScope();
+  return useQuery({
+    queryKey: [...scope.key, "chunk-image", id, fileId],
+    queryFn: async ({ signal }) => {
+      const response = await aidpKnowledgeService.fetchChunkImage(
+        id,
+        fileId,
+        signal
+      );
+      return response.blob();
+    },
+    enabled: scope.enabled && !!id && !!fileId,
+    staleTime: Infinity,
+    gcTime: 0,
     retry: false,
   });
 };

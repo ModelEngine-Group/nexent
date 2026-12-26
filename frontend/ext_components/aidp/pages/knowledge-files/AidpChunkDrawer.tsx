@@ -137,8 +137,9 @@ const AidpChunkForm: React.FC<AidpChunkFormProps> = ({
       cell.removeAttribute("contenteditable");
       cell.removeAttribute("spellcheck");
     });
-    const tableHtml = clone.innerHTML;
-    return preview?.caption ? `${preview.caption}\n\n${tableHtml}` : tableHtml;
+    return preview
+      ? preview.caption + clone.innerHTML + preview.trailingText
+      : clone.innerHTML;
   }, [preview]);
 
   const refreshPreviewLength = useCallback(() => {
@@ -385,9 +386,9 @@ const AidpChunkForm: React.FC<AidpChunkFormProps> = ({
             {previewing ? (
               preview ? (
                 <div className={styles.chunkTableWrap}>
-                  {preview.caption && (
+                  {preview.caption.trim() && (
                     <div className={styles.chunkTableCaption}>
-                      {preview.caption}
+                      {preview.caption.trim()}
                     </div>
                   )}
                   <div
@@ -402,6 +403,11 @@ const AidpChunkForm: React.FC<AidpChunkFormProps> = ({
                     // nodes; cells are contenteditable but only their text is
                     // committed back, never the table structure.
                   />
+                  {preview.trailingText.trim() && (
+                    <div className={styles.chunkTableNote}>
+                      {preview.trailingText.trim()}
+                    </div>
+                  )}
                   <div className={styles.formHint}>
                     <InfoCircleOutlined className={styles.hintIcon} />
                     {t("aidpKnowledge.chunkTablePreviewEditHint")}

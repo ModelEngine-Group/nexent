@@ -37,7 +37,6 @@ export type AidpDetailSetting =
   | "chunk_mode"
   | "chunk_token_num"
   | "chunk_overlap_percent"
-  | "topk"
   | "vlm"
   | "summary"
   | "graph_llm"
@@ -184,13 +183,6 @@ const AidpKnowledgeDetailInformation = ({
               <Tag color="default">{t("common.disabled")}</Tag>
             )}
             {editButton("vlm", t("aidpKnowledge.detailEditVlm"))}
-          </AidpDetailField>
-          <AidpDetailField label={t("aidpKnowledge.detailSimilarity")}>
-            {displayValue(detail.similarity)}
-          </AidpDetailField>
-          <AidpDetailField label={t("aidpKnowledge.detailVectorTopK")}>
-            <span>{displayValue(detail.topk)}</span>
-            {editButton("topk", t("aidpKnowledge.detailEditTopK"))}
           </AidpDetailField>
           {showPocSettings && (
             <AidpDetailField label={t("aidpKnowledge.sensitiveIntercept")}>

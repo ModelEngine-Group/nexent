@@ -5,7 +5,6 @@
 
 from __future__ import annotations
 
-import asyncio
 import logging
 from typing import Any
 
@@ -20,9 +19,7 @@ from ext_components.aidp.services.aidp_ontology_binding_service import (
 from ext_components.aidp.services.aidp_ontology_domain_service import (
     create_ontology_relation_impl,
     delete_ontology_relation_impl,
-    get_ontology_entity_impl,
     list_ontology_domains_impl,
-    list_ontology_relations_impl,
 )
 from ext_components.aidp.services.aidp_ontology_metadata_service import (
     list_ontology_metadata_fields_impl,
@@ -182,181 +179,12 @@ def _entity_summary(
         "type_id": item.get("type_id"),
         "properties": item.get("properties") or [],
         "primary_properties": item.get("primary_properties") or [],
-        "detail_loaded": item.get("detail_loaded")
-        if isinstance(item.get("detail_loaded"), bool)
-        else None,
         "parent_entities": item.get("parent_entities") or [],
         "synonym_entities": item.get("synonym_entities") or [],
-        "child_entities": item.get("child_entities") or item.get("children") or [],
+        "child_entities": item.get("child_entities") or [],
         "create_time": item.get("create_time") or item.get("createTime"),
         "update_time": item.get("update_time") or item.get("updateTime"),
     }
-
-
-def _relation_maps(
-    relations: list[dict[str, Any]],
-) -> tuple[
-    dict[str, list[dict[str, Any]]],
-    dict[str, list[dict[str, Any]]],
-    dict[str, list[dict[str, Any]]],
-]:
-    """Map relations into parent, child and synonym endpoints.
-
-    ``is-a`` is directional: subject_entity is the child, object_entity the
-    parent. ``is`` is symmetric, so each endpoint appears under the other
-    entity. Every endpoint carries the relation id used by DELETE.
-    """
-
-    def endpoint(value: dict[str, Any], relation: dict[str, Any]) -> dict[str, Any]:
-        return {**value, "relation_id": relation.get("relation_id")}
-
-    parents: dict[str, list[dict[str, Any]]] = {}
-    children: dict[str, list[dict[str, Any]]] = {}
-    synonyms: dict[str, list[dict[str, Any]]] = {}
-    for relation in relations:
-        api_name = str(relation.get("api_name") or "").lower()
-        subject = relation.get("subject_entity") or {}
-        obj = relation.get("object_entity") or {}
-        subject_id = subject.get("entity_id")
-        object_id = obj.get("entity_id")
-        if api_name in ("is-a", "is_a"):
-            if subject_id:
-                parents.setdefault(str(subject_id), []).append(endpoint(obj, relation))
-            if object_id:
-                children.setdefault(str(object_id), []).append(
-                    endpoint(subject, relation)
-                )
-        elif api_name == "is":
-            if subject_id:
-                synonyms.setdefault(str(subject_id), []).append(endpoint(obj, relation))
-            if object_id:
-                synonyms.setdefault(str(object_id), []).append(
-                    endpoint(subject, relation)
-                )
-    return parents, children, synonyms
-
-
-async def _list_all_relations(
-    server_url: str,
-    api_key: str,
-    domain_id: str,
-    *,
-    page_size: int = 100,
-) -> list[dict[str, Any]]:
-    """Page through all Relations; AIDP rejects size > 100."""
-    rows: list[dict[str, Any]] = []
-    page = 1
-    while page <= 100:
-        envelope = await run_blocking(
-            "aidp-ontology-entity-relations",
-            list_ontology_relations_impl,
-            server_url,
-            api_key,
-            domain_id,
-            page=page,
-            size=page_size,
-            lane="control-io",
-            owner="config",
-        )
-        values = envelope.get("value") or []
-        rows.extend(item for item in values if isinstance(item, dict))
-        if not envelope.get("has_more") or len(values) < page_size:
-            break
-        page += 1
-    return rows
-
-
-async def _enrich_entity_rows(
-    server_url: str,
-    api_key: str,
-    domain_id: str,
-    rows: list[dict[str, Any]],
-    kind: str | None,
-    *,
-    detail_by_id: dict[str, dict[str, Any]] | None = None,
-) -> list[dict[str, Any]]:
-    """Attach relations and detail-only fields to a single entity detail row.
-
-    The entity list already returns parent/child/synonym arrays; this helper is
-    used by the detail route, which passes its already-fetched detail through
-    ``detail_by_id`` to avoid a duplicate detail call.
-    """
-    if not rows:
-        return rows
-    try:
-        relation_rows = await _list_all_relations(
-            server_url, api_key, domain_id, page_size=100
-        )
-    except AppException as error:
-        logger.warning("AIDP relations unavailable for domain %s: %s", domain_id, error)
-        relation_rows = []
-    parents, children, synonyms = _relation_maps(relation_rows)
-    semaphore = asyncio.Semaphore(5)
-
-    async def load_detail(row: dict[str, Any]) -> dict[str, Any] | None:
-        entity_id = row.get("entity_id") or row.get("id")
-        if entity_id is None:
-            return None
-        override = (detail_by_id or {}).get(str(entity_id))
-        if override is not None:
-            return override
-        async with semaphore:
-            try:
-                detail = await run_blocking(
-                    "aidp-ontology-entity-detail",
-                    get_ontology_entity_impl,
-                    server_url,
-                    api_key,
-                    domain_id,
-                    str(entity_id),
-                    lane="control-io",
-                    owner="config",
-                )
-            except AppException as error:
-                logger.warning(
-                    "AIDP entity detail unavailable: domain_id=%s entity_id=%s "
-                    "error=%s",
-                    domain_id,
-                    entity_id,
-                    error,
-                )
-                return None
-        # A business error may still be a dict; only accept a real entity row.
-        if not isinstance(detail, dict) or not (
-            detail.get("api_name") is not None or "properties" in detail
-        ):
-            logger.warning(
-                "AIDP entity detail has unexpected shape: domain_id=%s entity_id=%s",
-                domain_id,
-                entity_id,
-            )
-            return None
-        return detail
-
-    details = await asyncio.gather(*(load_detail(row) for row in rows))
-    enriched: list[dict[str, Any]] = []
-    for row, detail in zip(rows, details):
-        entity_id = row.get("entity_id") or row.get("id")
-        row = dict(row)
-        row["parent_entities"] = parents.get(str(entity_id), [])
-        row["child_entities"] = children.get(str(entity_id), [])
-        row["synonym_entities"] = synonyms.get(str(entity_id), [])
-        row["detail_loaded"] = detail is not None and isinstance(
-            detail.get("properties"), list
-        )
-        if detail is not None:
-            if isinstance(detail.get("properties"), list):
-                row["properties"] = detail["properties"]
-            for field in (
-                "primary_properties",
-                "update_time",
-                "type_id",
-                "create_time",
-            ):
-                if detail.get(field) is not None:
-                    row[field] = detail[field]
-        enriched.append(row)
-    return enriched
 
 
 async def _add_entity_relation(

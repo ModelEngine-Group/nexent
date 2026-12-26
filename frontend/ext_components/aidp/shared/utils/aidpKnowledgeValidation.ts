@@ -15,12 +15,6 @@ export const validKbDescription = (text = "", creating = false) => {
   return size > 0 && size <= descriptionLimit(creating);
 };
 
-export const validTopK = (value: unknown) =>
-  typeof value === "number" &&
-  Number.isInteger(value) &&
-  value >= 1 &&
-  value <= 100;
-
 export const kbFieldChanged = (value = "", original?: string) =>
   value.trim() !== original?.trim();
 
@@ -42,11 +36,5 @@ export const kbDescriptionRule = (
           max: descriptionLimit(creating),
         })
       );
-  },
-});
-
-export const topKRule = (t: TFunction) => ({
-  validator: async (_: unknown, value: unknown) => {
-    if (!validTopK(value)) throw new Error(t("aidpKnowledge.validation.topK"));
   },
 });

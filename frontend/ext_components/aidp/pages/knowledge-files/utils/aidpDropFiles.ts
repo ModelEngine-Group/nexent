@@ -95,11 +95,13 @@ const walkEntry = async (
   return [];
 };
 
-/** Collect dropped files, preserving subdirectories when the browser allows it. */
+/** Capture top-level files during the drop event, then read directory entries. */
 export const collectDroppedFiles = async (
   dataTransfer: DataTransfer,
+  onFiles: (files: AidpDroppedFile[]) => void,
+  onStart?: () => void,
   onFoldersSkipped?: (count: number) => void
-): Promise<AidpDroppedFile[]> => {
+): Promise<void> => {
   const items = Array.from(dataTransfer.items ?? []);
   const entries = items
     .map((item) => {
@@ -108,26 +110,56 @@ export const collectDroppedFiles = async (
           webkitGetAsEntry?: () => LegacyFileSystemEntry | null;
         }
       ).webkitGetAsEntry;
-      return typeof getAsEntry === "function" ? getAsEntry.call(item) : null;
+      const entry =
+        typeof getAsEntry === "function" ? getAsEntry.call(item) : null;
+      return entry ? { item, entry } : null;
     })
-    .filter((entry): entry is LegacyFileSystemEntry => Boolean(entry));
+    .filter(
+      (
+        pair
+      ): pair is { item: DataTransferItem; entry: LegacyFileSystemEntry } =>
+        Boolean(pair)
+    );
 
   if (entries.length > 0) {
     // Skip top-level folders before opening a directory reader, including empty folders.
     const accepted = onFoldersSkipped
-      ? entries.filter((entry) => !entry.isDirectory)
+      ? entries.filter(({ entry }) => !entry.isDirectory)
       : entries;
     if (accepted.length < entries.length)
       onFoldersSkipped?.(entries.length - accepted.length);
-    return (
-      await mapWithConcurrency(accepted, (entry) => walkEntry(entry, ""))
+
+    const immediate: AidpDroppedFile[] = [];
+    const pending: LegacyFileSystemEntry[] = [];
+    for (const { item, entry } of accepted) {
+      const syncFile =
+        entry.isFile && typeof item.getAsFile === "function"
+          ? item.getAsFile()
+          : null;
+      if (syncFile) {
+        immediate.push({ file: syncFile, relativePath: entry.name });
+      } else {
+        pending.push(entry);
+      }
+    }
+    if (!immediate.length && !pending.length) return;
+    onStart?.();
+    if (immediate.length) onFiles(immediate);
+    if (!pending.length) return;
+    const rest = (
+      await mapWithConcurrency(pending, (entry) => walkEntry(entry, ""))
     ).flat();
+    if (rest.length) onFiles(rest);
+    return;
   }
 
-  return Array.from(dataTransfer.files ?? []).map((file) => ({
+  const files = Array.from(dataTransfer.files ?? []).map((file) => ({
     file,
     relativePath: file.name,
   }));
+  if (!files.length) return;
+  onStart?.();
+  onFiles(files);
 };
 
 /** Read a folder-picker selection, which already carries `webkitRelativePath`. */

@@ -35,20 +35,20 @@ case:
     action: 以租户管理员登录后进入 /knowledges，切到 AIDP 分支，点击创建知识库进入创建页。
     expected: 创建页呈现 AIDP 分支专属标题与字段区；Local 个人容量控件不出现。
   - order: 2
-    action: 在创建页不修改任何分块参数，读取分块 token 输入框、重叠百分比输入框、Top K 与相似度阈值的当前值。
-    expected: 分块 token 显示 512，重叠显示 10%，Top K 显示 10，相似度阈值显示 0；不出现 1024 或 12.5% 这类旧默认值。
+    action: 读取创建页的切片长度和重叠比例，临时调整长度至 1024，再恢复默认值。
+    expected: 初始值为 512 token 和 10%，重叠量提示依次为 51、102、51 个 token。页面无检索匹配分区。
   - order: 3
-    action: 核对分块模式卡与既有分块默认提示：确认分块模式卡呈现智能切分与法律条款两个选项，且字段区不再重复渲染按节重复的默认值提示。
-    expected: 分块模式卡可选且默认智能切分；默认值提示不在多个小节重复出现。
+    action: 核对分块模式卡与既有分块默认提示：确认分块模式卡呈现智能切片与法律条文两个选项，且字段区不再重复渲染按节重复的默认值提示。
+    expected: 分块模式卡可选且默认智能切片；默认值提示不在多个小节重复出现。
   - order: 4
-    action: 用带 run_id 的唯一名称与描述提交创建，等待创建成功并跳转到该知识库的文件管理页。
-    expected: 创建成功，进入新建知识库的文件管理；列表中新知识库名称与 run_id 一致。
+    action: 悬停向量化模型和视觉语言模型的问号，开启视觉语言模型后恢复关闭，用唯一名称提交创建，核对请求及跳转结果。
+    expected: 模型说明仅在问号中展示，说明向量检索如何匹配文档片段、图中信息如何参与检索和何时可关闭视觉语言模型，模型选择框随开关启用和禁用。提交 512/51、topk=10、similarity=0、caption_enable=0 且 vlm_model 为空。创建成功，进入新建知识库的文件管理；列表中新知识库名称与 run_id 一致。
   - order: 5
     action: 打开该知识库的信息页，按从上到下顺序读取配置字段序列。
     expected: 信息页展示分块 token 与分块重叠两项，顺序与创建页一致；两项均显示已存数值而非破折号。
   - order: 6
     action: 在信息页点击切片方式配置项打开编辑弹窗，核对弹窗内分块模式卡与创建页一致，然后取消关闭（本步只验证复用，不写入）。
-    expected: 切片方式编辑弹窗复用创建页的分块模式卡（智能切分/法律条款），而不是另一套无关控件。
+    expected: 切片方式编辑弹窗复用创建页的分块模式卡（智能切片/法律条文），而不是另一套无关控件。
   - order: 7
     action: 打开分块 token 编辑弹窗，把分块 token 改为 1024 并保存，等待保存成功提示。
     expected: 保存成功提示出现；弹窗关闭；重叠按百分比换算后随分块规模一起提交。
@@ -62,7 +62,7 @@ case:
     action: 清理 run-owned 知识库并通过列表确认删除结果。
     expected: 删除成功，列表中不再出现该 run_id 的知识库。
   expected_results:
-  - 创建页 AIDP 分块默认值为 512 token 与 10% 重叠，Top K 10、相似度 0。
+  - 创建页 AIDP 分块默认值为 512 token 与 10% 重叠，重叠量随设置更新，两个模型的用途可通过问号查看，创建请求保留 Top K 10、相似度 0。
   - 信息页按创建顺序展示分块 token 与重叠，取值来自详情接口而非占位破折号。
   - 切片方式编辑弹窗复用创建页分块模式卡。
   - 编辑分块 token 后刷新页面仍读回新值，重叠百分比保持一致。
@@ -75,7 +75,7 @@ case:
   - 测试结束后残留 run-owned 知识库。
   acceptance:
   - id: AC-01
-    description: The AIDP create page shows the 512 token / 10 percent overlap defaults together with Top K 10 and similarity 0, and the chunk mode cards are selectable without duplicated per-section default hints.
+    description: The form shows 512 tokens and 10 percent overlap, explains the current overlap and image captions, and sends hidden Top K 10 and similarity 0 on creation.
     steps:
     - 1
     - 2

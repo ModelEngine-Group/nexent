@@ -413,6 +413,19 @@ class TestFetchAllAidpKnowledgeBasesImpl:
         assert client.get.call_count == total // 100 + 1
         aidp_service_module.count_aidp_kbs_impl.assert_not_called()
 
+    def test_catalog_normalizes_and_deduplicates_zero_id(self, aidp_service_module):
+        response = _make_success_response({
+            "value": [{"kds_id": 0}, {"kds_id": 4}, {"kds_id": 0}],
+            "total_count": 3,
+            "next_link": "",
+        })
+        _setup_mock_client(aidp_service_module, response=response)
+
+        catalog = aidp_service_module.fetch_all_aidp_knowledge_bases_impl("https://aidp.example", "token")
+
+        assert catalog["value"] == [{"kds_id": "0"}, {"kds_id": "4"}]
+        assert catalog["total_count"] == 2
+
     def test_repeated_full_pages_stop_at_request_limit(self, aidp_service_module):
         page = _make_success_response({
             "value": [{"kds_id": str(index)} for index in range(100)],

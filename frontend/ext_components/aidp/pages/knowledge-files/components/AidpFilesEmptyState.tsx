@@ -5,9 +5,6 @@
 import React, { useState } from "react";
 import { useTranslation } from "react-i18next";
 
-import { useAidpFileDrop } from "../hooks/useAidpFileDrop";
-import type { AidpDroppedFile } from "../utils/aidpDropFiles";
-
 import styles from "./AidpFilesEmptyState.module.css";
 
 interface AidpFilesEmptyStateProps {
@@ -16,7 +13,7 @@ interface AidpFilesEmptyStateProps {
   folderLabel: string;
   isRoot: boolean;
   canUpload: boolean;
-  onDropFiles: (files: AidpDroppedFile[]) => void;
+  onDropFiles: (transfer: DataTransfer) => void;
 }
 
 /**
@@ -33,7 +30,6 @@ const AidpFilesEmptyState: React.FC<AidpFilesEmptyStateProps> = ({
 }) => {
   const { t } = useTranslation();
   const [dragOver, setDragOver] = useState(false);
-  const handleDrop = useAidpFileDrop(onDropFiles);
   const isSearchEmpty = Boolean(keyword?.trim());
 
   if (isSearchEmpty) {
@@ -78,7 +74,7 @@ const AidpFilesEmptyState: React.FC<AidpFilesEmptyStateProps> = ({
         if (!canUpload) return;
         event.preventDefault();
         setDragOver(false);
-        void handleDrop(event.dataTransfer);
+        onDropFiles(event.dataTransfer);
       }}
     >
       <div className={styles.illustration} aria-hidden="true">

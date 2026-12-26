@@ -33,7 +33,7 @@ def _graph_request(
     server_url: str, api_key: str, endpoint: str, kds_id: str, payload: dict,
     *, retry: bool = False, timeout: float = _AIDP_READ_TIMEOUT_SECONDS,
 ) -> dict:
-    """Only Edges is safe to replay. Writes may already have committed on timeout."""
+    """Only read-only queries are safe to replay. Writes may already have committed on timeout."""
     tenant = quote(_resolve_tenant_id(), safe="")
     path = f"/KnowledgeBase/Tenants/{tenant}/KnowledgeBases/{quote(kds_id, safe='')}/{endpoint}"
     raw = _request_aidp_json(
@@ -83,10 +83,13 @@ def _project_row(group: TripleGroup, row: dict) -> dict:
             "group_id": _optional_text(attrs.get("group_id")),
         }
     if group == "mappings":
+        confirmed = attrs.get("is_confirmed")
         return {
             **common, "entity": _name(head), "standard": _name(tail),
             "standard_code": _optional_text(tail["attrs"].get("term_code")),
             "group_id": _optional_text(attrs.get("group_id")), "score": attrs.get("score"),
+            "is_confirmed": confirmed if isinstance(confirmed, bool) else None,
+            "confirm_source": _optional_text(attrs.get("confirm_source")),
         }
     chunks = list(attrs.get("chunk_ids") or [])
     for node in (head, tail):
@@ -130,6 +133,41 @@ def query_graph_triples_impl(
     return {
         **groups, "total_edge_count": total,
         "has_more": offset + page_size < total if total is not None else len(edges) == page_size,
+    }
+
+
+def query_graph_alias_mappings_impl(
+    server_url: str, api_key: str, kds_id: str, keyword: str, page: int = 1, page_size: int = 20,
+) -> dict:
+    """Try the exact alias first, then the standard term only if no alias matches."""
+    offset = (page - 1) * page_size
+
+    def query(field: str) -> dict:
+        return _graph_request(
+            server_url, api_key, "Triples/AliasMappings/Query", kds_id,
+            {field: keyword, "offset": offset, "limit": page_size},
+            retry=True,
+        )
+
+    data = query("entity")
+    if data["total"] == 0:
+        data = query("term")
+
+    rows = []
+    for item in data["mappings"]:
+        entity, standard, score = item["entity"], item["standard"], item["score"]
+        rows.append({
+            "edge_id": f"{entity}__alias_of__{standard}",
+            "relation": "alias_of",
+            "entity": entity,
+            "standard": standard,
+            "score": score if type(score) in (int, float) else None,
+            "is_confirmed": item["is_confirmed"],
+            "confirm_source": item["confirm_source"],
+        })
+    return {
+        "terminology": [], "ordinary": [], "mappings": rows,
+        "total_edge_count": data["total"], "has_more": offset + page_size < data["total"],
     }
 
 

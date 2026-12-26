@@ -132,7 +132,6 @@ const AidpOntologyEntityTab: React.FC<AidpOntologyEntityTabProps> = ({
     )
   );
   const total = query.data?.total_count ?? entities.length;
-  const totalReliable = query.data?.total_reliable !== false;
   const hasMore = query.data?.has_more ?? false;
 
   const errorMessage = query.error
@@ -169,9 +168,10 @@ const AidpOntologyEntityTab: React.FC<AidpOntologyEntityTabProps> = ({
       );
       return {
         ...record,
-        ...detail,
-        entity_id: record.entity_id,
-        api_name: detail.api_name || record.api_name,
+        display_name: detail.display_name,
+        description: detail.description,
+        properties: detail.properties,
+        update_time: detail.update_time,
       };
     } catch (error) {
       message.error(
@@ -707,7 +707,7 @@ const AidpOntologyEntityTab: React.FC<AidpOntologyEntityTabProps> = ({
             pageSize={pageSize}
             pageSizeOptions={[10, 20, 50, 100]}
             total={total}
-            totalReliable={totalReliable}
+            totalReliable
             hasMore={hasMore}
             selectionHint={
               selectedKeys.length

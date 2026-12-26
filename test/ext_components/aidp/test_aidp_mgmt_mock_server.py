@@ -31,6 +31,47 @@ def mock_aidp_server(tmp_path, monkeypatch):
         sys.modules.pop(module_name, None)
 
 
+@pytest.mark.parametrize("resource", ["Entities", "Relations"])
+def test_ontology_lists_follow_page_size_and_new_envelope(mock_aidp_server, resource):
+    server = mock_aidp_server
+    server._ONTOLOGY_DOMAINS["7"] = {"id": "7"}
+    server._ONTOLOGY_ENTITIES["7"] = [{"entity_id": str(i)} for i in range(3)]
+    server._ONTOLOGY_RELATIONS["7"] = [
+        {"relation_id": str(i), "api_name": "is-a", "subject_entity": {}} for i in range(3)
+    ]
+    path = f"{server._ONTOLOGY_PREFIX}/7/{resource}"
+    headers = {"Authorization": "Bearer mock-aidp-key"}
+    with TestClient(server.app) as client:
+        page = client.get(path, params={"page": 2, "page_size": 1}, headers=headers).json()
+        assert set(page) == {"value", "total_count", "next_link"}
+        assert page["total_count"] == 3
+        assert len(page["value"]) == 1
+        key = "entity_id" if resource == "Entities" else "relation_id"
+        assert page["value"][0][key] == "1"
+        last = client.get(page["next_link"], headers=headers).json()
+        assert last["value"][0][key] == "2"
+        assert last["next_link"] is None
+
+
+def test_ontology_entity_properties_and_links_come_from_distinct_endpoints(mock_aidp_server):
+    server = mock_aidp_server
+    server._ONTOLOGY_DOMAINS["7"] = {"id": "7"}
+    properties = [{"api_name": "color", "value": "blue"}]
+    server._ONTOLOGY_ENTITIES["7"] = [{"entity_id": "1", "api_name": "Phone", "properties": properties}]
+    server._ONTOLOGY_RELATIONS["7"] = [{
+        "relation_id": "8", "api_name": "is-a",
+        "subject_entity": {"entity_id": "1"}, "object_entity": {"entity_id": "2"},
+    }]
+    path = f"{server._ONTOLOGY_PREFIX}/7/Entities"
+    headers = {"Authorization": "Bearer mock-aidp-key"}
+    with TestClient(server.app) as client:
+        row, = client.get(path, headers=headers).json()["value"]
+        assert row["parent_entities"] == [{"entity_id": "2", "relation_id": "8"}]
+        assert "properties" not in row
+        detail = client.get(f"{path}/1", headers=headers).json()
+        assert detail == {"entity": {"api_name": "Phone", "properties": properties}, "neighbor": []}
+
+
 def test_file_listing_filters_before_pagination(mock_aidp_server):
     server = mock_aidp_server
     server._KNOWLEDGE_BASES["kb-1"] = {"kds_name": "测试知识库"}
@@ -1448,13 +1489,16 @@ def test_graph_alias_lifecycle_and_pagination(mock_aidp_server):
     assert row["tail"]["attrs"]["term_code"] == "007" and row["edge"]["attrs"]["group_id"] == "009"
     query = "AliasMappings/Query"
     assert not post(query, {"term": "  "}).json()["success"]
-    assert post(query, {"entity": "City Hall", "limit_offset": -1}).status_code == 422
+    assert post(query, {"entity": "City Hall", "offset": -1}).status_code == 422
     assert post("Delete", {"items": [add]}).status_code == 422
     assert post("Delete", {"type": "alias", "items": [add]}).status_code == 422
     filters = {"entity": "City Hall", "confirmed": True}
-    data = post(query, dict(filters, limit_count=0)).json()["data"]
+    assert post(query, filters).json()["data"]["mappings"][0]["confirm_source"] == "manual"
+    data = post(query, dict(filters, limit=0)).json()["data"]
     assert data == {"mappings": [], "total": 1}
-    assert post(query, dict(filters, limit_offset=1)).json()["data"]["mappings"] == []
+    assert post(query, dict(filters, offset=1)).json()["data"]["mappings"] == []
+    # Unknown paging names are ignored upstream and still return the first page.
+    assert post(query, dict(filters, limit_offset=1, limit_count=0)).json()["data"]["mappings"]
     assert post(query, dict(filters, confirmed=False)).json()["data"]["mappings"] == []
     assert post("AliasMappings", dict(alias, action="edit")).status_code == 422
     assert post("AliasMappings", {"action": "edit", "items": [dict(alias, new_standard="居民身份证")]}).json()["success"]
@@ -1576,3 +1620,31 @@ def test_graph_metadata_filter_preserves_only_matching_chunk_nodes(mock_aidp_ser
                 assert {edge["target"] for edge in body["trace_graph"]["edges"]} == {
                     f"original_text:{i}" for i in expected
                 }
+
+
+def test_task_listing_supports_repeated_task_type_filter(mock_aidp_server):
+    server = mock_aidp_server
+    client = TestClient(server.app)
+    headers = {"Authorization": f"Bearer {server.EXPECTED_API_KEY}"}
+
+    path = f"/KnowledgeBase/Tenants/{server.TENANT}/Tasks"
+    params = {"page_size": 1, "task_type": ["ontology_edit", "metadata_edit"]}
+
+    response = client.get(path, params={**params, "page": 1}, headers=headers)
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert set(body) == {"value", "next_link", "total_count"}
+    assert body["total_count"] == 2
+    assert len(body["value"]) == 1
+    assert body["next_link"] == "?page=2&page_size=1"
+
+    response = client.get(path, params={**params, "page": 2}, headers=headers)
+    assert response.status_code == 200, response.text
+    last = response.json()
+    assert last["next_link"] is None
+    assert last["total_count"] == 2
+    assert len(last["value"]) == 1
+    assert {body["value"][0]["task_type"], last["value"][0]["task_type"]} == {
+        "ontology_edit",
+        "metadata_edit",
+    }
