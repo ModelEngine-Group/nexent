@@ -581,31 +581,65 @@ describe("resource grant dialog", () => {
     expect(save()).toEqual([3, 5, 11]);
   });
 
-  it("selects only the current page and saves explicit grants from both pages", async () => {
+  it("selects and clears all pages including collapsed groups without replacing existing actions", async () => {
     const onConfirm = vi.fn();
     await show(
       <ResourceGrantDialog
-        config={MODEL_CONFIG}
-        groups={pageGroups}
-        initial={{ scope: "groups", items: [] }}
+        config={KB_CONFIG}
+        groups={pageGroups.map((group) =>
+          group.group_id === 2 ? { ...group, parent_group_id: 1 } : group
+        )}
+        initial={{ scope: "groups", items: [granted(11, "edit")] }}
         readOnly={false}
         onCancel={vi.fn()}
         onConfirm={onConfirm}
       />
     );
-    check("组1");
-    fireEvent.click(document.querySelector(".ant-pagination-next button")!);
-    fireEvent.click(document.querySelector(".ant-table-thead input[type=checkbox]")!);
-    expect(screen.getByRole("checkbox", { name: "组10" })).toBeChecked();
-    expect(screen.queryByRole("checkbox", { name: "组11" })).toBeNull();
-    fireEvent.click(document.querySelector(".ant-pagination-prev button")!);
-    expect(screen.getByRole("checkbox", { name: "组1" })).toBeChecked();
-    expect(selectedGroups()).toHaveLength(1);
+    await waitFor(() => expect(screen.getByRole("dialog")).toBeVisible());
+    const header = () =>
+      screen.getByRole("checkbox", { name: "全选 11 个用户组" });
+    expect(header()).toBePartiallyChecked();
+    fireEvent.click(screen.getByRole("button", { name: "收起 组1" }));
+    fireEvent.click(header());
+    expect(screen.getByText("已选择 11 个用户组")).toBeVisible();
+    nextPage();
+    expect(header()).toBeChecked();
+    expect(selectedGroups()).toHaveLength(5);
+    check("组10");
+    expect(header()).toBePartiallyChecked();
+    fireEvent.click(header());
     fireEvent.click(screen.getByRole("button", { name: label("确定") }));
-    expect(toGrantPayload(onConfirm.mock.calls[0][0]).items).toEqual([
-      { group_id: 1, action: "use" },
-      ...[6, 7, 8, 9, 10].map((group_id) => ({ group_id, action: "use" })),
-    ]);
+    const payload = toGrantPayload(onConfirm.mock.calls[0][0]);
+    expect(payload.scope).toBe("groups");
+    expect(payload.items.sort((a, b) => a.group_id - b.group_id)).toEqual(
+      pageGroups.map(({ group_id }) => ({
+        group_id,
+        action: group_id === 11 ? "edit" : "view",
+      }))
+    );
+    fireEvent.click(header());
+    expect(screen.getByText("已选择 0 个用户组")).toBeVisible();
+    expect(header()).not.toBeChecked();
+  });
+
+  it("toggles only matching groups across pages and disables select-all for no matches", async () => {
+    const save = await openPagedDialog();
+    const search = screen.getByPlaceholderText("搜索用户组");
+    fireEvent.change(search, { target: { value: "其他" } });
+    const matches = () =>
+      screen.getByRole("checkbox", { name: "全选匹配的 11 个用户组" });
+    expect(matches()).not.toBePartiallyChecked();
+    fireEvent.click(matches());
+    expect(screen.getByText("已选择 12 个用户组")).toBeVisible();
+    nextPage();
+    expect(matches()).toBeChecked();
+    fireEvent.click(matches());
+    expect(screen.getByText("已选择 1 个用户组")).toBeVisible();
+    fireEvent.change(search, { target: { value: "无匹配" } });
+    expect(
+      screen.getByRole("checkbox", { name: "全选匹配的 0 个用户组" })
+    ).toBeDisabled();
+    expect(save()).toEqual([11]);
   });
 
   it.each(["zh", "en"] as const)(

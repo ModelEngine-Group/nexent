@@ -148,7 +148,7 @@ export default function GrantGroupTable({
   const rows: Group[] = [];
   const depths = new Map<number, number>();
   if (hierarchical) {
-    // Flatten visible rows before pagination so select-all only affects this page.
+    // Flatten expanded branches before paginating the visible rows.
     const visit = (group: Group, depth: number) => {
       const visible = groups.has(group.group_id);
       if (visible) {
@@ -170,6 +170,15 @@ export default function GrantGroupTable({
     }
   }
 
+  // Search limits the header selection. Pagination and collapsed branches do not.
+  const targetIds = term
+    ? rows.map((group) => group.group_id)
+    : [...groups.keys()];
+  const selectedTargets = targetIds.filter((id) => selected.has(id)).length;
+  const selectAllLabel = t(
+    term ? "resourceGrant.selectMatchingGroups" : "resourceGrant.selectAllGroups",
+    { count: targetIds.length }
+  );
   const pageCount = Math.max(1, Math.ceil(rows.length / pageSize));
   const currentPage = Math.min(page, pageCount);
   const start = (currentPage - 1) * pageSize;
@@ -210,6 +219,15 @@ export default function GrantGroupTable({
 
   function selectBranch(groupId: number) {
     select([...selected.keys(), ...groupAndDescendants(groupId, children)]);
+  }
+
+  function toggleAll(checked: boolean) {
+    if (checked) {
+      select([...selected.keys(), ...targetIds]);
+    } else {
+      const removed = new Set(targetIds);
+      update(draft.items.filter((item) => !removed.has(item.group_id)));
+    }
   }
 
   function setGroupAction(action: GrantAction, groupId?: number) {
@@ -345,7 +363,20 @@ export default function GrantGroupTable({
                   disabled
                   aria-label={t("resourceGrant.tenantPublic")}
                 />
-              ) : undefined,
+              ) : (
+                <Checkbox
+                  aria-label={selectAllLabel}
+                  title={selectAllLabel}
+                  checked={
+                    targetIds.length > 0 && selectedTargets === targetIds.length
+                  }
+                  indeterminate={
+                    selectedTargets > 0 && selectedTargets < targetIds.length
+                  }
+                  disabled={disabled || locked || !targetIds.length}
+                  onChange={(event) => toggleAll(event.target.checked)}
+                />
+              ),
               getCheckboxProps: (group) => ({
                 disabled: disabled || locked,
                 "aria-label": group.group_name,
