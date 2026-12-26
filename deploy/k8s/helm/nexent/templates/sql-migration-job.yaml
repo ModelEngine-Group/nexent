@@ -2,6 +2,7 @@
 {{- $config := index .Values "nexent-config" -}}
 {{- if and (not .Values.global.businessPaused) (or $runtime.enabled $config.enabled) -}}
 {{- $image := (ternary $runtime $config $runtime.enabled).images.backend -}}
+{{- $suffix := default "" .Values.global.upgradeSuffix -}}
 apiVersion: batch/v1
 kind: Job
 metadata:
@@ -25,22 +26,33 @@ spec:
         - name: migrate
           image: "{{ $image.repository }}:{{ $image.tag }}"
           imagePullPolicy: {{ $image.pullPolicy }}
-          command: ["/opt/nexent/scripts/run-sql-migrations.sh", "--migrate"]
+          command: ["/opt/nexent/scripts/start-backend.sh", "true"]
+          envFrom:
+            - configMapRef:
+                name: nexent-config{{ $suffix }}
+            - secretRef:
+                name: nexent-env{{ $suffix }}
+            - secretRef:
+                name: nexent-monitoring-env{{ $suffix }}
+            - secretRef:
+                name: nexent-secrets{{ $suffix }}
           env:
 {{- range $key := list "POSTGRES_HOST" "POSTGRES_PORT" "POSTGRES_USER" "POSTGRES_DB" }}
             - name: {{ $key }}
               valueFrom:
                 configMapKeyRef:
-                  name: nexent-config
+                  name: nexent-config{{ $suffix }}
                   key: {{ $key }}
 {{- end }}
             - name: NEXENT_POSTGRES_PASSWORD
               valueFrom:
                 secretKeyRef:
-                  name: nexent-secrets
+                  name: nexent-secrets{{ $suffix }}
                   key: NEXENT_POSTGRES_PASSWORD
             - name: NEXENT_SQL_SKIP_IF_CURRENT
               value: "true"
+            - name: NEXENT_SQL_STARTUP_MODE
+              value: "migrate"
           volumeMounts:
             - name: nexent-sql-files
               mountPath: /opt/nexent/sql
