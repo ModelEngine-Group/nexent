@@ -96,20 +96,7 @@ A user can hold multiple ordinary roles (for example, Administrator + Developer)
 
 Besides built-in roles, tenant administrators and the Super Administrator can create **custom roles** for a tenant and grant menus and operations granularly. A custom role is valid only in its tenant, and users assigned the role receive the corresponding menus and permission points. For the full list of permission points, see [Permission Catalog and Permission Points](#_3-7-permission-catalog-and-permission-points).
 
-Entry: **Resource Management → Roles** (visible only to tenant administrators and the Super Administrator). The list supports name search, type filtering, and sorting; row actions are bind users, edit, copy, and delete. Built-in roles are read-only, and only **Developer** and **Regular User** can be copied; custom roles can be edited, bound, copied, and deleted.
-
-#### Role Parameters
-
-| Parameter | Rule |
-| --- | --- |
-| Role name | Required; up to 50 characters; cannot contain `<`, `>`, or control characters; unique within the tenant |
-| Description | Optional, up to 200 characters |
-| Permissions | Select permission points in a resource × action matrix; dependencies below |
-| Limit | At most **50** custom roles per tenant; creating is disabled at the limit |
-| Copy | The copy is named "original name - Copy"; overlong names are truncated so the total stays within 50 characters |
-| Delete | A role with members cannot be deleted; unbind all members first; deletion cannot be undone |
-
-Creating a role takes two steps: name, description, and permissions first, then optional user binding; users can also be bound later on the Users tab or from the role list.
+Entry: **Resource Management → Roles** (visible only to tenant administrators and the Super Administrator), where you create, edit, copy, and delete roles and bind users. Each tenant can create at most **50** custom roles; role names are up to 50 characters and unique within the tenant; a role with members must have them unbound before deletion.
 
 #### Permission Rules
 
@@ -124,9 +111,7 @@ Creating a role takes two steps: name, description, and permissions first, then 
 
 #### Binding and Unbinding Users
 
-- **Bind**: open **Bind users** from the role list, search, filter by group, and select users of the tenant; binding is additive and existing roles stay; users who already hold the role are skipped with a count
-- **Member list**: click the role name or member count to view members (username, email, groups, current roles) with search and group filtering; only custom roles allow unbinding
-- **Unbind limits**: a user must keep at least one role; unbinding the last role is rejected; the Super Administrator never coexists with custom roles
+Add users of the tenant to a role via **Bind users** in the role list. Binding is additive and existing roles stay; users who already hold the role are skipped. Click the role name or member count to view members and unbind them (custom roles only). A user must keep at least one role, so unbinding the last role is rejected.
 
 ## II. Tab Access Permissions
 
