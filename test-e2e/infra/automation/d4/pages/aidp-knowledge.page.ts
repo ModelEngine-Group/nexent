@@ -189,7 +189,11 @@ export class AidpKnowledgePage {
     await vector.getByLabel(/知识库向量检索/).hover();
     await expect(tooltip.filter({ hasText: /向量检索.*文档片段/ })).toBeVisible();
     await vector.getByLabel(/文档中的图片/).hover();
-    await expect(tooltip.filter({ hasText: /文档中的图片.*用于检索.*仅需检索正文.*保持关闭/ })).toBeVisible();
+    const vlmHint = tooltip.filter({ hasText: "文档中的图片" });
+    await expect(vlmHint).toBeVisible();
+    await expect(vlmHint).toContainText(/图片、表格和公式.*用于检索/);
+    await expect(vlmHint).toContainText(/整篇文档都是图片.*必须开启并选择模型才能检索/);
+    await expect(vlmHint).toContainText(/纯文本文档.*保持关闭/);
     const captions = vector.getByRole("switch", { name: "启用视觉语言模型" });
     const vlm = vector.locator("#aidp-create-vlm-model");
     await expect(captions).not.toBeChecked();
