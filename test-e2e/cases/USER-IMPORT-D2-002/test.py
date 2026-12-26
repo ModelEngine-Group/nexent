@@ -193,12 +193,15 @@ def test_import_resolves_current_tenant_role_names(import_client):
             Role(role_id="R90001", role_name="测试", tenant_id=TENANT, is_builtin=False),
             Role(role_id="R90002", role_name="测试", tenant_id="tenant-other", is_builtin=False),
             Role(role_id="R90003", role_name="已删除", tenant_id=TENANT, is_builtin=False, delete_flag="Y"),
+            Role(role_id="R90004", role_name="DEV", tenant_id=TENANT, is_builtin=False),
+            Role(role_id="R90005", role_name="TEST", tenant_id=TENANT, is_builtin=False),
+            Role(role_id="R90006", role_name="test", tenant_id=TENANT, is_builtin=False),
         ])
 
-    row = ("Role Import", "role-import@example.com", "DEV,测试", "", "")
-    invalid = preview(client, admin, [(*row[:2], "已删除,R90002", "", "")])
+    row = ("Role Import", "role-import@example.com", "DEV,测试,test", "", "")
+    invalid = preview(client, admin, [(*row[:2], "已删除,R90002,Test", "", "")])
     assert invalid["rows"][0]["issues"] == [
-        {"code": "role_unknown", "value": value} for value in ("已删除", "R90002")
+        {"code": "role_unknown", "value": value} for value in ("已删除", "R90002", "Test")
     ]
     assert commit(client, admin, invalid).json()["code"] == "preview_has_problems"
     assert get_account_by_email(row[1]) is None
@@ -210,6 +213,6 @@ def test_import_resolves_current_tenant_role_names(import_client):
     assert commit(client, admin, batch).json()["code"] == "preview_changed"
     assert get_account_by_email(row[1]) is None
 
-    updated = preview(client, admin, [(*row[:2], "DEV,测试组", "", "")])
+    updated = preview(client, admin, [(*row[:2], "DEV,测试组,test", "", "")])
     assert commit(client, admin, updated).status_code == 200
-    assert get_account_by_email(row[1])["roles"] == ["DEV", "R90001"]
+    assert get_account_by_email(row[1])["roles"] == ["DEV", "R90001", "R90006"]

@@ -48,7 +48,9 @@ Template fields:
 | Groups | Existing groups with unique names in the tenant, comma-separated; wrap names containing commas or quotes in double quotes and double the inner quotes |
 | Password | Optional on create (randomly generated when empty); manual passwords need at least 8 characters with uppercase, lowercase, and digits; ignored on update |
 
-For example, if your tenant has a custom role named `Test`, enter `Test` in the **Roles** column or `DEV,Test` to assign both Developer and Test. Use the role ID if the name contains a comma or matches another role.
+For example, if your tenant has a custom role named `Test`, enter `Test` in the **Roles** column or `DEV,Test` to assign both Developer and Test.
+
+Custom role names are case-sensitive. Built-in codes and role IDs take precedence over names. For example, entering `ADMIN` assigns the built-in administrator role even if a custom role is named `ADMIN`. Enter the custom role's ID to assign it. Also use the ID if the name contains a comma or matches another role.
 
 The result shows created and updated counts; initial passwords appear only in this result and can be downloaded once within **10 minutes**, expiring when the dialog closes.
 

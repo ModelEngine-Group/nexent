@@ -126,6 +126,33 @@ def test_custom_role_name_resolves_to_its_id():
     assert not issues
 
 
+@pytest.mark.parametrize(("code", "label"), [("ADMIN", "Administrator"), ("DEV", "Developer")])
+def test_custom_name_cannot_shadow_builtin_code_or_label(code, label):
+    options = _role_options({"R10001": code})
+    for value in (code, code.lower(), label):
+        row = ImportRow(2, "Name", "account@example.com", value, "", "", ())
+        issues = []
+        roles, _ = _choices(row, {}, issues, compound_names={}, role_options=options)
+        assert roles == (code,)
+        assert not issues
+
+
+def test_import_requires_exact_custom_role_names_and_preserves_ids():
+    options = _role_options({"R10001": "TEST", "R10002": "test", "R10003": "R10001", "R10004": "SU"})
+    for value, expected in (("TEST", "R10001"), ("test", "R10002"), ("r10001", "R10001"), ("R10003", "R10003")):
+        row = ImportRow(2, "Name", "account@example.com", value, "", "", ())
+        issues = []
+        roles, _ = _choices(row, {}, issues, compound_names={}, role_options=options)
+        assert roles == (expected,)
+        assert not issues
+
+    row = ImportRow(2, "Name", "account@example.com", "Test,SU", "", "", ())
+    issues = []
+    roles, _ = _choices(row, {}, issues, compound_names={}, role_options=options)
+    assert roles == ()
+    assert issues == [{"code": "role_unknown", "value": value} for value in ("Test", "SU")]
+
+
 def test_ambiguous_custom_role_does_not_grant_admin():
     row = ImportRow(2, "Name", "account@example.com", "管理员,SU,R10001", "", "", ())
     issues = []

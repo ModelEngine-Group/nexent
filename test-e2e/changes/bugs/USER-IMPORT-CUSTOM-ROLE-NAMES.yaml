@@ -30,6 +30,7 @@ change:
     - test/backend/services/test_user_import_transaction.py
     behaviors:
     - Resolve names, codes and IDs in a mixed list and reject unavailable roles.
+    - Preserve built-in codes and active role IDs when custom names collide. Require exact case for custom names.
     - Exclude deleted and foreign roles and recheck the plan before writing.
     reason: The prior ID-only assertion cannot detect rejection of a custom display name.
   notes: >-

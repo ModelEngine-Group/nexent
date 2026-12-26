@@ -98,9 +98,10 @@ def _role_options(custom_roles):
     """Index exact tenant names once per batch and keep role codes unambiguous."""
     options = {code: code for code in ORDINARY_ROLES | custom_roles.keys()}
     for role_id, name in custom_roles.items():
-        if name.upper() in SPECIAL_ROLES or CUSTOM_ROLE_PATTERN.fullmatch(name.upper()):
+        code = name.upper()
+        if code in ORDINARY_ROLES or code in SPECIAL_ROLES or CUSTOM_ROLE_PATTERN.fullmatch(code):
             continue
-        if name.upper() in ORDINARY_ROLES or name.casefold() in _ROLE_LABELS or name in options:
+        if name.casefold() in _ROLE_LABELS or name in options:
             options[name] = None
         else:
             options[name] = role_id
@@ -111,8 +112,11 @@ def _choices(row, groups, issues, *, compound_names, role_options):
     role_names = _split(row.roles)
     roles = []
     for name in role_names:
-        code = _ROLE_LABELS.get(name.casefold(), name.upper())
-        role = role_options.get(name, role_options.get(code))
+        code = name.upper()
+        if code in ORDINARY_ROLES or CUSTOM_ROLE_PATTERN.fullmatch(code):
+            role = role_options.get(code)
+        else:
+            role = role_options.get(name, _ROLE_LABELS.get(name.casefold()))
         if role:
             roles.append(role)
         elif name in role_options:
