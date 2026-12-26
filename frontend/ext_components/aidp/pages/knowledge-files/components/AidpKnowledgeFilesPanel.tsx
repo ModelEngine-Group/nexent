@@ -63,7 +63,8 @@ const AidpKnowledgeFilesPanel: React.FC<AidpKnowledgeFilesPanelProps> = (
     selectedFileKeys,
     setSelectedFileKeys,
     importState,
-    setImportState,
+    closeImport,
+    readingDropped,
     setFileMoveRequest,
     metadataFile,
     setMetadataFile,
@@ -89,9 +90,7 @@ const AidpKnowledgeFilesPanel: React.FC<AidpKnowledgeFilesPanelProps> = (
     flatListActive,
     refreshAll,
     openImport,
-    beginDroppedImport,
-    appendDroppedImportFiles,
-    finishDroppedImport,
+    openDroppedImport,
     rows,
     showEmptyState,
     selectedFileUuids,
@@ -146,11 +145,7 @@ const AidpKnowledgeFilesPanel: React.FC<AidpKnowledgeFilesPanelProps> = (
       folderLabel={folderLabel}
       isRoot={currentPath === "/"}
       canUpload={canEdit && isAvailable}
-      onDropStart={() => beginDroppedImport(currentPath)}
-      onDropFiles={(droppedFiles) =>
-        appendDroppedImportFiles(currentPath, droppedFiles)
-      }
-      onDropEnd={() => finishDroppedImport(currentPath)}
+      onDropFiles={(transfer) => openDroppedImport(currentPath, transfer)}
     />
   ) : (
     <>
@@ -382,15 +377,8 @@ const AidpKnowledgeFilesPanel: React.FC<AidpKnowledgeFilesPanelProps> = (
         knowledgeBase={knowledgeBase}
         defaultFolderPath={importState.target}
         initialFiles={importState.files}
-        readingDropped={importState.readingDropped}
-        onClose={() => {
-          setImportState({
-            open: false,
-            target: "/",
-            files: [],
-            readingDropped: false,
-          });
-        }}
+        readingDropped={readingDropped}
+        onClose={closeImport}
         onUploadComplete={refreshAll}
       />
 

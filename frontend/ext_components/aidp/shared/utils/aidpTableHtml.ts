@@ -13,8 +13,9 @@
  */
 
 export interface AidpTableHtml {
-  /** Text before the table markup (the chapter title AIDP prepends). */
+  /** Preserve the original separators when serializing edited cells. */
   caption: string;
+  trailingText: string;
   /** Rebuilt table containing only whitelisted tags/attributes. */
   table: HTMLTableElement;
 }
@@ -83,7 +84,7 @@ const currentParent = (
 };
 
 /**
- * Parse a TABLE chunk's text into a caption plus sanitized table markup.
+ * Parse a TABLE chunk's text into surrounding text and sanitized table markup.
  *
  * Returns null when the text carries no usable table (the caller then falls
  * back to the pipe-separated parser or the raw text view).
@@ -92,14 +93,16 @@ export const sanitizeAidpTableHtml = (raw: string): AidpTableHtml | null => {
   const trimmed = raw.trim();
   const tableStart = trimmed.search(/<table[\s>]/i);
   if (tableStart < 0) return null;
-  const caption = trimmed.slice(0, tableStart).trim();
+  const caption = trimmed.slice(0, tableStart);
 
   const rest = trimmed.slice(tableStart);
   const open = /<table\b[^>]*>/i.exec(rest);
   if (!open) return null;
   const bodyStart = open.index + open[0].length;
-  const bodyEnd = rest.toLowerCase().lastIndexOf("</table>");
-  if (bodyEnd < bodyStart) return null;
+  // Match against the original text so Unicode case conversion cannot shift offsets.
+  const close = Array.from(rest.matchAll(/<\/table>/gi)).at(-1);
+  if (!close || close.index < bodyStart) return null;
+  const bodyEnd = close.index;
 
   const table = document.createElement("table");
   const stack: Array<{ tag: string; element: Element | null }> = [
@@ -145,7 +148,11 @@ export const sanitizeAidpTableHtml = (raw: string): AidpTableHtml | null => {
   const clean = table;
   // A table without any row is treated as malformed: nothing useful to show.
   if (!clean.querySelector("tr")) return null;
-  return { caption, table: clean };
+  return {
+    caption,
+    table: clean,
+    trailingText: rest.slice(bodyEnd + close[0].length),
+  };
 };
 
 /** Quick validity probe used by the editor's preview toggle. */

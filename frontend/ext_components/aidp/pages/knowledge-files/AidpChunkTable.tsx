@@ -58,7 +58,8 @@ export default function AidpChunkTable({
   );
 
   if (!html && !pipes) return children;
-  const caption = html?.caption ?? pipes?.caption;
+  const caption = html?.caption.trim() ?? pipes?.caption;
+  const trailingText = html?.trailingText.trim();
   return (
     <div className={styles.chunkTableWrap}>
       {caption && <div className={styles.chunkTableCaption}>{caption}</div>}
@@ -87,6 +88,9 @@ export default function AidpChunkTable({
             </table>
           </div>
         )
+      )}
+      {trailingText && (
+        <div className={styles.chunkTableNote}>{trailingText}</div>
       )}
     </div>
   );

@@ -15,6 +15,7 @@ import { useAidpQueryScope } from "@/ext_components/aidp/shared/hooks/useAidpQue
 import { getAidpErrorMessage } from "@/ext_components/aidp/shared/utils/aidpErrorUtils";
 import { useAidpChunkMetadata } from "@/ext_components/aidp/pages/knowledge-files/hooks/useAidpChunkMetadata";
 import { useAidpFolderTree } from "@/ext_components/aidp/pages/knowledge-files/hooks/useAidpFolderTree";
+import { useAidpFileDrop } from "@/ext_components/aidp/pages/knowledge-files/hooks/useAidpFileDrop";
 import { useAidpFlatFiles } from "@/ext_components/aidp/pages/knowledge-files/hooks/useAidpFlatFiles";
 import type { AidpFolderNodeTarget } from "@/ext_components/aidp/pages/knowledge-files/components/AidpFolderTree";
 import {
@@ -87,8 +88,7 @@ export const useAidpFilesPanelState = ({
     open: boolean;
     target: string;
     files: AidpDroppedFile[];
-    readingDropped: boolean;
-  }>({ open: false, target: "/", files: [], readingDropped: false });
+  }>({ open: false, target: "/", files: [] });
   const [folderNameDialog, setFolderNameDialog] =
     useState<FolderNameDialog | null>(null);
   const [folderNameSaving, setFolderNameSaving] = useState(false);
@@ -279,45 +279,33 @@ export const useAidpFilesPanelState = ({
     [setCurrentPath]
   );
 
-  const openImport = useCallback(
-    (target: string, droppedFiles: AidpDroppedFile[] = []) => {
-      setImportState({
-        open: true,
-        target,
-        files: droppedFiles,
-        readingDropped: false,
-      });
-    },
-    []
-  );
+  const {
+    handleDrop,
+    reading: readingDropped,
+    cancelDrops,
+  } = useAidpFileDrop((files) => {
+    setImportState((current) => ({
+      ...current,
+      files: [...current.files, ...files],
+    }));
+  });
 
-  const beginDroppedImport = useCallback((target: string) => {
+  const openImport = (target: string) => {
     setImportState((current) =>
       current.open && current.target === target
-        ? { ...current, readingDropped: true }
-        : { open: true, target, files: [], readingDropped: true }
+        ? current
+        : { open: true, target, files: [] }
     );
-  }, []);
+  };
 
-  const appendDroppedImportFiles = useCallback(
-    (target: string, droppedFiles: AidpDroppedFile[]) => {
-      if (!droppedFiles.length) return;
-      setImportState((current) =>
-        current.open && current.target === target
-          ? { ...current, files: [...current.files, ...droppedFiles] }
-          : current
-      );
-    },
-    []
-  );
+  const openDroppedImport = (target: string, transfer: DataTransfer) => {
+    void handleDrop(transfer, () => openImport(target));
+  };
 
-  const finishDroppedImport = useCallback((target: string) => {
-    setImportState((current) =>
-      current.open && current.target === target
-        ? { ...current, readingDropped: false }
-        : current
-    );
-  }, []);
+  const closeImport = () => {
+    cancelDrops();
+    setImportState({ open: false, target: "/", files: [] });
+  };
 
   const rows = useMemo<FileTableRecord[]>(() => {
     const folderRows: FolderTableRow[] =
@@ -427,7 +415,8 @@ export const useAidpFilesPanelState = ({
     setColumnWidths,
     treeReloadToken,
     importState,
-    setImportState,
+    closeImport,
+    readingDropped,
     folderNameDialog,
     setFolderNameDialog,
     folderNameSaving,
@@ -476,9 +465,7 @@ export const useAidpFilesPanelState = ({
     refreshAll,
     openFolder,
     openImport,
-    beginDroppedImport,
-    appendDroppedImportFiles,
-    finishDroppedImport,
+    openDroppedImport,
     rows,
     showEmptyState,
     fileNameByUuid,

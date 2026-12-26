@@ -32,5 +32,5 @@ change:
       - test/sdk/test_aidp_retrieval_config.py
       - frontend/tests/workbench/StreamCancellation.test.ts
       - frontend/tests/workbench/KnowledgeSourcesPanel.test.tsx
-    reason: 上游分页与响应转换由服务及路由测试验证。来源原始快照沿用既有测试，展示过滤与图片、表格预览通过独立浏览器核对。
-  notes: 来源仅在 AIDP 界面隐藏顶层 file_uuid、graph_id、kds_id。普通切片沿用文本展示。图片按需通过鉴权代理加载，表格仅渲染清洗后的内容，失败保留可读文本。不新增兄弟实体接口或部署配置。
+    reason: 上游分页与响应转换由服务及路由测试验证。来源原始快照沿用既有测试，展示过滤、图片加载、表格备注读写、目录读取时的导入和取消、映射重复搜索通过独立浏览器核对。
+  notes: 来源仅在 AIDP 界面隐藏顶层 file_uuid、graph_id、kds_id。普通切片沿用文本展示。图片按需通过鉴权代理加载，表格仅渲染清洗后的内容，保留表前和表后文字。目录读取完成后才可提交，取消后不再接收旧批次文件。同词搜索翻页后只请求首页。不新增兄弟实体接口或部署配置。

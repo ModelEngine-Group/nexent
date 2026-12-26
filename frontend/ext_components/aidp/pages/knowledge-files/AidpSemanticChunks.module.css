@@ -717,6 +717,14 @@
 }
 .chunkTableCaption {
   margin-bottom: 8px;
+}
+.chunkTableNote {
+  margin-top: 8px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.chunkTableCaption,
+.chunkTableNote {
   color: var(--chunk-text);
   font-size: 14px;
   line-height: 22px;

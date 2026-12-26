@@ -1,6 +1,11 @@
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
-import React, { useEffect, useEffectEvent, useRef, useState } from "react";
+import React, {
+  useLayoutEffect,
+  useEffectEvent,
+  useRef,
+  useState,
+} from "react";
 import { useTranslation } from "react-i18next";
 
 import { App, Button, Drawer, Input, Spin, Tooltip } from "antd";
@@ -90,13 +95,8 @@ const AidpImportDrawer: React.FC<AidpImportDrawerProps> = ({
   const [targetFolder, setTargetFolder] = useState("/");
   const [pickerOpen, setPickerOpen] = useState(false);
   const [dragOver, setDragOver] = useState(false);
-  const [dropReading, setDropReading] = useState(false);
   const rowsRef = useRef<AidpDroppedFile[]>([]);
-  const previousInitialFilesRef = useRef<AidpDroppedFile[]>([]);
-  const previousSessionRef = useRef<{ open: boolean; target: string }>({
-    open: false,
-    target: "/",
-  });
+  const staged = useRef({ target: "", count: 0 });
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const replaceRows = (next: AidpDroppedFile[]) => {
@@ -104,9 +104,9 @@ const AidpImportDrawer: React.FC<AidpImportDrawerProps> = ({
     setRows(next);
   };
 
-  const addFiles = (incoming: AidpDroppedFile[], current = rowsRef.current) => {
+  const addFiles = (incoming: AidpDroppedFile[]) => {
     const { accepted, duplicates, overCount, overSize } = selectAidpUploadFiles(
-      [...current, ...incoming]
+      [...rowsRef.current, ...incoming]
     );
     if (overCount.length || overSize.length) {
       message.error(
@@ -123,44 +123,42 @@ const AidpImportDrawer: React.FC<AidpImportDrawerProps> = ({
     replaceRows(accepted);
   };
 
-  const resetSelection = useEffectEvent(() => {
-    const previousSession = previousSessionRef.current;
-    const sessionChanged =
-      previousSession.open !== open ||
-      previousSession.target !== defaultFolderPath;
-    previousSessionRef.current = { open, target: defaultFolderPath };
-
+  const syncSelection = useEffectEvent(() => {
     if (!open) {
-      previousInitialFilesRef.current = [];
+      staged.current = { target: "", count: 0 };
       replaceRows([]);
       return;
     }
-    if (sessionChanged) {
+    if (staged.current.target !== defaultFolderPath) {
+      staged.current = { target: defaultFolderPath, count: 0 };
       setTargetFolder(normalizeFolderPath(defaultFolderPath));
-      previousInitialFilesRef.current = [];
       replaceRows([]);
     }
-    const incoming = initialFiles ?? [];
-    if (!incoming.length) return;
-    // Dropped folders arrive incrementally: append only files not staged yet
-    // so rows removed by the user stay removed while the read continues.
-    const known = new Set(previousInitialFilesRef.current);
-    const fresh = incoming.filter((item) => !known.has(item));
-    previousInitialFilesRef.current = [
-      ...previousInitialFilesRef.current,
-      ...fresh,
-    ];
-    if (fresh.length) addFiles(fresh);
+    // The panel only appends files. Do not re-add rows the user removed.
+    if (initialFiles && initialFiles.length > staged.current.count) {
+      addFiles(initialFiles.slice(staged.current.count));
+      staged.current.count = initialFiles.length;
+    }
   });
 
-  useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- The drawer stays mounted across imports with different staged files.
-    resetSelection();
+  // Stage the last batch before the enabled import button can be painted.
+  useLayoutEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- Synchronize files dropped outside this drawer.
+    syncSelection();
   }, [open, defaultFolderPath, initialFiles]);
 
-  const handleDrop = useAidpFileDrop(addFiles, {
-    onReadingChange: setDropReading,
-  });
+  const {
+    handleDrop,
+    reading: dropReading,
+    cancelDrops,
+  } = useAidpFileDrop(addFiles);
+  const reading = readingDropped || dropReading;
+  const canImport = rows.length > 0 && !reading;
+
+  const handleClose = () => {
+    cancelDrops();
+    onClose();
+  };
 
   const handleFileInput = (event: React.ChangeEvent<HTMLInputElement>) => {
     addFiles(filesFromPicker(event.target.files ?? []));
@@ -168,6 +166,7 @@ const AidpImportDrawer: React.FC<AidpImportDrawerProps> = ({
   };
 
   const handleImport = () => {
+    if (!canImport) return;
     enqueue({
       files: rows,
       context: {
@@ -186,7 +185,7 @@ const AidpImportDrawer: React.FC<AidpImportDrawerProps> = ({
           : t("uploadCenter.fileCountLabel", { count: rows.length }),
       onComplete: onUploadComplete,
     });
-    onClose();
+    handleClose();
   };
 
   const removeRow = (row: AidpDroppedFile) =>
@@ -200,7 +199,7 @@ const AidpImportDrawer: React.FC<AidpImportDrawerProps> = ({
         placement="right"
         size={764}
         open={open}
-        onClose={onClose}
+        onClose={handleClose}
         destroyOnHidden
         styles={{
           body: {
@@ -215,13 +214,13 @@ const AidpImportDrawer: React.FC<AidpImportDrawerProps> = ({
         footer={
           <div className={styles.footer}>
             <div className={styles.footerActions}>
-              <Button autoInsertSpace={false} onClick={onClose}>
+              <Button autoInsertSpace={false} onClick={handleClose}>
                 {t("common.cancel")}
               </Button>
               <Button
                 autoInsertSpace={false}
                 type="primary"
-                disabled={rows.length === 0}
+                disabled={!canImport}
                 onClick={handleImport}
               >
                 {t("aidpKnowledge.importAction")}
@@ -310,14 +309,14 @@ const AidpImportDrawer: React.FC<AidpImportDrawerProps> = ({
                 {t("aidpKnowledge.uploadHintFormats")}
               </div>
               <div className={styles.fileList} aria-live="polite">
-                {(readingDropped || dropReading) && (
+                {reading && (
                   <div className={styles.readingHint} role="status">
                     <Spin size="small" />
                     <span>{t("aidpKnowledge.importReadingDropped")}</span>
                   </div>
                 )}
                 {rows.length === 0 ? (
-                  readingDropped || dropReading ? null : (
+                  reading ? null : (
                     <div className={styles.emptyState}>
                       {t("aidpKnowledge.importEmpty")}
                     </div>

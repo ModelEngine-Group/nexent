@@ -198,7 +198,7 @@ const AidpGraphManagementTab: React.FC<AidpGraphManagementTabProps> = ({
     setSelectedKeys([]);
     setPage(1);
     if (keyword === searchKeyword) {
-      if (keyword) void aliasSearchQuery.refetch();
+      if (keyword && page === 1) void aliasSearchQuery.refetch();
       return;
     }
     setSearchKeyword(keyword);
