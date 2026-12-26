@@ -386,6 +386,20 @@ def test_statistics_loop_retries_after_failure_without_busy_spin(caplog):
     event.wait.assert_called_once_with(60)
     assert "trajectory.statistics_check_deferred" in caplog.text
 
+
+def test_index_expiry_failure_does_not_stop_statistics(mocker, caplog):
+    worker, event = StatisticsWorker(Mock(), Mock()), Mock()
+    worker.tick = Mock()
+    expire = mocker.patch("ops.services.trajectory.dependencies.expire_preparations")
+    expire.side_effect = [OSError("private file path"), None]
+    event.is_set.side_effect = [False, False, True]
+    worker.run(event)
+    assert worker.tick.call_count == expire.call_count == 2
+    assert event.wait.call_args_list == [call(60), call(60)]
+    assert "trajectory.index_expiry_deferred exception_type=OSError" in caplog.text
+    assert "private file path" not in caplog.text
+
+
 def test_worker_rechecks_global_inputs_and_reports_skips(refresh, mocker, caplog):
     refresher, _, rows, publish, _ = refresh
     rows.return_value = []
@@ -403,6 +417,72 @@ def test_worker_rechecks_global_inputs_and_reports_skips(refresh, mocker, caplog
     assert publish.call_count == 4
     assert [c.args[0] for c in publish.call_args_list] == ["tenant", "global"] * 2
     assert rows.call_count == 2 and "elapsed_ms=" in caplog.text
+
+
+@pytest.mark.parametrize("change", ["none", "during-backfill", "after-cutoff", "membership", "publish-failed"])
+def test_worker_publishes_repaired_samples_globally_in_the_same_round(refresh, mocker, change):
+    refresher, scope, rows, publish, _ = refresh
+    worker = StatisticsWorker(Mock(), Mock())
+    worker.refresher = refresher
+    mocker.patch("ops.services.trajectory.statistics.TrajectoryCatalog").return_value.tenants.return_value = ["t"]
+    mocker.patch("contracts.constants.environment.TRAJECTORY_TTFT_BACKFILL_BATCH", 2)
+    clock = mocker.patch("ops.services.trajectory.statistics.time.monotonic", return_value=100)
+    versions = mocker.patch.object(database, "scope_inputs", return_value={"t": (7, "active")})
+    rows.return_value = [{**rows.return_value[0], "trajectory_id": str(i)} for i in range(3)]
+    archive = refresher.projector.archive
+    archive.run.side_effect = QueryError("trajectory_corrupt", 503)
+    worker.tick()
+    assert [c.args[-1]["ttft_sample_count"] for c in publish.call_args_list] == [0, 0]
+
+    # A file-only repair leaves the scheduler's initial database revision unchanged.
+    clock.return_value += 61
+    archive.run.side_effect = None
+    publish.reset_mock()
+    publish.side_effect = lambda kind, *_args, **_kwargs: change != "publish-failed" or kind != "tenant"
+    scope.side_effect = [
+        {"source_revision": 7},
+        {"source_revision": 10 if change == "during-backfill" else 9},
+        {"source_revision": 1},
+    ]
+    worker.tick()
+    assert [c.args[0] for c in publish.call_args_list] == ["tenant", "global"]
+    assert [c.args[-1]["ttft_sample_count"] for c in publish.call_args_list] == [6, 6]
+    assert database.save_samples.call_count == 2
+    assert publish.call_args_list[0].args[-2] == 9
+
+    scope.side_effect = publish.side_effect = None
+    publish.reset_mock()
+    rows.return_value = []
+    revision = 10 if change in {"during-backfill", "after-cutoff"} else 9
+    versions.return_value = {"t": (revision, "new" if change == "membership" else "active")}
+    scope.return_value["source_revision"] = revision
+    worker.tick()
+    expected = {"none": [], "publish-failed": ["tenant"]}.get(change, ["tenant", "global"])
+    assert [c.args[0] for c in publish.call_args_list] == expected
+    assert refresher.unchanged == 2 - len(expected)
+    assert archive.opened.call_count == 3
+
+
+def test_global_observes_committed_batch_when_later_archive_storage_fails(refresh, mocker):
+    refresher, _, rows, publish, run = refresh
+    worker = StatisticsWorker(Mock(), Mock())
+    worker.refresher = refresher
+    mocker.patch("ops.services.trajectory.statistics.TrajectoryCatalog").return_value.tenants.return_value = ["t"]
+    mocker.patch("contracts.constants.environment.TRAJECTORY_TTFT_BACKFILL_BATCH", 1)
+    clock = mocker.patch("ops.services.trajectory.statistics.time.monotonic", return_value=100)
+    mocker.patch.object(database, "scope_inputs", return_value={"t": (7, "active")})
+    rows.return_value.append({**rows.return_value[0], "trajectory_id": "other"})
+    archive = refresher.projector.archive
+    archive.run.side_effect = QueryError("trajectory_not_found", 404)
+    worker.tick()
+    clock.return_value += 61
+    publish.reset_mock()
+    archive.run.side_effect = [run, QueryError("storage_unavailable", 503)]
+    worker.tick()
+    database.save_samples.assert_called_once()
+    publish.assert_called_once()
+    assert publish.call_args.args[0] == "global"
+    assert publish.call_args.args[-1]["ttft_sample_count"] == 2
 
 
 def test_failed_backfill_retries_without_new_execution(refresh, mocker):

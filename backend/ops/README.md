@@ -319,6 +319,56 @@ refresh reads these latest published results. Counts and duration keep their
 Agent execution start-day semantics, so their daily window can differ from
 the model request window.
 
+## Reading large trajectories
+
+The Web client sends `progressive=true` on snapshot and content requests.
+When a read needs more work, HTTP 200 carries a `data` object with
+`preparing=true`, `processed_bytes`, `total_bytes` and an opaque `resume_cursor`.
+Repeat the original request with this cursor until the normal page or content
+chunk arrives. Keep the page cursor, snapshot, node, content range and limit
+unchanged. Omitting `progressive` preserves the synchronous response contract.
+
+Ops reauthorizes each request, opens the published execution read-only and
+checks the file identity. A cold snapshot parses and hashes the same bytes in
+steps of up to 4 MiB, bounded by `TRAJECTORY_QUERY_MAX_BYTES`. The response
+contains only progress until the checksum and subtree projection are complete.
+Subsequent pages reuse the verified node index and hydrate selected previews
+and their ancestors. A cold content reader with a different file identity
+verifies the archive in steps before returning the requested UTF-8 range.
+
+The parser closes archive descriptors between requests. After reading the last
+byte, Ops can still return progress while it resolves ancestry, computes subtree
+metrics and orders the nodes. Keep following the latest cursor until the first
+page arrives. Switching replicas can require replaying the verified prefix. A
+cold replica reports `catchup_id` and `catchup_bytes` while the displayed
+high-water mark remains unchanged. Closing the viewer stops further requests.
+
+Small executions use an in-memory index. After 2,048 spans or 4 MiB of encoded
+or estimated stored metadata, Ops uses a private temporary SQLite database.
+Provide writable local temporary storage to the Ops process. Each database
+has a 256 MiB page limit. At most eight indexes can be open per process,
+including at most four completed indexes in the snapshot cache. Allow extra
+space for sorting. Consumed native records are released in batches and page
+requests fetch just the selected nodes and ancestors. The reader still enforces
+the 100,000-span limit, 32 MiB retained metadata budget, 16 MiB parser workspace
+and per-request deadline. Paused jobs have a combined estimated budget of
+192 MiB and expire after 120 seconds idle. Completed snapshots have a 30-minute
+cache lifetime. Ops sweeps expired entries between statistics rounds and
+releases temporary files after the last active reader finishes.
+
+For inline bodies, Ops records sparse seek offsets at valid JSON and UTF-8
+boundaries. Up to 64 strings per process retain at most 4,096 pairs of offsets
+each. A cold process or an evicted index may need to decode the prefix again.
+The viewer renders long raw bodies in a moving window of three 64 KiB chunks.
+Model previews switch to this window after reading more than 1 MiB. Copying
+uses the visible range and search uses the locally cached chunks.
+
+The records client splits an oversized page into smaller aligned pages.
+Conversation responses fit execution and message prefixes within 2 MiB and
+advance the two cursors independently. Node responses keep the existing limit
+of 500 nodes including ancestors and 8 MiB. An indivisible item that exceeds
+its page budget returns a specific error.
+
 ## Storage and process resources
 
 Both Runtime and ops must see the same `TRAJECTORY_ROOT_DIR`, default
@@ -350,9 +400,14 @@ Restarting resumes from remaining NULL rows. The first scan may take longer.
 The statistics worker polls tenant versions and active memberships after a
 60-second pause between rounds. It skips unchanged scopes until a retry is due,
 a process restart or a 24-hour recheck. Global statistics use the same stored
-samples as tenant statistics. PostgreSQL computes continuous percentiles on
+samples as tenant statistics. Successful backfill batches update the global
+input version in the same round. Concurrent business writes remain visible
+to subsequent rounds. PostgreSQL computes continuous percentiles on
 individual samples. Expiration removes TTFT from the distribution but preserves
-database duration facts. The list and cards keep reading published snapshots.
+database duration facts. The list counts authorized matching
+conversations in PostgreSQL. Cards use the background statistics snapshots.
+Only the list transaction turns off PostgreSQL JIT compilation. The statement
+timeout remains two seconds.
 
 Check `trajectory.statistics_round` for elapsed time and scope outcomes,
 `trajectory.statistics_refresh` for sample and backfill counts, and

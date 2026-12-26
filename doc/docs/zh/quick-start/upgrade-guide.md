@@ -33,7 +33,7 @@ bash deploy/docker/backup.sh
 
 ## 2. 执行升级
 
-脚本检查 `nexent` Compose 项目的 `nexent-management` 容器（旧版为 `nexent-config`）。容器运行中且健康检查通过（或没有配置健康检查）时，即使版本相同也会进入升级流程。管理容器未就绪、归属冲突或 Docker 查询失败时，脚本会中止。
+脚本检查 `nexent` Compose 项目的 `nexent-management` 容器（旧版为 `nexent-config`）。只要该容器处于 `running` 状态，即使版本相同或健康状态为 `starting`、`unhealthy`，也能进入升级流程。这样，旧服务等待数据库迁移时，升级脚本仍可执行迁移。已有管理容器未运行、两个名称的容器同时存在、归属冲突或 Docker 查询失败时，脚本会中止。切换后仍会检查目标服务是否就绪。
 
 如果两个管理容器都不存在且没有项目命名卷，即使其他容器仍在运行，重跑 `bash deploy.sh docker` 也会按安装流程复用已有的 `ROOT_DIR`，无需清空目录。请沿用原配置和凭据。`--reuse-from` 会按旧 Compose 目录解析指向已有数据的相对路径。**此时不会自动备份，初始化仍可能修改数据库。** 原目录中存在升级或回退锁时，先核实相关任务状态。
 

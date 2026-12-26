@@ -5,6 +5,7 @@ case:
   case_id: CHAT-TRAJECTORY-QUERY-D2-001
   feature_id: CHAT-TRAJECTORY
   requirement_ids:
+  - CHAT-TRAJECTORY-PROGRESSIVE-LOADING-20261225
   - CHAT-TRAJECTORY-MULTI-FILTER-20261214
   - CHAT-TRAJECTORY-YEAR-RETENTION-20261208
   - CHAT-TRAJECTORY-TASK-CLEANUP-20261208
@@ -97,6 +98,12 @@ case:
   - order: 15
     action: 在受控PG摘要边界准备超过过去候选上限的匹配总数，分别请求逐执行和会话列表的第二页与超尾页，并覆盖越权租户。
     expected: PG调用接收当前页大小、偏移、排序与筛选。HTTP返回当前页及完整匹配总数，超尾页仍返回正确总数。租户名、智能体名及版本与当前页有关，空页无需补齐展示信息。越权请求不访问PG执行摘要。
+  - order: 16
+    action: 用真实写入器归档多个 OTLP 批次，分别使用内存索引和降低临时索引切换阈值的配置，缩小分段步长，以 progressive=true 冷读节点并按节点 ID 定位末页。用其他管理员及篡改的续读游标重试，再以原身份按进度读完并翻页。将临时归档替换为内容相同的新文件，在另一服务实例上分段校验正文，分别尝试复用节点准备游标和改变正文偏移。
+    expected: 准备阶段只返回进度和专用续读游标，拒绝越权、篡改、游标混用或更改偏移的请求。完成后按节点游标翻页，节点顺序、父级、完整子树指标和正文与原归档一致。新实例完成文件校验后才返回所请求的正文片段。
+  - order: 17
+    action: 在会话详情中请求含多字节预览的 200 条消息，使合并响应超过 2 MiB。首段后追加消息和执行，按消息游标读到末尾。
+    expected: 各页在响应预算内且有进展，初始执行和消息上界不变，全部原消息按顺序各出现一次。可通过末条消息引用核对完整正文。
   expected_results:
   - 授权目录默认20最多100，用户/最近agent_id/会话不匹配404，普通创建者403；actor与target_user区分，HTTP包装不变。分组只用现有agent_id，切换后仅在最近组，子Agent不入根组，未知不造ID；后台核验归属冲突后撤销可读摘要，候选只查PG且无跨权限标题/聊天泄漏，允许短页并按已检查候选返回游标，不扫描正文或无界追读凑页。
     物理目录按tenant/user/首次根Agent/conversation组织，meta各层一致；最近Agent筛选不要求其等于agent_id，切换和删除Agent后仍可读取全部保留执行。
@@ -116,6 +123,8 @@ case:
   - 列表仍显示unarchived时，首次打开详情可查看最新归档和根节点。新的归档只出现在新打开的详情。
   - 多个大正文的冷读返回有界节点页，稳定分页遍历全部节点，正文引用保留原始 UTF-8 内容和范围。
   - 带完整匹配总数的列表分页只取回当前页，再补齐页内记录。空页不返回其他记录，越权请求被拒绝。
+  - 跨管理员和无效续读请求被拒绝。进度持续推进至完整节点快照，两种索引下分页读取的节点、祖先、调用汇总和正文准确，末页定位一致。正文分段校验游标与原请求范围绑定，校验完成前不返回正文。
+  - 会话详情在 2 MiB 以内自动缩页，游标按实际返回的消息推进，原快照内没有遗漏或重复，后续新增内容只在新快照可见。
   forbidden_side_effects:
   - 不得因查询、重新查询或历史分段调用模型/工具或改变聊天。
   - 不得泄漏凭证、绝对路径、范围外用户数据，也不得将预览伪称全文。
@@ -211,6 +220,14 @@ case:
     description: 两种列表视图只读取并补齐当前页，超尾页仍返回完整匹配总数，全部查询受租户权限约束。
     steps: [15]
     expected_results: [15]
+  - id: AC-16
+    description: 大执行可在同一授权下分段准备，进度与节点分页分别续读，内存索引和临时索引都保留归档节点、上下文、完整指标及按 ID 定位结果。未验证当前文件的服务实例支持按原范围分段校验后返回正文。
+    steps: [16]
+    expected_results: [16]
+  - id: AC-17
+    description: 会话详情按实际响应字节数缩页后，消息游标仍可遍历原快照，执行上界和正文引用保持有效。
+    steps: [17]
+    expected_results: [17]
   source:
     spec_path: nexent-doc/docs/Developing/chat-local-file-trajectory/proposal.md
     acceptance_criteria:

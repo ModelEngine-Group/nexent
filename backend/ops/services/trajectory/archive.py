@@ -19,7 +19,7 @@ from nexent.monitor.trajectory.sources import (
 from nexent.monitor.trajectory.store import CaptureIdentity, uuid_string
 
 from .cache import ByteCache
-from .primitives import QueryError
+from .primitives import QueryError, fingerprint
 
 logger = logging.getLogger(__name__)
 
@@ -61,24 +61,26 @@ class Archive:
     def _verify(self, fd, run):
         self.verify_file(fd, run["confirmed_bytes"], run["confirmed_sha256"])
 
-    def verify_file(self, fd, size, checksum, *, check=None):
-        """Reuse verification only while the pinned regular file is unchanged."""
+    @staticmethod
+    def file_key(fd, size, checksum):
         info = os.fstat(fd)
         if info.st_size != size:
             raise TrajectoryCorrupt("Published trajectory size differs")
-        key = (
+        return (
             info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns,
             info.st_ctime_ns, checksum,
         )
+
+    def confirm(self, fd, key, digest):
+        if digest != key[-1] or self.file_key(fd, key[2], key[-1]) != key:
+            raise TrajectoryCorrupt("Published trajectory checksum or file identity differs")
+        self._checksums.put(key, True, 512)
+
+    def verify_file(self, fd, size, checksum, *, check=None):
+        """Reuse verification only while the pinned regular file is unchanged."""
+        key = self.file_key(fd, size, checksum)
         if self._checksums.get(key) is None:
-            if prefix_hash(fd, size, check=check).hexdigest() != checksum:
-                raise TrajectoryCorrupt("Published trajectory checksum differs")
-            after = os.fstat(fd)
-            if (after.st_size, after.st_mtime_ns, after.st_ctime_ns) != (
-                info.st_size, info.st_mtime_ns, info.st_ctime_ns,
-            ):
-                raise TrajectoryCorrupt("Published trajectory changed during verification")
-            self._checksums.put(key, True, 512)
+            self.confirm(fd, key, prefix_hash(fd, size, check=check).hexdigest())
 
     def manifest(self, row):
         meta = self._manifest(row)
@@ -149,18 +151,51 @@ class Archive:
 
     @contextmanager
     def opened(self, row, run_id, budget, expected=None):
-        fd = None
-        try:
-            with self.store._session(identity(row), read_only=True) as directory:
-                meta = directory.read_json("meta.json")
-                run = self.run(meta, run_id, expected)
-                fd = directory.open(f"{run_id}.otlp.jsonl", os.O_RDONLY)
+        with self._pinned(row, run_id, expected) as (fd, meta, run):
             size = run["confirmed_bytes"]
             budget.check(size=size)
             self._verify(fd, run)
             yield fd, meta, run
             budget.check(size=size)
             self._verify(fd, run)
+
+    @contextmanager
+    def inspection(self, row, run_id, budget, expected, *, prepare=None, content=False):
+        """Charge interactive reads once and pin the file throughout rendering.
+
+        Only a preparation step may inspect an unverified prefix. Such a step can
+        return progress but must finish verification before publishing any nodes.
+        """
+        with self._pinned(row, run_id, expected) as (fd, meta, run):
+            size, checksum = run["confirmed_bytes"], run["confirmed_sha256"]
+            key = self.file_key(fd, size, checksum)
+            stamp = fingerprint(key)
+            budget.check()
+            result = None
+            if prepare is None:
+                if expected.get("file_stamp") != stamp:
+                    self.verify_file(fd, size, checksum, check=budget.check)
+            elif not content or (
+                expected.get("file_stamp") != stamp and self._checksums.get(key) is None
+            ):
+                result = prepare(fd, run, key)
+            yield fd, meta, {**run, "file_stamp": stamp}, result
+            budget.check()
+            if self.file_key(fd, size, checksum) != key:
+                # Unlinking a pinned file also changes ctime. Preserve the cleanup
+                # result before treating an unexplained change as corruption.
+                self.run(self.manifest(row), run_id, expected)
+                raise TrajectoryCorrupt("Published trajectory changed during inspection")
+
+    @contextmanager
+    def _pinned(self, row, run_id, expected):
+        fd = None
+        try:
+            with self.store._session(identity(row), read_only=True) as directory:
+                meta = directory.read_json("meta.json")
+                run = self.run(meta, run_id, expected)
+                fd = directory.open(f"{run_id}.otlp.jsonl", os.O_RDONLY)
+            yield fd, meta, run
         except FileNotFoundError as error:
             if fd is not None:
                 current = self.manifest(row)

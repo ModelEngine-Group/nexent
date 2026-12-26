@@ -52,11 +52,15 @@ upgrade_detect_docker() {
         return 1
       fi
     fi
-    state=$(docker inspect --format '{{.State.Status}}:{{if .State.Health}}{{.State.Health.Status}}{{end}}' "$config") || return 1
-    case "$state" in
-      running:healthy|running:) export UPGRADE_MANAGEMENT_CONTAINER="$config"; UPGRADE=true; return 0 ;;
-      *) deployment_error "$config is not ready ($state). Check the existing deployment."; return 1 ;;
-    esac
+    # The existing process may be waiting for migrations that this upgrade applies.
+    state=$(docker inspect --format '{{.State.Status}}' "$config") || return 1
+    if [ "$state" != running ]; then
+      deployment_error "$config is not running ($state). Check the existing deployment."
+      return 1
+    fi
+    export UPGRADE_MANAGEMENT_CONTAINER="$config"
+    UPGRADE=true
+    return 0
   fi
 
   # An interrupted installation can leave infrastructure running without Management.

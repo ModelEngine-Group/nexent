@@ -355,6 +355,44 @@ def test_trj_query_large_unicode_content_roundtrip_and_reference_scope(
     )
 
 
+def test_trj_query_message_byte_pages_keep_original_bounds(harness):
+    path = "/trajectory/conversations/123"
+    original = {i: f"{i}:" + "😀" * 4096 for i in range(1, 201)}
+    harness.catalog.chat["123"] = dict(original)
+    params = {"include": "messages", "limit": len(original)}
+    received = []
+    for index in range(4):
+        response = get(harness, path, **params)
+        page = data(response)
+        assert len(response.content) <= 2 * 1024 * 1024
+        assert [run["trajectory_id"] for run in page["executions"]] == [harness.run.id]
+        assert page["coverage"]["retention_window"]["execution_count"] == 1
+        assert page["next_cursor"] is None
+        assert page["messages"]
+        chat = page["coverage"]["chat"]
+        assert chat["message_id_upper"] == "200"
+        assert chat["has_more"] is bool(page["message_cursor"])
+        for message in page["messages"]:
+            message_id = int(message["message_id"])
+            assert message["preview"] == original[message_id][:4096]
+            assert not message["complete"]
+            received.append(message_id)
+        if index == 0:
+            assert len(received) < len(original) and page["message_cursor"]
+            harness.catalog.chat["123"][201] = "Later message"
+            harness.add_run()
+        if not page["message_cursor"]:
+            break
+        params["message_cursor"] = page["message_cursor"]
+    assert page["message_cursor"] is None
+    assert received == list(original)
+    content = data(get(harness, path + "/contents/" + page["messages"][-1]["content_id"]))
+    assert content["complete"] and content["text"] == original[200]
+    fresh = data(get(harness, path, include="messages", limit=1))
+    assert fresh["coverage"]["chat"]["message_id_upper"] == "201"
+    assert fresh["coverage"]["retention_window"]["execution_count"] == 2
+
+
 def test_trj_query_conversation_and_message_snapshot_bounds(harness, monkeypatch):
     harness.catalog.chat["123"] = {1: "第一条😀", 2: "第二条", 3: "第三条"}
     initial = data(
@@ -886,18 +924,15 @@ def test_trj_query_incremental_parser_memory_and_source_boundaries(
     assert harness.service.summaries.size <= 32 * 1024 * 1024
 
 
-def test_trj_query_many_large_bodies_use_bounded_pages(harness, record_property):
-    import time
+def _write_model_batches(harness, *, model_count, batch_size):
     from uuid import uuid4
 
     run_id = str(uuid4())
     root_id = str(uuid4())
     identity = harness.run.identity
     response_body = 'x' * 19_999 + '中😀\\"\n'
-    response_bytes = response_body.encode()
     started = harness.now[0] - timedelta(seconds=2)
     start_ns = int(started.timestamp() * 1_000_000_000)
-    model_count = 170
     model_ids = [str(uuid4()) for _ in range(model_count)]
 
     def span(index, record_id, **fields):
@@ -946,12 +981,157 @@ def test_trj_query_many_large_bodies_use_bounded_pages(harness, record_property)
     with harness.store.start(
         identity, run_id, str(uuid4()), core_type="jiuwen", started_at=started
     ) as writer:
-        for start in range(0, len(records), 20):
-            spans = records[start : start + 20]
+        for start in range(0, len(records), batch_size):
+            spans = records[start : start + batch_size]
             request = {"resourceSpans": [{"scopeSpans": [{"spans": spans}]}]}
             receipt = writer.append([request], batch_id=str(uuid4()), expected_offset=offset)
             offset = receipt["confirmed_bytes"]
         writer.finish("completed", finished_at=harness.now[0])
+    return run_id, root_id, model_ids, response_body, offset
+
+
+@pytest.mark.parametrize("spill", [False, True], ids=["memory", "temporary-index"])
+def test_trj_query_progressive_snapshot_resumes_authorized_batches(harness, monkeypatch, spill):
+    from ops.services.trajectory import progressive, span_index
+
+    endpoint = "/trajectory/conversations/123/snapshot"
+    run_id, root_id, model_ids, body, size = _write_model_batches(
+        harness, model_count=8, batch_size=2
+    )
+    if spill:
+        monkeypatch.setattr(span_index, "MEMORY_SPANS", 1)
+    monkeypatch.setattr(progressive, "STEP_BYTES", size // 5)
+    params = {"trajectory_id": run_id, "progressive": True, "limit": 3}
+    page = data(get(harness, endpoint, **params))
+    assert page["preparing"] is True
+    resume = page["resume_cursor"]
+    assert resume
+    continuation = {**params, "resume_cursor": resume}
+    for change in (
+        {"actor": "su"},
+        {"resume_cursor": resume + "x"},
+        {"trajectory_id": harness.run.id},
+        {"limit": 2},
+        {"cursor": resume},
+    ):
+        rejected = get(harness, endpoint, **{**continuation, **change})
+        assert rejected.status_code == 422
+        assert root_id not in rejected.text and resume not in rejected.text
+
+    processed = 0
+    for _ in range(16):
+        if not page.get("preparing"):
+            break
+        assert set(page) == {"preparing", "processed_bytes", "total_bytes", "resume_cursor"}
+        assert page["total_bytes"] == size
+        assert processed < page["processed_bytes"] < size
+        processed = page["processed_bytes"]
+        page = data(get(harness, endpoint, resume_cursor=page["resume_cursor"], **params))
+    assert page["snapshot_id"] and page["root_node_id"] == root_id
+    snapshot_id = page["snapshot_id"]
+    root = page["nodes"][0]
+    assert root["model_call_count"] == len(model_ids)
+    assert root["usage"]["total"] == len(model_ids) * 6
+    assert root["direct_child_count"] == len(model_ids)
+    ids = [node["id"] for node in page["nodes"]]
+    assert page["next_cursor"]
+    for _ in range(len(model_ids)):
+        if not page["next_cursor"]:
+            break
+        page = data(get(harness, endpoint, cursor=page["next_cursor"], **params))
+        assert [node["id"] for node in page["context_nodes"]] == [root_id]
+        assert all(node["parent_id"] == root_id for node in page["nodes"])
+        ids.extend(node["id"] for node in page["nodes"])
+    assert page["next_cursor"] is None
+    assert ids == [root_id, *model_ids]
+    target = {**params, "snapshot_id": snapshot_id, "node_id": model_ids[-1]}
+    located = data(get(harness, endpoint, **target))
+    assert located["next_cursor"] is None
+    assert [node["id"] for node in located["nodes"]] == [model_ids[-1]]
+    assert located["nodes"][0]["parent_id"] == root_id
+    (ancestor,) = located["context_nodes"]
+    assert ancestor["id"] == root_id
+    assert ancestor["model_call_count"] == len(model_ids)
+    assert ancestor["usage"] == root["usage"]
+    denied = get(harness, endpoint, actor="su", **target)
+    assert denied.status_code == 422 and model_ids[-1] not in denied.text
+    missing = get(harness, endpoint, **{**target, "node_id": "absent"})
+    assert missing.status_code == 404 and root_id not in missing.text
+
+    first = page["nodes"][-1]["output"]["content_id"]
+    second = located["nodes"][0]["output"]["content_id"]
+    prefix = "/trajectory/conversations/123/contents/"
+    expected = data(get(harness, prefix + first))
+    assert expected["complete"] and expected["text"] == body
+    assert expected["next_offset"] == expected["byte_count"] == len(body.encode())
+    assert data(get(harness, prefix + second)) == expected
+    tail = {"offset": len(body.encode()) - len('中😀\\"\n'.encode()), "limit": 32}
+    last = data(get(harness, prefix + second, **tail))
+    assert last["complete"] and last["text"] == '中😀\\"\n'
+    assert last["offset"] == tail["offset"] and last["next_offset"] == len(body.encode())
+    assert data(get(harness, prefix + second, **tail)) == last
+
+
+def test_trj_query_cold_content_verification_pins_original_range(harness, monkeypatch):
+    from ops.api.trajectory import routes as api
+    from ops.services.trajectory import progressive
+    from ops.services.trajectory.inspection import TrajectoryService
+
+    # Obtain a real snapshot preparation cursor and a separate verified body reference.
+    archive = harness.root / "t1/u1/7/123" / f"{harness.run.id}.otlp.jsonl"
+    original = archive.read_bytes()
+    step = len(original) // 4
+    monkeypatch.setattr(progressive, "STEP_BYTES", step)
+    pending = snapshot(harness, progressive=True)
+    assert pending["preparing"]
+    tool = next(n for n in snapshot(harness)["nodes"] if n["kind"] == "tool")
+    prefix = "/trajectory/conversations/123/contents/"
+    path = prefix + tool["output"]["content_id"]
+    params = {"offset": 3, "limit": 6, "progressive": True}
+    expected = data(get(harness, path, **params))
+    assert expected["offset"] == 3 and expected["next_offset"] == 9
+    assert expected["text"] == "具结" and not expected["complete"]
+
+    # A separate mount may expose a different file identity for the same bytes.
+    replacement = archive.with_suffix(".new")
+    replacement.write_bytes(original)
+    replacement.replace(archive)
+    cold = TrajectoryService(harness.store, harness.catalog, harness.service.references, max_bytes=step)
+    monkeypatch.setattr(api, "get_service", lambda: cold)
+    page = data(get(harness, path, **params))
+    assert page["preparing"] is True
+    resume = {**params, "resume_cursor": page["resume_cursor"]}
+    for target, change in (
+        (path, {"resume_cursor": pending["resume_cursor"]}),
+        (path, {"offset": 0}),
+        (path, {"limit": 9}),
+        (prefix + tool["input"]["content_id"], {}),
+    ):
+        rejected = get(harness, target, **{**resume, **change})
+        assert rejected.status_code == 422
+        assert rejected.json() == {"detail": {"code": "invalid_reference"}}
+    processed = 0
+    for _ in range(8):
+        if not page.get("preparing"):
+            break
+        assert set(page) == {"preparing", "processed_bytes", "total_bytes", "resume_cursor"}
+        assert page["total_bytes"] == len(original)
+        assert 0 < page["processed_bytes"] - processed <= step
+        processed = page["processed_bytes"]
+        page = data(get(harness, path, resume_cursor=page["resume_cursor"], **params))
+    assert page == expected
+    assert data(get(harness, path, **params)) == expected
+    assert archive.read_bytes() == original
+
+
+def test_trj_query_many_large_bodies_use_bounded_pages(harness, record_property):
+    import time
+
+    model_count = 170
+    run_id, root_id, model_ids, response_body, offset = _write_model_batches(
+        harness, model_count=model_count, batch_size=20
+    )
+    response_bytes = response_body.encode()
     record_property("archived_bytes", offset)
 
     endpoint = "/trajectory/conversations/123/snapshot"

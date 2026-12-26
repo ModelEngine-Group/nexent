@@ -174,6 +174,14 @@ export interface TrajectoryNode {
   attributes: Record<string, unknown>;
   source: { trace_id: string; span_id: string; export_seq: string };
 }
+export interface SnapshotPreparation {
+  preparing: true;
+  processed_bytes: number;
+  total_bytes: number;
+  resume_cursor: string;
+  catchup_id?: string;
+  catchup_bytes?: number;
+}
 export interface SnapshotPage {
   snapshot_id: string;
   conversation_id: string;

@@ -580,6 +580,14 @@ export function ObservabilityCenter({ user }: { user: User }) {
             <h2 className="text-sm font-medium">
               {t("trajectory.recordList")}
             </h2>
+            {records.progress && (
+              <span
+                role="status"
+                className="text-xs text-[var(--color-text-secondary)]"
+              >
+                {t("trajectory.loadingRecords", { ...records.progress })}
+              </span>
+            )}
             {records.data && (
               <span className="text-xs text-[var(--color-text-secondary)]">
                 {t("trajectory.recordTotal", { count: records.data.total })}

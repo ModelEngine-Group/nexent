@@ -323,18 +323,7 @@ def body_strings(directory, fd, location, check, *, skip=0, verify=_verify_block
     source = body_source(location) if isinstance(location, Text) else location
     reader = JSONReader(fd, source["end"], start=source["start"], check=check)
     if not source.get("recipe"):
-        for text in reader.string_parts():
-            if not skip:
-                yield text
-                continue
-            data = text.encode()
-            if skip >= len(data):
-                skip -= len(data)
-                continue
-            yield _utf8_suffix(data, skip)
-            skip = 0
-        if skip:
-            raise ValueError("Text offset exceeds source")
+        yield from reader.string_parts(skip=skip)
         return
 
     chunks, size = [], 0

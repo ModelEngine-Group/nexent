@@ -1,7 +1,9 @@
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
+import { useState } from "react";
 import { useInfiniteQuery } from "@tanstack/react-query";
 import { MAX_TRAJECTORY_SEGMENTS } from "@/const/trajectory";
+import { readPreparedTrajectory } from "@/services/trajectoryPreparation";
 import { trajectoryService } from "@/services/trajectoryService";
 import { recordKey } from "@/lib/trajectory";
 import type { TrajectoryExecution, TrajectoryRecord } from "@/types/trajectory";
@@ -21,7 +23,8 @@ export function useConversationTrajectory(
   row: TrajectoryRecord,
   enabled = true
 ) {
-  return useInfiniteQuery({
+  const [progress, setProgress] = useState<number | null>(null);
+  const result = useInfiniteQuery({
     enabled,
     queryKey: [
       "trajectory-conversation",
@@ -30,6 +33,7 @@ export function useConversationTrajectory(
     ],
     initialPageParam: {} as Address,
     queryFn: async ({ pageParam: address, signal }) => {
+      setProgress(null);
       const directory = address.run
         ? undefined
         : await trajectoryService.conversation(
@@ -50,10 +54,19 @@ export function useConversationTrajectory(
         : directory?.next_cursor;
       const snapshot =
         run && ["available", "partial"].includes(run.availability)
-          ? await trajectoryService.snapshot(
-              { ...row, trajectory_id: run.trajectory_id },
-              { cursor: address.nodeCursor, snapshot_id: address.snapshotId },
-              signal
+          ? await readPreparedTrajectory(
+              (resumeCursor) =>
+                trajectoryService.snapshot(
+                  { ...row, trajectory_id: run.trajectory_id },
+                  {
+                    cursor: address.nodeCursor,
+                    snapshot_id: address.snapshotId,
+                    ...(resumeCursor && { resume_cursor: resumeCursor }),
+                  },
+                  signal
+                ),
+              signal,
+              setProgress
             )
           : undefined;
       const next: Address | undefined =
@@ -91,4 +104,5 @@ export function useConversationTrajectory(
     refetchOnWindowFocus: false,
     refetchOnReconnect: false,
   });
+  return { ...result, progress: result.isFetching ? progress : null };
 }
