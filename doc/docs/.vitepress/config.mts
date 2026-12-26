@@ -234,7 +234,30 @@ export default defineConfig({
               },
               {
                 "text": "Resource Management",
-                "link": "/en/user-guide/resource-management"
+                "link": "/en/user-guide/resource-management",
+                "collapsed": false,
+                "items": [
+                  {
+                    "text": "User Management",
+                    "link": "/en/user-guide/users-and-permissions#user-management"
+                  },
+                  {
+                    "text": "User Group Management",
+                    "link": "/en/user-guide/users-and-permissions#user-group-management"
+                  },
+                  {
+                    "text": "Custom Roles",
+                    "link": "/en/user-guide/users-and-permissions#custom-roles"
+                  },
+                  {
+                    "text": "Permission Catalog",
+                    "link": "/en/user-guide/users-and-permissions#permission-catalog-and-permission-points"
+                  },
+                  {
+                    "text": "Resource Grants",
+                    "link": "/en/user-guide/users-and-permissions#resource-grants"
+                  }
+                ]
               },
               {
                 "text": "Operations Management",
@@ -676,7 +699,30 @@ export default defineConfig({
               },
               {
                 "text": "资源管理",
-                "link": "/zh/user-guide/resource-management"
+                "link": "/zh/user-guide/resource-management",
+                "collapsed": false,
+                "items": [
+                  {
+                    "text": "用户管理",
+                    "link": "/zh/user-guide/users-and-permissions#用户管理"
+                  },
+                  {
+                    "text": "用户组管理",
+                    "link": "/zh/user-guide/users-and-permissions#用户组管理"
+                  },
+                  {
+                    "text": "自定义角色",
+                    "link": "/zh/user-guide/users-and-permissions#自定义角色"
+                  },
+                  {
+                    "text": "权限目录与权限点",
+                    "link": "/zh/user-guide/users-and-permissions#权限目录与权限点"
+                  },
+                  {
+                    "text": "资源授权",
+                    "link": "/zh/user-guide/users-and-permissions#资源授权"
+                  }
+                ]
               },
               {
                 "text": "运维管理",
