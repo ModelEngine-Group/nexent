@@ -45,6 +45,9 @@ import type {
 import { getAidpErrorMessage } from "@/ext_components/aidp/shared/utils/aidpErrorUtils";
 
 import AidpGraphCanvas, { type AidpGraphSelection } from "./AidpGraphCanvas";
+import GraphOverview from "./GraphOverview";
+import GraphMapCanvas from "./GraphMapCanvas";
+import { localMap, kinds } from "./utils/overview";
 import { useAidpGraphCanvas } from "./hooks/useAidpGraphCanvas";
 import {
   useAidpGraphStatistics,
@@ -57,6 +60,7 @@ import { projectGraph, type GraphView } from "./utils/graphView";
 import { graphNodeColor } from "./utils/graphColors";
 import {
   GRAPH_MAX_NODES,
+  GRAPH_NODE_LIMIT,
   collapsibleNodeIds,
   computeNodeLevels,
 } from "./utils/graphLevels";
@@ -132,6 +136,8 @@ const AidpGraphCanvasTab: React.FC<AidpGraphCanvasTabProps> = ({
     return () => observer.disconnect();
   }, []);
 
+  const [overview, setOverview] = useState(false);
+  const [target, setTarget] = useState<string>();
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [selection, setSelection] = useState<AidpGraphSelection | null>(null);
   const [history, setHistory] = useState<GraphVisit[]>([]);
@@ -569,6 +575,13 @@ const AidpGraphCanvasTab: React.FC<AidpGraphCanvasTabProps> = ({
     ? getAidpErrorMessage(searchError, t, t("aidpKnowledge.graphSearchFailed"))
     : undefined;
 
+  const denseGraph = useMemo(
+    () =>
+      projected.nodes.length > 1500
+        ? localMap(projected.nodes, projected.edges, projected.layout)
+        : undefined,
+    [projected.nodes, projected.edges, projected.layout]
+  );
   const nodeTypeName = useCallback(
     (type: string) => {
       switch (type) {
@@ -598,513 +611,642 @@ const AidpGraphCanvasTab: React.FC<AidpGraphCanvasTabProps> = ({
               : "relative h-[clamp(600px,calc(100vh-275px),720px)]"
         }`}
       >
-        <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-gray-100 bg-white px-3 py-2">
+        <div className="flex shrink-0 items-center gap-3 border-b border-slate-100 px-3 py-2">
           <Segmented
-            value={mode.kind}
+            value={overview ? "full" : "local"}
             options={[
-              {
-                label: t("aidpKnowledge.graphViewAll"),
-                icon: !stacked && <Network size={14} className="inline" />,
-                value: "all",
-              },
-              {
-                label: t("aidpKnowledge.graphViewGroups"),
-                icon: !stacked && <Group size={14} className="inline" />,
-                value: "groups",
-              },
-              {
-                label: (
-                  <Tooltip title={t("aidpKnowledge.graphNearHint")}>
-                    <span>{t("aidpKnowledge.graphViewNear")}</span>
-                  </Tooltip>
-                ),
-                icon: !stacked && <Focus size={14} className="inline" />,
-                value: "near",
-                disabled: !focusId,
-              },
-              ...(mode.kind === "members"
-                ? [
-                    {
-                      label: t("aidpKnowledge.graphGroupMembers", {
-                        count: projected.nodes.length,
-                      }),
-                      value: "members",
-                    },
-                  ]
-                : []),
+              { value: "local", label: t("aidpKnowledge.mapLocal") },
+              { value: "full", label: t("aidpKnowledge.mapTab") },
             ]}
-            onChange={(value) => {
-              if (value === "near" && focusId)
-                changeView({ kind: "near", id: focusId });
-              if (value === "all" || value === "groups")
-                changeView({ kind: value });
-            }}
+            onChange={(v) => setOverview(v === "full")}
           />
-          <Input
-            allowClear
-            prefix={<SearchOutlined className="text-gray-400" />}
-            value={searchKeyword}
-            onChange={(event) => setSearchKeyword(event.target.value)}
-            onPressEnter={() => void handleSearch()}
-            placeholder={t("aidpKnowledge.graphSearchPlaceholder")}
-            suffix={searchLoading ? <Spin size="small" /> : null}
-            style={{
-              width: stacked ? "100%" : 280,
-              maxWidth: "100%",
-              order: stacked ? 1 : 0,
-            }}
-          />
-          <div
-            className="flex flex-wrap items-center gap-2"
-            style={{ order: stacked ? 2 : 0 }}
-          >
-            <label className="flex items-center gap-2 text-xs text-gray-500">
-              {t("aidpKnowledge.graphExpandLevel")}
-              <InputNumber
-                min={1}
-                max={3}
-                value={expansionHop}
-                precision={0}
-                onChange={(value) => setHopOverride(value)}
-                style={{ width: 64 }}
-              />
-            </label>
-            <label className="flex items-center gap-2 text-xs text-gray-500">
-              {t("aidpKnowledge.graphMaxNodes")}
-              <InputNumber
-                min={100}
-                max={2000}
-                step={100}
-                value={canvas.maxNodes}
-                onChange={(value) =>
-                  canvas.setMaxNodes(Number(value) || GRAPH_MAX_NODES)
-                }
-                style={{ width: 84 }}
-              />
-            </label>
-          </div>
-          <Button
-            aria-label={t("aidpKnowledge.graphShowRelations")}
-            title={t("aidpKnowledge.graphShowRelations")}
-            type={showRelations ? "primary" : "default"}
-            ghost={showRelations}
-            aria-pressed={showRelations}
-            icon={<Tags size={15} />}
-            onClick={() => setShowRelations((v) => !v)}
-          >
-            {!stacked && t("aidpKnowledge.graphShowRelations")}
-          </Button>
-          <Tooltip title={t("aidpKnowledge.refresh")}>
-            <Button
-              aria-label={t("aidpKnowledge.refresh")}
-              className="ml-auto"
-              icon={
-                <ReloadOutlined
-                  spin={canvas.loading || statsQuery.isFetching}
-                />
-              }
-              onClick={handleRefresh}
-            />
-          </Tooltip>
-        </div>
-
-        <div className="relative min-h-0 flex-1">
-          {legend.length > 0 && (
-            <div className="absolute bottom-3 left-3 z-20 flex max-w-[calc(100%-188px)] items-center gap-1 overflow-x-auto rounded-lg border border-gray-200 bg-white p-1 shadow-sm">
-              {legend.map(([type, count]) => (
-                <Tooltip
-                  key={type}
-                  title={t("aidpKnowledge.graphHighlightType", {
-                    type: nodeTypeName(type),
-                    count,
-                  })}
+          {!overview && (
+            <>
+              <span className="text-xs tabular-nums text-slate-500">
+                {t("aidpKnowledge.mapLoaded", { count: canvas.nodes.length })}
+              </span>
+              {canvas.remaining > 0 && (
+                <Button
+                  size="small"
+                  loading={canvas.loading}
+                  disabled={canvas.nodes.length >= canvas.maxNodes}
+                  onClick={() => void canvas.loadMore()}
                 >
-                  <button
-                    type="button"
-                    aria-pressed={highlightType === type}
-                    aria-label={nodeTypeName(type)}
-                    onClick={() =>
-                      setHighlightType((prev) => (prev === type ? null : type))
-                    }
-                    className="flex h-6 shrink-0 items-center gap-1.5 rounded-md px-1 text-xs text-gray-600 hover:bg-gray-50 aria-pressed:bg-blue-50 aria-pressed:text-blue-700"
-                  >
-                    <GraphNodeSwatch type={type} />
-                    {!stacked && (
-                      <>
-                        {nodeTypeName(type)}
-                        <span className="tabular-nums text-gray-500">
-                          {count}
-                        </span>
-                      </>
-                    )}
-                  </button>
-                </Tooltip>
-              ))}
-            </div>
-          )}
-          <AidpGraphCanvas
-            showRelations={showRelations}
-            hiddenNeighbors={hiddenNeighbors}
-            highlightedIds={highlightedIds}
-            layout={projected.layout}
-            nodes={projected.nodes}
-            edges={projected.edges}
-            groups={projected.groups}
-            matchIds={matchIds}
-            selection={selection}
-            onSelectNode={handleSelectNode}
-            onSelectEdge={(edge) => {
-              const roots = [edge.source, edge.target].filter((id) =>
-                projected.groups.has(id)
-              );
-              if (roots.length) toggleGroups(roots);
-              else handleSelectEdge(edge);
-            }}
-            onExpandNextLevel={handleExpandNextLevel}
-            onCollapseNextLevel={(nodeId) => {
-              canvas.collapseNextLevel(nodeId);
-            }}
-            collapsibleNodeIds={collapsibleIds}
-            mainNodeIds={canvas.mainNodeIds}
-            isFullscreen={fullscreenActive}
-            onToggleFullscreen={() => void toggleFullscreen()}
-            insets={canvasInsets}
-            fitSignal={fitSignal}
-            nodeColors={nodeColors}
-            labels={{
-              zoomIn: t("aidpKnowledge.graphZoomIn"),
-              zoomOut: t("aidpKnowledge.graphZoomOut"),
-              fit: t("aidpKnowledge.graphFitView"),
-              fullscreen: t("aidpKnowledge.graphFullscreen"),
-              exitFullscreen: t("aidpKnowledge.graphExitFullscreen"),
-              canvasLabel: t("aidpKnowledge.graphCanvasAria"),
-              contextViewDetail: t("aidpKnowledge.graphContextViewDetail"),
-              contextExpand: t("aidpKnowledge.graphContextExpand", {
-                hop: expansionHop,
-              }),
-              contextCollapse: t("aidpKnowledge.graphContextCollapse"),
-            }}
-          />
-
-          {canvas.loading && !canvas.loaded && (
-            <div className="absolute inset-0 z-20 flex flex-col items-center justify-center gap-4 bg-white">
-              <div className="h-2 w-[45%] overflow-hidden rounded bg-gray-100">
-                <div className="h-full w-1/3 animate-pulse rounded bg-blue-600" />
-              </div>
-              <p className="text-xs text-gray-500">
-                {t("aidpKnowledge.graphBuilding")}
-              </p>
-            </div>
-          )}
-
-          {searchResults && (
-            <div className="absolute left-1/2 top-3 z-30 max-h-[260px] w-[min(560px,calc(100%-2rem))] -translate-x-1/2 overflow-y-auto rounded-lg border border-gray-200 bg-white/95 p-3 shadow-xl backdrop-blur">
-              <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-                <div className="flex min-w-0 items-center gap-3">
-                  <span className="text-xs font-medium text-gray-700">
-                    {t("aidpKnowledge.graphSearchResults", {
-                      count: searchResults.length,
-                    })}
-                  </span>
-                  {searchResults.length > 0 && (
-                    <Checkbox
-                      checked={
-                        searchResults.length > 0 &&
-                        selectedSearchIds.length === searchResults.length
-                      }
-                      indeterminate={
-                        selectedSearchIds.length > 0 &&
-                        selectedSearchIds.length < searchResults.length
-                      }
-                      onChange={(event) =>
-                        handleSelectAllSearchResults(event.target.checked)
-                      }
-                    >
-                      {t("aidpKnowledge.graphSelectAll")}
-                    </Checkbox>
+                  {t(
+                    canvas.nodes.length >= canvas.maxNodes
+                      ? "aidpKnowledge.mapLimit"
+                      : "aidpKnowledge.mapMore"
                   )}
-                </div>
-                <div className="flex items-center gap-2">
-                  <span className="text-[11px] text-gray-500">
-                    {t("aidpKnowledge.graphSearchResultCount")}
-                  </span>
-                  <InputNumber
-                    min={1}
-                    max={100}
-                    value={searchTopk}
-                    onChange={(value) => setSearchTopk(Number(value) || 10)}
-                    style={{ width: 60 }}
+                </Button>
+              )}
+              {selectedNode && !selectedGroup && (
+                <Button
+                  type="link"
+                  size="small"
+                  onClick={() => {
+                    setTarget(selectedNode.id);
+                    setOverview(true);
+                  }}
+                >
+                  {t("aidpKnowledge.mapLocate")}
+                </Button>
+              )}
+            </>
+          )}
+        </div>
+        <GraphOverview
+          key={knowledgeBaseId}
+          active={overview}
+          kb={knowledgeBaseId}
+          target={target}
+          onLocated={() => setTarget(undefined)}
+          typeName={nodeTypeName}
+          fullscreen={fullscreenActive}
+          onToggleFullscreen={() => void toggleFullscreen()}
+          statistics={
+            <GraphPanel
+              side="stats"
+              open={statsRequested}
+              stacked={stacked}
+              loading={statsQuery.isFetching}
+              title={t("aidpKnowledge.graphStatsTitle")}
+              onToggle={setStatsOpen}
+            >
+              <GraphStatistics
+                data={statsQuery.data}
+                error={statsError}
+                onRetry={() => void statsQuery.refetch()}
+                documentCount={documentCount}
+                chunkCount={chunkCount}
+                knowledgeScope={knowledgeScope}
+                nodeTypeName={nodeTypeName}
+                loadedNodes={statsQuery.data?.total_node_count ?? 0}
+                loadedEdges={statsQuery.data?.total_edge_count ?? 0}
+              />
+            </GraphPanel>
+          }
+          onExplore={async (node) => {
+            setOverview(false);
+            clearSearch();
+            setStatsOpen(false);
+            if (await canvas.replaceWithMains([node], expansionHop)) {
+              setMode({ kind: "all" });
+              handleSelectNode(node);
+              setFitSignal((v) => v + 1);
+            }
+          }}
+        />
+        <div
+          className="min-h-0 flex-1 flex-col"
+          style={{ display: overview ? "none" : "flex" }}
+        >
+          <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-gray-100 bg-white px-3 py-2">
+            <Segmented
+              value={mode.kind}
+              options={[
+                {
+                  label: t("aidpKnowledge.graphViewAll"),
+                  icon: !stacked && <Network size={14} className="inline" />,
+                  value: "all",
+                },
+                {
+                  label: t("aidpKnowledge.graphViewGroups"),
+                  icon: !stacked && <Group size={14} className="inline" />,
+                  value: "groups",
+                },
+                {
+                  label: (
+                    <Tooltip title={t("aidpKnowledge.graphNearHint")}>
+                      <span>{t("aidpKnowledge.graphViewNear")}</span>
+                    </Tooltip>
+                  ),
+                  icon: !stacked && <Focus size={14} className="inline" />,
+                  value: "near",
+                  disabled: !focusId,
+                },
+                ...(mode.kind === "members"
+                  ? [
+                      {
+                        label: t("aidpKnowledge.graphGroupMembers", {
+                          count: projected.nodes.length,
+                        }),
+                        value: "members",
+                      },
+                    ]
+                  : []),
+              ]}
+              onChange={(value) => {
+                if (value === "near" && focusId)
+                  changeView({ kind: "near", id: focusId });
+                if (value === "all" || value === "groups")
+                  changeView({ kind: value });
+              }}
+            />
+            <Input
+              allowClear
+              prefix={<SearchOutlined className="text-gray-400" />}
+              value={searchKeyword}
+              onChange={(event) => setSearchKeyword(event.target.value)}
+              onPressEnter={() => void handleSearch()}
+              placeholder={t("aidpKnowledge.graphSearchPlaceholder")}
+              suffix={searchLoading ? <Spin size="small" /> : null}
+              style={{
+                width: stacked ? "100%" : 280,
+                maxWidth: "100%",
+                order: stacked ? 1 : 0,
+              }}
+            />
+            <div
+              className="flex flex-wrap items-center gap-2"
+              style={{ order: stacked ? 2 : 0 }}
+            >
+              <label className="flex items-center gap-2 text-xs text-gray-500">
+                {t("aidpKnowledge.graphExpandLevel")}
+                <InputNumber
+                  min={1}
+                  max={3}
+                  value={expansionHop}
+                  precision={0}
+                  onChange={(value) => setHopOverride(value)}
+                  style={{ width: 64 }}
+                />
+              </label>
+              <label className="flex items-center gap-2 text-xs text-gray-500">
+                {t("aidpKnowledge.graphMaxNodes")}
+                <InputNumber
+                  min={100}
+                  max={GRAPH_NODE_LIMIT}
+                  step={100}
+                  value={canvas.maxNodes}
+                  onChange={(value) =>
+                    canvas.setMaxNodes(Number(value) || GRAPH_MAX_NODES)
+                  }
+                  style={{ width: 84 }}
+                />
+              </label>
+            </div>
+            <Button
+              aria-label={t("aidpKnowledge.graphShowRelations")}
+              title={t("aidpKnowledge.graphShowRelations")}
+              type={showRelations ? "primary" : "default"}
+              ghost={showRelations}
+              aria-pressed={showRelations}
+              icon={<Tags size={15} />}
+              onClick={() => setShowRelations((v) => !v)}
+            >
+              {!stacked && t("aidpKnowledge.graphShowRelations")}
+            </Button>
+            <Tooltip title={t("aidpKnowledge.refresh")}>
+              <Button
+                aria-label={t("aidpKnowledge.refresh")}
+                className="ml-auto"
+                icon={
+                  <ReloadOutlined
+                    spin={canvas.loading || statsQuery.isFetching}
                   />
-                  <Button
-                    type="link"
-                    size="small"
-                    className="px-0"
-                    onClick={clearSearch}
+                }
+                onClick={handleRefresh}
+              />
+            </Tooltip>
+          </div>
+
+          <div className="relative min-h-0 flex-1">
+            {legend.length > 0 && (
+              <div className="absolute bottom-3 left-3 z-20 flex max-w-[calc(100%-188px)] items-center gap-1 overflow-x-auto rounded-lg border border-gray-200 bg-white p-1 shadow-sm">
+                {legend.map(([type, count]) => (
+                  <Tooltip
+                    key={type}
+                    title={t("aidpKnowledge.graphHighlightType", {
+                      type: nodeTypeName(type),
+                      count,
+                    })}
                   >
-                    {t("common.close")}
-                  </Button>
-                </div>
+                    <button
+                      type="button"
+                      aria-pressed={highlightType === type}
+                      aria-label={nodeTypeName(type)}
+                      onClick={() =>
+                        setHighlightType((prev) =>
+                          prev === type ? null : type
+                        )
+                      }
+                      className="flex h-6 shrink-0 items-center gap-1.5 rounded-md px-1 text-xs text-gray-600 hover:bg-gray-50 aria-pressed:bg-blue-50 aria-pressed:text-blue-700"
+                    >
+                      <GraphNodeSwatch type={type} />
+                      {!stacked && (
+                        <>
+                          {nodeTypeName(type)}
+                          <span className="tabular-nums text-gray-500">
+                            {count}
+                          </span>
+                        </>
+                      )}
+                    </button>
+                  </Tooltip>
+                ))}
               </div>
-              {searchResults.length === 0 ? (
+            )}
+            {denseGraph ? (
+              <div
+                className="absolute inset-0"
+                style={{
+                  background:
+                    "radial-gradient(#dae5f3 .85px,transparent .95px) 0 0 / 19px 19px",
+                  right: detailOpen && !stacked ? 430 : 0,
+                }}
+              >
+                <GraphMapCanvas
+                  local
+                  graph={denseGraph}
+                  selected={
+                    selection?.kind === "node"
+                      ? denseGraph.ids!.indexOf(selection.id)
+                      : -1
+                  }
+                  tint={kinds.indexOf(highlightType ?? "")}
+                  onSelect={(i) => {
+                    if (i >= 0) handleSelectNode(projected.nodes[i]);
+                    else {
+                      setDetailOpen(false);
+                      setSelection(null);
+                    }
+                  }}
+                  onContext={(i) => {
+                    const node = projected.nodes[i];
+                    if (collapsibleIds.includes(node.id))
+                      canvas.collapseNextLevel(node.id);
+                    else handleExpandNextLevel(node);
+                  }}
+                  fullscreen={fullscreenActive}
+                  onToggleFullscreen={() => void toggleFullscreen()}
+                />
+              </div>
+            ) : (
+              <AidpGraphCanvas
+                showRelations={showRelations}
+                hiddenNeighbors={hiddenNeighbors}
+                highlightedIds={highlightedIds}
+                layout={projected.layout}
+                nodes={projected.nodes}
+                edges={projected.edges}
+                groups={projected.groups}
+                matchIds={matchIds}
+                selection={selection}
+                onSelectNode={handleSelectNode}
+                onSelectEdge={(edge) => {
+                  const roots = [edge.source, edge.target].filter((id) =>
+                    projected.groups.has(id)
+                  );
+                  if (roots.length) toggleGroups(roots);
+                  else handleSelectEdge(edge);
+                }}
+                onExpandNextLevel={handleExpandNextLevel}
+                onCollapseNextLevel={(nodeId) => {
+                  canvas.collapseNextLevel(nodeId);
+                }}
+                collapsibleNodeIds={collapsibleIds}
+                mainNodeIds={canvas.mainNodeIds}
+                isFullscreen={fullscreenActive}
+                onToggleFullscreen={() => void toggleFullscreen()}
+                insets={canvasInsets}
+                fitSignal={fitSignal}
+                nodeColors={nodeColors}
+                labels={{
+                  zoomIn: t("aidpKnowledge.graphZoomIn"),
+                  zoomOut: t("aidpKnowledge.graphZoomOut"),
+                  fit: t("aidpKnowledge.graphFitView"),
+                  fullscreen: t("aidpKnowledge.graphFullscreen"),
+                  exitFullscreen: t("aidpKnowledge.graphExitFullscreen"),
+                  canvasLabel: t("aidpKnowledge.graphCanvasAria"),
+                  contextViewDetail: t("aidpKnowledge.graphContextViewDetail"),
+                  contextExpand: t("aidpKnowledge.graphContextExpand", {
+                    hop: expansionHop,
+                  }),
+                  contextCollapse: t("aidpKnowledge.graphContextCollapse"),
+                }}
+              />
+            )}
+
+            {canvas.loading && !canvas.loaded && (
+              <div className="absolute inset-0 z-20 flex flex-col items-center justify-center gap-4 bg-white">
+                <div className="h-2 w-[45%] overflow-hidden rounded bg-gray-100">
+                  <div className="h-full w-1/3 animate-pulse rounded bg-blue-600" />
+                </div>
                 <p className="text-xs text-gray-500">
-                  {t("aidpKnowledge.graphSearchEmpty")}
+                  {t("aidpKnowledge.graphBuilding")}
                 </p>
-              ) : (
-                <>
-                  <div className="flex flex-col gap-1">
-                    {searchResults.map((node) => (
-                      <div
-                        key={node.id}
-                        className="flex items-center justify-between gap-2 rounded px-1 py-0.5 hover:bg-gray-50"
-                      >
-                        <div className="flex min-w-0 items-center gap-2">
-                          <Checkbox
-                            checked={selectedSearchIds.includes(node.id)}
-                            onChange={(event) =>
-                              handleToggleSearchResult(
-                                node.id,
-                                event.target.checked
-                              )
-                            }
-                          />
-                          <Tag color="blue" className="m-0">
-                            {node.type}
-                          </Tag>
-                          <Tooltip
-                            title={
-                              <>
-                                {node.name}
-                                <br />
-                                {node.id}
-                              </>
-                            }
-                          >
-                            <span className="truncate text-xs text-gray-800">
-                              {node.name}
-                            </span>
-                          </Tooltip>
-                          {searchScore(node) !== undefined && (
-                            <span className="shrink-0 text-[11px] text-gray-500">
-                              {t("aidpKnowledge.graphSimilarity", {
-                                score: searchScore(node),
-                              })}
-                            </span>
-                          )}
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                  <div className="mt-2 flex flex-wrap items-center justify-between gap-2 border-t border-gray-100 pt-2">
-                    <span className="text-[11px] text-gray-500">
-                      {t("aidpKnowledge.graphSearchSelected", {
-                        count: selectedSearchIds.length,
+              </div>
+            )}
+
+            {searchResults && (
+              <div className="absolute left-1/2 top-3 z-30 max-h-[260px] w-[min(560px,calc(100%-2rem))] -translate-x-1/2 overflow-y-auto rounded-lg border border-gray-200 bg-white/95 p-3 shadow-xl backdrop-blur">
+                <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex min-w-0 items-center gap-3">
+                    <span className="text-xs font-medium text-gray-700">
+                      {t("aidpKnowledge.graphSearchResults", {
+                        count: searchResults.length,
                       })}
                     </span>
-                    <div className="flex flex-wrap items-center gap-2">
-                      <Button
-                        size="small"
-                        disabled={selectedSearchNodes.length === 0}
-                        onClick={() => void handleMergeSearchResults()}
+                    {searchResults.length > 0 && (
+                      <Checkbox
+                        checked={
+                          searchResults.length > 0 &&
+                          selectedSearchIds.length === searchResults.length
+                        }
+                        indeterminate={
+                          selectedSearchIds.length > 0 &&
+                          selectedSearchIds.length < searchResults.length
+                        }
+                        onChange={(event) =>
+                          handleSelectAllSearchResults(event.target.checked)
+                        }
                       >
-                        {t("aidpKnowledge.graphAddSelectedToCanvas")}
-                      </Button>
-                      <Button
-                        size="small"
-                        type="primary"
-                        disabled={selectedSearchNodes.length === 0}
-                        onClick={() => void handleViewSearchSubgraph()}
-                      >
-                        {t("aidpKnowledge.graphViewSearchSubgraph")}
-                      </Button>
-                    </div>
+                        {t("aidpKnowledge.graphSelectAll")}
+                      </Checkbox>
+                    )}
                   </div>
-                </>
-              )}
-            </div>
-          )}
-
-          {searchErrorText && (
-            <div className="absolute left-1/2 top-3 z-40 w-[min(520px,calc(100%-2rem))] -translate-x-1/2">
-              <Alert type="error" showIcon title={searchErrorText} />
-            </div>
-          )}
-
-          <GraphPanel
-            side="stats"
-            open={statsOpen}
-            stacked={stacked}
-            loading={statsQuery.isFetching}
-            title={t("aidpKnowledge.graphStatsTitle")}
-            badge={
-              <Tooltip title={t("aidpKnowledge.graphFullStatisticsHint")}>
-                <Tag className="!m-0" color="blue">
-                  {t("aidpKnowledge.graphViewAll")}
-                </Tag>
-              </Tooltip>
-            }
-            onToggle={(open) => {
-              if (open && compact) setDetailOpen(false);
-              setStatsOpen(open);
-              setFitSignal((v) => v + 1);
-            }}
-          >
-            <GraphStatistics
-              data={statsQuery.data}
-              error={statsError}
-              onRetry={() => void statsQuery.refetch()}
-              documentCount={documentCount}
-              chunkCount={chunkCount}
-              knowledgeScope={knowledgeScope}
-              nodeTypeName={nodeTypeName}
-              loadedNodes={canvas.nodes.length}
-              loadedEdges={canvas.edges.length}
-            />
-          </GraphPanel>
-
-          <GraphPanel
-            key={selection ? selection.kind + ":" + selection.id : "empty"}
-            side="detail"
-            inspector={!!selectedNode && !selectedGroup}
-            open={detailOpen}
-            stacked={stacked}
-            loading={nodeDetail.isFetching || edgeDetail.isFetching}
-            title={
-              selectedGroup
-                ? t("aidpKnowledge.graphGroupTitle")
-                : selectedNode
-                  ? t("aidpKnowledge.graphNodeDetailTitle")
-                  : selectedEdge
-                    ? t("aidpKnowledge.graphEdgeDetailTitle")
-                    : t("aidpKnowledge.graphPanelDetail")
-            }
-            badge={selectedEdge ? <EdgeBadge edge={selectedEdge} /> : null}
-            back={
-              previous && (selectedNode || selectedEdge)
-                ? {
-                    label: t(
-                      previous.item.kind === "edge"
-                        ? "aidpKnowledge.graphBackToEdge"
-                        : "aidpKnowledge.graphBackToNode"
-                    ),
-                    onClick: goBack,
-                  }
-                : undefined
-            }
-            onToggle={(open) => {
-              setDetailOpen(open);
-              setFitSignal((v) => v + 1);
-            }}
-          >
-            {expandedGroup && (
-              <Button
-                className="mb-3"
-                size="small"
-                icon={<Minimize2 size={14} />}
-                onClick={() => toggleGroups([expandedGroup], expandedGroup)}
-              >
-                {t("aidpKnowledge.graphFoldGroup")}
-              </Button>
+                  <div className="flex items-center gap-2">
+                    <span className="text-[11px] text-gray-500">
+                      {t("aidpKnowledge.graphSearchResultCount")}
+                    </span>
+                    <InputNumber
+                      min={1}
+                      max={100}
+                      value={searchTopk}
+                      onChange={(value) => setSearchTopk(Number(value) || 10)}
+                      style={{ width: 60 }}
+                    />
+                    <Button
+                      type="link"
+                      size="small"
+                      className="px-0"
+                      onClick={clearSearch}
+                    >
+                      {t("common.close")}
+                    </Button>
+                  </div>
+                </div>
+                {searchResults.length === 0 ? (
+                  <p className="text-xs text-gray-500">
+                    {t("aidpKnowledge.graphSearchEmpty")}
+                  </p>
+                ) : (
+                  <>
+                    <div className="flex flex-col gap-1">
+                      {searchResults.map((node) => (
+                        <div
+                          key={node.id}
+                          className="flex items-center justify-between gap-2 rounded px-1 py-0.5 hover:bg-gray-50"
+                        >
+                          <div className="flex min-w-0 items-center gap-2">
+                            <Checkbox
+                              checked={selectedSearchIds.includes(node.id)}
+                              onChange={(event) =>
+                                handleToggleSearchResult(
+                                  node.id,
+                                  event.target.checked
+                                )
+                              }
+                            />
+                            <Tag color="blue" className="m-0">
+                              {node.type}
+                            </Tag>
+                            <Tooltip
+                              title={
+                                <>
+                                  {node.name}
+                                  <br />
+                                  {node.id}
+                                </>
+                              }
+                            >
+                              <span className="truncate text-xs text-gray-800">
+                                {node.name}
+                              </span>
+                            </Tooltip>
+                            {searchScore(node) !== undefined && (
+                              <span className="shrink-0 text-[11px] text-gray-500">
+                                {t("aidpKnowledge.graphSimilarity", {
+                                  score: searchScore(node),
+                                })}
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                    <div className="mt-2 flex flex-wrap items-center justify-between gap-2 border-t border-gray-100 pt-2">
+                      <span className="text-[11px] text-gray-500">
+                        {t("aidpKnowledge.graphSearchSelected", {
+                          count: selectedSearchIds.length,
+                        })}
+                      </span>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <Button
+                          size="small"
+                          disabled={selectedSearchNodes.length === 0}
+                          onClick={() => void handleMergeSearchResults()}
+                        >
+                          {t("aidpKnowledge.graphAddSelectedToCanvas")}
+                        </Button>
+                        <Button
+                          size="small"
+                          type="primary"
+                          disabled={selectedSearchNodes.length === 0}
+                          onClick={() => void handleViewSearchSubgraph()}
+                        >
+                          {t("aidpKnowledge.graphViewSearchSubgraph")}
+                        </Button>
+                      </div>
+                    </div>
+                  </>
+                )}
+              </div>
             )}
-            {selectedGroup ? (
-              <GraphGroupDetail
-                ids={selectedGroup}
-                byId={loaded.byId}
-                typeName={nodeTypeName}
-                onIsolate={() => openGroup(selectedGroup)}
-                onExpand={(id) => toggleGroups([selectedGroup[0]], id)}
-              />
-            ) : selectedNode ? (
-              <AidpGraphNodeDetail
-                compact={short || stacked}
-                back={
-                  previous
-                    ? {
-                        label: t(
-                          previous.item.kind === "edge"
-                            ? "aidpKnowledge.graphBackToEdge"
-                            : "aidpKnowledge.graphBackToNode"
-                        ),
-                        onClick: goBack,
-                      }
-                    : undefined
-                }
-                onClose={() => {
-                  setDetailOpen(false);
-                  setFitSignal((v) => v + 1);
-                }}
-                node={selectedNode}
-                typeName={nodeTypeName(selectedNode.type)}
-                knowledgeBaseId={knowledgeBaseId}
-                score={searchScore(searchMatch)}
-                links={visible.links.get(selectedNode.id) ?? []}
-                onNavigate={navigateToNode}
-                onRelation={(id) => navigate({ kind: "edge", id })}
-                sources={sources}
-                highlightedText={previousName}
-                nearby={mode.kind === "near"}
-                onToggleNearby={() =>
-                  changeView(
-                    mode.kind === "near"
-                      ? { kind: "all" }
-                      : { kind: "near", id: selectedNode.id }
-                  )
-                }
-                detailError={nodeDetail.isError}
-              />
-            ) : selectedEdge ? (
-              <AidpGraphEdgeDetail
-                edge={selectedEdge}
-                source={endpoint(selectedEdge.source)}
-                target={endpoint(selectedEdge.target)}
+
+            {searchErrorText && (
+              <div className="absolute left-1/2 top-3 z-40 w-[min(520px,calc(100%-2rem))] -translate-x-1/2">
+                <Alert type="error" showIcon title={searchErrorText} />
+              </div>
+            )}
+
+            <GraphPanel
+              side="stats"
+              open={statsOpen}
+              stacked={stacked}
+              loading={statsQuery.isFetching}
+              title={t("aidpKnowledge.graphStatsTitle")}
+              badge={
+                <Tooltip title={t("aidpKnowledge.graphFullStatisticsHint")}>
+                  <Tag className="!m-0" color="blue">
+                    {t("aidpKnowledge.graphViewAll")}
+                  </Tag>
+                </Tooltip>
+              }
+              onToggle={(open) => {
+                if (open && compact) setDetailOpen(false);
+                setStatsOpen(open);
+                setFitSignal((v) => v + 1);
+              }}
+            >
+              <GraphStatistics
+                data={statsQuery.data}
+                error={statsError}
+                onRetry={() => void statsQuery.refetch()}
+                documentCount={documentCount}
+                chunkCount={chunkCount}
+                knowledgeScope={knowledgeScope}
                 nodeTypeName={nodeTypeName}
-                chunks={loaded.chunks}
-                knowledgeBaseId={knowledgeBaseId}
-                onNavigate={navigateToNode}
-                detailError={edgeDetail.isError}
+                loadedNodes={canvas.nodes.length}
+                loadedEdges={canvas.edges.length}
               />
-            ) : (
-              <div className="flex h-32 items-center justify-center text-center text-xs text-gray-500">
-                {t("aidpKnowledge.graphDetailEmpty")}
+            </GraphPanel>
+
+            <GraphPanel
+              key={selection ? selection.kind + ":" + selection.id : "empty"}
+              side="detail"
+              inspector={!!selectedNode && !selectedGroup}
+              open={detailOpen}
+              stacked={stacked}
+              loading={nodeDetail.isFetching || edgeDetail.isFetching}
+              title={
+                selectedGroup
+                  ? t("aidpKnowledge.graphGroupTitle")
+                  : selectedNode
+                    ? t("aidpKnowledge.graphNodeDetailTitle")
+                    : selectedEdge
+                      ? t("aidpKnowledge.graphEdgeDetailTitle")
+                      : t("aidpKnowledge.graphPanelDetail")
+              }
+              badge={selectedEdge ? <EdgeBadge edge={selectedEdge} /> : null}
+              back={
+                previous && (selectedNode || selectedEdge)
+                  ? {
+                      label: t(
+                        previous.item.kind === "edge"
+                          ? "aidpKnowledge.graphBackToEdge"
+                          : "aidpKnowledge.graphBackToNode"
+                      ),
+                      onClick: goBack,
+                    }
+                  : undefined
+              }
+              onToggle={(open) => {
+                setDetailOpen(open);
+                setFitSignal((v) => v + 1);
+              }}
+            >
+              {expandedGroup && (
+                <Button
+                  className="mb-3"
+                  size="small"
+                  icon={<Minimize2 size={14} />}
+                  onClick={() => toggleGroups([expandedGroup], expandedGroup)}
+                >
+                  {t("aidpKnowledge.graphFoldGroup")}
+                </Button>
+              )}
+              {selectedGroup ? (
+                <GraphGroupDetail
+                  ids={selectedGroup}
+                  byId={loaded.byId}
+                  typeName={nodeTypeName}
+                  onIsolate={() => openGroup(selectedGroup)}
+                  onExpand={(id) => toggleGroups([selectedGroup[0]], id)}
+                />
+              ) : selectedNode ? (
+                <AidpGraphNodeDetail
+                  compact={short || stacked}
+                  back={
+                    previous
+                      ? {
+                          label: t(
+                            previous.item.kind === "edge"
+                              ? "aidpKnowledge.graphBackToEdge"
+                              : "aidpKnowledge.graphBackToNode"
+                          ),
+                          onClick: goBack,
+                        }
+                      : undefined
+                  }
+                  onClose={() => {
+                    setDetailOpen(false);
+                    setFitSignal((v) => v + 1);
+                  }}
+                  node={selectedNode}
+                  typeName={nodeTypeName(selectedNode.type)}
+                  knowledgeBaseId={knowledgeBaseId}
+                  score={searchScore(searchMatch)}
+                  links={visible.links.get(selectedNode.id) ?? []}
+                  onNavigate={navigateToNode}
+                  onRelation={(id) => navigate({ kind: "edge", id })}
+                  sources={sources}
+                  highlightedText={previousName}
+                  nearby={mode.kind === "near"}
+                  onToggleNearby={() =>
+                    changeView(
+                      mode.kind === "near"
+                        ? { kind: "all" }
+                        : { kind: "near", id: selectedNode.id }
+                    )
+                  }
+                  detailError={nodeDetail.isError}
+                />
+              ) : selectedEdge ? (
+                <AidpGraphEdgeDetail
+                  edge={selectedEdge}
+                  source={endpoint(selectedEdge.source)}
+                  target={endpoint(selectedEdge.target)}
+                  nodeTypeName={nodeTypeName}
+                  chunks={loaded.chunks}
+                  knowledgeBaseId={knowledgeBaseId}
+                  onNavigate={navigateToNode}
+                  detailError={edgeDetail.isError}
+                />
+              ) : (
+                <div className="flex h-32 items-center justify-center text-center text-xs text-gray-500">
+                  {t("aidpKnowledge.graphDetailEmpty")}
+                </div>
+              )}
+            </GraphPanel>
+
+            {graphError && (
+              <div className="absolute bottom-20 left-1/2 z-40 w-[min(560px,calc(100%-2rem))] -translate-x-1/2">
+                <Alert
+                  type="error"
+                  showIcon
+                  title={graphError}
+                  action={
+                    <Button size="small" onClick={handleRefresh}>
+                      {t("aidpKnowledge.refresh")}
+                    </Button>
+                  }
+                />
               </div>
             )}
-          </GraphPanel>
 
-          {graphError && (
-            <div className="absolute bottom-20 left-1/2 z-40 w-[min(560px,calc(100%-2rem))] -translate-x-1/2">
-              <Alert
-                type="error"
-                showIcon
-                title={graphError}
-                action={
-                  <Button size="small" onClick={handleRefresh}>
-                    {t("aidpKnowledge.refresh")}
-                  </Button>
-                }
-              />
-            </div>
-          )}
-
-          {canvas.loading && canvas.nodes.length === 0 && (
-            <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center">
-              <div className="rounded-lg bg-white/90 px-6 py-4 shadow">
-                <Spin />
+            {canvas.loading && canvas.nodes.length === 0 && (
+              <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center">
+                <div className="rounded-lg bg-white/90 px-6 py-4 shadow">
+                  <Spin />
+                </div>
               </div>
-            </div>
-          )}
-          {!canvas.loading && canvas.nodes.length === 0 && !graphError && (
-            <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center">
-              <div className="pointer-events-auto rounded-lg bg-white/90 px-8 py-6 shadow">
-                <Empty
-                  description={t(
-                    initialChunkId
-                      ? "aidpKnowledge.graphChunkMissing"
-                      : "aidpKnowledge.graphCanvasEmpty"
-                  )}
-                />
-                {statsQuery.data?.total_node_count === 0 && emptyActions}
+            )}
+            {!canvas.loading && canvas.nodes.length === 0 && !graphError && (
+              <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center">
+                <div className="pointer-events-auto rounded-lg bg-white/90 px-8 py-6 shadow">
+                  <Empty
+                    description={t(
+                      initialChunkId
+                        ? "aidpKnowledge.graphChunkMissing"
+                        : "aidpKnowledge.graphCanvasEmpty"
+                    )}
+                  />
+                  {statsQuery.data?.total_node_count === 0 && emptyActions}
+                </div>
               </div>
-            </div>
-          )}
+            )}
+          </div>
         </div>
       </div>
     </div>

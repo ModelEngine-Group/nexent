@@ -579,6 +579,47 @@ export function extendGraphLayout(
     radius: {},
     communities: {},
   };
+  if (nodes.length > 1500) {
+    // Keep large components disjoint. BFS around the highest-degree vertex
+    // gives a stable order without the quadratic force and routing passes.
+    const { neighbors } = components({ nodes, edges });
+    const width = 110 * Math.sqrt(nodes.length);
+    let x = 0,
+      y = 0,
+      row = 0;
+    for (const part of parts) {
+      const side = 88 * Math.sqrt(part.nodes.length) + 52;
+      if (x && x + side > width) {
+        x = 0;
+        y += row;
+        row = 0;
+      }
+      const hub = part.nodes.reduce((a, b) =>
+        neighbors.get(a.id)!.size >= neighbors.get(b.id)!.size ? a : b
+      );
+      const queue = [hub.id],
+        seen = new Set(queue);
+      for (let j = 0; j < queue.length; j++) {
+        const id = queue[j],
+          angle = j * 2.39996323,
+          r = 43 * Math.sqrt(j);
+        result.positions[id] = {
+          x: x + side / 2 + Math.cos(angle) * r,
+          y: y + side / 2 + Math.sin(angle) * r,
+        };
+        result.radius[id] = j ? 13 : 19;
+        for (const next of neighbors.get(id)!)
+          if (!seen.has(next)) {
+            seen.add(next);
+            queue.push(next);
+          }
+      }
+      x += side;
+      row = Math.max(row, side);
+    }
+    result.communities = detectCommunities(nodes, edges);
+    return result;
+  }
   const fixed = new Map<Component, ReturnType<typeof bounds>>();
   if (previous) {
     for (const part of parts) {

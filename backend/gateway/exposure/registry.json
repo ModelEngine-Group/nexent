@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "revision": "generated-795-rows",
+  "revision": "generated-799-rows",
   "routes": [
     {
       "method": "GET",
@@ -1340,6 +1340,50 @@
       "target": "management",
       "source": "backend/ext_components/aidp/apps/aidp_mgmt_app.py",
       "route_id": "route-2e3ccd996a4d6dc2",
+      "credential_kinds": [
+        "session"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/aidp-mgmt/knowledge-bases/{kds_id}/graph/overview",
+      "transport": "http",
+      "target": "management",
+      "source": "backend/ext_components/aidp/apps/aidp_mgmt_app.py",
+      "route_id": "route-b1c225a44d4abc43",
+      "credential_kinds": [
+        "session"
+      ]
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/aidp-mgmt/knowledge-bases/{kds_id}/graph/overview/{job_id}",
+      "transport": "http",
+      "target": "management",
+      "source": "backend/ext_components/aidp/apps/aidp_mgmt_app.py",
+      "route_id": "route-142d15f787fbd136",
+      "credential_kinds": [
+        "session"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/aidp-mgmt/knowledge-bases/{kds_id}/graph/overview/{job_id}",
+      "transport": "http",
+      "target": "management",
+      "source": "backend/ext_components/aidp/apps/aidp_mgmt_app.py",
+      "route_id": "route-02d33e4aef28b4e8",
+      "credential_kinds": [
+        "session"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/aidp-mgmt/knowledge-bases/{kds_id}/graph/overview/{job_id}/{part}",
+      "transport": "http",
+      "target": "management",
+      "source": "backend/ext_components/aidp/apps/aidp_mgmt_app.py",
+      "route_id": "route-19ef895f06470305",
       "credential_kinds": [
         "session"
       ]

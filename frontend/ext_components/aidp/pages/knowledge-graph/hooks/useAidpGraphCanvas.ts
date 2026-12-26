@@ -13,6 +13,7 @@ import type {
 import {
   GRAPH_MAX_EXPANSION_SEEDS,
   GRAPH_MAX_NODES,
+  GRAPH_NODE_LIMIT,
   computeNodeLevels,
   maxNodeLevel,
   nodeDegrees,
@@ -122,22 +123,52 @@ export const useAidpGraphCanvas = (
   // The display limit applies to the next merge, not the upstream query.
   const limitRef = useRef(GRAPH_MAX_NODES);
   const setMaxNodes = useCallback((limit: number) => {
-    limitRef.current = limit;
-    setNodeLimit(limit);
+    limitRef.current = Math.min(
+      GRAPH_NODE_LIMIT,
+      Math.max(100, Math.trunc(limit))
+    );
+    setNodeLimit(limitRef.current);
   }, []);
   const readGraph = useGraphRead(knowledgeBaseId);
+  type Cursor = {
+    seeds: string[];
+    hop: number;
+    chunkId?: string | null;
+    offset: number;
+    total: number;
+  };
+  const [cursor, setCursor] = useState<Cursor | null>(null);
   const getSubgraph = useCallback(
-    (seeds: string[], hop: number, chunkId?: string | null) => {
+    async (
+      seeds: string[],
+      hop: number,
+      chunkId?: string | null,
+      offset = 0,
+      size = chunkId ? 1000 : SUBGRAPH_EDGE_LIMIT
+    ) => {
+      const ticket = requestIdRef.current;
       const payload = {
         seed_node_ids: seeds,
         ...(chunkId ? { chunk_id: chunkId } : {}),
         hop,
-        edge_limit_begin: 0,
-        edge_limit_count: chunkId ? 1000 : SUBGRAPH_EDGE_LIMIT,
+        edge_limit_begin: offset,
+        edge_limit_count: size,
       };
-      return readGraph(["subgraph", payload], () =>
+      const result = await readGraph(["subgraph", payload], () =>
         aidpKnowledgeService.getGraphSubgraph(knowledgeBaseId, payload)
       );
+      const next = offset + result.edges.length,
+        total = result.total_edge_count ?? next;
+      if (ticket === requestIdRef.current)
+        setCursor(
+          (seeds.length || chunkId) &&
+            next > offset &&
+            next < total &&
+            next <= 100000
+            ? { seeds, hop, chunkId, offset: next, total }
+            : null
+        );
+      return result;
     },
     [knowledgeBaseId, readGraph]
   );
@@ -400,10 +431,65 @@ export const useAidpGraphCanvas = (
     [applyMainNodeIds, getSubgraph, mergeResult]
   );
 
+  // Read a bounded batch on explicit demand. Commit once, including only endpoints
+  // that fit, and resume on the first unconsumed edge after raising the limit.
+  const loadMore = useCallback(async () => {
+    if (!cursor || loading || layoutPending || expandingKey) return;
+    const ticket = ++requestIdRef.current;
+    let maps = { nodes: nodeRef.current, edges: edgeRef.current };
+    let offset = cursor.offset;
+    setLoading(true);
+    setError(null);
+    try {
+      for (
+        let page = 0;
+        page < 10 && offset < cursor.total && offset <= 100000;
+        page++
+      ) {
+        const room = limitRef.current - Object.keys(maps.nodes).length;
+        if (room <= 0) break;
+        const result = await getSubgraph(
+          cursor.seeds,
+          cursor.hop,
+          cursor.chunkId,
+          offset,
+          Math.min(room, 1000)
+        );
+        if (ticket !== requestIdRef.current) return;
+        if (!result.edges.length) {
+          offset = cursor.total;
+          break;
+        }
+        const merged = mergeSubgraph(maps, result, [], limitRef.current);
+        maps = merged.next;
+        const missed = result.edges.findIndex((e) => !maps.edges[e.id]);
+        offset += missed < 0 ? result.edges.length : missed;
+        if (missed >= 0) break;
+      }
+      if (ticket !== requestIdRef.current) return;
+      setCursor(
+        offset < cursor.total && offset <= 100000 ? { ...cursor, offset } : null
+      );
+      mergeResult({ next: maps, droppedNodes: 0 }, mainRef.current);
+    } catch (err) {
+      if (ticket !== requestIdRef.current) return;
+      setCursor(cursor);
+      setError(err instanceof Error ? err : new Error("Subgraph page failed"));
+    } finally {
+      if (ticket === requestIdRef.current) setLoading(false);
+    }
+  }, [cursor, loading, layoutPending, expandingKey, getSubgraph, mergeResult]);
+
   /** Always query around the selected node, including after collapse. */
   const expandNextLevel = useCallback(
     async (nodeId: string) => {
       if (!nodeId) return;
+      if (
+        cursor?.hop === expansionHop &&
+        cursor.seeds.length === 1 &&
+        cursor.seeds[0] === nodeId
+      )
+        return loadMore();
       const requestId = ++requestIdRef.current;
       const key = `node:${nodeId}`;
       setLoading(false);
@@ -430,7 +516,7 @@ export const useAidpGraphCanvas = (
         if (requestId === requestIdRef.current) setExpandingKey(null);
       }
     },
-    [expansionHop, getSubgraph, mergeResult]
+    [cursor, loadMore, expansionHop, getSubgraph, mergeResult]
   );
 
   /**
@@ -462,6 +548,7 @@ export const useAidpGraphCanvas = (
         if ((degree[node.id] || 0) === 0) delete nextNodes[node.id];
       }
 
+      setCursor(null);
       applyMaps({ nodes: nextNodes, edges: edgesToMap(nextEdges) }, true);
       setError(null);
     },
@@ -564,6 +651,9 @@ export const useAidpGraphCanvas = (
     mainNodeIds,
     maxNodes,
     setMaxNodes,
+    loadMore,
+    remaining:
+      cursor && cursor.hop === expansionHop ? cursor.total - cursor.offset : 0,
     truncation,
     loading: loading || layoutPending,
     loaded: loaded && (!layoutPending || nodes.length > 0),

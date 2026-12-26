@@ -30,6 +30,8 @@ dependencies = [
     "fastmcp>=2.14.2,<3.0",
     "langchain>=0.3.26",
     "numpy>=1.24.0",
+    "scipy>=1.11,<2",
+    "igraph>=0.11.6,<1.1",
     "defusedxml>=0.7.1",
     "openjiuwen[all-a2a]==0.1.19",
     "pydantic-settings>=2.0.0",

@@ -5106,8 +5106,8 @@ class GraphEdgesBody(GraphReadBody):
     head_node_id: Optional[str] = None
     tail_node_id: Optional[str] = None
     relation_filter: Optional[Dict[str, Any]] = Field(None, max_length=20)
-    edge_limit_begin: int = Field(0, ge=0, le=100000)
-    edge_limit_count: int = Field(20, ge=1, le=1000)
+    edge_limit_begin: int = Field(0, ge=0)
+    edge_limit_count: int = Field(20, ge=1, le=10000)
     contains_count: bool = False
 
 

@@ -7,7 +7,8 @@ import type {
 
 import { components } from "./graphPacking";
 
-/** Hard cap for nodes currently visible on the canvas. */
+/** Default and maximum cumulative subgraph sizes, independent of AIDP paging. */
+export const GRAPH_NODE_LIMIT = 10000;
 export const GRAPH_MAX_NODES = 1000;
 /** The fixed contract accepts at most 100 seed ids in one sub-graph request. */
 export const GRAPH_MAX_EXPANSION_SEEDS = 100;

@@ -1,13 +1,18 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
+from nexent.core.concurrency import LanePolicy, ThreadManager
+
 from contracts.constants.constants import (
     DATA_PROCESS_CONCURRENCY,
     MAX_CONCURRENT_CONVERSIONS,
     MAX_CONCURRENT_UPLOADS,
 )
-from contracts.constants.environment import RUNTIME_THREAD_SHUTDOWN_GRACE_SECONDS
+from contracts.constants.environment import (
+    AIDP_GRAPH_OVERVIEW_CONCURRENCY,
+    RUNTIME_THREAD_SHUTDOWN_GRACE_SECONDS,
+)
 from contracts.system.settings_catalog import DEFAULT_CATALOG
-from nexent.core.concurrency import LanePolicy, ThreadManager
+
 
 # Size the dreaming lanes for the catalog maximum; the scheduler applies the
 # hot DREAMING_SCHEDULER_MAX_CONCURRENCY value to claimed jobs.
@@ -18,6 +23,14 @@ _DREAMING_MAX_CONCURRENCY = int(
 config_thread_manager = ThreadManager(
     service_name="config",
     lane_policies={
+        "aidp-graph-overview": LanePolicy(
+            name="aidp-graph-overview",
+            max_workers=AIDP_GRAPH_OVERVIEW_CONCURRENCY,
+            max_queue_size=16,
+            queue_timeout_seconds=3600,
+            cancel_grace_seconds=5,
+            shutdown_grace_seconds=RUNTIME_THREAD_SHUTDOWN_GRACE_SECONDS,
+        ),
         "file-stream": LanePolicy(
             name="file-stream",
             max_workers=5,

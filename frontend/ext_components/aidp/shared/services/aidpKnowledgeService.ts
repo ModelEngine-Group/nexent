@@ -78,6 +78,28 @@ function buildUrl(
 // ---------- Service class ----------
 
 class AidpKnowledgeService {
+  graphOverview(
+    id: string,
+    method: "POST" | "GET" | "DELETE",
+    job?: string,
+    part?: string,
+    signal?: AbortSignal
+  ) {
+    const path = [job, part]
+      .filter(Boolean)
+      .map((value) => "/" + encodeURIComponent(value!))
+      .join("");
+    return fetchWithErrorHandling(
+      API_ENDPOINTS.aidpMgmt.kbGraphOverview(id) + path,
+      {
+        method,
+        headers: getAuthHeaders(),
+        signal,
+        cache: "no-store",
+      }
+    );
+  }
+
   async previewBoundAgents(
     id: string
   ): Promise<KnowledgeBaseDeletionPreview | null> {

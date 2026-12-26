@@ -1,0 +1,381 @@
+// Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import { useTranslation } from "react-i18next";
+import {
+  Alert,
+  AutoComplete,
+  Button,
+  Input,
+  Pagination,
+  Progress,
+  Spin,
+} from "antd";
+import {
+  ArrowLeft,
+  ArrowRight,
+  Globe2,
+  RefreshCw,
+  Search,
+  X,
+} from "lucide-react";
+import type { AidpGraphNode } from "@/ext_components/aidp/shared/types/graph";
+import { useGraphOverview } from "./hooks/useGraphOverview";
+import { useGraphRelationNames } from "./hooks/useGraphRelationNames";
+import { useGraphNodeDetail } from "./hooks/useAidpGraphQueries";
+import { kinds, other } from "./utils/overview";
+import type { MapPainter } from "./utils/mapPainter";
+import GraphMapCanvas from "./GraphMapCanvas";
+import { GraphNodeSwatch } from "./GraphNodeIcon";
+
+interface Props {
+  kb: string;
+  target?: string;
+  active: boolean;
+  fullscreen: boolean;
+  onToggleFullscreen: () => void;
+  onExplore: (node: AidpGraphNode) => void;
+  typeName: (type: string) => string;
+  statistics: React.ReactNode;
+  onLocated: () => void;
+}
+const number = (v: number) => v.toLocaleString();
+export default function GraphOverview({
+  kb,
+  target,
+  active,
+  onExplore,
+  typeName,
+  statistics,
+  onLocated,
+  ...screen
+}: Props) {
+  const { t } = useTranslation(),
+    rel = useGraphRelationNames();
+  const { map, generate, progress, cancel, failure } = useGraphOverview(kb);
+  const [selected, choose] = useState(-1),
+    [focus, locate] = useState(-1);
+  const [search, query] = useState(""),
+    [missing, setMissing] = useState(false);
+  const [page, turn] = useState(1);
+  const painter = useRef<MapPainter | null>(null);
+  const ready = !!map?.ids;
+  const detail = useGraphNodeDetail(
+    kb,
+    selected >= 0 ? map?.ids?.[selected] : undefined,
+    selected >= 0 && map?.kind[selected] !== 0
+  );
+  const options = useMemo(() => {
+    const term = search.toLowerCase().trim();
+    if (!map?.names || !term) return [];
+    const hits: number[] = [];
+    for (let i = 0; i < map.kind.length; i++) {
+      if (!map.kind[i] && map.names[i].toLowerCase().includes(term))
+        hits.push(i);
+    }
+    hits.sort(
+      (a, b) =>
+        map!.names![a].length - map!.names![b].length ||
+        map.degree[b] - map.degree[a]
+    );
+    return hits.slice(0, 50).map((i) => ({
+      value: String(i),
+      label: (
+        <div className="flex justify-between gap-2">
+          <span className="truncate">{map.names![i]}</span>
+          <span className="text-slate-400">{number(map.degree[i])}</span>
+        </div>
+      ),
+    }));
+  }, [search, map]);
+  const counts = useMemo(() => {
+    const result = [0, 0, 0];
+    if (map) for (const k of map.kind) result[k]++;
+    return result;
+  }, [map]);
+  function select(i: number) {
+    turn(1);
+    choose(i);
+    setMissing(false);
+  }
+  function find(i: number) {
+    select(-1);
+    locate(i);
+    painter.current?.locate(i);
+    query("");
+    setMissing(i < 0);
+  }
+  useEffect(() => {
+    if (!active || !target || !map?.ids) return;
+    const id = map.ids.indexOf(target);
+    choose(-1);
+    locate(id);
+    painter.current?.locate(id);
+    setMissing(id < 0);
+    onLocated();
+  }, [active, target, map, onLocated]);
+  useEffect(() => {
+    choose(-1);
+    locate(-1);
+    turn(1);
+  }, [map?.xy]);
+  const current = selected >= 0 ? selected : focus;
+  const pageSize = 6;
+  const draw = !!map?.kind.length;
+  const shown = draw && ready && current >= 0;
+  const status = progress?.stage;
+  const progressText = status ? t("aidpKnowledge.mapStage" + status) : "";
+  const banner = progress && (
+    <div className="flex w-80 flex-col items-center gap-3 rounded-xl border border-blue-100 bg-white/95 p-5 text-sm shadow-sm">
+      <Spin />
+      <strong>{progressText}</strong>
+      {progress.stage === "reading" && progress.total > 0 && (
+        <>
+          <Progress
+            size="small"
+            percent={Math.floor((100 * progress.rows) / progress.total)}
+          />
+          <span className="text-xs tabular-nums text-slate-500">
+            {number(progress.rows)} / {number(progress.total)}
+          </span>
+        </>
+      )}
+      <Button size="small" onClick={cancel}>
+        {t("aidpKnowledge.mapCancel")}
+      </Button>
+    </div>
+  );
+  return (
+    <div
+      style={{ display: active ? "flex" : "none" }}
+      className="min-h-0 flex-1 flex-col"
+    >
+      <div className="flex min-h-12 flex-wrap items-center gap-3 border-b border-slate-100 px-3 py-2">
+        <AutoComplete
+          value={search}
+          options={options}
+          onSearch={query}
+          onChange={query}
+          disabled={!ready}
+          onSelect={(value) => find(Number(value))}
+          style={{ width: 280 }}
+          allowClear
+        >
+          <Input
+            prefix={<Search size={14} color="#94a3b8" />}
+            placeholder={t("aidpKnowledge.mapSearch")}
+            onPressEnter={() => {
+              if (options.length) find(Number(options[0].value));
+              else if (search) setMissing(true);
+            }}
+          />
+        </AutoComplete>
+        {ready &&
+          kinds.map((type, i) => (
+            <span
+              key={type}
+              className="flex items-center gap-1 text-xs text-slate-500"
+            >
+              <GraphNodeSwatch type={type} />
+              {typeName(type)} {number(counts[i])}
+            </span>
+          ))}
+        {ready && (
+          <Button
+            className="ml-auto"
+            disabled={!!progress}
+            icon={<RefreshCw size={14} />}
+            onClick={() => void generate()}
+          >
+            {t("aidpKnowledge.mapAgain")}
+          </Button>
+        )}
+      </div>
+      <div className="relative flex min-h-0 flex-1 overflow-hidden">
+        <div
+          className="relative min-w-0 flex-1"
+          style={{
+            background:
+              "radial-gradient(#dae5f3 .85px,transparent .95px) 0 0 / 19px 19px, #fbfdff",
+          }}
+        >
+          {draw && (
+            <GraphMapCanvas
+              graph={map}
+              selected={selected}
+              focus={focus}
+              painter={painter}
+              onSelect={(i) => {
+                if (ready) {
+                  locate(-1);
+                  select(i);
+                }
+              }}
+              {...screen}
+            />
+          )}
+          {!draw && !progress && (
+            <div className="absolute inset-0 flex flex-col items-center justify-center gap-4 text-center">
+              <div className="rounded-full bg-blue-50 p-4 text-blue-500 ring-8 ring-blue-50/60">
+                <Globe2 size={42} strokeWidth={1.3} />
+              </div>
+              <h3 className="text-lg font-semibold text-slate-800">
+                {t(ready ? "aidpKnowledge.mapEmpty" : "aidpKnowledge.mapTitle")}
+              </h3>
+              <p className="max-w-sm px-4 text-sm leading-6 text-slate-500">
+                {t("aidpKnowledge.mapIntro")}
+              </p>
+              <Button
+                type="primary"
+                size="large"
+                onClick={() => void generate()}
+              >
+                {t("aidpKnowledge.mapBuild")}
+              </Button>
+            </div>
+          )}
+          {draw && ready && (
+            <div className="pointer-events-none absolute bottom-3 left-3 rounded-lg border border-slate-200 bg-white/95 px-3 py-2 text-xs text-slate-600">
+              {t("aidpKnowledge.mapCounts", {
+                nodes: number(map.kind.length),
+                edges: number(map.ends!.length / 2),
+              })}
+            </div>
+          )}
+          {progress && (
+            <div className="absolute inset-0 z-20 flex items-center justify-center">
+              {banner}
+            </div>
+          )}
+          {(failure || missing) && (
+            <div className="absolute left-1/2 top-3 z-20 -translate-x-1/2">
+              <Alert
+                showIcon
+                closable
+                type={failure ? "error" : "info"}
+                title={
+                  failure
+                    ? t("aidpKnowledge.mapFailed") + " " + failure
+                    : t("aidpKnowledge.mapMissing")
+                }
+              />
+            </div>
+          )}
+          {statistics}
+        </div>
+        {shown && (
+          <aside className="z-10 flex w-[min(355px,45%)] shrink-0 flex-col gap-3 overflow-auto border-l border-slate-200 bg-white p-4 text-sm">
+            <div className="flex items-center gap-2 text-xs text-slate-500">
+              <GraphNodeSwatch type={kinds[map.kind[current]]} />
+              {typeName(kinds[map.kind[current]])}
+              <Button
+                className="ml-auto"
+                type="text"
+                size="small"
+                icon={<X size={16} />}
+                onClick={() => {
+                  select(-1);
+                  locate(-1);
+                }}
+              />
+            </div>
+            <h3 className="max-h-28 shrink-0 overflow-auto break-words text-base font-semibold leading-6 text-slate-800">
+              {detail.data?.name || map.names![current]}
+            </h3>
+            <div className="flex flex-wrap gap-2">
+              {focus >= 0 ? (
+                <Button
+                  type="primary"
+                  onClick={() => {
+                    select(focus);
+                    locate(-1);
+                  }}
+                >
+                  {t("aidpKnowledge.mapShow")}
+                </Button>
+              ) : (
+                <Button
+                  type="primary"
+                  onClick={() => painter.current?.showAll()}
+                >
+                  {t("aidpKnowledge.mapFit")}
+                </Button>
+              )}
+              <Button
+                onClick={() =>
+                  onExplore(
+                    detail.data ?? {
+                      id: map.ids![current],
+                      name: map.names![current],
+                      type: kinds[map.kind[current]],
+                      properties: {},
+                    }
+                  )
+                }
+              >
+                {t("aidpKnowledge.mapExplore")}
+              </Button>
+              <Button type="text" onClick={() => painter.current?.back()}>
+                {t("aidpKnowledge.mapBack")}
+              </Button>
+            </div>
+            <div className="border-t border-slate-100 pt-3 font-medium">
+              {t("aidpKnowledge.mapDirect", {
+                count: number(map.degree[current]),
+              })}
+            </div>
+            {map
+              .incident!.subarray(
+                map.offsets![current] + (page - 1) * pageSize,
+                Math.min(
+                  map.offsets![current + 1],
+                  map.offsets![current] + page * pageSize
+                )
+              )
+              .reduce<React.ReactNode[]>((rows, e, j) => {
+                const next = other(map.ends!, e, current),
+                  forward = map.ends![e * 2] === current;
+                rows.push(
+                  <button
+                    key={j}
+                    className="flex flex-col gap-1 rounded-lg px-2 py-1.5 text-left hover:bg-blue-50"
+                    onClick={() => {
+                      locate(-1);
+                      select(next);
+                      painter.current?.locate(next);
+                    }}
+                  >
+                    <span className="flex items-center gap-1 text-xs text-slate-500">
+                      {forward ? (
+                        <ArrowRight size={13} />
+                      ) : (
+                        <ArrowLeft size={13} />
+                      )}
+                      {rel.label(map.relations![map.types![e]])}
+                    </span>
+                    <span className="flex w-full min-w-0 items-center gap-1.5 text-blue-700">
+                      <GraphNodeSwatch type={kinds[map.kind[next]]} />
+                      <span className="truncate" title={map.names![next]}>
+                        {map.names![next]}
+                      </span>
+                    </span>
+                  </button>
+                );
+                return rows;
+              }, [])}
+            <Pagination
+              size="small"
+              simple
+              current={page}
+              onChange={turn}
+              pageSize={pageSize}
+              total={map.degree[current]}
+              hideOnSinglePage
+              showSizeChanger={false}
+            />
+          </aside>
+        )}
+      </div>
+    </div>
+  );
+}

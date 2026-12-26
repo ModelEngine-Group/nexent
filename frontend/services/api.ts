@@ -593,6 +593,8 @@ export const API_ENDPOINTS = {
     models: `${API_BASE_URL}/aidp-mgmt/models`,
     graphTemplate: `${API_BASE_URL}/aidp-mgmt/knowledge-bases/graph-template`,
     /** Knowledge-graph reads and writes proxied under KB READ / EDIT. */
+    kbGraphOverview: (id: string) =>
+      `${API_BASE_URL}/aidp-mgmt/knowledge-bases/${encodeURIComponent(id)}/graph/overview`,
     kbGraphSubgraph: (id: string) =>
       `${API_BASE_URL}/aidp-mgmt/knowledge-bases/${encodeURIComponent(id)}/graph/subgraph`,
     kbGraphNodes: (id: string) =>

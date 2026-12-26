@@ -17,6 +17,7 @@ shape for the frontend:
 from __future__ import annotations
 
 import logging
+import time
 from typing import Any, Dict, List
 from urllib.parse import urljoin
 
@@ -43,6 +44,7 @@ MAX_SUBGRAPH_NODE_IDS = 100
 MAX_EDGES_LIMIT = 1000
 MAX_PAGE_OFFSET = 100000
 MAX_PAGE_LIMIT = 1000
+EDGES_PAGE_LIMIT = 10000
 
 _NODE_ID_KEYS = ("node_id", "id", "entity_id", "nodeId")
 _NODE_NAME_KEYS = ("name", "node_name", "term", "label", "nodeName", "title")
@@ -116,6 +118,7 @@ def _graph_request(
     operation: str,
     kds_id: str,
     payload: Dict[str, Any] | None = None,
+    *, timings: dict[str, float] | None = None,
 ) -> Any:
     """Send one graph request to its configured path and unwrap its data.
 
@@ -132,6 +135,7 @@ def _graph_request(
         "Authorization": f"Bearer {api_key}",
         "Content-Type": "application/json",
     }
+    start = time.monotonic()
     logger.info("Calling AIDP graph endpoint (%s) %s", operation, url)
 
     try:
@@ -154,7 +158,11 @@ def _graph_request(
                 context=f"graph-{operation}",
             )
         response.raise_for_status()
+        received = time.monotonic()
         result = response.json()
+        if timings is not None:
+            timings["http"] += received - start
+            timings["json"] += time.monotonic() - received
     except httpx.RequestError as exc:
         logger.exception("AIDP graph %s request failed", operation)
         raise AppException(
@@ -622,7 +630,8 @@ def query_graph_edges_impl(
     contains_count: bool = False,
 ) -> Dict[str, Any]:
     """Read a paged edge slice; total_count is returned only when requested."""
-    _validate_page_window(edge_limit_begin, edge_limit_count)
+    if edge_limit_begin < 0 or not 1 <= edge_limit_count <= EDGES_PAGE_LIMIT:
+        raise AppException(ErrorCode.COMMON_PARAMETER_INVALID, "Invalid Edges page window")
     if isinstance(relation_filter, list):
         relation_filter = {"relation": relation_filter} if relation_filter else None
     filters = relation_filter or {}

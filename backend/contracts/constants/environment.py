@@ -1,8 +1,22 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 import os
 from pathlib import Path
+
 from dotenv import load_dotenv
-from ..system.configuration import _build_otlp_headers, _require_choice, _require_positive, _resolve_app_version, parse_agent_core, parse_port, parse_positive_float, parse_positive_int, parse_similarity_threshold, validate_deployment_version
+
+from ..system.configuration import (
+    _build_otlp_headers,
+    _require_choice,
+    _require_positive,
+    _resolve_app_version,
+    parse_agent_core,
+    parse_port,
+    parse_positive_float,
+    parse_positive_int,
+    parse_similarity_threshold,
+    validate_deployment_version,
+)
+
 
 # Environment initialization
 # Repository-root callers import this module through the backend namespace.
@@ -30,6 +44,9 @@ ES_HOST = os.getenv('ELASTICSEARCH_HOST')
 ES_API_KEY = os.getenv('ELASTICSEARCH_API_KEY')
 ES_PASSWORD = os.getenv('ELASTIC_PASSWORD')
 ELASTICSEARCH_SERVICE = os.getenv('ELASTICSEARCH_SERVICE')
+AIDP_GRAPH_OVERVIEW_CONCURRENCY = parse_positive_int(
+    os.getenv('AIDP_GRAPH_OVERVIEW_CONCURRENCY'), 'AIDP_GRAPH_OVERVIEW_CONCURRENCY', 1
+)
 NL2AGENT_ES_SEARCH_CONCURRENCY = parse_positive_int(os.getenv('NL2AGENT_ES_SEARCH_CONCURRENCY'), 'NL2AGENT_ES_SEARCH_CONCURRENCY', 8)
 NL2AGENT_ES_PROCESS_SEARCH_CONCURRENCY = parse_positive_int(os.getenv('NL2AGENT_ES_PROCESS_SEARCH_CONCURRENCY'), 'NL2AGENT_ES_PROCESS_SEARCH_CONCURRENCY', 8)
 NL2AGENT_EMBEDDING_MIN_SIMILARITY = parse_similarity_threshold(os.getenv('NL2AGENT_EMBEDDING_MIN_SIMILARITY'), 'NL2AGENT_EMBEDDING_MIN_SIMILARITY', 0.5)

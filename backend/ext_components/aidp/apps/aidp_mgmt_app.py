@@ -35,8 +35,8 @@ from fastapi import (
     Request,
     UploadFile,
 )
-from fastapi.responses import JSONResponse, StreamingResponse
-from nexent.core.concurrency import run_blocking
+from fastapi.responses import JSONResponse, Response, StreamingResponse
+from nexent.core.concurrency import ThreadCapacityExceeded, run_blocking
 from pydantic import (
     AliasChoices,
     BaseModel,
@@ -73,6 +73,7 @@ from ext_components.aidp.consts.aidp_exceptions import (
     AidpKbNotFoundError,
 )
 from ext_components.aidp.database import aidp_permission_db
+from ext_components.aidp.services import aidp_overview_service as overview
 from ext_components.aidp.services import aidp_permission_service as perms
 from ext_components.aidp.services.aidp_access_service import (
     get_cached_aidp_channels,
@@ -84,6 +85,7 @@ from ext_components.aidp.services.aidp_access_service import (
     resolve_current_aidp_access,
 )
 from ext_components.aidp.services.aidp_canvas_service import (
+    EDGES_PAGE_LIMIT,
     GraphValidationError,
     get_graph_nodes_impl,
     get_graph_statistics_impl,
@@ -500,8 +502,8 @@ class GraphEdgesRequest(BaseModel):
             return {"relation": [v.strip() for v in value]} if value else None
         return value
 
-    edge_limit_begin: int = Field(0, ge=0, le=100000)
-    edge_limit_count: int = Field(20, ge=1, le=1000)
+    edge_limit_begin: int = Field(0, ge=0)
+    edge_limit_count: int = Field(20, ge=1, le=EDGES_PAGE_LIMIT)
     contains_count: bool = False
 
 
@@ -834,6 +836,46 @@ async def _graph_read(operation: str, service, *args) -> JSONResponse:
     except GraphValidationError as exc:
         return JSONResponse(status_code=422, content={"detail": exc.detail})
     return JSONResponse(status_code=HTTPStatus.OK, content=result)
+
+
+async def _overview_owner(request: Request, kds_id: str) -> overview.Owner:
+    user_id, tenant_id = await _auth(request)
+    perms.require_permission(kds_id, user_id, tenant_id, required="READ")
+    return user_id, tenant_id, kds_id
+
+
+@aidp_mgmt_router.post("/knowledge-bases/{kds_id}/graph/overview")
+async def create_overview(request: Request, kds_id: str) -> JSONResponse:
+    owner = await _overview_owner(request, kds_id)
+    try:
+        return JSONResponse(overview.start_job(owner, *_credentials()), status_code=202)
+    except ThreadCapacityExceeded as exc:
+        raise HTTPException(503, "Graph queue is full") from exc
+
+
+@aidp_mgmt_router.get("/knowledge-bases/{kds_id}/graph/overview/{job_id}")
+async def overview_progress(request: Request, kds_id: str, job_id: str) -> JSONResponse:
+    status = overview.get_status(await _overview_owner(request, kds_id), job_id)
+    if status is None:
+        raise HTTPException(404, "Graph job not found")
+    return JSONResponse(status, headers={"Cache-Control": "no-store"})
+
+
+@aidp_mgmt_router.get("/knowledge-bases/{kds_id}/graph/overview/{job_id}/{part}")
+async def download_overview(request: Request, kds_id: str, job_id: str,
+                            part: Literal["overview", "topology", "lookup"]) -> Response:
+    owner = await _overview_owner(request, kds_id)
+    data = await run_blocking("aidp-overview-download", overview.get_part, owner, job_id, part,
+                              lane="control-io", owner="config")
+    if data is None:
+        raise HTTPException(404, "Graph part not found")
+    return Response(data, media_type="application/gzip", headers={"Cache-Control": "no-store"})
+
+
+@aidp_mgmt_router.delete("/knowledge-bases/{kds_id}/graph/overview/{job_id}")
+async def release_overview(request: Request, kds_id: str, job_id: str) -> Response:
+    overview.release(await _overview_owner(request, kds_id), job_id)
+    return Response(status_code=204)
 
 
 @aidp_mgmt_router.post("/knowledge-bases/{kds_id}/graph/subgraph")
