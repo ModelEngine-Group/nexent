@@ -68,7 +68,7 @@
 
 .filters {
   display: grid;
-  grid-template-columns: 9rem 11rem auto;
+  grid-template-columns: minmax(0, 18rem) minmax(0, 22rem) auto;
   align-items: center;
   gap: 8px;
   max-width: 100%;
@@ -201,7 +201,6 @@
   .filters {
     grid-template-columns: repeat(2, minmax(0, 1fr)) auto;
     width: 100%;
-    max-width: 25rem;
   }
 }
 

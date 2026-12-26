@@ -178,3 +178,41 @@ def test_workbook_group_names_with_commas_require_explicit_resolution(import_cli
     assert quoted["rows"][0]["groups"] == '"Quality,Night"'
     assert commit(client, admin, quoted).status_code == 200
     assert query_group_ids_by_user_in_tenant(get_account_by_email(row[1])["user_id"], TENANT) == [group_id]
+
+
+def test_import_resolves_current_tenant_role_names(import_client):
+    from infrastructure.rdb.client import get_db_session
+    from management.db.identity.account import get_account_by_email
+    from management.db.identity.models import Role
+    from user_import_http import TENANT
+
+    client, _ = import_client
+    _, admin = create_user(client, "roles-importer", "ADMIN")
+    with get_db_session() as db:
+        db.add_all([
+            Role(role_id="R90001", role_name="测试", tenant_id=TENANT, is_builtin=False),
+            Role(role_id="R90002", role_name="测试", tenant_id="tenant-other", is_builtin=False),
+            Role(role_id="R90003", role_name="已删除", tenant_id=TENANT, is_builtin=False, delete_flag="Y"),
+            Role(role_id="R90004", role_name="DEV", tenant_id=TENANT, is_builtin=False),
+            Role(role_id="R90005", role_name="TEST", tenant_id=TENANT, is_builtin=False),
+            Role(role_id="R90006", role_name="test", tenant_id=TENANT, is_builtin=False),
+        ])
+
+    row = ("Role Import", "role-import@example.com", "DEV,测试,test", "", "")
+    invalid = preview(client, admin, [(*row[:2], "已删除,R90002,Test", "", "")])
+    assert invalid["rows"][0]["issues"] == [
+        {"code": "role_unknown", "value": value} for value in ("已删除", "R90002", "Test")
+    ]
+    assert commit(client, admin, invalid).json()["code"] == "preview_has_problems"
+    assert get_account_by_email(row[1]) is None
+
+    batch = preview(client, admin, [row])
+    assert batch["rows"][0]["issues"] == []
+    with get_db_session() as db:
+        db.query(Role).filter_by(tenant_id=TENANT, role_id="R90001").one().role_name = "测试组"
+    assert commit(client, admin, batch).json()["code"] == "preview_changed"
+    assert get_account_by_email(row[1]) is None
+
+    updated = preview(client, admin, [(*row[:2], "DEV,测试组,test", "", "")])
+    assert commit(client, admin, updated).status_code == 200
+    assert get_account_by_email(row[1])["roles"] == ["DEV", "R90001", "R90006"]

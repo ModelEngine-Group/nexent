@@ -16,6 +16,8 @@ acceptance_bindings:
   - test_import_rechecks_globally_unique_usernames
   AC-05:
   - test_workbook_group_names_with_commas_require_explicit_resolution
+  AC-06:
+  - test_import_resolves_current_tenant_role_names
 preparation:
   families: []
   anchors: false

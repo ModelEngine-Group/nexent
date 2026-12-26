@@ -63,6 +63,7 @@ def test_hidden_roles_excluded_from_details_and_members(role_db, code):
 
 
 def test_live_role_checks_in_transaction(role_db):
+    assert dao.live_custom_roles(role_db, "t") == {"R1": "Team B", "R2": "Team A"}
     assert dao.count_custom_roles_in_session(role_db, "t") == 2
     assert dao.custom_role_name_exists_in_session(role_db, "t", "Team B")
     assert not dao.custom_role_name_exists_in_session(role_db, "t", "Team B", exclude_role_id="R1")

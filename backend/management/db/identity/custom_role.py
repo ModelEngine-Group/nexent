@@ -275,11 +275,11 @@ def tenant_role_exists(session, tenant_id: str, role_id: str) -> bool:
     ) is not None
 
 
-def live_custom_role_ids(session, tenant_id: str) -> frozenset[str]:
-    """Active custom role ids owned by the tenant, for bulk validation paths."""
+def live_custom_roles(session, tenant_id: str) -> dict[str, str]:
+    """Return active custom role IDs and names in the selected tenant."""
     rows = session.execute(
-        select(Role.role_id).where(
+        select(Role.role_id, Role.role_name).where(
             Role.tenant_id == tenant_id, Role.is_builtin.is_(False), Role.delete_flag == "N",
         )
     )
-    return frozenset(row[0] for row in rows)
+    return {role_id: name for role_id, name in rows}

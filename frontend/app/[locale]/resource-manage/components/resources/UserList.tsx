@@ -554,11 +554,9 @@ export default function UserList({
           <Select
             mode="multiple"
             allowClear
-            maxTagCount={roleFilters.length > 1 ? 0 : 1}
-            maxTagTextLength={12}
-            maxTagPlaceholder={(selected) =>
-              `${t("tenantResources.users.role")} ${selected.length}`
-            }
+            maxTagCount="responsive"
+            maxTagTextLength={24}
+            maxTagPlaceholder={(omitted) => `+${omitted.length}`}
             aria-label={t("tenantResources.users.filterRole")}
             value={roleFilters}
             onChange={(values) => {
@@ -575,11 +573,9 @@ export default function UserList({
           <Select
             mode="multiple"
             allowClear
-            maxTagCount={groupFilters.length > 1 ? 0 : 1}
-            maxTagTextLength={12}
-            maxTagPlaceholder={(selected) =>
-              `${t("tenantResources.tabs.groups")} ${selected.length}`
-            }
+            maxTagCount="responsive"
+            maxTagTextLength={24}
+            maxTagPlaceholder={(omitted) => `+${omitted.length}`}
             aria-label={t("tenantResources.users.filterGroup")}
             value={groupFilters}
             onChange={(values) => {
@@ -714,6 +710,7 @@ export default function UserList({
         <UserImportDrawer
           key={tenantId}
           tenantId={tenantId}
+          roleLabel={roleLabel}
           onClose={() => setImportOpen(false)}
           onImported={() => {
             setSelectedIds([]);
