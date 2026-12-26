@@ -264,6 +264,7 @@ export const submitSkillForm = async (
     mode?: "create" | "edit";
     skillId?: number;
     onSaved?: (id: number) => Promise<void>;
+    silent?: boolean;
   } = { mode: "create" }
 ): Promise<boolean> => {
   try {
@@ -294,7 +295,7 @@ export const submitSkillForm = async (
     if (result.success) {
       const savedId = Number(result.data?.skill_id ?? options.skillId);
       if (options.onSaved && savedId > 0) await options.onSaved(savedId);
-      message.success(
+      if (!options.silent) message.success(
         options.mode === "edit"
           ? t("skillManagement.message.updateSuccess")
           : t("skillManagement.message.createSuccess")

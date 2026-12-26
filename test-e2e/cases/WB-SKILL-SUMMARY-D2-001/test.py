@@ -71,8 +71,20 @@ def test_skill_mount_summary_http_contract(monkeypatch, tmp_path):
     monkeypatch.setattr(skill_service.skill_db, "list_skills", full_list)
     monkeypatch.setattr(skill_service.skill_db, "get_tool_ids_by_skill_ids", tool_relations)
     monkeypatch.setattr(skill_service.skill_db, "list_skill_mount_summaries", mount_list)
-    monkeypatch.setattr(skill_service, "_get_user_role", lambda user_id: "USER")
-    monkeypatch.setattr(skill_service, "query_group_ids_by_user", lambda user_id: [])
+    from contextlib import nullcontext
+    from infrastructure import skill_access
+
+    def role(*, user_id, tenant_id):
+        assert (user_id, tenant_id) == ("viewer", "tenant-a")
+        return "USER"
+
+    def grants(session, *, tenant_id, resource_type, resource_ids):
+        assert tenant_id == "tenant-a" and resource_ids == ["2"]
+        return {}
+
+    monkeypatch.setattr(skill_service, "get_user_role_by_tenant", role)
+    monkeypatch.setattr(skill_access, "get_db_session", lambda session: nullcontext(session))
+    monkeypatch.setattr(skill_access.grant_storage, "list_for_resources", grants)
     monkeypatch.setattr(skill_service, "get_skill_manager", lambda: object())
     monkeypatch.setattr(skill_service.SkillService, "_resolve_local_skills_dir_for_overlay", lambda self: str(tmp_path))
     monkeypatch.setattr(local_config, "CONTAINER_SKILLS_PATH", str(tmp_path))

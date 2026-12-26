@@ -28,7 +28,9 @@ export class ResourcePage {
    */
   private async revealTenantInList(name: string): Promise<void> {
     const row = this.page.locator("div.group.p-2").first();
-    if (!(await row.isVisible().catch(() => false))) return;
+    await expect(row).toBeVisible();
+    const target = this.page.locator("div.group.p-2").getByText(name, { exact: true });
+    if (await target.isVisible()) return;
     const sidebar = row.locator(
       "xpath=ancestor::div[.//ul[contains(@class,'ant-pagination')]][1]"
     );
@@ -36,9 +38,16 @@ export class ResourcePage {
       ".ant-pagination-next:not(.ant-pagination-disabled) button"
     );
     const active = sidebar.locator(".ant-pagination-item-active");
+    // A switch back can start on a later page than the original tenant.
+    const first = sidebar.locator(".ant-pagination-item-1");
+    if (await first.count() && (await active.innerText()).trim() !== "1") {
+      await first.click();
+      await expect(active).toHaveText("1");
+    }
     const seen = new Set<string>();
     for (let index = 0; index < 100; index += 1) {
-      if (await this.tenant(name).isVisible().catch(() => false)) return;
+      await expect(row).toBeVisible();
+      if (await target.isVisible()) return;
       if (!(await next.count()) || !(await next.isEnabled())) break;
       const current = (await active.innerText().catch(() => "")).trim();
       if (current && seen.has(current)) {
@@ -52,9 +61,7 @@ export class ResourcePage {
         await this.page.waitForLoadState("networkidle").catch(() => undefined);
       }
     }
-    if (!(await this.tenant(name).isVisible().catch(() => false))) {
-      throw new Error(`tenant ${name} not found after walking the tenant list pagination`);
-    }
+    await expect(target).toBeVisible();
   }
 
   async selectTenant(name: string): Promise<void> {

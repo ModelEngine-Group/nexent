@@ -1,0 +1,38 @@
+schema_version: '1.0'
+change:
+  change_id: CHAT-TRAJECTORY-STATISTICS-REFRESH-20261223
+  change_type: bugfix
+  bug_id: CHAT-TRAJECTORY-STATISTICS-REFRESH-20261223
+  title: 修复个别异常归档及其他租户变动阻止后台轨迹统计发布的问题
+  description: 后台按授权范围读取可用的归档样本，保留数据库对话数、耗时和完整统计快照的原有查询方式。
+  observed_behavior: 单条异常归档可连续中断本租户刷新，其他租户成员变动也可能阻止发布，导致页面长期展示历史值。
+  expected_behavior: 仅跳过无法核验的单条归档并记录原因，其余有效样本与数据库统计一起发布。发布校验限制在统计范围内。
+  escaped_stage: D2
+  coverage_gap:
+    type: missing_boundary
+    description: 原有单测将单条归档异常与任务取消混在一起，未覆盖跳过后继续统计及恢复；发布单测直接模拟校验结论。
+  feature_contract_changed: false
+  affected_features:
+    existing: [CHAT-TRAJECTORY]
+    modified: []
+    added: []
+    retired: []
+  affected_cases:
+    existing: [CHAT-TRAJECTORY-QUERY-D2-001]
+    modified: []
+    added: []
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    behaviors:
+    - 后台只读扫描不中断其他有效样本，缺失、损坏、清理、超限、恢复和真实零值分别验证。
+    - 数据库或共享存储异常以及任务取消不发布，相关租户变更仍使本轮结果失效。
+    test_selectors:
+    - test/backend/services/trajectory/test_statistics_refresh.py
+    - test/backend/services/trajectory/test_summary_lifecycle.py
+    - test/backend/ops/test_trajectory_publication.py
+    reason: 在原有后台测试中补充逐条异常和重试场景，另用隔离数据库执行真实发布条件。接口沿用现有 D2，无新增 D1。
+  notes: >-
+    TRJ-RULE-003/004. Local design draft chat-trajectory-statistics-refresh/design.md, sibling SPEC checkout unavailable.
+    The existing D2 regression covers PG-only lists and scope snapshots, not worker execution. Its private
+    TestClient, workers and temporary archives are owned by the fixture. No UI, API or deployment change.

@@ -7,6 +7,7 @@ import uuid
 
 from sqlalchemy import delete
 
+from nexent.authz import table as authz_table
 from management.db.models import UserTenant, RolePermission
 from management.db.repository.reviews import REVIEW_MODELS
 
@@ -23,32 +24,38 @@ def access_contract(fixture):
                 fixture.add(session, kind, 600 + len(roles), submitted_user_id=actor,
                             submitted_at=datetime.now(timezone.utc))
         response = fixture.get(user=actor, params={"page_size":100})
-        if role in {"USER", "SU", "OPS"}:
-            assert response.status_code == 403
+        if role in {"USER", "OPS"}:
+            assert response.status_code == 403, f"{role}: {response.status_code} {response.text}"
         else:
-            assert response.status_code == 200
-            if role != "ADMIN":
+            assert response.status_code == 200, f"{role}: {response.status_code} {response.text}"
+            if role in {"DEV", "ASSET_OWNER"}:
                 assert response.json()["pagination"]["total"] == 3
                 assert all(row["submitted_user_id"] == actor and not row["allowed_actions"] for row in response.json()["items"])
+            elif role in {"ADMIN", "SU"}:
+                assert response.json()["pagination"]["total"] > 3
     for key in ("user_id", "tenant_id", "submitter_id", "scope"):
         assert fixture.get(user=fixture.mine, params={key:fixture.admin}).status_code == 400
+    # Review access follows the RESOURCE permission catalog after custom roles (#4655);
+    # revoking the market permission denies access even when the visibility URL remains.
     with fixture.factory.begin() as session:
-        session.execute(delete(RolePermission).where(RolePermission.user_role=="DEV",
-            RolePermission.permission_subtype=="/resource-space"))
-        for url in ("/agent-space", "/skill-space", "/mcp-space"):
-            session.add(RolePermission(user_role="DEV", permission_category="VISIBILITY",
-                permission_type="LEFT_NAV_MENU", permission_subtype=url))
+        session.execute(delete(RolePermission).where(
+            RolePermission.user_role == "DEV",
+            RolePermission.permission_category == "RESOURCE",
+            RolePermission.permission_type.in_([f"{kind}_market" for kind in REVIEW_MODELS]),
+        ))
+    authz_table.refresh()
     assert fixture.get(user=roles["DEV"]).status_code == 403
     with fixture.factory.begin() as session:
-        session.add(RolePermission(user_role="DEV", permission_category="VISIBILITY",
-            permission_type="LEFT_NAV_MENU", permission_subtype="/resource-space"))
-        for role in ("SU",):
-            session.add(RolePermission(user_role=role, permission_category="VISIBILITY",
-                permission_type="LEFT_NAV_MENU", permission_subtype="/resource-space"))
+        for kind in REVIEW_MODELS:
+            session.add(RolePermission(user_role="DEV", permission_category="RESOURCE",
+                permission_type=f"{kind}_market", permission_subtype="view"))
+    authz_table.refresh()
     assert fixture.get(user=roles["DEV"]).status_code == 200
     with fixture.factory.begin() as session:
-        session.add(RolePermission(user_role="USER", permission_category="VISIBILITY",
-            permission_type="LEFT_NAV_MENU", permission_subtype="/resource-space"))
+        for kind in REVIEW_MODELS:
+            session.add(RolePermission(user_role="USER", permission_category="RESOURCE",
+                permission_type=f"{kind}_market", permission_subtype="view"))
+    authz_table.refresh()
     ordinary = fixture.get(user=roles["USER"], params={"page_size":100})
     assert ordinary.status_code == 200
     assert ordinary.json()["pagination"]["total"] == 3
@@ -59,7 +66,7 @@ def access_contract(fixture):
     for role in ("SU",):
         response = fixture.get(user=roles[role], params={"page_size":100}).json()
         assert any(row["resource_type"] == "mcp" and row["repository_id"] == "101" for row in response["items"])
-        assert all(row["submitted_user_id"] == roles[role] for row in response["items"] if row["resource_type"] != "mcp")
+        assert any(row["submitted_user_id"] != roles[role] for row in response["items"] if row["resource_type"] != "mcp")
     for kind in REVIEW_MODELS:
         assert fixture.get(f"/reviews/{kind}/101", user=fixture.admin).status_code == 404
         assert fixture.decision(kind, 1, user=fixture.mine).status_code == 403

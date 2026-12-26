@@ -198,7 +198,8 @@ const addErrorText = (
 
 export const getMcpAddErrorMessage = (
   error: unknown,
-  t: TFunction
+  t: TFunction,
+  action: "add" | "install" = "add"
 ): string => {
   const msg = extractMcpErrorMessage(error);
   const normalized = msg.toLowerCase();
@@ -279,6 +280,13 @@ export const getMcpAddErrorMessage = (
     return msg;
   }
 
+  if (action === "install") {
+    return addErrorText(
+      t,
+      "mcpTools.repository.installFailed",
+      "Failed to install MCP service"
+    );
+  }
   return addErrorText(t, "mcpTools.add.failed", "Failed to add MCP service");
 };
 

@@ -2,7 +2,7 @@
 
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import type {
   ChangeEvent,
   Dispatch,
@@ -20,17 +20,17 @@ import {
   Folder,
   Maximize2,
   Pencil,
-  Plus,
-  Search,
   X,
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
 import { MarkdownRenderer } from "@/components/common/markdownRenderer";
+import SkillFileTree from "./SkillFileTree";
 import SkillFileSource from "./SkillFileSource";
+import SkillFileEditor, { useFileChanges } from "./SkillFileEditor";
 import panel from "./skill-panel.module.css";
 import resourcePanel from "@/components/resource/resource-panel.module.css";
-import ResourceTagChips from "@/components/tag/ResourceTagChips";
+import { skillInfoLayout } from "./SkillBasicInfo";
 import type { SkillFileContent, SkillFormData } from "@/types/skill";
 import { SkillCodePreview } from "./SkillCodePreview";
 import { isCodeFile, resolveLanguageFromPath } from "./skillFileLanguage";
@@ -50,17 +50,19 @@ interface SkillDraftPanelProps {
   readOnly?: boolean;
   repositoryLayout?: boolean;
   repositoryEditor?: boolean;
+  savedRevision?: number;
+  onDraftFieldsChange?: () => void;
+  savingFiles?: boolean;
+  onSaveFiles?: () => Promise<boolean | undefined>;
   showRepositoryGroups?: boolean;
   repositoryGroupSettings?: ReactNode;
+  repositoryBasicInfo?: ReactNode;
   onNameChange?: (event: ChangeEvent<HTMLInputElement>) => void;
   textareaRefs?: MutableRefObject<Record<string, unknown>>;
   shouldAutoScrollRef?: MutableRefObject<Record<string, boolean>>;
   onTextareaScroll?: (tabPath: string) => void;
   grantField?: ReactNode;
-  tagResourceId?: string;
-  tagPreviewRefreshKey?: number;
-  onAssignTags?: () => void;
-  canAssignTags?: boolean;
+  tagEditor?: ReactNode;
   className?: string;
 }
 
@@ -78,17 +80,19 @@ export default function SkillDraftPanel({
   readOnly = false,
   repositoryLayout = false,
   repositoryEditor = false,
+  savedRevision,
+  onDraftFieldsChange,
+  savingFiles = false,
+  onSaveFiles,
   showRepositoryGroups = false,
   repositoryGroupSettings,
+  repositoryBasicInfo,
   onNameChange,
   textareaRefs,
   shouldAutoScrollRef,
   onTextareaScroll,
   grantField,
-  tagResourceId,
-  tagPreviewRefreshKey,
-  onAssignTags,
-  canAssignTags = false,
+  tagEditor,
   className,
 }: SkillDraftPanelProps) {
   const { t } = useTranslation("common");
@@ -97,7 +101,6 @@ export default function SkillDraftPanel({
   const [expandedEditorPath, setExpandedEditorPath] = useState("");
   const [expandedEditorContent, setExpandedEditorContent] = useState("");
   const [sourceEditorPath, setSourceEditorPath] = useState("");
-  const [markdownPreviewPath, setMarkdownPreviewPath] = useState("");
   const [fileSearch, setFileSearch] = useState("");
 
   const visibleSkillTabs = useMemo(() => {
@@ -110,7 +113,7 @@ export default function SkillDraftPanel({
   }, [skillTabs]);
   const fileSearchTerm = fileSearch.trim().toLowerCase();
   const listedSkillTabs =
-    (repositoryEditor || repositoryLayout) && fileSearchTerm
+    repositoryLayout && fileSearchTerm
       ? visibleSkillTabs.filter((tab) =>
           tab.path.toLowerCase().includes(fileSearchTerm)
         )
@@ -129,18 +132,41 @@ export default function SkillDraftPanel({
     ? resolveLanguageFromPath(activeFile.path)
     : null;
   const showMarkdownPreview =
-    activeFileIsMarkdown &&
-    !activeFileUnavailable &&
-    (readOnly || isStreaming || !isEditingActiveFile) &&
-    (!repositoryEditor || markdownPreviewPath === activeFile?.path);
+    readOnly && activeFileIsMarkdown && !activeFileUnavailable;
   const showCodePreview =
     !repositoryEditor &&
     !showMarkdownPreview &&
     activeFileIsPreviewable &&
     (readOnly || isStreaming || !isEditingActiveFile);
-  const canEditFiles = !readOnly && !isStreaming;
+  const canEditFiles = !readOnly && !isStreaming && !savingFiles;
+  const changes = useFileChanges(savedRevision);
+  const saveFiles = async () => {
+    if (canEditFiles && (await onSaveFiles?.())) changes.saved();
+  };
+  const renderEditor = (file: SkillFileContent) => (
+    <SkillFileEditor
+      key={file.path}
+      content={file.content}
+      disabled={!canEditFiles}
+      onSave={saveFiles}
+      onChange={(content) => {
+        changes.markChange(file.path, file.content, content);
+        setSkillTabs((prev) =>
+          prev.map((tab) =>
+            tab.path === file.path ? { ...tab, content } : tab
+          )
+        );
+      }}
+    />
+  );
+  const expandedFile = visibleSkillTabs.find(
+    (tab) => tab.path === expandedEditorPath
+  );
   const expandedEditorIsPreview =
-    readOnly || sourceEditorPath !== expandedEditorPath;
+    readOnly ||
+    (!repositoryEditor &&
+      !expandedEditorPath.toLowerCase().endsWith(".md") &&
+      sourceEditorPath !== expandedEditorPath);
 
   const handleSkillDirectiveClick = (path: string) => {
     const targetFile = visibleSkillTabs.find((tab) => tab.path === path);
@@ -175,8 +201,9 @@ export default function SkillDraftPanel({
     )
       return null;
     return (
-      <div className="hidden items-center gap-1 group-hover/file:flex">
+      <span className="hidden shrink-0 items-center gap-1 group-hover/file:flex group-focus-within/file:flex">
         <button
+          type="button"
           className="rounded p-0.5 hover:bg-slate-200"
           onClick={(e) => {
             e.stopPropagation();
@@ -188,6 +215,7 @@ export default function SkillDraftPanel({
           <Pencil size={12} />
         </button>
         <button
+          type="button"
           className="rounded p-0.5 hover:bg-slate-200"
           onClick={(e) => {
             e.stopPropagation();
@@ -202,7 +230,7 @@ export default function SkillDraftPanel({
         >
           <X size={12} />
         </button>
-      </div>
+      </span>
     );
   };
 
@@ -262,28 +290,8 @@ export default function SkillDraftPanel({
   };
 
   const renderTags = () =>
-    tagResourceId ? (
-      <Form.Item
-        label={t("skillManagement.form.tags")}
-        style={repositoryEditor ? undefined : { marginBottom: 10 }}
-      >
-        <div className="flex min-w-0 items-center gap-2">
-          <div className="min-w-0 flex-1 overflow-hidden whitespace-nowrap">
-            <ResourceTagChips
-              resourceType="skill"
-              resourceId={tagResourceId}
-              max={4}
-              refreshKey={tagPreviewRefreshKey}
-              singleLine
-            />
-          </div>
-          {canAssignTags && onAssignTags ? (
-            <Button type="link" size="small" onClick={onAssignTags}>
-              {t("tagManagement.action.editTags")}
-            </Button>
-          ) : null}
-        </div>
-      </Form.Item>
+    tagEditor ? (
+      <Form.Item label={t("skillManagement.form.tags")}>{tagEditor}</Form.Item>
     ) : null;
 
   return (
@@ -293,102 +301,114 @@ export default function SkillDraftPanel({
       <div
         className={
           repositoryEditor
-            ? "shrink-0"
+            ? showRepositoryGroups
+              ? "min-h-0 flex-1 overflow-y-auto"
+              : "shrink-0 max-h-[55%] overflow-y-auto"
             : "shrink-0 rounded-2xl border border-slate-200 bg-white px-5 pb-2 pt-3 shadow-sm"
         }
       >
-        {repositoryEditor && !showRepositoryGroups && (
-          <h3 className="mb-3 text-body-2 font-semibold">
-            {t("resourceCenter.agentDetail.basicInfo")}
-          </h3>
-        )}
         <Form
           form={form}
-          layout="vertical"
+          onValuesChange={onDraftFieldsChange}
+          {...(repositoryBasicInfo && !showRepositoryGroups
+            ? skillInfoLayout
+            : { layout: "vertical" as const })}
           className={`skill-build-info-form ${repositoryEditor ? `skill-repository-editor-form ${resourcePanel.editForm}` : ""}`}
           initialValues={{
             source: "custom",
             tags: [],
           }}
-          disabled={readOnly}
+          disabled={readOnly || savingFiles}
         >
-          <div hidden={showRepositoryGroups}>
-            <Row gutter={16}>
-              <Col span={repositoryEditor ? 24 : 12}>
-                <Form.Item
-                  name="name"
-                  label={t("skillManagement.form.name")}
-                  style={repositoryEditor ? undefined : { marginBottom: 10 }}
-                  rules={[
-                    {
-                      required: true,
-                      message: t("skillManagement.form.nameRequired"),
-                    },
-                  ]}
-                >
-                  <Input
-                    onChange={onNameChange}
-                    placeholder={t("skillManagement.form.namePlaceholder")}
-                    allowClear={!readOnly}
-                    readOnly={readOnly}
-                  />
-                </Form.Item>
-              </Col>
-              <Col span={repositoryEditor ? 24 : 12}>
-                <Form.Item
-                  name="source"
-                  label={t("skillManagement.form.source")}
-                  style={repositoryEditor ? undefined : { marginBottom: 10 }}
-                >
-                  <Select
-                    labelRender={({ label, value }) => {
-                      if (value === "official") {
-                        return t("skillPool.group.official");
-                      }
-                      if (value === "custom" || value === "自定义") {
-                        return t("skillPool.group.custom");
-                      }
-                      return label ?? value;
-                    }}
-                    options={[
-                      { label: t("skillPool.group.custom"), value: "custom" },
+          {repositoryBasicInfo ? (
+            <div hidden={showRepositoryGroups}>
+              <Form.Item name="source" hidden>
+                <Input type="hidden" />
+              </Form.Item>
+              {repositoryBasicInfo}
+            </div>
+          ) : (
+            <div hidden={showRepositoryGroups}>
+              <Row gutter={16}>
+                <Col span={readOnly ? 12 : 24}>
+                  <Form.Item
+                    name="name"
+                    label={t("skillManagement.form.name")}
+                    style={repositoryEditor ? undefined : { marginBottom: 10 }}
+                    rules={[
+                      {
+                        required: true,
+                        message: t("skillManagement.form.nameRequired"),
+                      },
                     ]}
-                  />
-                </Form.Item>
-              </Col>
-            </Row>
+                  >
+                    <Input
+                      onChange={onNameChange}
+                      placeholder={t("skillManagement.form.namePlaceholder")}
+                      allowClear={!readOnly}
+                      readOnly={readOnly}
+                    />
+                  </Form.Item>
+                </Col>
+                <Col span={readOnly ? 12 : 0}>
+                  <Form.Item
+                    name="source"
+                    hidden={!readOnly}
+                    label={
+                      readOnly ? t("skillManagement.form.source") : undefined
+                    }
+                    style={{ marginBottom: 10 }}
+                  >
+                    {readOnly ? (
+                      <Select
+                        labelRender={({ label, value }) => {
+                          if (value === "official" || value === "官方") {
+                            return t("skillPool.group.official");
+                          }
+                          if (value === "custom" || value === "自定义") {
+                            return t("skillPool.group.custom");
+                          }
+                          return label ?? value;
+                        }}
+                      />
+                    ) : (
+                      <Input type="hidden" />
+                    )}
+                  </Form.Item>
+                </Col>
+              </Row>
 
-          {grantField && <div className="mb-2.5">{grantField}</div>}
+              {!readOnly && !repositoryEditor ? grantField : null}
 
-            {repositoryEditor && renderTags()}
-            <Form.Item
-              name="description"
-              label={t("skillManagement.form.description")}
-              style={repositoryEditor ? undefined : { marginBottom: 10 }}
-              rules={[
-                {
-                  required: true,
-                  message: t("skillManagement.form.descriptionRequired"),
-                },
-              ]}
-            >
-              <TextArea
-                rows={repositoryEditor ? 4 : 2}
-                showCount={repositoryEditor}
-                count={repositoryEditor ? { max: 1000 } : undefined}
-                placeholder={t("skillManagement.form.descriptionPlaceholder")}
-                readOnly={readOnly}
-                style={repositoryEditor ? undefined : { resize: "none" }}
-              />
-            </Form.Item>
-            {!repositoryEditor && renderTags()}
-          </div>
+              <Form.Item
+                name="description"
+                label={t("skillManagement.form.description")}
+                style={repositoryEditor ? undefined : { marginBottom: 10 }}
+                rules={[
+                  {
+                    required: true,
+                    message: t("skillManagement.form.descriptionRequired"),
+                  },
+                ]}
+              >
+                <TextArea
+                  rows={repositoryEditor ? 4 : 2}
+                  showCount={repositoryEditor}
+                  count={repositoryEditor ? { max: 1000 } : undefined}
+                  placeholder={t("skillManagement.form.descriptionPlaceholder")}
+                  readOnly={readOnly}
+                  style={repositoryEditor ? undefined : { resize: "none" }}
+                />
+              </Form.Item>
+              {renderTags()}
+            </div>
+          )}
           {repositoryGroupSettings}
         </Form>
       </div>
 
       <div
-        className={`${showRepositoryGroups ? "hidden" : "flex"} min-h-0 flex-1 flex-col ${repositoryLayout ? "min-h-[692px]" : readOnly ? "min-h-[300px]" : ""}`}
+        className={`${showRepositoryGroups ? "hidden" : "flex"} flex-col ${repositoryEditor ? "min-h-0 flex-1" : repositoryLayout ? "min-h-[692px] flex-1" : readOnly ? "min-h-[300px] flex-1" : "min-h-0 flex-1"}`}
       >
         {repositoryEditor && (
           <h3 className="mb-2 text-body-2 font-semibold">
@@ -398,161 +418,160 @@ export default function SkillDraftPanel({
         <div
           className={
             repositoryEditor
-              ? `${panel.panel} h-[460px]`
+              ? `${panel.panel} min-h-0 flex-1`
               : "flex min-h-0 flex-1 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm"
           }
         >
-          <div
-            className={
-              repositoryEditor
-                ? panel.sidebar
-                : repositoryLayout
-                  ? "flex w-[234px] max-w-[40%] shrink-0 flex-col gap-3 border-r border-[#191919]/8 bg-white p-3"
-                  : "flex w-[28%] min-w-[140px] shrink-0 flex-col border-r border-slate-200 bg-slate-50/60"
-            }
-          >
+          {!readOnly ? (
+            <SkillFileTree
+              files={visibleSkillTabs}
+              activePath={activeFile?.path}
+              disabled={!canEditFiles}
+              onAdd={(file) => {
+                setSkillTabs((prev) => [...prev, file]);
+                if (shouldAutoScrollRef)
+                  shouldAutoScrollRef.current[file.path] = true;
+              }}
+              onSelect={(path) => {
+                setActiveSkillTab(path);
+                setSourceEditorPath("");
+              }}
+              renderFileTitle={(file, name) => (
+                <span
+                  className="group/file flex min-w-0 items-center gap-2"
+                  title={file.path}
+                >
+                  {file.status === "unsupported" ||
+                  file.status === "read_error" ? (
+                    <FileQuestionMark
+                      size={15}
+                      className="shrink-0 text-muted-foreground"
+                    />
+                  ) : (
+                    <FileText size={15} className="shrink-0 text-primary" />
+                  )}
+                  {renderFileName(file, name)}
+                  {renderFileActions(file)}
+                </span>
+              )}
+            />
+          ) : (
             <div
               className={
-                repositoryEditor
-                  ? `${panel.toolbar} justify-between`
-                  : "flex h-11 items-center justify-between border-b border-slate-200 px-3"
+                repositoryLayout
+                  ? "flex w-[234px] max-w-[40%] shrink-0 flex-col gap-3 border-r border-[#191919]/8 bg-white p-3"
+                  : "flex w-[28%] min-w-[140px] shrink-0 flex-col border-r border-slate-200 bg-slate-50/60"
               }
             >
-              <span className="text-sm font-medium text-slate-700">
-                {repositoryEditor
-                  ? t("skillRepository.detail.fileCount", {
-                      count: visibleSkillTabs.length,
-                    })
-                  : t("skillManagement.detail.file")}
-              </span>
-              {canEditFiles ? (
-                <Button
-                  type="text"
-                  size="small"
-                  icon={<Plus size={14} />}
-                  onClick={() => {
-                    const newPath = `file_${Date.now()}.md`;
-                    setSkillTabs((prev) => [
-                      ...prev,
-                      { path: newPath, content: "" },
-                    ]);
-                    setActiveSkillTab(newPath);
-                    if (shouldAutoScrollRef) {
-                      shouldAutoScrollRef.current[newPath] = true;
-                    }
-                  }}
+              <div className="flex h-11 items-center justify-between border-b border-slate-200 px-3">
+                <span className="text-sm font-medium text-slate-700">
+                  {t("skillManagement.detail.file")}
+                </span>
+              </div>
+              {repositoryLayout && (
+                <Input
+                  allowClear
+                  aria-label={t("resourceCenter.search")}
+                  placeholder={t("resourceCenter.search")}
+                  value={fileSearch}
+                  onChange={(event) => setFileSearch(event.target.value)}
                 />
-              ) : null}
-            </div>
-            {(repositoryEditor || repositoryLayout) && (
-              <Input
-                className={
-                  repositoryEditor
-                    ? "!mx-2 !mt-2 !w-[calc(100%-1rem)]"
-                    : undefined
-                }
-                allowClear
-                prefix={repositoryEditor ? <Search size={14} /> : undefined}
-                aria-label={t("resourceCenter.search")}
-                placeholder={t("resourceCenter.search")}
-                value={fileSearch}
-                onChange={(event) => setFileSearch(event.target.value)}
-              />
-            )}
-            <div className="custom-scrollbar min-h-0 flex-1 overflow-y-auto py-2">
-              {listedSkillTabs
-                .filter((tab) => !tab.path.includes("/"))
-                .map((tab) => (
-                  <div
-                    key={tab.path}
-                    role="button"
-                    tabIndex={0}
-                    className={`group/file mx-2 flex h-9 cursor-pointer items-center gap-2 rounded-lg px-2 transition-colors ${repositoryEditor ? "text-body-2" : "text-xs"} ${
-                      activeSkillTab === tab.path
-                        ? "bg-primary/10 text-primary"
-                        : "text-muted-foreground hover:bg-muted"
-                    }`}
-                    onClick={() => {
-                      setActiveSkillTab(tab.path);
-                      setSourceEditorPath("");
-                    }}
-                    onKeyDown={(event) => handleFileRowKeyDown(event, tab.path)}
-                  >
-                    {tab.status === "unsupported" ||
-                    tab.status === "read_error" ? (
-                      <FileQuestionMark
-                        size={15}
-                        className={`shrink-0 ${
-                          tab.status === "read_error"
-                            ? "text-red-500"
-                            : "text-slate-400"
-                        }`}
-                      />
-                    ) : (
-                      <FileText size={15} className="shrink-0" />
-                    )}
-                    {renderFileName(tab, tab.path)}
-                    {renderFileActions(tab)}
+              )}
+              <div className="custom-scrollbar min-h-0 flex-1 overflow-y-auto py-2">
+                {listedSkillTabs
+                  .filter((tab) => !tab.path.includes("/"))
+                  .map((tab) => (
+                    <div
+                      key={tab.path}
+                      role="button"
+                      tabIndex={0}
+                      className={`group/file mx-2 flex h-9 cursor-pointer items-center gap-2 rounded-lg px-2 transition-colors ${repositoryEditor ? "text-body-2" : "text-xs"} ${
+                        activeSkillTab === tab.path
+                          ? "bg-primary/10 text-primary"
+                          : "text-muted-foreground hover:bg-muted"
+                      }`}
+                      onClick={() => {
+                        setActiveSkillTab(tab.path);
+                        setSourceEditorPath("");
+                      }}
+                      onKeyDown={(event) =>
+                        handleFileRowKeyDown(event, tab.path)
+                      }
+                    >
+                      {tab.status === "unsupported" ||
+                      tab.status === "read_error" ? (
+                        <FileQuestionMark
+                          size={15}
+                          className={`shrink-0 ${
+                            tab.status === "read_error"
+                              ? "text-red-500"
+                              : "text-slate-400"
+                          }`}
+                        />
+                      ) : (
+                        <FileText size={15} className="shrink-0" />
+                      )}
+                      {renderFileName(tab, tab.path)}
+                    </div>
+                  ))}
+                {Array.from(
+                  new Set(
+                    listedSkillTabs
+                      .filter((tab) => tab.path.includes("/"))
+                      .map((tab) => tab.path.split("/")[0])
+                  )
+                ).map((folderName) => (
+                  <div key={folderName}>
+                    <div className="mx-2 mt-1 flex h-8 items-center gap-2 rounded-lg px-2 text-xs font-normal text-slate-500">
+                      <Folder size={15} className="shrink-0 text-amber-500" />
+                      <span className="min-w-0 flex-1 truncate">
+                        {folderName}
+                      </span>
+                    </div>
+                    {listedSkillTabs
+                      .filter((tab) => tab.path.startsWith(`${folderName}/`))
+                      .map((tab) => (
+                        <div
+                          key={tab.path}
+                          role="button"
+                          tabIndex={0}
+                          className={`group/file mx-2 flex h-9 cursor-pointer items-center gap-2 rounded-lg pl-7 pr-2 transition-colors ${repositoryEditor ? "text-body-2" : "text-xs"} ${
+                            activeSkillTab === tab.path
+                              ? "bg-primary/10 text-primary"
+                              : "text-muted-foreground hover:bg-muted"
+                          }`}
+                          onClick={() => {
+                            setActiveSkillTab(tab.path);
+                            setSourceEditorPath("");
+                          }}
+                          onKeyDown={(event) =>
+                            handleFileRowKeyDown(event, tab.path)
+                          }
+                        >
+                          {tab.status === "unsupported" ||
+                          tab.status === "read_error" ? (
+                            <FileQuestionMark
+                              size={15}
+                              className={`shrink-0 ${
+                                tab.status === "read_error"
+                                  ? "text-red-500"
+                                  : "text-slate-400"
+                              }`}
+                            />
+                          ) : (
+                            <FileText size={15} className="shrink-0" />
+                          )}
+                          {renderFileName(
+                            tab,
+                            tab.path.slice(folderName.length + 1)
+                          )}
+                        </div>
+                      ))}
                   </div>
                 ))}
-              {Array.from(
-                new Set(
-                  listedSkillTabs
-                    .filter((tab) => tab.path.includes("/"))
-                    .map((tab) => tab.path.split("/")[0])
-                )
-              ).map((folderName) => (
-                <div key={folderName}>
-                  <div className="mx-2 mt-1 flex h-8 items-center gap-2 rounded-lg px-2 text-xs font-normal text-slate-500">
-                    <Folder size={15} className="shrink-0 text-amber-500" />
-                    <span className="min-w-0 flex-1 truncate">
-                      {folderName}
-                    </span>
-                  </div>
-                  {listedSkillTabs
-                    .filter((tab) => tab.path.startsWith(`${folderName}/`))
-                    .map((tab) => (
-                      <div
-                        key={tab.path}
-                        role="button"
-                        tabIndex={0}
-                        className={`group/file mx-2 flex h-9 cursor-pointer items-center gap-2 rounded-lg pl-7 pr-2 transition-colors ${repositoryEditor ? "text-body-2" : "text-xs"} ${
-                          activeSkillTab === tab.path
-                            ? "bg-primary/10 text-primary"
-                            : "text-muted-foreground hover:bg-muted"
-                        }`}
-                        onClick={() => {
-                          setActiveSkillTab(tab.path);
-                          setSourceEditorPath("");
-                        }}
-                        onKeyDown={(event) =>
-                          handleFileRowKeyDown(event, tab.path)
-                        }
-                      >
-                        {tab.status === "unsupported" ||
-                        tab.status === "read_error" ? (
-                          <FileQuestionMark
-                            size={15}
-                            className={`shrink-0 ${
-                              tab.status === "read_error"
-                                ? "text-red-500"
-                                : "text-slate-400"
-                            }`}
-                          />
-                        ) : (
-                          <FileText size={15} className="shrink-0" />
-                        )}
-                        {renderFileName(
-                          tab,
-                          tab.path.slice(folderName.length + 1)
-                        )}
-                        {renderFileActions(tab)}
-                      </div>
-                    ))}
-                </div>
-              ))}
+              </div>
             </div>
-          </div>
+          )}
           {activeFile ? (
             <div
               className={`flex min-w-0 flex-1 flex-col ${repositoryLayout ? "bg-[#191919]/3 text-[#191919]" : ""}`}
@@ -565,6 +584,15 @@ export default function SkillDraftPanel({
                 }
               >
                 <span className="min-w-0 flex-1 truncate">
+                  {repositoryEditor &&
+                    changes.originals.has(activeFile.path) && (
+                      <span
+                        className="text-primary"
+                        aria-label={t("skillCreation.modified")}
+                      >
+                        ●{" "}
+                      </span>
+                    )}
                   {activeFile.path}
                 </span>
                 {repositoryEditor && activeFile.path === "SKILL.md" && (
@@ -572,60 +600,37 @@ export default function SkillDraftPanel({
                     {t("skillRepository.detail.entryFile")}
                   </span>
                 )}
-                {repositoryEditor &&
-                  activeFileIsMarkdown &&
-                  !activeFileUnavailable && (
-                    <Button
-                      type="text"
-                      size="small"
-                      icon={<Eye size={15} />}
-                      aria-label={t("common.preview")}
-                      title={t("common.preview")}
-                      aria-pressed={showMarkdownPreview}
-                      onClick={() => {
-                        setSourceEditorPath("");
-                        setMarkdownPreviewPath(
-                          showMarkdownPreview ? "" : activeFile.path
-                        );
-                      }}
-                    />
-                  )}
-                {!activeFileUnavailable &&
-                (activeFileIsMarkdown || activeFileIsPreviewable) &&
-                !readOnly &&
-                !isStreaming ? (
-                  <Tooltip
-                    title={t(
-                      !repositoryEditor && isEditingActiveFile
-                        ? "common.preview"
-                        : "common.edit"
-                    )}
-                  >
-                    <Button
-                      type="text"
-                      size="small"
-                      icon={
-                        !repositoryEditor && isEditingActiveFile ? (
-                          <Eye size={15} />
-                        ) : (
-                          <Pencil size={15} />
-                        )
-                      }
-                      aria-label={t(
-                        !repositoryEditor && isEditingActiveFile
-                          ? "common.preview"
-                          : "common.edit"
+                {!repositoryEditor &&
+                  !activeFileIsMarkdown &&
+                  !activeFileUnavailable &&
+                  canEditFiles && (
+                    <Tooltip
+                      title={t(
+                        isEditingActiveFile ? "common.preview" : "common.edit"
                       )}
-                      aria-pressed={isEditingActiveFile}
-                      onClick={() => {
-                        setSourceEditorPath(
-                          isEditingActiveFile ? "" : activeFile.path
-                        );
-                        setMarkdownPreviewPath("");
-                      }}
-                    />
-                  </Tooltip>
-                ) : null}
+                    >
+                      <Button
+                        type="text"
+                        size="small"
+                        icon={
+                          isEditingActiveFile ? (
+                            <Eye size={15} />
+                          ) : (
+                            <Pencil size={15} />
+                          )
+                        }
+                        aria-label={t(
+                          isEditingActiveFile ? "common.preview" : "common.edit"
+                        )}
+                        aria-pressed={isEditingActiveFile}
+                        onClick={() =>
+                          setSourceEditorPath(
+                            isEditingActiveFile ? "" : activeFile.path
+                          )
+                        }
+                      />
+                    </Tooltip>
+                  )}
                 {!isActiveFileLoading && !activeFileUnavailable ? (
                   <Tooltip title={t("skillManagement.detail.expand")}>
                     <Button
@@ -680,7 +685,9 @@ export default function SkillDraftPanel({
                     isStreaming={isStreaming}
                   />
                 </div>
-              ) : repositoryEditor && !isEditingActiveFile && !isStreaming ? (
+              ) : repositoryEditor && !readOnly && !isStreaming ? (
+                renderEditor(activeFile)
+              ) : repositoryEditor && !isStreaming ? (
                 <div className="min-h-0 flex-1 overflow-auto">
                   <SkillFileSource content={activeFile.content} />
                 </div>
@@ -735,7 +742,7 @@ export default function SkillDraftPanel({
         className="expanded-file-editor"
         styles={{ body: { padding: 0 } }}
         footer={
-          expandedEditorIsPreview
+          expandedEditorIsPreview || repositoryEditor
             ? null
             : [
                 <Button
@@ -768,8 +775,10 @@ export default function SkillDraftPanel({
               ]
         }
       >
-        {expandedEditorIsPreview &&
-        expandedEditorPath.toLowerCase().endsWith(".md") ? (
+        {repositoryEditor && expandedFile && !expandedEditorIsPreview ? (
+          <div className="h-[70vh]">{renderEditor(expandedFile)}</div>
+        ) : expandedEditorIsPreview &&
+          expandedEditorPath.toLowerCase().endsWith(".md") ? (
           <div className="max-h-[70vh] overflow-y-auto p-6">
             <MarkdownRenderer
               content={expandedEditorContent}

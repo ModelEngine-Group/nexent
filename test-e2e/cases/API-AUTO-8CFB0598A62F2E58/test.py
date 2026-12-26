@@ -61,7 +61,7 @@ def test_market_repository_proxy_topology_and_degradation(tmp_path):
     backend = FastAPI()
     receipts = []
     forwarded = []
-    statuses = {"agent": 200, "skill": 403, "agent/tags": 404}
+    statuses = {"agent": 200, "skill": 403, "agent/123": 404}
 
     @backend.get("/api/repository/{route:path}")
     async def repository(route: str, request: Request):
@@ -85,9 +85,9 @@ def test_market_repository_proxy_topology_and_degradation(tmp_path):
         edge_port = gateway.enter_context(serve(edge, bind_address))
         with candidate_web(CASE_ID, tmp_path, container_host, edge_port, prefix) as (web, _):
             paths = (
-                ("/api/repository/agent?tag=general&page=1&tag=two%2Btags", 200),
+                ("/api/repository/agent?search=general&page=1&search=two%2Btags", 200),
                 ("/api/repository/skill?tag_predicates=%5B%7B%22x%22%3A1%7D%5D", 403),
-                ("/api/repository/agent/tags?tag=a%2Fb", 404),
+                ("/api/repository/agent/123?search=a%2Fb", 404),
             )
             for path, status in paths:
                 response = web.get(path)
@@ -130,8 +130,7 @@ async def test_deployed_repository_and_market(tenant_a_admin):
     ) as backend:
         for route, expected in (
             ("/api/repository/agent", 200), ("/api/repository/skill", 200),
-            ("/api/repository/agent/tags", 200), ("/api/repository/skill/tags", 200),
-            ("/api/repository/agent?tag=general&page=1&page_size=10", 200),
+            ("/api/repository/agent?tag_predicates=%5B%5D&page=1&page_size=10", 200),
             ("/api/repository/skill?tag_predicates=%5B%5D", 200),
             # Missing definition_id/value_ids is an invalid filter, not a valid 200 request.
             ("/api/repository/skill?tag_predicates=%5B%7B%22resource_type%22%3A%22skill%22%7D%5D", 400),

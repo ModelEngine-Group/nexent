@@ -78,7 +78,9 @@ class KnowledgeToolSearch:
 
     async def _reauthorize(self, resources):
         grant = await self.service.client.authorize_knowledge_search(
-            KnowledgeSearchAuthorization(knowledge_ids=[r.knowledge_id for r in resources]),
+            KnowledgeSearchAuthorization(
+                knowledge_ids=[r.knowledge_id for r in resources], include_grants_in_revision=True,
+            ),
             self.actor.user_id, self.actor.tenant_id,
         )
         if grant.knowledge_bases != resources:
@@ -120,6 +122,7 @@ class KnowledgeToolSearch:
                         file_ids=[f.file_id for f in files or ()],
                         file_versions={f.file_id: f.file_version for f in files or ()},
                         expected_revisions={r.knowledge_id: r.revision for r in scoped},
+                        include_grants_in_revision=True,
                         native_documents=self.native_documents, include_public_document=self.native_documents,
                     ), self.actor, context=context)
                     if any(h.knowledge_id not in scope_ids
@@ -151,6 +154,7 @@ class KnowledgeToolSearch:
                     native = {}
                     if self.native_documents:
                         native = {"native_documents": True,
+                                  "include_grants_in_revision": True,
                                   "selected_files": [ref for ref in self.files or () if ref.knowledge_id in revisions]}
                     await self.service.verify_data_revisions(verified, revisions, self.actor, context=context, **native)
                 context.remaining()

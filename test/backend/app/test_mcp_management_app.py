@@ -109,7 +109,7 @@ class TestCommunityList:
         assert resp.status_code == HTTPStatus.OK
         assert resp.json()["status"] == "success"
         mock_list.assert_called_once_with(
-            tenant_id="tid", user_id="uid", search=None, tag=None,
+            tenant_id="tid", user_id="uid", search=None, tag_predicates=[],
             transport_type=None, cursor=None, limit=30,
         )
 
@@ -120,10 +120,17 @@ class TestCommunityList:
         mock_auth.return_value = ("uid", "tid", "en")
         mock_list.return_value = {"count": 0, "nextCursor": None, "items": []}
         resp = client.get(
-            "/mcp-tools/community/list?tag=python&transport_type=url",
+            "/mcp-tools/community/list",
+            params={"tag_predicates": '[{"definition_id":4,"value_ids":[7,8]}]', "transport_type":"url"},
             headers=AUTH_HEADER,
         )
         assert resp.status_code == HTTPStatus.OK
+        assert mock_list.call_args.kwargs["tag_predicates"][0].value_ids == [7, 8]
+        for invalid in ("not-json", "{}", '[{"definition_id":1,"value_ids":[]}]'):
+            response = client.get("/mcp-tools/community/list", params={"tag_predicates": invalid}, headers=AUTH_HEADER)
+            assert response.status_code == 422
+        assert mock_list.call_count == 1
+
 
     @patch('management.api.mcp.management.get_current_user_info')
     @patch('management.api.mcp.management.list_community_mcp_services')
@@ -145,7 +152,7 @@ class TestCommunityList:
         assert resp.status_code == HTTPStatus.OK
         assert resp.json()["data"]["total"] == 7
         mock_list.assert_called_once_with(
-            tenant_id="tid", user_id="uid", search=None, tag=None,
+            tenant_id="tid", user_id="uid", search=None, tag_predicates=[],
             transport_type=None, cursor=None, page=2, limit=6, deployment_type="api",
         )
 
@@ -164,42 +171,6 @@ class TestCommunityList:
         mock_auth.return_value = ("uid", "tid", "en")
         mock_list.side_effect = RuntimeError("unexpected")
         resp = client.get("/mcp-tools/community/list", headers=AUTH_HEADER)
-        assert resp.status_code == HTTPStatus.INTERNAL_SERVER_ERROR
-
-
-# ============================================================================
-# GET /mcp-tools/community/tags/stats
-# ============================================================================
-
-class TestCommunityTagStats:
-    """Test GET /mcp-tools/community/tags/stats"""
-
-    @patch('management.api.mcp.management.get_current_user_info')
-    @patch('management.api.mcp.management.list_community_mcp_tag_stats')
-    def test_tag_stats(self, mock_stats, mock_auth):
-        """Test community tag statistics retrieval (tenant-scoped)."""
-        mock_auth.return_value = ("uid", "tid", "en")
-        mock_stats.return_value = [{"tag": "python", "count": 10}]
-        resp = client.get("/mcp-tools/community/tags/stats", headers=AUTH_HEADER)
-        assert resp.status_code == HTTPStatus.OK
-        assert resp.json()["data"][0]["tag"] == "python"
-        mock_stats.assert_called_once_with(tenant_id="tid")
-
-    @patch('management.api.mcp.management.get_current_user_info')
-    @patch('management.api.mcp.management.list_community_mcp_tag_stats')
-    def test_tag_stats_unauthorized(self, mock_stats, mock_auth):
-        """Test tag stats returns 401 on UnauthorizedError."""
-        mock_auth.side_effect = UnauthorizedError("unauthorized")
-        resp = client.get("/mcp-tools/community/tags/stats", headers=AUTH_HEADER)
-        assert resp.status_code == HTTPStatus.UNAUTHORIZED
-
-    @patch('management.api.mcp.management.get_current_user_info')
-    @patch('management.api.mcp.management.list_community_mcp_tag_stats')
-    def test_tag_stats_server_error(self, mock_stats, mock_auth):
-        """Test tag stats returns 500 on unexpected error."""
-        mock_auth.return_value = ("uid", "tid", "en")
-        mock_stats.side_effect = RuntimeError("unexpected")
-        resp = client.get("/mcp-tools/community/tags/stats", headers=AUTH_HEADER)
         assert resp.status_code == HTTPStatus.INTERNAL_SERVER_ERROR
 
 

@@ -332,20 +332,25 @@ async def _exercise_document_tag_projection_state_machine(identity: TestIdentity
         assert entry['projection_status'] is not None
         assert entry['projection_status']['status'] == 'synced'
 
+        from contracts.system.tag import TagAssignmentFilter
         from management.services.tag.library import TagManagementService
 
-        matched = TagManagementService.filter_document_ids_by_predicates(
+        predicates = [TagAssignmentFilter(definition_id=definition_id, value_ids=value_ids)]
+        matched = TagManagementService.filter_authorized_resource_ids(
             identity.tenant_id,
-            LOCAL_PROVIDER,
-            index_name,
-            [{'definition_id': definition_id, 'value_ids': value_ids}],
+            KNOWLEDGE_DOCUMENT_TYPE,
+            [encoded_resource_id],
+            predicates,
         )
         assert encoded_resource_id in matched
-        aidp_matched = TagManagementService.filter_document_ids_by_predicates(
+        aidp_resource_id = encode_document_resource_id(
+            AIDP_PROVIDER, index_name, provider_document_id
+        )
+        aidp_matched = TagManagementService.filter_authorized_resource_ids(
             identity.tenant_id,
-            AIDP_PROVIDER,
-            index_name,
-            [{'definition_id': definition_id, 'value_ids': value_ids}],
+            KNOWLEDGE_DOCUMENT_TYPE,
+            [aidp_resource_id],
+            predicates,
         )
         assert aidp_matched == []
 
@@ -449,6 +454,9 @@ async def _exercise_document_tag_projection_state_machine(identity: TestIdentity
                 identity.tenant_id, AIDP_PROVIDER, index_name
             )
         finally:
+            from shared.asset_cleanup import confirm_index_deletion
+
             async with client('config', token=identity.access_token) as api:
                 deleted = await api.delete(f'/indices/{index_name}')
-                assert_status(deleted, (200, 204))
+                assert_status(deleted, 202)
+                await confirm_index_deletion(api, f'/indices/{index_name}', deleted)

@@ -301,6 +301,9 @@ def test_runner_publish_precedes_notification_without_changing_failure_results(
         else:
             assert "Syncthing 共享副本" not in report
         return "SENT"
+    config = tmp_path / "test-e2e/infra/config/docker-daily-exclusions.yaml"
+    config.parent.mkdir(parents=True, exist_ok=True)
+    config.write_text("kubernetes_only: []\nisolated_lab: []", encoding="utf-8")
     settings = {"hooks": {name: [["synthetic-command"]] for name in ("build", "deploy", "preflight")},
                 "case_timeout_seconds": 20, "command_timeout_seconds": 20, "notify": True}
     with patch.object(suite, "machine_environment", return_value={}), \

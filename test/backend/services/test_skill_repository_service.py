@@ -81,7 +81,6 @@ _skill_repo_db_mock.insert_skill_repository_record = MagicMock(return_value=1)
 _skill_repo_db_mock.list_skill_repository_by_skill_ids = MagicMock(return_value=[])
 _skill_repo_db_mock.list_skill_repository_skill_refs = MagicMock(return_value=[])
 _skill_repo_db_mock.list_skill_repository_summaries = MagicMock()
-_skill_repo_db_mock.list_skill_repository_tag_stats = MagicMock()
 _skill_repo_db_mock.lock_skill_repository_source = MagicMock(return_value=True)
 _skill_repo_db_mock.reset_skill_repository_status = MagicMock(return_value=0)
 _skill_repo_db_mock.retire_inactive_skill_listings = MagicMock()
@@ -978,18 +977,6 @@ def test_cross_tenant_mode_hides_other_tenant_skill_review_detail(monkeypatch):
         srs.get_skill_repository_listing_detail_impl(1, "tenant-1")
 
 
-def test_cross_tenant_mode_lists_global_skill_tag_stats(monkeypatch):
-    monkeypatch.setattr(srs, "ENABLE_CROSS_TENANT_RESOURCE_REPOSITORY", True)
-    _skill_repo_db_mock.list_skill_repository_tag_stats.return_value = [
-        {"tag": "python", "count": 3}
-    ]
-
-    result = srs.list_skill_repository_tag_stats_impl("tenant-1")
-
-    assert result == [{"tag": "python", "count": 3}]
-    _skill_repo_db_mock.list_skill_repository_tag_stats.assert_called_once_with(None)
-
-
 def test_repository_list_applies_authorized_tag_filter_to_visible_skills(monkeypatch):
     monkeypatch.setattr(srs, "ENABLE_CROSS_TENANT_RESOURCE_REPOSITORY", False)
     visible_skills = [{"skill_id": 10}, {"skill_id": 11}]
@@ -1038,7 +1025,8 @@ def test_cross_tenant_repository_list_filters_shared_refs_before_pagination(monk
         "pagination": {"page": 1, "page_size": 1, "total": 1, "total_pages": 1},
     }
 
-    def filter_by_publisher(publisher_tenant_id, resource_type, resource_ids, predicates):
+    def filter_by_publisher(publisher_tenant_id, resource_type, resource_ids, predicates, *, predicate_tenant_id):
+        assert predicate_tenant_id == "tenant-current"
         assert resource_type == "skill"
         assert predicates == tag_predicates
         return ["10"] if publisher_tenant_id == "tenant-a" else ["11"]

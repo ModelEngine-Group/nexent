@@ -10,19 +10,23 @@ export interface SkillDetailFileNode {
 }
 
 /** Preserve folder ancestry when filtering, using full paths as stable keys. */
-export function buildSkillDetailTree(files: SkillFileContent[], search = "") {
+export function buildSkillDetailTree(
+  files: SkillFileContent[],
+  search = "",
+  folders: string[] = []
+) {
   const roots: SkillDetailFileNode[] = [];
   const nodes = new Map<string, SkillDetailFileNode>();
   const query = search.trim().toLowerCase();
-  for (const file of files) {
-    if (query && !file.path.toLowerCase().includes(query)) continue;
-    const parts = file.path.split("/").filter(Boolean);
+  function insert(path: string, folder: boolean) {
+    if (query && !path.toLowerCase().includes(query)) return;
+    const parts = path.split("/").filter(Boolean);
     let children = roots;
     parts.forEach((part, index) => {
       const key = parts.slice(0, index + 1).join("/");
       let node = nodes.get(key);
       if (!node) {
-        const isLeaf = index === parts.length - 1;
+        const isLeaf = !folder && index === parts.length - 1;
         node = {
           key,
           title: part,
@@ -35,5 +39,7 @@ export function buildSkillDetailTree(files: SkillFileContent[], search = "") {
       children = node.children ?? [];
     });
   }
+  for (const file of files) insert(file.path, false);
+  for (const folder of folders) insert(folder, true);
   return roots;
 }

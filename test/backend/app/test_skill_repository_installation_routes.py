@@ -53,8 +53,7 @@ def test_delete_maps_failures_without_reporting_success(client, mocker, path, er
 
 def test_installation_listing_flags_reach_service(client, mocker):
     operation = mocker.patch.object(api, "list_skill_repository_listings_impl", return_value={"items": []})
-    response = client.get("/repository/skill?include_installations=true&sort_by_published_time=true&tag=spreadsheet")
+    response = client.get("/repository/skill?include_installations=true&sort_by_published_time=true")
     assert response.status_code == 200
     assert operation.call_args.kwargs["include_installations"] is True
     assert operation.call_args.kwargs["sort_by_published_time"] is True
-    assert operation.call_args.kwargs["tag"] == "spreadsheet"

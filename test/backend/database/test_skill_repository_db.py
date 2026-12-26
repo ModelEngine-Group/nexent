@@ -308,7 +308,6 @@ def test_apply_repository_filters_skips_tenant_filter_for_cross_tenant_listing()
         category_id=None,
         skill_ids=None,
         search=None,
-        tag=None,
     )
 
     query.filter.assert_any_call(repo_db.SkillRepository.delete_flag != "Y")

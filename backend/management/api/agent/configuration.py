@@ -83,11 +83,29 @@ from permission.authentication.session import (
 from permission.authorization.models import CurrentUser
 from permission.resources.access import require_inventory_scope, resource_read_tenant
 from permission.authorization.rbac import has_permission
+from permission.authorization.tenant_scope import resolve_tenant_scope
 
 agent_config_router = APIRouter(prefix="/agent")
 
 
 logger = logging.getLogger("agent_app")
+
+
+def _authorize_agent_list_tenant(
+    auth_tenant_id: str,
+    requested_tenant_id: Optional[str],
+    authorization: Optional[str],
+) -> None:
+    """Limit explicit Agent list tenant filters to the caller's tenant for non-SU."""
+    if requested_tenant_id is None or requested_tenant_id == auth_tenant_id:
+        return
+    context_user_id, context_tenant_id, roles = get_current_user_context(authorization)
+    if requested_tenant_id == context_tenant_id:
+        return
+    resolve_tenant_scope(
+        CurrentUser(context_user_id, context_tenant_id, roles[0], roles=roles),
+        requested_tenant_id,
+    )
 
 
 @agent_config_router.get("/workbench/bootstrap")
@@ -695,6 +713,7 @@ async def list_all_agent_info_api(
                 tenant_id=authorized_tenant, user_id=user_id, inventory_read=True, **label_options,
             )
 
+        _authorize_agent_list_tenant(auth_tenant_id, tenant_id, authorization)
         if tenant_id is None:
             agent_list = await list_all_agent_info_impl(tenant_id=auth_tenant_id, user_id=user_id, **label_options)
             if auth_tenant_id != ASSET_OWNER_TENANT_ID:
@@ -715,7 +734,6 @@ async def list_all_agent_info_api(
 async def list_agent_page_api(
     tenant_id: Optional[str] = Query(None, description="Tenant ID for filtering"),
     permission: Optional[str] = Query(None, description="EDIT or READ_ONLY"),
-    tag: Optional[str] = Query(None, description="Exact agent tag"),
     search: Optional[str] = Query(None, description="Agent name or description search"),
     created_by: Optional[str] = Query(None, description="Exact creator user ID"),
     created_by_not: Optional[str] = Query(None, description="Exclude creator user ID"),
@@ -732,6 +750,7 @@ async def list_agent_page_api(
     try:
         user_id, auth_tenant_id, _ = get_current_user_info(authorization, request)
         resolved_tenant_id = tenant_id or auth_tenant_id
+        _authorize_agent_list_tenant(auth_tenant_id, resolved_tenant_id, authorization)
         additional_tenant_id = (
             ASSET_OWNER_TENANT_ID if tenant_id is None and auth_tenant_id != ASSET_OWNER_TENANT_ID else None
         )
@@ -740,7 +759,6 @@ async def list_agent_page_api(
             "user_id": user_id,
             "caller_tenant_id": auth_tenant_id,
             "permission": permission,
-            "tag": tag,
             "search": search,
             "page": page,
             "page_size": page_size,
@@ -766,6 +784,8 @@ async def list_agent_page_api(
         return result
     except ValueError as error:
         raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=str(error)) from error
+    except HTTPException:
+        raise
     except Exception as error:
         logger.error(f"Paged agent list error: {str(error)}")
         raise HTTPException(

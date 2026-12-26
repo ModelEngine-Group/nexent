@@ -2,9 +2,15 @@
 
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
-import { Alert, App, Button, Form, Input, Select } from "antd";
-import { Maximize2, Minimize2, Plus, X } from "lucide-react";
+import {
+  useImperativeHandle,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import { useSkillLocalDraft, type DraftActions } from "./useSkillLocalDraft";
+import { Alert, App, Button, Form } from "antd";
 import { useTranslation } from "react-i18next";
 import { useAuthorizationContext } from "@/components/providers/AuthorizationProvider";
 import { useQueryClient } from "@tanstack/react-query";
@@ -12,7 +18,7 @@ import {
   grantQueryKeys,
   toGrantPayload,
 } from "@/services/resourceGrantService";
-import type { GrantDraft, GrantRow } from "@/types/resourceGrant";
+import type { GrantDraft } from "@/types/resourceGrant";
 import { useTagDefinitions, useTagLibraries } from "@/hooks/useTagManagement";
 import {
   createSkill,
@@ -23,6 +29,7 @@ import { fetchMyEditableSkills } from "@/services/skillRepositoryService";
 import { tagManagementApi } from "@/services/tagManagementService";
 import SkillCreationFiles from "@/components/skill/SkillCreationFiles";
 import resourcePanel from "@/components/resource/resource-panel.module.css";
+import SkillBasicInfo, { skillInfoLayout } from "./SkillBasicInfo";
 import ResourceGrantTable from "@/components/common/resource-grant/ResourceGrantTable";
 import SkillConfigurationHeader from "@/components/skill/SkillConfigurationHeader";
 import { isValidSkillDraftPath } from "@/lib/skillCreationDraft";
@@ -43,99 +50,24 @@ interface EditorDraft {
   tagsTouched: boolean;
 }
 
-const seed = (source: SkillChatPayload, key: string): EditorDraft => ({
-  name: source.name,
-  description: source.description,
-  files: [{ path: "SKILL.md", content: source.content }, ...source.files],
-  grant: null,
-  tag_value_ids: [],
-  sourceTags: source.tags,
-  skillId: null,
-  fingerprint: key,
-  dirty: false,
-  tagsTouched: false,
-});
-
-function readDraft(storageKey: string) {
-  const empty = { draft: null, savedAt: null, cacheError: false };
-  try {
-    const cached = sessionStorage.getItem(storageKey);
-    const parsed = cached ? JSON.parse(cached) : null;
-    const value = parsed?.draft;
-    if (
-      value &&
-      typeof value.name === "string" &&
-      typeof value.description === "string" &&
-      typeof value.fingerprint === "string" &&
-      typeof value.dirty === "boolean" &&
-      typeof value.tagsTouched === "boolean" &&
-      Array.isArray(value.files) &&
-      value.files.every(
-        (file: SkillFileContent) =>
-          file &&
-          typeof file.path === "string" &&
-          typeof file.content === "string" &&
-          isValidSkillDraftPath(file.path)
-      ) &&
-      Array.isArray(value.tag_value_ids) &&
-      value.tag_value_ids.every(Number.isSafeInteger) &&
-      Array.isArray(value.sourceTags) &&
-      value.sourceTags.every((tag: unknown) => typeof tag === "string") &&
-      (value.skillId === null ||
-        (Number.isSafeInteger(value.skillId) && value.skillId > 0))
-    ) {
-      // Legacy drafts preselected accessible groups even without a user choice.
-      const grant = value.grant;
-      const draft: EditorDraft = {
-        ...value,
-        grant:
-          (grant?.scope === "groups" ||
-            (grant?.scope === "all" && grant.items?.length === 0)) &&
-          Array.isArray(grant.items) &&
-          grant.items.every(
-            (row: GrantRow) =>
-              Number.isSafeInteger(row?.group_id) &&
-              typeof row.group_name === "string" &&
-              typeof row.group_path === "string" &&
-              (row.action === "view" || row.action === "edit")
-          )
-            ? grant
-            : null,
-      };
-      return {
-        draft,
-        savedAt: typeof parsed.savedAt === "string" ? parsed.savedAt : null,
-        cacheError: false,
-      };
-    }
-  } catch {
-    return { ...empty, cacheError: true };
-  }
-  return empty;
-}
-
 export default function SkillChatEditor({
   scopeKey,
+  draftActions,
   payload,
   rawFiles,
   running,
-  open,
   selectedPath,
-  onClose,
-  onNew,
   onDraftChange,
   onSaved,
   onBusyChange,
   onDraftHeaderChange,
 }: {
-  scopeKey: string;
+  scopeKey: string | null;
+  draftActions?: React.Ref<DraftActions>;
   payload: SkillChatPayload | null;
   rawFiles: Record<string, string>;
   running: boolean;
-  open: boolean;
   selectedPath?: string;
-  onClose: () => void;
-  onNew: () => void;
   onDraftChange: (payload: SkillChatPayload) => void;
   onSaved: (payload: SkillChatPayload) => void;
   onBusyChange?: (busy: boolean) => void;
@@ -143,6 +75,7 @@ export default function SkillChatEditor({
     name: string;
     savedAt: string | null;
     cacheError: boolean;
+    pending: boolean;
   }) => void;
 }) {
   const { t } = useTranslation("common");
@@ -177,19 +110,13 @@ export default function SkillChatEditor({
     [definitions]
   );
   const [form] = Form.useForm();
-  const storageKey = `nexent:repository:skill-editor:v1:${scopeKey}`;
   const fingerprint = payload ? JSON.stringify(payload) : "";
-  const [initial] = useState(() => readDraft(storageKey));
-  const [draft, setDraft] = useState<EditorDraft | null>(
-    () => initial.draft ?? (payload ? seed(payload, fingerprint) : null)
-  );
+  const [hydrated, setHydrated] = useState(false);
+  const [draft, setDraft] = useState<EditorDraft | null>(null);
   const draftRef = useRef<EditorDraft | null>(draft);
   const [tab, setTab] = useState("configure");
-  const [maximized, setMaximized] = useState(false);
   const [saving, setSaving] = useState(false);
   const busy = useRef(false);
-  const [savedAt, setSavedAt] = useState<string | null>(initial.savedAt);
-  const [cacheError, setCacheError] = useState(initial.cacheError);
   const draftName = draft?.name ?? payload?.name ?? "";
   const [error, setError] = useState<string | null>(null);
   const [lookup, setLookup] = useState<"checking" | "ready" | "error">(
@@ -201,9 +128,6 @@ export default function SkillChatEditor({
     incoming.current = { payload, fingerprint };
   }, [payload, fingerprint]);
   const wasRunning = useRef(running);
-  useEffect(() => {
-    onDraftHeaderChange?.({ name: draftName, savedAt, cacheError });
-  }, [cacheError, draftName, onDraftHeaderChange, savedAt]);
   const setCurrent = (next: EditorDraft | null) => {
     draftRef.current = next;
     setDraft(next);
@@ -223,13 +147,62 @@ export default function SkillChatEditor({
       .filter((file) => file.path !== "SKILL.md")
       .map(({ path, content }) => ({ path, content })),
   });
+  const seed = (source: SkillChatPayload, key: string): EditorDraft => ({
+    name: source.name,
+    description: source.description,
+    files: [{ path: "SKILL.md", content: source.content }, ...source.files],
+    grant: null,
+    tag_value_ids: [],
+    sourceTags: source.tags,
+    skillId: null,
+    fingerprint: key,
+    dirty: false,
+
+    tagsTouched: false,
+  });
+  const restoredDraft = useRef<EditorDraft | null>(null);
+  const local = useSkillLocalDraft<EditorDraft>(scopeKey, (saved) => {
+    const next = {
+      ...saved,
+      grant: saved.grant ?? null,
+      dirty: true,
+      fingerprint,
+    };
+    restoredDraft.current = next;
+    setCurrent(next);
+    form.setFieldsValue(next);
+    onDraftChange(asPayload(next));
+    setLookupVersion((value) => value + 1);
+  });
+  useImperativeHandle(
+    draftActions,
+    () => ({ flush: local.flush, clear: local.clear }),
+    [local.flush, local.clear]
+  );
   useEffect(() => {
-    if (draftRef.current) form.setFieldsValue(draftRef.current);
-    if (initial.draft?.dirty && !running)
-      onDraftChange(asPayload(initial.draft));
-    // The editor is keyed by user, tenant and conversation. Restore once on mount.
+    onDraftHeaderChange?.({
+      name: draftName,
+      savedAt: local.savedAt,
+      cacheError: local.failed,
+      pending: local.pending,
+    });
+  }, [
+    local.failed,
+    local.pending,
+    draftName,
+    onDraftHeaderChange,
+    local.savedAt,
+  ]);
+  useEffect(() => {
+    const source = incoming.current;
+    const next = source.payload
+      ? seed(source.payload, source.fingerprint)
+      : null;
+    setCurrent(next);
+    if (next) form.setFieldsValue(next);
+    setHydrated(true);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [form, initial]);
+  }, [scopeKey, form]);
   useEffect(() => {
     const current = draftRef.current;
     const finished = wasRunning.current && !running;
@@ -281,30 +254,26 @@ export default function SkillChatEditor({
     const next = { ...current, tag_value_ids: ids };
     setCurrent(next);
     form.setFieldValue("tag_value_ids", ids);
-  }, [values, tagsLoading, fingerprint, form]);
+  }, [values, tagsLoading, fingerprint, hydrated, form]);
+  const { queue } = local;
   useEffect(() => {
-    if (!draft) return;
-    const persist = (notify: boolean) => {
-      try {
-        const time = new Date().toISOString();
-        sessionStorage.setItem(
-          storageKey,
-          JSON.stringify({ draft, savedAt: time })
-        );
-        if (notify) {
-          setSavedAt(time);
-          setCacheError(false);
-        }
-      } catch {
-        if (notify) setCacheError(true);
-      }
-    };
-    const timer = setTimeout(() => persist(true), 400);
-    return () => {
-      clearTimeout(timer);
-      persist(false);
-    };
-  }, [draft, storageKey]);
+    if (
+      !local.ready ||
+      !hydrated ||
+      !draft ||
+      running ||
+      draft === restoredDraft.current
+    )
+      return;
+    if (
+      draft.dirty ||
+      draft.name ||
+      draft.description ||
+      draft.files.some((file) => file.content)
+    ) {
+      queue(draft.name, draft);
+    }
+  }, [draft, hydrated, running, queue, local.ready]);
   useEffect(() => {
     if (!incoming.current.payload || running) return;
     let cancelled = false;
@@ -442,13 +411,16 @@ export default function SkillChatEditor({
         await tagManagementApi.replaceAssignments("skill", String(id), {
           value_ids: current.tag_value_ids,
         });
-      setCurrent({
+      const submitted = {
         ...current,
         sourceTags: data.tags,
         skillId: id,
         dirty: false,
         grant: null,
-      });
+      };
+      restoredDraft.current = submitted;
+      setCurrent(submitted);
+      if (!(await local.clear())) message.warning(t("skillDraft.clearFailed"));
       onSaved(data);
       message.success(t("ui.localization.skillSaved"));
     } catch (caught) {
@@ -468,7 +440,8 @@ export default function SkillChatEditor({
       setSaving(false);
     }
   };
-  const unavailable = running || saving || !hasPermission("skill:create");
+  const unavailable =
+    !local.ready || running || saving || !hasPermission("skill:create");
   const visibleFiles =
     draft?.files ??
     Object.entries(rawFiles).map(([path, content]) => ({ path, content }));
@@ -481,40 +454,9 @@ export default function SkillChatEditor({
   return (
     <section
       aria-label={t("skillChat.title")}
-      className={`${open ? "flex" : "hidden"} ${maximized ? "fixed inset-4 z-50 rounded-lg border shadow-xl" : "min-h-[600px] w-full border-t border-border lg:min-h-0 lg:w-auto lg:flex-1 lg:border-t-0 lg:border-l"} min-w-0 flex-col bg-muted/30`}
+      className="flex min-h-[600px] w-full min-w-0 flex-col border-t border-border bg-muted/30 lg:min-h-0 lg:w-auto lg:flex-1 lg:border-t-0 lg:border-l"
     >
-      <div className="flex h-14 shrink-0 items-center gap-2 border-b bg-white px-4">
-        <span className="flex min-w-0 items-center gap-2 rounded bg-[#F3F3F3] px-3 py-2 text-sm">
-          <span className="truncate">
-            {draft?.name || payload?.name || t("skillChat.untitled")}
-          </span>
-          <Button
-            type="text"
-            size="small"
-            aria-label={t("common.close")}
-            icon={<X size={14} />}
-            onClick={() => {
-              setMaximized(false);
-              onClose();
-            }}
-          />
-        </span>
-        <Button
-          type="text"
-          disabled={unavailable}
-          icon={<Plus size={16} />}
-          aria-label={t("skillChat.newSkill")}
-          onClick={onNew}
-        />
-        <div className="ml-auto flex items-center gap-1">
-          <Button
-            type="text"
-            aria-label={t("skillChat.expand")}
-            icon={maximized ? <Minimize2 size={16} /> : <Maximize2 size={16} />}
-            onClick={() => setMaximized(!maximized)}
-          />
-        </div>
-      </div>
+      {local.dialog}
       <SkillConfigurationHeader
         groupStep={tab === "groups"}
         actions={
@@ -548,7 +490,7 @@ export default function SkillChatEditor({
           </>
         }
       />
-      <div className="min-h-0 flex-1 overflow-auto px-4 pb-4">
+      <div className="flex min-h-0 flex-1 flex-col overflow-hidden px-4 pb-4 [&>.ant-alert]:shrink-0">
         {running && (
           <Alert
             type="info"
@@ -626,8 +568,10 @@ export default function SkillChatEditor({
           )}
         <Form
           form={form}
-          layout="vertical"
-          className={resourcePanel.editForm}
+          {...(tab === "configure"
+            ? skillInfoLayout
+            : { layout: "vertical" as const })}
+          className={`${resourcePanel.editForm} flex min-h-0 flex-1 flex-col`}
           disabled={unavailable || !draft}
           onValuesChange={(changed, all) =>
             change({
@@ -640,96 +584,36 @@ export default function SkillChatEditor({
         >
           <div
             hidden={tab !== "configure"}
-            className={`${resourcePanel.editSection} space-y-4`}
+            className={`${resourcePanel.editSection} flex min-h-0 flex-1 flex-col [&[hidden]]:hidden`}
           >
-            <h3 className="text-body-2 font-semibold">
-              {t("resourceCenter.agentDetail.basicInfo")}
-            </h3>
-            <Form.Item
-              name="name"
-              label={t("skillManagement.form.name")}
-              rules={[
-                {
-                  required: true,
-                  whitespace: true,
-                  message: t("skillManagement.form.nameRequired"),
-                },
-              ]}
+            <SkillBasicInfo
+              definitions={definitions ?? []}
+              loading={tagsLoading || librariesLoading}
             >
-              <Input />
-            </Form.Item>
-            <Form.Item label={t("skillManagement.form.source")}>
-              <Select
-                value="custom"
-                options={[
-                  { value: "custom", label: t("skillPool.group.custom") },
-                ]}
-              />
-            </Form.Item>
-            <Form.Item
-              name="tag_value_ids"
-              label={t("skillManagement.form.tags")}
-            >
-              <Select
-                mode="multiple"
-                allowClear
-                loading={tagsLoading}
-                options={values.map((value) => ({
-                  value: value.value_id,
-                  label:
-                    value.display_value || value.definition.definition_name,
-                }))}
-                onChange={(ids: number[]) => {
-                  const added = ids.find(
-                    (id) => !draft?.tag_value_ids.includes(id)
-                  );
-                  const single = values.find(
-                    (value) =>
-                      value.value_id === added &&
-                      value.definition.selection_mode === "single_select"
-                  )?.definition;
-                  if (single) {
-                    const nextIds = ids.filter(
-                      (id) =>
-                        id === added ||
-                        !single.values?.some((value) => value.value_id === id)
-                    );
-                    form.setFieldValue("tag_value_ids", nextIds);
-                    change({ tag_value_ids: nextIds, tagsTouched: true });
-                  }
-                }}
-              />
-            </Form.Item>
-            {!!unmatchedTags.length &&
-              !draft?.tagsTouched &&
-              !tagsLoading &&
-              !librariesLoading && (
-                <Alert
-                  type="warning"
-                  title={t("skillCreation.unmatchedTags", {
-                    tags: unmatchedTags.join(", "),
-                  })}
-                />
-              )}
-            <Form.Item
-              name="description"
-              label={t("skillManagement.form.description")}
-              rules={[
-                {
-                  required: true,
-                  whitespace: true,
-                  message: t("skillManagement.form.descriptionRequired"),
-                },
-                { max: 1000 },
-              ]}
-            >
-              <Input.TextArea rows={4} maxLength={1000} showCount />
-            </Form.Item>
+              {!!unmatchedTags.length &&
+                !draft?.tagsTouched &&
+                !tagsLoading &&
+                !librariesLoading && (
+                  <Alert
+                    type="warning"
+                    title={t("skillCreation.unmatchedTags", {
+                      tags: unmatchedTags.join(", "),
+                    })}
+                  />
+                )}
+            </SkillBasicInfo>
             <h3 className="mb-2 text-body-2 font-semibold">
               {t("skillRepository.detail.skillFiles")}
             </h3>
             <SkillCreationFiles
+              fillAvailableHeight
               files={visibleFiles}
+              savedRevision={local.revision}
+              onSaveDraft={() => {
+                if (!draftRef.current) return false;
+                local.queue(draftRef.current.name, draftRef.current);
+                return local.flush();
+              }}
               selectedPath={selectedPath}
               onChange={(files) => change({ files })}
               disabled={unavailable || !draft}

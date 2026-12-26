@@ -10,15 +10,20 @@ import {
   type ChangeEvent,
   type ReactNode,
 } from "react";
+import { skillDraftKey } from "@/lib/skillLocalDraft";
+import { useSkillLocalDraft } from "./useSkillLocalDraft";
+import { useSkillAutoSave } from "./useSkillAutoSave";
+import { useSkillDiscard } from "./useSkillDiscard";
 import { useTranslation } from "react-i18next";
 import { useQueryClient } from "@tanstack/react-query";
 import {
+  Alert,
+  App,
   Modal,
   Drawer,
   Tabs,
   Form,
   Input,
-  Select,
   Button,
   message,
   Flex,
@@ -55,15 +60,19 @@ import { normalizeSkillFiles } from "@/lib/skillFileUtils";
 import log from "@/lib/logger";
 import { getTenantResourceLimitMessage } from "@/const/errorMessageI18n";
 import { useAuthorizationContext } from "@/components/providers/AuthorizationProvider";
+import SkillBasicInfo from "./SkillBasicInfo";
+import { tagManagementApi } from "@/services/tagManagementService";
 import SkillDraftPanel from "./SkillDraftPanel";
-import SkillPanelTitle from "./SkillPanelTitle";
+import SkillPanelTitle, {
+  skillChatColumn,
+  skillChatDrawerSize,
+  skillDrawerHeader,
+} from "./SkillPanelTitle";
 import SkillConfigurationHeader from "./SkillConfigurationHeader";
-import SkillGroupSelection from "./SkillGroupSelection";
 import { usePermission } from "@/hooks/permission/usePermission";
 import resourcePanel from "@/components/resource/resource-panel.module.css";
 import { RESOURCE_REPOSITORY_EDIT_DRAWER_WIDTH } from "@/const/resourceRepository";
-import ResourceTagAssignmentModal from "@/components/tag/ResourceTagAssignmentModal";
-import TagDefinitionManagementModal from "@/components/tag/TagDefinitionManagementModal";
+import ResourceTagPicker from "@/components/tag/ResourceTagPicker";
 import { useTagDefinitions, useTagLibraries } from "@/hooks/useTagManagement";
 import { Nl2SkillChatPanel } from "@/app/newchat/assistant-ui/nl2skill-chat-panel";
 import type { Nl2SkillStreamEvent } from "@/app/newchat/adapter/remote-chat-model-adapter";
@@ -71,6 +80,18 @@ import { readSkillDraftMetadata } from "@/lib/skillDraftMetadata";
 import { getExplicitlyDeletedSkillFiles } from "@/lib/skillFileEdit";
 
 const { TextArea } = Input;
+
+type EditFields = Pick<SkillFormData, "name" | "description"> & {
+  tag_value_ids?: number[];
+  grant?: GrantDraft;
+};
+interface EditDraft {
+  fields: EditFields;
+  files: SkillFileContent[];
+  deleted: string[];
+  path: string;
+  version?: string | null;
+}
 
 interface SkillBuildModalProps {
   repositoryLayout?: boolean;
@@ -150,8 +171,10 @@ export default function SkillBuildModal({
 }: SkillBuildModalProps) {
   const { t, i18n } = useTranslation("common");
   const { user } = useAuthorizationContext();
+  const { checkpoint, checkpointTags, hasChanges, confirmDiscard } =
+    useSkillDiscard();
+  const [form] = Form.useForm<SkillFormData & { tag_value_ids?: number[] }>();
   const queryClient = useQueryClient();
-  const [form] = Form.useForm<SkillFormData>();
   const isEditMode = Boolean(editingSkill);
   const isRepositoryEdit = repositoryLayout && isEditMode;
   const { isReady, can } = usePermission();
@@ -175,16 +198,26 @@ export default function SkillBuildModal({
   const [uploadExtractedSkillName, setUploadExtractedSkillName] =
     useState<string>("");
   const [uploadExtractingName, setUploadExtractingName] = useState(false);
-  const [assignTagsOpen, setAssignTagsOpen] = useState(false);
-  const [tagPreviewRefreshKey, setTagPreviewRefreshKey] = useState(0);
-  const [tagManagementOpen, setTagManagementOpen] = useState(false);
-  const { data: tagLibraries } = useTagLibraries();
+  const currentEditId = useRef<number | null>(null);
+  const savedTagIds = useRef<number[] | null>(null);
+  const [assignmentFailed, setAssignmentFailed] = useState(false);
+
+  const {
+    data: tagLibraries,
+    loading: librariesLoading,
+    error: librariesError,
+    refresh: refreshLibraries,
+  } = useTagLibraries();
   const defaultTagLibrary =
     tagLibraries?.find(
       (library) => library.bucket_key === "default_resource"
     ) ?? null;
-  const { data: tagDefinitions, refresh: refreshTagDefinitions } =
-    useTagDefinitions(defaultTagLibrary?.bucket_id ?? null);
+  const {
+    data: tagDefinitions,
+    loading: tagsLoading,
+    error: tagsError,
+    refresh: refreshTagDefinitions,
+  } = useTagDefinitions(defaultTagLibrary?.bucket_id ?? null);
 
   const [interactiveSkillName, setInteractiveSkillName] = useState<string>("");
 
@@ -194,6 +227,44 @@ export default function SkillBuildModal({
   ]);
   const [activeSkillTab, setActiveSkillTab] = useState<string>("SKILL.md");
   const [isStreaming, setIsStreaming] = useState(false);
+
+  const [fieldRevision, setFieldRevision] = useState(0);
+  const canDraft =
+    isOpen &&
+    isRepositoryEdit &&
+    loadedEditSkillId === editingSkill?.skill_id &&
+    editingSkill?.permission !== "READ_ONLY" &&
+    !editFilesError;
+  const { modal } = App.useApp();
+  const restoredVersion = useRef<string | null | undefined>(undefined);
+  const restoredFiles = useRef<SkillFileContent[] | null>(null);
+  const [editVersion, setEditVersion] = useState<string | null>();
+  const local = useSkillLocalDraft<EditDraft>(
+    canDraft ? skillDraftKey(user, "edit", editingSkill?.skill_id) : null,
+    (draft) => {
+      const { tag_value_ids, name, description } = draft.fields;
+      form.setFieldsValue({
+        name,
+        description,
+
+        ...(savedTagIds.current && tag_value_ids ? { tag_value_ids } : {}),
+      });
+      setGrant(draft.fields.grant);
+      restoredFiles.current = draft.files;
+      restoredVersion.current = draft.version;
+      setSkillTabs(draft.files);
+      setActiveSkillTab(draft.path);
+      explicitlyDeletedFilePathsRef.current = new Set(draft.deleted);
+      if (draft.version && editVersion && draft.version !== editVersion)
+        message.warning(t("skillDraft.versionChanged"));
+    },
+    true
+  );
+  const auto = useSkillAutoSave(
+    canDraft ? (editingSkill?.skill_id ?? null) : null
+  );
+  const [closing, setClosing] = useState(false);
+  const closingRef = useRef(false);
 
   const skillBodyBufferRef = useRef("");
   const streamHasDraftRef = useRef(false);
@@ -303,6 +374,9 @@ export default function SkillBuildModal({
     const skillName = editingSkill.name?.trim() || "";
     let cancelled = false;
 
+    currentEditId.current = editingSkill.skill_id;
+    savedTagIds.current = null;
+    setAssignmentFailed(false);
     const applySkillInfo = (
       skill: Partial<SkillListItem> & { content?: string | null }
     ) => {
@@ -326,7 +400,17 @@ export default function SkillBuildModal({
 
     const loadEditFiles = async () => {
       try {
-        const result = await fetchSkillById(editingSkill.skill_id);
+        const [result, tagIds] = await Promise.all([
+          fetchSkillById(editingSkill.skill_id),
+          isRepositoryEdit
+            ? tagManagementApi
+                .getAssignments("skill", String(editingSkill.skill_id))
+                .then(({ assignments }) =>
+                  assignments.map(({ value_id }) => value_id)
+                )
+                .catch(() => null)
+            : null,
+        ]);
         const skillInfo =
           result.success && result.data
             ? result.data
@@ -376,6 +460,19 @@ export default function SkillBuildModal({
         if (!cancelled) {
           const sortedTabs = sortSkillTabs(tabs);
           applySkillInfo(skillInfo);
+          if (isRepositoryEdit) {
+            savedTagIds.current = tagIds;
+            setAssignmentFailed(tagIds === null);
+            form.setFieldValue("tag_value_ids", tagIds ?? []);
+          }
+          restoredVersion.current = undefined;
+          setEditVersion(
+            result.data?.updated_at ??
+              result.data?.update_time ??
+              editingSkill.updated_at ??
+              editingSkill.update_time
+          );
+          checkpoint(form.getFieldsValue(true), sortedTabs);
           setSkillTabs(sortedTabs);
           setActiveSkillTab(sortedTabs[0]?.path || "SKILL.md");
           if (
@@ -403,8 +500,27 @@ export default function SkillBuildModal({
 
     return () => {
       cancelled = true;
+      currentEditId.current = null;
     };
-  }, [isOpen, editingSkill?.skill_id]);
+  }, [isOpen, editingSkill?.skill_id, isRepositoryEdit]);
+
+  const retryTagLoad = async () => {
+    if (librariesError) void refreshLibraries();
+    if (tagsError) void refreshTagDefinitions();
+    if (!editingSkill || !assignmentFailed) return;
+    const id = editingSkill.skill_id;
+    try {
+      const result = await tagManagementApi.getAssignments("skill", String(id));
+      if (currentEditId.current !== id || savedTagIds.current !== null) return;
+      const ids = result.assignments.map(({ value_id }) => value_id);
+      savedTagIds.current = ids;
+      checkpointTags(ids);
+      form.setFieldValue("tag_value_ids", ids);
+      setAssignmentFailed(false);
+    } catch {
+      message.error(t("skillChat.tagsFailed"));
+    }
+  };
 
   const handleNameChange = (event: ChangeEvent<HTMLInputElement>) => {
     const value = event.target.value;
@@ -423,13 +539,60 @@ export default function SkillBuildModal({
     onCancel();
   };
 
-  // Cleanup when modal is closed
-  const handleModalClose = () => {
+  const submittingRef = useRef(false);
+  const finishEdit = () => {
+    if (auto.queue.changed()) void onSuccess();
     closeModal();
   };
 
-  const handleManualSubmit = async () => {
-    if (grant?.pendingGroupSelection) return;
+  const handleModalClose = async () => {
+    if (closingRef.current || isSubmitting) return;
+    if (!canDraft) {
+      closeModal();
+      return;
+    }
+    if (isStreaming) {
+      message.warning(t("skillChat.waitForCompletion"));
+      return;
+    }
+    if (!auto.queue.hasWork()) {
+      finishEdit();
+      return;
+    }
+    closingRef.current = true;
+    setClosing(true);
+    try {
+      if (await auto.queue.flush()) {
+        finishEdit();
+        return;
+      }
+      confirmDiscard(
+        async () => {
+          if (await local.clear()) finishEdit();
+          else message.error(t("skillDraft.clearFailed"));
+        },
+        zIndex,
+        async () => {
+          if (!(await local.flush())) return false;
+          finishEdit();
+          return true;
+        }
+      );
+    } finally {
+      closingRef.current = false;
+      setClosing(false);
+    }
+  };
+
+  const handleManualSubmit = async (keepOpen = false) => {
+    if (
+      submittingRef.current ||
+      isSubmitting ||
+      isStreaming ||
+      grant?.pendingGroupSelection
+    )
+      return;
+    submittingRef.current = true;
     try {
       if (isEditMode && (isLoadingEditFiles || editFilesError)) {
         message.error(
@@ -437,14 +600,17 @@ export default function SkillBuildModal({
         );
         return;
       }
-      const values = await form.validateFields();
+      const submittedFields = form.getFieldsValue(true);
+      const deletedPaths = [...explicitlyDeletedFilePathsRef.current];
+      const { tag_value_ids: selectedTags = [], ...values } =
+        await form.validateFields();
       if (isEditMode && editingSkill && onBeforeEditSave) {
         const shouldContinue = await onBeforeEditSave(editingSkill);
         if (!shouldContinue) {
           return;
         }
       }
-      setIsSubmitting(true);
+      if (!keepOpen) setIsSubmitting(true);
 
       const skillTab = skillTabs.find((t) => t.path === "SKILL.md");
       const content = skillTab?.content || "";
@@ -462,17 +628,41 @@ export default function SkillBuildModal({
           encoding: t.encoding,
         }));
 
-      await submitSkillForm(
+      const saveSkillTags = async (id: number) => {
+        await bindSavedSkill(id);
+        const previous = savedTagIds.current;
+        if (
+          !isRepositoryEdit ||
+          !previous ||
+          (previous.length === selectedTags.length &&
+            previous.every((key) => selectedTags.includes(key)))
+        )
+          return;
+        try {
+          await tagManagementApi.replaceAssignments("skill", String(id), {
+            value_ids: selectedTags,
+          });
+          savedTagIds.current = selectedTags;
+        } catch {
+          throw new Error(t("skillCreation.tagUpdateFailed"));
+        }
+      };
+
+      const saved = await submitSkillForm(
         {
           ...values,
           // Legacy flat tags are compatibility-only. Existing values are
-          // preserved on edit; new assignments use the structured modal.
+          // preserved on edit; structured assignments are saved after the skill.
           tags: isEditMode ? (editingSkill?.tags ?? []) : [],
           content,
-          files: isEditMode ? extraFiles : extraFiles.length > 0 ? extraFiles : undefined,
+          files: isEditMode
+            ? extraFiles
+            : extraFiles.length > 0
+              ? extraFiles
+              : undefined,
           deleted_files: isEditMode
             ? getExplicitlyDeletedSkillFiles(
-                explicitlyDeletedFilePathsRef.current,
+                deletedPaths,
                 skillTabs.map((tab) => tab.path)
               )
             : undefined,
@@ -486,20 +676,43 @@ export default function SkillBuildModal({
               : undefined,
         } as SkillData,
         allSkills,
-        onSuccess,
-        closeModal,
+        keepOpen ? () => {} : onSuccess,
+        keepOpen ? () => {} : closeModal,
         t,
         (editingSkill?.skill_id ?? savedCreatorSkillId.current)
           ? {
               mode: "edit",
               skillId: editingSkill?.skill_id ?? savedCreatorSkillId.current,
-              onSaved: bindSavedSkill,
+              onSaved: saveSkillTags,
+              silent: keepOpen,
             }
           : { mode: "create", onSaved: bindSavedSkill }
       );
+      if (saved && keepOpen) {
+        restoredVersion.current = undefined;
+        checkpoint({ ...submittedFields, grant }, skillTabs);
+        for (const path of deletedPaths) {
+          if (!skillTabs.some((tab) => tab.path === path))
+            explicitlyDeletedFilePathsRef.current.delete(path);
+        }
+      }
+      return saved;
     } catch (error) {
+      if (
+        keepOpen &&
+        error &&
+        typeof error === "object" &&
+        "errorFields" in error
+      ) {
+        if (!("outOfDate" in error && error.outOfDate)) setGroupStep(false);
+        return false;
+      }
       log.error("Skill create/update error:", error);
       const errorMessage = error instanceof Error ? error.message : "";
+      if (errorMessage === t("skillCreation.tagUpdateFailed")) {
+        message.error(errorMessage);
+        return;
+      }
       if (/already exists|409/.test(errorMessage)) {
         form.setFields([
           {
@@ -509,14 +722,81 @@ export default function SkillBuildModal({
         ]);
         return;
       }
-      message.error(
-        getTenantResourceLimitMessage(error, t) ||
-          t("skillManagement.message.submitFailed")
-      );
+      if (!keepOpen)
+        message.error(
+          getTenantResourceLimitMessage(error, t) ||
+            t("skillManagement.message.submitFailed")
+        );
     } finally {
+      submittingRef.current = false;
       setIsSubmitting(false);
     }
   };
+
+  const { queue: saveQueue } = auto;
+  const { queue: backup, clear, flush: flushBackup } = local;
+  useEffect(() => {
+    if (!canDraft || !local.ready) return;
+    if (isStreaming) {
+      saveQueue.pause();
+      return;
+    }
+    const { name, description, tag_value_ids } = form.getFieldsValue(true);
+    const fields = {
+      name,
+      description,
+      grant,
+      tag_value_ids,
+    };
+    const restored = restoredFiles.current === skillTabs;
+    restoredFiles.current = null;
+    if (!hasChanges(fields, skillTabs) && !saveQueue.saving()) {
+      if (saveQueue.hasWork() || restored) {
+        restoredVersion.current = undefined;
+        saveQueue.schedule(undefined);
+        void clear();
+      }
+      return;
+    }
+    const baseVersion = restoredVersion.current ?? editVersion;
+    const conflict = Boolean(
+      baseVersion && editVersion && baseVersion !== editVersion
+    );
+    backup(name, {
+      fields,
+      files: skillTabs,
+      path: activeSkillTab,
+      deleted: [...explicitlyDeletedFilePathsRef.current],
+      version: baseVersion,
+    });
+    saveQueue.schedule({
+      conflict,
+      submit: () => handleManualSubmit(true),
+      clearBackup: async () => {
+        const removed = await clear();
+        if (!removed) message.warning(t("skillDraft.clearFailed"));
+        return removed;
+      },
+      backup: flushBackup,
+    });
+    // Keep incomplete group selection local until a group or private scope is chosen.
+    if (grant?.pendingGroupSelection) saveQueue.pause();
+    // Only changes to skill data should restart the debounce timer.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    canDraft,
+    editVersion,
+    grant,
+    local.ready,
+    fieldRevision,
+    skillTabs,
+    isStreaming,
+    form,
+    saveQueue,
+    backup,
+    clear,
+    flushBackup,
+  ]);
 
   const handleUploadSubmit = async () => {
     if (!uploadFile) {
@@ -676,7 +956,7 @@ export default function SkillBuildModal({
         streamHasDraftRef.current = false;
         targetedFilesRef.current = null;
         setIsStreaming(false);
-        if (skillBodyBufferRef.current) {
+        if (skillBodyBufferRef.current && !isRepositoryEdit) {
           message.success(t("skillManagement.message.skillReadyForSave"));
         }
       } else if (event.type === "error") {
@@ -694,11 +974,71 @@ export default function SkillBuildModal({
     },
     // The helpers above operate on refs and stable React/Ant Design setters.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [isEditMode, t]
+    [isEditMode, isRepositoryEdit, t]
   );
 
   const modalBodyFrame = "min(92vh, 760px)";
   const modalViewportFrame = "calc(100vh - 32px)";
+  const saveFiles = async () => {
+    if (!auto.queue.hasConflict()) return auto.queue.flush();
+    return auto.queue.overwrite(
+      async () =>
+        await modal.confirm({
+          title: t("skillDraft.overwrite"),
+          content: t("skillDraft.versionChanged"),
+          okText: t("skillDraft.overwrite"),
+          cancelText: t("common.cancel"),
+          okButtonProps: { danger: true },
+          focusable: { autoFocusButton: "cancel" },
+          zIndex: zIndex + 100,
+        })
+    );
+  };
+
+  const renderEditStatus = () => {
+    if (!canDraft) return t("skillManagement.edit.title");
+    switch (auto.status) {
+      case "conflict":
+        return (
+          <span className="text-amber-600">
+            {t(
+              local.failed ? "skillChat.localSaveFailed" : "skillDraft.conflict"
+            )}
+            <Button
+              type="link"
+              size="small"
+              style={{ fontSize: "inherit" }}
+              onClick={() => void saveFiles()}
+            >
+              {t("skillDraft.overwrite")}
+            </Button>
+          </span>
+        );
+      case "pending":
+        return t("skillDraft.unsaved");
+      case "saving":
+        return t("common.saving");
+      case "saved":
+        return t("skillDraft.serverSaved", { time: auto.time });
+      case "failed":
+        return (
+          <span className="text-red-600">
+            {t(
+              local.failed ? "skillDraft.bothFailed" : "skillDraft.serverFailed"
+            )}
+            <Button
+              type="link"
+              size="small"
+              onClick={() => void auto.queue.flush()}
+            >
+              {t("repository.common.retry")}
+            </Button>
+          </span>
+        );
+      default:
+        return t("skillManagement.edit.title");
+    }
+  };
   const editingSkillName =
     editingSkill?.name?.trim() || interactiveSkillName.trim();
   const isEditContentReady =
@@ -924,8 +1264,46 @@ export default function SkillBuildModal({
       }}
       activeSkillTab={activeSkillTab}
       setActiveSkillTab={setActiveSkillTab}
+      className={isRepositoryEdit ? "flex-1" : undefined}
       repositoryEditor={repositoryLayout}
+      readOnly={editingSkill?.permission === "READ_ONLY"}
+      savedRevision={auto.revision}
+      onDraftFieldsChange={() => setFieldRevision((v) => v + 1)}
+      savingFiles={
+        closing ||
+        isSubmitting ||
+        isLoadingEditFiles ||
+        Boolean(editFilesError) ||
+        !local.ready
+      }
+      onSaveFiles={isRepositoryEdit ? saveFiles : undefined}
       showRepositoryGroups={showGroupStep}
+      repositoryBasicInfo={
+        isRepositoryEdit ? (
+          <SkillBasicInfo
+            definitions={tagDefinitions ?? []}
+            loading={Boolean(
+              tagsLoading ||
+              librariesLoading ||
+              assignmentFailed ||
+              librariesError ||
+              tagsError
+            )}
+          >
+            {(assignmentFailed || tagsError || librariesError) && (
+              <Alert
+                type="warning"
+                title={t("tagManagement.message.assignmentsLoadFailed")}
+                action={
+                  <Button onClick={retryTagLoad}>
+                    {t("repository.common.retry")}
+                  </Button>
+                }
+              />
+            )}
+          </SkillBasicInfo>
+        ) : undefined
+      }
       repositoryGroupSettings={
         showGroupStep && editingSkill ? (
           <div className="rounded-lg bg-background p-4">
@@ -936,7 +1314,7 @@ export default function SkillBuildModal({
               resourceId={String(editingSkill.skill_id)}
               value={grant ?? null}
               onChange={(draft) => setGrant(draft ?? undefined)}
-              disabled={isSubmitting}
+              disabled={closing || isSubmitting}
             />
           </div>
         ) : undefined
@@ -947,14 +1325,17 @@ export default function SkillBuildModal({
       shouldAutoScrollRef={shouldAutoScrollRef}
       onTextareaScroll={handleTextareaScroll}
       grantField={showGroupSteps ? undefined : grantField}
-      tagResourceId={
-        isEditMode && editingSkill?.skill_id
-          ? String(editingSkill.skill_id)
-          : undefined
+      tagEditor={
+        isEditMode && editingSkill?.skill_id ? (
+          <ResourceTagPicker
+            open
+            resourceType="skill"
+            resourceId={String(editingSkill?.skill_id ?? "")}
+            definitions={tagDefinitions ?? []}
+            canEdit={editingSkill?.permission !== "READ_ONLY"}
+          />
+        ) : undefined
       }
-      tagPreviewRefreshKey={tagPreviewRefreshKey}
-      onAssignTags={() => setAssignTagsOpen(true)}
-      canAssignTags={editingSkill?.permission !== "READ_ONLY"}
     />
   );
 
@@ -1005,9 +1386,7 @@ export default function SkillBuildModal({
                   : t("skillManagement.title")
               }
               subtitle={
-                isEditMode && editingSkillName
-                  ? t("skillManagement.edit.title")
-                  : undefined
+                isEditMode && editingSkillName ? renderEditStatus() : undefined
               }
             />
           ) : (
@@ -1031,7 +1410,10 @@ export default function SkillBuildModal({
         {...(repositoryLayout
           ? {
               onClose: handleModalClose,
-              size: `min(${RESOURCE_REPOSITORY_EDIT_DRAWER_WIDTH}px, 100vw)`,
+              extra: isRepositoryEdit ? exportAction : undefined,
+              size: isRepositoryEdit
+                ? skillChatDrawerSize
+                : `min(${RESOURCE_REPOSITORY_EDIT_DRAWER_WIDTH}px, 100vw)`,
               closable: {
                 placement: "end" as const,
                 "aria-label": t("common.close"),
@@ -1048,6 +1430,7 @@ export default function SkillBuildModal({
         styles={
           repositoryLayout
             ? {
+                header: skillDrawerHeader,
                 body: {
                   display: "flex",
                   flexDirection: "column",
@@ -1077,7 +1460,7 @@ export default function SkillBuildModal({
         }
         footer={
           isRepositoryEdit
-            ? exportAction
+            ? null
             : [
                 <Button
                   key="cancel"
@@ -1092,7 +1475,7 @@ export default function SkillBuildModal({
                     type="primary"
                     className={repositoryLayout ? "min-w-[88px]" : undefined}
                     loading={isSubmitting}
-                    onClick={handleManualSubmit}
+                    onClick={() => handleManualSubmit()}
                     disabled={
                       isEditMode &&
                       (isLoadingEditFiles || Boolean(editFilesError))
@@ -1131,6 +1514,7 @@ export default function SkillBuildModal({
             className="skill-build-tabs shrink-0"
           />
         )}
+        {local.dialog}
         {isEditMode && !isEditContentReady ? (
           <div className="flex min-h-0 flex-1 items-center justify-center">
             <Spin spinning={isLoadingEditFiles}>
@@ -1143,7 +1527,7 @@ export default function SkillBuildModal({
           </div>
         ) : isRepositoryEdit ? (
           <div className="flex h-full min-h-0 flex-col overflow-y-auto lg:flex-row lg:overflow-hidden">
-            <div className="flex min-h-[460px] min-w-0 flex-col p-3 lg:min-h-0 lg:w-2/5">
+            <div className={skillChatColumn}>
               <div className="min-h-0 flex-1">{renderChatPanel()}</div>
             </div>
             <section className="flex min-h-[600px] min-w-0 flex-1 flex-col border-t border-border bg-muted/30 lg:min-h-0 lg:border-l lg:border-t-0">
@@ -1162,15 +1546,17 @@ export default function SkillBuildModal({
                     <Button
                       type="primary"
                       className="min-w-[88px]"
-                      loading={isSubmitting}
+                      loading={closing}
                       disabled={
+                        isStreaming ||
+                        !local.ready ||
                         isLoadingEditFiles ||
                         Boolean(editFilesError) ||
                         (showGroupStep && grant?.pendingGroupSelection)
                       }
                       onClick={async () => {
                         if (!showGroupSteps || showGroupStep) {
-                          await handleManualSubmit();
+                          await handleModalClose();
                           return;
                         }
                         if (
@@ -1185,13 +1571,13 @@ export default function SkillBuildModal({
                       {t(
                         showGroupSteps && !showGroupStep
                           ? "skillCreation.next"
-                          : "skillManagement.mode.saveChanges"
+                          : "common.done"
                       )}
                     </Button>
                   </>
                 }
               />
-              <div className="min-h-0 flex-1 overflow-auto px-4 pb-4">
+              <div className="flex min-h-0 flex-1 flex-col overflow-auto px-4 pb-4">
                 {renderDraftPanel()}
               </div>
             </section>
@@ -1238,30 +1624,6 @@ export default function SkillBuildModal({
           }
         `}</style>
       </Panel>
-      <ResourceTagAssignmentModal
-        open={assignTagsOpen}
-        onClose={() => {
-          setAssignTagsOpen(false);
-          setTagPreviewRefreshKey((current) => current + 1);
-        }}
-        resourceType="skill"
-        resourceId={String(editingSkill?.skill_id ?? "")}
-        definitions={tagDefinitions ?? []}
-        canEdit={editingSkill?.permission !== "READ_ONLY"}
-        onManageDefinitions={() => {
-          setTagManagementOpen(true);
-        }}
-      />
-      <TagDefinitionManagementModal
-        open={tagManagementOpen}
-        onClose={() => {
-          setTagManagementOpen(false);
-          void refreshTagDefinitions();
-        }}
-        bucketId={defaultTagLibrary?.bucket_id ?? 0}
-        bucketName={defaultTagLibrary?.bucket_name ?? ""}
-        canManage={editingSkill?.permission !== "READ_ONLY"}
-      />
     </>
   );
 }

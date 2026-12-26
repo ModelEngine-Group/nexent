@@ -77,8 +77,9 @@ vi.mock("@/hooks/useTagManagement", () => ({
   useTagDefinitions: () => ({ refresh: vi.fn() }),
 }));
 vi.mock("@/components/tag/ResourceTagChips", () => ({ default: () => null }));
-vi.mock("@/components/tag/ResourceTagAssignmentModal", () => ({
-  default: () => null,
+vi.mock("@/components/tag/ResourceTagPicker", () => ({
+  default: ({ open }: { open: boolean }) =>
+    open ? <button>tagManagement.action.addTags</button> : null,
 }));
 vi.mock("@/components/tag/TagDefinitionManagementModal", () => ({
   default: () => null,
@@ -208,7 +209,7 @@ test("the edit drawer follows the creation field order with the saved type selec
     screen.getByLabelText("mcpTools.addModal.serverUrl"),
     screen.getByLabelText("mcpTools.editDetail.headerName"),
     screen.getByLabelText("mcpTools.addModal.bearerTokenOptional"),
-    screen.getByRole("button", { name: "tagManagement.action.editTags" }),
+    screen.getByRole("button", { name: "tagManagement.action.addTags" }),
   ];
   fields.slice(1).forEach((field, index) => {
     expect(

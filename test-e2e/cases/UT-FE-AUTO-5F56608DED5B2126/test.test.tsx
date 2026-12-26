@@ -67,14 +67,10 @@ vi.mock('@/services/tagManagementService', () => ({
   },
 }));
 
-vi.mock('@/components/tag/ResourceTagAssignmentModal', () => ({
+vi.mock('@/components/tag/ResourceTagPicker', () => ({
   default: (props: any) => (props.open ? (
     <div data-testid='assign-modal' data-resource-type={props.resourceType} data-resource-id={props.resourceId} data-can-edit={String(props.canEdit)} />
   ) : null),
-}));
-
-vi.mock('@/components/tag/TagDefinitionManagementModal', () => ({
-  default: (props: any) => (props.open ? <div data-testid='tag-management-modal' /> : null),
 }));
 
 vi.mock('@/app/[locale]/knowledges/components/document/DocumentStatus', () => ({
@@ -163,10 +159,10 @@ describe(' 文档列表标签筛选、投影状态徽标、标签分配及 datam
     vi.useRealTimers();
   });
 
-  it('UT-FE-AUTO-5F56608DED5B2126  用例1：knowledge_content 库存在时渲染标签筛选与标签管理入口，列表按 create_time 降序', async () => {
+  it('UT-FE-AUTO-5F56608DED5B2126  用例1：knowledge_content 库存在时仅保留标签筛选入口，列表按 create_time 降序', async () => {
     renderList();
     expect(await screen.findByText('document.tagFilter.placeholder')).toBeTruthy();
-    expect(screen.getByText('knowledgeBase.button.tagManagement')).toBeTruthy();
+    expect(screen.queryByText('knowledgeBase.button.tagManagement')).toBeNull();
     await waitFor(() => expect(mocks.getDocumentBatchStatus).toHaveBeenCalled());
     const rows = Array.from(document.querySelectorAll('tbody tr'));
     const names = rows.map((row) => {
@@ -222,7 +218,7 @@ describe(' 文档列表标签筛选、投影状态徽标、标签分配及 datam
     expect(mocks.logError).not.toHaveBeenCalled();
   });
 
-  it(' 用例6：点击分配标签打开 ResourceTagAssignmentModal 且契约正确', async () => {
+  it(' 用例6：点击分配标签打开 ResourceTagPicker 且契约正确', async () => {
     renderList();
     const assignBtns = screen.getAllByText('document.action.assignTags');
     fireEvent.click(assignBtns[0]);
@@ -245,8 +241,8 @@ describe(' 文档列表标签筛选、投影状态徽标、标签分配及 datam
     const ai = await screen.findByRole('checkbox', { name: 'AI' });
     expect(screen.getByText('knowledge_content')).toBeInTheDocument();
     const legal = screen.getByRole('checkbox', { name: 'Legal' });
-    expect(within(ai.closest('label')!).getByText('1')).toBeInTheDocument();
-    expect(within(legal.closest('label')!).getByText('0')).toBeInTheDocument();
+    expect(within(ai.closest('label')!).queryByText('1')).toBeNull();
+    expect(within(legal.closest('label')!).queryByText('0')).toBeNull();
     fireEvent.click(ai);
     await waitFor(() => {
       expect(screen.queryByText('Beta.pdf')).toBeNull();

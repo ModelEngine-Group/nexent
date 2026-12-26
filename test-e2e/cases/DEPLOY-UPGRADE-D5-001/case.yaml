@@ -11,9 +11,9 @@ case:
   priority: P0
   status: manual
   automation: manual
-  objective: 在独占环境按真实停写、备份及恢复流程验收两种升级。
+  objective: 按环境分别记录 Compose 与 Helm 的停写、备份及恢复结果。Docker 环境只验收 Compose，不计作 Helm 已通过。
   preconditions:
-  - 独占测试 Docker 主机和 Kubernetes 集群，各有原部署和在线或离线目标版本，运维可暂停外部请求和自动任务。
+  - 按所选环境使用独占 Docker 主机或 Kubernetes 集群，具备原部署和在线或离线目标版本，运维可暂停外部请求和自动任务。
   test_data:
     seed: 已有账号、历史会话、附件、工具和可调用的工作台。另备旧认证账号库及可恢复的数据库备份和 ES 快照。
   steps:

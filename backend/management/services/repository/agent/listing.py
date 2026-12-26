@@ -76,6 +76,7 @@ def _find_agent_ids_matching_any_tag_predicate(
     tenant_id: str,
     agent_ids: Collection[int],
     predicates: Collection[Any],
+    predicate_tenant_id: str | None = None,
 ) -> set[str]:
     """Return visible agents matching any structured tag predicate."""
     if not agent_ids or not predicates:
@@ -90,6 +91,7 @@ def _find_agent_ids_matching_any_tag_predicate(
                 "agent",
                 resource_ids,
                 [predicate],
+                predicate_tenant_id=predicate_tenant_id,
             )
         )
     return matched_ids
@@ -99,6 +101,7 @@ def _filter_agent_ids_by_tag_predicates(
     tenant_id: str,
     agent_ids: Collection[str],
     predicates: Collection[Any],
+    predicate_tenant_id: str | None = None,
 ) -> set[str]:
     """Return visible agents matching all selected structured tag predicates."""
     if not agent_ids or not predicates:
@@ -110,6 +113,7 @@ def _filter_agent_ids_by_tag_predicates(
             "agent",
             list(agent_ids),
             list(predicates),
+            predicate_tenant_id=predicate_tenant_id,
         )
     )
 
@@ -117,6 +121,7 @@ def _filter_agent_ids_by_tag_predicates(
 def _filter_repository_records_by_tag_predicates(
     records: Collection[Dict[str, Any]],
     predicates: Collection[Any],
+    predicate_tenant_id: str | None = None,
 ) -> List[Dict[str, Any]]:
     """Filter repository records using each record's publisher tenant scope."""
     if not predicates:
@@ -138,6 +143,7 @@ def _filter_repository_records_by_tag_predicates(
             publisher_tenant_id,
             agent_ids,
             predicates,
+            predicate_tenant_id=predicate_tenant_id,
         )
         filtered_records.extend(
             record
@@ -150,6 +156,7 @@ def _filter_repository_records_by_tag_predicates(
 def _find_repository_record_keys_matching_any_tag_predicate(
     records: Collection[Dict[str, Any]],
     predicates: Collection[Any],
+    predicate_tenant_id: str | None = None,
 ) -> set[tuple[str, str]]:
     """Return (publisher tenant, agent ID) keys matching any search predicate."""
     if not predicates:
@@ -171,6 +178,7 @@ def _find_repository_record_keys_matching_any_tag_predicate(
             publisher_tenant_id,
             agent_ids,
             predicates,
+            predicate_tenant_id=predicate_tenant_id,
         )
         matched_keys.update(
             (publisher_tenant_id, str(record["agent_id"]))
@@ -202,7 +210,6 @@ def list_agent_repository_listings_impl(
     search: Optional[str] = None,
     search_tag_predicates: Optional[list] = None,
     tag_predicates: Optional[list] = None,
-    tag: Optional[str] = None,
     sort_by_update_time: bool = False,
     sort_by_published_time: bool = False,
     sort_by_downloads: bool = False,
@@ -215,8 +222,9 @@ def list_agent_repository_listings_impl(
             f"Invalid status '{status}'; must be one of: "
             f"{', '.join(sorted(VALID_REPOSITORY_STATUSES))}"
         )
+    publisher_scope = _repository_publisher_scope(tenant_id, status)
     records = list_agent_repository_summaries(
-        publisher_tenant_id=_repository_publisher_scope(tenant_id, status),
+        publisher_tenant_id=publisher_scope,
         status=status,
         agent_id=agent_id,
     )
@@ -244,11 +252,13 @@ def list_agent_repository_listings_impl(
         for record in records:
             unique_records[record.get("agent_repository_id")] = record
         records = list(unique_records.values())
+    predicate_tenant_id = tenant_id if publisher_scope is None else None
     if tag_predicates:
-        records = _filter_repository_records_by_tag_predicates(records, tag_predicates)
+        records = _filter_repository_records_by_tag_predicates(records, tag_predicates, predicate_tenant_id)
     search_matched_record_keys = _find_repository_record_keys_matching_any_tag_predicate(
         records,
         search_tag_predicates or [],
+        predicate_tenant_id,
     )
     if search and search.strip():
         records = [
@@ -260,10 +270,6 @@ def list_agent_repository_listings_impl(
                 str(record.get("agent_id")),
             )
             in search_matched_record_keys
-        ]
-    if tag and tag.strip():
-        records = [
-            record for record in records if tag.strip() in (record.get("tags") or [])
         ]
     if not sort_by_downloads and sort_by_published_time:
         records.sort(key=lambda row: (row.get("published_at") is not None,
@@ -327,25 +333,6 @@ def list_agent_repository_listings_impl(
             "total_pages": (total + page_size - 1) // page_size if total else 0,
         },
     }
-
-
-def list_agent_repository_tag_stats_impl(tenant_id: str) -> List[Dict[str, Any]]:
-    """Return shared repository tags and their listing counts for one tenant."""
-    counts: Dict[str, int] = {}
-    for record in list_agent_repository_summaries(
-        publisher_tenant_id=(
-            None if ENABLE_CROSS_TENANT_RESOURCE_REPOSITORY else tenant_id
-        ),
-        status=STATUS_SHARED,
-    ):
-        for raw_tag in record.get("tags") or []:
-            tag = str(raw_tag).strip()
-            if tag:
-                counts[tag] = counts.get(tag, 0) + 1
-    return [
-        {"tag": tag, "count": count}
-        for tag, count in sorted(counts.items(), key=lambda item: item[0].lower())
-    ]
 
 
 def _to_repository_info_item(record: Dict[str, Any]) -> Dict[str, Any]:

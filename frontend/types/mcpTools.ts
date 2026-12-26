@@ -237,11 +237,6 @@ export interface McpServerListRecord {
   shared_fields?: Record<string, boolean>;
 }
 
-export interface McpTagStat {
-  tag: string;
-  count: number;
-}
-
 export interface AddMcpServicePayload {
   name: string;
   description: string;

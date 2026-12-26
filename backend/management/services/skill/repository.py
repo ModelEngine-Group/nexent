@@ -44,7 +44,6 @@ from management.db.skill.catalog import (
     list_skill_repository_by_skill_ids,
     list_skill_repository_skill_refs,
     list_skill_repository_summaries,
-    list_skill_repository_tag_stats,
     lock_skill_repository_source,
     reset_skill_repository_status,
     retire_inactive_skill_listings,
@@ -1104,7 +1103,6 @@ def list_skill_repository_listings_impl(
     page_size: int = 10,
     search: Optional[str] = None,
     tag_predicates: Optional[list] = None,
-    tag: Optional[str] = None,
     sort_by_update_time: bool = False,
     include_installations: bool = False,
     sort_by_published_time: bool = False,
@@ -1140,6 +1138,7 @@ def list_skill_repository_listings_impl(
                 "skill",
                 [str(skill_id) for skill_id in dict.fromkeys(publisher_ids)],
                 tag_predicates,
+                predicate_tenant_id=tenant_id if status == STATUS_SHARED else None,
             )
             publisher_skill_ids[publisher_tenant_id] = [
                 int(skill_id) for skill_id in matched_ids
@@ -1171,7 +1170,6 @@ def list_skill_repository_listings_impl(
         "page": page,
         "page_size": page_size,
         "search": search,
-        "tag": tag,
         "sort_by_update_time": sort_by_update_time,
     }
     if publisher_skill_ids is not None:
@@ -1217,13 +1215,6 @@ def list_skill_repository_listings_impl(
         ],
         "pagination": result.get("pagination"),
     }
-
-
-def list_skill_repository_tag_stats_impl(tenant_id: str) -> List[Dict[str, Any]]:
-    """Return shared repository tag values with counts for one tenant."""
-    return list_skill_repository_tag_stats(
-        None if ENABLE_CROSS_TENANT_RESOURCE_REPOSITORY else tenant_id
-    )
 
 
 def get_skill_repository_listing_detail_impl(

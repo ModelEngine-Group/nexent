@@ -108,7 +108,7 @@ vi.mock("@/app/knowledges/components/document/DocumentStatus", () => ({
 vi.mock("@/components/tag/ResourceTagChips", () => ({
   default: () => null,
 }));
-vi.mock("@/components/tag/ResourceTagAssignmentModal", () => ({
+vi.mock("@/components/tag/ResourceTagPicker", () => ({
   default: ({
     open,
     canEdit,
@@ -120,7 +120,11 @@ vi.mock("@/components/tag/ResourceTagAssignmentModal", () => ({
     resourceId: string;
     panelHeading?: { title: string };
   }) =>
-    open ? (
+    open && !panelHeading ? (
+      <div data-testid="tag-assignment" data-resource-id={resourceId}>
+        {String(canEdit)}
+      </div>
+    ) : open ? (
       <div
         role="dialog"
         aria-label={panelHeading?.title}
@@ -378,18 +382,10 @@ it("passes the selected embedding model to the editor", () => {
 
 it("opens anchored tag editors for the knowledge base and the selected document", async () => {
   renderDetail();
-  const addTags = screen.getByRole("button", {
-    name: "tagManagement.action.addTags",
-  });
-  fireEvent.click(addTags);
-  expect(addTags).toHaveAttribute("aria-expanded", "true");
-  expect(
-    await screen.findByRole("dialog", {
-      name: "tagManagement.assignmentPanel.knowledgeBase",
-    })
-  ).toHaveAttribute("data-resource-id", "test-kb");
-  fireEvent.click(addTags);
-
+  expect(screen.getByTestId("tag-assignment")).toHaveAttribute(
+    "data-resource-id",
+    "test-kb"
+  );
   const row = screen.getByRole("row", { name: /Beta.pdf/ });
   const documentTags = within(row).getByRole("button", {
     name: "document.action.assignTags",
@@ -1182,12 +1178,7 @@ describe("knowledge base detail", () => {
         name: "tenantResources.knowledgeBase.edit",
       })
     ).toBeNull();
-    fireEvent.click(
-      screen.getByRole("button", { name: "knowledgeBase.action.viewTags" })
-    );
-    expect(await screen.findByTestId("tag-assignment")).toHaveTextContent(
-      "false"
-    );
+    expect(await screen.findByTestId("tag-assignment")).toHaveTextContent("false");
     expect(
       screen.queryByRole("combobox", {
         name: "knowledgeBase.create.field.permission",

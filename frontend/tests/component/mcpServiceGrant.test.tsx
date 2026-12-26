@@ -83,7 +83,11 @@ vi.mock("@/lib/logger", () => ({
 }));
 vi.mock("@/components/providers/AuthorizationProvider", () => ({
   useAuthorizationContext: () => ({
-    user: { tenantId: "tenant-1", email: "creator@example.com", roles: mocks.roles },
+    user: {
+      tenantId: "tenant-1",
+      email: "creator@example.com",
+      roles: mocks.roles,
+    },
   }),
 }));
 vi.mock("@/hooks/mcpTools/useRefreshToolListWithToast", () => ({
@@ -98,22 +102,17 @@ vi.mock("@/components/mcp/McpContainerLogsModal", () => ({
 vi.mock("@/components/mcp/McpToolListModal", () => ({
   default: () => null,
 }));
-vi.mock("@/components/tag/ResourceTagChips", () => ({
-  default: () => null,
-}));
-vi.mock("@/components/tag/ResourceTagAssignmentModal", () => ({
-  default: () => null,
-}));
-vi.mock("@/components/tag/TagDefinitionManagementModal", () => ({
-  default: () => null,
-}));
+vi.mock("@/components/tag/ResourceTagPicker", () => ({ default: () => null }));
 vi.mock("@/hooks/useTagManagement", () => ({
   useTagDefinitions: () => ({ data: [] }),
   useTagLibraries: () => ({ data: [] }),
 }));
-vi.mock("@/app/resource-space/mcp/components/shared/ContainerPortField", () => ({
-  default: () => null,
-}));
+vi.mock(
+  "@/app/resource-space/mcp/components/shared/ContainerPortField",
+  () => ({
+    default: () => null,
+  })
+);
 vi.mock("@/app/resource-space/mcp/components/shared/JsonPreviewModal", () => ({
   default: () => null,
 }));
@@ -520,10 +519,16 @@ const SERVICE: McpServiceItem = {
 const TENANT_WIDE: GrantDraft = { scope: "all", items: [], action: "edit" };
 
 async function goToGrantStep() {
-  const next = screen.queryByRole("button", { name: t("mcpTools.addModal.next") });
+  const next = screen.queryByRole("button", {
+    name: t("mcpTools.addModal.next"),
+  });
   if (!next) return;
   fireEvent.click(next);
-  await waitFor(() => expect(screen.queryByRole("button", { name: t("mcpTools.addModal.next") })).not.toBeInTheDocument());
+  await waitFor(() =>
+    expect(
+      screen.queryByRole("button", { name: t("mcpTools.addModal.next") })
+    ).not.toBeInTheDocument()
+  );
 }
 
 async function saveService() {
@@ -586,15 +591,23 @@ describe("editing an MCP service", () => {
     });
     show(<McpServiceDetailModal selectedService={SERVICE} onClose={vi.fn()} />);
     await goToGrantStep();
-    expect(await screen.findByRole("checkbox", { name: "医务科" })).toBeChecked();
+    expect(
+      await screen.findByRole("checkbox", { name: "医务科" })
+    ).toBeChecked();
     expect(screen.getByRole("checkbox", { name: "心血管内科" })).toBeChecked();
-    expect(screen.getByText("心血管内科").closest("tr")).toHaveTextContent("可查看");
+    expect(screen.getByText("心血管内科").closest("tr")).toHaveTextContent(
+      "可查看"
+    );
     fireEvent.click(screen.getByRole("button", { name: "收起 内科" }));
     expect(screen.queryByText("心血管内科")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "展开 内科" }));
     expect(screen.getByRole("checkbox", { name: "心血管内科" })).toBeChecked();
-    expect(screen.getByText("医务科").closest("tr")).toHaveTextContent("可编辑");
-    expect(screen.queryByRole("button", { name: t("resourceGrant.edit") })).toBeNull();
+    expect(screen.getByText("医务科").closest("tr")).toHaveTextContent(
+      "可编辑"
+    );
+    expect(
+      screen.queryByRole("button", { name: t("resourceGrant.edit") })
+    ).toBeNull();
 
     const payload = await saveService();
 
@@ -617,19 +630,25 @@ describe("editing an MCP service", () => {
     fireEvent.click(screen.getByRole("checkbox", { name: "医务科" }));
     fireEvent.mouseDown(screen.getByRole("combobox", { name: "医务科的权限" }));
     fireEvent.click(await screen.findByText("可编辑"));
-    fireEvent.click(screen.getByRole("button", { name: label(t("common.back")) }));
+    fireEvent.click(
+      screen.getByRole("button", { name: label(t("common.back")) })
+    );
     await goToGrantStep();
-    expect((await screen.findByText("医务科")).closest("tr")).toHaveTextContent("可编辑");
+    expect((await screen.findByText("医务科")).closest("tr")).toHaveTextContent(
+      "可编辑"
+    );
     expect(screen.getByRole("checkbox", { name: "心血管内科" })).toBeChecked();
     fireEvent.click(screen.getByRole("checkbox", { name: "内科" }));
     expect(mocks.updateMcpToolService).not.toHaveBeenCalled();
     const payload = await saveService();
     expect(payload.grant?.items).toHaveLength(3);
-    expect(payload.grant?.items).toEqual(expect.arrayContaining([
-      { group_id: 1, action: "edit" },
-      { group_id: 2, action: "view" },
-      { group_id: 3, action: "edit" },
-    ]));
+    expect(payload.grant?.items).toEqual(
+      expect.arrayContaining([
+        { group_id: 1, action: "edit" },
+        { group_id: 2, action: "view" },
+        { group_id: 3, action: "edit" },
+      ])
+    );
   });
 
   it("allows retry after a failed tree request and discards changes on close", async () => {
@@ -638,9 +657,15 @@ describe("editing an MCP service", () => {
     const close = vi.fn();
     show(<McpServiceDetailModal selectedService={SERVICE} onClose={close} />);
     await goToGrantStep();
-    expect(await screen.findByText(t("resourceGrant.loadFailed"))).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: label(t("resourceGrant.retry")) }));
-    fireEvent.click(await screen.findByRole("checkbox", { name: "心血管内科" }));
+    expect(
+      await screen.findByText(t("resourceGrant.loadFailed"))
+    ).toBeInTheDocument();
+    fireEvent.click(
+      screen.getByRole("button", { name: label(t("resourceGrant.retry")) })
+    );
+    fireEvent.click(
+      await screen.findByRole("checkbox", { name: "心血管内科" })
+    );
     expect(screen.getByText(t("resourceGrant.mcpHelp"))).toBeInTheDocument();
     fireEvent.click(screen.getByText(label(t("common.close"))));
     expect(close).toHaveBeenCalledOnce();
@@ -659,9 +684,9 @@ describe("editing an MCP service", () => {
     const parent = screen.getByRole("checkbox", { name: "内科" });
     expect(parent).toBeChecked();
     expect(parent.closest("tr")).toHaveTextContent("可查看");
-    expect(
-      screen.getByText("心血管内科").closest("tr")
-    ).toHaveTextContent("可编辑");
+    expect(screen.getByText("心血管内科").closest("tr")).toHaveTextContent(
+      "可编辑"
+    );
     expect(screen.getByRole("button", { name: "批量设置" })).toBeEnabled();
     expect(screen.queryByRole("button", { name: label("应用") })).toBeNull();
     fireEvent.mouseDown(screen.getByRole("combobox", { name: "内科的权限" }));
@@ -714,10 +739,16 @@ describe("editing an MCP service", () => {
     mocks.getResourceGrants.mockResolvedValue(TENANT_WIDE);
     show(<McpServiceDetailModal selectedService={SERVICE} onClose={vi.fn()} />);
     await goToGrantStep();
-    expect(await screen.findByRole("radio", { name: t("resourceGrant.tenantPublic") })).toBeChecked();
+    expect(
+      await screen.findByRole("radio", {
+        name: t("resourceGrant.tenantPublic"),
+      })
+    ).toBeChecked();
     fireEvent.click(screen.getByRole("radio", { name: "指定的用户组" }));
     fireEvent.click(screen.getByRole("checkbox", { name: "内科" }));
-    expect(screen.getByRole("checkbox", { name: "心血管内科" })).not.toBeChecked();
+    expect(
+      screen.getByRole("checkbox", { name: "心血管内科" })
+    ).not.toBeChecked();
 
     const payload = await saveService();
 
@@ -733,7 +764,9 @@ describe("editing an MCP service", () => {
     await goToGrantStep();
     await screen.findByText(t("resourceGrant.allEdit"));
     fireEvent.click(screen.getByRole("radio", { name: "指定的用户组" }));
-    fireEvent.click(screen.getByRole("radio", { name: t("resourceGrant.tenantPublic") }));
+    fireEvent.click(
+      screen.getByRole("radio", { name: t("resourceGrant.tenantPublic") })
+    );
     const payload = await saveService();
 
     // The service no longer accepts a tenant-wide grant, so an unchanged one is
@@ -752,7 +785,9 @@ describe("editing an MCP service", () => {
     );
 
     expect(
-      await screen.findByRole("button", { name: t("mcpTools.detail.noEditPermission") })
+      await screen.findByRole("button", {
+        name: t("mcpTools.detail.noEditPermission"),
+      })
     ).toBeDisabled();
     expect(screen.queryByText(t("resourceGrant.title"))).toBeNull();
     expect(screen.queryByText(t("resourceGrant.mcpHelp"))).toBeNull();
@@ -793,7 +828,12 @@ describe("editing an MCP service", () => {
     await waitFor(() => expect(result.current.draft).not.toBeNull());
     expect(result.current.hasUnsavedChanges).toBe(false);
 
-    act(() => result.current.addTag("new"));
+    await act(async () => {
+      await result.current.save({
+        ...result.current.draft!,
+        tags: ["medical", "new"],
+      });
+    });
 
     await waitFor(() =>
       expect(mocks.updateMcpToolService).toHaveBeenCalledTimes(1)

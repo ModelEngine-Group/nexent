@@ -87,7 +87,7 @@ export function useMonitoringDirectories({
 
   const mcpCatalog = useQuery({
     queryKey: [...queryKey, "mcpCatalog", tenant],
-    enabled: (tab === "mcp" || tab === "overview") && tenant !== undefined,
+    enabled: tab === "mcp" && tenant !== undefined,
     queryFn: ({ signal }) =>
       getMcpMonitoringCatalog(tenant ?? null, [], signal),
   });
@@ -133,15 +133,6 @@ export function useMonitoringDirectories({
     skills,
     mcpCatalog,
     mcpServices,
-    mcpServiceCount:
-      tenant === undefined || mcpCatalog.isError
-        ? undefined
-        : mcpServices?.reduce(
-            (count, service) =>
-              count +
-              (service.type === "builtin" ? (service.instance_count ?? 1) : 1),
-            0
-          ),
     mcpService: service,
     mcpServiceTenant,
     mcpTools,

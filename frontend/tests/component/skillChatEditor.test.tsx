@@ -120,6 +120,14 @@ vi.mock("@/components/skill/SkillCreationFiles", () => ({
   ),
 }));
 
+const drafts = vi.hoisted(() => new Map<string, unknown>());
+vi.mock("@/lib/skillLocalDraft", () => ({
+  skillLocalDraft: {
+    read: async (key: string) => drafts.get(key),
+    put: async (key: string, data: unknown) => drafts.set(key, data),
+    remove: async (key: string) => drafts.delete(key),
+  },
+}));
 const payload = {
   name: "workspace-summary",
   description: "Summarize workspace",
@@ -129,7 +137,7 @@ const payload = {
   files: [{ path: "references/a.txt", content: "Reference" }],
 };
 beforeEach(() => {
-  sessionStorage.clear();
+  drafts.clear();
   api.allowed = true;
   api.groupsError = false;
   api.grants.mockReset().mockResolvedValue({
@@ -164,9 +172,6 @@ function show(
     payload,
     rawFiles: {},
     running: false,
-    open: true,
-    onClose: vi.fn(),
-    onNew: vi.fn(),
     onDraftChange: vi.fn(),
     onSaved: vi.fn(),
     ...overrides,
@@ -209,6 +214,25 @@ async function confirm() {
   });
 }
 
+test("switches single-select tags directly and allows clearing the choice", async () => {
+  show();
+  fireEvent.click(
+    await screen.findByRole("button", { name: "tagManagement.action.addTags" })
+  );
+  const finance = await screen.findByRole("radio", { name: "Finance" });
+  const analysis = screen.getByRole("radio", { name: "Analysis" });
+  await waitFor(() => expect(finance).toBeChecked());
+  fireEvent.click(analysis);
+  expect(finance).not.toBeChecked();
+  expect(analysis).toBeChecked();
+  fireEvent.click(
+    screen.getByRole("button", {
+      name: "tagManagement.groupedFilter.clearGroup",
+    })
+  );
+  expect(analysis).not.toBeChecked();
+});
+
 test("serializes edited metadata and supplementary files for the next generation", () => {
   const edited = {
     ...payload,
@@ -225,6 +249,7 @@ test("serializes edited metadata and supplementary files for the next generation
 });
 test("confirms a new skill with actual edited files, no implicit grants and canonical tags", async () => {
   const { props } = show();
+  expect(screen.queryByText("skillManagement.form.source")).toBeNull();
   fireEvent.click(await screen.findByRole("button", { name: "Edit file" }));
   expect(props.onDraftChange).toHaveBeenCalledWith(
     expect.objectContaining({
@@ -303,11 +328,19 @@ test("keeps failed save edits and requires a successful existing-resource lookup
 });
 test("restores local edits for the same conversation and never restores them into another scope", async () => {
   const first = show();
+  await waitFor(() =>
+    expect(
+      screen.getByLabelText("skillManagement.form.description")
+    ).toBeEnabled()
+  );
   fireEvent.change(screen.getByLabelText("skillManagement.form.description"), {
     target: { value: "Local edit" },
   });
   first.unmount();
   const second = show();
+  fireEvent.click(
+    await screen.findByRole("button", { name: "skillDraft.resume" })
+  );
   await waitFor(() =>
     expect(
       screen.getByLabelText("skillManagement.form.description")
@@ -328,6 +361,7 @@ test("does not save incomplete generation, missing required fields or a forbidde
     screen.getByRole("button", { name: "skillCreation.next" })
   ).toBeDisabled();
   result.unmount();
+  drafts.clear();
   const next = show();
   fireEvent.change(screen.getByLabelText("skillManagement.form.name"), {
     target: { value: " " },
@@ -382,6 +416,9 @@ test("recovers only explicit choices when reopening the same draft", async () =>
   );
   first.unmount();
   show();
+  fireEvent.click(
+    await screen.findByRole("button", { name: "skillDraft.resume" })
+  );
   await advance();
   expect(
     await screen.findByRole("checkbox", { name: "Allowed group" })
@@ -422,19 +459,30 @@ test("uses the saved action when editing and sends an empty grant on explicit re
 
 test("restores draft content without granting access to legacy preselected groups", async () => {
   const first = show();
+  await waitFor(() =>
+    expect(
+      screen.getByRole("button", { name: "skillCreation.next" })
+    ).toBeEnabled()
+  );
   first.unmount();
-  const key = "nexent:repository:skill-editor:v1:t:u:thread-a";
-  const cached = JSON.parse(sessionStorage.getItem(key)!);
-  delete cached.draft.grant;
-  Object.assign(cached.draft, {
+  await waitFor(() => expect(drafts.size).toBe(1));
+  const [key, cached] = [...drafts.entries()][0] as [
+    string,
+    { data: Record<string, unknown> },
+  ];
+  delete cached.data.grant;
+  Object.assign(cached.data, {
     group_ids: [7, 9],
     ingroup_permission: "READ_ONLY",
     aclTouched: false,
     description: "Legacy content",
     dirty: true,
   });
-  sessionStorage.setItem(key, JSON.stringify(cached));
+  drafts.set(key, cached);
   show();
+  fireEvent.click(
+    await screen.findByRole("button", { name: "skillDraft.resume" })
+  );
   await confirm();
   expect(api.create.mock.calls[0][0]).toMatchObject({
     description: "Legacy content",

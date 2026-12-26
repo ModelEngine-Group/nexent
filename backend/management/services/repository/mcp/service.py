@@ -1,6 +1,7 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
 import logging
+from contracts.system.tag import TagAssignmentFilter
 from datetime import datetime
 from typing import Any, Dict, FrozenSet, List, Tuple
 
@@ -34,7 +35,6 @@ from management.db.mcp.market import (
     delete_mcp_market_record_by_id,
     get_mcp_market_record_by_id,
     get_mcp_market_records,
-    get_mcp_market_tag_stats_by_tenant,
     increment_mcp_market_download_count,
     list_mcp_market_records_by_status,
     list_mcp_market_records_by_tenant_and_user,
@@ -302,7 +302,7 @@ async def list_community_mcp_services(
     tenant_id: str,
     user_id: str,
     search: str | None = None,
-    tag: str | None = None,
+    tag_predicates: list[TagAssignmentFilter] | None = None,
     transport_type: str | None = None,
     cursor: str | None = None,
     page: int | None = None,
@@ -325,13 +325,15 @@ async def list_community_mcp_services(
     list_kwargs = dict(
         tenant_id=(None if ENABLE_CROSS_TENANT_RESOURCE_REPOSITORY else tenant_id),
         search=search,
-        tag=tag,
+        tag_predicates=tag_predicates,
         transport_type=transport_type,
         cursor=cursor,
         limit=limit,
         user_id=user_id if not has_permission(user_role, "mcp:full_scope") else None,
         user_group_ids=user_group_ids,
     )
+    if ENABLE_CROSS_TENANT_RESOURCE_REPOSITORY and tag_predicates:
+        list_kwargs["predicate_tenant_id"] = tenant_id
     if sort_by_published_time:
         list_kwargs["sort_by_published_time"] = True
     if page is not None:
@@ -359,14 +361,6 @@ async def list_community_mcp_services(
             for item in market_items
         ],
     }
-
-
-def list_community_mcp_tag_stats(tenant_id: str) -> List[Dict[str, Any]]:
-    if ENABLE_CROSS_TENANT_RESOURCE_REPOSITORY:
-        from management.db.mcp.market import get_mcp_market_tag_stats
-
-        return get_mcp_market_tag_stats()
-    return get_mcp_market_tag_stats_by_tenant(tenant_id=tenant_id)
 
 
 def _mcp_notification_details(
@@ -680,7 +674,7 @@ async def list_community_mcp_review_services(
     user_id: str,
     status: str | None = None,
     search: str | None = None,
-    tag: str | None = None,
+    tag_predicates: list[TagAssignmentFilter] | None = None,
     transport_type: str | None = None,
     cursor: str | None = None,
     limit: int = 30,
@@ -692,7 +686,7 @@ async def list_community_mcp_review_services(
         tenant_id=review_tenant_id,
         review_status=review_status,
         search=search,
-        tag=tag,
+        tag_predicates=tag_predicates,
         transport_type=transport_type,
         cursor=cursor,
         limit=limit,

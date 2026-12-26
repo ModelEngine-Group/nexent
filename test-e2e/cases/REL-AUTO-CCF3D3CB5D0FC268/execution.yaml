@@ -4,7 +4,10 @@ implementations:
 - framework: pytest
   file: test.py
   selector: REL-AUTO-CCF3D3CB5D0FC268
-notes: V5 source binding migrated; runtime parity is not yet certified.
+notes: >-
+  V5 source binding migrated. The fixture must insert one active
+  AgentEvaluationCase row per expected dispatchable run because
+  list_dispatchable_pending_runs now requires a durable case set.
 preparation:
   families: []
   anchors: true

@@ -63,7 +63,6 @@ export function useMcpServiceDetail({
   const [publishing, setPublishing] = useState(false);
   const [saving, setSaving] = useState(false);
   const [deleting, setDeleting] = useState(false);
-  const [tagSaving, setTagSaving] = useState(false);
   // The grants confirmed in the editor. ``null`` means they were not changed,
   // and an update that does not carry them leaves the stored grants as they are.
   const [grant, setGrant] = useState<GrantDraft | null>(null);
@@ -86,68 +85,6 @@ export function useMcpServiceDetail({
     queryClient.invalidateQueries({ queryKey: MCP_TOOLS_QUERY_KEYS.services });
     queryClient.invalidateQueries({ queryKey: MCP_SERVERS_QUERY_KEY });
   }, [queryClient]);
-
-  const updateTagsToServer = useCallback(
-    async (newTags: string[]) => {
-      const currentDraft = draftRef.current;
-      if (!currentDraft) return;
-      setTagSaving(true);
-      try {
-        await updateMcpToolService({
-          mcp_id: currentDraft.mcpId,
-          name: currentDraft.name.trim(),
-          description: currentDraft.description,
-          server_url: (currentDraft.serverUrl || "").trim(),
-          tags: newTags,
-          version: currentDraft.version,
-          authorization_token:
-            (currentDraft.authorizationToken ?? "").trim() || undefined,
-          custom_headers: currentDraft.customHeaders,
-        });
-        // Update local state
-        setDraft((prev) => {
-          const updated = prev ? { ...prev, tags: newTags } : prev;
-          draftRef.current = updated;
-          return updated;
-        });
-        invalidateServices();
-      } catch (error) {
-        log.error("[useMcpServiceDetail] Update tags failed", { error });
-        message.error(t("mcpTools.service.saveFailed"));
-        // Revert local state on error
-        setDraft((prev) => {
-          const reverted = prev ? { ...prev, tags: currentDraft.tags } : prev;
-          draftRef.current = reverted;
-          return reverted;
-        });
-      } finally {
-        setTagSaving(false);
-      }
-    },
-    [invalidateServices, message, t]
-  );
-
-  const addTag = useCallback(
-    (tag: string) => {
-      const next = tag.trim();
-      if (!next) return;
-      const currentDraft = draftRef.current;
-      if (!currentDraft) return;
-      if (currentDraft.tags.includes(next)) return;
-      updateTagsToServer([...currentDraft.tags, next]);
-    },
-    [updateTagsToServer]
-  );
-
-  const removeTag = useCallback(
-    (index: number) => {
-      const currentDraft = draftRef.current;
-      if (!currentDraft) return;
-      const newTags = currentDraft.tags.filter((_, i) => i !== index);
-      updateTagsToServer(newTags);
-    },
-    [updateTagsToServer]
-  );
 
   const runHealthCheck = useCallback(async () => {
     if (!draft || draft.mcpId < 0) return false;
@@ -411,9 +348,6 @@ export function useMcpServiceDetail({
         return next;
       });
     }) as typeof setDraft,
-    addTag,
-    removeTag,
-    tagSaving,
     hasUnsavedChanges,
     healthChecking,
     runHealthCheck,

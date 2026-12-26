@@ -4,7 +4,7 @@ import { createRef } from "react";
 import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
-import TagFilterTriggerButton from "../../components/tag/TagFilterTriggerButton";
+import { TagFilterTriggerButton } from "../../components/tag/GroupedTagFilter";
 
 describe("TagFilterTriggerButton", () => {
   it("forwards the anchoring ref and rest props to the underlying button", () => {

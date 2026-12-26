@@ -169,7 +169,7 @@ test("MCP author appears once under the name, above the description", () => {
   expect(screen.getByRole("heading", { name: /^MCP/ }).parentElement).toContainElement(author);
 });
 
-test("MCP card mirrors the mine tab's updated-at chip from service.updatedAt", () => {
+test("MCP card right-aligns the update time from service.updatedAt", () => {
   const withDate = show(
     <RepositoryMcpCard
       service={{ ...service, updatedAt: "2026-12-08T10:00:00" }}
@@ -181,7 +181,8 @@ test("MCP card mirrors the mine tab's updated-at chip from service.updatedAt", (
     "mcp",
     "cards"
   );
-  expect(screen.getByText("agentConfig.list.updatedAt")).toBeInTheDocument();
+  expect(screen.getByText("resourceCenter.installCount")).toBeVisible();
+  expect(screen.getByText("agentConfig.list.updatedAt")).toHaveClass("ml-auto");
   withDate.unmount();
 
   show(
@@ -208,7 +209,7 @@ test("Skill author appears once under the name, above the description", () => {
   expect(screen.getByRole("heading", { name: "Skill" }).parentElement).toContainElement(author);
 });
 
-test("Skill card mirrors the mine tab's updated-at chip from listing.updated_at", () => {
+test("Skill card right-aligns the update time from listing.updated_at", () => {
   const withDate = show(
     <SkillRepositoryCard
       listing={{
@@ -221,7 +222,8 @@ test("Skill card mirrors the mine tab's updated-at chip from listing.updated_at"
     "skill",
     "cards"
   );
-  expect(screen.getByText("agentConfig.list.updatedAt")).toBeInTheDocument();
+  expect(screen.getByText("resourceCenter.installCount")).toBeVisible();
+  expect(screen.getByText("agentConfig.list.updatedAt")).toHaveClass("ml-auto");
   withDate.unmount();
 
   show(

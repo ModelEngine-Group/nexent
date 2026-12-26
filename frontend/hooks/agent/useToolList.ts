@@ -41,7 +41,6 @@ export function useToolList(options?: {
     );
   }, [tools]);
 
-  // Extract all unique labels from available tools (used by LabelManagementModal suggestions)
   const isUserSelectable = useCallback(
     (tool: Tool) => {
       if (isManagedKnowledgeTool(tool)) return false;
@@ -72,15 +71,6 @@ export function useToolList(options?: {
       ),
     [availableTools]
   );
-  const allLabels = useMemo(() => {
-    const labelSet = new Set<string>();
-    availableTools.forEach((tool: any) => {
-      const labels = Array.isArray(tool.labels) ? tool.labels : [];
-      labels.forEach((l: string) => labelSet.add(l));
-    });
-    return Array.from(labelSet).sort((a, b) => a.localeCompare(b));
-  }, [availableTools]);
-
   // Grouped tools by source and usage
   const groupedTools = useMemo(() => {
     const groups: ToolGroup[] = [];
@@ -181,7 +171,6 @@ export function useToolList(options?: {
     selectableTools,
     isUserSelectable,
     groupedTools,
-    allLabels,
     invalidate: () =>
       queryClient.invalidateQueries({ queryKey: TOOLS_QUERY_KEY }),
   };

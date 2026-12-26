@@ -60,7 +60,6 @@ build_python_executor = sandbox_module.build_python_executor
 release_python_executor = sandbox_module.release_python_executor
 ShellPolicy = sandbox_module.ShellPolicy
 SandboxSkillScriptRunner = sandbox_module.SandboxSkillScriptRunner
-seed_pnpm_offline_store = sandbox_module._seed_pnpm_offline_store
 
 
 @pytest.fixture(autouse=True)
@@ -76,61 +75,6 @@ def mock_container_tls_transport(monkeypatch, request):
         import requests
         return SimpleNamespace(http=requests, ssl_context=object(), close=MagicMock())
     monkeypatch.setattr(sandbox_module, 'load_container_tls', transport)
-
-
-def test_seed_pnpm_offline_store_creates_read_only_workspace_store():
-    container = MagicMock()
-    container.exec_run.side_effect = [
-        SimpleNamespace(exit_code=0),
-        SimpleNamespace(exit_code=1),
-        SimpleNamespace(exit_code=0),
-        SimpleNamespace(exit_code=0),
-        SimpleNamespace(exit_code=0),
-    ]
-
-    seed_pnpm_offline_store(container)
-
-    assert container.exec_run.call_args_list[-3:] == [
-        call(["mkdir", "-p", sandbox_module.SANDBOX_PNPM_STORE_PATH], user="root"),
-        call(
-            [
-                "cp",
-                "-a",
-                f"{sandbox_module.SANDBOX_PNPM_STORE_SOURCE}/.",
-                sandbox_module.SANDBOX_PNPM_STORE_PATH,
-            ],
-            user="root",
-        ),
-        call(
-            ["chmod", "-R", "a-w", sandbox_module.SANDBOX_PNPM_STORE_PATH],
-            user="root",
-        ),
-    ]
-
-
-def test_seed_pnpm_offline_store_reuses_existing_store():
-    container = MagicMock()
-    container.exec_run.side_effect = [
-        SimpleNamespace(exit_code=0),
-        SimpleNamespace(exit_code=0),
-    ]
-
-    seed_pnpm_offline_store(container)
-
-    assert container.exec_run.call_count == 2
-
-
-def test_seed_pnpm_offline_store_reports_preparation_failure():
-    container = MagicMock()
-    container.exec_run.side_effect = [
-        SimpleNamespace(exit_code=0),
-        SimpleNamespace(exit_code=1),
-        SimpleNamespace(exit_code=0),
-        SimpleNamespace(exit_code=9),
-    ]
-
-    with pytest.raises(RuntimeError, match="Failed to prepare pnpm offline store with cp"):
-        seed_pnpm_offline_store(container)
 
 
 def test_docker_bridge_gateway_returns_concrete_ipv4_address():
@@ -559,8 +503,8 @@ class TestSandboxSkillScriptRunner:
                 "PNPM_CONFIG_OFFLINE": "true",
                 "npm_config_offline": "true",
                 "COREPACK_ENABLE_NETWORK": "0",
-                "PNPM_CONFIG_STORE_DIR": sandbox_module.SANDBOX_PNPM_STORE_PATH,
-                "npm_config_store_dir": sandbox_module.SANDBOX_PNPM_STORE_PATH,
+                "PNPM_CONFIG_STORE_DIR": sandbox_module.SANDBOX_PNPM_STORE_SOURCE,
+                "npm_config_store_dir": sandbox_module.SANDBOX_PNPM_STORE_SOURCE,
                 "PIP_USER": "1",
                 "PYTHONPATH": (
                     f"{workspace}/skills/report-"
@@ -4734,6 +4678,9 @@ class TestBuildDockerExecutorNetworkModes:
         )
 
         assert result is executor
+        if offline:
+            assert captured["environment"]["PNPM_CONFIG_STORE_DIR"] == "/opt/nexent/pnpm-store"
+            assert captured["environment"]["npm_config_store_dir"] == "/opt/nexent/pnpm-store"
         if drive or (scope == SandboxScope.SYSTEM and offline and not host_tools_exist):
             assert "extra_hosts" not in captured
             bridge_network.reload.assert_not_called()

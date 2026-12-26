@@ -4,8 +4,7 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
-from sqlalchemy import String, and_, column, false, or_, table
-from sqlalchemy.dialects.postgresql import ARRAY
+from sqlalchemy import and_, column, false, or_, table
 
 from test.backend.database.test_skill_repository_db import (
     _patch_session,
@@ -22,7 +21,6 @@ def listing(monkeypatch):
             "skill_repository_id", "publisher_tenant_id", "skill_id",
             "delete_flag", "status", "category_id",
         )),
-        column("tags", ARRAY(String)),
     ).c
     monkeypatch.setattr(repo_db, "SkillRepository", columns)
     return columns
@@ -52,7 +50,7 @@ def test_repository_filters_keep_skill_ids_scoped_to_publisher(listing, has_matc
 
     repo_db._apply_skill_repository_filters(
         query, publisher_tenant_id=None, status="shared", skill_id=None,
-        skill_ids=[8, 9], publisher_skill_ids=scopes, category_id=2, search=None, tag="  tools  ",
+        skill_ids=[8, 9], publisher_skill_ids=scopes, category_id=2, search=None,
     )
 
     scoped_filter = or_(
@@ -61,7 +59,7 @@ def test_repository_filters_keep_skill_ids_scoped_to_publisher(listing, has_matc
     ) if has_matches else false()
     expected = [
         listing.delete_flag != "Y", listing.status == "shared", listing.skill_id.in_([8, 9]),
-        scoped_filter, listing.category_id == 2, listing.tags.any("tools"),
+        scoped_filter, listing.category_id == 2,
     ]
     actual = [call.args[0] for call in query.filter.call_args_list]
     assert len(actual) == len(expected)
@@ -87,19 +85,3 @@ def test_list_skill_refs_returns_source_identity_with_requested_filters(
     actual = [call.args[0] for call in query.filter.call_args_list]
     assert len(actual) == len(expected)
     assert all(predicate.compare(wanted) for predicate, wanted in zip(actual, expected))
-
-
-@pytest.mark.parametrize("tenant_id", [None, "source"])
-def test_list_skill_tags_only_counts_active_shared_listings(monkeypatch, mock_session, listing, tenant_id):
-    session, query = mock_session
-    _patch_session(monkeypatch, session)
-    query.filter.return_value.group_by.return_value.order_by.return_value.all.return_value = [
-        SimpleNamespace(tag="tools", count="2"),
-        SimpleNamespace(tag=None, count=1),
-    ]
-
-    assert repo_db.list_skill_repository_tag_stats(tenant_id) == [{"tag": "tools", "count": 2}]
-    deleted, tenant_scope, status = query.filter.call_args.args
-    assert deleted.compare(listing.delete_flag != "Y")
-    assert tenant_scope.compare(or_(tenant_id is None, listing.publisher_tenant_id == tenant_id))
-    assert status.compare(listing.status == "shared")

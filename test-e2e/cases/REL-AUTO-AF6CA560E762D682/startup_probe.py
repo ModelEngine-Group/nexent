@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import asyncio
 from contextlib import asynccontextmanager, contextmanager
 import json
 import os
@@ -12,6 +13,19 @@ import sys
 import threading
 import time
 from types import SimpleNamespace
+
+
+try:
+    import fcntl  # noqa: F401
+except ModuleNotFoundError:  # Branding imports POSIX file locking at module import.
+    fcntl = type(sys)('fcntl')
+    fcntl.LOCK_SH, fcntl.LOCK_EX, fcntl.LOCK_UN = 1, 2, 8
+
+    def _unavailable_flock(*_args, **_kwargs):
+        raise RuntimeError('Branding file locking is unavailable on this platform')
+
+    fcntl.flock = _unavailable_flock
+    sys.modules['fcntl'] = fcntl
 
 
 def main():
@@ -29,10 +43,12 @@ def main():
     import uvicorn
     from contracts.constants.constants import CONFIG_SERVICE_NAME
     import contracts.constants.environment as env_constants
+    import infrastructure.rdb.model_records as model_records
     import management.api.system.application as config_app
     import management.api.northbound.application as northbound_app
+    import management.services.file.source.recovery as source_recovery
+    import management.services.knowledge_base.summary.dispatch as summary_dispatch
     import management.services.system.recovery as recovery
-    import management.services.agent.prepared.turn as prepared_turn
     import management.services.automation.scheduler as automation_scheduler
     import management.services.conversation.creator.runtime as creator_runtime
     import management.services.evaluation.maintenance as maintenance
@@ -40,6 +56,7 @@ def main():
     from nexent.core.concurrency.context import get_default_thread_manager
 
     env_constants.NEXENT_RECOVERY_MODE = 'startup'
+    env_constants.MANAGEMENT_FILE_CLEANSE_ENABLED = False
 
     def emit(event, **fields):
         record = {'event': event, 'pid': os.getpid(), 'time': time.time(), **fields}
@@ -69,7 +86,7 @@ def main():
     async def stop_configuration():
         return None
 
-    async def recover_northbound():
+    def recover_northbound():
         return {}
 
     async def automation_start(*_args, **_kwargs):
@@ -78,12 +95,25 @@ def main():
     async def automation_stop(*_args, **_kwargs):
         return None
 
-    async def recover_automation():
+    def recover_automation():
+        return None
+
+    def recover_model_connectivity():
+        return 0
+
+    async def source_reconciliation(owner, *, thread_manager=None):
+        return asyncio.create_task(asyncio.sleep(0))
+
+    async def review_migrations():
         return None
 
     @asynccontextmanager
-    async def controlled_prepared_turn():
-        yield
+    async def controlled_summary(_app):
+        emit('summary_start')
+        try:
+            yield
+        finally:
+            emit('summary_stop')
 
     async def shutdown_streams(timeout=None):
         return None
@@ -93,13 +123,16 @@ def main():
     config_app.recover_config_tasks = recover
     recovery.recover_northbound_tasks = recover_northbound
     recovery.schedule_interrupted_upload_cleanup = upload_cleanup
+    source_recovery.schedule_source_reconciliation = source_reconciliation
+    model_records.fail_detecting_models_on_startup = recover_model_connectivity
+    summary_dispatch.summary_lifespan = controlled_summary
+    config_app.review_pending_migrations = review_migrations
     config_app.migrate_legacy_outlets = lambda: {'migrated': 0, 'failed': 0}
     northbound_app.start_system_configuration = start_configuration
     northbound_app.stop_system_configuration = stop_configuration
     automation_scheduler.agent_automation_scheduler.start = automation_start
     automation_scheduler.agent_automation_scheduler.stop = automation_stop
     automation_scheduler.recover_automation_runs = recover_automation
-    prepared_turn.prepared_turn_lifespan = controlled_prepared_turn
     creator_runtime.shutdown_creator_streams = shutdown_streams
     config_app.ENABLE_AIDP_KNOWLEDGE = not args.healthy and args.fault == 'configuration'
     config_app.AIDP_SERVER_URL = ''

@@ -103,11 +103,9 @@ class KnowledgeCollectionsAuthorization(KnowledgeSearchAuthorization):
 
     @model_serializer(mode="wrap")
     def serialize_layout(self, handler):
-        result = handler(self)
+        result = super().serialize_search_scope(handler)
         if not self.native_documents:
             result.pop("native_documents", None)
-        if not self.selected_files:
-            result.pop("selected_files", None)
         return result
 
 
@@ -143,11 +141,7 @@ class KnowledgeCollectionsDescribe(PinnedKnowledgeCollections):
 
     @model_serializer(mode="wrap")
     def serialize_describe(self, handler):
-        result = handler(self)
-        if not self.native_documents:
-            result.pop("native_documents", None)
-        if not self.selected_files:
-            result.pop("selected_files", None)
+        result = super().serialize_layout(handler)
         if not self.include_vector_media:
             result.pop("include_vector_media", None)
         if self.listing_operation_id is None:

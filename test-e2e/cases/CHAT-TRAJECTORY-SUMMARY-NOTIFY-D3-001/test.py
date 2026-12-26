@@ -10,27 +10,30 @@ from threading import Event
 from uuid import UUID, uuid4
 
 import pytest
+from contracts.constants import environment as config
+from nexent.core.concurrency import LanePolicy, ManagedThreadSpec, ThreadManager
+from nexent.monitor.trajectory.store import CaptureIdentity
+from ops.services.trajectory.lifecycle import create_maintenance_processor
+from ops.services.trajectory.primitives import Budget
+from ops.services.trajectory.statistics import SummaryWorker
 from redis import Redis
+from runtime.execution.trajectory import configure_runtime_trajectory
+from shared.factories.redis_target import deployed_redis_urls
+from shared.postgres import postgres_url
 from sqlalchemy import create_engine, inspect
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.schema import CreateSchema, DropSchema
 
-from contracts.constants import environment as config
 from infrastructure.rdb.account_record import UserAccount, UserTenant
 from infrastructure.rdb.client import db_client
 from infrastructure.rdb.conversation_record import ConversationRecord
-from infrastructure.rdb.trajectory.models import TrajectoryExecution, TrajectoryStatistics
+from infrastructure.rdb.trajectory.models import (
+    TrajectoryExecution,
+    TrajectoryStatistics,
+)
 from infrastructure.rdb.trajectory.repository import ExecutionRepository, scope_uuid
-from web.server.monitoring import bootstrap
 from infrastructure.redis import trajectory_notifications
-from nexent.monitor.trajectory.store import CaptureIdentity
-from nexent.core.concurrency import LanePolicy, ManagedThreadSpec, ThreadManager
-from ops.services.trajectory.lifecycle import create_maintenance_processor
-from ops.services.trajectory.primitives import Budget
-from ops.services.trajectory.statistics import SummaryWorker
-from runtime.execution.trajectory import configure_runtime_trajectory
-from shared.factories.redis_target import deployed_redis_urls
-from shared.postgres import postgres_url
+from web.server.monitoring import bootstrap
 
 pytestmark = [
     pytest.mark.case_id("CHAT-TRAJECTORY-SUMMARY-NOTIFY-D3-001"),
@@ -166,7 +169,7 @@ def append_execution(store, identity, *, payload_bytes):
     model = span(2, "LLM", **{
         "nexent.parent_record_id": root["spanId"], "llm.model_name": "fixture-model",
         "llm.token_count.prompt": "4", "llm.token_count.completion": "2",
-        "llm.token_count.total": "6",
+        "llm.token_count.total": "6", "llm.ttft_ms": "0",
     })
     requests = [{"resourceSpans": [{"scopeSpans": [{"spans": [root, model]}]}]}]
     with store.start(identity, run_id, str(uuid4()), core_type="jiuwen", turn_no=turn) as writer:
@@ -179,12 +182,13 @@ def append_execution(store, identity, *, payload_bytes):
 def summary(sessions, run_id):
     with sessions() as session:
         row = session.get(TrajectoryExecution, run_id)
-        return row.status, row.total_tokens, tuple(row.models), row.update_time
+        return row.status, row.total_tokens, tuple(row.models), row.update_time, row.ttft_samples
 
 
 def assert_summary(sessions, run_id):
     values = summary(sessions, run_id)
     assert values[:3] == ("success", 6, ("fixture-model",))
+    assert values[4] == [0.0]
     return values
 
 
@@ -263,3 +267,69 @@ async def test_periodic_reconciliation_recovers_missed_notification(trajectory, 
             description="Startup reconciliation did not fill the missed summary",
         )
         assert_summary(sessions, run)
+
+
+async def test_historical_samples_are_filled_once_and_aggregated_in_postgres(trajectory, sessions, monkeypatch):
+    from contextlib import nullcontext
+    from datetime import UTC, datetime
+    from unittest.mock import Mock
+
+    from ops.db.trajectory import statistics as db
+    from ops.services.trajectory.statistics import StatisticsRefresher
+    from sqlalchemy import event
+
+    identity, runtime_store, ops_store = trajectory
+    tenant = identity.tenant_id
+    engine = sessions.kw["bind"]
+    schema = engine.get_execution_options()["schema_translate_map"]["nexent"]
+    assert schema.startswith("trajectory_notify_")
+
+    def isolate(conn, cursor, statement, parameters, context, executemany):
+        # SQLAlchemy schema_translate_map does not translate literal SQL.
+        return statement.replace("nexent.", schema + "."), parameters
+
+    event.listen(engine, "before_cursor_execute", isolate, retval=True)
+    try:
+        monkeypatch.setattr(db, "scope_lock", lambda *_: nullcontext(True))
+        monkeypatch.setattr(config, "TRAJECTORY_TTFT_BACKFILL_BATCH", 1)
+        refresher = StatisticsRefresher(ops_store, ExecutionRepository())
+        runs = [append_execution(runtime_store, identity, payload_bytes=64)[0] for _ in range(3)]
+        for run in runs:
+            refresher.projector.sync(identity, trajectory_id=run)
+        with sessions.begin() as session:
+            first, second, expired = [session.get(TrajectoryExecution, run) for run in runs]
+            first.ttft_samples = None
+            second.ttft_samples = [10, 10, 20]
+            expired.ttft_samples = [999]
+            expired.status = "expired"
+        archive = refresher.projector.archive
+        opened = Mock(wraps=archive.opened)
+        monkeypatch.setattr(archive, "opened", opened)
+        key = scope_uuid("tenant", tenant)
+        inputs = db.scope_inputs([tenant])[tenant]
+        assert refresher.refresh([tenant], "tenant", tenant, inputs=inputs)
+        assert opened.call_count == 1 and opened.call_args.args[1] == runs[0]
+        with sessions() as session:
+            assert session.get(TrajectoryExecution, runs[0]).ttft_samples == [0]
+            snapshot = session.get(TrajectoryStatistics, key)
+            assert snapshot.complete and snapshot.conversation_count == 1
+            assert snapshot.computed_revision == snapshot.source_revision
+            assert snapshot.duration_sample_count == 3 and snapshot.ttft_sample_count == 4
+            assert (snapshot.ttft_p50_ms, snapshot.ttft_p90_ms, snapshot.ttft_p99_ms) == pytest.approx((10, 17, 19.7))
+        now = datetime.now(UTC)
+        assert not list(db.archive_rows([tenant], now))
+        assert db.ttft_statistics([], now)["ttft_sample_count"] == 0
+        assert db.duration_statistics([], now)["conversation_count"] == 0
+        monkeypatch.setattr(archive, "manifest", Mock(side_effect=AssertionError("Unexpected archive read")))
+        marker = db.scope_inputs([tenant])[tenant]
+        assert refresher.refresh([tenant], "tenant", tenant, inputs=marker)
+        with sessions() as session:
+            published = session.get(TrajectoryStatistics, key).computed_at
+        assert refresher.refresh([tenant], "tenant", tenant, inputs=marker)
+        with sessions() as session:
+            assert session.get(TrajectoryStatistics, key).computed_at == published
+        assert refresher.refresh([tenant], "global", "global", inputs=((tenant, marker),))
+        with sessions() as session:
+            assert session.get(TrajectoryStatistics, scope_uuid("global", "global")).ttft_sample_count == 4
+    finally:
+        event.remove(engine, "before_cursor_execute", isolate)

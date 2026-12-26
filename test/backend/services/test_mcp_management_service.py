@@ -72,7 +72,6 @@ from management.services.repository.mcp.service import (
     _create_mcp_pending_review_notification,
     _handle_mcp_review_status_notifications,
     list_community_mcp_services,
-    list_community_mcp_tag_stats,
     list_community_mcp_review_services,
     publish_community_mcp_service,
     update_community_mcp_service,
@@ -306,6 +305,14 @@ class TestValidateMarketStatusTransition(unittest.TestCase):
 
 class TestListCommunityMcpServices(unittest.IsolatedAsyncioTestCase):
 
+    @patch("management.services.repository.mcp.service.ENABLE_CROSS_TENANT_RESOURCE_REPOSITORY", True)
+    @patch("management.services.repository.mcp.service.get_mcp_market_records")
+    async def test_shared_tags_use_viewer_library_without_restricting_publishers(self, mock_get):
+        mock_get.return_value = {"items": []}
+        await list_community_mcp_services(tenant_id="viewer", user_id="uid", tag_predicates=[object()])
+        self.assertIsNone(mock_get.call_args.kwargs["tenant_id"])
+        self.assertEqual(mock_get.call_args.kwargs["predicate_tenant_id"], "viewer")
+
     @patch('management.services.repository.mcp.service.get_mcp_market_records')
     async def test_list_with_items(self, mock_get):
         mock_get.return_value = {
@@ -353,13 +360,13 @@ class TestListCommunityMcpServices(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["total"], 4)
         self.assertEqual(result["page"], 2)
         mock_get.assert_called_once_with(
-            tenant_id="tid", search=None, tag=None, transport_type=None,
+            tenant_id="tid", search=None, tag_predicates=None, transport_type=None,
             cursor=None, limit=2, user_id="uid", user_group_ids=[], page=2,
         )
 
 
 # ============================================================================
-# list_community_mcp_tag_stats
+# Community list permission checks
 # ============================================================================
 
     @patch('management.services.repository.mcp.service.query_group_ids_by_user', side_effect=Exception('query failed'))
@@ -375,7 +382,7 @@ class TestListCommunityMcpServices(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(result["count"], 0)
         mock_get.assert_called_once_with(
-            tenant_id="tid", search=None, tag=None,
+            tenant_id="tid", search=None, tag_predicates=None,
             transport_type=None, cursor=None, limit=30,
             user_id="uid", user_group_ids=None,
         )
@@ -393,30 +400,10 @@ class TestListCommunityMcpServices(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(result["count"], 0)
         mock_get.assert_called_once_with(
-            tenant_id="tid", search=None, tag=None,
+            tenant_id="tid", search=None, tag_predicates=None,
             transport_type=None, cursor=None, limit=30,
             user_id=None, user_group_ids=None,
         )
-
-
-class TestListCommunityMcpTagStats(unittest.TestCase):
-
-    @patch('management.services.repository.mcp.service.get_mcp_market_tag_stats_by_tenant')
-    def test_list_tag_stats(self, mock_get):
-        mock_get.return_value = [{"tag": "python", "count": 5}]
-        result = list_community_mcp_tag_stats(tenant_id="tid")
-        self.assertEqual(len(result), 1)
-        mock_get.assert_called_once_with(tenant_id="tid")
-
-    @patch('management.services.repository.mcp.service.ENABLE_CROSS_TENANT_RESOURCE_REPOSITORY', True)
-    @patch('management.db.mcp.market.get_mcp_market_tag_stats')
-    def test_list_tag_stats_uses_global_market_in_cross_tenant_mode(self, mock_get):
-        mock_get.return_value = [{"tag": "python", "count": 8}]
-
-        result = list_community_mcp_tag_stats(tenant_id="tid")
-
-        self.assertEqual(result, [{"tag": "python", "count": 8}])
-        mock_get.assert_called_once_with()
 
 
 # ============================================================================

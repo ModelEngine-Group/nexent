@@ -354,25 +354,11 @@ class TestMcpConnectionRequest(BaseModel):
     )
 
 
-class ListMcpServicesQuery(BaseModel):
-    """Query parameters for listing MCP services"""
-
-    tag: Optional[str] = Field(None, description="Filter by tag")
-
-    @field_validator("tag", mode="before")
-    @classmethod
-    def _strip_tag(cls, value: Any):
-        if isinstance(value, str):
-            stripped = value.strip()
-            return stripped or None
-        return value
-
-
 class CommunityListRequest(BaseModel):
     """Request model for listing community MCP services"""
 
     search: Optional[str] = Field(None, description="Search keyword")
-    tag: Optional[str] = Field(None, description="Filter by tag")
+    tag_predicates: Optional[str] = Field(None, description="JSON list of resource tag predicates")
     transport_type: Optional[str] = Field(
         None, description="Filter by transport: url or container"
     )
@@ -382,7 +368,7 @@ class CommunityListRequest(BaseModel):
     page: Optional[int] = Field(None, ge=1, description="Offset pagination page")
     limit: int = Field(default=30, ge=1, le=100, description="Items per page")
 
-    @field_validator("search", "tag", "cursor", "transport_type", mode="before")
+    @field_validator("search", "tag_predicates", "cursor", "transport_type", mode="before")
     @classmethod
     def _strip_text(cls, value: Any):
         if isinstance(value, str):

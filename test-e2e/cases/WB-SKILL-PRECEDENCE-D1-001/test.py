@@ -150,7 +150,7 @@ def test_official_tool_override_survives_prepared_binding(monkeypatch, tmp_path)
         config_values={}, tool_definitions=(original,),
         shared_tool={"tool_id": 10, "overrides": {"image_filter": False, "max_results": 5}, "requires_binding": True},
     )
-    snapshot = workbench.runtime_skill_snapshot(SimpleNamespace(root_skills=(resolved,)))
+    snapshot = workbench_plan.runtime_skill_snapshot(SimpleNamespace(root_skills=(resolved,)))
     explicit = {**original, "tool_instance_id": 19,
                 "params": [{**p, "default": base.get(p["name"], p.get("default"))} for p in original["params"]]}
     before = deepcopy(explicit)
@@ -227,7 +227,12 @@ def test_official_tool_override_survives_prepared_binding(monkeypatch, tmp_path)
         actor = ServicePrincipal("viewer", "tenant")
         lookup = WorkbenchDebugSkillLookup(run_id="b" * 32, agent_id=7, agent_version=3)
         rebuilt = materialize_local_tools(resource, actor, "en", workbench_tools=mounted, workbench_lookup=lookup)
-        assert rebuilt["tavily_search"] == tool
+        from runtime.media.filters import WebImageFilter
+
+        actual = rebuilt["tavily_search"]
+        assert set(actual.metadata) == {"image_filterer"}
+        assert isinstance(actual.metadata["image_filterer"], WebImageFilter)
+        assert actual == tool.model_copy(update={"metadata": actual.metadata})
         with pytest.raises(ValueError, match="requires a scoped Workbench run"):
             materialize_local_tools(resource, actor, "en", workbench_tools=mounted)
         replaced = [{**mounted[0], "tool_instance_id": 20}]

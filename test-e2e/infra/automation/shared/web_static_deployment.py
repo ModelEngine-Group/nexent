@@ -517,6 +517,62 @@ def wrong_kubernetes_certificates(release, client, origin):
         assert_one_protocol(client, origin)
 
 
+def assert_independent_web_logs(pods, exec_web):
+    """Exercise the image's rotation configuration on two live replicas of one release."""
+    assert len(pods) == len(set(pods.values())) == 2
+    directory = "/mnt/nexent-data/logs/web"
+    history = "/mnt/nexent-data/logs/web-history"
+    markers = {pod: f"/assets/d5-{uuid4().hex}.js" for pod in pods}
+
+    def request(pod, path):
+        status = exec_web(pod, "curl", "-sS", "-o", "/dev/null", "-w", "%{http_code}",
+                          "http://127.0.0.1:3000" + path)
+        assert status == "404"
+
+    def logged(pod, filename, path):
+        return f" {path} GET 404 " in exec_web(pod, "cat", filename)
+
+    for pod, uid in pods.items():
+        assert exec_web(pod, "printenv", "POD_UID").strip() == uid
+        mount_opts = exec_web(pod, "awk", "-v", f"path={history}", "$5 == path {print $6}", "/proc/self/mountinfo")
+        assert "ro" in mount_opts.strip().split(",")
+        request(pod, markers[pod])
+
+    def rotate(pod):
+        for suffix in ("", "_error", "_crond"):
+            exec_web(pod, "logrotate", "--force", "--wait-for-state-lock", "--state",
+                     f"{directory}/.logrotate{suffix}.status", f"/run/nexent-web/logrotate{suffix}.conf")
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        list(pool.map(rotate, pods))
+
+    for pod in pods:
+        peer = next(other for other in pods if other != pod)
+        peer_view = f"{history}/{pods[pod]}"
+        for suffix in ("", "_error", "_crond"):
+            filename = f"nexent_web{suffix}.log"
+            state = f".logrotate{suffix}.status"
+            assert filename in exec_web(peer, "cat", f"{peer_view}/{state}")
+            archive = exec_web(peer, "cat", f"{peer_view}/{filename}.1")
+            if suffix == "_crond":
+                assert "crond:" in archive
+            else:
+                assert markers[pod] in archive and markers[peer] not in archive
+
+    for pod in pods:
+        path = markers[pod] + ".after"
+
+        def reopened():
+            request(pod, path)
+            return all(logged(pod, f"{directory}/nexent_web{suffix}.log", path) for suffix in ("", "_error"))
+
+        eventually(reopened, seconds=10)
+    for pod in pods:
+        peer = next(other for other in pods if other != pod)
+        for suffix in ("", "_error"):
+            assert not logged(pod, f"{directory}/nexent_web{suffix}.log", markers[peer] + ".after")
+
+
 def deployment_trial(variant, profile, evidence, verify_replica_logs):
     if not profile.get("enabled") or variant not in profile.get("labs", {}):
         raise missing(f"Enable and configure the dedicated {variant} offline VM snapshot")

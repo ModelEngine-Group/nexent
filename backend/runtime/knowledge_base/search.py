@@ -158,7 +158,10 @@ class KnowledgeSearchService:
 
     async def _grant(self, request, actor):
         grant = await self.client.authorize_knowledge_search(
-            KnowledgeSearchAuthorization(knowledge_ids=request.knowledge_ids, selected_files=request.selected_files),
+            KnowledgeSearchAuthorization(
+                knowledge_ids=request.knowledge_ids, selected_files=request.selected_files,
+                include_grants_in_revision=request.include_grants_in_revision,
+            ),
             actor.user_id, actor.tenant_id)
         if ([g.knowledge_id for g in grant.knowledge_bases] != request.knowledge_ids
                 or len({g.collection for g in grant.knowledge_bases}) != len(grant.knowledge_bases)
@@ -300,7 +303,8 @@ class KnowledgeSearchService:
                                                               context=context)
                 for resource in grant.knowledge_bases}
 
-    async def verify_data_revisions(self, resources, expected, actor, *, context, native_documents=False, selected_files=()):
+    async def verify_data_revisions(self, resources, expected, actor, *, context, native_documents=False,
+                                    selected_files=(), include_grants_in_revision=False):
         grant = KnowledgeSearchGrant(knowledge_bases=resources)
         if set(expected) != {resource.knowledge_id for resource in resources}:
             raise ScopeDenied()
@@ -310,7 +314,8 @@ class KnowledgeSearchService:
                     scoped = {}
                     if selected_files:
                         current = await self.client.authorize_knowledge_search(KnowledgeSearchAuthorization(
-                            knowledge_ids=[r.knowledge_id for r in resources], selected_files=list(selected_files)),
+                            knowledge_ids=[r.knowledge_id for r in resources], selected_files=list(selected_files),
+                            include_grants_in_revision=include_grants_in_revision),
                             actor.user_id, actor.tenant_id)
                         if current.knowledge_bases != resources:
                             raise Conflict()

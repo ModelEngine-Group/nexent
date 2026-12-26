@@ -163,14 +163,15 @@ export function SkillRepositoryCard({
             </span>
           ) : undefined}{" "}
           {presentation && (
-            <span className="shrink-0">
-              {t("resourceCenter.skillInstalls", {
+            <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap">
+              <Download size={12} className="text-primary/80" aria-hidden />
+              {t("resourceCenter.installCount", {
                 count: listing.downloads ?? 0,
               })}
             </span>
           )}
           {presentation && listing.updated_at && (
-            <span className="inline-flex items-center gap-1">
+            <span className="ml-auto inline-flex items-center gap-1 whitespace-nowrap">
               <Clock size={12} aria-hidden />
               {t("agentConfig.list.updatedAt", {
                 date: formatRegistryDate(listing.updated_at),
