@@ -63,8 +63,8 @@ case:
     action: Run the real startup launcher in migrate mode with the real interpreter, the real import CLI and the real SQL migration runner, and repeat with an import command that exits non-zero while only the migration call and the service are stubbed.
     expected: The launcher reaches the real import CLI before the real SQL runner, the imported value is committed before the service starts, and a failing import still runs the migrations and hands over to the service with a successful exit.
   - order: 16
-    action: Run the real deployment environment preparation (`deployment_source_root_env`) on an existing .env containing user-set managed values, an operator customised key and missing template keys that are also exported in the process environment, then load the merged file and run the real import CLI.
-    expected: Existing user-set managed values and the customised .env key survive the merge, exported values for missing template keys are written to .env instead of template defaults, unset template keys keep their template defaults, managed keys are not reintroduced into .env.example, and unset managed keys fall back to the built-in defaults.
+    action: Run the real deployment environment preparation (`deployment_source_root_env`) on an existing .env containing user-set managed values, an operator customised key and missing template keys that are also exported in the process environment, including an API key value combining single quotes, backticks, quotes, a backslash and a hash, then load the merged file, parse it with Docker Compose when available, and run the real import CLI.
+    expected: Existing user-set managed values and the customised .env key survive the merge, exported values for missing template keys are written to .env instead of template defaults and round-trip exactly through Bash sourcing and Docker Compose dotenv parsing without executing command substitutions, unset template keys keep their template defaults, managed keys are not reintroduced into .env.example, and unset managed keys fall back to the built-in defaults.
   - order: 17
     action: Run the real import CLI with conflicting MMR_CANDIDATE_TOP_K and MMR_FINAL_TOP_K environment values, then repeat with one of the pair already saved on the page, and load the shared repository snapshot.
     expected: The imported pair satisfies MMR_FINAL_TOP_K <= MMR_CANDIDATE_TOP_K, a page-saved value always wins, the conflict is reported without blocking the batch, and the shared repository loads a valid 38-key snapshot.
@@ -93,7 +93,7 @@ case:
   - An imported key claims the system actor with an unchanged creation time, and a page-owned key keeps its operator.
   - A database failure during the writes rolls the whole import batch back, still lets the service start, and leaves the SQL seed to supply batch-two defaults.
   - The real launcher runs the real import CLI before the real SQL migration runner and still starts the service when the import fails.
-  - An existing deployment .env keeps user-set managed values and customised keys through the real deployment environment preparation, persists exported process values instead of template defaults for missing keys, and imports managed values without reintroducing managed keys into the example file.
+  - An existing deployment .env keeps user-set managed values and customised keys through the real deployment environment preparation, persists exported process values instead of template defaults for missing keys, round-trips single quotes, backticks, trailing backslashes and shell metacharacters through Bash and Compose dotenv parsing without executing command substitutions, and imports managed values without reintroducing managed keys into the example file.
   - Conflicting MMR environment values are converged to a valid pair before commit, page-saved values win, and the shared repository loads the resulting snapshot.
   - The real docker deploy publication path runs the import CLI before the migration runner and launches the management commands with the merged .env values.
   - The real Docker Compose upgrade starts the built management image against a real PostgreSQL container, imports 37 untouched managed values while preserving one page-owned value, converges the MMR pair, stores the fractional parallel executor timeout, publishes Workbench, and is idempotent on the second publication.
@@ -189,7 +189,7 @@ case:
     expected_results: [15]
     forbidden_side_effects: [1]
   - id: AC-16
-    description: An existing deployment .env keeps user-set managed values and customised keys through the real merge with .env.example, persists exported process values instead of template defaults for missing keys, and imports managed values without reintroducing managed keys into the example file.
+    description: An existing deployment .env keeps user-set managed values and customised keys through the real merge with .env.example, persists exported process values instead of template defaults for missing keys, round-trips special characters including a combined single-quote and backtick value through Bash and Docker Compose dotenv parsing, and imports managed values without reintroducing managed keys into the example file.
     steps: [16]
     expected_results: [16]
     forbidden_side_effects: [1]

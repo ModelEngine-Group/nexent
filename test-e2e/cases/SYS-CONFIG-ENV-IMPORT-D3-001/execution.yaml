@@ -64,7 +64,10 @@ notes: >-
   AC-16 also exports AIDP_API_KEY, AIDP_SERVER_URL and a competing AIDP_TENANT_ID
   in the process environment while preparing the real deploy/env/.env, asserting
   that missing template keys persist the exported values and that a customised
-  .env key remains authoritative.
+  .env key remains authoritative. AIDP_API_KEY combines a single quote, two
+  backticks, a dollar sign, double quotes, a backslash and a hash; the case
+  asserts exact Bash sourcing and, when the Compose CLI is available, Docker
+  Compose dotenv parsing without executing command substitutions.
   AC-19 runs when a Docker daemon, Compose v2, nexent/nexent-management:latest
   (override with NEXENT_E2E_MANAGEMENT_IMAGE) and postgres:15-alpine (override
   with NEXENT_E2E_POSTGRES_IMAGE) are available; otherwise it skips unless

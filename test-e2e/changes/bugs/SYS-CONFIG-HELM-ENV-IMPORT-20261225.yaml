@@ -29,7 +29,9 @@ change:
     the shared import command and the SQL migration path including the account migration tools.
     Deployment .env preparation keeps existing .env values authoritative, writes non-empty
     operator process environment values for missing template keys instead of template defaults,
-    and still fills the remaining missing keys from .env.example.
+    still fills the remaining missing keys from .env.example, and encodes values containing
+    single quotes, backticks or trailing backslashes so Bash sourcing and Docker Compose dotenv
+    parsing both restore the exact original value.
   escaped_stage: D3
   coverage_gap:
     type: missing_boundary
@@ -39,7 +41,8 @@ change:
       that its container receives the deployment environment and runs the launcher. Its legacy
       .env step also did not assert that exported process environment values beat template
       defaults, and the image and .env merge tests did not assert the Runtime account migration
-      tools or the operator environment value precedence.
+      tools, the operator environment value precedence or the Compose dotenv quoting boundary for
+      values combining single quotes and backticks.
   feature_contract_changed: false
   affected_features:
     existing: [SYSTEM-CONFIGURATION]
@@ -63,6 +66,7 @@ change:
       - Keep the paused bootstrap Job and runtime-only Helm rendering behavior intact while the migration Job inherits the same environment sources.
       - Package the shared system configuration environment import modules and the account migration tools in the common backend image layer used by both Management and Runtime.
       - Preserve existing .env values and customised keys, write non-empty process environment values instead of template defaults for missing keys, keep empty process values on the template default, preserve legacy MCP token migration and keep fresh .env template comments.
+      - Round-trip values with single quotes, backticks, trailing backslashes and shell metacharacters through deployment .env preparation, Bash sourcing and Docker Compose dotenv parsing without executing command substitutions.
     reason: >-
       The Helm templates and shared image packaging are deployment contracts; manifest rendering
       and image-source assertions catch missing launcher, environment, image or migration tool
@@ -107,6 +111,11 @@ change:
     (test_deployment_env_merge.py and the shared image packaging assertion). SYS-CONFIG-ENV-IMPORT-D3-001
     AC-16 now also asserts exported process values are persisted instead of template defaults
     while customised .env keys keep their values, and the full D3 case (53 tests, including the
-    Docker Compose upgrade path) passed on WSL Ubuntu. A process value containing both a single
-    quote and a backtick is written Bash-safe, but Compose's dotenv parser keeps the backslash
-    before the backtick; that uncommon value combination is accepted as a Compose syntax boundary.
+    Docker Compose upgrade path) passed on WSL Ubuntu. Review follow-up closed the Compose dotenv
+    quoting gap: single quotes are used only when both parsers agree, values containing a single
+    quote, a trailing backslash or a backtick are encoded for Bash and Compose together, and a
+    reserved NEXENT_DOTENV_BACKTICK helper written before the referencing lines expands to the
+    literal backtick in both Bash and Compose. Traditional UT and the shell test suite now cover
+    single quotes, backticks, trailing backslashes and command-substitution payloads through Bash
+    sourcing and Docker Compose dotenv parsing, and SYS-CONFIG-ENV-IMPORT-D3-001 AC-16 persists
+    the combined value through the real deployment preparation and verifies the Compose parse.

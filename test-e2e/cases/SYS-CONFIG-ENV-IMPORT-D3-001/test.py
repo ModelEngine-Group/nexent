@@ -1663,6 +1663,7 @@ def test_environment_definitions_are_untouched(engine, monkeypatch):
 @pytest.mark.stage("D3")
 def test_old_env_values_survive_deployment_merge_and_import(engine, tmp_path):
     _reset(engine)
+    customer_api_key = "it's `aidp` $key \"q\" \\ # hash"
     project_root, old_env = _deployment_project_root(
         tmp_path,
         {
@@ -1694,7 +1695,7 @@ exec "{sys.executable}" -m deploy.common.bootstrap.import_env_system_config
         timeout=120,
         env={
             **os.environ,
-            "AIDP_API_KEY": "customer-aidp-key",
+            "AIDP_API_KEY": customer_api_key,
             "AIDP_SERVER_URL": "https://aidp.customer.example.internal",
             "AIDP_TENANT_ID": "process-tenant",
         },
@@ -1702,16 +1703,66 @@ exec "{sys.executable}" -m deploy.common.bootstrap.import_env_system_config
 
     assert result.returncode == 0, result.stderr
     assert "will retry on the next start" not in result.stderr
-    assert "AIDP_API_KEY=customer-aidp-key" in result.stdout
+    assert f"AIDP_API_KEY={customer_api_key}" in result.stdout
     assert "AIDP_SERVER_URL=https://aidp.customer.example.internal" in result.stdout
     assert "AIDP_TENANT_ID=customer-tenant" in result.stdout
-    assert "MAX_TENANT_COUNT=500" in old_env.read_text(encoding="utf-8")
-    assert "EXISTING_ONLY=keep" in old_env.read_text(encoding="utf-8")
-    assert "AIDP_API_KEY='customer-aidp-key'" in old_env.read_text(encoding="utf-8")
-    assert "AIDP_SERVER_URL='https://aidp.customer.example.internal'" in old_env.read_text(encoding="utf-8")
-    assert "AIDP_TENANT_ID=customer-tenant" in old_env.read_text(encoding="utf-8")
-    assert "mock-aidp-key" not in old_env.read_text(encoding="utf-8")
-    assert "MODEL_ENGINE_ENABLED=false" in old_env.read_text(encoding="utf-8")
+    merged = old_env.read_text(encoding="utf-8")
+    assert merged.splitlines()[0] == "NEXENT_DOTENV_BACKTICK='`'"
+    assert "MAX_TENANT_COUNT=500" in merged
+    assert "EXISTING_ONLY=keep" in merged
+    assert (
+        'AIDP_API_KEY="it\'s ${NEXENT_DOTENV_BACKTICK}aidp'
+        '${NEXENT_DOTENV_BACKTICK} \\$key \\"q\\" \\\\ # hash"'
+    ) in merged
+    assert merged.index("NEXENT_DOTENV_BACKTICK=") < merged.index("AIDP_API_KEY=")
+    assert "AIDP_SERVER_URL='https://aidp.customer.example.internal'" in merged
+    assert "AIDP_TENANT_ID=customer-tenant" in merged
+    assert "mock-aidp-key" not in merged
+    assert "MODEL_ENGINE_ENABLED=false" in merged
+
+    docker = shutil.which("docker")
+    compose_ready = docker is not None and subprocess.run(
+        [docker, "compose", "version"],
+        capture_output=True,
+        text=True,
+        timeout=30,
+    ).returncode == 0
+    if compose_ready:
+        compose_file = tmp_path / "compose.yaml"
+        compose_file.write_text(
+            "services:\n"
+            "  probe:\n"
+            "    image: busybox:1.36\n"
+            "    env_file:\n"
+            f"      - {old_env}\n",
+            encoding="utf-8",
+        )
+        composed = subprocess.run(
+            [
+                docker,
+                "compose",
+                "--env-file",
+                str(old_env),
+                "-f",
+                str(compose_file),
+                "config",
+                "--format",
+                "json",
+            ],
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+        assert composed.returncode == 0, composed.stdout + composed.stderr
+        environment = json.loads(composed.stdout)["services"]["probe"][
+            "environment"
+        ]
+        parsed_api_key = environment["AIDP_API_KEY"]
+        assert parsed_api_key in (
+            customer_api_key,
+            customer_api_key.replace("$", "$$"),
+        ), parsed_api_key
+
     assert _value(engine, "MAX_TENANT_COUNT") == 500
     assert _value(engine, "AGENT_AUTOMATION_POLL_INTERVAL_SECONDS") == 7
     assert _value(engine, "MAX_USERS_PER_TENANT") == DEFAULT_CATALOG.defaults[

@@ -1,6 +1,7 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Deployment .env preparation keeps operator environment values over template defaults."""
 
+import json
 import os
 import shutil
 import subprocess
@@ -10,6 +11,26 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[3]
 COMMON = ROOT / "deploy/common/common.sh"
+SPECIAL_VALUES = {
+    "SINGLE_QUOTE": "single'quote only",
+    "TRAILING_BACKSLASH": "ends-with-backslash\\",
+    "BACKTICK_ONLY": "only`backtick $x \\ y",
+    "QUOTE_AND_BACKTICK": "it's `b` $x \"q\" \\ # hash",
+    "QUOTE_BACKTICK_TRAILING": "it's `b` ending\\",
+}
+
+
+def docker_compose_available():
+    docker = shutil.which("docker")
+    if not docker:
+        return False
+    result = subprocess.run(
+        [docker, "compose", "version"],
+        capture_output=True,
+        text=True,
+        timeout=20,
+    )
+    return result.returncode == 0
 
 
 def run_shell(script, tmp_path, **environment):
@@ -89,6 +110,7 @@ def test_existing_env_receives_process_values_instead_of_template_defaults(tmp_p
     assert "CUSTOMER_URL=https://customer.example.internal" in merged
     assert "NEXENT_MCP_INTERNAL_TOKEN='legacy $MCP # token'" in merged
     assert merged.count("NEXENT_MCP_INTERNAL_TOKEN=") == 1
+    assert "NEXENT_DOTENV_BACKTICK" not in merged
     assert "real-customer-key" not in first.stdout + first.stderr
 
     snapshot = env_file.read_bytes()
@@ -177,7 +199,110 @@ printf 'TZ=%s\\n' "$TZ"
     assert "AIDP_API_KEY=real-key" in result.stdout
     assert "EMPTY_PROCESS=template-default" in result.stdout
     assert "TZ=UTC" in result.stdout
+    assert "NEXENT_DOTENV_BACKTICK" not in merged
     assert (project / "deploy/env/.env.example").read_bytes() == example_before
+
+
+def test_special_character_values_round_trip_through_bash(tmp_path):
+    marker = tmp_path / "command-substitution-ran"
+    values = dict(SPECIAL_VALUES)
+    values["QUOTE_AND_BACKTICK"] = (
+        f"it's `touch {marker}` $x \"q\" \\ # hash"
+    )
+    example_text = "".join(f"{key}=template\n" for key in values)
+    project, env_file = write_env_fixture(tmp_path, "KEEP=customer\n", example_text)
+
+    prints = "".join(
+        f"printf 'VALUE:%s=%s\\n' {key} \"${key}\"\n" for key in values
+    )
+    first = run_shell(
+        f'deployment_source_root_env "{project}" "{project}/docker"\n{prints}',
+        tmp_path,
+        **values,
+    )
+    for key, expected in values.items():
+        assert f"VALUE:{key}={expected}" in first.stdout
+    assert not marker.exists()
+
+    merged = env_file.read_text(encoding="utf-8")
+    assert merged.splitlines()[0] == "NEXENT_DOTENV_BACKTICK='`'"
+    assert (
+        sum(
+            line.startswith("NEXENT_DOTENV_BACKTICK=")
+            for line in merged.splitlines()
+        )
+        == 1
+    )
+    assert 'SINGLE_QUOTE="single\'quote only"' in merged
+    assert 'TRAILING_BACKSLASH="ends-with-backslash\\\\"' in merged
+    assert "BACKTICK_ONLY='only`backtick $x \\ y'" in merged
+    assert (
+        'QUOTE_AND_BACKTICK="it\'s ${NEXENT_DOTENV_BACKTICK}touch '
+        f'{marker}'
+        '${NEXENT_DOTENV_BACKTICK} \\$x \\"q\\" \\\\ # hash"'
+    ) in merged
+    assert 'QUOTE_BACKTICK_TRAILING="it\'s ${NEXENT_DOTENV_BACKTICK}b' in merged
+    assert "ending\\\\\"" in merged
+
+    snapshot = env_file.read_bytes()
+    run_shell(
+        f'deployment_source_root_env "{project}" "{project}/docker"',
+        tmp_path,
+        **values,
+    )
+    assert env_file.read_bytes() == snapshot
+
+
+@pytest.mark.skipif(
+    not docker_compose_available(), reason="Docker Compose CLI is required"
+)
+def test_special_character_values_parse_identically_in_docker_compose(tmp_path):
+    project, env_file = write_env_fixture(
+        tmp_path,
+        "KEEP=customer\n",
+        "".join(f"{key}=template\n" for key in SPECIAL_VALUES),
+    )
+    run_shell(
+        f'deployment_source_root_env "{project}" "{project}/docker"',
+        tmp_path,
+        **SPECIAL_VALUES,
+    )
+    compose_file = tmp_path / "compose.yaml"
+    compose_file.write_text(
+        "services:\n"
+        "  probe:\n"
+        "    image: busybox:1.36\n"
+        "    env_file:\n"
+        f"      - {env_file}\n",
+        encoding="utf-8",
+    )
+    result = subprocess.run(
+        [
+            "docker",
+            "compose",
+            "--env-file",
+            str(env_file),
+            "-f",
+            str(compose_file),
+            "config",
+            "--format",
+            "json",
+        ],
+        cwd=tmp_path,
+        env={**os.environ, "HOME": str(tmp_path)},
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    environment = json.loads(result.stdout)["services"]["probe"]["environment"]
+    for key, expected in SPECIAL_VALUES.items():
+        parsed = environment[key]
+        assert parsed == expected or parsed.replace("$$", "$") == expected, (
+            key,
+            parsed,
+            expected,
+        )
 
 
 def test_env_preparation_requires_template_and_existing_env(tmp_path):
