@@ -1,0 +1,57 @@
+schema_version: '1.0'
+change:
+  change_id: EVAL-BUILTIN-PRESET-EXPANSION-20261216
+  change_type: requirement
+  requirement_id: EVAL-BUILTIN-PRESET-EXPANSION-20261216
+  title: Builtin preset evaluator expansion
+  description: >-
+    Migration v2.9.2_003 seeds eleven agent-insight preset evaluators into the builtin catalog: three deterministic Code
+    evaluators (Exact Match, ROUGE Metric, Entity F1 Match) and eight LLM rubric evaluators (AI Flavor, Conciseness,
+    Language Consistency, Fluency, Criminality, Harmfulness, Maliciousness, Refusal Detection). LLM prompts keep the
+    tiered dimension rubric and fold tier-to-score anchors into the existing 0-1 judge contract; no engine, frontend or
+    deployment code changes.
+  affected_features:
+    existing: []
+    added: [EVAL-BUILTIN-CATALOG]
+    modified: []
+    retired: []
+  affected_cases:
+    existing: []
+    added: []
+    modified: []
+    retired: []
+  traditional_ut:
+    decision: add
+    behaviors:
+    - The migration seeds exactly eleven new builtin evaluators (three Code, eight LLM) system-wide, published, 0-1
+      score range, threshold 0.5, and stays idempotent via the ON CONFLICT guard plus the version-group backfill.
+    - Seeded names do not collide with the v2.5.0 builtins, so no row is silently dropped by the conflict guard.
+    - The three reference-dependent Code rows declare query+expected+actual (expected required) so no-set mode disables
+      them; the eight LLM rows declare query+actual.
+    - Every LLM prompt carries the query and actual placeholders, the untrusted-input injection guard, a tier-to-score
+      anchor section and the trailing 0-1 JSON contract, and never references the expected placeholder.
+    - All three embedded Code evaluators pass the four-stage authoring validation (syntax, AST shell and dunder scans,
+      whitelisted trial exec, signature) and stay self-contained so helpers resolve at call time under separate
+      globals and locals.
+    - Exact match compares strictly (case-sensitive, no whitespace normalization), treats a JSON string array as
+      multi-candidate any-match and reports the matched candidate index, falls back to plain-text comparison for
+      non-array references, and scores 0.0 with an explanatory reason when the reference is missing or blank.
+    - ROUGE lowercases and folds full-width ASCII, switches both sides to character-level tokens when either side
+      contains CJK, computes clipped ROUGE-1/ROUGE-2 and LCS ROUGE-L F1 with an identical-token fast path and a
+      2000-token LCS cap that reports truncation, and scores 0.0 with a reason when the reference is missing.
+    - Entity F1 requires JSON string arrays on both sides, trims, drops empties and deduplicates before matching,
+      counts TP/FP/FN over exact one-to-one matches, follows the formula defaults for empty lists, and scores 0.0 with
+      distinguishing reasons when the reference is missing, non-array, or the output is non-array.
+    test_selectors:
+    - test/backend/database/test_builtin_evaluator_expansion_migration.py
+    reason: >-
+      The change is seeded migration data plus self-contained sandboxed Code evaluator sources; the migration structure
+      and the deterministic evaluator behavior (success, boundary and error) are provable in unit tests that run the
+      extracted code through the production validation and runtime sandbox paths. No formal Case is added: the
+      evaluator engine, judge invocation and frontend no-set gating are existing covered behavior and remain unchanged,
+      and live LLM judging quality is model-dependent live-run acceptance, not automatable case evidence.
+  notes: >-
+    No product Python or frontend file changes; only the new migration, its unit tests, the feature catalog entry and
+    the ownership routing line. Ported from the agent-insight preset evaluator catalog (Apache-2.0, Huawei copyright)
+    via a machine-local extraction document; source prompts keep their tiered rubric with anchors folded into the
+    existing judge contract.

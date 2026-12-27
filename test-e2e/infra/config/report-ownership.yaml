@@ -160,6 +160,7 @@ feature_overrides:
 
   F-059: runtime
   UX-FILE-PREVIEW-SWITCH: system
+  EVAL-BUILTIN-CATALOG: evaluation
   NEXENT-SERVICE-REPLICAS: deployment
   AOS-MODEL: model
   AOS-TRANSPORT: runtime
