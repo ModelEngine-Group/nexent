@@ -160,15 +160,10 @@ describe("UT-FE-AUTO-BA4BBC902BC06BE6", () => {
     expandSection("vector");
     await enableVlm();
     await enableVlm();
-    expandSection("retrieval");
-    const topk = screen.getByRole("spinbutton", {
-      name: t("aidpKnowledge.createTopk"),
-    });
-    fireEvent.change(topk, { target: { value: "1.5" } });
-    fireEvent.blur(topk);
-    await screen.findByText(t("aidpKnowledge.validation.topK"));
-    expect(create).toBeDisabled();
-    fireEvent.change(topk, { target: { value: "2" } });
+    expect(document.getElementById("aidp-create-retrieval-panel")).toBeNull();
+    expect(
+      document.querySelector('button[aria-controls="aidp-create-retrieval-panel"]'),
+    ).toBeNull();
     await waitFor(() => expect(create).toBeEnabled());
     submit();
     submit();
@@ -179,7 +174,7 @@ describe("UT-FE-AUTO-BA4BBC902BC06BE6", () => {
       embedding_model: "embed-a",
       chunk_token_num: 512,
       chunk_overlap_num: 51,
-      topk: 2,
+      topk: 10,
       similarity: 0,
       is_personal: 0,
       caption_enable: 0,
