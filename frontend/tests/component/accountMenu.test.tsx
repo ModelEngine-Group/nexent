@@ -12,6 +12,8 @@ import {
 import { beforeEach, expect, test, vi } from "vitest";
 
 import { AvatarDropdown } from "@/components/auth/avatarDropdown";
+import zhDefaults from "@/public/locales/zh/custom.json";
+import enDefaults from "@/public/locales/en/custom.json";
 
 const state = vi.hoisted(() => ({
   user: {
@@ -107,6 +109,41 @@ async function openMenu() {
   await screen.findByRole("menu");
   await waitFor(() => expect(screen.getByRole("menu")).toBeVisible());
 }
+
+test.each([
+  ["zh", zhDefaults],
+  ["en", enDefaults],
+])(
+  "%s defaults hide community links and explicit settings toggle them for signed-in users and guests",
+  async (locale, defaults) => {
+    state.language = locale;
+    for (const user of [state.user, null]) {
+      state.user = user;
+      state.about = defaults.aboutConfig;
+      const view = render(<AvatarDropdown rail />);
+      await openMenu();
+      const links = ["accountMenu.github", "ModelEngine", "page.termsOfUse"];
+      for (const name of links) {
+        expect(screen.queryByRole("link", { name })).toBeNull();
+      }
+
+      state.about = "open";
+      view.rerender(<AvatarDropdown rail />);
+      for (const name of links) {
+        expect(await screen.findByRole("link", { name })).toBeVisible();
+      }
+
+      state.about = "close";
+      view.rerender(<AvatarDropdown rail />);
+      await waitFor(() => {
+        for (const name of links) {
+          expect(screen.queryByRole("link", { name })).toBeNull();
+        }
+      });
+      view.unmount();
+    }
+  }
+);
 
 test("profile navigation uses the shared transition and keeps modified clicks native", async () => {
   const navigate = vi.fn();
