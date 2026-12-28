@@ -31,6 +31,7 @@ def test_resource_metadata_roundtrip(monkeypatch, tmp_path, protocol):
     assert "_mcp_headers_by_server" not in model_wire
     assert "fixture-scoped-header" not in model_wire
     assert state["mcp_calls"] == 1
+    assert state["other_mcp_calls"] == 1
     arguments = state["mcp_arguments"]
     assert arguments["project_id"] == "fixture-project-007"
     assert "fixture-scoped-header" not in json.dumps(arguments)

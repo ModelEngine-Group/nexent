@@ -54,7 +54,6 @@ journey("FAF-D4-001", async (context) => {
     if ((await thinking.getAttribute("aria-checked")) === "true") await thinking.click();
     await expect(thinking).toHaveAttribute("aria-checked", "false");
     await page.keyboard.press("Escape");
-    await chat.selectMode("执行");
     await chat.startMessage("Execute the final-answer acceptance task.");
     conversations.push(chat.registerOwnedConversation("FAF-D4-001"));
     await chat.waitForCompletion(300_000, { confirmAbortedRunInHistory: true });

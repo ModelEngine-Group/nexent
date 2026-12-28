@@ -71,6 +71,7 @@ def test_signed_knowledge_lifecycle(record_property, monkeypatch, tmp_path):
     from agentos.identity import ServicePrincipal
     from permission.identity.agentos import sign_call
     from infrastructure.rdb.account_record import (
+        RolePermission,
         TenantGroupInfo,
         TenantGroupUser,
         UserAccount,
@@ -81,6 +82,7 @@ def test_signed_knowledge_lifecycle(record_property, monkeypatch, tmp_path):
     from infrastructure.rdb.knowledge_file_record import KnowledgeFileLifecycle
     from infrastructure.rdb.knowledge_jobs import FILES, JOBS, bind_knowledge_jobs, jobs
     from infrastructure.rdb.knowledge_search_records import KnowledgeRecord
+    from infrastructure.rdb.resource_grants import ResourceGrant
 
     def docker(*args):
         return subprocess.check_output(
@@ -164,7 +166,9 @@ def test_signed_knowledge_lifecycle(record_property, monkeypatch, tmp_path):
                 TenantGroupInfo.__table__,
                 TenantGroupUser.__table__,
                 UserAccount.__table__,
+                RolePermission.__table__,
                 KnowledgeRecord.__table__,
+                ResourceGrant.__table__,
                 ModelRecord.__table__,
                 TenantConfig.__table__,
                 AgentInfo.__table__,
@@ -172,6 +176,11 @@ def test_signed_knowledge_lifecycle(record_property, monkeypatch, tmp_path):
                 cleanse_jobs,
             ):
                 table.create(connection)
+            connection.execute(RolePermission.__table__.insert(), [
+                {"user_role": "DEV", "tenant_id": "tenant-a", "permission_category": "RESOURCE",
+                 "permission_type": resource, "permission_subtype": action}
+                for resource, action in (("kb", "view"), ("kb", "edit"), ("model", "use"))
+            ])
             connection.execute(ModelRecord.__table__.insert().values(
                 model_id=2, model_name="embed", model_type="embedding", tenant_id="tenant-a",
                 update_time=sa.text("TIMESTAMP '2026-12-14 10:00:00'"), delete_flag="N",

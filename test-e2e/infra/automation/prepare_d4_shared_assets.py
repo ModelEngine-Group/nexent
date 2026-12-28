@@ -453,8 +453,17 @@ async def prepare_chat(identity) -> dict:
 async def prepare_planning_chat(identity) -> dict:
     """Publish a disposable Agent with enough turns for the full Planning journey."""
     model = await _prepare_llm_name(identity, "d4_chat")
+    checkpoint = await _controlled_tool_id(identity, "planning_stop_checkpoint")
     agent_id, display_name, _ = await _create_agent(
-        identity, prefix="D4 Planning Agent", model_type="llm", model_id_override=model, max_steps=20,
+        identity, prefix="D4 Planning Agent", model_type="llm", model_id_override=model,
+        enabled_tool_ids=[checkpoint], max_steps=20,
+        prompt=(
+            "Complete the assigned task accurately and preserve requested markers. "
+            "When expressing a plan creation or structural revision as a Python action, use one "
+            "direct create_plan or update_plan call with literal arguments in its own code block. "
+            "Do not assign the result, print it, or combine it with another action. "
+            "Run each progress update and checkpoint in a separate action."
+        ),
     )
     async with client("config", token=identity.access_token) as api:
         response = await api.post("/agent/search_info", json={"agent_id": agent_id, "version_no": 0})

@@ -17,7 +17,9 @@ from fastapi import FastAPI, Request, Response
 from starlette.responses import StreamingResponse
 
 from contracts.conversation.messages import NO_ASSISTANT_MESSAGE
+from contracts.system.settings_catalog import DEFAULT_CATALOG
 from infrastructure.rdb import automation_execution, conversation_admission_state, workbench_mounts
+from infrastructure.system_configuration import runtime as system_configuration
 from management.db.automation import repository as automation_repository
 from management.db.conversation import prepared_turn as turn_store
 from web.server.agent_attachment_input import build_evaluation_input
@@ -53,6 +55,16 @@ def _local_http_client(**kwargs):
 
 
 _EVENTS = b"id: 1\ndata: first\n\nid: 2\ndata: done\n\n"
+
+
+@pytest.fixture(autouse=True)
+def default_system_configuration(monkeypatch):
+    async def load_defaults():
+        return DEFAULT_CATALOG.defaults
+
+    configuration = system_configuration.SystemConfigurationRuntime(loader=load_defaults)
+    configuration.store_snapshot(DEFAULT_CATALOG.defaults)
+    monkeypatch.setattr(system_configuration, "_process_runtime", configuration)
 
 
 def build_sdk_local_tool(config, *, observer=None):
@@ -1387,7 +1399,8 @@ async def _assert_prepared_evaluation_over_signed_http(monkeypatch, tmp_path, *,
     monkeypatch.setattr(knowledge_search.model_catalog, "get_model", metadata)
     monkeypatch.setattr(knowledge_permission, "get_user_tenant_by_user_id",
                         lambda user_id: {"tenant_id": "tenant-a", "user_role": "DEV"})
-    monkeypatch.setattr(knowledge_permission, "query_group_ids_by_user", lambda user_id: list(groups))
+    monkeypatch.setattr(knowledge_permission, "query_group_ids_by_user_in_tenant",
+                        lambda user_id, tenant_id: list(groups))
     monkeypatch.setattr(prepared_knowledge, "get_model_by_model_id", lambda mid, tenant: embedding_row
                         if (mid, tenant) == (91, "tenant-a") else None)
     monkeypatch.setattr(prepared_knowledge.KnowledgeSearchService, "search", search)
@@ -1995,6 +2008,16 @@ async def _assert_prepared_run_over_signed_http(monkeypatch, tmp_path):
     local_store = AsyncMock(return_value=AgentMemoryReceipt(memory_id=17, event="ADD"))
     monkeypatch.setattr(prepared_memory, "get_memory_store_service", lambda: SimpleNamespace(store=local_store))
 
+    async def read_authorized_memory(operation, _read_records, selection, ids, *, deadline):
+        assert operation == "prompt-memory-final-recheck"
+        assert (selection.tenant_id, selection.user_id, selection.agent_id, selection.conversation_id) == (
+            actor.tenant_id, actor.user_id, "7", "42",
+        )
+        assert ids == [29]
+        return {29: {"content": "authorized preference"}}
+
+    monkeypatch.setattr(prepared_memory, "optional_memory_io", read_authorized_memory)
+
     def owns(conversation_id, *, user_id, tenant_id):
         return (conversation_id, user_id, tenant_id) == (reference.conversation_id, actor.user_id, actor.tenant_id)
 
@@ -2054,7 +2077,7 @@ async def _assert_prepared_run_over_signed_http(monkeypatch, tmp_path):
             model_name="test-model", prompt_templates={"system_prompt": "Answer"},
             tools=[build_store_memory_tool({"memory_service": object()})],
             context_items=[{
-                "id": "memory:0", "type": "memory", "content": {"memory": "authorized preference"},
+                "id": "memory:0", "type": "memory", "content": {"memory": "stale snapshot preference"},
                 "metadata": {"authority": "retrieved"},
             }],
             pre_run_tool_events=search.observer_events(),
@@ -2102,7 +2125,15 @@ async def _assert_prepared_run_over_signed_http(monkeypatch, tmp_path):
     monkeypatch.setattr(prepared_evaluation, "get_model_by_model_id", lambda *_args: model_record)
     monkeypatch.setattr(prepared_evaluation, "AGENT_WORKSPACE_ROOT", str(tmp_path))
     monkeypatch.setattr(environment, "NEXENT_SANDBOX_DEFAULT_LEVEL", "local")
-    monkeypatch.setattr("infrastructure.rdb.agent_snapshot_records.search_agent_info_by_agent_id", lambda **_: {"model_ids": [11]})
+    def read_agent(agent_id, tenant_id, version_no=None):
+        assert (agent_id, tenant_id, version_no) == (7, actor.tenant_id, 3)
+        return {"agent_id": agent_id, "tenant_id": tenant_id, "created_by": actor.user_id, "model_ids": [11]}
+
+    monkeypatch.setattr("infrastructure.rdb.agent_snapshot_records.search_agent_info_by_agent_id", read_agent)
+    monkeypatch.setattr(
+        evaluation_snapshot, "get_user_role_by_tenant",
+        lambda *, user_id, tenant_id: ("DEV",) if (user_id, tenant_id) == (actor.user_id, actor.tenant_id) else (),
+    )
     monkeypatch.setattr(
         "management.services.model.run.controls.get_model_by_model_id",
         lambda model_id, tenant_id: model_record if (model_id, tenant_id) == (11, actor.tenant_id) else None,
@@ -2125,10 +2156,17 @@ async def _assert_prepared_run_over_signed_http(monkeypatch, tmp_path):
     assert request.resource.memory_search == search
     assert request.resource.tools[0].parameters == {}
     assert "synthetic-provider-secret" not in request.model_dump_json()
+    # A Runtime-selected hit carries a record ID so admission can recheck its body.
+    selected_search = PreparedMemorySearch(
+        query=search.query, result="", local_hits=[{"record_id": 29, "score": 0.9}],
+    )
+    request = request.model_copy(
+        update={"resource": request.resource.model_copy(update={"memory_search": selected_search})},
+    )
 
     async def hydrate(payload, signed_actor, materialize):
         assert payload == request and signed_actor == actor and materialize is prepared_run.prepare_run_snapshot
-        return materialize(payload, signed_actor)
+        return await asyncio.to_thread(materialize, payload, signed_actor)
 
     async def runner(info, **_kwargs):
         assert info.runtime_metadata == {"project": "demo"} and info.runtime_metadata_version == 4
@@ -2141,8 +2179,9 @@ async def _assert_prepared_run_over_signed_http(monkeypatch, tmp_path):
         assert info.context_input.items[-1].content["execution_records"] == [
             {"unit_index": None, "execution_event": None} | record for record in execution_records
         ]
-        memory_item = next(item for item in info.context_input.items if item.id == "memory:0")
-        assert memory_item.content["memory"] == "authorized preference"
+        memory_item = next(item for item in info.context_input.items if item.id == "memory:agent_short_term")
+        assert "authorized preference" in memory_item.content["memory"]
+        assert all(item.id != "memory:0" for item in info.context_input.items)
         store, = info.agent_config.tools
         tool = StoreMemoryTool(**store.metadata)
         assert "Stored successfully" in await asyncio.to_thread(tool.forward, "remembered")
@@ -2350,8 +2389,13 @@ async def _assert_prepared_run_over_signed_http(monkeypatch, tmp_path):
 
         original = await agentos.resume(AgentResume(**reference.model_dump()), actor.user_id, actor.tenant_id)
         events = b"".join([chunk async for chunk in original.body_iterator]).decode()
-        assert [json.loads(line.removeprefix("data: ")) for line in events.splitlines()
-                if line.startswith("data: ")][:2] == search.observer_events()
+        memory_call, memory_result = [
+            json.loads(line.removeprefix("data: ")) for line in events.splitlines() if line.startswith("data: ")
+        ][:2]
+        assert memory_call == search.observer_events()[0]
+        assert memory_result["type"] == "execution_logs"
+        assert "authorized preference" in memory_result["content"]
+        assert "stale snapshot preference" not in memory_result["content"]
         cursor = AgentResume(**reference.model_dump(), after_event_id=f"{reference.run_id}:3")
         replay = await agentos.resume(cursor, actor.user_id, actor.tenant_id)
         body = b"".join([chunk async for chunk in replay.body_iterator]).decode()
@@ -2453,7 +2497,7 @@ async def _assert_prepared_run_over_signed_http(monkeypatch, tmp_path):
             (0, "tool"), (1, "execution_logs"), (2, "thought"), (3, "final_answer"), (4, "turn_metrics_pending"),
         ]
         assert [(unit["unit_index"], unit["unit_content"]) for unit in batch["message_units"][1:4]] == [
-            (1, search.result), (2, "step"), (3, "answer"),
+            (1, memory_result["content"]), (2, "step"), (3, "answer"),
         ]
         assert json.loads(batch["message_units"][4]["unit_content"])["run_id"] == reference.run_id
 
@@ -2484,43 +2528,41 @@ async def _assert_prepared_planning_over_signed_http(monkeypatch, tmp_path):
         "resource": {
             "agent_id": 7, "version_no": 3, "name": "planning_agent", "description": "planning", "model_alias": "demo",
             "prompt_templates": {"system_prompt": "Plan before acting"},
-            "tools": [{"tool_id": name, "version": "1"} for name in ("create_plan", "update_plan_step")],
+            "tools": [{"tool_id": name, "version": "1"} for name in ("create_plan", "update_plan")],
         },
         "models": {"llm": {"model_id": 11, "alias": "demo", "revision": model_record_revision(model)}},
     })
     redis = Mock()
-    events = Mock()
-
-    class State:
-        current_plan = None
-
-        def created(self, plan):
-            self.current_plan = plan
-
-        def updated(self, plan, _step_id, _status):
-            self.current_plan = plan
+    redis.setex.return_value = True
+    events = []
+    invocation_id = "sealed-planning-fixture"
+    scope = {"tenant_id": principal.tenant_id, "user_id": principal.user_id,
+             "conversation_id": reference.conversation_id, "run_id": reference.run_id}
 
     async def execute(signed, actor):
         assert signed == payload and actor == principal
         info = prepared_evaluation.prepare_run_snapshot(signed, actor)
-        assert info.redis_client is redis and info.agent_config.enable_planning
-        create, update = [build_sdk_local_tool(tool, observer=info.observer) for tool in info.agent_config.tools]
-        state = State()
-        repo = PlanRepo(redis_client=info.redis_client)
-        for tool in (create, update):
-            tool.plan_repo = repo
-            tool.observer = events
-            tool._get_conversation_id = lambda: info.conversation_id
-            tool._get_user_id = lambda: info.user_id
-        create._on_plan_created = state.created
-        update._on_step_updated = state.updated
-        result = create.forward("Test", [{"id": str(i), "title": str(i)} for i in range(3)])
-        assert result["step_count"] == 3
-        assert update.forward("0", "completed")["status"] == "completed"
+        assert info.agent_config.enable_planning
+        planning = info.local_tool_context
+        assert planning.scope_base == scope
+        tools = {tool.name: tool.metadata for tool in info.agent_config.tools}
+        assert set(tools) == {"create_plan", "update_plan"}
+        planning.begin(invocation_id, lambda kind, content: events.append((kind.value, content)))
+        try:
+            result = tools["create_plan"].invoke({
+                "title": "Test",
+                "steps": [{"id": str(i), "title": f"Step {i}", "description": f"Perform step {i}"}
+                          for i in range(3)],
+                "require_confirmation": False,
+            })
+            assert result["step_count"] == 3
+            assert tools["update_plan"].invoke({"step_id": "0", "status": "completed"})["status"] == "completed"
+        finally:
+            planning.close()
         return reference
 
     monkeypatch.setattr(prepared_evaluation, "get_model_by_model_id", lambda *_: model)
-    monkeypatch.setattr(prepared_evaluation, "get_redis_client", lambda: redis)
+    monkeypatch.setattr(prepared_evaluation, "runtime_state_service", SimpleNamespace(enabled=True, client=redis))
     monkeypatch.setattr(prepared_evaluation, "AGENT_WORKSPACE_ROOT", str(tmp_path))
     monkeypatch.setattr(environment, "NEXENT_SANDBOX_DEFAULT_LEVEL", "local")
     monkeypatch.setattr(prepared_run, "start_prepared_run", execute)
@@ -2532,9 +2574,13 @@ async def _assert_prepared_planning_over_signed_http(monkeypatch, tmp_path):
         client = AgentOSClient(runtime_url, lambda **kwargs: _local_http_client(**kwargs))
         assert await client.start_prepared_run(payload, principal.user_id, principal.tenant_id) == reference
 
-    assert [call.args[0] for call in redis.setex.call_args_list] == ["plan:47:planning-user"] * 2
-    assert json.loads(redis.setex.call_args.args[2])["steps"][0]["status"] == "completed"
-    assert [call.args[1].value for call in events.add_message.call_args_list] == ["plan", "plan_step_update"]
+    checkpoint_scope = {**scope, "invocation_id": invocation_id}
+    assert [call.args[0] for call in redis.setex.call_args_list] == [PlanRepo.checkpoint_key(checkpoint_scope)] * 2
+    checkpoint = json.loads(redis.setex.call_args.args[2])
+    assert checkpoint["scope"] == checkpoint_scope and checkpoint["revision"] == 2
+    assert checkpoint["plan"]["steps"][0]["status"] == "completed"
+    assert events[0][0] == "plan"
+    assert any(kind == "plan_step_update" for kind, _ in events[1:])
 
 
 @contextmanager
@@ -3324,7 +3370,7 @@ async def _assert_signed_ephemeral_stream(monkeypatch, tmp_path):
     from contextlib import nullcontext
     from queue import Empty, SimpleQueue
     from threading import Event
-    from unittest.mock import AsyncMock, Mock
+    from unittest.mock import AsyncMock, Mock, PropertyMock
 
     from contracts.agent.requests import AgentRequest
     from agentos.protocol import PreparedEphemeralRun
@@ -3337,7 +3383,6 @@ async def _assert_signed_ephemeral_stream(monkeypatch, tmp_path):
     from management.services.agent.preparation import evaluation_snapshot, run as compile_run
     from management.services.model.run import controls as run_controls
     from nexent.core.agents.orchestration import entry as sdk_runner
-    from infrastructure.redis.plan_repo import PlanRepo
     from nexent.core.concurrency import LanePolicy, ThreadManager
     from nexent.monitor import get_agent_monitoring_context
     from runtime.agentos.debug import ownership as debug_lifecycle
@@ -3352,8 +3397,10 @@ async def _assert_signed_ephemeral_stream(monkeypatch, tmp_path):
         "delete_flag": "N", "display_name": "demo", "model_name": "demo", "model_repo": None,
         "base_url": "http://provider.invalid/v1", "api_key": "synthetic", "update_time": "revision",
     })
-    redis = Mock(side_effect=AssertionError("Debug planning accessed shared Redis"))
-    monkeypatch.setattr(prepared_evaluation, "get_redis_client", redis)
+    state_service = Mock(enabled=True)
+    redis = PropertyMock(side_effect=AssertionError("Debug planning accessed shared Redis"))
+    monkeypatch.setattr(type(state_service), "client", redis, raising=False)
+    monkeypatch.setattr(prepared_evaluation, "runtime_state_service", state_service)
     monkeypatch.setattr(prepared_evaluation, "get_model_by_model_id", lambda *_: model)
     monkeypatch.setattr(prepared_evaluation, "AGENT_WORKSPACE_ROOT", str(tmp_path / "debug-plans"))
     monkeypatch.setattr(environment, "NEXENT_SANDBOX_DEFAULT_LEVEL", "local")
@@ -3449,30 +3496,23 @@ async def _assert_signed_ephemeral_stream(monkeypatch, tmp_path):
         assert context.conversation_id is None
         if getattr(getattr(info, "agent_config", None), "enable_planning", False):
             assert permit_plan.wait(4), "Management did not publish scope before SDK execution"
-            create, update = [build_sdk_local_tool(tool, observer=info.observer) for tool in info.agent_config.tools]
-            class PlanState:
-                current_plan = None
-
-                def created(self, value):
-                    self.current_plan = value
-
-                def updated(self, value, _step_id, _status):
-                    self.current_plan = value
-
-            plan = PlanState()
-            repo = PlanRepo(redis_client=info.redis_client)
-            for tool in (create, update):
-                tool.observer = info.observer
-                tool.plan_repo = repo
-                tool._get_conversation_id = lambda: 0
-                tool._get_user_id = lambda: info.user_id
-            create._on_plan_created = plan.created
-            update._on_step_updated = plan.updated
-            created = create.forward("Debug plan", [{"id": str(i), "title": str(i)} for i in range(3)])
-            assert update.forward("0", "completed")["status"] == "completed"
-            assert repo.load(0, info.user_id)["plan_id"] == created["plan_id"]
-            if info.stop_event.wait(5):
-                worker_stopped.set()
+            planning = info.local_tool_context
+            assert planning.scope_base is None
+            tools = {tool.name: tool.metadata for tool in info.agent_config.tools}
+            planning.begin("debug-planning-fixture", lambda kind, content: info.observer.add_message("", kind, content))
+            try:
+                created = tools["create_plan"].invoke({
+                    "title": "Debug plan",
+                    "steps": [{"id": str(i), "title": f"Step {i}", "description": f"Perform step {i}"}
+                              for i in range(3)],
+                    "require_confirmation": False,
+                })
+                assert tools["update_plan"].invoke({"step_id": "0", "status": "completed"})["status"] == "completed"
+                assert planning.current_plan.plan_id == created["plan_id"]
+                if info.stop_event.wait(5):
+                    worker_stopped.set()
+            finally:
+                planning.close()
             return
         info.observer.queue.put(json.dumps({"type": "final_answer", "content": "answer"}))
         if info.query == "wait":
@@ -3520,7 +3560,7 @@ async def _assert_signed_ephemeral_stream(monkeypatch, tmp_path):
 
         resource = template.resource.model_copy(update={
             "version_no": 0,
-            "tools": [ToolBinding(tool_id=name, version="1") for name in ("create_plan", "update_plan_step")],
+            "tools": [ToolBinding(tool_id=name, version="1") for name in ("create_plan", "update_plan")],
         })
         fields = template.model_dump(exclude={"run_id", "runtime_metadata"})
         return PreparedEvaluationRun.model_validate(fields | {
@@ -3628,12 +3668,17 @@ async def _assert_signed_ephemeral_stream(monkeypatch, tmp_path):
                         async for line in lines:
                             if line.startswith("data: "):
                                 debug_events.append(json.loads(line[6:]))
-                                if len(debug_events) == 2:
+                                if len(debug_events) == 3:
                                     break
-                        assert [event["type"] for event in debug_events] == ["plan", "plan_step_update"]
+                        assert [event["type"] for event in debug_events] == [
+                            "plan", "plan_step_update", "plan_step_update",
+                        ]
                         created = json.loads(debug_events[0]["content"])
-                        updated = json.loads(debug_events[1]["content"])
-                        assert created["title"] == "Debug plan" and updated["status"] == "completed"
+                        assert created["title"] == "Debug plan"
+                        assert [json.loads(event["content"]) for event in debug_events[1:]] == [
+                            {"step_id": "0", "status": "completed"},
+                            {"step_id": "1", "status": "in_progress"},
+                        ]
                         stop_url = f"/agent/stop/{debug.headers['run_id']}"
                         foreign = await browser.get(stop_url, headers={"Authorization": "foreign"})
                         assert foreign.json()["already_stopped"] is True and not cancel_signals
@@ -4167,7 +4212,10 @@ async def test_background_management_handoff_over_signed_http(monkeypatch, mode)
         assert (ref, user, tenant) == (reference, actor.user_id, actor.tenant_id)
         assert request.model_id == 7 and request.enable_automation_tool is False
         assert request.tool_params.agents["root"].tools == {"search": {"top_k": 5}}
-        assert options == {"current_user_message_id": 23, "automation_execution": True}
+        assert options["current_user_message_id"] == 23
+        assert options["automation_execution"] is True
+        assert options["token_origin"].source == "scheduled_task"
+        assert options["token_origin"].source_id is None
         return None if mode == "unsupported" else snapshot
 
     async def project(client, ref, row):

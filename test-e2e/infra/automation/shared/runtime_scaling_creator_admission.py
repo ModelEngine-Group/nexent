@@ -133,7 +133,7 @@ def exercise_creator_admission(urls, stable_url, identities, prepared, token, ki
             for slot, client in clients.items():
                 response = client.post(path, headers=auth["owner"], json=payload("owner", "candidate", f"quota-{slot}"))
                 if kind == "agent":
-                    assert_admission_rejection(response, 429, "RUNTIME_CAPACITY_FULL")
+                    assert_admission_rejection(response, 429, "THREAD_POOL_CAPACITY_FULL")
                 else:
                     require_status(response, 429, "Creator skill shared quota")
                     assert response.json() == {"message": {"code": "RUNTIME_CAPACITY_EXCEEDED", "retryable": True}}

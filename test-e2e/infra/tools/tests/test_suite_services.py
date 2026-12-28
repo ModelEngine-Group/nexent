@@ -60,6 +60,27 @@ class ServiceTests(unittest.TestCase):
                     self.assertTrue(call.kwargs["stdout"].closed)
                 self.assertTrue((Path(root) / "runtime").is_dir())
 
+    def test_bind_collision_starts_again_on_a_new_port(self):
+        with tempfile.TemporaryDirectory() as root:
+            processes = [MagicMock(), MagicMock(), MagicMock()]
+            for process, code in zip(processes, (None, 1, None)):
+                process.poll.return_value = code
+            env = {"NEXENT_TEST_ASSETS_CONTAINER_HOST": "test-host"}
+
+            def start(*args, **kwargs):
+                process = processes.pop(0)
+                if process.poll() == 1:
+                    kwargs["stdout"].write("[Errno 10048] error while attempting to bind\n")
+                    kwargs["stdout"].flush()
+                return process
+
+            with patch.object(services.subprocess, "Popen", side_effect=start), \
+                 patch.object(services, "wait_ready", side_effect=[None, RuntimeError("exited"), None]), \
+                 patch.object(services, "free_port", side_effect=[10001, 10002, 10003]):
+                with services.controlled_services(Path(root), Path(root), env, True):
+                    self.assertEqual(env["NEXENT_TEST_MCP_URL"], "http://test-host:10003/mcp")
+                self.assertIn("Errno 10048", (Path(root) / "logs/test-mcp.log").read_text(encoding="utf-8"))
+
     def test_stubborn_service_killed_and_other_service_still_cleaned(self):
         with tempfile.TemporaryDirectory() as root:
             processes = [MagicMock(), MagicMock()]

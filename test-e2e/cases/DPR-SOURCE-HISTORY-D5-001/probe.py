@@ -42,7 +42,7 @@ def session_scope():
 
 repository.get_db_session = session_scope
 conversation_projection.get_db_session = session_scope
-migration = Path("/opt/deploy/sql/migrations/v2.9.0_018_knowledge_source_reference.sql")
+migration = Path("/opt/nexent/sql/migrations/v2.9.0_018_knowledge_source_reference.sql")
 try:
     with engine.begin() as connection:
         connection.exec_driver_sql("CREATE SCHEMA nexent")

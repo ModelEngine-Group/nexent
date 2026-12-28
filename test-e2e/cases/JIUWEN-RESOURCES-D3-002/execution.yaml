@@ -4,7 +4,9 @@ implementations:
 - framework: pytest
   file: test_collaboration.py
   selector: test_
-timeout_seconds: 270
+timeout_seconds: 900
+notes: The case starts its own HTTP fixtures and, on Linux, its own Docker sandbox resources.
+  The suite budget covers sequential variants without changing their individual deadlines.
 acceptance_bindings:
   AC-09:
   - test_same_endpoint_a2a_inspects_each_image_in_a_bounded_batch

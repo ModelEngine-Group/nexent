@@ -95,20 +95,34 @@ def controlled_services(repo, directory, env, enabled, required_mock_services=()
             if not host or not mcp_host:
                 raise RuntimeError("Configure container-reachable controlled service hosts explicitly")
             for name, suffix, ready_path in (("test-assets", "ASSETS", "/health"), ("test-mcp", "MCP", "/mcp")):
-                port = free_port()
                 log_path = directory / "logs" / f"{name}.log"
                 log_path.parent.mkdir(parents=True, exist_ok=True)
-                output = log_path.open("w", encoding="utf-8")
-                handles.append(output)
                 variable = "NEXENT_TEST_API_WIRE_LOG" if suffix == "ASSETS" else "NEXENT_TEST_MCP_WIRE_LOG"
                 env[variable] = str(directory / "runtime" / f"{name}-wire.jsonl")
-                # Inherit the worker process group so its timeout kills all services too.
-                process = subprocess.Popen([sys.executable, str(repo / "test-e2e/infra/environment/services" / name / "server.py"),
-                                            "--host", "0.0.0.0", "--port", str(port)],
-                                           cwd=repo, env=env, stdout=output, stderr=subprocess.STDOUT)
-                processes.append(process)
-                wait_ready(f"http://127.0.0.1:{port}{ready_path}", process,
-                           accepted_statuses=(200, 400, 405, 406) if suffix == "MCP" else (200,))
+                for attempt in range(1, 4):
+                    port = free_port()
+                    attempt_log = log_path if attempt == 1 else log_path.with_name(f"{name}-start-{attempt}.log")
+                    output = attempt_log.open("w", encoding="utf-8")
+                    handles.append(output)
+                    # Inherit the worker process group so its timeout kills all services too.
+                    process = subprocess.Popen(
+                        [sys.executable, str(repo / "test-e2e/infra/environment/services" / name / "server.py"),
+                         "--host", "0.0.0.0", "--port", str(port)],
+                        cwd=repo, env=env, stdout=output, stderr=subprocess.STDOUT,
+                    )
+                    processes.append(process)
+                    try:
+                        wait_ready(f"http://127.0.0.1:{port}{ready_path}", process,
+                                   accepted_statuses=(200, 400, 405, 406) if suffix == "MCP" else (200,))
+                        break
+                    except RuntimeError:
+                        if process.poll() is None or attempt == 3:
+                            raise
+                        output.close()
+                        error = attempt_log.read_text(encoding="utf-8", errors="replace")
+                        if not any(f"[Errno {code}] error while attempting to bind" in error
+                                   for code in (48, 98, 10048)):
+                            raise
                 endpoint = "/mcp" if suffix == "MCP" else ""
                 advertised_host = mcp_host if suffix == "MCP" else host
                 env[f"NEXENT_TEST_{suffix}_URL"] = f"http://{advertised_host}:{port}{endpoint}"

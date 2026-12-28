@@ -30,6 +30,7 @@ def test_local_source_alias_deployment(monkeypatch, tmp_path, record_property):
         resolve_ingestion_file,
     )
     from nexent.storage.models import OperationContext, StorageScope
+    from permission.authorization import rbac
 
     from agentos.identity import ServicePrincipal
     from infrastructure.storage.knowledge.ingestion import knowledge_ingestion_ports
@@ -42,6 +43,14 @@ def test_local_source_alias_deployment(monkeypatch, tmp_path, record_property):
     from infrastructure.rdb.knowledge_file_record import KnowledgeFileLifecycle
     from infrastructure.rdb.knowledge_ingestion import bind_ingestion_records
     from infrastructure.rdb.knowledge_search_records import KnowledgeRecord
+    from infrastructure.rdb.resource_grants import ResourceGrant
+
+    monkeypatch.setattr(rbac, "_ensure_loaded", lambda: None)
+    monkeypatch.setattr(
+        rbac, "_points_for",
+        lambda roles, tenant_id=None: frozenset({"kb:view", "kb:edit"})
+        if tenant_id == "tenant-a" and "DEV" in roles else frozenset(),
+    )
 
     name, engine = "nexent-local-alias-" + uuid4().hex, None
 
@@ -144,6 +153,7 @@ def test_local_source_alias_deployment(monkeypatch, tmp_path, record_property):
                 TenantGroupInfo.__table__,
                 TenantGroupUser.__table__,
                 KnowledgeRecord.__table__,
+                ResourceGrant.__table__,
             ):
                 table.create(connection)
             connection.execute(

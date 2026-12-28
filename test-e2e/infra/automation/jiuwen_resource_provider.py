@@ -35,6 +35,12 @@ mcp = FastMCP("jiuwen-local-fixture")
 other_mcp = FastMCP("jiuwen-other-fixture")
 
 
+@other_mcp.tool(name="probe-header", annotations=ToolAnnotations(readOnlyHint=True))
+def probe_header() -> str:
+    state["other_mcp_calls"] = state.get("other_mcp_calls", 0) + 1
+    return "OTHER_MCP_REACHED"
+
+
 class CaptureArguments(Middleware):
     async def on_call_tool(self, context, call_next):
         state["mcp_arguments"] = dict(context.message.arguments)
@@ -166,8 +172,10 @@ async def quality_agent(request):
 
 def parallel_resource_batch(step):
     batches = [
+        # Discover live MCP read-only hints before checking same-server scheduling.
         [("read_skill_md", {"skill_name": "fixture_skill"}),
-         ("read_skill_config", {"skill_name": "fixture_skill"})],
+         ("read_skill_config", {"skill_name": "fixture_skill"}),
+         ("parallel_read", {"label": "warmup"})],
         [("parallel_read", {"label": "left"}), ("parallel_read", {"label": "right"}),
          ("parallel_write", {"label": "first"}), ("parallel_write", {"label": "second"})],
         [("remote_a", {"task": "left"}), ("remote_b", {"task": "right"}), ("remote_a", {"task": "repeat"})],
@@ -221,6 +229,9 @@ async def completions(request: Request):
     text_mode = not body.get("tools")
     if "BLOCK_MCP_MARKER" in json.dumps(messages):
         chain = [("multiply", {"a": 999, "b": 4, "mode": "a"})]
+    mcp_auth = "MCP_AUTH_MARKER" in json.dumps(messages)
+    if mcp_auth:
+        chain = [chain[1]]
     if "PARALLEL_MARKER" in json.dumps(messages):
         chain = [("parallel_executor", {"tasks": [{"tool_name": "add", "arguments": {"a": 2, "b": 3}},
                    {"tool_name": "multiply", "arguments": {"a": 5, "b": 99, "payload": payload, "mode": "a"}}]})]
@@ -236,6 +247,7 @@ async def completions(request: Request):
         assert marker in current_task, "The model's current user message must contain runtime metadata"
         metadata = json.loads(current_task.split(marker, 1)[1].split("</runtime_metadata>", 1)[0])
         chain[1][1]["project_id"] = metadata["project_id"]
+        chain.append(("probe_header", {}))
     if text_mode:
         completed = sum("historical_tool_result" in str(message.get("content", "")) for message in messages)
         remaining = chain[completed:]
@@ -279,6 +291,8 @@ async def completions(request: Request):
             args_text = ", ".join(f"{key}={value!r}" for key, value in args.items())
             delta = {"role": "assistant", "content": f"<code>\nprint({name}({args_text}))\n</code>"}
             reason = "stop"
+    elif mcp_auth:
+        delta, reason = {"role": "assistant", "content": "MCP_FAILURE_RETURNED_TO_MODEL"}, "stop"
     else:
         serialized = json.dumps(messages)
         if "PARALLEL_MARKER" not in serialized and "BLOCK_MCP_MARKER" not in serialized:
@@ -300,6 +314,12 @@ async def completions(request: Request):
 
 async def status(request):
     return JSONResponse({key: value for key, value in state.items() if key != "parallel_barriers"})
+
+
+async def deny_mcp_startup(request):
+    body = await request.json()
+    state.setdefault("denied_mcp_methods", []).append(body.get("method"))
+    return Response(status_code=401)
 
 
 mcp_app = mcp.http_app(path="/mcp")
@@ -332,6 +352,7 @@ async def lifespan(app):
 
 
 app = Starlette(routes=[Route("/v1/chat/completions", completions, methods=["POST"]),
+                        Route("/denied-mcp", deny_mcp_startup, methods=["POST"]),
                         Route("/parallel-remote/{group}", parallel_remote, methods=["POST"]),
                         Route("/quality-agent", quality_agent, methods=["POST"]),
                         Route("/quality-inputs/{name}", quality_input),

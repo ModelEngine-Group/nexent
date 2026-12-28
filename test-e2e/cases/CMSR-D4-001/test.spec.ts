@@ -53,7 +53,6 @@ journey("CMSR-D4-001", async (context) => {
     owned.push(current);
     await fixture("reset", ["--nonce", current.nonce, "--mode", mode]);
     await chat.openAgent(current.display);
-    await chat.selectMode("执行");
     await chat.startMessage("Execute one code action and finish.");
     current.conversation = chat.currentConversationId();
     await expect.poll(async () => (await state()).paused, { timeout: 60000 }).toBe("failed");

@@ -93,7 +93,7 @@ def test_knowledge_source_history(record_property):
                 "NEXENT_POSTGRES_PASSWORD=fixture-password",
                 "-e",
                 "POSTGRES_DB=source_reference",
-                "nexent/nexent-management:latest",
+                image,
                 "-",
             ],
             input=Path(__file__).with_name("probe.py").read_text(encoding="utf-8"),
@@ -115,12 +115,9 @@ def test_knowledge_source_history(record_property):
             == hashlib.sha256(migration.read_bytes()).hexdigest()
         )
         for name, actual in evidence["source_hashes"].items():
-            assert (
-                actual
-                == hashlib.sha256(
-                    (root / "backend" / (name.replace(".", "/") + ".py")).read_bytes()
-                ).hexdigest()
-            ), name
+            source_root = root if name.startswith("web.") else root / "backend"
+            source = source_root / (name.replace(".", "/") + ".py")
+            assert actual == hashlib.sha256(source.read_bytes()).hexdigest(), name
     finally:
         owned = docker("ps", "-aq", "--filter", "label=nexent.test_run=" + run_id)
         for identity in owned.splitlines():

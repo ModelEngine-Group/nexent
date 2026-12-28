@@ -1,7 +1,7 @@
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
 import { join } from "node:path";
-import { writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { journey } from "../../infra/automation/d4/runner/journey";
 import { executeFixedScenario } from "../../infra/automation/d4/runner/scenario";
 import { runToken } from "../../infra/automation/d4/runner/runtime-config";
@@ -13,6 +13,22 @@ import { deploymentCoreSwitch } from "../../infra/automation/d4/runner/deploymen
 journey("PW-CHAT-03", async (context) => {
   const { page, expect, contract } = context;
   const token = runToken("PW-CHAT-03");
+  const checkpointMarker = `STOP-${token}`;
+  const checkpointLog = process.env.NEXENT_TEST_MCP_WIRE_LOG;
+  const checkpointState = () => {
+    if (!checkpointLog || !existsSync(checkpointLog)) return "waiting";
+    const content = readFileSync(checkpointLog, "utf8");
+    for (const line of content.split("\n").slice(0, -1).reverse()) {
+      const entry = JSON.parse(line);
+      if (
+        entry.tool === "planning_stop_checkpoint" &&
+        entry.arguments?.marker === checkpointMarker
+      ) {
+        return entry.result;
+      }
+    }
+    return "waiting";
+  };
   const chat = new ChatPage(page);
   let agentDisplay = "";
   let planItems = 0;
@@ -20,7 +36,8 @@ journey("PW-CHAT-03", async (context) => {
   let conversationId: number | undefined;
   let ordinaryReply = "";
   const ownedRunIds = new Set<string>();
-  const card = () => page.locator('[data-slot="clarification-message"]').last();
+  const cards = page.locator('[data-slot="clarification-message"]');
+  const card = () => cards.last();
   const review = () => card().locator("..");
   const runRequest = () =>
     page.waitForRequest(
@@ -179,8 +196,9 @@ journey("PW-CHAT-03", async (context) => {
         return `opened ${agentDisplay} without a manual Planning control`;
       },
       async () => {
+        expect(checkpointLog, "runner-owned MCP wire log path").toBeTruthy();
         await chat.startMessage(
-          `请先提出软件发布协调计划供我确认，暂不执行。全部工作为给定材料的文字分析，不运行命令、不写文件、不访问外部服务，也无需实际仓库。材料：API v1的/status返回status=ok，v2增加可选api_version=2；UI当前只读status，新版需显示api_version并对v1回退为1；SQLite orders(id,status)有(1,open)/(2,closed)两行，迁移新增可空processed_at，回滚保留原有行。验收是v1/v2兼容、迁移及回滚不丢数据。计划包含输入核对、风险检查、基于给定样例的推导验证和内联发布报告；确认后逐项分析并更新实际进度。无需其他产品输入。最终标记PLAN-${token}。`,
+          `请先提出软件发布协调计划供我确认，暂不执行。材料：API v1的/status返回status=ok，v2增加可选api_version=2；UI当前只读status，新版需显示api_version并对v1回退为1；SQLite orders(id,status)有(1,open)/(2,closed)两行，迁移新增可空processed_at，回滚保留原有行。验收是v1/v2兼容、迁移及回滚不丢数据。计划依次包含输入核对、受控暂停检查、风险检查与样例推导、内联发布报告。确认后先完成输入核对并更新进度，再调用测试工具 planning_stop_checkpoint，参数 marker="${checkpointMarker}"；等工具返回后才开始后续步骤。不得在确认前调用测试工具。其余全部是文字分析，不运行命令、不写文件、不访问其他服务，也无需实际仓库。最终标记PLAN-${token}。`,
         );
         conversationId = chat.registerOwnedConversation("PW-CHAT-03");
         await chat.waitForCompletion();
@@ -189,6 +207,7 @@ journey("PW-CHAT-03", async (context) => {
         planItems = await plan.locator("li").count();
         expect(planItems).toBeGreaterThan(0);
         await expect(plan.locator("li .line-through")).toHaveCount(0);
+        expect(checkpointState()).toBe("waiting");
         return "proposal completed with pending plan and review card before execution";
       },
       async () => {
@@ -256,9 +275,11 @@ journey("PW-CHAT-03", async (context) => {
         await expect(
           page.locator('[data-slot="clarification-message"]'),
         ).toHaveCount(2);
+        await expect.poll(checkpointState, { timeout: 180000 }).toBe("started");
         return "confirmed plan started and progress advanced without another confirmation card";
       },
       async () => {
+        expect(checkpointState()).toBe("started");
         const completedBeforeStop = (await visibleSteps())
           .filter((step) => step.completed)
           .map((step) => step.title);
@@ -297,14 +318,16 @@ journey("PW-CHAT-03", async (context) => {
         return "Stop and refresh restored actual progress without completing unfinished work";
       },
       async () => {
+        const previousCards = await cards.count();
         await chat.sendAndWait(
-          `请先提出一个新的部署报告计划供我选择，暂不执行。报告最终只需返回DIRECT-${token}。`,
+          `开始一项新的发布审核任务。材料：旧客户端只识别status，新客户端还读api_version，历史订单必须在升级和回滚后保留。交付物是兼容性矩阵、迁移与回滚风险表、逐项验收结论，全部基于这些材料做文字分析，不运行命令、不写文件。先提出待确认的执行计划，暂不执行。实际完成报告时在结尾标记DIRECT-${token}。`,
           300000,
           { confirmAbortedRunInHistory: true },
         );
-        await card()
-          .getByRole("radio", { name: "不使用plan执行", exact: true })
-          .check();
+        await expect(cards).toHaveCount(previousCards + 1);
+        const direct = card().getByRole("radio", { name: "不使用plan执行", exact: true });
+        await expect(direct).toBeEnabled();
+        await direct.check();
         const pending = runRequest();
         await card()
           .getByRole("button", { name: "提交并继续", exact: true })
@@ -317,9 +340,11 @@ journey("PW-CHAT-03", async (context) => {
         return "execute without plan sent a new ordinary run with enable_plan=false and completed the task";
       },
       async () => {
+        const previousCards = await cards.count();
         await chat.sendAndWait(
           "基于本会话已给定的API v1/v2、UI兼容和SQLite迁移材料，提出一份新的发布风险调查执行计划供我审核。调查目标是旧客户端兼容、迁移不丢行及回滚可逆；全部工作仅对给定材料做文字推导，无需新仓库或外部服务，不写文件。暂不执行。",
         );
+        await expect(cards).toHaveCount(previousCards + 1);
         const before = requests;
         await card().getByRole("button", { name: "取消", exact: true }).click();
         await expect(
@@ -388,7 +413,7 @@ journey("PW-CHAT-03", async (context) => {
             (step: { status?: string }) => step.status === "completed",
           ),
         ).toBe(true);
-        await chat.waitForCompletion();
+        await chat.waitForCompletion(300_000, { requireCompletionIndicator: true });
         expect(requests).toBe(before + 1);
         await expect(
           card().getByRole("button", { name: "已提交", exact: true }),
