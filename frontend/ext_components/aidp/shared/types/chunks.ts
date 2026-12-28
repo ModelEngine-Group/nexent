@@ -25,6 +25,30 @@ export interface AidpChunk {
   updated_at?: string;
 }
 
+export interface AidpChunkDetail extends AidpChunk {
+  /** POC-only dense file position. Never present on list items. */
+  offset?: number;
+}
+
+export interface AidpStructureNode {
+  node_id: string;
+  parent_id: string | null;
+  title: string;
+  node_type: string | null;
+  level: number | null;
+  page_index: number | null;
+  page_end_index: number | null;
+  first_chunk_id: number | null;
+  last_chunk_id: number | null;
+  subtree_first_chunk_id: number | null;
+  subtree_last_chunk_id: number | null;
+}
+
+export interface AidpFileStructure {
+  page_available: boolean;
+  nodes: AidpStructureNode[];
+}
+
 export interface AidpChunkListResponse {
   value: AidpChunk[];
   total_count: number;

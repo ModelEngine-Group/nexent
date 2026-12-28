@@ -5,7 +5,7 @@
 import { useDeployment } from "@/components/providers/deploymentProvider";
 import { useFilePreviewDisabled } from "@/hooks/useFilePreviewDisabled";
 import dynamic from "next/dynamic";
-import React, { useCallback, useState } from "react";
+import React, { useCallback, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { App, Button, ConfigProvider, Tooltip } from "antd";
 import {
@@ -24,6 +24,8 @@ import log from "@/lib/logger";
 import AidpSemanticChunksPanel from "../knowledge-files/AidpSemanticChunksPanel";
 import type { AidpKbBindingInput } from "../knowledge-files/hooks/useAidpChunkMetadata";
 import AidpFileSummaryPanel from "./AidpFileSummaryPanel";
+import { AidpPdfNavigation } from "./pdfNavigation";
+import type { PdfNavigation } from "@/types/file";
 import styles from "./AidpFileDetail.module.css";
 
 const AidpPdfViewer = dynamic(
@@ -76,6 +78,12 @@ const AidpFileDetailView: React.FC<AidpFileDetailViewProps> = ({
   const previewEnabled = aidpPocMode && !filePreviewDisabled;
   const summaryEnabled = aidpPocMode && kbSummaryEnabled;
   const activeTab = summaryEnabled ? requestedTab : "chunks";
+  const isPdf =
+    /\.pdf$/i.test(file.file_name) || file.file_type?.toLowerCase() === "pdf";
+  const navigation = useMemo<PdfNavigation | undefined>(
+    () => (previewEnabled && isPdf ? { page: 0, jump: null } : undefined),
+    [previewEnabled, isPdf]
+  );
 
   const loadOriginal = useCallback(
     () => aidpKnowledgeService.downloadDoc(kdsId, file.file_uuid),
@@ -181,11 +189,13 @@ const AidpFileDetailView: React.FC<AidpFileDetailViewProps> = ({
               <div className={styles.readerContent}>
                 {/* The preview keeps its own loading/error/format handling; inline
               mode only removes the drawer chrome so it fills this column. */}
-                <FilePreviewDrawer
-                  {...previewProps}
-                  presentation="inline"
-                  onClose={() => undefined}
-                />
+                <AidpPdfNavigation.Provider value={navigation}>
+                  <FilePreviewDrawer
+                    {...previewProps}
+                    presentation="inline"
+                    onClose={() => undefined}
+                  />
+                </AidpPdfNavigation.Provider>
               </div>
             </div>
           )}
@@ -224,6 +234,7 @@ const AidpFileDetailView: React.FC<AidpFileDetailViewProps> = ({
               />
             ) : (
               <AidpSemanticChunksPanel
+                navigation={navigation}
                 kdsId={kdsId}
                 fileUuid={file.file_uuid}
                 fileName={file.file_name}

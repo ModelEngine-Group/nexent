@@ -1136,6 +1136,17 @@
       ]
     },
     {
+      "method": "POST",
+      "path": "/api/aidp-mgmt/knowledge-bases/{kds_id}/chunks/locate",
+      "transport": "http",
+      "target": "management",
+      "source": "backend/ext_components/aidp/apps/aidp_chunk_routes.py",
+      "route_id": "route-3485527e88dc4a96",
+      "credential_kinds": [
+        "session"
+      ]
+    },
+    {
       "method": "GET",
       "path": "/api/aidp-mgmt/knowledge-bases/{kds_id}/chunks/search",
       "transport": "http",
@@ -1208,6 +1219,17 @@
       "target": "management",
       "source": "backend/ext_components/aidp/apps/aidp_mgmt_app.py",
       "route_id": "route-806c50f4e9ed9d68",
+      "credential_kinds": [
+        "session"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/aidp-mgmt/knowledge-bases/{kds_id}/documents/{file_uuid}/structure",
+      "transport": "http",
+      "target": "management",
+      "source": "backend/ext_components/aidp/apps/aidp_chunk_routes.py",
+      "route_id": "route-7c57d13f083acb08",
       "credential_kinds": [
         "session"
       ]

@@ -5,9 +5,18 @@
 // `stream` is a document whose format is only known from the response (AIDP
 // serves the original bytes for docx/xlsx/pptx/pdf/txt and a PDF conversion for
 // every other format), so the stream viewer resolves the renderer itself.
-export type DetectedFileType = 'pdf' | 'image' | 'markdown' | 'csv' | 'text' | 'html' | 'office' | 'stream' | 'unknown';
+export type DetectedFileType =
+  | "pdf"
+  | "image"
+  | "markdown"
+  | "csv"
+  | "text"
+  | "html"
+  | "office"
+  | "stream"
+  | "unknown";
 
-export type ImageBaseMode = 'fit' | 'actual';
+export type ImageBaseMode = "fit" | "actual";
 
 // PDF Viewer types
 export interface OutlineItem {
@@ -28,9 +37,17 @@ export interface PdfViewerProps {
   initialScaleMode?: ScaleMode;
   /** Show the thumbnail rail toggle. Off by default for compact previews. */
   enableThumbnails?: boolean;
+  /** Optional integration for the embedded reader. Only user navigation is reported. */
+  navigation?: PdfNavigation;
 }
 
-export type ScaleMode = 'fit-width' | 'fit-page' | 'actual-size' | 'custom';
+export interface PdfNavigation {
+  page: number;
+  jump: ((page: number) => void) | null;
+  onRead?: (page: number) => void;
+}
+
+export type ScaleMode = "fit-width" | "fit-page" | "actual-size" | "custom";
 
 export interface ViewportAnchor {
   page: number;

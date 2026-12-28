@@ -454,6 +454,42 @@
   background: #f5f8ff;
   border-color: #99bde7;
 }
+
+.card[aria-current="true"] {
+  border-color: var(--chunk-primary);
+  box-shadow: inset 3px 0 var(--chunk-primary);
+  background: var(--color-brand-bg, #e6f2fd);
+}
+
+.outline {
+  width: var(--outline-width);
+  display: flex;
+  min-height: 0;
+  flex-direction: column;
+  grid-column: 2;
+  grid-row: 1 / span 2;
+  border-left: 1px solid var(--aidp-detail-border);
+}
+.outline h3 {
+  margin: 0;
+  padding: 14px 16px;
+  font-size: 16px;
+  line-height: 24px;
+  font-weight: 500;
+}
+.outlineTree {
+  min-height: 0;
+  overflow: auto;
+  padding: 0 8px 12px;
+  overflow-wrap: anywhere;
+}
+.outlineTree :global(.ant-tree-node-content-wrapper) {
+  padding: 4px 6px;
+}
+.outlineTree :global(.ant-tree-node-selected) {
+  background: var(--color-brand-bg, #e6f2fd);
+  font-weight: 500;
+}
 .cardMetaRow {
   padding-right: 52px;
   gap: 4px 12px;

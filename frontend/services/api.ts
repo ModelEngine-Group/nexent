@@ -613,6 +613,10 @@ export const API_ENDPOINTS = {
     /** FusionSearch-backed chunk content search scoped to one file. */
     kbChunkSearch: (id: string) =>
       `${API_BASE_URL}/aidp-mgmt/knowledge-bases/${id}/chunks/search`,
+    kbChunkLocate: (id: string) =>
+      `${API_BASE_URL}/aidp-mgmt/knowledge-bases/${id}/chunks/locate`,
+    kbFileStructure: (id: string, fileUuid: string) =>
+      `${API_BASE_URL}/aidp-mgmt/knowledge-bases/${id}/documents/${encodeURIComponent(fileUuid)}/structure`,
     kbChunkDetail: (id: string, chunkId: number | string) =>
       `${API_BASE_URL}/aidp-mgmt/knowledge-bases/${id}/chunks/${encodeURIComponent(String(chunkId))}`,
     /** Image chunk's picture bytes via AIDP ViewImage (READ). */
@@ -1048,7 +1052,9 @@ export const API_ENDPOINTS = {
       `${API_BASE_URL}/grant/config?${new URLSearchParams({ resource_type: type })}`,
     list: (type: string, id: string, tenantId?: string) =>
       `${API_BASE_URL}/grant/list?${new URLSearchParams({
-        resource_type: type, resource_id: id, ...(tenantId && { tenant_id: tenantId }),
+        resource_type: type,
+        resource_id: id,
+        ...(tenantId && { tenant_id: tenantId }),
       })}`,
     byGroup: (tenantId: string, groupId: number) =>
       `${API_BASE_URL}/grant/list_by_group?${new URLSearchParams({ tenant_id: tenantId, group_id: String(groupId) })}`,

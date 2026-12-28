@@ -53,6 +53,8 @@ import type {
   AidpChunk,
   AidpChunkCreatePayload,
   AidpChunkCreateResponse,
+  AidpChunkDetail,
+  AidpFileStructure,
   AidpChunkListResponse,
   AidpChunkUpdatePayload,
 } from "../types/chunks";
@@ -792,6 +794,36 @@ class AidpKnowledgeService {
     return response.json();
   }
 
+  async getFileStructure(
+    id: string,
+    fileUuid: string,
+    signal?: AbortSignal
+  ): Promise<AidpFileStructure> {
+    const response = await fetchWithErrorHandling(
+      API_ENDPOINTS.aidpMgmt.kbFileStructure(id, fileUuid),
+      { headers: getAuthHeaders(), signal }
+    );
+    return response.json();
+  }
+
+  async locateChunk(
+    id: string,
+    fileUuid: string,
+    page: number,
+    signal?: AbortSignal
+  ): Promise<AidpChunkDetail | null> {
+    const response = await fetchWithErrorHandling(
+      API_ENDPOINTS.aidpMgmt.kbChunkLocate(id),
+      {
+        method: "POST",
+        headers: { ...getAuthHeaders(), "Content-Type": "application/json" },
+        body: JSON.stringify({ file_uuid: fileUuid, page_id: page }),
+        signal,
+      }
+    );
+    return (await response.json()).value;
+  }
+
   /**
    * List the semantic chunks AIDP generated for one file.
    *
@@ -863,12 +895,12 @@ class AidpKnowledgeService {
     id: string,
     chunkId: number | string,
     signal?: AbortSignal
-  ): Promise<AidpChunk> {
+  ): Promise<AidpChunkDetail> {
     const response = await fetchWithErrorHandling(
       API_ENDPOINTS.aidpMgmt.kbChunkDetail(id, chunkId),
       { method: "GET", headers: getAuthHeaders(), signal }
     );
-    return (await response.json()) as AidpChunk;
+    return (await response.json()) as AidpChunkDetail;
   }
 
   /**

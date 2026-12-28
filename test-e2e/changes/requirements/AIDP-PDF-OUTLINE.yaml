@@ -1,0 +1,29 @@
+schema_version: '1.0'
+change:
+  change_id: AIDP-PDF-OUTLINE
+  change_type: requirement
+  requirement_id: AIDP-PDF-OUTLINE
+  title: AIDP POC PDF 文件详情目录与手动分页切片联动
+  description: 保留摘要首屏和阅读页，按结构和 Locate 对齐切片与目录。仅处理带页码 PDF。
+  feature_contract_changed: true
+  affected_features:
+    existing: []
+    added: []
+    modified: [F-111]
+    retired: []
+  affected_cases:
+    existing: []
+    added: [AIDP-PDF-OUTLINE-D4-001]
+    modified: []
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    test_selectors:
+    - test/backend/ext_components/aidp/test_aidp_chunk_service.py
+    - test/ext_components/aidp/test_aidp_mgmt_app_sensitive_chunks_a.py
+    behaviors:
+    - Structure reads the scoped file without a body and preserves zero-based anchors.
+    - Locate passes one-based page IDs, preserves offset zero and handles a null hit.
+    reason: Proxy payloads are unit contracts. Only the browser can prove page, chunk and outline coordination.
+  no_case_change_reason: ''
+  notes: Read-only journey with an isolated POC PDF fixture. Version detection and commercial CRUD remain unchanged.

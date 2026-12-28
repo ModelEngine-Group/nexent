@@ -25,6 +25,34 @@ class TestChunkEndpoints:
 
     FILE_UUID = "fdde6c86-39b2-4ed5-9490-45a22d3931bc"
 
+    def test_structure_and_locate_are_read_only(self):
+        client = _client()
+        root = "/aidp-mgmt/knowledge-bases/7"
+        tree = {"page_available": True, "nodes": []}
+        with patch.object(aidp_chunk_routes.perms, "require_permission") as permission, \
+             patch.object(aidp_chunk_routes, "get_file_structure_impl", return_value=tree) as structure, \
+             patch.object(aidp_chunk_routes, "locate_aidp_chunk_impl", return_value={"value": None}) as locate:
+            response = client.get(f"{root}/documents/{self.FILE_UUID}/structure", headers=_bearer())
+            assert response.status_code == 200
+            assert response.json() == tree
+            structure.assert_called_once_with(SERVER_URL, API_KEY, "7", self.FILE_UUID)
+            response = client.post(f"{root}/chunks/locate", json={
+                "file_uuid": self.FILE_UUID, "page_id": 1,
+            }, headers=_bearer())
+            assert response.status_code == 200
+            assert response.json() == {"value": None}
+            locate.assert_called_once_with(SERVER_URL, API_KEY, "7", self.FILE_UUID, 1)
+            assert [call.kwargs["required"] for call in permission.call_args_list] == ["READ", "READ"]
+
+    @pytest.mark.parametrize("page", [0, -1, True, 1.5, "1"])
+    def test_locate_validates_page_before_upstream(self, page):
+        client = _client()
+        with patch.object(aidp_chunk_routes, "locate_aidp_chunk_impl") as locate:
+            response = client.post("/aidp-mgmt/knowledge-bases/7/chunks/locate",
+                                   json={"file_uuid": self.FILE_UUID, "page_id": page}, headers=_bearer())
+        assert response.status_code == 422
+        locate.assert_not_called()
+
     def test_list_requires_read_and_forwards_file_scoped_paging(self):
         client = _client()
         from ext_components.aidp.apps import aidp_mgmt_app

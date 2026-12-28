@@ -35,6 +35,31 @@ def chunk(monkeypatch):
     return module, calls
 
 
+def test_pdf_structure_preserves_zero_based_anchors(chunk, monkeypatch):
+    module, _ = chunk
+    response = {"page_available": True, "nodes": [{"node_id": "n1", "page_index": 0}]}
+    request = MagicMock(return_value=response)
+    monkeypatch.setattr(module, "_request_aidp_json", request)
+    monkeypatch.setattr(module.aidp_client, "_get_list_path", lambda: "/kb")
+    assert module.get_file_structure_impl("s", "k", "7", "u") == response
+    request.assert_called_once_with(
+        "s", "k", "GET", "/kb/7/KnowledgeFiles/u/Structure", context="file-structure"
+    )
+
+
+@pytest.mark.parametrize("hit", [None, {"chunk_id": "11", "offset": 0, "page_ids": [0, 1]}])
+def test_locate_preserves_miss_and_file_offset(chunk, monkeypatch, hit):
+    module, _ = chunk
+    request = MagicMock(return_value={"value": hit})
+    monkeypatch.setattr(module, "_request_aidp_json", request)
+    result = module.locate_aidp_chunk_impl("s", "k", "7", "u", 1)
+    assert result == {"value": None if hit is None else {**hit, "chunk_id": 11}}
+    request.assert_called_once_with(
+        "s", "k", "POST", "/kb/7/Chunks/Locate",
+        context="locate-chunk", json_body={"file_uuid": "u", "page_id": 1},
+    )
+
+
 def test_chunk_crud_and_metadata(chunk):
     module, calls = chunk
     assert module.list_aidp_chunks_impl("s", "k", "kb", "u")["value"][0]["chunk_id"] == 11

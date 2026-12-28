@@ -68,6 +68,30 @@ def _normalize_aidp_chunk(raw: Dict[str, Any]) -> Dict[str, Any]:
     return out
 
 
+def get_file_structure_impl(
+    server_url: str, api_key: str, kds_id: str, file_uuid: str,
+) -> Dict[str, Any]:
+    """Read the document's ordered outline and zero-based page anchors."""
+    return _request_aidp_json(
+        server_url, api_key, "GET",
+        f"{aidp_client._get_list_path()}/{kds_id}/KnowledgeFiles/{file_uuid}/Structure",
+        context="file-structure",
+    )
+
+
+def locate_aidp_chunk_impl(
+    server_url: str, api_key: str, kds_id: str, file_uuid: str, page_id: int,
+) -> Dict[str, Any]:
+    """Locate the first chunk covering a one-based PDF page, preserving misses."""
+    result = _request_aidp_json(
+        server_url, api_key, "POST", f"{_get_chunks_path(kds_id)}/Locate",
+        context="locate-chunk", json_body={"file_uuid": file_uuid, "page_id": page_id},
+    )
+    if result["value"] is not None:
+        result["value"] = _normalize_aidp_chunk(result["value"])
+    return result
+
+
 def list_aidp_chunks_impl(
     server_url: str,
     api_key: str,

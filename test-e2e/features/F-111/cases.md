@@ -20,3 +20,4 @@
 - D3 [AGT-AUTO-7A2120E630C381C7](../../cases/AGT-AUTO-7A2120E630C381C7/case.yaml) · active
 - D3 [API-AUTO-7513FEF9904B9F3F](../../cases/API-AUTO-7513FEF9904B9F3F/case.yaml) · active
 - D3 [CTR-047](../../cases/CTR-047/case.yaml) · active
+- D4 [AIDP-PDF-OUTLINE-D4-001](../../cases/AIDP-PDF-OUTLINE-D4-001/case.yaml) · active

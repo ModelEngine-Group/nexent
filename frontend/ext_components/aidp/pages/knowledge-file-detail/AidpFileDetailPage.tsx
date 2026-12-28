@@ -133,6 +133,7 @@ const AidpFileDetailPage: React.FC = () => {
     <div className="flex h-full w-full min-w-0 flex-col">
       <div className="mt-4 min-h-0 flex-1 overflow-hidden">
         <AidpFileDetailView
+          key={JSON.stringify([kbId, fileUuid])}
           kdsId={kbId}
           file={file}
           canEdit={detail?.permission === "EDIT"}

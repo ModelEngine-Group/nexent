@@ -2,9 +2,12 @@
 
 "use client";
 
+import { useContext } from "react";
 import { PdfViewer } from "@/components/common/PdfViewer";
+import { AidpPdfNavigation } from "../knowledge-file-detail/pdfNavigation";
 import type { PdfViewerProps } from "@/types/file";
 
 export function AidpPdfRenderer(props: PdfViewerProps) {
-  return <PdfViewer {...props} enableThumbnails />;
+  const navigation = useContext(AidpPdfNavigation);
+  return <PdfViewer {...props} navigation={navigation} enableThumbnails />;
 }

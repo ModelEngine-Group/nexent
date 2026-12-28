@@ -34,7 +34,9 @@ from ext_components.aidp.services.aidp_chunk_service import (
     create_aidp_chunk_impl,
     get_aidp_chunk_impl,
     get_aidp_image_impl,
+    get_file_structure_impl,
     list_aidp_chunks_impl,
+    locate_aidp_chunk_impl,
     remove_aidp_chunks_impl,
     search_aidp_chunks_impl,
     update_aidp_chunk_impl,
@@ -156,6 +158,45 @@ class BatchChunkMetadataRequest(BaseModel):
         if self.file_uuid_list is not None and not self.file_uuid_list:
             raise ValueError("file_uuid_list must not be empty")
         return self
+
+
+class LocateAidpChunkRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    file_uuid: AidpFileUuid
+    page_id: int = Field(strict=True, ge=1)
+
+
+@aidp_chunk_router.get("/knowledge-bases/{kds_id}/documents/{file_uuid}/structure")
+async def get_file_structure(
+    request: Request,
+    kds_id: Annotated[str, Path(pattern=r"^[1-9][0-9]*$")],
+    file_uuid: Annotated[str, Path(pattern=AIDP_FILE_UUID_PATTERN)],
+) -> JSONResponse:
+    """Read document anchors under the same permission as file preview."""
+    user_id, tenant_id = await _auth(request)
+    perms.require_permission(kds_id, user_id, tenant_id, required="READ")
+    result = await run_blocking(
+        "aidp-file-structure", get_file_structure_impl, *_credentials(), kds_id, file_uuid,
+        lane="control-io", owner="config",
+    )
+    return JSONResponse(content=result)
+
+
+@aidp_chunk_router.post("/knowledge-bases/{kds_id}/chunks/locate")
+async def locate_chunk(
+    request: Request,
+    kds_id: Annotated[str, Path(pattern=r"^[1-9][0-9]*$")],
+    body: LocateAidpChunkRequest,
+) -> JSONResponse:
+    """Look up the first chunk on a PDF page without changing the document."""
+    user_id, tenant_id = await _auth(request)
+    perms.require_permission(kds_id, user_id, tenant_id, required="READ")
+    result = await run_blocking(
+        "aidp-locate-chunk", locate_aidp_chunk_impl, *_credentials(), kds_id,
+        body.file_uuid, body.page_id, lane="control-io", owner="config",
+    )
+    return JSONResponse(content=result)
 
 
 @aidp_chunk_router.get("/knowledge-bases/{kds_id}/chunks")

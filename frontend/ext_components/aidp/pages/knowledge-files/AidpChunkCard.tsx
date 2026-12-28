@@ -29,6 +29,7 @@ interface AidpChunkCardProps {
   /** One-based position across the whole file, shown with a human-readable label. */
   index: number;
   selected: boolean;
+  current?: boolean;
   canEdit: boolean;
   onSelectChange: (selected: boolean) => void;
   onOpen: () => void;
@@ -50,6 +51,7 @@ const AidpChunkCard: React.FC<AidpChunkCardProps> = ({
   chunk,
   index,
   selected,
+  current,
   canEdit,
   onSelectChange,
   onOpen,
@@ -111,7 +113,11 @@ const AidpChunkCard: React.FC<AidpChunkCardProps> = ({
   }, [expanded, text, chunkType]);
 
   return (
-    <div className={`${styles.card} ${selected ? styles.cardSelected : ""}`}>
+    <div
+      className={`${styles.card} ${selected ? styles.cardSelected : ""}`}
+      data-chunk-id={chunk.chunk_id}
+      aria-current={current || undefined}
+    >
       {canEdit && (
         <span className="pt-0.5">
           <Checkbox

@@ -37,6 +37,9 @@ import { useAidpQueryScope } from "@/ext_components/aidp/shared/hooks/useAidpQue
 import AidpPagination from "@/ext_components/aidp/shared/components/AidpPagination";
 import log from "@/lib/logger";
 import AidpChunkCard from "./AidpChunkCard";
+import AidpDocumentOutline from "./AidpDocumentOutline";
+import { useAidpPdfSync } from "./hooks/useAidpPdfSync";
+import type { PdfNavigation } from "@/types/file";
 import AidpChunkDrawer, {
   type AidpChunkDrawerMode,
   type AidpChunkFormPayload,
@@ -60,6 +63,7 @@ const AIDP_CHUNK_PAGE_SIZE_DEFAULT = 20;
 const AIDP_CHUNK_PAGE_SIZE_OPTIONS = [10, 20, 50, 100] as const;
 
 interface AidpSemanticChunksPanelProps {
+  navigation?: PdfNavigation;
   kdsId: string;
   fileUuid: string;
   fileName: string;
@@ -81,6 +85,7 @@ interface ChunkDrawerState {
  * the current file name; it does not reuse the model-facing aidp_search tool.
  */
 const AidpSemanticChunksPanel: React.FC<AidpSemanticChunksPanelProps> = ({
+  navigation,
   kdsId,
   fileUuid,
   fileName,
@@ -169,6 +174,17 @@ const AidpSemanticChunksPanel: React.FC<AidpSemanticChunksPanelProps> = ({
     setPage(1);
   }, []);
 
+  const sync = useAidpPdfSync({
+    navigation,
+    kdsId,
+    fileUuid,
+    chunks,
+    page,
+    pageSize,
+    onPage: handlePageChange,
+    paused: !!search.trim() || searchActive || !!selectedIds.length || !!drawer,
+  });
+
   // Deleting the last chunks of a page must not leave the user on an empty
   // page when earlier chunks still exist.
   useEffect(() => {
@@ -239,6 +255,9 @@ const AidpSemanticChunksPanel: React.FC<AidpSemanticChunksPanelProps> = ({
         queryClient.invalidateQueries({
           queryKey: [...scope.key, "chunk-search", kdsId, fileUuid],
           refetchType: "none",
+        }),
+        queryClient.invalidateQueries({
+          queryKey: [...scope.key, "file-structure", kdsId, fileUuid],
         }),
       ]);
       const refreshed = await refetch();
@@ -535,6 +554,7 @@ const AidpSemanticChunksPanel: React.FC<AidpSemanticChunksPanelProps> = ({
   const handleMoreMenuClick = ({ key }: { key: string }) => {
     pendingAction.current?.abort();
     if (key === "refresh") {
+      if (navigation) void sync.retry();
       void retryMetadata?.();
       void refetch();
     }
@@ -640,7 +660,7 @@ const AidpSemanticChunksPanel: React.FC<AidpSemanticChunksPanelProps> = ({
     setSelectedIds([]);
   };
 
-  return (
+  const panel = (
     <div className={styles.panel}>
       <div className={styles.toolbar}>
         <div className={styles.toolbarLeft}>
@@ -718,7 +738,18 @@ const AidpSemanticChunksPanel: React.FC<AidpSemanticChunksPanelProps> = ({
         />
       )}
 
-      <div className={styles.list}>
+      {sync.structureError && (
+        <Alert
+          type="warning"
+          title={t("aidpKnowledge.structureFailed")}
+          action={
+            <Button size="small" onClick={() => void sync.retry()}>
+              {t("aidpKnowledge.chunksRetry")}
+            </Button>
+          }
+        />
+      )}
+      <div className={styles.list} ref={sync.list}>
         {loadingFirstPage ? (
           <div className="py-2">
             <Skeleton active paragraph={{ rows: 4 }} />
@@ -743,6 +774,7 @@ const AidpSemanticChunksPanel: React.FC<AidpSemanticChunksPanelProps> = ({
               chunk={chunk}
               index={offset + index + 1}
               selected={selectedIds.includes(chunk.chunk_id)}
+              current={sync.focus.id === chunk.chunk_id}
               canEdit={canEdit}
               onSelectChange={(selected) =>
                 toggleChunk(chunk.chunk_id, selected)
@@ -772,8 +804,14 @@ const AidpSemanticChunksPanel: React.FC<AidpSemanticChunksPanelProps> = ({
             total={total}
             totalReliable={totalReliable}
             hasMore={hasMore}
-            onPageChange={handlePageChange}
-            onPageSizeChange={handlePageSizeChange}
+            onPageChange={(next) => {
+              if (next !== page) sync.beforePageChange();
+              handlePageChange(next);
+            }}
+            onPageSizeChange={(size) => {
+              sync.beforePageChange();
+              handlePageSizeChange(size);
+            }}
           />
         </div>
       )}
@@ -846,6 +884,19 @@ const AidpSemanticChunksPanel: React.FC<AidpSemanticChunksPanelProps> = ({
         onSubmit={handleSaveBatchTags}
       />
     </div>
+  );
+  return (
+    <>
+      {panel}
+      {sync.nodes.length > 0 && (
+        <AidpDocumentOutline
+          nodes={sync.nodes}
+          selected={sync.focus.node}
+          disabled={sync.disabled}
+          onSelect={sync.select}
+        />
+      )}
+    </>
   );
 };
 

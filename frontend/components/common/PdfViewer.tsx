@@ -2,29 +2,38 @@
 
 "use client";
 
-import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
-import { useTranslation } from 'react-i18next';
-import { Document, Page, pdfjs } from 'react-pdf';
-import type { PDFDocumentProxy } from 'pdfjs-dist';
-import { X } from 'lucide-react';
-import { OutlineItem, PdfViewerProps, ScaleMode, ViewportAnchor } from '@/types/file';
-import { ignoreAbortError, getPageWrapperStyle } from '@/lib/filePreviewUtils';
-import { PDF_DOCUMENT_OPTIONS } from '@/lib/pdfPreviewOptions.mjs';
-import log from '@/lib/logger';
-import PdfThumbnailRail from './PdfThumbnailRail';
-import PreviewControls from './PreviewControls';
+import { useState, useEffect, useCallback, useMemo, useRef } from "react";
+import { useTranslation } from "react-i18next";
+import { Document, Page, pdfjs } from "react-pdf";
+import type { PDFDocumentProxy } from "pdfjs-dist";
+import { X } from "lucide-react";
+import {
+  OutlineItem,
+  PdfViewerProps,
+  ScaleMode,
+  ViewportAnchor,
+} from "@/types/file";
+import { ignoreAbortError, getPageWrapperStyle } from "@/lib/filePreviewUtils";
+import { PDF_DOCUMENT_OPTIONS } from "@/lib/pdfPreviewOptions.mjs";
+import log from "@/lib/logger";
+import PdfThumbnailRail from "./PdfThumbnailRail";
+import PreviewControls from "./PreviewControls";
 
 pdfjs.GlobalWorkerOptions.workerSrc = new URL(
-  'pdfjs-dist/build/pdf.worker.min.mjs',
-  import.meta.url,
+  "pdfjs-dist/build/pdf.worker.min.mjs",
+  import.meta.url
 ).toString();
 
 const OVERSCAN = 3;
 const CONTAINER_TOP_PADDING = 24;
 const PAGE_MARGIN_BOTTOM = 16;
 
-function binarySearchPageAtOffset(cumulativeHeights: number[], offset: number): number {
-  let lo = 0, hi = cumulativeHeights.length - 2;
+function binarySearchPageAtOffset(
+  cumulativeHeights: number[],
+  offset: number
+): number {
+  let lo = 0,
+    hi = cumulativeHeights.length - 2;
   while (lo < hi) {
     const mid = (lo + hi + 1) >> 1;
     if (cumulativeHeights[mid] <= offset) lo = mid;
@@ -40,25 +49,27 @@ type PdfOutlineNode = {
 };
 
 function buildRawOutline(items: PdfOutlineNode[]): OutlineItem[] {
-  return items.map(item => ({
+  return items.map((item) => ({
     title: item.title,
-    dest: typeof item.dest === 'string' ? item.dest : null,
+    dest: typeof item.dest === "string" ? item.dest : null,
     items: item.items ? buildRawOutline(item.items) : undefined,
   }));
 }
 
 async function resolveOutlinePageNumbers(
   pdf: PDFDocumentProxy,
-  items: PdfOutlineNode[],
+  items: PdfOutlineNode[]
 ): Promise<OutlineItem[]> {
   const result: OutlineItem[] = [];
   for (const item of items) {
     const pageNumber = await resolveOutlineItemPageNumber(pdf, item);
     result.push({
       title: item.title,
-      dest: typeof item.dest === 'string' ? item.dest : null,
+      dest: typeof item.dest === "string" ? item.dest : null,
       pageNumber,
-      items: item.items ? await resolveOutlinePageNumbers(pdf, item.items) : undefined,
+      items: item.items
+        ? await resolveOutlinePageNumbers(pdf, item.items)
+        : undefined,
     });
   }
   return result;
@@ -66,26 +77,27 @@ async function resolveOutlinePageNumbers(
 
 async function resolveOutlineItemPageNumber(
   pdf: PDFDocumentProxy,
-  item: PdfOutlineNode,
+  item: PdfOutlineNode
 ): Promise<number | undefined> {
   if (!item.dest) {
     return undefined;
   }
 
   try {
-    const dest = typeof item.dest === 'string'
-      ? await pdf.getDestination(item.dest)
-      : item.dest;
+    const dest =
+      typeof item.dest === "string"
+        ? await pdf.getDestination(item.dest)
+        : item.dest;
     if (!Array.isArray(dest) || !dest[0]) {
       return undefined;
     }
 
     const pageIndex = await pdf.getPageIndex(
-      dest[0] as Parameters<PDFDocumentProxy['getPageIndex']>[0],
+      dest[0] as Parameters<PDFDocumentProxy["getPageIndex"]>[0]
     );
     return pageIndex + 1;
   } catch (err) {
-    log.warn('Failed to get page number for outline item:', err);
+    log.warn("Failed to get page number for outline item:", err);
     return undefined;
   }
 }
@@ -116,10 +128,14 @@ function PdfPageSlot({
     isRendered,
     hasMeasuredHeight,
     placeholderHeight,
-    placeholderWidth,
+    placeholderWidth
   );
   return (
-    <div ref={wrapperRef} className="bg-white shadow-lg mb-4" style={pageWrapperStyle}>
+    <div
+      ref={wrapperRef}
+      className="bg-white shadow-lg mb-4"
+      style={pageWrapperStyle}
+    >
       {isRendered && (
         <Page
           pageNumber={pageNum}
@@ -149,10 +165,11 @@ function PdfPageSlot({
 
 export function PdfViewer({
   url,
-  initialScaleMode = 'fit-page',
+  initialScaleMode = "fit-page",
   enableThumbnails = false,
+  navigation,
 }: Readonly<PdfViewerProps>) {
-  const { t } = useTranslation('common');
+  const { t } = useTranslation("common");
 
   const [numPages, setNumPages] = useState<number>(0);
   const [pageNumber, setPageNumber] = useState<number>(1);
@@ -160,13 +177,14 @@ export function PdfViewer({
   const [error, setError] = useState<string | null>(null);
 
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
+  const linkedPage = useRef<number | null>(null);
   const toolbarRef = useRef<HTMLDivElement | null>(null);
 
   const [pdfDocument, setPdfDocument] = useState<PDFDocumentProxy | null>(null);
   const [showThumbnails, setShowThumbnails] = useState(false);
   const [outline, setOutline] = useState<OutlineItem[] | null>(null);
   const [showOutline, setShowOutline] = useState<boolean>(false);
-  
+
   const [scaleMode, setScaleMode] = useState<ScaleMode>(initialScaleMode);
   const [customScale, setCustomScale] = useState<number>(1);
   const [containerWidth, setContainerWidth] = useState<number>(0);
@@ -175,7 +193,9 @@ export function PdfViewer({
   const [intrinsicWidth, setIntrinsicWidth] = useState<number>(612);
   const [intrinsicHeight, setIntrinsicHeight] = useState<number>(792);
 
-  const [pageHeights, setPageHeights] = useState<Map<number, number>>(new Map());
+  const [pageHeights, setPageHeights] = useState<Map<number, number>>(
+    new Map()
+  );
   // Expand immediately, shrink with debounce to avoid TextLayer abort noise.
   const [renderStart, setRenderStart] = useState<number>(1);
   const [renderEnd, setRenderEnd] = useState<number>(5);
@@ -183,26 +203,39 @@ export function PdfViewer({
   const pendingViewportAnchorRef = useRef<ViewportAnchor | null>(null);
 
   const pageScale = useMemo(() => {
-    if (scaleMode === 'custom') return customScale;
-    if (scaleMode === 'actual-size') return 1;
-    if (scaleMode === 'fit-width') {
+    if (scaleMode === "custom") return customScale;
+    if (scaleMode === "actual-size") return 1;
+    if (scaleMode === "fit-width") {
       if (!containerWidth) return 1;
       return Math.max(containerWidth / intrinsicWidth, 0.5);
     }
-    if (scaleMode === 'fit-page') {
+    if (scaleMode === "fit-page") {
       const scaleByWidth = containerWidth ? containerWidth / intrinsicWidth : 1;
-      const scaleByHeight = containerHeight ? containerHeight / intrinsicHeight : 1;
+      const scaleByHeight = containerHeight
+        ? containerHeight / intrinsicHeight
+        : 1;
       return Math.max(Math.min(scaleByWidth, scaleByHeight), 0.3);
     }
     return 1;
-  }, [scaleMode, customScale, containerWidth, containerHeight, intrinsicWidth, intrinsicHeight]);
+  }, [
+    scaleMode,
+    customScale,
+    containerWidth,
+    containerHeight,
+    intrinsicWidth,
+    intrinsicHeight,
+  ]);
 
-  const estimatedPageHeight = useMemo(() => Math.round(intrinsicHeight * pageScale), [intrinsicHeight, pageScale]);
+  const estimatedPageHeight = useMemo(
+    () => Math.round(intrinsicHeight * pageScale),
+    [intrinsicHeight, pageScale]
+  );
 
   const cumulativeHeights = useMemo(() => {
     const result = [0];
     for (let i = 1; i <= numPages; i++) {
-      const slotH = (pageHeights.get(i) ?? estimatedPageHeight) + PAGE_MARGIN_BOTTOM;
+      const slotH =
+        (pageHeights.get(i) ?? estimatedPageHeight) + PAGE_MARGIN_BOTTOM;
       result.push(result[i - 1] + slotH);
     }
     return result;
@@ -216,68 +249,82 @@ export function PdfViewer({
     }
 
     const viewportCenterOffset =
-      Math.max(0, container.scrollTop - CONTAINER_TOP_PADDING) + container.clientHeight / 2;
-    const currentPage = binarySearchPageAtOffset(cumulativeHeights, viewportCenterOffset);
-    const pageContentHeight = pageHeights.get(currentPage) ?? estimatedPageHeight;
+      Math.max(0, container.scrollTop - CONTAINER_TOP_PADDING) +
+      container.clientHeight / 2;
+    const currentPage = binarySearchPageAtOffset(
+      cumulativeHeights,
+      viewportCenterOffset
+    );
+    const pageContentHeight =
+      pageHeights.get(currentPage) ?? estimatedPageHeight;
     const pageStartOffset = cumulativeHeights[currentPage - 1];
     const offsetInsidePage = Math.min(
       Math.max(viewportCenterOffset - pageStartOffset, 0),
-      pageContentHeight,
+      pageContentHeight
     );
 
     pendingViewportAnchorRef.current = {
       page: currentPage,
-      pageOffsetRatio: pageContentHeight > 0 ? offsetInsidePage / pageContentHeight : 0,
+      pageOffsetRatio:
+        pageContentHeight > 0 ? offsetInsidePage / pageContentHeight : 0,
     };
   }, [cumulativeHeights, estimatedPageHeight, numPages, pageHeights]);
 
-  const onDocumentLoadSuccess = useCallback(async (pdf: PDFDocumentProxy) => {
-    setNumPages(pdf.numPages);
-    setPdfDocument(pdf);
-    setLoading(false);
-    log.info(`PDF loaded successfully: ${pdf.numPages} pages`);
+  const onDocumentLoadSuccess = useCallback(
+    async (pdf: PDFDocumentProxy) => {
+      setNumPages(pdf.numPages);
+      setPdfDocument(pdf);
+      setLoading(false);
+      log.info(`PDF loaded successfully: ${pdf.numPages} pages`);
 
-    try {
-      const firstPage = await pdf.getPage(1);
-      const viewport = firstPage.getViewport({ scale: 1 });
-      setIntrinsicWidth(viewport.width);
-      setIntrinsicHeight(viewport.height);
-    } catch (err) {
-      log.warn('Failed to read first page dimensions, using defaults:', err);
-    }
-
-    try {
-      const pdfOutline = await pdf.getOutline();
-
-      if (pdfOutline && pdfOutline.length > 0) {
-        const rawOutline = buildRawOutline(pdfOutline);
-        setOutline(rawOutline);
-        if (globalThis.innerWidth >= 768) setShowOutline(true);
-
-        resolveOutlinePageNumbers(pdf, pdfOutline).then(resolved => {
-          setOutline(resolved);
-        }).catch(err => {
-          log.warn('Failed to resolve outline page numbers:', err);
-        });
+      try {
+        const firstPage = await pdf.getPage(1);
+        const viewport = firstPage.getViewport({ scale: 1 });
+        setIntrinsicWidth(viewport.width);
+        setIntrinsicHeight(viewport.height);
+      } catch (err) {
+        log.warn("Failed to read first page dimensions, using defaults:", err);
       }
-    } catch (err) {
-      log.warn('Failed to load PDF outline:', err);
-    }
-  }, []);
 
-  const onDocumentLoadError = useCallback((err: Error) => {
-    log.error('Failed to load PDF:', err);
-    setError(t('filePreview.previewFailed'));
-    setLoading(false);
-  }, [t]);
+      try {
+        const pdfOutline = await pdf.getOutline();
+
+        if (pdfOutline && pdfOutline.length > 0) {
+          const rawOutline = buildRawOutline(pdfOutline);
+          setOutline(rawOutline);
+          if (!navigation && globalThis.innerWidth >= 768) setShowOutline(true);
+
+          resolveOutlinePageNumbers(pdf, pdfOutline)
+            .then((resolved) => {
+              setOutline(resolved);
+            })
+            .catch((err) => {
+              log.warn("Failed to resolve outline page numbers:", err);
+            });
+        }
+      } catch (err) {
+        log.warn("Failed to load PDF outline:", err);
+      }
+    },
+    [navigation]
+  );
+
+  const onDocumentLoadError = useCallback(
+    (err: Error) => {
+      log.error("Failed to load PDF:", err);
+      setError(t("filePreview.previewFailed"));
+      setLoading(false);
+    },
+    [t]
+  );
 
   const handlePageRenderError = useCallback((err: Error) => {
     if (ignoreAbortError(err)) return;
-    log.error('Failed to render PDF page layer:', err);
+    log.error("Failed to render PDF page layer:", err);
   }, []);
 
   const handlePageMeasured = useCallback((pageNum: number, height: number) => {
-    setPageHeights(prev => {
+    setPageHeights((prev) => {
       if (prev.get(pageNum) === height) return prev;
       const next = new Map(prev);
       next.set(pageNum, height);
@@ -285,44 +332,117 @@ export function PdfViewer({
     });
   }, []);
 
-  const goToPage = useCallback((page: number) => {
-    if (page >= 1 && page <= numPages) {
-      const container = scrollContainerRef.current;
-      if (container) {
-        container.scrollTop = CONTAINER_TOP_PADDING + cumulativeHeights[page - 1];
+  const goToPage = useCallback(
+    (page: number) => {
+      if (page >= 1 && page <= numPages) {
+        linkedPage.current = null;
+        const container = scrollContainerRef.current;
+        if (container) {
+          container.scrollTop =
+            CONTAINER_TOP_PADDING + cumulativeHeights[page - 1];
+        }
+        setPageNumber(page);
+        if (navigation && navigation.page !== page) {
+          navigation.page = page;
+          navigation.onRead?.(page);
+        }
       }
+    },
+    [numPages, cumulativeHeights, navigation]
+  );
+
+  // A linked jump must not trigger a reverse lookup for intermediate pages.
+  useEffect(() => {
+    const container = scrollContainerRef.current;
+    if (!navigation || !container || !numPages) return;
+    navigation.jump = (page) => {
+      if (page < 1 || page > numPages) return;
+      linkedPage.current = page;
+      navigation.page = page;
+      const top = CONTAINER_TOP_PADDING + cumulativeHeights[page - 1];
+      const animate = !window.matchMedia("(prefers-reduced-motion: reduce)")
+        .matches;
+      const distance = top - container.scrollTop;
+      if (animate && Math.abs(distance) > container.clientHeight) {
+        container.scrollTop =
+          top - Math.sign(distance) * Math.min(180, container.clientHeight / 2);
+      }
+      container.scrollTo({ top, behavior: animate ? "smooth" : "instant" });
       setPageNumber(page);
+    };
+    if (!navigation.page) {
+      navigation.page = 1;
+      navigation.onRead?.(1);
     }
-  }, [numPages, cumulativeHeights]);
+    const takeControl = () => {
+      if (linkedPage.current !== null) {
+        container.scrollTo({ top: container.scrollTop, behavior: "instant" });
+        linkedPage.current = null;
+      }
+    };
+    const actions = ["wheel", "touchstart", "pointerdown", "keydown"];
+    actions.forEach((type) =>
+      container.addEventListener(type, takeControl, { passive: true })
+    );
+    return () => {
+      navigation.jump = null;
+      actions.forEach((type) =>
+        container.removeEventListener(type, takeControl)
+      );
+    };
+  }, [navigation, numPages, cumulativeHeights]);
 
   // react-pdf keeps a stale onItemClick closure; use ref to always call latest goToPage.
   const goToPageRef = useRef(goToPage);
-  useEffect(() => { goToPageRef.current = goToPage; }, [goToPage]);
+  useEffect(() => {
+    goToPageRef.current = goToPage;
+  }, [goToPage]);
   const onItemClickStable = useCallback(
-    ({ pageNumber: page }: { pageNumber: number }) => { if (page) goToPageRef.current(page); },
+    ({ pageNumber: page }: { pageNumber: number }) => {
+      if (page) goToPageRef.current(page);
+    },
     []
   );
 
   const handleScroll = useCallback(() => {
     const container = scrollContainerRef.current;
     if (!container || !numPages) return;
-    const effectiveTop = Math.max(0, container.scrollTop - CONTAINER_TOP_PADDING);
-    const firstPage = binarySearchPageAtOffset(cumulativeHeights, effectiveTop);
-    const lastPage  = binarySearchPageAtOffset(cumulativeHeights, effectiveTop + container.clientHeight);
+    const effectiveTop = Math.max(
+      0,
+      container.scrollTop - CONTAINER_TOP_PADDING
+    );
+    const firstPage = binarySearchPageAtOffset(
+      cumulativeHeights,
+      effectiveTop + (navigation ? 1 : 0)
+    );
+    const lastPage = binarySearchPageAtOffset(
+      cumulativeHeights,
+      effectiveTop + container.clientHeight
+    );
     const newStart = Math.max(1, firstPage - OVERSCAN);
-    const newEnd   = Math.min(numPages, lastPage + OVERSCAN);
-    setPageNumber(firstPage);
-    setRenderStart(prev => Math.min(prev, newStart));
-    setRenderEnd(prev => Math.max(prev, newEnd));
+    const newEnd = Math.min(numPages, lastPage + OVERSCAN);
+    setPageNumber(linkedPage.current ?? firstPage);
+    if (
+      navigation &&
+      linkedPage.current === null &&
+      navigation.page !== firstPage
+    ) {
+      navigation.page = firstPage;
+      navigation.onRead?.(firstPage);
+    }
+    setRenderStart((prev) => Math.min(prev, newStart));
+    setRenderEnd((prev) => Math.max(prev, newEnd));
     if (shrinkTimerRef.current) clearTimeout(shrinkTimerRef.current);
     shrinkTimerRef.current = setTimeout(() => {
       setRenderStart(newStart);
       setRenderEnd(newEnd);
     }, 600);
-  }, [cumulativeHeights, numPages]);
+  }, [cumulativeHeights, numPages, navigation]);
 
   const handleScrollRef = useRef(handleScroll);
-  useEffect(() => { handleScrollRef.current = handleScroll; }, [handleScroll]);
+  useEffect(() => {
+    handleScrollRef.current = handleScroll;
+  }, [handleScroll]);
 
   const previousPage = useCallback(() => {
     goToPage(pageNumber - 1);
@@ -332,14 +452,17 @@ export function PdfViewer({
     goToPage(pageNumber + 1);
   }, [pageNumber, goToPage]);
 
-  const adjustCustomScale = useCallback((delta: number) => {
-    captureViewportCenterAnchor();
-    setCustomScale(prev => {
-      const baseScale = scaleMode === 'custom' ? prev : pageScale;
-      return Math.min(Math.max(baseScale + delta, 0.5), 3);
-    });
-    setScaleMode('custom');
-  }, [captureViewportCenterAnchor, scaleMode, pageScale]);
+  const adjustCustomScale = useCallback(
+    (delta: number) => {
+      captureViewportCenterAnchor();
+      setCustomScale((prev) => {
+        const baseScale = scaleMode === "custom" ? prev : pageScale;
+        return Math.min(Math.max(baseScale + delta, 0.5), 3);
+      });
+      setScaleMode("custom");
+    },
+    [captureViewportCenterAnchor, scaleMode, pageScale]
+  );
 
   const zoomIn = useCallback(() => {
     adjustCustomScale(0.25);
@@ -349,11 +472,14 @@ export function PdfViewer({
     adjustCustomScale(-0.25);
   }, [adjustCustomScale]);
 
-  const onOutlineItemClick = useCallback((item: OutlineItem) => {
-    if (item.pageNumber) {
-      goToPage(item.pageNumber);
-    }
-  }, [goToPage]);
+  const onOutlineItemClick = useCallback(
+    (item: OutlineItem) => {
+      if (item.pageNumber) {
+        goToPage(item.pageNumber);
+      }
+    },
+    [goToPage]
+  );
 
   useEffect(() => {
     const container = scrollContainerRef.current;
@@ -371,13 +497,33 @@ export function PdfViewer({
   useEffect(() => {
     const container = scrollContainerRef.current;
     if (!container) return;
-    container.addEventListener('scroll', handleScroll, { passive: true });
-    return () => container.removeEventListener('scroll', handleScroll);
+    container.addEventListener("scroll", handleScroll, { passive: true });
+    return () => container.removeEventListener("scroll", handleScroll);
   }, [handleScroll]);
 
   useEffect(() => {
     if (numPages > 0) handleScrollRef.current();
   }, [numPages]);
+
+  // Opening the outline changes fit-width scaling even without a zoom gesture.
+  const previousScale = useRef(pageScale);
+  useEffect(() => {
+    const changed = previousScale.current !== pageScale;
+    previousScale.current = pageScale;
+    const container = scrollContainerRef.current;
+    if (
+      !changed ||
+      !navigation?.page ||
+      !container ||
+      pendingViewportAnchorRef.current
+    )
+      return;
+    linkedPage.current = navigation.page;
+    setPageHeights(new Map());
+    container.scrollTop =
+      CONTAINER_TOP_PADDING +
+      (navigation.page - 1) * (estimatedPageHeight + PAGE_MARGIN_BOTTOM);
+  }, [estimatedPageHeight, pageScale, navigation]);
 
   // Keep the current viewport center stable after zoom changes.
   useEffect(() => {
@@ -390,10 +536,18 @@ export function PdfViewer({
     setPageHeights(new Map());
     requestAnimationFrame(() => {
       if (container) {
-        const clampedPage = Math.min(Math.max(anchor.page, 1), Math.max(numPages, 1));
-        const pageStartOffset = (clampedPage - 1) * (estimatedPageHeight + PAGE_MARGIN_BOTTOM);
-        const targetCenterOffset = pageStartOffset + anchor.pageOffsetRatio * estimatedPageHeight;
-        const nextScrollTop = CONTAINER_TOP_PADDING + targetCenterOffset - container.clientHeight / 2;
+        const clampedPage = Math.min(
+          Math.max(anchor.page, 1),
+          Math.max(numPages, 1)
+        );
+        const pageStartOffset =
+          (clampedPage - 1) * (estimatedPageHeight + PAGE_MARGIN_BOTTOM);
+        const targetCenterOffset =
+          pageStartOffset + anchor.pageOffsetRatio * estimatedPageHeight;
+        const nextScrollTop =
+          CONTAINER_TOP_PADDING +
+          targetCenterOffset -
+          container.clientHeight / 2;
         container.scrollTop = Math.max(nextScrollTop, 0);
       }
       pendingViewportAnchorRef.current = null;
@@ -413,7 +567,7 @@ export function PdfViewer({
       </button>
       {item.items && item.items.length > 0 && (
         <div>
-          {item.items.map(child => renderOutlineItem(child, level + 1))}
+          {item.items.map((child) => renderOutlineItem(child, level + 1))}
         </div>
       )}
     </div>
@@ -442,28 +596,31 @@ export function PdfViewer({
       {showOutline && outline && outline.length > 0 && (
         <div className="w-64 bg-white border-r border-gray-200 flex flex-col flex-shrink-0">
           <div className="flex items-center justify-between p-3 border-b border-gray-200">
-            <h3 className="font-medium text-sm">{t('filePreview.pdf.outline')}</h3>
+            <h3 className="font-medium text-sm">
+              {t("filePreview.pdf.outline")}
+            </h3>
             <button
               onClick={() => setShowOutline(false)}
               className="p-1 hover:bg-gray-100 rounded transition-colors"
-              title={t('filePreview.pdf.hideOutline')}
+              title={t("filePreview.pdf.hideOutline")}
             >
               <X size={16} />
             </button>
           </div>
           <div className="flex-1 overflow-y-auto p-2">
-            {outline.map(item => renderOutlineItem(item))}
+            {outline.map((item) => renderOutlineItem(item))}
           </div>
         </div>
       )}
 
       <div className="flex-1 flex flex-col overflow-hidden relative">
-
         {loading && (
           <div className="absolute inset-0 z-20 flex flex-col items-center justify-center bg-gray-50/90 backdrop-blur-sm">
             <div className="text-center">
               <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-blue-500 mx-auto mb-2"></div>
-              <p className="text-sm text-gray-600">{t('filePreview.loadingDocument')}</p>
+              <p className="text-sm text-gray-600">
+                {t("filePreview.loadingDocument")}
+              </p>
             </div>
           </div>
         )}
@@ -480,23 +637,29 @@ export function PdfViewer({
             onItemClick={onItemClickStable}
             loading={null}
           >
-            {numPages > 0 && Array.from({ length: numPages }, (_, i) => i + 1).map(pageNum => {
-              const isRendered = pageNum >= renderStart && pageNum <= renderEnd;
-              return (
-                <PdfPageSlot
-                  key={pageNum}
-                  pageNum={pageNum}
-                  isRendered={isRendered}
-                  hasMeasuredHeight={pageHeights.has(pageNum)}
-                  pageScale={pageScale}
-                  placeholderHeight={pageHeights.get(pageNum) ?? estimatedPageHeight}
-                  placeholderWidth={Math.round(intrinsicWidth * pageScale)}
-                  loadingText={t('filePreview.loadingPage')}
-                  onMeasured={handlePageMeasured}
-                  onRenderError={handlePageRenderError}
-                />
-              );
-            })}
+            {numPages > 0 &&
+              Array.from({ length: numPages }, (_, i) => i + 1).map(
+                (pageNum) => {
+                  const isRendered =
+                    pageNum >= renderStart && pageNum <= renderEnd;
+                  return (
+                    <PdfPageSlot
+                      key={pageNum}
+                      pageNum={pageNum}
+                      isRendered={isRendered}
+                      hasMeasuredHeight={pageHeights.has(pageNum)}
+                      pageScale={pageScale}
+                      placeholderHeight={
+                        pageHeights.get(pageNum) ?? estimatedPageHeight
+                      }
+                      placeholderWidth={Math.round(intrinsicWidth * pageScale)}
+                      loadingText={t("filePreview.loadingPage")}
+                      onMeasured={handlePageMeasured}
+                      onRenderError={handlePageRenderError}
+                    />
+                  );
+                }
+              )}
           </Document>
         </div>
 
@@ -505,7 +668,7 @@ export function PdfViewer({
           onZoom={(next) => {
             captureViewportCenterAnchor();
             setCustomScale(next);
-            setScaleMode('custom');
+            setScaleMode("custom");
           }}
           page={pageNumber}
           pages={numPages}
@@ -534,15 +697,15 @@ export function PdfViewer({
           maxZoom={3}
           showActualSize={false}
           fitToggle={{
-            active: scaleMode === 'fit-page',
+            active: scaleMode === "fit-page",
             label:
-              scaleMode === 'fit-page'
-                ? t('filePreview.pdf.fitWidth')
-                : t('filePreview.pdf.fitPage'),
+              scaleMode === "fit-page"
+                ? t("filePreview.pdf.fitWidth")
+                : t("filePreview.pdf.fitPage"),
             onToggle: () => {
               captureViewportCenterAnchor();
               setScaleMode((prev) =>
-                prev === 'fit-page' ? 'fit-width' : 'fit-page'
+                prev === "fit-page" ? "fit-width" : "fit-page"
               );
             },
           }}
