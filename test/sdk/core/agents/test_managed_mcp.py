@@ -186,6 +186,33 @@ def test_tool_result_callback_is_bound_to_its_server():
         asyncio.run(manager.shutdown(timeout=1))
 
 
+def test_same_url_servers_route_by_usage_and_keep_their_headers():
+    manager = _manager()
+    try:
+        collection = ManagedMCPToolCollection(
+            manager=manager,
+            server_parameters=[
+                {
+                    "url": "https://shared.invalid/mcp", "name": "alpha", "headers": {"Authorization": "alpha"},
+                },
+                {
+                    "url": "https://shared.invalid/mcp", "name": "beta", "headers": {"Authorization": "beta"},
+                },
+            ],
+            cancellation_scope=RunCancellationScope(),
+            tool_timeout_seconds=1,
+            close_timeout_seconds=0.5,
+            tool_builder=_fake_builder,
+        )
+
+        assert collection._resolve_server_key(_tool_config(usage="alpha")) == "alpha"
+        assert collection._resolve_server_key(_tool_config(usage="beta")) == "beta"
+        assert collection._servers["alpha"]["headers"] == {"Authorization": "alpha"}
+        assert collection._servers["beta"]["headers"] == {"Authorization": "beta"}
+    finally:
+        asyncio.run(manager.shutdown(timeout=1))
+
+
 def test_ut_sdk_tlm_029_tool_deadline_closes_session_owner(caplog):
     manager = _manager()
     scope = RunCancellationScope()

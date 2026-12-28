@@ -3958,35 +3958,68 @@ def test_runtime_rejects_unavailable_bound_mcp_server(records):
         mcp_execution.select_mcp_server(records, "fixture", "tenant-a")
 
 
-@pytest.mark.parametrize(("records", "usage", "match"), [
-    (
-        [
-            {"mcp_id": 7, "mcp_name": "fixture", "mcp_server": "https://fixture.invalid/mcp",
-             "enabled": True, "authorization_token": None, "custom_headers": None},
-            {"mcp_id": 9, "mcp_name": "fixture-clone", "mcp_server": "https://fixture.invalid/mcp",
-             "enabled": True, "authorization_token": None, "custom_headers": None},
-        ],
-        "fixture",
-        r"'fixture-clone' \(id 9\)",
-    ),
-    (
-        [
-            {"mcp_id": 7, "mcp_name": "fixture", "mcp_server": "",
-             "enabled": True, "authorization_token": None, "custom_headers": None},
-        ],
-        "fixture",
-        "without a server URL",
-    ),
+@pytest.mark.parametrize(("usage", "server_id", "authorization", "custom_headers"), [
+    ("dfx-primary", 7, "Bearer primary", {"X-Config": "primary"}),
+    ("dfx-secondary", 9, "Bearer secondary", {"X-Config": "secondary"}),
 ])
-def test_runtime_reports_self_describing_mcp_endpoint_ambiguity(records, usage, match):
-    # Regression: the ambiguity guard used to raise a bare "Ambiguous MCP
-    # endpoint" ValueError; each failure mode now names the offending
-    # registration so operators can locate and delete the duplicate record.
-    with pytest.raises(ValueError, match=match) as excinfo:
-        mcp_execution.select_mcp_server(records, usage, "tenant-a")
-    # The guard re-runs when the Runtime re-resolves prepared runs, so the
-    # message lands verbatim in run-failure logs: it must not carry server
-    # URLs, whose query parameters may embed credentials.
+def test_runtime_selects_same_url_registrations_by_binding_record(
+    usage, server_id, authorization, custom_headers,
+):
+    shared_url = "https://fixture.invalid/sse"
+    records = [
+        {"mcp_id": 7, "mcp_name": "dfx-primary", "mcp_server": shared_url,
+         "enabled": True, "authorization_token": "Bearer primary",
+         "custom_headers": {"X-Config": "primary"}},
+        {"mcp_id": 9, "mcp_name": "dfx-secondary", "mcp_server": shared_url,
+         "enabled": True, "authorization_token": "Bearer secondary",
+         "custom_headers": {"X-Config": "secondary"}},
+    ]
+
+    selected_id, host = mcp_execution.select_mcp_server(records, usage, "tenant-a")
+
+    assert selected_id == server_id
+    assert host == {
+        "url": shared_url,
+        "transport": "sse",
+        "headers": {"Authorization": authorization, "X-Config": custom_headers["X-Config"]},
+    }
+
+
+def test_runtime_keeps_same_url_registration_disabled_until_enabled():
+    records = [
+        {"mcp_id": 7, "mcp_name": "dfx-primary", "mcp_server": "https://fixture.invalid/mcp",
+         "enabled": True, "authorization_token": None, "custom_headers": None},
+        {"mcp_id": 9, "mcp_name": "dfx-secondary", "mcp_server": "https://fixture.invalid/mcp",
+         "enabled": False, "authorization_token": None, "custom_headers": None},
+    ]
+
+    selected_id, host = mcp_execution.select_mcp_server(records, "dfx-primary", "tenant-a")
+    assert selected_id == 7
+    assert host["url"] == "https://fixture.invalid/mcp"
+    with pytest.raises(LookupError, match="MCP server is not available"):
+        mcp_execution.select_mcp_server(records, "dfx-secondary", "tenant-a")
+
+
+def test_runtime_still_rejects_duplicate_binding_names():
+    records = [
+        {"mcp_id": 7, "mcp_name": "fixture", "mcp_server": "https://fixture.invalid/one",
+         "enabled": True, "authorization_token": None, "custom_headers": None},
+        {"mcp_id": 9, "mcp_name": "fixture", "mcp_server": "https://fixture.invalid/two",
+         "enabled": True, "authorization_token": None, "custom_headers": None},
+    ]
+
+    with pytest.raises(LookupError, match="MCP server is not available"):
+        mcp_execution.select_mcp_server(records, "fixture", "tenant-a")
+
+
+def test_runtime_reports_missing_mcp_server_url_without_leaking_host():
+    records = [{
+        "mcp_id": 7, "mcp_name": "fixture", "mcp_server": "",
+        "enabled": True, "authorization_token": None, "custom_headers": None,
+    }]
+
+    with pytest.raises(ValueError, match="without a server URL") as excinfo:
+        mcp_execution.select_mcp_server(records, "fixture", "tenant-a")
     assert "fixture.invalid" not in str(excinfo.value)
 
 
