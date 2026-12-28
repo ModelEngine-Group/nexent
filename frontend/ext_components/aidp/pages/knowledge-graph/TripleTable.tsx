@@ -23,13 +23,27 @@ const MIN_WIDTHS = {
   group_id: 96,
   score: 100,
   chunks: 96,
+  status: 100,
   actions: 90,
 };
 
 // Keep the three sets of user-adjusted widths independent across tab switches.
 export function useTripleColumnWidths<T>(columns: ColumnsType<T>) {
   const [widths, setWidths] = useState<Record<string, number>>({});
-  return withResizableHeaders(columns, widths, MIN_WIDTHS, setWidths);
+  const headers = withResizableHeaders(columns, widths, MIN_WIDTHS, setWidths);
+  // Share spare space between names until the user drags a column boundary.
+  // Keep the second name flexible so resizing the window never stretches actions.
+  return {
+    minTableWidth: sumColumnWidths(headers),
+    columns: headers.map((column) => {
+      const key = String(column.key);
+      const flexible =
+        key === "standard" ||
+        key === "target" ||
+        ((key === "entity" || key === "source") && widths[key] === undefined);
+      return flexible ? { ...column, width: undefined } : column;
+    }),
+  };
 }
 
 type TripleTableProps<T extends object> = Pick<
@@ -37,10 +51,12 @@ type TripleTableProps<T extends object> = Pick<
   "dataSource" | "loading" | "rowSelection" | "locale"
 > & {
   columns: ColumnsType<T>;
+  minTableWidth: number;
 };
 
 export function TripleTable<T extends object>({
   columns,
+  minTableWidth,
   rowSelection,
   ...props
 }: TripleTableProps<T>) {
@@ -81,7 +97,7 @@ export function TripleTable<T extends object>({
         size="middle"
         components={{ header: { cell: AidpResizableTitle } }}
         scroll={{
-          x: sumColumnWidths(columns) + (rowSelection ? SELECTION_WIDTH : 0),
+          x: minTableWidth + (rowSelection ? SELECTION_WIDTH : 0),
           y: bodyHeight,
         }}
       />

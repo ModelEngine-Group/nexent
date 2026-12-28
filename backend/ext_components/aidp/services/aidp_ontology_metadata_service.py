@@ -54,10 +54,7 @@ def list_ontology_metadata_fields_impl(
     )
     _log_business_failure(payload, "list-ontology-metadata-fields")
     envelope = _list_envelope(payload, page=page, page_size=page_size)
-    envelope["value"] = [
-        _normalize_field(item) for item in envelope["value"] if isinstance(item, dict)
-    ]
-    envelope["has_next"] = envelope["has_more"]
+    envelope["value"] = [_normalize_field(item) for item in envelope["value"]]
     return envelope
 
 

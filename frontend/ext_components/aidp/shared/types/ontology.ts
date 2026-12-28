@@ -22,7 +22,6 @@ export interface AidpOntologyDomainListResponse {
   value: AidpOntologyDomain[];
   total_count: number;
   has_more: boolean;
-  total_reliable: boolean;
 }
 
 export interface AidpOntologyEntityProperty {
@@ -63,11 +62,22 @@ export interface AidpOntologyEntity {
   relation_error?: string | null;
 }
 
+/** Single-entity GET returns editable fields. Links and kind belong to the list. */
+export type AidpOntologyEntityDetail = Pick<
+  AidpOntologyEntity,
+  | "entity_id"
+  | "api_name"
+  | "display_name"
+  | "description"
+  | "properties"
+  | "create_time"
+  | "update_time"
+>;
+
 export interface AidpOntologyEntityListResponse {
   value: AidpOntologyEntity[];
   total_count: number;
   has_more: boolean;
-  total_reliable: boolean;
 }
 
 export interface AidpOntologyEntityCreatePayload {
@@ -109,7 +119,6 @@ export interface AidpOntologyBindingListResponse {
   value: AidpOntologyBinding[];
   total_count: number;
   has_more: boolean;
-  total_reliable: boolean;
 }
 
 export type AidpMetadataFieldType = "string" | "number" | "date";
@@ -140,7 +149,6 @@ export interface AidpOntologyMetadataFieldListResponse {
   /** Total before the search filter, used for the field-limit gate. */
   all_count?: number;
   has_more: boolean;
-  total_reliable: boolean;
   limit: number;
 }
 
@@ -204,11 +212,15 @@ export interface AidpOntologyTask {
   task_type: string | null;
   status: string | null;
   progress: number | null;
-  error_message: {
-    code?: number | string;
-    message?: string | null;
-    detail?: unknown;
-  } | null;
+  description: string;
+  error_message:
+    | string
+    | {
+        code?: number | string;
+        message?: string | null;
+        detail?: unknown;
+      }
+    | null;
   start_time: number | string | null;
   end_time: number | string | null;
 }
@@ -216,9 +228,7 @@ export interface AidpOntologyTask {
 export interface AidpOntologyTaskListResponse {
   value: AidpOntologyTask[];
   total_count: number;
-  task_count: number | null;
   has_more: boolean;
-  total_reliable: boolean;
 }
 
 export interface AidpOntologyExportPayload {

@@ -29,11 +29,12 @@ Managed mode is configured on the deployment side; there is no UI entry:
 
 **Knowledge base list**: supports name search (server-side filtering), table/card views, column settings with resizable columns; each row shows the permission scope (private / group read-only / group editable), creator, and creation time, with "Import files" and "Delete" actions; deletion previews affected agents first.
 
-**Creating a knowledge base**: the form has six sections — basic info, document chunking, vector generation, retrieval matching, knowledge graph, and permissions & user groups — pre-filled with recommended defaults (512-token chunks, 10% overlap, TopK 10, etc.):
+**Creating a knowledge base**: the form has five sections — basic info, document chunking, vector generation, knowledge graph, and permissions & user groups — pre-filled with recommended defaults (512-token chunks, 10% overlap, etc.):
 
-- Document chunking: smart chunking / legal article modes, with maximum tokens per chunk and overlap percentage
-- Vector generation: choose an embedding model (creation is blocked when none is available)
-- Retrieval matching: similarity threshold and retrieval TopK
+- **Document chunking**. Choose **Smart splitting** for FAQs, technical guides and reports. It uses headings, paragraphs and meaning to split the text. Choose **Legal clauses** for laws, contracts and judgments organized by article or clause. The following settings apply only to smart splitting.
+  - **Maximum chunk length**. Try 256–512 tokens for short answers, 256–768 to keep code with its explanation, or 512–1,024 to retain context in longer reports.
+  - **Overlap between chunks**. Each chunk repeats the end of the previous one. Start with 10–15%. With a limit of 512 tokens and 10% overlap, adjacent chunks share about 51 tokens. Increase overlap if search misses context across a split. Reduce it if results repeat too much content.
+- **Vector generation**. Select an embedding model for vector search. This required model helps the knowledge base find passages that match the meaning of a question. To search for information in images embedded in your documents, turn on **Vision-language model (VLM)** and select a model. The model analyzes the images during indexing and makes their content searchable. This may increase processing time. Leave it off if you only need to search the document text.
 - Knowledge graph: optional; supports domain selection (general/finance/medical/legal), sub-graph expansion hops, composition model, and prompt language; **once the graph is disabled it cannot be re-enabled**
 - Permissions & user groups: knowledge bases created by Users are always private; other roles can choose private / group read-only / group editable and pick authorized user groups
 
@@ -42,7 +43,8 @@ Managed mode is configured on the deployment side; there is no UI entry:
 - Supports text, web page, document, spreadsheet, and image formats; up to 50 files per upload, text and spreadsheet files up to 20 MB, other types up to 1024 MB
 - File statuses include ingested, deleting, and deletion failed; batch deletion allows up to 10 files per request
 - Upload tasks are retained for 30 days with failure reasons and retry support
-- The details page allows editing chunking, retrieval, and graph settings (disabling the graph is permanent), plus name, description, and permissions
+- Open an indexed file and select **Semantic chunks** to see thumbnails alongside image descriptions and formatted tables with their titles. Scroll horizontally in wide tables or select a chunk to view its details. If an image fails to load, its description remains visible. Unrecognized tables appear as plain text.
+- The details page allows editing chunking and graph settings (disabling the graph is permanent), plus name, description, and permissions
 
 ### 1.4 Permissions
 
@@ -58,6 +60,8 @@ Managed mode is configured on the deployment side; there is no UI entry:
 - In managed mode, the knowledge retrieval tool `aidp_search` is injected automatically into managed agents; it **does not appear in the tool pool** and requires no manual connection setup
 - The retrieval scope is constrained twice: the agent's configured knowledge bases ∩ the current user's accessible knowledge bases; knowledge bases specified in the conversation scope are subject to the same permission check
 - Runtime parameters: the LLM only provides **query** (the search term) and an optional **index_names** (temporarily scoped knowledge bases, up to 10)
+
+In the conversation sources panel, each AIDP result shows the reported retrieval methods (vector, full-text or graph) and business metadata. Internal file, graph and knowledge base identifiers are hidden. If no other metadata remains, the attributes control is hidden too.
 
 ## 2. Standalone mode (ind_aidp)
 

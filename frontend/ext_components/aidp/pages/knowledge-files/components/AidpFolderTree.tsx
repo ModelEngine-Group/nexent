@@ -33,10 +33,6 @@ import {
   parentFolderPath,
 } from "@/ext_components/aidp/pages/knowledge-files/utils/aidpFolderUtils";
 import {
-  collectDroppedFiles,
-  type AidpDroppedFile,
-} from "@/ext_components/aidp/pages/knowledge-files/utils/aidpDropFiles";
-import {
   hasAidpFileMoveDrag,
   readAidpFileMoveDrag,
 } from "@/ext_components/aidp/pages/knowledge-files/utils/aidpFileDrag";
@@ -61,7 +57,7 @@ interface AidpFolderTreeProps {
   /** Bump to reload every already-expanded level after a folder/file write. */
   reloadToken?: number;
   disabled?: boolean;
-  onDropFiles?: (path: string, files: AidpDroppedFile[]) => void;
+  onDropFiles?: (path: string, transfer: DataTransfer) => void;
   /** Move selected knowledge files onto a folder node. */
   onMoveFiles?: (path: string, fileUuids: string[]) => void;
   onCreateFolder?: (parentPath: string) => void;
@@ -239,7 +235,7 @@ const AidpFolderTree: React.FC<AidpFolderTreeProps> = ({
   );
 
   const handleDrop = useCallback(
-    async (event: React.DragEvent<HTMLSpanElement>, path: string) => {
+    (event: React.DragEvent<HTMLSpanElement>, path: string) => {
       event.preventDefault();
       event.stopPropagation();
       setDropPath(null);
@@ -248,9 +244,7 @@ const AidpFolderTree: React.FC<AidpFolderTreeProps> = ({
         onMoveFiles(path, movedFileUuids);
         return;
       }
-      if (!onDropFiles) return;
-      const files = await collectDroppedFiles(event.dataTransfer);
-      if (files.length > 0) onDropFiles(path, files);
+      onDropFiles?.(path, event.dataTransfer);
     },
     [onDropFiles, onMoveFiles]
   );
@@ -330,7 +324,7 @@ const AidpFolderTree: React.FC<AidpFolderTreeProps> = ({
               setDropPath(null);
             }
           }}
-          onDrop={(event) => void handleDrop(event, target.path)}
+          onDrop={(event) => handleDrop(event, target.path)}
         >
           <Tooltip title={target.name} mouseEnterDelay={0.4}>
             <span className={styles.nodeName}>{target.name}</span>

@@ -8,6 +8,7 @@ import copy
 import importlib
 import sys
 from pathlib import Path
+from unittest.mock import MagicMock
 
 import pytest
 
@@ -30,14 +31,11 @@ PAYLOAD = {
     "value": [
         {"id": 1, "name": "Demo", "rule_id": "1", "kds_id": "kb", "field_name": "f"}
     ],
-    "items": [
-        {"api_name": "Phone", "entity_id": "1", "rule_id": "1", "id": 1}
-    ],
-    "task_list": [{"id": "1", "status": "completed"}],
+    "next_link": None,
     "result": {"imported_count": 1},
     "total": 1,
     "total_count": 1,
-    "has_next": False,
+    "entity": {"api_name": "Phone", "properties": []},
     "folder_path": "/",
     "count": 1,
 }
@@ -84,12 +82,51 @@ def test_domain_and_entity_operations(transport):
     module.update_ontology_entity_impl(SERVER, KEY, "1", "2", {"display_name": "x"})
     module.delete_ontology_entity_impl(SERVER, KEY, "1", "2")
     module.list_ontology_relations_impl(
-        SERVER, KEY, "1", page=2, size=5, relation_type="is_a"
+        SERVER, KEY, "1", page=2, page_size=5, relation_type="is-a"
     )
     module.create_ontology_relation_impl(SERVER, KEY, "1", {"api_name": "r"})
     module.delete_ontology_relation_impl(SERVER, KEY, "1", "2")
 
     assert len(transport) == 13
+
+
+def test_entity_pagination_preserves_filters_and_total(monkeypatch):
+    from ext_components.aidp.services import aidp_ontology_domain_service as module
+
+    row = {"entity_id": "42", "api_name": "Phone"}
+
+    def request(server, key, method, path, *, operation, params):
+        assert method == "GET" and path.endswith("/7/Entities")
+        assert params == {"page": 2, "page_size": 1, "keyword": "Phone", "kind": "entity"}
+        return {"value": [row], "total_count": 3, "next_link": "page-3"}
+
+    monkeypatch.setattr(module, "_ontology_request", request)
+    result = module.list_ontology_entities_impl(
+        SERVER, KEY, "7", keyword=" Phone ", kind="entity", page=2, page_size=1
+    )
+    assert result == {"value": [row], "total_count": 3, "has_more": True}
+
+
+def test_relation_pagination_normalizes_last_page(monkeypatch):
+    from ext_components.aidp.services import aidp_ontology_domain_service as module
+
+    def request(server, key, method, path, *, operation, params):
+        assert method == "GET" and path.endswith("/7/Relations")
+        assert params == {"page": 2, "page_size": 2, "relation_type": "is-a"}
+        return {
+            "value": [{"relation_id": 3, "subject_entity": {"id": 4}}],
+            "total_count": 3,
+            "next_link": None,
+        }
+
+    monkeypatch.setattr(module, "_ontology_request", request)
+    result = module.list_ontology_relations_impl(
+        SERVER, KEY, "7", page=2, page_size=2, relation_type="is-a"
+    )
+    assert result["total_count"] == 3
+    assert result["has_more"] is False
+    assert result["value"][0]["relation_id"] == "3"
+    assert result["value"][0]["subject_entity"]["entity_id"] == "4"
 
 
 def test_domain_delete_tolerates_not_found(transport, monkeypatch):
@@ -104,24 +141,110 @@ def test_domain_delete_tolerates_not_found(transport, monkeypatch):
     assert module.delete_ontology_domain_impl(SERVER, KEY, "1") is True
 
 
-def test_task_operations(transport):
+def test_task_operations(monkeypatch):
+    """The final page keeps the filtered total and normalizes the task ID."""
     module = importlib.import_module(
         "ext_components.aidp.services.aidp_ontology_task_service"
     )
 
-    module.list_tasks_impl(SERVER, KEY, page=2, page_size=5, task_type="ontology_import")
-    assert len(transport) == 1
-    assert transport[0][1]["params"] == {"page": 2, "page_size": 5, "task_type": "ontology_import"}
-    module.get_task_impl(SERVER, KEY, "1")
-    assert len(transport) == 2
+    request = MagicMock(
+        side_effect=[
+            {"value": [{"id": 6, "status": "completed"}], "total_count": 6, "next_link": None},
+            {"id": 6, "status": "completed"},
+        ]
+    )
+    monkeypatch.setattr(module, "_ontology_request", request)
+    result = module.list_tasks_impl(
+        SERVER,
+        KEY,
+        page=2,
+        page_size=5,
+        task_type=["ontology_import", "metadata_edit"],
+    )
+    request.assert_called_once()
+    assert request.call_args.kwargs["params"] == {
+        "page": 2,
+        "page_size": 5,
+        "task_type": ["ontology_import", "metadata_edit"],
+    }
+    assert result["total_count"] == 6
+    assert result["has_more"] is False
+    assert result["value"][0]["task_id"] == "6"
+    assert module.get_task_impl(SERVER, KEY, "6")["task_id"] == "6"
+    assert request.call_count == 2
 
 
-def test_binding_operations(transport):
+def test_task_list_forwards_array_filter_and_reads_value_envelope(monkeypatch):
+    module = importlib.import_module(
+        "ext_components.aidp.services.aidp_ontology_task_service"
+    )
+    captured = {}
+
+    def fake_request(*args, **kwargs):
+        captured["params"] = kwargs["params"]
+        return {
+            "value": [
+                {
+                    "id": 1,
+                    "task_type": "ontology_edit",
+                    "status": "completed",
+                    "progress": 100,
+                    "description": "seed",
+                    "error_message": "",
+                    "start_time": 1797895913,
+                    "end_time": 1797896033,
+                },
+                {"id": 2, "task_type": "metadata_index_create", "status": "pending"},
+            ],
+            "next_link": "?page=2&page_size=2",
+            "total_count": 4,
+        }
+
+    monkeypatch.setattr(module, "_ontology_request", fake_request)
+    result = module.list_tasks_impl(
+        SERVER,
+        KEY,
+        page=1,
+        page_size=2,
+        task_type=["ontology_edit", "metadata_index_create"],
+    )
+
+    assert captured["params"] == {
+        "page": 1,
+        "page_size": 2,
+        "task_type": ["ontology_edit", "metadata_index_create"],
+    }
+    assert result["total_count"] == 4
+    assert set(result) == {"value", "total_count", "has_more"}
+    assert result["has_more"] is True
+    assert [task["task_id"] for task in result["value"]] == ["1", "2"]
+    assert result["value"][0]["task_type"] == "ontology_edit"
+
+
+def test_task_list_omits_empty_array_filter(monkeypatch):
+    module = importlib.import_module(
+        "ext_components.aidp.services.aidp_ontology_task_service"
+    )
+    captured = {}
+
+    def fake_request(*args, **kwargs):
+        captured["params"] = kwargs["params"]
+        return {"value": [], "next_link": None, "total_count": 0}
+
+    monkeypatch.setattr(module, "_ontology_request", fake_request)
+    result = module.list_tasks_impl(SERVER, KEY, task_type=["", ""])
+    assert result == {"value": [], "total_count": 0, "has_more": False}
+    assert captured["params"] == {"page": 1, "page_size": 20}
+
+
+def test_binding_operations(transport, monkeypatch):
     module = importlib.import_module(
         "ext_components.aidp.services.aidp_ontology_binding_service"
     )
 
-    module.list_ontology_bindings_impl(SERVER, KEY, domain_id="1")
+    monkeypatch.setitem(PAYLOAD, "value", [{"kb_id": 0, "domain_id": 1}])
+    bindings = module.list_ontology_bindings_impl(SERVER, KEY, domain_id="1", kds_id="0")
+    assert bindings == [{"kds_id": "0", "od_id": "1", "binding_type": "ontology"}]
     module.create_ontology_binding_impl(SERVER, KEY, domain_id="1", kds_id="kb")
     module.delete_ontology_binding_impl(SERVER, KEY, domain_id="1", kds_id="kb")
     assert len(transport) == 3

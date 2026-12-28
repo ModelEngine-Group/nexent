@@ -19,9 +19,12 @@ import {
   normalizeAidpChunkType,
 } from "@/ext_components/aidp/shared/utils/aidpChunkType";
 import { formatAidpMetadataValue } from "@/ext_components/aidp/shared/utils/aidpMetadataDate";
+import AidpChunkImage from "./AidpChunkImage";
+import AidpChunkTable from "./AidpChunkTable";
 import styles from "./AidpSemanticChunks.module.css";
 
 interface AidpChunkCardProps {
+  kdsId: string;
   chunk: AidpChunk;
   /** One-based position across the whole file, shown with a human-readable label. */
   index: number;
@@ -43,6 +46,7 @@ interface AidpChunkCardProps {
  * the response omitted is simply not rendered.
  */
 const AidpChunkCard: React.FC<AidpChunkCardProps> = ({
+  kdsId,
   chunk,
   index,
   selected,
@@ -91,7 +95,10 @@ const AidpChunkCard: React.FC<AidpChunkCardProps> = ({
   useLayoutEffect(() => {
     if (expanded) return;
     const element = textRef.current;
-    if (!element) return;
+    if (!element) {
+      setTextOverflowing(false);
+      return;
+    }
     const check = () => {
       setTextOverflowing(
         element.scrollHeight > element.clientHeight + 1 || text.length > 180
@@ -101,7 +108,7 @@ const AidpChunkCard: React.FC<AidpChunkCardProps> = ({
     const observer = new ResizeObserver(check);
     observer.observe(element);
     return () => observer.disconnect();
-  }, [expanded, text]);
+  }, [expanded, text, chunkType]);
 
   return (
     <div className={`${styles.card} ${selected ? styles.cardSelected : ""}`}>
@@ -145,12 +152,21 @@ const AidpChunkCard: React.FC<AidpChunkCardProps> = ({
             )}
           </span>
           <div
-            ref={textRef}
-            className={`${styles.cardText} ${
-              expanded ? styles.cardTextExpanded : ""
-            }`}
+            className={chunkType === "IMAGE" ? styles.cardImageRow : undefined}
           >
-            {text || t("aidpKnowledge.chunkTextEmpty")}
+            {chunkType === "IMAGE" && (
+              <AidpChunkImage kdsId={kdsId} chunk={chunk} thumbnail />
+            )}
+            <AidpChunkTable text={text} enabled={chunkType === "TABLE"}>
+              <div
+                ref={textRef}
+                className={`${styles.cardText} ${
+                  expanded ? styles.cardTextExpanded : ""
+                }`}
+              >
+                {text || t("aidpKnowledge.chunkTextEmpty")}
+              </div>
+            </AidpChunkTable>
           </div>
         </div>
         {textOverflowing && (

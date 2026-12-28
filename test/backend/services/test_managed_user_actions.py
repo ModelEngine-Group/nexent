@@ -84,21 +84,22 @@ def test_aidp_preview_counts_only_existing_personal_knowledge_bases(mocker):
     mocker.patch.object(managed_deletion, "ENABLE_AIDP_KNOWLEDGE", True)
     mocker.patch.object(managed_deletion, "get_user_tenant_by_user_id", return_value=member("ADMIN"))
     candidates = mocker.patch.object(managed_deletion, "list_personal_knowledge_bases", return_value=[
-        {"resource_id": "present", "owner_id": "one", "name": "Cached title"},
+        {"resource_id": "0", "owner_id": "one", "name": "Cached title"},
         {"resource_id": "legacy", "owner_id": "one", "name": "Legacy title"},
         {"resource_id": "missing", "owner_id": "two"},
     ])
     catalog = mocker.patch.object(
         shared_aidp.aidp_service, "fetch_all_aidp_knowledge_bases_impl",
         return_value={"value": [
-            {"id": "present", "name": "Current title"}, {"kds_id": "legacy"}, {"kds_id": "other"},
+            {"kds_id": "0", "kds_name": "Current title"}, {"kds_id": "legacy"}, {"kds_id": "other"},
+            {"id": "missing"},
         ]},
     )
     assert managed_deletion.preview_managed_deletion("actor", "tenant", ["one", "two"]) == {
         "user_count": 2, "personal_kb_owner_count": 1, "personal_kb_count": 2,
         "personal_knowledge_bases": [{
             "owner_id": "one", "knowledge_bases": [
-                {"id": "present", "name": "Current title"}, {"id": "legacy", "name": "Legacy title"},
+                {"id": "0", "name": "Current title"}, {"id": "legacy", "name": "Legacy title"},
             ],
         }],
     }

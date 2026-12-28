@@ -46,7 +46,14 @@ import {
 } from "@/services/storageService";
 import { AuthenticatedImage } from "./authenticated-image";
 import type { SourceAttributes } from "@/types/source";
-import { getSourceLabel, getSourceProvider, isAidpSource } from "@/lib/source";
+import {
+  AIDP_RETRIEVAL_METHOD_LABEL_KEYS,
+  getAidpRetrievalMethods,
+  getVisibleSourceMetadata,
+  getSourceLabel,
+  getSourceProvider,
+  isAidpSource,
+} from "@/lib/source";
 import { SourceMetadata } from "@/components/common/sourceMetadata";
 import log from "@/lib/logger";
 import { fetchKnowledgeContent } from "@/services/knowledgeContentService";
@@ -471,8 +478,10 @@ const SourceFooter: FC<{ item: PanelSourceItem; sourceLabel: string }> = ({
   item,
   sourceLabel,
 }) => {
+  const { t } = useTranslation();
+  const retrievalMethods = getAidpRetrievalMethods(item);
   return (
-    <div className="mt-2 flex min-w-0 text-xs text-gray-500">
+    <div className="mt-2 flex min-w-0 items-center gap-2 text-xs text-gray-500">
       <div className="flex min-w-0 items-center gap-1">
         {getSourceProvider(item.searchType, item.toolSign) ||
         item.sourceType === "document" ? (
@@ -482,6 +491,21 @@ const SourceFooter: FC<{ item: PanelSourceItem; sourceLabel: string }> = ({
         )}
         <span className="truncate">{sourceLabel}</span>
       </div>
+      {retrievalMethods.length > 0 && (
+        <span
+          className="flex shrink-0 items-center gap-1"
+          title={t("chat.sources.retrievalMethodHint")}
+        >
+          {retrievalMethods.map((method) => (
+            <span
+              key={method}
+              className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium leading-4 text-slate-600"
+            >
+              {t(AIDP_RETRIEVAL_METHOD_LABEL_KEYS[method])}
+            </span>
+          ))}
+        </span>
+      )}
     </div>
   );
 };
@@ -591,6 +615,7 @@ const SourceListItem = memo(function SourceListItem({
         } finally {
           URL.revokeObjectURL(url);
         }
+        return;
       } else if (isAidp && aidpFileIdentity) {
         const response = await aidpKnowledgeService.downloadDoc(
           aidpFileIdentity.kdsId,
@@ -701,11 +726,13 @@ const SourceListItem = memo(function SourceListItem({
           aidpFileIdentity.fileUuid
         )
       : undefined
-    : item.fileRef ? undefined : getLocalFilePreviewUrl(
-        item.url,
-        item.filename || item.title,
-        item.objectName
-      );
+    : item.fileRef
+      ? undefined
+      : getLocalFilePreviewUrl(
+          item.url,
+          item.filename || item.title,
+          item.objectName
+        );
 
   if (item.sourceType === "document") {
     const documentContent = (
@@ -741,9 +768,14 @@ const SourceListItem = memo(function SourceListItem({
             <button
               type="button"
               onClick={() =>
-                item.fileRef ? void handlePreview() : previewUrl && window.open(previewUrl, "_blank", "noopener,noreferrer")
+                item.fileRef
+                  ? void handlePreview()
+                  : previewUrl &&
+                    window.open(previewUrl, "_blank", "noopener,noreferrer")
               }
-              disabled={isPreviewing || isDownloading || (!item.fileRef && !previewUrl)}
+              disabled={
+                isPreviewing || isDownloading || (!item.fileRef && !previewUrl)
+              }
               className="group flex min-w-0 flex-1 items-start gap-2 text-left transition-colors hover:text-primary disabled:cursor-default disabled:hover:text-foreground"
               aria-label={t("chat.sources.preview", {
                 name: item.filename || item.title || t("chat.sources.document"),
@@ -770,7 +802,7 @@ const SourceListItem = memo(function SourceListItem({
             </button>
           )}
         </div>
-        <SourceMetadata metadata={item.sourceMetadata} />
+        <SourceMetadata metadata={getVisibleSourceMetadata(item)} />
         <SourceFooter item={item} sourceLabel={sourceLabel} />
         {downloadError && (
           <p className="pt-2 text-xs text-destructive">{downloadError}</p>
@@ -822,7 +854,7 @@ const SourceListItem = memo(function SourceListItem({
             />
           </div>
         </a>
-        <SourceMetadata metadata={item.sourceMetadata} />
+        <SourceMetadata metadata={getVisibleSourceMetadata(item)} />
         <SourceFooter item={item} sourceLabel={sourceLabel} />
       </li>
     );
@@ -848,7 +880,7 @@ const SourceListItem = memo(function SourceListItem({
         selected={selected}
         highlightTerms={highlightTerms}
       />
-      <SourceMetadata metadata={item.sourceMetadata} />
+      <SourceMetadata metadata={getVisibleSourceMetadata(item)} />
       <SourceFooter item={item} sourceLabel={sourceLabel} />
     </li>
   );
@@ -963,7 +995,7 @@ const ImageListItem = memo(function ImageListItem({
             {item.filename || item.title}
           </p>
         )}
-        <SourceMetadata metadata={item.sourceMetadata} />
+        <SourceMetadata metadata={getVisibleSourceMetadata(item)} />
         <SourceFooter
           item={item}
           sourceLabel={getSourceLabel(item, {

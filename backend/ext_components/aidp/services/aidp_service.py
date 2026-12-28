@@ -442,6 +442,10 @@ def _normalize_response(raw: Dict[str, Any]) -> Dict[str, Any]:
         if raw.get("knowledge_bases") is not None
         else []
     )
+    # The permission registry and FusionSearch use string IDs, including "0".
+    for item in items:
+        if isinstance(item, dict) and item.get("kds_id") is not None:
+            item["kds_id"] = str(item["kds_id"])
     total_keys = ("total_count", "total", "totalRecords", "count")
     total = next((raw.get(k) for k in total_keys if raw.get(k) is not None), None)
     next_link = raw.get("next_link") or raw.get("next") or None
@@ -501,14 +505,10 @@ def fetch_all_aidp_knowledge_bases_impl(
         if not isinstance(page_items, list) or not page_items:
             break
         for item in page_items:
-            if not isinstance(item, dict):
+            if not isinstance(item, dict) or item.get("kds_id") is None:
                 all_items.append(item)
                 continue
-            raw_kds_id = item.get("kds_id") or item.get("id")
-            if raw_kds_id is None:
-                all_items.append(item)
-                continue
-            kds_id = str(raw_kds_id)
+            kds_id = item["kds_id"]
             if kds_id in seen_kds_ids:
                 continue
             seen_kds_ids.add(kds_id)

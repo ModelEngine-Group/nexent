@@ -11,6 +11,7 @@ from typing import Annotated
 from fastapi import APIRouter, Path, Query, Request
 from fastapi.responses import JSONResponse
 from nexent.core.concurrency import run_blocking
+from pydantic import StringConstraints
 
 from ext_components.aidp.apps.aidp_mgmt_common import _auth, _credentials
 from ext_components.aidp.services.aidp_ontology_task_service import (
@@ -21,6 +22,7 @@ from ext_components.aidp.services.aidp_ontology_task_service import (
 
 logger = logging.getLogger("aidp_ontology_task_routes")
 aidp_ontology_task_router = APIRouter()
+TaskTypeFilter = Annotated[str, StringConstraints(max_length=64)]
 
 
 @aidp_ontology_task_router.get("/tasks")
@@ -28,7 +30,7 @@ async def list_aidp_tasks(
     request: Request,
     page: Annotated[int, Query(ge=1)] = 1,
     page_size: Annotated[int, Query(ge=1, le=100)] = 20,
-    task_type: Annotated[str | None, Query(max_length=64)] = None,
+    task_type: Annotated[list[TaskTypeFilter] | None, Query()] = None,
 ) -> JSONResponse:
     await _auth(request)
     server_url, api_key = _credentials()

@@ -10,6 +10,7 @@ import type {
   AidpGraphOrdinaryTripleRecord,
   AidpGraphTerminologyRecord,
 } from "@/ext_components/aidp/shared/types/graph";
+import { isMappingConfirmed } from "../utils/mappingConfirm";
 import { useGraphRelationNames } from "./useGraphRelationNames";
 
 const DASH = "—";
@@ -100,20 +101,6 @@ export function useTripleColumns() {
     relationColumn,
     nodeColumn("target", t("aidpKnowledge.graphTargetObject")),
     {
-      title: t("aidpKnowledge.graphWeight"),
-      dataIndex: "weight",
-      key: "weight",
-      width: 100,
-      render: (weight: number | null) =>
-        weight == null ? (
-          DASH
-        ) : (
-          <span className="block truncate tabular-nums" title={String(weight)}>
-            {weight}
-          </span>
-        ),
-    },
-    {
       title: t("aidpKnowledge.graphTripleChunkIds"),
       key: "chunks",
       width: 200,
@@ -152,6 +139,23 @@ export function useTripleColumns() {
       dataIndex: "score",
       width: 100,
       render: (score: number | null) => score ?? DASH,
+    },
+    {
+      title: t("aidpKnowledge.graphMappingStatus"),
+      key: "status",
+      width: 110,
+      render: (_, row) => {
+        const confirmed = isMappingConfirmed(row);
+        return (
+          <Tag color={confirmed ? "green" : "gold"} className="m-0">
+            {t(
+              confirmed
+                ? "aidpKnowledge.graphConfirmed"
+                : "aidpKnowledge.graphUnconfirmed"
+            )}
+          </Tag>
+        );
+      },
     },
   ];
   return { terminology, ordinary, mappings };

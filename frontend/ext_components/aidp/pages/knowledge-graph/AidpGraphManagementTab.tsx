@@ -2,20 +2,22 @@
 
 "use client";
 
-import React, { useState } from "react";
+import React, { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useTripleColumns } from "./hooks/useTripleColumns";
 import { useGraphRelationNames } from "./hooks/useGraphRelationNames";
 
-import { Alert, App, Button, Empty, Space, Tabs, Tooltip } from "antd";
+import { Alert, App, Button, Empty, Input, Space, Tabs, Tooltip } from "antd";
 import type { ColumnsType } from "antd/es/table";
 import {
   DeleteOutlined,
   EditOutlined,
   PlusOutlined,
   ReloadOutlined,
+  SearchOutlined,
 } from "@ant-design/icons";
 
+import { useDeployment } from "@/components/providers/deploymentProvider";
 import type {
   AidpGraphMappingRecord,
   AidpGraphOrdinaryTripleRecord,
@@ -31,6 +33,7 @@ import log from "@/lib/logger";
 
 import {
   useAddAidpGraphTriples,
+  useAidpGraphAliasMappings,
   useAidpGraphTriples,
   useChangeAidpGraphAlias,
   useDeleteAidpGraphTriples,
@@ -42,6 +45,7 @@ import {
 } from "./TripleFormDrawers";
 import { TripleSpreadsheet } from "./TripleSpreadsheet";
 import { TripleTable, useTripleColumnWidths } from "./TripleTable";
+import { isMappingConfirmed } from "./utils/mappingConfirm";
 
 interface AidpGraphManagementTabProps {
   knowledgeBaseId: string;
@@ -78,26 +82,35 @@ const AidpGraphManagementTab: React.FC<AidpGraphManagementTabProps> = ({
   pollingPaused,
 }) => {
   const { t } = useTranslation();
+  const { aidpPocMode } = useDeployment();
+  const commercial = !aidpPocMode;
   const relations = useGraphRelationNames();
   const { message } = App.useApp();
   const { confirm } = useConfirmModal();
   const [addType, setAddType] = useState<AidpGraphTripleType | null>(null);
   const [addSubmitting, setAddSubmitting] = useState(false);
   const [deletingKey, setDeletingKey] = useState<string | null>(null);
-  const [activeTab, setActiveTab] = useState<TripleTab>("ordinary");
+  const [tabState, setTabState] = useState<TripleTab>("ordinary");
+  const activeTab: TripleTab = commercial ? "mappings" : tabState;
   const [selectedKeys, setSelectedKeys] = useState<React.Key[]>([]);
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(10);
+  const [searchInput, setSearchInput] = useState("");
+  const [searchKeyword, setSearchKeyword] = useState("");
 
   const [editing, setEditing] = useState<AidpGraphMappingRecord | null>(null);
   const [importOpen, setImportOpen] = useState(false);
   const [confirming, setConfirming] = useState(false);
   const [bulkSubmitting, setBulkSubmitting] = useState(false);
+  const [confirmingKey, setConfirmingKey] = useState<string | null>(null);
+  const [bulkConfirming, setBulkConfirming] = useState(false);
   const addMutation = useAddAidpGraphTriples(knowledgeBaseId);
   const deleteMutation = useDeleteAidpGraphTriples(knowledgeBaseId);
   const aliasMutation = useChangeAidpGraphAlias(knowledgeBaseId);
   const writePending =
     bulkSubmitting ||
+    bulkConfirming ||
+    confirmingKey !== null ||
     deletingKey !== null ||
     aliasMutation.isPending ||
     addSubmitting;
@@ -117,21 +130,45 @@ const AidpGraphManagementTab: React.FC<AidpGraphManagementTabProps> = ({
       page,
       page_size: pageSize,
     },
-    paused
+    paused,
+    aidpPocMode
   );
+  const aliasSearchRequest = useMemo(
+    () =>
+      commercial && searchKeyword
+        ? { keyword: searchKeyword, page, page_size: pageSize }
+        : null,
+    [commercial, searchKeyword, page, pageSize]
+  );
+  const aliasSearchQuery = useAidpGraphAliasMappings(
+    knowledgeBaseId,
+    aliasSearchRequest,
+    commercial && Boolean(searchKeyword)
+  );
+  const searchActive = commercial && Boolean(searchKeyword);
   const refresh = () => {
     setSelectedKeys([]);
+    if (commercial) {
+      return searchKeyword
+        ? aliasSearchQuery.refetch()
+        : Promise.resolve(undefined);
+    }
     return triplesQuery.refetch();
   };
   const {
     terminology: terminologyRows = [],
     ordinary: ordinaryRows = [],
     mappings: mappingRows = [],
-  } = triplesQuery.data ?? {};
-  const total = triplesQuery.data?.total_edge_count;
+  } = (commercial ? aliasSearchQuery.data : triplesQuery.data) ?? {};
+  const total = commercial
+    ? aliasSearchQuery.data?.total_edge_count
+    : triplesQuery.data?.total_edge_count;
   const offset = (page - 1) * pageSize;
-  const hasNext =
-    total == null ? triplesQuery.data?.has_more : offset + pageSize < total;
+  const hasNext = commercial
+    ? aliasSearchQuery.data?.has_more
+    : total == null
+      ? triplesQuery.data?.has_more
+      : offset + pageSize < total;
   const changePage = (next: number, size: number) => {
     setSelectedKeys([]);
     setPage(next);
@@ -139,14 +176,46 @@ const AidpGraphManagementTab: React.FC<AidpGraphManagementTabProps> = ({
   };
   const lastPage =
     total == null ? page : Math.max(1, Math.ceil(total / pageSize));
-  if (triplesQuery.isSuccess && page > lastPage) changePage(lastPage, pageSize);
+  const activeSuccess = commercial
+    ? aliasSearchQuery.isSuccess
+    : triplesQuery.isSuccess;
+  if (activeSuccess && page > lastPage) changePage(lastPage, pageSize);
 
-  const loadError = triplesQuery.isError
-    ? getTripleErrorMessage(
-        triplesQuery.error,
-        t("aidpKnowledge.graphTriplesLoadFailed")
-      )
-    : undefined;
+  const activeFetching = commercial
+    ? aliasSearchQuery.isFetching
+    : triplesQuery.isFetching;
+  const activePending = commercial
+    ? aliasSearchQuery.isPending
+    : triplesQuery.isPending;
+  const loadError = commercial
+    ? aliasSearchQuery.isError && searchActive
+      ? t("aidpKnowledge.graphMappingSearchFailed")
+      : undefined
+    : triplesQuery.isError
+      ? getTripleErrorMessage(
+          triplesQuery.error,
+          t("aidpKnowledge.graphTriplesLoadFailed")
+        )
+      : undefined;
+
+  const submitMappingSearch = () => {
+    const keyword = searchInput.trim();
+    setSelectedKeys([]);
+    setPage(1);
+    if (keyword === searchKeyword) {
+      if (keyword && page === 1) void aliasSearchQuery.refetch();
+      return;
+    }
+    setSearchKeyword(keyword);
+  };
+  const changeSearchInput = (value: string) => {
+    setSearchInput(value);
+    if (!value.trim() && searchKeyword) {
+      setSelectedKeys([]);
+      setPage(1);
+      setSearchKeyword("");
+    }
+  };
 
   const saveMapping = async (newStandard: string) => {
     if (
@@ -218,13 +287,26 @@ const AidpGraphManagementTab: React.FC<AidpGraphManagementTabProps> = ({
     {
       title: t("aidpKnowledge.detailOperation"),
       key: "actions",
-      width: 110,
+      width: 150,
       fixed: "right",
       render: (_, row) => {
         if (!actionableMapping(row)) return t("aidpKnowledge.graphReadonlyTag");
         const key = row.edge_id;
+        const confirmed = isMappingConfirmed(row);
         return (
           <div className="flex items-center gap-2 whitespace-nowrap">
+            {!confirmed && (
+              <Button
+                type="link"
+                size="small"
+                className="px-0"
+                disabled={!canEdit || writePending}
+                loading={confirmingKey === key}
+                onClick={() => void handleConfirmMapping([row], key)}
+              >
+                {t("aidpKnowledge.graphConfirm")}
+              </Button>
+            )}
             <Tooltip title={t("aidpKnowledge.graphModify")}>
               <Button
                 type="text"
@@ -308,6 +390,44 @@ const AidpGraphManagementTab: React.FC<AidpGraphManagementTabProps> = ({
           }));
   };
   const selectedItems = getSelectedItems(selectedKeys);
+  const selectedUnconfirmedMappings = mappingRows
+    .filter(actionableMapping)
+    .filter((row) => selectedKeys.includes(row.edge_id))
+    .filter((row) => !isMappingConfirmed(row));
+
+  const handleConfirmMapping = async (
+    rows: (AidpGraphMappingRecord & { entity: string; standard: string })[],
+    key?: string
+  ) => {
+    if (!canEdit || writePending || !rows.length) return;
+    if (key) setConfirmingKey(key);
+    else setBulkConfirming(true);
+    try {
+      await aliasMutation.mutateAsync({
+        action: "confirm",
+        items: rows.map((row) => ({
+          entity: row.entity,
+          standard: row.standard,
+        })),
+      });
+      message.success(
+        t("aidpKnowledge.graphConfirmMappingSuccess", { count: rows.length })
+      );
+      setSelectedKeys([]);
+      await refresh();
+    } catch (error) {
+      message.error(
+        getTripleErrorMessage(
+          error,
+          t("aidpKnowledge.graphConfirmMappingFailed")
+        )
+      );
+    } finally {
+      setConfirmingKey(null);
+      setBulkConfirming(false);
+    }
+  };
+
   const handleDelete = async (key?: string) => {
     if (!canEdit || writePending) return;
     const rows = key ? getSelectedItems([key]) : selectedItems;
@@ -354,13 +474,7 @@ const AidpGraphManagementTab: React.FC<AidpGraphManagementTabProps> = ({
                   { count }
                 )}
           </p>
-          <p>
-            {t(
-              mapping
-                ? "aidpKnowledge.graphDeleteMappingHint"
-                : "aidpKnowledge.graphDeleteTerminologyHint"
-            )}
-          </p>
+          {!mapping && <p>{t("aidpKnowledge.graphDeleteTerminologyHint")}</p>}
         </div>
       ),
       onOk: async () => {
@@ -440,54 +554,67 @@ const AidpGraphManagementTab: React.FC<AidpGraphManagementTabProps> = ({
     </Tooltip>
   );
 
-  const toolbar = (
+  const toolbarActions = (
     <>
-      <div className="mb-4 flex flex-wrap items-center justify-end gap-2">
-        <Tooltip title={t("aidpKnowledge.refresh")}>
-          <Button
-            aria-label={t("aidpKnowledge.refresh")}
-            icon={<ReloadOutlined spin={triplesQuery.isFetching} />}
-            disabled={triplesQuery.isFetching || writePending}
-            onClick={() => void refresh()}
-          />
-        </Tooltip>
-        {canEdit && activeTab !== "ordinary" && (
-          <Button
-            aria-label={t("aidpKnowledge.graphBulkDelete")}
-            disabled={writePending || selectedItems.length === 0}
-            loading={bulkSubmitting}
-            onClick={() => void handleDelete()}
-          >
-            {t("common.delete")}
-          </Button>
-        )}
-        {activeTab !== "ordinary" && (
-          <TripleSpreadsheet
-            key={activeTab}
-            id={knowledgeBaseId}
-            name={knowledgeBaseName || knowledgeBaseId}
-            group={activeTab}
-            canEdit={canEdit}
-            disabled={writePending}
-            selected={selectedItems}
-            open={importOpen}
-            onOpenChange={setImportOpen}
-            onChanged={() => void refresh()}
-          />
-        )}
-        {canEdit && activeTab !== "ordinary" && (
-          <Button
-            type="primary"
-            icon={<PlusOutlined />}
-            disabled={writePending}
-            onClick={() =>
-              setAddType(activeTab === "terminology" ? "terminology" : "alias")
-            }
-          >
-            {t("aidpKnowledge.graphAdd")}
-          </Button>
-        )}
-      </div>
+      <Tooltip title={t("aidpKnowledge.refresh")}>
+        <Button
+          aria-label={t("aidpKnowledge.refresh")}
+          icon={<ReloadOutlined spin={activeFetching} />}
+          disabled={activeFetching || writePending}
+          onClick={() => void refresh()}
+        />
+      </Tooltip>
+      {canEdit && activeTab !== "ordinary" && (
+        <Button
+          aria-label={t("aidpKnowledge.graphBulkDelete")}
+          disabled={writePending || selectedItems.length === 0}
+          loading={bulkSubmitting}
+          onClick={() => void handleDelete()}
+        >
+          {t("common.delete")}
+        </Button>
+      )}
+      {canEdit && activeTab === "mappings" && (
+        <Button
+          aria-label={t("aidpKnowledge.graphBulkConfirm")}
+          disabled={writePending || selectedUnconfirmedMappings.length === 0}
+          loading={bulkConfirming}
+          onClick={() => void handleConfirmMapping(selectedUnconfirmedMappings)}
+        >
+          {t("aidpKnowledge.graphBulkConfirm")}
+        </Button>
+      )}
+      {activeTab !== "ordinary" && (
+        <TripleSpreadsheet
+          key={activeTab}
+          id={knowledgeBaseId}
+          name={knowledgeBaseName || knowledgeBaseId}
+          group={activeTab}
+          canEdit={canEdit}
+          disabled={writePending}
+          showExport={aidpPocMode}
+          selected={selectedItems}
+          open={importOpen}
+          onOpenChange={setImportOpen}
+          onChanged={() => void refresh()}
+        />
+      )}
+      {canEdit && activeTab !== "ordinary" && (
+        <Button
+          type="primary"
+          icon={<PlusOutlined />}
+          disabled={writePending}
+          onClick={() =>
+            setAddType(activeTab === "terminology" ? "terminology" : "alias")
+          }
+        >
+          {t("aidpKnowledge.graphAdd")}
+        </Button>
+      )}
+    </>
+  );
+  const toolbarNotices = (
+    <>
       {!canEdit && (
         <Alert
           className="mb-3"
@@ -501,8 +628,35 @@ const AidpGraphManagementTab: React.FC<AidpGraphManagementTabProps> = ({
       )}
     </>
   );
+  const toolbar = (
+    <>
+      <div className="mb-4 flex flex-wrap items-center justify-end gap-2">
+        {toolbarActions}
+      </div>
+      {toolbarNotices}
+    </>
+  );
 
-  const emptyText = !triplesQuery.isSuccess ? null : (
+  const mappingSearchBox = (
+    <div className="flex w-full items-center gap-2">
+      <Input
+        allowClear
+        prefix={<SearchOutlined className="text-gray-400" />}
+        placeholder={t("aidpKnowledge.graphMappingSearchPlaceholder")}
+        value={searchInput}
+        onChange={(event) => changeSearchInput(event.target.value)}
+        onPressEnter={submitMappingSearch}
+        aria-label={t("aidpKnowledge.graphMappingSearchPlaceholder")}
+      />
+      <Button onClick={submitMappingSearch}>{t("common.search")}</Button>
+    </div>
+  );
+
+  const emptyText = commercial ? (
+    !aliasSearchQuery.isSuccess ? null : (
+      <Empty description={t("aidpKnowledge.graphMappingSearchEmpty")} />
+    )
+  ) : !triplesQuery.isSuccess ? null : (
     <Empty description={t("aidpKnowledge.graphTriplesEmpty")} />
   );
 
@@ -511,117 +665,56 @@ const AidpGraphManagementTab: React.FC<AidpGraphManagementTabProps> = ({
   const mappingHeaders = useTripleColumnWidths(mappingColumns);
   const tableKey = `${activeTab}-${page}-${pageSize}`;
   const tableProps = {
-    loading: triplesQuery.isLoading,
+    loading: commercial ? aliasSearchQuery.isFetching : triplesQuery.isLoading,
     locale: { emptyText },
   };
 
-  return (
-    <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-      <Tabs
-        className="shrink-0 [&>.ant-tabs-content-holder]:hidden"
-        activeKey={activeTab}
-        onChange={(key) => {
-          setActiveTab(key as TripleTab);
-          changePage(1, pageSize);
-        }}
-        items={[
-          {
-            key: "ordinary",
-            label: tabLabel("ordinary", t("aidpKnowledge.graphSubTabOrdinary")),
-          },
-          {
-            key: "terminology",
-            label: tabLabel(
-              "terminology",
-              t("aidpKnowledge.graphSubTabTerminology")
-            ),
-          },
-          {
-            key: "mappings",
-            label: tabLabel("mappings", t("aidpKnowledge.graphSubTabMappings")),
-          },
-        ]}
-      />
-      <div className="shrink-0">{toolbar}</div>
-      {activeTab === "ordinary" ? (
-        <TripleTable<AidpGraphOrdinaryTripleRecord>
-          key={tableKey}
-          {...tableProps}
-          columns={ordinaryHeaders}
-          dataSource={ordinaryRows}
-        />
-      ) : activeTab === "terminology" ? (
-        <TripleTable<AidpGraphTerminologyRecord>
-          key={tableKey}
-          {...tableProps}
-          columns={termHeaders}
-          dataSource={terminologyRows}
-          rowSelection={{
-            getCheckboxProps: (record) => ({
-              disabled: writePending || !deletableTerm(record),
-            }),
-            selectedRowKeys: selectedKeys,
-            onChange: setSelectedKeys,
-          }}
-        />
-      ) : (
-        <TripleTable<AidpGraphMappingRecord>
-          key={tableKey}
-          {...tableProps}
-          columns={mappingHeaders}
-          dataSource={mappingRows}
-          rowSelection={{
-            getCheckboxProps: (record) => ({
-              disabled: writePending || !actionableMapping(record),
-            }),
-            selectedRowKeys: selectedKeys,
-            onChange: setSelectedKeys,
-          }}
-        />
+  const pagination = (
+    <div className="mt-3 flex shrink-0 flex-wrap items-center justify-end gap-3 border-t border-gray-200 pt-3">
+      {total != null && (
+        <span className="mr-auto shrink-0">
+          {t("common.pagination.total", { total })}
+        </span>
       )}
+      {total != null && total > 0 ? (
+        <div className="min-w-0 flex-1">
+          <AidpPagination
+            key={activeTab}
+            currentPage={page}
+            pageSize={pageSize}
+            total={Math.min(total, 100000 + pageSize)}
+            totalReliable
+            hasMore={!!hasNext}
+            showTotal={false}
+            onPageChange={(next) => changePage(next, pageSize)}
+            onPageSizeChange={(size) => changePage(1, size)}
+          />
+        </div>
+      ) : (
+        !activePending &&
+        (page > 1 || hasNext) && (
+          <Space>
+            <Button
+              disabled={page === 1}
+              onClick={() => changePage(page - 1, pageSize)}
+            >
+              {t("aidpKnowledge.graphPrevPage")}
+            </Button>
+            <span>{page}</span>
+            <Button
+              disabled={!hasNext || offset + pageSize > 100000}
+              onClick={() => changePage(page + 1, pageSize)}
+            >
+              {t("aidpKnowledge.graphNextPage")}
+            </Button>
+          </Space>
+        )
+      )}
+    </div>
+  );
 
-      <div className="mt-3 flex shrink-0 flex-wrap items-center justify-end gap-3 border-t border-gray-200 pt-3">
-        {total != null && (
-          <span className="mr-auto shrink-0">
-            {t("common.pagination.total", { total })}
-          </span>
-        )}
-        {total != null && total > 0 ? (
-          <div className="min-w-0 flex-1">
-            <AidpPagination
-              key={activeTab}
-              currentPage={page}
-              pageSize={pageSize}
-              total={Math.min(total, 100000 + pageSize)}
-              totalReliable
-              hasMore={!!hasNext}
-              showTotal={false}
-              onPageChange={(next) => changePage(next, pageSize)}
-              onPageSizeChange={(size) => changePage(1, size)}
-            />
-          </div>
-        ) : (
-          !triplesQuery.isPending &&
-          (page > 1 || hasNext) && (
-            <Space>
-              <Button
-                disabled={page === 1}
-                onClick={() => changePage(page - 1, pageSize)}
-              >
-                {t("aidpKnowledge.graphPrevPage")}
-              </Button>
-              <span>{page}</span>
-              <Button
-                disabled={!hasNext || offset + pageSize > 100000}
-                onClick={() => changePage(page + 1, pageSize)}
-              >
-                {t("aidpKnowledge.graphNextPage")}
-              </Button>
-            </Space>
-          )
-        )}
-      </div>
-
+  const dialogs = (
+    <>
       <EditMappingDrawer
         open={!!editing}
         mapping={editing}
@@ -647,6 +740,144 @@ const AidpGraphManagementTab: React.FC<AidpGraphManagementTabProps> = ({
         onSubmit={handleAddSubmit}
         onClose={() => setAddType(null)}
       />
+    </>
+  );
+
+  if (commercial) {
+    return (
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+        {!searchActive ? (
+          <>
+            <div className="mb-4 flex justify-end">
+              {canEdit && (
+                <TripleSpreadsheet
+                  id={knowledgeBaseId}
+                  name={knowledgeBaseName || knowledgeBaseId}
+                  group="mappings"
+                  canEdit={canEdit}
+                  disabled={writePending}
+                  showExport={false}
+                  selected={[]}
+                  open={importOpen}
+                  onOpenChange={setImportOpen}
+                  onChanged={() => void refresh()}
+                />
+              )}
+            </div>
+            {!canEdit && (
+              <Alert
+                className="mb-3"
+                type="warning"
+                showIcon
+                title={t("aidpKnowledge.graphReadonly")}
+              />
+            )}
+            <div className="flex min-h-[280px] flex-1 flex-col items-center justify-center gap-3">
+              <div className="w-full max-w-xl">{mappingSearchBox}</div>
+              <p className="text-center text-sm text-gray-500">
+                {t("aidpKnowledge.graphMappingSearchHint")}
+              </p>
+            </div>
+          </>
+        ) : (
+          <>
+            <div className="mb-4 flex flex-wrap items-center gap-2">
+              <div className="w-full min-w-[240px] max-w-xl flex-1">
+                {mappingSearchBox}
+              </div>
+              <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
+                {toolbarActions}
+              </div>
+            </div>
+            {toolbarNotices}
+            <TripleTable<AidpGraphMappingRecord>
+              key={`mappings-${searchKeyword}-${page}-${pageSize}`}
+              {...tableProps}
+              {...mappingHeaders}
+              dataSource={mappingRows}
+              rowSelection={{
+                getCheckboxProps: (record) => ({
+                  disabled: writePending || !actionableMapping(record),
+                }),
+                selectedRowKeys: selectedKeys,
+                onChange: setSelectedKeys,
+              }}
+            />
+            {pagination}
+          </>
+        )}
+        {dialogs}
+      </div>
+    );
+  }
+
+  return (
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+      <Tabs
+        className="shrink-0 [&>.ant-tabs-content-holder]:hidden"
+        activeKey={activeTab}
+        onChange={(key) => {
+          setTabState(key as TripleTab);
+          changePage(1, pageSize);
+        }}
+        items={[
+          {
+            key: "ordinary",
+            label: tabLabel("ordinary", t("aidpKnowledge.graphSubTabOrdinary")),
+          },
+          {
+            key: "terminology",
+            label: tabLabel(
+              "terminology",
+              t("aidpKnowledge.graphSubTabTerminology")
+            ),
+          },
+          {
+            key: "mappings",
+            label: tabLabel("mappings", t("aidpKnowledge.graphSubTabMappings")),
+          },
+        ]}
+      />
+      <div className="shrink-0">{toolbar}</div>
+      {activeTab === "ordinary" ? (
+        <TripleTable<AidpGraphOrdinaryTripleRecord>
+          key={tableKey}
+          {...tableProps}
+          {...ordinaryHeaders}
+          dataSource={ordinaryRows}
+        />
+      ) : activeTab === "terminology" ? (
+        <TripleTable<AidpGraphTerminologyRecord>
+          key={tableKey}
+          {...tableProps}
+          {...termHeaders}
+          dataSource={terminologyRows}
+          rowSelection={{
+            getCheckboxProps: (record) => ({
+              disabled: writePending || !deletableTerm(record),
+            }),
+            selectedRowKeys: selectedKeys,
+            onChange: setSelectedKeys,
+          }}
+        />
+      ) : (
+        <TripleTable<AidpGraphMappingRecord>
+          key={tableKey}
+          {...tableProps}
+          {...mappingHeaders}
+          dataSource={mappingRows}
+          rowSelection={{
+            getCheckboxProps: (record) => ({
+              disabled: writePending || !actionableMapping(record),
+            }),
+            selectedRowKeys: selectedKeys,
+            onChange: setSelectedKeys,
+          }}
+        />
+      )}
+
+      {pagination}
+      {dialogs}
     </div>
   );
 };

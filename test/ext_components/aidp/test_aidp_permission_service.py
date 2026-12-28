@@ -763,14 +763,17 @@ class TestIntersectAccessibleKbs:
 
     def test_dedupes_remote_ids(self):
         result = svc._intersect_accessible_rows(
-            [{"kds_id": "k1", "kds_name": "First"}, {"id": "k1", "kds_name": "Duplicate"}],
+            [{"kds_id": "k1", "kds_name": "First"}, {"kds_id": "k1", "kds_name": "Duplicate"}],
             [{"kb_id": "k1", "permission": "EDIT"}],
         )
 
         assert len(result) == 1
         assert result[0]["kds_name"] == "First"
 
-    def test_treats_numeric_ids_as_strings(self):
-        result = svc._intersect_accessible_rows([{"kds_id": 7}], [{"kb_id": "7", "permission": "EDIT"}])
+    @pytest.mark.parametrize("kds_id", [0, 7])
+    def test_treats_numeric_ids_as_strings(self, kds_id):
+        remote = [{"kds_id": kds_id}]
+        result = svc._intersect_accessible_rows(remote, [{"kb_id": str(kds_id), "permission": "EDIT"}])
 
-        assert (result[0]["kb_id"], result[0]["kds_id"]) == ("7", "7")
+        assert result[0]["kb_id"] == result[0]["kds_id"] == str(kds_id)
+        assert svc._intersect_accessible_rows(remote, []) == []

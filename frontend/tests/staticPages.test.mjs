@@ -74,7 +74,7 @@ test("the browser reads the deployment prefix from the HTML base element", () =>
 });
 
 test("development and Nginx share the complete page inventory", () => {
-  assert.equal(pages.length, 30);
+  assert.equal(pages.length, 32);
   assert.deepEqual(
     pages.filter(({ route }) => route.includes(":")).map(({ route }) => route),
     [
@@ -124,7 +124,12 @@ test("locale selection prioritizes a complete cookie value and the first languag
 test("the not found document fallback excludes static assets and API paths", () => {
   for (const base of ["", "/nexent"]) {
     const pattern = new RegExp(pagePatterns(pages, base).not_found);
-    for (const pathname of ["/zh/market", "/en/unknown/nested", "/missing", "/zh/未知"])
+    for (const pathname of [
+      "/zh/market",
+      "/en/unknown/nested",
+      "/missing",
+      "/zh/未知",
+    ])
       assert.ok(pattern.test(base + pathname));
     for (const pathname of [
       "/api/missing",

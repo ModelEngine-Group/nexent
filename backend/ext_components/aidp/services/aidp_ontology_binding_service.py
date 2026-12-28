@@ -22,18 +22,11 @@ from ext_components.aidp.services.aidp_ontology_common import (
 logger = logging.getLogger("aidp_ontology_binding_service")
 
 
-def _normalize_binding(item: dict[str, Any]) -> dict[str, Any] | None:
-    kds_id = item.get("kb_id") or item.get("kds_id") or item.get("kdsId")
-    od_id = item.get("domain_id") or item.get("od_id") or item.get("odId")
-    if kds_id is None or od_id is None:
-        return None
+def _normalize_binding(item: dict[str, Any]) -> dict[str, Any]:
     return {
         "binding_type": item.get("binding_type") or "ontology",
-        "kds_id": str(kds_id),
-        "od_id": str(od_id),
-        "kds_name": item.get("kb_name")
-        or item.get("kds_name")
-        or item.get("knowledge_base_name"),
+        "kds_id": str(item["kb_id"]),
+        "od_id": str(item["domain_id"]),
     }
 
 
@@ -70,11 +63,7 @@ def _list_domain_bindings_raw(
         envelope = _list_envelope(
             payload, page=params["page"], page_size=params["page_size"]
         )
-        rows.extend(
-            binding
-            for item in envelope["value"]
-            if (binding := _normalize_binding(item)) is not None
-        )
+        rows.extend(_normalize_binding(item) for item in envelope["value"])
         if not envelope["has_more"]:
             break
         params["page"] += 1
@@ -93,8 +82,8 @@ def list_ontology_bindings_impl(
     rows = _list_domain_bindings_raw(
         server_url, api_key, domain_id, tenant_id=tenant_id
     )
-    if kds_id:
-        rows = [row for row in rows if row["kds_id"] == str(kds_id)]
+    if kds_id is not None:
+        rows = [row for row in rows if row["kds_id"] == kds_id]
     return rows
 
 

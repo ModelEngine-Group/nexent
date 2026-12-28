@@ -26,7 +26,6 @@ import {
 import {
   validKbName,
   validKbDescription,
-  validTopK,
 } from "@/ext_components/aidp/shared/utils/aidpKnowledgeValidation";
 import type { AidpGraphConfig } from "@/ext_components/aidp/shared/types/management";
 import { useDeployment } from "@/components/providers/deploymentProvider";
@@ -68,9 +67,11 @@ import { aidpKnowledgeTypographyTheme } from "@/ext_components/aidp/shared/style
 /**
  * Default AIDP knowledge base configuration.
  *
- * The creation screen uses AIDP's defaults (512 tokens, 10% overlap, similarity
- * 0, Top K 10 and captioning off). Model identifiers and graph defaults come
- * from AIDP's model and graph template endpoints.
+ * The creation screen uses AIDP's defaults (512 tokens, 10% overlap and
+ * captioning off). Similarity and Top K are legacy AIDP fields: they are not
+ * shown but keep their defaults when creating a knowledge base. Model
+ * identifiers and graph defaults come from AIDP's model and graph template
+ * endpoints.
  */
 const AIDP_CREATE_DEFAULTS = {
   chunk_token_num: AIDP_DEFAULT_CHUNK_TOKEN_NUM,
@@ -135,12 +136,9 @@ const AidpCreateKbPage: React.FC = () => {
 
   const name = Form.useWatch("name", form);
   const description = Form.useWatch("description", form);
-  const topK = Form.useWatch("topk", form);
   const invalidInputs =
     step === 0 &&
-    (!validKbName(name) ||
-      !validKbDescription(description, true) ||
-      !validTopK(topK));
+    (!validKbName(name) || !validKbDescription(description, true));
 
   const modelsQuery = useAidpModels();
   const llmModelOptions = useMemo(
@@ -228,8 +226,6 @@ const AidpCreateKbPage: React.FC = () => {
       chunk_token_num: AIDP_CREATE_DEFAULTS.chunk_token_num,
       chunk_overlap_percent: AIDP_CREATE_DEFAULTS.chunk_overlap_percent,
       chunk_mode: AIDP_CREATE_DEFAULTS.chunk_mode,
-      topk: AIDP_CREATE_DEFAULTS.topk,
-      similarity: AIDP_CREATE_DEFAULTS.similarity,
       caption_enable: AIDP_CREATE_DEFAULTS.caption_enable === 1,
       summary_enable: AIDP_CREATE_DEFAULTS.summary_enable,
       is_exist_graph: AIDP_CREATE_DEFAULTS.is_exist_graph,
@@ -311,8 +307,8 @@ const AidpCreateKbPage: React.FC = () => {
         chunk_overlap_num: overlapTokens,
         chunk_mode: values.chunk_mode ?? AIDP_CREATE_DEFAULTS.chunk_mode,
         embedding_model: values.embedding_model,
-        topk: values.topk ?? AIDP_CREATE_DEFAULTS.topk,
-        similarity: values.similarity ?? AIDP_CREATE_DEFAULTS.similarity,
+        topk: AIDP_CREATE_DEFAULTS.topk,
+        similarity: AIDP_CREATE_DEFAULTS.similarity,
         is_personal: AIDP_CREATE_DEFAULTS.is_personal,
         caption_enable: values.caption_enable ? 1 : 0,
         vlm_model: values.caption_enable ? values.vlm_model || "" : "",
@@ -329,15 +325,15 @@ const AidpCreateKbPage: React.FC = () => {
       });
 
       message.success(t("aidpKnowledge.createKbSuccess"));
-      const createdId = String(created.kds_id || "");
-      if (createdId && selectedDomainId) {
+      const createdId = created.kds_id;
+      if (selectedDomainId) {
         try {
           await aidpOntologyService.createBinding(selectedDomainId, createdId);
         } catch {
           message.warning(t("aidpKnowledge.createBindingFailed"), 8);
         }
       }
-      if (createdId) openCreatedKb(createdId);
+      openCreatedKb(createdId);
     } catch (error) {
       if (scrollToFirstAidpFormError(form, error, { defer: true })) {
         const fields = (

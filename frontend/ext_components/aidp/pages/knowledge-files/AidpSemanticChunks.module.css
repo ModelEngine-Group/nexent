@@ -467,6 +467,54 @@
 .cardText {
   margin-top: 12px;
 }
+.cardImageRow {
+  display: flex;
+  align-items: flex-start;
+  gap: 16px;
+  margin-top: 12px;
+}
+.cardImageRow .cardText {
+  min-width: 0;
+  margin-top: 0;
+}
+.cardThumbnail {
+  flex: 0 0 min(112px, 32%);
+}
+.cardThumbnail .detailImage,
+.cardThumbnail .detailImagePlaceholder,
+.cardThumbnail .detailImageFallback {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 0;
+  aspect-ratio: 1;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+.cardOpenButton .chunkTableWrap {
+  margin-top: 12px;
+  overflow-wrap: anywhere;
+}
+.cardOpenButton .chunkTableScroll {
+  max-height: 220px;
+  overflow: auto;
+}
+.cardOpenButton .chunkTableScroll :is(th, td) {
+  min-width: 84px;
+  padding: 6px 10px;
+}
+/* Keep multi-row headers together. Some tables omit the thead wrapper. */
+.cardOpenButton .chunkTableScroll thead,
+.cardOpenButton
+  .chunkTableScroll
+  table:not(:has(> thead))
+  tr:first-of-type:has(> th):not(:has(> td)) {
+  position: sticky;
+  top: 0;
+  background: #fafafa;
+  box-shadow:
+    0 -1px 0 #e5e5e5,
+    0 1px 0 #e5e5e5;
+}
 .cardMetadataRow {
   display: flex;
   flex-wrap: wrap;
@@ -669,6 +717,14 @@
 }
 .chunkTableCaption {
   margin-bottom: 8px;
+}
+.chunkTableNote {
+  margin-top: 8px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.chunkTableCaption,
+.chunkTableNote {
   color: var(--chunk-text);
   font-size: 14px;
   line-height: 22px;

@@ -67,7 +67,6 @@ async def list_domain_bindings(
             "value": enriched,
             "total_count": len(enriched),
             "has_more": False,
-            "total_reliable": True,
         },
     )
 

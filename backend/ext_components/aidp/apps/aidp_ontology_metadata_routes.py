@@ -88,7 +88,6 @@ async def list_metadata_fields(
     envelope["value"] = fields[start : start + page_size]
     envelope["total_count"] = total
     envelope["has_more"] = page * page_size < total
-    envelope["total_reliable"] = True
     envelope["all_count"] = all_count
     envelope["limit"] = METADATA_FIELD_LIMIT
     return JSONResponse(status_code=HTTPStatus.OK, content=envelope)

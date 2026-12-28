@@ -19,9 +19,7 @@ from ext_components.aidp.apps.aidp_ontology_common import (
     _add_entity_relation,
     _binding_count,
     _domain_summary,
-    _enrich_entity_rows,
     _entity_summary,
-    _optional_count,
     _remove_entity_relation,
 )
 from ext_components.aidp.apps.aidp_ontology_models import (
@@ -32,7 +30,6 @@ from ext_components.aidp.apps.aidp_ontology_models import (
     OntologyRelationRequest,
 )
 from ext_components.aidp.apps.aidp_ontology_validation import (
-    _bad_request,
     _domain_id_path,
     _require_ontology_manager,
 )
@@ -169,7 +166,7 @@ async def get_ontology_domain(
                 lane="control-io",
                 owner="config",
             )
-            return _optional_count(envelope.get("total_count"))
+            return envelope["total_count"]
         except AppException as error:
             logger.warning("AIDP entity count unavailable for %s: %s", domain_id, error)
             return None
@@ -187,7 +184,7 @@ async def get_ontology_domain(
                 lane="control-io",
                 owner="config",
             )
-            return _optional_count(envelope.get("total_count"))
+            return envelope["total_count"]
         except AppException as error:
             logger.warning(
                 "AIDP metadata count unavailable for %s: %s", domain_id, error
@@ -268,13 +265,11 @@ async def list_ontology_entities(
     domain_id: Annotated[str, _domain_id_path()],
     page: Annotated[int, Query(ge=1)] = 1,
     page_size: Annotated[int, Query(ge=1, le=100)] = 20,
-    size: Annotated[int | None, Query(ge=1, le=100)] = None,
     keyword: Annotated[str | None, Query(max_length=128)] = None,
     kind: Annotated[Literal["type", "entity"] | None, Query()] = None,
 ) -> JSONResponse:
     await _auth(request)
     server_url, api_key = _credentials()
-    page_size = size or page_size
     envelope = await run_blocking(
         "aidp-ontology-entity-list",
         list_ontology_entities_impl,
@@ -392,19 +387,18 @@ async def get_ontology_entity(
         lane="control-io",
         owner="config",
     )
-    row = dict(result)
-    row["entity_id"] = entity_id
-    enriched = await _enrich_entity_rows(
-        server_url,
-        api_key,
-        domain_id,
-        [row],
-        "entity",
-        detail_by_id={str(entity_id): result},
-    )
+    # Relations belong to the selected list row. Detail supplies the editable fields.
     return JSONResponse(
         status_code=HTTPStatus.OK,
-        content=_entity_summary(enriched[0], entity_id=entity_id),
+        content={
+            "entity_id": entity_id,
+            "api_name": result["api_name"],
+            "display_name": result.get("display_name"),
+            "description": result.get("description", ""),
+            "properties": result["properties"],
+            "create_time": result.get("create_time"),
+            "update_time": result.get("update_time"),
+        },
     )
 
 
@@ -456,7 +450,7 @@ async def update_ontology_entity(
             lane="control-io",
             owner="config",
         )
-    # The caller already computed the delta from the detail response; apply
+    # The caller already computed the delta from the selected list row; apply
     # it directly instead of reading Relations back to diff. A failed relation
     # write leaves the entity fields saved, so report a partial success.
     relation_error: str | None = None
@@ -518,8 +512,7 @@ async def list_ontology_relations(
     request: Request,
     domain_id: Annotated[str, _domain_id_path()],
     page: Annotated[int, Query(ge=1)] = 1,
-    # AIDP rejects Relations size > 100 with a 422 before pagination starts.
-    size: Annotated[int, Query(ge=1, le=100)] = 100,
+    page_size: Annotated[int, Query(ge=1, le=100)] = 100,
     relation_type: Annotated[Literal["is", "is-a"] | None, Query()] = None,
 ) -> JSONResponse:
     await _auth(request)
@@ -531,7 +524,7 @@ async def list_ontology_relations(
         api_key,
         domain_id,
         page=page,
-        size=size,
+        page_size=page_size,
         relation_type=relation_type,
         lane="control-io",
         owner="config",

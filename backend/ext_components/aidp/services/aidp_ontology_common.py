@@ -188,64 +188,17 @@ def _log_business_failure(payload: Any, operation: str) -> None:
 
 
 def _list_envelope(
-    payload: Any,
+    payload: dict[str, Any],
     *,
     page: int,
     page_size: int,
 ) -> dict[str, Any]:
-    """Normalize every AIDP list envelope into one Nexent shape.
-
-    The deployed service uses three envelopes in this module:
-    ``value/next_link/total_count`` (domains, rules, domain bindings),
-    ``items/next_link/page/page_size/total`` (entities, relations), and
-    ``value/has_next/next_link/total_count`` (Metadata fields). Items and totals
-    may sit at the top level or inside a ``data`` wrapper, so both levels are
-    inspected. Tasks are normalized separately because they use ``task_list``.
-    """
-    data = payload.get("data") if isinstance(payload, dict) else None
-    source = (
-        data
-        if isinstance(data, dict)
-        else (payload if isinstance(payload, dict) else {})
-    )
-    raw_items = source.get("items")
-    if not isinstance(raw_items, list):
-        raw_items = source.get("value")
-    if not isinstance(raw_items, list) and isinstance(payload, dict):
-        raw_items = payload.get("items")
-        if not isinstance(raw_items, list):
-            raw_items = payload.get("value")
-    items = (
-        [item for item in raw_items if isinstance(item, dict)]
-        if isinstance(raw_items, list)
-        else []
-    )
-    # AIDP's ontology-domain list exposes `total`; most other endpoints use
-    # `total_count`. Accept both, preferring `total`.
-    raw_total = source.get("total")
-    if raw_total is None:
-        raw_total = source.get("total_count")
-    if raw_total is None and isinstance(payload, dict):
-        raw_total = payload.get("total")
-        if raw_total is None:
-            raw_total = payload.get("total_count")
-    total_reliable = isinstance(raw_total, int) and not isinstance(raw_total, bool)
-    total = raw_total if total_reliable else (page - 1) * page_size + len(items)
-    # `has_next` is authoritative when present (Metadata list). `next_link` is
-    # NOT a terminator: AIDP returns it even for an empty last page, so page
-    # math wins whenever the total is trustworthy.
-    has_next = source.get("has_next")
-    if isinstance(has_next, bool):
-        has_more = has_next
-    elif total_reliable:
-        has_more = page * page_size < total
-    else:
-        has_more = len(items) >= page_size
+    """Use the requested page and the AIDP total to determine whether to continue."""
+    total = payload["total_count"]
     return {
-        "value": items,
+        "value": payload["value"],
         "total_count": total,
-        "has_more": has_more,
-        "total_reliable": total_reliable,
+        "has_more": page * page_size < total,
     }
 
 

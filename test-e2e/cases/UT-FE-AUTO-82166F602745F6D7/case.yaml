@@ -47,7 +47,7 @@ case:
     action: 渲染只有同编号异工具来源的角标，再补齐匹配来源并点击角标。
     expected: 未匹配时无占位角标，不打开面板且无未处理异常。来源补齐后角标可点击，面板选中正确的来源。
   - order: 8
-    action: 注入同名 AIDP 多切片且 metadata 含零、false、数组、嵌套对象的来源，点击各自引用并检查面板和属性悬浮内容；无 metadata 时检查没有空区域。
+    action: 注入同名 AIDP 多切片且 metadata 含零、false、数组、嵌套对象的来源，点击各自引用并检查面板和属性悬浮内容；检查三个系统 ID 单独出现时的 AIDP 来源，以及带同名字段的本地来源。
     expected: 每条命中的原始 metadata、searchType 与技术引用完整透传；提供方显示 AIDP 而业务 source 原值保留；属性可通过悬浮、聚焦和点击访问，操作不触发文件预览。
   - order: 9
     action: 为 AIDP 来源提供文件名、业务 metadata、切片 ID、图片 URL 和其他可能的下载地址，检查不提供下载；对本地附件检查下载，并在A消息下载未完成时切换到同有a1的B消息，再使A下载失败；同一消息内再次选择引用。
@@ -61,7 +61,7 @@ case:
   - 开启句级高亮时 citationContext 返回角标前一句完整 scope 文本，且不跨段落/跨表格单元扩展。
   - 高亮开启与关闭情况下点击角标均能用 selectedCitationKey 选中并滚动到来源。
   - retrievalHighlightTerms/publishedDate 透传无丢失，未匹配角标隐藏且无未处理异常，匹配后可点击并选中对应来源。
-  - metadata 和技术引用按命中完整透传，原始 key/value 可访问，提供方与业务 source 分开且空 metadata 无区域。
+  - metadata 和技术引用按命中完整透传，AIDP 标签、属性和 JSON 隐藏顶层 file_uuid、graph_id、kds_id，其他来源同名字段仍可见。提供方与业务 source 分开，无可见字段时不展示属性。
   - AIDP 引用来源不提供下载动作；本地附件回归通过，跨消息下载状态与错误隔离，同消息引用操作不重挂载卡片。
   - 图片参与回答统一编号；正文、提示和标签页编号与身份不变；无编号图片按实际身份合并，切换消息无旧图片残留。
   forbidden_side_effects:

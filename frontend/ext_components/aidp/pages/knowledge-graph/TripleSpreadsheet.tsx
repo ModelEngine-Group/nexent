@@ -51,6 +51,8 @@ interface Props {
   group: TripleSheetGroup;
   canEdit: boolean;
   disabled: boolean;
+  /** Hide the list export menu in the commercial mapping page. */
+  showExport?: boolean;
   selected: AidpGraphTripleItem[];
   onChanged: () => void;
   open: boolean;
@@ -64,6 +66,7 @@ export function TripleSpreadsheet({
   selected,
   canEdit,
   disabled,
+  showExport = true,
   onChanged,
   open,
   onOpenChange: setOpen,
@@ -217,29 +220,31 @@ export function TripleSpreadsheet({
 
   return (
     <>
-      <Dropdown
-        trigger={["click"]}
-        disabled={busy || disabled}
-        menu={{
-          items: [
-            { key: "all", label: t("aidpKnowledge.graphSheetAll") },
-            {
-              key: "selected",
-              label: t("aidpKnowledge.graphSheetSelected", {
-                count: selected.length,
-              }),
-              disabled: !selected.length,
-            },
-          ],
-          onClick: ({ key }) =>
-            key === "all" ? download("all") : download("selected", selected),
-        }}
-      >
-        <Button icon={<DownloadOutlined />} loading={!!downloading && !open}>
-          {t("aidpKnowledge.graphSheetExport")}
-          <DownOutlined />
-        </Button>
-      </Dropdown>
+      {showExport && (
+        <Dropdown
+          trigger={["click"]}
+          disabled={busy || disabled}
+          menu={{
+            items: [
+              { key: "all", label: t("aidpKnowledge.graphSheetAll") },
+              {
+                key: "selected",
+                label: t("aidpKnowledge.graphSheetSelected", {
+                  count: selected.length,
+                }),
+                disabled: !selected.length,
+              },
+            ],
+            onClick: ({ key }) =>
+              key === "all" ? download("all") : download("selected", selected),
+          }}
+        >
+          <Button icon={<DownloadOutlined />} loading={!!downloading && !open}>
+            {t("aidpKnowledge.graphSheetExport")}
+            <DownOutlined />
+          </Button>
+        </Dropdown>
+      )}
       {canEdit && (
         <Button
           icon={<UploadOutlined />}

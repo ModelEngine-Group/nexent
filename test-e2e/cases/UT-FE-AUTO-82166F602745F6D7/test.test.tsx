@@ -411,9 +411,10 @@ describe('SourcesPanel selection and passthrough', () => {
 
 describe('per-hit attributes and safe citation downloads', () => {
   const first = { count: 0, enabled: false, source: 'business source', tags: [0, false, '中文'], standards: { code: { level: 'E' } } };
+  const ids = { file_uuid: 'internal-file', graph_id: 32, kds_id: 'kb-1' };
   const second = { count: 1, enabled: true };
   const sources = [
-    { sourceType: 'document' as const, searchType: 'aidp_search', filename: 'same.pdf', title: 'same.pdf', citeIndex: 1, toolSign: 'j', sourceMetadata: first, sourceReference: { chunk_id: 'chunk-first' } },
+    { sourceType: 'document' as const, searchType: 'aidp_search', filename: 'same.pdf', title: 'same.pdf', citeIndex: 1, toolSign: 'j', sourceMetadata: { ...first, ...ids }, sourceReference: { chunk_id: 'chunk-first' } },
     { sourceType: 'document' as const, searchType: 'aidp_search', filename: 'same.pdf', title: 'same.pdf', citeIndex: 2, toolSign: 'j', sourceMetadata: second, sourceReference: { chunk_id: 'chunk-second' } },
   ];
 
@@ -423,18 +424,20 @@ describe('per-hit attributes and safe citation downloads', () => {
     h.citeMarkerProps[0].onClick(null);
     const payload = h.open.mock.calls[0][0];
     expect(payload.selectedCitationKey).toBe('j2');
-    expect(payload.sources.map((source: any) => source.sourceMetadata)).toEqual([first, second]);
+    expect(payload.sources.map((source: any) => source.sourceMetadata)).toEqual([{ ...first, ...ids }, second]);
     expect(payload.sources.map((source: any) => source.sourceReference.chunk_id)).toEqual(['chunk-first', 'chunk-second']);
     marker.unmount();
     const preview = vi.spyOn(window, 'open').mockImplementation(() => null);
     const panel = render(<SourcesPanel sources={payload.sources} images={[]} selectedCitationKey={payload.selectedCitationKey} open onClose={() => {}} />);
     const triggers = within(panel.container).getAllByRole('button', { name: 'chat.sources.showAttributes' });
+    for (const key of Object.keys(ids)) expect(triggers[0].textContent).not.toContain(key);
     fireEvent.mouseEnter(triggers[0]);
     const dialog = await screen.findByRole('dialog', { name: 'chat.sources.attributes' });
     fireEvent.click(triggers[0]);
     fireEvent.mouseLeave(triggers[0]);
     await act(async () => { await new Promise(resolve => setTimeout(resolve, 250)); });
     expect(triggers[0].getAttribute('aria-expanded')).toBe('true');
+    for (const key of Object.keys(ids)) expect(within(dialog).queryByText(key)).toBeNull();
     fireEvent.click(within(dialog).getByText('tags'));
     await waitFor(() => expect(within(dialog).getAllByText('false')).toHaveLength(2));
     expect(within(dialog).getByText('business source')).toBeTruthy();
@@ -453,6 +456,8 @@ describe('per-hit attributes and safe citation downloads', () => {
     const panel = render(<SourcesPanel sources={[
       { ...sources[0], sourceMetadata: {} }, { ...sources[1], sourceMetadata: undefined },
       { ...sources[0], citeIndex: 3 },
+      { ...sources[1], citeIndex: 4, searchType: 'ind_aidp_search', sourceMetadata: ids },
+      { ...sources[1], citeIndex: 5, searchType: undefined, sourceMetadata: ids },
     ]} images={[]} open onClose={() => {}} />);
     expect(panel.container.querySelectorAll('[data-source-metadata]')).toHaveLength(1);
     const trigger = within(panel.container).getByRole('button', { name: 'chat.sources.showAttributes' });
@@ -462,6 +467,11 @@ describe('per-hit attributes and safe citation downloads', () => {
     expect(JSON.parse(dialog.querySelector('pre')!.textContent!)).toEqual(first);
     fireEvent.keyDown(dialog, { key: 'Escape' });
     await waitFor(() => expect(trigger.getAttribute('aria-expanded')).toBe('false'));
+    panel.rerender(<SourcesPanel sources={[
+      { ...sources[0], searchType: 'knowledge_base_search', toolSign: 'a', sourceMetadata: ids },
+    ]} images={[]} open onClose={() => {}} />);
+    const local = within(panel.container).getByRole('button', { name: 'chat.sources.showAttributes' });
+    for (const key of Object.keys(ids)) expect(local.textContent).toContain(key);
   });
 
   it('never enables unsupported AIDP citation downloads', () => {

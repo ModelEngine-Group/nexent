@@ -7,6 +7,7 @@ import aidpKnowledgeService from "@/ext_components/aidp/shared/services/aidpKnow
 import { useAidpQueryScope } from "@/ext_components/aidp/shared/hooks/useAidpQueryScope";
 import type {
   AidpGraphAddTriplesRequest,
+  AidpGraphAliasMappingQuery,
   AidpGraphTriplePage,
   AidpGraphTerminologyTriple,
   AidpGraphAliasChange,
@@ -16,7 +17,8 @@ import log from "@/lib/logger";
 export const useAidpGraphTriples = (
   id: string,
   request: AidpGraphTriplePage,
-  paused: boolean
+  paused: boolean,
+  enabled = true
 ) => {
   const scope = useAidpQueryScope();
   return useQuery({
@@ -36,7 +38,34 @@ export const useAidpGraphTriples = (
         throw error;
       }
     },
-    enabled: scope.enabled && !!id,
+    enabled: scope.enabled && !!id && enabled,
+  });
+};
+
+export const useAidpGraphAliasMappings = (
+  id: string,
+  request: AidpGraphAliasMappingQuery | null,
+  enabled: boolean
+) => {
+  const scope = useAidpQueryScope();
+  return useQuery({
+    gcTime: 0,
+    staleTime: 0,
+    retry: false,
+    refetchInterval: false,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
+    queryKey: [...scope.key, "graph", id, "alias-mappings", request],
+    queryFn: async () => {
+      if (!request) throw new Error("A search keyword is required");
+      try {
+        return await aidpKnowledgeService.queryGraphAliasMappings(id, request);
+      } catch (error) {
+        log.error("Failed to search AIDP alias mappings:", { id, error });
+        throw error;
+      }
+    },
+    enabled: scope.enabled && !!id && enabled && !!request?.keyword,
   });
 };
 

@@ -9,10 +9,6 @@ import { useConfirmModal } from "@/ext_components/aidp/shared/hooks/useConfirmMo
 import { useQuery } from "@tanstack/react-query";
 
 import { App, Form, Modal, Select, Skeleton, Switch, Tooltip } from "antd";
-import {
-  topKRule,
-  validTopK,
-} from "@/ext_components/aidp/shared/utils/aidpKnowledgeValidation";
 import { QuestionCircleOutlined } from "@ant-design/icons";
 
 import type {
@@ -52,7 +48,6 @@ const SETTING_MODAL_TITLE_KEYS: Record<AidpDetailSetting, string> = {
   chunk_mode: "aidpKnowledge.detailEditChunkMode",
   chunk_token_num: "aidpKnowledge.detailEditChunkTokenNum",
   chunk_overlap_percent: "aidpKnowledge.detailEditChunkOverlapPercent",
-  topk: "aidpKnowledge.detailEditTopK",
   vlm: "aidpKnowledge.detailEditVlm",
   summary: "aidpKnowledge.detailEditSummary",
   graph_llm: "aidpKnowledge.detailEditGraphModel",
@@ -128,7 +123,7 @@ interface AidpKnowledgeInformationTabProps {
  * "Basic information" tab of the AIDP knowledge base detail view.
  *
  * Renders the full knowledge base configuration and owns the inline setting
- * editors (chunk mode, vector TopK and caption/VLM model).
+ * editors (chunking and caption/VLM model).
  */
 const AidpKnowledgeInformationTab: React.FC<
   AidpKnowledgeInformationTabProps
@@ -178,7 +173,6 @@ const AidpKnowledgeInformationTab: React.FC<
   const vlmModelOptions = useMemo(() => {
     return aidpModelOptions(vlmModelsData?.models);
   }, [vlmModelsData]);
-  const settingValue = Form.useWatch("value", settingForm);
   const captionEditEnabled = Form.useWatch("caption_enable", vlmForm);
   const summaryEditEnabled = Form.useWatch("summary_enable", summaryForm);
 
@@ -283,10 +277,7 @@ const AidpKnowledgeInformationTab: React.FC<
       return;
     }
     settingForm.setFieldsValue({
-      value:
-        settingModal === "chunk_mode"
-          ? (detail.chunk_mode ?? 0)
-          : (detail.topk ?? 10),
+      value: detail.chunk_mode ?? 0,
     });
   }, [
     detail,
@@ -595,9 +586,6 @@ const AidpKnowledgeInformationTab: React.FC<
         onCancel={() => setSettingModal(null)}
         onOk={() => void saveSetting()}
         confirmLoading={savingSetting}
-        okButtonProps={{
-          disabled: settingModal === "topk" && !validTopK(settingValue),
-        }}
         width={640}
         destroyOnHidden
       >
@@ -803,7 +791,7 @@ const AidpKnowledgeInformationTab: React.FC<
               />
             </Form.Item>
           </Form>
-        ) : settingModal ? (
+        ) : settingModal === "chunk_mode" ? (
           <Form
             form={settingForm}
             layout="vertical"
@@ -811,28 +799,11 @@ const AidpKnowledgeInformationTab: React.FC<
           >
             <Form.Item
               name="value"
-              label={t(
-                settingModal === "chunk_mode"
-                  ? "aidpKnowledge.detailChunkMode"
-                  : "aidpKnowledge.detailVectorTopK"
-              )}
+              label={t("aidpKnowledge.detailChunkMode")}
               required
-              rules={
-                settingModal === "topk" ? [topKRule(t)] : [{ required: true }]
-              }
+              rules={[{ required: true }]}
             >
-              {settingModal === "chunk_mode" ? (
-                <AidpChunkModeChoices />
-              ) : (
-                <AidpSliderNumberField
-                  validateInteger
-                  min={1}
-                  max={100}
-                  step={1}
-                  marks={{ 1: "1", 100: "100" }}
-                  ariaLabel={t("aidpKnowledge.detailVectorTopK")}
-                />
-              )}
+              <AidpChunkModeChoices />
             </Form.Item>
           </Form>
         ) : null}

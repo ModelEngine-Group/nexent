@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import math
 import re
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
 from typing import Annotated, Any, Dict, Literal, Optional
 
@@ -44,6 +44,12 @@ FilterText = Annotated[
 
 
 _INTEGER = re.compile(r"[+-]?[0-9]+")
+_AIDP_UTC8 = timezone(timedelta(hours=8))
+
+
+def _date_epoch_seconds(value: str) -> int:
+    """Interpret a UI wall-clock date as UTC+8 Unix seconds for FusionSearch."""
+    return int(datetime.fromisoformat(value).replace(tzinfo=_AIDP_UTC8).timestamp())
 
 
 def _validate_number(text: str) -> None:
@@ -123,7 +129,7 @@ _CONDITION = TypeAdapter(AidpMetadataCondition)
 
 
 def _normalize_condition(item: Any) -> dict:
-    """Validate standalone SDK inputs and translate UI operators into AIDP syntax."""
+    """Validate SDK inputs and translate UI operators, numbers and dates for AIDP."""
     if not isinstance(item, dict) or "operator" not in item:
         raise ValueError("Expected a flat metadata comparison")
     condition = _CONDITION.validate_python(item)
@@ -138,6 +144,8 @@ def _normalize_condition(item: Any) -> dict:
     value = condition.value
     if kind == "number":
         value = int(value) if _INTEGER.fullmatch(value) else float(value)
+    elif kind == "date":
+        value = _date_epoch_seconds(value)
     return {**result, "operator": FIELD_OPERATORS[kind][op], "value": value}
 
 

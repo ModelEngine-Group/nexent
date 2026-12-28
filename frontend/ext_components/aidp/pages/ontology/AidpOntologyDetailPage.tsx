@@ -42,7 +42,6 @@ import AidpOntologyImportDrawer from "./components/common/AidpOntologyImportDraw
 import AidpOntologyExportModal from "./components/common/AidpOntologyExportModal";
 import AidpOntologyDeleteModal from "./components/common/AidpOntologyDeleteModal";
 import AidpOntologyRulesTab from "./components/rule/AidpOntologyRulesTab";
-import AidpOntologyTasksTab from "./components/task/AidpOntologyTasksTab";
 import {
   METADATA_FIELD_LIMIT,
   RULE_LIMIT,
@@ -87,7 +86,7 @@ function usage(count: number | null | undefined, limit: number) {
     : count.toLocaleString("en-US") + " / " + limit.toLocaleString("en-US");
 }
 
-type DetailTab = "metadata" | "entities" | "rules" | "bindings" | "tasks";
+type DetailTab = "metadata" | "entities" | "rules" | "bindings";
 
 type DetailCreateAction = "entity" | "metadata";
 
@@ -350,10 +349,6 @@ const AidpOntologyDetailPage: React.FC<AidpOntologyDetailPageProps> = ({
                   key: "bindings",
                   label: t("aidpKnowledge.ontologyTabBindings"),
                 },
-                {
-                  key: "tasks",
-                  label: t("aidpKnowledge.ontologyTabAsyncTasks"),
-                },
               ]}
             />
 
@@ -385,7 +380,6 @@ const AidpOntologyDetailPage: React.FC<AidpOntologyDetailPageProps> = ({
                   onChanged={refreshEntities}
                 />
               )}
-              {activeTab === "tasks" && <AidpOntologyTasksTab />}
             </section>
           </>
         )}

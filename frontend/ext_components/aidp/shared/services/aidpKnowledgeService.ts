@@ -19,6 +19,7 @@ import log from "@/lib/logger";
 import { parseAidpGraphTemplate } from "../utils/parseAidpGraphTemplate";
 import type {
   AidpGraphTemplate,
+  AidpGraphAliasMappingQuery,
   AidpGraphTripleQueryResult,
   AidpGraphTriplePage,
   TripleSheetGroup,
@@ -415,6 +416,16 @@ class AidpKnowledgeService {
     return this.postGraph<AidpGraphTripleMutationResult>(
       API_ENDPOINTS.aidpMgmt.kbGraphAliasMapping(id),
       payload
+    );
+  }
+
+  async queryGraphAliasMappings(
+    id: string,
+    request: AidpGraphAliasMappingQuery
+  ): Promise<AidpGraphTripleQueryResult> {
+    return this.postGraph<AidpGraphTripleQueryResult>(
+      API_ENDPOINTS.aidpMgmt.kbGraphAliasMappingQuery(id),
+      request
     );
   }
 

@@ -244,15 +244,21 @@ def test_numeric_filter_keeps_all_conditions_at_the_limit():
         normalize_metadata_filter({**config, "conditions": conditions})
 
 
-def test_second_precision_metadata_filter_keeps_the_requested_condition():
+@pytest.mark.parametrize(("operator", "date", "expected"), [
+    ("before", "2026-12-19 10:30:10", 1797647410),
+    ("after", "2026-12-19 10:30:30", 1797647430),
+    ("after", "2026-12-18", 1797523200),
+])
+def test_date_filter_uses_utc8_unix_seconds(operator, date, expected):
     field = "中" * 21 + "a"
-    date = "2026-12-19 10:30:10"
-    condition = {"field_name": field, "field_type": "date", "operator": "before", "value": date}
+    condition = {"field_name": field, "field_type": "date", "operator": operator, "value": date}
     config = {"enabled": True, "match": "any", "conditions": [condition]}
-    assert build_metadata_condition(normalize_metadata_filter(config)) == {
+    payload = build_metadata_condition(normalize_metadata_filter(config))
+    assert payload == {
         "logical_operator": "or",
-        "conditions": [{"name": field, "comparison_operator": "before", "value": date}],
+        "conditions": [{"name": field, "comparison_operator": operator, "value": expected}],
     }
+    assert isinstance(payload["conditions"][0]["value"], int)
     for invalid in (
         {"field_name": field + "a"}, {"value": "2026-02-30 10:30:10"},
         {"value": date + ".999"}, {"value": date + "+08:00"}, {"value": date + "-05:00"},

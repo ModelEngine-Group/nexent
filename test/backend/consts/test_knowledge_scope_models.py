@@ -233,7 +233,7 @@ def test_named_conditions_round_trip_through_signed_options_and_fusion_payload()
             {"name": "original_file_name", "comparison_operator": "contains", "value": "west"},
             {"name": "area", "comparison_operator": "contains", "value": "west"},
             {"name": "告警次数", "comparison_operator": "=", "value": 0},
-            {"name": "day", "comparison_operator": "after", "value": "2026-12-18"},
+            {"name": "day", "comparison_operator": "after", "value": 1797523200},
         ],
     }
 
@@ -245,8 +245,8 @@ def test_named_conditions_round_trip_through_signed_options_and_fusion_payload()
     ("string", "ends_with", "B", "end with", "B"),
     ("string", "in", ["A", " B "], "in", ["A", "B"]),
     ("string", "not_in", ["A"], "not in", ["A"]),
-    ("date", "before", "2026-12-02", "before", "2026-12-02"),
-    ("date", "after", "2026-12-19 10:30:15", "after", "2026-12-19 10:30:15"),
+    ("date", "before", "2026-12-02", "before", 1796140800),
+    ("date", "after", "2026-12-19 10:30:15", "after", 1797647415),
     ("number", "=", "+9007199254740993", "=", 9007199254740993),
     ("number", ">", "+1.25", ">", 1.25),
     *[("number", op, "-3.5", op, -3.5) for op in ("=", "!=", "<", "<=", ">", ">=")],
