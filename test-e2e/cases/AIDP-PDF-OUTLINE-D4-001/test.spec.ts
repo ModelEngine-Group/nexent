@@ -107,6 +107,8 @@ journey("AIDP-PDF-OUTLINE-D4-001", async ({ page, contract, expect }) => {
     await pick("Source files");
     await check(4, 1036, "Source files");
     await expect(cards.first()).toHaveAttribute("data-chunk-id", "1000");
+    await pick("Publishing");
+    await check(7, 1072, "Tables");
     await pick("Headings");
     await check(6, 1060, "Headings");
     expect(lookups).toHaveLength(before);

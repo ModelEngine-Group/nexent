@@ -274,9 +274,22 @@ export function useAidpPdfSync({
     };
   }, [enabled, chunks, focus.id, readChunk, cancel]);
 
-  const select = (node: AidpStructureNode) => {
-    if (!enabled || node.page_index == null) return;
-    const pdfPage = node.page_index + 1;
+  const select = (heading: AidpStructureNode) => {
+    if (!enabled || !data || heading.page_index == null) return;
+    const pdfPage = heading.page_index + 1;
+    // A grouping heading can share its anchor with the first subtitle.
+    // Follow only its own descendants, never a sibling with an overlapping range.
+    let node = heading;
+    for (const child of data.nodes) {
+      if (node.first_chunk_id != null || node.subtree_first_chunk_id == null)
+        break;
+      if (
+        child.parent_id === node.node_id &&
+        child.page_index === heading.page_index &&
+        child.subtree_first_chunk_id === heading.subtree_first_chunk_id
+      )
+        node = child;
+    }
     readingList.current = false;
     manualPage.current = false;
     setFocus({ node: node.node_id });

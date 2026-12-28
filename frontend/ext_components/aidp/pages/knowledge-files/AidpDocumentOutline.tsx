@@ -63,7 +63,13 @@ export default function AidpDocumentOutline({
   useEffect(() => {
     if (!selected) return;
     const item = viewport.current?.querySelector('[aria-selected="true"]');
-    item?.scrollIntoView({ block: "nearest", inline: "nearest" });
+    item?.scrollIntoView({
+      block: "nearest",
+      inline: "nearest",
+      behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches
+        ? "instant"
+        : "smooth",
+    });
   }, [selected, expanded]);
 
   return (
