@@ -145,6 +145,7 @@ def main() -> None:
         host=args.host,
         port=args.port,
         path="/mcp",
+        log_level="info",
         stateless_http=True,
         show_banner=False,
     )

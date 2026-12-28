@@ -42,6 +42,11 @@ change:
     fixture cannot observe its first scheduled execution.
     Select the controlled model on the peer-restart fixture's scheduled
     conversation before releasing the scheduler lock.
+    Confirm each owned Uvicorn process has bound its port before accepting an
+    HTTP readiness response, and exercise a delayed bind conflict in the retry test.
+    Declare Docker at the Jiuwen resource and output call sites that execute Skill
+    scripts. The D5 recovery run owns its provider, workspace, manager and sandbox
+    pool and closes them after checking the original Skill effect.
   affected_features:
     existing:
     - AGENT-CORE-CONFIG
@@ -84,6 +89,7 @@ change:
     - F-147
     - F-148
     - F-150
+    - JIUWEN-OUTPUT
     - JIUWEN-RESOURCES
     - OPS-BOOTSTRAP
     - OPS-MODEL-MONITORING
@@ -173,7 +179,10 @@ change:
     - JIUWEN-IMAGE-D3-001
     - JIUWEN-REAL-UI-D4-001
     - JIUWEN-RELEASE-D3-001
+    - JIUWEN-OUTPUT-D3-001
+    - JIUWEN-RESOURCES-D3-001
     - JIUWEN-RESOURCES-D3-002
+    - JIUWEN-RESOURCES-D5-001
     - JIUWEN-SKILL-FILES-D4-001
     - MEM-RECORD-D3-001
     - MEM-RECORD-D3-002

@@ -87,7 +87,13 @@ def resource_provider(tmp_path):
             process.wait(timeout=5)
 
 
-async def run_resources(monkeypatch, tmp_path, url, protocol, scenario="normal", *, docker_sandbox=False):
+async def run_resources(
+    monkeypatch, tmp_path, url, protocol, scenario="normal", *, docker_sandbox=False, verify_sandbox=False,
+):
+    if verify_sandbox and not docker_sandbox:
+        raise ValueError("The sandbox evidence variant requires a Docker sandbox")
+    verify_native_file = verify_sandbox and protocol == "native"
+
     def forbidden(*args, **kwargs):
         raise AssertionError("Native provider client or CodeAgent constructed")
 
@@ -143,7 +149,7 @@ async def run_resources(monkeypatch, tmp_path, url, protocol, scenario="normal",
                   "isolated_skills_root": True, "workspace_path": str(workspace)}
     sandbox = None
     sandbox_pool = None
-    if docker_sandbox or scenario in {"normal", "metadata"}:
+    if docker_sandbox:
         from nexent.core.agents.sandbox.config import SandboxConfig, SandboxLevel
         from nexent.core.agents.sandbox.execution import SandboxPoolManager
 
@@ -191,7 +197,7 @@ async def run_resources(monkeypatch, tmp_path, url, protocol, scenario="normal",
         query="Run the authorized resource chain" + (" BLOCK_MCP_MARKER" if scenario in {"timeout", "cancel"}
                                                      else " PARALLEL_MARKER" if scenario == "parallel" else "")
               + (" MCP_AUTH_MARKER" if scenario == "startup_auth" else "")
-              + (" NATIVE_FILE_MARKER" if docker_sandbox and protocol == "native" else "")
+              + (" NATIVE_FILE_MARKER" if verify_native_file else "")
               + (" METADATA_MCP_MARKER" if scenario == "metadata" else ""),
         observer=MessageObserver(lang="en"), stop_event=threading.Event(), thread_manager=manager,
         tenant_id="spike-tenant", user_context={"user_id": "captured-user"},
@@ -238,9 +244,9 @@ async def run_resources(monkeypatch, tmp_path, url, protocol, scenario="normal",
             state = (await client.get(url + "/state")).json()
         if scenario in {"normal", "parallel"}:
             assert info.attempt_outcome == "completed", output[-1:]
-            if docker_sandbox:
+            if verify_sandbox:
                 assert "actual_backend=docker" in json.dumps(state["requests"])
-            if docker_sandbox and protocol == "native":
+            if verify_native_file:
                 artifact = tmp_path / "run/outputs/native-created.txt"
                 assert read_workspace_evidence(artifact) == "NATIVE_SANDBOX_FILE_MARKER"
             previous = (len(calls), state["mcp_calls"], read_workspace_evidence(effect))

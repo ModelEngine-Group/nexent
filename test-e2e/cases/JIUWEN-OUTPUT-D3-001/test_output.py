@@ -148,7 +148,9 @@ def test_runtime_output_roundtrip(monkeypatch,tmp_path,protocol,resource):
     with context_database(monkeypatch):
         if resource=="chain":
             with resource_provider(tmp_path) as url:
-                info,state,output,calls,effects,_=asyncio.run(run_resources(monkeypatch,tmp_path,url,protocol))
+                info, state, output, calls, effects, _ = asyncio.run(run_resources(
+                    monkeypatch, tmp_path, url, protocol, docker_sandbox=True,
+                ))
             assert calls==[(2,3)] and state["mcp_calls"]==1 and effects=="x"
             assert state["saw_skill"]
         elif resource == "echo":

@@ -7,6 +7,7 @@ import subprocess
 import sys
 import time
 from urllib.error import HTTPError, URLError
+from urllib.parse import urlsplit
 from urllib.request import build_opener, ProxyHandler
 
 from ext_attach import EXT_LOGICAL_SERVICES
@@ -18,22 +19,30 @@ def free_port():
         return listener.getsockname()[1]
 
 
-def wait_ready(url, process, timeout=20, *, accepted_statuses=(200,)):
+def wait_ready(url, process, timeout=20, *, accepted_statuses=(200,), startup_log=None):
     deadline = time.monotonic() + timeout
     # Host-local readiness must not be sent through a developer's HTTP proxy.
     opener = build_opener(ProxyHandler({}))
+    if startup_log is not None:
+        # Uvicorn logs this after binding. Each launch has its own log file.
+        listen_message = f"Uvicorn running on http://0.0.0.0:{urlsplit(url).port} "
     while time.monotonic() < deadline:
         if process.poll() is not None:
             raise RuntimeError("Controlled service exited before readiness")
+        if startup_log is not None and listen_message not in startup_log.read_text(encoding="utf-8", errors="replace"):
+            time.sleep(0.2)
+            continue
         try:
             with opener.open(url, timeout=1) as response:
-                if response.status in accepted_statuses:
-                    return
+                status = response.status
         except HTTPError as exc:
-            if exc.code in accepted_statuses:
-                return  # Streamable HTTP MCP requires protocol headers.
+            status = exc.code  # Streamable HTTP MCP requires protocol headers.
         except (URLError, TimeoutError):
-            pass
+            status = None
+        if status in accepted_statuses:
+            if process.poll() is not None:
+                raise RuntimeError("Controlled service exited before readiness")
+            return
         time.sleep(0.2)
     raise RuntimeError("Controlled service readiness timed out")
 
@@ -113,7 +122,8 @@ def controlled_services(repo, directory, env, enabled, required_mock_services=()
                     processes.append(process)
                     try:
                         wait_ready(f"http://127.0.0.1:{port}{ready_path}", process,
-                                   accepted_statuses=(200, 400, 405, 406) if suffix == "MCP" else (200,))
+                                   accepted_statuses=(200, 400, 405, 406) if suffix == "MCP" else (200,),
+                                   startup_log=attempt_log)
                         break
                     except RuntimeError:
                         if process.poll() is None or attempt == 3:
