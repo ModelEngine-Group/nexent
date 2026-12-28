@@ -54,8 +54,6 @@ bash build.sh --sandbox --version latest --load
 bash build.sh --sandbox-full --version latest --load
 ```
 
-Manual runs of `docker-deploy.yml` also build only the lightweight sandbox by default. Enable `build_full_sandbox` to build the full image as well.
-
 The runtime mechanism is image-variant agnostic. Keep `NEXENT_SANDBOX_DOCKER_IMAGE=nexent/nexent-sandbox:latest` for the standard deployment, or switch it to `nexent/nexent-sandbox-full:latest` and roll the runtime service when the extended capabilities are required. With sandbox networking enabled, the lightweight image can install pure-Python packages or dependencies with compatible wheels at runtime. It cannot install system programs as the non-root runtime user and cannot execute Node.js workspace scripts.
 
 When building Management or Runtime, `deploy/images/build.sh` prepares `model-assets` automatically: it first uses an existing root `model-assets` directory, then tries `~/model-assets`, and otherwise clones the Hugging Face repository and runs `git lfs pull`. If you run `docker build` directly, prepare `model-assets` in the repository root first.
@@ -93,6 +91,14 @@ docker buildx build --progress=plain --platform linux/amd64,linux/arm64 -t ccr.c
 docker buildx build --progress=plain --platform linux/amd64,linux/arm64 -t nexent/nexent-ubuntu-terminal -f deploy/images/dockerfiles/terminal/Dockerfile . --push
 docker buildx build --progress=plain --platform linux/amd64,linux/arm64 -t ccr.ccs.tencentyun.com/nexent-hub/nexent-ubuntu-terminal -f deploy/images/dockerfiles/terminal/Dockerfile . --push
 ```
+
+### Build and deploy with GitHub Actions
+
+When running `docker-deploy.yml` manually, set `runner_label_json` to select self-hosted Linux runners that share a Docker daemon. Each deployment needs the same persistent `$HOME`, accessible at the same path on the Docker host. By default, `max_parallel` allows two concurrent image builds. Set it to `1` to build serially. Enable `build_full_sandbox` to also build the full sandbox image. The deployment still uses the lightweight sandbox.
+
+The workflow checks local image IDs before deployment. Leave both the runner's `IMAGE_REGISTRY_PREFIX` and `imageRegistryPrefix` in `deploy/docker/deploy.options` empty. A fresh installation generates a dedicated internal MCP token. Upgrades reuse `deploy/env/.env`, `deploy/env/monitoring.env` and `deploy/docker/deploy.options` from `~/nexent`. If the previous token is empty, restore `NEXENT_MCP_INTERNAL_TOKEN` in the previous `.env` before retrying.
+
+The workflow moves an existing `~/nexent` directory into `~/nexent-releases/` and replaces it with a symlink to the active release. It switches the link and updates Docs only after the application is ready. Release directories are retained. Before removing one, check whether a container mount or rollback record still references it. After a failure, inspect the release directory printed in the log and the running containers. Keeping the previous link does not roll back services or data.
 
 ### 💻 Local Development Build
 
