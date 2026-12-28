@@ -55,8 +55,6 @@ bash build.sh --sandbox --version latest --load
 bash build.sh --sandbox-full --version latest --load
 ```
 
-手动触发 `docker-deploy.yml` 时，默认同样只构建轻量沙箱；勾选 `build_full_sandbox` 才会同时构建完整镜像。
-
 部署机制不区分镜像变体。标准配置保持 `NEXENT_SANDBOX_DOCKER_IMAGE=nexent/nexent-sandbox:latest`；需要完整能力时，将它改为 `nexent/nexent-sandbox-full:latest` 后滚动重启运行服务。轻量镜像支持普通 Python 代码以及在启用沙箱网络时通过 pip 安装纯 Python/有可用 wheel 的依赖，但不能在运行期以非 root 用户补装系统程序，也不能执行需要 Node.js 的 workspace 脚本。
 
 构建 Management 或 Runtime 时，`deploy/images/build.sh` 会自动准备 `model-assets`：优先使用仓库根目录已有的 `model-assets`，其次复用 `~/model-assets`，否则从 Hugging Face 仓库拉取并执行 `git lfs pull`。如果直接执行 `docker build`，需要先在仓库根目录准备好 `model-assets`。
@@ -94,6 +92,14 @@ docker buildx build --progress=plain --platform linux/amd64,linux/arm64 -t ccr.c
 docker buildx build --progress=plain --platform linux/amd64,linux/arm64 -t nexent/nexent-ubuntu-terminal -f deploy/images/dockerfiles/terminal/Dockerfile . --push
 docker buildx build --progress=plain --platform linux/amd64,linux/arm64 -t ccr.ccs.tencentyun.com/nexent-hub/nexent-ubuntu-terminal -f deploy/images/dockerfiles/terminal/Dockerfile . --push
 ```
+
+## 通过 GitHub Actions 构建和部署
+
+手动触发 `docker-deploy.yml` 时，用 `runner_label_json` 选择共享同一 Docker 守护进程的 Linux 自托管 Runner。每次部署都要使用同一个持久化的 `$HOME`，且 Docker 宿主机必须能访问相同路径。`max_parallel` 默认允许同时构建 2 个镜像，资源紧张时可设为 `1`。勾选 `build_full_sandbox` 会额外构建完整沙箱，部署仍使用轻量沙箱。
+
+部署前会核对本地镜像 ID。请保持 Runner 的 `IMAGE_REGISTRY_PREFIX` 和 `deploy/docker/deploy.options` 中的 `imageRegistryPrefix` 为空。首次安装会生成独立的 MCP 内部令牌。升级会复用 `~/nexent` 下的 `deploy/env/.env`、`deploy/env/monitoring.env` 和 `deploy/docker/deploy.options`。如果旧令牌为空，请先在旧版 `.env` 中恢复 `NEXENT_MCP_INTERNAL_TOKEN`。
+
+工作流会把原有的 `~/nexent` 目录迁入 `~/nexent-releases/`，并用同名软链接指向当前版本。主应用就绪后才切换到新版本并更新 Docs。发布目录会保留，清理前请确认没有容器挂载或回退记录引用它们。部署失败后，请检查日志中打印的发布目录和实际容器状态。保留旧链接不会自动回退服务或数据。
 
 ## 💻 本地开发构建
 
