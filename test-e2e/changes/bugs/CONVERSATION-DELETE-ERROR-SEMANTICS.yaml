@@ -1,0 +1,41 @@
+schema_version: '1.0'
+change:
+  change_id: CONVERSATION-DELETE-ERROR-SEMANTICS
+  change_type: bugfix
+  bug_id: CONVERSATION-DELETE-ERROR-SEMANTICS
+  title: Align conversation deletion error semantics across internal and northbound routes
+  description: Repeated single-conversation deletion must use the shared 404 NOT_FOUND contract on both entry points.
+  observed_behavior: Repeated deletion returned HTTP 500 without a business code from the internal endpoint while the northbound endpoint returned HTTP 404 NOT_FOUND. The frontend delete service ignored response.ok and produced an undefined code for code-less failures.
+  expected_behavior: Both entry points return HTTP 404 with the shared {code, message, status, requestId} NOT_FOUND body. Unexpected internal failures use a fixed safe 500 message, and the frontend preserves the business code or falls back to the HTTP status.
+  escaped_stage: D2
+  coverage_gap:
+    type: missing_case
+    description: Existing tests covered northbound 404 mapping and internal generic failures separately but never asserted the same not-found contract through both deletion entry points or a code-less frontend error fallback.
+  feature_contract_changed: true
+  affected_features:
+    existing: []
+    added: []
+    modified: [CHAT-SIDEBAR]
+    retired: []
+  affected_cases:
+    existing: []
+    added: [CHAT-SIDEBAR-D2-001]
+    modified: []
+    retired: []
+  traditional_ut:
+    decision: add
+    test_selectors:
+    - test/backend/app/test_conversation_management_app.py::test_delete_conversation_not_found_returns_domain_error_envelope
+    - test/backend/app/test_conversation_management_app.py::test_delete_conversation_failure
+    - test/backend/management/test_northbound_gates.py::test_missing_conversation_delete_matches_internal_contract
+    - frontend/tests/workbench/conversationDeleteError.test.ts
+    behaviors:
+    - The internal deletion endpoint lets ConversationNotFoundError reach the shared handler and returns 404 NOT_FOUND with the shared body.
+    - The internal and northbound endpoints return identical 404 NOT_FOUND contracts for the same missing conversation.
+    - Unexpected internal failures return a fixed safe 500 message without internal details.
+    - The frontend preserves NOT_FOUND, falls back to HTTP status when a business code is absent, and keeps the success envelope.
+    reason: Existing endpoint tests only asserted a generic 500, and the old frontend call bypassed shared error handling without any regression test.
+  notes: >-
+    The sibling Nexent documentation checkout is not available in this workspace. The contract baseline is the published northbound API document and the shared domain error registry.
+    CHAT-SIDEBAR-RULE-017 owns the corrected behavior, and the new D2 case drives both in-process FastAPI entry points with controlled delete services.
+    The in-process case creates no persistent assets and opens no network connections.

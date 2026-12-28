@@ -452,13 +452,43 @@ async def test_delete_conversation_failure(conversation_mocks):
     conversation_mocks['get_current_user_id'].return_value = (
         "user_id", "tenant_id")
     conversation_mocks['delete_conversation'].side_effect = Exception(
-        "delete error")
+        "delete error with internal detail")
 
     with pytest.raises(HTTPException) as exc_info:
         await delete_conversation_endpoint(conversation_id, authorization=mock_auth_header)
 
     assert exc_info.value.status_code == 500
-    conversation_mocks['logging'].error.assert_called_once()
+    assert exc_info.value.detail == "Failed to delete conversation"
+    conversation_mocks['logging'].exception.assert_called_once()
+
+
+def test_delete_conversation_not_found_returns_domain_error_envelope(conversation_mocks):
+    """Repeated deletion uses the shared 404 NOT_FOUND contract."""
+    from contracts.errors.exceptions import ConversationNotFoundError
+    from web.server.exception_handlers import register_exception_handlers
+
+    conversation_mocks['get_current_user_id'].return_value = (
+        "user_id", "tenant_id")
+    conversation_mocks['delete_conversation'].side_effect = ConversationNotFoundError(
+        "Conversation 42 does not exist or has been deleted")
+
+    app = FastAPI()
+    register_exception_handlers(app)
+    app.include_router(router, prefix="/api")
+    client = TestClient(app, raise_server_exceptions=False)
+    response = client.delete(
+        "/api/conversation/42",
+        headers={"Authorization": "Bearer test-token", "X-Request-ID": "req-delete-missing"},
+    )
+
+    assert response.status_code == 404
+    assert response.json() == {
+        "code": "NOT_FOUND",
+        "message": "Resource not found",
+        "status": 404,
+        "requestId": "req-delete-missing",
+    }
+    assert "does not exist" not in response.text
 
 
 # delete_conversations_batch_endpoint

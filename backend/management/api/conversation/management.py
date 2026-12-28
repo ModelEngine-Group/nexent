@@ -366,9 +366,16 @@ async def delete_conversation_endpoint(conversation_id: int, authorization: Opti
     except TokenExpiredError as e:
         logging.warning("Session expired")
         raise HTTPException(status_code=HTTPStatus.UNAUTHORIZED, detail=str(e))
+    except ConversationNotFoundError:
+        # Let the shared domain-error handler project this as 404 NOT_FOUND,
+        # matching the northbound contract instead of wrapping it as a 500.
+        raise
     except Exception as e:
-        logging.error(f"Failed to delete conversation: {str(e)}")
-        raise HTTPException(status_code=HTTPStatus.INTERNAL_SERVER_ERROR, detail=str(e))
+        logging.exception("Failed to delete conversation")
+        raise HTTPException(
+            status_code=HTTPStatus.INTERNAL_SERVER_ERROR,
+            detail="Failed to delete conversation",
+        ) from e
 
 
 @router.post("/batch-delete", response_model=ConversationResponse)
