@@ -42,9 +42,11 @@ export interface PdfViewerProps {
 }
 
 export interface PdfNavigation {
-  page: number;
-  jump: ((page: number) => void) | null;
-  onRead?: (page: number) => void;
+  readonly page: number;
+  report: (page: number, linked?: boolean) => void;
+  jump: (page: number) => void;
+  connect: (jump: (page: number) => void) => () => void;
+  subscribe: (onRead: (page: number) => void) => () => void;
 }
 
 export type ScaleMode = "fit-width" | "fit-page" | "actual-size" | "custom";

@@ -175,11 +175,11 @@ export function useAidpPdfSync({
       manualPage.current = false;
       timer.current = window.setTimeout(() => void locate(pdfPage), 150);
     };
-    navigation.onRead = read;
+    const unsubscribe = navigation.subscribe(read);
     // The PDF may already be on a later page when the summary is dismissed.
     if (navigation.page && !manualPage.current) read(navigation.page);
     return () => {
-      navigation.onRead = undefined;
+      unsubscribe();
       cancel();
     };
   }, [navigation, enabled, cancel, locate]);
@@ -195,7 +195,7 @@ export function useAidpPdfSync({
         id: chunk.chunk_id,
         node: sectionFor(data.nodes, chunk, pdfPage),
       });
-      if (navigation.page !== pdfPage) navigation.jump?.(pdfPage);
+      if (navigation.page !== pdfPage) navigation.jump(pdfPage);
     },
     [navigation, enabled, data, cancel]
   );
@@ -277,7 +277,7 @@ export function useAidpPdfSync({
     readingList.current = false;
     manualPage.current = false;
     setFocus({ node: node.node_id });
-    navigation.jump?.(pdfPage);
+    navigation.jump(pdfPage);
     void locate(pdfPage, node);
   };
   const beforePageChange = () => {

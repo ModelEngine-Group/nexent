@@ -2,7 +2,14 @@
 
 "use client";
 
-import { useState, useEffect, useCallback, useMemo, useRef } from "react";
+import {
+  useState,
+  useEffect,
+  useLayoutEffect,
+  useCallback,
+  useMemo,
+  useRef,
+} from "react";
 import { useTranslation } from "react-i18next";
 import { Document, Page, pdfjs } from "react-pdf";
 import type { PDFDocumentProxy } from "pdfjs-dist";
@@ -342,10 +349,7 @@ export function PdfViewer({
             CONTAINER_TOP_PADDING + cumulativeHeights[page - 1];
         }
         setPageNumber(page);
-        if (navigation && navigation.page !== page) {
-          navigation.page = page;
-          navigation.onRead?.(page);
-        }
+        navigation?.report(page);
       }
     },
     [numPages, cumulativeHeights, navigation]
@@ -355,10 +359,10 @@ export function PdfViewer({
   useEffect(() => {
     const container = scrollContainerRef.current;
     if (!navigation || !container || !numPages) return;
-    navigation.jump = (page) => {
+    const disconnect = navigation.connect((page) => {
       if (page < 1 || page > numPages) return;
       linkedPage.current = page;
-      navigation.page = page;
+      navigation.report(page, true);
       const top = CONTAINER_TOP_PADDING + cumulativeHeights[page - 1];
       const animate = !window.matchMedia("(prefers-reduced-motion: reduce)")
         .matches;
@@ -369,11 +373,8 @@ export function PdfViewer({
       }
       container.scrollTo({ top, behavior: animate ? "smooth" : "instant" });
       setPageNumber(page);
-    };
-    if (!navigation.page) {
-      navigation.page = 1;
-      navigation.onRead?.(1);
-    }
+    });
+    if (!navigation.page) navigation.report(1);
     const takeControl = () => {
       if (linkedPage.current !== null) {
         container.scrollTo({ top: container.scrollTop, behavior: "instant" });
@@ -385,7 +386,7 @@ export function PdfViewer({
       container.addEventListener(type, takeControl, { passive: true })
     );
     return () => {
-      navigation.jump = null;
+      disconnect();
       actions.forEach((type) =>
         container.removeEventListener(type, takeControl)
       );
@@ -422,14 +423,7 @@ export function PdfViewer({
     const newStart = Math.max(1, firstPage - OVERSCAN);
     const newEnd = Math.min(numPages, lastPage + OVERSCAN);
     setPageNumber(linkedPage.current ?? firstPage);
-    if (
-      navigation &&
-      linkedPage.current === null &&
-      navigation.page !== firstPage
-    ) {
-      navigation.page = firstPage;
-      navigation.onRead?.(firstPage);
-    }
+    if (linkedPage.current === null) navigation?.report(firstPage);
     setRenderStart((prev) => Math.min(prev, newStart));
     setRenderEnd((prev) => Math.max(prev, newEnd));
     if (shrinkTimerRef.current) clearTimeout(shrinkTimerRef.current);
@@ -507,7 +501,7 @@ export function PdfViewer({
 
   // Opening the outline changes fit-width scaling even without a zoom gesture.
   const previousScale = useRef(pageScale);
-  useEffect(() => {
+  useLayoutEffect(() => {
     const changed = previousScale.current !== pageScale;
     previousScale.current = pageScale;
     const container = scrollContainerRef.current;
@@ -518,11 +512,16 @@ export function PdfViewer({
       pendingViewportAnchorRef.current
     )
       return;
-    linkedPage.current = navigation.page;
-    setPageHeights(new Map());
-    container.scrollTop =
-      CONTAINER_TOP_PADDING +
-      (navigation.page - 1) * (estimatedPageHeight + PAGE_MARGIN_BOTTOM);
+    const page = navigation.page;
+    linkedPage.current = page;
+    const frame = requestAnimationFrame(() => {
+      if (linkedPage.current !== page) return;
+      setPageHeights(new Map());
+      container.scrollTop =
+        CONTAINER_TOP_PADDING +
+        (page - 1) * (estimatedPageHeight + PAGE_MARGIN_BOTTOM);
+    });
+    return () => cancelAnimationFrame(frame);
   }, [estimatedPageHeight, pageScale, navigation]);
 
   // Keep the current viewport center stable after zoom changes.
@@ -627,6 +626,7 @@ export function PdfViewer({
 
         <div
           ref={scrollContainerRef}
+          style={navigation ? { overflowAnchor: "none" } : undefined}
           className="flex-1 overflow-auto py-6 flex flex-col items-center"
         >
           <Document

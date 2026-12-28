@@ -174,7 +174,7 @@ const AidpSemanticChunksPanel: React.FC<AidpSemanticChunksPanelProps> = ({
     setPage(1);
   }, []);
 
-  const sync = useAidpPdfSync({
+  const { list: listRef, ...sync } = useAidpPdfSync({
     navigation,
     kdsId,
     fileUuid,
@@ -749,7 +749,7 @@ const AidpSemanticChunksPanel: React.FC<AidpSemanticChunksPanelProps> = ({
           }
         />
       )}
-      <div className={styles.list} ref={sync.list}>
+      <div className={styles.list} ref={listRef}>
         {loadingFirstPage ? (
           <div className="py-2">
             <Skeleton active paragraph={{ rows: 4 }} />

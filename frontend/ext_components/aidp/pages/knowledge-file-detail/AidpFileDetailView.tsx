@@ -24,7 +24,7 @@ import log from "@/lib/logger";
 import AidpSemanticChunksPanel from "../knowledge-files/AidpSemanticChunksPanel";
 import type { AidpKbBindingInput } from "../knowledge-files/hooks/useAidpChunkMetadata";
 import AidpFileSummaryPanel from "./AidpFileSummaryPanel";
-import { AidpPdfNavigation } from "./pdfNavigation";
+import { AidpPdfNavigation, createPdfNavigation } from "./pdfNavigation";
 import type { PdfNavigation } from "@/types/file";
 import styles from "./AidpFileDetail.module.css";
 
@@ -81,7 +81,7 @@ const AidpFileDetailView: React.FC<AidpFileDetailViewProps> = ({
   const isPdf =
     /\.pdf$/i.test(file.file_name) || file.file_type?.toLowerCase() === "pdf";
   const navigation = useMemo<PdfNavigation | undefined>(
-    () => (previewEnabled && isPdf ? { page: 0, jump: null } : undefined),
+    () => (previewEnabled && isPdf ? createPdfNavigation() : undefined),
     [previewEnabled, isPdf]
   );
 

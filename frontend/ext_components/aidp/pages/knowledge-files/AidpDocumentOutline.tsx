@@ -1,6 +1,7 @@
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
 import { Tree } from "antd";
+import { DownOutlined, RightOutlined } from "@ant-design/icons";
 import type { DataNode } from "antd/es/tree";
 import { useEffect, useMemo, useRef, useState, type Key } from "react";
 import { useTranslation } from "react-i18next";
@@ -53,7 +54,10 @@ export default function AidpDocumentOutline({
       parents.add(parent);
       parent = byId.get(parent)?.parent_id;
     }
-    setExpanded((keys) => Array.from(new Set([...keys, ...parents])));
+    const frame = requestAnimationFrame(() =>
+      setExpanded((keys) => Array.from(new Set([...keys, ...parents])))
+    );
+    return () => cancelAnimationFrame(frame);
   }, [byId, selected]);
 
   useEffect(() => {
@@ -71,6 +75,10 @@ export default function AidpDocumentOutline({
       <div ref={viewport} className={styles.outlineTree}>
         <Tree
           blockNode
+          switcherIcon={({ expanded }) =>
+            expanded ? <DownOutlined /> : <RightOutlined />
+          }
+          motion={null}
           showLine={{ showLeafIcon: false }}
           disabled={disabled}
           treeData={roots}
