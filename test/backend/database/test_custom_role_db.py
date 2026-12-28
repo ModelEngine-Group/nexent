@@ -81,6 +81,22 @@ def test_loader_keeps_tenant_on_permission_rows(role_db, mocker):
     assert (grant["tenant_id"], grant["user_role"], grant["permission_type"]) == ("t", "R1", "kb")
 
 
+def test_loader_projects_only_resource_permissions(role_db, mocker):
+    role_db.add(dao.RolePermission(
+        role_permission_id=2, user_role="R1", tenant_id="t",
+        permission_category="MENU", permission_type="kb", permission_subtype="view",
+    ))
+    role_db.flush()
+    mocker.patch("infrastructure.rdb.client.get_db_session", side_effect=lambda: nullcontext(role_db))
+
+    rows = store.load_role_permission_rows()
+
+    assert rows == [{
+        "user_role": "R1", "permission_category": "RESOURCE", "permission_type": "kb",
+        "permission_subtype": "view", "tenant_id": "t",
+    }]
+
+
 def test_member_page_preserves_tenant_and_role_labels(mocker):
     db = mocker.Mock()
     mocker.patch.object(dao, "get_db_session", side_effect=lambda: nullcontext(db))

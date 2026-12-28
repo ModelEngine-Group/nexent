@@ -11,6 +11,11 @@ from contracts.constants.environment import REDIS_BACKEND_URL
 
 logger = logging.getLogger("redis_utils")
 
+# Permission checks run this synchronous client inside request handlers. Keep
+# a stalled or half-closed Redis connection from holding the request open for
+# the operating system's much longer TCP timeout.
+_SOCKET_TIMEOUT_SECONDS = 2.0
+
 _redis_pool: Optional[redis.ConnectionPool] = None
 _redis_client: Optional[redis.Redis] = None
 _init_lock = threading.Lock()
@@ -35,6 +40,8 @@ def _ensure_initialized() -> None:
                 REDIS_BACKEND_URL,
                 max_connections=50,
                 decode_responses=True,
+                socket_connect_timeout=_SOCKET_TIMEOUT_SECONDS,
+                socket_timeout=_SOCKET_TIMEOUT_SECONDS,
             )
             _redis_client = redis.Redis(connection_pool=_redis_pool)
             _redis_client.ping()
