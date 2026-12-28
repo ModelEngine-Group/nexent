@@ -10,7 +10,6 @@ from threading import Condition, Event
 import grpc
 import requests
 from google.protobuf.json_format import ParseDict, ParseError
-from nexent.core.concurrency import ManagedThreadSpec
 from opentelemetry import context
 from opentelemetry.exporter.otlp.proto.grpc.trace_exporter import (
     OTLPSpanExporter as GrpcExporter,
@@ -23,6 +22,8 @@ from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import (
     ExportTraceServiceResponse,
 )
 from opentelemetry.proto.trace.v1.trace_pb2 import Span
+
+from nexent.core.concurrency import ManagedThreadSpec
 
 logger = logging.getLogger(__name__)
 _ID_FIELDS = {"traceId", "spanId", "parentSpanId"}
@@ -70,16 +71,36 @@ class _Transport:
         self.exporter = exporter(
             endpoint=config.get_trace_endpoint(), headers=config.otlp_headers
         )
-        self._timeout = min(float(self.exporter._timeout), 10)
-        if not self.grpc:
-            # Full conversation data is intended for the configured endpoint only.
+        # New HTTP exporters delegate compression, timeouts and requests to a
+        # client. Its transport disables redirects; older sessions need a guard.
+        self._http_client = None
+        if not self.grpc and not hasattr(self.exporter, "_export"):
+            self._http_client = self.exporter._client
+        elif not self.grpc:
             self.exporter._session.max_redirects = 0
+        timeout_owner = self._http_client if self._http_client is not None else self.exporter
+        self._timeout = min(float(timeout_owner._timeout), 10)
+
+    def _send_http(self, payload, remaining):
+        if self._http_client is not None:
+            # Client.export() discards the protobuf partial-success response.
+            response = self._http_client._submit(payload, remaining)
+            if response.error is not None:
+                raise response.error
+            return response.status_code, response.content() if response.status_code == 200 else b""
+
+        # The legacy exporter is private to one worker and compresses on send.
+        self.exporter._timeout = remaining
+        with self.exporter._export(payload) as response:
+            return response.status_code, response.content if response.status_code == 200 else b""
 
     def send(self, payload, stopping):
         # The public export(spans) encodes ReadableSpan again, discarding the
         # archive projection. Use the same underlying OTLP transports with the
         # confirmed protobuf and inspect the receiver's partial-success result.
         deadline = time.monotonic() + self._timeout
+        if self._http_client is not None:
+            payload = self._http_client._compress(payload)
         for attempt in range(3):
             remaining = deadline - time.monotonic()
             if remaining <= 0:
@@ -92,19 +113,13 @@ class _Transport:
                         timeout=remaining,
                     )
                 else:
-                    # Both old and new HTTP exporters accept just the encoded payload.
-                    # This exporter is owned by one worker, so its timeout can be
-                    # narrowed to the remaining retry budget before each request.
-                    self.exporter._timeout = remaining
-                    with self.exporter._export(payload) as response:
-                        if response.status_code == 200:
-                            result = ExportTraceServiceResponse.FromString(
-                                response.content
-                            )
-                        elif response.status_code in {429, 502, 503, 504}:
-                            result = None
-                        else:
-                            return False
+                    status, body = self._send_http(payload, remaining)
+                    if status == 200:
+                        result = ExportTraceServiceResponse.FromString(body)
+                    elif status in {429, 502, 503, 504}:
+                        result = None
+                    else:
+                        return False
                 if result is not None:
                     return result.partial_success.rejected_spans == 0
             except grpc.RpcError as error:
@@ -112,6 +127,8 @@ class _Transport:
                     self.exporter, "_retryable_error_codes", _GRPC_RETRYABLE
                 ):
                     return False
+            except requests.TooManyRedirects:
+                return False
             except (requests.ConnectionError, requests.Timeout):
                 pass
             if attempt < 2 and stopping.wait(

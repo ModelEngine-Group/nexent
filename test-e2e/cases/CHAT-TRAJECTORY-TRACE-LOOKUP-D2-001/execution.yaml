@@ -29,6 +29,7 @@ acceptance_bindings:
   AC-02:
   - test_trace_lookup_pg_message_cursor_and_content_version
   - test_trace_lookup_long_messages_enforce_page_and_body_budgets
+  - test_trace_lookup_indivisible_execution_exceeds_page_budget
   - test_trace_lookup_run_pages_keep_publication_and_invalidate_after_cleanup
   - test_trace_lookup_snapshot_segments_respect_count_and_byte_budgets
   AC-03:

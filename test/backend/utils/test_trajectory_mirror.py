@@ -8,12 +8,13 @@ from unittest.mock import MagicMock, Mock
 
 import grpc
 import pytest
-from nexent.core.concurrency import LanePolicy, ThreadManager
+import requests
 from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import (
     ExportTraceServiceRequest,
     ExportTraceServiceResponse,
 )
 
+from nexent.core.concurrency import LanePolicy, ThreadManager
 from nexent.monitor.trajectory import trajectory_mirror as mirror
 
 
@@ -144,6 +145,65 @@ def test_transport_uses_collector_configuration_and_acknowledgment(
         assert exporter._session.max_redirects == 0
     transport.close()
     exporter.shutdown.assert_called_once_with()
+
+
+@pytest.mark.parametrize(
+    "status,rejected,expected",
+    [(200, 0, True), (200, 1, False), (307, 0, False)],
+    ids=["accepted", "partial-rejection", "redirect"],
+)
+def test_http_client_preserves_wire_acknowledgment_and_deadline(
+    monkeypatch, records, status, rejected, expected
+):
+    message = ExportTraceServiceResponse()
+    message.partial_success.rejected_spans = rejected
+    content = Mock(return_value=message.SerializeToString())
+    response = SimpleNamespace(status_code=status, content=content, error=None)
+    submit = Mock(side_effect=[
+        SimpleNamespace(error=requests.Timeout(), status_code=None),
+        response,
+    ])
+    client = SimpleNamespace(_timeout=30, _compress=Mock(return_value=b"compressed"), _submit=submit)
+    exporter = SimpleNamespace(_client=client, shutdown=Mock())
+    monkeypatch.setattr(mirror, "HttpExporter", lambda **kwargs: exporter)
+    stop = Mock(wait=Mock(return_value=False))
+    transport = mirror._Transport(config("http"))
+    payload = mirror._encode(records)
+    try:
+        assert transport.send(payload, stop) is expected
+        client._compress.assert_called_once_with(payload)
+        assert submit.call_count == 2
+        first, second = (call.args for call in submit.call_args_list)
+        assert first[0] == second[0] == b"compressed"
+        assert 0 < second[1] <= first[1] <= 10
+        assert content.call_count == int(status == 200)
+        stop.wait.assert_called_once()
+    finally:
+        transport.close()
+    exporter.shutdown.assert_called_once_with()
+
+
+def test_http_exporter_never_forwards_trajectory_to_redirect(monkeypatch, records):
+    endpoints = []
+
+    def redirect(adapter, request, **kwargs):
+        endpoints.append(request.url)
+        response = requests.Response()
+        response.status_code = 307
+        response.headers["Location"] = "https://other.test/traces"
+        response.request = request
+        response.url = request.url
+        response._content = b""
+        return response
+
+    monkeypatch.setattr(requests.adapters.HTTPAdapter, "send", redirect)
+    settings = config("http")
+    transport = mirror._Transport(settings)
+    try:
+        assert not transport.send(mirror._encode(records), Event())
+        assert endpoints == [settings.get_trace_endpoint()]
+    finally:
+        transport.close()
 
 
 def test_http_transient_error_retries_and_rejection_stops(monkeypatch, records):
