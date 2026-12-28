@@ -412,18 +412,29 @@ export function PdfViewer({
       0,
       container.scrollTop - CONTAINER_TOP_PADDING
     );
-    const firstPage = binarySearchPageAtOffset(
-      cumulativeHeights,
-      effectiveTop + (navigation ? 1 : 0)
-    );
+    const firstPage = binarySearchPageAtOffset(cumulativeHeights, effectiveTop);
     const lastPage = binarySearchPageAtOffset(
       cumulativeHeights,
       effectiveTop + container.clientHeight
     );
     const newStart = Math.max(1, firstPage - OVERSCAN);
     const newEnd = Math.min(numPages, lastPage + OVERSCAN);
-    setPageNumber(linkedPage.current ?? firstPage);
-    if (linkedPage.current === null) navigation?.report(firstPage);
+    // A short last page can never reach the top of the viewport. Keep the
+    // actual visible range for virtualization, but report the page being read.
+    const atEnd =
+      container.scrollTop > 0 &&
+      container.scrollTop + container.clientHeight >=
+        container.scrollHeight - 1;
+    const readingPage = !navigation
+      ? firstPage
+      : atEnd
+        ? numPages
+        : binarySearchPageAtOffset(
+            cumulativeHeights,
+            effectiveTop + container.clientHeight * 0.2
+          );
+    setPageNumber(linkedPage.current ?? readingPage);
+    if (linkedPage.current === null) navigation?.report(readingPage);
     setRenderStart((prev) => Math.min(prev, newStart));
     setRenderEnd((prev) => Math.max(prev, newEnd));
     if (shrinkTimerRef.current) clearTimeout(shrinkTimerRef.current);

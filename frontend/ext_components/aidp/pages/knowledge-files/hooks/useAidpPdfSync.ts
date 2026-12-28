@@ -108,6 +108,9 @@ export function useAidpPdfSync({
     queryKey: [...scope.key, "file-structure", kdsId, fileUuid],
     queryFn: ({ signal }) => service.getFileStructure(kdsId, fileUuid, signal),
     enabled: scope.enabled && !!navigation,
+    // Switching back from the summary can reuse the same tree. Chunk writes
+    // and the panel refresh action invalidate it explicitly.
+    staleTime: 60_000,
     refetchOnWindowFocus: false,
     retry: false,
   });
