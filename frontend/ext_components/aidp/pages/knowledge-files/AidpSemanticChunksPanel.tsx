@@ -38,7 +38,10 @@ import AidpPagination from "@/ext_components/aidp/shared/components/AidpPaginati
 import log from "@/lib/logger";
 import AidpChunkCard from "./AidpChunkCard";
 import AidpDocumentOutline from "./AidpDocumentOutline";
-import { useAidpPdfSync } from "./hooks/useAidpPdfSync";
+import {
+  useAidpChunkOutlineSync,
+  type WordOutline,
+} from "./hooks/useAidpChunkOutlineSync";
 import type { PdfNavigation } from "@/types/file";
 import AidpChunkDrawer, {
   type AidpChunkDrawerMode,
@@ -64,6 +67,7 @@ const AIDP_CHUNK_PAGE_SIZE_OPTIONS = [10, 20, 50, 100] as const;
 
 interface AidpSemanticChunksPanelProps {
   navigation?: PdfNavigation;
+  word?: WordOutline;
   kdsId: string;
   fileUuid: string;
   fileName: string;
@@ -86,6 +90,7 @@ interface ChunkDrawerState {
  */
 const AidpSemanticChunksPanel: React.FC<AidpSemanticChunksPanelProps> = ({
   navigation,
+  word,
   kdsId,
   fileUuid,
   fileName,
@@ -96,8 +101,10 @@ const AidpSemanticChunksPanel: React.FC<AidpSemanticChunksPanelProps> = ({
   const { message } = App.useApp();
   const queryClient = useQueryClient();
   const scope = useAidpQueryScope();
-  const [page, setPage] = useState(1);
-  const [pageSize, setPageSize] = useState(AIDP_CHUNK_PAGE_SIZE_DEFAULT);
+  const [page, setPage] = useState(word?.position?.page ?? 1);
+  const [pageSize, setPageSize] = useState(
+    word?.position?.pageSize ?? AIDP_CHUNK_PAGE_SIZE_DEFAULT
+  );
   const [search, setSearch] = useState("");
   const [debouncedSearch, setDebouncedSearch] = useState("");
   const [selectedIds, setSelectedIds] = useState<number[]>([]);
@@ -174,8 +181,9 @@ const AidpSemanticChunksPanel: React.FC<AidpSemanticChunksPanelProps> = ({
     setPage(1);
   }, []);
 
-  const { list: listRef, ...sync } = useAidpPdfSync({
+  const { list: listRef, ...sync } = useAidpChunkOutlineSync({
     navigation,
+    word,
     kdsId,
     fileUuid,
     chunks,
@@ -554,7 +562,7 @@ const AidpSemanticChunksPanel: React.FC<AidpSemanticChunksPanelProps> = ({
   const handleMoreMenuClick = ({ key }: { key: string }) => {
     pendingAction.current?.abort();
     if (key === "refresh") {
-      if (navigation) void sync.retry();
+      if (navigation || word) void sync.retry();
       void retryMetadata?.();
       void refetch();
     }
@@ -885,7 +893,7 @@ const AidpSemanticChunksPanel: React.FC<AidpSemanticChunksPanelProps> = ({
       />
     </div>
   );
-  if (!navigation) return panel;
+  if (!navigation && !word) return panel;
   return (
     <div
       className={styles.chunkWorkspace}

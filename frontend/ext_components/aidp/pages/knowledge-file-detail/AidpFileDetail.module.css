@@ -42,12 +42,17 @@
 }
 
 @media (min-width: 1024px) {
+  .split {
+    --outline-width: clamp(184px, 16vw, 260px);
+  }
+
   .split[data-preview="true"] {
     grid-template-columns: minmax(0, 1fr) minmax(0, 48.67%);
   }
 
+  /* Word keeps the same preview width on both tabs to preserve the reading position. */
+  .split[data-preview="true"][data-word="true"],
   .split[data-preview="true"]:has(.panelPane > [role="tabpanel"] > aside) {
-    --outline-width: clamp(184px, 16vw, 260px);
     grid-template-columns: minmax(0, 1fr) minmax(0, calc(48.67% + var(--outline-width) / 2));
   }
 

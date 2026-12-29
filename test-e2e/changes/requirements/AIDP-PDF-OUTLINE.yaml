@@ -3,8 +3,8 @@ change:
   change_id: AIDP-PDF-OUTLINE
   change_type: requirement
   requirement_id: AIDP-PDF-OUTLINE
-  title: AIDP POC PDF 文件详情目录与手动分页切片联动
-  description: 保留摘要首屏和阅读页，按结构和 Locate 对齐切片与目录。仅处理带页码 PDF。
+  title: AIDP POC PDF 和 Word 文件详情目录与手动分页切片联动
+  description: PDF 保留按页联动。Word 只按结构与切片关联双向定位，切换摘要后恢复切片，预览独立。
   feature_contract_changed: true
   affected_features:
     existing: []
@@ -27,6 +27,7 @@ change:
     reason: Proxy payloads are unit contracts. Only the browser can prove page, chunk and outline coordination.
   no_case_change_reason: ''
   notes: >-
-    Read-only journey with an isolated POC PDF fixture. Version detection and commercial CRUD remain unchanged.
+    Isolated POC PDF and Word fixtures. The same gateway contracts serve both formats.
+    Word never calls Locate, including when a DOC is served as a PDF. Commercial CRUD is unchanged.
     The previous assertions checked selected text only. A short viewport now proves visibility after
     asynchronous expansion, initial root expansion, tab containment and the clipped title tooltip.

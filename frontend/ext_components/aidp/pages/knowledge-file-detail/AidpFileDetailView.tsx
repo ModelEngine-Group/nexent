@@ -22,6 +22,7 @@ import { getAidpDownloadFilename } from "@/ext_components/aidp/shared/utils/aidp
 import { getAidpErrorMessage } from "@/ext_components/aidp/shared/utils/aidpErrorUtils";
 import log from "@/lib/logger";
 import AidpSemanticChunksPanel from "../knowledge-files/AidpSemanticChunksPanel";
+import type { WordChunkPosition } from "../knowledge-files/hooks/useAidpChunkOutlineSync";
 import type { AidpKbBindingInput } from "../knowledge-files/hooks/useAidpChunkMetadata";
 import AidpFileSummaryPanel from "./AidpFileSummaryPanel";
 import { AidpPdfNavigation, createPdfNavigation } from "./pdfNavigation";
@@ -78,8 +79,20 @@ const AidpFileDetailView: React.FC<AidpFileDetailViewProps> = ({
   const previewEnabled = aidpPocMode && !filePreviewDisabled;
   const summaryEnabled = aidpPocMode && kbSummaryEnabled;
   const activeTab = summaryEnabled ? requestedTab : "chunks";
+  const fileType = file.file_type?.toLowerCase();
+  const wordEnabled =
+    aidpPocMode &&
+    (/\.docx?$/i.test(file.file_name) ||
+      fileType === "doc" ||
+      fileType === "docx" ||
+      fileType === "application/msword" ||
+      fileType ===
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document");
+  // This view is keyed by knowledge base and file. Keep the reading position
+  // across tab switches without keeping search results or edit drawers open.
+  const [wordPosition, setWordPosition] = useState<WordChunkPosition>();
   const isPdf =
-    /\.pdf$/i.test(file.file_name) || file.file_type?.toLowerCase() === "pdf";
+    !wordEnabled && (/\.pdf$/i.test(file.file_name) || fileType === "pdf");
   const navigation = useMemo<PdfNavigation | undefined>(
     () => (previewEnabled && isPdf ? createPdfNavigation() : undefined),
     [previewEnabled, isPdf]
@@ -153,7 +166,11 @@ const AidpFileDetailView: React.FC<AidpFileDetailViewProps> = ({
       }}
     >
       <div className={styles.shell}>
-        <div className={styles.split} data-preview={previewEnabled}>
+        <div
+          className={styles.split}
+          data-preview={previewEnabled}
+          data-word={wordEnabled}
+        >
           <div className={styles.readerHeader}>
             <Button
               type="text"
@@ -235,6 +252,11 @@ const AidpFileDetailView: React.FC<AidpFileDetailViewProps> = ({
             ) : (
               <AidpSemanticChunksPanel
                 navigation={navigation}
+                word={
+                  wordEnabled
+                    ? { position: wordPosition, remember: setWordPosition }
+                    : undefined
+                }
                 kdsId={kdsId}
                 fileUuid={file.file_uuid}
                 fileName={file.file_name}

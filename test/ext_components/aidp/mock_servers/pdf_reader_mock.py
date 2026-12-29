@@ -1,6 +1,6 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
-"""Isolated POC PDFs for the AIDP reader journey. Run with a fresh AIDP_MOCK_STATE_FILE."""
+"""Isolated POC PDF and Word fixtures. Run with a fresh AIDP_MOCK_STATE_FILE."""
 
 from __future__ import annotations
 
@@ -10,6 +10,7 @@ import os
 import uuid
 from typing import Annotated
 
+from docx import Document
 from fastapi import FastAPI, Header
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
@@ -20,6 +21,7 @@ from test.ext_components.aidp.mock_servers import aidp_mgmt_mock_server as base
 app = FastAPI()
 ROOT = base._KB_PREFIX
 Auth = Annotated[str | None, Header()]
+FORMATS = {1: "pdf", 2: "pdf", 3: "pdf", 4: "docx", 5: "doc", 6: "docx"}
 PAGES = [
     "Overview", "Scope", "Roles", "Source files", "Document layout", "Headings",
     "Tables", "Ingestion", "Quality checks", "Search", "Review", "Version history",
@@ -54,23 +56,50 @@ def _text(page, part):
     return f"{PAGES[page]} / Example {page*4+part+1}: source paragraph {part+1} on page {page+1}."
 
 
+def _word_text(index: int, part: int) -> str:
+    return f"{PAGES[index]} / Example {index*4+part+1}: Check the original section and its supporting material."
+
+
+def _docx() -> bytes:
+    buffer = io.BytesIO()
+    document = Document()
+    for index, title in enumerate(PAGES):
+        if index:
+            document.add_page_break()
+        document.add_heading(title, level=1)
+        for part in range(4):
+            if index == 5 and part == 2:
+                document.add_heading("Subheadings", level=2)
+            document.add_paragraph(_word_text(index, part))
+    document.add_heading("Appendix", level=1)
+    document.save(buffer)
+    return buffer.getvalue()
+
+
 def _anchors(index: int, kind: int, offset: int) -> dict:
     page, part = divmod(offset, 4)
     node = "6b" if page == 5 and part >= 2 else f"n{page+1}"
-    pages = [] if kind == 3 else [page]
+    word = FORMATS[kind] != "pdf"
+    pages = [page] if kind in (1, 2) else []
+    metadata = {"node_ids": [] if kind in (2, 6) else [node]}
+    if word and offset == 39:
+        # A missing node association tests fallback to the direct ID range.
+        metadata = {}
+    if pages:
+        metadata["page_index"] = pages
     return {
         "file_uuid": str(uuid.UUID(int=kind)),
         "chunk_id": index + offset * 3,
-        "chunk_text": _text(page, part) + " Check the original page and its associated document section.",
-        "file_name": f"handbook-{kind}.pdf", "file_url": "null", "chunk_type": "text",
+        "chunk_text": _word_text(page, part) if word else _text(page, part) + " Check the original page and its associated document section.",
+        "file_name": f"handbook-{kind}.{FORMATS[kind]}", "file_url": "null", "chunk_type": "text",
         "page_ids": pages, "metadata_json": {}, "tag": [],
-        "metadata": {"page_index": pages, "node_ids": [] if kind == 2 else [node]},
+        "metadata": metadata,
     }
 
 
 @app.put(ROOT)
 def create(body: base.CreateKbBody, authorization: Auth = None):
-    """Provide the three fixtures in a run-owned numeric knowledge base."""
+    """Provide the fixtures in a run-owned numeric knowledge base."""
     base._check_auth(authorization)
     result = base.create_knowledge_base(body, authorization)
     if result.status_code != 200:
@@ -82,18 +111,22 @@ def create(body: base.CreateKbBody, authorization: Auth = None):
     base._KNOWLEDGE_BASES[kds_id] = kb
     docs = base._DOCUMENTS_BY_KB[kds_id] = base._DOCUMENTS_BY_KB.pop(old)
     chunks = base._DOCUMENT_CHUNKS_BY_KB[kds_id] = []
-    pdf = _pdf()
-    for kind in (1, 2, 3):
+    pdf, docx = _pdf(), _docx()
+    for kind, extension in FORMATS.items():
         file_id = str(uuid.UUID(int=kind))
-        base._DOCUMENT_PAYLOADS[file_id] = pdf
+        # The base mock serves converted PDF bytes for legacy .doc previews.
+        payload = pdf if extension == "pdf" else docx
+        base._DOCUMENT_PAYLOADS[file_id] = payload
         docs.append({
-            "file_uuid": file_id, "file_name": f"handbook-{kind}.pdf", "file_type": "pdf",
-            "file_ino_no": kind, "file_size": len(pdf), "file_status": 4,
+            "file_uuid": file_id, "file_name": f"handbook-{kind}.{extension}", "file_type": extension,
+            "file_ino_no": kind, "file_size": len(payload), "file_status": 4,
             "create_time": kb["create_time"], "_summary_status": "success",
             "_summary_text": "This document describes how to prepare and review a knowledge base.",
         })
         base._DOCUMENT_CHUNK_GENERATED_FILES.add(f"{kds_id}:{file_id}")
         chunks.extend(_anchors(kind * 1000, kind, i) for i in range(len(PAGES)*4))
+        if kind == 4:
+            chunks.append({**chunks[-1], "chunk_id": 4144, "chunk_text": "Manually appended note.", "metadata": {}})
     base._save_state()
     return kb
 
@@ -104,9 +137,9 @@ def structure(kds_id: str, file_uuid: uuid.UUID, authorization: Auth = None):
     rows = base._file_chunks(kds_id, str(file_uuid))
     if not rows:
         return JSONResponse({"error": {"code": 1001, "message": "Query document structure failed", "details": []}}, 500)
-    if file_uuid.int == 2:
-        return {"page_available": True, "nodes": []}
-    pages = file_uuid.int != 3
+    pages = file_uuid.int in (1, 2)
+    if file_uuid.int in (2, 6):
+        return {"page_available": pages, "nodes": []}
     nodes = []
 
     def add(key, parent, title, level, first, last):
@@ -127,6 +160,13 @@ def structure(kds_id: str, file_uuid: uuid.UUID, authorization: Auth = None):
         add(f"n{i+1}", f"s{i//3}", title, 3, i*4, i*4 + (1 if i == 5 else 3))
         if i == 5:
             add("6b", "s1", "Subheadings", 3, 22, 23)
+    if file_uuid.int in (4, 5):
+        nodes.append({
+            "node_id": "empty", "parent_id": None, "title": "Appendix", "level": 1,
+            "node_type": "chapter", "page_index": None, "page_end_index": None,
+            "first_chunk_id": None, "last_chunk_id": None,
+            "subtree_first_chunk_id": None, "subtree_last_chunk_id": None,
+        })
     return {"page_available": pages, "nodes": nodes}
 
 

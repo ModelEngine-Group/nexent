@@ -6618,6 +6618,7 @@
   "aidpKnowledge.documentOutline": "文档目录",
   "aidpKnowledge.untitledSection": "未命名标题",
   "aidpKnowledge.positionFailed": "定位失败，请重试",
+  "aidpKnowledge.noSectionChunks": "该标题暂无关联切片",
   "aidpKnowledge.structureFailed": "文档目录加载失败",
   "aidpKnowledge.chunksTabSummary": "摘要",
   "aidpKnowledge.chunksSelectAll": "全选",

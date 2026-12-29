@@ -5,19 +5,19 @@ case:
   case_id: AIDP-PDF-OUTLINE-D4-001
   feature_id: F-111
   business_rule_ids: [F-111-RULE-AIDP-PDF]
-  title: 从摘要进入语义切片后按 PDF 页联动目录和手动分页
+  title: 从摘要进入语义切片后验证 PDF 页码联动与 Word 切片目录联动
   type: E2E
   priority: P1
   status: active
   automation: automated
-  objective: 验证实际阅读位置驱动切片与目录，并在缺少页码或目录时按文档能力降级。
+  objective: 验证 PDF 阅读位置驱动切片与目录，Word 切片独立于预览并按切片关联定位目录。
   actor: 具有知识库读取权限的用户
   preconditions:
-  - 使用已启动的 AIDP POC 测试环境和隔离的 PDF 阅读样本，启用摘要与预览。
+  - 使用已启动的 AIDP POC 测试环境和隔离的 PDF、Word 阅读样本，启用摘要与预览。
   - 只读访问样本，不依赖真实客户数据。
   test_data:
     page_size: 20
-    documents: [outline, no-outline, no-pages]
+    documents: [outline, no-outline, no-pages, docx, doc, docx-no-outline]
   steps:
   - order: 1
     action: 在摘要页将 PDF 滚到后半段，再打开语义切片。
@@ -28,15 +28,21 @@ case:
   - order: 3
     action: 将切片滚至底端，在无目录及无页码文件中分别翻动 PDF。
     expected: 列表不自动翻页。无目录仍对齐切片，无页码时无高亮和反查。
+  - order: 4
+    action: 在 DOCX 摘要中滚动原文，打开切片，点击目录、滚动切片、切换页签、手动分页，检查空标题与手工切片。再打开 DOC 和无目录的 DOCX。
+    expected: Word 首次显示第一个分页，目录和切片双向定位，切回时恢复切片。无关联时不误选，原文独立，无目录时普通分页。
   expected_results:
   - 摘要先读的位置在进入切片时生效。
   - 标题、原文页、切片分页与高亮一致。
-  - 只有缺页码文件完全不联动，普通滚动不连续加载。
+  - 缺页码 PDF 完全不联动，普通滚动不连续加载。
+  - Word 切片目录不依赖原文、页码或预览格式，切换页签后恢复上次阅读的切片。
   forbidden_side_effects:
   - 切换页签把原文跳回首页。
   - 同页点击被 Locate 覆盖或误勾选批量操作。
   - 无页码文件调用 Locate，滚到底部自动翻页。
+  - Word 点击目录或切片翻页引起预览跳转，或原文滚动改变切片。
   acceptance:
+  - {id: AC-04, description: Word 切片独立联动目录, steps: [4], expected_results: [4], forbidden_side_effects: [4]}
   - {id: AC-01, description: 摘要保留页码, steps: [1], expected_results: [1], forbidden_side_effects: [1]}
   - {id: AC-02, description: 三栏联动, steps: [2], expected_results: [2], forbidden_side_effects: [2]}
   - {id: AC-03, description: 缺失信息及分页边界, steps: [3], expected_results: [3], forbidden_side_effects: [3]}

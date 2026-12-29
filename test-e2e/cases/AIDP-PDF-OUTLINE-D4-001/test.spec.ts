@@ -26,15 +26,19 @@ journey("AIDP-PDF-OUTLINE-D4-001", async ({ page, contract, expect }) => {
   });
   const open = async (kind: number) => {
     const file = "00000000-0000-0000-0000-00000000000" + kind;
+    const type = kind === 5 ? "doc" : kind >= 4 ? "docx" : "pdf";
     await page.goto(
-      `/zh/knowledges/detail/file?kb=${kb}&file=${file}&type=pdf&name=handbook-${kind}.pdf`,
+      `/zh/knowledges/detail/file?kb=${kb}&file=${file}&type=${type}&name=handbook-${kind}.${type}`,
       { waitUntil: "domcontentloaded" },
     );
     await expect(page.getByRole("tab", { name: "摘要" })).toHaveAttribute(
       "aria-selected",
       "true",
     );
-    await expect(pdf.locator('[data-page-number="1"] canvas')).toBeVisible();
+    if (type === "docx")
+      await expect(page.locator("section.docx").first()).toBeVisible();
+    else
+      await expect(pdf.locator('[data-page-number="1"] canvas')).toBeVisible();
     await expect(outline).toHaveCount(0);
   };
   const wheel = async (pane: Locator, delta: number) => {
@@ -86,7 +90,7 @@ journey("AIDP-PDF-OUTLINE-D4-001", async ({ page, contract, expect }) => {
         ).toBeTruthy();
       });
       await open(1);
-      return "Run-owned mock knowledge base with three PDFs.";
+      return "Run-owned mock knowledge base with PDF and Word fixtures.";
     },
   );
   await contract.step(contract.expectedIds("steps")[0], async () => {
@@ -165,7 +169,67 @@ journey("AIDP-PDF-OUTLINE-D4-001", async ({ page, contract, expect }) => {
     await wheel(cards.first().locator(".."), 30000);
     await expect(cards.last()).toBeInViewport();
     await expect(cards.last()).toHaveAttribute("data-chunk-id", "3057");
+    await expect(pageInput).toHaveValue("12");
+    await expect(active).toHaveCount(0);
+    await expect(outline).toHaveCount(0);
+    expect(lookups).toHaveLength(noPagesStart);
     return "Empty tree retains bidirectional reading. Missing pages retain manual browsing.";
+  });
+  const afterPdf = lookups.length;
+  await contract.step(contract.expectedIds("steps")[3], async () => {
+    const word = page.locator('[class*="docViewport"]');
+    const top = () => word.evaluate((el) => el.scrollTop);
+    const checkWord = async (id: number, title: string) => {
+      await expect(active).toHaveAttribute("data-chunk-id", String(id));
+      await expect(active).toBeInViewport();
+      await expect(selected).toHaveText(title);
+      await expect(selected).toBeInViewport({ ratio: 0.99 });
+    };
+    await open(4);
+    await wheel(word, 2100);
+    await expect.poll(top).toBeGreaterThan(0);
+    const reading = await top();
+    await chunks.click();
+    await checkWord(4000, "Overview");
+    await pick("Publishing");
+    await checkWord(4072, "Tables");
+    await expect(cards.first()).toHaveAttribute("data-chunk-id", "4060");
+    expect(await top()).toBe(reading);
+    await wheel(cards.first().locator(".."), 30000);
+    await checkWord(4117, "Search");
+    await expect(cards.last()).toHaveAttribute("data-chunk-id", "4117");
+    expect(await top()).toBe(reading);
+    await page.getByRole("tab", { name: "摘要" }).click();
+    await wheel(word, -30000);
+    await expect.poll(top).toBe(0);
+    await chunks.click();
+    await checkWord(4117, "Search");
+    await wheel(word, 1900);
+    await expect.poll(top).toBeGreaterThan(0);
+    await checkWord(4117, "Search");
+    const nextReading = await top();
+    await page.locator(".ant-pagination-next button").click();
+    await checkWord(4120, "Review");
+    expect(await top()).toBe(nextReading);
+    await pick("Appendix");
+    await expect(page.getByText("该标题暂无关联切片")).toBeVisible();
+    await checkWord(4120, "Review");
+    await page.screenshot({ path: contract.caseDir + "/word.png" });
+    await wheel(cards.first().locator(".."), 30000);
+    await expect(active).toHaveAttribute("data-chunk-id", "4144");
+    await expect(selected).toHaveCount(0);
+    // A legacy DOC is previewed as a PDF but still has no page anchors.
+    await open(5);
+    await chunks.click();
+    await checkWord(5000, "Overview");
+    await pick("Retrieval");
+    await checkWord(5108, "Search");
+    await open(6);
+    await chunks.click();
+    await expect(cards.first()).toHaveAttribute("data-chunk-id", "6000");
+    await page.locator(".ant-pagination-next button").click();
+    await expect(cards.first()).toHaveAttribute("data-chunk-id", "6060");
+    return "Word outline and chunk list followed each other independently of the original preview.";
   });
   await contract.assertion(contract.expectedIds("assertions")[0], async () => {
     expect(firstLookup).toBe(6);
@@ -176,10 +240,13 @@ journey("AIDP-PDF-OUTLINE-D4-001", async ({ page, contract, expect }) => {
     return "Manual pagination returned from the last PDF page to the matching subtitle.";
   });
   await contract.assertion(contract.expectedIds("assertions")[2], async () => {
-    await expect(pageInput).toHaveValue("12");
+    expect(afterPdf).toBe(noPagesStart);
+    return "No Locate, highlighting or automatic page changes on a PDF without page metadata.";
+  });
+  await contract.assertion(contract.expectedIds("assertions")[3], async () => {
     await expect(active).toHaveCount(0);
     await expect(outline).toHaveCount(0);
-    expect(lookups).toHaveLength(noPagesStart);
-    return "No Locate, highlighting or automatic page changes on a PDF without page metadata.";
+    expect(lookups).toHaveLength(afterPdf);
+    return "No Word Locate requests. A document without an outline has ordinary manual paging.";
   });
 });

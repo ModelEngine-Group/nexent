@@ -6693,6 +6693,7 @@
   "aidpKnowledge.documentOutline": "Document outline",
   "aidpKnowledge.untitledSection": "Untitled section",
   "aidpKnowledge.positionFailed": "Could not locate this section. Please try again.",
+  "aidpKnowledge.noSectionChunks": "This heading has no associated chunks.",
   "aidpKnowledge.structureFailed": "Could not load the document outline",
   "aidpKnowledge.chunksTabSummary": "Summary",
   "aidpKnowledge.chunksSelectAll": "Select all",

@@ -18,7 +18,7 @@ feature:
   - rule_id: F-111-RULE-AIDP-RELEASE
     description: AIDP 使用正式版平铺文件列表和普通上传，隐藏目录、预览、摘要和知识库安全护栏。检索原件下载按实际文件定位判断。
   - rule_id: F-111-RULE-AIDP-PDF
-    description: POC 的 PDF 详情在摘要保留阅读位置，语义切片按页联动原文与目录。无页码不联动，无目录仍同步原文与切片。列表保留手动分页。
+    description: POC 的 PDF 详情按页联动原文、切片与目录，无页码不联动，无目录仍同步原文与切片。Word 仅按切片关联双向同步目录，预览独立，切回切片恢复阅读位置。列表保留手动分页。
   required_test_stages:
   - D1
   - D2
