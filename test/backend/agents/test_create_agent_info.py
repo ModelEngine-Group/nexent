@@ -4036,6 +4036,20 @@ def test_runtime_rejects_third_party_registration_pointing_at_local_endpoint(mon
     assert "local-mcp.invalid" not in str(excinfo.value)
 
 
+def test_runtime_rejects_local_mcp_binding_when_local_server_is_not_configured(monkeypatch):
+    from contracts.monitoring.events import LOCAL_MCP_NAME
+
+    monkeypatch.setattr(mcp_execution.environment, "LOCAL_MCP_SERVER", None)
+
+    with pytest.raises(LookupError, match="Local MCP server is not configured"):
+        mcp_execution.select_mcp_server([], LOCAL_MCP_NAME, "tenant-a")
+
+
+def test_runtime_local_mcp_server_requires_tenant_id():
+    with pytest.raises(ValueError, match="tenant_id is required"):
+        mcp_execution.get_tenant_local_mcp_server("")
+
+
 class TestJoinMinioFileDescriptionToQuery:
     """Tests for the join_minio_file_description_to_query function"""
 
