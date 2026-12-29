@@ -65,6 +65,10 @@ export default defineConfig({
                 collapsed: false,
                 items: [
                   {
+                    text: "Connect to AIDP before installation",
+                    link: "/en/quick-start/aidp-setup",
+                  },
+                  {
                     text: "Docker",
                     link: "/en/quick-start/installation",
                   },
@@ -135,10 +139,60 @@ export default defineConfig({
                 "link": "/en/user-guide/knowledge-configuration"
               },
               {
+                "text": "AIDP knowledge bases",
+                "link": "/en/user-guide/aidp-knowledge",
+                "collapsed": false,
+                "items": [
+                  {
+                    "text": "Create and manage knowledge bases",
+                    "link": "/en/user-guide/aidp-knowledge/create"
+                  },
+                  {
+                    "text": "Import files and track progress",
+                    "link": "/en/user-guide/aidp-knowledge/import"
+                  },
+                  {
+                    "text": "Manage files and document chunks",
+                    "link": "/en/user-guide/aidp-knowledge/files"
+                  },
+                  {
+                    "text": "Manage term aliases",
+                    "link": "/en/user-guide/aidp-knowledge/aliases"
+                  }
+                ]
+              },
+              {
+                "text": "Ontologies",
+                "link": "/en/user-guide/ontology",
+                "collapsed": false,
+                "items": [
+                  {
+                    "text": "Create and manage ontologies",
+                    "link": "/en/user-guide/ontology/manage"
+                  },
+                  {
+                    "text": "Manage entities and relationships",
+                    "link": "/en/user-guide/ontology/entities"
+                  },
+                  {
+                    "text": "Define metadata and ontology rules",
+                    "link": "/en/user-guide/ontology/rules"
+                  },
+                  {
+                    "text": "Link and verify a knowledge base",
+                    "link": "/en/user-guide/ontology/link"
+                  }
+                ]
+              },
+              {
                 "text": "Agent Configuration",
                 "link": "/en/user-guide/agent-configuration",
                 "collapsed": false,
                 "items": [
+                  {
+                    "text": "Configure AIDP knowledge base retrieval",
+                    "link": "/en/user-guide/agent-configuration/aidp-retrieval"
+                  },
                   {
                     "text": "A2A Configuration",
                     "link": "/en/user-guide/a2a-configuration"
@@ -527,6 +581,10 @@ export default defineConfig({
                 collapsed: false,
                 items: [
                   {
+                    text: "安装前对接 AIDP",
+                    link: "/zh/quick-start/aidp-setup",
+                  },
+                  {
                     text: "Docker",
                     link: "/zh/quick-start/installation",
                   },
@@ -600,10 +658,60 @@ export default defineConfig({
                 "link": "/zh/user-guide/knowledge-configuration"
               },
               {
+                "text": "AIDP 知识库",
+                "link": "/zh/user-guide/aidp-knowledge",
+                "collapsed": false,
+                "items": [
+                  {
+                    "text": "创建和管理知识库",
+                    "link": "/zh/user-guide/aidp-knowledge/create"
+                  },
+                  {
+                    "text": "导入文件并查看处理进度",
+                    "link": "/zh/user-guide/aidp-knowledge/import"
+                  },
+                  {
+                    "text": "管理文件和文档切片",
+                    "link": "/zh/user-guide/aidp-knowledge/files"
+                  },
+                  {
+                    "text": "管理术语别名",
+                    "link": "/zh/user-guide/aidp-knowledge/aliases"
+                  }
+                ]
+              },
+              {
+                "text": "本体库",
+                "link": "/zh/user-guide/ontology",
+                "collapsed": false,
+                "items": [
+                  {
+                    "text": "创建和管理本体库",
+                    "link": "/zh/user-guide/ontology/manage"
+                  },
+                  {
+                    "text": "管理实体及其关系",
+                    "link": "/zh/user-guide/ontology/entities"
+                  },
+                  {
+                    "text": "设置元数据和本体规则",
+                    "link": "/zh/user-guide/ontology/rules"
+                  },
+                  {
+                    "text": "关联知识库并验证效果",
+                    "link": "/zh/user-guide/ontology/link"
+                  }
+                ]
+              },
+              {
                 "text": "智能体配置",
                 "link": "/zh/user-guide/agent-configuration",
                 "collapsed": false,
                 "items": [
+                  {
+                    "text": "配置 AIDP 知识库检索",
+                    "link": "/zh/user-guide/agent-configuration/aidp-retrieval"
+                  },
                   {
                     "text": "A2A 配置",
                     "link": "/zh/user-guide/a2a-configuration"
