@@ -11,7 +11,6 @@ from typing import Any, Dict, Optional
 from sqlalchemy.orm import Session
 
 from contracts.constants.constants import STATUS_SHARED
-from contracts.constants.environment import ENABLE_CROSS_TENANT_RESOURCE_REPOSITORY
 from contracts.errors.exceptions import ForbiddenError, SkillException
 from infrastructure.rdb.account_access import get_user_role_by_tenant
 from infrastructure.skill_access import (
@@ -38,6 +37,7 @@ def require_installable_skill_listing(
     lock_session: Session | None = None,
 ) -> dict:
     """Resolve a visible shared Skill listing and lock it when saving a copy."""
+    from contracts.constants.environment import ENABLE_CROSS_TENANT_RESOURCE_REPOSITORY
     from management.db.skill.catalog import get_skill_repository_by_id_and_publisher
 
     publisher_tenant_id = None if ENABLE_CROSS_TENANT_RESOURCE_REPOSITORY else tenant_id

@@ -61,7 +61,6 @@ from management.services.identity.display import (
     repository_identity_fields,
 )
 from management.services.skill.naming import generate_available_copy_skill_name
-from management.services.skill.permission import require_installable_skill_listing
 from management.services.skill.service import SkillService
 
 logger = logging.getLogger("skill_repository_service")
@@ -800,6 +799,8 @@ def install_skill_from_repository_impl(
     language: str = LANGUAGE["ZH"],
 ) -> Dict[str, Any]:
     """Install a shared skill repository listing into the current tenant."""
+    from management.services.skill.permission import require_installable_skill_listing
+
     record = require_installable_skill_listing(skill_repository_id, tenant_id)
 
     skill_zip_base64 = record.get("skill_zip_base64")

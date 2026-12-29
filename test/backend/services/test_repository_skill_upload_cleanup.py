@@ -47,7 +47,7 @@ def test_zip_import_preserves_explicit_repository_source(
     session = transaction.return_value.__enter__.return_value
     downloads = MagicMock(return_value=1)
     lookup = MagicMock(return_value={"status": "shared"})
-    monkeypatch.setattr(skill_permission, "ENABLE_CROSS_TENANT_RESOURCE_REPOSITORY", cross_tenant)
+    monkeypatch.setattr(sys.modules["contracts.constants.environment"], "ENABLE_CROSS_TENANT_RESOURCE_REPOSITORY", cross_tenant)
     monkeypatch.setitem(
         sys.modules,
         "management.db.skill.catalog",
@@ -105,7 +105,7 @@ def test_repository_install_rechecks_listing_after_file_preparation(
     listing, repository_service, repository_zip, mocker, monkeypatch
 ):
     service = repository_service
-    monkeypatch.setattr(skill_permission, "ENABLE_CROSS_TENANT_RESOURCE_REPOSITORY", True)
+    monkeypatch.setattr(sys.modules["contracts.constants.environment"], "ENABLE_CROSS_TENANT_RESOURCE_REPOSITORY", True)
     upload = mocker.patch.object(service, "_upload_zip_files")
     cleanup = mocker.patch.object(service, "_delete_local_skill_files")
     create = mocker.patch.object(skill_service.skill_db, "create_skill")
