@@ -46,7 +46,7 @@ def test_ontology_lists_follow_page_size_and_new_envelope(mock_aidp_server, reso
         assert set(page) == {"value", "total_count", "next_link"}
         assert page["total_count"] == 3
         assert len(page["value"]) == 1
-        key = "entity_id" if resource == "Entities" else "relation_id"
+        key = "id" if resource == "Entities" else "relation_id"
         assert page["value"][0][key] == "1"
         last = client.get(page["next_link"], headers=headers).json()
         assert last["value"][0][key] == "2"
@@ -1061,7 +1061,7 @@ def test_sensitive_words_are_scoped_to_each_knowledge_base(mock_aidp_server):
     assert updated.status_code == 200
     assert updated.json() == {}
 
-    detail = client.get(f"{kb1}/{word_id}", headers=headers).json()["data"]
+    detail = client.get(f"{kb1}/{word_id}", headers=headers).json()
     assert detail["mode"] == "WHITE"
     assert detail["description"] == "changed"
 
@@ -1536,10 +1536,11 @@ def test_graph_triple_groups_use_edge_properties(mock_aidp_server):
         }).json()
 
     terms = read({"is_terminology": True, "relation": {"ne": "alias_of"}})
-    assert terms["total_count"] == 1 and terms["edges"][0]["edge"]["relation"] == "办理"
+    assert terms["edges"][0]["total_count"] == 1 and terms["edges"][0]["edge"]["relation"] == "办理"
     aliases = read({"relation": "alias_of"})
-    assert aliases["total_count"] == 2
+    assert aliases["edges"][0]["total_count"] == 2
     mapping, = aliases["edges"]
+    mapping.pop("total_count")
     head, tail = mapping["head"], mapping["tail"]
     assert head["id"].startswith("entity:") and head["name"] == "服务中心"
     assert tail["name"] == "市政务服务中心"
@@ -1549,12 +1550,13 @@ def test_graph_triple_groups_use_edge_properties(mock_aidp_server):
     }).json()
     assert selected == {"edges": [mapping]}
     assert read({"relation": "alias_of", "entity_name": head["name"], "standard_name": tail["name"]}) == {
-        "edges": [mapping], "total_count": 1,
+        "edges": [{**mapping, "total_count": 1}],
     }
     pending = read({"relation": "alias_of", "is_confirmed": False})
-    assert pending["total_count"] == 1 and pending["edges"][0]["edge"]["attrs"]["confirm_source"] is None
-    assert pending["edges"] == read({"relation": "alias_of"}, offset=1)["edges"]
-    assert read({"is_terminology": False})["total_count"] == 1
+    assert pending["edges"][0]["total_count"] == 1 and pending["edges"][0]["edge"]["attrs"]["confirm_source"] is None
+    other = read({"relation": "alias_of"}, offset=1)["edges"][0]
+    assert other == {**pending["edges"][0], "total_count": 2}
+    assert read({"is_terminology": False})["edges"][0]["total_count"] == 1
 
 
 def test_graph_disabled_kb_returns_a_business_error_not_a_fake_empty_graph(

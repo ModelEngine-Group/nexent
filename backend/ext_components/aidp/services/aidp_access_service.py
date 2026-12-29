@@ -287,7 +287,7 @@ def get_cached_aidp_channels(
     key: without it a channel resolved for one KB would be reused for another and
     the history lookup would read the wrong directory.
 
-    Every document-list request resolves a channel, and the UI polls that list
+    Every upload-history request resolves a channel, and the UI polls that list
     while files are still being processed, so the result is cached to keep
     polling at one upstream request per interval. A channel describes how a KB
     ingests files and is not affected by uploads, so a plain TTL is enough and
@@ -353,7 +353,7 @@ def resolve_current_aidp_access(
         kds_id = row.get("kb_id")
         if kds_id is None:
             continue
-        name = row.get("kds_name") or row.get("name") or kds_id
+        name = row.get("kds_name") or kds_id
         name_to_id[str(name)] = kds_id
 
     snapshot = AidpAccessSnapshot(

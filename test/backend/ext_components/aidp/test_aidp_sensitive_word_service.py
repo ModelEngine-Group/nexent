@@ -26,16 +26,15 @@ def service(monkeypatch):
     responses = {
         "GET": _response(
             {
-                "data": {
-                    "value": [
-                        {"id": 1, "word": "bad", "mode": "BLACK", "description": "d"},
-                        "bad",
-                    ],
-                    "total_count": 1,
-                }
+                "value": [
+                    {"id": 1, "word": "bad", "mode": "BLACK", "description": "d"},
+                    "bad",
+                ],
+                "total_count": 1,
+                "next_link": None,
             }
         ),
-        "PUT": _response({"data": {"id": 2}}),
+        "PUT": _response({"id": 0}),
         "PATCH": _response({}),
         "DELETE": _response({}, 204),
     }
@@ -45,7 +44,7 @@ def service(monkeypatch):
         calls.append((method, _args, _kwargs))
         if method == "GET" and len(calls) > 1:
             return _response(
-                {"data": {"id": 1, "word": "bad", "mode": "BLACK", "description": "d"}}
+                {"id": 1, "word": "bad", "mode": "BLACK", "description": "d"}
             )
         return responses[method]
 
@@ -64,7 +63,7 @@ def test_sensitive_word_crud(service):
     assert listed["total_count"] == 1
     assert module.get_sensitive_word_impl("s", "k", "kb", "1")["word"] == "bad"
     assert module.create_sensitive_word_impl("s", "k", "kb", "bad", "BLACK", "d") == {
-        "id": "2"
+        "id": "0"
     }
     assert module.update_sensitive_word_impl("s", "k", "kb", "1", {"word": "w"}) == {}
     assert module.delete_sensitive_word_impl("s", "k", "kb", "1") is True
@@ -82,7 +81,8 @@ def test_sensitive_normalization_branches(service):
     module, _ = service
     assert module._normalize_mode("black") == "BLACK"
     assert module._normalize_mode("bad") == ""
-    assert module._normalize_item({"word_id": 3, "word": "w"})["id"] == "3"
+    assert module._normalize_item({"word_id": 3, "word": "w"}) is None
+    assert module._normalize_item({"id": 0, "word": "w"})["id"] == "0"
     assert module._normalize_item({"id": None, "word": ""}) is None
     assert module._normalize_item("bad") is None
 
@@ -96,7 +96,6 @@ def test_sensitive_response_shape_failure(service):
 def test_sensitive_low_level_branches(service, monkeypatch):
     module, _ = service
     assert module._decode_body(httpx.Response(200, content=b"bad", request=httpx.Request("GET", "http://x"))) is None
-    assert module._unwrap({"data": []}) == {"data": []}
 
     from unittest.mock import MagicMock
 

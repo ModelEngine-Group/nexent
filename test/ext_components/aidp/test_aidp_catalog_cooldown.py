@@ -84,33 +84,31 @@ def test_nontransient_errors_are_not_suppressed(error, mocker):
     assert not service._catalog_failures
 
 
-def test_real_count_retry_sequence_runs_once_during_cooldown(mocker, monkeypatch, isolated_catalog):
+def test_real_list_retry_sequence_runs_once_during_cooldown(mocker, monkeypatch, isolated_catalog):
     clock, permissions = isolated_catalog
-    request = httpx.Request("POST", "https://aidp.example/KnowledgeBases/0/Count")
+    request = httpx.Request("GET", "https://aidp.example/KnowledgeBases")
     client = MagicMock()
-    client.get.return_value = httpx.Response(
-        200, json={"value": []}, request=httpx.Request("GET", "https://aidp.example/KnowledgeBases")
-    )
-    client.post.side_effect = [
-        httpx.Response(503, request=request), httpx.Response(503, request=request),
-        httpx.Response(503, request=request), httpx.Response(200, json={"count": 0}, request=request),
+    client.get.side_effect = [
+        httpx.Response(503, request=request),
+        httpx.Response(503, request=request),
+        httpx.Response(503, request=request),
+        httpx.Response(200, json={"value": [], "total_count": 0, "next_link": None}, request=request),
     ]
     mocker.patch.object(aidp_service.http_client_manager, "get_sync_client", return_value=client)
     sleep = MagicMock()
     fake_time = SimpleNamespace(perf_counter=lambda: clock.now, sleep=sleep)
-    monkeypatch.setattr(aidp_service, "time", fake_time)
     monkeypatch.setattr(aidp_client, "time", fake_time)
     for _ in range(3):
         with pytest.raises(AppException) as caught:
             resolve()
         assert caught.value.error_code == ErrorCode.AIDP_SERVICE_ERROR
-    assert client.post.call_count == 3
+    assert client.get.call_count == 3
     assert [call.args[0] for call in sleep.call_args_list] == [0.5, 1.0]
-    assert all(call.args[0].endswith("/0/Count") for call in client.post.call_args_list)
+    assert all("/KnowledgeBases?page=1" in call.args[0] for call in client.get.call_args_list)
     permissions.assert_not_called()
     clock.now += 5.0
     assert resolve().remote_ids == set()
     assert resolve().remote_ids == set()
-    assert client.post.call_count == 4
+    assert client.get.call_count == 4
     assert permissions.call_count == 2
-    assert client.get.call_count == 2
+    client.post.assert_not_called()

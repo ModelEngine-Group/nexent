@@ -241,31 +241,30 @@ def test_relation_endpoint_ambiguity():
 def test_async_import_and_export_normalization():
     from ext_components.aidp.services import aidp_ontology_transform as transform
 
-    assert transform.unwrap_payload([]) == {}
-    assert transform.is_async_task_payload({"data": {"task_id": "1"}}) is True
-    assert transform.is_async_task_payload({"data": {"imported_count": 1}}) is False
-    assert transform.async_task_summary({"data": {"taskId": "1", "status": "ok"}}) == {
-        "accepted": True,
-        "task_id": None,
-        "status": "ok",
-    }
-    assert transform.normalize_import_result(
-        {
-            "data": {
-                "result": {
-                    "imported_count": 2,
-                    "failed_count": 1,
-                    "first_error": {"message": "bad"},
-                    "errors": [{"message": "bad"}, {"index": 1, "api_name": "x"}],
-                }
-            }
+    for task_id in (0, 32):
+        ack = {"execution_mode": "async", "task_id": task_id, "result": None, "status": "pending"}
+        assert transform.normalize_import_result(ack) == {
+            "accepted": True, "task_id": str(task_id), "status": "pending"
         }
-    )["imported_count"] == 2
+    issue = {"index": 1, "api_name": "x", "message_zh": "Failure", "message_en": "Other"}
+    summary = transform.normalize_import_result({
+        "execution_mode": "sync",
+        "task_id": None,
+        "result": {
+            "imported_count": 2, "failed_count": 1, "skipped_count": 0,
+            "relation_imported": 0, "relation_failed": 0, "first_error": issue, "errors": [issue],
+        },
+    })
+    assert summary["imported_count"] == 2
+    assert len(summary["errors"]) == 1
+    assert summary["errors"][0]["message"] == "Failure"
     assert transform.sanitize_export_filename("a/b:c", "fallback") == "a_b_c.json"
-    assert transform.normalize_export_result({"data": {"Demo": {}}})["domain_name"] == "Demo"
-    assert transform.normalize_export_result({"data": {"task_id": "1"}})["accepted"] is True
+    for name in ("Demo", "data", "task_id"):
+        doc = {name: {"entities": [], "types": [], "relations": []}}
+        assert transform.normalize_export_result(doc) == {"accepted": False, "domain_name": name, "data": doc}
+    assert transform.normalize_export_result({"task_id": 0})["accepted"] is True
     with pytest.raises(ValueError):
-        transform.normalize_export_result({"data": {}})
+        transform.normalize_export_result({})
 
 
 def test_more_shape_and_relation_errors():
@@ -298,12 +297,9 @@ def test_more_shape_and_relation_errors():
 def test_import_message_and_export_fallback():
     from ext_components.aidp.services import aidp_ontology_transform as transform
 
-    assert transform._extract_error_message({"reason_zh": "原因"}) == "原因"
-    assert transform._extract_error_message({}) == "Import failed"
-    assert transform.normalize_import_result({})["imported_count"] == 0
-    assert transform.normalize_import_errors(
-        {"data": {"result": {"errors": ["bad", {"index": 1, "api_name": "x"}]}}}
-    )[0]["api_name"] == "x"
+    issues = transform.normalize_import_errors({"errors": ["bad", {"index": 1, "api_name": "x"}]})
+    assert issues[0]["api_name"] == "x"
+    assert issues[0]["message"] == "Import failed"
     assert transform.normalize_export_result({"Demo": {}})["domain_name"] == "Demo"
     with pytest.raises(ValueError):
         transform.normalize_export_result([])

@@ -162,7 +162,7 @@ async def delete_domain_binding(
     user_id, tenant_id = await _auth(request)
     perms.require_permission(kds_id, user_id, tenant_id, required="EDIT")
     server_url, api_key = _credentials()
-    result = await run_blocking(
+    await run_blocking(
         "aidp-ontology-binding-delete",
         delete_ontology_binding_impl,
         server_url,
@@ -172,15 +172,4 @@ async def delete_domain_binding(
         lane="control-io",
         owner="config",
     )
-    task = result.get("tag_clear_task") if isinstance(result, dict) else None
-    return JSONResponse(
-        status_code=HTTPStatus.OK,
-        content={
-            "success": True,
-            "accepted": bool(task),
-            "task_id": (task or {}).get("task_id") if isinstance(task, dict) else None,
-            "task_type": (task or {}).get("task_type")
-            if isinstance(task, dict)
-            else None,
-        },
-    )
+    return JSONResponse(status_code=HTTPStatus.OK, content={"success": True})

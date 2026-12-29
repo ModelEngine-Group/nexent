@@ -1,3 +1,5 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 """HTTP client for the AIDP native knowledge-base API."""
 
 from __future__ import annotations
@@ -89,7 +91,10 @@ class AidpClient:
         if isinstance(body, dict):
             error = body.get("error")
             if isinstance(error, dict):
-                return str(error.get("message") or error.get("code") or "")
+                message = error.get("message")
+                if message is None or message == "":
+                    message = error.get("code")
+                return str(message) if message is not None else ""
             return str(body.get("message") or "")
         if isinstance(body, str):
             return body

@@ -2,22 +2,18 @@
 
 """Pure helpers converting AIDP ontology JSON export files into batch import bodies.
 
-AIDP exports ``{<domain_name>: {types, entities, relations}}`` while its batch
-import endpoint expects the flat uppercase ``DOMAIN_ID / ENTITIES / RELATIONS``
-request table. This module owns the conversion and every pre-submit validation
-so the HTTP layer only has to map the result to a response. It performs no I/O.
+AIDP uses the domain name as the root key. Import projects the supported
+fields onto the target domain and validates them before submission.
+It performs no I/O.
 """
 
 from __future__ import annotations
 
-import logging
 from typing import Any
 
 from pydantic import BaseModel, ConfigDict, ValidationError, field_validator
 from pydantic_core import PydanticCustomError
 
-
-logger = logging.getLogger("aidp_ontology_transform")
 
 ONTOLOGY_KIND_TYPE = "type"
 ONTOLOGY_KIND_ENTITY = "entity"
@@ -43,8 +39,6 @@ _EXPORTED_RELATION_FIELDS = (
     "object_kind",
     "source_ids",
 )
-
-MAX_SYNC_IMPORT_ITEMS = 200
 
 
 class _ExportedProperty(BaseModel):
@@ -518,77 +512,20 @@ def build_import_request(
     return request_body, counts
 
 
-def unwrap_payload(payload: Any) -> dict[str, Any]:
-    """Return the effective data object of an AIDP envelope."""
-    if not isinstance(payload, dict):
-        return {}
-    data = payload.get("data")
-    return data if isinstance(data, dict) else payload
-
-
-def is_async_task_payload(payload: Any) -> bool:
-    """Return whether an AIDP response only acknowledges a background task."""
-    data = unwrap_payload(payload)
-    if not data:
-        return False
-    if any(
-        key in data for key in ("imported_count", "failed_count", "types", "entities")
-    ):
-        return False
-    return bool(data.get("task_id") or data.get("taskId"))
-
-
-def async_task_summary(payload: Any) -> dict[str, Any]:
-    data = unwrap_payload(payload)
-    task_id = data.get("task_id")
-    if task_id is None and "taskId" in data:
-        logger.warning(
-            "AIDP async acknowledgement used taskId instead of the confirmed task_id "
-            "key; response keys=%s",
-            sorted(data),
-        )
+def async_task_summary(payload: dict[str, Any]) -> dict[str, Any]:
     return {
         "accepted": True,
-        "task_id": task_id,
-        "status": data.get("status"),
+        "task_id": str(payload["task_id"]),
+        "status": payload.get("status"),
     }
 
 
-def _extract_error_message(item: dict[str, Any]) -> str:
-    for key in (
-        "message_zh",
-        "message",
-        "reason_zh",
-        "reason",
-        "message_en",
-        "reason_en",
-    ):
-        value = item.get(key)
-        if isinstance(value, str) and value.strip():
-            return value.strip()
-    return "Import failed"
-
-
-def _import_result_data(payload: Any) -> dict[str, Any]:
-    """Return the counters object of a sync import response.
-
-    Confirmed contract nests them under ``result``:
-    ``{execution_mode, status, progress, result: {...counters...}}``.
-    """
-    data = unwrap_payload(payload)
-    if not data:
-        return {}
-    nested = data.get("result")
-    return nested if isinstance(nested, dict) else data
-
-
-def normalize_import_errors(payload: Any) -> list[dict[str, Any]]:
+def normalize_import_errors(data: dict[str, Any]) -> list[dict[str, Any]]:
     """Flatten ``first_error``/``errors[]`` into display-friendly entries.
 
     Numeric AIDP error codes stay in the logs; the UI only receives the
     readable message and the object locator.
     """
-    data = _import_result_data(payload)
     raw_errors: list[Any] = []
     first_error = data.get("first_error")
     if isinstance(first_error, dict):
@@ -610,38 +547,26 @@ def normalize_import_errors(payload: Any) -> list[dict[str, Any]]:
                 "index": item.get("index"),
                 "type": item.get("type"),
                 "api_name": item.get("api_name"),
-                "message": _extract_error_message(item),
+                "message": item.get("message_zh") or item.get("message_en") or "Import failed",
             }
         )
     return normalized
 
 
-def normalize_import_result(payload: Any) -> dict[str, Any]:
-    """Normalize a synchronous import response into per-item counters."""
-    data = _import_result_data(payload)
-    counters = (
-        "imported_count",
-        "skipped_count",
-        "failed_count",
-        "relation_imported",
-        "relation_failed",
-    )
-    missing = [key for key in counters if key not in data]
-    if missing:
-        logger.warning(
-            "AIDP import response is missing confirmed counter keys %s; response keys=%s",
-            missing,
-            sorted(data),
-        )
+def normalize_import_result(payload: dict[str, Any]) -> dict[str, Any]:
+    """The server chooses the execution mode, independently of the preview."""
+    if payload["execution_mode"] == "async":
+        return async_task_summary(payload)
+    data = payload["result"]
     return {
         "accepted": False,
-        "imported_count": int(data.get("imported_count", 0) or 0),
-        "skipped_count": int(data.get("skipped_count", 0) or 0),
-        "failed_count": int(data.get("failed_count", 0) or 0),
-        "relation_imported": int(data.get("relation_imported", 0) or 0),
-        "relation_failed": int(data.get("relation_failed", 0) or 0),
+        "imported_count": data["imported_count"],
+        "skipped_count": data["skipped_count"],
+        "failed_count": data["failed_count"],
+        "relation_imported": data["relation_imported"],
+        "relation_failed": data["relation_failed"],
         "first_error": data.get("first_error"),
-        "errors": normalize_import_errors(payload),
+        "errors": normalize_import_errors(data),
     }
 
 
@@ -656,22 +581,12 @@ def sanitize_export_filename(name: str, fallback: str = "ontology") -> str:
 
 def normalize_export_result(payload: Any) -> dict[str, Any]:
     """Return a synchronous export payload or the async acknowledgment."""
-    if is_async_task_payload(payload):
+    if not isinstance(payload, dict) or not payload:
+        raise ValueError("AIDP export response is empty")
+    # A domain can itself be named "task_id" or "data". Its value is a document.
+    if type(payload.get("task_id")) is int:
         return async_task_summary(payload)
-    data = payload.get("data") if isinstance(payload, dict) else None
-    if not isinstance(data, dict):
-        logger.warning(
-            "AIDP export response has no data object; falling back to the payload keys=%s",
-            sorted(payload) if isinstance(payload, dict) else type(payload).__name__,
-        )
-        data = unwrap_payload(payload)
-    domain_name = next(iter(data), None) if isinstance(data, dict) else None
-    if not isinstance(domain_name, str):
-        # A malformed upstream body is a value error for the HTTP layer, not a
-        # Python type error raised by the caller.
-        raise ValueError("AIDP export response does not contain a domain document")  # noqa: TRY004
-    return {
-        "accepted": False,
-        "domain_name": domain_name,
-        "data": data,
-    }
+    domain_name = next(iter(payload))
+    if not isinstance(payload[domain_name], dict):
+        raise ValueError("AIDP export response is missing the domain document")
+    return {"accepted": False, "domain_name": domain_name, "data": payload}

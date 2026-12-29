@@ -34,11 +34,8 @@ from ext_components.aidp.services.aidp_ontology_domain_service import (
 )
 from ext_components.aidp.services.aidp_ontology_transform import (
     OntologyImportValidationError,
-    async_task_summary,
     build_import_request,
-    is_async_task_payload,
     normalize_export_result,
-    normalize_import_errors,
     normalize_import_result,
     sanitize_export_filename,
 )
@@ -137,7 +134,7 @@ async def export_ontology(
             "AIDP export filename lookup failed for domain %s: %s", domain_id, error
         )
         domain = {}
-    domain_name = domain.get("name") or domain.get("display_name") or ""
+    domain_name = domain.get("name") or ""
     normalized["filename"] = sanitize_export_filename(
         domain_name, fallback=f"ontology-{domain_id}"
     )
@@ -166,9 +163,7 @@ async def import_ontology(
     except AppException as error:
         logger.warning("AIDP import domain lookup failed for %s: %s", domain_id, error)
         domain = {}
-    domain_name = (
-        domain.get("name") or domain.get("display_name") or domain.get("od_name")
-    )
+    domain_name = domain.get("name")
     if not isinstance(domain_name, str) or not domain_name.strip():
         raise _bad_request("cannot read the target ontology name; import cancelled")
     try:
@@ -191,11 +186,6 @@ async def import_ontology(
         lane="control-io",
         owner="config",
     )
-    if is_async_task_payload(payload):
-        result = async_task_summary(payload)
-        result["counts"] = counts
-        return JSONResponse(status_code=HTTPStatus.OK, content=result)
     result = normalize_import_result(payload)
     result["counts"] = counts
-    result["errors"] = normalize_import_errors(payload)
     return JSONResponse(status_code=HTTPStatus.OK, content=result)

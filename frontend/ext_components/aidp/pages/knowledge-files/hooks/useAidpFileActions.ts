@@ -470,8 +470,10 @@ export const useAidpFileActions = (
                   i18n.language,
                   t("aidpKnowledge.deleteDocFailed")
                 );
-                const code = failed?.error_code ?? failed?.code;
-                throw code ? new ApiError(code, reason) : new Error(reason);
+                const code = failed?.error_code;
+                throw code != null
+                  ? new ApiError(code, reason)
+                  : new Error(reason);
               }
               message.success(t("aidpKnowledge.deleteDocSuccess"));
               setSelectedFileKeys((current) =>

@@ -15,6 +15,9 @@ from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
 from typing import Any, Protocol, TypeVar
 
+from infrastructure.rdb.agent_snapshot_records import search_agent_info_by_agent_id
+from infrastructure.skill_access import resolve_skill_list_permission
+
 from contracts.constants.constants import PERMISSION_EDIT, PERMISSION_READ
 from contracts.constants.environment import AIDP_API_KEY, AIDP_SERVER_URL
 from contracts.system.tag import (
@@ -42,9 +45,7 @@ from ext_components.aidp.services.aidp_permission_service import (
     require_permission,
 )
 from ext_components.aidp.services.aidp_service import list_aidp_docs_impl
-from infrastructure.skill_access import resolve_skill_list_permission
 from management.db.agent.catalog import get_agent_repository_by_id
-from infrastructure.rdb.agent_snapshot_records import search_agent_info_by_agent_id
 from management.db.knowledge_base.repository import get_knowledge_record
 from management.db.mcp.market import get_mcp_market_record_by_id
 from management.db.mcp.remote import get_mcp_record_by_id_and_tenant
@@ -54,13 +55,14 @@ from management.services.knowledge_base.service import (
     ElasticSearchService as service,
 )
 from management.services.mcp.service import get_remote_mcp_server_list
-from permission.authorization.agent_debug import resolve_agent_list_permission
 from management.services.tag.identity import (
     KNOWLEDGE_CONTENT_LIBRARY_CODE,
     LOCAL_DOCUMENT_PROVIDER,
     _encode_document_resource_id,
 )
+from permission.authorization.agent_debug import resolve_agent_list_permission
 from permission.authorization.rbac import has_permission
+
 
 # Keep the optional override patchable for isolated provider-adapter tests.
 ElasticSearchService: Any | None = None
@@ -168,9 +170,8 @@ async def _resolve_provider_document(
     normalized_provider = provider.strip().lower()
     if normalized_provider == LOCAL_DOCUMENT_PROVIDER:
 
-        from management.services.knowledge_base.file.listing import list_knowledge_files
-
         from agentos.identity import ServicePrincipal
+        from management.services.knowledge_base.file.listing import list_knowledge_files
 
         files = await list_knowledge_files(knowledge_base_id, ServicePrincipal(user_id, tenant_id))
         for file_info in files.get("files", []):
@@ -199,13 +200,14 @@ async def _resolve_provider_document(
             for document in documents:
                 if not isinstance(document, Mapping):
                     continue
-                if str(document.get("file_ino_no") or "") == provider_document_id:
+                file_ino_no = document.get("file_ino_no")
+                if file_ino_no is not None and str(file_ino_no) == provider_document_id:
                     return {
                         "tenant_id": tenant_id,
                         "provider": AIDP_DOCUMENT_PROVIDER,
                         "knowledge_base_id": knowledge_base_id,
                         "provider_document_id": provider_document_id,
-                        "document_name": document.get("file_name") or document.get("name"),
+                        "document_name": document.get("file_name"),
                     }
             if not result.get("next_link") or not documents:
                 return None

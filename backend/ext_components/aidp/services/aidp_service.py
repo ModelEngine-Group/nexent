@@ -6,7 +6,6 @@ Handles API calls to AIDP for paginated knowledge base listing.
 """
 import json
 import logging
-import time
 from datetime import datetime, timezone
 from typing import Annotated, Any, Dict, List, Literal
 from urllib.parse import quote, urljoin
@@ -50,8 +49,6 @@ from ext_components.aidp.services.aidp_client import (
 logger = logging.getLogger("aidp_service")
 
 
-
-
 def _extract_upload_failures(response: httpx.Response) -> List[Dict[str, str]]:
     """Extract per-file upload failures from AIDP's structured error body."""
     try:
@@ -73,7 +70,7 @@ def _extract_upload_failures(response: httpx.Response) -> List[Dict[str, str]]:
     for item in raw_details:
         if not isinstance(item, dict):
             continue
-        file_name = _normalize_upstream_error(item.get("file_name") or item.get("filename"))
+        file_name = _normalize_upstream_error(item.get("file_name"))
         reason_zh = _normalize_upstream_error(item.get("reason_zh"))
         reason_en = _normalize_upstream_error(item.get("reason_en"))
         if not file_name or not (reason_zh or reason_en):
@@ -86,29 +83,6 @@ def _extract_upload_failures(response: httpx.Response) -> List[Dict[str, str]]:
             }
         )
     return failures
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 
 def _timestamp_to_iso(value: Any) -> str | None:
@@ -138,93 +112,8 @@ def _timestamp_to_iso(value: Any) -> str | None:
     return datetime.fromtimestamp(ts, tz=timezone.utc).isoformat().replace("+00:00", "Z")
 
 
-# AIDP wraps list payloads in ``value`` (the shape every established endpoint in
-# this adapter returns). The remaining keys cover builds that put the items
-# behind a transport envelope, and a bare array is accepted as-is, so a renamed
-# wrapper cannot silently turn a populated list into "nothing returned".
-_AIDP_LIST_KEYS = ("value", "data", "result", "records", "items", "list")
-
-
-def _extract_list_payload(payload: Any) -> list | None:
-    """Return the item list carried by an AIDP list response, if there is one.
-
-    ``None`` means the response does not carry a list at all, which callers
-    report as an unexpected response format instead of degrading into an empty
-    result that looks like "no data upstream".
-    """
-    if isinstance(payload, list):
-        return payload
-    if not isinstance(payload, dict):
-        return None
-    for key in _AIDP_LIST_KEYS:
-        candidate = payload.get(key)
-        if isinstance(candidate, list):
-            return candidate
-    return None
-
-
-def _timestamp_or_iso(value: Any) -> str | None:
-    """Return an ISO-8601 string for a Unix timestamp or an already-ISO value.
-
-    AIDP spells the creation time two ways: the document listing reports
-    ``first_upload_time`` / ``create_time`` as Unix seconds, while the
-    knowledge-file history already sends the canonical ``created_at`` as an ISO
-    string. Both spellings have to survive normalization, otherwise the history
-    rows lose a column the listing rows keep.
-    """
-    if isinstance(value, str):
-        text = value.strip()
-        if not text:
-            return None
-        try:
-            float(text)
-        except ValueError:
-            # Already an ISO-8601 string: keep it verbatim.
-            return text
-        value = text
-    return _timestamp_to_iso(value)
-
-
-# Spellings AIDP uses for a document timestamp, in priority order. The history
-# endpoint sends the canonical ``created_at``, the listing reports the upload
-# stamp, and ``update_time`` closes the chain because a file AIDP has not
-# finished registering yet reports no creation time at all — for a freshly
-# uploaded file the update stamp is the moment it was accepted, which beats
-# leaving the column empty.
-_CREATED_AT_KEYS = ("first_upload_time", "create_time", "created_at", "update_time")
-_UPDATED_AT_KEYS = ("update_time", "updated_at")
-
-
-def _first_reported(raw: Dict[str, Any], keys: tuple[str, ...]) -> Any:
-    """Return the first value ``raw`` reports for ``keys``, skipping blanks.
-
-    ``None``, an empty string and ``False`` all mean "not reported": AIDP sends
-    any of them for unset fields. Treating the blank spelling as a value would
-    shadow the next key in the chain, which is how an empty ``create_time`` hid a
-    populated ``created_at`` and left the creation time null.
-    """
-    for key in keys:
-        value = raw.get(key)
-        if value is None or value == "" or value is False:
-            continue
-        return value
-    return None
-
-
-def _normalize_aidp_doc(raw: Dict[str, Any]) -> Dict[str, Any]:
-    """Map an AIDP document item to the shape the frontend expects.
-
-    AIDP spells the timestamps several ways: the document listing reports
-    ``first_upload_time`` / ``create_time`` as Unix seconds, while the
-    knowledge-file history already sends the canonical ``created_at`` as an ISO
-    string, and either side may send an unset field as ``""``. Both spellings
-    therefore have to be accepted, and blank ones skipped, so a history row keeps
-    the creation time instead of losing it here. All other fields are carried
-    through unchanged.
-    """
+def _document_with_name(raw: Dict[str, Any]) -> Dict[str, Any]:
     out = dict(raw)
-    out["created_at"] = _timestamp_or_iso(_first_reported(raw, _CREATED_AT_KEYS))
-    out["updated_at"] = _timestamp_or_iso(_first_reported(raw, _UPDATED_AT_KEYS))
     # AIDP may list ``file_name`` without the extension and report the
     # extension in ``file_type``; retrieval filters on the extension-bearing
     # ``original_file_name``. Keep the upstream field when present, and do not
@@ -240,116 +129,20 @@ def _normalize_aidp_doc(raw: Dict[str, Any]) -> Dict[str, Any]:
     return out
 
 
-
-
-def _normalize_doc_status(value: Any) -> str | None:
-    """Normalize an AIDP file status to its canonical upper-case token.
-
-    AIDP's string status is the authority; numeric ``1``-``6`` values are kept
-    as a fallback for deployments that still return the previous contract.
-    Normalizing strings here means the frontend can compare against one form
-    regardless of upstream spelling. ``None`` is returned for missing/blank
-    values so callers can tell "no status reported" apart from a real status.
-    Plain integers map to their decimal string so a numeric status is kept
-    instead of being dropped; other non-string values are ignored.
-    """
-    if isinstance(value, bool):
-        return None
-    if isinstance(value, int):
-        return str(value)
-    if isinstance(value, str) and value.strip():
-        return value.strip().upper()
-    return None
-
-
-# Deployments spell the per-file processing status differently, so it is read
-# through aliases like the channel fields further down (``_CHANNEL_*_KEYS``).
-# Only the forms actually observed are listed; adding one here is enough to
-# support another deployment.
-_HISTORY_STATUS_KEYS = (
-    "status",
-    "file_status",
-    "fileStatus",
-    "file_state",
-    "doc_status",
-)
-
-
-def _extract_doc_status(raw: Dict[str, Any]) -> str | None:
-    """Return the first recognized file status carried by ``raw``.
-
-    The canonical ``status`` wins, then the observed aliases in order, so a
-    deployment that renames the field keeps working without a code change.
-    """
-    for key in _HISTORY_STATUS_KEYS:
-        status = _normalize_doc_status(raw.get(key))
-        if status is not None:
-            return status
-    return None
-
-
-def _normalize_history_doc(raw: Dict[str, Any]) -> Dict[str, Any]:
-    """Map an AIDP knowledge-file history item to the frontend document shape.
-
-    The history payload carries the same identity fields as the document list
-    (``file_ino_no`` / ``file_name`` / ``file_size`` / ``file_type`` /
-    ``first_upload_time``) plus a processing status. Whatever field the upstream
-    used, the value is re-emitted under the canonical ``status`` key so the
-    frontend only has to read one field. A blank or missing upstream status is
-    dropped rather than forwarded as whitespace, so callers can treat "no status
-    reported" as a single state.
-    """
-    out = _normalize_aidp_doc(raw)
-    # History can update the task long after the file's update_time.
-    out["updated_at"] = _timestamp_or_iso(_first_reported(raw, ("updated_at", "update_time")))
-    status = _extract_doc_status(raw)
-    if status is None:
-        out.pop("status", None)
-    else:
-        out["status"] = status
+def _normalize_aidp_doc(raw: Dict[str, Any]) -> Dict[str, Any]:
+    """KnowledgeFiles and Folders supply upload time and file update time."""
+    out = _document_with_name(raw)
+    out["created_at"] = _timestamp_to_iso(raw.get("first_upload_time"))
+    out["updated_at"] = _timestamp_to_iso(raw.get("update_time"))
     return out
 
 
-def _warn_when_history_status_unreadable(items: List[Any], fs_id: str) -> None:
-    """Log the payload shape when no history item carries a usable status.
-
-    The processing status is the reason the history endpoint is used at all: a
-    payload whose status field we cannot read renders as a column of dashes, so
-    the keys of a sample item are logged to make the real field name
-    discoverable from the service log instead of leaving the gap invisible.
-    """
-    item_dicts = [item for item in items if isinstance(item, dict)]
-    if not item_dicts or any("status" in item for item in item_dicts):
-        return
-    logger.warning(
-        "AIDP file history for fs_id=%s returned %d item(s) with no readable status; "
-        "sample keys=%s",
-        fs_id,
-        len(item_dicts),
-        sorted(item_dicts[0].keys()),
-    )
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+def _normalize_history_doc(raw: Dict[str, Any]) -> Dict[str, Any]:
+    """History uses task timestamps and its own string status."""
+    out = _document_with_name(raw)
+    out["created_at"] = _timestamp_to_iso(raw.get("start_time"))
+    out["updated_at"] = _timestamp_to_iso(raw.get("updated_at"))
+    return out
 
 
 def fetch_aidp_knowledge_bases_impl(
@@ -373,7 +166,7 @@ def _fetch_kb_page(
     page_size: int,
     keyword: str | None,
 ) -> dict[str, Any]:
-    """Read one page without interpreting legacy counts as a global total."""
+    """Read one catalog page from AIDP."""
     normalized_url = _validate_params(server_url, api_key)
 
     headers = _aidp_headers(api_key)
@@ -429,46 +222,33 @@ def _fetch_kb_page(
         )
 
 
+def _apply_kms_config(item: dict[str, Any]) -> None:
+    """Read ingestion settings from kms_config_str for both cards and details."""
+    encoded = item.get("kms_config_str")
+    if not encoded:
+        return
+    try:
+        kms = json.loads(encoded)
+    except (TypeError, ValueError):
+        logger.warning("Failed to parse kms_config_str for KB %s", item.get("kds_id"))
+        return
+    if not isinstance(kms, dict):
+        return
+    for key in ("chunk_token_num", "chunk_overlap_num", "embedding_model", "caption_enable", "chunk_mode"):
+        if key in kms:
+            item[key] = kms[key]
+    # File summary switches may be stored on the KB itself or in its ingestion config.
+    for key in ("summary_enable", "summary_model", "summary_preview", "sensitive_intercept_enable"):
+        if key in kms and key not in item:
+            item[key] = kms[key]
+
+
 def _normalize_response(raw: Dict[str, Any]) -> Dict[str, Any]:
-    """Map AIDP API response fields to the canonical {value, total_count, next_link} shape."""
-    items = (
-        raw.get("value")
-        if raw.get("value") is not None
-        else raw.get("data")
-        if raw.get("data") is not None
-        else raw.get("items")
-        if raw.get("items") is not None
-        else raw.get("knowledge_bases")
-        if raw.get("knowledge_bases") is not None
-        else []
-    )
-    # The permission registry and FusionSearch use string IDs, including "0".
-    for item in items:
-        if isinstance(item, dict) and item.get("kds_id") is not None:
-            item["kds_id"] = str(item["kds_id"])
-    total_keys = ("total_count", "total", "totalRecords", "count")
-    total = next((raw.get(k) for k in total_keys if raw.get(k) is not None), None)
-    next_link = raw.get("next_link") or raw.get("next") or None
-    return {
-        "value": items,
-        "total_count": total,
-        "next_link": next_link,
-    }
-
-
-def _kb_matches_keyword(item: Dict[str, Any], keyword: str) -> bool:
-    """Return whether a KB row carries ``keyword`` in its name or description.
-
-    Only used as the fallback for AIDP builds that ignore the server-side
-    filter, so plain case-insensitive substring semantics are enough — the
-    upstream match set is always trusted when the upstream actually narrowed.
-    """
-    needle = keyword.lower()
-    for field in ("kds_name", "name", "description"):
-        value = item.get(field)
-        if isinstance(value, str) and needle in value.lower():
-            return True
-    return False
+    """The permission registry and FusionSearch use string IDs, including "0"."""
+    for item in raw["value"]:
+        item["kds_id"] = str(item["kds_id"])
+        _apply_kms_config(item)
+    return raw
 
 
 def fetch_all_aidp_knowledge_bases_impl(
@@ -476,154 +256,24 @@ def fetch_all_aidp_knowledge_bases_impl(
     api_key: str,
     keyword: str | None = None,
 ) -> Dict[str, Any]:
-    """Collect the catalog without assuming total_count spans all pages."""
-    normalized_keyword = (keyword or "").strip()
+    """Read all pages of the catalog, preserving upstream order."""
     page_size = 100
-    started_at = time.perf_counter()
-    first_page = _fetch_kb_page(server_url, api_key, 1, page_size, normalized_keyword)
-    total_count = first_page.get("total_count")
-    count_ms = 0.0
-    has_list_total = total_count is not None
-    if not has_list_total:
-        count_started_at = time.perf_counter()
-        total_count = count_aidp_kbs_impl(server_url, api_key)
-        count_ms = (time.perf_counter() - count_started_at) * 1000
-
     max_pages = 1000
-    limit_message = f"AIDP knowledge base pagination exceeded {max_pages} pages"
-    if total_count > page_size * max_pages:
-        raise AppException(ErrorCode.AIDP_RESPONSE_ERROR, limit_message)
-
-    all_items: list[Any] = []
-    seen_kds_ids: set[str] = set()
-    for current_page in range(1, max_pages + 1):
-        page = first_page if current_page == 1 else _fetch_kb_page(
-            server_url, api_key, current_page, page_size, normalized_keyword
-        )
-        normalized = _normalize_response(page)
-        page_items = normalized["value"]
-        if not isinstance(page_items, list) or not page_items:
+    keyword = (keyword or "").strip()
+    items: dict[str, dict] = {}
+    for page in range(1, max_pages + 1):
+        result = fetch_aidp_knowledge_bases_impl(server_url, api_key, page, page_size, keyword)
+        if result["total_count"] > page_size * max_pages:
             break
-        for item in page_items:
-            if not isinstance(item, dict) or item.get("kds_id") is None:
-                all_items.append(item)
-                continue
-            kds_id = item["kds_id"]
-            if kds_id in seen_kds_ids:
-                continue
-            seen_kds_ids.add(kds_id)
-            all_items.append(item)
-
-        # Older catalogs report a page-local total. Some also send stale links
-        # on short or empty pages. Only a full page with a link can continue.
-        if len(page_items) < page_size or not normalized["next_link"]:
-            break
-    else:
-        raise AppException(ErrorCode.AIDP_RESPONSE_ERROR, limit_message)
-
-    accumulated_count = len(all_items)
-    result_count = accumulated_count
-    if normalized_keyword and not has_list_total and accumulated_count >= total_count:
-        # The upstream answered a keyword request with the entire catalog, so
-        # this AIDP build ignores the parameter. Narrow locally instead of
-        # reporting an unfiltered list as a search result: every KB has
-        # already been fetched above, so the match set stays complete.
-        all_items = [
-            item
-            for item in all_items
-            if isinstance(item, dict) and _kb_matches_keyword(item, normalized_keyword)
-        ]
-        result_count = len(all_items)
-        logger.info(
-            "AIDP returned the full catalog (%d of %d reported KBs) for keyword %r; "
-            "applied the local name/description filter -> %d match(es)",
-            accumulated_count,
-            total_count,
-            normalized_keyword,
-            result_count,
-        )
-    list_ms = (time.perf_counter() - started_at) * 1000 - count_ms
-    logger.info(
-        "AIDP KB catalog timing: total_ms=%.1f count_ms=%.1f list_ms=%.1f "
-        "reported_total=%d pages=%d accumulated=%d",
-        (time.perf_counter() - started_at) * 1000,
-        count_ms,
-        list_ms,
-        total_count,
-        current_page,
-        accumulated_count,
+        for item in result["value"]:
+            items.setdefault(item["kds_id"], item)
+        # A short page ends the list even if the server supplies a stale link.
+        if len(result["value"]) < page_size or not result["next_link"]:
+            return {"value": list(items.values()), "total_count": len(items), "next_link": None}
+    raise AppException(
+        ErrorCode.AIDP_RESPONSE_ERROR,
+        f"AIDP knowledge base pagination exceeded {max_pages} pages",
     )
-
-    return {
-        "value": all_items,
-        "total_count": result_count,
-        "next_link": None,
-    }
-
-
-# ==================== New CRUD Service Functions ====================
-
-
-def count_aidp_kbs_impl(server_url: str, api_key: str) -> int:
-    """Request a global count from legacy AIDP versions that omit total_count."""
-    normalized_url = _validate_params(server_url, api_key)
-
-    headers = _aidp_headers(api_key)
-
-    count_path = f"{_get_list_path()}/0/Count"
-    count_url = urljoin(f"{normalized_url}/", count_path)
-    logger.info("Counting AIDP knowledge bases from %s", count_url)
-
-    try:
-        client = http_client_manager.get_sync_client(
-            base_url=normalized_url,
-            timeout=_AIDP_READ_TIMEOUT_SECONDS,
-            verify_ssl=False,
-        )
-        response = _request_with_retry(
-            lambda: client.post(count_url, headers=headers, json={"is_personal": 0}),
-            context="count-kbs",
-        )
-        response.raise_for_status()
-        result = response.json()
-        if not isinstance(result, dict):
-            raise AppException(
-                ErrorCode.AIDP_RESPONSE_ERROR,
-                "Unexpected AIDP count response format",
-            )
-        return int(result.get("count") or 0)
-    except httpx.RequestError as e:
-        logger.exception("AIDP request failed: %s", e)
-        raise AppException(
-            ErrorCode.AIDP_CONNECTION_ERROR,
-            f"AIDP API request failed: {str(e)}",
-        )
-    except httpx.HTTPStatusError as e:
-        logger.exception(
-            "AIDP API HTTP error: %s, status_code: %s",
-            e,
-            e.response.status_code,
-        )
-        if e.response.status_code in (401, 403):
-            raise AppException(
-                ErrorCode.AIDP_AUTH_ERROR,
-                f"AIDP authentication failed: {str(e)}",
-            )
-        if e.response.status_code == 429:
-            raise AppException(
-                ErrorCode.AIDP_RATE_LIMIT,
-                f"AIDP rate limit exceeded: {str(e)}",
-            )
-        raise AppException(
-            ErrorCode.AIDP_SERVICE_ERROR,
-            f"AIDP API HTTP error {e.response.status_code}: {str(e)}",
-        )
-    except ValueError as e:
-        logger.exception("Failed to parse AIDP API response: %s", e)
-        raise AppException(
-            ErrorCode.AIDP_RESPONSE_ERROR,
-            f"Failed to parse AIDP API response: {str(e)}",
-        )
 
 
 _GRAPH_PROMPT_MAX_CHARS = 4096
@@ -705,19 +355,8 @@ def _serialize_graph_config(config: Dict[str, Any]) -> str:
     return validated.model_dump_json()
 
 
-def merge_graph_config_update(current: Dict[str, Any], updates: Dict[str, Any]) -> str:
-    """Serialize a partial graph-config edit for the AIDP PATCH endpoint.
-
-    ``updates`` carries native-typed values for the five editable fields
-    (bool toggles, int hop count, str model name). Only the **edited** fields
-    are converted to AIDP string format ("是"/"否" toggles, string hop) and
-    placed in the returned JSON string - AIDP's PATCH performs a partial
-    merge on ``graph_config``, so sending only the changed field(s) is the
-    correct and safe approach. Sending unedited fields (even modifiable ones)
-    can cause AIDP to reject the update with HTTP 500. The ``current``
-    parameter is accepted for signature compatibility but intentionally not
-    merged into the result.
-    """
+def serialize_graph_config_update(updates: Dict[str, Any]) -> str:
+    """Serialize only edited fields. AIDP merges them into the existing graph config."""
     try:
         validated = AidpGraphConfigUpdate.model_validate(updates)
     except ValidationError as error:
@@ -845,16 +484,9 @@ def get_aidp_kb_impl(
                 ErrorCode.AIDP_RESPONSE_ERROR,
                 "Unexpected AIDP knowledge base response format",
             )
-        # Normalize timestamps to ISO-8601 strings so the frontend receives
-        # ``created_at`` / ``updated_at`` uniformly (mirrors the doc-level
-        # normalizer in ``_normalize_aidp_doc``). AIDP returns raw numeric
-        # ``create_time`` / ``update_time`` fields.
-        created_raw = result.get("create_time")
-        updated_raw = result.get("update_time")
-        if created_raw is not None and "created_at" not in result:
-            result["created_at"] = _timestamp_to_iso(created_raw)
-        if updated_raw is not None and "updated_at" not in result:
-            result["updated_at"] = _timestamp_to_iso(updated_raw)
+        _apply_kms_config(result)
+        if "create_time" in result:
+            result["created_at"] = _timestamp_to_iso(result["create_time"])
         return result
     except httpx.RequestError as e:
         logger.exception("AIDP request failed: %s", e)
@@ -1115,9 +747,11 @@ def upload_aidp_docs_impl(
             except (TypeError, ValueError):
                 upload_error = None
             if isinstance(upload_error, dict):
-                upstream_reason = _normalize_upstream_error(
-                    upload_error.get("detail")
-                )
+                detail = upload_error.get("detail")
+                if isinstance(detail, dict):
+                    upstream_reason = _normalize_upstream_error(detail.get("reason_zh")) or _normalize_upstream_error(
+                        detail.get("reason_en")
+                    )
         logger.exception(
             "AIDP API HTTP error: %s, status_code: %s, upstream_reason=%s",
             e,
@@ -1509,136 +1143,16 @@ def list_aidp_docs_impl(
         )
 
 
-
 # ==================== Knowledge-file history (all-status listing) ====================
 
-# Channel entries are read through alias lists because AIDP deployments spell
-# these fields differently. Only the forms actually observed are listed; adding
-# a new spelling here is enough to support another deployment.
-_CHANNEL_FS_ID_KEYS = (
-    "fs_id",
-    "fsId",
-    "fsid",
-    "file_system_id",
-    "fileSystemId",
-    "file_sys_id",
-    "filesystem_id",
-)
-_CHANNEL_SRC_DIR_KEYS = (
-    "src_dir",
-    "srcDir",
-    "source_dir",
-    "sourceDir",
-    "source_path",
-    "sourcePath",
-    "dir_path",
-    "dirPath",
-    "input_dir",
-    "inputDir",
-)
-_CHANNEL_KB_ID_KEYS = (
-    "kds_id",
-    "kdsId",
-    "knowledge_base_id",
-    "knowledgeBaseId",
-    "kb_id",
-    "kbId",
-    "knowledge_base_ids",
-    "knowledgeBaseIds",
-)
-
-
-def _first_non_empty_string(item: Dict[str, Any], keys: tuple) -> str | None:
-    """Return the first non-empty string among ``keys``, or ``None``."""
-    for key in keys:
-        value = item.get(key)
-        if isinstance(value, str) and value.strip():
-            return value.strip()
-    return None
-
-
-def _lookup_channel_field(item: Dict[str, Any], keys: tuple) -> str | None:
-    """Return the first non-empty string among ``keys``, nested dicts included.
-
-    Deployments nest the addressing fields differently (for example under a
-    ``config`` or ``file_system`` object next to the channel's own keys), so one
-    level of nested dictionaries is inspected before giving up. Without this a
-    channel holding both values could look unusable purely because of nesting,
-    which silently drops the whole status feature back to the ingested-files
-    listing.
-    """
-    found = _first_non_empty_string(item, keys)
-    if found is not None:
-        return found
-    for value in item.values():
-        if isinstance(value, dict):
-            found = _first_non_empty_string(value, keys)
-            if found is not None:
-                return found
-    return None
-
-
-def _references_kb_id(value: Any, kds_id: str) -> bool:
-    """Return whether a channel field references ``kds_id``.
-
-    Accepts a scalar id, a list of ids, or a directory string such as
-    ``/knowledge/<kds_id>`` — a channel is bound to a knowledge base either by
-    an explicit id field or by pointing its source directory at that KB.
-    """
-    if isinstance(value, str):
-        return value == kds_id or kds_id in value.split("/")
-    if isinstance(value, (list, tuple, set)):
-        return any(_references_kb_id(entry, kds_id) for entry in value)
-    return False
-
-
-def _channel_references_kb_id(item: Dict[str, Any], kds_id: str) -> bool:
-    """Return whether any channel field (nested ones included) references the KB.
-
-    Fields are matched by name first, then every remaining scalar/list value is
-    checked so a build that binds a channel to its knowledge base through an
-    undocumented field (a pipeline name, a path) still resolves.
-    """
-    for key, value in item.items():
-        if key in _CHANNEL_KB_ID_KEYS and _references_kb_id(value, kds_id):
-            return True
-        if isinstance(value, dict) and _channel_references_kb_id(value, kds_id):
-            return True
-        if isinstance(value, (str, list, tuple, set)) and _references_kb_id(
-            value, kds_id
-        ):
-            return True
-    return False
-
-
 def select_aidp_channel(
-    channels: List[Dict[str, Any]],
-    kds_id: str | None = None,
+    channels: List[Dict[str, Any]], kds_id: str,
 ) -> Dict[str, str] | None:
-    """Pick the ingestion channel whose files feed ``kds_id``.
-
-    Selection order:
-      1. a channel that references ``kds_id`` (id field or source directory),
-      2. otherwise the first channel carrying both ``fs_id`` and a source dir.
-
-    Step 2 covers deployments that keep a single channel per tenant, where the
-    history lookup is intentionally directory-wide. Returns ``None`` when no
-    channel carries the pair the history API needs, so the caller can fall back
-    to the completed-files listing.
-    """
-    usable: List[Dict[str, str]] = []
+    """Use the first usable channel assigned to this knowledge base."""
     for channel in channels:
-        if not isinstance(channel, dict):
-            continue
-        fs_id = _lookup_channel_field(channel, _CHANNEL_FS_ID_KEYS)
-        src_dir = _lookup_channel_field(channel, _CHANNEL_SRC_DIR_KEYS)
-        if not fs_id or not src_dir:
-            continue
-        usable.append({"fs_id": fs_id, "src_dir": src_dir})
-        if kds_id and _channel_references_kb_id(channel, kds_id):
-            return usable[-1]
-
-    return usable[0] if usable else None
+        if str(channel["dst_kds_id"]) == kds_id and channel["fs_id"] and channel["src_dir"]:
+            return {"fs_id": channel["fs_id"], "src_dir": channel["src_dir"]}
+    return None
 
 
 def list_aidp_channels_impl(
@@ -1650,7 +1164,7 @@ def list_aidp_channels_impl(
     """List the ingestion pipelines feeding one knowledge base via AIDP API.
 
     Endpoint: ``GET /KnowledgeBase/Tenants/{tenant}/KnowledgeBases/{kds_id}/Channels``
-    Response: ``{"value": [{"fs_id": ..., "src_dir": ...}, ...]}``
+    Response: ``{"value": [{"dst_kds_id": ..., "fs_id": ..., "src_dir": ...}, ...]}``
     """
     normalized_url = _validate_params(server_url, api_key)
     if not isinstance(kds_id, str) or not kds_id.strip():
@@ -1677,17 +1191,9 @@ def list_aidp_channels_impl(
         )
         response.raise_for_status()
         result = response.json()
-        items = _extract_list_payload(result)
-        if items is None:
-            raise AppException(
-                ErrorCode.AIDP_RESPONSE_ERROR,
-                "Unexpected AIDP channel list response format",
-            )
-        # Downstream readers always read ``value``, so the extracted items are
-        # re-emitted under that canonical key whichever envelope this build used.
-        payload = result if isinstance(result, dict) else {}
-        payload["value"] = [item for item in items if isinstance(item, dict)]
-        return payload
+        if not isinstance(result, dict) or not isinstance(result.get("value"), list):
+            raise AppException(ErrorCode.AIDP_RESPONSE_ERROR, "Invalid AIDP channels response")
+        return result
     except httpx.RequestError as e:
         logger.exception("AIDP request failed: %s", e)
         raise AppException(
@@ -1798,20 +1304,10 @@ def list_aidp_doc_history_impl(
         )
         response.raise_for_status()
         result = response.json()
-        items = _extract_list_payload(result)
-        if items is None:
-            raise AppException(
-                ErrorCode.AIDP_RESPONSE_ERROR,
-                "Unexpected AIDP file history response format",
-            )
-        normalized_items = [
-            _normalize_history_doc(item) if isinstance(item, dict) else item
-            for item in items
-        ]
-        _warn_when_history_status_unreadable(normalized_items, normalized_fs_id)
-        payload = result if isinstance(result, dict) else {}
-        payload["value"] = normalized_items
-        return payload
+        if not isinstance(result, dict) or not isinstance(result.get("value"), list):
+            raise AppException(ErrorCode.AIDP_RESPONSE_ERROR, "Invalid AIDP history response")
+        result["value"] = [_normalize_history_doc(item) for item in result["value"]]
+        return result
     except httpx.RequestError as e:
         logger.exception("AIDP request failed: %s", e)
         raise AppException(
