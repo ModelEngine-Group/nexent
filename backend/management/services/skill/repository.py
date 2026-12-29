@@ -61,6 +61,7 @@ from management.services.identity.display import (
     repository_identity_fields,
 )
 from management.services.skill.naming import generate_available_copy_skill_name
+from management.services.skill.repository_access import require_installable_skill_listing
 from management.services.skill.service import SkillService
 
 logger = logging.getLogger("skill_repository_service")
@@ -799,14 +800,7 @@ def install_skill_from_repository_impl(
     language: str = LANGUAGE["ZH"],
 ) -> Dict[str, Any]:
     """Install a shared skill repository listing into the current tenant."""
-    record = get_skill_repository_by_id_and_publisher(
-        skill_repository_id,
-        None if ENABLE_CROSS_TENANT_RESOURCE_REPOSITORY else tenant_id,
-    )
-    if not record:
-        raise ValueError(_REPOSITORY_LISTING_NOT_FOUND)
-    if record.get("status") != STATUS_SHARED:
-        raise ValueError("Repository listing is not available for install")
+    record = require_installable_skill_listing(skill_repository_id, tenant_id)
 
     skill_zip_base64 = record.get("skill_zip_base64")
     if not isinstance(skill_zip_base64, str) or not skill_zip_base64.strip():

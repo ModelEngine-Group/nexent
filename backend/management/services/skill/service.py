@@ -90,6 +90,7 @@ from management.services.skill.params import (
     _read_schema_yaml_from_zip,
 )
 from management.db.repository.transactions import repository_unit_of_work
+from management.services.skill.repository_access import require_installable_skill_listing
 from management.services.skill.permission import (
     _can_manage_skill_access,
     _require_editable_skill,
@@ -694,19 +695,11 @@ class SkillService(SkillArchiveOperations):
                 self._delete_local_skill_files(name, tenant_id=tenant_id)
             raise
         if source_repository_id is not None:
-            from sqlalchemy import select
-            from infrastructure.rdb.skill_execution_records import SkillRepository
             from management.db.skill.catalog import increment_skill_repository_downloads
 
             try:
                 with repository_unit_of_work() as session:
-                    listing = session.scalar(select(SkillRepository).where(
-                        SkillRepository.skill_repository_id == source_repository_id,
-                        SkillRepository.publisher_tenant_id == tenant_id,
-                        SkillRepository.status == "shared", SkillRepository.delete_flag != "Y",
-                    ).with_for_update())
-                    if listing is None:
-                        raise SkillException("Repository listing is no longer available")
+                    require_installable_skill_listing(source_repository_id, tenant_id, lock_session=session)
                     result = skill_db.create_skill(data, tenant_id, grant_items=grant_items or [])
                     if increment_skill_repository_downloads(repository_id=source_repository_id, user_id=user_id) != 1:
                         raise SkillException("Could not record repository installation")

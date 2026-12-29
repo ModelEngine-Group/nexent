@@ -178,6 +178,7 @@ TEST_LOCAL_SKILLS_DIR = os.path.abspath(os.path.join(os.getcwd(), ".pytest-tmp",
 consts_const_mock.CONTAINER_SKILLS_PATH = os.path.abspath(os.sep)
 consts_const_mock.OFFICIAL_SKILLS_ZIP_PATH = "/tmp/official-skills.zip"
 consts_const_mock.ROOT_DIR = "/tmp"
+consts_const_mock.ENABLE_CROSS_TENANT_RESOURCE_REPOSITORY = False
 consts_const_mock.MAX_SKILL_UPLOAD_SIZE_MB = 10
 consts_const_mock.MAX_SKILL_UPLOAD_SIZE_BYTES = 10 * 1024 * 1024
 consts_const_mock.CAN_EDIT_ALL_USER_ROLES = {"ADMIN"}
