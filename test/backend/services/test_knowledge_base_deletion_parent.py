@@ -169,6 +169,39 @@ def test_explicit_missing_collection_job_resumes_same_admission(parent):
     assert original == recovered
 
 
+@pytest.mark.parametrize('resuming', [False, True])
+def test_runtime_collection_conflict_records_a_block_without_finalizing(parent, resuming):
+    p = parent
+    if resuming:
+        p.client.delete_knowledge_base.side_effect = RuntimeServiceTimeoutError('lost')
+        asyncio.run(p.coordinator.request('kb-one', p.s.actor))
+        p.client.inspect_knowledge_base_deletion.side_effect = RuntimeUpstreamError(
+            404, b'{"code":"KNOWLEDGE_JOB_NOT_FOUND"}', {},
+        )
+    else:
+        asyncio.run(p.coordinator.admit_request('kb-one', p.s.actor))
+
+    p.client.delete_knowledge_base.side_effect = RuntimeUpstreamError(409, b'{}', {})
+    asyncio.run(p.coordinator.resume_request('kb-one', 1, p.s.actor))
+
+    row = p.s.records.get(KB, 1, context=context())
+    assert row['delete_flag'] == 'N'
+    assert row['deletion_request']['phase'] == 'collection_submitting'
+    assert row['deletion_request']['block_reason'] == 'reconciliation'
+    assert row['deletion_request']['next_attempt_at'] > 0
+
+
+def test_collection_upstream_failure_is_not_mislabeled_as_conflict(parent):
+    p = parent
+    p.client.delete_knowledge_base.side_effect = RuntimeUpstreamError(502, b'{}', {})
+    with pytest.raises(RuntimeUpstreamError) as info:
+        asyncio.run(p.coordinator.request('kb-one', p.s.actor))
+    assert info.value.status_code == 502
+    saved = p.s.records.get(KB, 1, context=context())['deletion_request']
+    assert saved['phase'] == 'collection_submitting'
+    assert saved.get('block_reason') is None
+
+
 @pytest.mark.parametrize("source_unverified", [False, True])
 def test_pending_file_prevents_collection_and_shares_parent_deadline(parent, source_unverified):
     p, s = parent, parent.s
@@ -350,6 +383,26 @@ def test_file_cleanup_failure_leaves_base_pending_and_advances_next_file(parent,
     assert saved['next_attempt_at'] > 0
     assert [call.kwargs['file_id'] for call in p.files.request.await_args_list] == ['a' * 32, 'b' * 32]
     assert 'knowledge_base_file_cleanup_blocked' in caplog.text
+    p.client.delete_knowledge_base.assert_not_awaited()
+
+
+@pytest.mark.parametrize(('stage', 'error', 'reason'), [
+    ('SOURCE_UPLOAD', None, None),
+    ('SOURCE_UPLOAD', 'SOURCE_UPLOAD_PENDING', 'reconciliation'),
+    ('SOURCE_REVIEW', 'SOURCE_IDENTITY_MISMATCH', 'reconciliation'),
+])
+def test_unconfirmed_upload_waits_for_its_publisher(parent, monkeypatch, stage, error, reason):
+    p = parent
+    file = {'file_id': 'a' * 32, 'status': 'UPLOADING', 'stage': stage, 'error_code': error,
+            'deletion_request': {'scope': 'full'}}
+    monkeypatch.setattr(p.coordinator, '_page', lambda *args: Page((file,)))
+    p.files.request.return_value = file
+    asyncio.run(p.coordinator.request('kb-one', p.s.actor))
+    saved = p.s.records.get(KB, 1, context=context())['deletion_request']
+    assert saved['phase'] == 'files'
+    assert saved.get('block_reason') == reason
+    if reason:
+        assert saved['next_attempt_at'] > 0
     p.client.delete_knowledge_base.assert_not_awaited()
 
 

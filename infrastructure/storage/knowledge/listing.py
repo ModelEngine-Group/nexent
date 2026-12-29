@@ -34,6 +34,8 @@ def bind_listing_records(actor, tenant_id, engine):
     fields = tuple(FieldDefinition(name, 'integer' if name in {'knowledge_id', 'embedding_model_id', 'version'} else
         'boolean' if name == 'preserve_source_file' else 'string', nullable=knowledge.c[name].nullable) for name in names)
     model = ModelRecord.__table__
+    # Admission revokes document access before cleanup updates delete_flag.
+    # The separate deletion queries still expose receipts to their owner.
     projection = sa.select(
         *(knowledge.c[name] for name in names),
         model.c.model_type.is_not_distinct_from('multi_embedding').label('is_multimodal'),
@@ -41,7 +43,7 @@ def bind_listing_records(actor, tenant_id, engine):
         model.c.model_id == knowledge.c.embedding_model_id,
         model.c.tenant_id == knowledge.c.tenant_id,
         model.c.delete_flag == 'N',
-    ))).subquery(CATALOG)
+    ))).where(knowledge.c.deletion_request["knowledge_id"].as_string().is_(None)).subquery(CATALOG)
     fields += (FieldDefinition('is_multimodal', 'boolean'),)
     catalog = DatasetDefinition(CATALOG, 'knowledge_id', fields, frozenset({'management'}),
                                 tenant_field='tenant_id', active_field='delete_flag')

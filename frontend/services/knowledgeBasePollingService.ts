@@ -1,3 +1,5 @@
+// Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 // Knowledge Base Polling Service - Encapsulates polling logic, separates business logic from components
 
 import knowledgeBaseService from './knowledgeBaseService';
@@ -14,7 +16,7 @@ class KnowledgeBasePollingService {
   private maxKnowledgeBasePolls: number = 60; // Maximum 60 polling attempts
   private maxDocumentPolls: number = 200; // Maximum 200 polling attempts (10 minutes for long-running tasks)
   private activeKnowledgeBaseId: string | null = null; // Record current active knowledge base ID
-  private pendingRequests: Map<string, Promise<Document[]>> = new Map();
+  private documentRequests = new Map<string, AbortController>();
   
   // Debounce timers for batching multiple rapid requests
   private debounceTimers: Map<string, NodeJS.Timeout> = new Map();
@@ -51,28 +53,20 @@ class KnowledgeBasePollingService {
           return;
         }
         
-        // Use request deduplication to avoid concurrent duplicate requests
+        if (this.documentRequests.has(kbId)) return;
+        const controller = new AbortController();
+        this.documentRequests.set(kbId, controller);
         let documents: Document[];
-        const requestKey = `poll:${kbId}`;
-        
-        // Check if there's already a pending request for this KB
-        const pendingRequest = this.pendingRequests.get(requestKey);
-        if (pendingRequest) {
-          // Reuse existing request to avoid duplicate API calls
-          documents = await pendingRequest;
-        } else {
-          // Create new request and track it
-          const requestPromise = knowledgeBaseService.getAllFiles(kbId);
-          this.pendingRequests.set(requestKey, requestPromise);
-          
-          try {
-            documents = await requestPromise;
-          } finally {
-            // Clean up after request completes
-            this.pendingRequests.delete(requestKey);
-          }
+        try {
+          documents = await knowledgeBaseService.getAllFiles(kbId, undefined, controller.signal);
+        } catch (error) {
+          if (controller.signal.aborted) return;
+          throw error;
+        } finally {
+          if (this.documentRequests.get(kbId) === controller) this.documentRequests.delete(kbId);
         }
-        
+        if (controller.signal.aborted) return;
+
         // Call callback function with latest documents first to ensure UI updates immediately
         callback(documents);
         
@@ -250,6 +244,8 @@ class KnowledgeBasePollingService {
   
   // Stop polling for specific knowledge base
   stopPolling(kbId: string): void {
+    this.documentRequests.get(kbId)?.abort();
+    this.documentRequests.delete(kbId);
     const interval = this.pollingIntervals.get(kbId);
     if (interval) {
       clearInterval(interval);
@@ -265,7 +261,8 @@ class KnowledgeBasePollingService {
     this.pollingIntervals.clear();
     
     // Clear pending requests and debounce timers to prevent memory leaks
-    this.pendingRequests.clear();
+    this.documentRequests.forEach((controller) => controller.abort());
+    this.documentRequests.clear();
     this.debounceTimers.forEach((timer) => {
       clearTimeout(timer);
     });

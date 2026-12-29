@@ -190,8 +190,9 @@ Inside the tool configuration modal, you will see the list of bound knowledge ba
 ### Edit Knowledge Bases
 
 1. **Delete Knowledge Base**
-   - Click **Delete** to the right of the knowledge base row
-   - Confirm the deletion (irreversible)
+   - Deletion is permanent. Download any files you want to keep. Open the knowledge base, click **Delete knowledge base**, and review the name and affected agents before confirming.
+   - Once the request is accepted, you return to the list. If you see “Deletion requested,” you can leave the page. Storage is released when cleanup finishes. Contact your administrator if deletion is blocked.
+   - To delete several knowledge bases, click **Manage in bulk** in the list, select the items, and click **Delete selected**. After confirmation, items whose requests failed remain selected so you can review the errors and retry.
 
 2. **Delete or Add Files**
    - Inside the document list, click **Delete** to remove a document
