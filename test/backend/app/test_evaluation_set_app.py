@@ -650,6 +650,37 @@ class TestUploadErrorPaths:
         assert body["code"] == _code("AGENT_EVALUATION_SET_FILE_INVALID").value
         evaluation_set_app.create_evaluation_set_from_cases.assert_not_called()
 
+    def test_500_on_unexpected_parse_error(self, client, mocker):
+        # The upload endpoint's generic handler must still convert unexpected
+        # (non-domain) parser failures into SYSTEM_INTERNAL_ERROR. The
+        # file-invalid domain path (test above) no longer reaches it since
+        # the parser converts its own failures to AppException.
+        evaluation_set_app = _mock_service_impl(None)
+        _mock_auth(evaluation_set_app)
+        mocker.patch.object(
+            evaluation_set_app,
+            "parse_evaluation_cases_from_excel",
+            MagicMock(side_effect=RuntimeError("boom")),
+        )
+        files = [
+            (
+                "files",
+                (
+                    "set.xlsx",
+                    b"irrelevant bytes",
+                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                ),
+            )
+        ]
+        response = client.post(
+            "/evaluation-sets/upload",
+            data={"name": "test"},
+            files=files,
+        )
+        assert response.status_code == 500, response.text
+        assert response.json()["code"] == _code("SYSTEM_INTERNAL_ERROR").value
+        evaluation_set_app.create_evaluation_set_from_cases.assert_not_called()
+
 
 # ---------------------------------------------------------------------------
 # GET /evaluation-sets/{id}/export

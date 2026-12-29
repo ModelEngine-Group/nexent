@@ -473,3 +473,28 @@ class TestParseCorruptFile:
         with pytest.raises(AppException) as ei:
             parse_evaluation_cases_from_excel(filename, b"")
         assert ei.value.error_code == ErrorCode.AGENT_EVALUATION_SET_FILE_INVALID
+
+
+# ---------------------------------------------------------------------------
+# parse_evaluation_cases_from_excel — domain-exception pass-through
+# ---------------------------------------------------------------------------
+
+class TestParseExceptionPassThrough:
+    """An AppException raised while parsing must pass through unwrapped.
+
+    The corruption guard converts foreign library/ValueError failures to
+    ``AGENT_EVALUATION_SET_FILE_INVALID``; a domain ``AppException`` (e.g.
+    raised by a patched loader) must not be re-wrapped or hidden.
+    """
+
+    def test_app_exception_passes_through(self, mocker):
+        raw = _make_xlsx_bytes(["query", "answer"], [["q", "a"]])
+        mocker.patch.object(
+            _module,
+            "_load_rows",
+            side_effect=AppException(ErrorCode.COMMON_VALIDATION_ERROR, "inner"),
+        )
+        with pytest.raises(AppException) as ei:
+            parse_evaluation_cases_from_excel("test.xlsx", raw)
+        assert ei.value.error_code == ErrorCode.COMMON_VALIDATION_ERROR
+        assert str(ei.value) == "inner"
