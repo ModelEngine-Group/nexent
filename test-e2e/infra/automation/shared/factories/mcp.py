@@ -1,3 +1,5 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 """Extracted asset operations; scenario assertions remain in the test modules."""
 from __future__ import annotations
 from shared.http import assert_status, client
