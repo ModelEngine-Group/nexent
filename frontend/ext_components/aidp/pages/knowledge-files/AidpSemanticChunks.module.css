@@ -461,30 +461,57 @@
   background: var(--color-brand-bg, #e6f2fd);
 }
 
-.outline {
-  width: var(--outline-width);
+.chunkWorkspace {
   display: flex;
+  flex: 1;
+  min-height: 0;
+}
+.chunkWorkspace > .panel {
+  min-width: 0;
+}
+.outline {
+  display: flex;
+  flex: 0 0 var(--outline-width);
+  min-width: 0;
   min-height: 0;
   flex-direction: column;
-  grid-column: 2;
-  grid-row: 1 / span 2;
+  margin: 10px 0 12px;
   border-left: 1px solid var(--aidp-detail-border);
 }
+@media (max-width: 1023px) {
+  .outline {
+    display: none;
+  }
+}
 .outline h3 {
+  display: flex;
+  align-items: center;
+  gap: 6px;
   margin: 0;
-  padding: 14px 16px;
-  font-size: 16px;
-  line-height: 24px;
+  padding: 4px 14px 10px;
+  color: var(--color-text-secondary, var(--aidp-detail-muted));
+  font-size: 14px;
+  line-height: 22px;
   font-weight: 500;
 }
 .outlineTree {
+  flex: 1;
   min-height: 0;
-  overflow: auto;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
   padding: 0 8px 12px;
-  overflow-wrap: anywhere;
+}
+.outlineTree :global(.ant-tree-treenode) {
+  max-width: 100%;
 }
 .outlineTree :global(.ant-tree-node-content-wrapper) {
+  min-width: 0;
   padding: 4px 6px;
+}
+.outlineTree :global(.ant-tree-title) {
+  display: block;
+  min-width: 0;
 }
 .outlineTree :global(.ant-tree-node-selected) {
   background: var(--color-brand-bg, #e6f2fd);

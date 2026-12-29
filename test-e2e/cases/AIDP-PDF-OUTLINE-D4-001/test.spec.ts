@@ -48,7 +48,10 @@ journey("AIDP-PDF-OUTLINE-D4-001", async ({ page, contract, expect }) => {
     ).toBeInViewport({ ratio: 0.45 });
     await expect(active).toHaveAttribute("data-chunk-id", String(id));
     await expect(active).toBeInViewport();
-    if (title) await expect(selected).toHaveText(title);
+    if (title) {
+      await expect(selected).toHaveText(title);
+      await expect(selected).toBeInViewport({ ratio: 0.99 });
+    }
     await expect(page.locator("[data-chunk-id] input:checked")).toHaveCount(0);
     checkedPosition = [number, id, title].join("/");
   };
@@ -94,6 +97,14 @@ journey("AIDP-PDF-OUTLINE-D4-001", async ({ page, contract, expect }) => {
     await chunks.click();
     await check(6, 1060, "Headings");
     await expect(cards.first()).toHaveAttribute("data-chunk-id", "1060");
+    await expect(
+      page
+        .getByRole("tabpanel", { name: "语义切片" })
+        .getByRole("complementary", { name: "文档目录" }),
+    ).toBeVisible();
+    // The inactive chapter also starts open, with its nested sections folded.
+    await expect(outline.getByText("Retrieval", { exact: true })).toBeVisible();
+    await expect(outline.getByText("Review", { exact: true })).toHaveCount(0);
     await page.screenshot({
       path: contract.caseDir + "/summary-to-chunks.png",
     });
@@ -112,6 +123,14 @@ journey("AIDP-PDF-OUTLINE-D4-001", async ({ page, contract, expect }) => {
     await pick("Headings");
     await check(6, 1060, "Headings");
     expect(lookups).toHaveLength(before);
+    // Make the tree taller than its own viewport and constrain the title width.
+    await page.setViewportSize({ width: 1120, height: 540 });
+    const label = outline.getByText("Document layout", { exact: true });
+    await expect
+      .poll(() => label.evaluate((el) => el.scrollWidth > el.clientWidth))
+      .toBe(true);
+    await label.hover();
+    await expect(page.getByRole("tooltip")).toHaveText("Document layout");
     await wheel(cards.first().locator(".."), 30000);
     await check(10, 1117, "Search");
     await expect(cards.last()).toHaveAttribute("data-chunk-id", "1117");
@@ -119,6 +138,8 @@ journey("AIDP-PDF-OUTLINE-D4-001", async ({ page, contract, expect }) => {
     await check(1, 1000, "Overview");
     await wheel(preview, 30000);
     await check(12, 1132, "Version history");
+    await page.screenshot({ path: contract.caseDir + "/outline-bottom.png" });
+    await page.setViewportSize({ width: 1580, height: 960 });
     await page.locator(".ant-pagination-prev button").click();
     await check(6, 1060, "Headings");
     return "Same-page siblings, both directions, last PDF page and manual paging verified.";

@@ -46,26 +46,14 @@
     grid-template-columns: minmax(0, 1fr) minmax(0, 48.67%);
   }
 
-  .split[data-preview="true"]:has(.panelPane > aside) {
+  .split[data-preview="true"]:has(.panelPane > [role="tabpanel"] > aside) {
     --outline-width: clamp(184px, 16vw, 260px);
     grid-template-columns: minmax(0, 1fr) minmax(0, calc(48.67% + var(--outline-width) / 2));
-  }
-
-  .panelPane:has(> aside) {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) var(--outline-width);
-    grid-template-rows: auto minmax(0, 1fr);
   }
 
   .previewPane {
     display: flex;
     flex-direction: column;
-  }
-}
-
-@media (max-width: 1023px) {
-  .panelPane > aside {
-    display: none;
   }
 }
 

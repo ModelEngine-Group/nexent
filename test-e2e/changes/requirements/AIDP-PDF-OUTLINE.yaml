@@ -26,4 +26,7 @@ change:
     - Locate passes one-based page IDs, preserves offset zero and handles a null hit.
     reason: Proxy payloads are unit contracts. Only the browser can prove page, chunk and outline coordination.
   no_case_change_reason: ''
-  notes: Read-only journey with an isolated POC PDF fixture. Version detection and commercial CRUD remain unchanged.
+  notes: >-
+    Read-only journey with an isolated POC PDF fixture. Version detection and commercial CRUD remain unchanged.
+    The previous assertions checked selected text only. A short viewport now proves visibility after
+    asynchronous expansion, initial root expansion, tab containment and the clipped title tooltip.

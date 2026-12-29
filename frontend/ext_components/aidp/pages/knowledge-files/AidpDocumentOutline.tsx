@@ -1,12 +1,17 @@
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
 import { Tree } from "antd";
-import { DownOutlined, RightOutlined } from "@ant-design/icons";
+import {
+  DownOutlined,
+  RightOutlined,
+  UnorderedListOutlined,
+} from "@ant-design/icons";
 import type { DataNode } from "antd/es/tree";
 import { useEffect, useMemo, useRef, useState, type Key } from "react";
 import { useTranslation } from "react-i18next";
 
 import type { AidpStructureNode } from "@/ext_components/aidp/shared/types/chunks";
+import AidpOverflowText from "@/ext_components/aidp/shared/components/AidpOverflowText";
 import styles from "./AidpSemanticChunks.module.css";
 
 interface Props {
@@ -23,7 +28,6 @@ export default function AidpDocumentOutline({
   onSelect,
 }: Props) {
   const { t } = useTranslation();
-  const [expanded, setExpanded] = useState<Key[]>([]);
   const viewport = useRef<HTMLDivElement>(null);
   const { roots, byId } = useMemo(() => {
     const byId = new Map(nodes.map((n) => [n.node_id, n]));
@@ -32,7 +36,11 @@ export default function AidpDocumentOutline({
         n.node_id,
         {
           key: n.node_id,
-          title: n.title || t("aidpKnowledge.untitledSection"),
+          title: (
+            <AidpOverflowText>
+              {n.title || t("aidpKnowledge.untitledSection")}
+            </AidpOverflowText>
+          ),
         },
       ])
     );
@@ -45,6 +53,9 @@ export default function AidpDocumentOutline({
     });
     return { roots, byId };
   }, [nodes, t]);
+  const [expanded, setExpanded] = useState<Key[]>(() =>
+    roots.map((root) => root.key)
+  );
 
   useEffect(() => {
     if (!selected) return;
@@ -55,29 +66,46 @@ export default function AidpDocumentOutline({
       parent = byId.get(parent)?.parent_id;
     }
     const frame = requestAnimationFrame(() =>
-      setExpanded((keys) => Array.from(new Set([...keys, ...parents])))
+      setExpanded((keys) => {
+        const added = [...parents].filter((key) => !keys.includes(key));
+        return added.length ? [...keys, ...added] : keys;
+      })
     );
     return () => cancelAnimationFrame(frame);
   }, [byId, selected]);
 
   useEffect(() => {
-    if (!selected) return;
-    const item = viewport.current?.querySelector('[aria-selected="true"]');
-    item?.scrollIntoView({
-      block: "nearest",
-      inline: "nearest",
-      behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches
-        ? "instant"
-        : "smooth",
+    const container = viewport.current;
+    if (!container || !selected) return;
+    // Tree commits expanded rows after its parent. Measure after layout and
+    // again if expansion or a viewport resize changes the visible area.
+    const tree = container.firstElementChild;
+    const observer = new ResizeObserver(() => {
+      const row = container.querySelector('[aria-selected="true"]');
+      if (!row) return;
+      // Once the row exists, expanding other branches should not pull the
+      // reader away from the branch they are browsing.
+      if (tree) observer.unobserve(tree);
+      const bounds = container.getBoundingClientRect();
+      const item = row.getBoundingClientRect();
+      if (item.top >= bounds.top && item.bottom <= bounds.bottom) return;
+      container.scrollTop +=
+        item.top - bounds.top - (container.clientHeight - item.height) / 2;
     });
-  }, [selected, expanded]);
+    observer.observe(container);
+    if (tree) observer.observe(tree);
+    return () => observer.disconnect();
+  }, [selected]);
 
   return (
     <aside
       className={styles.outline}
       aria-label={t("aidpKnowledge.documentOutline")}
     >
-      <h3>{t("aidpKnowledge.documentOutline")}</h3>
+      <h3>
+        <UnorderedListOutlined aria-hidden />
+        {t("aidpKnowledge.documentOutline")}
+      </h3>
       <div ref={viewport} className={styles.outlineTree}>
         <Tree
           blockNode

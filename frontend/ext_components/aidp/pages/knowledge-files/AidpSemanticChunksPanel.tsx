@@ -885,8 +885,13 @@ const AidpSemanticChunksPanel: React.FC<AidpSemanticChunksPanelProps> = ({
       />
     </div>
   );
+  if (!navigation) return panel;
   return (
-    <>
+    <div
+      className={styles.chunkWorkspace}
+      role="tabpanel"
+      aria-label={t("aidpKnowledge.chunksTab")}
+    >
       {panel}
       {sync.nodes.length > 0 && (
         <AidpDocumentOutline
@@ -896,7 +901,7 @@ const AidpSemanticChunksPanel: React.FC<AidpSemanticChunksPanelProps> = ({
           onSelect={sync.select}
         />
       )}
-    </>
+    </div>
   );
 };
 

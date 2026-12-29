@@ -44,6 +44,7 @@ Managed mode is configured on the deployment side; there is no UI entry:
 - File statuses include ingested, deleting, and deletion failed; batch deletion allows up to 10 files per request
 - Upload tasks are retained for 30 days with failure reasons and retry support
 - Open an indexed file and select **Semantic chunks** to see thumbnails alongside image descriptions and formatted tables with their titles. Scroll horizontally in wide tables or select a chunk to view its details. If an image fails to load, its description remains visible. Unrecognized tables appear as plain text.
+- In the AIDP POC with PDF preview enabled, switch from **Summary** to **Semantic chunks** to see the first chunk on the page you were reading. The **Document outline** on the right opens with its top level expanded. As you scroll the PDF or the chunks, the outline expands the current section and keeps the highlighted heading in view. Hover over a truncated heading to read it in full, or select a heading to jump to its page and first chunk. Page navigation still works without an outline. If the file has no page information, browse the PDF and chunks separately.
 - The details page allows editing chunking and graph settings (disabling the graph is permanent), plus name, description, and permissions
 
 ### 1.4 Permissions
