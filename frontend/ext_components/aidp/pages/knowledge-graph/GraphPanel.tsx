@@ -2,15 +2,18 @@
 
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { Button, Spin } from "antd";
+import { Button, Spin, Tooltip } from "antd";
 import { ArrowLeft, ChevronLeft, ChevronRight, X } from "lucide-react";
 
 interface GraphPanelProps {
   inspector?: boolean;
+  flipped?: boolean;
+  alignTop?: boolean;
   side: "stats" | "detail";
   title: string;
   open: boolean;
   stacked: boolean;
+  fullHeight?: boolean;
   loading: boolean;
   onToggle: (open: boolean) => void;
   back?: { label: string; onClick: () => void };
@@ -21,9 +24,12 @@ interface GraphPanelProps {
 export default function GraphPanel({
   side,
   inspector,
+  flipped = false,
+  alignTop = false,
   title,
   open,
   stacked,
+  fullHeight = false,
   loading,
   onToggle,
   back,
@@ -31,11 +37,15 @@ export default function GraphPanel({
   children,
 }: GraphPanelProps) {
   const { t } = useTranslation();
-  const left = side === "stats";
+  const stats = side === "stats";
+  const left = flipped ? !stats : stats;
+  const close = t(
+    stats ? "aidpKnowledge.graphCloseStats" : "aidpKnowledge.graphCloseDetail"
+  );
   const Chevron = left ? ChevronRight : ChevronLeft;
   if (!open) {
     const expand = t(
-      left
+      stats
         ? "aidpKnowledge.graphExpandStats"
         : "aidpKnowledge.graphExpandDetail"
     );
@@ -45,12 +55,12 @@ export default function GraphPanel({
         aria-label={expand}
         title={expand}
         onClick={() => onToggle(true)}
-        className={`absolute z-20 flex flex-col items-center gap-1 border border-gray-200 bg-white px-1.5 py-3 text-xs text-gray-700 shadow-sm hover:bg-gray-50 ${left ? "left-0 rounded-r-lg border-l-0" : "right-0 rounded-l-lg border-r-0"} ${stacked ? "top-3" : "top-1/2 -translate-y-1/2"}`}
+        className={`absolute z-20 flex flex-col items-center gap-1 border border-gray-200 bg-white px-1.5 py-3 text-xs text-gray-700 shadow-sm hover:bg-gray-50 ${left ? "left-0 rounded-r-lg border-l-0" : "right-0 rounded-l-lg border-r-0"} ${stacked ? (alignTop ? "bottom-14" : "top-3") : "top-1/2 -translate-y-1/2"}`}
       >
         <Chevron size={14} aria-hidden />
         <span className="[writing-mode:vertical-rl]">
           {t(
-            left
+            stats
               ? "aidpKnowledge.graphPanelStats"
               : "aidpKnowledge.graphPanelDetail"
           )}
@@ -61,7 +71,7 @@ export default function GraphPanel({
   return (
     <aside
       aria-label={title}
-      className={`absolute z-20 flex max-w-[calc(100%-1.5rem)] flex-col overflow-hidden rounded-lg border border-gray-200 bg-white text-sm text-gray-900 shadow-lg ${left ? "left-3" : "right-3"} ${stacked ? "bottom-14 max-h-[min(240px,50%)] w-full" : "top-3 max-h-[calc(100%-1.5rem)]"} ${!stacked ? (left ? "w-[300px]" : inspector ? "w-[418px]" : "w-[330px]") : ""}`}
+      className={`absolute z-20 flex max-w-[calc(100%-1.5rem)] flex-col overflow-hidden rounded-lg border border-gray-200 bg-white text-sm text-gray-900 shadow-lg ${left ? "left-3" : "right-3"} ${stacked ? (alignTop ? "top-3 max-h-[44%] w-full" : "bottom-14 max-h-[44%] w-full") : fullHeight ? "top-3 bottom-14" : "top-3 max-h-[calc(100%-4.25rem)]"} ${!stacked ? (inspector ? "w-[418px]" : "w-[340px]") : ""}`}
     >
       {!inspector && (
         <header className="flex min-h-11 shrink-0 items-center gap-2 border-b border-gray-100 py-2 pl-4 pr-3">
@@ -79,17 +89,15 @@ export default function GraphPanel({
           {badge}
           <div className="ml-auto flex shrink-0 items-center gap-2">
             {loading && <Spin size="small" />}
-            <Button
-              type="text"
-              size="small"
-              aria-label={t(
-                left
-                  ? "aidpKnowledge.graphCloseStats"
-                  : "aidpKnowledge.graphCloseDetail"
-              )}
-              icon={<X size={15} />}
-              onClick={() => onToggle(false)}
-            />
+            <Tooltip title={close}>
+              <Button
+                type="text"
+                size="small"
+                aria-label={close}
+                icon={<X size={15} />}
+                onClick={() => onToggle(false)}
+              />
+            </Tooltip>
           </div>
         </header>
       )}

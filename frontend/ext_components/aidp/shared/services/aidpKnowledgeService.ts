@@ -456,7 +456,7 @@ class AidpKnowledgeService {
       chunk_id?: string;
       hop: number;
       edge_limit_begin: number;
-      edge_limit_count: number;
+      edge_limit_count?: number;
     }
   ): Promise<AidpGraphSubgraph> {
     return this.postGraph<AidpGraphSubgraph>(

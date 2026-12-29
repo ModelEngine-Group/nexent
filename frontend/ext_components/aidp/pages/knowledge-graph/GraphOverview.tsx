@@ -10,6 +10,7 @@ import {
   Pagination,
   Progress,
   Spin,
+  Tooltip,
 } from "antd";
 import {
   ArrowLeft,
@@ -17,7 +18,10 @@ import {
   Globe2,
   RefreshCw,
   Search,
-  X,
+  Network,
+  Scan,
+  Undo2,
+  Share2,
 } from "lucide-react";
 import type { AidpGraphNode } from "@/ext_components/aidp/shared/types/graph";
 import { useGraphOverview } from "./hooks/useGraphOverview";
@@ -25,6 +29,7 @@ import { useGraphRelationNames } from "./hooks/useGraphRelationNames";
 import { useGraphNodeDetail } from "./hooks/useAidpGraphQueries";
 import { kinds, other } from "./utils/overview";
 import type { MapPainter } from "./utils/mapPainter";
+import GraphPanel from "./GraphPanel";
 import GraphMapCanvas from "./GraphMapCanvas";
 import { GraphNodeSwatch } from "./GraphNodeIcon";
 
@@ -32,6 +37,9 @@ interface Props {
   kb: string;
   target?: string;
   active: boolean;
+  compact: boolean;
+  stacked: boolean;
+  statsLoading: boolean;
   fullscreen: boolean;
   onToggleFullscreen: () => void;
   onExplore: (node: AidpGraphNode) => void;
@@ -44,6 +52,9 @@ export default function GraphOverview({
   kb,
   target,
   active,
+  compact,
+  stacked,
+  statsLoading,
   onExplore,
   typeName,
   statistics,
@@ -58,6 +69,12 @@ export default function GraphOverview({
   const [search, query] = useState(""),
     [missing, setMissing] = useState(false);
   const [page, turn] = useState(1);
+  const [statsOpen, setStatsOpen] = useState(false);
+  const [detailOpen, setDetailOpen] = useState(false);
+  const [flipped, setFlipped] = useState(false);
+  const [alignTop, setAlignTop] = useState(false);
+  const [canReturn, setCanReturn] = useState(false);
+  const [outside, setOutside] = useState(0);
   const painter = useRef<MapPainter | null>(null);
   const ready = !!map?.ids;
   const detail = useGraphNodeDetail(
@@ -93,7 +110,12 @@ export default function GraphOverview({
     if (map) for (const k of map.kind) result[k]++;
     return result;
   }, [map]);
+  function openDetail(open: boolean) {
+    if (open && compact) setStatsOpen(false);
+    setDetailOpen(open);
+  }
   function select(i: number) {
+    openDetail(i >= 0);
     turn(1);
     choose(i);
     setMissing(false);
@@ -101,6 +123,9 @@ export default function GraphOverview({
   function find(i: number) {
     select(-1);
     locate(i);
+    openDetail(i >= 0);
+    setFlipped(false);
+    setAlignTop(false);
     if (i === focus) painter.current?.locate(i);
     query("");
     setMissing(i < 0);
@@ -112,15 +137,22 @@ export default function GraphOverview({
       choose(-1);
       turn(1);
       locate(id);
+      setDetailOpen(id >= 0);
+      if (compact && id >= 0) setStatsOpen(false);
+      setFlipped(false);
+      setAlignTop(false);
       if (id === focus) painter.current?.locate(id);
       setMissing(id < 0);
       onLocated();
     });
     return () => cancelAnimationFrame(frame);
-  }, [active, target, map, onLocated, focus]);
+  }, [active, target, map, onLocated, focus, compact]);
   const [displayed, setDisplayed] = useState(map?.xy);
   if (displayed !== map?.xy) {
     setDisplayed(map?.xy);
+    setDetailOpen(false);
+    setCanReturn(false);
+    setOutside(0);
     choose(-1);
     locate(-1);
     turn(1);
@@ -129,6 +161,14 @@ export default function GraphOverview({
   const pageSize = 6;
   const draw = !!map?.kind.length;
   const shown = draw && ready && current >= 0;
+  const showDetail = shown && detailOpen;
+  const showStats = statsOpen && !(compact && showDetail);
+  const fitPanels = {
+    left: !stacked && (shown && flipped ? showDetail : showStats),
+    right: !stacked && (shown && flipped ? showStats : showDetail),
+    top: stacked && alignTop && showDetail,
+    bottom: stacked && ((showDetail && !alignTop) || showStats),
+  };
   const status = progress?.stage;
   const progressText = status ? t("aidpKnowledge.mapStage" + status) : "";
   const banner = progress && (
@@ -198,21 +238,23 @@ export default function GraphOverview({
         )}
       </div>
       <div className="relative flex min-h-0 flex-1 overflow-hidden">
-        <div
-          className="relative min-w-0 flex-1"
-          style={{
-            background:
-              "radial-gradient(#dae5f3 .85px,transparent .95px) 0 0 / 19px 19px, #fbfdff",
-          }}
-        >
+        <div className="relative min-w-0 flex-1 bg-white">
           {draw && (
             <GraphMapCanvas
               graph={map}
               selected={selected}
               focus={focus}
               painter={painter}
-              onSelect={(i) => {
+              panels={fitPanels}
+              onOutside={setOutside}
+              onHistory={setCanReturn}
+              onSelect={(i, point) => {
                 if (ready) {
+                  if (i >= 0) {
+                    // Open away from the picked point. Never shift the camera to accommodate a panel.
+                    setFlipped(!stacked && point.width - point.x < 378);
+                    setAlignTop(stacked && point.y > point.height * 0.5);
+                  }
                   locate(-1);
                   select(i);
                 }
@@ -240,14 +282,6 @@ export default function GraphOverview({
               </Button>
             </div>
           )}
-          {draw && ready && (
-            <div className="pointer-events-none absolute bottom-3 left-3 rounded-lg border border-slate-200 bg-white/95 px-3 py-2 text-xs text-slate-600">
-              {t("aidpKnowledge.mapCounts", {
-                nodes: number(map.kind.length),
-                edges: number(map.ends!.length / 2),
-              })}
-            </div>
-          )}
           {progress && (
             <div className="absolute inset-0 z-20 flex items-center justify-center">
               {banner}
@@ -267,119 +301,204 @@ export default function GraphOverview({
               />
             </div>
           )}
-          {statistics(map?.kind.length ?? 0, (map?.ends?.length ?? 0) / 2)}
+          <GraphPanel
+            fullHeight
+            side="stats"
+            title={t("aidpKnowledge.graphStatsTitle")}
+            open={showStats}
+            flipped={shown && flipped}
+            stacked={stacked}
+            loading={statsLoading}
+            onToggle={(open) => {
+              if (open && compact) setDetailOpen(false);
+              setStatsOpen(open);
+            }}
+          >
+            {statistics(map?.kind.length ?? 0, (map?.ends?.length ?? 0) / 2)}
+          </GraphPanel>
         </div>
         {shown && (
-          <aside className="z-10 flex w-[min(355px,45%)] shrink-0 flex-col gap-3 overflow-auto border-l border-slate-200 bg-white p-4 text-sm">
-            <div className="flex items-center gap-2 text-xs text-slate-500">
-              <GraphNodeSwatch type={kinds[map.kind[current]]} />
-              {typeName(kinds[map.kind[current]])}
-              <Button
-                className="ml-auto"
-                type="text"
-                size="small"
-                icon={<X size={16} />}
-                onClick={() => {
-                  select(-1);
-                  locate(-1);
-                }}
-              />
-            </div>
-            <h3 className="max-h-28 shrink-0 overflow-auto break-words text-base font-semibold leading-6 text-slate-800">
-              {detail.data?.name || map.names![current]}
-            </h3>
-            <div className="flex flex-wrap gap-2">
-              {focus >= 0 ? (
-                <Button
-                  type="primary"
-                  onClick={() => {
-                    select(focus);
-                    locate(-1);
-                  }}
+          <GraphPanel
+            key={current}
+            fullHeight
+            side="detail"
+            badge={
+              <span className="flex items-center gap-1 text-xs text-gray-600">
+                <GraphNodeSwatch type={kinds[map.kind[current]]} />
+                {typeName(kinds[map.kind[current]])}
+              </span>
+            }
+            title={t("aidpKnowledge.graphNodeDetailTitle")}
+            open={detailOpen}
+            stacked={stacked}
+            flipped={flipped}
+            alignTop={alignTop && showDetail}
+            loading={detail.isFetching}
+            onToggle={openDetail}
+          >
+            <div
+              className={
+                stacked ? "flex flex-col gap-3" : "flex h-full flex-col gap-3"
+              }
+            >
+              <h3 className="max-h-28 shrink-0 overflow-auto text-base font-semibold leading-6 text-gray-900">
+                {detail.data?.name || map.names![current]}
+              </h3>
+              <div className="grid grid-cols-3 gap-1.5">
+                <Tooltip
+                  placement="bottom"
+                  title={t(
+                    focus >= 0
+                      ? "aidpKnowledge.mapShowHint"
+                      : "aidpKnowledge.mapFitHint"
+                  )}
                 >
-                  {t("aidpKnowledge.mapShow")}
-                </Button>
-              ) : (
-                <Button
-                  type="primary"
-                  onClick={() => painter.current?.showAll()}
-                >
-                  {t("aidpKnowledge.mapFit")}
-                </Button>
-              )}
-              <Button
-                onClick={() =>
-                  onExplore(
-                    detail.data ?? {
-                      id: map.ids![current],
-                      name: map.names![current],
-                      type: kinds[map.kind[current]],
-                      properties: {},
+                  <Button
+                    size="small"
+                    className="!h-auto !min-h-8 !whitespace-normal !px-1 !text-xs"
+                    icon={
+                      focus >= 0 ? <Share2 size={14} /> : <Scan size={14} />
                     }
-                  )
-                }
-              >
-                {t("aidpKnowledge.mapExplore")}
-              </Button>
-              <Button type="text" onClick={() => painter.current?.back()}>
-                {t("aidpKnowledge.mapBack")}
-              </Button>
-            </div>
-            <div className="border-t border-slate-100 pt-3 font-medium">
-              {t("aidpKnowledge.mapDirect", {
-                count: number(map.degree[current]),
-              })}
-            </div>
-            {map
-              .incident!.subarray(
-                map.offsets![current] + (page - 1) * pageSize,
-                Math.min(
-                  map.offsets![current + 1],
-                  map.offsets![current] + page * pageSize
-                )
-              )
-              .reduce<React.ReactNode[]>((rows, e, j) => {
-                const next = other(map.ends!, e, current),
-                  forward = map.ends![e * 2] === current;
-                rows.push(
-                  <button
-                    key={j}
-                    className="flex flex-col gap-1 rounded-lg px-2 py-1.5 text-left hover:bg-blue-50"
                     onClick={() => {
-                      locate(-1);
-                      select(next);
-                      painter.current?.locate(next);
+                      if (focus >= 0) {
+                        select(focus);
+                        locate(-1);
+                      } else painter.current?.showAll();
                     }}
                   >
-                    <span className="flex items-center gap-1 text-xs text-slate-500">
-                      {forward ? (
-                        <ArrowRight size={13} />
-                      ) : (
-                        <ArrowLeft size={13} />
-                      )}
-                      {rel.label(map.relations![map.types![e]])}
-                    </span>
-                    <span className="flex w-full min-w-0 items-center gap-1.5 text-blue-700">
-                      <GraphNodeSwatch type={kinds[map.kind[next]]} />
-                      <span className="truncate" title={map.names![next]}>
-                        {map.names![next]}
-                      </span>
-                    </span>
-                  </button>
-                );
-                return rows;
-              }, [])}
-            <Pagination
-              size="small"
-              simple
-              current={page}
-              onChange={turn}
-              pageSize={pageSize}
-              total={map.degree[current]}
-              hideOnSinglePage
-              showSizeChanger={false}
-            />
-          </aside>
+                    {t(
+                      focus >= 0
+                        ? "aidpKnowledge.mapShow"
+                        : "aidpKnowledge.mapFit"
+                    )}
+                  </Button>
+                </Tooltip>
+                <Tooltip
+                  placement="bottom"
+                  title={t("aidpKnowledge.mapExploreHint")}
+                >
+                  <Button
+                    size="small"
+                    className="!h-auto !min-h-8 !whitespace-normal !px-1 !text-xs"
+                    icon={<Network size={14} />}
+                    onClick={() =>
+                      onExplore(
+                        detail.data ?? {
+                          id: map.ids![current],
+                          name: map.names![current],
+                          type: kinds[map.kind[current]],
+                          properties: {},
+                        }
+                      )
+                    }
+                  >
+                    {t("aidpKnowledge.mapExplore")}
+                  </Button>
+                </Tooltip>
+                <Tooltip
+                  placement="bottom"
+                  title={t(
+                    canReturn
+                      ? "aidpKnowledge.mapBackHint"
+                      : "aidpKnowledge.mapNoHistory"
+                  )}
+                >
+                  <Button
+                    size="small"
+                    className="!h-auto !min-h-8 !whitespace-normal !px-1 !text-xs"
+                    icon={<Undo2 size={14} />}
+                    disabled={!canReturn}
+                    onClick={() => painter.current?.back()}
+                  >
+                    {t("aidpKnowledge.mapBack")}
+                  </Button>
+                </Tooltip>
+              </div>
+              <div className="flex flex-wrap items-center justify-between gap-1 border-t border-gray-100 pt-3 text-sm font-semibold">
+                {t("aidpKnowledge.mapDirect", {
+                  count: number(map.degree[current]),
+                })}
+                {selected >= 0 && outside > 0 && (
+                  <Tooltip title={t("aidpKnowledge.mapFitHint")}>
+                    <button
+                      type="button"
+                      onClick={() => painter.current?.showAll()}
+                      className="text-xs font-normal tabular-nums text-[var(--color-brand)] hover:underline"
+                    >
+                      {t("aidpKnowledge.mapOutside", {
+                        count: number(outside),
+                      })}
+                    </button>
+                  </Tooltip>
+                )}
+              </div>
+              <div
+                key={page}
+                className={
+                  stacked
+                    ? "flex flex-col gap-1"
+                    : "flex min-h-20 flex-1 flex-col gap-1 overflow-y-auto overscroll-contain"
+                }
+              >
+                {map
+                  .incident!.subarray(
+                    map.offsets![current] + (page - 1) * pageSize,
+                    Math.min(
+                      map.offsets![current + 1],
+                      map.offsets![current] + page * pageSize
+                    )
+                  )
+                  .reduce<React.ReactNode[]>((rows, e, j) => {
+                    const next = other(map.ends!, e, current),
+                      forward = map.ends![e * 2] === current;
+                    rows.push(
+                      <button
+                        key={j}
+                        type="button"
+                        className="flex min-w-0 shrink-0 flex-col gap-1 rounded-md bg-gray-50 px-2.5 py-2 text-left hover:bg-blue-50"
+                        onClick={() => {
+                          locate(-1);
+                          select(next);
+                          painter.current?.locate(next);
+                        }}
+                      >
+                        <span className="flex w-full items-center gap-1 text-xs text-slate-500">
+                          {forward ? (
+                            <ArrowRight size={13} />
+                          ) : (
+                            <ArrowLeft size={13} />
+                          )}
+                          <span
+                            className="truncate"
+                            title={rel.full(map.relations![map.types![e]])}
+                          >
+                            {rel.label(map.relations![map.types![e]])}
+                          </span>
+                        </span>
+                        <span className="flex w-full min-w-0 items-center gap-1.5 text-blue-700">
+                          <GraphNodeSwatch type={kinds[map.kind[next]]} />
+                          <span className="truncate" title={map.names![next]}>
+                            {map.names![next]}
+                          </span>
+                        </span>
+                      </button>
+                    );
+                    return rows;
+                  }, [])}
+              </div>
+              <Pagination
+                className="self-center"
+                size="small"
+                simple
+                current={page}
+                onChange={turn}
+                pageSize={pageSize}
+                total={map.degree[current]}
+                hideOnSinglePage
+                showSizeChanger={false}
+              />
+            </div>
+          </GraphPanel>
         )}
       </div>
     </div>

@@ -306,8 +306,12 @@ class TestAidpGraphRoutes:
         assert response.status_code == HTTPStatus.UNPROCESSABLE_ENTITY
         lookup.assert_not_called()
 
-    @pytest.mark.parametrize("limit_key", ["edge_limit", "edge_limit_count"])
-    def test_subgraph_route_requires_read_and_delegates(self, monkeypatch, limit_key):
+    @pytest.mark.parametrize(("options", "expected_count"), [
+        ({}, None),
+        ({"edge_limit": 120}, 120),
+        ({"edge_limit_count": 1000}, 1000),
+    ])
+    def test_subgraph_route_requires_read_and_delegates(self, monkeypatch, options, expected_count):
         from ext_components.aidp.apps import aidp_mgmt_app as module
 
         lookup = MagicMock(return_value={"nodes": [], "edges": []})
@@ -326,14 +330,14 @@ class TestAidpGraphRoutes:
                 "seed_node_ids": ["entity:a"],
                 "hop": 2,
                 "edge_limit_begin": 0,
-                limit_key: 120,
+                **options,
             },
         )
 
         assert response.status_code == HTTPStatus.OK
         assert response.json() == {"nodes": [], "edges": []}
         lookup.assert_called_once_with(
-            SERVER_URL, API_KEY, "kb-1", ["entity:a"], 2, 0, 120, None
+            SERVER_URL, API_KEY, "kb-1", ["entity:a"], 2, 0, expected_count, None
         )
         assert required == ["READ"]
 

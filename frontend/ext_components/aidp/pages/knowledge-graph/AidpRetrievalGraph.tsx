@@ -125,7 +125,6 @@ export default function AidpRetrievalGraph({
           mainNodeIds={[]}
           collapsibleNodeIds={[]}
           matchIds={new Set()}
-          groups={new Map()}
           showRelations
           nodeColors={colors}
           labels={{

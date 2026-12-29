@@ -212,6 +212,19 @@ class TestGraphNormalization:
 
 
 class TestFixedGraphContract:
+    def test_subgraph_timeout_is_not_retried(self, graph_module, monkeypatch):
+        client = graph_module.http_client_manager.get_sync_client.return_value
+        client.post.side_effect = httpx.ReadTimeout("subgraph timeout")
+        retry = MagicMock(wraps=graph_module._request_with_retry)
+        monkeypatch.setattr(graph_module, "_request_with_retry", retry)
+
+        with pytest.raises(AppException) as exc:
+            graph_module.get_graph_subgraph_impl("http://aidp", "key", "9", ["entity:a"])
+
+        assert exc.value.error_code == ErrorCode.AIDP_CONNECTION_ERROR
+        client.post.assert_called_once()
+        retry.assert_not_called()
+
     def test_real_read_requests_and_validation(self, graph_module):
         client = graph_module.http_client_manager.get_sync_client.return_value
         request = httpx.Request("POST", "http://aidp")
@@ -219,9 +232,9 @@ class TestFixedGraphContract:
         args = ("http://aidp", "key", "9")
         for service, kwargs, operation, payload in (
             (graph_module.get_graph_statistics_impl, {}, "Statistics", {}),
-            (graph_module.get_graph_subgraph_impl, {"seed_node_ids": []}, "Subgraph", {"hop": 1, "edge_limit_begin": 0, "edge_limit_count": 100}),
+            (graph_module.get_graph_subgraph_impl, {"seed_node_ids": []}, "Subgraph", {"hop": 1, "edge_limit_begin": 0}),
             (graph_module.get_graph_subgraph_impl, {"seed_node_ids": ["entity:x"], "hop": 2},
-             "Subgraph", {"seed_node_ids": ["entity:x"], "hop": 2, "edge_limit_begin": 0, "edge_limit_count": 100}),
+             "Subgraph", {"seed_node_ids": ["entity:x"], "hop": 2, "edge_limit_begin": 0}),
             (graph_module.query_graph_edges_impl,
              {"head_node_id": "a", "tail_node_id": "b", "relation_filter": {"relation": ["uses"]}, "edge_limit_count": 1},
              "Edges", {"head_node_id": "a", "tail_node_id": "b", "relation_filter": {"relation": ["uses"]},
@@ -515,6 +528,24 @@ class TestGraphValidation:
             "node_ids": ["entity:a"], "name": "Hos", "node_type": "entity", "limit_begin": 2, "limit_count": 1,
         }
         assert result["total_count"] == 7 and result["nodes"][0]["id"] == "entity:a"
+
+    def test_subgraph_chunk_offset_uses_provider_page_size(self, graph_module, monkeypatch):
+        captured = self._capture(graph_module, monkeypatch, {"nodes": [], "edges": []})
+        graph_module.get_graph_subgraph_impl(
+            "http://aidp", "key", "9", [], edge_limit_begin=37, chunk_id="lg42_0",
+        )
+        assert captured["payload"] == {"chunk_id": "lg42_0", "hop": 1, "edge_limit_begin": 37}
+
+    @pytest.mark.parametrize("params", [
+        {"edge_limit_begin": -1},
+        {"edge_limit_begin": 100001},
+        {"edge_limit_count": 0},
+        {"edge_limit_count": 1001},
+    ])
+    def test_subgraph_validates_provided_paging(self, graph_module, params):
+        with pytest.raises(AppException) as exc:
+            graph_module.get_graph_subgraph_impl("http://aidp", "key", "9", [], **params)
+        assert exc.value.error_code == ErrorCode.COMMON_PARAMETER_INVALID
 
     def test_subgraph_does_not_slice_twice(self, graph_module, monkeypatch):
         captured = self._capture(graph_module, monkeypatch, {

@@ -9,7 +9,7 @@ import {
   X,
   BadgeCheck,
   FileText,
-  Focus,
+  LocateFixed,
   Network,
   SquareArrowOutUpRight,
 } from "lucide-react";
@@ -42,8 +42,7 @@ interface NodeDetailProps {
   onRelation: (id: string) => void;
   sources: AidpGraphNode[];
   highlightedText?: string;
-  onToggleNearby: () => void;
-  nearby: boolean;
+  onLocate: () => void;
   detailError: boolean;
 }
 
@@ -121,8 +120,7 @@ export default function AidpGraphNodeDetail({
   onRelation,
   sources,
   highlightedText,
-  onToggleNearby,
-  nearby,
+  onLocate,
   detailError,
   compact,
   back,
@@ -169,7 +167,7 @@ export default function AidpGraphNodeDetail({
     );
   };
   const action = (label: string, icon: ReactNode, click: () => void) => (
-    <Tooltip title={label}>
+    <Tooltip title={label} placement="left">
       <Button
         size="small"
         type="text"
@@ -215,13 +213,9 @@ export default function AidpGraphNodeDetail({
               () => onNavigate(reading.id)
             )
           : action(
-              t(
-                nearby
-                  ? "aidpKnowledge.graphRestoreCanvas"
-                  : "aidpKnowledge.graphOnlyNeighbors"
-              ),
-              <Focus size={16} />,
-              onToggleNearby
+              t("aidpKnowledge.mapLocate"),
+              <LocateFixed size={16} />,
+              onLocate
             )}
         {chunk &&
           source.file &&

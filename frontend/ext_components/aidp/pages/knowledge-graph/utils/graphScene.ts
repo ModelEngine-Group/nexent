@@ -37,10 +37,8 @@ export function placeLabels(
   main: Set<string>,
   matches: Set<string>,
   focus: Set<string>,
-  grouped: boolean,
   relationLabel: (raw: string) => string,
-  showRelations = true,
-  hiddenNeighbors?: Map<string, number>
+  showRelations = true
 ) {
   const labels: SceneLabel[] = [];
   if (!nodes.length || typeof document === "undefined") return labels;
@@ -112,7 +110,6 @@ export function placeLabels(
     const selected = selection?.kind === "node" && id === selection.id;
     const r = ((layout.radius[id] || 14) + (selected ? 7 : 0)) * scale + 2;
     grid.add(x, y, r, r);
-    if (hiddenNeighbors?.has(id)) grid.add(x + r * 0.7, y - r * 0.7, 17, 10);
     const priority = selected
       ? 6
       : matches.has(id)
@@ -121,7 +118,7 @@ export function placeLabels(
           ? 4
           : focus.has(id)
             ? 3
-            : grouped || (degree[id] || 0) >= 4
+            : (degree[id] || 0) >= 4
               ? 2
               : 1;
     if ((priority < 2 && scale < 0.72) || (priority < 3 && scale < 0.44))

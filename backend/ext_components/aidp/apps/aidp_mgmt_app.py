@@ -445,8 +445,8 @@ class GraphSubgraphRequest(BaseModel):
     )
     hop: int = Field(1, ge=1, le=3, description="Expansion depth, 1 to 3")
     edge_limit_begin: int = Field(0, ge=0, le=100000)
-    edge_limit: int = Field(
-        100, ge=1, le=1000, validation_alias=AliasChoices("edge_limit", "edge_limit_count"),
+    edge_limit: Optional[int] = Field(
+        None, ge=1, le=1000, validation_alias=AliasChoices("edge_limit", "edge_limit_count"),
     )
 
 

@@ -37,8 +37,6 @@ export interface GraphLayout {
   radius: Record<string, number>;
   /** Primary components for the initial camera. Manual fit always uses all nodes. */
   primaryIds?: string[];
-  /** Community membership used for layout and the grouped view. */
-  communities: Record<string, number>;
 }
 
 const WORLD_WIDTH = 2400;
@@ -257,7 +255,6 @@ function layoutComponent(part: Component, total: number): GraphLayout {
         y: center.y + Math.sin(angle) * distance,
       };
       layout.radius[leaf] = nodeRadius(total, 1);
-      layout.communities[leaf] = layout.communities[id];
     });
   }
   return layout;
@@ -272,14 +269,12 @@ function forceLayout(
   const count = nodes.length;
   const positions: Record<string, GraphPoint> = {};
   const radius: Record<string, number> = {};
-  const communities: Record<string, number> = {};
   if (count === 0) {
     return {
       width: WORLD_WIDTH,
       height: WORLD_HEIGHT,
       positions,
       radius,
-      communities,
     };
   }
 
@@ -292,7 +287,6 @@ function forceLayout(
   }
 
   const communityOf = detectCommunities(nodes, edges);
-  Object.assign(communities, communityOf);
   const communityIds = Array.from(new Set(Object.values(communityOf))).sort(
     (first, second) => first - second
   );
@@ -339,7 +333,6 @@ function forceLayout(
       height: WORLD_HEIGHT,
       positions,
       radius,
-      communities,
     };
   }
 
@@ -545,7 +538,6 @@ function forceLayout(
     height: WORLD_HEIGHT,
     positions,
     radius,
-    communities,
   };
 }
 
@@ -563,7 +555,7 @@ export function extendGraphLayout(
   preferredIds: string[] = []
 ): GraphLayout {
   if (!nodes.length) return forceLayout(nodes, edges, 0);
-  const { parts, owner } = components({ nodes, edges });
+  const { parts, owner, neighbors } = components({ nodes, edges });
   const preferred = new Set(
     preferredIds.map((id) => owner.get(id)).filter((p) => p !== undefined)
   );
@@ -577,12 +569,10 @@ export function extendGraphLayout(
     height: WORLD_HEIGHT,
     positions: {},
     radius: {},
-    communities: {},
   };
   if (nodes.length > 1500) {
     // Keep large components disjoint. BFS around the highest-degree vertex
     // gives a stable order without the quadratic force and routing passes.
-    const { neighbors } = components({ nodes, edges });
     const width = 110 * Math.sqrt(nodes.length);
     let x = 0,
       y = 0,
@@ -617,7 +607,6 @@ export function extendGraphLayout(
       x += side;
       row = Math.max(row, side);
     }
-    result.communities = detectCommunities(nodes, edges);
     return result;
   }
   const fixed = new Map<Component, ReturnType<typeof bounds>>();
@@ -658,7 +647,6 @@ export function extendGraphLayout(
     packAround(fixed.values().next().value!, [...fixed.values()], pending);
     pending.forEach(add);
   }
-  result.communities = detectCommunities(nodes, edges);
   if (
     parts.length > 1 &&
     (preferred.size ||

@@ -5,6 +5,7 @@
 import React, {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -63,15 +64,13 @@ interface AidpGraphCanvasProps {
   /** Level-0 anchor nodes. */
   mainNodeIds: string[];
   matchIds: Set<string>;
-  groups: Map<string, string[]>;
   showRelations: boolean;
   highlightedIds?: Set<string>;
-  hiddenNeighbors?: Map<string, number>;
   isFullscreen: boolean;
   onToggleFullscreen: () => void;
   /** Viewport space covered by floating panels/toolbars, in CSS pixels. */
   insets: { left: number; right: number; top: number; bottom: number };
-  /** Increment to request a refit after a panel/fullscreen change. */
+  /** Increment to request a refit after a scene or fullscreen change. */
   fitSignal: number;
   /** Fill colour per node for the selected colour dimension. */
   nodeColors: Record<string, string>;
@@ -108,10 +107,8 @@ const AidpGraphCanvas: React.FC<AidpGraphCanvasProps> = ({
   collapsibleNodeIds,
   mainNodeIds,
   matchIds,
-  groups,
   showRelations,
   highlightedIds,
-  hiddenNeighbors,
   isFullscreen,
   onToggleFullscreen,
   insets,
@@ -216,6 +213,32 @@ const AidpGraphCanvas: React.FC<AidpGraphCanvasProps> = ({
     observer.observe(element);
     return () => observer.disconnect();
   }, []);
+
+  // Keep the visible center when the toolbar wraps or the inspector moves
+  // below the graph on resize. Opening a panel alone must not pan the graph.
+  const lastViewport = useRef({ viewport, insets });
+  useLayoutEffect(() => {
+    const previous = lastViewport.current;
+    lastViewport.current = { viewport, insets };
+    if (
+      !fittedRef.current ||
+      !previous.viewport.width ||
+      (previous.viewport.width === viewport.width &&
+        previous.viewport.height === viewport.height)
+    )
+      return;
+    const center = ({ viewport: size, insets: pad }: typeof previous) => ({
+      x: (size.width + pad.left - pad.right) / 2,
+      y: (size.height + pad.top - pad.bottom) / 2,
+    });
+    const from = center(previous);
+    const to = center(lastViewport.current);
+    setView((current) => ({
+      ...current,
+      tx: current.tx + (to.x - from.x),
+      ty: current.ty + (to.y - from.y),
+    }));
+  }, [viewport, insets]);
 
   useEffect(() => {
     if (!contextMenu) return;
@@ -473,7 +496,7 @@ const AidpGraphCanvas: React.FC<AidpGraphCanvasProps> = ({
     (event: React.PointerEvent<SVGRectElement>) => {
       // Clicking the canvas must focus it so +/-/0/arrow shortcuts work.
       markUserInteraction();
-      containerRef.current?.focus();
+      containerRef.current?.focus({ preventScroll: true });
       event.currentTarget.setPointerCapture?.(event.pointerId);
       dragRef.current = {
         pointerId: event.pointerId,
@@ -634,14 +657,14 @@ const AidpGraphCanvas: React.FC<AidpGraphCanvasProps> = ({
         }}
         onDoubleClick={(event) => {
           const node = byNode.get(targetMark(event)?.dataset.node || "");
-          if (node && !groups.has(node.id)) onExpandNextLevel?.(node);
+          if (node) onExpandNextLevel?.(node);
         }}
         onContextMenu={(event) => {
           const node = byNode.get(targetMark(event)?.dataset.node || "");
-          if (!node || groups.has(node.id) || !onExpandNextLevel) return;
+          if (!node || !onExpandNextLevel) return;
           event.preventDefault();
           markUserInteraction();
-          containerRef.current?.focus();
+          containerRef.current?.focus({ preventScroll: true });
           onSelectNode(node);
           const rect = event.currentTarget.getBoundingClientRect();
           setContextMenu({
@@ -658,14 +681,6 @@ const AidpGraphCanvas: React.FC<AidpGraphCanvasProps> = ({
         aria-label={labels.canvasLabel}
       >
         <defs>
-          <pattern
-            id="aidp-graph-grid"
-            patternUnits="userSpaceOnUse"
-            width="48"
-            height="48"
-          >
-            <circle cx="1.2" cy="1.2" r="1.2" fill="#DCE3ED" />
-          </pattern>
           <marker
             id="aidp-graph-arrow"
             markerUnits="userSpaceOnUse"
@@ -692,8 +707,6 @@ const AidpGraphCanvas: React.FC<AidpGraphCanvasProps> = ({
           </marker>
         </defs>
 
-        {/* The background lives in viewport space; the grid is drawn in world
-            space so it visibly pans and zooms with the graph. */}
         <rect
           x={0}
           y={0}
@@ -708,15 +721,6 @@ const AidpGraphCanvas: React.FC<AidpGraphCanvasProps> = ({
         />
 
         <g transform={`translate(${view.tx} ${view.ty}) scale(${view.scale})`}>
-          <rect
-            x={0}
-            y={0}
-            width={layout.width}
-            height={layout.height}
-            fill="url(#aidp-graph-grid)"
-            pointerEvents="none"
-          />
-
           <GraphMarks
             nodes={nodes}
             routes={routes}
@@ -725,13 +729,11 @@ const AidpGraphCanvas: React.FC<AidpGraphCanvasProps> = ({
             selection={selection}
             mainNodeIds={mainNodeIds}
             matchIds={matchIds}
-            groups={groups}
             focused={focused}
             active={active}
             nodeColors={nodeColors}
             dense={dense}
             showRelations={showRelations}
-            hiddenNeighbors={hiddenNeighbors}
             dimOthers={!!hoverId || !!highlightedIds}
           />
         </g>

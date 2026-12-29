@@ -151,7 +151,6 @@ export const useGraphSource = (
         chunk_id: chunkId,
         hop: 1,
         edge_limit_begin: 0,
-        edge_limit_count: 100,
       });
       const matches = result.nodes.filter(
         (n) => isChunk(n) && nodeSource(n).chunk === chunkId

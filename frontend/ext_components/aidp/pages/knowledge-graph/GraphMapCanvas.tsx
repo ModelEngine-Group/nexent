@@ -10,7 +10,10 @@ import {
 import { useTranslation } from "react-i18next";
 import { Button, Space } from "antd";
 import { Maximize2, Minimize2, Minus, Plus, Scan } from "lucide-react";
-import { MapPainter } from "./utils/mapPainter";
+import { GraphCanvasIcon } from "./GraphNodeIcon";
+import { graphNodeColor } from "./utils/graphColors";
+import { kinds } from "./utils/overview";
+import { MapPainter, type MapPanels } from "./utils/mapPainter";
 import type { GraphMap } from "./utils/overview";
 
 interface Props {
@@ -19,7 +22,13 @@ interface Props {
   local?: boolean;
   tint?: number;
   focus?: number;
-  onSelect: (i: number) => void;
+  onSelect: (
+    i: number,
+    point: { x: number; y: number; width: number; height: number }
+  ) => void;
+  panels?: MapPanels;
+  onOutside?: (count: number) => void;
+  onHistory?: (available: boolean) => void;
   onToggleFullscreen: () => void;
   fullscreen: boolean;
   painter?: MutableRefObject<MapPainter | null>;
@@ -35,6 +44,9 @@ export default function GraphMapCanvas({
   tint = -1,
   focus = -1,
   onSelect,
+  panels,
+  onOutside,
+  onHistory,
   fullscreen,
   onToggleFullscreen,
   painter,
@@ -43,11 +55,23 @@ export default function GraphMapCanvas({
   showRelations = false,
 }: Props) {
   const { t } = useTranslation();
+  const marker = useRef<SVGSVGElement>(null);
+  const tooltip = useRef<HTMLDivElement>(null);
+  const active = selected >= 0 ? selected : focus;
+  const type = kinds[graph.kind[active]];
   const canvas = useRef<HTMLCanvasElement>(null),
     ref = useRef<MapPainter | null>(null);
   useLayoutEffect(() => {
     const el = canvas.current!;
-    const p = (ref.current = new MapPainter(el, graph, local));
+    const p = (ref.current = new MapPainter(
+      el,
+      graph,
+      local,
+      marker.current!,
+      tooltip.current!,
+      onOutside,
+      onHistory
+    ));
     const observer = new ResizeObserver(() => p.resize());
     observer.observe(el);
     p.resize();
@@ -66,13 +90,16 @@ export default function GraphMapCanvas({
       el.removeEventListener("wheel", wheel);
       ref.current = null;
     };
-  }, [graph, local]);
+  }, [graph, local, onOutside, onHistory]);
+  useLayoutEffect(() => {
+    ref.current?.setPanels(panels);
+  }, [panels, graph]);
   useImperativeHandle(painter, () => ref.current!);
-  useEffect(
+  useLayoutEffect(
     () => ref.current?.select(selected, tint),
     [selected, graph, ref, tint]
   );
-  useEffect(() => ref.current?.locate(focus), [focus, graph]);
+  useLayoutEffect(() => ref.current?.locate(focus), [focus, graph]);
   useEffect(
     () => ref.current?.setRelations(showRelations),
     [showRelations, graph]
@@ -88,10 +115,19 @@ export default function GraphMapCanvas({
         data-edges={(graph.ends?.length ?? 0) / 2}
         className="absolute inset-0 h-full w-full cursor-grab touch-none outline-none active:cursor-grabbing"
         onKeyDown={(e) => {
+          if (e.key === "Escape" && !fullscreen)
+            onSelect(-1, {
+              x: 0,
+              y: 0,
+              width: e.currentTarget.clientWidth,
+              height: e.currentTarget.clientHeight,
+            });
           if (e.key === "0") ref.current?.fit();
           if (e.key === "+") ref.current?.zoom(1.4);
           if (e.key === "-") ref.current?.zoom(0.7);
         }}
+        onPointerCancel={() => ref.current?.cancel()}
+        onPointerLeave={() => ref.current?.hideTip()}
         onPointerDown={(e) => {
           e.currentTarget.setPointerCapture(e.pointerId);
           ref.current?.down(e.nativeEvent.offsetX, e.nativeEvent.offsetY);
@@ -109,8 +145,42 @@ export default function GraphMapCanvas({
             return;
           }
           if (e.button === 2 && i >= 0 && onContext) onContext(i, x, y);
-          else onSelect(i);
+          else
+            onSelect(i, {
+              x,
+              y,
+              width: e.currentTarget.clientWidth,
+              height: e.currentTarget.clientHeight,
+            });
         }}
+      />
+      <svg
+        ref={marker}
+        width={42}
+        height={42}
+        aria-hidden="true"
+        className="pointer-events-none absolute left-0 top-0"
+        style={{ visibility: "hidden" }}
+      >
+        {type && (
+          <g transform="translate(21 21)">
+            <circle r="21" fill={graphNodeColor(type)} opacity=".2" />
+            <circle
+              r="16.5"
+              fill="white"
+              stroke={graphNodeColor(type)}
+              strokeWidth="2"
+            />
+            <circle r="14" fill={graphNodeColor(type)} />
+            <GraphCanvasIcon type={type} radius={14} />
+          </g>
+        )}
+      </svg>
+      <div
+        hidden
+        ref={tooltip}
+        role="tooltip"
+        className="pointer-events-none absolute z-10 max-w-[min(320px,85%)] rounded bg-gray-900/95 px-2.5 py-1.5 text-xs leading-5 text-white shadow-sm [overflow-wrap:anywhere]"
       />
       <Space.Compact className="!absolute bottom-3 right-3 z-10 shadow-sm">
         <Button

@@ -4,7 +4,6 @@
 
 import React, { memo, useMemo } from "react";
 import { GraphCanvasIcon } from "./GraphNodeIcon";
-import { useTranslation } from "react-i18next";
 import { useGraphRelationNames } from "./hooks/useGraphRelationNames";
 import type {
   AidpGraphEdge,
@@ -25,14 +24,12 @@ interface MarkProps {
   selection: { kind: "edge" | "node"; id: string } | null;
   mainNodeIds: string[];
   matchIds: Set<string>;
-  groups: Map<string, string[]>;
   focused: Set<string>;
   active: Set<string> | null;
   nodeColors: Record<string, string>;
   dense: boolean;
   showRelations: boolean;
   dimOthers: boolean;
-  hiddenNeighbors?: Map<string, number>;
 }
 
 function GraphMarks({
@@ -43,16 +40,13 @@ function GraphMarks({
   selection,
   mainNodeIds,
   matchIds,
-  groups,
   focused,
   active,
   nodeColors,
   dense,
   showRelations,
-  hiddenNeighbors,
   dimOthers,
 }: MarkProps) {
-  const { t } = useTranslation();
   const relations = useGraphRelationNames();
   const gradient = React.useId();
   const main = useMemo(() => new Set(mainNodeIds), [mainNodeIds]);
@@ -88,10 +82,8 @@ function GraphMarks({
         main,
         matchIds,
         priorityIds,
-        groups.size > 0,
         relations.label,
-        showRelations,
-        hiddenNeighbors
+        showRelations
       ),
     [
       nodes,
@@ -102,10 +94,8 @@ function GraphMarks({
       main,
       matchIds,
       priorityIds,
-      groups.size,
       relations,
       showRelations,
-      hiddenNeighbors,
     ]
   );
   const text = new Map(labels.map((l) => [l.kind + ":" + l.id, l]));
@@ -246,33 +236,18 @@ function GraphMarks({
         if (!p) return null;
         const selected = selection?.kind === "node" && selection.id === node.id;
         const r = layout.radius[node.id] || 14;
-        const count = groups.get(node.id)?.length;
         const label = text.get("node:" + node.id);
-        const more = hiddenNeighbors?.get(node.id);
-        const full = count
-          ? t("aidpKnowledge.graphGroupLabel", { name: node.name, count })
-          : more
-            ? t("aidpKnowledge.graphMoreNeighbors", {
-                name: node.name,
-                count: more,
-              })
-            : node.name;
-        const color = count
-          ? "var(--color-brand)"
-          : nodeColors[node.id] || GRAPH_UNKNOWN_COLOR;
-        const badgeWidth = more
-          ? (12 + String(more).length * 6) / labelScale
-          : 0;
+        const color = nodeColors[node.id] || GRAPH_UNKNOWN_COLOR;
         const accent = main.has(node.id) || matchIds.has(node.id);
         return (
           <g
-            key={(count ? "group:" : "node:") + node.id}
+            key={"node:" + node.id}
             data-node={node.id}
-            data-graph-name={full}
+            data-graph-name={node.name}
             transform={`translate(${p.x} ${p.y})`}
             role="button"
             tabIndex={-1}
-            aria-label={count || more ? full : `${node.name} (${node.type})`}
+            aria-label={`${node.name} (${node.type})`}
             className={styles.mark}
             opacity={
               dimOthers && focused.size && !focused.has(node.id) ? 0.22 : 1
@@ -288,16 +263,9 @@ function GraphMarks({
                 pointerEvents="none"
               />
             )}
-            {(selected || count) && (
-              <circle r={r + 6} fill={color} opacity={0.16} />
-            )}
-            {(selected || count) && (
-              <circle
-                r={r + 2.4}
-                fill="white"
-                stroke={color}
-                strokeWidth={selected ? 2 : 1}
-              />
+            {selected && <circle r={r + 6} fill={color} opacity={0.16} />}
+            {selected && (
+              <circle r={r + 2.4} fill="white" stroke={color} strokeWidth={2} />
             )}
             <circle
               r={r}
@@ -308,45 +276,7 @@ function GraphMarks({
             {!dense && (
               <circle r={r} fill={`url(#${gradient})`} pointerEvents="none" />
             )}
-            {selected && !count && (
-              <GraphCanvasIcon type={node.type} radius={r} />
-            )}
-            {!!more && (
-              <g
-                pointerEvents="none"
-                transform={`translate(${r * 0.76} ${-r * 0.76})`}
-              >
-                <rect
-                  x={-badgeWidth / 2}
-                  y={-8 / labelScale}
-                  width={badgeWidth}
-                  height={16 / labelScale}
-                  rx={8 / labelScale}
-                  fill="var(--color-text-primary)"
-                  stroke="white"
-                  strokeWidth={1 / labelScale}
-                />
-                <text
-                  fontSize={10 / labelScale}
-                  textAnchor="middle"
-                  dominantBaseline="central"
-                  fill="white"
-                >
-                  +{more}
-                </text>
-              </g>
-            )}
-            {count && (
-              <text
-                textAnchor="middle"
-                dominantBaseline="central"
-                fontSize={Math.min(r, Math.max(13, 11 / labelScale))}
-                fontWeight={600}
-                fill="#fff"
-              >
-                {count}
-              </text>
-            )}
+            {selected && <GraphCanvasIcon type={node.type} radius={r} />}
             {renderText(node, "node", p.x, p.y)}
           </g>
         );

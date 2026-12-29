@@ -149,8 +149,8 @@ def _graph_request(
                 lambda: client.get(url, headers=headers),
                 context=f"graph-{operation}",
             )
-        elif operation in {"triples_add", "triples_delete", "alias_mapping_update"}:
-            # A timed-out mutation may have committed upstream already.
+        elif operation in {"subgraph", "triples_add", "triples_delete", "alias_mapping_update"}:
+            # Subgraph is one request per action. Mutations may already have committed.
             response = client.post(url, headers=headers, json=payload)
         else:
             response = _request_with_retry(
@@ -410,7 +410,7 @@ def _validate_subgraph_args(
     chunk_id: str | None,
     hop: int,
     edge_limit_begin: int,
-    edge_limit_count: int,
+    edge_limit_count: int | None,
 ) -> None:
     if len(seed_node_ids) > MAX_SUBGRAPH_NODE_IDS:
         raise AppException(
@@ -430,13 +430,13 @@ def _validate_subgraph_args(
     _validate_page_window(edge_limit_begin, edge_limit_count)
 
 
-def _validate_page_window(limit_begin: int, limit_count: int) -> None:
+def _validate_page_window(limit_begin: int, limit_count: int | None) -> None:
     if limit_begin < 0 or limit_begin > MAX_PAGE_OFFSET:
         raise AppException(
             ErrorCode.COMMON_PARAMETER_INVALID,
             f"Graph pagination offset must be between 0 and {MAX_PAGE_OFFSET}",
         )
-    if limit_count < 1 or limit_count > MAX_PAGE_LIMIT:
+    if limit_count is not None and not 1 <= limit_count <= MAX_PAGE_LIMIT:
         raise AppException(
             ErrorCode.COMMON_PARAMETER_INVALID,
             f"Graph page size must be between 1 and {MAX_PAGE_LIMIT}",
@@ -453,7 +453,7 @@ def get_graph_subgraph_impl(
     seed_node_ids: List[str],
     hop: int = 1,
     edge_limit_begin: int = 0,
-    edge_limit_count: int = 100,
+    edge_limit_count: int | None = None,
     chunk_id: str | None = None,
 ) -> Dict[str, Any]:
     """Expand a seed set; empty seeds and no chunk ask AIDP for a preview."""
@@ -466,9 +466,9 @@ def get_graph_subgraph_impl(
     _validate_subgraph_args(
         normalized_ids, normalized_chunk, hop, edge_limit_begin, edge_limit_count
     )
-    payload: Dict[str, Any] = {
-        "hop": hop, "edge_limit_begin": edge_limit_begin, "edge_limit_count": edge_limit_count,
-    }
+    payload: Dict[str, Any] = {"hop": hop, "edge_limit_begin": edge_limit_begin}
+    if edge_limit_count is not None:
+        payload["edge_limit_count"] = edge_limit_count
     if normalized_ids:
         payload["seed_node_ids"] = list(dict.fromkeys(normalized_ids))
     if normalized_chunk:

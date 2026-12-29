@@ -12,8 +12,6 @@ export interface NodeLink {
   incoming: boolean;
 }
 
-// Index only the current projection. Aggregated community links have no
-// business meaning and must not be offered as node navigation targets.
 export function indexVisibleGraph(
   nodes: AidpGraphNode[],
   edges: AidpGraphEdge[]
