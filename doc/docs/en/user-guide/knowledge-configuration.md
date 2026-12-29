@@ -1,6 +1,6 @@
 # Knowledge Configuration
 
-In the Knowledge Base module, you can create and manage knowledge bases, upload files, monitor processing, maintain chunks, and generate summaries. Administrators and developers can share knowledge bases with user groups, while regular users can create and manage private knowledge bases.
+The built-in Nexent knowledge base stores documents for agents to search. You can upload files, monitor processing, manage document chunks and generate summaries. Administrators and developers can share knowledge bases with user groups. Regular users can also create and manage their own private knowledge bases.
 
 Regular users can view **Personal Knowledge Base Capacity** at the bottom of the knowledge-base list, including current usage and the effective quota. If no limit is configured, the page shows **Unlimited**. When the quota is reached, Nexent blocks subsequent file uploads but does not delete existing data.
 

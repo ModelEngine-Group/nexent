@@ -2,6 +2,8 @@
 
 ## Environment Setup
 
+To use AIDP, [check the required versions and create an access key](./aidp-setup.md#versions) before deployment. Nexent enables the built-in knowledge base by default. The two modes are mutually exclusive.
+
 ### 🎯 Prerequisites
 
 | Resource | Minimum | Recommended |
@@ -45,7 +47,9 @@ git clone https://github.com/ModelEngine-Group/nexent.git
 cd nexent
 ```
 
-Docker and Kubernetes share `deploy/env/.env`. The deployment script keeps existing values and adds any new variables from the template. If the file is missing, the installer uses the legacy `docker/.env` if available, or creates the file from `deploy/env/.env.example`. To set the administrator password or persistent data path before a fresh installation, copy the template to `deploy/env/.env` and edit the settings there.
+To customize a new installation, copy `deploy/env/.env.example` to `deploy/env/.env`. If `deploy/env/.env` already exists, edit it directly. For AIDP, [enter the connection settings](./aidp-setup.md#configure) in this file.
+
+You can also set the administrator password and persistent data path here. The installer keeps existing values and adds new variables from the template. If `deploy/env/.env` is missing, it uses the legacy `docker/.env` if available or creates the file from the template.
 
 #### 2. Deployment Options
 
@@ -169,6 +173,11 @@ Copy the archive to the offline host. Replace the filename in the example with t
 ```bash
 unzip 'nexent-<version>-amd64.zip' -d nexent
 cd nexent
+```
+
+For AIDP, [enter the connection settings](./aidp-setup.md#configure) in `deploy/env/.env` in the extracted directory before running the deployment command.
+
+```bash
 bash deploy.sh --load-images docker
 ```
 

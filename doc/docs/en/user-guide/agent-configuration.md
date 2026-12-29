@@ -105,7 +105,7 @@ To connect a model to Nexent, see [Model Configuration](./model-configuration.md
 
 ### Choose resources
 
-- **Knowledge bases** provide reference material the agent can retrieve. Upload documents, wait until they are ready, then link the knowledge base to the agent. See [Knowledge Configuration](./knowledge-configuration.md).
+- **Knowledge bases** provide information the agent can use in its answers. Add a knowledge base in **Knowledge base management** and test retrieval. See [Built-in knowledge base configuration](./knowledge-configuration.md) or [Configure AIDP knowledge base retrieval](./agent-configuration/aidp-retrieval.md).
 - **Skills** describe the steps and requirements for carrying out a type of task.
 - **Tools** perform specific actions. Under **Tools**, click **Add a tool** and choose a built-in tool from **Local Tools** or a connected tool from **MCP Service**. Fill in the required parameters and use the tool configuration dialog to test the tool. See [Built-in Tools](./local-tools/index.md) and [MCP Integration](../integration/integration-in/mcp.md).
 - **Collaborative agents** are subagents that handle specialized tasks delegated by the main agent. Choose a published internal agent or connect an [external A2A agent](./a2a-configuration.md#a2a-client).

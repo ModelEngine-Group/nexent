@@ -2,6 +2,8 @@
 
 ## 环境准备
 
+如需使用 AIDP，请在部署前[核对配套版本并创建访问密钥](./aidp-setup.md#versions)。Nexent 默认启用内置知识库，两种知识库不能同时启用。
+
 ### 🎯 系统要求
 
 | 资源 | 最低要求 | 推荐配置 |
@@ -45,7 +47,9 @@ git clone https://github.com/ModelEngine-Group/nexent.git
 cd nexent
 ```
 
-Docker 和 Kubernetes 共用 `deploy/env/.env`。部署脚本会保留已有值，补充模板中新增的变量。如果该文件不存在，脚本优先复用旧版 `docker/.env`，否则从 `deploy/env/.env.example` 创建。全新安装需要预设管理员密码或持久化目录时，可先将模板复制为 `deploy/env/.env`，再编辑所需设置。
+首次部署前如需指定配置，请将 `deploy/env/.env.example` 复制为 `deploy/env/.env`。如果已有 `deploy/env/.env`，请直接编辑该文件。使用 AIDP 时，请在此文件中[填写连接信息](./aidp-setup.md#configure)。
+
+管理员密码和数据存储目录也可在此设置。部署脚本会保留已有值，补充模板中新增的变量。若运行脚本时没有 `deploy/env/.env`，脚本优先复用旧版 `docker/.env`，否则从模板创建。
 
 #### 2. 部署选项
 
@@ -168,6 +172,11 @@ GitHub Actions 构建产物默认保留 30 天。如果目标版本的产物已�
 ```bash
 unzip 'nexent-<version>-amd64.zip' -d nexent
 cd nexent
+```
+
+使用 AIDP 时，请先在解压目录的 `deploy/env/.env` 中[填写连接信息](./aidp-setup.md#configure)，再执行部署命令。
+
+```bash
 bash deploy.sh --load-images docker
 ```
 
