@@ -39,6 +39,7 @@ from nexent.core.agents.cores.jiuwen.tool_tracing import record_tool_result, too
 from nexent.core.agents.resources.monitoring import _is_retriever_tool, _wrap_tool_with_monitoring
 from nexent.core.agents.resources.provider import AgentResources, SandboxExecutionFacts
 from nexent.core.agents.resources.tool_tracing import tool_result_state
+from nexent.core.agents.tool_descriptions import select_tool_description
 from nexent.core.agents.sandbox.config import SandboxLevel
 from nexent.core.agents.sandbox_callbacks import SandboxCallbackPublicError
 from nexent.core.concurrency import ManagedTaskSpec, RunCancellationScope
@@ -220,6 +221,9 @@ class JiuwenAdapter(AgentCoreAdapter):
         from nexent.core.agents.sandbox.tool_policy import bound_access, commands_enabled
 
         self.tool_configs = list(config.tools)
+        self._parallel_tool_config = next(
+            (tool for tool in self.tool_configs if tool.class_name == "ParallelExecutorTool"), None,
+        )
         if not commands_enabled(self.run_info):
             self.tool_configs = [tool for tool in self.tool_configs if tool.class_name != "RunSandboxCommandTool"]
         if self.native_parallel:
@@ -503,11 +507,14 @@ class JiuwenAdapter(AgentCoreAdapter):
                     schema = _tool_schema(tool.inputs)
                     if config.class_name == "RunSandboxCommandTool":
                         schema["additionalProperties"] = False
-                    description = config.description or tool.description
+                    language = getattr(info.observer, "lang", "en")
                     if isinstance(tool, CreateScheduledTaskProposalTool):
                         # Saved descriptions may still carry another Core's execution protocol.
+                        description = select_tool_description(tool, language)
+                    else:
                         description = (
-                            tool.description_zh if getattr(info.observer, "lang", "en") == "zh" else tool.description
+                            select_tool_description(config, language)
+                            or select_tool_description(tool, language)
                         )
                     card = self._tool_card(
                         name=name, description=description,
@@ -1232,7 +1239,11 @@ class JiuwenAdapter(AgentCoreAdapter):
 
         language = "zh" if self.run_info.observer.lang == "zh" else "en"
         guidance = load_prompt(language, "cores/jiuwen/chat")["parallel_executor"]
-        card = self._tool_card(name="parallel_executor", description=guidance["description"],
+        description = (
+            select_tool_description(getattr(self, "_parallel_tool_config", None), language)
+            or guidance["description"]
+        )
+        card = self._tool_card(name="parallel_executor", description=description,
                         input_params={"type": "object", "properties": {"tasks": {
                             "type": "array", "maxItems": 16, "description": guidance["tasks"],
                             "items": {"type": "object", "properties": {"tool_name": {"type": "string"},

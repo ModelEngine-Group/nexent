@@ -102,6 +102,8 @@ class ToolInfo(TableBase):
     class_name = Column(
         String(100), doc="Tool class name, used when the tool is instantiated")
     description = Column(String(2048), doc="Prompt tool description")
+    description_zh = Column(String(2048), doc="Chinese prompt tool description")
+    description_en = Column(String(2048), doc="English prompt tool description")
     source = Column(String(100), doc="Source")
     author = Column(String(100), doc="Tool author")
     usage = Column(String(100), doc="Usage")
@@ -151,7 +153,8 @@ def read_bound_mcp_tools(agent_id: int, version_no: int, tenant_id: str, names: 
     with get_db_session() as session:
         rows = session.execute(select(
             instance.tool_instance_id, instance.params.label("instance_params"), tool.name, tool.class_name,
-            tool.usage, tool.origin_name, tool.params, tool.description, tool.inputs, tool.output_type,
+            tool.usage, tool.origin_name, tool.params, tool.description, tool.description_zh, tool.description_en,
+            tool.inputs, tool.output_type,
         ).join(instance, instance.tool_id == tool.tool_id).where(
             instance.agent_id == agent_id, instance.version_no == version_no, instance.tenant_id == tenant_id,
             instance.enabled.is_(True), instance.delete_flag != "Y",
@@ -181,7 +184,8 @@ def read_skill_derived_tools(
     statement = (
         select(
             tool.tool_id, tool.name, tool.class_name, tool.usage, tool.origin_name, tool.params,
-            tool.description, tool.inputs, tool.output_type, SkillInstance.skill_instance_id,
+            tool.description, tool.description_zh, tool.description_en, tool.inputs, tool.output_type,
+            SkillInstance.skill_instance_id,
             SkillInfo.skill_name, SkillInfo.config_values.label("defaults"), SkillInstance.config_values.label("overrides"),
         )
         .select_from(tool)
@@ -215,7 +219,7 @@ def read_skill_derived_tools(
         ]
         tools.append({
             **{key: row[key] for key in ("tool_id", "name", "class_name", "usage", "origin_name",
-                                         "description", "inputs", "output_type")},
+                                         "description", "description_zh", "description_en", "inputs", "output_type")},
             "params": params, "instance_params": {}, "skill_instance_ids": sorted(sources),
         })
     return tools

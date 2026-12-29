@@ -1,0 +1,64 @@
+schema_version: '1.0'
+change:
+  change_id: MCP-TOOL-DESCRIPTION-20261228
+  change_type: requirement
+  requirement_id: MCP-TOOL-DESCRIPTION-20261228
+  title: 工具描述多语言并入 ag_tool_info_t 并统一从数据库读取
+  description: 删除独立的 ag_tool_display_text_t 表及其展示文案接口，不迁移旧表内容；在 ag_tool_info_t 新增 description_zh/description_en 列，保留 description 既有内容，把 34 个内置工具的 SDK 描述迁移为 SQL 种子；运行时按语言回落选择描述，内置工具只从数据库读取；MCP 扫描按语言写入或保留 description；仅可编辑租户 MCP 协议工具的当前语言描述；工具名称保持原始且不可编辑。
+  feature_contract_changed: true
+  affected_features:
+    existing: []
+    added: [MCP-TOOL-DESCRIPTION]
+    modified: []
+    retired: [MCP-TOOL-DISPLAY-TEXT]
+  affected_cases:
+    existing: []
+    added: [MCP-TOOL-DESCRIPTION-MIGRATION-D5-001]
+    modified: []
+    retired: [MCP-DISPLAY-TEXT-MIGRATION-D5-001]
+  traditional_ut:
+    decision: add
+    reason: 语言回落、MCP 扫描分类与协议漂移、描述写入鉴权、迁移 SQL 契约、SDK 提示词选择、运行时注入及前端展示/行内编辑均为组件级行为，由新增或加强的隔离 UT 与前端组件测试证明，不重复制造 D1；迁移的部署边界由新的自包含 D5 用例在一次性 PostgreSQL 中执行真实 SQL 证明。旧展示文案 Feature/Case 退役但保留历史 ID，不复用旧 Case ID。
+    behaviors:
+    - ag_tool_info_t 三个描述列在 DB 为无长度 VARCHAR、ORM 为 String(2048)；描述更新请求限制 2048，空白清除对应语言列。
+    - 语言回落 zh = description_zh || description || description_en，en = description_en || description || description_zh；修订校验使用持久化原值，回落仅用于运行工具。
+    - MCP 新工具明确中文只写 description_zh、明确英文只写 description_en、无法判断只写 description；已有行协议描述变化时更新 description，不覆盖非空 locale 列。
+    - 仅租户拥有的 MCP 协议工具在调用者对所属服务有 GrantAction.EDIT 时可编辑；内置、本地、OpenAPI 和只读工具不可编辑；工具名称不可编辑或翻译。
+    - 34 个内置工具种子写入 asset_owner_tenant_id 行，description 保持 NULL；已有 description 与非空 locale 不被覆盖，仅补空 locale；旧表删除且不迁移内容；重复执行幂等。
+    - Management/Runtime 从数据库注入内置与 MCP 描述；SDK 不再维护内置工具级 description，提示词按当前语言选择描述，紧凑工具上下文保留 locale 字段。
+    - 前端统一按语言回落展示描述，仅 description_editable 为真时启用内联编辑，Esc 放弃、未入库工具提示刷新。
+    test_selectors:
+    - test/backend/contracts/test_tool_description_contracts.py
+    - test/backend/database/test_tool_description_db.py
+    - test/backend/database/test_tool_db.py
+    - test/backend/services/test_tool_description_service.py
+    - test/backend/services/test_tool_discovery_description.py
+    - test/backend/services/test_tool_configuration_service.py
+    - test/backend/app/test_tool_config_app.py
+    - test/backend/app/test_agentos_local_catalog_names.py
+    - test/backend/app/test_agentos_prepared_evaluation.py
+    - test/backend/app/test_agentos_prepared_local_tool.py
+    - test/backend/app/test_agentos_prepared_shared_aidp.py
+    - test/backend/app/test_agentos_prepared_skills.py
+    - test/backend/app/test_parallel_executor_binding.py
+    - test/backend/agents/test_create_agent_info.py
+    - test/backend/agents/test_nl2agent_agent.py
+    - test/backend/management/test_preflight_mcp_passthrough.py
+    - test/backend/management/test_service_directory_architecture.py
+    - test/backend/services/test_mcp_internal_tool_search.py
+    - test/backend/services/test_mcp_tool_binding_sites.py
+    - test/backend/services/test_nl2agent_lexical_precision.py
+    - test/backend/services/test_nl2agent_resource_flow.py
+    - test/backend/services/test_nl2agent_service.py
+    - test/backend/services/test_runtime_knowledge_tool_scope.py
+    - test/sdk/core/agents/test_context_item.py
+    - test/sdk/core/agents/test_context_static_resources.py
+    - test/sdk/core/agents/test_system_prompt_copy.py
+    - test/sdk/benchmark/test_agent_runner_tracking.py
+    - test/sdk/core/tools/sql_tools/test_mssql_tool.py
+    - test/sdk/core/tools/sql_tools/test_mysql_tool.py
+    - test/sdk/core/tools/sql_tools/test_postgres_tool.py
+    - frontend/tests/component/toolDescription.test.tsx
+    - frontend/tests/component/ToolErrorStatus.test.tsx
+    - frontend/tests/component/sandboxExecution.test.tsx
+  notes: D1-D5 归属：组件契约（回落、扫描、鉴权、提示词、前端编辑）由 UT/组件测试充分证明，不新增 D1；迁移部署边界由 MCP-TOOL-DESCRIPTION-MIGRATION-D5-001 证明，自包含（anchors false、families []），在唯一命名、--network none、--tmpfs 的一次性 PostgreSQL 容器中执行真实迁移 SQL，覆盖无长度 VARCHAR 列、34 个 owner 种子、已有 description/locale 保留、旧表删除不迁移、重复执行幂等与 xmin 不变，并在 finally 仅停止本次容器。旧 Feature MCP-TOOL-DISPLAY-TEXT 与旧 Case MCP-DISPLAY-TEXT-MIGRATION-D5-001 标记 retired，不保留执行绑定，不复用旧 Case ID。

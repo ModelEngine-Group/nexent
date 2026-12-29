@@ -4,6 +4,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { App } from "antd";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ReactNode } from "react";
+import type { TFunction } from "i18next";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("react-i18next", () => ({
@@ -11,16 +12,18 @@ vi.mock("react-i18next", () => ({
 }));
 vi.mock("@/app/i18n", () => ({ default: { language: "zh" } }));
 vi.mock("@/services/agentConfigService", () => ({
-  updateToolDisplayText: vi.fn(),
+  updateToolDescription: vi.fn(),
 }));
 
-import { getToolDisplayText, getToolDisplayLocale } from "@/lib/utils";
+import { getToolDescriptionLocale, resolveToolDescription } from "@/lib/utils";
 import { InlineTextEdit } from "@/components/common/InlineTextEdit";
 import McpToolListModal from "@/components/mcp/McpToolListModal";
-import { updateToolDisplayText } from "@/services/agentConfigService";
+import { trajectoryNodeName } from "@/app/observability/components/TrajectoryPresentation";
+import { updateToolDescription } from "@/services/agentConfigService";
 import type { McpTool } from "@/types/agentConfig";
+import type { TrajectoryNode } from "@/types/trajectory";
 
-const mockedUpdate = vi.mocked(updateToolDisplayText);
+const mockedUpdate = vi.mocked(updateToolDescription);
 
 function wrapper({ children }: { children: ReactNode }) {
   return (
@@ -30,52 +33,44 @@ function wrapper({ children }: { children: ReactNode }) {
   );
 }
 
-describe("getToolDisplayText unified entry", () => {
+describe("resolveToolDescription", () => {
   const tool = {
-    name: "read_file",
-    description: "Read a workspace file",
-    display_text: {
-      zh: { display_name: "读取文件", display_description: "读取工作区文件" },
-      en: { display_name: "Read File", display_description: "Read a file" },
-    },
+    description: "Protocol description",
+    description_zh: "中文描述",
+    description_en: "English description",
   };
 
-  it("returns the zh pack for Chinese locale", () => {
-    expect(getToolDisplayText(tool, "zh")).toEqual({
-      name: "读取文件",
-      description: "读取工作区文件",
-    });
+  it("prefers description_zh for Chinese locale", () => {
+    expect(resolveToolDescription(tool, "zh")).toBe("中文描述");
+    expect(resolveToolDescription(tool, "zh-CN")).toBe("中文描述");
   });
 
-  it("returns the en pack for English locale", () => {
-    expect(getToolDisplayText(tool, "en")).toEqual({
-      name: "Read File",
-      description: "Read a file",
-    });
+  it("prefers description_en for English locale", () => {
+    expect(resolveToolDescription(tool, "en")).toBe("English description");
+    expect(resolveToolDescription(tool, "en-US")).toBe("English description");
   });
 
-  it("maps zh-CN to the zh pack", () => {
-    expect(getToolDisplayLocale("zh-CN")).toBe("zh");
-    expect(getToolDisplayText(tool, "zh-CN").name).toBe("读取文件");
+  it("falls back through description then the other locale", () => {
+    expect(resolveToolDescription({ description: "Legacy" }, "zh")).toBe(
+      "Legacy"
+    );
+    expect(
+      resolveToolDescription({ description_en: "Only English" }, "zh")
+    ).toBe("Only English");
+    expect(resolveToolDescription({ description_zh: "只有中文" }, "en")).toBe(
+      "只有中文"
+    );
+    expect(
+      resolveToolDescription(
+        { description: "", description_zh: "", description_en: "Only English" },
+        "zh"
+      )
+    ).toBe("Only English");
   });
 
-  it("falls back to raw name and English description when fields are null", () => {
-    const partial = {
-      name: "read_file",
-      description: "Read a workspace file",
-      display_text: { zh: { display_name: null, display_description: null } },
-    };
-    expect(getToolDisplayText(partial, "zh")).toEqual({
-      name: "read_file",
-      description: "Read a workspace file",
-    });
-  });
-
-  it("falls back when no display_text pack exists", () => {
-    expect(getToolDisplayText({ name: "x", description: "d" }, "zh")).toEqual({
-      name: "x",
-      description: "d",
-    });
+  it("maps the active locale key", () => {
+    expect(getToolDescriptionLocale("zh-CN")).toBe("zh");
+    expect(getToolDescriptionLocale("en-US")).toBe("en");
   });
 });
 
@@ -168,24 +163,33 @@ describe("InlineTextEdit", () => {
       <InlineTextEdit
         value="旧名称"
         editable
-        maxLength={100}
+        maxLength={2048}
         ariaLabel="name"
         onSave={vi.fn()}
       />,
       { wrapper }
     );
     fireEvent.click(screen.getByRole("button", { name: "name" }));
-    expect((screen.getByLabelText("name") as HTMLInputElement).maxLength).toBe(100);
+    expect((screen.getByLabelText("name") as HTMLInputElement).maxLength).toBe(
+      2048
+    );
   });
 
   it("passes whitespace-only input to onSave so the backend clears it", async () => {
     const onSave = vi.fn().mockResolvedValue(undefined);
     render(
-      <InlineTextEdit value="旧名称" editable ariaLabel="name" onSave={onSave} />,
+      <InlineTextEdit
+        value="旧名称"
+        editable
+        ariaLabel="name"
+        onSave={onSave}
+      />,
       { wrapper }
     );
     fireEvent.click(screen.getByRole("button", { name: "name" }));
-    fireEvent.change(screen.getByLabelText("name"), { target: { value: "   " } });
+    fireEvent.change(screen.getByLabelText("name"), {
+      target: { value: "   " },
+    });
     fireEvent.click(screen.getByRole("button", { name: "common.save" }));
     await waitFor(() => expect(onSave).toHaveBeenCalledWith("   "));
   });
@@ -210,7 +214,9 @@ describe("InlineTextEdit", () => {
     );
     expect(screen.getByText(long)).toBeInTheDocument();
     fireEvent.click(
-      screen.getByRole("button", { name: "mcpConfig.toolsList.button.collapse" })
+      screen.getByRole("button", {
+        name: "mcpConfig.toolsList.button.collapse",
+      })
     );
     expect(screen.getByText(`${"字".repeat(100)}...`)).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "description" }));
@@ -220,21 +226,19 @@ describe("InlineTextEdit", () => {
   });
 });
 
-describe("McpToolListModal display text editing", () => {
+describe("McpToolListModal description editing", () => {
   beforeEach(() => vi.clearAllMocks());
 
   const editableTool: McpTool = {
     name: "search",
     description: "Search docs",
+    description_zh: "搜索文档",
+    description_en: "Search docs",
     tool_id: 7,
-    display_text_editable: true,
-    display_text: {
-      zh: { display_name: "搜索", display_description: "搜索文档" },
-      en: { display_name: "Search", display_description: "Search docs" },
-    },
+    description_editable: true,
   };
 
-  it("shows Chinese display text and an edit entry for editable tools", () => {
+  it("shows raw tool names and localized descriptions", () => {
     render(
       <McpToolListModal
         open
@@ -245,51 +249,43 @@ describe("McpToolListModal display text editing", () => {
       />,
       { wrapper }
     );
-    expect(screen.getByText("搜索")).toBeInTheDocument();
-    expect(
-      screen.getByRole("button", { name: "mcpConfig.toolsList.column.name" })
-    ).toBeInTheDocument();
-  });
-
-  it("keeps expand/collapse for long editable descriptions", () => {
-    const long = "描述".repeat(80);
-    render(
-      <McpToolListModal
-        open
-        onCancel={vi.fn()}
-        loading={false}
-        tools={[
-          {
-            ...editableTool,
-            display_text: {
-              zh: { display_name: "搜索", display_description: long },
-              en: { display_name: "Search", display_description: long },
-            },
-          },
-        ]}
-        serverName="svc"
-      />,
-      { wrapper }
-    );
-    fireEvent.click(
-      screen.getByRole("button", { name: "mcpConfig.toolsList.button.expand" })
-    );
-    expect(screen.getByText(long)).toBeInTheDocument();
-  });
-
-  it("offers no edit entry for read-only tools", () => {
-    render(
-      <McpToolListModal
-        open
-        onCancel={vi.fn()}
-        loading={false}
-        tools={[{ ...editableTool, display_text_editable: false }]}
-        serverName="svc"
-      />,
-      { wrapper }
-    );
+    expect(screen.getByText("search")).toBeInTheDocument();
+    expect(screen.getByText("搜索文档")).toBeInTheDocument();
     expect(
       screen.queryByRole("button", { name: "mcpConfig.toolsList.column.name" })
+    ).toBeNull();
+  });
+
+  it("offers description editing only for editable tools", () => {
+    const { rerender } = render(
+      <McpToolListModal
+        open
+        onCancel={vi.fn()}
+        loading={false}
+        tools={[editableTool]}
+        serverName="svc"
+      />,
+      { wrapper }
+    );
+    expect(
+      screen.getByRole("button", {
+        name: "mcpConfig.toolsList.column.description",
+      })
+    ).toBeInTheDocument();
+
+    rerender(
+      <McpToolListModal
+        open
+        onCancel={vi.fn()}
+        loading={false}
+        tools={[{ ...editableTool, description_editable: false }]}
+        serverName="svc"
+      />
+    );
+    expect(
+      screen.queryByRole("button", {
+        name: "mcpConfig.toolsList.column.description",
+      })
     ).toBeNull();
   });
 
@@ -305,16 +301,21 @@ describe("McpToolListModal display text editing", () => {
       { wrapper }
     );
     expect(
-      screen.getByRole("button", { name: "mcpConfig.toolsList.column.name" })
+      screen.getByRole("button", {
+        name: "mcpConfig.toolsList.column.description",
+      })
     ).toBeDisabled();
   });
 
-  it("persists an edited name and updates the row inline", async () => {
+  it("persists an edited description and updates the row inline", async () => {
     mockedUpdate.mockResolvedValue({
       success: true,
       data: {
-        zh: { display_name: "新搜索", display_description: "搜索文档" },
-        en: { display_name: "Search", display_description: "Search docs" },
+        tool_id: 7,
+        description: "Search docs",
+        description_zh: "新描述",
+        description_en: "Search docs",
+        description_editable: true,
       },
       message: "",
     });
@@ -329,52 +330,43 @@ describe("McpToolListModal display text editing", () => {
       { wrapper }
     );
     fireEvent.click(
-      screen.getByRole("button", { name: "mcpConfig.toolsList.column.name" })
+      screen.getByRole("button", {
+        name: "mcpConfig.toolsList.column.description",
+      })
     );
-    const input = screen.getByLabelText("mcpConfig.toolsList.column.name");
-    fireEvent.change(input, { target: { value: "新搜索" } });
-    fireEvent.click(screen.getByRole("button", { name: "common.save" }));
-    await waitFor(() => expect(mockedUpdate).toHaveBeenCalled());
-    expect(mockedUpdate.mock.calls[0][0]).toMatchObject({
-      tool_id: 7,
-      locale: "zh",
-      display_name: "新搜索",
-    });
-    expect(mockedUpdate.mock.calls[0][0]).not.toHaveProperty("display_description");
-    await waitFor(() => expect(screen.getByText("新搜索")).toBeInTheDocument());
-  });
-
-  it("persists an edited description without submitting the name", async () => {
-    mockedUpdate.mockResolvedValue({
-      success: true,
-      data: {
-        zh: { display_name: "搜索", display_description: "新描述" },
-        en: { display_name: "Search", display_description: "Search docs" },
-      },
-      message: "",
-    });
-    render(
-      <McpToolListModal
-        open
-        onCancel={vi.fn()}
-        loading={false}
-        tools={[editableTool]}
-        serverName="svc"
-      />,
-      { wrapper }
-    );
-    fireEvent.click(
-      screen.getByRole("button", { name: "mcpConfig.toolsList.column.description" })
-    );
-    const input = screen.getByLabelText("mcpConfig.toolsList.column.description");
+    const input = screen.getByLabelText(
+      "mcpConfig.toolsList.column.description"
+    ) as HTMLTextAreaElement;
+    expect(input.maxLength).toBe(2048);
     fireEvent.change(input, { target: { value: "新描述" } });
     fireEvent.click(screen.getByRole("button", { name: "common.save" }));
     await waitFor(() => expect(mockedUpdate).toHaveBeenCalled());
-    expect(mockedUpdate.mock.calls[0][0]).toMatchObject({
+    expect(mockedUpdate.mock.calls[0][0]).toEqual({
       tool_id: 7,
       locale: "zh",
-      display_description: "新描述",
+      description: "新描述",
     });
-    expect(mockedUpdate.mock.calls[0][0]).not.toHaveProperty("display_name");
+    await waitFor(() => expect(screen.getByText("新描述")).toBeInTheDocument());
+  });
+});
+
+describe("trajectoryNodeName", () => {
+  const toolNode = (name: string): TrajectoryNode =>
+    ({ kind: "tool", name, attributes: {} }) as TrajectoryNode;
+  const t = ((key: string) => key) as unknown as TFunction;
+
+  it("keeps tool names raw", () => {
+    expect(trajectoryNodeName(toolNode("knowledge_base_search"), t)).toBe(
+      "knowledge_base_search"
+    );
+  });
+
+  it("keeps execution-node translation keys for code/python_interpreter", () => {
+    expect(trajectoryNodeName(toolNode("code"), t)).toBe(
+      "trajectory.tools.code"
+    );
+    expect(trajectoryNodeName(toolNode("python_interpreter"), t)).toBe(
+      "trajectory.tools.python_interpreter"
+    );
   });
 });

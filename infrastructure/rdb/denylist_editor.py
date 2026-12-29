@@ -48,7 +48,10 @@ def tool_catalog(session, tenant_id=None):
             .order_by(ToolInfo.name, ToolInfo.source, service)
         ).mappings().all()
     return session.execute(
-        select(ToolInfo.tool_id, ToolInfo.name, ToolInfo.source, ToolInfo.usage, ToolInfo.description)
+        select(
+            ToolInfo.tool_id, ToolInfo.name, ToolInfo.source, ToolInfo.usage,
+            ToolInfo.description, ToolInfo.description_zh, ToolInfo.description_en,
+        )
         .where(*criteria, ToolInfo.author == tenant_id)
         .order_by(ToolInfo.name, ToolInfo.usage, ToolInfo.tool_id)
     ).mappings().all()

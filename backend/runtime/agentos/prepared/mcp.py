@@ -9,7 +9,8 @@ from fastapi import HTTPException
 from agentos.protocol import MCPExecutionBinding, SkillDerivedMCPBinding
 from contracts.errors.exceptions import ValidationError
 from tools.snapshot.mcp import (
-    apply_mcp_argument_overrides, build_mcp_tool, mcp_binding_identity, mcp_execution_revision, select_mcp_server,
+    apply_mcp_argument_overrides, apply_mcp_tool_description_fallback, build_mcp_tool, mcp_binding_identity,
+    mcp_execution_revision, select_mcp_server,
 )
 from infrastructure.rdb.mcp_execution_records import (
     read_bound_mcp_tools, read_mcp_execution_servers, read_skill_derived_mcp_tools,
@@ -94,6 +95,7 @@ class PreparedMCP:
                     "event=mcp_binding_legacy_projection agent_id=%s version_no=%s tool=%s server_id=%s",
                     resource.agent_id, resource.version_no, binding.tool_name, server_id,
                 )
+            tool = apply_mcp_tool_description_fallback(tool, row)
             target = (server_id, origin_name)
             if self._tool_servers.setdefault(tool.class_name, target) != target:
                 raise ValueError("Ambiguous MCP callable")

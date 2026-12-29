@@ -26,8 +26,7 @@ export function agentCoreLabel(node: TrajectoryNode) {
 
 export function trajectoryNodeName(
   node: TrajectoryNode,
-  t: TFunction,
-  resolveToolName?: (name: string) => string
+  t: TFunction
 ): string {
   if (
     node.kind === "tool" &&
@@ -44,8 +43,7 @@ export function trajectoryNodeName(
     ["python_interpreter", "code", "parallel_executor"].includes(node.name)
   )
     return t(`trajectory.tools.${node.name}`, { defaultValue: node.name });
-  if (node.kind === "tool")
-    return resolveToolName ? resolveToolName(node.name) : node.name;
+  if (node.kind === "tool") return node.name;
   if (node.kind !== "phase") return node.name;
   const label = t(`trajectory.phases.${node.name}`, {
     defaultValue: node.name,

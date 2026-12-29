@@ -7,7 +7,7 @@ import { DOCUMENT_STATUS } from "@/const/knowledgeBase"
 import React from 'react'
 import log from "@/lib/logger";
 import i18n from "@/app/i18n";
-import type { ToolDisplayLocale, ToolDisplayTextPack } from "@/types/agentConfig";
+import type { ToolDescriptionLocale } from "@/types/agentConfig";
 
 // Re-export date utilities for unified timezone handling (dayjs-based).
 // Callers importing { formatDate, formatDateTime } from "@/lib/utils" get
@@ -90,9 +90,11 @@ export const getBilingualDescription = (
 };
 
 /**
- * Map the active UI language to a display-text locale key (zh-CN -> zh).
+ * Map the active UI language to a tool-description locale key (zh-CN -> zh).
  */
-export const getToolDisplayLocale = (locale?: string): ToolDisplayLocale => {
+export const getToolDescriptionLocale = (
+  locale?: string
+): ToolDescriptionLocale => {
   const lang =
     locale ??
     i18n.language ??
@@ -101,23 +103,22 @@ export const getToolDisplayLocale = (locale?: string): ToolDisplayLocale => {
 };
 
 /**
- * Unified tool display-text entry. Consumes the API `display_text` pack
- * (source-merged single value per locale) and only falls back to the raw tool
- * name / model-facing English description when no stored text exists.
+ * Resolve a tool's description for the active locale with column fallback:
+ * zh -> description_zh || description || description_en;
+ * en -> description_en || description || description_zh.
  */
-export const getToolDisplayText = (
+export const resolveToolDescription = (
   tool: {
-    name?: string;
-    description?: string;
-    display_text?: ToolDisplayTextPack;
+    description?: string | null;
+    description_zh?: string | null;
+    description_en?: string | null;
   },
   locale?: string
-): { name: string; description: string } => {
-  const entry = tool.display_text?.[getToolDisplayLocale(locale)];
-  return {
-    name: entry?.display_name || tool.name || "",
-    description: entry?.display_description || tool.description || "",
-  };
+): string => {
+  if (getToolDescriptionLocale(locale) === "zh") {
+    return tool.description_zh || tool.description || tool.description_en || "";
+  }
+  return tool.description_en || tool.description || tool.description_zh || "";
 };
 
 // Get status priority

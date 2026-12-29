@@ -265,24 +265,21 @@ def test_builtin_skill_tools_are_passively_injected_with_runtime_scope():
 
 
 def test_ut_sdk_dpr_010_parallel_executor_localizes_rendered_resources():
-    """UT-SDK-DPR-010: benchmark injection retains both tool languages."""
+    """UT-SDK-DPR-010: benchmark injection keeps input localization without SDK prose."""
     from nexent.core.agents.context.formatting import _format_tools_description
-    from nexent.core.tools.parallel_executor import ParallelExecutorTool
 
     tools = agent_runner.inject_production_managed_tools(
         [], agent_id=8, tenant_id="tenant-a", version_no=2,
         local_skills_dir="/skills", has_enabled_skills=False,
     )
     parallel_tool = tools[0]
-    assert parallel_tool.description_zh == ParallelExecutorTool.description_zh
+    assert parallel_tool.description == ""
+    assert parallel_tool.description_zh is None
 
     zh_text = _format_tools_description({parallel_tool.name: parallel_tool}, language="zh")
     en_text = _format_tools_description({parallel_tool.name: parallel_tool}, language="en")
-    assert "并行执行多个互不依赖的可用工具或子智能体调用" in zh_text
     assert "单个任务超时秒数" in zh_text
-    assert "Run independent available tools or sub-agents in parallel" not in zh_text
     assert "Per-task timeout in seconds" not in zh_text
-    assert "Run independent available tools or sub-agents in parallel" in en_text
     assert "Per-task timeout in seconds" in en_text
 
 

@@ -18,7 +18,8 @@ from tools.local.aidp_images import (
 )
 from tools.local.execution import (
     LOCAL_RERANK_TOOL_CLASSES, LOCAL_SDK_BINDING_PREFIX, LOCAL_SDK_TOOL_CLASSES,
-    apply_local_parameter_overrides, apply_local_search_overrides, build_local_tool,
+    apply_local_parameter_overrides, apply_local_search_overrides, apply_local_tool_description_fallback,
+    build_local_tool,
     local_tool_binding_name, local_tool_rerank_name, local_tool_revision,
 )
 from tools.local.overrides import PREFIX, open_tool_overrides
@@ -82,6 +83,7 @@ def _materialize_scoped_shared_aidp(reference, resource, actor, language, *, all
         raise HTTPException(status_code=409, detail={"code": "AGENTOS_LOCAL_TOOL_REVISION_MISMATCH"}) from exc
     if not compare_digest(revision, reference.revision):
         raise HTTPException(status_code=409, detail={"code": "AGENTOS_LOCAL_TOOL_REVISION_MISMATCH"})
+    tool = apply_local_tool_description_fallback(tool, row)
     tool.params = reference.options.model_dump()
     if getattr(resource, "northbound_run", False):
         _bind_shared_aidp_access(tool, actor, northbound_run=True)
@@ -172,12 +174,13 @@ def materialize_local_tools(
                 or version == "4" and not set(row["workbench_skill_ids"]) <= mounted_skill_ids):
             raise HTTPException(status_code=409, detail={"code": "AGENTOS_LOCAL_TOOL_REVISION_MISMATCH"})
         try:
-            tool = build_local_tool(row, language, reference.description_zh, reference.inputs)
+            tool = build_local_tool(row, language, row.get("description_zh"), reference.inputs)
             revision = local_tool_revision(actor.tenant_id, resource.agent_id, resource.version_no, row, tool)
         except (KeyError, TypeError, ValueError) as exc:
             raise HTTPException(status_code=409, detail={"code": "AGENTOS_LOCAL_TOOL_REVISION_MISMATCH"}) from exc
         if not compare_digest(revision, reference.revision):
             raise HTTPException(status_code=409, detail={"code": "AGENTOS_LOCAL_TOOL_REVISION_MISMATCH"})
+        tool = apply_local_tool_description_fallback(tool, row)
         parameter_ref = parameter_refs[binding_id]
         if parameter_ref is not None:
             if reference.search_overrides is not None:

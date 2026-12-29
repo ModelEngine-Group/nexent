@@ -4,6 +4,7 @@
 from dataclasses import dataclass
 
 from contracts.agent.automation import CapabilityResolution
+from contracts.agent.tool import resolve_tool_description_pair
 from contracts.constants import environment
 from contracts.constants.constants import SYSTEM_MANAGED_TOOL_NAMES
 from contracts.errors.exceptions import (
@@ -16,6 +17,7 @@ from nexent.core.concurrency import run_blocking
 from permission.authorization.dac import resolve_knowledge_permissions
 
 from tools.snapshot.a2a import extract_url_from_card
+from tools.local.system_descriptions import read_system_tool_descriptions, system_tool_description
 from nexent.core.agents.orchestration.skill_tools import build_fixed_skill_tools
 from runtime.agentos.prepared.tool_bindings import read_runtime_tool_records
 from nexent.core.agents.orchestration.builtin_tools import build_parallel_executor_tool_config
@@ -97,8 +99,11 @@ def _configured_tools(agent_id, version_no, tenant_id, user_id, agent_name):
         if class_name == "KnowledgeBaseSearchTool":
             params["index_names"] = params.get("index_names") or []
             metadata = _knowledge_metadata(params["index_names"], tenant_id, user_id)
+        description_en, description_zh = resolve_tool_description_pair(
+            record.get("description"), record.get("description_zh"), record.get("description_en"),
+        )
         tools.append(ToolConfig(
-            name=name, class_name=class_name, description=record.get("description"),
+            name=name, class_name=class_name, description=description_en, description_zh=description_zh,
             source=record.get("source"), params=params, metadata=metadata,
         ))
     return tools
@@ -108,6 +113,7 @@ def _load_capabilities(agent_id, version_no, tenant_id, user_id, instruction, mo
     prepared = {}
     active = set()
     parallel_timeout = get_config_snapshot().get("RUNTIME_PARALLEL_EXECUTOR_TIMEOUT_SECONDS")
+    system_descriptions = read_system_tool_descriptions(tenant_id)
 
     def build(current_id, current_version):
         identity = (current_id, current_version)
@@ -124,10 +130,14 @@ def _load_capabilities(agent_id, version_no, tenant_id, user_id, instruction, mo
         name = record.get("name") or "undefined"
         skills = read_bound_skills(current_id, current_version, tenant_id)
         tools = _configured_tools(current_id, current_version, tenant_id, user_id, name)
-        tools.append(build_parallel_executor_tool_config(parallel_timeout))
+        parallel_en, parallel_zh = system_tool_description(system_descriptions, "parallel_executor")
+        tools.append(build_parallel_executor_tool_config(
+            parallel_timeout, description=parallel_en, description_zh=parallel_zh,
+        ))
         tools.extend(build_fixed_skill_tools(
             current_id, tenant_id, current_version, [{**skill, "config_values": skill["config"]} for skill in skills],
             skills_path=environment.CONTAINER_SKILLS_PATH,
+            s3_descriptions=system_descriptions,
         ))
         workers = []
         for relation in read_child_agent_relations(current_id, tenant_id, current_version):

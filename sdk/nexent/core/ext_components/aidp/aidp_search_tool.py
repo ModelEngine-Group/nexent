@@ -105,17 +105,7 @@ def extract_aidp_image_locator(file_url: str) -> tuple[str, str]:
 class AidpSearchTool(Tool):
     name = AIDP_SEARCH_TOOL_NAME
     is_user_selectable: bool = False
-    description = (
-        "Searches AIDP knowledge bases using configured vector, full-text, graph or combined retrieval. "
-        "Returns text, table, and image chunks with title and text content. "
-        "Image chunks include a safe Markdown image marker. When an image is relevant, "
-        "copy that marker unchanged into the answer near the paragraph it illustrates; "
-        "never invent or expose an image URL. "
-        "Use when users ask about domain-specific knowledge stored in AIDP knowledge bases."
-    )
-    description_zh = (
-        "按已配置的向量、全文、图谱或组合方式检索 AIDP 知识库，返回可引用的文本、表格和图片结果。"
-    )
+    description = ""
 
     inputs = knowledge_search_inputs()
 

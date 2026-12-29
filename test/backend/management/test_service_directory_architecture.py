@@ -15,7 +15,7 @@ MANAGEMENT_SERVICES = BACKEND_ROOT / "management" / "services"
 
 MIGRATED_MODULES = {
     'tool/knowledge_options.py',
-    'tool/display_text.py',
+    'tool/description.py',
     'skill/access.py',
     'skill/shared_tool.py',
     'skill/official_archive.py',

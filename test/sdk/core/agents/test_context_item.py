@@ -70,6 +70,24 @@ def test_current_action_compact_keeps_tool_result_and_removes_reasoning():
     assert "messages" not in compact.content
 
 
+def test_tool_compact_keeps_localized_descriptions():
+    item = ContextItem.from_input(ContextItemInput(
+        id="tool:search", type="tool",
+        content={
+            "name": "search",
+            "description": "Search documents",
+            "description_zh": "搜索文档",
+            "description_en": "Search documents",
+            "inputs": "{}",
+            "output_type": "string",
+            "source": "local",
+        },
+    ))
+    compact = item.compact()
+    assert compact.content["description_zh"] == "搜索文档"
+    assert compact.content["description_en"] == "Search documents"
+
+
 def test_compact_failure_is_not_cached(monkeypatch):
     item = ContextItem.from_input(ContextItemInput(id="kb", type="knowledge_base", content={"text": "x"}))
     calls = 0

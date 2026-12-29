@@ -3,19 +3,18 @@
 import { useState, useEffect } from "react";
 import { fetchTools } from "@/services/agentConfigService";
 import log from "@/lib/logger";
-import type { ToolDisplayTextPack } from "@/types/agentConfig";
 
 export interface LocalTool {
   id: string;
   name: string;
   origin_name?: string;
-  description: string;
-  description_zh?: string;
+  description: string | null;
+  description_zh?: string | null;
+  description_en?: string | null;
   source?: string;
   initParams: any[];
   inputs?: string;
   category?: string;
-  display_text?: ToolDisplayTextPack;
 }
 
 export const useLocalTools = () => {

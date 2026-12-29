@@ -1,3 +1,5 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 import email
 import logging
 import imaplib
@@ -17,11 +19,7 @@ logger = logging.getLogger("get_email_tool")
 
 class GetEmailTool(Tool):
     name = "get_email"
-    description = (
-        "Get emails from email server. Supports filtering emails by time range and sender (sender must be an email address, not a name or non-ASCII string; subject filtering is not supported due to IMAP limitations)."
-    )
-
-    description_zh = "获取邮件，支持按时间范围和发件人筛选。受 IMAP 限制，暂不支持按主题筛选。"
+    description = ""
 
     inputs = {
         "days": {
@@ -201,4 +199,3 @@ class GetEmailTool(Tool):
         except Exception as e:
             logger.error(f"Unexpected Error: {str(e)}")
             return [json.dumps({"error": f"An unexpected error occurred: {str(e)}"}, ensure_ascii=False)]
-        

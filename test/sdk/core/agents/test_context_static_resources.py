@@ -17,7 +17,7 @@ def test_ut_sdk_fps_018_builtin_descriptions_do_not_add_available_tools(language
     sections = load_prompt(language, "agent/context_sections")
     assert sections["builtin_tools"]["run_skill_script"]
     registry = {
-        "download_from_s3": {"description": sections["builtin_tools"]["download_from_s3"], "inputs": {}, "output_type": "string"},
+        "download_from_s3": {"description": "Download an authorized object", "inputs": {}, "output_type": "string"},
         "run_skill_script": {"description": sections["builtin_tools"]["run_skill_script"], "inputs": {}, "output_type": "string"},
     }
     effective = filter_effective_prompt_tools(

@@ -10,10 +10,6 @@ let locale: Record<string, string>;
 vi.mock("react-i18next", () => ({
   useTranslation: () => ({ t: (key: string) => locale[key] }),
 }));
-vi.mock("@/hooks/agent/useToolDisplayNames", () => ({
-  useToolDisplayNames: () => (name: string) => name,
-}));
-
 it.each([en, zh])(
   "renders only confirmed sandbox fields in each language",
   (messages) => {

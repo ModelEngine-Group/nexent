@@ -537,8 +537,7 @@ def inject_production_managed_tools(
         injected.append(ToolConfig(
             class_name=ParallelExecutorTool.__name__,
             name=ParallelExecutorTool.name,
-            description=ParallelExecutorTool.description,
-            description_zh=ParallelExecutorTool.description_zh,
+            description="",
             inputs=json.dumps(ParallelExecutorTool.inputs, ensure_ascii=False),
             output_type=ParallelExecutorTool.output_type,
             params={},

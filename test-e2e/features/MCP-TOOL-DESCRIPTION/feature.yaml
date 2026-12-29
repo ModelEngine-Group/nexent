@@ -1,0 +1,25 @@
+schema_version: '1.0'
+module:
+  id: MCP-SERVICES
+  name: MCP service management
+feature:
+  feature_id: MCP-TOOL-DESCRIPTION
+  name: Localized model-facing tool descriptions in ag_tool_info_t
+  status: active
+  description: Tool descriptions are stored in ag_tool_info_t with a protocol/fallback description column plus Chinese and English locale columns. Built-in local tool descriptions are seeded from the SDK catalog into the locale columns and read only from the database at runtime. MCP scans classify protocol descriptions into locale columns when the language is clear, otherwise keep them in the fallback column. Effective prompt descriptions resolve by locale with cross-column fallback. Tool names stay unchanged and are never translated or edited. Only tenant-owned MCP protocol tools whose owning service the user may edit expose description editing.
+  business_rules:
+  - rule_id: MCP-TOOL-DESCRIPTION-RULE-001
+    description: ag_tool_info_t.description, description_zh and description_en hold tool descriptions. The database columns are unbounded VARCHAR while the ORM keeps String(2048) for all three. Existing description values are never rewritten by the migration; the old ag_tool_display_text_t table is dropped without migrating its rows.
+  - rule_id: MCP-TOOL-DESCRIPTION-RULE-002
+    description: Built-in local tool descriptions live in the database after migration. The migration seeds every built-in local and system-managed tool (34 names, including knowledge_base_search) under author asset_owner_tenant_id with source local, description NULL, and both description_zh and description_en populated. Existing local rows keep their description and any non-empty locale value; only empty locale columns are filled. Seed insertion and replay are idempotent and never duplicate owner rows.
+  - rule_id: MCP-TOOL-DESCRIPTION-RULE-003
+    description: Runtime effective descriptions resolve as zh = description_zh || description || description_en and en = description_en || description || description_zh. Built-in and system-managed tools read descriptions only from the database; the SDK keeps parameter and input localization but no tool-level descriptions. Prompt rendering uses the resolved description for the active language, including compact tool context.
+  - rule_id: MCP-TOOL-DESCRIPTION-RULE-004
+    description: A newly scanned MCP tool with a clearly Chinese description writes only description_zh, a clearly English description writes only description_en, and an undetermined description writes description. For an existing row, a changed non-empty protocol description updates description; when description is empty, text already present in a locale column is not duplicated, an empty matching locale column is filled, otherwise description is written. Non-empty locale columns are never overwritten by scans.
+  - rule_id: MCP-TOOL-DESCRIPTION-RULE-005
+    description: PUT /api/tool/description edits one locale of a tenant-owned MCP protocol tool (source mcp, usage not outer-apis) only when the caller has GrantAction.EDIT on the owning MCP service. The description is limited to 2048 characters, whitespace-only clears the locale column, and the response returns tool_id, all three description values and description_editable. Built-in, local, OpenAPI and read-only tools are not editable. Tool names remain original and are never edited or translated.
+  required_test_stages:
+  - D5
+  source:
+    requirement_ids: [MCP-TOOL-DESCRIPTION-20261228]
+    notes: Component contracts (fallback resolution, MCP scan classification, edit authorization, scan preservation, SDK prompt selection, frontend display and inline edit) are proven by traditional UT and frontend component tests, so no D1 Case is added. The migration deployment boundary is proven by MCP-TOOL-DESCRIPTION-MIGRATION-D5-001 in a disposable PostgreSQL container.
