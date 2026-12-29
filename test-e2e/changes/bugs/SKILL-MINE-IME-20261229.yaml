@@ -1,0 +1,38 @@
+schema_version: '1.0'
+change:
+  change_id: SKILL-MINE-IME-20261229
+  change_type: bugfix
+  bug_id: SKILL-MINE-IME-20261229
+  title: Preserve composed text in the My Skills search input
+  description: Keep ongoing input local until the user commits it in any ownership filter.
+  observed_behavior: URL updates during composition interrupt the IME and append partial syllables and separators.
+  expected_behavior: Only committed text reaches search, with no visible rollback while routing catches up.
+  escaped_stage: unknown
+  coverage_gap:
+    type: missing_assertion
+    description: The toolbar test skipped search and the shared input test only checked the callback after composition.
+  feature_contract_changed: false
+  affected_features:
+    existing: [F-079]
+    added: []
+    modified: []
+    retired: []
+  affected_cases:
+    existing: []
+    added: []
+    modified: []
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    test_selectors:
+      - frontend/tests/component/skillAuthorDisplay.test.tsx
+      - frontend/tests/component/repositorySearchBar.test.tsx
+    behaviors:
+      - Verify My Skills displays partial text without publishing it and submits the final phrase once.
+      - Preserve consecutive edits across delayed updates, cancellation, navigation and clearing.
+    reason: The defect is in the controlled input and callback timing. Python and API contracts are unchanged.
+  notes: >-
+    See docs/Developing/skill-mine-search-input/design.md and F-079-RULE-01.
+    API-083 consumes complete strings. PW-AUTO-37453582F1CFB11D exercises repository listings.
+    Neither tests IME events. Cover the input locally and compare in Chromium without changing any
+    business journey, service, selection rule or deployment contract.
