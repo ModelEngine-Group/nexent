@@ -19,9 +19,10 @@ from fastapi import FastAPI, HTTPException
 from fastapi.responses import JSONResponse
 from fastapi.testclient import TestClient
 from nexent.storage.errors import DeadlineExceeded, InvalidInput, NotFound, ScopeDenied
-from pydantic import BaseModel, Field
+from pydantic import BaseModel
 
 from agentos.identity import ServicePrincipal
+from contracts.knowledge.scope import HybridSearchRequest
 from test.common.contract_stubs import install_business_contract_stubs
 
 # Dynamically determine the backend path and add it to sys.path
@@ -55,12 +56,6 @@ class SearchRequest(BaseModel):
     index_names: List[str]
     query: str
     top_k: int = 10
-
-
-class HybridSearchRequest(SearchRequest):
-    weight_accurate: float = 0.5
-    weight_semantic: float = 0.5
-    tag_predicates: List[Dict[str, Any]] = Field(default_factory=list)
 
 
 class IndexingResponse(BaseModel):
