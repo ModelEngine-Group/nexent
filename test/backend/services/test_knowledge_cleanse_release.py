@@ -146,9 +146,10 @@ def test_current_editor_releases_another_uploaders_private_job_without_impersona
     assert s.cleanup()['artifacts_released'] and len(s.objects.deleted) == 2
 
 
-def test_unknown_delete_is_never_replayed_and_only_absence_can_finalize(release):
+@pytest.mark.parametrize('status', ['completed', 'failed'])
+def test_unknown_delete_is_never_replayed_and_only_absence_can_finalize(release, status):
     s = release
-    s.completed()
+    s.completed(status=status)
     s.objects.unknown = True
     with pytest.raises(OutcomeUnknown):
         s.cleanup()
@@ -181,23 +182,11 @@ def test_revocation_or_runtime_not_yet_confirmed_blocks_release(release, dataset
     assert not s.opened
 
 
-def test_closed_failed_job_partial_outputs_are_cleaned_only_in_its_attested_directory(release):
-    s = release
-    public, _state, _prefix = s.completed(status='failed')
-    s.objects.data['images/shared-must-remain.png'] = b'not owned'
-    assert not s.cleanup()['artifacts_released']
-    assert not s.opened
-    # Explicit maintenance reconciliation is a separate prerequisite, never an automatic retry.
-    row = public.records.query('file_cleanse_jobs', RecordQuery(), PageRequest(limit=1), context=context()).items[0]
-    public.records.patch('file_cleanse_jobs', row['id'], FieldPatch(set_values={'reconcile_required': False}), context=context())
-    assert s.cleanup()['artifacts_released']
-    assert s.objects.data == {'images/shared-must-remain.png': b'not owned'}
-
-
+@pytest.mark.parametrize('error_code', [None, 'CLEANSE_FAILED', 'CLEANSE_OUTCOME_UNKNOWN'])
 @pytest.mark.parametrize('has_private_output', [False, True])
-def test_confirmed_handler_failure_can_release_its_private_directory(release, has_private_output):
+def test_closed_failure_releases_only_its_private_directory(release, error_code, has_private_output):
     s = release
-    public, _state, prefix = s.completed(status='failed', error_code='CLEANSE_FAILED')
+    public, _state, prefix = s.completed(status='failed', error_code=error_code)
     if not has_private_output:
         s.objects.data.clear()
     s.objects.data['images/another-job.png'] = b'untouched'
@@ -209,11 +198,33 @@ def test_confirmed_handler_failure_can_release_its_private_directory(release, ha
     assert s.objects.data == {'images/another-job.png': b'untouched'}
 
 
-def test_explicitly_unknown_closed_job_still_requires_reconciliation(release):
+@pytest.mark.parametrize('partial_output', [False, True])
+@pytest.mark.parametrize('cancel_first', [False, True])
+def test_parser_exit_releases_cancelled_attempt_only_after_execution_ends(release, partial_output, cancel_first):
     s = release
-    s.completed(status='failed', error_code='CLEANSE_OUTCOME_UNKNOWN')
-    assert not s.cleanup()['artifacts_released']
-    assert not s.opened and not s.objects.deleted
+    public, worker = s.p.make(), s.p.make('worker')
+    request = knowledge_request()
+    state = public.submit(request, context=context())
+    handle = worker.claim('worker', job_id=state.job_id, lease_seconds=60, context=context())
+    assert worker.begin_execution(handle, context=context())
+    lookup = cleanse_lookup(handle, request)
+    prefix = cleanse_output_prefix(lookup)
+    image = b'partial image'
+    key = prefix + 'images/' + request.source.sha256 + '/' + hashlib.sha256(image).hexdigest() + '.png'
+    if partial_output:
+        s.objects.data[key] = image
+    assert worker.mark_uncertain(handle, context=context())
+    if cancel_first:
+        assert not s.cleanup()['execution_drained']
+        assert not s.opened and not s.objects.deleted
+        assert public.record(lookup, context=context())['status'] == 'cancelled'
+
+    assert worker.finish_execution(handle, context=context())
+    assert s.cleanup()['artifacts_released']
+    assert s.cleanup()['artifacts_released']  # A repeated delete cannot remove the same output twice.
+    assert s.objects.deleted == ([key] if partial_output else [])
+    row = public.record(lookup, context=context())
+    assert row['status'] == 'released' and not row['reconcile_required']
 
 
 def test_wrong_hash_preserves_all_objects_before_the_first_delete(release):

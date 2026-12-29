@@ -1,16 +1,9 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Resource-authorized release retains uploader identity and never replays a delete."""
 
-from agentos.knowledge.protocol import ObjectReference, cleanse_output_prefix
-from contracts.knowledge.cleanse import cleanse_lookup, parse_cleanse_request
-from management.services.file.cleanse.cancellation import require_knowledge_cleanup
-from management.services.file.cleanse.jobs import DATASET
-from management.services.file.knowledge.artifact_cleanup import (
-    delete_private_artifacts,
-    inspect_private_artifacts,
-    private_directory_absent,
+from infrastructure.object_storage.cleanse_artifacts import (
+    bind_knowledge_cleanse_artifacts,
 )
-from management.services.knowledge_base.deletion.journal import DeletionPhaseChanged
 from nexent.storage.errors import Conflict, OutcomeUnknown
 from nexent.storage.models import (
     FieldPatch,
@@ -22,7 +15,17 @@ from nexent.storage.models import (
     WriteOutcome,
 )
 
-from infrastructure.object_storage.cleanse_artifacts import bind_knowledge_cleanse_artifacts
+from agentos.knowledge.protocol import ObjectReference, cleanse_output_prefix
+from contracts.knowledge.cleanse import cleanse_lookup, parse_cleanse_request
+from management.services.file.cleanse.cancellation import require_knowledge_cleanup
+from management.services.file.cleanse.jobs import DATASET
+from management.services.file.knowledge.artifact_cleanup import (
+    delete_private_artifacts,
+    inspect_private_artifacts,
+    private_directory_absent,
+)
+from management.services.knowledge_base.deletion.journal import DeletionPhaseChanged
+
 
 RELEASING = 'KNOWLEDGE_ARTIFACTS_DELETING'
 
@@ -55,20 +58,20 @@ def release_knowledge_artifacts(jobs, resources, reference, *, user_id, context,
                 if row['artifact'] is not None or row['reconcile_required']:
                     raise Conflict()
                 continue
-            # The worker recorded a terminal failure and confirmed that its exact attempt ended.
-            # Only its verified private directory can be reconciled by the authorized delete.
-            closed_failure = (
-                row['status'] == 'failed' and row['error_code'] == 'CLEANSE_FAILED'
+            # A closed parser attempt can leave private output without a final result.
+            # A prior delete with an unknown outcome must still only observe absence.
+            releasing = row['error_code'] == RELEASING
+            closed_attempt = (
+                row['status'] in {'failed', 'cancelled'}
                 and row['artifact'] is None and bool(row['attempt_id'])
             )
-            owner = not row['reconcile_required'] or closed_failure
-            if not owner and row['error_code'] != RELEASING:
+            if row['reconcile_required'] and not (closed_attempt or releasing):
                 released = False
                 continue
             request = parse_cleanse_request(row)
             selected = cleanse_lookup(row, request)
             prefix = cleanse_output_prefix(selected)
-            never_started = row['attempt_id'] is None and row['artifact'] is None and owner
+            never_started = row['attempt_id'] is None and row['artifact'] is None and not releasing
             if never_started:
                 authorize()
                 _patch(jobs, row, {'status': 'released', 'artifact': None, 'error_code': None, 'reconcile_required': False}, context)
@@ -89,7 +92,7 @@ def release_knowledge_artifacts(jobs, resources, reference, *, user_id, context,
             authorize()
             objects = bind_knowledge_cleanse_artifacts(jobs.scope.tenant_id, user_id, selected, request.source, context=context)
             try:
-                if owner:
+                if not releasing:
                     inventory = inspect_private_artifacts(objects, row, request, limit=limit, context=context)
                     authorize()
                     row = _patch(jobs, row, {'reconcile_required': True, 'error_code': RELEASING}, context)
