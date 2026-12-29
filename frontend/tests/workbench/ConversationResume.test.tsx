@@ -475,3 +475,54 @@ it("imports persisted messages when a pending first-turn snapshot has finished",
   expect(resumeRun).not.toHaveBeenCalled();
   unmount();
 });
+
+it("imports persisted messages when a pending snapshot kept only the user message", async () => {
+  service.getById.mockReset().mockResolvedValue({
+    ...conversation(),
+    message: [
+      { role: "user", message_id: 1, message: "question" },
+      {
+        role: "assistant",
+        message_id: 2,
+        message: [{ type: "final_answer", content: "answer" }],
+        status: "completed",
+      },
+    ],
+    streaming_message: undefined,
+  });
+  const importHistory = vi.fn();
+  const resumeRun = vi.fn();
+  const { unmount } = renderHook(() =>
+    useConversationResume({
+      runtime: {
+        threads: { getState: () => ({ mainThreadId: "local" }) },
+        thread: {
+          getState: () => ({
+            isRunning: false,
+            messages: [{ id: "local-user", role: "user" }],
+          }),
+          import: importHistory,
+          resumeRun,
+        },
+      } as unknown as AssistantRuntime,
+      activeConversationId: "13",
+      activeThreadId: "b",
+      ready: true,
+      isThreadRunning: false,
+      selectedAgent: null,
+      chatMode: "execution",
+      resumedConversationIdsRef: { current: new Set<number>() },
+      handleGenerationStopped: vi.fn(),
+    })
+  );
+  await waitFor(() => expect(importHistory).toHaveBeenCalledOnce());
+  const repository = importHistory.mock.calls[0][0] as {
+    messages: Array<{ message: { id: string } }>;
+  };
+  expect(repository.messages.map((entry) => entry.message.id)).toEqual([
+    "1",
+    "2",
+  ]);
+  expect(resumeRun).not.toHaveBeenCalled();
+  unmount();
+});
