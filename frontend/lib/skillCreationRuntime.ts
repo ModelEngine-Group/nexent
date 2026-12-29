@@ -9,6 +9,7 @@ export interface SkillCreationDraft {
   files: Record<string, string>;
   complete: boolean;
   metadata: SkillDraftMetadata | null;
+  /** Selected paths still waiting for their first chunk. Null means a full generation. */
   targets: string[] | null;
   started: boolean;
   checkpoints: Record<
@@ -17,6 +18,7 @@ export interface SkillCreationDraft {
       files: Record<string, string>;
       started: boolean;
       metadata: SkillDraftMetadata | null;
+      targets: string[] | null;
     }
   >;
 }
@@ -51,6 +53,7 @@ export function applySkillCreationEvent(
         files: { ...draft.files },
         started: draft.started,
         metadata: draft.metadata,
+        targets: draft.targets,
       };
       return { ...draft, checkpoints };
     }
@@ -61,7 +64,8 @@ export function applySkillCreationEvent(
       : { ...draft, checkpoints };
   }
   if (event.type === "agent_new_run") {
-    return { ...draft, complete: false, started: false, targets: null };
+    // The server sends target_files before the agent starts.
+    return { ...draft, complete: false, started: false };
   }
   if (event.type === "skill_metadata") {
     const metadata = readSkillDraftMetadata(event);
@@ -73,22 +77,29 @@ export function applySkillCreationEvent(
   if (event.type === "skill_body" || event.type === "file_content") {
     const path = event.type === "skill_body" ? "SKILL.md" : event.path;
     if (!path) return draft;
-    const files = { ...draft.files };
-    if (!draft.started) {
-      if (draft.targets) {
-        for (const target of draft.targets) delete files[target];
-      } else {
-        for (const target of Object.keys(files)) delete files[target];
-      }
+    const files =
+      !draft.started && draft.targets === null ? {} : { ...draft.files };
+    // Replace a selected file only when its first chunk arrives. Keep omitted files.
+    let targets = draft.targets;
+    if (targets?.includes(path)) {
+      targets = targets.filter((target) => target !== path);
+      files[path] = "";
     }
     files[path] = (files[path] ?? "") + (event.content ?? "");
-    return { ...draft, files, started: true, complete: false };
+    return { ...draft, files, targets, started: true, complete: false };
   }
   if (event.type === "done") {
-    return { ...draft, complete: Boolean(draft.files["SKILL.md"]?.trim()) };
+    return {
+      ...draft,
+      targets: null,
+      complete: Boolean(draft.files["SKILL.md"]?.trim()),
+    };
   }
   if (event.type === "error") {
-    return { ...draft, complete: false };
+    return { ...draft, targets: null, complete: false };
+  }
+  if (event.type === "stream_closed" && draft.targets !== null) {
+    return { ...draft, targets: null };
   }
   return draft;
 }

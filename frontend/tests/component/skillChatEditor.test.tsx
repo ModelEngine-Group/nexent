@@ -256,8 +256,8 @@ test("updating only an attachment keeps edited instructions free of YAML", () =>
   };
   const path = "references/a.txt";
   const result = [
-    { type: "agent_new_run" },
     { type: "target_files", paths: [path] },
+    { type: "agent_new_run" },
     {
       type: "skill_metadata",
       name: payload.name,

@@ -5,12 +5,12 @@ change:
   bug_id: NL2SKILL-DRAFT-AUTOFILL-20261228
   title: Restore generated Skill fields in the resource repository
   description: Consume separate metadata and Markdown events in the chat creation drawer.
-  observed_behavior: The preview showed a generated SKILL.md while the editor remained empty.
-  expected_behavior: Completed runs populate name, description, tags and files and preserve later manual edits.
+  observed_behavior: The editor could remain empty after generation or show the old script after a targeted edit.
+  expected_behavior: Completed runs populate the editor and update only returned targets in the draft and next snapshot.
   escaped_stage: D4
   coverage_gap:
     type: missing_boundary
-    description: The drawer fixture embedded YAML in the body instead of sending the metadata event used by NL2Skill.
+    description: Fixtures embedded YAML in the body or sent target_files after agent_new_run, missing the actual stream order.
   feature_contract_changed: false
   affected_features: {existing: [F-078], modified: [], added: [], retired: []}
   affected_cases: {existing: [NL2S-ARTIFACT-D3-001], modified: [], added: [], retired: []}
@@ -20,8 +20,10 @@ change:
     - frontend/tests/component/skillChatCreateModal.test.tsx
     - frontend/tests/component/skillChatEditor.test.tsx
     - frontend/tests/workbench/CreationRuntime.test.ts
+    - frontend/tests/workbench/CreationTargetedEdit.test.ts
     behaviors:
     - Populate the editor from separate events and retain edits on a failed continuation.
     - Preserve inline YAML drafts and roll back aborted attempts without mixing metadata and files.
+    - Apply fragmented targeted edits across run start, preserve untouched files and clear targets before full regeneration.
     reason: The existing D3 covers the producer contract. The missing consumer assertion belongs in the drawer component tests.
-  notes: Reuse F-078-RULE-02 and SKILL-CHAT-CREATE-MODAL-20261112. No transport, persistence or permission changes.
+  notes: Reuse F-078-RULE-02 and SKILL-CHAT-CREATE-MODAL-20261112. See ../nexent-doc/docs/Developing/rsc-skill-draft-autofill/design.md. NL2S-ARTIFACT-D3-001 covers server filtering and retry, not editor state. No transport, persistence or permission changes.
