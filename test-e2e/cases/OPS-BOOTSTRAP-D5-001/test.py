@@ -202,9 +202,11 @@ runpy.run_module('ops.launcher', run_name='__main__')
                     assert set(schema['paths']) == {
                         '/system_configurations', '/system_configurations/recommendations',
                         '/system_configurations/resource_denylist',
+                        '/system_configurations/sandbox_network_allowlist',
                         '/ops/authorization', '/ops/resources', '/ops/scope',
                         '/trajectory/imports', '/trajectory/imports/{import_id}',
                     }
+                    assert set(schema['paths']['/system_configurations/sandbox_network_allowlist']) == {'get', 'put'}
                 try:
                     opener.open(f'http://127.0.0.1:{port}/system_configurations', timeout=2)
                     raise AssertionError('Anonymous configuration query must be rejected')

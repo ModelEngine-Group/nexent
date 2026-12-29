@@ -7,10 +7,11 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
+import subprocess
 import sys
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import call, patch
 
 AUTOMATION = Path(__file__).resolve().parents[2] / "automation"
 TOOLS = Path(__file__).resolve().parents[1]
@@ -41,6 +42,8 @@ class Result:
 def _make_fake_run(commands: list[list[str]]):
     def fake_run(command, *, env=None, timeout=None):
         commands.append(list(command))
+        if command[1:3] == ["image", "ls"]:
+            return Result(0, "local-image-id")
         if len(command) >= 3 and command[1] == "inspect":
             if "pg" in command[2]:
                 ports = {"5432/tcp": [{"HostIp": "127.0.0.1", "HostPort": "32768"}]}
@@ -418,6 +421,49 @@ class RunnerIntegrationTests(unittest.TestCase):
 
 
 class MigrationHelperTests(unittest.TestCase):
+    def test_host_tools_skip_migration_image(self):
+        runtime = OpsMonitoringRuntime(Path("/repo"))
+        with patch.object(runtime_module.shutil, "which", return_value="installed"), \
+                patch.object(runtime, "_run") as run:
+            runtime._prepare_migration_image()
+        run.assert_not_called()
+
+    def test_cached_migration_image_works_offline(self):
+        runtime = OpsMonitoringRuntime(Path("/repo"))
+        with patch.object(runtime_module.shutil, "which", return_value=None), \
+                patch.object(runtime, "_run", return_value=Result(0, "local-id\n")) as run:
+            runtime._prepare_migration_image()
+        run.assert_called_once_with(["docker", "image", "ls", "--quiet", "postgres:15"], timeout=15)
+
+    def test_cold_cache_pulls_once_and_then_works_offline(self):
+        runtime = OpsMonitoringRuntime(Path("/repo"))
+        with patch.object(runtime_module.shutil, "which", return_value=None), \
+                patch.object(runtime, "_run", side_effect=[Result(), Result(), Result(0, "image-id")]) as run:
+            runtime._prepare_migration_image()
+            runtime._prepare_migration_image()
+        lookup = call(["docker", "image", "ls", "--quiet", "postgres:15"], timeout=15)
+        self.assertEqual(run.call_args_list, [lookup, call(["docker", "pull", "postgres:15"], timeout=600), lookup])
+
+    def test_missing_migration_image_pulls_before_allocating_resources(self):
+        runtime = OpsMonitoringRuntime(Path("/repo"), docker="docker-test")
+        with patch.object(runtime_module.shutil, "which", return_value=None), \
+                patch.object(runtime, "_run", side_effect=[Result(), Result(1, stderr="offline")]) as run, \
+                patch.object(runtime, "_create_network") as create:
+            with self.assertRaisesRegex(OpsMonitoringRuntimeError, "pull Ops migration image postgres:15"):
+                runtime.start()
+        self.assertEqual(run.call_args_list, [
+            call(["docker-test", "image", "ls", "--quiet", "postgres:15"], timeout=15),
+            call(["docker-test", "pull", "postgres:15"], timeout=600),
+        ])
+        create.assert_not_called()
+
+    def test_pull_timeout_is_distinct_from_sql_timeout(self):
+        runtime = OpsMonitoringRuntime(Path("/repo"))
+        with patch.object(runtime_module.shutil, "which", return_value=None), \
+                patch.object(subprocess, "run", side_effect=[Result(), subprocess.TimeoutExpired("pull", 600)]):
+            with self.assertRaisesRegex(OpsMonitoringRuntimeError, "timed out after 600s: docker pull postgres:15"):
+                runtime._prepare_migration_image()
+
     def test_fallback_reaches_postgres_by_container_on_batch_network(self):
         from shared import ops_monitoring_runtime as module
 
@@ -438,6 +484,7 @@ class MigrationHelperTests(unittest.TestCase):
                                  side_effect=lambda command, **kwargs: calls.append((command, kwargs)) or Result(0)):
                 module.migrate_ops_database(connection, "ops_temp", repo=repo)
             command, kwargs = calls[0]
+            self.assertEqual(kwargs["timeout"], 180)
             self.assertEqual(command[command.index("--network") + 1], "nexent-ops-mt-net-abc")
             self.assertEqual(command[command.index("--label") + 1], connection.batch_label)
             self.assertEqual(command[-1], "/repo/deploy/common/run-ops-sql-migrations.sh")
@@ -447,6 +494,10 @@ class MigrationHelperTests(unittest.TestCase):
             self.assertEqual(kwargs["env"]["POSTGRES_HOST"], "nexent-ops-mt-pg-abc")
             self.assertEqual(kwargs["env"]["POSTGRES_PORT"], "5432")
             self.assertEqual(kwargs["env"]["NEXENT_POSTGRES_PASSWORD"], "secret")
+            with patch.object(module.shutil, "which", return_value=None), \
+                    patch.object(subprocess, "run", side_effect=subprocess.TimeoutExpired("run", 180)):
+                with self.assertRaisesRegex(OpsMonitoringRuntimeError, "Ops SQL migration timed out after 180s"):
+                    module.migrate_ops_database(connection, "ops_temp", repo=repo)
 
 
 if __name__ == "__main__":

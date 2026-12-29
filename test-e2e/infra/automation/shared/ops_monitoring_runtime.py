@@ -15,6 +15,8 @@ test batch:
 - dynamic port binding on ``127.0.0.1`` only, so no fixed host port is reserved;
 - a runtime-generated PostgreSQL password that is never written to the
   repository, a report, or a normal log;
+- The Docker migration fallback caches ``postgres:15`` before creating batch
+  resources. Image download time is separate from the SQL deadline.
 - Ops database creation and migration through the unchanged
   ``deploy/common/run-ops-sql-migrations.sh`` script (migration logic is never
   copied here).
@@ -71,6 +73,7 @@ DEFAULT_OPS_DATABASE = "nexent_ops"
 LABEL_KEY = "nexent.test.ops-monitoring.batch"
 PG_READY_TIMEOUT_SECONDS = 120
 ES_READY_TIMEOUT_SECONDS = 120
+MIGRATION_IMAGE_PULL_TIMEOUT_SECONDS = 600
 MIGRATION_TIMEOUT_SECONDS = 180
 
 
@@ -160,6 +163,10 @@ def _repo_root(repo: Path | None) -> Path:
     return Path(__file__).resolve().parents[4]
 
 
+def _has_host_migration_tools() -> bool:
+    return bool(shutil.which("bash") and shutil.which("psql"))
+
+
 def migrate_ops_database(
     connection: OpsMonitoringConnection,
     database: str,
@@ -187,12 +194,14 @@ def migrate_ops_database(
         "POSTGRES_DB": DEFAULT_BUSINESS_DATABASE,
         "OPS_POSTGRES_DB": database,
     }
-    if shutil.which("bash") and shutil.which("psql"):
+    if _has_host_migration_tools():
         try:
             subprocess.run(
                 ["bash", str(script)], check=True, timeout=timeout, env=base_env,
                 stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
             )
+        except subprocess.TimeoutExpired as exc:
+            raise OpsMonitoringRuntimeError(f"Ops SQL migration timed out after {timeout}s") from exc
         except subprocess.CalledProcessError as exc:
             raise OpsMonitoringRuntimeError(
                 f"Ops migration script failed: {exc.stderr.decode(errors='replace').strip()[:500]}"
@@ -225,6 +234,8 @@ def migrate_ops_database(
     }
     try:
         subprocess.run(command, check=True, timeout=timeout, env=run_env, stdout=subprocess.DEVNULL)
+    except subprocess.TimeoutExpired as exc:
+        raise OpsMonitoringRuntimeError(f"Ops SQL migration timed out after {timeout}s") from exc
     except subprocess.CalledProcessError as exc:
         raise OpsMonitoringRuntimeError("Ops migration script failed inside the migration container") from exc
 
@@ -315,7 +326,9 @@ class OpsMonitoringRuntime:
             return subprocess.run(
                 command, capture_output=True, text=True, env=env, timeout=timeout, check=False,
             )
-        except (OSError, subprocess.TimeoutExpired) as exc:
+        except subprocess.TimeoutExpired as exc:
+            raise OpsMonitoringRuntimeError(f"Docker command timed out after {timeout}s: {' '.join(command)}") from exc
+        except OSError as exc:
             raise OpsMonitoringRuntimeError(f"Docker command failed: {' '.join(command)}") from exc
 
     def _require_success(self, result: subprocess.CompletedProcess, context: str) -> None:
@@ -347,6 +360,17 @@ class OpsMonitoringRuntime:
         result = self._run(command)
         self._require_success(result, f"list {kind} by label")
         return result.stdout.split()
+
+    def _prepare_migration_image(self) -> None:
+        """Only the Docker fallback needs a GNU mktemp-capable migration image."""
+        if _has_host_migration_tools():
+            return
+        cached = self._run([self.docker, "image", "ls", "--quiet", DEFAULT_MIGRATION_IMAGE], timeout=15)
+        self._require_success(cached, "check Ops migration image cache")
+        if not cached.stdout.strip():
+            pulled = self._run([self.docker, "pull", DEFAULT_MIGRATION_IMAGE],
+                               timeout=MIGRATION_IMAGE_PULL_TIMEOUT_SECONDS)
+            self._require_success(pulled, f"pull Ops migration image {DEFAULT_MIGRATION_IMAGE}")
 
     def _create_network(self) -> None:
         self._require_success(
@@ -491,6 +515,7 @@ class OpsMonitoringRuntime:
         resources are reclaimed from its ``finally`` block.
         """
         try:
+            self._prepare_migration_image()
             self._create_network()
             self._create_volumes()
             self._start_postgres()

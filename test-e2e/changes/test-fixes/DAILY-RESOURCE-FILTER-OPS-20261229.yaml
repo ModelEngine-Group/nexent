@@ -1,0 +1,25 @@
+schema_version: '1.0'
+change:
+  change_id: DAILY-RESOURCE-FILTER-OPS-20261229
+  change_type: test-fix
+  title: Refresh Workbench tag selection and Ops startup checks
+  description: >-
+    Exercise the grouped tag filter with the Business dimension and Finance checkbox,
+    verify the structured predicate, and retain selection, cancellation and layout checks.
+    Keep the Ops route set strict and check both sandbox network allowlist methods.
+    Prepare the migration image separately from the isolated Ops SQL deadline.
+  affected_features:
+    existing: []
+    added: []
+    modified: [WB-CONTROLS, OPS-BOOTSTRAP]
+    retired: []
+  affected_cases:
+    existing: []
+    added: []
+    modified: [WB-CONTROLS-D4-001, WB-CONTROLS-D4-005, OPS-BOOTSTRAP-D5-001]
+    retired: []
+  notes: >-
+    The browser journeys keep their controlled tenant and API fixtures within
+    the browser context. Ops owns its loopback subprocesses, ports and temporary
+    files and reaps the processes after each startup. No shared business assets
+    are needed. Ops monitoring image preparation is tested separately offline.
