@@ -113,7 +113,7 @@ export default function ResourceReviewCenter({
       ? Number(params.get("page_size"))
       : 10,
   };
-  const { list, detail, decision, withdrawal, takeDown } = useResourceReviews(
+  const { list, detail, decision, withdrawal } = useResourceReviews(
     query,
     target.resourceType,
     target.reviewId,
@@ -219,26 +219,6 @@ export default function ResourceReviewCenter({
       },
     });
   };
-  const confirmTakeDown = (row: ResourceReview) => {
-    modal.confirm({
-      centered: true,
-      title: t("repository.listingStatus.confirmTakeDownTitle"),
-      content: t("repository.listingStatus.confirmTakeDownContent", {
-        name: row.name,
-      }),
-      okText: t("repository.listingStatus.takeDown"),
-      okButtonProps: { danger: true },
-      cancelText: t("common.cancel"),
-      onOk: async () => {
-        try {
-          await takeDown.mutateAsync(row.review_id);
-          message.success(t("repository.mine.takeDownSuccess"));
-        } catch {
-          message.error(t("repository.mine.takeDownError"));
-        }
-      },
-    });
-  };
   const typeOptions = ["all", "agent", "mcp", "skill"].map((value) => ({
     value,
     label: t(`resourceCenter.${value === "all" ? "allTypes" : `tab.${value}`}`),
@@ -256,17 +236,6 @@ export default function ResourceReviewCenter({
           onClick={() => open(row)}
         >
           {t("resourceCenter.viewDetail")}
-        </Button>
-      )}
-      {inline && row.status === "approved" && row.can_take_down && (
-        <Button
-          autoInsertSpace={false}
-          type="link"
-          danger
-          className="!h-auto !p-0"
-          onClick={() => confirmTakeDown(row)}
-        >
-          {t("repository.listingStatus.takeDown")}
         </Button>
       )}
       {row.status === "pending_review" &&

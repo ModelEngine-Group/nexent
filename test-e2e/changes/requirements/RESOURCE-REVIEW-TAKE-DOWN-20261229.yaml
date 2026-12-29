@@ -3,8 +3,8 @@ change:
   change_id: RESOURCE-REVIEW-TAKE-DOWN-20261229
   change_type: requirement
   requirement_id: RESOURCE-REVIEW-TAKE-DOWN-20261229
-  title: Offer the existing repository take-down operation on current approved requests
-  description: Recheck the live listing and its latest approval when confirming take-down in the review list. Retain review history.
+  title: Keep take-down controls in the repository and completed reviews read-only
+  description: Show details only for completed reviews, regardless of listing eligibility. Preserve the repository controls, review history and existing API permissions.
   affected_features: {existing: [RESOURCE-CENTER-REVIEW, RESOURCE-CENTER-LIFECYCLE], added: [], modified: [], retired: []}
   affected_cases: {existing: [], modified: [], added: [], retired: []}
   traditional_ut:
@@ -19,6 +19,7 @@ change:
     - frontend/tests/component/resourceReviewSubmission.test.tsx
     behaviors:
     - Verify current approval, listing ownership and source mapping for Agent, MCP and Skill.
-    - Confirm or cancel from the operations column, refresh caches and preserve approval history.
-    reason: Existing listing operations are reused. The additional review binding and action projection are covered at query, service, API and component boundaries.
+    - Open completed review details without a take-down or withdrawal action, including when can_take_down is true.
+    - Preserve pending withdrawal and existing API and cache behavior.
+    reason: Component tests cover the operations column. Existing query, service and API tests retain coverage of the unchanged listing permissions.
   notes: See ../nexent-doc/docs/Developing/rsc-review-take-down/design.md. Existing warehouse tests do not exercise this entry point. Unified cross-service and browser cases lack runnable bindings for this flow.

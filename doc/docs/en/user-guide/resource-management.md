@@ -172,16 +172,14 @@ Open **Resource Space → Review center**. Search by name or filter by resource 
 | Status | What the applicant can do next |
 | --- | --- |
 | Pending | Select the name to check the details. To cancel your own request, select **Withdraw** in the **Actions** column and confirm. |
-| Approved | Select **View details** to check the request. If it matches the current listing and you have permission, select **Take down** next to it and confirm. |
+| Approved | Select **View details** to check the request. To remove a listing you have permission to manage, find it in the corresponding repository category, select **Take down**, and confirm. |
 | Rejected | Read the review comments, edit the resource, and submit a revised request. |
 
 Withdrawing removes the request from the review list. Any published version stays available, and you can submit a new request. You cannot withdraw an approved or rejected request.
 
 ![Withdraw a pending request from the Actions column](./assets/resource-repository/review-withdraw.png)
 
-After you take down a listing, it disappears from the repository. The review stays **Approved** and its details remain available. Reviews of older versions do not show **Take down**.
-
-![Take down the currently listed version from its review](./assets/resource-repository/review-take-down.png)
+After you take down a listing, it disappears from the repository. The review stays **Approved** and its details remain available.
 
 **Approving or rejecting a request** requires review permission for that resource type. Open a pending request, check the details, select **Approve** or **Reject**, add an optional comment, and confirm. If the request has changed or another reviewer has processed it, check its latest status before taking further action.
 

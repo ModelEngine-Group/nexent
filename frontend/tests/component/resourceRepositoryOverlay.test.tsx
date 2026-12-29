@@ -337,8 +337,8 @@ test("withdraws only a permitted pending request after confirmation", async () =
   }
 });
 
-test("takes down an eligible approval without losing the review details", async () => {
-  const mutateAsync = vi.fn().mockResolvedValue({ taken_down: true });
+test("only opens details for completed reviews even when take-down is permitted", async () => {
+  const mutateAsync = vi.fn();
   const approved = {
     resource_type: "skill",
     name: "My listing",
@@ -353,10 +353,12 @@ test("takes down an eligible approval without losing the review details", async 
       data: {
         items: [
           approved,
-          { ...approved, review_id: "42", can_take_down: false },
-          { ...approved, review_id: "43", status: "rejected" },
+          { ...approved, resource_type: "agent", review_id: "42" },
+          { ...approved, resource_type: "mcp", review_id: "43" },
+          { ...approved, review_id: "44", can_take_down: false },
+          { ...approved, review_id: "45", status: "rejected" },
         ],
-        pagination: { total: 3, total_pages: 1 },
+        pagination: { total: 5, total_pages: 1 },
       },
     },
     detail: {},
@@ -365,24 +367,19 @@ test("takes down an eligible approval without losing the review details", async 
     takeDown: { mutateAsync },
   };
   useResourceReviews.mockReturnValue(mockReviews);
-  const { cleanup, router } = renderRepository("tab=review&status=approved");
+  const { cleanup, router } = renderRepository("tab=review");
   try {
-    const button = await screen.findByText("repository.listingStatus.takeDown");
-    expect(screen.getAllByText("resourceCenter.viewDetail")).toHaveLength(3);
-    fireEvent.click(button);
-    fireEvent.click(await screen.findByText("common.cancel"));
-    await waitFor(() => expect(screen.queryByText("common.cancel")).toBeNull());
-    expect(mutateAsync).not.toHaveBeenCalled();
-    fireEvent.click(button);
-    const dialog = await screen.findByRole("dialog");
-    fireEvent.click(
-      within(dialog).getByText("repository.listingStatus.takeDown")
+    const details = await screen.findAllByText("resourceCenter.viewDetail");
+    expect(details).toHaveLength(5);
+    expect(screen.queryByText("repository.listingStatus.takeDown")).toBeNull();
+    expect(screen.queryByText("resourceCenter.review.withdraw")).toBeNull();
+    fireEvent.click(details[0]);
+    await waitFor(() =>
+      expect(
+        new URLSearchParams(router.state.location.search).get("review_id")
+      ).toBe(approved.review_id)
     );
-    expect(
-      await screen.findByText("repository.mine.takeDownSuccess")
-    ).toBeVisible();
-    expect(mutateAsync).toHaveBeenCalledExactlyOnceWith(approved.review_id);
-    expect(router.state.location.search).toBe("?tab=review&status=approved");
+    expect(mutateAsync).not.toHaveBeenCalled();
   } finally {
     cleanup();
     useResourceReviews.mockReturnValue({
