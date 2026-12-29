@@ -19,6 +19,8 @@ change:
     - frontend/tests/component/resourceReviewSubmission.test.tsx
     behaviors:
     - Verify current approval, listing ownership and source mapping for Agent, MCP and Skill.
+    - Protect system agents and limit cross-tenant take-down to super administrators managing MCP listings.
+    - Map denied, missing and changed MCP listings to the expected errors without rewriting approval history.
     - Open completed review details without a take-down or withdrawal action, including when can_take_down is true.
     - Preserve pending withdrawal and existing API and cache behavior.
     reason: Component tests cover the operations column. Existing query, service and API tests retain coverage of the unchanged listing permissions.

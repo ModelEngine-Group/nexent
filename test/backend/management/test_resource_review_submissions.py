@@ -12,8 +12,8 @@ from sqlalchemy import JSON, Integer, MetaData, create_engine
 from sqlalchemy.dialects import postgresql
 from sqlalchemy.orm import Session
 
-from contracts.errors.exceptions import ReviewConflictError, UnauthorizedError
-from contracts.system.review import ReviewDecisionRequest, ReviewListQuery
+from contracts.errors.exceptions import ForbiddenError, McpNotFoundError, ReviewConflictError, UnauthorizedError
+from contracts.system.review import ReviewDecisionRequest, ReviewListingActionRequest, ReviewListQuery
 from management.db.agent.models import AgentRepository
 from infrastructure.rdb.mcp_execution_records import McpMarketRecord
 from infrastructure.rdb.skill_execution_records import SkillRepository
@@ -289,6 +289,34 @@ def test_take_down_rechecks_current_approval_under_lock(isolated, mocker, status
         reviews.decide_repository_review(11, "submitter", "tenant", "DEV", SimpleNamespace(decision="take_down"))
     change.assert_not_called()
     isolated.flush.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "failure,expected,message",
+    [
+        (ForbiddenError, UnauthorizedError, "Repository take-down permission is required"),
+        (McpNotFoundError, ReviewConflictError, "REVIEW_MAPPING_CONFLICT"),
+        (ValueError, ReviewConflictError, "REVIEW_MAPPING_CONFLICT"),
+    ],
+)
+def test_failed_mcp_take_down_preserves_approval(isolated, mocker, failure, expected, message):
+    record = application(resource_type="mcp", review_status="approved", repository_id=9, reviewed_by="reviewer")
+    original = vars(record).copy()
+    mocker.patch.object(reviews, "get_review", return_value=record)
+    mocker.patch.object(reviews, "current_listing_owners", return_value={record.review_id: "owner"})
+    cause = failure("Listing changed")
+    change = mocker.patch("management.services.repository.mcp.service.change_mcp_market_status_impl", side_effect=cause)
+
+    with pytest.raises(expected, match=message) as exc:
+        reviews.decide_repository_review(
+            record.review_id, "owner", "tenant", "DEV", ReviewListingActionRequest(decision="take_down")
+        )
+
+    assert exc.value.__cause__ is cause
+    change.assert_called_once_with(market_id=9, new_status="not_shared", user_id="owner", tenant_id="tenant")
+    assert vars(record) == original
+    isolated.flush.assert_not_called()
+    reviews.create_repository_review_notification.assert_not_called()
 
 
 @pytest.mark.parametrize("kind", ["agent", "skill", "mcp"])

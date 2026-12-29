@@ -80,6 +80,28 @@ def test_take_down_requires_matching_live_owner_and_market_permission(session, m
     assert buttons() == [True, True, False]
 
 
+@pytest.mark.parametrize(
+    "kind,listing_tenant,role,expected",
+    [
+        ("agent", reviews.SYSTEM_TENANT_ID, "SU", False),
+        ("agent", "other", "SU", False),
+        ("skill", "other", "SU", False),
+        ("mcp", "other", "ADMIN", False),
+        ("mcp", "other", "SU", True),
+    ],
+)
+def test_take_down_respects_tenant_boundaries(session, mocker, kind, listing_tenant, role, expected):
+    record = application(resource_type=kind, tenant_id=listing_tenant, review_status="approved", repository_id=9)
+    mocker.patch.object(reviews, "list_reviews", return_value=([record], 1))
+    mocker.patch.object(reviews, "_names", return_value={})
+    mocker.patch.object(reviews, "current_listing_owners", return_value={record.review_id: "owner"})
+
+    result = reviews.list_repository_reviews("owner", reviews.SYSTEM_TENANT_ID, role, ReviewListQuery())
+
+    assert result["items"][0]["can_take_down"] is expected
+    assert result["items"][0]["allowed_actions"] == []
+
+
 def test_list_projects_global_pagination_and_submitter(session, mocker):
     record = application()
     operation = mocker.patch.object(reviews, "list_reviews", return_value=([record], 21))
