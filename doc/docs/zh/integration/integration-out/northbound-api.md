@@ -1152,6 +1152,56 @@ curl -X POST "https://your-nexent-domain.com/nb/v1/monitoring/models/refresh" \
   -d '{"start_date": "2026-11-20", "end_date": "2026-11-27"}'
 ```
 
+## 用户与租户管理
+
+使用管理员的 `Authorization: Bearer <API Key>`，请求路径统一加上 `/nb/v1`。这些接口管理可登录用户。创建仅供 API 调用的账号请使用 `/nb/v1/api-users/batch`。JSON 成功响应包含 `message`、`requestId` 和 `data`。请勿在日志里记录口令、工作簿或包含密码的响应。
+
+### 查询和维护用户
+
+管理员可管理本租户，超级管理员可用查询参数 `tenant_id` 指定其他租户。查询用户、角色、分组及导入时省略该参数会使用调用者所在租户。按用户 ID 操作时由系统检查目标所属租户。
+
+| 方法与路径 | 使用方法 |
+| --- | --- |
+| `GET /users` | `page` 默认 1，`page_size` 默认 20，最大 100。用 `search` 搜索邮箱或用户名，重复传 `roles` 和 `group_ids` 筛选。按创建时间排序，`sort_order` 可选 `asc` 或 `desc`。读取 `data.users` 和 `data.total`，旧账号的 `username` 可能为空。 |
+| `GET /roles/options` | 查询内置及自定义角色。 |
+| `GET /users/{user_id}/assignable-roles` | 获取可授予、可移除及锁定的角色。 |
+| `GET /groups/tree` | 返回用户组、父组 ID、路径和成员数。 |
+| `PUT /users/{user_id}` | 请求体示例 `{"roles":["DEV","USER"],"group_ids":[12,15]}`。传完整角色列表。省略组列表保留原组，空数组清空组。任一项失败均不写入。 |
+| `POST /users/{user_id}/password-reset` | 必填 `admin_password` 验证操作人的本地密码。可选 `password` 指定新密码，省略则生成。成功时读取 `data.password`，目标用户原会话失效，下次登录必须改密。 |
+| `POST /users/batch-delete/preview` | 提交 `{"tenant_id":"<tenant>","user_ids":["<user>"]}`，可选 1 至 500 项。检查 `user_count`、`personal_kb_count` 和按所有者分组的 `personal_knowledge_bases`。数量为 null 表示无法获取。 |
+| `POST /users/batch-delete` | 确认后提交与预览相同的请求体。读取 `deleted_count`。存在受保护用户时整批拒绝。 |
+
+### 用 Excel 批量创建及修改
+
+同一批次使用同一操作人、租户和 Management 进程。多副本环境需保证请求进入同一进程。预览或结果在进程重启后失效。
+
+1. 用 `GET /users/import/template` 下载模板，在首个工作表填写数据。说明页示例不会导入。文件上限 2 MiB，最多 500 行数据。
+2. 用 `POST /users/import/preview` 将 .xlsx 文件作为原始请求体上传。按邮箱匹配已有用户。新用户须填写唯一用户名，角色留空默认 `USER`，密码留空自动生成。已有用户保留用户名和密码，角色或组留空保留对应设置。
+3. 查看 `data.batch_id`、`data.summary` 和 `data.rows`。若 `summary.problem` 大于零，用 `GET /users/import/{batch_id}/problems` 下载异常行。导出时密码已清空，修正并按需补填后重新预览。
+4. 无异常时用 `POST /users/import/{batch_id}/execute` 整批提交。若数据已变化，请重新预览。执行响应的 `rows` 仅为新账号返回初始密码。
+5. 当 `result_available` 为 true 时，可在 10 分钟内用 `POST /users/import/{batch_id}/result` 下载一次 Excel。用 `DELETE /users/import/{batch_id}` 提前关闭批次，成功返回 204，已入库的用户不受影响。
+
+```bash
+curl -H "Authorization: Bearer $NEXENT_API_KEY" \
+  -H "Content-Type: application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" \
+  --data-binary @users.xlsx "$BASE_URL/nb/v1/users/import/preview?tenant_id=$TENANT_ID"
+```
+
+### 创建和维护租户
+
+| 方法与路径 | 权限及用途 |
+| --- | --- |
+| `GET /tenants` | 超级管理员分页查询，读取 `data.tenants`。 |
+| `GET /tenants/{tenant_id}` | 超级管理员或本租户管理员查看租户名称及默认组。 |
+| `GET /skills/official` | 超级管理员查询官方技能及安装状态，可指定 `tenant_id`。 |
+| `POST /tenants` | 超级管理员填写 `tenant_name` 创建租户。可传 `initial_admin` 对象，包含 `email`、`username`、`password`。可选 `skill_names` 字符串数组和 `locale`（zh 或 en）。 |
+| `PUT /tenants/{tenant_id}` | 超级管理员或本租户管理员提交 `{"tenant_name":"新名称"}` 重命名。 |
+| `DELETE /tenants/{tenant_id}` | 仅超级管理员可删除，操作会级联清理租户资源。 |
+
+创建成功返回 201，默认组、标签库及可选的首位管理员随租户一并初始化。首位管理员加入默认组并在首次登录时改密。技能在创建后安装，请核对 `installed_skill_names`。安装失败时租户仍保留。
+
+常见错误包括 403 权限不足、404 目标不存在或批次已不可用、409 业务冲突、413 文件过大和 429 资源超限。网关可通过 `GATEWAY_NB_EXCLUDED_CAPABILITIES` 单独关闭 `tenants.delete` 或 `users.password_reset`。按路径排除会同时禁用该路径上的所有方法。
+
 ## 🧭 其他可用接口
 
 除对话与聊天接口外，北向 API 还提供以下能力（路径均以 `/nb/v1` 为前缀）：

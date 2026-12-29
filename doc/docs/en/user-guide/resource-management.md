@@ -358,11 +358,9 @@ In the scenario of XX City People's Hospital, the correspondence between Nexent 
 - **Work Requirement**: Manage all resources within the Orthopedics tenant, create accounts and configure permissions for newly hired spine surgeons
 - **Operation Process in Nexent Platform**:
   1. **Login to System**: Log in to Nexent platform with Administrator account
-  2. **Enter User Management**: Click the "User Management" tab
-  3. **Create New User**:
-     - Click "Create Invitation Code", configure the group and developer permissions for this doctor
-  4. **Assign User Groups**:
-     - This doctor also needs to join the subsequently created "Spine Surgery New Group" user group, enter "User Management" to edit
+  2. **Invite the doctor**. [Create an invitation](./invitation-code) under **Resource Management → Invitations**. Select Developer and the initial group.
+  3. **Verify registration**. After the doctor registers, search by email or username under **Resource Management → Users**.
+  4. **Assign groups**. Select [Edit](./users-and-permissions#edit-user), keep the existing group selected, add Spine Surgery New Group, and confirm.
   5. **Check Agent Permissions**:
      - Open **Resource Space → Agents** to find shared Orthopedics templates
      - Check if the permission settings for "Spine CT Image Analysis Assistant" are correct (visible and editable to the Spine Surgery Group)
