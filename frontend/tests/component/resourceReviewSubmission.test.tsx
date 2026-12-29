@@ -5,6 +5,8 @@ import {
   decideResourceReview,
   fetchLegacyResourceReview,
   submitResourceReview,
+  takeDownReviewedListing,
+  withdrawResourceReview,
 } from "@/services/resourceReviewService";
 import { buildUnifiedRepositoryReviewDeepLink } from "@/lib/notificationNavigation";
 import {
@@ -29,6 +31,36 @@ vi.mock("@/lib/auth", () => ({ getAuthHeaders: () => ({}) }));
 beforeEach(() => request.mockReset());
 
 describe("independent review applications", () => {
+  it("binds take-down to the approval rather than the reusable listing ID", async () => {
+    request.mockResolvedValue({
+      ok: true,
+      json: async () => ({ taken_down: true }),
+    });
+    await takeDownReviewedListing("9007199254740993");
+    expect(request).toHaveBeenCalledWith(
+      "/api/reviews/9007199254740993/decision",
+      expect.objectContaining({
+        method: "POST",
+        body: JSON.stringify({ decision: "take_down" }),
+      })
+    );
+  });
+
+  it("withdraws by review ID without sending a reviewer opinion or identity", async () => {
+    request.mockResolvedValue({
+      ok: true,
+      json: async () => ({ withdrawn: true }),
+    });
+    await withdrawResourceReview("9007199254740993");
+    expect(request).toHaveBeenCalledWith(
+      "/api/reviews/9007199254740993/decision",
+      expect.objectContaining({
+        method: "POST",
+        body: JSON.stringify({ decision: "withdraw" }),
+      })
+    );
+  });
+
   it("uses repository identity only at the legacy mapping endpoint", async () => {
     request.mockResolvedValue({
       ok: true,
@@ -65,11 +97,11 @@ describe("independent review applications", () => {
     const result = await decideResourceReview(
       "9007199254740993",
       "approve",
-      "  opinion  ",
+      "  opinion  "
     );
     expect(result.status).toBe("approved");
     expect(request.mock.calls[0][0]).toBe(
-      "/api/reviews/9007199254740993/decision",
+      "/api/reviews/9007199254740993/decision"
     );
     expect(JSON.parse(request.mock.calls[0][1].body)).toEqual({
       decision: "approve",
@@ -80,17 +112,17 @@ describe("independent review applications", () => {
   it("uses review_id in external and notification destinations", () => {
     const target = { tab: "review" as const, reviewId: "9007199254740993" };
     expect(buildResourceRepositoryHref("zh", target)).toContain(
-      "review_id=9007199254740993",
+      "review_id=9007199254740993"
     );
     expect(
       parseResourceRepositoryTarget(
-        new URLSearchParams("tab=review&review_id=41"),
-      ),
+        new URLSearchParams("tab=review&review_id=41")
+      )
     ).toEqual({ valid: true, target: { tab: "review", reviewId: "41" } });
     expect(
       parseResourceRepositoryTarget(
-        new URLSearchParams("tab=review&review_id=41&repository_id=1"),
-      ),
+        new URLSearchParams("tab=review&review_id=41&repository_id=1")
+      )
     ).toMatchObject({ valid: false });
     const item = {
       resource_type: "resource_review",
@@ -99,7 +131,7 @@ describe("independent review applications", () => {
       details: {},
     } as NotificationItem;
     expect(buildUnifiedRepositoryReviewDeepLink("zh", item)).toContain(
-      "review_id=9007199254740993",
+      "review_id=9007199254740993"
     );
   });
 
@@ -111,7 +143,7 @@ describe("independent review applications", () => {
       details: {},
     } as NotificationItem;
     expect(buildUnifiedRepositoryReviewDeepLink("zh", item)).not.toContain(
-      "review_id=",
+      "review_id="
     );
   });
   it.each(["agent", "skill", "mcp"])(
@@ -132,10 +164,10 @@ describe("independent review applications", () => {
         expect(params.get("repository_id")).toBe("9007199254740993");
         expect(params.has("review_id")).toBe(false);
         expect(params.get("tab")).toBe(
-          event.endsWith("pending") ? "review" : type,
+          event.endsWith("pending") ? "review" : type
         );
         expect(parseResourceRepositoryTarget(params).valid).toBe(true);
       }
-    },
+    }
   );
 });

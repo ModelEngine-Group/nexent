@@ -1,0 +1,24 @@
+schema_version: '1.0'
+change:
+  change_id: RESOURCE-REVIEW-TAKE-DOWN-20261229
+  change_type: requirement
+  requirement_id: RESOURCE-REVIEW-TAKE-DOWN-20261229
+  title: Offer the existing repository take-down operation on current approved requests
+  description: Recheck the live listing and its latest approval when confirming take-down in the review list. Retain review history.
+  affected_features: {existing: [RESOURCE-CENTER-REVIEW, RESOURCE-CENTER-LIFECYCLE], added: [], modified: [], retired: []}
+  affected_cases: {existing: [], modified: [], added: [], retired: []}
+  traditional_ut:
+    decision: strengthen
+    test_selectors:
+    - test/backend/management/test_resource_review_api.py
+    - test/backend/management/test_resource_review_projection.py
+    - test/backend/management/test_resource_review_queries.py
+    - test/backend/management/test_resource_review_submissions.py
+    - frontend/tests/component/resourceRepositoryOverlay.test.tsx
+    - frontend/tests/component/resourceReviewCache.test.tsx
+    - frontend/tests/component/resourceReviewSubmission.test.tsx
+    behaviors:
+    - Verify current approval, listing ownership and source mapping for Agent, MCP and Skill.
+    - Confirm or cancel from the operations column, refresh caches and preserve approval history.
+    reason: Existing listing operations are reused. The additional review binding and action projection are covered at query, service, API and component boundaries.
+  notes: See ../nexent-doc/docs/Developing/rsc-review-take-down/design.md. Existing warehouse tests do not exercise this entry point. Unified cross-service and browser cases lack runnable bindings for this flow.

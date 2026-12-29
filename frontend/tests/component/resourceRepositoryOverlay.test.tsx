@@ -7,7 +7,7 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
-import { ConfigProvider, Drawer, Modal } from "antd";
+import { App, ConfigProvider, Drawer, Modal } from "antd";
 import { useState } from "react";
 import { createBrowserRouter, RouterProvider } from "react-router";
 import { expect, test, vi } from "vitest";
@@ -15,7 +15,13 @@ import ResourceRepositoryPage from "@/app/resource-space/page";
 import { useRepositoryPresentation } from "@/hooks/useRepositoryPresentation";
 
 const { useResourceReviews } = vi.hoisted(() => ({
-  useResourceReviews: vi.fn(() => ({ list: {}, detail: {}, decision: {} })),
+  useResourceReviews: vi.fn(() => ({
+    list: {},
+    detail: {},
+    decision: {},
+    withdrawal: {},
+    takeDown: {},
+  })),
 }));
 
 vi.mock("@/base-path.mjs", () => ({ BASE_PATH: "/team/web" }));
@@ -110,7 +116,9 @@ function renderRepository(search: string) {
             drawer={{ mask: { closable: false } }}
             modal={{ mask: { closable: false } }}
           >
-            <ResourceRepositoryPage />
+            <App>
+              <ResourceRepositoryPage />
+            </App>
           </ConfigProvider>
         ),
       },
@@ -269,9 +277,127 @@ test("switches MCP views and filters after a routed search update", async () => 
   }
 });
 
+test("withdraws only a permitted pending request after confirmation", async () => {
+  const mutateAsync = vi.fn().mockResolvedValue({ withdrawn: true });
+  const pending = {
+    resource_type: "skill",
+    name: "My skill",
+    review_id: "9007199254740993",
+    submitter: {},
+    status: "pending_review",
+    allowed_actions: ["withdraw"],
+  };
+  useResourceReviews.mockReturnValue({
+    list: {
+      data: {
+        items: [
+          pending,
+          {
+            ...pending,
+            name: "Other",
+            review_id: "42",
+            allowed_actions: ["approve", "reject"],
+          },
+          { ...pending, name: "Done", review_id: "43", status: "approved" },
+        ],
+        pagination: { total: 3, total_pages: 1 },
+      },
+    },
+    detail: {},
+    decision: {},
+    withdrawal: { mutateAsync },
+    takeDown: {},
+  });
+  const { cleanup, router } = renderRepository("tab=review");
+  try {
+    const button = await screen.findByText("resourceCenter.review.withdraw");
+    expect(screen.getByText("resourceCenter.review.approve")).toBeVisible();
+    expect(screen.getByText("resourceCenter.viewDetail")).toBeVisible();
+    fireEvent.click(button);
+    fireEvent.click(await screen.findByText("common.cancel"));
+    await waitFor(() => expect(screen.queryByText("common.cancel")).toBeNull());
+    expect(mutateAsync).not.toHaveBeenCalled();
+    fireEvent.click(button);
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.click(within(dialog).getByText("resourceCenter.review.withdraw"));
+    expect(
+      await screen.findByText("resourceCenter.review.withdrawSuccess")
+    ).toBeVisible();
+    expect(mutateAsync).toHaveBeenCalledExactlyOnceWith(pending.review_id);
+    expect(router.state.location.search).toBe("?tab=review");
+  } finally {
+    cleanup();
+    useResourceReviews.mockReturnValue({
+      list: {},
+      detail: {},
+      decision: {},
+      withdrawal: {},
+      takeDown: {},
+    });
+  }
+});
+
+test("takes down an eligible approval without losing the review details", async () => {
+  const mutateAsync = vi.fn().mockResolvedValue({ taken_down: true });
+  const approved = {
+    resource_type: "skill",
+    name: "My listing",
+    review_id: "9007199254740993",
+    status: "approved",
+    can_take_down: true,
+    submitter: {},
+    allowed_actions: [],
+  };
+  const mockReviews = {
+    list: {
+      data: {
+        items: [
+          approved,
+          { ...approved, review_id: "42", can_take_down: false },
+          { ...approved, review_id: "43", status: "rejected" },
+        ],
+        pagination: { total: 3, total_pages: 1 },
+      },
+    },
+    detail: {},
+    decision: {},
+    withdrawal: {},
+    takeDown: { mutateAsync },
+  };
+  useResourceReviews.mockReturnValue(mockReviews);
+  const { cleanup, router } = renderRepository("tab=review&status=approved");
+  try {
+    const button = await screen.findByText("repository.listingStatus.takeDown");
+    expect(screen.getAllByText("resourceCenter.viewDetail")).toHaveLength(3);
+    fireEvent.click(button);
+    fireEvent.click(await screen.findByText("common.cancel"));
+    await waitFor(() => expect(screen.queryByText("common.cancel")).toBeNull());
+    expect(mutateAsync).not.toHaveBeenCalled();
+    fireEvent.click(button);
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.click(
+      within(dialog).getByText("repository.listingStatus.takeDown")
+    );
+    expect(
+      await screen.findByText("repository.mine.takeDownSuccess")
+    ).toBeVisible();
+    expect(mutateAsync).toHaveBeenCalledExactlyOnceWith(approved.review_id);
+    expect(router.state.location.search).toBe("?tab=review&status=approved");
+  } finally {
+    cleanup();
+    useResourceReviews.mockReturnValue({
+      list: {},
+      detail: {},
+      decision: {},
+      withdrawal: {},
+      takeDown: {},
+    });
+  }
+});
+
 test("automatically searches review names after Chinese input and clears the search", async () => {
   const { router, cleanup } = renderRepository(
-    "tab=review&status=approved&page=3",
+    "tab=review&status=approved&page=3"
   );
   try {
     const input = await screen.findByPlaceholderText("resourceCenter.search");
@@ -284,11 +410,15 @@ test("automatically searches review names after Chinese input and clears the sea
 
     await waitFor(() => {
       expect(useResourceReviews).toHaveBeenLastCalledWith(
-        expect.objectContaining({ search: "医疗", status: "approved", page: 1 }),
+        expect.objectContaining({
+          search: "医疗",
+          status: "approved",
+          page: 1,
+        }),
         undefined,
         undefined,
         false,
-        undefined,
+        undefined
       );
     });
     expect(input).toHaveFocus();
@@ -301,12 +431,12 @@ test("automatically searches review names after Chinese input and clears the sea
         undefined,
         undefined,
         false,
-        undefined,
+        undefined
       );
     });
-    expect(new URLSearchParams(router.state.location.search).has("search")).toBe(
-      false,
-    );
+    expect(
+      new URLSearchParams(router.state.location.search).has("search")
+    ).toBe(false);
   } finally {
     cleanup();
   }

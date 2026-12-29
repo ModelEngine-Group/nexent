@@ -316,6 +316,11 @@
     "notConfigured": "Not configured",
     "review": {
       "confirmApprove": "Approve this application?",
+      "withdraw": "Withdraw",
+      "confirmWithdraw": "Withdraw the listing request for “{{name}}”?",
+      "withdrawHint": "This removes the request from the review list. You can submit it again. Any published version stays available.",
+      "withdrawSuccess": "Listing request withdrawn",
+      "withdrawFailed": "Could not confirm withdrawal. Check the latest review status.",
       "confirmReject": "Reject this application?",
       "approve": "Approve",
       "reject": "Reject",

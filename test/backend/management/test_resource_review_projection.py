@@ -44,6 +44,42 @@ def test_names_keep_email_and_first_cas_identity_without_inventing_users(session
     }
 
 
+@pytest.mark.parametrize("auditor", [False, True])
+def test_only_own_pending_rows_include_withdraw(session, mocker, auditor):
+    rows = [application(), application(submitted_user_id="other"), application(tenant_id="other"),
+            application(review_status="approved"), application(review_status="rejected")]
+    mocker.patch.object(reviews, "list_reviews", return_value=(rows, len(rows)))
+    mocker.patch.object(reviews, "_names", return_value={})
+    mocker.patch.object(reviews, "can_decide", return_value=auditor)
+    items = reviews.list_repository_reviews("submitter", "tenant", "DEV", ReviewListQuery())["items"]
+    audit = ["approve", "reject"] if auditor else []
+    assert [item["allowed_actions"] for item in items] == [[*audit, "withdraw"], audit, audit, [], []]
+
+
+@pytest.mark.parametrize("kind", ["agent", "skill", "mcp"])
+def test_take_down_requires_matching_live_owner_and_market_permission(session, mocker, kind):
+    rows = [application(resource_type=kind, review_id=n, review_status="approved", repository_id=n)
+            for n in (1, 2, 3)]
+    mocker.patch.object(reviews, "list_reviews", return_value=(rows, 3))
+    mocker.patch.object(reviews, "_names", return_value={})
+    mocker.patch.object(reviews, "current_listing_owners", return_value={1: "owner", 2: "other"})
+    grants = {f"{kind}_market:view", f"{kind}_market:audit"}
+    mocker.patch.object(reviews, "has_permission", side_effect=lambda role, point, **kw: point in grants)
+
+    def buttons():
+        items = reviews.list_repository_reviews("owner", "tenant", "DEV", ReviewListQuery())["items"]
+        return [item["can_take_down"] for item in items]
+
+    assert buttons() == [False, False, False]
+    grants.add(f"{kind}_market:edit")
+    if kind == "mcp":
+        assert buttons() == [False, False, False]
+        grants.add("mcp_market:delete")
+    assert buttons() == [True, False, False]
+    grants.add(f"{kind}_market:full_scope")
+    assert buttons() == [True, True, False]
+
+
 def test_list_projects_global_pagination_and_submitter(session, mocker):
     record = application()
     operation = mocker.patch.object(reviews, "list_reviews", return_value=([record], 21))

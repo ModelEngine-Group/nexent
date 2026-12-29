@@ -2,13 +2,15 @@
 
 """Submission immutability and publication orchestration without external I/O."""
 
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from datetime import datetime, timezone
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
+from sqlalchemy import JSON, Integer, MetaData, create_engine
 from sqlalchemy.dialects import postgresql
+from sqlalchemy.orm import Session
 
 from contracts.errors.exceptions import ReviewConflictError, UnauthorizedError
 from contracts.system.review import ReviewDecisionRequest, ReviewListQuery
@@ -189,6 +191,132 @@ def test_non_reviewer_cannot_decide_own_application(isolated, mocker):
         reviews.decide_repository_review(
             11, "submitter", "tenant", "DEV", ReviewDecisionRequest(decision="approve")
         )
+
+
+@pytest.mark.parametrize("kind", ["agent", "skill", "mcp"])
+def test_withdraw_own_review_releases_source_without_publishing(isolated, mocker, kind):
+    from management.services.notification.service import deactivate_notifications
+
+    record = application(resource_type=kind, repository_id=9, delete_flag="N")
+    get_review = mocker.patch.object(reviews, "get_review", return_value=record)
+    publish = mocker.patch.object(reviews, "_publish")
+    result = reviews.decide_repository_review(
+        11, "submitter", "tenant", "DEV", SimpleNamespace(decision="withdraw")
+    )
+    assert result == {"review_id": "11", "withdrawn": True}
+    reviews.lock_repository_source.assert_called_once_with(isolated, kind, "tenant", 3)
+    assert get_review.call_args.kwargs == {"for_update": True}
+    assert record.delete_flag == "Y" and record.updated_by == "submitter"
+    assert record.repository_id == 9 and record.reviewed_at is None
+    publish.assert_not_called()
+    isolated.execute.assert_not_called()
+    reviews.create_repository_review_notification.assert_not_called()
+    deactivate_notifications.assert_called_once_with(
+        event_type="repository_review_pending", resource_type="resource_review",
+        unique_id=11, updated_by="submitter",
+    )
+
+
+@pytest.mark.parametrize("actor,tenant", [("reviewer", "tenant"), ("submitter", "other")])
+def test_even_global_mcp_reviewers_cannot_withdraw_for_others(isolated, mocker, actor, tenant):
+    record = application(resource_type="mcp", delete_flag="N")
+    mocker.patch.object(reviews, "get_review", return_value=record)
+    with pytest.raises(UnauthorizedError):
+        reviews.decide_repository_review(11, actor, tenant, "SU", SimpleNamespace(decision="withdraw"))
+    assert record.delete_flag == "N"
+    isolated.flush.assert_not_called()
+
+
+@pytest.mark.parametrize("status", ["approved", "rejected", None])
+def test_withdrawal_rechecks_locked_application(isolated, mocker, status):
+    locked = application(review_status=status) if status else None
+    mocker.patch.object(reviews, "get_review", side_effect=[application(), locked])
+    with pytest.raises(ReviewConflictError, match="REVIEW_ALREADY_PROCESSED"):
+        reviews.decide_repository_review(11, "submitter", "tenant", "DEV", SimpleNamespace(decision="withdraw"))
+    isolated.flush.assert_not_called()
+
+
+def test_approval_loses_race_to_withdrawal(isolated, mocker):
+    mocker.patch.object(reviews, "get_review", side_effect=[application(), None])
+    publish = mocker.patch.object(reviews, "_publish")
+    with pytest.raises(ReviewConflictError, match="REVIEW_ALREADY_PROCESSED"):
+        reviews.decide_repository_review(11, "reviewer", "tenant", "ADMIN", ReviewDecisionRequest(decision="approve"))
+    publish.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "kind,operation,id_key,status_key",
+    [
+        ("agent", "repository.agent.publishing.update_agent_repository_status_impl", "agent_repository_id", "status"),
+        ("skill", "skill.repository.update_skill_repository_status_impl", "skill_repository_id", "status"),
+        ("mcp", "repository.mcp.service.change_mcp_market_status_impl", "market_id", "new_status"),
+    ],
+)
+def test_take_down_uses_live_listing_and_keeps_approval(isolated, mocker, kind, operation, id_key, status_key):
+    record = application(resource_type=kind, review_status="approved", repository_id=9,
+                         reviewed_at=datetime.now(timezone.utc), reviewed_by="reviewer")
+    original = vars(record).copy()
+    mocker.patch.object(reviews, "get_review", return_value=record)
+    owners = mocker.patch.object(reviews, "current_listing_owners", return_value={11: "owner"})
+    change = mocker.patch("management.services." + operation)
+    result = reviews.decide_repository_review(
+        11, "owner", "tenant", "DEV", SimpleNamespace(decision="take_down")
+    )
+    assert result == {"review_id": "11", "taken_down": True}
+    reviews.lock_repository_source.assert_called_once_with(isolated, kind, "tenant", 3)
+    owners.assert_called_once_with(isolated, [record], for_update=True)
+    change.assert_called_once_with(**{id_key: 9, status_key: "not_shared", "user_id": "owner", "tenant_id": "tenant"})
+    assert vars(record) == original
+    reviews.create_repository_review_notification.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "status,owners,error",
+    [
+        ("pending_review", {11: "submitter"}, ReviewConflictError),
+        ("rejected", {11: "submitter"}, ReviewConflictError),
+        ("approved", {}, ReviewConflictError),
+        ("approved", {11: "other"}, UnauthorizedError),
+    ],
+)
+def test_take_down_rechecks_current_approval_under_lock(isolated, mocker, status, owners, error):
+    original = application(review_status="approved", repository_id=9)
+    locked = application(review_status=status, repository_id=9)
+    mocker.patch.object(reviews, "get_review", side_effect=[original, locked])
+    mocker.patch.object(reviews, "current_listing_owners", return_value=owners)
+    change = mocker.patch("management.services.repository.agent.publishing.update_agent_repository_status_impl")
+    with pytest.raises(error):
+        reviews.decide_repository_review(11, "submitter", "tenant", "DEV", SimpleNamespace(decision="take_down"))
+    change.assert_not_called()
+    isolated.flush.assert_not_called()
+
+
+@pytest.mark.parametrize("kind", ["agent", "skill", "mcp"])
+def test_withdrawn_request_disappears_and_resubmission_gets_new_id(isolated, mocker, kind):
+    # Translate PostgreSQL storage types only on the isolated SQLite table.
+    model = reviews.ResourceReview
+    table = model.__table__.to_metadata(MetaData(), schema=None)
+    table.c.review_id.type = Integer()
+    table.c.resource_snapshot.type = JSON()
+    engine = create_engine("sqlite://", execution_options={"schema_translate_map": {model.__table__.schema: None}})
+    table.create(engine)
+    with Session(engine) as session:
+        mocker.patch.object(reviews, "repository_unit_of_work", return_value=nullcontext(session))
+        args = (kind, 3, "tenant", "submitter", "DEV", {"name": "Example"}, 1 if kind == "agent" else None)
+        first = reviews.save_submission(*args)
+        assert first["allowed_actions"] == ["withdraw"]
+        review_id = int(first["review_id"])
+        identity = ("submitter", "tenant", "DEV")
+        request = SimpleNamespace(decision="withdraw")
+        reviews.decide_repository_review(review_id, *identity, request)
+        assert reviews.list_reviews(session, *identity, ReviewListQuery()) == ([], 0)
+        with pytest.raises(LookupError):
+            reviews.decide_repository_review(review_id, *identity, request)
+        second = reviews.save_submission(*args)
+        assert second["review_id"] != first["review_id"]
+        rows, total = reviews.list_reviews(session, *identity, ReviewListQuery())
+        assert total == 1 and str(rows[0].review_id) == second["review_id"]
+    engine.dispose()
 
 
 def test_decision_cannot_resolve_record_outside_caller_tenant(isolated, mocker):
