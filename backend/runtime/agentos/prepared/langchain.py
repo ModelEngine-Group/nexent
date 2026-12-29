@@ -9,7 +9,7 @@ from agentos.protocol import AgentResource, LangChainToolBinding
 from contracts.errors.exceptions import ValidationError
 from agentos.identity import ServicePrincipal
 from tools.local.langchain import (
-    build_langchain_tool, langchain_binding_revision, load_langchain_plugin,
+    apply_langchain_tool_description_fallback, build_langchain_tool, langchain_binding_revision, load_langchain_plugin,
     read_bound_langchain_tools, read_skill_derived_langchain_tools,
 )
 from nexent.core.agents.contracts.config import ToolConfig
@@ -55,6 +55,7 @@ def materialize_langchain_tools(resource: AgentResource, actor: ServicePrincipal
             revision = langchain_binding_revision(scope, row, tool, reference.module_file, reference.module_revision)
             if not compare_digest(revision, reference.revision):
                 raise ValueError("LangChain tool revision changed")
+            tool = apply_langchain_tool_description_fallback(tool, row)
             plugin_key = (reference.module_file, reference.module_revision)
             if plugin_key not in loaded:
                 loaded[plugin_key] = load_langchain_plugin(*plugin_key)
