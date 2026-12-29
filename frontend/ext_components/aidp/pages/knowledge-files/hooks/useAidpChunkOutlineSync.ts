@@ -15,6 +15,7 @@ import type { PdfNavigation } from "@/types/file";
 import type {
   AidpChunk,
   AidpChunkDetail,
+  AidpFileStructure,
   AidpStructureNode,
 } from "@/ext_components/aidp/shared/types/chunks";
 import { useAidpQueryScope } from "@/ext_components/aidp/shared/hooks/useAidpQueryScope";
@@ -33,6 +34,19 @@ export interface WordChunkPosition {
 export interface WordOutline {
   position?: WordChunkPosition;
   remember: (position: WordChunkPosition) => void;
+}
+
+// Word can omit level. Use the same hierarchy as the tree when several
+// headings match one chunk. Reading order places parents before children.
+function withWordDepths(structure: AidpFileStructure): AidpFileStructure {
+  const depths = new Map<string, number>();
+  const nodes = structure.nodes.map((node) => {
+    const parent = node.parent_id ? depths.get(node.parent_id) : undefined;
+    const level = (parent ?? 0) + 1;
+    depths.set(node.node_id, level);
+    return node.level === level ? node : { ...node, level };
+  });
+  return { ...structure, nodes };
 }
 
 function sectionFor(
@@ -136,6 +150,7 @@ export function useAidpChunkOutlineSync({
     queryKey: [...scope.key, "file-structure", kdsId, fileUuid],
     queryFn: ({ signal }) => service.getFileStructure(kdsId, fileUuid, signal),
     enabled: scope.enabled && (!!navigation || !!word),
+    select: word ? withWordDepths : undefined,
     // Switching back from the summary can reuse the same tree. Chunk writes
     // and the panel refresh action invalidate it explicitly.
     staleTime: 60_000,
@@ -342,6 +357,7 @@ export function useAidpChunkOutlineSync({
       heading.subtree_first_chunk_id == null &&
       heading.first_chunk_id == null
     ) {
+      cancel();
       message.info(t("aidpKnowledge.noSectionChunks"));
       return;
     }
