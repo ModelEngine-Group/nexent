@@ -42,8 +42,8 @@ def tool_catalog(session, tenant_id=None):
     if tenant_id is None:
         service = case((ToolInfo.source == "mcp", ToolInfo.usage), else_=None)
         description = func.min(func.coalesce(
-            func.nullif(ToolInfo.description, ""),
             func.nullif(ToolInfo.description_en, ""),
+            func.nullif(ToolInfo.description, ""),
             func.nullif(ToolInfo.description_zh, ""),
         ))
         return session.execute(

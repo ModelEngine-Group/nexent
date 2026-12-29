@@ -18,6 +18,10 @@ def _patch_visible(monkeypatch, records, grants):
         "management.services.mcp.service.load_visible_mcp_records",
         lambda tenant_id, user_id: (records, grants),
     )
+    monkeypatch.setattr(
+        "management.db.mcp.remote.get_mcp_records_by_tenant",
+        lambda tenant_id: records,
+    )
 
 
 def test_normalize_whitespace_only_to_none():
@@ -64,6 +68,19 @@ def test_compute_editable_usages_rejects_ambiguous_duplicate_names(monkeypatch):
     _patch_visible(monkeypatch, records, grants)
 
     assert service.compute_editable_usages("tenant", "user") == {"both_editable"}
+
+
+def test_compute_editable_usages_rejects_duplicate_with_hidden_record(monkeypatch):
+    visible = [_mcp_record("dup", mcp_id=1), _mcp_record("unique", mcp_id=2)]
+    all_records = [*visible, _mcp_record("dup", mcp_id=3)]
+    grants = {1: GrantAction.EDIT, 2: GrantAction.EDIT}
+    _patch_visible(monkeypatch, visible, grants)
+    monkeypatch.setattr(
+        "management.db.mcp.remote.get_mcp_records_by_tenant",
+        lambda tenant_id: all_records,
+    )
+
+    assert service.compute_editable_usages("tenant", "user") == {"unique"}
 
 
 @pytest.mark.parametrize(("tool", "editable_usages", "expected"), [

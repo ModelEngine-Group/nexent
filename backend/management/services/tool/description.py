@@ -39,11 +39,12 @@ def compute_editable_usages(tenant_id: str, user_id: Optional[str]) -> Set[str]:
     if not user_id:
         return set()
     # Imported lazily: mcp.service imports tool.configuration, which imports this module.
+    from management.db.mcp.remote import get_mcp_records_by_tenant
     from management.services.mcp.service import load_visible_mcp_records
 
-    records, grants_by_mcp_id = load_visible_mcp_records(tenant_id, user_id)
+    _, grants_by_mcp_id = load_visible_mcp_records(tenant_id, user_id)
     grants_by_name: Dict[str, List] = {}
-    for record in records:
+    for record in get_mcp_records_by_tenant(tenant_id):
         config_json = record.get("config_json")
         if isinstance(config_json, dict) and "openapi" in config_json:
             continue
@@ -51,7 +52,7 @@ def compute_editable_usages(tenant_id: str, user_id: Optional[str]) -> Set[str]:
         if name and name != OPENAPI_USAGE:
             grants_by_name.setdefault(name, []).append(grants_by_mcp_id.get(record.get("mcp_id")))
     # A tool row only stores the MCP service name, so duplicate legacy names are
-    # ambiguous. Grant edit access only when every visible duplicate is editable.
+    # ambiguous. Grant edit access only when every tenant duplicate is editable.
     return {
         name
         for name, grants in grants_by_name.items()

@@ -24,10 +24,7 @@ export function agentCoreLabel(node: TrajectoryNode) {
   return core === "smolagents" ? core : null;
 }
 
-export function trajectoryNodeName(
-  node: TrajectoryNode,
-  t: TFunction
-): string {
+export function trajectoryNodeName(node: TrajectoryNode, t: TFunction): string {
   if (
     node.kind === "tool" &&
     node.attributes["nexent.tool.is_executor"] === true

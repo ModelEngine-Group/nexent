@@ -473,7 +473,8 @@ def build_tools_from_yaml(
         tool_configs.append(ToolConfig(
             class_name=class_name,
             name=tool_name,
-            description=entry.get("tool_description", ""),
+            description=entry.get("tool_description") or "",
+            description_zh=entry.get("tool_description_zh") or None,
             inputs=entry.get("tool_inputs"),
             output_type=entry.get("tool_output_type"),
             params=entry.get("tool_params", {}),

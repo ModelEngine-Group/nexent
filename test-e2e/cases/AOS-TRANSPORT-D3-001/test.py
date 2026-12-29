@@ -667,7 +667,8 @@ def _published_workbench_aidp_catalog(row):
             )
             connection.exec_driver_sql(
                 "CREATE TABLE nexent.ag_tool_info_t (tool_id INT, name TEXT, class_name TEXT, source TEXT, "
-                "usage TEXT, params JSON, description TEXT, inputs TEXT, output_type TEXT, "
+                "usage TEXT, params JSON, description TEXT, description_zh TEXT, description_en TEXT, "
+                "inputs TEXT, output_type TEXT, "
                 "delete_flag TEXT, is_available BOOLEAN, author TEXT, origin_name TEXT, category TEXT, "
                 "labels JSON, is_user_selectable BOOLEAN, create_time TIMESTAMP, update_time TIMESTAMP, "
                 "created_by TEXT, updated_by TEXT)"

@@ -437,6 +437,7 @@ def test_build_tools_from_yaml_filters_disabled_and_unsupported_tools(
                 "tool_class": "SearchTool",
                 "tool_name": "search",
                 "tool_description": "search",
+                "tool_description_zh": "搜索",
                 "tool_inputs": "{}",
                 "tool_output_type": "string",
                 "tool_params": {"limit": 3},
@@ -460,6 +461,8 @@ def test_build_tools_from_yaml_filters_disabled_and_unsupported_tools(
 
     assert [tool.name for tool in tools] == ["search", "analyze"]
     assert tools[0].params == {"limit": 3}
+    assert tools[0].description == "search"
+    assert tools[0].description_zh == "搜索"
     assert tools[1].metadata == metadata
     assert "Skipped 1 tools" in capsys.readouterr().out
 
