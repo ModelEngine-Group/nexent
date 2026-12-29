@@ -41,10 +41,12 @@ vi.mock("@/app/newchat/assistant-ui/nl2skill-chat-panel", () => ({
         onClick={() => {
           onStreamEvent({ type: "agent_new_run" });
           onStreamEvent({
-            type: "skill_body",
-            content:
-              "---\nname: generated-skill\ndescription: Generated instructions\ntags: []\n---\n# Body",
+            type: "skill_metadata",
+            name: "generated-skill",
+            description: "Generated instructions",
+            tags: ["summary"],
           });
+          onStreamEvent({ type: "skill_body", content: "# Body" });
           onStreamEvent({ type: "done" });
         }}
       >
@@ -98,6 +100,8 @@ vi.mock("@/components/skill/SkillChatEditor", () => ({
   }) => (
     <div>
       <output aria-label="Generated name">{payload?.name ?? "empty"}</output>
+      <output aria-label="Generated description">{payload?.description}</output>
+      <output aria-label="Generated body">{payload?.content}</output>
       <output aria-label="Selected file">{selectedPath}</output>
       <output aria-label="Run status">{String(running)}</output>
       <button
@@ -175,6 +179,12 @@ test("opens an independent dialog and feeds generated content to its editor", as
   expect(screen.getByLabelText("Generated name")).toHaveTextContent(
     "generated-skill"
   );
+  expect(screen.getByLabelText("Generated description")).toHaveTextContent(
+    "Generated instructions"
+  );
+  expect(screen.getByLabelText("Generated body")).toHaveTextContent("# Body");
+  fireEvent.click(screen.getByText("Read snapshot"));
+  expect(chat.snapshot.tags).toEqual(["summary"]);
   expect(screen.queryByText("skillChat.summary")).not.toBeInTheDocument();
   fireEvent.click(screen.getByText("Open reference"));
   expect(screen.getByLabelText("Selected file")).toHaveTextContent(

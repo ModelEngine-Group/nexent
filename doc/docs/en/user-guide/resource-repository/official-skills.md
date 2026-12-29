@@ -16,6 +16,8 @@ Nexent ships official skills as part of the deployment. Check that the skill is 
 
 Administrators can select **Auto-install official skills** when creating a tenant. The available skills depend on the packages in your deployment. If the list is empty, ask the deployment administrator to check the official package directory. If a skill shows **Resource missing**, restore its files for the tenant.
 
+In **Resource Management → Skills**, the access dialog for an official skill with no explicit grants selects **Everyone in this tenant** by default. This reflects the view access tenant members already have. No save is needed.
+
 ## Add a skill to an agent and test it {#use}
 
 1. Open the target agent in [Agent Configuration](../agent-configuration#edit-agent). Under **Skill management**, click **Add a skill**.

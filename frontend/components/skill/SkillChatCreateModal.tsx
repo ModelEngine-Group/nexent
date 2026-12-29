@@ -233,6 +233,7 @@ export default function SkillChatCreateModal({
             draftRef.current = {
               ...draftRef.current,
               files: buildEditedSkillFiles(payload),
+              metadata: null,
               complete: true,
               started: true,
             };
