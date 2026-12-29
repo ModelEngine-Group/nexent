@@ -467,6 +467,9 @@ def _apply_mcp_scan_descriptions(tool: ToolInfo, protocol_description: Optional[
         if description != text:
             tool.description = text
         return
+    if tool.description is not None:
+        # Drop whitespace-only legacy values so they cannot mask a valid locale fallback.
+        tool.description = None
     locale_values = {
         value.strip()
         for value in (tool.description_zh, tool.description_en)

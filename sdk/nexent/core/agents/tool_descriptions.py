@@ -9,6 +9,10 @@ def _text(value: Any) -> Optional[str]:
     return value if isinstance(value, str) else None
 
 
+def _non_blank(value: Any) -> Optional[str]:
+    return value if isinstance(value, str) and value.strip() else None
+
+
 def tool_description_values(tool: Any) -> Tuple[Optional[str], Optional[str], Optional[str]]:
     """Return raw ``(description, description_zh, description_en)`` values from an object or mapping."""
     if isinstance(tool, dict):
@@ -27,8 +31,8 @@ def tool_description_values(tool: Any) -> Tuple[Optional[str], Optional[str], Op
 def resolve_tool_descriptions(tool: Any) -> Tuple[Optional[str], Optional[str]]:
     """Return effective ``(English, Chinese)`` descriptions with locale fallback."""
     description, description_zh, description_en = tool_description_values(tool)
-    english = description_en or description or description_zh
-    chinese = description_zh or description or description_en
+    english = _non_blank(description_en) or _non_blank(description) or _non_blank(description_zh)
+    chinese = _non_blank(description_zh) or _non_blank(description) or _non_blank(description_en)
     return english or None, chinese or None
 
 

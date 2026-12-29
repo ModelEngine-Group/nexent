@@ -82,7 +82,14 @@ class ToolDescriptionUpdateRequest(BaseModel):
 
 
 _CJK_PATTERN = re.compile(r"[\u4e00-\u9fff]")
+_NON_CHINESE_CJK_PATTERN = re.compile(r"[\u3040-\u30ff\uac00-\ud7af]")
 _LATIN_PATTERN = re.compile(r"[A-Za-z]")
+
+
+def _non_blank(value: Optional[str]) -> Optional[str]:
+    if value is not None and str(value).strip():
+        return value
+    return None
 
 
 def resolve_tool_description_pair(
@@ -91,14 +98,16 @@ def resolve_tool_description_pair(
     description_en: Optional[str],
 ) -> tuple[Optional[str], Optional[str]]:
     """Return effective (English, Chinese) descriptions with locale fallback."""
-    english = description_en or description or description_zh
-    chinese = description_zh or description or description_en
+    english = _non_blank(description_en) or _non_blank(description) or _non_blank(description_zh)
+    chinese = _non_blank(description_zh) or _non_blank(description) or _non_blank(description_en)
     return english or None, chinese or None
 
 
 def detect_tool_description_locale(text: Optional[str]) -> Optional[Literal["zh", "en"]]:
     """Classify a protocol description as Chinese, English, or undetermined."""
     if not text or not text.strip():
+        return None
+    if _NON_CHINESE_CJK_PATTERN.search(text):
         return None
     if _CJK_PATTERN.search(text):
         return "zh"

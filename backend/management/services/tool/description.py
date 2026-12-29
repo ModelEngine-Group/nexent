@@ -42,17 +42,21 @@ def compute_editable_usages(tenant_id: str, user_id: Optional[str]) -> Set[str]:
     from management.services.mcp.service import load_visible_mcp_records
 
     records, grants_by_mcp_id = load_visible_mcp_records(tenant_id, user_id)
-    editable: Set[str] = set()
+    grants_by_name: Dict[str, List] = {}
     for record in records:
         config_json = record.get("config_json")
         if isinstance(config_json, dict) and "openapi" in config_json:
             continue
-        if grants_by_mcp_id.get(record.get("mcp_id")) != GrantAction.EDIT:
-            continue
         name = record.get("mcp_name")
         if name and name != OPENAPI_USAGE:
-            editable.add(name)
-    return editable
+            grants_by_name.setdefault(name, []).append(grants_by_mcp_id.get(record.get("mcp_id")))
+    # A tool row only stores the MCP service name, so duplicate legacy names are
+    # ambiguous. Grant edit access only when every visible duplicate is editable.
+    return {
+        name
+        for name, grants in grants_by_name.items()
+        if grants and all(grant == GrantAction.EDIT for grant in grants)
+    }
 
 
 def is_tool_editable(tool: Dict, editable_usages: Set[str]) -> bool:
@@ -130,15 +134,18 @@ def update_tool_description(
     if usage not in compute_editable_usages(tenant_id, user_id):
         raise ForbiddenError("No edit permission for this tool's MCP service")
     normalized = _normalize(description)
-    update_tool_localized_description(
+    if not update_tool_localized_description(
         tool_id=tool_id,
         tenant_id=tenant_id,
         locale=locale,
         description=normalized,
         user_id=user_id,
-    )
+    ):
+        raise NotFoundException("Tool not found")
     updated = query_tools_by_ids([tool_id])
-    row = updated[0] if updated else {**tool, f"description_{locale}": normalized}
+    row = next((item for item in updated if item.get("author") == tenant_id), None)
+    if row is None:
+        raise NotFoundException("Tool not found")
     return {
         "tool_id": tool_id,
         "description": row.get("description"),

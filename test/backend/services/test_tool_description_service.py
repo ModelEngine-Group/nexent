@@ -48,6 +48,24 @@ def test_compute_editable_usages_without_user_is_empty():
     assert service.compute_editable_usages("tenant", None) == set()
 
 
+def test_compute_editable_usages_rejects_ambiguous_duplicate_names(monkeypatch):
+    records = [
+        _mcp_record("dup", mcp_id=1),
+        _mcp_record("dup", mcp_id=2),
+        _mcp_record("both_editable", mcp_id=3),
+        _mcp_record("both_editable", mcp_id=4),
+    ]
+    grants = {
+        1: GrantAction.EDIT,
+        2: GrantAction.VIEW,
+        3: GrantAction.EDIT,
+        4: GrantAction.EDIT,
+    }
+    _patch_visible(monkeypatch, records, grants)
+
+    assert service.compute_editable_usages("tenant", "user") == {"both_editable"}
+
+
 @pytest.mark.parametrize(("tool", "editable_usages", "expected"), [
     ({"source": "local", "usage": None}, {"svc"}, False),
     ({"source": "mcp", "usage": None}, {"svc"}, False),
@@ -216,3 +234,27 @@ def test_update_success_normalizes_and_returns_all_descriptions(monkeypatch, sub
         "description_en": "existing en",
         "description_editable": True,
     }
+
+
+def test_update_raises_when_repository_write_misses_row(monkeypatch):
+    monkeypatch.setattr(service, "query_tools_by_ids", lambda ids: [_tool_row()])
+    monkeypatch.setattr(service, "compute_editable_usages", lambda tenant, user: {"svc"})
+    monkeypatch.setattr(service, "update_tool_localized_description", lambda **kwargs: False)
+
+    with pytest.raises(NotFoundException):
+        service.update_tool_description(
+            tool_id=7, locale="zh", description="x", tenant_id="tenant", user_id="user",
+        )
+
+
+@pytest.mark.parametrize("updated_rows", [[], [_tool_row(author="other")]])
+def test_update_raises_when_reloaded_row_is_missing_or_foreign(monkeypatch, updated_rows):
+    responses = [[_tool_row()], updated_rows]
+    monkeypatch.setattr(service, "query_tools_by_ids", lambda ids: responses.pop(0))
+    monkeypatch.setattr(service, "compute_editable_usages", lambda tenant, user: {"svc"})
+    monkeypatch.setattr(service, "update_tool_localized_description", lambda **kwargs: True)
+
+    with pytest.raises(NotFoundException):
+        service.update_tool_description(
+            tool_id=7, locale="zh", description="x", tenant_id="tenant", user_id="user",
+        )

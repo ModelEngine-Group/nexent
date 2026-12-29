@@ -41,9 +41,14 @@ def tool_catalog(session, tenant_id=None):
     )
     if tenant_id is None:
         service = case((ToolInfo.source == "mcp", ToolInfo.usage), else_=None)
+        description = func.min(func.coalesce(
+            func.nullif(ToolInfo.description, ""),
+            func.nullif(ToolInfo.description_en, ""),
+            func.nullif(ToolInfo.description_zh, ""),
+        ))
         return session.execute(
             select(ToolInfo.name, ToolInfo.source, service.label("usage"),
-                   func.min(func.nullif(ToolInfo.description, "")).label("description"))
+                   description.label("description"))
             .where(*criteria).group_by(ToolInfo.name, ToolInfo.source, service)
             .order_by(ToolInfo.name, ToolInfo.source, service)
         ).mappings().all()

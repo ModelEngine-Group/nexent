@@ -132,6 +132,21 @@ def test_set_new_mcp_descriptions_splits_locale_or_keeps_legacy(text, expected):
         "   ",
         {"description": None, "description_zh": "旧中文", "description_en": None},
     ),
+    (
+        {"description": "   ", "description_zh": None, "description_en": None},
+        "New protocol",
+        {"description": None, "description_zh": None, "description_en": "New protocol"},
+    ),
+    (
+        {"description": "   ", "description_zh": "旧中文", "description_en": None},
+        "New protocol",
+        {"description": None, "description_zh": "旧中文", "description_en": "New protocol"},
+    ),
+    (
+        {"description": "   ", "description_zh": "旧中文", "description_en": "Existing English"},
+        "New protocol",
+        {"description": "New protocol", "description_zh": "旧中文", "description_en": "Existing English"},
+    ),
 ])
 def test_apply_mcp_scan_descriptions_tracks_protocol_drift(initial, protocol, expected):
     tool = SimpleNamespace(**initial)

@@ -66,6 +66,32 @@ describe("resolveToolDescription", () => {
         "zh"
       )
     ).toBe("Only English");
+    expect(
+      resolveToolDescription(
+        {
+          description: "Legacy",
+          description_zh: "   ",
+          description_en: null,
+        },
+        "zh"
+      )
+    ).toBe("Legacy");
+    expect(
+      resolveToolDescription(
+        {
+          description: "Legacy",
+          description_zh: null,
+          description_en: "   ",
+        },
+        "en"
+      )
+    ).toBe("Legacy");
+    expect(
+      resolveToolDescription(
+        { description: "   ", description_zh: "", description_en: "   " },
+        "en"
+      )
+    ).toBe("");
   });
 
   it("maps the active locale key", () => {

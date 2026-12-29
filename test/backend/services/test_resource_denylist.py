@@ -104,6 +104,20 @@ def test_global_editor_stores_tool_names_as_json_object(editor):
     assert write.call_args.args[3:] == ({"tool_names": ["lookup"], "resource_refs": []}, "super-admin")
 
 
+def test_tenant_editor_resolves_localized_tool_description(editor, mocker):
+    mocker.patch.object(denylist.repository, "tool_catalog", return_value=[
+        {
+            "tool_id": 98, "name": "search", "source": "local", "usage": None,
+            "description": None, "description_zh": "中文描述", "description_en": "English description",
+        },
+    ])
+
+    snapshot = denylist.read_denylist("tenant-a")
+
+    item = next(entry for entry in snapshot["items"] if entry["key"] == "tool:98")
+    assert item["description"] == "English description"
+
+
 @pytest.mark.parametrize("tenant,hidden", [(None, "download_from_s3"), ("tenant-a", "tool:101")])
 def test_editor_preserves_previously_blocked_hidden_tool_and_allows_removal(editor, mocker, tenant, hidden):
     _, write, _ = editor

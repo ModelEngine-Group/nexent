@@ -115,10 +115,16 @@ export const resolveToolDescription = (
   },
   locale?: string
 ): string => {
-  if (getToolDescriptionLocale(locale) === "zh") {
-    return tool.description_zh || tool.description || tool.description_en || "";
-  }
-  return tool.description_en || tool.description || tool.description_zh || "";
+  const candidates =
+    getToolDescriptionLocale(locale) === "zh"
+      ? [tool.description_zh, tool.description, tool.description_en]
+      : [tool.description_en, tool.description, tool.description_zh];
+  return (
+    candidates.find(
+      (value): value is string =>
+        typeof value === "string" && value.trim().length > 0
+    ) ?? ""
+  );
 };
 
 // Get status priority

@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "revision": "generated-790-rows",
+  "revision": "generated-789-rows",
   "routes": [
     {
       "method": "GET",
@@ -6721,11 +6721,11 @@
     },
     {
       "method": "PUT",
-      "path": "/api/tool/display_text",
+      "path": "/api/tool/description",
       "transport": "http",
       "target": "management",
-      "source": "backend/management/api/tool/tool_config.py",
-      "route_id": "route-c10a0aacc590480e",
+      "source": "backend/management/api/tool/configuration.py",
+      "route_id": "route-ba54bfcff38c8c8f",
       "credential_kinds": [
         "session"
       ]
@@ -6770,17 +6770,6 @@
       "target": "management",
       "source": "backend/management/api/tool/configuration.py",
       "route_id": "route-362c6042c348aabe",
-      "credential_kinds": [
-        "session"
-      ]
-    },
-    {
-      "method": "GET",
-      "path": "/api/tool/managed_display_text",
-      "transport": "http",
-      "target": "management",
-      "source": "backend/management/api/tool/tool_config.py",
-      "route_id": "route-84f88bc67e58acb8",
       "credential_kinds": [
         "session"
       ]

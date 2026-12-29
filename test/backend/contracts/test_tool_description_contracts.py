@@ -52,6 +52,9 @@ def test_invalid_tool_id_rejected():
     (None, None, "English", ("English", "English")),
     (None, None, None, (None, None)),
     ("", "", "", (None, None)),
+    ("legacy", "   ", None, ("legacy", "legacy")),
+    (None, "   ", "English", ("English", "English")),
+    ("   ", "中文", None, ("中文", "中文")),
 ])
 def test_resolve_tool_description_pair_fallback_order(
     description, description_zh, description_en, expected,
@@ -66,6 +69,9 @@ def test_resolve_tool_description_pair_fallback_order(
     ("12345", None),
     ("   ", None),
     (None, None),
+    ("日本語の説明", None),
+    ("한국어 설명", None),
+    ("搜索ツール", None),
 ])
 def test_detect_tool_description_locale(text, expected):
     assert detect_tool_description_locale(text) == expected
