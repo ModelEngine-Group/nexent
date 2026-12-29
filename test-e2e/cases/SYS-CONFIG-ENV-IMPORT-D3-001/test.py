@@ -1,6 +1,7 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Real PostgreSQL integration for the upgrade environment import."""
 
+import base64
 import json
 import os
 import re
@@ -16,6 +17,7 @@ from pathlib import Path
 
 import psycopg2
 import pytest
+import yaml
 from psycopg2.extensions import parse_dsn
 from contracts.system.settings_catalog import DEFAULT_CATALOG
 from deploy.common.bootstrap.environment_values import (
@@ -36,6 +38,7 @@ RUN_MIGRATIONS = REPO_ROOT / "deploy/common" / "run-sql-migrations.sh"
 LAUNCHER = REPO_ROOT / "deploy/common" / "start-backend.sh"
 COMMON_SH = REPO_ROOT / "deploy/common/common.sh"
 ENV_EXAMPLE = REPO_ROOT / "deploy/env/.env.example"
+HELM_CHART = REPO_ROOT / "deploy/k8s/helm/nexent"
 BATCH_TWO_MIGRATION = MIGRATIONS_DIR / "v2.9.2_003_system_configuration_hot_batch2.sql"
 BATCH_TWO_MIGRATION_ID = BATCH_TWO_MIGRATION.name
 V2_9_0_LAST_MIGRATION = "v2.9.0_merged_migrations.sql"
@@ -105,6 +108,11 @@ DOCKER_FRACTIONAL_PARALLEL_TIMEOUT = "121.5"
 DOCKER_MMR_CANDIDATE = "40"
 DOCKER_MMR_FINAL = "50"
 DOCKER_MMR_CONVERGED = 40
+HELM_PAGE_KEY = "MAX_CONVERSATION_TURNS"
+HELM_PAGE_VALUE = 321
+HELM_ENV_PAGE_VALUE = "999"
+HELM_CONVERSATION_LIMIT = "5000"
+HELM_NORTHBOUND_TTL = "1800"
 
 
 @pytest.fixture(scope="module")
@@ -920,6 +928,54 @@ def _command_environment(application_name="nexent-env-import-e2e"):
     return environment
 
 
+def _helm_documents(*arguments):
+    helm = shutil.which("helm")
+    assert helm, "Helm is required for the Helm migration container scenario"
+    result = subprocess.run(
+        [helm, "template", "nexent-e2e", str(HELM_CHART), *arguments],
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert result.returncode == 0, result.stderr
+    return [document for document in yaml.safe_load_all(result.stdout) if isinstance(document, dict)]
+
+
+def _helm_resolved_environment(documents, container):
+    config_maps = {
+        document["metadata"]["name"]: document.get("data") or {}
+        for document in documents
+        if document.get("kind") == "ConfigMap"
+    }
+    secrets = {
+        document["metadata"]["name"]: {
+            key: base64.b64decode(value).decode("utf-8")
+            for key, value in (document.get("data") or {}).items()
+        }
+        for document in documents
+        if document.get("kind") == "Secret"
+    }
+    environment = {}
+    for source in container.get("envFrom", []):
+        if "configMapRef" in source:
+            environment.update(config_maps[source["configMapRef"]["name"]])
+        elif "secretRef" in source:
+            environment.update(secrets[source["secretRef"]["name"]])
+    for entry in container.get("env", []):
+        name = entry["name"]
+        if "value" in entry:
+            environment[name] = entry["value"]
+            continue
+        reference = entry.get("valueFrom") or {}
+        if "configMapKeyRef" in reference:
+            key_ref = reference["configMapKeyRef"]
+            environment[name] = config_maps[key_ref["name"]][key_ref["key"]]
+        elif "secretKeyRef" in reference:
+            key_ref = reference["secretKeyRef"]
+            environment[name] = secrets[key_ref["name"]][key_ref["key"]]
+    return environment
+
+
 @pytest.mark.case_id("SYS-CONFIG-ENV-IMPORT-D3-001")
 @pytest.mark.stage("D3")
 def test_batch_list_matches_the_managed_catalog():
@@ -1607,11 +1663,13 @@ def test_environment_definitions_are_untouched(engine, monkeypatch):
 @pytest.mark.stage("D3")
 def test_old_env_values_survive_deployment_merge_and_import(engine, tmp_path):
     _reset(engine)
+    customer_api_key = "it's `aidp` $key \"q\" \\ # hash"
     project_root, old_env = _deployment_project_root(
         tmp_path,
         {
             "MAX_TENANT_COUNT": "500",
             "AGENT_AUTOMATION_POLL_INTERVAL_SECONDS": "7",
+            "AIDP_TENANT_ID": "customer-tenant",
             "EXISTING_ONLY": "keep",
         },
     )
@@ -1621,7 +1679,11 @@ def test_old_env_values_survive_deployment_merge_and_import(engine, tmp_path):
 set -e
 source "{COMMON_SH}"
 unset {unset_keys}
+unset MODEL_ENGINE_ENABLED
 deployment_source_root_env "{project_root}" "{project_root}/docker"
+printf 'AIDP_API_KEY=%s\n' "$AIDP_API_KEY"
+printf 'AIDP_SERVER_URL=%s\n' "$AIDP_SERVER_URL"
+printf 'AIDP_TENANT_ID=%s\n' "$AIDP_TENANT_ID"
 export PYTHONPATH="{python_path}"
 export NEXENT_CONFIG_DATABASE_APPLICATION_NAME="nexent-old-env-merge"
 exec "{sys.executable}" -m deploy.common.bootstrap.import_env_system_config
@@ -1631,12 +1693,76 @@ exec "{sys.executable}" -m deploy.common.bootstrap.import_env_system_config
         capture_output=True,
         text=True,
         timeout=120,
+        env={
+            **os.environ,
+            "AIDP_API_KEY": customer_api_key,
+            "AIDP_SERVER_URL": "https://aidp.customer.example.internal",
+            "AIDP_TENANT_ID": "process-tenant",
+        },
     )
 
     assert result.returncode == 0, result.stderr
     assert "will retry on the next start" not in result.stderr
-    assert "MAX_TENANT_COUNT=500" in old_env.read_text(encoding="utf-8")
-    assert "EXISTING_ONLY=keep" in old_env.read_text(encoding="utf-8")
+    assert f"AIDP_API_KEY={customer_api_key}" in result.stdout
+    assert "AIDP_SERVER_URL=https://aidp.customer.example.internal" in result.stdout
+    assert "AIDP_TENANT_ID=customer-tenant" in result.stdout
+    merged = old_env.read_text(encoding="utf-8")
+    assert merged.splitlines()[0] == "NEXENT_DOTENV_BACKTICK='`'"
+    assert "MAX_TENANT_COUNT=500" in merged
+    assert "EXISTING_ONLY=keep" in merged
+    assert (
+        'AIDP_API_KEY="it\'s ${NEXENT_DOTENV_BACKTICK}aidp'
+        '${NEXENT_DOTENV_BACKTICK} \\$key \\"q\\" \\\\ # hash"'
+    ) in merged
+    assert merged.index("NEXENT_DOTENV_BACKTICK=") < merged.index("AIDP_API_KEY=")
+    assert "AIDP_SERVER_URL='https://aidp.customer.example.internal'" in merged
+    assert "AIDP_TENANT_ID=customer-tenant" in merged
+    assert "mock-aidp-key" not in merged
+    assert "MODEL_ENGINE_ENABLED=false" in merged
+
+    docker = shutil.which("docker")
+    compose_ready = docker is not None and subprocess.run(
+        [docker, "compose", "version"],
+        capture_output=True,
+        text=True,
+        timeout=30,
+    ).returncode == 0
+    if compose_ready:
+        compose_file = tmp_path / "compose.yaml"
+        compose_file.write_text(
+            "services:\n"
+            "  probe:\n"
+            "    image: busybox:1.36\n"
+            "    env_file:\n"
+            f"      - {old_env}\n",
+            encoding="utf-8",
+        )
+        composed = subprocess.run(
+            [
+                docker,
+                "compose",
+                "--env-file",
+                str(old_env),
+                "-f",
+                str(compose_file),
+                "config",
+                "--format",
+                "json",
+            ],
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+        assert composed.returncode == 0, composed.stdout + composed.stderr
+        environment = json.loads(composed.stdout)["services"]["probe"][
+            "environment"
+        ]
+        parsed_api_key = environment["AIDP_API_KEY"]
+        assert parsed_api_key in (
+            customer_api_key,
+            customer_api_key.replace("$", "$$"),
+        ), parsed_api_key
+
     assert _value(engine, "MAX_TENANT_COUNT") == 500
     assert _value(engine, "AGENT_AUTOMATION_POLL_INTERVAL_SECONDS") == 7
     assert _value(engine, "MAX_USERS_PER_TENANT") == DEFAULT_CATALOG.defaults[
@@ -1959,28 +2085,9 @@ def test_real_docker_compose_upgrade_imports_env_and_publishes_workbench(
             in second_output
         )
         assert (
-            "[sql-migrations] skip v2.9.0_020_retire_obsolete_skill_listings.sql"
+            "[sql-migrations] migration target is current. "
+            "Skipping application SQL."
             in second_output
-        )
-        assert "[sql-migrations] skip v2.9.0_merged_migrations.sql" in second_output
-        assert (
-            "[sql-migrations] skip v2.9.2_003_system_configuration_hot_batch2.sql"
-            in second_output
-        )
-        migration_names = sorted(
-            path.name
-            for path in (
-                project["project_root"] / "deploy" / "sql" / "migrations"
-            ).glob("*.sql")
-        )
-        missing_skips = [
-            name
-            for name in migration_names
-            if f"[sql-migrations] skip {name}" not in second_output
-        ]
-        assert not missing_skips, (
-            "second publication did not skip every migration: "
-            f"{missing_skips}"
         )
         reapplied = re.findall(
             r"\[sql-migrations\] (?:apply|reapply) (?!__init\.sql)(\S+)",
@@ -2574,6 +2681,140 @@ def test_launcher_continues_when_the_import_command_fails(engine, tmp_path):
         "app",
     ]
     assert "environment import failed" in result.stderr
+
+
+@pytest.mark.case_id("SYS-CONFIG-ENV-IMPORT-D3-001")
+@pytest.mark.stage("D3")
+def test_helm_migration_job_imports_environment_before_sql_migration(engine, tmp_path):
+    """Render the real Helm chart and execute its migration Job command and env."""
+    baseline_migrations = _copy_migrations_through(tmp_path, V2_9_1_LAST_MIGRATION)
+    _drop_schema_and_run_migrations(engine, baseline_migrations)
+    try:
+        _store_row(engine, HELM_PAGE_KEY, HELM_PAGE_VALUE, "ops-user")
+        settings = parse_dsn(DATABASE_URL)
+        postgres = {
+            "host": settings.get("host", "127.0.0.1"),
+            "port": str(settings.get("port", 5432)),
+            "user": settings.get("user", "root"),
+            "db": settings.get("dbname", "nexent"),
+            "password": settings.get("password", ""),
+        }
+        root_data = {
+            "MAX_CONVERSATIONS_PER_USER": HELM_CONVERSATION_LIMIT,
+            HELM_PAGE_KEY: HELM_ENV_PAGE_VALUE,
+            "NORTHBOUND_IDEMPOTENCY_TTL_SECONDS": HELM_NORTHBOUND_TTL,
+        }
+        arguments = [
+            "--set", "global.sandboxProvider=docker",
+            "--set", "nexent-runtime.replicaCount=1",
+            "--set-string", "nexent-common.secrets.jwtSecret=e2e-helm-fixture",
+            "--set-string", f"nexent-common.config.postgres.host={postgres['host']}",
+            "--set-string", f"nexent-common.config.postgres.port={postgres['port']}",
+            "--set-string", f"nexent-common.config.postgres.user={postgres['user']}",
+            "--set-string", f"nexent-common.config.postgres.db={postgres['db']}",
+            "--set-string", f"nexent-common.secrets.postgresPassword={postgres['password']}",
+        ]
+        for key, value in root_data.items():
+            encoded = base64.b64encode(value.encode("utf-8")).decode("ascii")
+            arguments.extend([
+                "--set-string",
+                f"nexent-common.envFiles.rootData.{key}={encoded}",
+            ])
+        arguments.extend([
+            "--show-only", "templates/sql-migration-job.yaml",
+            "--show-only", "charts/nexent-common/templates/configmap.yaml",
+            "--show-only", "charts/nexent-common/templates/env-secrets.yaml",
+            "--show-only", "charts/nexent-common/templates/secrets.yaml",
+        ])
+        documents = _helm_documents(*arguments)
+        job = next(
+            document
+            for document in documents
+            if document.get("kind") == "Job"
+            and document["metadata"]["labels"].get("app") == "nexent-sql-migrate"
+        )
+        container = job["spec"]["template"]["spec"]["containers"][0]
+        assert container["command"] == ["/opt/nexent/scripts/start-backend.sh", "true"]
+        assert container["envFrom"] == [
+            {"configMapRef": {"name": "nexent-config"}},
+            {"secretRef": {"name": "nexent-env"}},
+            {"secretRef": {"name": "nexent-monitoring-env"}},
+            {"secretRef": {"name": "nexent-secrets"}},
+        ]
+        resolved = _helm_resolved_environment(documents, container)
+        assert resolved["NEXENT_SQL_STARTUP_MODE"] == "migrate"
+        assert resolved["NEXENT_SQL_SKIP_IF_CURRENT"] == "true"
+        assert resolved["POSTGRES_HOST"] == postgres["host"]
+        assert resolved["POSTGRES_PORT"] == postgres["port"]
+        assert resolved["NEXENT_POSTGRES_PASSWORD"] == postgres["password"]
+        assert resolved["MAX_CONVERSATIONS_PER_USER"] == HELM_CONVERSATION_LIMIT
+        assert resolved[HELM_PAGE_KEY] == HELM_ENV_PAGE_VALUE
+        assert resolved["NORTHBOUND_IDEMPOTENCY_TTL_SECONDS"] == HELM_NORTHBOUND_TTL
+
+        launcher = tmp_path / "start-backend.sh"
+        shutil.copy2(LAUNCHER, launcher)
+        launcher.chmod(0o755)
+        order_log = tmp_path / "order.log"
+        _write_stub(
+            tmp_path / "run-sql-migrations.sh",
+            '#!/usr/bin/env bash\n'
+            'printf \'migrations:%s\\n\' "$1" >> "$ORDER_LOG"\n'
+            f'exec bash "{RUN_MIGRATIONS}" "$@"\n',
+        )
+        interpreters = tmp_path / "bin"
+        interpreters.mkdir()
+        _write_stub(
+            interpreters / "python",
+            '#!/usr/bin/env bash\nprintf \'import\\n\' >> "$ORDER_LOG"\n'
+            f'exec "{sys.executable}" "$@"\n',
+        )
+        order_log.write_text("", encoding="utf-8")
+        environment = _command_environment("nexent-helm-migration-e2e")
+        environment.update(resolved)
+        environment.update(
+            {
+                "NEXENT_SQL_MIGRATION_DIR": str(MIGRATIONS_DIR),
+                "NEXENT_SQL_INIT_FILE": str(INIT_SQL),
+                "NEXENT_APP_VERSION": "e2e-helm",
+                "ORDER_LOG": str(order_log),
+                "PATH": f"{interpreters}{os.pathsep}{os.environ['PATH']}",
+            }
+        )
+        for name in ("NEXENT_RUN_SQL_MIGRATIONS", "UMASK"):
+            environment.pop(name, None)
+        command = [
+            str(launcher) if part == "/opt/nexent/scripts/start-backend.sh" else part
+            for part in container["command"]
+        ]
+        result = subprocess.run(
+            ["bash", *command],
+            env=environment,
+            capture_output=True,
+            text=True,
+            timeout=180,
+        )
+
+        assert result.returncode == 0, result.stderr
+        assert order_log.read_text(encoding="utf-8").splitlines() == [
+            "import",
+            "migrations:--migrate",
+        ]
+        output = result.stdout + result.stderr
+        assert "System configuration environment import finished" in output
+        assert "migration check complete" in output
+        assert _value(engine, "MAX_CONVERSATIONS_PER_USER") == int(
+            HELM_CONVERSATION_LIMIT
+        )
+        assert _value(engine, HELM_PAGE_KEY) == HELM_PAGE_VALUE
+        assert _value(engine, "NORTHBOUND_IDEMPOTENCY_TTL_SECONDS") == int(
+            HELM_NORTHBOUND_TTL
+        )
+        assert _migration_executed_at(engine, BATCH_TWO_MIGRATION_ID) is not None
+        assert set(_values(engine)) == set(MANAGED_KEYS)
+        _assert_managed_keys_are_unique(engine)
+    except BaseException:
+        _restore_full_schema(engine)
+        raise
 
 
 def _run_command(environment, program=None):
