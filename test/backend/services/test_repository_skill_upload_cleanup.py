@@ -12,7 +12,7 @@ import pytest
 
 from test.backend.configuration.helpers import system_config_snapshot
 from test.backend.services.test_skill_service import create_test_service, skill_service
-from management.services.skill import repository_access
+from management.services.skill import permission as skill_permission
 
 
 @pytest.fixture
@@ -47,7 +47,7 @@ def test_zip_import_preserves_explicit_repository_source(
     session = transaction.return_value.__enter__.return_value
     downloads = MagicMock(return_value=1)
     lookup = MagicMock(return_value={"status": "shared"})
-    monkeypatch.setattr(repository_access, "ENABLE_CROSS_TENANT_RESOURCE_REPOSITORY", cross_tenant)
+    monkeypatch.setattr(skill_permission, "ENABLE_CROSS_TENANT_RESOURCE_REPOSITORY", cross_tenant)
     monkeypatch.setitem(
         sys.modules,
         "management.db.skill.catalog",
@@ -57,7 +57,7 @@ def test_zip_import_preserves_explicit_repository_source(
         ),
     )
 
-    repository_access.require_installable_skill_listing(42, "test-tenant")
+    skill_permission.require_installable_skill_listing(42, "test-tenant")
 
     service.create_skill_from_zip_bytes(
         zip_bytes=repository_zip,
@@ -105,7 +105,7 @@ def test_repository_install_rechecks_listing_after_file_preparation(
     listing, repository_service, repository_zip, mocker, monkeypatch
 ):
     service = repository_service
-    monkeypatch.setattr(repository_access, "ENABLE_CROSS_TENANT_RESOURCE_REPOSITORY", True)
+    monkeypatch.setattr(skill_permission, "ENABLE_CROSS_TENANT_RESOURCE_REPOSITORY", True)
     upload = mocker.patch.object(service, "_upload_zip_files")
     cleanup = mocker.patch.object(service, "_delete_local_skill_files")
     create = mocker.patch.object(skill_service.skill_db, "create_skill")
@@ -122,7 +122,7 @@ def test_repository_install_rechecks_listing_after_file_preparation(
         ),
     )
 
-    repository_access.require_installable_skill_listing(42, "test-tenant")
+    skill_permission.require_installable_skill_listing(42, "test-tenant")
     with pytest.raises(ValueError, match="Repository listing"):
         service.create_skill_from_zip_bytes(
             zip_bytes=repository_zip, skill_name="sample", source="repository",

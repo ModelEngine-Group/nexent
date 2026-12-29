@@ -61,7 +61,7 @@ from management.services.identity.display import (
     repository_identity_fields,
 )
 from management.services.skill.naming import generate_available_copy_skill_name
-from management.services.skill.repository_access import require_installable_skill_listing
+from management.services.skill.permission import require_installable_skill_listing
 from management.services.skill.service import SkillService
 
 logger = logging.getLogger("skill_repository_service")

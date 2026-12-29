@@ -90,8 +90,8 @@ from management.services.skill.params import (
     _read_schema_yaml_from_zip,
 )
 from management.db.repository.transactions import repository_unit_of_work
-from management.services.skill.repository_access import require_installable_skill_listing
 from management.services.skill.permission import (
+    require_installable_skill_listing,
     _can_manage_skill_access,
     _require_editable_skill,
     _resolve_skill_access_update,
