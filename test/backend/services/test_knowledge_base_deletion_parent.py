@@ -191,6 +191,35 @@ def test_runtime_collection_conflict_records_a_block_without_finalizing(parent, 
     assert row['deletion_request']['next_attempt_at'] > 0
 
 
+def test_denial_before_admission_propagates_without_recording_a_deletion(parent, mocker):
+    before = parent.s.records.get(KB, 1, context=context())
+    denied = RuntimeUpstreamError(403, b'{}', {})
+    mocker.patch('management.services.knowledge_base.base_deletion.coordinator.request_knowledge_base_deletion',
+                 side_effect=denied)
+
+    with pytest.raises(RuntimeUpstreamError) as info:
+        asyncio.run(parent.coordinator.request('kb-one', parent.s.actor))
+
+    assert info.value is denied
+    assert parent.s.records.get(KB, 1, context=context()) == before
+    parent.client.delete_knowledge_base.assert_not_awaited()
+
+
+def test_denied_collection_lookup_blocks_cleanup_without_resubmitting(parent):
+    reserved, _ = parent.journal.begin_collection(parent.admit(), context=context())
+    parent.client.inspect_knowledge_base_deletion.side_effect = RuntimeUpstreamError(403, b'{}', {})
+
+    asyncio.run(parent.coordinator.resume_request('kb-one', reserved['knowledge_id'], parent.s.actor))
+
+    row = parent.s.records.get(KB, 1, context=context())
+    assert row['delete_flag'] == 'N'
+    assert row['deletion_request']['phase'] == 'collection_submitting'
+    assert row['deletion_request']['block_reason'] == 'authorization'
+    assert row['deletion_request']['next_attempt_at'] > 0
+    parent.client.inspect_knowledge_base_deletion.assert_awaited_once()
+    parent.client.delete_knowledge_base.assert_not_awaited()
+
+
 def test_collection_upstream_failure_is_not_mislabeled_as_conflict(parent):
     p = parent
     p.client.delete_knowledge_base.side_effect = RuntimeUpstreamError(502, b'{}', {})

@@ -35,7 +35,7 @@ from test.backend.services.test_runtime_knowledge_base_deletion import (
 
 
 @pytest.fixture
-async def setup(sqlite_threads, journal):  # noqa: F811
+async def setup(sqlite_threads, journal, mocker):  # noqa: F811
     s = journal
     manager = ThreadManager(service_name='collection-ut', lane_policies={
         'data-process': LanePolicy(name='data-process', max_workers=1, max_queue_size=8,
@@ -63,6 +63,7 @@ async def setup(sqlite_threads, journal):  # noqa: F811
             records.close()
             counts['close'] += 1
 
+    verify = mocker.patch('runtime.knowledge_base.ports.base_deletion.verify_native_collection', return_value=False)
     native = Mock(return_value=True)
     service = KnowledgeBaseDeletionService(client, ports=ports, native_absent=native)
     try:
@@ -181,13 +182,14 @@ def _interrupted_setup(s, *, native=True, ended=True, operation='ensure'):
 async def test_exact_native_setup_can_be_confirmed_only_for_an_authorized_delete(setup):
     s = setup
     marker_journal = await asyncio.to_thread(_interrupted_setup, s.s)
-    s.service.verify_setup = Mock(return_value=True)
+    s.verify.return_value = True
     state = await s.service.delete(s.s.request, s.s.actor)
     assert state.physical_cleanup_complete
     assert await asyncio.to_thread(marker_journal.inspect, context=context()) is None
-    assert s.service.verify_setup.call_args.args == (s.s.actor, s.s.grant, 3)
     assert (await s.service.delete(s.s.request, s.s.actor)) == state
-    s.service.verify_setup.assert_called_once()
+    resource = SimpleNamespace(knowledge_id=s.s.grant.knowledge_id, collection=s.s.grant.collection,
+                               resource_tenant_id=s.s.actor.tenant_id)
+    s.verify.assert_called_once_with(s.s.actor, resource, 3, context=s.contexts[0])
     s.native.assert_called_once()
 
 
@@ -198,11 +200,10 @@ async def test_ambiguous_setup_never_allows_a_drop(setup, options):
     s = setup
     marker_journal = await asyncio.to_thread(_interrupted_setup, s.s, **options)
     before = await asyncio.to_thread(marker_journal.inspect, context=context())
-    s.service.verify_setup = Mock(return_value=False)
     with pytest.raises(Conflict):
         await s.service.delete(s.s.request, s.s.actor)
     assert await asyncio.to_thread(marker_journal.inspect, context=context()) == before
-    assert s.service.verify_setup.call_count == (0 if options else 1)
+    assert s.verify.call_count == (0 if options else 1)
     s.vectors.delete_empty_collection.assert_not_called()
     s.native.assert_not_called()
 
