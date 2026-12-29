@@ -12,13 +12,13 @@ from uuid import uuid4
 
 import docker
 import pytest
+from shared.shell_images import LAUNCHER, resolve_shell_image
 
 REPO = Path(__file__).resolve().parents[3]
 MOUNT = "/mnt/nexent/workdir"
 RUN = "a" * 32
 ROOT = f"{MOUNT}/user/{RUN}"
 PYTHON = ["/usr/local/bin/python3", "-I", "-S", "-B"]
-LAUNCHER = "/usr/local/libexec/nexent/launcher.py"
 
 _SETUP = """
 import os
@@ -229,11 +229,12 @@ def _run(container, argv, expected=0, *, user="sandbox"):
 @pytest.mark.p1
 @pytest.mark.parametrize("variant", ["sandbox", "sandbox-full"])
 def test_SHW_LANDLOCK_D5_001(variant):
-    base = f"nexent/nexent-{variant}:v2.9.1"
     name = "shw-d5-" + uuid4().hex
+    base = name + ":base"
     tag = name + ":test"
     with closing(docker.from_env(timeout=45)) as client:
-        image = client.images.get(base)
+        assert client.api.base_url.startswith("http+docker://")
+        _, image = resolve_shell_image(client, variant, legacy=True)
         assert image.attrs["Config"]["User"] == "sandbox"
         with pytest.raises(docker.errors.ContainerError) as legacy:
             client.containers.run(image.id, [*PYTHON, LAUNCHER, _request("cat", ["inputs/sample"])],
@@ -242,6 +243,9 @@ def test_SHW_LANDLOCK_D5_001(variant):
         with pytest.raises(docker.errors.NotFound):
             client.containers.get(name + "-legacy")
         with ExitStack() as cleanup:
+            # Pin the negative control and the COPY build to the same image ID.
+            assert image.tag(name, "base")
+            cleanup.callback(client.images.remove, base, noprune=True)
             _build_layer(base, variant, tag)
             cleanup.callback(client.images.remove, tag, noprune=True)
             volume = client.volumes.create(name=name)
@@ -299,3 +303,5 @@ def test_SHW_LANDLOCK_D5_001(variant):
             client.volumes.get(name)
         with pytest.raises(docker.errors.ImageNotFound):
             client.images.get(tag)
+        with pytest.raises(docker.errors.ImageNotFound):
+            client.images.get(base)

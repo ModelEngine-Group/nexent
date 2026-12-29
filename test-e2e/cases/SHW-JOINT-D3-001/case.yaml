@@ -12,7 +12,7 @@ case:
   automation: automated
   objective: Verify authorization and receipt projection using the same offline command runner as the SDK.
   preconditions:
-    - Local Linux Docker engine and preloaded nexent/nexent-sandbox:v2.9.1.
+    - Local Linux Docker engine with a preloaded Nexent lightweight image (v2.9.1 or compatible) labeled lightweight and running as sandbox.
   test_data:
     fixture: Two synthetic run directories and a controlled model and lease provider.
   steps:
