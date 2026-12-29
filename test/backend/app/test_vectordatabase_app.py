@@ -2224,6 +2224,12 @@ async def test_hybrid_search_value_error(vdb_core_mock, auth_data):
             "top_k": 10,
             "weight_accurate": 0.5
         }
+        invalid = client.post("/indices/search/hybrid", json=payload, headers=auth_data["auth_header"])
+        assert invalid.status_code == 422
+        mock_search_hybrid.assert_not_awaited()
+
+        # Exercise the service error separately from FastAPI request validation.
+        payload["query"] = "valid search text"
         response = client.post(
             "/indices/search/hybrid",
             json=payload,
@@ -2231,6 +2237,7 @@ async def test_hybrid_search_value_error(vdb_core_mock, auth_data):
         )
 
         # Verify
+        mock_search_hybrid.assert_awaited_once()
         assert response.status_code == 400
         assert response.json() == {"detail": "Query text is required"}
 

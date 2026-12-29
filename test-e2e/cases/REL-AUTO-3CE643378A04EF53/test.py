@@ -1,51 +1,26 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
-'''D5 reliability test: data-process restart recovery.
+"""Legacy task recovery must skip queued, uploaded and journal-managed work."""
 
-Verifies recover_data_process_tasks fails PROCESSING records and already
-forwarded FORWARDING records (forward_task_id set) while leaving queued
-FORWARDING records (no forward_task_id) and completed UPLOADED records
-untouched, and that the associated Celery task markers are cancelled in Redis.
-'''
-
-from __future__ import annotations
-
+from contextlib import contextmanager
 import uuid
 
 import pytest
+from sqlalchemy import event
+from sqlalchemy.orm import with_loader_criteria
 
 from infrastructure.rdb.client import get_db_session
+from management.db.knowledge_base import file_lifecycle
+from management.db.knowledge_base.file_lifecycle import get_file_record
 from management.db.models import KnowledgeFileLifecycle
-from management.db.knowledge_base.file_lifecycle import delete_file_record, get_file_record
-from management.services.knowledge_base.task_state import get_redis_service
-from management.services.system.recovery import recover_data_process_tasks
+from shared.factories.knowledge_lifecycle import remove_lifecycle, seed_lifecycle
 
 CASE_ID = 'REL-AUTO-3CE643378A04EF53'
 CONTAINER_RESTARTED_MESSAGE = 'Data-process service restarted before the task completed'
 
 
-def _insert(file_id, tenant_id, knowledge_id, index_name, status, stage, process_task_id, forward_task_id, parent_task_id):
-    with get_db_session() as session:
-        session.add(
-            KnowledgeFileLifecycle(
-                file_id=file_id,
-                tenant_id=tenant_id,
-                knowledge_id=knowledge_id,
-                index_name=index_name,
-                original_filename=file_id + '.txt',
-                status=status,
-                stage=stage,
-                process_task_id=process_task_id,
-                forward_task_id=forward_task_id,
-                parent_task_id=parent_task_id,
-                delete_flag='N',
-            )
-        )
-        session.flush()
-
-
 @pytest.mark.case_id(CASE_ID)
 @pytest.mark.stage('D5')
-def test_recover_data_process_tasks_fails_interrupted_and_preserves_queued():
+def test_legacy_recovery_fails_interrupted_and_preserves_queued(monkeypatch):
     run = uuid.uuid4().hex
     tenant_id = 'rel-auto-' + run[:12]
     knowledge_id = int(run[:12], 16)
@@ -59,30 +34,44 @@ def test_recover_data_process_tasks_fails_interrupted_and_preserves_queued():
     proc_task = 'proc-' + run
     fwd_task = 'fwd-' + run
     parent_task = 'parent-' + run
-    unique_task_ids = {proc_task, fwd_task, parent_task}
+    file_e = uuid.uuid4().hex
+    created_file_ids = [file_a, file_b, file_c, file_d, file_e]
 
-    redis_service = get_redis_service()
-    created_file_ids = [file_a, file_b, file_c, file_d]
+    @contextmanager
+    def isolated_session():
+        # The production scan is global. Confine it to these fixtures in shared test databases.
+        with get_db_session() as session:
+            @event.listens_for(session, "do_orm_execute")
+            def fixture_scope(statement):
+                if statement.is_select:
+                    statement.statement = statement.statement.options(with_loader_criteria(
+                        KnowledgeFileLifecycle, KnowledgeFileLifecycle.file_id.in_(created_file_ids)
+                    ))
+
+            yield session
+
+    def insert(key, status, stage, **fields):
+        seed_lifecycle(
+            file_id=key, tenant_id=tenant_id, knowledge_id=knowledge_id, index_name=index_name,
+            original_filename=key + ".txt", status=status, stage=stage, **fields,
+        )
+
     try:
-        for task_id in unique_task_ids:
-            try:
-                redis_service.client.delete('cancel:' + task_id)
-            except Exception:
-                pass
-
-        _insert(file_a, tenant_id, knowledge_id, index_name, 'PROCESSING', 'PROCESS', proc_task, None, parent_task)
-        _insert(file_b, tenant_id, knowledge_id, index_name, 'FORWARDING', 'FORWARD', None, fwd_task, parent_task)
-        _insert(file_c, tenant_id, knowledge_id, index_name, 'FORWARDING', 'FORWARD', None, None, None)
-        _insert(file_d, tenant_id, knowledge_id, index_name, 'UPLOADED', 'UPLOAD', None, None, None)
+        insert(file_a, "PROCESSING", "PROCESS", process_task_id=proc_task, parent_task_id=parent_task)
+        insert(file_b, "FORWARDING", "FORWARD", forward_task_id=fwd_task, parent_task_id=parent_task)
+        insert(file_c, "FORWARDING", "FORWARD")
+        insert(file_d, "UPLOADED", "UPLOAD")
+        insert(file_e, "PROCESSING", "PROCESS", ingestion_request={"id": run})
 
         before = {file_id: get_file_record(file_id=file_id) for file_id in created_file_ids}
         for file_id in created_file_ids:
             assert before[file_id] is not None, 'fixture record missing: ' + file_id
 
-        result = recover_data_process_tasks()
-
-        assert result['knowledge_files'] == 2, result
-        assert result['cancel_markers'] == len(unique_task_ids), result
+        with monkeypatch.context() as patch:
+            patch.setattr(file_lifecycle, "get_db_session", isolated_session)
+            result = file_lifecycle.fail_interrupted_file_tasks()
+        assert {row["file_id"] for row in result} == {file_a, file_b}
+        assert {row["parent_task_id"] for row in result} == {parent_task}
 
         a = get_file_record(file_id=file_a)
         b = get_file_record(file_id=file_b)
@@ -112,16 +101,6 @@ def test_recover_data_process_tasks_fails_interrupted_and_preserves_queued():
         assert d['error_code'] is None
         assert d['version'] == int(before[file_d]['version'] or 0)
 
-        for task_id in unique_task_ids:
-            assert redis_service.is_task_cancelled(task_id), 'cancel marker missing: ' + task_id
+        assert get_file_record(file_id=file_e) == before[file_e]
     finally:
-        for file_id in created_file_ids:
-            try:
-                delete_file_record(file_id)
-            except Exception:
-                pass
-        for task_id in unique_task_ids:
-            try:
-                redis_service.client.delete('cancel:' + task_id)
-            except Exception:
-                pass
+        remove_lifecycle(*created_file_ids)

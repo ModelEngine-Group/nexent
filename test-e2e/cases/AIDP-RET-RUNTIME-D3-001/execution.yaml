@@ -17,6 +17,6 @@ acceptance_bindings:
   - test_runtime_legacy_policy_is_inert_and_managed_override_is_run_scoped
 preparation:
   families: []
-  anchors: false
+  anchors: true
   special_assets: false
   d4_groups: []

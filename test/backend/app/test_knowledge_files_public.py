@@ -8,6 +8,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from management.api.knowledge_base import vectordatabase as ordinary
 from management.services.knowledge_base.file import listing as file_listing
+from management.services.knowledge_base.file.reader import KnowledgeBaseNotFound
 from nexent.storage.errors import DeadlineExceeded, ScopeDenied
 
 from web.server.exception_handlers import register_exception_handlers
@@ -55,13 +56,20 @@ def test_public_files_keep_shape_tags_and_actual_actor(public):
 
 @pytest.mark.parametrize(
     "error,status",
-    [(ScopeDenied(), 403), (DeadlineExceeded(), 500), (ValueError("broken"), 500)],
+    [
+        (ScopeDenied(), 403),
+        (KnowledgeBaseNotFound("private resource"), 404),
+        (DeadlineExceeded(), 500),
+        (ValueError("broken"), 500),
+    ],
 )
 def test_public_errors_do_not_return_empty_success(public, error, status):
     s = public
     s.query.side_effect = error
     response = s.client.get("/indices/kb/files")
     assert response.status_code == status
+    if status == 404:
+        assert "private resource" not in response.text
     s.tags.assert_not_called()
     assert s.query.await_count == 1
 

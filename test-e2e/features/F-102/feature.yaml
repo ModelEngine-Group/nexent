@@ -4,12 +4,13 @@ module:
   name: Migrated V5 baseline
 feature:
   feature_id: F-102
-  name: 任务列表/详情/按index、状态转换、AI image importance filter
+  name: 按知识库查看文件处理任务及状态
   status: active
-  description: '知识库与文件 / 数据处理任务: 任务列表/详情/按index、状态转换、AI image importance filter'
+  description: '知识库与文件 / 数据处理任务: 知识库文件处理任务的受理、按库查询和状态转换'
   business_rules:
   - rule_id: F-102-RULE-01
-    description: 任务列表/详情/按index、状态转换、AI image importance filter
+    description: 返回 201 和非空任务 ID，持久化任务 ID 与当前知识库和文件精确关联。 始终只有一条对应记录，路径正确、任务标识非空，处理或转发状态在 330 秒预算内收敛到 COMPLETED 且无错误码。 返回
+      404，不泄露已创建文件或任务 ID。
   required_test_stages:
   - D3
   source:
