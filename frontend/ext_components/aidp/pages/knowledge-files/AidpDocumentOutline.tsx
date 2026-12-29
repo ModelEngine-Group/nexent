@@ -29,6 +29,7 @@ export default function AidpDocumentOutline({
 }: Props) {
   const { t } = useTranslation();
   const viewport = useRef<HTMLDivElement>(null);
+  const followSelection = useRef<ResizeObserver | null>(null);
   const { roots, byId } = useMemo(() => {
     const byId = new Map(nodes.map((n) => [n.node_id, n]));
     const items = new Map<string, DataNode>(
@@ -77,15 +78,12 @@ export default function AidpDocumentOutline({
   useEffect(() => {
     const container = viewport.current;
     if (!container || !selected) return;
-    // Tree commits expanded rows after its parent. Measure after layout and
-    // again if expansion or a viewport resize changes the visible area.
+    // The selected row exists before the expansion finishes. The scroll
+    // range grows over several frames, so keep following the tree's height.
     const tree = container.firstElementChild;
     const observer = new ResizeObserver(() => {
       const row = container.querySelector('[aria-selected="true"]');
       if (!row) return;
-      // Once the row exists, expanding other branches should not pull the
-      // reader away from the branch they are browsing.
-      if (tree) observer.unobserve(tree);
       const bounds = container.getBoundingClientRect();
       const item = row.getBoundingClientRect();
       if (item.top >= bounds.top && item.bottom <= bounds.bottom) return;
@@ -94,7 +92,11 @@ export default function AidpDocumentOutline({
     });
     observer.observe(container);
     if (tree) observer.observe(tree);
-    return () => observer.disconnect();
+    followSelection.current = observer;
+    return () => {
+      observer.disconnect();
+      followSelection.current = null;
+    };
   }, [selected]);
 
   return (
@@ -117,7 +119,11 @@ export default function AidpDocumentOutline({
           disabled={disabled}
           treeData={roots}
           expandedKeys={expanded}
-          onExpand={setExpanded}
+          onExpand={(keys) => {
+            // Browsing another branch should not pull the list back.
+            followSelection.current?.disconnect();
+            setExpanded(keys);
+          }}
           selectedKeys={selected ? [selected] : []}
           onSelect={(_, info) => {
             const node = byId.get(String(info.node.key));
