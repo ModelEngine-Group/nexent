@@ -2,26 +2,17 @@
 
 """Northbound management of interactive accounts and tenants."""
 
-import logging
 from contextlib import contextmanager
 from typing import Annotated, Callable, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse, Response
-from fastapi.routing import APIRoute
+from fastapi import APIRouter, Depends, Query, Request
+from fastapi.responses import Response
 from pydantic import StringConstraints
 from starlette.concurrency import run_in_threadpool
 
-from agentos.errors import RuntimeServiceTimeoutError, RuntimeServiceUnavailableError
 from contracts.access.authentication import AuthenticatedIdentity
 from contracts.access.northbound_identity import (
     AccountUpdate, DeleteSelection, GroupId, Identifier, NewTenant, ResetPassword, TenantName,
-)
-from contracts.errors.codes import ERROR_CODE_HTTP_STATUS
-from contracts.errors.domain import domain_error_body
-from contracts.errors.exceptions import (
-    AccountConflictError, AppException, RoleAssignmentConflict, TenantResourceLimitError,
 )
 from contracts.integration.exposure import nb_exposed
 from management.api.identity.dependency import unified_identity
@@ -31,75 +22,13 @@ from management.services.identity.custom_roles import get_role_options
 from management.services.identity.groups import get_group_tree
 from management.services.identity.northbound import Administrator
 from management.services.identity.roles import assignable_roles
-from management.services.identity.user_import_cache import ImportBatchError
 from management.services.identity.user_import_workbook import (
     MAX_WORKBOOK_BYTES, WORKBOOK_TYPE, ImportWorkbookError, write_import_template,
 )
 from management.services.skill.transfer import get_official_skills_with_status
+from management.utils.northbound_identity_route import IdentityRoute
 from web.server.northbound import northbound_envelope
 from web.server.request_context import get_request_id
-
-logger = logging.getLogger(__name__)
-
-
-def _failure(exc, request):
-    request_id = get_request_id(request)
-    details = None
-    if isinstance(exc, ImportBatchError):
-        code = str(exc)
-        status = {"batch_unavailable": 404, "batch_capacity": 503}.get(code, 409)
-    elif isinstance(exc, ImportWorkbookError):
-        code = str(exc)
-        status = 413 if code == "workbook_size" else 400
-    elif isinstance(exc, managed_deletion.UserDeletionRejected):
-        status, code, details = 409, "USER_DELETION_REJECTED", {"users": exc.users}
-    elif isinstance(exc, managed_deletion.BulkUserOperationBusy):
-        status, code = 409, "USER_BULK_OPERATION_RUNNING"
-    elif isinstance(exc, AccountConflictError):
-        status, code = 409, "ACCOUNT_CONFLICT"
-    elif isinstance(exc, RoleAssignmentConflict):
-        status, code = 409, "ROLE_ASSIGNMENT_CONFLICT"
-    elif isinstance(exc, AppException):
-        status, code = ERROR_CODE_HTTP_STATUS.get(exc.error_code, 400), exc.error_code.value
-    elif isinstance(exc, RequestValidationError):
-        # Never echo invalid password fields or an entire rejected request.
-        status, code = 422, "VALIDATION_ERROR"
-    elif isinstance(exc, RuntimeServiceUnavailableError):
-        status, code = 503, "RUNTIME_UNAVAILABLE"
-    elif isinstance(exc, RuntimeServiceTimeoutError):
-        status, code = 504, "RUNTIME_TIMEOUT"
-    elif isinstance(exc, ValueError) and not isinstance(exc, TenantResourceLimitError):
-        status, code = 400, "VALIDATION_ERROR"
-    else:
-        body = domain_error_body(exc, request_id)
-        if body is not None:
-            return JSONResponse(body, status_code=body["status"])
-        logger.error("Account management failed (%s), request %s", type(exc).__name__, request_id)
-        status, code = 500, "INTERNAL_ERROR"
-    body = {"code": code, "status": status, "message": code, "requestId": request_id}
-    if details is not None:
-        body["details"] = details
-    return JSONResponse(body, status_code=status)
-
-
-class IdentityRoute(APIRoute):
-    """Protect credentials in both successful responses and validation failures."""
-
-    def get_route_handler(self):
-        handler = super().get_route_handler()
-
-        async def handle(request):
-            try:
-                response = await handler(request)
-            except HTTPException:
-                raise
-            except Exception as exc:
-                response = _failure(exc, request)
-            response.headers["Cache-Control"] = "no-store"
-            return response
-
-        return handle
-
 
 nb_identity_router = APIRouter(prefix="/nb/v1", tags=["northbound-identity"], route_class=IdentityRoute)
 Principal = Annotated[AuthenticatedIdentity, Depends(unified_identity)]

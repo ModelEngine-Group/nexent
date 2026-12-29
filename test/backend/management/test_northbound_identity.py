@@ -8,11 +8,16 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from agentos.errors import RuntimeServiceTimeoutError, RuntimeServiceUnavailableError
 from contracts.access.authentication import AuthenticatedIdentity, CredentialKind
 from contracts.errors.codes import ErrorCode
-from contracts.errors.exceptions import AccountConflictError, AppException, RoleAssignmentConflict
+from contracts.errors.exceptions import (
+    AccountConflictError, AppException, RoleAssignmentConflict, TenantResourceLimitError,
+)
 from management.api.northbound.gates import identity as gate
 from management.services.identity import northbound as service
+from management.services.identity.user_import_cache import ImportBatchError
+from management.services.identity.user_import_workbook import ImportWorkbookError
 
 
 @pytest.fixture
@@ -224,17 +229,27 @@ def test_workbook_limit_precedes_parsing(api, mocker, imports):
 
 
 @pytest.mark.parametrize("exc,status,code", [
-    (gate.ImportBatchError("batch_capacity"), 503, "batch_capacity"),
-    (gate.ImportBatchError("batch_unavailable"), 404, "batch_unavailable"),
-    (gate.ImportBatchError("preview_has_problems"), 409, "preview_has_problems"),
-    (gate.ImportWorkbookError("workbook_invalid"), 400, "workbook_invalid"),
+    (ImportBatchError("batch_capacity"), 503, "batch_capacity"),
+    (ImportBatchError("batch_unavailable"), 404, "batch_unavailable"),
+    (ImportBatchError("preview_has_problems"), 409, "preview_has_problems"),
+    (ImportBatchError("preview_changed"), 409, "preview_changed"),
+    (ImportBatchError("no_problem_rows"), 409, "no_problem_rows"),
+    (ImportBatchError("last_admin"), 409, "last_admin"),
+    (ImportBatchError("admin_limit"), 409, "admin_limit"),
+    pytest.param(ImportBatchError("batch_unavailable: secret"), 500, "INTERNAL_ERROR", id="batch-with-private-detail"),
+    (ImportWorkbookError("workbook_invalid"), 400, "workbook_invalid"),
+    (ImportWorkbookError("workbook_headers"), 400, "workbook_headers"),
+    (ImportWorkbookError("workbook_row_limit"), 400, "workbook_row_limit"),
+    (ImportWorkbookError("workbook_empty"), 400, "workbook_empty"),
+    (ImportWorkbookError("workbook_size"), 413, "workbook_size"),
+    pytest.param(ImportWorkbookError("secret"), 500, "INTERNAL_ERROR", id="unknown-workbook-error"),
     (gate.managed_deletion.BulkUserOperationBusy(), 409, "USER_BULK_OPERATION_RUNNING"),
     (RoleAssignmentConflict(), 409, "ROLE_ASSIGNMENT_CONFLICT"),
     (AccountConflictError(), 409, "ACCOUNT_CONFLICT"),
     (ValueError("secret"), 400, "VALIDATION_ERROR"),
-    (gate.TenantResourceLimitError("limit"), 429, "TENANT_RESOURCE_EXCEEDED"),
-    (gate.RuntimeServiceUnavailableError("secret"), 503, "RUNTIME_UNAVAILABLE"),
-    (gate.RuntimeServiceTimeoutError("secret"), 504, "RUNTIME_TIMEOUT"),
+    (TenantResourceLimitError("limit"), 429, "TENANT_RESOURCE_EXCEEDED"),
+    (RuntimeServiceUnavailableError("secret"), 503, "RUNTIME_UNAVAILABLE"),
+    (RuntimeServiceTimeoutError("secret"), 504, "RUNTIME_TIMEOUT"),
     (RuntimeError("secret"), 500, "INTERNAL_ERROR"),
 ])
 def test_errors_are_private_and_audited(api, mocker, imports, exc, status, code):
@@ -242,6 +257,9 @@ def test_errors_are_private_and_audited(api, mocker, imports, exc, status, code)
     response = api.post(PATH + "/execute")
     assert response.status_code == status and response.json()["code"] == code
     assert response.json()["requestId"] and "secret" not in response.text
+    assert response.headers["cache-control"] == "no-store"
+    if code == "INTERNAL_ERROR":
+        assert response.json()["message"] == "INTERNAL_ERROR"
     assert api.audit.call_args.kwargs["result"] == "failed"
 
 
