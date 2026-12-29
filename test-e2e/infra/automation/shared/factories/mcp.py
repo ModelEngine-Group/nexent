@@ -8,12 +8,8 @@ from shared.asset_registry import AssetDependencyError, register_asset, resolve_
 from shared.factories.agent import _draft_agent
 
 
-async def _ensure_mcp_agent(identity) -> int:
-    """Create the controlled MCP service and its bound Agent through Nexent APIs."""
-    existing = resolve_asset("agents", "mcp_id", required=False)
-    if existing is not None:
-        return int(existing)
-
+async def register_controlled_tool(identity, origin_name: str, owner: str, *, prefix: str = "") -> int:
+    """Register the worker's MCP endpoint and journal its removal before discovering tools."""
     server_url = os.getenv("NEXENT_TEST_MCP_URL", "").strip()
     if not server_url:
         raise AssetDependencyError(
@@ -47,10 +43,10 @@ async def _ensure_mcp_agent(identity) -> int:
         if not record:
             raise AssertionError(f"created MCP service {service_name!r} was not returned by /mcp/list")
         service_id = int(record["mcp_id"])
-        register_asset('mcp','service_id',service_id,owner_case_id='CTR-028',cleanup={
+        register_asset('mcp',prefix + 'service_id',service_id,owner_case_id=owner,cleanup={
             'service':'config','identity':identity.id,'method':'DELETE',
             'path':f'/mcp/{service_id}','allowed_statuses':[200,404]})
-        register_asset('mcp','service_name',service_name,owner_case_id='CTR-028')
+        register_asset('mcp',prefix + 'service_name',service_name,owner_case_id=owner)
         refreshed = await api.post("/mcp/refresh-tools", params={"mcp_id": service_id})
         assert_status(refreshed, 200)
         scanned = await api.get("/tool/scan_tool")
@@ -62,13 +58,21 @@ async def _ensure_mcp_agent(identity) -> int:
         (item for item in tools.json()
          if item.get("source") == "mcp"
          and item.get("usage") == service_name
-         and item.get("origin_name") == "deterministic_add"),
+         and item.get("origin_name") == origin_name),
         None,
     )
     if not tool:
         raise AssertionError(f"controlled MCP tool for {service_name!r} was not registered")
-    tool_id = int(tool.get("tool_id") or tool["id"])
+    return int(tool.get("tool_id") or tool["id"])
 
+
+async def _ensure_mcp_agent(identity) -> int:
+    """Create the controlled MCP service and its bound Agent through Nexent APIs."""
+    existing = resolve_asset("agents", "mcp_id", required=False)
+    if existing is not None:
+        return int(existing)
+
+    tool_id = await register_controlled_tool(identity, "deterministic_add", "CTR-028")
     async with _draft_agent(
         identity,
         name_prefix="d3-mcp-agent",

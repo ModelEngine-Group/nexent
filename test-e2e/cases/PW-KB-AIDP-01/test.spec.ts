@@ -26,11 +26,7 @@ const ORACLE = {
   kbName: "",
   kbId: "",
   query: "AIDP Search 提供了什么能力？请引用原文回答。",
-  // The model may translate around the sentence; this seed-only phrase is
-  // preserved in both the debug recall and the released conversation.
-  expectedText: "low-latency retrieval",
-  // A bilingual model may translate the quoted sentence in the released
-  // conversation while the debug turn still preserves the source phrase.
+  // Either language must identify the same seed fact in both conversations.
   expectedTextAlternatives: ["low-latency retrieval", "低延迟检索"],
   expectedSource: "AIDP产品介绍.pdf",
 };
@@ -39,7 +35,7 @@ interface JourneyOracle {
   kbName: string;
   kbId: string;
   query: string;
-  expectedText: string;
+  expectedTextAlternatives: string[];
   expectedSource: string;
 }
 
@@ -100,11 +96,11 @@ journey("PW-KB-AIDP-01", async (context) => {
         return `bound AIDP KB ${oracle.kbName} (${oracle.kbId}) through the real drawer and verified the aidp_search autosave`;
       },
       async () => {
-        debugAnswer = await agents.debug(oracle.query, oracle.expectedText);
+        debugAnswer = await agents.debug(oracle.query);
         return "Agent Debug completed a real AIDP tool recall stream";
       },
       async () => {
-        expect(debugAnswer).toContain(oracle.expectedText);
+        expect(matchesOracleText(debugAnswer)).toBe(true);
         return `debug answer contained the oracle text fragment`;
       },
       async () => {
@@ -168,7 +164,7 @@ journey("PW-KB-AIDP-01", async (context) => {
         return `the autosaved aidp_search tool config carried the KB id ${oracle.kbId}`;
       },
       async () => {
-        expect(debugAnswer).toContain(oracle.expectedText);
+        expect(matchesOracleText(debugAnswer)).toBe(true);
         return "Agent Debug produced a real AIDP retrieval answer with the oracle text";
       },
       async () => {

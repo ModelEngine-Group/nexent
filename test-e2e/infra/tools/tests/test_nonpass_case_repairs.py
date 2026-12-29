@@ -1,5 +1,6 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Infrastructure regression proof; not live SAI product acceptance."""
+import asyncio
 import importlib.util
 import ast
 import json
@@ -16,6 +17,72 @@ import httpx
 
 REPO = Path(__file__).resolve().parents[4]
 sys.path.insert(0, str(REPO / 'test-e2e/infra/automation'))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("tool, prefix", [("deterministic_add", ""), ("get_current_date", "jiuwen_")])
+async def test_mcp_discovery_is_scoped_to_owned_service_and_journals_cleanup(monkeypatch, tool, prefix):
+    from shared.factories import mcp
+
+    identity = SimpleNamespace(id="test_actor", access_token="test")
+    journal = {}
+    service = {}
+    monkeypatch.setenv("NEXENT_TEST_MCP_URL", "http://test-mcp/mcp")
+
+    def register(section, key, value, **metadata):
+        journal[section, key] = (value, metadata)
+
+    async def post(path, **kwargs):
+        if path == "/mcp/add":
+            service.update(kwargs["json"])
+        else:
+            assert path == "/mcp/refresh-tools"
+            assert journal["mcp", prefix + "service_id"][0] == kwargs["params"]["mcp_id"] == 7
+        return httpx.Response(200)
+
+    async def get(path):
+        if path == "/mcp/list":
+            return httpx.Response(200, json={"remote_mcp_server_list": [{"name": service["name"], "mcp_id": 7}]})
+        if path == "/tool/scan_tool":
+            return httpx.Response(200)
+        assert path == "/tool/list"
+        return httpx.Response(200, json=[
+            {"source": "mcp", "usage": "other", "origin_name": tool, "tool_id": 1},
+            {"source": "mcp", "usage": service["name"], "origin_name": "other", "tool_id": 2},
+            {"source": "mcp", "usage": service["name"], "origin_name": tool, "tool_id": 3},
+        ])
+
+    @asynccontextmanager
+    async def client(*args, **kwargs):
+        yield SimpleNamespace(post=post, get=get)
+
+    monkeypatch.setattr(mcp, "client", client)
+    monkeypatch.setattr(mcp, "register_asset", register)
+    assert await mcp.register_controlled_tool(identity, tool, "owner", prefix=prefix) == 3
+    _, metadata = journal["mcp", prefix + "service_id"]
+    assert metadata["owner_case_id"] == "owner"
+    assert metadata["cleanup"]["path"] == "/mcp/7"
+    assert metadata["cleanup"]["identity"] == identity.id
+    assert service["ingroup_permission"] == "PRIVATE"
+
+
+def test_resource_date_tool_checks_identity_before_registering(monkeypatch):
+    from unittest.mock import AsyncMock
+    from shared import auth
+    from shared.factories import mcp
+
+    module = runpy.run_path(str(REPO / "test-e2e/cases/JIUWEN-RESOURCES-D3-003/test_deployed.py"))
+    identity = SimpleNamespace(user_id="fixture-user")
+    monkeypatch.setattr(auth, "sign_in", AsyncMock(return_value=identity))
+    register = AsyncMock(return_value=42)
+    monkeypatch.setattr(mcp, "register_controlled_tool", register)
+    inputs = {"user_id": "wrong-user", "mcp_identity": "tenant_a_admin"}
+    with pytest.raises(AssertionError, match="owners"):
+        asyncio.run(module["_date_tool"](inputs))
+    register.assert_not_called()
+    inputs["user_id"] = identity.user_id
+    assert asyncio.run(module["_date_tool"](inputs)) == 42
+    register.assert_awaited_once_with(identity, "get_current_date", "JIUWEN-RESOURCES-D3-003", prefix="jiuwen_")
 
 
 def test_jiuwen_sandbox_requires_a_successful_result_owned_by_each_child():
@@ -142,6 +209,7 @@ def test_probe_preserves_container_file_and_replaces_old_summary(tmp_path, monke
     def container(arguments, **kwargs):
         assert arguments[:3] == ['docker', 'run', '--rm']
         assert arguments[arguments.index('--scope') + 1] == scope
+        assert arguments[arguments.index('--sandbox-image') + 1] == 'owned-sandbox'
         assert arguments[arguments.index('--batches') + 1] == str(batches)
         raw = evidence / Path(arguments[-1]).name
         assert raw.is_file() and raw.read_text() == ''
@@ -164,7 +232,8 @@ def test_probe_preserves_container_file_and_replaces_old_summary(tmp_path, monke
         monkeypatch.setattr(Path, 'write_text', deny_overwrite)
 
     monkeypatch.setattr(sai, 'command', guarded_container)
-    result = sai.execute_probe(repo, {'runtime_image': 'owned-image'}, evidence, scope, batches)
+    result = sai.execute_probe(repo, {'runtime_image': 'owned-image', 'sandbox_image': 'owned-sandbox'},
+                               evidence, scope, batches)
     assert result['successful_invocations'] == 2 * batches
     assert result['images']['runtime_image'] == 'owned-image'
     assert 'images' not in json.loads(written[0].read_text())
@@ -392,8 +461,10 @@ async def test_faf_uses_canonical_prompt_and_checks_both_snapshots(monkeypatch, 
 @pytest.mark.parametrize('empty_catalog', [False, True])
 async def test_aidp_create_fixture_uses_catalog_and_current_request_schema(monkeypatch, empty_catalog):
     import httpx
-    from typing import List, Optional
-    from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+    from typing import Annotated, List, Optional
+    from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator, model_validator
+    monkeypatch.syspath_prepend(str(REPO / "backend"))
+    from contracts.access.resource_grant import GroupGrantRequest
     from shared import aidp
     from shared.asset_registry import AssetDependencyError
     calls = []
@@ -423,8 +494,12 @@ async def test_aidp_create_fixture_uses_catalog_and_current_request_schema(monke
     cls = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == 'CreateKbRequest')
     namespace = {key: value for key, value in locals().items() if key in {
         'BaseModel', 'ConfigDict', 'Field', 'field_validator', 'model_validator', 'List', 'Optional'}}
-    namespace['__name__'] = __name__
-    exec(compile(ast.Module(body=[cls], type_ignores=[]), str(path), 'exec'), namespace)
+    namespace.update(__name__=__name__, Annotated=Annotated, StringConstraints=StringConstraints,
+                     GroupGrantRequest=GroupGrantRequest)
+    aliases = [node for node in tree.body if isinstance(node, ast.Assign)
+               and any(isinstance(target, ast.Name) and target.id in {'KbDescription', 'EmbeddingModelName'}
+                       for target in node.targets)]
+    exec(compile(ast.Module(body=[*aliases, cls], type_ignores=[]), str(path), 'exec'), namespace)
     schema = namespace['CreateKbRequest']
     assert schema.model_validate(body).embedding_model == 'configured-embedding'
     for missing in ('description', 'embedding_model'):

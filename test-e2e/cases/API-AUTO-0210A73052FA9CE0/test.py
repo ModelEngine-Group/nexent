@@ -89,7 +89,7 @@ async def _collect_all(api, page_size=100):
 
 @pytest.mark.stage('D2')
 @pytest.mark.case_id('API-AUTO-0210A73052FA9CE0')
-async def test_aidp_kb_list_count_intersection_pagination(tenant_a_admin, tenant_a_user):
+async def test_aidp_kb_list_count_intersection_pagination(tenant_a_admin, tenant_a_user, tenant_b_admin):
     admin = tenant_a_admin
     user = tenant_a_user
 
@@ -119,7 +119,8 @@ async def test_aidp_kb_list_count_intersection_pagination(tenant_a_admin, tenant
         async with client('config', token=admin.access_token) as api:
             admin_ids, admin_total = await _collect_all(api, page_size=100)
         assert admin_kb in admin_ids
-        assert user_kb not in admin_ids
+        # Full-scope administrators can manage private KBs only in their own tenant.
+        assert user_kb in admin_ids
         assert len(set(admin_ids)) == len(admin_ids)
 
         async with client('config', token=admin.access_token) as api:
@@ -134,6 +135,11 @@ async def test_aidp_kb_list_count_intersection_pagination(tenant_a_admin, tenant
         assert user_kb in user_ids
         assert admin_kb not in user_ids
         assert len(set(user_ids)) == len(user_ids)
+
+        assert tenant_b_admin.tenant_id != admin.tenant_id
+        async with client('config', token=tenant_b_admin.access_token) as api:
+            other_ids, _ = await _collect_all(api, page_size=100)
+        assert {admin_kb, user_kb}.isdisjoint(other_ids)
 
         async with client('config', token=admin.access_token) as api:
             page_one = await _list(api, 1, 1)

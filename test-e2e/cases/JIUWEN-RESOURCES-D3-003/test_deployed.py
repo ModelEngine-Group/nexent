@@ -1,7 +1,9 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Fixed real-resource smoke; machine-local identities never enter repository assets."""
 
+import asyncio
 import json
+import tempfile
 import os
 import subprocess
 import uuid
@@ -10,6 +12,16 @@ from pathlib import Path
 import pytest
 
 pytestmark = [pytest.mark.case_id("JIUWEN-RESOURCES-D3-003"), pytest.mark.stage("D3")]
+
+
+async def _date_tool(inputs):
+    from shared.auth import sign_in
+    from shared.factories.mcp import register_controlled_tool
+
+    identity = await sign_in(inputs["mcp_identity"])
+    assert identity.user_id == str(inputs["user_id"]), "MCP and fixture owners must match"
+    return await register_controlled_tool(identity, "get_current_date", "JIUWEN-RESOURCES-D3-003",
+                                          prefix="jiuwen_")
 
 
 def test_deployed_resource_acceptance():
@@ -23,6 +35,15 @@ def test_deployed_resource_acceptance():
     target = "/tmp/nexent_resources_" + uuid.uuid4().hex[:12]
     result_dir = Path(os.environ["RESULT_DIR"]) / "private"
     result_dir.mkdir(exist_ok=True)
+    with tempfile.TemporaryDirectory() as folder:
+        if inputs.get("mcp_identity"):
+            inputs["mcp_tool_id"] = asyncio.run(_date_tool(inputs))
+            local_config = Path(folder) / "resources.json"
+            local_config.write_text(json.dumps(inputs), encoding="utf-8")
+        _run_probe(here, root, container, target, result_dir, local_config)
+
+
+def _run_probe(here, root, container, target, result_dir, local_config):
     files = [(here / "deployed_resources.py", ".py"),
              (root / "test-e2e/cases/JIUWEN-SKILL-FILES-D4-001/fixture.py", "_helper.py"),
              (Path(local_config), "_config.json")]

@@ -94,7 +94,16 @@ def main():
     cids = [None, None]
 
     def invoke(slot, batch):
-        query = f"Execute your configured A/B/C parallel sandbox regression. New task {prefix}:{slot}:{batch}."
+        # An opaque correlation ID alone can be mistaken for an output lookup.
+        # Give every child an executable instruction while keeping the values
+        # and the answer oracle out of the request.
+        query = (
+            f"New independent run {prefix}:{slot}:{batch}. Dispatch all three configured A/B/C "
+            "calculators in parallel exactly once each. Send each calculator this task: "
+            "'Run your configured arithmetic calculation now in the Python sandbox using "
+            "nexent_execute_python. Return your label and the printed number.' "
+            "Do not send the run ID as the task. Report all three fresh results without retries."
+        )
         with guard:
             sent.add(query)
         body = {"agent_id": source, "model_id": model_id, "query": query, "history": []}
