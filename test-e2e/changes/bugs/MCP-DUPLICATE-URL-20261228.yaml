@@ -1,0 +1,43 @@
+schema_version: '1.0'
+change:
+  change_id: MCP-DUPLICATE-URL-20261228
+  change_type: bugfix
+  bug_id: MCP-DUPLICATE-URL-20261228
+  title: Route duplicate-URL MCP registrations by their bound server identity
+  description: Keep distinct MCP registrations usable when they share an endpoint URL, while preserving name, missing-URL and local-endpoint guards.
+  observed_behavior: Two enabled active MCP records with different names and the same URL pass registration. Snapshot compilation and Runtime materialization reject the binding with ValueError because select_mcp_server treats URL equality as ambiguity.
+  expected_behavior: A binding selects its uniquely named MCP record and uses that record's server_id, credentials and headers even when another record has the same URL. Duplicate names, missing URLs and third-party registrations pointing at the local endpoint remain rejected.
+  escaped_stage: D3
+  coverage_gap:
+    type: missing_assertion
+    description: The selection unit test asserted the URL-equality ValueError, while no test exercised snapshot export or Runtime materialization with two distinct registrations sharing an endpoint URL.
+  feature_contract_changed: false
+  affected_features:
+    existing: [AOS-TRANSPORT]
+    added: []
+    modified: []
+    retired: []
+  affected_cases:
+    existing: []
+    added: []
+    modified: []
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    behaviors:
+      - Two uniquely named enabled MCP records on one URL select their own server ids and headers.
+      - Snapshot export accepts both same-URL bindings and signs their distinct server ids.
+      - A disabled same-URL record remains unavailable until enabled without blocking a different enabled record.
+      - Duplicate names, empty URLs and third-party local-endpoint use remain rejected.
+      - Runtime materialization keeps two same-URL servers keyed by server id and routes tools by usage.
+      - The managed SDK routes same-URL servers by usage while retaining each server's headers.
+    reason: Existing selection tests encoded the wrong rejection; focused selection, materialization and SDK routing regressions are needed at the changed contract boundary.
+    test_selectors:
+      - test/backend/agents/test_create_agent_info.py::test_runtime_selects_same_url_registrations_by_binding_record
+      - test/backend/agents/test_create_agent_info.py::test_runtime_keeps_same_url_registration_disabled_until_enabled
+      - test/backend/agents/test_create_agent_info.py::test_runtime_still_rejects_duplicate_binding_names
+      - test/backend/infrastructure/test_mcp_execution_revision.py::test_export_mcp_binding_keeps_same_url_servers_distinct
+      - test/backend/infrastructure/test_mcp_execution_revision.py::test_materialize_allows_distinct_servers_with_shared_url
+      - test/sdk/core/agents/test_managed_mcp.py::test_same_url_servers_route_by_usage_and_keep_their_headers
+  no_case_change_reason: The defect is local to MCP binding selection and host materialization. Existing selection UT covered only the erroneous rejection; focused UT plus the local PostgreSQL reproduction prove the corrected contract without adding a duplicate formal Case. The broad AOS-TRANSPORT-D3-001 journey was inspected but not selected or executed.
+  notes: Design is in test-e2e/changes/bugs/MCP-DUPLICATE-URL-20261228/design.md. AOS-TRANSPORT is the closest owning Feature because it covers AgentOS prepared runtime rebuilding of direct MCP bindings; its rules do not require URL uniqueness. The formal catalog was searched for MCP binding owners and Cases; no existing assertion owns duplicate-URL compatibility.

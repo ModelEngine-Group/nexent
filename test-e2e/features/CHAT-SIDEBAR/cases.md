@@ -3,6 +3,7 @@
 此页由结构化用例生成，不手工编辑。
 
 - D1 [CHAT-SIDEBAR-D1-001](../../cases/CHAT-SIDEBAR-D1-001/case.yaml) · active
+- D2 [CHAT-SIDEBAR-D2-001](../../cases/CHAT-SIDEBAR-D2-001/case.yaml) · active
 - D3 [CHAT-HISTORY-D3-001](../../cases/CHAT-HISTORY-D3-001/case.yaml) · active
 - D3 [CHAT-SIDEBAR-D3-001](../../cases/CHAT-SIDEBAR-D3-001/case.yaml) · active
 - D3 [CHAT-SIDEBAR-D3-002](../../cases/CHAT-SIDEBAR-D3-002/case.yaml) · active

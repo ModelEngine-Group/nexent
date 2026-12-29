@@ -224,6 +224,43 @@ def test_missing_conversation_delete_maps_to_404_not_500(gate_client, monkeypatc
     assert response.status_code == 404
     body = response.json()
     assert body["code"] == "NOT_FOUND"
+    assert body["message"] == "Resource not found"
+    assert body["status"] == 404
+    assert body["requestId"]
+
+
+def test_missing_conversation_delete_matches_internal_contract(gate_client, monkeypatch):
+    """The internal and northbound delete entries expose the same error body."""
+    client, _ = gate_client
+    from fastapi import FastAPI
+    import management.api.conversation.management as conv_api
+    import management.api.northbound.gates.conversations as conv_gates
+    from contracts.errors.exceptions import ConversationNotFoundError
+    from web.server.exception_handlers import register_exception_handlers
+
+    async def missing(cid, uid, tenant_id=None):
+        raise ConversationNotFoundError(f"Conversation {cid} does not exist or has been deleted")
+
+    monkeypatch.setattr(conv_gates, "delete_conversation_service", missing)
+    monkeypatch.setattr(conv_api, "delete_conversation_service", missing)
+    monkeypatch.setattr(conv_api, "get_current_user_id", lambda authorization: ("user-1", "tenant-1"))
+    internal_app = FastAPI()
+    register_exception_handlers(internal_app)
+    internal_app.include_router(conv_api.router, prefix="/api")
+    internal_client = TestClient(internal_app, raise_server_exceptions=False)
+    headers = {"X-Request-ID": "req-delete-contract"}
+
+    internal = internal_client.delete("/api/conversation/99999", headers=headers)
+    northbound = client.delete("/nb/v1/conversations/99999", headers=headers)
+
+    assert internal.status_code == northbound.status_code == 404
+    expected = {
+        "code": "NOT_FOUND",
+        "message": "Resource not found",
+        "status": 404,
+        "requestId": "req-delete-contract",
+    }
+    assert internal.json() == northbound.json() == expected
 
 
 @pytest.mark.parametrize("expires", [0, -1, 604801])

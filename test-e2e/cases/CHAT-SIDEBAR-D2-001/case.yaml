@@ -1,0 +1,53 @@
+schema_version: '1.0'
+stage: D2
+module: CHAT-SIDEBAR
+case:
+  case_id: CHAT-SIDEBAR-D2-001
+  feature_id: CHAT-SIDEBAR
+  business_rule_ids:
+  - CHAT-SIDEBAR-RULE-017
+  title: Repeated conversation deletion returns the shared NOT_FOUND contract
+  type: API-IT
+  priority: P1
+  status: active
+  automation: automated
+  objective: Verify the internal management and northbound delete endpoints return the same not-found error envelope and sanitize unexpected failures.
+  preconditions:
+  - The real FastAPI routers and shared exception handlers run in process with controlled delete services.
+  - No database, network service, or real user conversation is required.
+  test_data:
+    conversation_id: 42
+    request_id: req-delete-contract
+    internal_error_detail: database password=secret
+  steps:
+  - order: 1
+    action: Submit an already deleted, missing, or foreign conversation to DELETE /api/conversation/42 and DELETE /nb/v1/conversations/42 with the same X-Request-ID.
+    expected: Both endpoints return HTTP 404 with identical code NOT_FOUND, message Resource not found, status 404, and requestId bodies without exception text.
+  - order: 2
+    action: Inject an unexpected internal failure into the internal delete route and repeat the request.
+    expected: The endpoint returns HTTP 500 with the fixed message Failed to delete conversation and does not expose the internal exception text.
+  expected_results:
+  - Both deletion entry points return the same 404 NOT_FOUND error contract.
+  - Unexpected internal delete failures use a generic 500 message.
+  forbidden_side_effects:
+  - Do not expose internal exception details in any error response.
+  - Do not mutate persistent conversation data.
+  acceptance:
+  - id: AC-01
+    description: Both deletion entry points return the same 404 NOT_FOUND contract.
+    steps: [1]
+    expected_results: [1]
+    forbidden_side_effects: [1, 2]
+  - id: AC-02
+    description: Unexpected delete failures are sanitized.
+    steps: [2]
+    expected_results: [2]
+    forbidden_side_effects: [1, 2]
+  contract:
+    protocol: HTTP API
+    request_expectations:
+    - DELETE /api/conversation/{conversation_id} and DELETE /nb/v1/conversations/{conversation_id} receive the same missing-conversation scenario.
+    - Repeat the internal delete after replacing its service with an unexpected failure.
+    response_expectations:
+    - Both entry points return the shared 404 NOT_FOUND error body.
+    - The internal generic failure returns HTTP 500 with Failed to delete conversation only.

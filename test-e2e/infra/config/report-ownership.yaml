@@ -351,6 +351,7 @@ case_overrides:
   WB-EXECUTION-RECOVERY-D4-001: workbench
   WB-PIN-DELETE-D4-001: workbench
   CHAT-ROUTE-D4-001: workbench
+  CHAT-SIDEBAR-D2-001: northbound
   CHAT-SIDEBAR-D4-001: workbench
   CHAT-SIDEBAR-D5-001: workbench
   JIUWEN-AGENT-CREATOR-D4-001: workbench

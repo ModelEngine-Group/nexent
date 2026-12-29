@@ -506,3 +506,105 @@ it("shares a failed detail read and retries after a page remount", async () => {
   await restored("42");
   expect(get).toHaveBeenCalledTimes(2);
 });
+
+it("restores messages after switching back while the first turn was still pending", async () => {
+  window.history.replaceState({}, "", "/zh/newchat");
+  let finish!: () => void;
+  const completion = new Promise<void>((resolve) => {
+    finish = resolve;
+  });
+  const pendingDetail: ApiConversationDetail = {
+    ...detail("61"),
+    message: [],
+    first_turn_pending: true,
+  };
+  const completedDetail: ApiConversationDetail = {
+    ...detail("61"),
+    message: [
+      {
+        role: "user",
+        message_id: 100,
+        message_index: 0,
+        message: "First question",
+      },
+      {
+        role: "assistant",
+        message_id: 101,
+        message_index: 1,
+        status: "completed",
+        message: [{ type: "final_answer", content: "finished answer" }],
+      },
+    ] as ApiConversationDetail["message"],
+  };
+  let currentDetail = pendingDetail;
+  vi.mocked(conversationService.getById).mockImplementation(async (id) =>
+    id === "61" ? currentDetail : detail(id)
+  );
+
+  const run = vi.mocked(remoteChatModelAdapter.run);
+  const originalRun = run.getMockImplementation();
+  run.mockReset();
+  run.mockImplementation(async function* (options) {
+    const custom = (
+      options as unknown as {
+        runConfig: {
+          custom: { onServerConversationId?: (...args: unknown[]) => void };
+        };
+      }
+    ).runConfig.custom;
+    custom.onServerConversationId?.("61", "First question", false);
+    yield { content: [{ type: "text", text: "finished answer" }] };
+    await completion;
+  });
+
+  const view = mount();
+  try {
+    await waitFor(() => expect(chat.readOnly).toBe(false));
+    await act(async () => {
+      await chat.onAgentSelected?.(fixture.agents[0] as never);
+    });
+    await waitFor(() =>
+      expect(runtime.threads.mainItem.getState().custom).toMatchObject({
+        agentId: 7,
+      })
+    );
+
+    await act(async () => {
+      runtime.thread.composer.setText("First question");
+      runtime.thread.composer.send();
+    });
+    await waitFor(() => expect(chat.conversationId).toBe(61));
+    await waitFor(() => expect(runtime.thread.getState().isRunning).toBe(true));
+
+    await act(async () => {
+      await runtime.threads.switchToThread("43");
+    });
+    await waitFor(() => expect(chat.conversationId).toBe(43));
+
+    await act(async () => {
+      await runtime.threads.switchToThread("61");
+    });
+    await waitFor(() => expect(chat.conversationId).toBe(61));
+
+    // The pending turn finishes before the next detail poll observes it.
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 1200));
+    });
+    currentDetail = completedDetail;
+
+    await waitFor(
+      () => expect(runtime.thread.getState().messages.length).toBe(2),
+      { timeout: 5000 }
+    );
+    expect(
+      runtime.thread.getState().messages.map((message) => message.id)
+    ).toEqual(["100", "101"]);
+    expect(runtime.thread.getState().messages[1].content).toEqual([
+      { type: "text", text: "finished answer", isFinalAnswer: true },
+    ]);
+  } finally {
+    finish();
+    view.unmount();
+    if (originalRun) run.mockImplementation(originalRun);
+  }
+});

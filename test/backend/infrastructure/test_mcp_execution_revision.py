@@ -139,13 +139,16 @@ def test_projections_cover_declared_model_fields():
     assert mcp_execution.IDENTITY_PROJECTION_V2 == fields
 
 
-def _resource(parameters: dict) -> SimpleNamespace:
+def _resource(*parameters: dict) -> SimpleNamespace:
     return SimpleNamespace(
         agent_id=5,
         version_no=3,
         skill_refs=[],
         workbench_skill_refs=[],
-        tools=[ToolBinding(tool_id="mcp", version="1", parameters=parameters)],
+        tools=[
+            ToolBinding(tool_id="mcp", version="1", parameters=binding)
+            for binding in parameters
+        ],
     )
 
 
@@ -211,3 +214,95 @@ def test_materialize_rejects_binding_matching_no_projection(prepared_mcp):
         prepared_mcp.materialize(_resource(binding))
     assert rejected.value.status_code == 409
     assert rejected.value.detail == {"code": "AGENTOS_MCP_REVISION_MISMATCH"}
+
+
+def test_export_mcp_binding_keeps_same_url_servers_distinct():
+    from tools.snapshot.compiler import _export_mcp_binding
+
+    second_row = {
+        **ROW,
+        "tool_instance_id": 12,
+        "class_name": "lookup_cases",
+        "name": "lookup_cases",
+        "usage": "fixture-server-b",
+        "origin_name": "lookup-cases",
+    }
+    second_server = {
+        **SERVER_RECORD,
+        "mcp_id": 10,
+        "mcp_name": "fixture-server-b",
+        "authorization_token": "other-runtime-token",
+    }
+    candidates = [dict(ROW), second_row]
+    servers = [dict(SERVER_RECORD), second_server]
+    agent = SimpleNamespace(agent_id=5, version_no=3)
+    tool_servers = {}
+
+    first = _export_mcp_binding(
+        build_mcp_tool(ROW), candidates, servers, agent, "tenant-7", tool_servers,
+    )
+    second = _export_mcp_binding(
+        build_mcp_tool(second_row), candidates, servers, agent, "tenant-7", tool_servers,
+    )
+
+    assert first.parameters["server_id"] == 9
+    assert second.parameters["server_id"] == 10
+    assert first.parameters["revision"] != second.parameters["revision"]
+    assert tool_servers == {
+        "lookup_places": (9, "lookup-places"),
+        "lookup_cases": (10, "lookup-cases"),
+    }
+
+
+def test_materialize_allows_distinct_servers_with_shared_url(prepared_mcp, mocker):
+    second_row = {
+        **ROW,
+        "tool_instance_id": 12,
+        "class_name": "lookup_cases",
+        "name": "lookup_cases",
+        "usage": "fixture-server-b",
+        "origin_name": "lookup-cases",
+    }
+    second_record = {
+        **SERVER_RECORD,
+        "mcp_id": 10,
+        "mcp_name": "fixture-server-b",
+        "authorization_token": "other-runtime-token",
+        "custom_headers": {"X-Route": "second"},
+    }
+    second_host = {
+        "url": SERVER_RECORD["mcp_server"],
+        "transport": "streamable-http",
+        "headers": {"Authorization": "other-runtime-token", "X-Route": "second"},
+    }
+    second_revision = mcp_execution_revision(
+        "tenant-7", 5, 3, 12, build_mcp_tool(second_row), "lookup-cases", 10,
+        second_host, projection="v2",
+    )
+    prepared_mcp._servers = [dict(SERVER_RECORD), second_record]
+    mocker.patch(
+        "runtime.agentos.prepared.mcp.read_bound_mcp_tools",
+        return_value=[dict(ROW), second_row],
+    )
+
+    tools = prepared_mcp.materialize(_resource(
+        {
+            "instance_id": 11, "tool_name": "lookup_places", "server_id": 9,
+            "revision": _revision("v2"),
+        },
+        {
+            "instance_id": 12, "tool_name": "lookup_cases", "server_id": 10,
+            "revision": second_revision,
+        },
+    ))
+
+    assert [tool.name for tool in tools] == ["lookup_places", "lookup_cases"]
+    assert [tool.usage for tool in tools] == ["fixture-server", "fixture-server-b"]
+    assert set(prepared_mcp.hosts) == {9, 10}
+    assert prepared_mcp.hosts[9]["url"] == prepared_mcp.hosts[10]["url"] == SERVER_RECORD["mcp_server"]
+    assert prepared_mcp.hosts[9]["headers"] == HOST["headers"]
+    assert prepared_mcp.hosts[10]["headers"] == second_host["headers"]
+    assert prepared_mcp.hosts[9]["name"] == "fixture-server"
+    assert prepared_mcp.hosts[10]["name"] == "fixture-server-b"
+    assert prepared_mcp.hosts[9]["allowed_tools"] == {"lookup-places": "lookup_places"}
+    assert prepared_mcp.hosts[10]["allowed_tools"] == {"lookup-cases": "lookup_cases"}

@@ -9,6 +9,7 @@ SDK when the permissions package is imported.
 from __future__ import annotations
 
 import logging
+import time
 from typing import Any, Dict, List
 
 from nexent.authz import configure
@@ -18,17 +19,28 @@ logger = logging.getLogger(__name__)
 
 
 def load_role_permission_rows() -> List[Dict[str, Any]]:
-    """Read every role permission row with one query.
+    """Read the resource permission rows needed by the in-memory table.
 
-    The database model import is intentionally lazy: importing the permission
-    adapters must stay lightweight for callers that never touch the database.
+    Only the five columns consumed by the authz table and RESOURCE rows are
+    projected, keeping the lazy full-table reload bounded as role catalogs grow.
+    The database model import stays lazy for callers that never touch the
+    database.
     """
+    from sqlalchemy import select
+
     from infrastructure.rdb.account_record import RolePermission
     from infrastructure.rdb.client import get_db_session
-    from infrastructure.rdb.orm import as_dict
 
+    columns = (
+        RolePermission.user_role,
+        RolePermission.permission_category,
+        RolePermission.permission_type,
+        RolePermission.permission_subtype,
+        RolePermission.tenant_id,
+    )
+    statement = select(*columns).where(RolePermission.permission_category == "RESOURCE")
     with get_db_session() as session:
-        return [as_dict(row) for row in session.query(RolePermission).all()]
+        return [dict(row._mapping) for row in session.execute(statement)]
 
 
 _registered = False
@@ -38,6 +50,11 @@ _registered = False
 # snapshot; without Redis the local refresh still applies and other processes
 # pick changes up on their next full load.
 REVISION_KEY = "nexent:authz:permission_revision:v1"
+
+# A failed request-path probe should not add a Redis timeout to every
+# permission check once the SDK's five-second probe interval has elapsed.
+_REVISION_FAILURE_COOLDOWN_SECONDS = 30.0
+_revision_retry_at = 0.0
 
 
 def bump_permission_revision() -> None:
@@ -54,6 +71,12 @@ def bump_permission_revision() -> None:
 
 
 def _permission_revision() -> int | None:
+    """Read the revision, skipping probes briefly after a failed Redis call."""
+    global _revision_retry_at
+    now = time.monotonic()
+    if now < _revision_retry_at:
+        return None
+
     from infrastructure.redis.client import get_redis_client
 
     client = get_redis_client()
@@ -61,9 +84,17 @@ def _permission_revision() -> int | None:
         return None
     try:
         value = client.get(REVISION_KEY)
-        return int(value) if value is not None else 0
+        revision = int(value) if value is not None else 0
     except Exception:
+        _revision_retry_at = time.monotonic() + _REVISION_FAILURE_COOLDOWN_SECONDS
+        logger.warning(
+            "Permission revision probe failed; retrying in %.0f seconds",
+            _REVISION_FAILURE_COOLDOWN_SECONDS,
+            exc_info=True,
+        )
         return None
+    _revision_retry_at = 0.0
+    return revision
 
 
 def register() -> None:

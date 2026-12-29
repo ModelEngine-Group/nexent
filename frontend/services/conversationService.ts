@@ -554,7 +554,7 @@ export const conversationService = {
 
   // Delete conversation
   async delete(conversationId: number) {
-    const response = await fetch(
+    const response = await fetchWithErrorHandling(
       API_ENDPOINTS.conversation.delete(conversationId),
       {
         method: "DELETE",
@@ -568,7 +568,7 @@ export const conversationService = {
       return true;
     }
 
-    throw new ApiError(data.code, data.message);
+    throw new ApiError(data.code ?? response.status, data.message);
   },
 
   // Batch delete conversations

@@ -122,8 +122,20 @@ export function useConversationResume({
             );
         const hasStream =
           conversation.streaming_message?.status === "streaming";
+        // Switching back while a first turn is still pending leaves the
+        // runtime behind the persisted detail: the pending snapshot may be
+        // empty or contain only the optimistic user message. Once the turn is
+        // admitted the detail read recovers, but a turn that already finished
+        // is not a live stream, so the stale runtime would remain. Import the
+        // persisted messages whenever the refreshed detail has more messages
+        // than the runtime currently holds.
+        const threadMessages = runtime.thread.getState().messages;
+        const needsHistoryImport =
+          conversation.message?.length > 0 &&
+          threadMessages !== undefined &&
+          threadMessages.length < conversation.message.length;
         if (
-          (!hasStream && !needsHistory) ||
+          (!hasStream && !needsHistory && !needsHistoryImport) ||
           resumedConversationIdsRef.current!.has(numericConversationId)
         ) {
           return;

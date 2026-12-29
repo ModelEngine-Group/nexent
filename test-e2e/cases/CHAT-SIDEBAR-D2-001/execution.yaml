@@ -1,0 +1,15 @@
+schema_version: '1.0'
+case_id: CHAT-SIDEBAR-D2-001
+implementations:
+- framework: pytest
+  file: test.py
+  selector: CHAT-SIDEBAR-D2-001
+acceptance_bindings:
+  AC-01: [test_repeated_delete_returns_shared_not_found_contract]
+  AC-02: [test_unexpected_delete_failure_is_sanitized]
+preparation:
+  families: []
+  anchors: false
+  special_assets: false
+  d4_groups: []
+notes: Uses an in-process FastAPI client and controlled delete-service stubs; no external storage or persistent assets are used.

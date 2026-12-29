@@ -6,9 +6,11 @@ feature:
   feature_id: CHAT-SIDEBAR
   name: Conversation sidebar preserved after merge
   status: active
-  description: Persisted visibility, normalized rename, agent-group batch selection
-    and server-ID batch deletion preserve sidebar state.
+  description: Persisted visibility, normalized rename, agent-group batch selection,
+    server-ID batch deletion, and consistent single-conversation delete errors preserve sidebar state.
   business_rules:
+  - rule_id: CHAT-SIDEBAR-RULE-017
+    description: Repeated, missing, or foreign single-conversation deletion returns HTTP 404 with code NOT_FOUND and the shared code/message/status/requestId body from both the internal management and northbound endpoints. Unexpected internal failures use a fixed safe message, and the frontend preserves business codes or falls back to the HTTP status.
   - rule_id: CHAT-SIDEBAR-RULE-016
     description: Agent chat and Workbench page lightweight question summaries independently of message history. The directory shows questions loaded by body paging or within a targeted history window and keeps the current tick visible without another directory read. The area beside the question ticks supports scrolling without a preview read. Hover or focus reads a bounded final reply excerpt for the selected question. Scrolling a targeted history window to either edge loads the adjacent page by cursor and preserves the reading position. The bottom arrow returns to the newest loaded message in the live chat without a history refetch. The live composer remains visible during review. A locally validated send closes the window and shows the follow-up and a sending status at the bottom of the same conversation before the server responds. If the server rejects the send, the live composer shows the error and restores the draft.
   - rule_id: CHAT-SIDEBAR-RULE-015
@@ -83,6 +85,7 @@ feature:
       successful competing title save win without holding locks during model calls.
   required_test_stages:
   - D1
+  - D2
   - D4
   - D3
   - D5
