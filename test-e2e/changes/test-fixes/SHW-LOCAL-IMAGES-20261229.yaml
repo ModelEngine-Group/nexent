@@ -1,0 +1,21 @@
+schema_version: '1.0'
+change:
+  change_id: SHW-LOCAL-IMAGES-20261229
+  change_type: test-fix
+  title: Resolve compatible offline sandbox images for SHW integration and reliability tests
+  description: >-
+    Check NEXENT_SHW_LIGHTWEIGHT_IMAGE or NEXENT_SHW_FULL_IMAGE first, then shared
+    NEXENT_SANDBOX_LEASE_TEST_IMAGE and NEXENT_SANDBOX_DOCKER_IMAGE, v2.9.1 and
+    matching cached Nexent builds. Require a Linux sandbox user and matching
+    variant label. Keep the launcher-free Landlock control and actual COPY layer.
+    Report missing prerequisites as BLOCKED_BY_DEPENDENCY. Keep all acceptance checks.
+  affected_features:
+    existing: [SHW-001]
+    added: []
+    modified: []
+    retired: []
+  affected_cases:
+    existing: []
+    added: []
+    modified: [SHW-JOINT-D3-001, SHW-READ-D3-001, SHW-WRITE-D3-001, SHW-LANDLOCK-D5-001, SHW-STOP-D5-001]
+    retired: []

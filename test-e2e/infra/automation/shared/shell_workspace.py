@@ -25,6 +25,7 @@ from nexent.core.agents.sandbox.config import (
 from nexent.core.agents.sandbox.run_session import RunSandboxSession
 from nexent.core.agents.sandbox.run_state import SandboxRunState
 from nexent.core.concurrency import RunCancellationScope
+from shared.shell_images import resolve_shell_image
 
 SOURCES = Path(__file__).resolve().parents[4] / "sdk/nexent/core/agents/sandbox"
 FILES = ("launcher.py", "command_spec.py", "task_guard.py")
@@ -62,15 +63,14 @@ other = root.with_name("b" * 32)
 def shell_fixture(workspace, scope, variant="sandbox"):
     pool = execution.SandboxPoolManager()
     name = "shw-d3-" + uuid4().hex
-    image = f"nexent/nexent-{variant}:v2.9.1"
     with closing(docker.from_env(timeout=45)) as engine:
         assert engine.api.base_url.startswith("http+docker://")
+        image, selected = resolve_shell_image(engine, variant)
         with ExitStack() as cleanup:
             volume = engine.volumes.create(name=name)
             cleanup.callback(volume.remove)
-            image_id = engine.images.get(image).id
             container = engine.containers.create(
-                image_id, ["sleep", "300"], name=name, runtime="runc", network_mode="none",
+                selected.id, ["sleep", "300"], name=name, runtime="runc", network_mode="none",
                 volumes={name: {"bind": MOUNT, "mode": "rw"}}, detach=True,
             )
             cleanup.callback(container.remove, force=True)
