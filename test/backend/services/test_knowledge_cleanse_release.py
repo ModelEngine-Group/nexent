@@ -171,6 +171,19 @@ def test_unknown_history_or_live_writer_does_not_get_cleanup_power(release, chan
     assert not s.opened and not s.objects.deleted
 
 
+def test_unresolved_failure_without_attempt_identity_keeps_private_outputs(release):
+    s = release
+    public, state, _prefix = s.completed(status='failed', error_code='CLEANSE_OUTCOME_UNKNOWN')
+    row = public.records.query('file_cleanse_jobs', RecordQuery(), PageRequest(limit=1), context=context()).items[0]
+    public.records.patch('file_cleanse_jobs', row['id'], FieldPatch(set_values={'attempt_id': None}), context=context())
+
+    result = s.cleanup()
+    assert result['execution_drained'] and not result['artifacts_released']
+    assert not s.opened and not s.objects.deleted
+    current = public.records.get('file_cleanse_jobs', row['id'], context=context())
+    assert current['job_id'] == state.job_id and current['reconcile_required']
+
+
 @pytest.mark.parametrize('dataset,changed', [('cleanse_memberships', {'delete_flag': 'Y'}),
                                            ('cleanse_files', {'stage': 'DELETE_ACCEPTED'})])
 def test_revocation_or_runtime_not_yet_confirmed_blocks_release(release, dataset, changed):
@@ -225,6 +238,18 @@ def test_parser_exit_releases_cancelled_attempt_only_after_execution_ends(releas
     assert s.objects.deleted == ([key] if partial_output else [])
     row = public.record(lookup, context=context())
     assert row['status'] == 'released' and not row['reconcile_required']
+
+
+def test_failed_attempt_cannot_clean_another_jobs_directory(release):
+    s = release
+    public, state, prefix = s.completed(status='failed', error_code='CLEANSE_OUTCOME_UNKNOWN')
+    row = public.records.query('file_cleanse_jobs', RecordQuery(), PageRequest(limit=1), context=context()).items[0]
+    foreign = prefix.replace(state.job_id, 'e' * 32)
+    public.records.patch('file_cleanse_jobs', row['id'], FieldPatch(set_values={'artifact_prefix': foreign}), context=context())
+
+    with pytest.raises(Conflict):
+        s.cleanup()
+    assert not s.opened and not s.objects.deleted
 
 
 def test_wrong_hash_preserves_all_objects_before_the_first_delete(release):
@@ -342,7 +367,7 @@ def test_old_queued_job_gets_its_prefix_attested_before_any_execution(release):
     assert actual['execution_ended'] is False
 
 
-@pytest.mark.parametrize('target', ['shared', 'other-job', 'other-source', 'other-space'])
+@pytest.mark.parametrize('target', ['shared', 'other-job', 'other-source', 'other-space', 'missing-digest'])
 def test_private_prefix_cannot_confirm_cleanup_of_an_unowned_artifact(release, target):
     s = release
     public, _state, _prefix = s.completed()
@@ -354,6 +379,8 @@ def test_private_prefix_cannot_confirm_cleanup_of_an_unowned_artifact(release, t
         reference['key'] = reference['key'].replace(row['job_id'], 'e' * 32)
     elif target == 'other-source':
         reference['key'] = reference['key'].replace(knowledge_request().source.sha256, 'e' * 64)
+    elif target == 'missing-digest':
+        del reference['sha256']
     else:
         reference['space'] = 'other'
     public.records.patch('file_cleanse_jobs', row['id'], FieldPatch(set_values={'artifact': reference}), context=context())

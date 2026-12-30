@@ -9,9 +9,9 @@ from sqlalchemy import event
 from sqlalchemy.orm import with_loader_criteria
 
 from infrastructure.rdb.client import get_db_session
+from management.db.models import KnowledgeFileLifecycle
 from management.db.knowledge_base import file_lifecycle
 from management.db.knowledge_base.file_lifecycle import get_file_record
-from management.db.models import KnowledgeFileLifecycle
 from shared.factories.knowledge_lifecycle import remove_lifecycle, seed_lifecycle
 
 CASE_ID = 'REL-AUTO-3CE643378A04EF53'

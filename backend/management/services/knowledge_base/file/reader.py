@@ -8,8 +8,12 @@ from threading import Event
 from time import monotonic
 from uuid import uuid4
 
-from infrastructure.rdb.knowledge_search_records import attach_knowledge_grants
-from infrastructure.storage.knowledge.file_read import knowledge_file_read_ports
+from contracts.constants.constants import ASSET_OWNER_TENANT_ID
+from contracts.knowledge.ingestion import FILE_KNOWLEDGE_READ_DATASET as KNOWLEDGE
+from contracts.knowledge.ingestion import FILE_READ_DATASET as FILES
+from management.services.knowledge_base.file.authorization import (
+    KnowledgeFileAuthorization,
+)
 from nexent.core.concurrency import run_blocking
 from nexent.storage.errors import DeadlineExceeded, InvalidInput, NotFound, ScopeDenied
 from nexent.storage.models import (
@@ -20,15 +24,10 @@ from nexent.storage.models import (
     RecordQuery,
     Sort,
 )
-
-from contracts.constants.constants import ASSET_OWNER_TENANT_ID
-from contracts.knowledge.ingestion import FILE_KNOWLEDGE_READ_DATASET as KNOWLEDGE
-from contracts.knowledge.ingestion import FILE_READ_DATASET as FILES
-from management.services.knowledge_base.file.authorization import (
-    KnowledgeFileAuthorization,
-)
+from infrastructure.rdb.knowledge_search_records import attach_knowledge_grants
 from permission.authorization.dac import resolve_knowledge_permissions
 
+from infrastructure.storage.knowledge.file_read import knowledge_file_read_ports
 
 logger = logging.getLogger(__name__)
 

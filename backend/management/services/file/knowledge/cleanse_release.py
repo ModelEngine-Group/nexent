@@ -1,9 +1,16 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Resource-authorized release retains uploader identity and never replays a delete."""
 
-from infrastructure.object_storage.cleanse_artifacts import (
-    bind_knowledge_cleanse_artifacts,
+from agentos.knowledge.protocol import ObjectReference, cleanse_output_prefix
+from contracts.knowledge.cleanse import cleanse_lookup, parse_cleanse_request
+from management.services.file.cleanse.cancellation import require_knowledge_cleanup
+from management.services.file.cleanse.jobs import DATASET
+from management.services.file.knowledge.artifact_cleanup import (
+    delete_private_artifacts,
+    inspect_private_artifacts,
+    private_directory_absent,
 )
+from management.services.knowledge_base.deletion.journal import DeletionPhaseChanged
 from nexent.storage.errors import Conflict, OutcomeUnknown
 from nexent.storage.models import (
     FieldPatch,
@@ -15,17 +22,7 @@ from nexent.storage.models import (
     WriteOutcome,
 )
 
-from agentos.knowledge.protocol import ObjectReference, cleanse_output_prefix
-from contracts.knowledge.cleanse import cleanse_lookup, parse_cleanse_request
-from management.services.file.cleanse.cancellation import require_knowledge_cleanup
-from management.services.file.cleanse.jobs import DATASET
-from management.services.file.knowledge.artifact_cleanup import (
-    delete_private_artifacts,
-    inspect_private_artifacts,
-    private_directory_absent,
-)
-from management.services.knowledge_base.deletion.journal import DeletionPhaseChanged
-
+from infrastructure.object_storage.cleanse_artifacts import bind_knowledge_cleanse_artifacts
 
 RELEASING = 'KNOWLEDGE_ARTIFACTS_DELETING'
 

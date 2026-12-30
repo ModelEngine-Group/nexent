@@ -1,5 +1,6 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
+from contracts.errors.exceptions import ValidationError
 import asyncio
 import logging
 from http import HTTPStatus
@@ -8,6 +9,23 @@ from time import monotonic
 from typing import Annotated, Any, Dict, List, Optional
 from uuid import uuid4
 
+from contracts.constants.constants import (
+    ASSET_OWNER_TENANT_ID,
+    INTERNAL_INDEX_NAME_DESC,
+    SUMMARY_FREQUENCY_OPTIONS_FOR_API,
+    VALID_SUMMARY_FREQUENCIES,
+)
+from contracts.errors.exceptions import AppException, DuplicateError, TokenExpiredError
+from agentos.errors import RuntimeServiceTimeoutError
+from contracts.knowledge.scope import (
+    ChunkCreateRequest,
+    ChunkUpdateRequest,
+    HybridSearchRequest,
+    IndexingResponse,
+    VectorDatabaseType,
+)
+from agentos.knowledge.collections import KnowledgeListStatisticsRequest
+from contracts.access.roles import has_any_role
 from fastapi import (
     APIRouter,
     Body,
@@ -19,46 +37,17 @@ from fastapi import (
     Request,
 )
 from fastapi.responses import JSONResponse
-from nexent.core.concurrency import ThreadCapacityExceeded, ThreadQueueTimedOut, run_blocking
-from nexent.storage.errors import (
-    Conflict,
-    DeadlineExceeded,
-    InvalidInput,
-    NotFound,
-    ScopeDenied,
-)
-from nexent.storage.models import OperationContext
-from nexent.vector_database.base import VectorDatabaseCore
 from pydantic import ValidationError as PayloadValidationError
-from web.server.knowledge_errors import knowledge_error
-from web.server.security_audit import record_security_event
-
-from agentos.errors import RuntimeServiceTimeoutError
-from agentos.identity import ServicePrincipal
-from agentos.knowledge.collections import KnowledgeListStatisticsRequest
-from contracts.access.roles import has_any_role
-from contracts.constants.constants import (
-    ASSET_OWNER_TENANT_ID,
-    INTERNAL_INDEX_NAME_DESC,
-    MODEL_USE_PERMISSION,
-    SUMMARY_FREQUENCY_OPTIONS_FOR_API,
-    VALID_SUMMARY_FREQUENCIES,
-)
-from contracts.errors.exceptions import AppException, DuplicateError, TokenExpiredError, ValidationError
-from contracts.knowledge.scope import (
-    ChunkCreateRequest,
-    ChunkUpdateRequest,
-    HybridSearchRequest,
-    IndexingResponse,
-    KnowledgeBaseGrantRequest,
-    VectorDatabaseType,
-)
+from contracts.knowledge.scope import KnowledgeBaseGrantRequest
+from permission.authorization.rbac import has_permission
+from contracts.constants.constants import MODEL_USE_PERMISSION
+from permission.authorization.dependencies import require
+from management.services.knowledge_base.common import embedding_model_status
 from management.services.file.service import check_file_access
 from management.services.knowledge_base.chunk.browser import KnowledgeChunkBrowser
 from management.services.knowledge_base.chunk.creation import create_manual_chunk
 from management.services.knowledge_base.chunk.deletion import delete_manual_chunk
 from management.services.knowledge_base.chunk.update import update_manual_chunk
-from management.services.knowledge_base.common import embedding_model_status
 from management.services.knowledge_base.creation import create_knowledge_base
 from management.services.knowledge_base.deletion.public import with_cleanup_summary
 from management.services.knowledge_base.deletion.selection import DeletionSourceUnverified
@@ -87,19 +76,30 @@ from management.services.knowledge_base.service import (
 from management.services.knowledge_base.summary.settings import (
     configure_summary_schedule,
 )
+from web.server.security_audit import record_security_event
+from permission.authentication.session import (
+    get_current_user_context,
+    get_current_user_id,
+)
 from management.services.tag.document_projection import project_authorized_document_tags
 from management.utils.knowledge_permission import (
     require_knowledge_base_delete_permission,
     require_knowledge_base_edit_permission,
     require_knowledge_base_read_permission,
 )
-from permission.authentication.session import (
-    get_current_user_context,
-    get_current_user_id,
+from nexent.core.concurrency import ThreadCapacityExceeded, ThreadQueueTimedOut, run_blocking
+from nexent.storage.errors import (
+    Conflict,
+    DeadlineExceeded,
+    InvalidInput,
+    NotFound,
+    ScopeDenied,
 )
-from permission.authorization.dependencies import require
-from permission.authorization.rbac import has_permission
+from nexent.storage.models import OperationContext
+from nexent.vector_database.base import VectorDatabaseCore
 
+from web.server.knowledge_errors import knowledge_error
+from agentos.identity import ServicePrincipal
 
 router = APIRouter(prefix="/indices")
 service = ElasticSearchService()
