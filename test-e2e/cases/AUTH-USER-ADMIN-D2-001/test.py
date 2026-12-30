@@ -10,8 +10,13 @@ pytestmark = [pytest.mark.case_id("AUTH-USER-ADMIN-D2-001"), pytest.mark.stage("
 
 
 def test_reset_requires_verification_and_rotates_persisted_credentials(user_admin):
+    from infrastructure.rdb.client import db_client
     from management.db.identity.account import get_account
+    from management.db.identity.models import Role
     from management.utils.account_passwords import verify_password
+
+    # Sign-in resolves current tenant roles after the password has changed.
+    Role.__table__.create(db_client.engine, checkfirst=True)
 
     _, admin = create_user(user_admin, "reset-admin", "ADMIN")
     target, old_access = create_user(user_admin, "reset-user")

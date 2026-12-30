@@ -140,7 +140,7 @@ def test_batch_commits_cleanup_before_personal_kb_attempts_and_rolls_back_partia
     monkeypatch.setattr(managed_deletion, "ENABLE_AIDP_KNOWLEDGE", use_aidp)
     fetch_catalog = Mock(return_value={"value": [
         {"kds_id": f"{prefix}-aidp-private", "kds_name": "Catalog notes"},
-        {"id": f"{prefix}-aidp-private-two", "name": "Catalog references"},
+        {"kds_id": f"{prefix}-aidp-private-two", "name": "Catalog references"},
         {"kds_id": f"{prefix}-aidp-legacy-shared"}, {"kds_id": f"{prefix}-aidp-unified-shared"},
         {"kds_id": f"{prefix}-aidp-legacy-tenant-readable"},
     ]})

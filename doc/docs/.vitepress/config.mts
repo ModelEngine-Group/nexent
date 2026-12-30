@@ -293,7 +293,26 @@ export default defineConfig({
                 "items": [
                   {
                     "text": "User Management",
-                    "link": "/en/user-guide/users-and-permissions#user-management"
+                    "link": "/en/user-guide/users-and-permissions#user-management",
+                    "collapsed": false,
+                    "items": [
+                      {
+                        "text": "Import users from Excel",
+                        "link": "/en/user-guide/user-import"
+                      },
+                      {
+                        "text": "Reset passwords",
+                        "link": "/en/user-guide/users-and-permissions#reset-password"
+                      },
+                      {
+                        "text": "Delete users",
+                        "link": "/en/user-guide/users-and-permissions#delete-users"
+                      },
+                      {
+                        "text": "Sign-in and profile",
+                        "link": "/en/user-guide/users-and-permissions#login-and-registration-fields"
+                      }
+                    ]
                   },
                   {
                     "text": "User Group Management",
@@ -812,7 +831,26 @@ export default defineConfig({
                 "items": [
                   {
                     "text": "用户管理",
-                    "link": "/zh/user-guide/users-and-permissions#用户管理"
+                    "link": "/zh/user-guide/users-and-permissions#用户管理",
+                    "collapsed": false,
+                    "items": [
+                      {
+                        "text": "批量导入用户",
+                        "link": "/zh/user-guide/user-import"
+                      },
+                      {
+                        "text": "重置密码",
+                        "link": "/zh/user-guide/users-and-permissions#重置密码"
+                      },
+                      {
+                        "text": "删除用户",
+                        "link": "/zh/user-guide/users-and-permissions#删除用户"
+                      },
+                      {
+                        "text": "登录与个人信息",
+                        "link": "/zh/user-guide/users-and-permissions#登录与注册字段"
+                      }
+                    ]
                   },
                   {
                     "text": "用户组管理",
