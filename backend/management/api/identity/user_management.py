@@ -19,7 +19,7 @@ from management.services.identity.users import delete_user_and_cleanup
 from web.server.security_audit import record_security_event
 from contracts.errors.codes import ErrorCode
 from permission.authentication.session import extract_bearer_token
-from contracts.errors.exceptions import AccountConflictError, AppException, IncorrectInviteCodeException, NoInviteCodeException, TenantResourceLimitError, UnauthorizedError, UserRegistrationException, ValidationError, tenant_resource_limit_error_payload
+from contracts.errors.exceptions import AccountConflictError, AppException, IncorrectInviteCodeException, InviteCodeExhaustedException, InviteCodeExpiredException, NoInviteCodeException, TenantResourceLimitError, UnauthorizedError, UserRegistrationException, ValidationError, tenant_resource_limit_error_payload
 from contracts.access.identity import UpdatePasswordRequest, UserSignInRequest, UserSignUpRequest
 from permission.authorization.roles import is_tenant_admin
 from contracts.errors.exceptions import (
@@ -79,9 +79,16 @@ async def signup(request: UserSignUpRequest, http_request: Request):
     except NoInviteCodeException as e:
         logging.error(f"User registration failed by invite code: {str(e)}")
         raise HTTPException(status_code=HTTPStatus.INTERNAL_SERVER_ERROR, detail="INVITE_CODE_NOT_CONFIGURED")
+    except InviteCodeExhaustedException as e:
+        logging.warning("User registration rejected: invite code usage limit reached")
+        return JSONResponse(status_code=HTTPStatus.BAD_REQUEST, content=e.to_dict())
+    except InviteCodeExpiredException as e:
+        logging.warning("User registration rejected: invite code expired")
+        return JSONResponse(status_code=HTTPStatus.BAD_REQUEST, content=e.to_dict())
     except IncorrectInviteCodeException as e:
-        logging.error(f"User registration failed by invite code: {str(e)}")
-        raise HTTPException(status_code=HTTPStatus.INTERNAL_SERVER_ERROR, detail="INVITE_CODE_INVALID")
+        logging.warning(f"User registration rejected by invite code: {str(e)}")
+        rejection = AppException(ErrorCode.TENANT_INVITE_CODE_INVALID)
+        return JSONResponse(status_code=HTTPStatus.BAD_REQUEST, content=rejection.to_dict())
     except TenantResourceLimitError as e:
         logging.warning("User registration rejected by resource limit: %s", e)
         return JSONResponse(
