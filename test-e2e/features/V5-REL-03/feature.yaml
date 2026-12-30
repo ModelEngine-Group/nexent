@@ -4,12 +4,12 @@ module:
   name: Migrated V5 baseline
 feature:
   feature_id: V5-REL-03
-  name: MinIO/Data-process临时不可用
+  name: 知识库源文件不可用后的重新上传
   status: active
-  description: 上传与处理的半失败恢复
+  description: 知识库源文件暂时不可用时记录失败，恢复后删除失败文件并重新上传入库
   business_rules:
   - rule_id: V5-REL-03-RULE-01
-    description: MinIO/Data-process临时不可用
+    description: 上传后源文件暂时不可用时，处理任务须明确失败。恢复存储并删除失败文件后，重新上传同名同内容文件，应生成新的文件和任务记录并完成入库。
   required_test_stages:
   - D5
   source:

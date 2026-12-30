@@ -8,7 +8,7 @@ from types import SimpleNamespace
 import pytest
 import sqlalchemy as sa
 from contracts.constants.constants import ASSET_OWNER_TENANT_ID
-from management.services.knowledge_base.file.reader import KnowledgeFileReader
+from management.services.knowledge_base.file.reader import KnowledgeBaseNotFound, KnowledgeFileReader
 from nexent.storage.errors import NotFound, ScopeDenied
 from nexent.storage.models import StorageScope
 
@@ -291,7 +291,7 @@ def test_other_tenant_cannot_read_private_kb(reader):
 
 
 def test_missing_knowledge_base_keeps_original_missing_resource_message(reader):
-    with pytest.raises(ValueError, match="Knowledge base 'missing' not found"):
+    with pytest.raises(KnowledgeBaseNotFound, match="Knowledge base 'missing' not found"):
         reader.service.error_info("missing", "a.txt", reader.actor, context=context())
     assert reader.opened == []
 

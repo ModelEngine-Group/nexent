@@ -367,8 +367,12 @@ class TestUploadEvaluationSet:
             "get_config_snapshot",
             return_value=system_config_snapshot(MAX_EVALUATION_SET_FILE_SIZE_MB=1),
         )
-        evaluation_set_app.parse_evaluation_cases_from_excel = MagicMock(
-            side_effect=AssertionError("oversized files must be rejected before parsing")
+        parse_mock = mocker.patch.object(
+            evaluation_set_app,
+            "parse_evaluation_cases_from_excel",
+            MagicMock(
+                side_effect=AssertionError("oversized files must be rejected before parsing")
+            ),
         )
 
         response = client.post(
@@ -387,7 +391,7 @@ class TestUploadEvaluationSet:
             "limit_bytes": 1024 * 1024,
             "actual_bytes": 1024 * 1024 + 1,
         }
-        evaluation_set_app.parse_evaluation_cases_from_excel.assert_not_called()
+        parse_mock.assert_not_called()
 
     def test_upload_config_returns_effective_file_size_limit(self, client):
         evaluation_set_app = _mock_service_impl(None)
@@ -584,14 +588,18 @@ class TestUploadErrorPaths:
             asyncio.run(_call())
         assert ei.value.error_code == _code("COMMON_VALIDATION_ERROR")
 
-    def test_400_when_no_valid_cases(self, client):
+    def test_400_when_no_valid_cases(self, client, mocker):
         evaluation_set_app = _mock_service_impl(None)
         _mock_auth(evaluation_set_app)
-        # The real parser raises ValueError for empty workbooks (→500 via the
-        # generic handler), so stub it to return [] and reach the endpoint's
-        # own "no valid cases" guard.
-        evaluation_set_app.parse_evaluation_cases_from_excel = MagicMock(
-            return_value=[]
+        # The real parser raises AppException (file-invalid) for empty
+        # workbooks, so stub it to return [] and reach the endpoint's own
+        # "no valid cases" guard. Patch through mocker so the stub is undone
+        # after this test — a bare attribute assignment would leak into
+        # later tests in this module.
+        mocker.patch.object(
+            evaluation_set_app,
+            "parse_evaluation_cases_from_excel",
+            MagicMock(return_value=[]),
         )
 
         files = [
@@ -611,6 +619,66 @@ class TestUploadErrorPaths:
         )
         assert response.status_code == 400
         assert "No valid cases" in response.json()["message"]
+        evaluation_set_app.create_evaluation_set_from_cases.assert_not_called()
+
+    @pytest.mark.parametrize("filename", ["corrupt.xlsx", "corrupt.xls"])
+    def test_400_with_file_invalid_code_when_file_corrupt(self, client, filename):
+        # Regression: corrupted uploads used to escape the parser as raw
+        # library exceptions (BadZipFile / XLRDError) and surface as a 500
+        # (SYSTEM_INTERNAL_ERROR) from the generic handler. The parser now
+        # converts any unreadable input to AGENT_EVALUATION_SET_FILE_INVALID.
+        evaluation_set_app = _mock_service_impl(None)
+        _mock_auth(evaluation_set_app)
+
+        files = [
+            (
+                "files",
+                (
+                    filename,
+                    b"not an excel file",
+                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                ),
+            )
+        ]
+        response = client.post(
+            "/evaluation-sets/upload",
+            data={"name": "test"},
+            files=files,
+        )
+        assert response.status_code == 400, response.text
+        body = response.json()
+        assert body["code"] == _code("AGENT_EVALUATION_SET_FILE_INVALID").value
+        evaluation_set_app.create_evaluation_set_from_cases.assert_not_called()
+
+    def test_500_on_unexpected_parse_error(self, client, mocker):
+        # The upload endpoint's generic handler must still convert unexpected
+        # (non-domain) parser failures into SYSTEM_INTERNAL_ERROR. The
+        # file-invalid domain path (test above) no longer reaches it since
+        # the parser converts its own failures to AppException.
+        evaluation_set_app = _mock_service_impl(None)
+        _mock_auth(evaluation_set_app)
+        mocker.patch.object(
+            evaluation_set_app,
+            "parse_evaluation_cases_from_excel",
+            MagicMock(side_effect=RuntimeError("boom")),
+        )
+        files = [
+            (
+                "files",
+                (
+                    "set.xlsx",
+                    b"irrelevant bytes",
+                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                ),
+            )
+        ]
+        response = client.post(
+            "/evaluation-sets/upload",
+            data={"name": "test"},
+            files=files,
+        )
+        assert response.status_code == 500, response.text
+        assert response.json()["code"] == _code("SYSTEM_INTERNAL_ERROR").value
         evaluation_set_app.create_evaluation_set_from_cases.assert_not_called()
 
 

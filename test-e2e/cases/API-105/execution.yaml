@@ -7,9 +7,17 @@ implementations:
 - framework: pytest
   file: test-e2e/infra/automation/d3/scenarios/scenario_knowledge_file_retrieval_scenarios.py
   selector: API-105
-notes: V5 source binding migrated; runtime parity is not yet certified.
+notes: 按批次登记的文件 ID 和索引清理本次上传及临时知识库。
 preparation:
   families: []
   anchors: true
   special_assets: false
   d4_groups: []
+acceptance_bindings:
+  AC-01:
+  - test_api_105
+  AC-02:
+  - test_api_105
+  AC-03:
+  - test_api_105
+timeout_seconds: 600

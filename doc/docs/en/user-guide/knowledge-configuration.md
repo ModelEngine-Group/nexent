@@ -31,7 +31,7 @@ Regular users can view **Personal Knowledge Base Capacity** at the bottom of the
 1. Select a knowledge base from the list
 2. Click the upload area to pick files (multi-select supported) or drag them in directly
 3. Nexent automatically parses files, extracts text, and vectorizes the content
-4. Track the processing status in the document list
+4. Track progress in the document list. Once the upload is submitted, you can switch to another page. When you reopen the knowledge base, the list resumes updating automatically and shows **Ready** when processing finishes.
 
 :::tip File Size Limit
 The default upload limit for a single knowledge-base file is **100 MB**. The actual limit is controlled by the `MAX_KNOWLEDGE_FILE_SIZE_MB` system parameter and can be changed under [System Configuration → System Parameters](./operations/configuration#file-upload). If the deployment gateway or reverse proxy has a lower limit, adjust that component as well.

@@ -35,7 +35,7 @@ case:
     action: 以 UserA 的 Authorization 调用 GET /aidp-mgmt/knowledge-bases?page=1&page_size=2，记录 HTTP 状态与 JSON 结构。
     expected: 详情失败仅该项降级为 resource_status=UNAVAILABLE，整页仍返回 200，其余项为 ACTIVE；is_multimodal 由 caption_enable 反推正确。
   - order: 4
-    action: 校验响应含 value/total_count/has_more/total_reliable 字段；total_count 等于目录与本地权限交集后的知识库数（不含 PRIVATE、非授权组及其他租户条目），value
+    action: 校验响应含 value/total_count/has_more/total_reliable 字段；total_count 等于目录与本地权限交集后的知识库数（同租户管理员含他人私有库，普通用户排除他人私有库和未授权组，双方均排除其他租户），value
       长度不超过 page_size。
     expected: /knowledge-bases/count 的 total_count 与列表交集 total_count 一致，反映过滤后的可见集合而非租户总数。
   - order: 5
@@ -77,7 +77,7 @@ case:
     - 从 config/users.yaml 读取隔离测试账号（SU/Admin/UserA/UserB）及租户、用户组关系；密码/Token 仅从 secrets.env 注入，AIDP 凭据从部署配置读取。
     - 在测试租户内预置多个知识库权限记录，并在本地 AIDP 测试桩中返回覆盖这些 kb_id 的目录列表（含缺少卡片元数据 name/description/created_at/caption_enable 的条目）。
     - 以 UserA 的 Authorization 调用 GET /aidp-mgmt/knowledge-bases?page=1&page_size=2，记录 HTTP 状态与 JSON 结构。
-    - 校验响应含 value/total_count/has_more/total_reliable 字段；total_count 等于目录与本地权限交集后的知识库数（不含 PRIVATE、非授权组及其他租户条目），value 长度不超过
+    - 校验响应含 value/total_count/has_more/total_reliable 字段；total_count 等于目录与本地权限交集后的知识库数（同租户管理员含他人私有库，普通用户排除他人私有库和未授权组，双方均排除其他租户），value 长度不超过
       page_size。
     - 调用 page=2 校验交集分页：value 为交集剩余条目，无重复 kds_id；has_more 满足 page*page_size<total_count，越界页返回空 value 不报错。
     - 对 page_size=1、page_size=100 及 illegal page=0 发起请求，确认参数校验（page ge=1、page_size ge=1/le=100）返回 422 且不进入业务过滤。

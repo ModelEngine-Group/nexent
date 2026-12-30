@@ -10,6 +10,7 @@ import pytest
 from openjiuwen.core.foundation.tool import LocalFunction, ToolCard
 from smolagents.local_python_executor import LocalPythonExecutor
 
+from runtime.knowledge_base.tools.search_tool import KnowledgeBaseSearchTool
 from tools.snapshot.bindings import merge_runtime_tool_records
 from nexent.core.agents.contracts.config import ToolConfig
 from nexent.core.agents.cores.jiuwen.adapter import _tool_schema
@@ -46,7 +47,7 @@ def provider_response(path, payload):
         return ids, {"records": [{"content": item} for item in ids]}
     assert path == "/local"
     ids = payload["index_names"]
-    return ids, [{"index": item, "score": 1, "document": {"content": item}} for item in ids]
+    return ids, {"results": [{"index": item, "score": 1, "content": item} for item in ids]}
 
 
 @pytest.fixture
@@ -83,8 +84,8 @@ class ProviderVectorSearch:
     def __init__(self, url):
         self.url = url
 
-    def hybrid_search(self, *, index_names, query_text, **_options):
-        response = httpx.post(f"{self.url}/local", json={"index_names": index_names, "query": query_text})
+    def __call__(self, *, index_names, query, **_options):
+        response = httpx.post(f"{self.url}/local", json={"index_names": index_names, "query": query})
         response.raise_for_status()
         return response.json()
 
@@ -105,12 +106,17 @@ def materialize(name, url):
     }
     resources = ToolResources()
     resources.observer = MessageObserver()
-    return resources.create_local_tool(ToolConfig(
-        name=resources._resolve_tool_class(name).name,
+    local = name == "KnowledgeBaseSearchTool"
+    tool_class = KnowledgeBaseSearchTool if local else resources._resolve_tool_class(name)
+    config = ToolConfig(
+        name=tool_class.name,
         class_name=name, source="local", inputs='{"question":{"type":"string"},"kds_list":{"type":"array"}}',
         params=constructor_params[name],
-        metadata={"vdb_core": ProviderVectorSearch(url), "allowed_index_names": SCOPE, "allowed_kds_set": SCOPE},
-    ))
+        metadata={"knowledge_searcher": ProviderVectorSearch(url), "allowed_index_names": SCOPE, "allowed_kds_set": SCOPE},
+    )
+    if local:
+        config._knowledge_tool_class = tool_class
+    return resources.create_local_tool(config)
 
 
 def executor_for(tool, core, options):

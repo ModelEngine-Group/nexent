@@ -20,6 +20,7 @@ from contracts.constants import environment
 from permission.identity.downstream import IDENTITY_HEADER, sign_identity
 from permission.identity.middleware import GatewayIdentityMiddleware
 from infrastructure.rdb.account_record import UserAccount, UserTenant
+from infrastructure.rdb.agent_admission import ConversationRunAdmission
 from infrastructure.rdb.base import SCHEMA, TableBase
 from infrastructure.rdb.client import db_client, get_db_session
 from infrastructure.rdb.conversation_record import ConversationMessage, ConversationRecord
@@ -75,7 +76,7 @@ def lookup(tmp_path, monkeypatch):
     with isolated_product_database(), TemporaryDirectory(dir=tmp_path) as directory:
         workspace = Path(directory)
         root = workspace / "trajectory"
-        models = (AgentInfo, UserAccount, UserTenant, ConversationRecord, ConversationMessage,
+        models = (AgentInfo, UserAccount, UserTenant, ConversationRecord, ConversationRunAdmission, ConversationMessage,
                   ConversationMessageUnit, ConversationShare, ConversationSourceImage, ConversationSourceSearch)
         tables = [model.__table__ for model in models]
         with db_client.engine.begin() as connection:
@@ -120,7 +121,8 @@ def lookup(tmp_path, monkeypatch):
     assert not workspace.exists()
 
 
-def archive_run(lookup, conversation, message, *, agent="101", gap=False, output="fixture answer", extra_outputs=()):
+def archive_run(lookup, conversation, message, *, agent="101", gap=False, output="fixture answer",
+                extra_outputs=(), version_name=None):
     identity = CaptureIdentity("tenant-a", "owner", conversation, agent)
     run, root, child, nested, sibling = (str(uuid4()) for _ in range(5))
     trace_id = uuid4().hex
@@ -160,6 +162,12 @@ def archive_run(lookup, conversation, message, *, agent="101", gap=False, output
             span["parentSpanId"] = f"{parent:016x}"
             values["nexent.parent_record_id"] = (root, child)[parent - 1]
         span["attributes"] = [{"key": key, "value": {"stringValue": value}} for key, value in values.items()]
+        if node == root and version_name is not None:
+            span["attributes"].extend([
+                {"key": "nexent.trajectory.root", "value": {"boolValue": True}},
+                {"key": "agent.version_no", "value": {"intValue": "1"}},
+                {"key": "agent.version_name", "value": {"stringValue": version_name}},
+            ])
         spans.append(span)
     request = {"resourceSpans": [{"scopeSpans": [{"spans": spans}]}]}
     with lookup.store.start(identity, run, str(uuid4()), core_type="smolagents", started_at=start,
@@ -325,13 +333,38 @@ def test_trace_lookup_long_messages_enforce_page_and_body_budgets(lookup):
         session.query(ConversationMessage).filter_by(conversation_id=int(conversation)).filter(
             ConversationMessage.message_id != int(large)
         ).update({ConversationMessage.message_content: "\x01" * 4096})
-    escaped = get(lookup, conversation, include="messages", limit=200)
-    assert escaped.status_code == 503
-    assert escaped.headers["retry-after"] == "2"
-    assert escaped.json() == {"detail": {"code": "conversation_page_budget_exceeded"}}
+    # JSON escaping expands each control character to six bytes. Follow the
+    # returned prefix, not the requested page size, across the committed rows.
+    cursor, seen = None, []
+    while len(seen) < len(expected):
+        params = {"message_cursor": cursor} if cursor else {}
+        response = get(lookup, conversation, include="messages", limit=200, **params)
+        page = data(response)
+        assert len(response.content) <= 2 * 1024 * 1024
+        messages = page["messages"]
+        assert 0 < len(messages) < 200
+        assert all(message["preview"] == "\x01" * 4096 for message in messages if message["message_id"] != large)
+        seen.extend(message["message_id"] for message in messages)
+        assert seen == expected[:len(seen)]
+        cursor = page["message_cursor"]
+        assert page["coverage"]["chat"]["message_id_upper"] == expected[-1]
+        assert page["coverage"]["chat"]["has_more"] is (len(seen) < len(expected))
+        assert bool(cursor) == (len(seen) < len(expected))
+    assert cursor is None and seen == expected
     smaller = get(lookup, conversation, include="messages", limit=50)
     assert len(smaller.content) <= 2 * 1024 * 1024
     assert [message["message_id"] for message in data(smaller)["messages"]] == expected[:50]
+
+
+def test_trace_lookup_indivisible_execution_exceeds_page_budget(lookup):
+    conversation = add_conversation()
+    message = add_message(conversation, "oversized execution summary")
+    # Unlike a list of previews, a single archived version label cannot be split.
+    archive_run(lookup, conversation, message, version_name="中" * 700_000)
+    response = get(lookup, conversation, limit=1)
+    assert response.status_code == 503
+    assert response.headers["retry-after"] == "2"
+    assert response.json() == {"detail": {"code": "conversation_page_budget_exceeded"}}
 
 
 def test_trace_lookup_run_pages_keep_publication_and_invalidate_after_cleanup(lookup):

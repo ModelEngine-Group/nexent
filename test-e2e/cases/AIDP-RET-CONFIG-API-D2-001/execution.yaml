@@ -17,6 +17,6 @@ acceptance_bindings:
   - test_aidp_retrieval_config_persistence_isolation_and_run_scope
 preparation:
   families: []
-  anchors: false
+  anchors: true
   special_assets: false
   d4_groups: []

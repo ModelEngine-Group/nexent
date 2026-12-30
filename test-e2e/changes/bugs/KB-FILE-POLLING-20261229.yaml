@@ -1,0 +1,36 @@
+schema_version: '1.0'
+change:
+  change_id: KB-FILE-POLLING-20261229
+  change_type: bugfix
+  bug_id: KB-FILE-POLLING-20261229
+  title: Resume local knowledge base file status updates on return
+  description: Tie document polling to the open local detail and its unfinished files. Discard results from a previous visit.
+  observed_behavior: Returning to the catalog and switching pages stopped the upload timer. Reopening the same knowledge base showed a single snapshot even after processing finished.
+  expected_behavior: Reopen an unfinished file to see processing advance automatically. Stop updates on exit and after all files settle. Never resubmit a file on return.
+  escaped_stage: D4
+  coverage_gap:
+    type: missing_boundary
+    description: PW-KB-LOCAL-01 waits for ingestion on the original page. The detail restore tests check the first read but previously mocked the polling service.
+  feature_contract_changed: false
+  affected_features:
+    existing: [F-098]
+    added: []
+    modified: []
+    retired: []
+  affected_cases:
+    existing: []
+    added: [KB-FILE-POLLING-D4-001]
+    modified: []
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    behaviors:
+    - Reopen a local detail from its address and follow a pending document through completion.
+    - Retain catalog loading, error recovery and stale navigation protection.
+    reason: Extend the existing detail restore coverage. The change does not touch Python services or upload contracts.
+    test_selectors:
+    - frontend/tests/component/knowledgeDetailUrlRestore.test.tsx
+  notes: >
+    F-098-RULE-03 owns the local document list. The knowledge domain D4 uses a fresh browser context
+    and intercepted HTTP responses only. No shared fixtures, credentials or records are needed.
+    Closing the page releases its routes and timers. Actual ingestion and retrieval remain covered by PW-KB-LOCAL-01.

@@ -1,0 +1,55 @@
+schema_version: '1.0'
+stage: D2
+module: NORTHBOUND-API
+case:
+  case_id: NB-IDENTITY-D2-001
+  feature_id: NB-IDENTITY
+  requirement_ids: [NB-IDENTITY-API]
+  business_rule_ids: [NB-IDENTITY-RULE-01, NB-IDENTITY-RULE-02]
+  title: 管理员通过 API Key 维护租户账号并拒绝跨租户操作
+  type: API-IT
+  priority: P0
+  status: active
+  automation: automated
+  objective: 通过真实 HTTP 入口和隔离数据库验证管理请求的授权与最终状态。
+  preconditions:
+  - 使用临时 PostgreSQL，创建测试管理员、普通用户和超级管理员及其独立 API Key。
+  test_data:
+    tenant: isolated
+    workbook: new and existing users
+  steps:
+  - order: 1
+    action: 使用普通用户和跨租户管理员查询用户，管理员尝试创建租户，超级管理员创建带首位管理员的租户。
+    expected: 越权请求均为 403，超级管理员获得 201 且初始管理员属于默认组。
+  - order: 2
+    action: 在本租户预览并执行创建和更新混合的工作簿，连续下载两次结果。
+    expected: 预览不含密码，创建和更新各一行，仅第一次成功下载。
+  - order: 3
+    action: 更新用户角色和组并复查，重置密码，预览并删除后再次查询。
+    expected: 角色和组生效，重置响应禁止缓存，删除数量与预览一致且查询不再返回目标。
+  expected_results:
+  - 租户初始化返回可用的默认组与管理员，普通用户和越权管理员均被拒绝。
+  - 混合批次返回正确统计和一次性下载。
+  - 更新和删除结果可通过用户查询核实，密码响应不缓存。
+  forbidden_side_effects:
+  - 预览泄露初始密码或允许重复下载。
+  acceptance:
+  - id: AC-01
+    description: 管理权限和租户初始化
+    steps: [1]
+    expected_results: [1]
+  - id: AC-02
+    description: 导入与一次性结果
+    steps: [2]
+    expected_results: [2]
+    forbidden_side_effects: [1]
+  - id: AC-03
+    description: 管理用户全流程
+    steps: [3]
+    expected_results: [3]
+  contract:
+    protocol: HTTP JSON and XLSX
+    request_expectations:
+    - Bearer API Key on /nb/v1/users and /nb/v1/tenants
+    response_expectations:
+    - JSON with requestId and data on success, private workbook bytes for downloads.

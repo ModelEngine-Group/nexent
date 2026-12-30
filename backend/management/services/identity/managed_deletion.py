@@ -187,7 +187,16 @@ async def delete_managed_users(actor_id: str, tenant_id: str, user_ids: list[str
         plans = []
         if not ENABLE_AIDP_KNOWLEDGE:
             await run_in_threadpool(_delete_records, connection, actor_id, tenant_id, user_ids, validate_only=True)
-            plans = [await prepare_private_cleanup(user_id, tenant_id, actor_id) for user_id in user_ids]
+            # A PRIVATE visibility flag can coexist with an active resource grant.
+            # Re-read the preview policy before admission and fail closed on lookup errors.
+            rows = await run_in_threadpool(_load_personal_kbs, tenant_id, user_ids)
+            eligible = {user_id: set() for user_id in user_ids}
+            for row in rows or ():
+                eligible[row["owner_id"]].add(row["resource_id"])
+            plans = [
+                await prepare_private_cleanup(user_id, tenant_id, actor_id, eligible_indexes=allowed)
+                for user_id, allowed in eligible.items() if allowed
+            ]
         await run_in_threadpool(_delete_records, connection, actor_id, tenant_id, user_ids)
         if ENABLE_AIDP_KNOWLEDGE:
             await _cleanup_personal_kbs(tenant_id, user_ids)

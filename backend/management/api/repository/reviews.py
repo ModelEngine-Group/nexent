@@ -13,6 +13,7 @@ from contracts.system.review import (
     ReviewDecisionRequest,
     ReviewListQuery,
     ReviewSubmissionRequest,
+    ReviewListingActionRequest,
 )
 from permission.authentication.session import get_current_user_context
 from management.services.repository.reviews import (
@@ -111,7 +112,7 @@ def get_review_api(review_id: ReviewId, authorization: str | None = Header(None)
 @router.post("/{review_id}/decision")
 def decide_review_api(
     review_id: ReviewId,
-    payload: ReviewDecisionRequest,
+    payload: ReviewDecisionRequest | ReviewListingActionRequest,
     authorization: str | None = Header(None),
 ):
     user_id, tenant_id, role = identity(authorization)

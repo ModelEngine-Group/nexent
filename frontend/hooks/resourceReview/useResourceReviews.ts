@@ -8,6 +8,8 @@ import {
   fetchResourceReview,
   fetchLegacyResourceReview,
   fetchResourceReviews,
+  takeDownReviewedListing,
+  withdrawResourceReview,
 } from "@/services/resourceReviewService";
 import type { ResourceType } from "@/types/resourceRepository";
 import type {
@@ -20,7 +22,7 @@ export function useResourceReviews(
   type?: ResourceType,
   id?: string,
   detailOnly = false,
-  repositoryId?: string,
+  repositoryId?: string
 ) {
   const { user, isAuthzReady, canAccessRoute } = useAuthorizationContext();
   const enabled =
@@ -42,6 +44,13 @@ export function useResourceReviews(
         : fetchLegacyResourceReview(type!, repositoryId!),
     enabled: enabled && (!!id || (!!type && !!repositoryId)),
   });
+  const refreshReviews = () =>
+    client.invalidateQueries({
+      predicate: ({ queryKey }) =>
+        /resourceReview|Repository|myEditable|mcp|skills|agents|notifications/i.test(
+          String(queryKey[0])
+        ),
+    });
   const decision = useMutation({
     mutationFn: (input: {
       type: ResourceType;
@@ -50,16 +59,17 @@ export function useResourceReviews(
       reason: string;
     }) => decideResourceReview(input.id, input.decision, input.reason),
     retry: false,
-    onSettled: async () => {
-      await client.invalidateQueries({
-        predicate: ({ queryKey }) => {
-          const key = String(queryKey[0]);
-          return /resourceReview|Repository|myEditable|mcp|skills|agents/i.test(
-            key,
-          );
-        },
-      });
-    },
+    onSettled: refreshReviews,
   });
-  return { list, detail, decision };
+  const withdrawal = useMutation({
+    mutationFn: (reviewId: string) => withdrawResourceReview(reviewId),
+    retry: false,
+    onSettled: refreshReviews,
+  });
+  const takeDown = useMutation({
+    mutationFn: (reviewId: string) => takeDownReviewedListing(reviewId),
+    retry: false,
+    onSettled: refreshReviews,
+  });
+  return { list, detail, decision, withdrawal, takeDown };
 }

@@ -1,0 +1,38 @@
+schema_version: '1.0'
+change:
+  change_id: CHAT-TRAJECTORY-OTLP-CLIENT-20261228
+  change_type: bugfix
+  bug_id: CHAT-TRAJECTORY-OTLP-CLIENT-20261228
+  title: 支持由独立 HTTP 客户端发送已确认轨迹的 OpenTelemetry 导出器
+  description: 保留归档的 protobuf 字段、认证、压缩与发送预算，兼容由导出器和由其客户端分别管理 HTTP 请求的版本。
+  observed_behavior: 启用完整轨迹导出时直接访问导出器的 _timeout，使用新客户端的三个九问场景均在启动阶段抛出 AttributeError。
+  expected_behavior: 已采样和仅记录的完整轨迹能逐字段对照，未确认记录不发送。部分拒收仍返回失败，默认导出和 gRPC 不受影响。
+  escaped_stage: D3
+  coverage_gap:
+    type: no_gap
+    description: 现有九问 D3 已在真实 HTTP 导出器上发现问题。传统单测只模拟旧版导出器，补充客户端结构和错误处理。
+  feature_contract_changed: false
+  affected_features:
+    existing: [CHAT-TRAJECTORY]
+    added: []
+    modified: []
+    retired: []
+  affected_cases:
+    existing: [CHAT-TRAJECTORY-JIUWEN-IO-D3-001]
+    added: []
+    modified: []
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    behaviors:
+    - 新版客户端沿用导出器压缩和超时设置，处理空成功响应、部分拒收、重定向和可重试的传输故障。
+    - 复用旧 HTTP 与 gRPC 发送测试，核对写入确认、默认开关和工作线程回收。
+    test_selectors:
+    - test/backend/utils/test_trajectory_mirror.py
+    - test/backend/utils/test_trajectory_processor_failures.py
+    - test/sdk/monitor/test_monitoring_local_sink.py
+    reason: 真实 HTTP 接收器证明端到端一致性，单元测试控制传输错误、超时和版本形态。
+  notes: >-
+    对照 chat-local-file-trajectory/changes/chat-trajectory-otlp-parity 的 AC-OTLP-PARITY 与 TRJ-RULE-007。
+    智能体可观测责任域复用 D3 的本机 HTTP 模型、接收器、独占临时归档和线程回收断言。
+    既有 CAPTURE-D3 的真实 Runtime 和 Redis 验收前提仍独立阻塞。

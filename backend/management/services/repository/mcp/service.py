@@ -579,8 +579,21 @@ async def update_community_mcp_service(
                            payload, repository_id=market_id)
 
 
-@repository_transaction
 async def change_mcp_market_status(
+    *,
+    tenant_id: str,
+    user_id: str,
+    market_id: int,
+    new_status: str,
+    content: str | None = None,
+) -> None:
+    return change_mcp_market_status_impl(
+        tenant_id=tenant_id, user_id=user_id, market_id=market_id, new_status=new_status, content=content
+    )
+
+
+@repository_transaction
+def change_mcp_market_status_impl(
     *,
     tenant_id: str,
     user_id: str,

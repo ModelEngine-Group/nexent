@@ -61,17 +61,19 @@ def _select(owner_user_id, actor, context):
             cursor = page.next_cursor
 
 
-async def prepare_private_cleanup(owner_user_id, tenant_id, actor_id, *, purpose='user_deletion'):
+async def prepare_private_cleanup(
+    owner_user_id, tenant_id, actor_id, *, purpose='user_deletion', eligible_indexes: set[str] | None = None,
+):
     if not isinstance(owner_user_id, str) or not owner_user_id.strip():
         raise ScopeDenied()
-    return await _prepare(owner_user_id, tenant_id, actor_id, purpose)
+    return await _prepare(owner_user_id, tenant_id, actor_id, purpose, eligible_indexes=eligible_indexes)
 
 
 async def prepare_tenant_cleanup(tenant_id, actor_id):
     return await _prepare(None, tenant_id, actor_id, 'tenant_deletion')
 
 
-async def _prepare(owner_user_id, tenant_id, actor_id, purpose):
+async def _prepare(owner_user_id, tenant_id, actor_id, purpose, *, eligible_indexes=None):
     actor = ServicePrincipal(actor_id, tenant_id)
     context = OperationContext('private-knowledge-prepare-' + uuid4().hex, monotonic() + 10)
     try:
@@ -80,6 +82,8 @@ async def _prepare(owner_user_id, tenant_id, actor_id, purpose):
     except Exception as error:  # noqa: BLE001 - Resource cleanup must not prevent identity revocation.
         logger.error('private_knowledge_selection_failed owner=%s error_type=%s', owner_user_id, type(error).__name__)
         return KnowledgeCleanupPlan(owner_user_id, actor, purpose, (), None, 0)
+    if eligible_indexes is not None:
+        indexes = [index for index in indexes if index in eligible_indexes]
     admitted, failed = [], 0
     try:
         coordinator = _coordinator() if indexes else None

@@ -1,12 +1,26 @@
 schema_version: '1.0'
 case_id: API-AUTO-A308922E8C88A9D1
+timeout_seconds: 900
 implementations:
 - framework: pytest
   file: test.py
   selector: API-AUTO-A308922E8C88A9D1
-notes: V5 source binding migrated; runtime parity is not yet certified.
+notes: 按登记的精确文件 ID 回收临时行，删除本次创建的知识库并核对异步回执。
 preparation:
   families: []
   anchors: true
   special_assets: false
   d4_groups: []
+acceptance_bindings:
+  AC-01:
+  - test_delete_documents_file_id_contract
+  AC-02:
+  - test_delete_documents_file_id_contract
+  AC-03:
+  - test_delete_documents_file_id_contract
+  AC-04:
+  - test_delete_documents_file_id_contract
+  AC-05:
+  - test_delete_documents_file_id_contract
+  AC-06:
+  - test_delete_documents_file_id_contract

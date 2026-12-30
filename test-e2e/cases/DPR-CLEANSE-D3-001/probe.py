@@ -165,6 +165,13 @@ try:
         conn.exec_driver_sql("CREATE SCHEMA nexent")
         cleanse_jobs.create(conn, checkfirst=True)
 
+    # Grant and role loaders also use the process-wide ORM inside this disposable probe.
+    from infrastructure.rdb.client import db_client
+    from sqlalchemy.orm import sessionmaker
+
+    db_client.engine = engine
+    db_client.session_maker = sessionmaker(bind=engine)
+
     def service(user="user-a", tenant="tenant-a"):
         records = bind_cleanse_jobs(
             StorageScope("management", tenant, user, {DATASET}), engine
@@ -437,7 +444,7 @@ try:
                 "infrastructure/rdb/composition.py",
                 "infrastructure/rdb/storage_ledger.py",
                 "infrastructure/storage/files/ledger.py",
-                "backend/management/db/knowledge_base/storage_object.py",
+                "backend/management/services/file/object_deletion.py",
                 "sdk/nexent/storage/interfaces.py",
                 "infrastructure/object_storage/composition.py",
             )

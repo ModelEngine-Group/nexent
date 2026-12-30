@@ -1,0 +1,97 @@
+schema_version: '1.0'
+change:
+  change_id: KB-FILE-ISOLATION-20261229
+  change_type: bugfix
+  bug_id: KB-FILE-ISOLATION-20261229
+  title: Keep knowledge file listings tenant-scoped and restore the daily knowledge regressions
+  description: Return a non-disclosing not-found result for absent knowledge records. Align existing automated cases with
+    Management ingestion, storage ports, AIDP deployment and current UI behavior. Allow full deletion of files
+    after the parser exits without returning a result.
+  observed_behavior: A tenant without a matching catalog row received HTTP 500 when listing files. Several existing tests
+    still targeted removed Celery, storage, preview and upload interfaces. During API-105 cleanup, an exited
+    parser left the file in DELETE_CLEANSE_PENDING and blocked knowledge base deletion across restarts.
+  expected_behavior: A missing index returns 404 without identifiers. Scope denial remains 403. Other errors keep their
+    original classification. Full deletion can release a stopped parser's private outputs even if its result
+    is unknown. Active writers still block cleanup and an unconfirmed storage delete is never replayed.
+  escaped_stage: D5
+  coverage_gap:
+    type: no_gap
+    description: SEC-001 and SEC-02 already assert a non-disclosing 403 or 404 and both caught the regression. The strengthened
+      unit tests distinguish this case from unrelated value errors. API-105 exercises normal ingestion. The
+      release regression is covered separately at the worker cancellation and artifact cleanup boundary.
+  feature_contract_changed: true
+  affected_features:
+    existing:
+    - AIDP-RETRIEVAL
+    - DPR-CLEANSE
+    - F-098
+    - F-103
+    - F-106
+    - F-109
+    - F-111
+    - F-168
+    - V5-PERF-03
+    - V5-PW-KB-AIDP-01
+    - V5-REL-AUTO-4CBD1BF08020ABF9
+    - V5-SEC-02
+    - V5-UT-FE-027
+    modified:
+    - F-102
+    - V5-REL-03
+    - V5-REL-AUTO-3CE643378A04EF53
+    - V5-REL-AUTO-4045B602F3B5254D
+    - V5-REL-AUTO-D78B50240E78970B
+    added: []
+    retired: []
+  affected_cases:
+    existing:
+    - SEC-001
+    - SEC-02
+    modified:
+    - AIDP-RET-CONFIG-API-D2-001
+    - AIDP-RET-JOURNEY-D4-001
+    - AIDP-RET-RUNTIME-D3-001
+    - API-105
+    - API-AUTO-0210A73052FA9CE0
+    - API-AUTO-A308922E8C88A9D1
+    - API-AUTO-FC03F18034CB0D51
+    - CTR-044
+    - CTR-045
+    - DPR-CLEANSE-D3-001
+    - DPR-PARSER-IMAGES-D5-001
+    - KB-SEARCH-RUNTIME-D3-001
+    - PERF-03
+    - PW-KB-AIDP-01
+    - REL-03
+    - REL-AUTO-3CE643378A04EF53
+    - REL-AUTO-4045B602F3B5254D
+    - REL-AUTO-4CBD1BF08020ABF9
+    - REL-AUTO-D78B50240E78970B
+    - UT-FE-027
+    - UT-FE-AUTO-9D31C5682AEF8F7E
+    - UT-FE-AUTO-BA4BBC902BC06BE6
+    - UT-FE-AUTO-BECEA5CE0869F353
+    - V5-BASELINE-AIDP-CHUNK-D2-001
+    added: []
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    behaviors:
+    - A closed failed or cancelled attempt releases only its own outputs. Cancellation before the worker exits
+      still waits. A lost delete receipt allows observation only.
+    - Hybrid search distinguishes empty query schema rejection (422) from the service ValueError mapping (400).
+    - The reader raises the dedicated missing-resource subtype without changing the existing internal message.
+    - The public file route maps missing resources to a neutral 404 and keeps authorization, conflict and unexpected errors
+      distinct.
+    reason: Existing route and reader tests cover the failing boundary. SEC-001 and SEC-02 remain independent cross-tenant
+      checks. No new frontend unit tests are introduced.
+    test_selectors:
+    - test/backend/services/test_knowledge_cleanse_release.py
+    - test/backend/app/test_knowledge_files_public.py
+    - test/backend/app/test_vectordatabase_app.py::test_hybrid_search_value_error
+    - test/backend/services/test_knowledge_file_reader.py
+  notes: REL-03 deletes the failed file after restoring the source and uploads the same content as a new file.
+    It never submits the failed record for reprocessing. Management owns ingestion and Office preview. Durable task IDs replace Celery task endpoints and role-scoped queries
+    replace legacy global lookups. The original API contract for tenant isolation stays in force. The AIDP group resolves the managed
+    tool from the caller's catalog. Its browser tests use an explicitly selected model and the controlled knowledge
+    provider. Workbench requires the system Agent to be initialized and published during deployment.
