@@ -18,18 +18,13 @@ import { useTranslation } from "react-i18next";
 import { useQueryClient } from "@tanstack/react-query";
 import { useSearchParams } from "next/navigation";
 
-import {
-  App,
-  ConfigProvider,
-  Modal,
-  Drawer,
-  theme,
-  Button,
-  Input,
-} from "antd";
+import { App, ConfigProvider, Modal, Drawer, theme, Button, Input } from "antd";
 import { ArrowLeft, FolderOpen, FolderPlus } from "lucide-react";
 import { ExclamationCircleFilled, WarningFilled } from "@ant-design/icons";
-import { KNOWLEDGE_BASE_ACTION_TYPES } from "@/const/knowledgeBase";
+import {
+  KNOWLEDGE_BASE_ACTION_TYPES,
+  NON_TERMINAL_STATUSES,
+} from "@/const/knowledgeBase";
 import { ErrorCode } from "@/const/errorCode";
 import { getKnowledgeResourceLimitMessage } from "@/const/errorMessageI18n";
 import { useConfirmModal } from "@/hooks/useConfirmModal";
@@ -668,9 +663,6 @@ function DataConfig({ isActive }: DataConfigProps) {
       }
     }
 
-    // Set active knowledge base ID to polling service
-    knowledgeBasePollingService.setActiveKnowledgeBase(kb.id);
-
     void fetchDocuments(kb.id, true, kb.source)
       .then(() => fetchKnowledgeBases(false, true))
       .catch((error) =>
@@ -748,17 +740,28 @@ function DataConfig({ isActive }: DataConfigProps) {
         try {
           const deleted = await deleteKnowledgeBase(id, () => {
             message.loading({ key, content: pending, duration: 0 });
-            void queryClient.invalidateQueries({ queryKey: KNOWLEDGE_DELETIONS_QUERY_KEY });
+            void queryClient.invalidateQueries({
+              queryKey: KNOWLEDGE_DELETIONS_QUERY_KEY,
+            });
           });
           if (deleted !== true) {
-            message.info({ key, content: deleted === "blocked" ? t("knowledgeBase.deletion.blocked") : pending });
+            message.info({
+              key,
+              content:
+                deleted === "blocked"
+                  ? t("knowledgeBase.deletion.blocked")
+                  : pending,
+            });
             return;
           }
 
           // Clear preloaded data, force fetch latest data from server
           localStorage.removeItem("preloaded_kb_data");
 
-          message.success({ key, content: t("knowledgeBase.message.deleteSuccess") });
+          message.success({
+            key,
+            content: t("knowledgeBase.message.deleteSuccess"),
+          });
           void fetchKnowledgeBases(false, false);
         } catch (error) {
           message.destroy(key);
@@ -1077,7 +1080,6 @@ function DataConfig({ isActive }: DataConfigProps) {
 
         setIsCreatingMode(false);
         selectKnowledgeBase(newKB);
-        knowledgeBasePollingService.setActiveKnowledgeBase(newKB.id);
         setHasClickedUpload(false);
         setNewlyCreatedKbId(filesToUpload.length > 0 ? newKB.id : null); // Mark this KB as newly created when files need processing
 
@@ -1101,13 +1103,17 @@ function DataConfig({ isActive }: DataConfigProps) {
               }
               knowledgeBasePollingService.triggerKnowledgeBaseListUpdate(true);
               // Clear the newly created flag when documents are ready
-              setNewlyCreatedKbId((pending) => pending === newKB.id ? null : pending);
+              setNewlyCreatedKbId((pending) =>
+                pending === newKB.id ? null : pending
+              );
             }
           )
           .catch((pollingError) => {
             log.error("Knowledge base creation polling failed:", pollingError);
             // Clear the flag even on error to avoid stuck loading state
-            setNewlyCreatedKbId((pending) => pending === newKB.id ? null : pending);
+            setNewlyCreatedKbId((pending) =>
+              pending === newKB.id ? null : pending
+            );
           });
       } catch (error) {
         message.error(
@@ -1146,11 +1152,7 @@ function DataConfig({ isActive }: DataConfigProps) {
 
       knowledgeBasePollingService.triggerKnowledgeBaseListUpdate(true);
 
-      knowledgeBasePollingService.startDocumentStatusPolling(
-        kbId,
-        (documents) =>
-          knowledgeBasePollingService.triggerDocumentsUpdate(kbId, documents)
-      );
+      knowledgeBasePollingService.startDocumentStatusPolling(kbId);
     } catch (error) {
       message.error(getKnowledgeBaseUploadErrorMessage(error, t));
       throw error;
@@ -1211,24 +1213,26 @@ function DataConfig({ isActive }: DataConfigProps) {
     }
   }, [newlyCreatedKbId, viewingDocuments.length]);
 
-  // Update active knowledge base ID in polling service when component initializes or active knowledge base changes
-  useEffect(() => {
-    if (kbState.activeKnowledgeBase) {
-      knowledgeBasePollingService.setActiveKnowledgeBase(
-        kbState.activeKnowledgeBase.id
-      );
-    } else {
-      knowledgeBasePollingService.setActiveKnowledgeBase(null);
-    }
-  }, [kbState.activeKnowledgeBase, isCreatingMode, newKbName]);
+  const source = kbState.activeKnowledgeBase?.source;
+  const localKbId =
+    source === "nexent" || source === "elasticsearch"
+      ? activeKnowledgeBaseId
+      : null;
+  const hasPendingDocuments = viewingDocuments.some((doc) =>
+    NON_TERMINAL_STATUSES.includes(doc.status)
+  );
 
-  // Clean up polling when component unmounts
   useEffect(() => {
-    return () => {
-      // Stop all polling
-      knowledgeBasePollingService.stopAllPolling();
-    };
-  }, []);
+    knowledgeBasePollingService.setActiveKnowledgeBase(localKbId);
+    return () => knowledgeBasePollingService.setActiveKnowledgeBase(null);
+  }, [localKbId]);
+
+  // Reopening the detail has no upload callback to restart status updates.
+  useEffect(() => {
+    if (!localKbId || !hasPendingDocuments) return;
+    knowledgeBasePollingService.startDocumentStatusPolling(localKbId);
+    return () => knowledgeBasePollingService.stopDocumentPolling();
+  }, [localKbId, hasPendingDocuments]);
 
   // In creation mode, reset "name already exists" state when knowledge base name changes
   const handleNameChange = (name: string) => {
@@ -1315,7 +1319,9 @@ function DataConfig({ isActive }: DataConfigProps) {
         <div className="w-full h-full">
           {!kbState.activeKnowledgeBase ? (
             <>
-              <KnowledgeDeletionProgress onCompleted={() => void fetchKnowledgeBases(false, false)} />
+              <KnowledgeDeletionProgress
+                onCompleted={() => void fetchKnowledgeBases(false, false)}
+              />
               <KnowledgeBaseList
                 knowledgeBases={kbState.knowledgeBases}
                 activeKnowledgeBase={kbState.activeKnowledgeBase}
@@ -1387,7 +1393,8 @@ function DataConfig({ isActive }: DataConfigProps) {
                       loading={hasClickedUpload || docState.isUploading}
                       disabled={
                         !newKbName.trim() ||
-                        (newKbGrant?.scope === "groups" && !newKbGrant.items.length) ||
+                        (newKbGrant?.scope === "groups" &&
+                          !newKbGrant.items.length) ||
                         !newKbEmbeddingModel ||
                         !uploadFiles.length ||
                         modelsFetching ||
@@ -1505,7 +1512,9 @@ function DataConfig({ isActive }: DataConfigProps) {
                   }
                   onCatalogKnowledgeBaseChange={(updatedKnowledgeBase) => {
                     updateKnowledgeBase(updatedKnowledgeBase);
-                    if (readBrowserKnowledgeBaseId() === updatedKnowledgeBase.id) {
+                    if (
+                      readBrowserKnowledgeBaseId() === updatedKnowledgeBase.id
+                    ) {
                       setActiveKnowledgeBase(updatedKnowledgeBase);
                     }
                   }}

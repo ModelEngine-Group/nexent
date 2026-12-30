@@ -65,14 +65,6 @@ vi.mock("@/services/knowledgeBaseService", () => ({
 vi.mock("@/services/quotaService", () => ({
   default: { getQuotaUsage: vi.fn(async () => ({})) },
 }));
-vi.mock("@/services/knowledgeBasePollingService", () => ({
-  default: {
-    stopAllPolling: vi.fn(),
-    setActiveKnowledgeBase: vi.fn(),
-    triggerKnowledgeBaseListUpdate: vi.fn(),
-    triggerDocumentsUpdate: vi.fn(),
-  },
-}));
 vi.mock("@/app/knowledges/components/knowledge/KnowledgeBaseList", () => ({
   default: ({
     knowledgeBases,
@@ -91,7 +83,7 @@ vi.mock("@/app/knowledges/components/knowledge/KnowledgeBaseList", () => ({
   ),
 }));
 vi.mock("@/app/knowledges/components/document/DocumentList", () => ({
-  default: ({
+  default: function MockDocumentList({
     knowledgeBaseId,
     documents,
     onRefresh,
@@ -101,7 +93,7 @@ vi.mock("@/app/knowledges/components/document/DocumentList", () => ({
     documents: Document[];
     onRefresh: () => void;
     onSummaryFrequencyChange: (frequency: string) => void;
-  }) => {
+  }) {
     const { state } = useDocumentContext();
     const loading =
       state.isLoadingDocuments || state.loadingKbIds.has(knowledgeBaseId);
@@ -109,7 +101,11 @@ vi.mock("@/app/knowledges/components/document/DocumentList", () => ({
       <>
         <div>document-list:{knowledgeBaseId}</div>
         <div role="status">
-          {loading ? "loading" : documents.map((file) => file.name).join(",")}
+          {loading
+            ? "loading"
+            : documents
+                .map((file) => [file.name, file.status].join(" "))
+                .join(",")}
         </div>
         {state.loadErrorsByKbId?.[knowledgeBaseId] && (
           <div role="alert">Load failed</div>
@@ -200,9 +196,13 @@ test("keeps the open knowledge base in the address until the user goes back", as
   expect(screen.getByRole("button", { name: "open-kb-1" })).toBeVisible();
 });
 
-test("reopens the knowledge base named in the address on load", async () => {
+test("reopens the knowledge base named in the address and resumes pending files", async () => {
   window.history.replaceState(null, "", "/?kb=kb-2");
   knowledgeBaseService.getKnowledgeBase.mockResolvedValue(second);
+  const file = { id: "file-2", name: "report.pdf" };
+  knowledgeBaseService.getAllFiles
+    .mockResolvedValueOnce([{ ...file, status: "WAIT_FOR_PROCESSING" }])
+    .mockResolvedValue([{ ...file, status: "COMPLETED" }]);
 
   renderKnowledgePage();
 
@@ -217,6 +217,13 @@ test("reopens the knowledge base named in the address on load", async () => {
     "kb-2",
     "nexent"
   );
+  expect(
+    await screen.findByText("report.pdf WAIT_FOR_PROCESSING")
+  ).toBeVisible();
+  expect(
+    await screen.findByText("report.pdf COMPLETED", {}, { timeout: 6000 })
+  ).toBeVisible();
+  expect(knowledgeBaseService.getAllFiles).toHaveBeenCalledTimes(2);
   expect(window.location.search).toBe("?kb=kb-2");
   expect(
     screen.queryByRole("button", { name: "open-kb-1" })
@@ -234,7 +241,9 @@ test("loads documents after clicking a catalog card without a polling event", as
   await waitFor(() =>
     expect(screen.getByRole("status")).toHaveTextContent("first.pdf")
   );
-  expect(screen.getByRole("button", { name: "Refresh documents" })).toBeEnabled();
+  expect(
+    screen.getByRole("button", { name: "Refresh documents" })
+  ).toBeEnabled();
 });
 
 test("allows retry after loading documents for a catalog card fails", async () => {
