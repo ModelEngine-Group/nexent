@@ -3047,6 +3047,10 @@ function SetsTab() {
                       );
                       return;
                     }
+                    if (String(d?.code) === "160210") {
+                      setFileErr(t("errorCode.160210"));
+                      return;
+                    }
                     const arrayDetail = Array.isArray(d?.detail)
                       ? d.detail
                           .map(

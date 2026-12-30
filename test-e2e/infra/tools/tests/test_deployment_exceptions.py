@@ -282,6 +282,18 @@ def test_every_feature_gated_aidp_case_has_deployment_and_owned_mock():
         assert binding['preparation']['anchors'] is True
 
 
+@pytest.mark.parametrize("case_id", [
+    "AIDP-RET-CONFIG-API-D2-001", "AIDP-RET-RUNTIME-D3-001",
+    "AIDP-RET-JOURNEY-D4-001", "V5-BASELINE-AIDP-CHUNK-D2-001",
+])
+def test_aidp_retrieval_and_chunk_cases_use_provider_deployment(case_id):
+    plan = modes.groups([{"case_id": case_id, "status": "active"}], modes.catalog(REPO))
+    assert [row["case_id"] for row in plan["aidp"]] == [case_id]
+    binding = yaml.safe_load((REPO / "test-e2e/cases" / case_id / "execution.yaml").read_text(encoding="utf-8"))
+    assert "knowledge-provider" in binding["required_mock_services"]
+    assert binding["preparation"]["anchors"] is True
+
+
 def test_mode_switch_updates_pytest_flag_and_restores_original_local_bytes(tmp_path):
     repo, home, env_path, original, records, settings = campaign_fixture(tmp_path)
     environment = home / 'config/environment.yaml'

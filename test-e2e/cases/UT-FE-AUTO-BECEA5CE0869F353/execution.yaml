@@ -6,15 +6,15 @@ implementations:
   selector: UT-FE-AUTO-BECEA5CE0869F353
 acceptance_bindings:
   AC-01:
-  - UT-FE-AUTO-BECEA5CE0869F353 renders the full list and exposes only the tag filter
-  - selecting a predicate switches the filter to primary, shows clear, and calls filterResourceIds
-  - matched_resource_ids filters the list and clearing restores the full list
+  - KnowledgeBaseList tag filtering and assignment > UT-FE-AUTO-BECEA5CE0869F353 renders the full list and exposes only the tag filter
+  - KnowledgeBaseList tag filtering and assignment > selecting a predicate switches the filter to primary, shows clear, and calls filterResourceIds
+  - KnowledgeBaseList tag filtering and assignment > matched_resource_ids filters the list and clearing restores the full list
   AC-02:
-  - renders the projected tag values per row without extra tag requests
+  - KnowledgeBaseList tag filtering and assignment > renders the projected tag values per row without extra tag requests
   AC-03:
-  - opens the selected knowledge base without a card menu and reads its tags in detail
-  - opens editable resource tags from the detail view
-  - hides detail tag actions without update permission
+  - KnowledgeBaseList tag filtering and assignment > opens the selected knowledge base without a card menu and reads its tags in detail
+  - KnowledgeBaseList tag filtering and assignment > opens editable resource tags from the detail view
+  - KnowledgeBaseList tag filtering and assignment > hides detail tag actions without edit permission
   AC-04:
-  - opens tag definitions from the assignment modal after lazy-loading metadata
+  - KnowledgeBaseList tag filtering and assignment > opens and refreshes resource definitions from the shared picker header
 notes: V5 source binding migrated; runtime parity is not yet certified.

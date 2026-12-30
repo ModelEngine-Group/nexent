@@ -4,9 +4,16 @@ implementations:
 - framework: pytest
   file: test.py
   selector: API-AUTO-FC03F18034CB0D51
-notes: V5 source binding migrated; runtime parity is not yet certified.
+notes: 进程内调用真实 HTTP 处理函数，隔离认证、授权、删除服务及安全审计，使用固定用户和文件标识。
 preparation:
   families: []
   anchors: false
   special_assets: false
   d4_groups: []
+acceptance_bindings:
+  AC-01:
+  - test_document_deletion_redis_cleanup_sink
+  AC-02:
+  - test_document_deletion_redis_cleanup_sink
+  AC-03:
+  - test_document_deletion_redis_cleanup_sink

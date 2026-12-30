@@ -26,7 +26,7 @@ const ORACLE = {
   kbName: "",
   kbId: "",
   query: "AIDP Search 提供了什么能力？请引用原文回答。",
-  // Either language must identify the same seed fact in both conversations.
+  // Both the debug and released turns may translate the same seeded claim.
   expectedTextAlternatives: ["low-latency retrieval", "低延迟检索"],
   expectedSource: "AIDP产品介绍.pdf",
 };
@@ -100,7 +100,7 @@ journey("PW-KB-AIDP-01", async (context) => {
         return "Agent Debug completed a real AIDP tool recall stream";
       },
       async () => {
-        expect(matchesOracleText(debugAnswer)).toBe(true);
+        expect(matchesOracleText(debugAnswer), "debug answer must include the seeded retrieval claim").toBe(true);
         return `debug answer contained the oracle text fragment`;
       },
       async () => {
@@ -148,7 +148,7 @@ journey("PW-KB-AIDP-01", async (context) => {
         // the released version, so release the edit through the real 发布
         // action before starting a brand-new conversation.
         await agents.publishDraft("d4-aidp-journey", "AIDP knowledge binding journey");
-        await chat.openAgent(agentDisplay);
+        await chat.openPreparedAgent("d4_llm_agent", "PW-KB-AIDP-01");
         await chat.startMessage(oracle.query);
         await chat.waitForCompletion();
         const messages = await chat.assistantMessages().allInnerTexts();
@@ -164,7 +164,7 @@ journey("PW-KB-AIDP-01", async (context) => {
         return `the autosaved aidp_search tool config carried the KB id ${oracle.kbId}`;
       },
       async () => {
-        expect(matchesOracleText(debugAnswer)).toBe(true);
+        expect(matchesOracleText(debugAnswer), "debug answer must include the seeded retrieval claim").toBe(true);
         return "Agent Debug produced a real AIDP retrieval answer with the oracle text";
       },
       async () => {

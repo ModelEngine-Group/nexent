@@ -19,9 +19,10 @@ from fastapi import FastAPI, HTTPException
 from fastapi.responses import JSONResponse
 from fastapi.testclient import TestClient
 from nexent.storage.errors import DeadlineExceeded, InvalidInput, NotFound, ScopeDenied
-from pydantic import BaseModel, Field
+from pydantic import BaseModel
 
 from agentos.identity import ServicePrincipal
+from contracts.knowledge.scope import HybridSearchRequest
 from test.common.contract_stubs import install_business_contract_stubs
 
 # Dynamically determine the backend path and add it to sys.path
@@ -55,12 +56,6 @@ class SearchRequest(BaseModel):
     index_names: List[str]
     query: str
     top_k: int = 10
-
-
-class HybridSearchRequest(SearchRequest):
-    weight_accurate: float = 0.5
-    weight_semantic: float = 0.5
-    tag_predicates: List[Dict[str, Any]] = Field(default_factory=list)
 
 
 class IndexingResponse(BaseModel):
@@ -2224,6 +2219,12 @@ async def test_hybrid_search_value_error(vdb_core_mock, auth_data):
             "top_k": 10,
             "weight_accurate": 0.5
         }
+        invalid = client.post("/indices/search/hybrid", json=payload, headers=auth_data["auth_header"])
+        assert invalid.status_code == 422
+        mock_search_hybrid.assert_not_awaited()
+
+        # Exercise the service error separately from FastAPI request validation.
+        payload["query"] = "valid search text"
         response = client.post(
             "/indices/search/hybrid",
             json=payload,
@@ -2231,6 +2232,7 @@ async def test_hybrid_search_value_error(vdb_core_mock, auth_data):
         )
 
         # Verify
+        mock_search_hybrid.assert_awaited_once()
         assert response.status_code == 400
         assert response.json() == {"detail": "Query text is required"}
 
