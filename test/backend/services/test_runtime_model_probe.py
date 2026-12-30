@@ -2,20 +2,30 @@
 """Signed model checks from Management through the Runtime ASGI router."""
 
 import asyncio
+import json
+from socket import gaierror
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import httpx
 import pytest
-from fastapi import FastAPI
+import websockets
+from fastapi import FastAPI, HTTPException
+from websockets.datastructures import Headers
+from websockets.exceptions import ConnectionClosedError, InvalidStatus
+from websockets.frames import Close
+from websockets.http11 import Response
 
 from agentos.errors import RuntimeServiceUnavailableError, RuntimeUpstreamError
 from agentos.identity import ServicePrincipal
 from agentos.model_probe import ConnectionProbe, ProfileProbe, SealedProbe
 from contracts.constants import environment
+from contracts.model.administration import ModelProbe
+from management.api.model import management
 from management.services.model import health, probe, profiles, runtime_api
 from nexent.core.model_service.profiles.configuration import build_outlet_draft
 from nexent.core.model_service.profiles.configuration_inputs import ModelProfilePreviewRequest
+from nexent.core.models.volc_tts_model import VolcTTSConfig, VolcTTSModel
 from runtime.agentos.middleware import AgentOSMiddleware
 from runtime.agentos.routers.model import create_model_router
 from runtime.model import health as providers
@@ -167,6 +177,96 @@ async def test_catalog_precedes_image_generation(mocker, present):
         "image", "vlm2", "https://host/v1/images/generations", "key", model_factory="dashscope")
     get.assert_awaited_once_with("https://host/v1/models", headers={"Authorization": "Bearer key"})
     assert generate.await_count == int(not present)
+
+
+def _handshake_failure(status, expected):
+    return pytest.param(
+        lambda: InvalidStatus(Response(status, "private provider detail", Headers())),
+        expected, id=f"handshake-{status}",
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("kind", ["stt", "tts"])
+@pytest.mark.parametrize("factory", ["dashscope", "volc"])
+@pytest.mark.parametrize("failure, expected", [
+    (TimeoutError, 504),
+    (ConnectionResetError, 502),
+    pytest.param(lambda: gaierror("provider DNS lookup failed"), 502, id="dns-failure"),
+    _handshake_failure(401, 200),
+    _handshake_failure(403, 200),
+    _handshake_failure(408, 504),
+    _handshake_failure(429, 502),
+    _handshake_failure(500, 502),
+    _handshake_failure(503, 502),
+    _handshake_failure(504, 504),
+    pytest.param(lambda: ConnectionClosedError(None, None), 502, id="disconnected"),
+    pytest.param(lambda: ConnectionClosedError(Close(1008, "bad credentials"), None), 200, id="rejected"),
+])
+async def test_saved_voice_transport_preserves_status(client, mocker, kind, factory, failure, expected):
+    row = dict(model_id=3, model_name="speech", model_type=kind, model_factory=factory,
+               model_appid="app", access_token="token", api_key="key", base_url="wss://voice.invalid",
+               connect_status="available")
+    mocker.patch.object(health, "get_model_by_display_name", return_value=row)
+    update = mocker.patch.object(health, "update_model_record")
+    connect = mocker.patch.object(websockets, "connect", side_effect=failure())
+    actor = SimpleNamespace(user_id="owner", tenant_id="tenant")
+    if expected == 200:
+        response = await management.check_model_health("speech", kind, current_user=actor)
+        assert response.status_code == 200
+        assert json.loads(response.body)["data"]["connectivity"] is False
+    else:
+        with pytest.raises(HTTPException) as error:
+            await management.check_model_health("speech", kind, current_user=actor)
+        assert error.value.status_code == expected
+        assert "private provider detail" not in error.value.detail
+    connect.assert_called_once()
+    assert [call.args[1] for call in update.call_args_list] == [
+        {"connect_status": "detecting"},
+        {"connect_status": "unavailable" if expected == 200 else "available"},
+    ]
+
+
+@pytest.mark.asyncio
+async def test_failed_voice_probe_restores_normal_sdk_behavior(client, mocker):
+    actor = ServicePrincipal("owner", "tenant")
+    check = ConnectionProbe(model_name="speech", model_type="tts", model_factory="volc",
+                            model_base_url="wss://voice.invalid", model_api_key=None,
+                            model_appid="app", access_token="token")
+    connect = mocker.patch.object(websockets, "connect", side_effect=TimeoutError)
+    envelope = SealedProbe.seal(check, actor, environment.JWT_SECRET)
+    with pytest.raises(execution.ModelAccessError) as error:
+        await execution.execute_probe(envelope, actor)
+    assert error.value.status == 504
+
+    # Stay in the same task so leaked probe state would affect the next SDK call.
+    config = VolcTTSConfig(appid="app", token="token", speed_ratio=1.0, ws_url=check.model_base_url)
+    model = VolcTTSModel(config)
+    assert await model.check_connectivity() is False
+    assert connect.call_count == 2
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("kind, model, messages", [
+    ("stt", "speech", [{"type": "session.created"}]),
+    ("tts", "cosyvoice", [{"header": {"event": "task-started"}}]),
+    ("tts", "qwen-tts", [{"type": "session.created"}, {"type": "response.created"}]),
+])
+async def test_voice_read_timeout_after_handshake(client, mocker, kind, model, messages):
+    socket = AsyncMock()
+    socket.recv.side_effect = [*(json.dumps(msg) for msg in messages), TimeoutError("private detail")]
+    connect = mocker.patch.object(websockets, "connect")
+    connect.return_value.__aenter__.return_value = socket
+    update = mocker.patch.object(health, "update_model_record")
+    request = ModelProbe(model_name=model, model_type=kind, base_url="wss://voice.invalid", api_key="fake")
+    actor = SimpleNamespace(user_id="owner", tenant_id="tenant")
+    with pytest.raises(HTTPException) as error:
+        await management.check_temporary_model_health(request, current_user=actor)
+    assert error.value.status_code == 504
+    assert "private detail" not in error.value.detail
+    assert socket.recv.await_count == len(messages) + 1
+    connect.assert_called_once()
+    update.assert_not_called()
 
 
 @pytest.mark.asyncio

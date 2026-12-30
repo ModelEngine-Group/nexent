@@ -13,6 +13,7 @@ import websockets
 import wave
 
 from .stt_model import BaseSTTModel
+from .voice_errors import raise_for_voice_transport_error
 
 logger = logging.getLogger(__name__)
 
@@ -462,7 +463,8 @@ class AliSTTModel(BaseSTTModel):
                                 transcription_texts.append(transcript)
                             break
 
-                    except asyncio.TimeoutError:
+                    except asyncio.TimeoutError as exc:
+                        raise_for_voice_transport_error(exc)
                         logger.warning("Timeout waiting for response")
                         break
 
@@ -477,6 +479,7 @@ class AliSTTModel(BaseSTTModel):
                     return {"text": ""}
 
         except Exception as e:
+            raise_for_voice_transport_error(e)
             logger.error(f"WebSocket error: {str(e)}")
             return {"error": f"WebSocket error: {str(e)}"}
 
@@ -510,6 +513,7 @@ class AliSTTModel(BaseSTTModel):
                 logger.error(f"STT connectivity test failed with error: {error_msg}")
             return is_success
         except Exception as e:
+            raise_for_voice_transport_error(e)
             logger.error(f"STT connectivity test failed with exception: {str(e)}")
             import traceback
             logger.error(f"STT connectivity test exception traceback: {traceback.format_exc()}")

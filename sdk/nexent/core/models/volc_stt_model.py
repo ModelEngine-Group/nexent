@@ -15,6 +15,7 @@ import aiofiles
 import websockets
 
 from .stt_model import BaseSTTModel
+from .voice_errors import raise_for_voice_transport_error
 
 logger = logging.getLogger("volc_stt_model")
 
@@ -448,10 +449,12 @@ class VolcSTTModel(BaseSTTModel):
             return result
 
         except websockets.exceptions.ConnectionClosedError as e:
+            raise_for_voice_transport_error(e)
             logger.error(f"WebSocket connection closed: {e.reason}")
             return {"error": f"Connection closed: {e.reason}"}
 
         except websockets.exceptions.WebSocketException as e:
+            raise_for_voice_transport_error(e)
             logger.error(f"WebSocket error: {e}")
             if hasattr(e, "status_code"):
                 logger.error(f"Status code: {e.status_code}")
@@ -462,6 +465,7 @@ class VolcSTTModel(BaseSTTModel):
             return {"error": f"WebSocket error: {str(e)}"}
 
         except Exception as e:
+            raise_for_voice_transport_error(e)
             logger.error(f"Unexpected error: {e}")
             import traceback
             traceback.print_exc()
@@ -749,6 +753,7 @@ class VolcSTTModel(BaseSTTModel):
 
             return is_success
         except Exception as e:
+            raise_for_voice_transport_error(e)
             logger.error(f"STT connectivity test failed with exception: {str(e)}")
             import traceback
             logger.error(f"STT connectivity test exception traceback: {traceback.format_exc()}")

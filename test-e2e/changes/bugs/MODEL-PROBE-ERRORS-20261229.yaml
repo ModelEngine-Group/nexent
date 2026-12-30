@@ -6,7 +6,7 @@ change:
   title: Preserve negative voice probes and distinguish Runtime transport failures
   description: Return completed voice connection failures without retrying TLS or exposing provider responses.
   observed_behavior: Voice SDK failures and Runtime transport errors become HTTP 500 for saved and temporary probes.
-  expected_behavior: Negative probes return connectivity false. Inconclusive Runtime calls return sanitized 502, 503 or 504.
+  expected_behavior: Rejected credentials return connectivity false. Inconclusive voice and Runtime calls return sanitized 502, 503 or 504 and preserve the previous saved status.
   escaped_stage: D3
   coverage_gap:
     type: missing_assertion
@@ -27,8 +27,12 @@ change:
     behaviors:
     - Verify voice success, rejected credentials, absence of TLS retry and provider detail redaction.
     - Verify saved and temporary probe transport status mapping and unchanged unexpected failures.
+    - Inject voice WebSocket timeouts and disconnects through the real SDK and verify saved status restoration.
+    - Preserve saved status on WebSocket handshake timeouts, rate limits and server failures while treating 401 and 403 as rejections.
+    - Verify DNS failures preserve saved status and a failed probe leaves subsequent SDK calls in the same task unaffected.
     reason: Inject SDK and AgentOS failures without live credentials or nondeterministic provider timing.
     test_selectors:
     - test/backend/services/test_model_probe_failures.py
     - test/backend/services/test_model_health_service.py
+    - test/backend/services/test_runtime_model_probe.py
   notes: D3 retains real provider checks. CTR-008 uses an owned saved model and CTR-011 uses a draft.

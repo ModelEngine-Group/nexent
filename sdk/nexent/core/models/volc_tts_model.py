@@ -1,3 +1,4 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """
 Volcano Engine TTS model implementation using proprietary protocol.
 """
@@ -13,6 +14,7 @@ from typing import Any, AsyncGenerator, Dict, Optional, Union
 import websockets
 
 from .tts_model import BaseTTSModel
+from .voice_errors import raise_for_voice_transport_error
 
 logger = logging.getLogger(__name__)
 
@@ -161,6 +163,7 @@ class VolcTTSModel(BaseTTSModel):
                 logger.error("Volc TTS connectivity test failed: empty or invalid audio data")
             return is_success
         except Exception as e:
+            raise_for_voice_transport_error(e)
             logger.error("Volc TTS connectivity test failed with exception: " + str(e))
             import traceback
             logger.error("Volc TTS connectivity test exception traceback: " + traceback.format_exc())
