@@ -136,6 +136,59 @@ def test_identity_limit_uses_snapshot_instead_of_import_time_constant(mocker):
     assert error.value.limit == 1
 
 
+def test_knowledge_catalog_quota_uses_refreshed_snapshot(mocker):
+    from management.services.knowledge_base import catalog_policy
+
+    records = Mock()
+    records.count.side_effect = [1, 1, 0]
+    records.query.return_value = SimpleNamespace(items=({"user_roles": ["USER"]},))
+    actor = SimpleNamespace(user_id="user-1", tenant_id="tenant-1")
+    getter = mocker.patch.object(
+        catalog_policy,
+        "get_config_snapshot",
+        return_value=_snapshot(
+            MAX_KNOWLEDGE_BASES_PER_TENANT=10,
+            MAX_KNOWLEDGE_BASES_PER_USER=1,
+        ),
+    )
+
+    with pytest.raises(AppException) as error:
+        catalog_policy.enforce_catalog_creation(records, actor, "new-kb", Mock())
+
+    assert error.value.details == {
+        "resource": "knowledge_bases",
+        "scope": "user",
+        "limit": 1,
+        "current_count": 1,
+        "role": ("USER",),
+    }
+    getter.assert_called_once_with()
+
+
+def test_knowledge_catalog_tenant_quota_uses_refreshed_snapshot(mocker):
+    from management.services.knowledge_base import catalog_policy
+
+    records = Mock()
+    records.count.return_value = 1
+    actor = SimpleNamespace(user_id="user-1", tenant_id="tenant-1")
+    mocker.patch.object(
+        catalog_policy,
+        "get_config_snapshot",
+        return_value=_snapshot(MAX_KNOWLEDGE_BASES_PER_TENANT=1),
+    )
+
+    with pytest.raises(AppException) as error:
+        catalog_policy.enforce_catalog_creation(records, actor, "new-kb", Mock())
+
+    assert error.value.details == {
+        "resource": "knowledge_bases",
+        "scope": "tenant",
+        "limit": 1,
+        "current_count": 1,
+    }
+    records.query.assert_not_called()
+
+
 async def test_new_model_bindings_capture_current_logprobs_flag(mocker):
     from tools.snapshot import model_bindings as agent_model_catalog
 
