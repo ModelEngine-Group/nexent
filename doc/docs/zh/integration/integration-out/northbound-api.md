@@ -141,6 +141,10 @@ POST /nb/v1/chat/run
 | `Content-Type` | 是 | `application/json` |
 | `Idempotency-Key` | 否 | 幂等键，用于防止重复提交 |
 
+每次新提交请使用新的 `Idempotency-Key`。同一租户、同一用户重试时，请保持键和请求体一致。首次请求返回 SSE。运行中重试返回 HTTP 429，建议按 `Retry-After` 等待。运行结束后，系统按 `NORTHBOUND_IDEMPOTENCY_TTL_SECONDS` 保留记录，默认 600 秒。
+
+保留期内重试返回 HTTP 200 和 JSON 回执，包含原 `conversation_id`、`run_id`、`status` 和 `journal_available`。客户端可用会话 ID 查询历史消息。回执中的 `admitted` 表示已受理，最终结果以会话历史为准。相同键配合不同请求体会返回 HTTP 409。保留期结束后，再次使用该键会发起新运行。
+
 ### 请求示例
 
 基础对话请求：

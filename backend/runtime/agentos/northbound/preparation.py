@@ -7,29 +7,31 @@ import logging
 from hashlib import sha256
 from time import monotonic
 
+from agentos.errors import RuntimeMetadataValidationCode, RuntimeMetadataValidationError
+from agentos.identity import ServicePrincipal
+from agentos.northbound.chat import NorthboundChatPreparation, NorthboundPreparedChat
+from agentos.protocol import MAX_REQUEST_BYTES, CompatibilityConversationRun
+from agentos.runtime_metadata import runtime_metadata_hash, validate_runtime_metadata
 from anyio import CancelScope
 from contracts.agent.requests import AgentRequest
-from agentos.protocol import MAX_REQUEST_BYTES, CompatibilityConversationRun
-from contracts.constants.environment import NORTHBOUND_EXTERNAL_URL
 from contracts.errors.codes import ErrorCode
-from agentos.errors import RuntimeMetadataValidationCode
-from contracts.errors.exceptions import AgentNotFoundError, AppException, LimitExceededError
-from agentos.errors import RuntimeMetadataValidationError
-from agentos.northbound.chat import NorthboundChatPreparation, NorthboundPreparedChat
-from agentos.runtime_metadata import runtime_metadata_hash, validate_runtime_metadata
+from contracts.errors.exceptions import (
+    AgentNotFoundError,
+    AppException,
+    LimitExceededError,
+)
 from fastapi import HTTPException
 from nexent.core.concurrency import run_blocking
 from runtime.agentos.conversation.preparation import stage_local_conversation
 from starlette.responses import Response
 
-from web.server.northbound import check_and_consume_rate_limit
-from web.server.agent_attachments import validate_attachment_references
-from agentos.identity import ServicePrincipal
-from web.server.northbound_attachments import normalize_northbound_attachments
 from infrastructure.rdb.agent_snapshot_records import read_northbound_agent_version
 from infrastructure.rdb.conversation_state import conversation_belongs_to
 from infrastructure.redis.run_state import runtime_state_service
 from infrastructure.system_configuration.runtime import get_config_snapshot
+from web.server.agent_attachments import validate_attachment_references
+from web.server.northbound import check_and_consume_rate_limit
+from web.server.northbound_attachments import normalize_northbound_attachments
 
 logger = logging.getLogger(__name__)
 _LOCAL_RESERVATIONS: dict[str, float] = {}
@@ -130,8 +132,11 @@ async def prepare_northbound_chat(payload: NorthboundChatPreparation, actor: Ser
             enable_automation_tool=False, stream_cursor=chat.stream_cursor,
         )
         key = _reservation_key(payload, actor, agent_id)
-        with CancelScope(shield=True):
-            await _reserve(key)
+        # A short reservation cannot distinguish a conflict from a completed retry.
+        explicit = bool(payload.idempotency_key)
+        if not explicit:
+            with CancelScope(shield=True):
+                await _reserve(key)
     except AgentNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except LimitExceededError as exc:
@@ -143,13 +148,18 @@ async def prepare_northbound_chat(payload: NorthboundChatPreparation, actor: Ser
 
     accepted = False
     try:
-        run = CompatibilityConversationRun(request=request.model_dump(mode="json"), invocation="northbound")
-        staged = await stage_local_conversation(run, request, actor, northbound=True)
+        run = CompatibilityConversationRun(
+            request=request.model_dump(mode="json"), invocation="northbound",
+            idempotency_key=key if explicit else None,
+        )
+        staged = await stage_local_conversation(
+            run, request, actor, northbound=True, northbound_chat=chat if explicit else None,
+        )
         if isinstance(staged, Response):
             return staged
-        prepared = NorthboundPreparedChat(conversation=staged, reservation_key=key)
+        prepared = NorthboundPreparedChat(conversation=staged, reservation_key=None if explicit else key)
         accepted = True
         return prepared
     finally:
-        if not accepted:
+        if not accepted and not explicit:
             asyncio.create_task(release_northbound_reservation(key), name="northbound-release-reservation")
