@@ -1,3 +1,5 @@
+// Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 import { journey } from "../../infra/automation/d4/runner/journey";
 import { executeFixedScenario } from "../../infra/automation/d4/runner/scenario";
 import { configuredModel, runToken } from "../../infra/automation/d4/runner/runtime-config";
@@ -12,30 +14,58 @@ journey("PW-AGENT-COPY-01", async (context) => {
   const sourceVariable = `d4_copy_source_${safeToken}`;
   const firstCopyDisplay = `${sourceDisplay}副本`;
   const secondCopyDisplay = `${firstCopyDisplay}_1`;
+  const guide = {
+    greeting_message: `欢迎使用智能体 ${token}！`,
+    example_questions: [`我能用 ${token} 做什么？`, `如何开始使用 ${token}？`],
+  };
   const agents = new AgentPage(page);
+  let modelName = "";
   let sourceId = 0;
   let firstCopyId = 0;
   let secondCopyId = 0;
 
-  contract.deferCleanup(async () => {
-    if (secondCopyId > 0) await agents.delete(secondCopyId);
-    if (firstCopyId > 0) await agents.delete(firstCopyId);
-    if (sourceId > 0) await agents.delete(sourceId);
-  });
+  const readDraft = async (agentId: number) => {
+    const response = await page.request.post("/api/agent/search_info", {
+      data: { agent_id: agentId, version_no: 0 },
+    });
+    expect(response.ok()).toBe(true);
+    const body = await response.json();
+    const { agent_id, name, display_name, greeting_message, example_questions } = body?.data ?? body;
+    expect(agent_id).toBe(agentId);
+    return { agent_id, name, display_name, greeting_message, example_questions };
+  };
+  let drafts: Awaited<ReturnType<typeof readDraft>>[] = [];
+
+  contract.deferCleanup(async () => { if (sourceId > 0) await agents.delete(sourceId); });
+  contract.deferCleanup(async () => { if (firstCopyId > 0) await agents.delete(firstCopyId); });
+  contract.deferCleanup(async () => { if (secondCopyId > 0) await agents.delete(secondCopyId); });
 
   await executeFixedScenario(context, {
     preconditions: [
       async () => {
+        modelName = configuredModel("llm").displayName;
         await loginCurrent(page, "tenant_a_admin");
-        const modelName = configuredModel("llm").displayName;
         await agents.open();
+        return `tenant administrator opened Agent management with LLM ${modelName} configured`;
+      },
+      async () => {
         sourceId = await agents.create(sourceDisplay, sourceVariable);
         await agents.selectModel(modelName);
-        return `authenticated and created run-scoped source Agent ${sourceDisplay} with model ${modelName}`;
+        return `created run-scoped source Agent ${sourceDisplay} with model ${modelName}`;
       },
-      async () => "the agent repository list card exposes the copy entry in its More menu",
     ],
     steps: [
+      async () => {
+        await agents.setConversationGuide(guide.greeting_message, guide.example_questions[0]);
+        await page.getByRole("button", { name: /添加(示例)?问题/ }).click();
+        const secondQuestion = page.getByPlaceholder("请输入示例问题").nth(1);
+        await secondQuestion.fill(guide.example_questions[1]);
+        await secondQuestion.blur();
+        // Wait for the exact saved draft before leaving the editor for the copy menu.
+        await expect.poll(() => readDraft(sourceId), { timeout: 30_000 }).toMatchObject(guide);
+        await agents.expectAgentAvailable(sourceDisplay);
+        return `source draft ${sourceId} persisted its greeting and two ordered questions`;
+      },
       async () => {
         firstCopyId = await agents.copyAgent(sourceDisplay);
         await agents.expectAgentAvailable(firstCopyDisplay);
@@ -49,15 +79,13 @@ journey("PW-AGENT-COPY-01", async (context) => {
         const rows = Array.isArray(payload) ? payload : (Array.isArray(payload?.data) ? payload.data : []);
         const first = rows.find((row: { display_name?: string }) => row.display_name === firstCopyDisplay);
         expect(first).toBeTruthy();
+        expect(first?.agent_id).toBe(firstCopyId);
         expect(first?.name).toBe(`${sourceVariable}_copy`);
         return `first copy identifiers resolved to unique values (name=${first?.name}, display_name=${first?.display_name})`;
       },
       async () => {
         secondCopyId = await agents.copyAgent(sourceDisplay);
         await agents.expectAgentAvailable(secondCopyDisplay);
-        return `second copy created as ${secondCopyDisplay} (id=${secondCopyId}) without identifier conflicts`;
-      },
-      async () => {
         const listed = await page.request.get("/api/agent/list");
         expect(listed.ok()).toBe(true);
         const payload = await listed.json();
@@ -72,28 +100,26 @@ journey("PW-AGENT-COPY-01", async (context) => {
         expect(names).toHaveLength(3);
         const identifiers = new Set(names.map((row: { name?: string; display_name?: string }) => `${row.name}|${row.display_name}`));
         expect(identifiers.size).toBe(3);
+        expect(names).toContainEqual(expect.objectContaining({
+          agent_id: secondCopyId, name: `${sourceVariable}_copy_1`, display_name: secondCopyDisplay,
+        }));
         return "source and both copies coexist with pairwise-unique name/display_name pairs";
       },
       async () => {
         await agents.expectAgentAvailable(firstCopyDisplay);
         await agents.expectAgentAvailable(secondCopyDisplay);
-        const original = await page.request.post("/api/agent/search_info", {
-          data: { agent_id: sourceId, version_no: 0 },
-        });
-        expect(original.ok()).toBe(true);
-        const detail = await original.json();
-        const data = detail?.data || detail;
-        expect(data?.name).toBe(sourceVariable);
-        expect(data?.display_name).toBe(sourceDisplay);
-        return "both copies remained available and the source configuration was untouched";
+        drafts = await Promise.all([sourceId, firstCopyId, secondCopyId].map(readDraft));
+        expect(drafts[0].name).toBe(sourceVariable);
+        expect(drafts[0].display_name).toBe(sourceDisplay);
+        return "both copies were available and all three drafts were retrieved by ID";
       },
     ],
     assertions: [
       async () => {
         expect(firstCopyId).toBeGreaterThan(0);
         expect(secondCopyId).toBeGreaterThan(0);
-        expect(firstCopyId).not.toBe(secondCopyId);
-        return "two real copies were created through the repository UI";
+        expect(new Set([sourceId, firstCopyId, secondCopyId]).size).toBe(3);
+        return "two distinct copies were created through the Agent card menu";
       },
       async () => {
         const listed = await page.request.get("/api/agent/list");
@@ -117,6 +143,14 @@ journey("PW-AGENT-COPY-01", async (context) => {
         await agents.expectAgentAvailable(firstCopyDisplay);
         await agents.expectAgentAvailable(secondCopyDisplay);
         return "copies remained publishable candidates after the copy journey";
+      },
+      async () => {
+        expect(drafts).toHaveLength(3);
+        for (const draft of drafts) {
+          expect(draft.greeting_message, `Agent ${draft.agent_id} greeting`).toBe(guide.greeting_message);
+          expect(draft.example_questions, `Agent ${draft.agent_id} ordered questions`).toEqual(guide.example_questions);
+        }
+        return "the original and both copied drafts retained the saved greeting and both questions in order";
       },
     ],
   });
