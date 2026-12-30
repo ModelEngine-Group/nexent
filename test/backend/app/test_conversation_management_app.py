@@ -444,6 +444,32 @@ async def test_delete_conversation_success(conversation_mocks):
         conversation_id, "user_id", "tenant_id")
 
 
+def test_repeat_delete_conversation_returns_not_found(conversation_mocks):
+    from contracts.errors.exceptions import ConversationNotFoundError
+    from web.server.exception_handlers import register_exception_handlers
+
+    conversation_mocks["get_current_user_id"].return_value = ("user_id", "tenant_id")
+    conversation_mocks["delete_conversation"].side_effect = [
+        True, ConversationNotFoundError("Conversation 1 has been deleted")
+    ]
+    app = FastAPI()
+    register_exception_handlers(app)
+    app.include_router(router, prefix="/api")
+    client = TestClient(app, raise_server_exceptions=False)
+    path = "/api/conversation/1"
+
+    assert client.delete(path).status_code == 200
+    response = client.delete(path, headers={"X-Request-ID": "repeat-delete"})
+
+    assert response.status_code == 404
+    assert response.json() == {
+        "code": "NOT_FOUND",
+        "message": "Resource not found",
+        "status": 404,
+        "requestId": "repeat-delete",
+    }
+
+
 @pytest.mark.asyncio
 async def test_delete_conversation_failure(conversation_mocks):
     mock_auth_header = "Bearer test-token"
