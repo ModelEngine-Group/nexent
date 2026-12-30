@@ -41,6 +41,9 @@ import { getTenantResourceLimitMessage } from "@/const/errorMessageI18n";
 
 const { Text } = Typography;
 
+// Backend error codes (module 12, invitation) carried in the signup error body
+const INVITE_CODE_ERROR_CODES = ["120201", "120202", "120203"];
+
 export function RegisterModal() {
   const {
     isRegisterModalOpen,
@@ -349,8 +352,8 @@ export function RegisterModal() {
             value: values.inviteCode,
           },
         ]);
-      } else if (errorType === "INVITE_CODE_INVALID") {
-        const errorMsg = t("auth.inviteCodeInvalid");
+      } else if (INVITE_CODE_ERROR_CODES.includes(String(httpStatusCode))) {
+        const errorMsg = t(`errorCode.${String(httpStatusCode)}`);
         message.error(errorMsg);
         form.setFields([
           {

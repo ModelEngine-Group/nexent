@@ -36,7 +36,7 @@ patch('infrastructure.object_storage.client.minio_client', minio_mock).start()
 patch('elasticsearch.Elasticsearch', return_value=MagicMock()).start()
 
 # Import exception classes
-from contracts.errors.exceptions import NoInviteCodeException, IncorrectInviteCodeException, UserRegistrationException, UnauthorizedError, AppException, TenantResourceLimitError, ValidationError
+from contracts.errors.exceptions import NoInviteCodeException, IncorrectInviteCodeException, InviteCodeExhaustedException, InviteCodeExpiredException, UserRegistrationException, UnauthorizedError, AppException, TenantResourceLimitError, ValidationError
 from contracts.errors.codes import ErrorCode
 from contracts.errors.exceptions import AccountConflictError
 
@@ -241,7 +241,7 @@ class TestUserSignup:
             assert data["detail"] == "INVITE_CODE_NOT_CONFIGURED"
 
     def test_signup_incorrect_invite_code_exception(self):
-        """Test registration fails due to incorrect invite code"""
+        """Test an invalid invite code returns 400 with the error-code contract"""
         with patch('management.api.identity.user_management.signup_user_with_invitation') as mock_signup:
             mock_signup.side_effect = IncorrectInviteCodeException("Invalid invite code")
 
@@ -254,9 +254,48 @@ class TestUserSignup:
                 }
             )
 
-            assert response.status_code == HTTPStatus.INTERNAL_SERVER_ERROR
+            assert response.status_code == HTTPStatus.BAD_REQUEST
             data = response.json()
-            assert data["detail"] == "INVITE_CODE_INVALID"
+            assert data["code"] == ErrorCode.TENANT_INVITE_CODE_INVALID.value
+            assert data["message"]
+
+    def test_signup_invite_code_exhausted_returns_400(self):
+        """Regression: an exhausted invite code must not surface as 500/invalid"""
+        with patch('management.api.identity.user_management.signup_user_with_invitation') as mock_signup:
+            mock_signup.side_effect = InviteCodeExhaustedException()
+
+            response = client.post(
+                "/user/signup",
+                json={
+                    "email": "admin@example.com",
+                    "password": "password123",
+                    "invite_code": "EXHAUSTED"
+                }
+            )
+
+            assert response.status_code == HTTPStatus.BAD_REQUEST
+            data = response.json()
+            assert data["code"] == ErrorCode.TENANT_INVITE_CODE_EXHAUSTED.value
+            assert data["message"]
+
+    def test_signup_invite_code_expired_returns_400(self):
+        """Regression: an expired invite code must not surface as 500/invalid"""
+        with patch('management.api.identity.user_management.signup_user_with_invitation') as mock_signup:
+            mock_signup.side_effect = InviteCodeExpiredException()
+
+            response = client.post(
+                "/user/signup",
+                json={
+                    "email": "admin@example.com",
+                    "password": "password123",
+                    "invite_code": "EXPIRED"
+                }
+            )
+
+            assert response.status_code == HTTPStatus.BAD_REQUEST
+            data = response.json()
+            assert data["code"] == ErrorCode.TENANT_INVITE_CODE_EXPIRED.value
+            assert data["message"]
 
     def test_signup_validation_error_returns_400(self):
         """Test registration rejected by ASSET_OWNER feature flag returns 400."""
