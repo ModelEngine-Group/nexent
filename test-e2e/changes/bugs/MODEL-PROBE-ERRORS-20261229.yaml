@@ -30,6 +30,7 @@ change:
     - Inject voice WebSocket timeouts and disconnects through the real SDK and verify saved status restoration.
     - Preserve saved status on WebSocket handshake timeouts, rate limits and server failures while treating 401 and 403 as rejections.
     - Verify DNS failures preserve saved status and a failed probe leaves subsequent SDK calls in the same task unaffected.
+    - Inject HTTPX read timeouts at the STT and TTS adapter and socket boundaries, assert HTTP 504 and read back the saved status from SQLite.
     reason: Inject SDK and AgentOS failures without live credentials or nondeterministic provider timing.
     test_selectors:
     - test/backend/services/test_model_probe_failures.py

@@ -9,8 +9,10 @@ from unittest.mock import AsyncMock
 
 import httpx
 import pytest
+import sqlalchemy as sa
 import websockets
 from fastapi import FastAPI, HTTPException
+from sqlalchemy.orm import sessionmaker
 from websockets.datastructures import Headers
 from websockets.exceptions import ConnectionClosedError, InvalidStatus
 from websockets.frames import Close
@@ -21,11 +23,15 @@ from agentos.identity import ServicePrincipal
 from agentos.model_probe import ConnectionProbe, ProfileProbe, SealedProbe
 from contracts.constants import environment
 from contracts.model.administration import ModelProbe
+from infrastructure.rdb import model_records
 from management.api.model import management
 from management.services.model import health, probe, profiles, runtime_api
 from nexent.core.model_service.profiles.configuration import build_outlet_draft
 from nexent.core.model_service.profiles.configuration_inputs import ModelProfilePreviewRequest
+from nexent.core.models.ali_stt_model import AliSTTModel
+from nexent.core.models.ali_tts_model import AliTTSModel
 from nexent.core.models.volc_tts_model import VolcTTSConfig, VolcTTSModel
+from permission.authorization import dependencies
 from runtime.agentos.middleware import AgentOSMiddleware
 from runtime.agentos.routers.model import create_model_router
 from runtime.model import health as providers
@@ -225,6 +231,66 @@ async def test_saved_voice_transport_preserves_status(client, mocker, kind, fact
         {"connect_status": "detecting"},
         {"connect_status": "unavailable" if expected == 200 else "available"},
     ]
+
+
+@pytest.fixture
+def saved_voice_model(tmp_path, mocker, kind):
+    source = model_records.ModelRecord.__table__
+    engine = sa.create_engine(
+        sa.URL.create("sqlite", database=str(tmp_path / "voice.db")),
+        execution_options={"schema_translate_map": {source.schema: None}},
+    )
+    # Use portable column types for SQLite while exercising the real model queries and writes.
+    table = sa.Table(source.name, sa.MetaData(), *(sa.Column(c.name, c.type.as_generic()) for c in source.c))
+    try:
+        table.create(engine)
+        with engine.begin() as conn:
+            conn.execute(table.insert().values(
+                model_id=3, tenant_id="tenant", delete_flag="N", display_name="speech", model_type=kind,
+                model_name="speech", model_factory="dashscope", base_url="wss://voice.invalid",
+                api_key="fake", connect_status="available", ssl_verify=True,
+            ))
+        sessions = sessionmaker(engine)
+        mocker.patch.object(model_records, "get_db_session", side_effect=lambda db_session=None: sessions.begin())
+        yield mocker.patch.object(health, "update_model_record", wraps=health.update_model_record)
+    finally:
+        engine.dispose()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("kind, adapter", [("stt", AliSTTModel), ("tts", AliTTSModel)])
+@pytest.mark.parametrize("failure_at, timeout_type", [
+    ("adapter", httpx.ReadTimeout),
+    ("recv", httpx.ReadTimeout),
+    ("recv", TimeoutError),
+])
+async def test_saved_voice_read_timeout_restores_persisted_status(
+    client, mocker, saved_voice_model, kind, adapter, failure_at, timeout_type,
+):
+    timeout = timeout_type("private provider detail")
+    if failure_at == "adapter":
+        read = mocker.patch.object(adapter, "check_connectivity", side_effect=timeout)
+    else:
+        started = {"type": "session.created"} if kind == "stt" else {"header": {"event": "task-started"}}
+        socket = AsyncMock()
+        socket.recv.side_effect = [json.dumps(started), timeout]
+        mocker.patch.object(websockets, "connect").return_value.__aenter__.return_value = socket
+        read = socket.recv
+
+    app = FastAPI()
+    app.include_router(management.router)
+    app.dependency_overrides[dependencies.authenticate] = lambda: SimpleNamespace(
+        user_id="owner", tenant_id="tenant", effective_roles=["ADMIN"],
+    )
+    mocker.patch.object(dependencies, "has_permission", return_value=True)
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app), base_url="http://management") as api:
+        response = await api.post("/model/healthcheck", params={"display_name": "speech", "model_type": kind})
+    assert read.await_count == (1 if failure_at == "adapter" else 2)
+    assert response.status_code == 504
+    assert "private provider detail" not in response.text
+    assert [call.args[1]["connect_status"] for call in saved_voice_model.call_args_list] == ["detecting", "available"]
+    saved = model_records.get_model_by_display_name("speech", "tenant", kind)
+    assert saved["connect_status"] == "available" and saved["ssl_verify"] is True
 
 
 @pytest.mark.asyncio

@@ -3,6 +3,9 @@
 from contextlib import contextmanager
 from contextvars import ContextVar
 
+import httpx
+
+VOICE_TIMEOUT_ERRORS = (TimeoutError, httpx.TimeoutException)
 _probing = ContextVar("voice_connectivity_probe", default=False)
 
 
@@ -20,7 +23,7 @@ def raise_for_voice_transport_error(exc: Exception) -> None:
     """Preserve the normal SDK return contract outside the current probe."""
     if not _probing.get():
         return
-    if isinstance(exc, (TimeoutError, ConnectionError)):
+    if isinstance(exc, VOICE_TIMEOUT_ERRORS) or isinstance(exc, ConnectionError):
         raise exc
     if isinstance(exc, OSError):
         raise ConnectionError("Voice provider connection failed") from exc
