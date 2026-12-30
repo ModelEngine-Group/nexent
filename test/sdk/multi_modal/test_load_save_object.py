@@ -7,6 +7,7 @@ from unittest.mock import MagicMock
 import pytest
 
 from sdk.nexent.multi_modal import load_save_object as lso
+from sdk.nexent.multi_modal import public_url
 
 
 def make_manager(client: Any = None, validate_url_access: Any = None) -> lso.LoadSaveObjectManager:
@@ -55,6 +56,19 @@ def test_download_file_from_http(monkeypatch, status, expected):
     assert str(request.url) == "https://8.8.8.8:8443/file.png"
     assert request.headers["Host"] == "example.com:8443"
     assert request.extensions["sni_hostname"] == "example.com"
+
+
+def test_empty_dns_result_rejects_download(mocker):
+    mocker.patch.object(public_url.socket, "getaddrinfo", return_value=[])
+    with pytest.raises(ValueError, match="Missing download address"):
+        public_url.resolve_public_url("https://files.example/a")
+
+
+def test_site_local_ipv6_rejects_download(mocker):
+    answer = (public_url.socket.AF_INET6, public_url.socket.SOCK_STREAM, 6, "", ("fec0::1", 443, 0, 0))
+    mocker.patch.object(public_url.socket, "getaddrinfo", return_value=[answer])
+    with pytest.raises(ValueError, match="Expected a public download address"):
+        public_url.resolve_public_url("https://files.example/a")
 
 
 @pytest.mark.parametrize("address", [
