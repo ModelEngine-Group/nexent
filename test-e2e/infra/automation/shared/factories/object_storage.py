@@ -23,6 +23,7 @@ def _inspect(container):
 @contextmanager
 def configured_product_storage():
     """Resolve the test host endpoint; never assume container DNS works on host."""
+    from contracts.constants import environment
     from infrastructure.object_storage import client as product
     required = ('MINIO_ENDPOINT','MINIO_ACCESS_KEY','MINIO_SECRET_KEY','MINIO_DEFAULT_BUCKET')
     values = {key: os.environ.get(key, '') for key in (*required, 'MINIO_REGION')}
@@ -48,7 +49,9 @@ def configured_product_storage():
         raise AssetDependencyError('storage','minio',detail='Required storage configuration is incomplete')
     storage = product.minio_client
     with ExitStack() as stack:
-        for key, value in values.items(): stack.enter_context(patch.object(product, key, value))
+        for key, value in values.items():
+            stack.enter_context(patch.object(product, key, value))
+            stack.enter_context(patch.object(environment, key, value))
         stack.enter_context(patch.object(storage, '_storage_client', None))
         stack.enter_context(patch.object(storage, 'storage_config', None))
         storage._ensure_initialized()

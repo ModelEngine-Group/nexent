@@ -9,6 +9,8 @@ import {
   decideResourceReview,
   fetchLegacyResourceReview,
   fetchResourceReview,
+  takeDownReviewedListing,
+  withdrawResourceReview,
 } from "@/services/resourceReviewService";
 
 const auth = vi.hoisted(() => ({
@@ -32,6 +34,8 @@ vi.mock("@/services/resourceReviewService", () => ({
   fetchLegacyResourceReview: vi.fn(async () => ({ review_id: "987" })),
   fetchResourceReview: vi.fn(async () => ({ review_id: "41" })),
   decideResourceReview: vi.fn(),
+  withdrawResourceReview: vi.fn(),
+  takeDownReviewedListing: vi.fn(),
 }));
 const clients: QueryClient[] = [];
 afterEach(() => {
@@ -58,14 +62,59 @@ function setup() {
       wrapper: ({ children }: { children: ReactNode }) => (
         <QueryClientProvider client={client}>{children}</QueryClientProvider>
       ),
-    },
+    }
   );
   return { client, ...hook };
 }
 describe("unified review cache boundaries", () => {
+  it("refreshes listings even when a confirmed take-down loses a race", async () => {
+    vi.mocked(takeDownReviewedListing).mockRejectedValue(new Error("Replaced"));
+    const { client, result } = setup();
+    client.setQueryData(["resourceReviews", "previous"], {});
+    client.setQueryData(["agentRepositoryListings"], {});
+    await act(async () => {
+      await expect(result.current.takeDown.mutateAsync("41")).rejects.toThrow(
+        "Replaced"
+      );
+    });
+    expect(takeDownReviewedListing).toHaveBeenCalledExactlyOnceWith("41");
+    expect(
+      client.getQueryState(["resourceReviews", "previous"])?.isInvalidated
+    ).toBe(true);
+    expect(
+      client.getQueryState(["agentRepositoryListings"])?.isInvalidated
+    ).toBe(true);
+  });
+
+  it("refreshes pending requests, listings and notifications after a withdrawal conflict", async () => {
+    vi.mocked(withdrawResourceReview).mockRejectedValue(
+      new Error("Already reviewed")
+    );
+    const { client, result } = setup();
+    await waitFor(() => expect(result.current.list.isSuccess).toBe(true));
+    const keys = [
+      "resourceReviews",
+      "resourceReview",
+      "skills",
+      "agents",
+      "mcp",
+      "notifications",
+    ];
+    keys.forEach((key) => client.setQueryData([key, "cached"], {}));
+    await act(async () => {
+      await expect(result.current.withdrawal.mutateAsync("41")).rejects.toThrow(
+        "Already reviewed"
+      );
+    });
+    expect(withdrawResourceReview).toHaveBeenCalledTimes(1);
+    keys.forEach((key) =>
+      expect(client.getQueryState([key, "cached"])?.isInvalidated).toBe(true)
+    );
+  });
+
   it("invalidates review and warehouse data after a lost decision response without retrying", async () => {
     vi.mocked(decideResourceReview).mockRejectedValue(
-      new Error("Response lost"),
+      new Error("Response lost")
     );
     const { client, result } = setup();
     client.setQueryData(["skillRepository", "page"], {
@@ -80,12 +129,12 @@ describe("unified review cache boundaries", () => {
           id: "9007199254740993",
           decision: "approve",
           reason: "",
-        }),
+        })
       ).rejects.toThrow("Response lost");
     });
     expect(decideResourceReview).toHaveBeenCalledTimes(1);
     expect(
-      client.getQueryState(["skillRepository", "page"])?.isInvalidated,
+      client.getQueryState(["skillRepository", "page"])?.isInvalidated
     ).toBe(true);
     expect(client.getQueryState(["agents", "page"])?.isInvalidated).toBe(true);
     expect(client.getQueryState(["unrelated"])?.isInvalidated).toBe(false);
@@ -126,13 +175,13 @@ describe("unified review cache boundaries", () => {
           "mcp",
           undefined,
           true,
-          "41",
+          "41"
         ),
       {
         wrapper: ({ children }: { children: ReactNode }) => (
           <QueryClientProvider client={client}>{children}</QueryClientProvider>
         ),
-      },
+      }
     );
     await waitFor(() => expect(result.current.detail.isSuccess).toBe(true));
     expect(fetchLegacyResourceReview).toHaveBeenCalledWith("mcp", "41");

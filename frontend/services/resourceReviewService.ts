@@ -34,17 +34,29 @@ export const fetchResourceReview = (id: string) =>
   request<ResourceReviewDetail>(API_ENDPOINTS.resourceReviews.detail(id));
 export const fetchLegacyResourceReview = (type: ResourceType, id: string) =>
   request<ResourceReviewDetail>(
-    API_ENDPOINTS.resourceReviews.legacyDetail(type, id),
+    API_ENDPOINTS.resourceReviews.legacyDetail(type, id)
   );
 export const decideResourceReview = (
   id: string,
   decision: ReviewDecision,
-  reason: string,
+  reason: string
 ) =>
   request<ResourceReview>(API_ENDPOINTS.resourceReviews.decision(id), {
     decision,
     reason: reason.trim() || null,
   });
+
+export const withdrawResourceReview = (id: string) =>
+  request<{ review_id: string; withdrawn: true }>(
+    API_ENDPOINTS.resourceReviews.decision(id),
+    { decision: "withdraw" }
+  );
+
+export const takeDownReviewedListing = (id: string) =>
+  request<{ review_id: string; taken_down: true }>(
+    API_ENDPOINTS.resourceReviews.decision(id),
+    { decision: "take_down" }
+  );
 
 export const submitResourceReview = (payload: ResourceReviewSubmission) =>
   request<ResourceReview>(API_ENDPOINTS.resourceReviews.submit, payload);

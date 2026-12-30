@@ -2,6 +2,8 @@
 
 ## 环境准备
 
+如需使用 AIDP，请在部署前[核对配套版本并创建访问密钥](./aidp-setup.md#versions)。Nexent 默认启用内置知识库，两种知识库不能同时启用。
+
 ### 🎯 系统要求
 
 | 资源 | 最低要求 | 推荐配置 |
@@ -51,7 +53,9 @@ git clone https://github.com/ModelEngine-Group/nexent.git
 cd nexent
 ```
 
-首次安装到多节点集群时，先选择支持跨节点读写的存储。如果使用默认启用的本地轨迹采集，可将 `deploy/env/.env.example` 复制为新的 `deploy/env/.env`，在首次启动前设置 `TRAJECTORY_STORAGE_MODE=shared_directory`。存储要求和三副本安装命令见[部署多个 Runtime 副本](#部署多个-runtime-副本)。
+首次部署前如需指定配置，请将 `deploy/env/.env.example` 复制为 `deploy/env/.env`。如果已有 `deploy/env/.env`，请直接编辑该文件。使用 AIDP 时，请在此文件中[填写连接信息](./aidp-setup.md#configure)。
+
+首次安装到多节点集群时，先选择支持跨节点读写的存储。如果使用默认启用的本地轨迹采集，请在首次启动前打开 `deploy/env/.env`，设置 `TRAJECTORY_STORAGE_MODE=shared_directory`。存储要求和三副本安装命令见[部署多个 Runtime 副本](#部署多个-runtime-副本)。
 
 #### 2. 部署
 
@@ -124,6 +128,8 @@ Kubernetes 使用与 Docker 相同的 `deploy/env/.env`。每次部署前，脚�
 unzip 'nexent-<version>-amd64.zip' -d nexent
 cd nexent
 ```
+
+使用 AIDP 时，请先在解压目录的 `deploy/env/.env` 中[填写连接信息](./aidp-setup.md#configure)，再执行部署命令。
 
 单节点且以 Docker 作为容器运行时的集群可直接加载并部署：
 

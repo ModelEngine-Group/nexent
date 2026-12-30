@@ -416,3 +416,26 @@ def test_ensure_native_collection_never_remaps_original_index(fixture, monkeypat
     if not existing:
         fields = es.indices.create.call_args.kwargs["mappings"]["properties"]
         assert fields["path_or_url"] == {"type": "keyword"} and fields["embedding"]["dims"] == 2
+
+
+@pytest.mark.parametrize('case', ['valid', 'missing', 'wrong_dimensions', 'changed_identity'])
+def test_deletion_checks_existing_native_layout_without_creating_an_index(fixture, monkeypatch, case):
+    es, actor, grant, context = fixture
+    es.indices.get_mapping.return_value['kb']['mappings']['properties']['path_or_url'] = {'type': 'keyword'}
+    if case == 'missing':
+        es.indices.get_settings.side_effect = NotFound()
+    elif case == 'changed_identity':
+        es.indices.get_settings.side_effect = [
+            es.indices.get_settings.return_value, {'kb': {'settings': {'index': {'uuid': 'new-index'}}}},
+        ]
+    owner = Mock()
+    monkeypatch.setattr(native_knowledge, '_configured_client', lambda _: es)
+    monkeypatch.setattr(native_knowledge, 'record_engine', lambda _: Mock())
+    monkeypatch.setattr(native_knowledge, 'require_index_owner', owner)
+    dimensions = 3 if case == 'wrong_dimensions' else 2
+    assert native_knowledge.verify_native_collection(actor, grant, dimensions, context=context) is (case == 'valid')
+    if case == 'valid':
+        assert owner.call_count == 2
+    es.indices.create.assert_not_called()
+    es.indices.delete.assert_not_called()
+    es.indices.put_mapping.assert_not_called()

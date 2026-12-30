@@ -1,13 +1,14 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Image source I/O; managed objects are read through exact ObjectStore bindings."""
 
+import asyncio
 import base64
 import hashlib
-from urllib.parse import urlsplit
 
 import aiohttp
 from agentos.knowledge.protocol import ObjectReference
 from contracts.constants import environment
+from nexent.multi_modal.public_url import resolve_public_url
 from nexent.multi_modal.utils import parse_s3_url
 from nexent.storage.errors import InvalidInput
 from nexent.storage.models import ObjectRef, Revision
@@ -19,11 +20,17 @@ async def read_inline_or_web_image(url, *, context):
     context.remaining()
     if url.startswith("data:image"):
         return base64.b64decode(url.split(",", 1)[1])
-    if urlsplit(url).scheme.lower() not in {"http", "https"} or url.lower().endswith(".svg"):
+    if url.lower().endswith(".svg"):
         raise InvalidInput()
+    try:
+        target, authority, host = await asyncio.to_thread(resolve_public_url, url)
+    except (ValueError, OSError) as exc:
+        raise InvalidInput() from exc
     async with aiohttp.ClientSession(
-        timeout=aiohttp.ClientTimeout(total=context.remaining()), trust_env=True,
-    ) as session, session.get(url, max_redirects=10) as response:
+        timeout=aiohttp.ClientTimeout(total=context.remaining()), trust_env=False,
+    ) as session, session.get(
+        target, headers={"Host": authority}, server_hostname=host, allow_redirects=False,
+    ) as response:
         if response.status != 200:
             raise InvalidInput()
         return await response.read()

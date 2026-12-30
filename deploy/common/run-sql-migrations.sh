@@ -551,7 +551,8 @@ SQL
 
 run_migrate_mode() {
   local skip_if_current=false
-  MIGRATION_PLAN_FILE="$(mktemp /tmp/nexent-sql-migrations.XXXXXX.sql)"
+  # BusyBox mktemp requires the random suffix at the end of the template.
+  MIGRATION_PLAN_FILE="$(mktemp /tmp/nexent-sql-migrations.XXXXXX)"
   {
     echo "SELECT pg_advisory_lock(hashtext('$(escape_sql_literal "$LOCK_KEY")'));"
   } > "$MIGRATION_PLAN_FILE"

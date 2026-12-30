@@ -7,3 +7,4 @@
 - D1 [UT-FE-AUTO-BECEA5CE0869F353](../../cases/UT-FE-AUTO-BECEA5CE0869F353/case.yaml) · active
 - D3 [API-099](../../cases/API-099/case.yaml) · active
 - D3 [API-100](../../cases/API-100/case.yaml) · active
+- D4 [KB-FILE-POLLING-D4-001](../../cases/KB-FILE-POLLING-D4-001/case.yaml) · active

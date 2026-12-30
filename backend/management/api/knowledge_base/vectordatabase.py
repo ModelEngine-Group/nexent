@@ -55,7 +55,7 @@ from management.services.knowledge_base.document_admission import (
     prepare_document_admission,
 )
 from management.services.knowledge_base.documents import index_documents
-from management.services.knowledge_base.file.reader import read_document_error
+from management.services.knowledge_base.file.reader import KnowledgeBaseNotFound, read_document_error
 from management.services.knowledge_base.health import check_knowledge_health
 from management.services.knowledge_base.inventory import (
     KnowledgeInventory,
@@ -747,6 +747,8 @@ async def get_index_files(
         )
         # Transform result to match frontend expectations
         return {"status": "success", "files": files}
+    except KnowledgeBaseNotFound as error:
+        raise HTTPException(status_code=HTTPStatus.NOT_FOUND, detail="Knowledge base not found") from error
     except Conflict as error:
         raise HTTPException(status_code=HTTPStatus.CONFLICT,
                             detail="Document list changed while loading. Refresh and try again.") from error

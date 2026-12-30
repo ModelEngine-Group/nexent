@@ -10,7 +10,9 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 import pytest
+from agentos.knowledge.collections import CollectionSetup
 from agentos.knowledge.deletion import KnowledgeBaseDeleteLookup
+from agentos.knowledge.mutation import STATES
 from nexent.core.concurrency import (
     LanePolicy,
     ThreadManager,
@@ -20,6 +22,7 @@ from nexent.core.concurrency import (
 from nexent.storage.errors import Conflict, DeadlineExceeded, OutcomeUnknown
 from nexent.storage.models import DeleteReceipt
 from runtime.knowledge_base.collection.deletion import KnowledgeBaseDeletionService
+from runtime.knowledge_base.collection.journal import KnowledgeCollectionJournal
 
 from infrastructure.rdb.knowledge_base_deletions import bind_base_deletion_records
 from test.backend.services.test_cleanse_jobs import context
@@ -32,7 +35,7 @@ from test.backend.services.test_runtime_knowledge_base_deletion import (
 
 
 @pytest.fixture
-async def setup(sqlite_threads, journal):  # noqa: F811
+async def setup(sqlite_threads, journal, mocker):  # noqa: F811
     s = journal
     manager = ThreadManager(service_name='collection-ut', lane_policies={
         'data-process': LanePolicy(name='data-process', max_workers=1, max_queue_size=8,
@@ -60,6 +63,7 @@ async def setup(sqlite_threads, journal):  # noqa: F811
             records.close()
             counts['close'] += 1
 
+    verify = mocker.patch('runtime.knowledge_base.ports.base_deletion.verify_native_collection', return_value=False)
     native = Mock(return_value=True)
     service = KnowledgeBaseDeletionService(client, ports=ports, native_absent=native)
     try:
@@ -160,3 +164,72 @@ async def test_late_physical_return_cannot_commit_after_timeout(setup):
     pending = await s.service.delete(s.s.request, s.s.actor)
     assert pending.status == 'cleanup_pending' and not pending.physical_cleanup_complete
     assert s.vectors.delete_empty_collection.call_count == 1
+
+
+def _interrupted_setup(s, *, native=True, ended=True, operation='ensure'):
+    marker = CollectionSetup(
+        operation_id='create-1', actor_id=s.actor.user_id, resource_revision='a' * 64,
+        dimensions=3 if operation == 'ensure' else None, operation=operation,
+        native_documents=native, phase='reserved', writer_ended=False,
+    )
+    marker_journal = KnowledgeCollectionJournal(s.records, 1)
+    marker_journal.reserve(marker, context=context())
+    marker_journal.begin(marker.operation_id, context=context())
+    marker_journal.unknown(marker.operation_id, writer_ended=ended, context=context())
+    return marker_journal
+
+
+async def test_exact_native_setup_can_be_confirmed_only_for_an_authorized_delete(setup):
+    s = setup
+    marker_journal = await asyncio.to_thread(_interrupted_setup, s.s)
+    s.verify.return_value = True
+    state = await s.service.delete(s.s.request, s.s.actor)
+    assert state.physical_cleanup_complete
+    assert await asyncio.to_thread(marker_journal.inspect, context=context()) is None
+    assert (await s.service.delete(s.s.request, s.s.actor)) == state
+    resource = SimpleNamespace(knowledge_id=s.s.grant.knowledge_id, collection=s.s.grant.collection,
+                               resource_tenant_id=s.s.actor.tenant_id)
+    s.verify.assert_called_once_with(s.s.actor, resource, 3, context=s.contexts[0])
+    s.native.assert_called_once()
+
+
+@pytest.mark.parametrize('options', [
+    {'native': False}, {'ended': False}, {'native': False, 'operation': 'delete_source'}, {},
+])
+async def test_ambiguous_setup_never_allows_a_drop(setup, options):
+    s = setup
+    marker_journal = await asyncio.to_thread(_interrupted_setup, s.s, **options)
+    before = await asyncio.to_thread(marker_journal.inspect, context=context())
+    with pytest.raises(Conflict):
+        await s.service.delete(s.s.request, s.s.actor)
+    assert await asyncio.to_thread(marker_journal.inspect, context=context()) == before
+    assert s.verify.call_count == (0 if options else 1)
+    s.vectors.delete_empty_collection.assert_not_called()
+    s.native.assert_not_called()
+
+
+def test_new_setup_during_verification_keeps_its_fence(journal):  # noqa: F811
+    marker = _interrupted_setup(journal)
+    before = marker.inspect(context=context())
+    changed = before.model_copy(update={'operation_id': 'new-operation'})
+
+    def replace_setup(*args, context):
+        with journal.records.transaction(context=context) as tx:
+            row = marker.chunks._locked_state(tx, context)
+            marker.chunks._patch(tx, STATES, row, {'collection_setup': changed.model_dump(mode='json')}, context)
+        return True
+
+    with pytest.raises(Conflict):
+        journal.policy.reserve(journal.request, context=context(), verify_setup=replace_setup)
+    assert marker.inspect(context=context()) == changed
+
+
+def test_confirmed_setup_remains_fenced_if_deletion_cannot_reserve(journal, monkeypatch):  # noqa: F811
+    marker = _interrupted_setup(journal)
+    before = marker.inspect(context=context())
+    check_writers = Mock(side_effect=Conflict())
+    monkeypatch.setattr(journal.policy, 'ready', check_writers)
+    with pytest.raises(Conflict):
+        journal.policy.reserve(journal.request, context=context(), verify_setup=Mock(return_value=True))
+    check_writers.assert_called_once()
+    assert marker.inspect(context=context()) == before

@@ -29,7 +29,8 @@ export interface ResourceReview {
   reviewed_by: string | null;
   reviewed_at: string | null;
   current_repository_status: string | null;
-  allowed_actions: ReviewDecision[];
+  can_take_down?: boolean;
+  allowed_actions: (ReviewDecision | "withdraw")[];
 }
 export interface ResourceReviewDetail extends ResourceReview {
   resource_detail: {

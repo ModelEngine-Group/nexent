@@ -85,8 +85,13 @@ export default function SkillChatCreateModal({
   );
   const handleEvent = useCallback(
     (event: SkillCreationEvent) => {
-      if (event.type === "agent_new_run") {
+      if (
+        (event.type === "target_files" && draftRef.current.complete) ||
+        (event.type === "agent_new_run" && !draftRef.current.targets)
+      ) {
         checkpoint.current = draftRef.current;
+      }
+      if (event.type === "agent_new_run") {
         setRunning(true);
         setEdited(null);
       }
@@ -233,6 +238,7 @@ export default function SkillChatCreateModal({
             draftRef.current = {
               ...draftRef.current,
               files: buildEditedSkillFiles(payload),
+              metadata: null,
               complete: true,
               started: true,
             };

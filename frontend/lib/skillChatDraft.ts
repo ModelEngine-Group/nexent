@@ -1,86 +1,43 @@
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
 import { load, dump } from "js-yaml";
+import {
+  applySkillCreationEvent as applyEvent,
+  buildSkillSavePayload as buildStructuredPayload,
+  type SkillCreationDraft,
+  type SkillCreationEvent,
+} from "@/lib/skillCreationRuntime";
 
-export interface SkillCreationDraft {
-  files: Record<string, string>;
-  complete: boolean;
-  targets: string[] | null;
-  started: boolean;
-  checkpoints: Record<
-    string,
-    { files: Record<string, string>; started: boolean }
-  >;
-}
+export {
+  initialSkillCreationDraft,
+  type SkillCreationDraft,
+  type SkillCreationEvent,
+} from "@/lib/skillCreationRuntime";
 
-export const initialSkillCreationDraft: SkillCreationDraft = {
-  files: {},
-  complete: false,
-  targets: null,
-  started: false,
-  checkpoints: {},
-};
-
-export interface SkillCreationEvent {
-  type: string;
-  content?: string;
-  path?: string;
-  paths?: string[];
-  phase?: string;
-  attempt_id?: string;
-}
-
-/** Keep generated files separate from the generic Agent's conversation state. */
 export function applySkillCreationEvent(
   draft: SkillCreationDraft,
   event: SkillCreationEvent
 ): SkillCreationDraft {
-  if (event.type === "model_attempt_control" && event.attempt_id) {
-    const checkpoints = { ...draft.checkpoints };
-    if (event.phase === "begin") {
-      checkpoints[event.attempt_id] = {
-        files: { ...draft.files },
-        started: draft.started,
+  if (event.type === "agent_new_run" && !draft.metadata) {
+    // A targeted edit may keep the previous SKILL.md while replacing metadata.
+    const previous = buildSkillSavePayload(draft);
+    if (previous) {
+      const { name, description, tags, content } = previous;
+      draft = {
+        ...draft,
+        metadata: { name, description, tags },
+        files: { ...draft.files, "SKILL.md": content },
       };
-      return { ...draft, checkpoints };
     }
-    const saved = checkpoints[event.attempt_id];
-    delete checkpoints[event.attempt_id];
-    return event.phase === "rollback" && saved
-      ? { ...draft, files: saved.files, started: saved.started, checkpoints }
-      : { ...draft, checkpoints };
   }
-  if (event.type === "agent_new_run") {
-    return { ...draft, complete: false, started: false, targets: null };
-  }
-  if (event.type === "target_files") {
-    return { ...draft, targets: event.paths?.length ? event.paths : null };
-  }
-  if (event.type === "skill_body" || event.type === "file_content") {
-    const path = event.type === "skill_body" ? "SKILL.md" : event.path;
-    if (!path) return draft;
-    const files = { ...draft.files };
-    if (!draft.started) {
-      if (draft.targets) {
-        for (const target of draft.targets) delete files[target];
-      } else {
-        for (const target of Object.keys(files)) delete files[target];
-      }
-    }
-    files[path] = (files[path] ?? "") + (event.content ?? "");
-    return { ...draft, files, started: true, complete: false };
-  }
-  if (event.type === "done") {
-    return { ...draft, complete: Boolean(draft.files["SKILL.md"]?.trim()) };
-  }
-  if (event.type === "error") {
-    return { ...draft, complete: false };
-  }
-  return draft;
+  return applyEvent(draft, event);
 }
 
 export function buildSkillSavePayload(draft: SkillCreationDraft) {
   if (!draft.complete) return null;
+  if (draft.metadata) return buildStructuredPayload(draft);
+
+  // Manual edits and legacy drafts store metadata in SKILL.md frontmatter.
   const raw = draft.files["SKILL.md"]?.trim();
   if (!raw) return null;
   const match = raw.match(/^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/);

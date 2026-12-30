@@ -4,68 +4,99 @@ Users, user groups, custom roles, and resource grants are managed from the **Res
 
 ## User Management
 
-Entry: **Resource Management → Users**. Administrators and the Super Administrator manage tenant members; read-only identities can only view. The list supports search by email/username and filters by role and group; row actions are edit, reset password, and delete, plus Excel bulk import and bulk deletion.
+Open **Resource Management → Users**. If you are a Super Administrator, select a tenant on the left before opening **Users**. Tenant administrators can manage only their own tenant. With view-only access, you can see the list but cannot change accounts.
 
-You can select multiple roles and user groups. Each filter shows as many names as fit. In the example below, `+3` means three more groups are selected. Open the dropdown to review all selections.
+| Task | Where to start |
+| --- | --- |
+| Invite someone to register | [Create an invitation](./invitation-code) so the new member can choose a username and password |
+| Create accounts or change roles and groups in bulk | Select **Import users** and follow [Import users from Excel](./user-import) |
+| Change one member's permissions | Select [Edit](#edit-user) in the member's row |
+| Help a member who forgot their password | Select [Reset password](#reset-password) |
+| Remove members | [Delete one user or several users](#delete-users) |
+| Update your own username or password | Open [Profile](#change-your-username-or-password) from the account menu at the bottom left |
 
-![Three role names are visible and +3 represents the three remaining selected groups](./assets/users-and-permissions/users-list.png)
+To manage members from an external application, see the [user and tenant administration APIs](../integration/integration-out/northbound-api#user-and-tenant-administration).
+
+### Find a user
+
+1. Search by email or username. Use the email address for an older account that has no username.
+2. Filter by role or group. Both filters accept multiple selections. In the example, `+3` represents three more groups. Open the filter to see all selections.
+3. If a member is missing, select **Clear filters** and check the tenant and email address.
+
+![Role and group filters and the Clear filters action](./assets/users-and-permissions/users-list.png)
 
 ### Edit User
 
-Modify a user's roles and groups:
+1. Select **Edit** and check the email address. Members change their own username in **Profile**.
+2. Select at least one role. You can combine built-in roles and the tenant's [custom roles](#custom-roles). You cannot assign Super Administrator. Platform API accounts can have only Developer, User, or custom roles.
+3. Review the selected groups. Keep existing groups selected if the member still needs them. Clear any groups the member should leave.
+4. Confirm and check the roles and groups in the updated list.
 
-- **Roles**: multi-select built-in roles and custom roles of the tenant, at least one required; the Super Administrator is not assignable; platform API accounts can only be assigned Developer, Regular User, or a custom role
-- **Groups**: multi-select in the group tree; existing groups stay
-- Limits: you cannot remove your own Administrator role; a tenant must keep at least one active Administrator; new administrators cannot exceed the max-administrators-per-tenant setting; the Super Administrator cannot be edited, and non-super administrators manage only their own tenant
-
-### Reset Password
-
-Click **Reset password** in the row actions, in two steps: verify the administrator's own login password, then set the new password (typed or randomly generated).
-
-- The user's existing sessions end after the reset, and the temporary password must be changed at next login
-- You cannot reset your own or the Super Administrator's password; non-super administrators cannot reset Administrator passwords
-- Enterprise login (CAS/OAuth) accounts have no local password and cannot be reset
-
-![Reset password](./assets/users-and-permissions/reset-password.png)
-
-### Delete Users
-
-- Members other than yourself and the Super Administrator can be deleted; checkbox bulk deletion supports up to **500** users at a time
-- The confirmation shows the impact: personal knowledge bases deleted along with the user (count and details); shared knowledge bases are kept
-- A tenant can run only one import or bulk deletion at a time
+You cannot edit a Super Administrator or asset owner here, or remove your own Administrator role. Keep at least one active administrator in the tenant and stay within the configured administrator limit.
 
 ### Bulk Import Users (Excel)
 
-Click **Import users** to download the template, fill it in, and upload the `.xlsx` file in three steps: upload → check → confirm. At most **500 rows** and **2 MB** per file; rows with errors must be fixed and re-uploaded before the whole batch can be imported.
+A single file can create and update accounts. Nexent matches users by email. A blank role gives a new account the **User** role. For an existing member, a blank role or group cell preserves the corresponding assignments. A populated cell replaces the entire set.
 
-Template fields:
+See [Import users from Excel](./user-import) for steps and troubleshooting. Only one import or bulk deletion can run in a tenant at a time.
 
-| Field | Rule |
-| --- | --- |
-| Username | Required for new users, up to 100 characters, no `@` or special whitespace; kept unchanged on update |
-| Email | Required; the system decides create vs. update by email; no duplicates within the file |
-| Roles | Enter a built-in role name or code, or a custom role name or ID from the selected tenant. Separate roles with commas. A blank cell assigns the Regular User role to a new account and keeps existing roles on update. |
-| Groups | Existing groups with unique names in the tenant, comma-separated; wrap names containing commas or quotes in double quotes and double the inner quotes |
-| Password | Optional on create (randomly generated when empty); manual passwords need at least 8 characters with uppercase, lowercase, and digits; ignored on update |
+### Reset Password
 
-For example, if your tenant has a custom role named `Test`, enter `Test` in the **Roles** column or `DEV,Test` to assign both Developer and Test.
+Resetting a password ends the member's active sessions. You cannot reset your own password or a Super Administrator's password. Tenant administrators cannot reset passwords for other administrators or asset owners. For CAS or OAuth accounts without a local password, contact the enterprise identity provider.
 
-Custom role names are case-sensitive. Built-in codes and role IDs take precedence over names. For example, entering `ADMIN` assigns the built-in administrator role even if a custom role is named `ADMIN`. Enter the custom role's ID to assign it. Also use the ID if the name contains a comma or matches another role.
+1. Select **Reset password** in the member's row and check the email address.
+2. Under **Verify identity**, enter **your own login password** and confirm. If verification expires, close the dialog and start again.
+3. Under **Set password**, enter a password that meets the [password requirements](#login-and-registration-fields) or select **Generate password**. Confirm the reset.
+4. The temporary password is hidden by default. Use the eye icon to reveal it or **Copy password** to copy it. Copy it before closing the dialog and send it privately to the member through a secure channel.
+5. Ask the member to [change the temporary password at the next sign-in](#change-a-temporary-password-at-sign-in).
 
-The result shows created and updated counts; initial passwords appear only in this result and can be downloaded once within **10 minutes**, expiring when the dialog closes.
+### Delete Users
 
-Check the role names in **Import results**. The first row shows Test, and the second shows both Developer and Test.
+::: warning Check personal knowledge bases first
+Deleting an account also deletes its unshared personal knowledge bases. Shared knowledge bases are kept. Save any content you need before proceeding. If details are unavailable, cancel and retry later.
+:::
 
-![The Roles column in Import results shows the custom role name Test](./assets/users-and-permissions/user-import-result.png)
+| Operation | Select members | Before you confirm |
+| --- | --- | --- |
+| Delete one user | Select **Delete** in the user's row | Check the account and the names of any personal knowledge bases listed for deletion |
+| Delete several users | Select users on the same page and choose **Delete selected** in the table header | Verify the user count and review any personal knowledge bases listed under each owner |
+
+You can select up to 500 users at a time. Changing pages or filters clears the selection. Use **Clear selection** to start over.
+
+You cannot delete the signed-in account, a Super Administrator, an asset owner, or the last active administrator in a tenant. If any user cannot be deleted, the entire batch is rejected. Adjust your selection and try again.
+
+Select **Delete** to confirm. Check the success message and the refreshed list.
 
 ### Login and Registration Fields
 
-| Field | Rule |
+| Field | Requirements |
 | --- | --- |
-| Login account | **Email or username**; usernames are globally unique and case-insensitive |
-| Username | 1 to 100 characters, no `@`, control characters, or special whitespace |
-| Password | At least 8 characters with uppercase, lowercase, and digits; at most 1024 bytes in UTF-8 |
-| Registration | Requires email, username, password, and invitation code |
+| Sign-in account | Use an email address or username for local sign-in. Older accounts without a username can still use the original email and password |
+| Username | Unique across all tenants, ignoring case. Use 1–100 characters. Do not include `@`, control characters, or special whitespace |
+| Password | At least 8 characters with uppercase and lowercase letters and a digit. The UTF-8 limit is 1,024 bytes. For example, `abcd1234` lacks an uppercase letter |
+
+If you received an invitation, [register with the invitation code](./invitation-code#iv-register-with-an-invitation-code). If an administrator imported your account, sign in directly.
+
+### Change a temporary password at sign-in
+
+Members created through Excel must change their initial password at first sign-in. Members whose password an administrator reset must do the same at their next sign-in.
+
+1. Sign in with your email or username and the temporary password.
+2. In **Change Password**, enter the temporary password under **Current Password**. Enter a different password and confirm it.
+3. Select **Save** to continue. If the current password is rejected, check that you used the latest temporary password from your administrator.
+
+### Change your username or password
+
+Open the account menu at the bottom left and select **Profile**.
+
+- **Username**. Select **Edit** in the basic information section or **Edit Profile** under security settings. Enter the new username and select **Save**. If it is already taken, choose another name. Check your profile and the account menu. You can now sign in with the new username or your original email address.
+
+![The username field in Edit Profile](./assets/users-and-permissions/edit-profile.png)
+
+- **Password**. Select **Change Password** under security settings. Enter your current password, type a different password twice, and select **Save**. If you forgot your current password, ask an administrator to reset it.
+
+![Current Password, New Password, and Confirm Password fields](./assets/users-and-permissions/change-password.png)
+
 ## User Group Management
 
 Entry: **Resource Management → Groups**. Administrators and the Super Administrator maintain tenant user groups; other roles holding `group:view` can view the group tree, members, and resources granted to a group but cannot modify them.

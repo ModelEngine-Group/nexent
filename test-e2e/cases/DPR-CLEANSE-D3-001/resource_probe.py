@@ -10,6 +10,7 @@ from nexent.storage.errors import ScopeDenied
 from nexent.storage.models import StorageScope
 
 from infrastructure.rdb.account_record import (
+    RolePermission,
     TenantGroupInfo,
     TenantGroupUser,
     UserAccount,
@@ -18,6 +19,7 @@ from infrastructure.rdb.account_record import (
 from infrastructure.rdb.cleanse_resources import TABLES, bind_cleanse_resources
 from infrastructure.rdb.knowledge_file_record import KnowledgeFileLifecycle
 from infrastructure.rdb.knowledge_search_records import KnowledgeRecord
+from infrastructure.rdb.resource_grants import ResourceGrant
 
 
 def check_resources(engine, source, records, context):
@@ -27,11 +29,17 @@ def check_resources(engine, source, records, context):
         TenantGroupUser.__table__,
         UserAccount.__table__,
         KnowledgeRecord.__table__,
+        ResourceGrant.__table__,
+        RolePermission.__table__,
         KnowledgeFileLifecycle.__table__,
     ]
     with engine.begin() as conn:
         for table in tables:
             table.create(conn, checkfirst=True)
+        conn.execute(RolePermission.__table__.insert(), [
+            dict(user_role="DEV", permission_category="RESOURCE", permission_type="kb",
+                 permission_subtype=action, tenant_id="") for action in ("view", "edit")
+        ])
         conn.execute(
             UserTenant.__table__.insert().values(
                 user_tenant_id=1,

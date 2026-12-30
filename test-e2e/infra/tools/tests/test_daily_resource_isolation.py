@@ -336,6 +336,15 @@ async def test_ingestion_outage_restores_exact_uploaded_bytes(monkeypatch, inter
     async def context(*args, **kwargs):
         yield {"index_name": "test-index"}
 
+    @asynccontextmanager
+    async def service(*args, **kwargs):
+        yield api
+
+    api = SimpleNamespace(delete=AsyncMock(return_value=httpx.Response(
+        200, json={"status": "success", "scope": "full", "lifecycle_deleted": True},
+    )))
+    marked = Mock()
+    monkeypatch.setattr(recovery, "mark_asset_state", marked)
     data = b"owned"
     source = {"Body": SimpleNamespace(read=lambda: data), "ETag": "version",
               "ContentType": "text/plain", "Metadata": {}}
@@ -347,22 +356,38 @@ async def test_ingestion_outage_restores_exact_uploaded_bytes(monkeypatch, inter
     monkeypatch.setattr(postgres, "apply_product_postgres_env", Mock())
     monkeypatch.setattr(recovery, "destructive_deployment_enabled", Mock())
     monkeypatch.setattr(recovery, "temporary_knowledge_base", context)
-    monkeypatch.setattr(recovery, "client", context)
-    monkeypatch.setattr(recovery, "_upload_kb_file", AsyncMock(return_value={
-        "record": {"file_id": "123"}, "object_name": "owned.txt"}))
-    monkeypatch.setattr(recovery, "_owned_file_state", Mock(return_value={
-        "status": "UPLOADED", "key": "owned.txt", "bucket": "test",
-        "sha256": hashlib.sha256(data).hexdigest()}))
+    monkeypatch.setattr(recovery, "client", service)
+    uploads = [
+        {"record": {"file_id": file_id}, "object_name": key,
+         "payload": {"uploaded_filenames": ["owned.txt"]}}
+        for file_id, key in (("123", "owned.txt"), ("456", "new/owned.txt"))
+    ]
+    upload = AsyncMock(side_effect=uploads)
+    monkeypatch.setattr(recovery, "_upload_kb_file", upload)
+    monkeypatch.setattr(recovery, "_owned_file_state", Mock(side_effect=[
+        {"status": "UPLOADED", "key": item["object_name"], "bucket": "test",
+         "sha256": hashlib.sha256(data).hexdigest()} for item in uploads
+    ]))
     process = AsyncMock(side_effect=TimeoutError if interrupted else [
-        {"status": "FAILED", "error": "missing", "attempt": 1},
-        {"status": "COMPLETED", "attempt": 2}])
+        {"status": "FAILED", "error": "CLEANSE_FAILED", "cleanse": "failed", "task_id": "old"},
+        {"status": "COMPLETED", "error": None, "task_id": "new"},
+    ])
     monkeypatch.setattr(recovery, "_process_owned_file", process)
     with pytest.raises(TimeoutError) if interrupted else nullcontext():
         await recovery._data_process_recovery(SimpleNamespace(access_token="fixture"))
     s3.delete_object.assert_called_once_with(Bucket="test", Key="owned.txt")
     s3.put_object.assert_called_once_with(Bucket="test", Key="owned.txt", Body=data,
                                          ContentType="text/plain", Metadata={}, IfNoneMatch="*")
-    assert process.await_count == (1 if interrupted else 2)
+    assert process.await_count == upload.await_count == (1 if interrupted else 2)
+    if interrupted:
+        api.delete.assert_not_awaited()
+        marked.assert_not_called()
+    else:
+        api.delete.assert_awaited_once_with(
+            "/indices/test-index/documents", params={"file_id": "123", "scope": "full"},
+        )
+        marked.assert_called_once_with("knowledge_files", "123", "DELETED")
+        assert [call.args[2] for call in process.await_args_list] == uploads
 
 
 @pytest.mark.asyncio

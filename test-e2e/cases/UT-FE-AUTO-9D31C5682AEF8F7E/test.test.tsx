@@ -1,3 +1,5 @@
+// Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 import React from 'react';
 import { render, cleanup, act } from '@testing-library/react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
@@ -216,7 +218,7 @@ describe('formatKnowledgeBaseDeleteError', () => {
 });
 
 describe('deleteKnowledgeBase', () => {
-  it('rethrows the original EDS error preserving code/details and dispatches ERROR', async () => {
+  it('rethrows the original EDS error preserving code/details without replacing it with a generic context error', async () => {
     const edsError = {
       code: ErrorCode.KNOWLEDGE_DELETE_BLOCKED,
       details: {
@@ -244,7 +246,7 @@ describe('deleteKnowledgeBase', () => {
         .blocking_files
     ).toHaveLength(1);
     expect(mockDelete).toHaveBeenCalledWith('kb-1');
-    expect(captured?.state.error).toBe('knowledgeBase.error.deleteRetry');
+    expect(captured?.state.error).toBeNull();
   });
 
   it('returns true on success without swallowing into a fake success', async () => {

@@ -2,6 +2,7 @@
 
 import { journey } from "../../infra/automation/d4/runner/journey";
 import { executeFixedScenario } from "../../infra/automation/d4/runner/scenario";
+import { appPath } from "../../infra/automation/d4/runner/runtime-config";
 import { loginCurrent } from "../../infra/automation/d4/runner/sessions";
 import { resolveReadyAsset } from "../../infra/automation/d4/runner/assets";
 import { AgentPage } from "../../infra/automation/d4/pages/agent.page";
@@ -80,8 +81,24 @@ journey("AIDP-RET-JOURNEY-D4-001", async (context) => {
         await dialog.getByRole("button", { name: /检索方式组合/ }).first().click();
         const combination = dialog.getByRole("group", { name: "检索方式组合", exact: true });
         await expect(combination.getByRole("checkbox")).toHaveCount(3);
-        for (const box of await combination.getByRole("checkbox").all()) {
-          expect(await box.isChecked()).toBe(true);
+        const channels = await combination.getByRole("checkbox").all();
+        for (const box of channels) await expect(box).toBeChecked();
+        // Three two-channel pairs and the full mix, plus three single methods.
+        for (const box of channels) {
+          await box.uncheck();
+          await expect(combination.locator("input:checked")).toHaveCount(2);
+          await retrieval.expectValid(dialog);
+          await box.check();
+        }
+        await channels[0].uncheck();
+        await channels[1].uncheck();
+        await retrieval.expectInvalid(dialog);
+        await channels[1].check();
+        await channels[0].check();
+        for (const value of ["vector_search", "full_text_search", "graph_search", "mixed"]) {
+          await method.selectOption(value);
+          await expect(method).toHaveValue(value);
+          await retrieval.expectValid(dialog);
         }
         await retrieval.setNumber(dialog, "返回条数上限", 20);
         await retrieval.setRerank(dialog, false);
@@ -100,16 +117,51 @@ journey("AIDP-RET-JOURNEY-D4-001", async (context) => {
         // The conversation runs the released version, so release the edited
         // Agent before opening chat.
         await agents.publishDraft("aidp-retrieval-journey", "AIDP retrieval settings journey");
-        await chat.openAgent(agentDisplay);
+        await chat.openPreparedAgent("d4_llm_agent", "AIDP-RET-JOURNEY-D4-001");
         const knowledgeButton = page.getByRole("button", { name: "知识库", exact: true }).first();
         await expect(knowledgeButton).toBeVisible();
         await knowledgeButton.click();
         const drawer = page.getByRole("dialog", { name: "当前对话知识库" }).first();
         await expect(drawer).toBeVisible();
         await expect(drawer.getByRole("button", { name: "配置", exact: true })).toHaveCount(0);
-        chatEditorAbsent = true;
+        await expect(drawer.getByTestId("aidp-retrieval-form")).toHaveCount(0);
         await page.keyboard.press("Escape");
-        return "chat knowledge selection has no retrieval parameter editor";
+        await expect(drawer).toBeHidden();
+
+        const bootstrap = await page.request.get(new URL("/api/agent/workbench/bootstrap", page.url()).href);
+        expect(bootstrap.status(), "Workbench requires an initialized and published system agent").toBe(200);
+        await page.goto(appPath("/workbench"), { waitUntil: "domcontentloaded" });
+        await chat.selectModelByDisplayName(
+          resolveReadyAsset("models", "d4_llm_agent_model_display_name", "AIDP-RET-JOURNEY-D4-001"),
+        );
+        // Select the same release in Workbench instead of relying on its default agent.
+        await page.getByRole("button", { name: "智能体", exact: true }).click();
+        const agentPicker = page.getByRole("dialog");
+        await agentPicker.getByPlaceholder("搜索智能体名称或描述").fill(agentDisplay);
+        await agentPicker.getByRole("option", { name: agentDisplay, exact: true }).click();
+        await agentPicker.getByRole("button", { name: "确认", exact: true }).click();
+        await expect(agentPicker).toBeHidden();
+        await knowledgeButton.click();
+        const option = drawer.getByRole("option", { name: kbName, exact: true });
+        await expect(option).toHaveAttribute("aria-selected", /^(true|false)$/);
+        const original = (await option.getAttribute("aria-selected")) === "true" ? "true" : "false";
+        const changed = original === "true" ? "false" : "true";
+        await expect(drawer.getByRole("button", { name: "配置", exact: true })).toHaveCount(0);
+        await expect(drawer.getByTestId("aidp-retrieval-form")).toHaveCount(0);
+        const close = drawer.locator('[data-picker-part="footer"]').getByRole("button", { name: "关闭", exact: true });
+        await option.click();
+        await close.click();
+        await expect(drawer).toBeHidden();
+        await knowledgeButton.click();
+        await expect(option).toHaveAttribute("aria-selected", original);
+        await option.click();
+        await drawer.getByRole("button", { name: "确认", exact: true }).click();
+        await expect(drawer).toBeHidden();
+        await knowledgeButton.click();
+        await expect(option).toHaveAttribute("aria-selected", changed);
+        await close.click();
+        chatEditorAbsent = true;
+        return "chat and Workbench have no retrieval editor; Workbench discards canceled and retains confirmed selections";
       },
       async () => {
         // Step 3: numeric draft recovery. Linked candidates follow the old
@@ -149,6 +201,20 @@ journey("AIDP-RET-JOURNEY-D4-001", async (context) => {
         await reopened.getByRole("button", { name: /检索细节/ }).first().click();
         expect(await reopened.getByRole("region", { name: "向量检索" })
           .getByLabel("初步检索条数", { exact: true }).inputValue()).toBe("20");
+        await retrieval.setRerank(reopened, true);
+        await reopened.getByRole("switch", { name: "图谱参与重排", exact: true }).check();
+        await retrieval.setNumber(reopened, "返回条数上限", 10);
+        await retrieval.setNumber(reopened, "图谱返回上限", 4);
+        const hybrid = "向量/全文返回上限";
+        await retrieval.setNumber(reopened, hybrid, 6);
+        await retrieval.expectValid(reopened);
+        for (const invalid of ["", -1, 7] as const) {
+          await retrieval.setNumber(reopened, hybrid, invalid);
+          await expect(retrieval.number(reopened, hybrid)).toBeEditable();
+          await retrieval.expectInvalid(reopened);
+          await retrieval.setNumber(reopened, hybrid, 6);
+          await retrieval.expectValid(reopened);
+        }
         await retrieval.cancel(reopened).click();
         return "linked candidates followed the total, the fixed 50 stayed, invalid totals blocked confirmation and cancel preserved 20";
       },

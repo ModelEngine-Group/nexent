@@ -68,7 +68,7 @@ def check_run_outputs(queue, context, kb_artifact):
         api = FileCleanseService(parser_version="parser-v1")
         calls, manifests, image_keys, lookups = [], [], [], []
 
-        def execute(row, request, *, tick, context):
+        def execute(row, request, *, tick, context, on_finished):
             tick(context=context)
             lookup = FileCleanseLookup(run_id=row["run_id"], job_id=row["job_id"])
             objects = bind_cleanse_objects(
@@ -105,6 +105,7 @@ def check_run_outputs(queue, context, kb_artifact):
                 return result
             finally:
                 executor.close()
+                on_finished()
 
         for run_id, key in (
             ("1" * 32, "first"),

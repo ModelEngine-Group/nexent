@@ -81,7 +81,7 @@ export default function ResourceReviewCenter({
 }) {
   const { t } = useTranslation("common");
   const opinionId = useId();
-  const { message } = App.useApp();
+  const { message, modal } = App.useApp();
   const displayName = useUserDisplayName();
   const params = useSearchParams();
   const pathname = usePathname();
@@ -95,7 +95,7 @@ export default function ResourceReviewCenter({
   useEffect(() => {
     const timer = window.setTimeout(
       () => setDebouncedSearch(searchTerm),
-      SEARCH_DEBOUNCE_MS,
+      SEARCH_DEBOUNCE_MS
     );
     return () => window.clearTimeout(timer);
   }, [searchTerm]);
@@ -113,12 +113,12 @@ export default function ResourceReviewCenter({
       ? Number(params.get("page_size"))
       : 10,
   };
-  const { list, detail, decision } = useResourceReviews(
+  const { list, detail, decision, withdrawal } = useResourceReviews(
     query,
     target.resourceType,
     target.reviewId,
     detailOnly,
-    target.repositoryId,
+    target.repositoryId
   );
   const [opinion, setOpinion] = useState("");
   const [action, setAction] = useState<{
@@ -129,11 +129,11 @@ export default function ResourceReviewCenter({
   const [reconciled, setReconciled] = useState(false);
   const updateUrl = (
     changes: Record<string, string | null>,
-    replace = false,
+    replace = false
   ) => {
     const next = new URLSearchParams(params.toString());
     Object.entries(changes).forEach(([key, value]) =>
-      value === null ? next.delete(key) : next.set(key, value),
+      value === null ? next.delete(key) : next.set(key, value)
     );
     router[replace ? "replace" : "push"](`${pathname}?${next.toString()}`);
   };
@@ -202,15 +202,32 @@ export default function ResourceReviewCenter({
       setReconciled(current.isSuccess);
     }
   };
+  const confirmWithdrawal = (row: ResourceReview) => {
+    modal.confirm({
+      centered: true,
+      title: t("resourceCenter.review.confirmWithdraw", { name: row.name }),
+      content: t("resourceCenter.review.withdrawHint"),
+      okText: t("resourceCenter.review.withdraw"),
+      cancelText: t("common.cancel"),
+      onOk: async () => {
+        try {
+          await withdrawal.mutateAsync(row.review_id);
+          message.success(t("resourceCenter.review.withdrawSuccess"));
+        } catch {
+          message.error(t("resourceCenter.review.withdrawFailed"));
+        }
+      },
+    });
+  };
   const typeOptions = ["all", "agent", "mcp", "skill"].map((value) => ({
     value,
     label: t(`resourceCenter.${value === "all" ? "allTypes" : `tab.${value}`}`),
   }));
   const statusOptions = ["all", "pending_review", "approved", "rejected"].map(
-    (value) => ({ value, label: t(`resourceCenter.status.${value}`) }),
+    (value) => ({ value, label: t(`resourceCenter.status.${value}`) })
   );
   const actions = (row: ResourceReview, inline = false) => (
-    <Space size={inline ? 12 : 16}>
+    <Space size={inline ? 12 : 16} wrap>
       {inline && row.status !== "pending_review" && (
         <Button
           autoInsertSpace={false}
@@ -221,17 +238,25 @@ export default function ResourceReviewCenter({
           {t("resourceCenter.viewDetail")}
         </Button>
       )}
-      {row.allowed_actions.map((value) => (
-        <Button
-          key={value}
-          autoInsertSpace={false}
-          type={inline ? "link" : "default"}
-          className={inline ? "!h-auto !p-0" : undefined}
-          onClick={() => begin(row, value)}
-        >
-          {t(`resourceCenter.review.${value}`)}
-        </Button>
-      ))}
+      {row.status === "pending_review" &&
+        row.allowed_actions.map((value) => {
+          if (value === "withdraw" && !inline) return null;
+          return (
+            <Button
+              key={value}
+              autoInsertSpace={false}
+              type={inline ? "link" : "default"}
+              className={inline ? "!h-auto !p-0" : undefined}
+              onClick={() =>
+                value === "withdraw"
+                  ? confirmWithdrawal(row)
+                  : begin(row, value)
+              }
+            >
+              {t(`resourceCenter.review.${value}`)}
+            </Button>
+          );
+        })}
     </Space>
   );
   return (
@@ -342,7 +367,7 @@ export default function ResourceReviewCenter({
                 render: (_, row) =>
                   displayName(
                     row.submitter.cas_username,
-                    row.submitter.display_name || "—",
+                    row.submitter.display_name || "—"
                   ),
               },
               {
@@ -430,7 +455,7 @@ export default function ResourceReviewCenter({
                     label: t("resourceCenter.submitter"),
                     children: displayName(
                       latest.submitter.cas_username,
-                      latest.submitter.display_name || "—",
+                      latest.submitter.display_name || "—"
                     ),
                   },
                   {
@@ -504,14 +529,14 @@ export default function ResourceReviewCenter({
                     {latest.resource_detail.server_url}
                   </p>
                   {Object.entries(
-                    latest.resource_detail.shared_fields || {},
+                    latest.resource_detail.shared_fields || {}
                   ).map(([name, shared]) => (
                     <div key={name}>
                       {name}:{" "}
                       {t(
                         shared
                           ? "resourceCenter.sharedField"
-                          : "resourceCenter.privateField",
+                          : "resourceCenter.privateField"
                       )}
                     </div>
                   ))}
@@ -521,7 +546,7 @@ export default function ResourceReviewCenter({
                       {t(
                         field.configured
                           ? "resourceCenter.masked"
-                          : "resourceCenter.notConfigured",
+                          : "resourceCenter.notConfigured"
                       )}
                     </div>
                   ))}
@@ -536,7 +561,7 @@ export default function ResourceReviewCenter({
         title={
           <span className="block font-['HarmonyOS_Sans_SC',sans-serif] text-xl font-medium leading-7 tracking-normal text-[#191919]">
             {t(
-              `resourceCenter.review.${action?.decision === "reject" ? "confirmReject" : "confirmApprove"}`,
+              `resourceCenter.review.${action?.decision === "reject" ? "confirmReject" : "confirmApprove"}`
             )}
           </span>
         }
@@ -578,7 +603,7 @@ export default function ResourceReviewCenter({
             action?.decision === "reject"
               ? "repository.review.confirmRejectContent"
               : "repository.review.confirmApproveContent",
-            { name: action?.row.name },
+            { name: action?.row.name }
           )}
         </p>
         {failed && (
@@ -589,14 +614,14 @@ export default function ResourceReviewCenter({
             message={t(
               stale
                 ? "resourceCenter.review.changed"
-                : "resourceCenter.review.failed",
+                : "resourceCenter.review.failed"
             )}
             action={
               stale && latest?.status === "pending_review" ? (
                 <Button
                   onClick={() => {
                     setAction(
-                      (current) => current && { ...current, row: latest },
+                      (current) => current && { ...current, row: latest }
                     );
                     setFailed(false);
                   }}

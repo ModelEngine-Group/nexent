@@ -146,6 +146,9 @@ async def test_managed_deletion_validates_entire_batch_and_cleans_up_after_commi
     delete = mocker.patch.object(deletion, "delete_managed_user_records", side_effect=lambda *_: events.append("deleted"))
 
     mocker.patch.object(deletion, "ENABLE_AIDP_KNOWLEDGE", False)
+    mocker.patch.object(deletion, "_load_personal_kbs", return_value=[
+        {"owner_id": "target", "resource_id": "private-index"},
+    ])
     prepare = mocker.patch.object(deletion, "prepare_private_cleanup", return_value="plan")
 
     async def cleanup(plan):
@@ -168,7 +171,7 @@ async def test_managed_deletion_validates_entire_batch_and_cleans_up_after_commi
     else:
         assert await deletion.delete_managed_users("actor", "tenant", ids + ids) == 1
         delete.assert_called_once_with("target", "actor", db)
-        prepare.assert_awaited_once_with("target", "tenant", "actor")
+        prepare.assert_awaited_once_with("target", "tenant", "actor", eligible_indexes={"private-index"})
         assert events == ["committed", "deleted", "committed", "cleaned"]
 
 

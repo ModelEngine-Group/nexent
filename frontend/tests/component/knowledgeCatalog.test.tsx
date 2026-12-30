@@ -199,6 +199,7 @@ describe("local knowledge catalog", () => {
     vi.mocked(knowledgeBaseService.deleteKnowledgeBase).mockImplementation(
       async (id) => {
         if (id === "2") throw new Error("Blocked");
+        return { status: "pending", knowledge_id: 1 };
       }
     );
     render(<KnowledgeBaseList {...baseProps()} onCatalogRefresh={refresh} />);
@@ -247,7 +248,7 @@ describe("local knowledge catalog", () => {
       screen.getByRole("checkbox", { name: "Knowledge 1" })
     ).not.toBeChecked();
     expect(screen.getByRole("checkbox", { name: "Knowledge 2" })).toBeChecked();
-    expect(refresh).toHaveBeenCalledOnce();
+    expect(refresh).toHaveBeenCalledExactlyOnceWith([1]);
   });
 
   it("searches dimensions and filters without fetching per-tag counts", async () => {

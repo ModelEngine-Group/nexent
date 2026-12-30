@@ -16,7 +16,7 @@ from nexent.storage.models import StorageScope
 from infrastructure.vdb.knowledge_layout import _configured_client, vector_binding
 from infrastructure.rdb.composition import close_owned, record_engine
 from infrastructure.rdb.knowledge_base_deletions import bind_base_deletion_records
-from infrastructure.vdb.native_knowledge import _NativeHybrid, require_index_owner
+from infrastructure.vdb.native_knowledge import _NativeHybrid, require_index_owner, verify_native_collection
 from infrastructure.vdb.vector_store import ElasticsearchVectorStore
 
 
@@ -35,6 +35,12 @@ def knowledge_base_deletion_ports(actor, grant, *, context):
         yield records, vectors
     finally:
         close_owned(context, [port.close for port in reversed(owned)] + [engine.dispose])
+
+
+def verify_native_setup(actor, grant, dimensions, *, context):
+    resource = SimpleNamespace(knowledge_id=grant.knowledge_id, collection=grant.collection,
+                               resource_tenant_id=actor.tenant_id)
+    return verify_native_collection(actor, resource, dimensions, context=context)
 
 
 def native_collection_absent(actor, grant, *, remove, context):

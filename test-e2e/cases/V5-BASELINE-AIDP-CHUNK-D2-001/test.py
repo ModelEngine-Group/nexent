@@ -47,10 +47,8 @@ async def _create_kb(api, run_tag: str, extra: dict | None = None) -> dict:
 
 async def _cleanup(api, kds_ids: list[str]) -> None:
     for kds_id in kds_ids:
-        try:
-            await api.delete('/aidp-mgmt/knowledge-bases/%s' % kds_id)
-        except Exception:  # noqa: BLE001 - cleanup is best effort and must not mask results
-            pass
+        response = await api.delete('/aidp-mgmt/knowledge-bases/%s' % kds_id)
+        assert_status(response, (200, 404))
 
 
 @pytest.mark.case_id(CASE_ID)

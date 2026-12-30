@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "revision": "generated-789-rows",
+  "revision": "generated-809-rows",
   "routes": [
     {
       "method": "GET",
@@ -7990,6 +7990,18 @@
     },
     {
       "method": "GET",
+      "path": "/nb/v1/groups/tree",
+      "transport": "http",
+      "target": "management",
+      "source": "management.api.northbound.gates.identity.groups",
+      "route_id": "route-e90140d2bb4dc3d1",
+      "capability_id": "groups.tree",
+      "credential_kinds": [
+        "api_key"
+      ]
+    },
+    {
+      "method": "GET",
       "path": "/nb/v1/health",
       "transport": "http",
       "target": "management",
@@ -8417,6 +8429,234 @@
       "source": "ops.api.northbound_gates.monitoring.nb_skills_trends",
       "route_id": "route-598fbd0ae6feb730",
       "capability_id": "monitoring.skills.trends",
+      "credential_kinds": [
+        "api_key"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/nb/v1/roles/options",
+      "transport": "http",
+      "target": "management",
+      "source": "management.api.northbound.gates.identity.role_options",
+      "route_id": "route-b7fd2ff26cb60726",
+      "capability_id": "roles.options",
+      "credential_kinds": [
+        "api_key"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/nb/v1/skills/official",
+      "transport": "http",
+      "target": "management",
+      "source": "management.api.northbound.gates.identity.official_skills",
+      "route_id": "route-58d3e37a56d786cc",
+      "capability_id": "skills.official",
+      "credential_kinds": [
+        "api_key"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/nb/v1/tenants",
+      "transport": "http",
+      "target": "management",
+      "source": "management.api.northbound.gates.identity.list_tenants",
+      "route_id": "route-11c251e96b6441d7",
+      "capability_id": "tenants.list",
+      "credential_kinds": [
+        "api_key"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/nb/v1/tenants",
+      "transport": "http",
+      "target": "management",
+      "source": "management.api.northbound.gates.identity.create_tenant",
+      "route_id": "route-3bab659e31a0d2e7",
+      "capability_id": "tenants.create",
+      "credential_kinds": [
+        "api_key"
+      ]
+    },
+    {
+      "method": "DELETE",
+      "path": "/nb/v1/tenants/{tenant_id}",
+      "transport": "http",
+      "target": "management",
+      "source": "management.api.northbound.gates.identity.delete_tenant",
+      "route_id": "route-55b2041519432dde",
+      "capability_id": "tenants.delete",
+      "credential_kinds": [
+        "api_key"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/nb/v1/tenants/{tenant_id}",
+      "transport": "http",
+      "target": "management",
+      "source": "management.api.northbound.gates.identity.tenant_detail",
+      "route_id": "route-f7eb291d5f9a3e51",
+      "capability_id": "tenants.detail",
+      "credential_kinds": [
+        "api_key"
+      ]
+    },
+    {
+      "method": "PUT",
+      "path": "/nb/v1/tenants/{tenant_id}",
+      "transport": "http",
+      "target": "management",
+      "source": "management.api.northbound.gates.identity.rename_tenant",
+      "route_id": "route-72d19bc8ff46f263",
+      "capability_id": "tenants.update",
+      "credential_kinds": [
+        "api_key"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/nb/v1/users",
+      "transport": "http",
+      "target": "management",
+      "source": "management.api.northbound.gates.identity.list_users",
+      "route_id": "route-8954ae997b1a8f6a",
+      "capability_id": "users.list",
+      "credential_kinds": [
+        "api_key"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/nb/v1/users/batch-delete",
+      "transport": "http",
+      "target": "management",
+      "source": "management.api.northbound.gates.identity.delete_users",
+      "route_id": "route-c50ec5ec7aafd429",
+      "capability_id": "users.batch_delete",
+      "credential_kinds": [
+        "api_key"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/nb/v1/users/batch-delete/preview",
+      "transport": "http",
+      "target": "management",
+      "source": "management.api.northbound.gates.identity.preview_deletion",
+      "route_id": "route-926dd159d7387fd3",
+      "capability_id": "users.deletion_preview",
+      "credential_kinds": [
+        "api_key"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/nb/v1/users/import/preview",
+      "transport": "http",
+      "target": "management",
+      "source": "management.api.northbound.gates.identity.preview_import",
+      "route_id": "route-7675ca1c1ed1806d",
+      "capability_id": "users.import.preview",
+      "credential_kinds": [
+        "api_key"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/nb/v1/users/import/template",
+      "transport": "http",
+      "target": "management",
+      "source": "management.api.northbound.gates.identity.import_template",
+      "route_id": "route-b5ccd99ae24c62c5",
+      "capability_id": "users.import.template",
+      "credential_kinds": [
+        "api_key"
+      ]
+    },
+    {
+      "method": "DELETE",
+      "path": "/nb/v1/users/import/{batch_id}",
+      "transport": "http",
+      "target": "management",
+      "source": "management.api.northbound.gates.identity.close_import",
+      "route_id": "route-9805d9046da1ebf1",
+      "capability_id": "users.import.close",
+      "credential_kinds": [
+        "api_key"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/nb/v1/users/import/{batch_id}/execute",
+      "transport": "http",
+      "target": "management",
+      "source": "management.api.northbound.gates.identity.execute_import",
+      "route_id": "route-af0ebf7cf9765fec",
+      "capability_id": "users.import.execute",
+      "credential_kinds": [
+        "api_key"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/nb/v1/users/import/{batch_id}/problems",
+      "transport": "http",
+      "target": "management",
+      "source": "management.api.northbound.gates.identity.import_problems",
+      "route_id": "route-276b85e3c2e39395",
+      "capability_id": "users.import.problems",
+      "credential_kinds": [
+        "api_key"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/nb/v1/users/import/{batch_id}/result",
+      "transport": "http",
+      "target": "management",
+      "source": "management.api.northbound.gates.identity.import_result",
+      "route_id": "route-8516913c2e0c285a",
+      "capability_id": "users.import.result",
+      "credential_kinds": [
+        "api_key"
+      ]
+    },
+    {
+      "method": "PUT",
+      "path": "/nb/v1/users/{user_id}",
+      "transport": "http",
+      "target": "management",
+      "source": "management.api.northbound.gates.identity.update_user",
+      "route_id": "route-f27b08ff83d49140",
+      "capability_id": "users.update",
+      "credential_kinds": [
+        "api_key"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/nb/v1/users/{user_id}/assignable-roles",
+      "transport": "http",
+      "target": "management",
+      "source": "management.api.northbound.gates.identity.available_roles",
+      "route_id": "route-d10dc5992382d8ea",
+      "capability_id": "users.assignable_roles",
+      "credential_kinds": [
+        "api_key"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/nb/v1/users/{user_id}/password-reset",
+      "transport": "http",
+      "target": "management",
+      "source": "management.api.northbound.gates.identity.reset_password",
+      "route_id": "route-7dd933c7c73a45e8",
+      "capability_id": "users.password_reset",
       "credential_kinds": [
         "api_key"
       ]

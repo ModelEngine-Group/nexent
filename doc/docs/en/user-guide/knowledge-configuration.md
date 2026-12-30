@@ -1,6 +1,6 @@
 # Knowledge Configuration
 
-In the Knowledge Base module, you can create and manage knowledge bases, upload files, monitor processing, maintain chunks, and generate summaries. Administrators and developers can share knowledge bases with user groups, while regular users can create and manage private knowledge bases.
+The built-in Nexent knowledge base stores documents for agents to search. You can upload files, monitor processing, manage document chunks and generate summaries. Administrators and developers can share knowledge bases with user groups. Regular users can also create and manage their own private knowledge bases.
 
 Regular users can view **Personal Knowledge Base Capacity** at the bottom of the knowledge-base list, including current usage and the effective quota. If no limit is configured, the page shows **Unlimited**. When the quota is reached, Nexent blocks subsequent file uploads but does not delete existing data.
 
@@ -31,7 +31,7 @@ Regular users can view **Personal Knowledge Base Capacity** at the bottom of the
 1. Select a knowledge base from the list
 2. Click the upload area to pick files (multi-select supported) or drag them in directly
 3. Nexent automatically parses files, extracts text, and vectorizes the content
-4. Track the processing status in the document list
+4. Track progress in the document list. Once the upload is submitted, you can switch to another page. When you reopen the knowledge base, the list resumes updating automatically and shows **Ready** when processing finishes.
 
 :::tip File Size Limit
 The default upload limit for a single knowledge-base file is **100 MB**. The actual limit is controlled by the `MAX_KNOWLEDGE_FILE_SIZE_MB` system parameter and can be changed under [System Configuration → System Parameters](./operations/configuration#file-upload). If the deployment gateway or reverse proxy has a lower limit, adjust that component as well.
@@ -190,8 +190,9 @@ Inside the tool configuration modal, you will see the list of bound knowledge ba
 ### Edit Knowledge Bases
 
 1. **Delete Knowledge Base**
-   - Click **Delete** to the right of the knowledge base row
-   - Confirm the deletion (irreversible)
+   - Deletion is permanent. Download any files you want to keep. Open the knowledge base, click **Delete knowledge base**, and review the name and affected agents before confirming.
+   - Once the request is accepted, you return to the list. If you see “Deletion requested,” you can leave the page. Storage is released when cleanup finishes. Contact your administrator if deletion is blocked.
+   - To delete several knowledge bases, click **Manage in bulk** in the list, select the items, and click **Delete selected**. After confirmation, items whose requests failed remain selected so you can review the errors and retry.
 
 2. **Delete or Add Files**
    - Inside the document list, click **Delete** to remove a document

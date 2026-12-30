@@ -304,7 +304,7 @@ The skill description should be written in the YAML frontmatter's `description` 
 ## Create a skill with chat (NL-to-Skill) {#nl-to-skill}
 
 1. In **Skills → Mine**, select **Create skill → Create with chat**. Choose a model in the left input area. Describe the task, inputs, output format, and constraints.
-2. Check the name, description, and generated files on the right. Request changes in chat or edit `SKILL.md` directly. To resume a conversation, open **History**.
+2. Check the name, description, and generated files on the right. To change one script or reference document, type `@` in the chat, select the file, and describe the change. When generation finishes, open that file on the right to check the update. The other files are preserved. You can also edit `SKILL.md` directly. To resume a conversation, open **History**.
 3. Review the files and parameters, click **Next**, select user groups, and confirm creation. Find the saved skill in **Mine**, then [add it to an agent](#use-skill) for testing.
 
 ![Describe the task on the left and review skill files on the right](../assets/resource-repository/skill-chat.png)

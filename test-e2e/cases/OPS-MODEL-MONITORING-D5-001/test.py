@@ -5,7 +5,6 @@ import os
 import secrets
 import shutil
 import subprocess
-import sys
 import time
 from pathlib import Path
 from uuid import uuid4
@@ -14,7 +13,7 @@ import psycopg2
 import pytest
 from psycopg2 import sql
 
-from shared.ops_monitoring_runtime import load_ops_monitoring_connection
+from shared.ops_monitoring_runtime import load_ops_monitoring_connection, ops_sql_command
 
 pytestmark = [pytest.mark.case_id("OPS-MODEL-MONITORING-D5-001"), pytest.mark.stage("D5")]
 
@@ -25,7 +24,7 @@ def test_ops_database_migration(tmp_path):
         pytest.skip("An isolated PostgreSQL server is required")
     db = dict(host=connection.postgres_host, port=connection.postgres_port,
               user=connection.postgres_user, password=connection.postgres_password)
-    root = Path(__file__).resolve().parents[3]
+    scripts = Path(__file__).resolve().parents[3] / "deploy/common"
     business = f"nexent_{uuid4().hex}"
     default_db = business + "_ops"
     databases, roles, processes = {business, default_db}, [], []
@@ -39,15 +38,15 @@ def test_ops_database_migration(tmp_path):
     env.update(POSTGRES_HOST=db["host"], POSTGRES_PORT=str(db["port"]), POSTGRES_USER=db["user"], POSTGRES_DB=business,
                NEXENT_POSTGRES_PASSWORD=db["password"], NEXENT_SQL_STARTUP_MODE="off", NEXENT_SQL_WAIT_TIMEOUT_SECONDS="15")
 
-    if client_bin := os.environ.get("NEXENT_TEST_PSQL_DIR"):
-        env["PATH"] = os.pathsep.join([client_bin, env["PATH"]])
-
-    def start(**overrides):
+    def launch(script, *args, **overrides):
+        command, child_env = ops_sql_command(connection, script, {**env, **overrides}, *args)
         process = subprocess.Popen(
-            ["bash", str(root / "deploy/common/start-ops.sh"), sys.executable, "-c", "print('OPS_READY')"],
-            env={**env, **overrides}, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+            command, env=child_env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
         processes.append(process)
         return process
+
+    def start(**overrides):
+        return launch(scripts / "start-ops.sh", "bash", "-c", "echo OPS_READY", **overrides)
 
     def finish(process, success=True):
         stdout, stderr = process.communicate(timeout=25)
@@ -89,12 +88,7 @@ def test_ops_database_migration(tmp_path):
 
         waiting_db = "ops_wait_" + uuid4().hex
         databases.add(waiting_db)
-        consumer = subprocess.Popen(
-            ["bash", str(root / "deploy/common/run-ops-sql-migrations.sh"), "--wait"],
-            env={**env, "OPS_POSTGRES_DB": waiting_db},
-            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
-        )
-        processes.append(consumer)
+        consumer = launch(scripts / "run-ops-sql-migrations.sh", "--wait", OPS_POSTGRES_DB=waiting_db)
         time.sleep(0.5)
         assert consumer.poll() is None and not exists(waiting_db)
         finish(start(OPS_POSTGRES_DB=waiting_db))
@@ -112,14 +106,12 @@ def test_ops_database_migration(tmp_path):
         databases.add(unrelated_db)
         launcher = tmp_path / "data-process"
         launcher.mkdir()
-        shutil.copy(root / "deploy/common/start-backend.sh", launcher / "start-backend.sh")
-        unrelated = subprocess.Popen(
-            ["bash", str(launcher / "start-backend.sh"), sys.executable, "-c",
-             "import os; assert os.environ['OPS_MONITORING_ENABLED'] == 'true'; print('OPS_READY')"],
-            env={**env, "OPS_MONITORING_ENABLED": "true", "OPS_POSTGRES_DB": unrelated_db},
-            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+        shutil.copy(scripts / "start-backend.sh", launcher / "start-backend.sh")
+        unrelated = launch(
+            launcher / "start-backend.sh", "bash", "-c",
+            '[[ "$OPS_MONITORING_ENABLED" == true ]] && echo OPS_READY',
+            OPS_MONITORING_ENABLED="true", OPS_POSTGRES_DB=unrelated_db,
         )
-        processes.append(unrelated)
         finish(unrelated)
         assert not exists(unrelated_db)
         assert not (launcher / "run-ops-sql-migrations.sh").exists()

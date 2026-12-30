@@ -16,6 +16,7 @@ from agentos.knowledge.deletion import (
     knowledge_base_deletion_id,
     runtime_base_delete_request,
 )
+from agentos.knowledge.mutation import STATES
 from nexent.storage.errors import Conflict, NotFound, OutcomeUnknown, ScopeDenied
 from nexent.storage.models import (
     Comparison,
@@ -31,6 +32,7 @@ from runtime.knowledge_base.chunk.journal import (
     ChunkMutationJournal,
     assert_knowledge_open,
 )
+from runtime.knowledge_base.collection.journal import KnowledgeCollectionJournal
 from runtime.knowledge_base.jobs import KnowledgeJobNotFound
 
 
@@ -78,7 +80,18 @@ class KnowledgeBaseDeletionJournal:
                 raise KnowledgeJobNotFound()
         return self._identity(row, lookup)
 
-    def reserve(self, request, *, context):
+    def _confirmed_setup(self, verify_setup, context):
+        setup = KnowledgeCollectionJournal(self.records, self.grant.knowledge_id).inspect(context=context)
+        if setup is None:
+            return None
+        if (setup.phase != 'unknown' or not setup.writer_ended or setup.operation != 'ensure'
+                or not setup.native_documents or setup.actor_id != self.actor.user_id or verify_setup is None):
+            raise Conflict()
+        if verify_setup(self.actor, self.grant, setup.dimensions, context=context) is not True:
+            raise Conflict()
+        return setup
+
+    def reserve(self, request, *, context, verify_setup=None):
         if request.knowledge_id != self.grant.knowledge_id:
             raise ScopeDenied()
         lookup = KnowledgeBaseDeleteLookup(knowledge_id=request.knowledge_id,
@@ -86,11 +99,21 @@ class KnowledgeBaseDeletionJournal:
         existing = self.records.get(BASE, lookup.job_id, context=context)
         if existing is not None:
             return self._identity(existing, lookup), False
+        # Observe the provider outside the transaction. A failed verification never releases a writer.
+        setup = self._confirmed_setup(verify_setup, context)
         with self.records.transaction(context=context) as tx:
-            ChunkMutationJournal(tx, self.grant.knowledge_id)._locked_state(tx, context)
+            chunks = ChunkMutationJournal(tx, self.grant.knowledge_id)
+            state = chunks._locked_state(tx, context)
             existing = tx.get(BASE, lookup.job_id, context=context)
             if existing is not None:
                 return self._identity(existing, lookup), False
+            if setup is not None:
+                # Replace this exact setup with the deletion fence atomically, including all writer checks.
+                if state['active_count'] or KnowledgeCollectionJournal._setup(state) != setup:
+                    raise Conflict()
+                chunks._patch(tx, STATES, state, FieldPatch(
+                    set_values={'collection_setup': None}, increments={'epoch': 1},
+                ), context)
             assert_knowledge_open(tx, request.knowledge_id, context=context)
             self.ready(tx, context=context)
             row = tx.create(BASE, {'job_id': lookup.job_id, 'knowledge_id': request.knowledge_id,

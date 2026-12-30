@@ -119,6 +119,42 @@ def test_ops_still_requires_its_migration_helper(tmp_path):
     assert calls == []
 
 
+@pytest.mark.parametrize("sql_exit", [0, 17], ids=["applied", "sql-failure"])
+def test_ops_migration_plan_supports_busybox_mktemp_and_cleans_up(tmp_path, sql_exit):
+    """Exercise the real plan builder with a suffix-intolerant mktemp and no database."""
+    root = Path(__file__).resolve().parents[3]
+    tools = {
+        "mktemp": '''#!/usr/bin/env bash
+[[ "$1" == *.XXXXXX ]] || exit 42
+exec "$HOST_MKTEMP" "$WORKSPACE/${1##*/}"
+''',
+        "psql": '''#!/usr/bin/env bash
+while (( $# )); do
+  if [[ "$1" == -f ]]; then
+    cp "$2" "$WORKSPACE/observed-plan" || exit 43
+    exit "$SQL_EXIT"
+  fi
+  shift
+done
+''',
+    }
+    for name, body in tools.items():
+        (tmp_path / name).write_text(body, encoding="utf-8")
+        (tmp_path / name).chmod(0o755)
+    env = {
+        **os.environ, "WORKSPACE": str(tmp_path), "HOST_MKTEMP": shutil.which("mktemp"),
+        "PATH": f"{tmp_path}{os.pathsep}{os.environ['PATH']}", "SQL_EXIT": str(sql_exit),
+        "POSTGRES_DB": "business", "OPS_POSTGRES_DB": "isolated_ops",
+    }
+    result = subprocess.run(
+        ["bash", str(root / "deploy/common/run-ops-sql-migrations.sh")],
+        env=env, capture_output=True, text=True, timeout=10,
+    )
+    assert result.returncode == sql_exit, result.stdout + result.stderr
+    assert 'CREATE SCHEMA IF NOT EXISTS "ops"' in (tmp_path / "observed-plan").read_text()
+    assert not list(tmp_path.glob("nexent-sql-*"))
+
+
 @pytest.mark.parametrize("ops_entry", [False, True])
 @pytest.mark.parametrize("umask", ["invalid", "9999"])
 def test_invalid_umask_prevents_migrations_and_application(tmp_path, ops_entry, umask):
