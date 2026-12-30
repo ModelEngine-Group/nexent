@@ -218,7 +218,7 @@ def test_draft_result_survives_actual_create_edit_and_request_change(database, m
     import asyncio
     from unittest.mock import AsyncMock
     from contracts.model.requests import ModelOutletCreateRequest, ModelOutletValidationRequest
-    from nexent.core.model_service.profiles.configuration_inputs import ModelOutletPatchRequest
+    from contracts.model.requests import ModelOutletPatchRequest
     from management.services.model import profiles as service
 
     client, db, model, _, _ = database
@@ -259,10 +259,8 @@ def test_explicit_profile_reselection_commits_one_identity_and_preserves_credent
     """AEU-01/04/05: actual service, compiler and SQL CAS agree on profile replacement."""
     client, db, model, conflict, _ = database
     from contracts.model.requests import ModelOutletCreateRequest
-    from nexent.core.model_service.profiles.configuration_inputs import (
-        ModelOutletPatchRequest,
-        ModelProfileSelection,
-    )
+    from contracts.model.requests import ModelOutletPatchRequest
+    from nexent.core.model_service.profiles.configuration_inputs import ModelProfileSelection
     from management.services.model import profiles as service
     from nexent.core.model_service.profiles.protocol_parameters import connectivity_request
 
@@ -323,7 +321,7 @@ def test_explicit_profile_reselection_commits_one_identity_and_preserves_credent
 
 def test_custom_other_tool_status_round_trips_after_create_and_patch(database):
     from contracts.model.requests import ModelOutletCreateRequest
-    from nexent.core.model_service.profiles.configuration_inputs import ModelOutletPatchRequest
+    from contracts.model.requests import ModelOutletPatchRequest
     from management.services.model import profiles as service
 
     client, db, model, conflict, _ = database

@@ -1139,18 +1139,21 @@ def list_skill_repository_listings_impl(
                 int(skill_id) for skill_id in matched_ids
             ]
     elif tag_predicates:
-        visible_skill_ids = [
-            str(skill["skill_id"])
-            for skill in SkillService(tenant_id=tenant_id).list_visible_skills(
+        if status == STATUS_SHARED:
+            # A shared listing is visible even when its source skill is private.
+            candidates = list_skill_repository_skill_refs(
+                publisher_tenant_id=tenant_id,
+                status=STATUS_SHARED,
+            )
+        else:
+            candidates = SkillService(tenant_id=tenant_id).list_visible_skills(
                 tenant_id=tenant_id,
                 user_id=user_id,
             )
-            if skill.get("skill_id") is not None
-        ]
         matched_ids = TagManagementDB.filter_authorized_resource_ids(
             tenant_id,
             "skill",
-            visible_skill_ids,
+            [str(skill["skill_id"]) for skill in candidates if skill.get("skill_id") is not None],
             tag_predicates,
         )
         skill_ids = [int(skill_id) for skill_id in matched_ids]

@@ -3,10 +3,10 @@
 """Verify that the PostgreSQL upgrade retires only built-in voice placeholders."""
 
 import json
-from pathlib import Path
 
 import pytest
 from shared.factories.scratch_database import create_scratch, drop_scratch, scratch_name
+from shared.merged_migrations import merged_migration_sql
 from shared.postgres import postgres_sql
 
 pytestmark = [pytest.mark.case_id("MODEL-LEGACY-VOICE-D5-001"), pytest.mark.stage("D5")]
@@ -114,9 +114,7 @@ def assert_only_retired(before, after, retired):
 
 
 def test_upgrade_retires_only_legacy_voice_settings_and_is_idempotent(database):
-    migrations = Path(__file__).resolve().parents[3] / "deploy/sql/migrations"
-    migration, = migrations.glob("*_retire_legacy_volcano_voice_models.sql")
-    sql = migration.read_text(encoding="utf-8")
+    sql = merged_migration_sql("v2.9.0_009_retire_legacy_volcano_voice_models.sql")
     before_models = snapshot(database, "model_record_t", "model_id")
     before_configs = snapshot(database, "tenant_config_t", "tenant_config_id")
 

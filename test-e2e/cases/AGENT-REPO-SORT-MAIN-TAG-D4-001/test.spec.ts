@@ -233,8 +233,9 @@ async function mockNexent(page) {
             user_role: "SPEED",
             auth_provider: "local",
             group_ids: [],
-            permissions: [],
-            accessibleRoutes: ["/agents", "/resource-space"],
+            permissions: ["agent_market:view", "agent:view", "tag_library:view"],
+            roles: ["SPEED"],
+            accessiblePages: ["/agents", "/resource-space"],
           },
         },
       });
@@ -491,7 +492,7 @@ journey(ID, async (context) => {
         await expect(page.locator("article")).toHaveCount(1);
         await expect(card.getByText(TAG_SEARCH_VALUE, { exact: true })).toBeVisible();
         await expect(card).not.toContainText("['d4_value");
-        await expect(card).not.toContainText("d4_extra");
+        await expect(card.getByText("d4_extra", { exact: true })).toBeVisible();
         return "tag keyword narrowed the list to the tag-matched agent";
       },
       async () => {

@@ -4,7 +4,7 @@
 
 import pytest
 
-from shared.http import assert_status, client
+from shared.http import assert_status, client, response_message
 
 
 @pytest.mark.asyncio
@@ -22,7 +22,7 @@ async def test_agent_repository_structured_tags(tenant_a_admin, tenant_b_admin):
             assert isinstance(listing.json()["items"], list)
             invalid = await api.get("/repository/agent", params={"tag_predicates": "{}"})
             assert_status(invalid, 400)
-            assert invalid.json()["detail"] == "tag_predicates must be a list"
+            assert response_message(invalid) == "tag_predicates must be a list"
             for response in (retired, listing, invalid):
                 assert identity.access_token not in response.text
 

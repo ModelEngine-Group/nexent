@@ -1,3 +1,5 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 """D2 agent version and repository state-machine contracts."""
 
 from __future__ import annotations
@@ -8,6 +10,7 @@ import uuid
 import pytest
 
 from shared.http import assert_status, client
+from shared.repository_reviews import withdraw_submission
 
 
 STAGE = pytest.mark.stage("D2")
@@ -71,20 +74,7 @@ async def test_agent_repository_listing_create_read_submit_and_withdraw(tenant_a
                 "content": f"D2 listing {uuid.uuid4().hex[:6]}",
             })
             assert_status(created, 200)
-            repository_id = int(created.json()["agent_repository_id"])
-            detail = await api.get(f"/repository/agent/{repository_id}")
-            assert_status(detail, 200)
-            submitted = await api.patch(
-                f"/repository/agent/{repository_id}/status", json={"status": "pending_review"}
-            )
-            assert_status(submitted, 200)
-            withdrawn = await api.patch(
-                f"/repository/agent/{repository_id}/status", json={"status": "not_shared"}
-            )
-            assert_status(withdrawn, 200)
+            assert created.json()["version_no"] == version_no
+            await withdraw_submission(api, created.json(), "agent", agent_id)
     finally:
         await _delete_agent(tenant_a_dev, agent_id)
-
-
-
-

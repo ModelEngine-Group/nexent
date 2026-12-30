@@ -2,7 +2,7 @@
 """Tenant-scoped model administration. Only model execution crosses the AgentOS boundary."""
 
 from contracts.errors.exceptions import ModelProviderError
-from agentos.errors import RuntimeServiceUnavailableError
+from agentos.errors import RuntimeServiceTimeoutError, RuntimeServiceUnavailableError, RuntimeUpstreamError
 from contracts.model.administration import (
     ModelBatchUpdate, ModelHealthcheck, ModelProbe, ModelProviderDiscovery, ModelProviderImport,
     ModelProviderList, ModelRegistration, ModelSelection, ModelUpdate,
@@ -14,7 +14,7 @@ from management.services.model.management import _backfill_default_model_slots
 from nexent.core.concurrency import run_blocking
 
 
-async def _execute(operation, *args, **kwargs):
+async def _execute(operation, *args, propagate_probe_errors=False, **kwargs):
     """Keep provider details and credentials out of public errors and results."""
     try:
         result = await operation(*args, **kwargs)
@@ -25,6 +25,10 @@ async def _execute(operation, *args, **kwargs):
     except ValueError as exc:
         raise ValueError("Invalid or conflicting model configuration") from exc
     except Exception as exc:
+        if propagate_probe_errors and isinstance(
+            exc, (RuntimeServiceTimeoutError, RuntimeServiceUnavailableError, RuntimeUpstreamError)
+        ):
+            raise
         raise RuntimeError("Model request failed") from exc
     return _safe_result(result)
 
@@ -127,8 +131,10 @@ async def list_provider_models_for_tenant(tenant_id, provider, model_type, *, us
 async def check_model_connectivity(display_name, tenant_id, model_type=None, *, user_id, persist_status=True):
     payload = ModelHealthcheck(display_name=display_name, model_type=model_type, persist_status=persist_status)
     return await _execute(health.check_model_connectivity, payload.display_name, tenant_id, payload.model_type,
-                          persist_status=payload.persist_status, user_id=user_id)
+                          persist_status=payload.persist_status, user_id=user_id, propagate_probe_errors=True)
 
 
 async def verify_model_config_connectivity(model_config, *, user_id, tenant_id):
-    return await _execute(_probe, ModelProbe(**model_config), ServicePrincipal(user_id, tenant_id))
+    return await _execute(
+        _probe, ModelProbe(**model_config), ServicePrincipal(user_id, tenant_id), propagate_probe_errors=True,
+    )

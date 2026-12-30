@@ -9,6 +9,7 @@ from agentos.model_probe import DimensionProbe, ProbeResult, ProfileProbe
 from contracts.constants import environment
 from nexent.core.model_service.adapters.factory import build_adapter_fresh
 from nexent.core.model_service.profiles.resolved_profile import ResolvedModelProfile
+from nexent.core.models.voice_errors import STTConnectionException, TTSConnectionException
 from nexent.monitor import set_monitoring_context
 from runtime.model.health import _perform_connectivity_check
 from runtime.model.inference import ModelAccessError
@@ -35,7 +36,11 @@ async def execute_probe(envelope, actor):
             if isinstance(check, DimensionProbe):
                 dimension = await _embedding_dimension_check(**params)
                 return ProbeResult(ok=bool(dimension), dimension=dimension or None)
-            return ProbeResult(ok=await _perform_connectivity_check(**params))
+            try:
+                return ProbeResult(ok=await _perform_connectivity_check(**params))
+            except (STTConnectionException, TTSConnectionException):
+                # A completed voice rejection must not trigger the TLS fallback.
+                return ProbeResult(ok=False, error={"category": "voice_connection_failed"})
     except TimeoutError:
         logging.getLogger(__name__).warning("model_probe_timeout kind=%s threshold_seconds=%s",
                                             check.kind, PROBE_TIMEOUT_SECONDS)

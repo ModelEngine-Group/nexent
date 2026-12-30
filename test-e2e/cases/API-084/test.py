@@ -1,3 +1,5 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 """D2 skill and skill-marketplace API contracts."""
 
 from __future__ import annotations
@@ -11,6 +13,7 @@ import pytest
 from shared.asset_registry import register_asset
 from shared.factories.ownership import register_owned_http
 from shared.http import assert_status, client
+from shared.repository_reviews import approve_listing
 
 
 STAGE = pytest.mark.stage("D2")
@@ -45,7 +48,7 @@ async def test_skill_repository_submission_and_withdrawal_state_machine(tenant_a
         async with client("config", token=tenant_a_admin.access_token) as api:
             submitted = await api.post(f"/repository/skill/{skill_id}")
             assert_status(submitted, 200)
-            repository_id = int(submitted.json()["skill_repository_id"])
+            repository_id = await approve_listing(api, submitted.json(), "skill", skill_id)
             detail = await api.get(f"/repository/skill/{repository_id}")
             assert_status(detail, 200)
             withdrawn = await api.patch(

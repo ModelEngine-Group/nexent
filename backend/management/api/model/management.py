@@ -82,6 +82,7 @@ from management.services.model.capacity import (
     pop_capacity_accept_signal,
     suggest_capacity,
 )
+from agentos.errors import RuntimeServiceTimeoutError, RuntimeServiceUnavailableError, RuntimeUpstreamError
 from management.services.model.commands import (
     check_model_connectivity,
     verify_model_config_connectivity,
@@ -737,6 +738,17 @@ async def get_llm_model_list(
         raise HTTPException(status_code=HTTPStatus.INTERNAL_SERVER_ERROR, detail=str(e))
 
 
+_PROBE_TRANSPORT_ERRORS = (RuntimeServiceTimeoutError, RuntimeServiceUnavailableError, RuntimeUpstreamError)
+
+
+def _probe_transport_error(exc):
+    if isinstance(exc, RuntimeServiceTimeoutError) or getattr(exc, "status_code", None) == 504:
+        return HTTPException(status_code=HTTPStatus.GATEWAY_TIMEOUT, detail="Model probe timed out")
+    if isinstance(exc, RuntimeServiceUnavailableError) or getattr(exc, "status_code", None) == 503:
+        return HTTPException(status_code=HTTPStatus.SERVICE_UNAVAILABLE, detail="Model runtime unavailable")
+    return HTTPException(status_code=HTTPStatus.BAD_GATEWAY, detail="Model probe failed")
+
+
 @router.post("/healthcheck")
 async def check_model_health(
     display_name: Annotated[str, Query(..., description="Display name to check")],
@@ -754,6 +766,8 @@ async def check_model_health(
         return JSONResponse(
             status_code=HTTPStatus.OK, content={"message": "Successfully checked model connectivity", "data": result}
         )
+    except _PROBE_TRANSPORT_ERRORS as exc:
+        raise _probe_transport_error(exc) from exc
     except LookupError as e:
         logging.error(f"Failed to check model connectivity: {str(e)}")
         raise HTTPException(status_code=HTTPStatus.NOT_FOUND, detail=str(e))
@@ -797,6 +811,8 @@ async def check_temporary_model_health(
             status_code=HTTPStatus.OK,
             content={"message": "Successfully verified model connectivity", "data": result},
         )
+    except _PROBE_TRANSPORT_ERRORS as exc:
+        raise _probe_transport_error(exc) from exc
     except TokenExpiredError as e:
         logging.warning("Session expired")
         raise HTTPException(status_code=HTTPStatus.UNAUTHORIZED, detail=str(e))
@@ -846,6 +862,8 @@ async def manage_check_model_health(
         return JSONResponse(
             status_code=HTTPStatus.OK, content={"message": "Successfully checked model connectivity", "data": result}
         )
+    except _PROBE_TRANSPORT_ERRORS as exc:
+        raise _probe_transport_error(exc) from exc
     except LookupError as e:
         logging.error(f"Failed to check model connectivity for tenant: {str(e)}")
         raise HTTPException(status_code=HTTPStatus.NOT_FOUND, detail=str(e))

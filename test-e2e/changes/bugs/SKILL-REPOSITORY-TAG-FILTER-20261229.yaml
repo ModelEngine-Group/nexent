@@ -1,0 +1,35 @@
+schema_version: '1.0'
+change:
+  change_id: SKILL-REPOSITORY-TAG-FILTER-20261229
+  change_type: bugfix
+  bug_id: SKILL-REPOSITORY-TAG-FILTER-20261229
+  title: Keep shared Skill listings discoverable by tag for same-tenant viewers
+  description: Filter shared listings by their tenant-scoped source references before pagination.
+  observed_behavior: A developer finds a shared listing by name but loses it when filtering by its assigned tag if the source is private.
+  expected_behavior: The same listing matches its assigned tag without granting access to unpublished or private source skills.
+  escaped_stage: D4
+  coverage_gap:
+    type: missing_assertion
+    description: Publisher-only filtering did not exercise the difference between source and listing visibility.
+  feature_contract_changed: false
+  affected_features:
+    existing: [F-079, V5-PW-AUTO-37453582F1CFB11D]
+    added: []
+    modified: []
+    retired: []
+  affected_cases:
+    existing: []
+    added: []
+    modified: [API-AUTO-CB6D1F33A0BA0636, PW-AUTO-37453582F1CFB11D]
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    behaviors:
+    - Match shared references even for private sources and preserve empty results and query constraints.
+    - Keep source visibility checks for non-shared and unspecified status queries.
+    reason: Verify candidate selection independently of the database, user fixtures and browser.
+    test_selectors:
+    - test/backend/services/test_skill_repository_service.py
+    - test/backend/database/test_skill_repository_catalog_filters.py
+    - test/backend/app/test_skill_repository_app.py
+  notes: D2 covers publication and tenant boundaries. D4 uses the same developer for filtering, detail and installation.

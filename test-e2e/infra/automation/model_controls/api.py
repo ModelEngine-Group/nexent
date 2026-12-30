@@ -58,7 +58,7 @@ def install_fixture_gateway_session(app, user_id, tenant_id, *, role=None):
         is_run = request.method == "POST" and request.url.path == "/api/agent/run"
         is_stop = request.method == "GET" and request.url.path.startswith("/api/agent/stop/")
         is_creator = role and request.headers.get("Authorization") == "Bearer fixture-creator" and request.method == "POST" and request.url.path in {
-            "/api/agent/nl2agent/run", "/api/skill/nl2skill/run",
+            "/api/agent/nl2agent/run", "/api/skills/nl2skill/run",
             "/api/agent/nl2agent/resource_installations",
             "/api/agent/nl2agent/resource_installation_attempts",
             "/api/agent/nl2agent/resource_links",
@@ -102,11 +102,14 @@ def api_fixture(monkeypatch):
         return CurrentUser("fixture-owner", "tenant", role)
 
     app.dependency_overrides[depends_dependencies.authenticate] = authenticate
-    monkeypatch.setattr(rbac, "_INITIALIZED", True)
-    monkeypatch.setattr(rbac, "_ROLE_PERMISSIONS", {
+    permissions = {
         "DEV": {"agent:create", "skill:create"}, "USER": {"skill:create"},
         "OPS": {"agent:create"},
-    })
+    }
+    monkeypatch.setattr(rbac, "_ensure_loaded", lambda: None)
+    monkeypatch.setattr(rbac, "_points_for", lambda roles, tenant_id=None: frozenset(
+        point for role in roles for point in permissions.get(role, ())
+    ))
     monkeypatch.setattr(agent_creator_api, "ENABLE_AGENT_WORKBENCH", True)
     monkeypatch.setattr(skill_app_creation, "ENABLE_AGENT_WORKBENCH", True)
     monkeypatch.setattr(agent_creator_api, "get_current_user_info", lambda *args: ("fixture-owner", "tenant", "en"))

@@ -1,91 +1,19 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
-# D3 AGENT-IT integration test for memory pre-search (memory-presearch).
-# Case ID: AGT-AUTO-BCDD880DF58AECED
-#
-# Verifies that create_agent_config runs memory pre-search through
-# run_blocking('memory-presearch', lane='model-tool-io', owner='runtime')
-# and that an external memory provider search failure degrades to
-# external_results=None (logging event=external_provider_search_failed)
-# without blocking long/short-term memory population or agent startup.
+"""Exercise Agent configuration, independent recall lanes and observer events."""
 
-from __future__ import annotations
-
-import logging
+import asyncio
+import threading
+import time
 from types import SimpleNamespace
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 
 from contracts.system.settings_catalog import DEFAULT_CATALOG
-
-
-CASE_ID = 'AGT-AUTO-BCDD880DF58AECED'
-
-FIXED_SEARCH_RESULT = 'Found 2 memories'
-
-
-class _FixedSearchResult:
-    def __init__(self, memory_id, content, score, source='external', metadata=None):
-        self.memory_id = memory_id
-        self.external_id = memory_id
-        self.content = content
-        self.score = score
-        self.source = source
-        self.metadata = metadata or {}
-
-
-class _ExternalProviderStub:
-    def __init__(self, results=None, error=None):
-        self.results = list(results or [])
-        self.error = error
-        self.search_calls = []
-
-    async def search_all_enabled(self, tenant_id, request, limit):
-        self.search_calls.append({'tenant_id': tenant_id, 'request': request, 'limit': limit})
-        if self.error is not None:
-            raise self.error
-        return list(self.results)
-
-
-class _MemoryContextServiceStub:
-    def __init__(self):
-        self.build_calls = []
-
-    async def build_context(self, **kwargs):
-        self.build_calls.append(kwargs)
-        return SimpleNamespace(tenant_long_term=[], user_long_term=[])
-
-
-class _FixedSearchToolSpy:
-    def __init__(self):
-        self.forward_calls = []
-        self.external_results = None
-        self.memory_context_service = None
-        self.tenant_id = ''
-        self.user_id = ''
-        self.agent_id = ''
-        self.conversation_id = ''
-        self.embedding_configured = False
-
-    def forward(self, query, top_k=5):
-        self.forward_calls.append({'query': query, 'top_k': top_k})
-        return FIXED_SEARCH_RESULT
-
-
-class _RunBlockingSpy:
-    def __init__(self):
-        self.calls = []
-
-    async def __call__(self, task_name, fn, *args, lane=None, owner=None, **kwargs):
-        self.calls.append({
-            'task_name': task_name,
-            'lane': lane,
-            'owner': owner,
-            'args': args,
-            'kwargs': kwargs,
-        })
-        if callable(fn):
-            return fn(*args)
-        return None
+from management.services.agent.preparation import compiler as mod
+from nexent.core.models.capacity_budget import CapacityReservePolicy
+from plugins.memory import io
+from test.backend.app.test_agentos_prepared_evaluation import model_record
 
 
 def _minimal_agent_info():
@@ -104,16 +32,13 @@ def _minimal_agent_info():
     }
 
 
-def _setup_memory_runtime(monkeypatch, provider):
-    import management.services.agent.preparation.compiler as mod
-
+@pytest.mark.case_id("AGT-AUTO-BCDD880DF58AECED")
+@pytest.mark.stage("D3")
+@pytest.mark.asyncio
+@pytest.mark.parametrize("query,failed", [("hello memory", False), ("hello memory", True), ("", False)])
+async def test_memory_presearch_run_blocking_and_provider_degradation(monkeypatch, caplog, query, failed):
     snapshot = DEFAULT_CATALOG.build_snapshot(DEFAULT_CATALOG.defaults)
-    monkeypatch.setattr(mod, 'get_config_snapshot', lambda: snapshot)
-
-    run_blocking_spy = _RunBlockingSpy()
-    fixed_tool_spy = _FixedSearchToolSpy()
-    context_service_stub = _MemoryContextServiceStub()
-
+    monkeypatch.setattr(mod, "get_config_snapshot", lambda: snapshot)
     monkeypatch.setattr(mod, 'search_agent_info_by_agent_id', lambda **kwargs: _minimal_agent_info())
     monkeypatch.setattr(mod, 'query_sub_agent_relations', lambda **kwargs: [])
 
@@ -129,124 +54,79 @@ def _setup_memory_runtime(monkeypatch, provider):
 
     def _memory_context(*args, **kwargs):
         return SimpleNamespace(
-            user_config=SimpleNamespace(memory_switch=True, external_provider_top_k=5),
+            user_config=SimpleNamespace(memory_switch=True, external_provider_top_k=5, disable_agent_ids=[], disable_user_agent_ids=[]),
             tenant_id='tenant-test',
             user_id='user-test',
             agent_id='agent-test',
         )
 
     monkeypatch.setattr(mod, 'build_memory_context', _memory_context)
-    monkeypatch.setattr(mod, 'run_blocking', run_blocking_spy)
-    monkeypatch.setattr(mod, '_create_fixed_search_memory_tool', lambda: fixed_tool_spy)
-    monkeypatch.setattr(mod, 'get_memory_external_provider_service', lambda: provider)
 
-    monkeypatch.setattr(
-        'management.services.memory.context.get_memory_context_service',
-        lambda: context_service_stub,
-    )
-    monkeypatch.setattr(
-        'management.services.memory.provider.build_memory_service_for_agent',
-        lambda **kwargs: None,
-    )
-    monkeypatch.setattr(
-        'management.services.memory.records._resolve_tenant_embedding_model_info',
-        lambda tenant_id: {'model_id': 1},
-    )
-    monkeypatch.setattr(
-        mod,
-        'tenant_config_manager',
-        SimpleNamespace(get_context_policy=lambda tenant_id: {}),
-    )
+    started = threading.Event()
+    local_started = threading.Event()
+    calls = []
 
-    return SimpleNamespace(
-        run_blocking=run_blocking_spy,
-        fixed_tool=fixed_tool_spy,
-        context_service=context_service_stub,
-        provider=provider,
-    )
+    async def run(lane, spec, fn):
+        calls.append((lane, spec.task_name, spec.owner))
+        return await asyncio.to_thread(fn)
 
+    async def external(**kwargs):
+        started.set()
+        assert local_started.wait(3)
+        if failed:
+            raise RuntimeError("provider offline")
+        return [SimpleNamespace(memory_id=None, external_id="external", content="Desk lamp", score=0.92,
+                                source="provider", metadata={})]
 
-async def _run_create_agent_config(monkeypatch, provider, query):
-    import management.services.agent.preparation.compiler as mod
+    async def vector(*args, **kwargs):
+        local_started.set()
+        assert started.wait(3), "External and local recall must overlap"
+        return [SimpleNamespace(memory_id=7, content="Natural light", is_external=False)]
 
-    handle = _setup_memory_runtime(monkeypatch, provider)
+    manager = SimpleNamespace(run=run, submit=Mock())
+    provider = SimpleNamespace(search_all_enabled=AsyncMock(side_effect=external))
+    service = Mock()
+    service.build_context = AsyncMock(return_value=SimpleNamespace(tenant_long_term=[], user_long_term=[]))
+    service.retrieval_service.search = AsyncMock(side_effect=vector)
+    service.pipeline.run.return_value.into_memory_search_context.return_value = SimpleNamespace(agent_short_term=[])
+    tool = Mock()
+    tool.format_search_context.return_value = "Found local memory"
+    monkeypatch.setattr(io, "get_current_thread_manager", lambda: manager)
+    monkeypatch.setattr(mod, "tenant_memory_enabled", lambda tenant: True)
+    monkeypatch.setattr(mod, "_build_runtime_store_tool", lambda *a, **kw: None)
+    monkeypatch.setattr(mod, "_create_fixed_search_memory_tool", lambda: tool)
+    monkeypatch.setattr(mod, "get_memory_external_provider_service", lambda: provider)
+    monkeypatch.setattr("management.services.memory.context.get_memory_context_service", lambda: service)
+    monkeypatch.setattr("management.services.memory.records._resolve_tenant_embedding_model_info", lambda _: {})
+    monkeypatch.setattr("management.services.memory.runtime_embedding.compute_runtime_embedding",
+                        AsyncMock(return_value=[1.0]))
+    monkeypatch.setattr(mod.tenant_config_manager, "get_model_config", Mock(return_value=model_record()))
+    monkeypatch.setattr(mod, "read_tenant_context_policy", lambda _: None)
+    monkeypatch.setattr(mod, "read_tenant_capacity_reserve_policy", Mock(return_value=CapacityReservePolicy()))
     config = await mod.create_agent_config(
-        agent_id='agent-test',
-        tenant_id='tenant-test',
-        user_id='user-test',
-        last_user_query=query,
-        allow_memory_search=True,
+        agent_id="agent-test", tenant_id="tenant-test", user_id="user-test", last_user_query=query,
+        allow_memory_search=True, memory_query_deadline=time.monotonic() + 10,
     )
-    return config, handle
-
-
-def _assert_search_memory_event(config):
-    tool_events = [
-        event
-        for event in config.pre_run_tool_events
-        if event.get('type') == 'tool' and event.get('tool_name') == 'search_memory'
-    ]
-    assert tool_events, 'pre_run_tool_events must contain a search_memory tool event'
-    arguments = tool_events[0].get('tool_arguments') or {}
-    assert arguments.get('top_k') == 5
-    return arguments
-
-
-@pytest.mark.case_id(CASE_ID)
-@pytest.mark.stage('D3')
-@pytest.mark.asyncio
-async def test_memory_presearch_run_blocking_and_provider_degradation(monkeypatch, caplog):
-    caplog.set_level(logging.WARNING, logger='create_agent_info')
-
-    provider = _ExternalProviderStub(results=[
-        _FixedSearchResult('mem-1', 'tenant preference A', 0.9, source='stub'),
-        _FixedSearchResult('mem-2', 'user preference B', 0.8, source='stub'),
-    ])
-    config, handle = await _run_create_agent_config(monkeypatch, provider, 'hello memory')
-
-    assert config is not None
-    presearch_calls = [
-        call
-        for call in handle.run_blocking.calls
-        if call['task_name'] == 'memory-presearch'
-    ]
-    assert presearch_calls, 'memory pre-search must run via run_blocking'
-    call = presearch_calls[0]
-    assert call['lane'] == 'model-tool-io'
-    assert call['owner'] == 'runtime'
-    assert tuple(call['args']) == ('hello memory', 5)
-
-    assert handle.fixed_tool.external_results is not None
-    assert len(handle.fixed_tool.external_results) == 2
-    assert handle.fixed_tool.forward_calls
-    assert handle.fixed_tool.forward_calls[-1] == {'query': 'hello memory', 'top_k': 5}
-    assert provider.search_calls
-
-    arguments = _assert_search_memory_event(config)
-    assert arguments.get('query') == 'hello memory'
-
-    logs = [
-        event
-        for event in config.pre_run_tool_events
-        if event.get('type') == 'execution_logs'
-    ]
-    assert logs and logs[-1].get('content') == FIXED_SEARCH_RESULT
-
-    failing_provider = _ExternalProviderStub(error=RuntimeError('search unavailable'))
-    config2, handle2 = await _run_create_agent_config(monkeypatch, failing_provider, 'hello memory')
-
-    assert config2 is not None
-    assert handle2.fixed_tool.external_results is None
-    assert handle2.fixed_tool.forward_calls
-    _assert_search_memory_event(config2)
-
-    assert 'event=external_provider_search_failed' in caplog.text
-
-    boundary_provider = _ExternalProviderStub(results=[])
-    config3, handle3 = await _run_create_agent_config(monkeypatch, boundary_provider, '')
-
-    assert config3 is not None
-    assert handle3.fixed_tool.forward_calls
-    assert handle3.fixed_tool.forward_calls[-1] == {'query': '', 'top_k': 5}
-    arguments3 = _assert_search_memory_event(config3)
-    assert arguments3.get('query') == ''
+    assert config is not None and config.context_items and config.context_manager_config is not None
+    service.build_context.assert_awaited_once()
+    tool_event, log = config.pre_run_tool_events
+    assert tool_event["tool_name"] == "search_memory"
+    assert tool_event["tool_arguments"] == {"query": query, "top_k": 5}
+    assert log["type"] == "execution_logs"
+    for task in ("memory-vector-search", "memory-external-search", "memory-long-term"):
+        assert ("memory-read", task, "memory") in calls
+    if not query:
+        provider.search_all_enabled.assert_not_awaited()
+        assert log["content"] == "No relevant memories found."
+        return
+    provider.search_all_enabled.assert_awaited_once()
+    args = provider.search_all_enabled.await_args.kwargs
+    assert args["tenant_id"] == "tenant-test" and args["request"].query == query and args["limit"] == 5
+    assert log["content"] == "Found local memory"
+    assert service.pipeline.run.call_args.kwargs["internal_results"][0].memory_id == 7
+    external_results = tool.format_search_context.call_args.args[1]
+    if failed:
+        assert external_results is None
+        assert "event=memory_operation_degraded operation=memory-external-search" in caplog.text
+    else:
+        assert [hit.content for hit in external_results] == ["Desk lamp"]

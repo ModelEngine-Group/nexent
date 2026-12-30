@@ -1,16 +1,18 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 """D2 skill and skill-marketplace API contracts."""
 
 from __future__ import annotations
-from shared.factories.skill import _skill_payload, _create_skill, _delete_skill
-from shared.resource_ids import absent_numeric_id
 
 import uuid
 
 import pytest
 
-from shared.asset_registry import register_asset
+from infrastructure.official_skill_packages import OFFICIAL_TOOL_PACKAGES
+from shared.asset_registry import AssetDependencyError, register_asset
 from shared.factories.ownership import register_owned_http
-from shared.http import assert_status, client
+from shared.factories.skill import _create_skill, _delete_skill
+from shared.http import assert_status, client, response_message
 
 
 STAGE = pytest.mark.stage("D2")
@@ -45,22 +47,23 @@ async def test_official_zip_install_json_create_and_upload_lifecycle(tenant_a_ad
     async with client("config", token=tenant_a_user.access_token) as api:
         official = await api.get("/skills/official")
         assert_status(official, 200)
+    # Only tool-backed bundles enforce both content protection and name conflicts.
     installable = sorted(
         str(item["name"]) for item in official.json()["skills"]
-        if item.get("status") == "installable" and item.get("name")
+        if item.get("status") == "installable" and item.get("name") in OFFICIAL_TOOL_PACKAGES
     )
-    if len(installable) < 2:
-        raise AssertionError(
-            "official ZIP assets require at least two installable skills; "
-            f"official list exposed {installable}"
+    if not installable:
+        raise AssetDependencyError(
+            "skills", "official_tool_zip", consumer_case_id="API-077",
+            detail="An uninstalled official tool Skill is required in the isolated tenant.",
         )
-    refresh_name, shadow_name = installable[0], installable[1]
+    refresh_name = installable[0]
 
     async with client("config", token=tenant_a_user.access_token) as api:
         installed = await api.post("/skills/install", json={"skill_names": [refresh_name]})
         assert_status(installed, 200)
-        register_owned_http(tenant_a_user, 'owned_skills', refresh_name, f'/skills/{refresh_name}')
         assert refresh_name in installed.json()["installed"]
+        register_owned_http(tenant_a_user, 'owned_skills', refresh_name, f'/skills/{refresh_name}')
         fetched = await api.get(f"/skills/{refresh_name}")
         assert_status(fetched, 200)
         assert fetched.json().get("source") == "official"
@@ -68,9 +71,14 @@ async def test_official_zip_install_json_create_and_upload_lifecycle(tenant_a_ad
         tampered = await api.put(
             f"/skills/{refresh_name}", json={"description": "tampered by API-077"}
         )
-        assert_status(tampered, 200)
+        assert_status(tampered, 400)
+        assert "Copy the official Skill before editing it" in response_message(tampered)
+        unchanged = await api.get(f"/skills/{refresh_name}")
+        assert_status(unchanged, 200)
+        assert unchanged.json()["description"] == original_description
         reinstalled = await api.post("/skills/install", json={"skill_names": [refresh_name]})
         assert_status(reinstalled, 200)
+        assert refresh_name in reinstalled.json()["installed"]
         refreshed = await api.get(f"/skills/{refresh_name}")
         assert_status(refreshed, 200)
         assert refreshed.json().get("source") == "official"
@@ -80,12 +88,15 @@ async def test_official_zip_install_json_create_and_upload_lifecycle(tenant_a_ad
         assert refreshed.json().get("description") != "tampered by API-077"
     await _delete_skill(tenant_a_user, refresh_name)
 
+    # Reuse the released name so no unrelated package or numbered alias is touched.
+    shadow_name = refresh_name
     shadow = await _create_skill(tenant_a_user, exact_name=shadow_name)
     assert shadow["name"] == shadow_name
     try:
         async with client("config", token=tenant_a_user.access_token) as api:
             installed = await api.post("/skills/install", json={"skill_names": [shadow_name]})
-            assert_status(installed, 200)
+            assert_status(installed, 400)
+            assert "Rename it before installing the official Skill" in response_message(installed)
             preserved = await api.get(f"/skills/{shadow_name}")
             assert_status(preserved, 200)
             assert preserved.json().get("source") == "custom"
@@ -118,7 +129,7 @@ async def test_official_zip_install_json_create_and_upload_lifecycle(tenant_a_ad
 
     # Create a separate batch-scoped Skill after the delete assertion. Later
     # D3 binding/runtime cases reuse it; the daily cleanup removes it.
-    shared = await _create_skill(tenant_a_user, "daily-shared")
+    shared = await _create_skill(tenant_a_user, "daily-shared", formatter=True, share_in_tenant=True)
     shared_name = str(shared["name"])
     shared_id = int(shared["skill_id"])
     cleanup = {

@@ -11,7 +11,8 @@ const ID = "PW-AUTO-37453582F1CFB11D";
 const SEARCH = "搜索 Skill 名称、描述或标签";
 
 journey(ID, async (context) => {
-  const { page, contract, expect } = context;
+  const { page: consumer, contract, expect } = context;
+  const page = consumer;
   const token = runToken(ID);
   const prefix = `d4-repo-${token}`;
   const source = `${prefix}-a`;
@@ -20,29 +21,31 @@ journey(ID, async (context) => {
   const copy = `d4-copy-${token}`;
   const tagName = `d4-tag-${token}`;
   const tagValue = `d4-value-${token}`;
-  const skills = new SkillPage(page);
+  const skills = new SkillPage(consumer);
   let reviewer: Awaited<ReturnType<typeof loginIsolated>> | undefined;
   let bucketId = 0;
   let definitionId = 0;
   let valueId = 0;
   let sourceId = 0;
-  const owned = new Set<string>();
+  const owned = new Map<string, "tenant_a_dev" | "tenant_a_admin">();
+  const detail = () => page.getByRole("dialog").filter({ has: page.getByRole("heading", { name: source, exact: true }) });
+  const installDialog = consumer.getByRole("dialog").filter({ hasText: "安装技能" });
   let total = 0;
   let conflictStatus = 0;
   let installedStatus = 0;
   let filtered: any[] = [];
   let predicates: any[] = [];
   const searchBox = () => page.getByPlaceholder(SEARCH, { exact: true }).locator("visible=true");
-  const card = (name: string) => skills.card(name).locator("visible=true");
+  const card = (name: string) => new SkillPage(page).card(name).locator("visible=true");
   const repositoryResponse = (predicate: (url: URL) => boolean = () => true) => page.waitForResponse((response) => {
     const url = new URL(response.url());
     return response.request().method() === "GET" && url.pathname.endsWith("/repository/skill") &&
       url.searchParams.get("status") === "shared" && predicate(url);
   });
-  const registerSkill = (name: string) => {
-    owned.add(name);
+  const registerSkill = (name: string, identity: "tenant_a_dev" | "tenant_a_admin" = "tenant_a_dev") => {
+    owned.set(name, identity);
     registerReadyAsset("skills", `repository_${name}`, name, ID, {
-      service: "config", identity: "tenant_a_dev", method: "DELETE",
+      service: "config", identity, method: "DELETE",
       path: `/skills/${encodeURIComponent(name)}`, allowed_statuses: [200, 404],
     });
   };
@@ -52,8 +55,9 @@ journey(ID, async (context) => {
         const cleared = await reviewer.page.request.put(`/api/tag-libraries/assignments/skill/${sourceId}`, { data: { value_ids: [] } });
         if (![200, 404].includes(cleared.status())) throw new Error(`owned tag assignment cleanup returned ${cleared.status()}`);
       }
-      for (const name of owned) {
-        const deleted = await page.request.delete(`/api/skills/${encodeURIComponent(name)}`);
+      for (const [name, identity] of owned) {
+        const owner = identity === "tenant_a_admin" ? reviewer!.page : consumer;
+        const deleted = await owner.request.delete(`/api/skills/${encodeURIComponent(name)}`);
         if (![200, 404].includes(deleted.status())) throw new Error(`owned Skill cleanup returned ${deleted.status()}`);
       }
       if (reviewer) for (const path of [
@@ -69,11 +73,15 @@ journey(ID, async (context) => {
   await executeFixedScenario(context, {
     preconditions: [async () => {
       await loginCurrent(page, "tenant_a_dev");
-      for (const name of [source, second, conflict]) {
-        await skills.open();
-        await skills.upload(name, token, () => registerSkill(name));
-      }
+      await skills.open();
+      await skills.upload(conflict, token, () => registerSkill(conflict));
       reviewer = await loginIsolated(page, "tenant_a_admin");
+      // A visible source counts as installed. Keep the private originals with the publisher.
+      const publisher = new SkillPage(reviewer.page);
+      for (const name of [source, second]) {
+        await publisher.open();
+        await publisher.upload(name, token, () => registerSkill(name, "tenant_a_admin"));
+      }
       const libraries = await reviewer.page.request.get("/api/tag-libraries");
       expect(libraries.ok()).toBe(true);
       const bucket = (await libraries.json()).find((item: any) => item.bucket_key === "default_resource" && item.status === "active");
@@ -96,7 +104,7 @@ journey(ID, async (context) => {
         service: "config", identity: "tenant_a_admin", method: "DELETE",
         path: `/tag-libraries/${bucketId}/definitions/${definitionId}/values/${valueId}`, allowed_statuses: [200, 404],
       });
-      const inventory = await page.request.get("/api/skills"); expect(inventory.ok()).toBe(true);
+      const inventory = await reviewer.page.request.get("/api/skills"); expect(inventory.ok()).toBe(true);
       const original = (await inventory.json()).skills.filter((item: any) => item.name === source);
       expect(original).toHaveLength(1); sourceId = Number(original[0].skill_id);
       const assigned = await reviewer.page.request.put(`/api/tag-libraries/assignments/skill/${sourceId}`, { data: { value_ids: [valueId] } });
@@ -107,9 +115,10 @@ journey(ID, async (context) => {
         path: `/tag-libraries/assignments/skill/${sourceId}`, json: { value_ids: [] }, allowed_statuses: [200, 404],
       });
       for (const name of [source, second]) {
-        await skills.open(); await skills.search(name); await skills.apply(name);
-        await new SkillPage(reviewer.page).approve(name);
+        await publisher.open(); await publisher.search(name); await publisher.apply(name);
+        await publisher.approve(name);
       }
+      // Filter as the consumer who cannot access the private source skills.
       const waiting = repositoryResponse();
       await page.goto(appPath("/resource-space?tab=skill"));
       const response = await waiting; expect(response.ok()).toBe(true);
@@ -136,7 +145,8 @@ journey(ID, async (context) => {
         const waiting = repositoryResponse((url) => Boolean(url.searchParams.get("tag_predicates")));
         await page.getByRole("button", { name: "按标签筛选", exact: true }).click();
         const popup = page.locator(".ant-popover:visible");
-        // The grouped tag filter lists the values of its only dimension right away.
+        // Built-in dimensions may be selected before this run's owned definition.
+        await popup.getByRole("button", { name: tagName, exact: true }).click();
         await popup.getByRole("checkbox", { name: tagValue, exact: true }).click();
         const response = await waiting; expect(response.ok()).toBe(true);
         predicates = JSON.parse(new URL(response.url()).searchParams.get("tag_predicates")!);
@@ -153,23 +163,24 @@ journey(ID, async (context) => {
       },
       async () => {
         await page.getByRole("button", { name: source, exact: true }).locator("visible=true").click();
-        const dialog = page.locator(".skill-detail-modal:visible");
-        await expect(dialog.getByRole("heading", { name: source, exact: true })).toBeVisible();
-        await expect(dialog).toContainText(`deterministic D4 skill ${token}`);
-        await expect(dialog).toContainText(tagValue);
+        await expect(detail()).toBeVisible();
+        await expect(detail()).toContainText(`deterministic D4 skill ${token}`);
+        await expect(detail()).toContainText(tagValue);
         return "current ResourceDetail shows the owned listing name, description and controlled tag";
       },
       async () => {
-        await page.locator(".skill-detail-modal:visible .ant-modal-close").click();
-        await card(source).getByRole("button", { name: /^复\s*制$/ }).click();
-        await expect(page.getByRole("dialog", { name: "复制为我的 Skill", exact: true })).toBeVisible();
+        await detail().getByRole("button", { name: "关闭", exact: true }).click();
+        await expect(detail()).toBeHidden();
+        await expect(card(source)).toBeVisible();
+        await card(source).getByRole("button", { name: /^安\s*装$/ }).click();
+        await expect(installDialog).toBeVisible();
         return "opened copy/rename dialog from the real ResourceCard footer";
       },
       async () => {
-        const modal = page.getByRole("dialog", { name: "复制为我的 Skill", exact: true });
+        const modal = installDialog;
         await modal.getByPlaceholder("请输入 Skill 名称").fill(conflict);
         const waiting = page.waitForResponse((r) => r.request().method() === "POST" && /\/repository\/skill\/\d+\/install$/.test(new URL(r.url()).pathname));
-        const [response] = await Promise.all([waiting, modal.getByRole("button", { name: /^复\s*制$/ }).click()]);
+        const [response] = await Promise.all([waiting, modal.getByRole("button", { name: /^安\s*装$/ }).click()]);
         conflictStatus = response.status(); expect(conflictStatus).toBe(409);
         expect((await response.json()).message.type).toBe("skill_duplicate");
         await expect(modal).toContainText(/当前租户已存在同名 Skill/);
@@ -177,12 +188,12 @@ journey(ID, async (context) => {
         return "proven local name conflict returned 409/skill_duplicate and no success navigation";
       },
       async () => {
-        const modal = page.getByRole("dialog", { name: "复制为我的 Skill", exact: true });
+        const modal = installDialog;
         await modal.getByPlaceholder("请输入 Skill 名称").fill(copy);
         const waiting = page.waitForResponse((r) => r.request().method() === "POST" && /\/repository\/skill\/\d+\/install$/.test(new URL(r.url()).pathname));
-        const [response] = await Promise.all([waiting, modal.getByRole("button", { name: /^复\s*制$/ }).click()]);
+        const [response] = await Promise.all([waiting, modal.getByRole("button", { name: /^安\s*装$/ }).click()]);
         installedStatus = response.status(); expect(response.ok()).toBe(true); registerSkill(copy);
-        await expect(page.getByText(/Skill 已复制为|Skill 复制成功/)).toBeVisible();
+        await expect(page.getByText(/Skill 已安装为|Skill 安装成功/)).toBeVisible();
         await expect(modal).toBeHidden(); await skills.open(); await skills.search(copy);
         await expect(card(copy)).toBeVisible();
         return "unique rename copied successfully and Mine contains the independently owned copy";

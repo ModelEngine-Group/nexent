@@ -1,0 +1,22 @@
+schema_version: '1.0'
+change:
+  change_id: REPOSITORY-MODEL-E2E-20261229
+  change_type: test-fix
+  title: Align repository, memory, model and Skill tests with current execution boundaries
+  description: >-
+    Reconcile batch b-dd9503c31b077016b4 with the unified review API and current UI, scoped
+    Skill fixtures, Agent memory lanes, relocated model services and versioned migrations.
+    Keep the real provider discovery and voice error checks. Report missing offline image
+    prerequisites separately. Verify withdrawals via the unified API from PR 4752.
+    Use structured tag predicates for Agent and Skill filtering and protected official packages for read-only checks.
+    Use owned listings and per-test databases. Keep all browser and provider prerequisites.
+  affected_features:
+    existing: [AGENT-REPO-SORT-MAIN-TAG, BE-MODEL-OUTLET-PERSISTENCE, BE-MODEL-OUTLET-SCHEMA, CHAT-MODEL-CONTROLS, F-031, F-032, F-038, F-039, F-069, F-070, F-072, F-073, F-075, F-078, F-079, F-080, F-087, MSRF-001, V5-PW-AUTO-37453582F1CFB11D, V5-PW-MARKET-AGENT-01, V5-PW-MCP-API-01, V5-PW-MCP-CONTAINER-01, V5-PW-MCP-REMOTE-01, V5-PW-MODEL-01, V5-PW-SKILL-01]
+    added: []
+    modified: []
+    retired: []
+  affected_cases:
+    existing: []
+    added: []
+    modified: [AGENT-REPO-SORT-MAIN-TAG-D4-001, AGT-AUTO-BCDD880DF58AECED, API-048, API-072, API-077, API-081, API-082, API-083, API-084, API-090, API-AUTO-13ACE833D2DCAA16, API-AUTO-79430DB80E20AF3D, API-AUTO-CB6D1F33A0BA0636, API-AUTO-D6C1BBC6199D63C0, CHAT-MODEL-CONTROLS-D2-002, CTR-013, CTR-015, MODEL-LEGACY-VOICE-D5-001, MODEL-OUTLET-PERSISTENCE-D3-001, MODEL-OUTLET-SCHEMA-D5-001, MSRF-D1-001, MSRF-D1-002, NL2S-ARTIFACT-D3-001, PW-AUTO-37453582F1CFB11D, PW-MARKET-AGENT-01, PW-MCP-API-01, PW-MCP-CONTAINER-01, PW-MCP-REMOTE-01, PW-MODEL-01, PW-SKILL-01, SKILL-LISTING-D2-001, SKILL-OFFICIAL-DEPLOYMENT-D5-001, SKILL-OFFICIAL-NATIVE-KB-D3-001, SKILL-TOOL-CONFIG-D2-001, UT-BE-AUTO-2448EA6E8C27143B]
+    retired: []

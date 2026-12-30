@@ -21,11 +21,13 @@ def _skill_payload(name: str, *, formatter: bool = False) -> dict:
 
 
 async def _create_skill(identity, prefix: str = "contract", *, exact_name: str | None = None, private: bool = False,
-                        formatter: bool = False) -> dict:
+                        formatter: bool = False, share_in_tenant: bool = False) -> dict:
     name = exact_name or f"{prefix}-{uuid.uuid4().hex[:10]}"
     payload = _skill_payload(name, formatter=formatter)
     if private:
         payload.update(ingroup_permission="PRIVATE", group_ids=[])
+    elif share_in_tenant:
+        payload["grant"] = {"scope": "all", "items": []}
     async with client("config", token=identity.access_token) as api:
         response = await api.post("/skills", json=payload)
     assert_status(response, 201)
@@ -67,7 +69,7 @@ async def prepare_skill(identity, *, role: str, cleanup_identity: str, owner: st
             raise AssertionError('current-batch Skill identity changed; refusing to overwrite cleanup ownership')
         return name
     created = await _create_skill(identity, 'local-skill', private=role == 'd4_created',
-                                  formatter=role == 'configurable')
+                                  formatter=role == 'configurable', share_in_tenant=role == 'configurable')
     name, skill_id = str(created['name']), int(created['skill_id'])
     register_asset('skills', role+'_id', skill_id, owner_case_id=owner, cleanup={
         'service':'config', 'identity':cleanup_identity, 'method':'DELETE',

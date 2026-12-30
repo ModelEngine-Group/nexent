@@ -1,3 +1,5 @@
+// Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 import { existsSync, readFileSync } from "node:fs";
 import { journey } from "../../infra/automation/d4/runner/journey";
 import { executeFixedScenario } from "../../infra/automation/d4/runner/scenario";
@@ -38,8 +40,8 @@ journey("PW-MCP-CONTAINER-01", async (context) => {
       async () => { await expect(mcp.card(name)).toBeVisible({ timeout: 300000 }); return "container creation/start completed"; },
       async () => { await mcp.health(name); return "container MCP became healthy"; },
       async () => { await mcp.openTools(name, "get_test_code"); return "container detail exposes its Tool list"; },
-      async () => { await mcp.enable(name); await mcp.card(name).getByRole("button", { name: "已启用", exact: true }).click(); await expect(mcp.card(name).getByRole("button", { name: "启用", exact: true })).toBeVisible(); await mcp.enable(name); return "disabled/stopped then re-enabled the container service"; },
-      async () => { await expect(mcp.card(name)).toContainText(/工具|Tool/); return "deterministic container Tool smoke remained available"; },
+      async () => { await mcp.enable(name); await mcp.setEnabled(name, false); await mcp.enable(name); return "disabled/stopped then re-enabled the container service"; },
+      async () => { await mcp.openTools(name, "get_test_code"); return "deterministic container Tool smoke remained available"; },
       async () => { await mcp.delete(name); return "deleted Container MCP and removed its Mine card"; },
     ],
     assertions: [

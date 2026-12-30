@@ -1,0 +1,34 @@
+schema_version: '1.0'
+change:
+  change_id: MODEL-PROBE-ERRORS-20261229
+  change_type: bugfix
+  bug_id: MODEL-PROBE-ERRORS-20261229
+  title: Preserve negative voice probes and distinguish Runtime transport failures
+  description: Return completed voice connection failures without retrying TLS or exposing provider responses.
+  observed_behavior: Voice SDK failures and Runtime transport errors become HTTP 500 for saved and temporary probes.
+  expected_behavior: Negative probes return connectivity false. Inconclusive Runtime calls return sanitized 502, 503 or 504.
+  escaped_stage: D3
+  coverage_gap:
+    type: missing_assertion
+    description: No isolated checks injected SDK connection failures and Runtime transport errors at both probe boundaries.
+  feature_contract_changed: false
+  affected_features:
+    existing: [F-040, F-180]
+    added: []
+    modified: []
+    retired: []
+  affected_cases:
+    existing: [API-054, CTR-006]
+    added: []
+    modified: [CTR-008, CTR-011]
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    behaviors:
+    - Verify voice success, rejected credentials, absence of TLS retry and provider detail redaction.
+    - Verify saved and temporary probe transport status mapping and unchanged unexpected failures.
+    reason: Inject SDK and AgentOS failures without live credentials or nondeterministic provider timing.
+    test_selectors:
+    - test/backend/services/test_model_probe_failures.py
+    - test/backend/services/test_model_health_service.py
+  notes: D3 retains real provider checks. CTR-008 uses an owned saved model and CTR-011 uses a draft.

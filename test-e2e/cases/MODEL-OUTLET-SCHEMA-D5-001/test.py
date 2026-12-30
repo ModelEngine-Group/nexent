@@ -4,7 +4,6 @@
 
 import json
 from contextlib import closing
-from pathlib import Path
 
 import psycopg2
 import pytest
@@ -12,10 +11,10 @@ from sqlalchemy import select
 from sqlalchemy.dialects import postgresql
 from management.db.models import ConversationRecord, ModelRecord
 from shared.factories.scratch_database import isolated_schema_database
+from shared.merged_migrations import merged_migration_sql
 from shared.postgres import postgres_connect_kwargs, postgres_scalar, postgres_sql
 
 pytestmark = [pytest.mark.case_id("MODEL-OUTLET-SCHEMA-D5-001"), pytest.mark.stage("D5")]
-ROOT = Path(__file__).resolve().parents[3]
 COLUMNS = {
     "reasoning_supported": "boolean",
     "reasoning_controls": "jsonb",
@@ -36,10 +35,7 @@ COLUMNS = {
 
 
 def migration_sql():
-    # D5 deliberately locks the deployment artifact, rather than a business API.
-    candidates = list((ROOT / "deploy/sql/migrations").glob("*_model_outlet_profile_columns.sql"))
-    assert len(candidates) == 1
-    return candidates[0].read_text(encoding="utf-8")
+    return merged_migration_sql("v2.9.0_004_model_outlet_profile_columns.sql")
 
 
 def prepare_previous_table():
@@ -129,15 +125,14 @@ def test_first_pr_schema_covers_orm_columns_without_later_migrations(table_name)
                      "DROP COLUMN IF EXISTS selected_model_id, "
                      "DROP COLUMN IF EXISTS model_parameter_preferences, "
                      "DROP COLUMN IF EXISTS model_parameter_preferences_version;")
-        migrations = ROOT / "deploy/sql/migrations"
-        suffixes = ["model_outlet_profile_columns", "model_output_default",
-                    "conversation_model_preferences", "model_http_headers"]
-        paths = []
-        for suffix in suffixes:
-            matches = list(migrations.glob("*_" + suffix + ".sql"))
-            assert len(matches) <= 1
-            paths.extend(matches)
-        sql = "\n".join(path.read_text(encoding="utf-8") for path in paths)
+        sections = [
+            migration_sql(),
+            merged_migration_sql("v2.9.0_005_model_output_default.sql"),
+            merged_migration_sql("v2.9.0_006_conversation_model_preferences.sql"),
+            merged_migration_sql("v2.9.0_007_model_http_headers.sql"),
+        ]
+        assert all(section.strip() for section in sections)
+        sql = "\n".join(sections)
         postgres_sql(sql)
         model = ModelRecord if table_name == "model_record_t" else ConversationRecord
         statement = select(model).limit(0).compile(
@@ -147,7 +142,6 @@ def test_first_pr_schema_covers_orm_columns_without_later_migrations(table_name)
         with closing(psycopg2.connect(**postgres_connect_kwargs())) as connection:
             with connection, connection.cursor() as cursor:
                 cursor.execute(str(statement))
-        assert len(paths) == len(suffixes)
         row = json.loads(postgres_scalar("SELECT row_to_json(t) FROM nexent.model_record_t t;"))
         assert row["http_headers"] == {}
         assert row["temperature"] == 0 and row["top_p"] == 0

@@ -10,6 +10,7 @@ import uuid
 import pytest
 
 from shared.http import assert_status, client
+from shared.repository_reviews import approve_listing
 from shared.asset_registry import register_asset, mark_asset_state
 
 
@@ -72,7 +73,7 @@ async def _delete_agent(identity, agent_id: int) -> None:
 @STAGE
 @pytest.mark.case_id("API-AUTO-79430DB80E20AF3D")
 @pytest.mark.asyncio
-async def test_agent_repository_detail_projects_snapshot_card_and_download_fields(tenant_a_dev) -> None:
+async def test_agent_repository_detail_projects_snapshot_card_and_download_fields(tenant_a_dev, tenant_a_admin) -> None:
     agent_id = await _draft(tenant_a_dev)
     try:
         version_no = await _publish(tenant_a_dev, agent_id, "repository-detail")
@@ -92,8 +93,13 @@ async def test_agent_repository_detail_projects_snapshot_card_and_download_field
                 },
             )
             assert_status(created, 200)
-            repository_id = int(created.json()["agent_repository_id"])
-            detail = await api.get(f"/repository/agent/{repository_id}")
+            async with client("config", token=tenant_a_admin.access_token) as reviewer:
+                repository_id = await approve_listing(reviewer, created.json(), "agent", agent_id)
+            try:
+                detail = await api.get(f"/repository/agent/{repository_id}")
+            finally:
+                removed = await api.patch(f"/repository/agent/{repository_id}/status", json={"status": "not_shared"})
+                assert_status(removed, 200)
         assert_status(detail, 200)
         payload = detail.json()
         assert payload["agent_repository_id"] == repository_id

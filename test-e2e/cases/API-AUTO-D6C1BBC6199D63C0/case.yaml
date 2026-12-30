@@ -47,8 +47,8 @@ case:
     action: 经 search_tag_predicates 传入多个谓词并同时给 search 文本，断言命中任一谓词的 agent 被并入搜索命中（谓词之间为并集）。
     expected: search_tag_predicates 多谓词取并集，命中任一谓词的 agent 与文本命中一起并入搜索。
   - order: 7
-    action: 经 tag 传入精确标签值，断言仅返回 record.tags 中精确含该值的 listing，子串与大小写不一致不命中。
-    expected: tag 精确匹配：仅 record.tags 精确含 tag 时保留，无子串/大小写误命中。
+    action: 分别通过 tag_predicates 传入两个标签定义及其值 ID，核对各自返回的智能体 ID 集合。
+    expected: 单个标签谓词仅命中绑定该值的两个智能体，未绑定该值的智能体被排除。
   - order: 8
     action: '请求 GET /repository/agent/mine 并传 tag_predicates，断言 items 中每个 agent 匹配谓词且均为租户可见 agent，且 items 不出现 {"new_agent_padding":
       true} 占位。'
@@ -65,7 +65,7 @@ case:
     be a list"（复用 _parse_tag_predicates 的固定文案）。
   - tag_predicates 多谓词取交集，仅同时满足全部谓词的 listing 命中；经 TagManagementDB.filter_authorized_resource_ids 仅 tenant 授权可见资源可入选。
   - search_tag_predicates 多谓词取并集，命中任一谓词的 agent 与文本命中一起并入搜索。
-  - tag 精确匹配：仅 record.tags 精确含 tag 时保留，无子串/大小写误命中。
+  - 单个标签谓词仅命中绑定该值的两个智能体，未绑定该值的智能体被排除。
   - mine 的 tag_predicates 过滤后 items 均匹配且可见，且 items 无 new_agent_padding 占位。
   - 未授权请求返回 401；跨租户 listing 不出现在 items 与 pagination.total 中，不泄露其他租户数据。
   forbidden_side_effects: []
@@ -82,7 +82,7 @@ case:
     - 对 search_tag_predicates 分别传非法 JSON 与合法 JSON 非数组，断言 400 且 detail 与 tag_predicates 相同（_parse_tag_predicates 复用同一错误文案）。
     - 构造多个符合 consts.model.TagAssignmentFilter 的谓词对象并 JSON 数组编码后经 tag_predicates 传入，断言仅返回同时匹配所有谓词的 listing（谓词之间为交集过滤）。
     - 经 search_tag_predicates 传入多个谓词并同时给 search 文本，断言命中任一谓词的 agent 被并入搜索命中（谓词之间为并集）。
-    - 经 tag 传入精确标签值，断言仅返回 record.tags 中精确含该值的 listing，子串与大小写不一致不命中。
+    - 分别通过 tag_predicates 传入两个标签定义及其值 ID，核对各自返回的智能体 ID 集合。
     - '请求 GET /repository/agent/mine 并传 tag_predicates，断言 items 中每个 agent 匹配谓词且均为租户可见 agent，且 items 不出现 {"new_agent_padding":
       true} 占位。'
     - 用缺失/非法 authorization 请求列表与 mine 接口，断言返回 401；用另一租户（或越权身份）请求，断言不返回非本租户可见 listing，且分页 total 不计入。
@@ -95,6 +95,6 @@ case:
       be a list"（复用 _parse_tag_predicates 的固定文案）。
     - tag_predicates 多谓词取交集，仅同时满足全部谓词的 listing 命中；经 TagManagementDB.filter_authorized_resource_ids 仅 tenant 授权可见资源可入选。
     - search_tag_predicates 多谓词取并集，命中任一谓词的 agent 与文本命中一起并入搜索。
-    - tag 精确匹配：仅 record.tags 精确含 tag 时保留，无子串/大小写误命中。
+    - 单个标签谓词仅命中绑定该值的两个智能体，未绑定该值的智能体被排除。
     - mine 的 tag_predicates 过滤后 items 均匹配且可见，且 items 无 new_agent_padding 占位。
     - 未授权请求返回 401；跨租户 listing 不出现在 items 与 pagination.total 中，不泄露其他租户数据。

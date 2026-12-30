@@ -52,9 +52,10 @@ def _saved_model(models: list[dict], capability: str | None = None) -> dict:
 
 
 @asynccontextmanager
-async def _temporary_model(identity, capability: str = "llm"):
+async def _temporary_model(identity, capability: str = "llm", *, config=None):
     display_name = f"d3-{capability}-{uuid.uuid4().hex[:10]}"
-    payload = model_request(capability, display_name=display_name)
+    payload = ({**config, "display_name": display_name} if config is not None
+               else model_request(capability, display_name=display_name))
     async with client("config", token=identity.access_token, timeout=MODEL_TIMEOUT) as api:
         created = await api.post("/model/create", json=payload)
     assert_status(created, 200)
@@ -79,7 +80,11 @@ async def _provider_core(identity) -> None:
         assert_status(discovered, 200)
         discovered_ids = {model["id"] for model in discovered.json()["data"] if model.get("id")}
         retained_id = payload["model_name"]
-        assert retained_id in discovered_ids, "The provider did not discover the configured LLM"
+        assert discovered_ids, "Provider discovery returned no model IDs"
+        assert retained_id in discovered_ids, (
+            f"Configured LLM was absent from {len(discovered_ids)} provider IDs. "
+            "Check models.yaml preferred_model against this account's provider catalog."
+        )
         other_ids = discovered_ids - {retained_id}
         if not other_ids:
             raise AssetDependencyError(
@@ -259,15 +264,36 @@ async def _saved_health_negative(identity) -> None:
     assert invalid.status_code in {400, 404}
 
 
+def _timeout_config() -> dict:
+    return {
+        "model_factory": "OpenAI-API-Compatible", "model_name": "missing",
+        "model_type": "llm", "api_key": f"invalid-{uuid.uuid4().hex}",
+        "base_url": "http://10.255.255.1:9", "timeout_seconds": 5,
+    }
+
+
+def _assert_probe_failure(response, payload, *, timeout_case):
+    assert payload["api_key"] not in response.text
+    if response.status_code == 200:
+        assert response.json()["data"]["connectivity"] is False
+    else:
+        assert_status(response, (502, 503, 504) if timeout_case else (400, 422))
+
+
+async def _saved_timeout(identity) -> None:
+    async with _temporary_model(identity, config=_timeout_config()) as (name, payload):
+        async with client("config", token=identity.access_token, timeout=MODEL_TIMEOUT) as api:
+            response = await api.post("/model/healthcheck", params={"display_name": name, "model_type": "llm"})
+        _assert_probe_failure(response, payload, timeout_case=True)
+
+
 async def _temporary_health(identity, *, valid: bool, timeout_case: bool = False) -> None:
     if valid:
         payload = model_request("llm", display_name=f"probe-{uuid.uuid4().hex[:8]}")
     else:
-        payload = {
-            "model_factory": "OpenAI-API-Compatible", "model_name": "missing",
-            "model_type": "llm", "api_key": "invalid", "display_name": "temporary-invalid",
-            "base_url": "http://10.255.255.1:9" if timeout_case else "not-a-url",
-        }
+        payload = {**_timeout_config(), "display_name": "temporary-invalid"}
+        if not timeout_case:
+            payload["base_url"] = "not-a-url"
     async with client("config", token=identity.access_token, timeout=MODEL_TIMEOUT) as api:
         response = await api.post("/model/temporary_healthcheck", json=payload)
     if valid:
@@ -275,11 +301,7 @@ async def _temporary_health(identity, *, valid: bool, timeout_case: bool = False
         assert response.json()["data"]["connectivity"] is True
         assert payload["api_key"] not in response.text
     else:
-        if response.status_code == 200:
-            assert response.json().get("data", {}).get("connectivity") is False
-        else:
-            assert response.status_code in ({502, 503, 504} if timeout_case else {400, 422})
-        assert payload["api_key"] not in response.text
+        _assert_probe_failure(response, payload, timeout_case=timeout_case)
 
 
 def _voice_ws_url(kind: str) -> str:
@@ -409,9 +431,19 @@ async def _stt_core(identity) -> None:
     )
 
 
+def _invalid_voice_config(kind: str) -> dict:
+    # A name alone can fall back to the tenant's working default.
+    configured = model_request(kind)
+    invalid = f"invalid-{uuid.uuid4().hex}"
+    return {key: configured[key] for key in ("model_name", "model_factory", "base_url")} | {
+        "api_key": invalid, "access_token": invalid, "model_appid": invalid,
+    }
+
+
 async def _stt_error(identity) -> None:
     events = await asyncio.to_thread(
-        _ws_exchange, "stt", {"model_name": "missing"}, b"invalid-audio", access_token=identity.access_token
+        _ws_exchange, "stt", _invalid_voice_config("stt"), b"invalid-audio",
+        access_token=identity.access_token, end_stt_audio=True,
     )
     assert any("error" in str(item).lower() for item in events)
 
@@ -426,7 +458,7 @@ async def _tts_core(identity) -> None:
 
 async def _tts_error(identity) -> None:
     events = await asyncio.to_thread(
-        _ws_exchange, "tts", {"text": "test", "model_name": "missing"}, access_token=identity.access_token
+        _ws_exchange, "tts", {"text": "test", **_invalid_voice_config("tts")}, access_token=identity.access_token
     )
     assert any("error" in str(item).lower() for item in events)
 
@@ -462,7 +494,7 @@ async def execute_model_and_multimodal_scenario(case: dict, tenant_a_admin, tena
         "API-053": lambda: _model_list_boundaries(tenant_a_admin),
         "CTR-006": lambda: _saved_health(tenant_a_admin),
         "CTR-007": lambda: _saved_health_negative(tenant_a_admin),
-        "CTR-008": lambda: _temporary_health(tenant_a_user, valid=False, timeout_case=True),
+        "CTR-008": lambda: _saved_timeout(tenant_a_admin),
         "CTR-009": lambda: _temporary_health(tenant_a_user, valid=True),
         "CTR-010": lambda: _temporary_health(tenant_a_user, valid=False),
         "CTR-011": lambda: _temporary_health(tenant_a_user, valid=False, timeout_case=True),

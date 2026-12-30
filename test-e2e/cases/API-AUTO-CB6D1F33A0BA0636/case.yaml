@@ -6,66 +6,60 @@ case:
   feature_id: F-079
   business_rule_ids:
   - F-079-RULE-01
-  title: 仓库/我的技能列表 tag 精确过滤与 tag_predicates 谓词过滤｜命中/不命中·非法JSON 400·授权集合与跨租户隔离
+  title: 仓库/我的技能列表 tag_predicates 结构化标签过滤｜命中/不命中·非法JSON 400·授权集合与跨租户隔离
   type: API-IT
   priority: P1
   status: active
   automation: automated
-  objective: 仓库/我的技能列表 tag 精确过滤与 tag_predicates 谓词过滤｜命中/不命中·非法JSON 400·授权集合与跨租户隔离
+  objective: 仓库/我的技能列表 tag_predicates 结构化标签过滤｜命中/不命中·非法JSON 400·授权集合与跨租户隔离
   preconditions:
   - 本地接口集成测试环境可运行，后端服务与本地数据库已启动；不要求外部模型服务在线。
   - 设置 NEXENT_TEST_HOME，目录不位于 Nexent Git 仓库内。
   - 当次 run_id 已生成，所有新建资源名称带 run_id；测试基线固定为 develop 当前批次锁定的产品提交；执行时另记录实际被测 commit。
   - 所需本地资产存在且校验通过：${NEXENT_TEST_HOME}/config/users.yaml；${NEXENT_TEST_HOME}/config/secrets.env。
-  - users.yaml 中准备两个租户 TenantA 与 TenantB 的 DEV/Admin 账号；TenantA 已创建带指定标签（tag-a、tag-b）的技能并发布仓库 listing，TenantB 拥有独立技能与标签数据，用于跨租户隔离断言。
+  - users.yaml 中准备两个租户 TenantA 与 TenantB 的 DEV/Admin 账号；测试在 TenantA 创建三个技能、上架记录及标签值 tag-a、tag-b、tag-unused，使用 TenantB 核对跨租户隔离。
   test_data:
     legacy_asset_declaration: '- ${NEXENT_TEST_HOME}/config/users.yaml
 
       - ${NEXENT_TEST_HOME}/config/secrets.env'
   steps:
   - order: 1
-    action: 前置造数：以 TenantA 的 DEV/Admin 账号创建技能 S1（tags 含 tag-a）、S2（tags 含 tag-b）、S3（tags 含 tag-a、tag-b），分别发布为仓库 listing；记录
+    action: 前置造数：以 TenantA 的 Admin 账号创建私有技能 S1（tags 含 tag-a）、S2（tags 含 tag-b）、S3（tags 含 tag-a、tag-b），先发布 S1、S2，在 DEV 首次筛选后发布 S3；记录
       skill_id 与 skill_repository_id。
     expected: 仓库 listing 接口响应结构为 {"items":[...],"pagination":{"page":int,"page_size":int,"total":int,"total_pages":int}}，状态码
       200；item 含 skill_repository_id、skill_id、name、description、source、status、category_id、tags、icon、downloads、content、created_at
       序列化字段。
   - order: 2
-    action: 调用 GET /repository/skill?tag=tag-a（携带 authorization 头），断言返回 200，items 中每条 listing 的 tags 数组均包含 tag-a（SkillRepository.tags.any
-      精确元素匹配），pagination.total 与 TenantA 命中数量一致。
-    expected: tag 精确过滤按已给定 tag 进行元素包含匹配，命中时所有返回 item 的 tags 含该 tag，不命中时 items 为空且 total=0。
+    action: 通过 tag_predicates 分别传入 tag-a、tag-b 的定义 ID 和值 ID，调用 GET /repository/skill 并检查返回的技能 ID 和总数。
+    expected: tag-a 仅返回 S1、S3，tag-b 仅返回 S2、S3，两个查询的 total 均为 2，未绑定的标签返回空列表且 total 为 0。
   - order: 3
-    action: 调用 GET /repository/skill?tag=not-exist，断言返回 200，items 为空数组且 pagination.total 为 0（不命中返回空集而非报错）。
-    expected: tag_predicates 结构化谓词过滤将结果约束到标签授权 ID 集合（filter_authorized_resource_ids 以 tenant_id/"skill"/skill_ids/tag_predicates
-      求交集），命中/不命中与授权集合一致。
+    action: 调用 GET /repository/skill?tag_predicates=<未绑定的 tag-unused 谓词>，断言返回 200，items 为空数组且 pagination.total 为 0（不命中返回空集而非报错）。
+    expected: 未绑定的标签不命中任何技能，items 为空且 total 为 0。
   - order: 4
-    action: 构造合法 JSON 编码的 tag_predicates（list of TagAssignmentFilter，每项经 TagAssignmentFilter.model_validate 校验），调用 GET /repository/skill?tag_predicates=<合法谓词>，断言
-      200 且仅返回经 TagManagementDB.filter_authorized_resource_ids(tenant_id,"skill",visible_skill_ids,tag_predicates) 授权的技能对应
-      listing。
-    expected: 非法 JSON 或非列表的 tag_predicates 返回 400，detail 分别为 "tag_predicates must be valid JSON" 与 "tag_predicates must be
-      a list"，不返回 200 或 500。
+    action: 用同租户 DEV 账号在 S3 上架前后分别按 status=shared 和 tag-a 查询仓库，再按 tag-a 查询我的技能，核对管理员的上架列表和另一租户的隔离结果。
+    expected: 同租户 DEV 在 S3 上架前只看到 S1，上架后与发布者一样看到 S1 和 S3。私有源技能不会出现在 DEV 的我的技能中，另一租户看不到上架记录。
   - order: 5
     action: 传入非法 JSON 的 tag_predicates（如 tag_predicates={invalid），断言返回 400 且 detail 为 "tag_predicates must be valid JSON"。
-    expected: 我的技能接口响应结构为 {"items":[...],"counts":{"all":int,"created":int,"others":int},"pagination":{"page":int,"page_size":int,"total":int,"total_pages":int}}，tag_predicates
-      过滤后 items 与 counts 均基于过滤后集合。
+    expected: 返回 400，错误信息为 tag_predicates must be valid JSON。
   - order: 6
     action: 传入非列表 JSON 的 tag_predicates（如 {"a":1}），断言返回 400 且 detail 为 "tag_predicates must be a list"。
-    expected: 跨租户隔离：TenantB 请求不返回 TenantA 的 listing 或技能，标签统计与过滤不跨租户泄露。
+    expected: 返回 400，错误信息为 tag_predicates must be a list。
   - order: 7
     action: 调用 GET /repository/skill/mine?tag_predicates=<合法谓词>（同一 TenantA 用户），断言 200，items 仅包含授权技能，counts.all/created/others
       按过滤后集合统计。
-    expected: 跨租户隔离：TenantB 请求不返回 TenantA 的 listing 或技能，标签统计与过滤不跨租户泄露。
+    expected: 我的技能查询 tag-a 只返回 S1 和 S3，counts.all 为 2。
   - order: 8
     action: 调用 GET /repository/skill/mine?tag_predicates=<非法 JSON>，断言返回 400 且 detail 提示 tag_predicates 无效。
-    expected: 跨租户隔离：TenantB 请求不返回 TenantA 的 listing 或技能，标签统计与过滤不跨租户泄露。
+    expected: 我的技能查询拒绝非法 JSON 并返回 400。
   - order: 9
-    action: 跨租户：以 TenantB 账号分别调用 GET /repository/skill、GET /repository/skill?tag=tag-a、GET /repository/skill/mine，断言均返回 200
+    action: 跨租户：以 TenantB 账号分别调用 GET /repository/skill、GET /repository/skill?tag_predicates=<tag-a 谓词>、GET /repository/skill/mine，断言均返回 200
       且结果中不出现 TenantA 的 listing/skill（publisher_tenant_id 隔离），无跨租户标签数据泄露。
     expected: 跨租户隔离：TenantB 请求不返回 TenantA 的 listing 或技能，标签统计与过滤不跨租户泄露。
   expected_results:
   - 仓库 listing 接口响应结构为 {"items":[...],"pagination":{"page":int,"page_size":int,"total":int,"total_pages":int}}，状态码 200；item
     含 skill_repository_id、skill_id、name、description、source、status、category_id、tags、icon、downloads、content、created_at 序列化字段。
-  - tag 精确过滤按已给定 tag 进行元素包含匹配，命中时所有返回 item 的 tags 含该 tag，不命中时 items 为空且 total=0。
-  - tag_predicates 结构化谓词过滤将结果约束到标签授权 ID 集合（filter_authorized_resource_ids 以 tenant_id/"skill"/skill_ids/tag_predicates 求交集），命中/不命中与授权集合一致。
+  - tag-a 仅返回 S1、S3，tag-b 仅返回 S2、S3，两个查询的 total 均为 2，未绑定的标签返回空列表且 total 为 0。
+  - 同租户 DEV 仅能按标签找到已上架记录，无法通过我的技能查看管理员的私有源技能。
   - 非法 JSON 或非列表的 tag_predicates 返回 400，detail 分别为 "tag_predicates must be valid JSON" 与 "tag_predicates must be a list"，不返回
     200 或 500。
   - 我的技能接口响应结构为 {"items":[...],"counts":{"all":int,"created":int,"others":int},"pagination":{"page":int,"page_size":int,"total":int,"total_pages":int}}，tag_predicates
@@ -79,25 +73,22 @@ case:
   contract:
     protocol: HTTP API
     request_expectations:
-    - 前置造数：以 TenantA 的 DEV/Admin 账号创建技能 S1（tags 含 tag-a）、S2（tags 含 tag-b）、S3（tags 含 tag-a、tag-b），分别发布为仓库 listing；记录 skill_id
+    - 前置造数：以 TenantA 的 Admin 账号创建私有技能 S1（tags 含 tag-a）、S2（tags 含 tag-b）、S3（tags 含 tag-a、tag-b），先发布 S1、S2，在 DEV 首次筛选后发布 S3；记录 skill_id
       与 skill_repository_id。
-    - 调用 GET /repository/skill?tag=tag-a（携带 authorization 头），断言返回 200，items 中每条 listing 的 tags 数组均包含 tag-a（SkillRepository.tags.any
-      精确元素匹配），pagination.total 与 TenantA 命中数量一致。
-    - 调用 GET /repository/skill?tag=not-exist，断言返回 200，items 为空数组且 pagination.total 为 0（不命中返回空集而非报错）。
-    - 构造合法 JSON 编码的 tag_predicates（list of TagAssignmentFilter，每项经 TagAssignmentFilter.model_validate 校验），调用 GET /repository/skill?tag_predicates=<合法谓词>，断言
-      200 且仅返回经 TagManagementDB.filter_authorized_resource_ids(tenant_id,"skill",visible_skill_ids,tag_predicates) 授权的技能对应
-      listing。
+    - 通过 tag_predicates 分别传入 tag-a、tag-b 的定义 ID 和值 ID，调用 GET /repository/skill 并检查返回的技能 ID 和总数。
+    - 调用 GET /repository/skill?tag_predicates=<未绑定的 tag-unused 谓词>，断言返回 200，items 为空数组且 pagination.total 为 0（不命中返回空集而非报错）。
+    - 用同租户 DEV 账号在 S3 上架前后分别按 status=shared 和 tag-a 查询仓库，再按 tag-a 查询我的技能，核对管理员的上架列表和另一租户的隔离结果。
     - 传入非法 JSON 的 tag_predicates（如 tag_predicates={invalid），断言返回 400 且 detail 为 "tag_predicates must be valid JSON"。
     - 传入非列表 JSON 的 tag_predicates（如 {"a":1}），断言返回 400 且 detail 为 "tag_predicates must be a list"。
     - 调用 GET /repository/skill/mine?tag_predicates=<合法谓词>（同一 TenantA 用户），断言 200，items 仅包含授权技能，counts.all/created/others 按过滤后集合统计。
     - 调用 GET /repository/skill/mine?tag_predicates=<非法 JSON>，断言返回 400 且 detail 提示 tag_predicates 无效。
-    - 跨租户：以 TenantB 账号分别调用 GET /repository/skill、GET /repository/skill?tag=tag-a、GET /repository/skill/mine，断言均返回 200 且结果中不出现
+    - 跨租户：以 TenantB 账号分别调用 GET /repository/skill、GET /repository/skill?tag_predicates=<tag-a 谓词>、GET /repository/skill/mine，断言均返回 200 且结果中不出现
       TenantA 的 listing/skill（publisher_tenant_id 隔离），无跨租户标签数据泄露。
     response_expectations:
     - 仓库 listing 接口响应结构为 {"items":[...],"pagination":{"page":int,"page_size":int,"total":int,"total_pages":int}}，状态码 200；item
       含 skill_repository_id、skill_id、name、description、source、status、category_id、tags、icon、downloads、content、created_at 序列化字段。
-    - tag 精确过滤按已给定 tag 进行元素包含匹配，命中时所有返回 item 的 tags 含该 tag，不命中时 items 为空且 total=0。
-    - tag_predicates 结构化谓词过滤将结果约束到标签授权 ID 集合（filter_authorized_resource_ids 以 tenant_id/"skill"/skill_ids/tag_predicates 求交集），命中/不命中与授权集合一致。
+    - tag-a 仅返回 S1、S3，tag-b 仅返回 S2、S3，两个查询的 total 均为 2，未绑定的标签返回空列表且 total 为 0。
+    - 同租户 DEV 仅能按标签找到已上架记录，无法通过我的技能查看管理员的私有源技能。
     - 非法 JSON 或非列表的 tag_predicates 返回 400，detail 分别为 "tag_predicates must be valid JSON" 与 "tag_predicates must be a list"，不返回
       200 或 500。
     - 我的技能接口响应结构为 {"items":[...],"counts":{"all":int,"created":int,"others":int},"pagination":{"page":int,"page_size":int,"total":int,"total_pages":int}}，tag_predicates

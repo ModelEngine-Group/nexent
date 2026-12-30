@@ -369,12 +369,14 @@ export class ModelPage {
     await expect(secret).toHaveValue(capability === "llm" ? "********" : "");
     if (capability === "llm") await expect(editor.getByText(/星号表示已保存密钥/)).toBeVisible();
     else await expect(secret).toHaveAttribute("placeholder", /留空|保持|existing/i);
+    const save = editor.getByRole("button", { name: /^保\s*存$/ });
+    await expect(save).toBeEnabled();
     const saved = this.page.waitForResponse(
       (response) => capability === "llm"
         ? response.request().method() === "PATCH" && /\/api\/model\/outlets\/\d+$/.test(new URL(response.url()).pathname)
         : response.request().method() === "POST" && response.url().includes("/api/model/update"),
     );
-    await editor.getByRole("button", { name: "保存", exact: true }).click();
+    await save.click();
     const response = await saved;
     if (!response.ok()) throw new Error(`credential-preserving model edit returned ${response.status()}`);
     const request = response.request();

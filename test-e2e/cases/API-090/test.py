@@ -1,3 +1,5 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 """D2 Remote MCP contracts using an optional controlled local MCP endpoint."""
 
 from __future__ import annotations
@@ -13,6 +15,7 @@ import uuid
 import pytest
 
 from shared.http import assert_status, client
+from shared.repository_reviews import approve_listing, withdraw_submission
 from shared.http import MODEL_TIMEOUT
 from shared.asset_registry import AssetDependencyError, register_asset, mark_asset_state
 
@@ -107,11 +110,19 @@ async def test_mcp_repository_publish_update_withdraw_and_delete_lifecycle(tenan
                 "mcp_id": mcp_id, "tags": ["automation"], "content": "D2 submission",
             })
             assert_status(published, 200)
-            market_id = int(published.json()["data"]["market_id"])
+            submission = published.json()["data"]
+            market_id = await approve_listing(api, submission, "mcp", mcp_id)
             updated = await api.put(f"/mcp-tools/community/{market_id}", json={
                 "market_id": market_id, "description": "D2 updated", "tags": ["automation"],
             })
             assert_status(updated, 200)
+            pending = await api.get("/reviews", params={
+                "type": "mcp", "status": "pending_review", "search": submission["name"],
+            })
+            assert_status(pending, 200)
+            revision, = [row for row in pending.json()["items"] if row["repository_id"] == str(market_id)]
+            assert revision["description"] == "D2 updated"
+            await withdraw_submission(api, revision, "mcp", mcp_id)
             withdrawn = await api.patch(
                 f"/mcp-tools/community/{market_id}/status", json={"status": "not_shared"}
             )

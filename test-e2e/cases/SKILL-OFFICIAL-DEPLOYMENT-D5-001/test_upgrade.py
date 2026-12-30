@@ -13,6 +13,8 @@ from zipfile import ZipFile
 
 import pytest
 
+from shared.asset_registry import AssetDependencyError
+
 ROOT = Path(__file__).resolve().parents[3]
 FIXTURE = Path(__file__).with_name("release_fixture.py")
 CASE_ID = "SKILL-OFFICIAL-DEPLOYMENT-D5-001"
@@ -193,6 +195,12 @@ print(json.dumps([
 
 @pytest.fixture
 def deployment(tmp_path):
+    for image in ("postgres:15-alpine", "redis:7-alpine"):
+        inspected = docker("image", "inspect", image, expected=None)
+        if inspected.returncode and re.search(r"no such (image|object)", inspected.stderr, re.I):
+            raise AssetDependencyError("images", image, consumer_case_id=CASE_ID,
+                                       detail="Preload the pinned image before this offline deployment test")
+        assert inspected.returncode == 0, inspected.stderr
     network = "nexent-official-img-d5-" + uuid4().hex[:12]
     store = tmp_path / "skill-store"
     store.mkdir()
