@@ -49,7 +49,11 @@ After creating the code, copy it to register your own account, or share it with 
 
 ## IV. Register with an invitation code
 
-On the same deployment, click **Register now**, enter an email address, password, and invitation code, and complete registration. If you are still signed in as the Super Administrator, sign out first. Passwords must contain at least eight characters, including uppercase and lowercase letters and a number.
+1. On the site that issued the code, open the sign-in dialog and select **Register now**. Sign out first if you are still signed in as the Super Administrator.
+2. Enter your email and a globally unique username, set and confirm a password, and enter the invitation code. Usernames are case-insensitive. See [Login and Registration Fields](./users-and-permissions#login-and-registration-fields).
+3. Select **Register**. If you are not signed in automatically, sign in with your email or username and the password you just set.
+
+If an administrator imported your account from Excel, sign in directly with the temporary password and [change it when prompted](./users-and-permissions#change-a-temporary-password-at-sign-in).
 
 The Super Administrator account is for administration. Use the newly registered account for everyday work.
 

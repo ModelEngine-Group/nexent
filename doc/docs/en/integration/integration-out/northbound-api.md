@@ -1158,6 +1158,56 @@ curl -X POST "https://your-nexent-domain.com/nb/v1/monitoring/models/refresh" \
   -d '{"start_date": "2026-11-20", "end_date": "2026-11-27"}'
 ```
 
+## User and tenant administration
+
+Prefix all paths with `/nb/v1` and send the administrator's `Authorization: Bearer <API Key>`. These routes manage interactive accounts. Use `/nb/v1/api-users/batch` for API-only accounts. Successful JSON responses contain `message`, `requestId` and `data`. Keep passwords, workbooks and credential-bearing responses out of logs.
+
+### Manage users
+
+Administrators operate within their own tenant. Super administrators can select a different tenant with the `tenant_id` query parameter. User, role, group and import queries default to the caller's tenant. Operations by user ID check the target membership.
+
+| Method and path | Usage |
+| --- | --- |
+| `GET /users` | Defaults to `page=1&page_size=20` with a maximum page size of 100. Use `search` for email or username, repeat `roles` and `group_ids` to filter, and set `sort_order` to `asc` or `desc` for creation time. Read `data.users` and `data.total`. Older accounts may have a null `username`. |
+| `GET /roles/options` | List built-in and custom roles. |
+| `GET /users/{user_id}/assignable-roles` | Inspect grantable, revocable and locked roles. |
+| `GET /groups/tree` | List groups with parent IDs, paths and member counts. |
+| `PUT /users/{user_id}` | Send the full role set, for example `{"roles":["DEV","USER"],"group_ids":[12,15]}`. Omit groups to keep them or pass an empty array to clear them. Both changes commit together. |
+| `POST /users/{user_id}/password-reset` | Supply the caller's local `admin_password`. Set `password` or omit it to generate a temporary password. Read `data.password`. This revokes local sessions and requires a password change on next login. |
+| `POST /users/batch-delete/preview` | Submit `{"tenant_id":"<tenant>","user_ids":["<user>"]}` with 1–500 IDs. Check `user_count`, `personal_kb_count` and `personal_knowledge_bases` by owner. A null count means unavailable. |
+| `POST /users/batch-delete` | After confirmation send the same selection. Read `deleted_count`. A protected account blocks the batch. |
+
+### Create and update users with Excel
+
+Keep the same operator, tenant and Management process for the entire batch. Configure process affinity for multiple replicas. Restarting the process invalidates cached batches.
+
+1. Download `GET /users/import/template` and fill the first sheet. The example on the instructions sheet is ignored. The limits are 2 MiB and 500 data rows.
+2. Send raw .xlsx bytes to `POST /users/import/preview`. Email determines whether to create or update. A new account requires a unique username. Blank roles default to `USER` and a blank password generates one. Existing accounts retain their username and password. Blank roles or groups preserve those settings.
+3. Check `data.batch_id`, `data.summary` and `data.rows`. If `summary.problem` is positive, download `GET /users/import/{batch_id}/problems`. Password cells are cleared. Correct the file, re-enter desired passwords and preview again.
+4. Submit a valid batch with `POST /users/import/{batch_id}/execute`. Preview again if the data has changed. Only new accounts have initial passwords in the returned `rows`.
+5. When `result_available` is true, download the workbook once within ten minutes with `POST /users/import/{batch_id}/result`. To close a batch early, call `DELETE /users/import/{batch_id}`. This returns 204 and preserves committed users.
+
+```bash
+curl -H "Authorization: Bearer $NEXENT_API_KEY" \
+  -H "Content-Type: application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" \
+  --data-binary @users.xlsx "$BASE_URL/nb/v1/users/import/preview?tenant_id=$TENANT_ID"
+```
+
+### Manage tenants
+
+| Method and path | Access and usage |
+| --- | --- |
+| `GET /tenants` | Super administrators can page through `data.tenants`. |
+| `GET /tenants/{tenant_id}` | Super administrators and the tenant's administrators can read its name and default group. |
+| `GET /skills/official` | Super administrators can inspect official skills and installation status, optionally by `tenant_id`. |
+| `POST /tenants` | Super administrators supply `tenant_name` and optionally an `initial_admin` object containing `email`, `username` and `password`. Optional fields include a `skill_names` array and `locale` (zh or en). |
+| `PUT /tenants/{tenant_id}` | Super administrators and the tenant's administrators can rename it with `{"tenant_name":"New name"}`. |
+| `DELETE /tenants/{tenant_id}` | Only super administrators may delete a tenant and its associated resources. |
+
+Creation returns 201. The default group, tag libraries and optional first administrator are created together. The administrator joins the default group and must change the password on first login. Check `installed_skill_names` for the subsequent installation result. Skill installation failures leave the tenant in place.
+
+Common errors include 403 for denied access, 404 for missing targets or unavailable batches, 409 for conflicts, 413 for oversized uploads and 429 for quota limits. The Gateway setting `GATEWAY_NB_EXCLUDED_CAPABILITIES` can disable `tenants.delete` or `users.password_reset` individually. A path exclusion disables all methods at that path.
+
 ## Other Available Endpoints
 
 Beyond the conversation and chat APIs, the northbound API also provides the following capabilities (all paths are prefixed with `/nb/v1`):

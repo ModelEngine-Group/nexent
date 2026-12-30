@@ -49,11 +49,13 @@ fake_compose() {
   return "$FAIL_COMPOSE"
 }
 docker_compose_command=fake_compose
-    prepare_core_service_deployment() { return 0; }
-    stop_legacy_workbench_writers() { return 0; }
-    publish_shared_workbench() { return 0; }
-    retire_renamed_management_service() { return 0; }
-    retire_legacy_northbound_container() { return 0; }
+prepare_core_service_deployment() { return 0; }
+stop_legacy_workbench_writers() { return 0; }
+retire_data_process_service() { return 0; }
+publish_shared_workbench() { return 0; }
+retire_renamed_management_service() { return 0; }
+retire_legacy_northbound_container() { return 0; }
+verify_web_activation() { return 0; }
 '''
     harness += '\n' + function.group(0) + '\nFAIL_COMPOSE="$5"\ndeploy_core_services\n'
     for components, policy, suffix, failure in [
@@ -72,7 +74,7 @@ docker_compose_command=fake_compose
             assert result.returncode == 0, result.stderr
             assert args == []
         else:
-            assert 'COMPOSE_VALIDATED' in result.stdout
+            assert 'COMPOSE_VALIDATED' in result.stdout, result.stderr
             assert args[:8] == [
                 '--env-file', '/controlled/env', '-p', 'nexent', '-f',
                 f'/controlled/compose/docker-compose{suffix}', 'up', '-d',
@@ -100,6 +102,8 @@ DEPLOYMENT_ROOT_ENV="${3%/*}/.env"
 DEPLOYMENT_PORT_POLICY=production
 DEPLOYMENT_IMAGE_SOURCE=general
 DEPLOYMENT_APP_VERSION=latest
+# The offline Ops render has no cluster to probe for sandbox network isolation.
+DEPLOYMENT_SANDBOX_MODE=disabled
 deployment_apply_image_source
 NEXENT_OPS_IMAGE=example.invalid/custom/ops:ops-check
 OPS_PORT=15016

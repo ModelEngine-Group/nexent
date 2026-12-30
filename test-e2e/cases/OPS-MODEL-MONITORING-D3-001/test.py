@@ -22,6 +22,8 @@ from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanE
 from sqlalchemy import URL, create_engine, text
 from sqlalchemy.exc import OperationalError
 
+from contracts.constants import environment
+from nexent.authz.table import PermissionTable
 from nexent.core.model_service.contracts import ModelMessage, ModelRequest
 from nexent.core.model_service.profiles.composition import compose_provider_model_policy
 from nexent.core.model_service.profiles.contracts import VersionedReference
@@ -260,12 +262,17 @@ def test_model_attempt_publication(ops_store, upstream, monkeypatch):
     assert ops_store.store.states(tenant, "model", day, day)[0]["publish_id"] == before
 
     monkeypatch.setattr(ops_application, "OPS_MONITORING_ENABLED", True)
-    monkeypatch.setattr("ops.lifecycle.lifespan.config.OPS_MONITORING_ENABLED", False)
+    # The fixture owns monitoring storage. Do not start unrelated trajectory workers against host services.
+    monkeypatch.setattr(environment, "OPS_MONITORING_ENABLED", False)
+    monkeypatch.setattr(environment, "LOCAL_FILE_MONITORING_ENABLED", False)
+    monkeypatch.setattr(environment, "TRAJECTORY_READ_ENABLED", False)
+    monkeypatch.setattr(environment, "MONITORING_PROVIDER", "otlp")
     app = ops_application.create_app()
     app.state.monitoring = ops_store
     app.dependency_overrides[authenticate] = lambda: CurrentUser("operator", tenant, "OPS")
-    monkeypatch.setattr(rbac, "_ROLE_PERMISSIONS", {"OPS": {"ops.dashboard:read", "ops.dashboard:update"}})
-    monkeypatch.setattr(rbac, "_INITIALIZED", True)
+    permissions = PermissionTable({"": {"OPS": frozenset({"ops.dashboard:read", "ops.dashboard:update"})}})
+    monkeypatch.setattr(rbac, "_ensure_loaded", lambda: None)
+    monkeypatch.setattr(rbac, "_points_for", permissions.permissions_for)
     monkeypatch.setattr(monitoring_api, "JWT_SECRET", "isolated-monitoring-integration-jwt-secret")
     with TestClient(app) as client:
         route = "/api/ops/v1/monitoring/models/summary"

@@ -1,0 +1,51 @@
+schema_version: '1.0'
+stage: D4
+module: V5-BASELINE
+case:
+  case_id: KB-FILE-POLLING-D4-001
+  feature_id: F-098
+  business_rule_ids: [F-098-RULE-03]
+  title: Resume local file progress after leaving the knowledge base
+  type: E2E
+  priority: P1
+  status: active
+  automation: automated
+  objective: Verify that a reopened detail follows an accepted upload until completion without refreshing or resubmitting.
+  preconditions:
+  - The frontend is reachable with an authorized local knowledge base and controlled HTTP responses.
+  test_data:
+    profile: mock
+    filename: release-notes.txt
+  steps:
+  - order: 1
+    action: Open the local catalog card and upload the text file once.
+    expected: The document is waiting for processing after submission.
+  - order: 2
+    action: Return to the catalog, immediately navigate to Agents, then return through the sidebar and reopen the same card.
+    expected: The same pending file is visible on return.
+  - order: 3
+    action: Advance the file response to processing and then completed without interacting with the page.
+    expected: The row displays both updates automatically and polling stops.
+  expected_results:
+  - The reopened file reaches Ready on its own after showing processing.
+  - There is one upload and one processing request, with no further file reads after completion.
+  forbidden_side_effects:
+  - No repeated uploads, repeated processing submissions or continued polling of settled documents.
+  execution:
+    profiles:
+    - name: mock
+      required_services: []
+  actor: Authorized knowledge base editor
+  journey:
+  - Upload a local file and return to the catalog.
+  - Switch to Agents and reopen the original knowledge base.
+  - Observe the same file until it is ready.
+  final_business_result:
+  - The file reaches Ready without user intervention.
+  failure_evidence: [Playwright trace and screenshot]
+  acceptance:
+  - id: AC-01
+    description: Observe processing and completion after navigating away and returning.
+    steps: [1, 2, 3]
+    expected_results: [1, 2]
+    forbidden_side_effects: [1]

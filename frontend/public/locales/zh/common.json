@@ -313,6 +313,11 @@
     "notConfigured": "未配置",
     "review": {
       "confirmApprove": "确定通过审核？",
+      "withdraw": "撤回",
+      "confirmWithdraw": "确定撤回「{{name}}」的上架申请？",
+      "withdrawHint": "撤回后，申请将从审核列表移除。你可以重新提交，已上架的版本不受影响。",
+      "withdrawSuccess": "已撤回上架申请",
+      "withdrawFailed": "未能确认撤回结果，请查看最新审核状态。",
       "confirmReject": "确定驳回审核？",
       "approve": "通过",
       "reject": "驳回",

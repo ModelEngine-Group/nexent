@@ -1,0 +1,23 @@
+schema_version: '1.0'
+change:
+  change_id: OPS-AND-TRACE-REGRESSION-20261228
+  change_type: test-fix
+  title: 同步 Ops 启动检查与会话轨迹分页回归
+  description: >-
+    部署组件测试隔离 Data Process 退役和 Web 就绪探测，使用禁用沙箱的离线 Helm 配置。
+    隔离启动继续精确校验 OpenAPI 路由，并核对沙箱网络白名单 GET 和 PUT。
+    轨迹查询补齐分享历史读取所需的运行准入表，按渐进加载契约验证缩页续读以及单条超限的错误响应。
+  affected_features:
+    existing: [CHAT-TRAJECTORY, OPS-BOOTSTRAP]
+    added: []
+    modified: []
+    retired: []
+  affected_cases:
+    existing: []
+    added: []
+    modified: [OPS-BOOTSTRAP-D1-001, OPS-BOOTSTRAP-D5-001, CHAT-TRAJECTORY-TRACE-LOOKUP-D2-001]
+    retired: []
+  notes: >-
+    安装部署责任域的 D1 仅替换外部操作，D5 使用独立进程、临时日志和回环端口并回收进程。
+    智能体可观测责任域的 D2 使用独占 PostgreSQL 测试库、真实 HTTP 路由和临时归档，
+    保留既有授权与正文检查，结束时关闭读取线程并释放测试数据。无需共享工厂。

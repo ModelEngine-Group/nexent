@@ -15,8 +15,6 @@ test batch:
 - dynamic port binding on ``127.0.0.1`` only, so no fixed host port is reserved;
 - a runtime-generated PostgreSQL password that is never written to the
   repository, a report, or a normal log;
-- The Docker migration fallback caches ``postgres:15`` before creating batch
-  resources. Image download time is separate from the SQL deadline.
 - Ops database creation and migration through the unchanged
   ``deploy/common/run-ops-sql-migrations.sh`` script (migration logic is never
   copied here).
@@ -58,14 +56,11 @@ ENV_POSTGRES_PASSWORD = ENV_PREFIX + "POSTGRES_PASSWORD"
 ENV_ES_HOST = ENV_PREFIX + "ES_HOST"
 ENV_ISOLATED = ENV_PREFIX + "ISOLATED"
 ENV_POSTGRES_CONTAINER = ENV_PREFIX + "POSTGRES_CONTAINER"
+ENV_POSTGRES_IMAGE = ENV_PREFIX + "POSTGRES_IMAGE"
 ENV_DOCKER_NETWORK = ENV_PREFIX + "DOCKER_NETWORK"
 ENV_BATCH_LABEL = ENV_PREFIX + "BATCH_LABEL"
 
 DEFAULT_POSTGRES_IMAGE = "postgres:15-alpine"
-# The Debian-based postgres:15 (not the alpine variant) ships GNU coreutils
-# mktemp, which the deployment migration script requires: it creates temp SQL
-# with a suffix (mktemp /tmp/….XXXXXX.sql), which BusyBox mktemp rejects.
-DEFAULT_MIGRATION_IMAGE = "postgres:15"
 DEFAULT_ELASTICSEARCH_IMAGE = "docker.elastic.co/elasticsearch/elasticsearch:8.17.4"
 DEFAULT_BUSINESS_DATABASE = "nexent"
 DEFAULT_OPS_DATABASE = "nexent_ops"
@@ -73,7 +68,6 @@ DEFAULT_OPS_DATABASE = "nexent_ops"
 LABEL_KEY = "nexent.test.ops-monitoring.batch"
 PG_READY_TIMEOUT_SECONDS = 120
 ES_READY_TIMEOUT_SECONDS = 120
-MIGRATION_IMAGE_PULL_TIMEOUT_SECONDS = 600
 MIGRATION_TIMEOUT_SECONDS = 180
 
 
@@ -96,6 +90,7 @@ class OpsMonitoringConnection:
     postgres_container: str = ""
     docker_network: str = ""
     batch_label: str = ""
+    postgres_image: str = DEFAULT_POSTGRES_IMAGE
 
 
 class OpsMonitoringRuntimeError(RuntimeError):
@@ -151,6 +146,7 @@ def load_ops_monitoring_connection() -> OpsMonitoringConnection | None:
         postgres_host=host, postgres_port=int(port), postgres_db=database,
         postgres_user=user, postgres_password=password, es_host=es_host,
         postgres_container=container, docker_network=network, batch_label=batch_label,
+        postgres_image=os.environ.get(ENV_POSTGRES_IMAGE) or DEFAULT_POSTGRES_IMAGE,
     )
 
 
@@ -163,8 +159,40 @@ def _repo_root(repo: Path | None) -> Path:
     return Path(__file__).resolve().parents[4]
 
 
-def _has_host_migration_tools() -> bool:
-    return bool(shutil.which("bash") and shutil.which("psql"))
+def ops_sql_command(
+    connection: OpsMonitoringConnection, script: Path, env: dict[str, str],
+    *args: str, docker: str = "docker",
+) -> tuple[list[str], dict[str, str]]:
+    """Run the same Ops deployment entrypoints on the host or the batch's PostgreSQL image."""
+    if client_bin := env.get("NEXENT_TEST_PSQL_DIR"):
+        env = {**env, "PATH": os.pathsep.join([client_bin, env.get("PATH", os.defpath)])}
+    path = env.get("PATH")
+    if shutil.which("bash", path=path) and shutil.which("psql", path=path):
+        return ["bash", str(script), *args], env
+
+    if not (connection.postgres_container and connection.docker_network and connection.batch_label):
+        raise OpsMonitoringRuntimeError(
+            "Cannot run Ops migrations: host bash or psql is missing and batch Docker ownership "
+            "information is incomplete"
+        )
+    # The server image is already available. Do not require a second image pull during migration.
+    run_env = {**env, "POSTGRES_HOST": connection.postgres_container, "POSTGRES_PORT": "5432"}
+    command = [
+        docker, "run", "--rm", "--label", connection.batch_label, "--network", connection.docker_network,
+        "-v", f"{script.parent}:/repo/deploy/common:ro",
+    ]
+    # Non-Ops launcher probes intentionally have no SQL directory or Ops helper.
+    sql_dir = script.parent.parent / "sql"
+    if sql_dir.is_dir():
+        command.extend(["-v", f"{sql_dir}:/repo/deploy/sql:ro"])
+    for key in (
+        "POSTGRES_HOST", "POSTGRES_PORT", "POSTGRES_USER", "POSTGRES_DB", "NEXENT_POSTGRES_PASSWORD",
+        "OPS_POSTGRES_DB", "OPS_MONITORING_ENABLED", "NEXENT_SQL_WAIT_TIMEOUT_SECONDS", "NEXENT_SQL_STARTUP_MODE",
+    ):
+        if key in run_env:
+            command.extend(["-e", key])
+    command.extend([connection.postgres_image, "bash", f"/repo/deploy/common/{script.name}", *args])
+    return command, run_env
 
 
 def migrate_ops_database(
@@ -194,50 +222,15 @@ def migrate_ops_database(
         "POSTGRES_DB": DEFAULT_BUSINESS_DATABASE,
         "OPS_POSTGRES_DB": database,
     }
-    if _has_host_migration_tools():
-        try:
-            subprocess.run(
-                ["bash", str(script)], check=True, timeout=timeout, env=base_env,
-                stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
-            )
-        except subprocess.TimeoutExpired as exc:
-            raise OpsMonitoringRuntimeError(f"Ops SQL migration timed out after {timeout}s") from exc
-        except subprocess.CalledProcessError as exc:
-            raise OpsMonitoringRuntimeError(
-                f"Ops migration script failed: {exc.stderr.decode(errors='replace').strip()[:500]}"
-            ) from exc
-        return
-
-    # No host client: run the script inside a throwaway postgres:15 (Debian)
-    # container (bash + psql + GNU mktemp) on the batch's own network, reaching
-    # PostgreSQL by container name on its container port.  No host.docker.internal
-    # dependency and no second PostgreSQL major version.
-    if not (connection.postgres_container and connection.docker_network and connection.batch_label):
-        raise OpsMonitoringRuntimeError(
-            "Cannot run Ops migrations: host psql is missing and batch Docker ownership "
-            "information is incomplete"
-        )
-    command = [
-        docker, "run", "--rm",
-        "--label", connection.batch_label,
-        "--network", connection.docker_network,
-        "-v", f"{repo}:/repo:ro",
-        "-e", "POSTGRES_HOST", "-e", "POSTGRES_PORT", "-e", "POSTGRES_USER",
-        "-e", "NEXENT_POSTGRES_PASSWORD", "-e", "OPS_POSTGRES_DB", "-e", "POSTGRES_DB",
-        DEFAULT_MIGRATION_IMAGE, "bash", "/repo/deploy/common/run-ops-sql-migrations.sh",
-    ]
-    run_env = {
-        **base_env,
-        "POSTGRES_HOST": connection.postgres_container,
-        "POSTGRES_PORT": "5432",
-        "OPS_POSTGRES_DB": database,
-    }
+    command, run_env = ops_sql_command(connection, script, base_env, docker=docker)
+    location = "host" if command[0] == "bash" else "container"
     try:
-        subprocess.run(command, check=True, timeout=timeout, env=run_env, stdout=subprocess.DEVNULL)
-    except subprocess.TimeoutExpired as exc:
-        raise OpsMonitoringRuntimeError(f"Ops SQL migration timed out after {timeout}s") from exc
-    except subprocess.CalledProcessError as exc:
-        raise OpsMonitoringRuntimeError("Ops migration script failed inside the migration container") from exc
+        subprocess.run(command, check=True, timeout=timeout, env=run_env,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+    except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as exc:
+        reason = f"timed out after {timeout}s" if isinstance(exc, subprocess.TimeoutExpired) else "failed"
+        detail = (exc.stderr or b"").decode(errors="replace").strip().replace(connection.postgres_password, "***")
+        raise OpsMonitoringRuntimeError(f"Ops migration on {location} {reason}: {detail[-400:]}") from exc
 
 
 def _psycopg2():
@@ -326,9 +319,7 @@ class OpsMonitoringRuntime:
             return subprocess.run(
                 command, capture_output=True, text=True, env=env, timeout=timeout, check=False,
             )
-        except subprocess.TimeoutExpired as exc:
-            raise OpsMonitoringRuntimeError(f"Docker command timed out after {timeout}s: {' '.join(command)}") from exc
-        except OSError as exc:
+        except (OSError, subprocess.TimeoutExpired) as exc:
             raise OpsMonitoringRuntimeError(f"Docker command failed: {' '.join(command)}") from exc
 
     def _require_success(self, result: subprocess.CompletedProcess, context: str) -> None:
@@ -360,17 +351,6 @@ class OpsMonitoringRuntime:
         result = self._run(command)
         self._require_success(result, f"list {kind} by label")
         return result.stdout.split()
-
-    def _prepare_migration_image(self) -> None:
-        """Only the Docker fallback needs a GNU mktemp-capable migration image."""
-        if _has_host_migration_tools():
-            return
-        cached = self._run([self.docker, "image", "ls", "--quiet", DEFAULT_MIGRATION_IMAGE], timeout=15)
-        self._require_success(cached, "check Ops migration image cache")
-        if not cached.stdout.strip():
-            pulled = self._run([self.docker, "pull", DEFAULT_MIGRATION_IMAGE],
-                               timeout=MIGRATION_IMAGE_PULL_TIMEOUT_SECONDS)
-            self._require_success(pulled, f"pull Ops migration image {DEFAULT_MIGRATION_IMAGE}")
 
     def _create_network(self) -> None:
         self._require_success(
@@ -480,6 +460,7 @@ class OpsMonitoringRuntime:
             postgres_password=self.postgres_password,
             es_host=f"http://127.0.0.1:{self.es_port}",
             postgres_container=self.pg_container,
+            postgres_image=self.postgres_image,
             docker_network=self.network,
             batch_label=self.label,
         )
@@ -493,6 +474,7 @@ class OpsMonitoringRuntime:
             ENV_POSTGRES_PASSWORD: self.postgres_password,
             ENV_ES_HOST: f"http://127.0.0.1:{self.es_port}",
             ENV_POSTGRES_CONTAINER: self.pg_container,
+            ENV_POSTGRES_IMAGE: self.postgres_image,
             ENV_DOCKER_NETWORK: self.network,
             ENV_BATCH_LABEL: self.label,
         }
@@ -515,7 +497,6 @@ class OpsMonitoringRuntime:
         resources are reclaimed from its ``finally`` block.
         """
         try:
-            self._prepare_migration_image()
             self._create_network()
             self._create_volumes()
             self._start_postgres()

@@ -7,7 +7,7 @@ change:
     Exercise the grouped tag filter with the Business dimension and Finance checkbox,
     verify the structured predicate, and retain selection, cancellation and layout checks.
     Keep the Ops route set strict and check both sandbox network allowlist methods.
-    Prepare the migration image separately from the isolated Ops SQL deadline.
+    Reuse the batch PostgreSQL image so a separate image pull cannot consume the SQL deadline.
   affected_features:
     existing: []
     added: []
@@ -22,4 +22,4 @@ change:
     The browser journeys keep their controlled tenant and API fixtures within
     the browser context. Ops owns its loopback subprocesses, ports and temporary
     files and reaps the processes after each startup. No shared business assets
-    are needed. Ops monitoring image preparation is tested separately offline.
+    are needed. Offline tests check image reuse and the separate SQL execution deadline.

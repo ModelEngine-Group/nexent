@@ -1,0 +1,18 @@
+schema_version: '1.0'
+module:
+  id: NORTHBOUND-API
+  name: Northbound API
+feature:
+  feature_id: NB-IDENTITY
+  name: 用户与租户管理北向接口
+  status: active
+  description: 使用 API Key 管理有登录能力的账号与租户。
+  business_rules:
+  - rule_id: NB-IDENTITY-RULE-01
+    description: 按当前管理员权限执行租户内的用户维护和批量导入，拒绝越权请求。
+  - rule_id: NB-IDENTITY-RULE-02
+    description: 仅超级管理员可创建租户并初始化首位管理员。
+  required_test_stages: [D2]
+  source:
+    requirement_ids: [NB-IDENTITY-API]
+    spec_path: nexent-doc/docs/Developing/auth-northbound-identity/proposal.md

@@ -6,6 +6,49 @@ import { Input } from "antd";
 import { Search } from "lucide-react";
 import { useRef, useState, type ReactNode } from "react";
 
+interface RepositorySearchInputProps {
+  value: string;
+  placeholder: string;
+  onChange: (value: string) => void;
+  className: string;
+  prefix: ReactNode;
+}
+
+export function RepositorySearchInput({
+  value,
+  onChange,
+  ...inputProps
+}: RepositorySearchInputProps) {
+  const compositionStart = useRef<string | null>(null);
+  const [draft, setDraft] = useState<string | null>(null);
+
+  // Keep the latest edit visible until the URL reflects it.
+  if (draft === value) setDraft(null);
+
+  return (
+    <Input
+      {...inputProps}
+      allowClear
+      value={draft ?? value}
+      onCompositionStart={(event) => {
+        compositionStart.current = event.currentTarget.value;
+      }}
+      onCompositionEnd={(event) => {
+        const text = event.currentTarget.value;
+        const initial = compositionStart.current;
+        compositionStart.current = null;
+        setDraft(text);
+        if (text !== initial) onChange(text);
+      }}
+      onChange={(event) => {
+        const text = event.target.value;
+        setDraft(text);
+        if (compositionStart.current === null) onChange(text);
+      }}
+    />
+  );
+}
+
 export default function RepositorySearchBar({
   value,
   placeholder,
@@ -29,32 +72,17 @@ export default function RepositorySearchBar({
    */
   filterAutoWidth?: boolean;
 }) {
-  const composing = useRef(false);
-  const [draft, setDraft] = useState<string | null>(null);
   const input = (
-    <Input
-      value={draft ?? value}
+    <RepositorySearchInput
+      value={value}
+      onChange={onChange}
       placeholder={placeholder}
-      allowClear
       prefix={<Search className="size-4 text-muted-foreground" aria-hidden />}
       className={
         repository
           ? "h-8 w-full min-w-0 gap-1 rounded px-3 text-body-2"
           : legacyInputClassName
       }
-      onCompositionStart={(event) => {
-        composing.current = true;
-        setDraft(event.currentTarget.value);
-      }}
-      onCompositionEnd={(event) => {
-        composing.current = false;
-        onChange(event.currentTarget.value);
-        setDraft(null);
-      }}
-      onChange={(event) => {
-        if (composing.current) setDraft(event.target.value);
-        else onChange(event.target.value);
-      }}
     />
   );
 
