@@ -80,10 +80,15 @@ change:
     admission, source-inspector default, content read limit, cleanse size gate, staged
     binding, the cleaner dispatch snapshot and runtime upload worker defaults with explicit
     overrides. The other listed Cases are selected unchanged for regression. Verification on
-    2026-12-30: SYS-CONFIG-HOT-REFRESH-D3-001 ran 5 passed against an isolated PostgreSQL
-    database prepared with deploy/sql/init.sql and the real deployment migration runner plus
-    the kind Redis service; traditional UT for the affected areas ran 240 passed (focused),
-    602 passed with 2 skipped (cleanse, knowledge migration, file management, system
+    2026-12-30: the official run_cases.py runner returned PASS for SYS-CONFIG-HOT-REFRESH-D3-001
+    against an isolated PostgreSQL database prepared with deploy/sql/init.sql and the real
+    deployment migration runner plus the kind Redis service, and the same case also ran 5
+    passed directly; SYS-CONFIG-MANAGEMENT-D2-001 returned PASS (4 passed);
+    SYS-CONFIG-ENV-IMPORT-D3-001 ran 53 passed with NEXENT_E2E_REQUIRE_DOCKER=1 including the
+    real Docker deploy publication, Docker Compose upgrade and Helm migration Job scenarios;
+    SYS-CONFIG-JOURNEY-D4-001 returned PASS against the deployed kind web UI with controlled
+    browser routes. Traditional UT for the affected areas ran 240 passed (focused), 602
+    passed with 2 skipped (cleanse, knowledge migration, file management, system
     configuration, CLI and architecture), 45 passed (content/local staging/legacy binding),
     47 passed (cleanse execution/authorization/lease) and 50 passed (source inspection).
     test/backend/services/test_cleanse_root.py could not be collected because the environment

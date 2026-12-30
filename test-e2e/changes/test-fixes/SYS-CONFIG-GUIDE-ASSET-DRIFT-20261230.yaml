@@ -30,6 +30,7 @@ change:
     backend.management.cli.import_env_system_config module instead of
     deploy.common.bootstrap.import_env_system_config. The guide tables were compared with the
     frozen catalog and both locale files (38 unique parameter keys in each language). Formal
-    asset validation for the combined tree passed. The D4 Playwright script was not executed
-    in this session because it requires the deployed web application and browser harness;
-    SYS-CONFIG-ENV-IMPORT-D3-001 is unchanged apart from its execution note.
+    asset validation for the combined tree passed. SYS-CONFIG-ENV-IMPORT-D3-001 is unchanged
+    apart from its execution note. Verification on 2026-12-30: SYS-CONFIG-JOURNEY-D4-001
+    returned PASS through run_cases.py against the deployed kind web UI with controlled
+    browser routes, including the resource configuration tab assertions.
