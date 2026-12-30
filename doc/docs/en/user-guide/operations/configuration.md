@@ -16,7 +16,7 @@ After signing in to Nexent, select **System Configuration** in the operations ar
 | --- | --- |
 | **System Configuration** | Maintain localized branding text, external links, and page logos. |
 | **Platform Quota Overview** | View platform capacity, allocated capacity, usage, Elasticsearch physical index size, and remaining allocatable capacity; adjust total platform capacity. |
-| **Resource Configuration** | Maintain the platform-wide resource denylist for MCP services, tools, and Skills. |
+| **Resource configuration** | Maintain the platform-wide resource denylist for MCP services, tools, and Skills. |
 | **System Parameters** | View and edit 38 non-secret runtime settings for resource counts, file sizes, timeouts, scheduling, memory, visibility, and external integrations. |
 
 Each tab uses its own data and save operation. Saving branding, platform quota, or resource exclusions does not submit drafts on the **System Parameters** tab, and saving system parameters does not change branding, storage quota, or resource exclusions.
@@ -39,14 +39,16 @@ Storage quota is separate from the resource-count limits under **System Paramete
 
 ![Platform Quota Overview](../assets/system-configuration/platform-quota.png)
 
-### Resource Configuration
+### Resource configuration
 
-The **Resource Configuration** tab maintains the platform-wide resource denylist. Blocked MCP services, tools, and Skills cannot be used in configuration and are not recommended by NL2Agent; existing bindings are retained.
+The **Resource configuration** tab maintains the platform-wide resource denylist. Blocked MCP services, tools, and Skills cannot be used in configuration and are not recommended by NL2Agent; existing bindings are retained.
 
 1. Search by resource name or description, or switch between **All** and **Excluded only**.
 2. Click **Add exclusions** to select MCP services, individual tools, or Skills, and confirm the selection.
 3. Click **Save**. A failed save keeps the current selection so you can retry, and **Reload** discards unsaved changes.
 4. Click **View details** to inspect a blocked resource and **Remove all** to clear the current exclusions.
+
+![Resource configuration tab](../assets/system-configuration/resource-configuration.png)
 
 ## System Parameters
 
