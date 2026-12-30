@@ -1,0 +1,35 @@
+schema_version: '1.0'
+change:
+  change_id: SYS-CONFIG-GUIDE-ASSET-DRIFT-20261230
+  change_type: test-fix
+  title: Align the system configuration guide and formal assets with the 38-parameter four-tab workspace
+  description: >-
+    Update the English and Chinese operations guides to document the four workspace tabs and
+    all 38 system parameters across the nine catalog groups, align the D4 case contract and
+    browser script with the fourth resource configuration tab, and correct the stale import
+    module name in the environment-import D3 execution notes.
+  affected_features:
+    existing: [SYSTEM-CONFIGURATION]
+    added: []
+    modified: []
+    retired: []
+  affected_cases:
+    existing: [SYS-CONFIG-HOT-REFRESH-D3-001, SYS-CONFIG-MANAGEMENT-D2-001]
+    added: []
+    modified: [SYS-CONFIG-JOURNEY-D4-001, SYS-CONFIG-ENV-IMPORT-D3-001]
+    retired: []
+  traditional_ut:
+    decision: exempt
+    behaviors: []
+    reason: Only user-guide documentation and formal test assets change; product behavior is unchanged.
+  notes: >-
+    The system configuration guide still described 18 parameters and three tabs after the
+    hot-parameter expansion to 38 parameters and the resource configuration tab. The D4 case
+    described three tabs and did not assert the resource configuration tab; the
+    environment-import D3 execution notes still named the retired
+    backend.management.cli.import_env_system_config module instead of
+    deploy.common.bootstrap.import_env_system_config. The guide tables were compared with the
+    frozen catalog and both locale files (38 unique parameter keys in each language). Formal
+    asset validation for the combined tree passed. The D4 Playwright script was not executed
+    in this session because it requires the deployed web application and browser harness;
+    SYS-CONFIG-ENV-IMPORT-D3-001 is unchanged apart from its execution note.

@@ -357,12 +357,17 @@ journey("SYS-CONFIG-JOURNEY-D4-001", async ({ page, contract }) => {
       page.getByRole("tab", { name: "平台配额总览", exact: true }),
     ).toBeVisible();
     await expect(
+      page.getByRole("tab", { name: "资源配置", exact: true }),
+    ).toBeVisible();
+    await expect(
       page.getByRole("tab", { name: "系统参数", exact: true }),
     ).toBeVisible();
     await page.getByRole("tab", { name: "平台配额总览", exact: true }).click();
     await expect(
       page.getByText("平台配额总览", { exact: true }).last(),
     ).toBeVisible();
+    await page.getByRole("tab", { name: "资源配置", exact: true }).click();
+    await expect(page.getByTestId("resource-configuration")).toBeVisible();
     await page.getByRole("tab", { name: "系统配置", exact: true }).click();
     await expect(page.getByText("应用名称", { exact: true })).toBeVisible();
     await page.getByRole("tab", { name: "系统参数", exact: true }).click();

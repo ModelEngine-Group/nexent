@@ -38,7 +38,7 @@ notes: >-
   The v2.9.0 upgrade case copies the exact v2.9.0 tag migration set through the
   v2.9.0 baseline, excluding the post-release v2.9.0_020 migration, runs the
   real migration runner, invokes the real import CLI
-  (python -m backend.management.cli.import_env_system_config), then upgrades with
+  (python -m deploy.common.bootstrap.import_env_system_config), then upgrades with
   the full real migration runner; the legacy .env case runs the real
   deployment_source_root_env preparation before invoking the same CLI. The
   deploy-publication case extracts the real docker deploy.sh
