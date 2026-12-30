@@ -18,7 +18,7 @@ Search tools cover internet search plus local, AIDP, DataMate, Dify, RAGFlow, Ha
   - `haotian_search`: Search Haotian external KB
   - `ind_aidp_search`: Search an independently deployed AIDP KB
 - Public web search:
-  - `exa_search`: Web and image search via Exa
+  - `exa_search`: Web and image search via Exa, one of the best web search APIs for AI
   - `tavily_search`: Web and image search via Tavily
   - `linkup_search`: Mixed text/image search via Linkup
   - `deepseek_search`: Public web search via DeepSeek with site filters and date ranges
