@@ -14,6 +14,14 @@ from management.db.models import ToolDisplayText
 from management.db.tool import display_text_repository as repo
 
 
+def _migration_sql(path):
+    """Read the original SQL section from the v2.10 release bundle."""
+    text = path.with_name("v2.10.0_merged_migrations.sql").read_text(encoding="utf-8")
+    marker = f"-- Source migration: {path.name}\n"
+    section = text.split(marker, 1)[1].split("-- Source migration: ", 1)[0]
+    return section.split("\n", 1)[1]
+
+
 class FakeResult:
     def __init__(self, rows=None, inserted_id=None):
         self._rows = list(rows or [])
@@ -258,7 +266,7 @@ def _migration_seed_pairs():
         / "migrations"
         / "v2.10_021_tool_display_text.sql"
     )
-    sql = migration.read_text(encoding="utf-8")
+    sql = _migration_sql(migration)
     return set(re.findall(r"\(\s*'([^']+)'\s*,\s*'(zh|en)'", sql))
 
 
@@ -287,7 +295,7 @@ def test_migration_seed_insert_is_idempotent_guard():
         / "migrations"
         / "v2.10_021_tool_display_text.sql"
     )
-    sql = migration.read_text(encoding="utf-8")
+    sql = _migration_sql(migration)
     assert "WHERE NOT EXISTS" in sql
     assert "ON CONFLICT" not in sql
     assert "'seed'" in sql

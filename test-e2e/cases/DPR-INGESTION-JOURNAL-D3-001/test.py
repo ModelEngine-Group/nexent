@@ -21,6 +21,8 @@ from nexent.storage.models import FieldPatch, OperationContext, Revision, Storag
 from infrastructure.rdb.knowledge_file_record import KnowledgeFileLifecycle
 from infrastructure.rdb.knowledge_ingestion import bind_ingestion_records
 
+from shared.merged_migrations import merged_migration_sql
+
 
 def docker(*args, check=True):
     result = subprocess.run(
@@ -153,7 +155,7 @@ def test_persistent_ingestion_journal(record_property):
                 ],
             )
             for _ in range(2):
-                conn.exec_driver_sql(migration.read_text(encoding="utf-8"))
+                conn.exec_driver_sql(merged_migration_sql(migration.name))
             assert conn.execute(
                 sa.text(
                     "SELECT data_type, is_nullable FROM information_schema.columns WHERE table_schema='nexent' AND table_name='knowledge_file_lifecycle_t' AND column_name='ingestion_request'"

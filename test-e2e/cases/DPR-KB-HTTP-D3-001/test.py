@@ -14,6 +14,8 @@ from uuid import uuid4
 
 import pytest
 
+from shared.merged_migrations import merged_migration_sql
+
 
 @pytest.mark.stage("D3")
 @pytest.mark.case_id("DPR-KB-HTTP-D3-001")
@@ -187,7 +189,7 @@ def test_signed_knowledge_lifecycle(record_property, monkeypatch, tmp_path):
                 "v2.9.0_033_activate_legacy_file_identity.sql",
                 "v2.9.0_034_runtime_native_chunk_mutations.sql",
             ):
-                connection.exec_driver_sql((migrations / name).read_text(encoding="utf-8"))
+                connection.exec_driver_sql(merged_migration_sql((migrations / name).name))
             _check_execution_ownership(connection, monkeypatch)
             connection.execute(
                 UserTenant.__table__.insert().values(

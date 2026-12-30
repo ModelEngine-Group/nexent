@@ -83,7 +83,22 @@ preflight() {
   {
     printf '%s\n' "$encoded"
     if [ "${2:-}" = read-only ]; then printf '%s\n' 'BEGIN READ ONLY;'; fi
-    cat "$sql_file" || return 1
+    if [ -f "$sql_file" ]; then
+      cat "$sql_file" || return 1
+    elif [ "$sql_file" = "$SCRIPT_DIR/../../migrations/v2.9.1_004_review_preflight.sql" ]; then
+      # Keep review preflight read-only and limited to its original source section.
+      awk '
+        /^-- Source migration: / {
+          active = ($0 == "-- Source migration: v2.9.1_004_review_preflight.sql")
+          if (active) found++
+          next
+        }
+        active && !/^-- Source SHA-256: / { print }
+        END { if (found != 1) exit 1 }
+      ' "$SCRIPT_DIR/../../migrations/v2.10.0_merged_migrations.sql" || return 1
+    else
+      return 1
+    fi
     if [ "$sql_file" = "$SCRIPT_DIR/inspect_accounts.sql" ]; then
       cat "$SCRIPT_DIR/inspect_account_warnings.sql" || return 1
     fi

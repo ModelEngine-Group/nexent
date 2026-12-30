@@ -10,6 +10,8 @@ import tarfile
 import tempfile
 import uuid
 
+from shared.merged_migrations import merged_migration_sql
+
 
 def run_migration_scenario():
     for previous_pr in (False, True):
@@ -39,7 +41,7 @@ def _verify_upgrade(previous_pr):
     def sql(statement):
         return psql(statement).stdout.strip()
 
-    preflight = (repo / "deploy/sql/migrations/v2.9.1_004_review_preflight.sql").read_text(encoding="utf-8")
+    preflight = merged_migration_sql((repo / "deploy/sql/migrations/v2.9.1_004_review_preflight.sql").name)
     read_only_preflight = "BEGIN READ ONLY;\n" + preflight + "\nCOMMIT;"
     baseline = "a76f24a5e"  # develop immediately before the review migrations.
     created = False

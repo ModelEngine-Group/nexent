@@ -11,6 +11,8 @@ import psycopg2
 from psycopg2 import sql
 from psycopg2.extensions import parse_dsn, make_dsn
 
+from shared.merged_migrations import merged_migration_sql
+
 ROOT = Path(__file__).resolve().parents[3]
 sys.path[:0] = [str(ROOT), str(ROOT / "backend"), str(ROOT / "sdk")]
 
@@ -49,4 +51,4 @@ def initialize_target(dsn):
         )
         from shared.merged_migrations import merged_migration_sql
         cursor.execute(merged_migration_sql("v2.9.0_001_local_user_accounts.sql"))
-        cursor.execute((ROOT / "deploy/sql/migrations/v2.9.1_024_account_usernames.sql").read_text(encoding="utf-8"))
+        cursor.execute(merged_migration_sql((ROOT / "deploy/sql/migrations/v2.9.1_024_account_usernames.sql").name))

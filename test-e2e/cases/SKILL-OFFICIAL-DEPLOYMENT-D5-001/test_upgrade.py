@@ -18,7 +18,7 @@ FIXTURE = Path(__file__).with_name("release_fixture.py")
 CASE_ID = "SKILL-OFFICIAL-DEPLOYMENT-D5-001"
 PACKAGE = "search-web-tavily"
 TENANT = "upgrade-pilot"
-MIGRATION = "v2.9.2_001_skill_tool_binding.sql"
+MIGRATION = "v2.10.0_merged_migrations.sql"
 SERVICES = {
     "management": ("backend.http.config_service", 5010),
     "runtime": ("backend.http.runtime_service", 5014),

@@ -14,6 +14,8 @@ from uuid import uuid4
 
 import pytest
 
+from shared.merged_migrations import merged_migration_sql
+
 
 @pytest.mark.stage("D3")
 @pytest.mark.case_id("DPR-KB-D3-001")
@@ -113,7 +115,7 @@ def test_durable_knowledge_visibility(record_property, monkeypatch):
             KnowledgeFileLifecycle.__table__.create(connection)
             for _ in range(2):
                 for migration in migrations:
-                    connection.exec_driver_sql(migration.read_text(encoding="utf-8"))
+                    connection.exec_driver_sql(merged_migration_sql(migration.name))
         inspector = sa.inspect(engine)
         for table in ("runtime_knowledge_file_t", "runtime_knowledge_job_t"):
             assert inspector.get_table_comment(table, schema="nexent")["text"]

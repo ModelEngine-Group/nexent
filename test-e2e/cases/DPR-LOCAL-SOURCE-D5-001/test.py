@@ -11,6 +11,8 @@ from uuid import uuid4
 
 import pytest
 
+from shared.merged_migrations import merged_migration_sql
+
 
 @pytest.mark.case_id("DPR-LOCAL-SOURCE-D5-001")
 @pytest.mark.stage("D5")
@@ -132,10 +134,8 @@ def test_local_source_alias_deployment(monkeypatch, tmp_path, record_property):
                     delete_flag="N",
                 )
             )
-            migration = (
-                root
-                / "deploy/sql/migrations/v2.9.0_020_knowledge_local_source_alias.sql"
-            ).read_text(encoding="utf-8")
+            migration = merged_migration_sql((root
+                / "deploy/sql/migrations/v2.9.0_020_knowledge_local_source_alias.sql").name)
             connection.exec_driver_sql(migration)
             connection.exec_driver_sql(migration)
             for table in (

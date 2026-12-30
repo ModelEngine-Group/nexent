@@ -16,6 +16,7 @@ import bcrypt
 from shared.merged_migrations import merged_migration_sql
 
 
+
 def docker(*args, data=None):
     result = subprocess.run(["docker", *args], input=data.encode() if data is not None else None, capture_output=True, check=False)
     assert result.returncode == 0, result.stderr
@@ -69,7 +70,9 @@ def assert_automatic_upgrade(root, temporary):
     migrations.mkdir(parents=True)
     shutil.copytree(root / "deploy/sql/tools", sql / "tools", ignore=shutil.ignore_patterns("__pycache__"))
     shutil.copytree(root / "deploy/common", release / "deploy/common")
-    shutil.copy2(root / "deploy/sql/migrations/v2.9.1_004_review_preflight.sql", migrations)
+    (migrations / "v2.9.1_004_review_preflight.sql").write_text(
+        merged_migration_sql("v2.9.1_004_review_preflight.sql"), encoding="utf-8"
+    )
     (sql / "init.sql").write_text("CREATE SCHEMA IF NOT EXISTS nexent;\n", encoding="utf-8")
     earlier = "v2.5.0_merged_migrations.sql"
     original = (root / "deploy/sql/migrations" / earlier).read_text(encoding="utf-8")

@@ -13,6 +13,8 @@ from fastapi.testclient import TestClient
 from local_auth import ROOT, disposable_database
 from psycopg2.extensions import parse_dsn
 
+from shared.merged_migrations import merged_migration_sql
+
 
 @pytest.fixture(scope="module")
 def native_runtime():
@@ -64,9 +66,9 @@ def native_runtime():
         with psycopg2.connect(dsn) as connection, connection.cursor() as cursor:
             cursor.execute(merged_migration_sql("v2.9.0_014_su_system_configuration.sql"))
             group_migration = ROOT / "deploy/sql/migrations/v2.9.1_022_group_hierarchy_and_members.sql"
-            cursor.execute(group_migration.read_text(encoding="utf-8"))
+            cursor.execute(merged_migration_sql(group_migration.name))
             hot_settings = ROOT / "deploy/sql/migrations/v2.9.2_003_system_configuration_hot_batch2.sql"
-            cursor.execute(hot_settings.read_text(encoding="utf-8"))
+            cursor.execute(merged_migration_sql(hot_settings.name))
         load_system_configuration()
         patch.setattr(auth, "init_tool_list_for_tenant", AsyncMock())
         patch.setattr(auth, "init_skill_list_for_tenant", AsyncMock())

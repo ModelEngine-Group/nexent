@@ -42,7 +42,14 @@ def session_scope():
 
 repository.get_db_session = session_scope
 conversation_projection.get_db_session = session_scope
-migration = Path("/opt/deploy/sql/migrations/v2.9.0_018_knowledge_source_reference.sql")
+migration = Path("/opt/deploy/sql/migrations/v2.10.0_merged_migrations.sql")
+bundle = migration.read_bytes()
+marker = b"-- Source migration: v2.9.0_018_knowledge_source_reference.sql\n"
+section = bundle.split(marker, 1)[1].split(b"-- Source migration: ", 1)[0]
+checksum_line, body = section.split(b"\n", 1)
+source = bundle.split(b"\n", 1)[0] + b"\n" + body[:-1]
+assert hashlib.sha256(source).hexdigest() == checksum_line.split(b": ", 1)[1].decode()
+migration_sql = source.decode("utf-8")
 try:
     with engine.begin() as connection:
         connection.exec_driver_sql("CREATE SCHEMA nexent")
@@ -60,7 +67,7 @@ try:
             "INSERT INTO nexent.conversation_source_search_t (search_id, source_title) VALUES (900, 'legacy')"
         )
         for _ in range(2):
-            connection.exec_driver_sql(migration.read_text())
+            connection.exec_driver_sql(migration_sql)
         column = connection.execute(
             text("""
             SELECT data_type, is_nullable FROM information_schema.columns
@@ -184,7 +191,7 @@ try:
                 "typed_roundtrip": True,
                 "owner_guard": True,
                 "rollback": True,
-                "migration_sha256": hashlib.sha256(migration.read_bytes()).hexdigest(),
+                "migration_sha256": hashlib.sha256(source).hexdigest(),
                 "source_hashes": {
                     name: hashlib.sha256(Path(path).read_bytes()).hexdigest()
                     for name, path in {

@@ -22,15 +22,17 @@ sys.path.insert(0, str(Path(__file__).parent))
 from account_fixture import import_users
 from local_auth import disposable_database
 from management.utils.account_passwords import hash_password, verify_password
+
+from shared.merged_migrations import merged_migration_sql
 from shared.merged_migrations import merged_migration_sql
 
 
 def add_current_login_columns(cursor):
     """Include the later account columns read by the current application ORM."""
     migrations = ROOT / "deploy/sql/migrations"
-    permissions = (migrations / "v2.9.1_023_permission_evolution.sql").read_text(encoding="utf-8")
+    permissions = merged_migration_sql((migrations / "v2.9.1_023_permission_evolution.sql").name)
     cursor.execute(permissions[permissions.index("ALTER TABLE nexent.user_account_t"):])
-    cursor.execute((migrations / "v2.9.1_024_account_usernames.sql").read_text(encoding="utf-8"))
+    cursor.execute(merged_migration_sql((migrations / "v2.9.1_024_account_usernames.sql").name))
 
 
 def availability_sql():

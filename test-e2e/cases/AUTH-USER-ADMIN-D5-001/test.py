@@ -9,6 +9,8 @@ from psycopg2 import sql
 
 from local_auth import disposable_database
 
+from shared.merged_migrations import merged_migration_sql
+
 pytestmark = [pytest.mark.case_id("AUTH-USER-ADMIN-D5-001"), pytest.mark.stage("D5")]
 MIGRATIONS = Path(__file__).resolve().parents[3] / "deploy/sql/migrations"
 PERMISSIONS = MIGRATIONS / "v2.9.1_023_permission_evolution.sql"
@@ -63,7 +65,7 @@ def test_permission_schema_backfills_legacy_access_and_replays_safely():
                 (42, 'tenant', 'operator', '2', 'READ_ONLY', 'N');
             INSERT INTO nexent.ag_skill_info_t VALUES (51, 'tenant', 'operator', '1', 'READ_ONLY', 'N');
         """)
-        migration = PERMISSIONS.read_text(encoding="utf-8")
+        migration = merged_migration_sql(PERMISSIONS.name)
         cursor.execute(migration)
 
         cursor.execute("SELECT user_roles, must_change_password FROM nexent.user_account_t")
@@ -123,7 +125,7 @@ def test_username_backfill_audits_only_accounts_updated_and_preserves_replay_sta
                 (5, NULL, '{"display_name": "duplicate"}', 'N', 'old', '2020-01-01'),
                 (6, NULL, '{"display_name": "Deleted User"}', 'Y', 'old', '2020-01-01');
         """)
-        migration = USERNAMES.read_text(encoding="utf-8")
+        migration = merged_migration_sql(USERNAMES.name)
         cursor.execute(migration)
         cursor.execute("""
             SELECT username, updated_by, update_time > timestamp '2020-01-01'
@@ -171,8 +173,8 @@ def test_email_username_backfill_skips_conflicts_and_preserves_login_and_replay(
         login = "SELECT account_id, user_email, password_hash, password_login_enabled FROM nexent.user_account_t ORDER BY 1"
         cursor.execute(login)
         credentials = cursor.fetchall()
-        cursor.execute(USERNAMES.read_text(encoding="utf-8"))
-        migration = (MIGRATIONS / "v2.9.2_003_email_usernames.sql").read_text(encoding="utf-8")
+        cursor.execute(merged_migration_sql(USERNAMES.name))
+        migration = merged_migration_sql((MIGRATIONS / "v2.9.2_003_email_usernames.sql").name)
         cursor.execute(migration)
         cursor.execute("""
             SELECT account_id, username, updated_by, update_time > timestamp '2020-01-01'

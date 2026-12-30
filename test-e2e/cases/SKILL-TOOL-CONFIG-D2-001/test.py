@@ -36,6 +36,8 @@ from permission.resources import denylist as resource_denylist
 from management.services.skill import service, shared_tool, transfer
 from management.services.tool import discovery
 
+from shared.merged_migrations import merged_migration_sql
+
 TENANT = "fixture-tenant"
 PACKAGE = "search-web-tavily"
 MODEL_TABLES = [AgentInfo, ToolInfo, ToolInstance, SkillInfo, SkillInstance, SkillToolRelation, TenantGroupInfo, TenantGroupUser]
@@ -53,7 +55,7 @@ def app_client(monkeypatch, tmp_path):
                 model.__table__.create(connection)
             connection.execute(text("ALTER TABLE nexent.ag_skill_instance_t DROP COLUMN uses_shared_tool_config"))
             migration = ROOT / "deploy/sql/migrations/v2.9.2_001_skill_tool_binding.sql"
-            connection.exec_driver_sql(migration.read_text(encoding="utf-8"))
+            connection.exec_driver_sql(merged_migration_sql(migration.name))
 
         @contextmanager
         def sessions(db_session=None):

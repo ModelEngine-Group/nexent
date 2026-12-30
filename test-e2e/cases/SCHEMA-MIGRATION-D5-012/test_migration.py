@@ -10,18 +10,22 @@ from uuid import uuid4
 import pytest
 from sqlalchemy import create_engine
 
+from shared.merged_migrations import merged_migration_bytes, merged_migration_sql
+
 MIGRATIONS = Path(__file__).resolve().parents[3] / "deploy/sql/migrations"
 BASE = MIGRATIONS / "v2.9.1_023_permission_evolution.sql"
 INCREMENT = MIGRATIONS / "v2.9.2_007_resource_grant_migration.sql"
 
 
 @pytest.fixture(scope="module")
-def permission_sql():
+def permission_sql(tmp_path_factory):
     # Load the real renderer without opening the deployment database.
+    source = tmp_path_factory.mktemp("permission-source") / BASE.name
+    source.write_bytes(merged_migration_bytes(BASE.name))
     result = subprocess.run(
         [shutil.which("bash") or "bash", "-c",
          'source common/run-sql-migrations.sh --off >/dev/null; split_migration_table; '
-         'render_permission_migration "$1"', "bash", f"sql/migrations/{BASE.name}"],
+         'render_permission_migration "$1"', "bash", source.as_posix()],
         cwd=MIGRATIONS.parents[1],
         env={**os.environ, "NEXENT_SQL_MIGRATION_TABLE": "nexent.schema_migrations"},
         check=True, capture_output=True, text=True, encoding="utf-8",
@@ -38,7 +42,7 @@ def test_resource_grant_upgrade(rollout, permission_sql):
         pytest.fail("Set NEXENT_GRANT_TEST_POSTGRES_DSN to a dedicated PostgreSQL test database")
     schema = f"grant_upgrade_{uuid4().hex}"
     base = permission_sql.replace("nexent.", f"{schema}.").replace('"nexent".', f'"{schema}".')
-    increment = INCREMENT.read_text(encoding="utf-8").replace("nexent.", f"{schema}.")
+    increment = merged_migration_sql(INCREMENT.name).replace("nexent.", f"{schema}.")
     engine = create_engine(dsn, hide_parameters=True)
     try:
         with engine.connect() as connection:
@@ -54,7 +58,7 @@ def test_resource_grant_upgrade(rollout, permission_sql):
                         ('a', 22, 'agent-owner', 'EDIT', '2', 'N', 1),
                         ('a', 23, 'agent-owner', 'EDIT', '2', 'N', 1);
                 """)
-            original = BASE.read_text(encoding="utf-8").replace("nexent.", f"{schema}.")
+            original = merged_migration_sql(BASE.name).replace("nexent.", f"{schema}.")
             connection.exec_driver_sql(base if rollout == "fresh" else original)
             if rollout == "fresh":
                 assert not [row for row in _grant_rows(connection) if row[1] == "mcp"]
@@ -231,7 +235,7 @@ def _apply(connection, path, sql):
     connection.exec_driver_sql("""
         INSERT INTO schema_migrations (migration_id, checksum) VALUES (%s, %s)
         ON CONFLICT (migration_id) DO UPDATE SET checksum = EXCLUDED.checksum, executed_at = now()
-    """, (path.name, hashlib.sha256(path.read_bytes()).hexdigest()))
+    """, (path.name, hashlib.sha256(merged_migration_bytes(path.name)).hexdigest()))
 
 
 def _check_manual_sharing(connection, base, increment):
@@ -251,7 +255,7 @@ def _seed_develop_changes(connection):
     connection.exec_driver_sql(
         "INSERT INTO schema_migrations (migration_id, checksum, executed_at) "
         "VALUES (%s, %s, now() - interval '1 day')",
-        (BASE.name, hashlib.sha256(BASE.read_bytes()).hexdigest()),
+        (BASE.name, hashlib.sha256(merged_migration_bytes(BASE.name)).hexdigest()),
     )
     connection.exec_driver_sql("""
         UPDATE resource_grant_t SET update_time = now() - interval '1 day'

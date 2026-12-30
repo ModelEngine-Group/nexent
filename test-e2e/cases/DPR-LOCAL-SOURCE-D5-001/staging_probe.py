@@ -13,11 +13,11 @@ from infrastructure.storage.knowledge.ingestion import knowledge_ingestion_ports
 from infrastructure.storage.files.local_source_staging import local_source_staging_port
 from infrastructure.rdb.local_source_staging import KnowledgeLocalSource
 
+from shared.merged_migrations import merged_migration_sql
+
 
 def prove_staging(engine, root, context):
-    migration = (
-        root / "deploy/sql/migrations/v2.9.0_021_local_source_staging.sql"
-    ).read_text(encoding="utf-8")
+    migration = merged_migration_sql((root / "deploy/sql/migrations/v2.9.0_021_local_source_staging.sql").name)
     with engine.begin() as connection:
         connection.exec_driver_sql(migration)
         connection.exec_driver_sql(migration)

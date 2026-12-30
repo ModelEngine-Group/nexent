@@ -23,6 +23,8 @@ from infrastructure.system_configuration.models import RESOURCE_DENYLIST_KEY, Sy
 from management.db.models import AgentInfo, SkillInfo, SkillInstance, SkillToolRelation, ToolInfo, ToolInstance
 from management.services.skill.shared_tool import save_scoped_tool, validate_publication
 
+from shared.merged_migrations import merged_migration_sql
+
 ROOT = Path(__file__).resolve().parents[3]
 CLI = ROOT / "deploy/sql/tools/migrate_official_skill_drafts.py"
 ARCHIVES = ROOT / "deploy/docker/assets/official-skills-zip"
@@ -69,7 +71,7 @@ def postgres(monkeypatch, tmp_path):
             db.execute(text("ALTER TABLE nexent.ag_skill_instance_t DROP COLUMN uses_shared_tool_config"))
             db.execute(text("ALTER TABLE nexent.ag_skill_instance_t DROP COLUMN selected_tool_ids"))
             migration = ROOT / "deploy/sql/migrations/v2.9.2_001_skill_tool_binding.sql"
-            ddl = migration.read_text(encoding="utf-8")
+            ddl = merged_migration_sql(migration.name)
             db.exec_driver_sql(ddl)
             db.exec_driver_sql(ddl)
             assert db.execute(text(

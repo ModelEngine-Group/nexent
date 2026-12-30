@@ -10,6 +10,8 @@ from uuid import uuid4
 
 import pytest
 
+from shared.merged_migrations import merged_migration_bytes
+
 
 def docker(*args, **kwargs):
     return subprocess.run(
@@ -112,7 +114,7 @@ def test_knowledge_source_history(record_property):
         )
         assert (
             evidence["migration_sha256"]
-            == hashlib.sha256(migration.read_bytes()).hexdigest()
+            == hashlib.sha256(merged_migration_bytes(migration.name)).hexdigest()
         )
         for name, actual in evidence["source_hashes"].items():
             assert (

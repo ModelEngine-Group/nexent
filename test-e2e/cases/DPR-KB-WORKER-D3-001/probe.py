@@ -14,6 +14,9 @@ from types import SimpleNamespace
 
 root = Path(__file__).resolve().parents[3]
 sys.path[:0] = [str(root), str(root / "backend"), str(root / "sdk")]
+sys.path.insert(0, str(root / "test-e2e/infra/automation"))
+
+from shared.merged_migrations import merged_migration_sql
 
 import httpx
 import uvicorn
@@ -137,7 +140,7 @@ def main(run_id, *, dispatch_only=False):
                 "v2.9.0_031_runtime_collection_setup.sql",
                 "v2.9.0_034_runtime_native_chunk_mutations.sql",
             ):
-                connection.exec_driver_sql((migrations / name).read_text(encoding="utf-8"))
+                connection.exec_driver_sql(merged_migration_sql((migrations / name).name))
             connection.execute(
                 UserTenant.__table__.insert().values(
                     user_tenant_id=1,

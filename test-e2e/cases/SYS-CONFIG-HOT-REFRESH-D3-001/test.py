@@ -24,6 +24,8 @@ from sqlalchemy import create_engine, text
 from sqlalchemy.exc import ProgrammingError
 from sqlalchemy.orm import Session
 
+from shared.merged_migrations import merged_migration_sql
+
 DATABASE_URL = os.environ["NEXENT_SYSTEM_CONFIG_TEST_DATABASE_URL"]
 REDIS_URL = os.environ["NEXENT_SYSTEM_CONFIG_TEST_REDIS_URL"]
 REPOSITORY_ROOT = Path(__file__).resolve().parents[3]
@@ -42,11 +44,11 @@ def _merged_section(name: str) -> str:
 
 def _batch_two_migration() -> Path:
     key = "A2A_" "AGENT_INVOCATION_TIMEOUT_SECONDS"
+    text = (MIGRATIONS / "v2.10.0_merged_migrations.sql").read_text(encoding="utf-8")
     matches = [
-        path
-        for path in MIGRATIONS.glob("*.sql")
-        if "merged_migrations" not in path.name
-        and f"'{key}'" in path.read_text(encoding="utf-8")
+        MIGRATIONS / section.split("\n", 1)[0]
+        for section in text.split("-- Source migration: ")[1:]
+        if f"'{key}'" in section
     ]
     assert len(matches) == 1
     return matches[0]
@@ -55,10 +57,8 @@ def _batch_two_migration() -> Path:
 CONFIGURATION_MIGRATIONS = (
     _merged_section("v2.9.0_009_system_configuration.sql"),
     _merged_section("v2.9.0_014_su_system_configuration.sql"),
-    (MIGRATIONS / "v2.9.1_022_group_hierarchy_and_members.sql").read_text(
-        encoding="utf-8"
-    ),
-    _batch_two_migration().read_text(encoding="utf-8"),
+    merged_migration_sql((MIGRATIONS / "v2.9.1_022_group_hierarchy_and_members.sql").name),
+    merged_migration_sql((_batch_two_migration()).name),
 )
 
 
@@ -275,9 +275,7 @@ def test_repeat_and_concurrent_migration_preserve_user_values():
 
     with engine.begin() as connection:
         connection.execute(text("DELETE FROM nexent.sys_configuration_t"))
-    failing_batch_two = _batch_two_migration().read_text(
-        encoding="utf-8"
-    ).replace(
+    failing_batch_two = merged_migration_sql((_batch_two_migration()).name).replace(
         "COMMIT;",
         "INSERT INTO nexent.sys_configuration_t (configuration_key) VALUES (NULL);\nCOMMIT;",
         1,

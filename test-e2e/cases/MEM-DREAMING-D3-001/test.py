@@ -35,6 +35,8 @@ from management.services.memory.long_term import LongTermMemoryConflict, LongTer
 from nexent.memory.dreaming import DreamingSummarizationOutput
 from nexent.memory.models import MemoryLayer, MemorySearchRequest, MemorySearchResult
 
+from shared.merged_migrations import merged_migration_sql
+
 
 @pytest.fixture
 def storage(monkeypatch):
@@ -56,7 +58,7 @@ def storage(monkeypatch):
             ):
                 model.__table__.create(connection)
             migration = Path(__file__).resolve().parents[3] / "deploy/sql/migrations/v2.9.2_004_memory_checkpoint_and_drafts.sql"
-            connection.exec_driver_sql(migration.read_text())
+            connection.exec_driver_sql(merged_migration_sql(migration.name))
         monkeypatch.setattr(db_client, "session_maker", factory)
         yield factory
     finally:

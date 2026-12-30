@@ -29,6 +29,8 @@ from infrastructure.system_configuration.repository import SystemConfigurationRe
 from sqlalchemy import create_engine, text
 from sqlalchemy.orm import Session
 
+from shared.merged_migrations import merged_migration_bytes, merged_migration_sql
+
 DATABASE_URL = os.environ["NEXENT_SYSTEM_CONFIG_TEST_DATABASE_URL"]
 REPO_ROOT = Path(__file__).resolve().parents[3]
 SQL_ROOT = REPO_ROOT / "deploy/sql"
@@ -40,7 +42,7 @@ COMMON_SH = REPO_ROOT / "deploy/common/common.sh"
 ENV_EXAMPLE = REPO_ROOT / "deploy/env/.env.example"
 HELM_CHART = REPO_ROOT / "deploy/k8s/helm/nexent"
 BATCH_TWO_MIGRATION = MIGRATIONS_DIR / "v2.9.2_003_system_configuration_hot_batch2.sql"
-BATCH_TWO_MIGRATION_ID = BATCH_TWO_MIGRATION.name
+BATCH_TWO_MIGRATION_ID = "v2.10.0_merged_migrations.sql"
 V2_9_0_LAST_MIGRATION = "v2.9.0_merged_migrations.sql"
 V2_9_0_MIGRATION_NAMES = (
     "v1_merged_migrations.sql",
@@ -83,7 +85,7 @@ EXPECTED_BATCH_TWO_KEYS = (
     "A2A_AGENT_INVOCATION_TIMEOUT_SECONDS",
 )
 BATCH_TWO_KEYS = tuple(
-    re.findall(r"\('([A-Z0-9_]+)',", BATCH_TWO_MIGRATION.read_text(encoding="utf-8"))
+    re.findall(r"\('([A-Z0-9_]+)',", merged_migration_sql(BATCH_TWO_MIGRATION.name))
 )
 FIRST_BATCH_KEYS = tuple(key for key in MANAGED_KEYS if key not in BATCH_TWO_KEYS)
 V2_9_0_ACTIVE_KEYS = tuple(
@@ -170,7 +172,11 @@ def _run_migrations(migration_dir):
 
 
 def _sorted_migration_files():
-    names = sorted(path.name for path in MIGRATIONS_DIR.glob("*.sql"))
+    # Reconstruct historical files only for baseline fixtures; current upgrades
+    # still execute the actual consolidated deployment directory.
+    bundle = MIGRATIONS_DIR / "v2.10.0_merged_migrations.sql"
+    sources = re.findall(r"^-- Source migration: (.+)$", bundle.read_text(encoding="utf-8"), re.MULTILINE)
+    names = sorted({path.name for path in MIGRATIONS_DIR.glob("*.sql") if path != bundle} | set(sources))
     ordered = subprocess.run(
         ["sort", "-V"],
         input="\n".join(names),
@@ -192,7 +198,8 @@ def _copy_migrations_through(tmp_path, stop_after, *, exclude=()):
     for path in _sorted_migration_files():
         if path.name in excluded:
             continue
-        shutil.copy2(path, migrations / path.name)
+        raw = path.read_bytes() if path.is_file() else merged_migration_bytes(path.name)
+        (migrations / path.name).write_bytes(raw)
         if path.name == stop_after:
             break
     else:
@@ -709,7 +716,9 @@ def _write_v2_9_0_sql_tree(tmp_path):
     missing = [name for name in V2_9_0_MIGRATION_NAMES if name not in available]
     assert not missing, f"exact v2.9.0 baseline migrations missing: {missing}"
     for name in V2_9_0_MIGRATION_NAMES:
-        shutil.copy2(available[name], migrations_dir / name)
+        path = available[name]
+        raw = path.read_bytes() if path.is_file() else merged_migration_bytes(name)
+        (migrations_dir / name).write_bytes(raw)
     tools_dir = baseline_sql / "tools" / "supabase_to_postgres"
     tools_dir.mkdir(parents=True)
     shutil.copy2(
@@ -1038,13 +1047,13 @@ def test_real_v2_9_0_upgrade_imports_group_member_and_batch_two_values(
         upgrade_result = _run_migrations(MIGRATIONS_DIR)
         assert upgrade_result.returncode == 0, upgrade_result.stderr
         upgrade_output = upgrade_result.stdout + upgrade_result.stderr
-        assert "apply v2.9.0_020_retire_obsolete_skill_listings.sql" in upgrade_output
-        assert "reapply v2.9.0_merged_migrations.sql" in upgrade_output
+        assert f"apply {BATCH_TWO_MIGRATION_ID}" in upgrade_output
+        assert "skip v2.9.0_merged_migrations.sql" in upgrade_output
         assert _migration_executed_at(
-            engine, "v2.9.0_020_retire_obsolete_skill_listings.sql"
+            engine, BATCH_TWO_MIGRATION_ID
         ) is not None
         assert _migration_executed_at(engine, V2_9_0_LAST_MIGRATION) is not None
-        assert _migration_executed_at(engine, V2_9_0_LAST_MIGRATION) >= (
+        assert _migration_executed_at(engine, V2_9_0_LAST_MIGRATION) == (
             v2_9_0_executed_at
         )
         assert _migration_executed_at(engine, BATCH_TWO_MIGRATION_ID) is not None
@@ -1061,9 +1070,9 @@ def test_real_v2_9_0_upgrade_imports_group_member_and_batch_two_values(
         second_result = _run_migrations(MIGRATIONS_DIR)
         assert second_result.returncode == 0, second_result.stderr
         second_output = second_result.stdout + second_result.stderr
-        assert "skip v2.9.2_003_system_configuration_hot_batch2.sql" in second_output
-        assert "apply v2.9.2_003_system_configuration_hot_batch2.sql" not in second_output
-        assert "reapply v2.9.2_003_system_configuration_hot_batch2.sql" not in second_output
+        assert f"skip {BATCH_TWO_MIGRATION_ID}" in second_output
+        assert f"apply {BATCH_TWO_MIGRATION_ID}" not in second_output
+        assert f"reapply {BATCH_TWO_MIGRATION_ID}" not in second_output
         assert set(_values(engine)) == set(MANAGED_KEYS)
         _assert_managed_keys_are_unique(engine)
     except BaseException:
@@ -2015,14 +2024,10 @@ def test_real_docker_compose_upgrade_imports_env_and_publishes_workbench(
             in first_output
         )
         assert (
-            "[sql-migrations] apply v2.9.0_020_retire_obsolete_skill_listings.sql"
+            f"[sql-migrations] apply {BATCH_TWO_MIGRATION_ID}"
             in first_output
         )
-        assert "[sql-migrations] reapply v2.9.0_merged_migrations.sql" in first_output
-        assert (
-            "[sql-migrations] apply v2.9.2_003_system_configuration_hot_batch2.sql"
-            in first_output
-        )
+        assert "[sql-migrations] skip v2.9.0_merged_migrations.sql" in first_output
         assert '"workbench_main"' in first_output
 
         rows = _docker_configuration_rows(postgres_id)
@@ -2051,7 +2056,7 @@ def test_real_docker_compose_upgrade_imports_env_and_publishes_workbench(
 
         assert (
             _docker_migration_executed_at(
-                postgres_id, "v2.9.0_020_retire_obsolete_skill_listings.sql"
+                postgres_id, BATCH_TWO_MIGRATION_ID
             )
             is not None
         )
@@ -2059,7 +2064,7 @@ def test_real_docker_compose_upgrade_imports_env_and_publishes_workbench(
             postgres_id, V2_9_0_LAST_MIGRATION
         )
         assert replayed_at is not None
-        assert replayed_at > v2_9_0_executed_at
+        assert replayed_at == v2_9_0_executed_at
         assert (
             _docker_migration_executed_at(postgres_id, BATCH_TWO_MIGRATION_ID)
             is not None
