@@ -14,7 +14,7 @@ ROOT = Path(__file__).resolve().parents[4]
 PROMPTS = ROOT / "sdk/nexent/core/prompts"
 TOOLS = ROOT / "sdk/nexent/core/tools"
 TOOL_DESCRIPTION_MIGRATION = (
-    ROOT / "deploy/sql/migrations/v2.10_022_tool_description_i18n.sql"
+    ROOT / "deploy/sql/migrations/v2.10.0_merged_migrations.sql"
 )
 
 
@@ -37,6 +37,8 @@ def _tool_text(filename: str, class_name: str, field: str) -> str:
 
 def _seed_description(tool_name: str, field: str) -> str:
     sql = TOOL_DESCRIPTION_MIGRATION.read_text(encoding="utf-8")
+    marker = "-- Source migration: v2.10_022_tool_description_i18n.sql\n"
+    sql = sql.split(marker, 1)[1].split("-- Source migration: ", 1)[0]
     match = re.search(
         rf"\(\s*'{re.escape(tool_name)}'\s*,\s*'[A-Za-z0-9_]+'\s*,"
         r"\s*'((?:[^']|'')*)'\s*,\s*'((?:[^']|'')*)'",

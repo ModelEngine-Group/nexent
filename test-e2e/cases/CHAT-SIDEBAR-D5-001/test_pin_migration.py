@@ -11,25 +11,11 @@ import pytest
 from sqlalchemy import create_engine, text
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "infra/automation"))
-from shared.postgres import postgres_url
+from shared.postgres import postgres_url, run_migrations_for_engine
 
-pytestmark = [pytest.mark.case_id("CHAT-SIDEBAR-D5-001"), pytest.mark.stage("D5")]
-ROOT = Path(__file__).resolve().parents[3]
-MERGED = ROOT / "deploy/sql/migrations/v2.8.0_merged_migrations.sql"
-SECTION = "v2.7.1_004_workbench_pin_timestamp.sql"
-
-
-def migration_sql():
-    """Read this case's section out of the consolidated v2.8.0 migration bundle."""
-    text = MERGED.read_text(encoding="utf-8")
-    marker = f"-- Source migration: {SECTION}"
-    start = text.index(marker)
-    end = text.find("-- Source migration: ", start + len(marker))
-    return text[start:] if end == -1 else text[start:end]
-
-
+pytestmark = [pytest.mark.case_id("CHAT-SIDEBAR-D5-001"), pytest.mark.stage("D5"), pytest.mark.parametrize("migrated_postgres", ["v2.7.0"], indirect=True)]
 @pytest.fixture(params=["UTC", "Asia/Shanghai", "America/New_York"])
-def engine(request):
+def engine(request, migrated_postgres):
     value = create_engine(postgres_url(), connect_args={"options": f"-c timezone={request.param}"})
     try:
         yield value
@@ -39,30 +25,18 @@ def engine(request):
 
 @pytest.fixture
 def schema(engine):
-    name = "wb_pin_schema_" + uuid4().hex
+    name = "nexent"
     with engine.begin() as connection:
-        connection.execute(text(f"CREATE SCHEMA {name}"))
-        connection.execute(text(f"""CREATE TABLE {name}.conversation_record_t (
-            conversation_id INT PRIMARY KEY, created_by VARCHAR(100), updated_by VARCHAR(100),
-            conversation_title VARCHAR(100), workbench_config JSONB, delete_flag VARCHAR(1),
-            create_time TIMESTAMP, update_time TIMESTAMP)"""))
-        connection.execute(text(f"""INSERT INTO {name}.conversation_record_t
+        connection.execute(text(f"""INSERT INTO {name}.conversation_record_t (conversation_id,created_by,updated_by,conversation_title,workbench_config,delete_flag,create_time,update_time)
             SELECT id, 'owner', 'original', 'History',
             CASE WHEN id=5 THEN NULL WHEN id=6 THEN 'null'::jsonb ELSE '{{}}'::jsonb END,
             CASE WHEN id=4 THEN 'Y' ELSE 'N' END, '2026-01-01', '2026-01-02'
             FROM generate_series(1,8) id"""))
-    try:
-        yield name
-    finally:
-        with engine.begin() as connection:
-            connection.execute(text(f"DROP SCHEMA {name} CASCADE"))
-            assert connection.scalar(text("SELECT count(*) FROM pg_namespace WHERE nspname=:schema"), {"schema":name}) == 0
+    yield name
 
 
 def migrate(name, engine):
-    with engine.begin() as connection:
-        sql = migration_sql().replace("nexent.", name + ".").replace("'nexent'", repr(name))
-        connection.exec_driver_sql(sql)
+    run_migrations_for_engine(engine, revision="v2.8.5")
 
 
 def snapshot(name, engine):
@@ -83,7 +57,8 @@ def test_direct_pin_field_and_index_preserve_existing_conversations(schema, engi
         for predicate in ("delete_flag", "workbench_pinned_at IS NOT NULL", "workbench_config IS NOT NULL", "'null'::jsonb"):
             assert predicate in index
         tables = connection.scalars(text("SELECT table_name FROM information_schema.tables WHERE table_schema=:schema"), {"schema":schema}).all()
-        assert tables == ["conversation_record_t"]
+        assert "conversation_record_t" in tables
+        assert "conversation_workbench_pin_t" not in tables
     assert snapshot(schema, engine) == before
 
 
@@ -104,7 +79,7 @@ def test_repeat_deployment_preserves_current_pin_and_activity(schema, engine, po
         assert connection.scalar(text("SELECT data_type FROM information_schema.columns WHERE table_schema=:schema AND table_name='conversation_record_t' AND column_name='workbench_pinned_at'"), {"schema":schema}) == "timestamp without time zone"
         assert connection.scalar(text("SELECT count(*) FROM information_schema.columns WHERE table_schema=:schema AND table_name='conversation_record_t' AND column_name='workbench_pinned_at'"), {"schema":schema}) == 1
         assert connection.scalar(text("SELECT count(*) FROM pg_indexes WHERE schemaname=:schema AND indexname='idx_conversation_workbench_pin_order'"), {"schema":schema}) == 1
-        assert connection.scalar(text("SELECT count(*) FROM pg_tables WHERE schemaname=:schema"), {"schema":schema}) == 1
+        assert connection.scalar(text("SELECT count(*) FROM pg_tables WHERE schemaname=:schema AND tablename='conversation_workbench_pin_t'"), {"schema":schema}) == 0
     with engine.begin() as connection:
         connection.execute(text("SET LOCAL enable_seqscan=off"))
         plan = connection.execute(text(f"EXPLAIN (COSTS OFF) SELECT conversation_id FROM {schema}.conversation_record_t WHERE created_by='owner' AND delete_flag='N' AND workbench_pinned_at IS NOT NULL AND workbench_config IS NOT NULL AND workbench_config != 'null'::jsonb ORDER BY workbench_pinned_at DESC,conversation_id DESC")).all()
@@ -112,14 +87,8 @@ def test_repeat_deployment_preserves_current_pin_and_activity(schema, engine, po
     assert snapshot(schema, engine) == before
 
 
-def test_catalog_does_not_create_a_separate_pin_table_or_retain_compatibility_sql():
-    migrations = MERGED.parent
-    assert not (migrations / "v2.7.1_003_workbench_history_pins.sql").exists()
-    assert not (migrations / "v2.7.1_009_workbench_pin_utc_timestamp.sql").exists()
-    sql = migration_sql().lower()
-    assert "alter table nexent.conversation_record_t" in sql
-    assert "add column if not exists workbench_pinned_at" in sql
-    assert "conversation_workbench_pin_t" not in sql
-    assert "drop table" not in sql and "update nexent.conversation_record_t" not in sql
-    for file in migrations.glob("*.sql"):
-        assert "conversation_workbench_pin_t" not in file.read_text(encoding="utf-8").lower(), file.name
+def test_catalog_does_not_create_a_separate_pin_table_or_retain_compatibility_sql(schema, engine):
+    migrate(schema, engine)
+    with engine.connect() as connection:
+        assert connection.scalar(text("SELECT to_regclass('nexent.conversation_workbench_pin_t')")) is None
+        assert connection.scalar(text("SELECT count(*) FROM information_schema.columns WHERE table_schema='nexent' AND table_name='conversation_record_t' AND column_name='workbench_pinned_at'")) == 1

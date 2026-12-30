@@ -42,25 +42,11 @@ def session_scope():
 
 repository.get_db_session = session_scope
 conversation_projection.get_db_session = session_scope
-migration = Path("/opt/nexent/sql/migrations/v2.9.0_018_knowledge_source_reference.sql")
 try:
     with engine.begin() as connection:
-        connection.exec_driver_sql("CREATE SCHEMA nexent")
-        for model in (
-            ConversationRecord,
-            ConversationMessage,
-            ConversationMessageUnit,
-            ConversationSourceSearch,
-        ):
-            model.__table__.create(connection)
-        connection.exec_driver_sql(
-            "ALTER TABLE nexent.conversation_source_search_t DROP COLUMN knowledge_reference"
-        )
-        connection.exec_driver_sql(
-            "INSERT INTO nexent.conversation_source_search_t (search_id, source_title) VALUES (900, 'legacy')"
-        )
-        for _ in range(2):
-            connection.exec_driver_sql(migration.read_text())
+        migration_checksums = dict(connection.execute(text(
+            "SELECT migration_id, checksum FROM nexent.schema_migrations WHERE migration_id LIKE 'v%'"
+        )).all())
         column = connection.execute(
             text("""
             SELECT data_type, is_nullable FROM information_schema.columns
@@ -184,7 +170,7 @@ try:
                 "typed_roundtrip": True,
                 "owner_guard": True,
                 "rollback": True,
-                "migration_sha256": hashlib.sha256(migration.read_bytes()).hexdigest(),
+                "migration_checksums": migration_checksums,
                 "source_hashes": {
                     name: hashlib.sha256(Path(path).read_bytes()).hexdigest()
                     for name, path in {

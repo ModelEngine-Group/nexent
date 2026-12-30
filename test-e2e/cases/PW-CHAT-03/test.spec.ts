@@ -198,7 +198,7 @@ journey("PW-CHAT-03", async (context) => {
       async () => {
         expect(checkpointLog, "runner-owned MCP wire log path").toBeTruthy();
         await chat.startMessage(
-          `请先提出软件发布协调计划供我确认，暂不执行。材料：API v1的/status返回status=ok，v2增加可选api_version=2；UI当前只读status，新版需显示api_version并对v1回退为1；SQLite orders(id,status)有(1,open)/(2,closed)两行，迁移新增可空processed_at，回滚保留原有行。验收是v1/v2兼容、迁移及回滚不丢数据。计划依次包含输入核对、受控暂停检查、风险检查与样例推导、内联发布报告。确认后先完成输入核对并更新进度，再调用测试工具 planning_stop_checkpoint，参数 marker="${checkpointMarker}"；等工具返回后才开始后续步骤。不得在确认前调用测试工具。其余全部是文字分析，不运行命令、不写文件、不访问其他服务，也无需实际仓库。最终标记PLAN-${token}。`,
+          `请先提出软件发布协调计划供我确认，暂不执行。材料：API v1的/status返回status=ok，v2增加可选api_version=2；UI当前只读status，新版需显示api_version并对v1回退为1；SQLite orders(id,status)有(1,open)/(2,closed)两行，迁移新增可空processed_at，回滚保留原有行。验收是v1/v2兼容、迁移及回滚不丢数据。计划依次包含输入核对、受控暂停检查、风险检查与样例推导、内联发布报告。确认后每完成一项就单独调用一次 update_plan 并等待返回，再开始下一项。更新输入核对的进度后，单独调用测试工具 planning_stop_checkpoint，参数 marker="${checkpointMarker}"，等工具返回后才能更新该检查项的进度。不得在确认前调用测试工具，也不得在同一轮或代码块中批量更新多项。其余全部是文字分析，不运行命令、不写文件、不访问其他服务，也无需实际仓库。最终标记PLAN-${token}。`,
         );
         conversationId = chat.registerOwnedConversation("PW-CHAT-03");
         await chat.waitForCompletion();
@@ -377,7 +377,7 @@ journey("PW-CHAT-03", async (context) => {
         await chat.waitForCompletion();
         await expect(card()).toBeVisible();
         await expect(
-          review().getByText(revisionTitle, { exact: true }),
+          review().getByRole("heading", { name: revisionTitle }),
         ).toBeVisible();
         await expect(
           review().getByText("已完成", { exact: true }),

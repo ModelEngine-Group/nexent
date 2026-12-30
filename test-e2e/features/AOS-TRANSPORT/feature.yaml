@@ -18,6 +18,10 @@ feature:
   - rule_id: AOS-TRANSPORT-RULE-03
     description: The Agent execution query preserves the full user body and all collected authorized attachment
       descriptions in their existing order, up to the attachment count limit.
+  - rule_id: AOS-TRANSPORT-RULE-04
+    description: A signed run uses only its bound MCP registrations. An unbound service sharing an endpoint
+      cannot change the selected server, its credentials or monitoring identity. Different server IDs
+      bound to the same URL within one run must fail before execution.
   required_test_stages:
   - D3
   source:

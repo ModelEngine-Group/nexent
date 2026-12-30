@@ -3,7 +3,7 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { join } from "node:path";
-import { journey } from "../../infra/automation/d4/runner/journey";
+import { FixtureUnavailableError, journey } from "../../infra/automation/d4/runner/journey";
 import { executeFixedScenario } from "../../infra/automation/d4/runner/scenario";
 import { loginCurrent } from "../../infra/automation/d4/runner/sessions";
 import { ChatPage } from "../../infra/automation/d4/pages/chat.page";
@@ -46,7 +46,13 @@ journey("FAF-D4-001", async (context) => {
   };
   const run = async (kind: string) => {
     currentKind = kind;
-    await chat.openAgent(agents[kind].display_name);
+    if (kind === "mixed") {
+      await chat.openAgent(agents[kind].display_name);
+    } else {
+      // Reuse the active chat. Reloading /newchat can restore it over the discovery search.
+      await page.getByRole("button", { name: "发现智能体", exact: true }).click();
+      await chat.selectAgent(agents[kind].display_name);
+    }
     await chat.selectModelByDisplayName(agents[kind].model_display_name);
     await openControls(page);
     const thinking = settings(page).getByRole("switch");
@@ -82,7 +88,18 @@ journey("FAF-D4-001", async (context) => {
   });
   await executeFixedScenario(context, {
     preconditions: [
-      async () => { agents = await fixtures("setup"); },
+      async () => {
+        const deployment = await page.request.get("/api/tenant_config/deployment_version");
+        expect(deployment.ok()).toBe(true);
+        const { agent_core } = await deployment.json();
+        if (agent_core === "jiuwen") {
+          throw new FixtureUnavailableError(
+            "FAF mixed output requires smolagents. Jiuwen rejects a text prefix before <final_answer>.",
+          );
+        }
+        expect(agent_core).toBe("smolagents");
+        agents = await fixtures("setup");
+      },
       async () => { await loginCurrent(page, "tenant_a_admin"); },
     ],
     steps: [

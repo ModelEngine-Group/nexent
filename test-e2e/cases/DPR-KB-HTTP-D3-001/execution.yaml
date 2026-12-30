@@ -6,14 +6,24 @@ implementations:
   file: test.py
   selector: test_signed_knowledge_lifecycle
 acceptance_bindings:
-  AC-01: [test_signed_knowledge_lifecycle]
-  AC-02: [test_signed_knowledge_lifecycle]
-  AC-03: [test_signed_knowledge_lifecycle]
-  AC-04: [test_signed_knowledge_lifecycle]
-  AC-05: [test_signed_knowledge_lifecycle]
-  AC-06: [test_signed_knowledge_lifecycle]
+  AC-01:
+  - test_signed_knowledge_lifecycle
+  AC-02:
+  - test_signed_knowledge_lifecycle
+  AC-03:
+  - test_signed_knowledge_lifecycle
+  AC-04:
+  - test_signed_knowledge_lifecycle
+  AC-05:
+  - test_signed_knowledge_lifecycle
+  AC-06:
+  - test_signed_knowledge_lifecycle
 preparation:
   families: []
   anchors: false
   special_assets: false
   d4_groups: []
+notes: 'Migration preparation and upgrade verification use the production entrypoint with init.sql and the
+  complete migration directory. Historical baselines are complete product-revision trees. Each run owns a UUID
+  database or container and releases connections and resources in finally. Data seeds and database fault injection
+  are separate from migration execution; no selected file or merged source section is executed by this Case. '

@@ -379,7 +379,7 @@ def _build_run_monitoring_catalog(payload, mcp: PreparedMCP, debug: bool):
     """Per-run MCP server identity catalog for monitoring facts (design D-003).
 
     Management attaches the tenant catalog to the prepared payload; Runtime
-    projects it onto the URLs this run materialized. Omitted when monitoring
+    projects it onto the registrations this run materialized. Omitted when monitoring
     is off, for debug runs, or when no MCP tools were materialized; filtering
     failures must never interrupt the business run.
     """
@@ -388,6 +388,7 @@ def _build_run_monitoring_catalog(payload, mcp: PreparedMCP, debug: bool):
     return filter_prepared_catalog(
         getattr(payload, "monitoring_mcp_servers", None), mcp.used_urls,
         enabled=OPS_MONITORING_ENABLED, is_debug=debug,
+        bound_urls_by_id={server_id: host.get("url") for server_id, host in mcp.hosts.items()},
     )
 
 

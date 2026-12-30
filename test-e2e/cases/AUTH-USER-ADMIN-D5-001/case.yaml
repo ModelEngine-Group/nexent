@@ -19,7 +19,7 @@ case:
     profile: Synthetic tenants, users, ACLs and resources in isolated PostgreSQL.
   steps:
   - order: 1
-    action: Apply the permission and username migrations to populated PostgreSQL fixtures.
+    action: Run the complete historical-to-current release chain to populated PostgreSQL fixtures.
     expected: Existing accounts default to unrestricted, permissions are preserved
       and eligible grants and usernames are backfilled with audit metadata.
       Existing group paths are preserved.
@@ -29,7 +29,7 @@ case:
     expected: The flag stays enabled, existing usernames and audit metadata stay
       intact, and grants do not duplicate.
   - order: 3
-    action: Apply the display-name and email username migrations to accounts with
+    action: Run the complete target migration entrypoint to accounts with
       missing names, malformed or absent email, deleted accounts, duplicate prefixes
       and existing owners. Replay after a user chooses a different name.
     expected: Only valid, unclaimed and unique email local parts fill missing active

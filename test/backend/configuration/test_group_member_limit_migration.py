@@ -21,6 +21,15 @@ from test.backend.configuration.test_migration import (
     _migration,
 )
 
+
+def _migration_sql(path):
+    """Read the original SQL section from the v2.10 release bundle."""
+    text = path.with_name("v2.10.0_merged_migrations.sql").read_text(encoding="utf-8")
+    marker = f"-- Source migration: {path.name}\n"
+    section = text.split(marker, 1)[1].split("-- Source migration: ", 1)[0]
+    return section.split("\n", 1)[1]
+
+
 MIGRATIONS = Path(__file__).resolve().parents[3] / "deploy/sql/migrations"
 MEMBER_LIMIT_MIGRATION = MIGRATIONS / LATER_SEEDS["MAX_GROUP_MEMBERS"]
 BATCH2_MIGRATION_PATH = MIGRATIONS / BATCH2_MIGRATION
@@ -49,14 +58,14 @@ def _seeds(sql):
 
 
 def _migration_text():
-    return MEMBER_LIMIT_MIGRATION.read_text(encoding="utf-8")
+    return _migration_sql(MEMBER_LIMIT_MIGRATION)
 
 
 def test_every_catalog_key_is_seeded_by_the_bundle_or_a_later_migration():
     """The bundle and the later migrations together seed exactly the catalog (and the retired key)."""
     later = {}
     for key, file in LATER_SEEDS.items():
-        later.update(_seeds((MIGRATIONS / file).read_text(encoding="utf-8")))
+        later.update(_seeds(_migration_sql(MIGRATIONS / file)))
 
     assert set({**_seeds(_migration()), **later}) == set(EXPECTED_DEFAULTS) | {RETIRED_KEY}
 
@@ -134,7 +143,7 @@ def test_member_limit_seed_on_postgresql():
                 load(engine)
 
             apply(engine, _migration_text())
-            apply(engine, BATCH2_MIGRATION_PATH.read_text(encoding="utf-8"))
+            apply(engine, _migration_sql(BATCH2_MIGRATION_PATH))
             snapshot = load(engine)
             assert snapshot.get(KEY) == 1000
             assert snapshot.to_dict() == EXPECTED_DEFAULTS
@@ -227,12 +236,12 @@ def test_batch_two_seed_on_postgresql():
             ):
                 load(engine)
 
-            apply(engine, BATCH2_MIGRATION_PATH.read_text(encoding="utf-8"))
+            apply(engine, _migration_sql(BATCH2_MIGRATION_PATH))
             snapshot = load(engine)
             assert snapshot.to_dict() == EXPECTED_DEFAULTS
             assert count(engine) == (38, 38)
 
-            apply(engine, BATCH2_MIGRATION_PATH.read_text(encoding="utf-8"))
+            apply(engine, _migration_sql(BATCH2_MIGRATION_PATH))
             assert count(engine) == (38, 38)
 
             with engine.connect() as connection:
@@ -244,7 +253,7 @@ def test_batch_two_seed_on_postgresql():
                     ),
                     {"key": key},
                 )
-            apply(engine, BATCH2_MIGRATION_PATH.read_text(encoding="utf-8"))
+            apply(engine, _migration_sql(BATCH2_MIGRATION_PATH))
             assert load(engine).get(key) == 1800.0
 
             with engine.connect() as connection:
@@ -259,7 +268,7 @@ def test_batch_two_seed_on_postgresql():
                 ConfigurationValidationError, match="Missing required configuration keys"
             ):
                 load(engine)
-            apply(engine, BATCH2_MIGRATION_PATH.read_text(encoding="utf-8"))
+            apply(engine, _migration_sql(BATCH2_MIGRATION_PATH))
             with pytest.raises(
                 ConfigurationValidationError, match="Missing required configuration keys"
             ):

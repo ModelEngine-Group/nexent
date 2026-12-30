@@ -88,7 +88,8 @@ def main(*, require_image=True):
             state = {"source": source, "user": user, "source_conversation": source_message.conversation_id,
                      "source_agent_hash": digest(rows(session, AgentInfo, agent_id=source)),
                      "source_history_hash": digest(rows(session, ConversationMessage, conversation_id=source_message.conversation_id)),
-                     "reference_object": reference_object, "model": published.business_logic_model_id,
+                     "reference_object": reference_object,
+                     "model": published.model_ids[0] if published.model_ids else published.business_logic_model_id,
                      "source_version": published.version_no, "copied_fields": values,
                      "file_child_id": file_child_id, "child_min_steps": child_min_steps,
                      "access_token": generate_session_jwt(user, expires_in=3600), "expires_at": int(time.time()) + 3600}
@@ -99,6 +100,9 @@ def main(*, require_image=True):
     else:
         state = json.loads(path.read_text())
     if mode == "refresh-session":
+        if len(sys.argv) > 3 and sys.argv[3] == "restore-image" and not path.with_suffix(".jpg").exists():
+            success, _ = minio_client.download_file(state["reference_object"], str(path.with_suffix(".jpg")))
+            assert success, "Reference image restore failed"
         state["access_token"] = generate_session_jwt(state["user"], expires_in=3600)
         state["expires_at"] = int(time.time()) + 3600
         path.write_text(json.dumps(state, default=str))

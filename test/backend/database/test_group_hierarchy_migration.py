@@ -4,6 +4,15 @@
 import ast
 from pathlib import Path
 
+
+def _migration_sql(path):
+    """Read the original SQL section from the v2.10 release bundle."""
+    text = path.with_name("v2.10.0_merged_migrations.sql").read_text(encoding="utf-8")
+    marker = f"-- Source migration: {path.name}\n"
+    section = text.split(marker, 1)[1].split("-- Source migration: ", 1)[0]
+    return section.split("\n", 1)[1]
+
+
 ROOT = Path(__file__).resolve().parents[3]
 MIGRATION = ROOT / "deploy/sql/migrations/v2.9.1_022_group_hierarchy_and_members.sql"
 # The model file is read as source instead of being imported: importing it
@@ -38,7 +47,7 @@ def _model_columns():
 
 def test_group_hierarchy_migration_adds_the_model_columns_idempotently():
     """Every hierarchy column of the model has a matching ADD COLUMN IF NOT EXISTS."""
-    sql = MIGRATION.read_text(encoding="utf-8")
+    sql = _migration_sql(MIGRATION)
     columns = _model_columns()
 
     assert columns["parent_group_id"] == {"type": "Integer", "nullable": "True"}
@@ -53,7 +62,7 @@ def test_group_hierarchy_migration_adds_the_model_columns_idempotently():
 
 def test_group_hierarchy_migration_backfills_only_rows_without_a_path():
     """Existing groups become top-level, and a second run leaves their paths alone."""
-    sql = MIGRATION.read_text(encoding="utf-8")
+    sql = _migration_sql(MIGRATION)
 
     updates = [part for part in sql.split(";") if f"UPDATE {TABLE}" in part]
     # The merged file also carries the top-level path repair update.

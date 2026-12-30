@@ -10,6 +10,8 @@ from uuid import uuid4
 
 import pytest
 
+from shared.postgres import copy_migration_tree, run_migrations
+
 
 def docker(*args, **kwargs):
     return subprocess.run(
@@ -24,10 +26,18 @@ def docker(*args, **kwargs):
 
 @pytest.mark.case_id("DPR-SOURCE-HISTORY-D5-001")
 @pytest.mark.stage("D5")
-def test_knowledge_source_history(record_property):
+def test_knowledge_source_history(record_property, tmp_path):
     run_id = uuid4().hex
     pg_name, probe_name = "nexent-source-pg-" + run_id, "nexent-source-image-" + run_id
     root = Path(__file__).resolve().parents[3]
+    baseline = tmp_path / "baseline-sql"
+    copy_migration_tree(baseline, revision="v2.9.0")
+    # Upgrades preserve ledger entries for migrations retired from the current tree.
+    expected_checksums = {
+        source.name: hashlib.sha256(source.read_bytes()).hexdigest()
+        for migrations in (baseline / "migrations", root / "deploy/sql/migrations")
+        for source in migrations.glob("*.sql")
+    }
     image = docker(
         "image", "inspect", "--format", "{{.Id}}", "nexent/nexent-management:latest"
     )
@@ -70,6 +80,11 @@ def test_knowledge_source_history(record_property):
                 "Owned PostgreSQL startup exceeded deadline"
             )
             time.sleep(0.1)
+        run_migrations("source_reference", container=pg_name, user="fixture-user", sql_tree=baseline)
+        docker("exec", "-i", pg_name, "psql", "-U", "fixture-user", "-d", "source_reference",
+               "-v", "ON_ERROR_STOP=1", input="INSERT INTO nexent.conversation_source_search_t (search_id, source_title) VALUES (900, 'legacy');")
+        run_migrations("source_reference", container=pg_name, user="fixture-user")
+        run_migrations("source_reference", container=pg_name, user="fixture-user")
         result = subprocess.run(
             [
                 "docker",
@@ -107,13 +122,7 @@ def test_knowledge_source_history(record_property):
             evidence[key] is True
             for key in ("migration", "typed_roundtrip", "owner_guard", "rollback")
         )
-        migration = (
-            root / "deploy/sql/migrations/v2.9.0_018_knowledge_source_reference.sql"
-        )
-        assert (
-            evidence["migration_sha256"]
-            == hashlib.sha256(migration.read_bytes()).hexdigest()
-        )
+        assert evidence["migration_checksums"] == expected_checksums
         for name, actual in evidence["source_hashes"].items():
             source_root = root if name.startswith("web.") else root / "backend"
             source = source_root / (name.replace(".", "/") + ".py")

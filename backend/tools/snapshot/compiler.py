@@ -110,7 +110,10 @@ def _export_mcp_binding(tool, candidates, servers, agent, tenant_id, tool_server
     if (metadata.keys() - {MCP_ARGUMENT_OVERRIDES}
             or expected != tool.model_copy(update={"metadata": None})):
         raise ValueError("MCP tool differs from its persisted binding")
-    server_id, host = select_mcp_server(servers, persisted.usage, tenant_id)
+    # The callable map is shared by the root, its children and Skill-derived tools.
+    server_id, host = select_mcp_server(
+        servers, persisted.usage, tenant_id, bound_server_ids={sid for sid, _ in tool_servers.values()},
+    )
     origin_name = row["origin_name"] or persisted.class_name
     target = (server_id, origin_name)
     if tool_servers.setdefault(tool.class_name, target) != target:

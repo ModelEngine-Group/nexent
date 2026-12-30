@@ -716,7 +716,9 @@ def test_daily_a2a_reads_baseline_only_after_local_preflight(tmp_path, monkeypat
     assert not (home / modes.MARKER).exists()
 
 
-@pytest.mark.parametrize("failed_phase", [None, "local", "jiuwen", "restore-local"])
+@pytest.mark.parametrize("failed_phase", [
+    None, "local", "jiuwen", "restore-local", "restore-error", "cleanup-error", "phase-and-cleanup", "cleanup-raises",
+])
 def test_dual_core_campaign_publishes_one_result_and_keeps_phase_receipts(tmp_path, failed_phase):
     repo, home, env_path, original, records, settings = campaign_fixture(tmp_path)
     case_id = "JIUWEN-REAL-UI-D4-001"
@@ -731,12 +733,16 @@ def test_dual_core_campaign_publishes_one_result_and_keeps_phase_receipts(tmp_pa
     def hook(name, _settings, _repo, _home, directory, _env):
         if name == "deploy":
             deploys.append((directory.name, modes.env_file(env_path)[0].get(modes.CORE_KEY, modes.DEFAULT_CORE)))
+        if name == "preflight" and directory.name == "restore-local" and failed_phase == "restore-error":
+            raise RuntimeError("Local preflight failed")
 
     def execute(_repo, _home, group, _settings, *, directory, on_result, deployment_profile=None, core_campaign=None):
         record, = group
         label = directory.name
         executions.append(label)
         assert deployment_profile == label and core_campaign == directory.parents[1]
+        if label == "restore-local" and failed_phase == "phase-and-cleanup":
+            raise RuntimeError("Restored phase failed")
         if label == failed_phase == "jiuwen":
             directory.mkdir(parents=True)
             finalize(directory, group, [], "injected Jiuwen interruption")
@@ -749,7 +755,11 @@ def test_dual_core_campaign_publishes_one_result_and_keeps_phase_receipts(tmp_pa
         finalize(directory, group, [row], None)
         return int(result != "PASS")
 
-    with patch.object(modes.ModeSwitch, "verify"), patch.object(modes, "cleanup_core_resources", return_value=set()) as cleanup, \
+    # If restoration fails, the failing cleanup must never run on the unverified deployment.
+    failures = {case_id} if failed_phase in {"restore-error", "cleanup-error", "phase-and-cleanup", "cleanup-raises"} else set()
+    cleanup_exception = RuntimeError("Cleanup transport unavailable") if failed_phase == "cleanup-raises" else None
+    cleanup_patch = patch.object(modes, "cleanup_core_resources", return_value=failures, side_effect=cleanup_exception)
+    with patch.object(modes.ModeSwitch, "verify"), cleanup_patch as cleanup, \
             patch.object(modes, "fingerprint", return_value={"head": "same", "test_assets_sha256": "same"}), \
             patch("report_ownership.enrich", side_effect=lambda _, selected, __: (selected, [])):
         code = modes.execute_campaign(
@@ -762,7 +772,32 @@ def test_dual_core_campaign_publishes_one_result_and_keeps_phase_receipts(tmp_pa
     assert executions == {
         "local": ["local"],
         "jiuwen": ["local", "jiuwen"],
+        "restore-error": ["local", "jiuwen"],
     }.get(failed_phase, ["local", "jiuwen", "restore-local"])
+    if failures:
+        batch = next((home / "runs/repository-daily").iterdir())
+        state = json.loads((batch / "status.json").read_text(encoding="utf-8"))
+        summary = json.loads((batch / "summary.json").read_text(encoding="utf-8"))
+        assert not summary["execution_complete"]
+        assert (home / modes.MARKER).exists()
+        assert summary["recovery_error"] == state["recovery_error"]
+        if failed_phase == "restore-error":
+            cleanup.assert_not_called()
+            assert state["recovery_error"] == "Local preflight failed"
+            assert not state["local_restored_and_verified"]
+            assert state["core_cleanup"] == {"status": "DEFERRED", "cases": [case_id]}
+        else:
+            cleanup.assert_called_once()
+            assert state["local_restored_and_verified"]
+            assert state["core_cleanup"]["status"] == "FAILED"
+            assert state["core_cleanup"]["cases"] == [case_id]
+            if cleanup_exception:
+                assert str(cleanup_exception) in state["recovery_error"]
+            else:
+                assert case_id in state["recovery_error"]
+            if failed_phase == "phase-and-cleanup":
+                assert "Restored phase failed" in state["recovery_error"]
+        return
     cleanup.assert_called_once()
     batch = next((home / "runs/repository-daily").iterdir())
     rows = (batch / "checkpoints/results.jsonl").read_text(encoding="utf-8").splitlines()

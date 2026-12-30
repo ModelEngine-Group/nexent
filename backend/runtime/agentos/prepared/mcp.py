@@ -70,7 +70,9 @@ class PreparedMCP:
             tool = build_mcp_tool(row)
             origin_name = row["origin_name"] or tool.class_name
             try:
-                server_id, host = select_mcp_server(self._servers, tool.usage, tenant_id)
+                server_id, host = select_mcp_server(
+                    self._servers, tool.usage, tenant_id, bound_server_ids=self.hosts.keys(),
+                )
             except LookupError as exc:
                 raise HTTPException(status_code=404, detail={"code": "AGENTOS_MCP_SERVER_NOT_FOUND"}) from exc
             if server_id != binding.server_id:
