@@ -10,6 +10,8 @@ from uuid import uuid4
 
 import pytest
 
+from shared.postgres import run_migrations
+
 
 def docker(*args, **kwargs):
     return subprocess.run(
@@ -70,6 +72,11 @@ def test_knowledge_source_history(record_property):
                 "Owned PostgreSQL startup exceeded deadline"
             )
             time.sleep(0.1)
+        run_migrations("source_reference", container=pg_name, user="fixture-user", revision="v2.9.0")
+        docker("exec", "-i", pg_name, "psql", "-U", "fixture-user", "-d", "source_reference",
+               "-v", "ON_ERROR_STOP=1", input="INSERT INTO nexent.conversation_source_search_t (search_id, source_title) VALUES (900, 'legacy');")
+        run_migrations("source_reference", container=pg_name, user="fixture-user")
+        run_migrations("source_reference", container=pg_name, user="fixture-user")
         result = subprocess.run(
             [
                 "docker",
@@ -107,13 +114,10 @@ def test_knowledge_source_history(record_property):
             evidence[key] is True
             for key in ("migration", "typed_roundtrip", "owner_guard", "rollback")
         )
-        migration = (
-            root / "deploy/sql/migrations/v2.9.0_018_knowledge_source_reference.sql"
-        )
-        assert (
-            evidence["migration_sha256"]
-            == hashlib.sha256(migration.read_bytes()).hexdigest()
-        )
+        assert evidence["migration_checksums"] == {
+            source.name: hashlib.sha256(source.read_bytes()).hexdigest()
+            for source in (root / "deploy/sql/migrations").glob("*.sql")
+        }
         for name, actual in evidence["source_hashes"].items():
             assert (
                 actual

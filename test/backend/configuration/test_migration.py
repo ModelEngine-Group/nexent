@@ -17,14 +17,14 @@ MERGED = ROOT / "deploy/sql/migrations/v2.9.0_merged_migrations.sql"
 
 
 def _migration_containing(key: str) -> str:
+    text = (MIGRATIONS / "v2.10.0_merged_migrations.sql").read_text(encoding="utf-8")
     matches = [
-        path
-        for path in MIGRATIONS.glob("*.sql")
-        if "merged_migrations" not in path.name
-        and f"'{key}'" in path.read_text(encoding="utf-8")
+        section.split("\n", 1)[0]
+        for section in text.split("-- Source migration: ")[1:]
+        if f"'{key}'" in section
     ]
     assert len(matches) == 1, f"expected one migration for {key}, found {matches}"
-    return matches[0].name
+    return matches[0]
 
 
 BATCH2_MIGRATION = _migration_containing("A2A_" "AGENT_INVOCATION_TIMEOUT_SECONDS")
@@ -64,8 +64,12 @@ SEED_ROW = r"\('([A-Z0-9_]+)',\s*'([^']+)'::jsonb\)"
 
 def _section(name: str) -> str:
     """Read one historical source section out of the consolidated bundle."""
-    text = MERGED.read_text(encoding="utf-8")
     marker = f"-- Source migration: {name}"
+    texts = [
+        path.read_text(encoding="utf-8")
+        for path in (MERGED, MIGRATIONS / "v2.10.0_merged_migrations.sql")
+    ]
+    text = next(text for text in texts if marker + "\n" in text)
     assert marker in text
     start = text.index(marker)
     end = text.find("-- Source migration: ", start + len(marker))
@@ -219,7 +223,7 @@ def test_no_migration_file_is_added_for_the_environment_import():
 def test_batch_two_migration_seeds_exactly_the_new_catalog_defaults():
     batch_keys = set(LATER_SEEDS) - {"MAX_GROUP_MEMBERS"}
     path = ROOT / "deploy/sql/migrations" / BATCH2_MIGRATION
-    sql = path.read_text(encoding="utf-8")
+    sql = _section(path.name)
     seeds = dict(re.findall(SEED_ROW, sql))
     expected = {
         key: str(EXPECTED_DEFAULTS[key]).lower()

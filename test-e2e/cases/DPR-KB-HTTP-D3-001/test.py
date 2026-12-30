@@ -14,6 +14,8 @@ from uuid import uuid4
 
 import pytest
 
+from shared.postgres import run_migrations_for_engine
+
 
 @pytest.mark.stage("D3")
 @pytest.mark.case_id("DPR-KB-HTTP-D3-001")
@@ -157,8 +159,11 @@ def test_signed_knowledge_lifecycle(record_property, monkeypatch, tmp_path):
             version="etag:artifact",
             sha256="b" * 64,
         )
+        run_migrations_for_engine(engine)
+        from infrastructure.rdb import client as database_client
+        from sqlalchemy.orm import sessionmaker
+        monkeypatch.setattr(database_client.db_client, "session_maker", sessionmaker(bind=engine))
         with engine.begin() as connection:
-            connection.exec_driver_sql("CREATE SCHEMA nexent")
             for table in (
                 UserTenant.__table__,
                 TenantGroupInfo.__table__,
@@ -171,27 +176,14 @@ def test_signed_knowledge_lifecycle(record_property, monkeypatch, tmp_path):
                 KnowledgeFileLifecycle.__table__,
                 cleanse_jobs,
             ):
-                table.create(connection)
+                table.create(connection, checkfirst=True)
             connection.execute(ModelRecord.__table__.insert().values(
                 model_id=2, model_name="embed", model_type="embedding", tenant_id="tenant-a",
                 update_time=sa.text("TIMESTAMP '2026-12-14 10:00:00'"), delete_flag="N",
             ))
-            migrations = root / "deploy/sql/migrations"
-            for name in (
-                "v2.9.0_017_runtime_knowledge_jobs.sql",
-                "v2.9.0_022_knowledge_progress_snapshot.sql",
-                "v2.9.0_027_runtime_knowledge_base_deletion.sql",
-                "v2.9.0_030_runtime_chunk_mutations.sql",
-                "v2.9.0_031_runtime_collection_setup.sql",
-                "v2.9.0_032_legacy_knowledge_file_identity.sql",
-                "v2.9.0_033_activate_legacy_file_identity.sql",
-                "v2.9.0_034_runtime_native_chunk_mutations.sql",
-            ):
-                connection.exec_driver_sql((migrations / name).read_text(encoding="utf-8"))
             _check_execution_ownership(connection, monkeypatch)
             connection.execute(
                 UserTenant.__table__.insert().values(
-                    user_tenant_id=1,
                     user_id="user-a",
                     tenant_id="tenant-a",
                     delete_flag="N",
@@ -199,7 +191,7 @@ def test_signed_knowledge_lifecycle(record_property, monkeypatch, tmp_path):
             )
             connection.execute(
                 UserAccount.__table__.insert().values(
-                    account_id=1, user_id="user-a", user_roles=["DEV"], delete_flag="N"
+                    user_id="user-a", user_roles=["DEV"], delete_flag="N"
                 )
             )
             connection.execute(
@@ -535,7 +527,7 @@ def _check_execution_ownership(connection, monkeypatch):
 
     for number, key in enumerate(("PRIVATE_SETTING", "EMBEDDING_ID"), 1):
         connection.execute(TenantConfig.__table__.insert().values(
-            tenant_config_id=number, tenant_id="tenant-a", config_key=key, config_value=str(number), delete_flag="N",
+            tenant_id="tenant-a", config_key=key, config_value=str(number), delete_flag="N",
         ))
     connection.execute(AgentInfo.__table__.insert().values(
         agent_id=7, version_no=0, tenant_id="tenant-a", name="old", delete_flag="Y",
@@ -559,7 +551,7 @@ def _check_execution_ownership(connection, monkeypatch):
             (None, {}, True), ("nl2skill_main", {}, False),
         ), 1):
             session.add(ledger.AgentExecution(
-                run_id=str(index) * 32, tenant_id="tenant-a", created_by="owner", conversation_id=index,
+                run_id=str(index) * 32, tenant_id="tenant-a", created_by="owner", updated_by="owner", conversation_id=index,
                 status="running", delete_flag="N", agent_scope=scope, resource_versions=resources,
                 lease_until=sa.text("now() - interval '1 day'" if expired else "now() + interval '1 day'"),
             ))

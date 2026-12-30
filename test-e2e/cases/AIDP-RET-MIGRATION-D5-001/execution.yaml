@@ -4,11 +4,18 @@ preparation:
   anchors: false
   families: []
 implementations:
-  - framework: pytest
-    file: test_migration.py
-    selector: test_
+- framework: pytest
+  file: test_migration.py
+  selector: test_
 timeout_seconds: 300
 acceptance_bindings:
-  AC-01: [test_legacy_numeric_representations]
-  AC-02: [test_preserves_versions_policies_and_unrelated_values]
-  AC-03: [test_directory_and_reapply_avoid_row_rewrites]
+  AC-01:
+  - test_legacy_numeric_representations
+  AC-02:
+  - test_preserves_versions_policies_and_unrelated_values
+  AC-03:
+  - test_directory_and_reapply_avoid_row_rewrites
+notes: 'Migration preparation and upgrade verification use the production entrypoint with init.sql and the
+  complete migration directory. Historical baselines are complete product-revision trees. Each run owns a UUID
+  database or container and releases connections and resources in finally. Data seeds and database fault injection
+  are separate from migration execution; no selected file or merged source section is executed by this Case. '

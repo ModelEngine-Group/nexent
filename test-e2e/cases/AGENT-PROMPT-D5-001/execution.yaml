@@ -3,7 +3,12 @@ case_id: AGENT-PROMPT-D5-001
 preparation:
   anchors: false
   families: []
-notes: The pytest fixture creates synthetic rows in a uniquely named no-network PostgreSQL container and removes only that container in finally.
+notes: Migration preparation and upgrade verification use the production entrypoint with init.sql and the complete
+  migration directory. Historical baselines are complete product-revision trees. Each run owns a UUID database
+  or container and releases connections and resources in finally. Data seeds and database fault injection are
+  separate from migration execution; no selected file or merged source section is executed by this Case. The
+  pytest fixture creates synthetic rows in a uniquely named no-network PostgreSQL container and removes only
+  that container in finally.
 implementations:
 - framework: pytest
   file: test_migration.py
