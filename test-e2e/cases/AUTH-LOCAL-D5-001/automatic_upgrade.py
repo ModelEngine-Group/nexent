@@ -28,10 +28,11 @@ def build_worker_image(root, image, run_id):
     context = io.BytesIO()
     with tarfile.open(fileobj=context, mode="w") as archive:
         content = ("FROM nexent/nexent:latest\nLABEL codex.test=" + run_id + "\n"
-                   "RUN rm -rf /opt/deploy/sql && mkdir -p /opt/deploy/sql /opt/deploy/common\n"
-                   "COPY sql/ /opt/deploy/sql/\n"
+                   "RUN rm -rf /opt/deploy/sql /opt/nexent/sql /opt/deploy/common/run-sql-migrations.sh\n"
+                   "COPY sql/init.sql /opt/nexent/sql/init.sql\n"
+                   "COPY sql/migrations/ /opt/nexent/sql/migrations/\n"
+                   "COPY sql/tools/ /opt/deploy/sql/tools/\n"
                    "COPY run-sql-migrations.sh /opt/nexent/scripts/\n"
-                   "COPY run-sql-migrations.sh /opt/deploy/common/\n"
                    'ENTRYPOINT ["sh","-c","exit 88"]\n').encode()
         info = tarfile.TarInfo("Dockerfile")
         info.size = len(content)

@@ -195,7 +195,6 @@ ENV NEXENT_SQL_STARTUP_MODE=migrate
 COPY deploy/sql/tools/*.py /opt/deploy/sql/tools/
 COPY deploy/sql/init.sql /opt/nexent/sql/init.sql
 COPY deploy/sql/migrations /opt/nexent/sql/migrations
-COPY deploy/sql/migrations /opt/deploy/sql/migrations
 
 COPY backend/__init__.py /opt/backend/
 COPY deploy/common/bootstrap /opt/deploy/common/bootstrap
