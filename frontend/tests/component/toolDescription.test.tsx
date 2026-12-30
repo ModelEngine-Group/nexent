@@ -424,6 +424,34 @@ describe("McpToolListModal description editing", () => {
     });
     await waitFor(() => expect(screen.getByText("新描述")).toBeInTheDocument());
   });
+
+  it("cancels only the description draft on Escape without closing the modal", () => {
+    const onCancel = vi.fn();
+    render(
+      <McpToolListModal
+        open
+        onCancel={onCancel}
+        loading={false}
+        tools={[editableTool]}
+        serverName="svc"
+      />,
+      { wrapper }
+    );
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "mcpConfig.toolsList.column.description",
+      })
+    );
+    const input = screen.getByLabelText(
+      "mcpConfig.toolsList.column.description"
+    );
+    fireEvent.change(input, { target: { value: "草稿" } });
+    fireEvent.keyDown(input, { key: "Escape" });
+
+    expect(screen.queryByRole("textbox")).toBeNull();
+    expect(screen.getByText("search")).toBeInTheDocument();
+    expect(onCancel).not.toHaveBeenCalled();
+  });
 });
 
 describe("trajectoryNodeName", () => {
