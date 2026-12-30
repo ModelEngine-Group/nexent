@@ -16,6 +16,7 @@ import {
   publishCommunityMcpTool,
   updateMcpToolService,
 } from "@/services/mcpToolsService";
+import { updateToolList } from "@/services/mcpService";
 import { refreshToolListWithToast } from "./useRefreshToolListWithToast";
 import { isHttpUrl, isSameStringArray } from "@/lib/mcpTools";
 import {
@@ -132,9 +133,12 @@ export function useMcpServiceDetail({
     setToolsState((prev) => ({ ...prev, visible: true }));
     try {
       await refreshMcpToolCount(draft.mcpId);
+      await updateToolList();
       const result = await listMcpRuntimeTools(draft.mcpId);
       setToolsState({ visible: true, tools: result.data || [] });
       invalidateServices();
+      queryClient.invalidateQueries({ queryKey: ["tools"] });
+      queryClient.invalidateQueries({ queryKey: ["agents"] });
       queryClient.invalidateQueries({
         queryKey: MCP_TOOLS_QUERY_KEYS.myCommunity,
       });
