@@ -1,0 +1,32 @@
+schema_version: '1.0'
+change:
+  change_id: NB-IDEM-20261230
+  change_type: bugfix
+  bug_id: NB-IDEM-20261230
+  title: Keep Northbound chat admissions across retries
+  description: Use the existing database admission for explicitly keyed chats.
+  observed_behavior: The three-second release allowed another first turn.
+  expected_behavior: Active and retained turns cannot dispatch twice.
+  escaped_stage: production
+  coverage_gap:
+    type: missing_assertion
+    description: API-151 and API-152 exercise title writes only.
+  feature_contract_changed: false
+  affected_features:
+    existing: [F-149]
+    added: []
+    modified: []
+    retired: []
+  affected_cases:
+    existing: []
+    added: [NB-IDEM-D2-001]
+    modified: []
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    behaviors:
+    - Verify explicit key propagation, active and completed receipts, conflict and expiration.
+    reason: Control admission state independently of model latency.
+    test_selectors:
+    - test/backend/runtime/test_northbound_idempotency.py
+  notes: The D2 case uses a prepared basic agent and cleans up owned chats.
