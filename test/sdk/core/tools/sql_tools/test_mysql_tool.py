@@ -19,15 +19,10 @@ class TestClassAttributes:
 
     def test_description_type(self):
         assert isinstance(MySqlTool.description, str)
-        assert "MySQL" in MySqlTool.description
-
-    def test_description_contains_security_info(self):
-        assert "DROP DATABASE" in MySqlTool.description
-        assert "WHERE" in MySqlTool.description
+        assert MySqlTool.description == ""
 
     def test_description_zh_type(self):
-        assert isinstance(MySqlTool.description_zh, str)
-        assert "MySQL" in MySqlTool.description_zh
+        assert not hasattr(MySqlTool, "description_zh")
 
     def test_inputs_has_sql(self):
         assert "sql" in MySqlTool.inputs

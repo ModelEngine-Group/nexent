@@ -7,6 +7,7 @@ from unittest.mock import MagicMock
 import pytest
 
 from sdk.nexent.multi_modal import load_save_object as lso
+from sdk.nexent.multi_modal import public_url
 
 
 def make_manager(client: Any = None, validate_url_access: Any = None) -> lso.LoadSaveObjectManager:
@@ -39,22 +40,47 @@ def test_parse_s3_blob_preview_url_rejected():
         lso.parse_s3_url("s3:/blob:http://localhost:3000/preview")
 
 
-def test_download_file_from_http(monkeypatch):
-    manager = make_manager()
+@pytest.mark.parametrize("status, expected", [(200, b"binary"), (302, None), (404, None)])
+def test_download_file_from_http(monkeypatch, status, expected):
+    transport = MagicMock(return_value=lso.httpx.Response(
+        status, content=b"binary", headers={"Location": "https://other.example/"},
+    ))
+    monkeypatch.setattr(lso.httpx.HTTPTransport, "handle_request", transport)
+    resolve = MagicMock(return_value=[(2, 1, 6, "", ("8.8.8.8", 8443))])
+    monkeypatch.setattr("socket.getaddrinfo", resolve)
+    result = make_manager().download_file_from_url("https://example.com:8443/file.png", "https")
+    assert result == expected
+    resolve.assert_called_once()
+    transport.assert_called_once()
+    request = transport.call_args.args[0]
+    assert str(request.url) == "https://8.8.8.8:8443/file.png"
+    assert request.headers["Host"] == "example.com:8443"
+    assert request.extensions["sni_hostname"] == "example.com"
 
-    class _Response:
-        def __init__(self):
-            self.content = b"binary"
 
-        def raise_for_status(self):
-            return None
+def test_empty_dns_result_rejects_download(mocker):
+    mocker.patch.object(public_url.socket, "getaddrinfo", return_value=[])
+    with pytest.raises(ValueError, match="Missing download address"):
+        public_url.resolve_public_url("https://files.example/a")
 
-    monkeypatch.setattr(lso.requests, "get", lambda url, timeout: _Response())
-    data = manager.download_file_from_url(
-        "https://example.com/file.png",
-        url_type="https",
-    )
-    assert data == b"binary"
+
+def test_site_local_ipv6_rejects_download(mocker):
+    answer = (public_url.socket.AF_INET6, public_url.socket.SOCK_STREAM, 6, "", ("fec0::1", 443, 0, 0))
+    mocker.patch.object(public_url.socket, "getaddrinfo", return_value=[answer])
+    with pytest.raises(ValueError, match="Expected a public download address"):
+        public_url.resolve_public_url("https://files.example/a")
+
+
+@pytest.mark.parametrize("address", [
+    "127.0.0.1", "10.0.0.1", "169.254.169.254", "::1", "fc00::1", "::ffff:192.168.0.1", "ff02::1",
+])
+def test_mixed_dns_answers_block_download(monkeypatch, address):
+    factory = MagicMock()
+    monkeypatch.setattr(lso.httpx, "Client", factory)
+    answers = [(2, 1, 6, "", (ip, 443)) for ip in ("8.8.8.8", address)]
+    monkeypatch.setattr("socket.getaddrinfo", MagicMock(return_value=answers))
+    assert make_manager().download_file_from_url("https://files.example/a", "https") is None
+    factory.assert_not_called()
 
 
 def test_download_file_from_s3(monkeypatch):
@@ -398,16 +424,7 @@ def test_load_object_validation_called_with_duplicates(monkeypatch):
     assert collected_urls.count("https://example.com/same.png") == 2
 
 
-def test_download_file_unsupported_url_type_raises(monkeypatch):
-    """Test that unsupported URL type raises ValueError (line 90)."""
-    class _Response:
-        def __init__(self):
-            self.content = b"binary"
-
-        def raise_for_status(self):
-            return None
-
-    monkeypatch.setattr(lso.requests, "get", lambda url, timeout: _Response())
+def test_download_file_unsupported_url_type_raises():
     manager = make_manager()
 
     result = manager.download_file_from_url("ftp://example.com/file.png", url_type="ftp")

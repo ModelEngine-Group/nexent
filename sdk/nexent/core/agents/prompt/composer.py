@@ -170,6 +170,7 @@ class AgentPromptComposer:
             "name": name,
             "description": getattr(tool, "description", None) if not isinstance(tool, dict) else tool.get("description", ""),
             "description_zh": getattr(tool, "description_zh", None) if not isinstance(tool, dict) else tool.get("description_zh"),
+            "description_en": getattr(tool, "description_en", None) if not isinstance(tool, dict) else tool.get("description_en"),
             "inputs": getattr(tool, "inputs", None) if not isinstance(tool, dict) else tool.get("inputs", ""),
             "output_type": getattr(tool, "output_type", None) if not isinstance(tool, dict) else tool.get("output_type", ""),
             "source": getattr(tool, "source", "local") if not isinstance(tool, dict) else tool.get("source", "local"),

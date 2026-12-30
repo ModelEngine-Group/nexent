@@ -19,6 +19,7 @@ from nexent.core.agents.orchestration.builtin_tools import (
     build_plan_tool_configs,
     build_sandbox_command_tool_config,
 )
+from tools.local.system_descriptions import read_system_tool_descriptions, system_tool_description
 
 
 class ShellGrant(BaseModel):
@@ -97,9 +98,13 @@ def bind_turn(agent, config, actor, run_id, workspace_path, grant, core, storage
     agent.enable_planning = False
     agent.sandbox_policy = {**(agent.sandbox_policy or {}), "shell_policy": config.shell_policy.value,
                             "shell_write_enabled": writable}
+    upload_description_en, upload_description_zh = system_tool_description(
+        read_system_tool_descriptions(actor.tenant_id), "upload_to_s3",
+    )
     agent.tools = [
         build_sandbox_command_tool_config(),
         ToolConfig(name="upload_to_s3", class_name="UploadToS3Tool", source="builtin", usage="builtin",
+                   description=upload_description_en, description_zh=upload_description_zh,
                    params={"workspace_path": str(path)}, metadata={
                        "minio_client": storage, "tenant_id": actor.tenant_id, "user_id": actor.user_id,
                        "run_id": run_id, "workspace_path": str(path),

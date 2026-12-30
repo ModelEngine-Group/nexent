@@ -201,7 +201,7 @@ def test_official_tool_override_survives_prepared_binding(monkeypatch, tmp_path)
             connection.exec_driver_sql(
                 "CREATE TABLE nexent.ag_tool_info_t (tool_id INT, name TEXT, class_name TEXT, source TEXT, usage TEXT, "
                 "origin_name TEXT, params JSON, description TEXT, inputs TEXT, output_type TEXT, "
-                "delete_flag TEXT, is_available BOOLEAN, author TEXT)"
+                "delete_flag TEXT, is_available BOOLEAN, author TEXT, description_zh TEXT, description_en TEXT)"
             )
             connection.exec_driver_sql(
                 "CREATE TABLE nexent.ag_tool_instance_t (tool_instance_id INT, tool_id INT, agent_id INT, "
@@ -209,7 +209,7 @@ def test_official_tool_override_survives_prepared_binding(monkeypatch, tmp_path)
             )
             connection.execute(text(
                 "INSERT INTO nexent.ag_tool_info_t VALUES (:tool_id, :name, :class_name, :source, :usage, "
-                "NULL, :params, :description, :inputs, :output_type, 'N', true, 'tenant')"
+                "NULL, :params, :description, :inputs, :output_type, 'N', true, 'tenant', NULL, NULL)"
             ), {**original, "params": json.dumps(original["params"])})
             connection.execute(text(
                 "INSERT INTO nexent.ag_tool_instance_t VALUES (19, 10, 7, 3, 'tenant', true, 'N', :params), "

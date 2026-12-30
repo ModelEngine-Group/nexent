@@ -45,13 +45,30 @@ async def test_web_read_preserves_query_and_closes_contexts(monkeypatch):
     owner.__aenter__.return_value = session
     factory = Mock(return_value=owner)
     monkeypatch.setattr(module.aiohttp, "ClientSession", factory)
+    monkeypatch.setattr("socket.getaddrinfo", lambda *a, **kw: [(2, 1, 6, "", ("8.8.8.8", 443))])
     url = "https://images.example/a.png?x=1&y=2"
     assert await module.read_inline_or_web_image(url, context=context()) == b"image"
-    session.get.assert_called_once_with(url, max_redirects=10)
+    session.get.assert_called_once_with(
+        "https://8.8.8.8/a.png?x=1&y=2", headers={"Host": "images.example"},
+        server_hostname="images.example", allow_redirects=False,
+    )
     response.__aexit__.assert_awaited_once()
     owner.__aexit__.assert_awaited_once()
     assert 0 < factory.call_args.kwargs["timeout"].total <= 5
-    assert factory.call_args.kwargs["trust_env"] is True
+    assert factory.call_args.kwargs["trust_env"] is False
+    response.status = 302
+    with pytest.raises(InvalidInput):
+        await module.read_inline_or_web_image(url, context=context())
+    response.read.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_private_image_never_opens_session(monkeypatch):
+    factory = Mock()
+    monkeypatch.setattr(module.aiohttp, "ClientSession", factory)
+    with pytest.raises(InvalidInput):
+        await module.read_inline_or_web_image("http://127.0.0.1/image.png", context=context())
+    factory.assert_not_called()
 
 
 @pytest.mark.parametrize("failure", [False, True])

@@ -1,3 +1,5 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 """
 Analyze Video Tool
 
@@ -29,16 +31,7 @@ class AnalyzeVideoTool(Tool):
 
     name = "analyze_video"
     skip_forward_signature_validation = True
-    description = (
-        "This tool uses the configured video understanding model to understand video based on your query and then returns a video analysis result.\n"
-        "It is used to understand and analyze one video, with sources supporting S3 URLs (s3://bucket/key or /bucket/key), "
-        "HTTP, and HTTPS URLs.\n"
-        "Use this tool when you want to retrieve information contained in a video and provide the video URL and your query."
-    )
-    description_zh = (
-        "使用视频理解模型，根据你的问题理解视频，并返回视频分析结果。"
-        "可用于理解和分析一个视频，支持 S3 URL（s3://bucket/key 或 /bucket/key）、HTTP 和 HTTPS URL。"
-    )
+    description = ""
 
     inputs = {
         "video_url": {

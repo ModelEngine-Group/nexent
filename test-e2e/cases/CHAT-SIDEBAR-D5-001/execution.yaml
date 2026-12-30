@@ -18,3 +18,7 @@ preparation:
   anchors: false
   special_assets: false
   d4_groups: []
+notes: 'Migration preparation and upgrade verification use the production entrypoint with init.sql and the
+  complete migration directory. Historical baselines are complete product-revision trees. Each run owns a UUID
+  database or container and releases connections and resources in finally. Data seeds and database fault injection
+  are separate from migration execution; no selected file or merged source section is executed by this Case. '

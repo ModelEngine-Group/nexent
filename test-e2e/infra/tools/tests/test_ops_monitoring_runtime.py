@@ -452,7 +452,10 @@ class MigrationHelperTests(unittest.TestCase):
                     patch.object(module.subprocess, "run",
                                  side_effect=lambda command, **kwargs: calls.append((command, kwargs)) or Result(0)):
                 module.migrate_ops_database(connection, "ops_temp", repo=repo)
+            self.assertEqual(len(calls), 1)
             command, kwargs = calls[0]
+            self.assertEqual(command[:3], ["docker", "run", "--rm"])
+            self.assertEqual(kwargs["timeout"], 180)
             self.assertEqual(command[command.index("--network") + 1], "nexent-ops-mt-net-abc")
             self.assertEqual(command[command.index("--label") + 1], connection.batch_label)
             self.assertEqual(command[-1], "/repo/deploy/common/run-ops-sql-migrations.sh")

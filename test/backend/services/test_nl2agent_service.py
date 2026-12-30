@@ -71,15 +71,6 @@ def _empty_tool_denylist(mocker):
     )
 
 
-@pytest.fixture(autouse=True)
-def _mock_display_text_enrichment(mocker):
-    # Display-text enrichment has dedicated tests; isolate it from search assertions.
-    mocker.patch(
-        "management.services.tool.display_text.attach_display_text",
-        lambda tools: None,
-    )
-
-
 @pytest.fixture
 def skill_repository(monkeypatch):
     """Provide the listing boundary without initializing repository mutations."""
@@ -611,14 +602,16 @@ def test_search_filters_catalog_and_returns_safe_metadata(mocker):
     assert "params" not in result[0].model_dump()
 
 
-def test_search_attaches_display_text_to_recommendations(mocker):
+def test_search_exposes_localized_descriptions(mocker):
     mocker.patch(
         "management.services.agent.nl2agent.drafts.query_all_tools",
         return_value=[
             {
                 "tool_id": 8,
                 "name": "weather_search",
-                "description": "Search weather forecasts",
+                "description": "Legacy weather description",
+                "description_zh": "天气检索",
+                "description_en": "Weather search",
                 "source": "mcp",
                 "usage": "weather-server",
                 "is_available": True,
@@ -630,17 +623,11 @@ def test_search_attaches_display_text_to_recommendations(mocker):
         "management.services.agent.nl2agent.drafts.fuzz.token_set_ratio", return_value=90
     )
 
-    def fake_attach(tools):
-        for tool in tools:
-            tool["display_text"] = {"zh": {"display_name": "天气检索"}}
-
-    mocker.patch(
-        "management.services.tool.display_text.attach_display_text", fake_attach
-    )
-
     result = search_installed_mcp_tools_by_query("tenant-a", "weather forecast")
 
-    assert result[0].display_text == {"zh": {"display_name": "天气检索"}}
+    assert result[0].description == "Weather search"
+    assert result[0].description_zh == "天气检索"
+    assert result[0].description_en == "Weather search"
 
 
 def test_search_filters_scores_below_threshold(mocker):

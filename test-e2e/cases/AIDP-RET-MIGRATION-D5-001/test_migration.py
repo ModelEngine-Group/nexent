@@ -14,32 +14,22 @@ pytestmark = [pytest.mark.case_id("AIDP-RET-MIGRATION-D5-001"), pytest.mark.stag
 
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "test-e2e/infra/automation"))
-from shared.merged_migrations import merged_migration_sql
+from shared.postgres import run_migrations
 
-MIGRATION_SQL = merged_migration_sql("v2.8.0_aidp_fixed_retrieval_policy.sql")
 NEW_KEYS = {
     "vector_candidates", "full_text_candidates", "hybrid_top_k", "graph_top_k",
     "vector_score_threshold", "full_text_score_threshold", "graph_score_threshold",
     "graph_reranking_enable", "query_expansion_enable",
 }
 SEED = """
-CREATE SCHEMA nexent;
-CREATE TABLE nexent.ag_tool_info_t (
-    tool_id integer PRIMARY KEY, name text, class_name text, params json
-);
-CREATE TABLE nexent.ag_tool_instance_t (
-    tool_instance_id integer, version_no integer, tool_id integer,
-    tenant_id text, enabled boolean, delete_flag text, params json,
-    PRIMARY KEY (tool_instance_id, version_no)
-);
-INSERT INTO nexent.ag_tool_info_t VALUES
+INSERT INTO nexent.ag_tool_info_t (tool_id,name,class_name,params) VALUES
  (11, 'aidp_search', 'AidpSearchTool',
   '[{"name":"top_k","default":10},{"name":"custom","default":"keep"},
     {"name":"vector_candidates","default":999}]'),
  (22, 'ind_aidp_search', 'IndependentAidpSearchTool', '[]'),
  (33, 'other_tool', 'OtherTool', '[{"name":"custom","default":"untouched"}]'),
  (44, 'aidp_search', NULL, '[]');
-INSERT INTO nexent.ag_tool_instance_t VALUES
+INSERT INTO nexent.ag_tool_instance_t (tool_instance_id,version_no,tool_id,tenant_id,enabled,delete_flag,params) VALUES
  (101,0,11,'tenant-a',true,'N',
   '{"top_k":7,"reranking_enable":false,"search_method":"hybrid_search","kds_list":["kb-a"]}'),
  (101,1,11,'tenant-a',false,'Y',
@@ -84,7 +74,7 @@ class Postgres:
         ).stdout.strip()
 
     def migrate(self):
-        return self.sql(MIGRATION_SQL)
+        return run_migrations("postgres", container=self.name)
 
     def instances(self):
         return json.loads(self.sql("""
@@ -122,7 +112,10 @@ def postgres():
         else:
             pytest.fail("The disposable PostgreSQL container did not become ready")
         pg = Postgres(name)
+        run_migrations("postgres", container=name, revision="v2.8.5")
         pg.sql(SEED)
+        pg.sql("SELECT setval(pg_get_serial_sequence('nexent.ag_tool_info_t','tool_id'),44)")
+        pg.sql("UPDATE nexent.ag_tool_info_t SET author = 'fixture-catalog-owner'")
         yield pg
     finally:
         if container_id:
@@ -153,11 +146,11 @@ def test_preserves_versions_policies_and_unrelated_values(postgres):
     postgres.migrate()
     after = postgres.instances()
     for original, migrated in zip(before, after, strict=True):
-        assert {k: v for k, v in original.items() if k != "params"} == {
-            k: v for k, v in migrated.items() if k != "params"
+        assert {k: v for k, v in original.items() if k not in {"params", "update_time"}} == {
+            k: migrated[k] for k in original if k not in {"params", "update_time"}
         }
         if original["tool_id"] == 33:
-            assert migrated == original
+            assert {k: migrated[k] for k in original} == original
             continue
         for key, value in original["params"].items():
             if key not in {"top_k", "search_method"}:
@@ -171,7 +164,7 @@ def test_preserves_versions_policies_and_unrelated_values(postgres):
 
 def test_directory_and_reapply_avoid_row_rewrites(postgres):
     postgres.migrate()
-    catalogs = json.loads(postgres.sql("SELECT json_agg(t ORDER BY tool_id) FROM nexent.ag_tool_info_t t;"))
+    catalogs = json.loads(postgres.sql("SELECT json_agg(t ORDER BY tool_id) FROM nexent.ag_tool_info_t t WHERE tool_id IN (11,22,33,44);"))
     for tool in catalogs:
         if tool["tool_id"] == 33:
             assert tool["params"] == [{"name": "custom", "default": "untouched"}]
@@ -184,5 +177,5 @@ def test_directory_and_reapply_avoid_row_rewrites(postgres):
         vector = next(param for param in tool["params"] if param["name"] == "vector_candidates")
         assert vector["default"] == 10 and vector["constraints"] == {"ge": 1, "le": 500}
     before = postgres.snapshot()
-    assert postgres.migrate().splitlines() == ["UPDATE 0", "UPDATE 0"]
+    assert "[sql-migrations] skip " in postgres.migrate()
     assert postgres.snapshot() == before

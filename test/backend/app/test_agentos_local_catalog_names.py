@@ -9,7 +9,10 @@ from fastapi import HTTPException
 from agentos.protocol import PreparedEvaluationRun
 from tools.snapshot.model_bindings import create_model_config_from_record
 from agentos.identity import ServicePrincipal
-from tools.local.execution import catalog_tool_parameters
+from tools.local.execution import (
+    apply_local_tool_description_fallback, build_local_tool, catalog_tool_parameters,
+)
+from contracts.agent.tool import resolve_tool_description_pair
 from tools.snapshot import local_tool
 from management.services.agent.preparation import evaluation_snapshot
 from nexent.core.agents.contracts.config import AgentConfig, ToolConfig
@@ -23,9 +26,13 @@ from test.backend.services.model_profile_helpers import stub_resolved_model_cata
 @pytest.mark.parametrize("name", ["tenant_search", "mcp", "analyze_image"])
 def test_local_catalog_name_crosses_export_and_keeps_actual_sdk_behavior(mocker, stored_tool, name):
     stored_tool["name"] = name
+    description_en, description_zh = resolve_tool_description_pair(
+        stored_tool["description"], stored_tool["description_zh"], stored_tool["description_en"],
+    )
     original = ToolConfig(
-        name=name, class_name="DifySearchTool", source="local", description=stored_tool["description"],
-        output_type=stored_tool["output_type"], params=catalog_tool_parameters(stored_tool),
+        name=name, class_name="DifySearchTool", source="local", description=description_en,
+        description_zh=description_zh, output_type=stored_tool["output_type"],
+        params=catalog_tool_parameters(stored_tool),
     )
     legacy = create_local_tool(original)
     record = model_record(model_id=11)
@@ -56,10 +63,8 @@ def test_local_catalog_name_crosses_export_and_keeps_actual_sdk_behavior(mocker,
 
 @pytest.mark.parametrize("changed", ["removed", "class", "name"])
 def test_noncanonical_local_binding_still_pins_catalog_revision_and_scope(mocker, stored_tool, changed):
-    from tools.local.execution import build_local_tool
-
     stored_tool["name"] = "tenant_search"
-    original = build_local_tool(stored_tool, "zh", None, None)
+    original = apply_local_tool_description_fallback(build_local_tool(stored_tool, "zh", None, None), stored_tool)
     mocker.patch.object(local_tool, "_rerank_bindings", return_value=(None, None))
     binding = local_tool.export_local_tool(original, [stored_tool], 7, 3, "tenant-a", "zh")
     rows = [] if changed == "removed" else [{**stored_tool, **(

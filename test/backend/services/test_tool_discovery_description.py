@@ -1,11 +1,13 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
-"""MCP scan captures protocol titles as display names without touching model text."""
+"""MCP scan keeps protocol descriptions raw and no longer captures titles."""
 
 from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
+
+from contracts.agent.tool import ToolInfo
 
 
 class FakeClient:
@@ -22,11 +24,11 @@ class FakeClient:
         return self._tools
 
 
-def _tool(title=None, ann_title=None):
+def _tool(description="model description", title=None, ann_title=None):
     annotations = SimpleNamespace(title=ann_title) if ann_title is not None else None
     return SimpleNamespace(
         name="tool",
-        description="model description",
+        description=description,
         inputSchema={"type": "object", "properties": {}},
         meta=None,
         title=title,
@@ -42,7 +44,6 @@ class _FakeJsonref:
 
 @pytest.fixture
 def scan_with(monkeypatch):
-    # Import lazily so sibling suites bind discovery's transport stubs first.
     from management.services.tool import discovery
 
     monkeypatch.setattr(
@@ -71,22 +72,16 @@ async def _scan():
     )
 
 
-@pytest.mark.parametrize("ann_title,title,expected", [
-    ("Annotation", "Plain", "Annotation"),
-    (None, "Plain", "Plain"),
-    (None, None, None),
-    ("   ", "Plain", "Plain"),
-    ("Annotation", None, "Annotation"),
+@pytest.mark.parametrize(("description", "title", "ann_title"), [
+    ("Search documents", "Annotation title", "Plain title"),
+    ("检索文档", None, "Annotation title"),
+    ("", None, None),
 ])
-async def test_protocol_title_precedence(scan_with, ann_title, title, expected):
-    scan_with([_tool(title=title, ann_title=ann_title)])
-    tools = await _scan()
-    assert tools[0].protocol_title == expected
-    # Model-facing description is never replaced by the protocol title.
-    assert tools[0].description == "model description"
+async def test_scan_keeps_raw_protocol_description_without_title(scan_with, description, title, ann_title):
+    scan_with([_tool(description=description, title=title, ann_title=ann_title)])
 
-
-async def test_no_title_fields_yields_none(scan_with):
-    scan_with([_tool()])
     tools = await _scan()
-    assert tools[0].protocol_title is None
+
+    assert tools[0].description == description
+    assert tools[0].origin_name == "tool"
+    assert "protocol_title" not in ToolInfo.model_fields

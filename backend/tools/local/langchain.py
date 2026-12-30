@@ -9,6 +9,7 @@ from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
 
 from contracts.constants import environment
+from contracts.agent.tool import resolve_tool_description_pair
 from tools.local.execution import catalog_tool_parameters
 from infrastructure.rdb.local_tool_records import read_bound_catalog_tools
 from infrastructure.rdb.mcp_execution_records import read_skill_derived_tools
@@ -37,6 +38,14 @@ def build_langchain_tool(row: dict) -> ToolConfig:
         name=row["name"], class_name=row["class_name"], source="langchain", description=row["description"],
         inputs=row["inputs"], output_type=row["output_type"], usage=row["usage"], params=catalog_tool_parameters(row),
     )
+
+
+def apply_langchain_tool_description_fallback(tool: ToolConfig, row: dict) -> ToolConfig:
+    """Resolve runtime descriptions from the persisted locale columns."""
+    description_en, description_zh = resolve_tool_description_pair(
+        row.get("description"), row.get("description_zh"), row.get("description_en"),
+    )
+    return tool.model_copy(update={"description": description_en, "description_zh": description_zh})
 
 
 def langchain_binding_revision(scope, row, tool, module_file, module_revision) -> str:

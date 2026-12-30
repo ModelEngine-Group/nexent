@@ -5,6 +5,7 @@ import hmac
 import json
 
 from agentos.protocol import LocalSearchOverrides
+from contracts.agent.tool import resolve_tool_description_pair
 from contracts.constants import environment
 from infrastructure.knowledge_tool_parameters import knowledge_tool_name, storage_knowledge_params
 from tools.local.aidp import shared_aidp_parameters
@@ -106,6 +107,14 @@ def build_local_tool(row: dict, language: str, description_zh: str | None, input
         name=name, class_name=row["class_name"], source="local", description=row["description"],
         description_zh=description_zh, inputs=inputs, output_type=row["output_type"], usage=row["usage"], params=params,
     )
+
+
+def apply_local_tool_description_fallback(tool: ToolConfig, row: dict) -> ToolConfig:
+    """Resolve runtime descriptions from the persisted locale columns."""
+    description_en, description_zh = resolve_tool_description_pair(
+        row.get("description"), row.get("description_zh"), row.get("description_en"),
+    )
+    return tool.model_copy(update={"description": description_en, "description_zh": description_zh})
 
 
 def local_tool_rerank_name(tool: ToolConfig) -> str | None:

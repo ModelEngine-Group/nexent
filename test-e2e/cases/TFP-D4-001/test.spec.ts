@@ -81,9 +81,11 @@ journey("TFP-D4-001", async (context) => {
     await expect(message).toContainText(`TFP_${promoted ? "PROMOTED" : "FAST"}_${owned.nonce}`);
     await expect(message.getByRole("button", { name: "Used tool: read_skill_config", exact: true }))
       .toHaveCount(promoted ? 2 : 1);
-    for (const name of ["run_skill_script", "upload_to_s3"]) {
-      await expect(message.getByRole("button", { name: `Used tool: ${name}`, exact: true })).toHaveCount(promoted ? 1 : 0);
-    }
+    await expect(message.getByRole("button", { name: "Used tool: run_skill_script", exact: true }))
+      .toHaveCount(promoted ? 1 : 0);
+    // Live and restored cards can use the localized display name or the tool ID.
+    await expect(message.getByRole("button", { name: /^Used tool: (?:upload_to_s3|上传到 S3)$/ }))
+      .toHaveCount(promoted ? 1 : 0);
     await expect(message.getByRole("button", { name: /Used tool:/ })).toHaveCount(promoted ? 4 : 1);
     await expect(message.getByRole("button", { name: /Executed code/ })).toHaveCount(promoted ? 3 : 1);
     await expect(message).not.toContainText(/Cancelled tool|LocalPythonExecutor|TFP_DOCKER_.*_False/);
@@ -94,11 +96,11 @@ journey("TFP-D4-001", async (context) => {
     return result;
   };
   const download = async (artifact: { filename: string; expected_text: string }) => {
-    const link = chat.assistantMessages().last().locator("a.aui-md-a")
-      .filter({ hasText: artifact.filename });
-    await expect(link).toHaveCount(1);
+    const message = chat.assistantMessages().last();
+    await expect(message.getByRole("link", { name: artifact.filename, exact: true })).toHaveCount(1);
+    await expect(message.getByRole("button", { name: `预览 ${artifact.filename}`, exact: true })).toBeVisible();
     const event = page.waitForEvent("download");
-    await link.click();
+    await message.getByRole("button", { name: "下载", exact: true }).click();
     const file = await event;
     expect(await file.failure()).toBeNull();
     expect(file.suggestedFilename()).toBe(artifact.filename);
@@ -114,16 +116,13 @@ journey("TFP-D4-001", async (context) => {
       await page.getByRole("button", { name: "新对话", exact: true }).click();
       await expect(chat.userMessages()).toHaveCount(0);
       await expect(chat.assistantMessages()).toHaveCount(0);
-      await expect(page.getByRole("combobox")).toContainText(owned.display);
     } else {
       await chat.openAgent(owned.display);
     }
-    const mode = page.getByRole("button", { name: /^(规划|执行)模式$/ })
-      .and(page.locator('[aria-haspopup="dialog"]'));
-    await mode.click();
-    await page.getByRole("dialog").getByRole("button", { name: "执行模式", exact: true }).click();
-    await expect(mode).toHaveAttribute("aria-expanded", "false");
-    await expect(mode).toHaveText("执行模式");
+    // The current chat composer has no planning/execution switch. Verify the
+    // selected fixture here and its exact agent_id on the real run response.
+    await expect(page.getByRole("heading", { name: owned.display, exact: true })).toBeVisible();
+    await expect(page.getByRole("textbox", { name: "对话输入" })).toBeEditable();
     const attempt: NonNullable<typeof pending> = {
       prompt: `Execute controlled TFP ${promoted ? "promotion" : "cold"} verification.`, promoted,
     };

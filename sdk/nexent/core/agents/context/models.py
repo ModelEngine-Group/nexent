@@ -300,7 +300,18 @@ def _compact_action(content: dict[str, Any]) -> dict[str, Any]:
 
 
 def _compact_tool(content: dict[str, Any]) -> dict[str, Any]:
-    return {name: deepcopy(content[name]) for name in ("name", "description", "inputs", "output_type") if name in content}
+    return {
+        name: deepcopy(content[name])
+        for name in (
+            "name",
+            "description",
+            "description_zh",
+            "description_en",
+            "inputs",
+            "output_type",
+        )
+        if name in content
+    }
 
 
 def _compact_skill(content: dict[str, Any]) -> dict[str, Any]:

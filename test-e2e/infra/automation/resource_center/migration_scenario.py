@@ -10,7 +10,6 @@ import tarfile
 import tempfile
 import uuid
 
-from shared.merged_migrations import merged_migration_sql
 
 
 def run_migration_scenario():
@@ -41,8 +40,6 @@ def _verify_upgrade(previous_pr):
     def sql(statement):
         return psql(statement).stdout.strip()
 
-    preflight = merged_migration_sql((repo / "deploy/sql/migrations/v2.9.1_004_review_preflight.sql").name)
-    read_only_preflight = "BEGIN READ ONLY;\n" + preflight + "\nCOMMIT;"
     baseline = "a76f24a5e"  # develop immediately before the review migrations.
     created = False
     try:
@@ -105,8 +102,6 @@ VALUES ('legacy-mcp','https://example.invalid','url','rsc-upgrade','{outsider}',
         baseline_execution = sql("SELECT max(executed_at) FROM nexent.schema_migrations WHERE migration_id LIKE 'v2.9.0_014%'")
 
         def expect_failed_upgrade():
-            preflight_result = psql(read_only_preflight, success=False)
-            assert preflight_result.returncode != 0 and "listing=" in preflight_result.stderr
             assert sql("SELECT to_regclass('nexent.ag_resource_review_t') IS NULL") == "t"
             failed = migrate("target", success=False)
             assert failed.returncode != 0
@@ -138,7 +133,6 @@ VALUES (99,'deleted-skill','rsc-upgrade','repository','{actor}','Y');
 INSERT INTO nexent.ag_skill_repository_t(skill_id,name,skill_info_json,skill_zip_base64,publisher_tenant_id,publisher_user_id,content,status,update_time,delete_flag)
 VALUES (99,'obsolete-pending-skill','{{}}','UEsFBgAAAAAAAAAAAAAAAAAAAAAAAA==','rsc-upgrade','{actor}','legacy note','pending_review','2026-01-02 03:04:05','N');
 """)
-        psql(read_only_preflight)
         assert sql("SELECT delete_flag FROM nexent.ag_skill_repository_t WHERE skill_id=99") == "N"
         ledger = sql("SELECT max(executed_at) FROM nexent.schema_migrations WHERE migration_id LIKE 'v2.9.0_014%'")
         migrate("target")

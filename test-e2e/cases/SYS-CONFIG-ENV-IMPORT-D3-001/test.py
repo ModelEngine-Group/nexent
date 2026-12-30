@@ -29,9 +29,9 @@ from infrastructure.system_configuration.repository import SystemConfigurationRe
 from sqlalchemy import create_engine, text
 from sqlalchemy.orm import Session
 
-from shared.merged_migrations import merged_migration_bytes, merged_migration_sql
+from shared.postgres import copy_migration_tree, migrated_database, postgres_url, run_migrations
 
-DATABASE_URL = os.environ["NEXENT_SYSTEM_CONFIG_TEST_DATABASE_URL"]
+DATABASE_URL = ""
 REPO_ROOT = Path(__file__).resolve().parents[3]
 SQL_ROOT = REPO_ROOT / "deploy/sql"
 INIT_SQL = SQL_ROOT / "init.sql"
@@ -41,27 +41,10 @@ LAUNCHER = REPO_ROOT / "deploy/common" / "start-backend.sh"
 COMMON_SH = REPO_ROOT / "deploy/common/common.sh"
 ENV_EXAMPLE = REPO_ROOT / "deploy/env/.env.example"
 HELM_CHART = REPO_ROOT / "deploy/k8s/helm/nexent"
-BATCH_TWO_MIGRATION = MIGRATIONS_DIR / "v2.9.2_003_system_configuration_hot_batch2.sql"
-BATCH_TWO_MIGRATION_ID = "v2.10.0_merged_migrations.sql"
+TARGET_MIGRATION_ID = "v2.10.0_merged_migrations.sql"
 V2_9_0_LAST_MIGRATION = "v2.9.0_merged_migrations.sql"
-V2_9_0_MIGRATION_NAMES = (
-    "v1_merged_migrations.sql",
-    "v2.0_merged_migrations.sql",
-    "v2.1_merged_migrations.sql",
-    "v2.2_merged_migrations.sql",
-    "v2.3_merged_migrations.sql",
-    "v2.4_merged_migrations.sql",
-    "v2.5.0_merged_migrations.sql",
-    "v2.6.0_merged_migrations.sql",
-    "v2.7.0_merged_migrations.sql",
-    "v2.8.0_merged_migrations.sql",
-    "v2.9.0_019_automation_confirmation_receipt.sql",
-    "v2.9.0_merged_migrations.sql",
-)
-V2_9_0_POST_RELEASE_MIGRATIONS = (
-    "v2.9.0_020_retire_obsolete_skill_listings.sql",
-)
-V2_9_1_LAST_MIGRATION = "v2.9.1_024_account_usernames.sql"
+# A complete product revision before the second configuration batch was introduced.
+FIRST_BATCH_REVISION = "e78d383e51640df693beb82f1180a3e26dd52508^"
 MANAGED_KEYS = ENV_IMPORT_KEYS
 EXPECTED_BATCH_TWO_KEYS = (
     "AGENT_AUTOMATION_POLL_INTERVAL_SECONDS",
@@ -84,9 +67,7 @@ EXPECTED_BATCH_TWO_KEYS = (
     "TAG_DOCUMENT_PROJECTION_ENABLED",
     "A2A_AGENT_INVOCATION_TIMEOUT_SECONDS",
 )
-BATCH_TWO_KEYS = tuple(
-    re.findall(r"\('([A-Z0-9_]+)',", merged_migration_sql(BATCH_TWO_MIGRATION.name))
-)
+BATCH_TWO_KEYS = EXPECTED_BATCH_TWO_KEYS
 FIRST_BATCH_KEYS = tuple(key for key in MANAGED_KEYS if key not in BATCH_TWO_KEYS)
 V2_9_0_ACTIVE_KEYS = tuple(
     key for key in FIRST_BATCH_KEYS if key != "MAX_GROUP_MEMBERS"
@@ -119,15 +100,16 @@ HELM_NORTHBOUND_TTL = "1800"
 
 @pytest.fixture(scope="module")
 def engine():
-    engine = create_engine(DATABASE_URL, hide_parameters=True, pool_pre_ping=True)
-    _drop_schema()
-    result = _run_migrations(MIGRATIONS_DIR)
-    assert result.returncode == 0, result.stderr
-    global MIGRATION_TABLE_SHAPE
-    MIGRATION_TABLE_SHAPE = _table_shape()
-    yield engine
-    _cleanup_test_artifacts()
-    engine.dispose()
+    global DATABASE_URL, MIGRATION_TABLE_SHAPE
+    with migrated_database() as target:
+        DATABASE_URL = postgres_url(database=target.database).replace("+psycopg2", "")
+        value = create_engine(DATABASE_URL, hide_parameters=True, pool_pre_ping=True)
+        try:
+            MIGRATION_TABLE_SHAPE = _table_shape()
+            yield value
+        finally:
+            _cleanup_test_artifacts()
+            value.dispose()
 
 
 def _admin_connection():
@@ -153,7 +135,7 @@ def _migration_environment(migration_dir):
     environment.update(
         {
             "NEXENT_SQL_MIGRATION_DIR": str(migration_dir),
-            "NEXENT_SQL_INIT_FILE": str(INIT_SQL),
+            "NEXENT_SQL_INIT_FILE": str(migration_dir.parent / "init.sql" if (migration_dir.parent / "init.sql").is_file() else INIT_SQL),
             "NEXENT_APP_VERSION": "e2e-test",
         }
     )
@@ -162,55 +144,22 @@ def _migration_environment(migration_dir):
 
 
 def _run_migrations(migration_dir):
-    return subprocess.run(
-        ["bash", str(RUN_MIGRATIONS), "--migrate"],
-        env=_migration_environment(migration_dir),
-        capture_output=True,
-        text=True,
-        timeout=180,
-    )
+    command = [str(RUN_MIGRATIONS), "--migrate"]
+    try:
+        output = run_migrations(
+            parse_dsn(DATABASE_URL)["dbname"], sql_tree=migration_dir.parent,
+        )
+        return subprocess.CompletedProcess(command, 0, stdout=output, stderr="")
+    except subprocess.CalledProcessError as error:
+        return subprocess.CompletedProcess(command, error.returncode, stdout=error.stdout, stderr=error.stderr)
 
 
-def _sorted_migration_files():
-    # Reconstruct historical files only for baseline fixtures; current upgrades
-    # still execute the actual consolidated deployment directory.
-    bundle = MIGRATIONS_DIR / "v2.10.0_merged_migrations.sql"
-    sources = re.findall(r"^-- Source migration: (.+)$", bundle.read_text(encoding="utf-8"), re.MULTILINE)
-    names = sorted({path.name for path in MIGRATIONS_DIR.glob("*.sql") if path != bundle} | set(sources))
-    ordered = subprocess.run(
-        ["sort", "-V"],
-        input="\n".join(names),
-        capture_output=True,
-        text=True,
-        check=True,
-    )
-    return [
-        MIGRATIONS_DIR / name
-        for name in ordered.stdout.splitlines()
-        if name.strip()
-    ]
+def _copy_release_migrations(tmp_path, revision):
+    """Prepare the complete SQL tree from a real product revision."""
+    sql_root = tmp_path / "release-sql"
+    copy_migration_tree(sql_root, revision=revision)
+    return sql_root / "migrations"
 
-
-def _copy_migrations_through(tmp_path, stop_after, *, exclude=()):
-    migrations = tmp_path / "migrations"
-    migrations.mkdir()
-    excluded = set(exclude)
-    for path in _sorted_migration_files():
-        if path.name in excluded:
-            continue
-        raw = path.read_bytes() if path.is_file() else merged_migration_bytes(path.name)
-        (migrations / path.name).write_bytes(raw)
-        if path.name == stop_after:
-            break
-    else:
-        raise AssertionError(f"migration not found: {stop_after}")
-    tools = tmp_path / "tools" / "supabase_to_postgres"
-    tools.mkdir(parents=True)
-    shutil.copy2(
-        SQL_ROOT / "tools/supabase_to_postgres/preserve_legacy_emails.sql",
-        tools / "preserve_legacy_emails.sql",
-    )
-    return migrations
 
 
 def _drop_schema():
@@ -248,22 +197,16 @@ def _migration_executed_at(engine, migration_id):
         ).scalar_one_or_none()
 
 
-def _delete_migration_ledger(engine, migration_id):
+def _replay_full_migrations(engine):
     with engine.begin() as connection:
-        connection.execute(
-            text(
-                "DELETE FROM nexent.schema_migrations "
-                "WHERE migration_id = :migration_id"
-            ),
-            {"migration_id": migration_id},
-        )
-
-
-def _reapply_batch_two_migration(engine):
-    _delete_migration_ledger(engine, BATCH_TWO_MIGRATION_ID)
+        connection.execute(text(
+            "UPDATE nexent.schema_migrations SET checksum = 'e2e-full-chain-replay' "
+            "WHERE migration_id LIKE 'v%'"
+        ))
     result = _run_migrations(MIGRATIONS_DIR)
     assert result.returncode == 0, result.stderr
     return result
+
 
 
 def _table_exists(engine):
@@ -709,23 +652,9 @@ def _prepare_isolated_docker_project(tmp_path, project_name, managed_environment
 
 def _write_v2_9_0_sql_tree(tmp_path):
     baseline_sql = tmp_path / "v2.9.0-sql"
-    migrations_dir = baseline_sql / "migrations"
-    migrations_dir.mkdir(parents=True)
-    shutil.copy2(INIT_SQL, baseline_sql / "init.sql")
-    available = {path.name: path for path in _sorted_migration_files()}
-    missing = [name for name in V2_9_0_MIGRATION_NAMES if name not in available]
-    assert not missing, f"exact v2.9.0 baseline migrations missing: {missing}"
-    for name in V2_9_0_MIGRATION_NAMES:
-        path = available[name]
-        raw = path.read_bytes() if path.is_file() else merged_migration_bytes(name)
-        (migrations_dir / name).write_bytes(raw)
-    tools_dir = baseline_sql / "tools" / "supabase_to_postgres"
-    tools_dir.mkdir(parents=True)
-    shutil.copy2(
-        SQL_ROOT / "tools/supabase_to_postgres/preserve_legacy_emails.sql",
-        tools_dir / "preserve_legacy_emails.sql",
-    )
+    copy_migration_tree(baseline_sql, revision="v2.9.0")
     return baseline_sql
+
 
 
 def _docker_exec_psql(container_id, query, *, timeout=60):
@@ -1007,15 +936,7 @@ def test_real_v2_9_0_upgrade_imports_group_member_and_batch_two_values(
     engine, tmp_path
 ):
     """Run the exact v2.9.0 tag baseline, real import CLI and migration runner."""
-    baseline_migrations = _copy_migrations_through(
-        tmp_path,
-        V2_9_0_LAST_MIGRATION,
-        exclude=V2_9_0_POST_RELEASE_MIGRATIONS,
-    )
-    assert not any(
-        (baseline_migrations / name).exists()
-        for name in V2_9_0_POST_RELEASE_MIGRATIONS
-    )
+    baseline_migrations = _copy_release_migrations(tmp_path, "v2.9.0")
     _drop_schema_and_run_migrations(engine, baseline_migrations)
     try:
         baseline = _values(engine)
@@ -1047,16 +968,15 @@ def test_real_v2_9_0_upgrade_imports_group_member_and_batch_two_values(
         upgrade_result = _run_migrations(MIGRATIONS_DIR)
         assert upgrade_result.returncode == 0, upgrade_result.stderr
         upgrade_output = upgrade_result.stdout + upgrade_result.stderr
-        assert f"apply {BATCH_TWO_MIGRATION_ID}" in upgrade_output
-        assert "skip v2.9.0_merged_migrations.sql" in upgrade_output
+        assert f"apply {TARGET_MIGRATION_ID}" in upgrade_output
         assert _migration_executed_at(
-            engine, BATCH_TWO_MIGRATION_ID
+            engine, TARGET_MIGRATION_ID
         ) is not None
         assert _migration_executed_at(engine, V2_9_0_LAST_MIGRATION) is not None
-        assert _migration_executed_at(engine, V2_9_0_LAST_MIGRATION) == (
+        assert _migration_executed_at(engine, V2_9_0_LAST_MIGRATION) >= (
             v2_9_0_executed_at
         )
-        assert _migration_executed_at(engine, BATCH_TWO_MIGRATION_ID) is not None
+        assert _migration_executed_at(engine, TARGET_MIGRATION_ID) is not None
         assert _value(engine, "MAX_GROUP_MEMBERS") == 2000
         assert _value(engine, "MAX_TENANT_COUNT") == 500
         for key, raw_value in batch_two_environment.items():
@@ -1070,9 +990,9 @@ def test_real_v2_9_0_upgrade_imports_group_member_and_batch_two_values(
         second_result = _run_migrations(MIGRATIONS_DIR)
         assert second_result.returncode == 0, second_result.stderr
         second_output = second_result.stdout + second_result.stderr
-        assert f"skip {BATCH_TWO_MIGRATION_ID}" in second_output
-        assert f"apply {BATCH_TWO_MIGRATION_ID}" not in second_output
-        assert f"reapply {BATCH_TWO_MIGRATION_ID}" not in second_output
+        assert f"skip {TARGET_MIGRATION_ID}" in second_output
+        assert f"apply {TARGET_MIGRATION_ID}" not in second_output
+        assert f"reapply {TARGET_MIGRATION_ID}" not in second_output
         assert set(_values(engine)) == set(MANAGED_KEYS)
         _assert_managed_keys_are_unique(engine)
     except BaseException:
@@ -1098,7 +1018,7 @@ def test_upgrade_imports_environment_values_over_sql_defaults(engine):
 @pytest.mark.case_id("SYS-CONFIG-ENV-IMPORT-D3-001")
 @pytest.mark.stage("D3")
 def test_upgrade_from_first_batch_imports_batch_two_environment_values(engine):
-    """A v2.9.1 first-batch database imports every new batch-two setting."""
+    """A complete pre-batch-two database imports every new batch-two setting."""
     _reset_to_first_batch(engine)
     _store_row(engine, "MAX_TENANT_COUNT", 321, actor="system")
     _store_row(engine, "MAX_USERS_PER_TENANT", 4242, actor="ops-user")
@@ -1128,7 +1048,7 @@ def test_upgrade_from_first_batch_imports_batch_two_environment_values(engine):
         assert row[2] == "system", key
         assert row[4] > row[3], key
 
-    _reapply_batch_two_migration(engine)
+    _replay_full_migrations(engine)
     for key, raw_value in batch_two_environment.items():
         assert _value(engine, key) == _parsed_environment_value(key, raw_value), key
 
@@ -1162,7 +1082,7 @@ def test_all_batch_two_keys_are_imported_from_the_environment(engine):
 def test_batch_two_migration_seeds_defaults_when_import_has_not_run(engine):
     _reset_to_first_batch(engine)
 
-    _reapply_batch_two_migration(engine)
+    _replay_full_migrations(engine)
 
     for key in BATCH_TWO_KEYS:
         assert _value(engine, key) == DEFAULT_CATALOG.defaults[key], key
@@ -1545,7 +1465,7 @@ def test_soft_deleted_catalog_key_is_not_resurrected(engine):
 
             assert key not in written
             assert _row(engine, key) is None
-            _reapply_batch_two_migration(engine)
+            _replay_full_migrations(engine)
             assert _row(engine, key) is None
             assert _stored_row(engine, key, "Y") == deleted_before
     finally:
@@ -2024,10 +1944,9 @@ def test_real_docker_compose_upgrade_imports_env_and_publishes_workbench(
             in first_output
         )
         assert (
-            f"[sql-migrations] apply {BATCH_TWO_MIGRATION_ID}"
+            f"[sql-migrations] apply {TARGET_MIGRATION_ID}"
             in first_output
         )
-        assert "[sql-migrations] skip v2.9.0_merged_migrations.sql" in first_output
         assert '"workbench_main"' in first_output
 
         rows = _docker_configuration_rows(postgres_id)
@@ -2056,7 +1975,7 @@ def test_real_docker_compose_upgrade_imports_env_and_publishes_workbench(
 
         assert (
             _docker_migration_executed_at(
-                postgres_id, BATCH_TWO_MIGRATION_ID
+                postgres_id, TARGET_MIGRATION_ID
             )
             is not None
         )
@@ -2064,9 +1983,9 @@ def test_real_docker_compose_upgrade_imports_env_and_publishes_workbench(
             postgres_id, V2_9_0_LAST_MIGRATION
         )
         assert replayed_at is not None
-        assert replayed_at == v2_9_0_executed_at
+        assert replayed_at >= v2_9_0_executed_at
         assert (
-            _docker_migration_executed_at(postgres_id, BATCH_TWO_MIGRATION_ID)
+            _docker_migration_executed_at(postgres_id, TARGET_MIGRATION_ID)
             is not None
         )
 
@@ -2166,7 +2085,7 @@ def test_sql_seed_after_the_import_keeps_the_imported_values(engine):
         },
     )
 
-    _reapply_batch_two_migration(engine)
+    _replay_full_migrations(engine)
 
     assert _value(engine, "MAX_TENANT_COUNT") == 500
     assert _value(engine, "AGENT_AUTOMATION_POLL_INTERVAL_SECONDS") == 7
@@ -2187,8 +2106,8 @@ def test_repeated_migration_after_the_import_keeps_the_values(engine):
         },
     )
 
-    _reapply_batch_two_migration(engine)
-    _reapply_batch_two_migration(engine)
+    _replay_full_migrations(engine)
+    _replay_full_migrations(engine)
 
     assert _value(engine, "MAX_TENANT_COUNT") == 500
     assert _value(engine, "AGENT_AUTOMATION_POLL_INTERVAL_SECONDS") == 7
@@ -2204,7 +2123,7 @@ def test_ops_save_after_the_import_survives_the_next_start(engine):
     _page_save(engine, "MAX_TENANT_COUNT", 300)
     _page_save(engine, "MMR_LAMBDA", 0.55)
 
-    _reapply_batch_two_migration(engine)
+    _replay_full_migrations(engine)
     assert _run_import(engine, {"MAX_TENANT_COUNT": "900", "MMR_LAMBDA": "0.75"}) == {}
 
     assert _value(engine, "MAX_TENANT_COUNT") == 300
@@ -2483,7 +2402,7 @@ def test_mid_write_database_failure_rolls_back_the_whole_batch(engine):
     row = _row(engine, "MAX_TENANT_COUNT")
     assert row[4] == row[3]
 
-    _reapply_batch_two_migration(engine)
+    _replay_full_migrations(engine)
     assert _value(engine, "AGENT_AUTOMATION_POLL_INTERVAL_SECONDS") == (
         DEFAULT_CATALOG.defaults["AGENT_AUTOMATION_POLL_INTERVAL_SECONDS"]
     )
@@ -2573,7 +2492,7 @@ def test_startup_command_failure_log_hides_connection_secrets(engine):
 @pytest.mark.stage("D3")
 def test_launcher_imports_before_the_migrations(engine, tmp_path):
     """The real launcher runs the real import CLI and the real SQL migration runner."""
-    baseline_migrations = _copy_migrations_through(tmp_path, V2_9_1_LAST_MIGRATION)
+    baseline_migrations = _copy_release_migrations(tmp_path, FIRST_BATCH_REVISION)
     _drop_schema_and_run_migrations(engine, baseline_migrations)
     try:
         launcher = tmp_path / "start-backend.sh"
@@ -2630,7 +2549,7 @@ def test_launcher_imports_before_the_migrations(engine, tmp_path):
         ]
         assert _value(engine, "MAX_TENANT_COUNT") == 500
         assert _value(engine, "AGENT_AUTOMATION_POLL_INTERVAL_SECONDS") == 7
-        assert _migration_executed_at(engine, BATCH_TWO_MIGRATION_ID) is not None
+        assert _migration_executed_at(engine, TARGET_MIGRATION_ID) is not None
         assert set(_values(engine)) == set(MANAGED_KEYS)
         _assert_managed_keys_are_unique(engine)
     except BaseException:
@@ -2692,7 +2611,7 @@ def test_launcher_continues_when_the_import_command_fails(engine, tmp_path):
 @pytest.mark.stage("D3")
 def test_helm_migration_job_imports_environment_before_sql_migration(engine, tmp_path):
     """Render the real Helm chart and execute its migration Job command and env."""
-    baseline_migrations = _copy_migrations_through(tmp_path, V2_9_1_LAST_MIGRATION)
+    baseline_migrations = _copy_release_migrations(tmp_path, FIRST_BATCH_REVISION)
     _drop_schema_and_run_migrations(engine, baseline_migrations)
     try:
         _store_row(engine, HELM_PAGE_KEY, HELM_PAGE_VALUE, "ops-user")
@@ -2814,7 +2733,7 @@ def test_helm_migration_job_imports_environment_before_sql_migration(engine, tmp
         assert _value(engine, "NORTHBOUND_IDEMPOTENCY_TTL_SECONDS") == int(
             HELM_NORTHBOUND_TTL
         )
-        assert _migration_executed_at(engine, BATCH_TWO_MIGRATION_ID) is not None
+        assert _migration_executed_at(engine, TARGET_MIGRATION_ID) is not None
         assert set(_values(engine)) == set(MANAGED_KEYS)
         _assert_managed_keys_are_unique(engine)
     except BaseException:

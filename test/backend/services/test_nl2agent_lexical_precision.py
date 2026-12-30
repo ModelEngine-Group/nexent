@@ -92,13 +92,26 @@ def test_prompt_separates_resource_capability_from_runtime_search_content(langua
 
 
 def test_knowledge_capability_queries_recall_native_tool_for_material_requests():
-    from contracts.knowledge.tool import knowledge_tool_info
-    from nexent.core.tools.haotian_search_tool import HaotianSearchTool
-
-    catalog = [resource(tool.name, tool.description,
-                        candidate_ref=f"tool:{index}",
-                        descriptions=[tool.description, tool.description_zh])
-               for index, tool in enumerate((knowledge_tool_info(), HaotianSearchTool), 1)]
+    catalog = [
+        resource(
+            "knowledge_base_search",
+            "执行本地知识库检索并返回最相关的结果。",
+            candidate_ref="tool:1",
+            descriptions=[
+                "执行本地知识库检索并返回最相关的结果。",
+                "Search the local knowledge base and return the most relevant results.",
+            ],
+        ),
+        resource(
+            "haotian_search",
+            "基于你的查询词在 Haotian 外部知识库中进行检索，返回最相关的搜索结果。",
+            candidate_ref="tool:2",
+            descriptions=[
+                "基于你的查询词在 Haotian 外部知识库中进行检索，返回最相关的搜索结果。",
+                "Search Haotian external knowledge bases and return the most relevant results.",
+            ],
+        ),
+    ]
     query = "使用知识库检索工具查询已关联的活动方案、品牌介绍和往期素材"
     result = shared_flow._rank("r1", query, catalog, search_queries={"zh": "知识库检索", "en": "knowledge base search"})
     assert result[0]["name"] == "knowledge_base_search"

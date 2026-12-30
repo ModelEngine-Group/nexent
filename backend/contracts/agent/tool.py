@@ -1,6 +1,7 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
 from enum import Enum
+import re
 from typing import Any, Dict, List, Literal, Optional
 
 from pydantic import BaseModel, Field, field_validator, model_validator
@@ -55,8 +56,9 @@ class ToolSourceEnum(Enum):
 
 class ToolInfo(BaseModel):
     name: str
-    description: str
+    description: Optional[str] = None
     description_zh: Optional[str] = None
+    description_en: Optional[str] = None
     params: List
     source: str
     inputs: str
@@ -67,31 +69,51 @@ class ToolInfo(BaseModel):
     category: Optional[str] = None
     labels: Optional[List[str]] = None
     is_user_selectable: bool = True
-    protocol_title: Optional[str] = None
 
 
-class ToolDisplayTextEntry(BaseModel):
-    """Resolved human-facing display text for one locale (source-merged single value).
-
-    Null fields mean no stored text; the client falls back to the raw tool name or
-    the model-facing English description. This is isolated from model-facing text.
-    """
-
-    display_name: Optional[str] = Field(None, max_length=100)
-    display_description: Optional[str] = Field(None, max_length=500)
-
-
-class ToolDisplayTextUpdateRequest(BaseModel):
-    """Request model for editing an MCP tool's display text in one locale."""
+class ToolDescriptionUpdateRequest(BaseModel):
+    """Request model for editing an MCP tool description in one locale."""
 
     tool_id: int = Field(..., gt=0, description="Tool registry id (tenant-scoped)")
-    locale: Literal["zh", "en"] = Field(..., description="Display locale to edit")
-    display_name: Optional[str] = Field(
-        None, max_length=100, description="New display name; whitespace-only clears it"
+    locale: Literal["zh", "en"] = Field(..., description="Description locale to edit")
+    description: Optional[str] = Field(
+        None, max_length=2048, description="New localized description; whitespace-only clears it"
     )
-    display_description: Optional[str] = Field(
-        None, max_length=500, description="New display description; whitespace-only clears it"
-    )
+
+
+_CJK_PATTERN = re.compile(r"[\u4e00-\u9fff]")
+_NON_CHINESE_CJK_PATTERN = re.compile(r"[\u3040-\u30ff\uac00-\ud7af]")
+_LATIN_PATTERN = re.compile(r"[A-Za-z]")
+
+
+def _non_blank(value: Optional[str]) -> Optional[str]:
+    if value is not None and str(value).strip():
+        return value
+    return None
+
+
+def resolve_tool_description_pair(
+    description: Optional[str],
+    description_zh: Optional[str],
+    description_en: Optional[str],
+) -> tuple[Optional[str], Optional[str]]:
+    """Return effective (English, Chinese) descriptions with locale fallback."""
+    english = _non_blank(description_en) or _non_blank(description) or _non_blank(description_zh)
+    chinese = _non_blank(description_zh) or _non_blank(description) or _non_blank(description_en)
+    return english or None, chinese or None
+
+
+def detect_tool_description_locale(text: Optional[str]) -> Optional[Literal["zh", "en"]]:
+    """Classify a protocol description as Chinese, English, or undetermined."""
+    if not text or not text.strip():
+        return None
+    if _NON_CHINESE_CJK_PATTERN.search(text):
+        return None
+    if _CJK_PATTERN.search(text):
+        return "zh"
+    if _LATIN_PATTERN.search(text):
+        return "en"
+    return None
 
 
 class ToolValidateRequest(BaseModel):

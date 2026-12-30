@@ -29,13 +29,7 @@ class AnalyzeTextFileTool(Tool):
     """Tool for analyzing text file content using a large language model"""
 
     name = "analyze_text_file"
-    description = (
-        "Extract content from text files and analyze them using a large language model based on your query. "
-        "Supports multiple files from S3 URLs (s3://bucket/key or /bucket/key), HTTP, and HTTPS URLs. "
-        "The tool will extract text content from each file and return an analysis based on your question."
-    )
-
-    description_zh = "从文本文件中提取内容，并根据你的问题使用大语言模型进行分析。支持来自 S3、HTTP 和 HTTPS URL 的多个文件。支持 s3://bucket/key、/bucket/key、http:// 和 https:// URL。该工具将从每个文件中提取文本内容，并根据你的问题返回分析结果。"
+    description = ""
 
     inputs = {
         "file_url_list": {

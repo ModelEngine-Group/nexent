@@ -1,3 +1,5 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 """
 MySQL Database Tool
 
@@ -21,23 +23,7 @@ class MySqlTool(SqlDatabaseBaseTool):
     """Tool for executing SQL queries on MySQL database."""
 
     name = "mysql_database"
-    description = (
-        "Execute SQL queries on MySQL database. "
-        "This tool provides a standardized interface for AI agents to query MySQL databases. "
-        "It supports parameter binding and security controls. "
-        "Security restrictions: DROP DATABASE, GRANT, REVOKE, CREATE USER, INTO OUTFILE, LOAD DATA INFILE are forbidden. "
-        "UPDATE and DELETE statements require a WHERE clause. "
-        "Input: sql, parameters (optional). "
-        "Output: JSON containing execution status, column names, rows, row_count, and execution_time_ms."
-    )
-    description_zh = (
-        "在 MySQL 数据库上执行 SQL 查询。该工具为 AI 智能体提供标准化的 MySQL 数据库操作接口。"
-        "支持参数绑定和安全控制。"
-        "安全限制：禁止执行 DROP DATABASE、GRANT、REVOKE、CREATE USER、INTO OUTFILE、LOAD DATA INFILE 等危险操作。"
-        "UPDATE 和 DELETE 语句必须包含 WHERE 子句。"
-        "输入：sql、parameters（可选）。"
-        "输出：JSON格式的执行状态、列名、行数据、行数、执行时间。"
-    )
+    description = ""
 
     inputs = {
         "sql": {

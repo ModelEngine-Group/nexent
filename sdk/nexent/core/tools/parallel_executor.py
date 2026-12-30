@@ -14,13 +14,7 @@ class ParallelExecutorTool(Tool):
     name = "parallel_executor"
     category = None
     tool_sign = None
-    description = (
-        "Run independent available tools or sub-agents in parallel. "
-        "Dependent calls must run sequentially."
-    )
-    description_zh = (
-        "并行执行多个互不依赖的可用工具或子智能体调用。有依赖的调用须串行执行。"
-    )
+    description = ""
     inputs = {
         "tasks": {
             "type": "array",

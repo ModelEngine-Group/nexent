@@ -55,16 +55,18 @@ order). Environments that already applied those two hotfixes replay their
 idempotent sections once inside the bundle; the statements are guarded and
 safe to re-run.
 
-`v2.10.0_merged_migrations.sql` consolidates the 53 main-database migrations
+`v2.10.0_merged_migrations.sql` consolidates the 54 main-database migrations
 left separate after the v2.9.0 bundle, including the later v2.9.0 knowledge
 migrations, v2.9.1 and v2.9.2 migrations, and
-`v2.10_021_tool_display_text.sql`. The tool display text migration is already
-embedded as the final source section of the v2.10.0 bundle; it is not a separate
-migration to run alongside that bundle. All 53 standalone source files are
+`v2.10_021_tool_display_text.sql` followed by
+`v2.10_022_tool_description_i18n.sql`. Both are embedded source sections of the
+v2.10.0 bundle; they are not separate migrations to run alongside it. The final
+section moves localized descriptions to the tool catalog and retires the old
+display-text table, in the original deployment order. All 54 standalone source files are
 removed from this directory. Their names in the bundle identify the original
 sources, not additional files required for deployment.
 
-The executable SQL statements and the version-aware relative order of the 53
+The executable SQL statements and the version-aware relative order of the 54
 included sources are preserved, with original filenames and SHA-256 checksums
 recorded at each section. Repeated leading copyright lines are
 omitted. The `\ir v2.9.1_004_review_preflight.sql` directive in the resource
@@ -86,7 +88,7 @@ bundle, preserving its historical ledger checks. Supabase review preflight
 extracts only its original read-only source section from the new bundle.
 
 Migrations added after this v2.10.0 consolidation remain separate until a later
-release consolidation. This does not refer to the 53 sources already embedded
+release consolidation. This does not refer to the 54 sources already embedded
 in the v2.10.0 bundle, including `v2.10_021_tool_display_text.sql`.
 
 For the v2.9.0 release, the resource denylist section in

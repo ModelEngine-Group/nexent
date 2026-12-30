@@ -18,12 +18,17 @@ def build_sandbox_command_tool_config() -> ToolConfig:
     )
 
 
-def build_parallel_executor_tool_config(default_timeout_seconds: int | float) -> ToolConfig:
+def build_parallel_executor_tool_config(
+    default_timeout_seconds: int | float,
+    *,
+    description: str | None = None,
+    description_zh: str | None = None,
+) -> ToolConfig:
     return ToolConfig(
         class_name=ParallelExecutorTool.__name__,
         name=ParallelExecutorTool.name,
-        description=ParallelExecutorTool.description,
-        description_zh=ParallelExecutorTool.description_zh,
+        description=description,
+        description_zh=description_zh,
         inputs=json.dumps(
             ParallelExecutorTool.inputs_for_timeout(default_timeout_seconds),
             ensure_ascii=False,
@@ -87,20 +92,17 @@ def build_automation_proposal_tool(callback=None) -> ToolConfig:
 STORE_MEMORY_TOOL = "store_memory"
 
 
-def build_store_memory_tool(memory_metadata: dict | None) -> ToolConfig:
+def build_store_memory_tool(
+    memory_metadata: dict | None,
+    *,
+    description: str | None = None,
+    description_zh: str | None = None,
+) -> ToolConfig:
     return ToolConfig(
         class_name="StoreMemoryTool",
         name=STORE_MEMORY_TOOL,
-        description=(
-            "Store one model-selected and summarized short-term memory extracted only "
-            "from the conversation between the user and the current agent. Eligible "
-            "information is limited to process-level observations made during intermediate "
-            "action steps: user preferences, task goals, action plans and latest progress, "
-            "or reflections on user feedback and errors. Do not store whole conversations, "
-            "transient calculations, unverified guesses, duplicates, secrets, or information "
-            "the user asks to forget. Call this tool only during intermediate action steps, "
-            "not when generating the final answer."
-        ),
+        description=description,
+        description_zh=description_zh,
         inputs=json.dumps(
             {
                 "content": {

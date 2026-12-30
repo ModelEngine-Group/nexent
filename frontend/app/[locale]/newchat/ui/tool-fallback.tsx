@@ -33,7 +33,6 @@ import {
 } from "@/components/ui/collapsible";
 import { cn } from "@/lib/utils";
 import { SourceIcon, SourceTitle } from "./sources";
-import { useToolDisplayNames } from "@/hooks/agent/useToolDisplayNames";
 
 const statusIconMap: Record<string, typeof LoaderIcon> = {
   running: LoaderIcon,
@@ -404,8 +403,7 @@ const ToolFallbackImpl = ({
   sandboxExecution?: SandboxExecution;
   searchContent?: ToolSearchSource[];
 }) => {
-  const resolveToolName = useToolDisplayNames();
-  const displayToolName = resolveToolName(toolName);
+  const displayToolName = toolName;
   const hasErrorDetail =
     status?.type === "incomplete" &&
     status.reason === "error" &&

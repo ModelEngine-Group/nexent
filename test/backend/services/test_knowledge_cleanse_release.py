@@ -211,6 +211,46 @@ def test_closed_failure_releases_only_its_private_directory(release, error_code,
     assert s.objects.data == {'images/another-job.png': b'untouched'}
 
 
+@pytest.mark.parametrize('started', [False, True])
+def test_cancelled_claim_releases_only_after_its_exact_execution_ends(release, started):
+    s = release
+    public, worker = s.p.make(), s.p.make('worker')
+    state = public.submit(knowledge_request(), context=context())
+    handle = worker.claim('worker', job_id=state.job_id, lease_seconds=60, context=context())
+    if started:
+        assert worker.begin_execution(handle, context=context())
+        result = s.cleanup()
+        assert not result['execution_drained'] and not result['artifacts_released']
+        assert not s.opened
+        assert worker.finish_execution(handle, context=context())
+    assert s.cleanup()['artifacts_released']
+    assert not worker.begin_execution(handle, context=context())
+    assert len(s.opened) == 1 and s.opened[0].job_id == state.job_id
+    assert s.cleanup()['artifacts_released']
+    assert not s.objects.deleted
+
+
+@pytest.mark.parametrize('owner_id', [None, 'worker'])
+def test_cancelled_output_needs_a_verified_private_inventory(release, owner_id):
+    s = release
+    public, _state, prefix = s.completed()
+    row = public.records.query('file_cleanse_jobs', RecordQuery(), PageRequest(limit=1), context=context()).items[0]
+    public.records.patch('file_cleanse_jobs', row['id'], FieldPatch(set_values={
+        'status': 'cancelled', 'artifact': None, 'reconcile_required': True,
+        'owner_id': owner_id,
+    }), context=context())
+    s.objects.data['images/shared.png'] = b'not owned'
+    if owner_id is None:
+        assert not s.cleanup()['artifacts_released']
+        assert not s.opened and not s.objects.deleted
+        return
+    assert s.cleanup()['artifacts_released']
+    assert s.cleanup()['artifacts_released']
+    assert len(s.objects.deleted) == 2
+    assert all(key.startswith(prefix) for key in s.objects.deleted)
+    assert s.objects.data == {'images/shared.png': b'not owned'}
+
+
 @pytest.mark.parametrize('partial_output', [False, True])
 @pytest.mark.parametrize('cancel_first', [False, True])
 def test_parser_exit_releases_cancelled_attempt_only_after_execution_ends(release, partial_output, cancel_first):

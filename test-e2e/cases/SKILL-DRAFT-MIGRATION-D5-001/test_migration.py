@@ -23,7 +23,7 @@ from infrastructure.system_configuration.models import RESOURCE_DENYLIST_KEY, Sy
 from management.db.models import AgentInfo, SkillInfo, SkillInstance, SkillToolRelation, ToolInfo, ToolInstance
 from management.services.skill.shared_tool import save_scoped_tool, validate_publication
 
-from shared.merged_migrations import merged_migration_sql
+from shared.postgres import run_migrations_for_engine
 
 ROOT = Path(__file__).resolve().parents[3]
 CLI = ROOT / "deploy/sql/tools/migrate_official_skill_drafts.py"
@@ -62,18 +62,11 @@ def postgres(monkeypatch, tmp_path):
         ), hide_parameters=True)
         sessions = sessionmaker(engine)
         monkeypatch.setattr(db_client, "session_maker", sessions)
+        run_migrations_for_engine(engine)
+        run_migrations_for_engine(engine, replay=True)
         with engine.begin() as db:
-            db.execute(text("CREATE SCHEMA nexent"))
-            for model in (AgentInfo, ToolInfo, ToolInstance, SkillInfo, SkillInstance, SkillToolRelation,
-                          TenantConfig, SystemConfiguration):
-                model.__table__.create(db)
-            db.execute(text("ALTER TABLE nexent.ag_tool_instance_t DROP COLUMN is_skill_dependency_only"))
-            db.execute(text("ALTER TABLE nexent.ag_skill_instance_t DROP COLUMN uses_shared_tool_config"))
-            db.execute(text("ALTER TABLE nexent.ag_skill_instance_t DROP COLUMN selected_tool_ids"))
-            migration = ROOT / "deploy/sql/migrations/v2.9.2_001_skill_tool_binding.sql"
-            ddl = merged_migration_sql(migration.name)
-            db.exec_driver_sql(ddl)
-            db.exec_driver_sql(ddl)
+            # Keep this owned business dataset independent of release-seeded identities.
+            db.execute(text("TRUNCATE nexent.ag_tenant_agent_t"))
             assert db.execute(text(
                 "SELECT udt_name, is_nullable FROM information_schema.columns "
                 "WHERE table_schema='nexent' AND table_name='ag_skill_instance_t' AND column_name='selected_tool_ids'"

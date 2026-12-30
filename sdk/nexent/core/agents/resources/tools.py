@@ -210,6 +210,10 @@ class ToolResources:
                     tools_obj.inputs = parsed_inputs
             if tool_config.output_type and hasattr(tools_obj, "output_type"):
                 tools_obj.output_type = tool_config.output_type
+            if tool_config.description is not None:
+                tools_obj.description = tool_config.description
+            if tool_config.description_zh is not None:
+                tools_obj.description_zh = tool_config.description_zh
             return tools_obj
 
 
@@ -400,6 +404,11 @@ class ToolResources:
             tool_obj = self.create_builtin_tool(tool_config)
         else:
             raise ValueError(f"unsupported tool source: {source}")
+        if source in {"builtin", "mcp"}:
+            if tool_config.description is not None:
+                tool_obj.description = tool_config.description
+            if tool_config.description_zh is not None:
+                tool_obj.description_zh = tool_config.description_zh
         if class_name == "RunSkillScriptTool" and source in {"builtin", "local"}:
             from nexent.core.tools.run_skill_script_tool import RunSkillScriptTool
 

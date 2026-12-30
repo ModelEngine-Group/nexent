@@ -1567,104 +1567,86 @@ class TestToolAuditEntries:
         assert '"service_name":"pets-api"' in messages[0]
 
 
-class TestDisplayTextAPI:
-    """Test endpoints for tool display text (managed read + MCP inline edit)."""
+class TestToolDescriptionAPI:
+    """Test the localized MCP tool description edit endpoint."""
 
-    @patch('management.api.tool.configuration.get_managed_display_text')
+    @patch('management.api.tool.configuration.update_tool_description')
     @patch('management.api.tool.configuration.get_current_user_id')
-    def test_managed_display_text_success(self, mock_get_user_id, mock_get_managed):
+    def test_update_description_success(self, mock_get_user_id, mock_update):
         mock_get_user_id.return_value = ("user123", "tenant456")
-        mock_get_managed.return_value = {"parallel_executor": {"zh": {"display_name": "并行执行"}}}
+        mock_update.return_value = {
+            "tool_id": 61,
+            "description": None,
+            "description_zh": "获取文档",
+            "description_en": "Get document",
+            "description_editable": True,
+        }
 
-        response = client.get("/tool/managed_display_text")
-
-        assert response.status_code == HTTPStatus.OK
-        data = response.json()
-        assert data["status"] == "success"
-        assert data["display_text"] == {"parallel_executor": {"zh": {"display_name": "并行执行"}}}
-        mock_get_user_id.assert_called_once_with(None)
-        mock_get_managed.assert_called_once_with()
-
-    @patch('management.api.tool.configuration.get_current_user_id')
-    def test_managed_display_text_token_expired(self, mock_get_user_id):
-        from contracts.errors.exceptions import TokenExpiredError
-        mock_get_user_id.side_effect = TokenExpiredError("expired")
-        response = client.get("/tool/managed_display_text")
-        assert response.status_code == HTTPStatus.UNAUTHORIZED
-
-    @patch('management.api.tool.configuration.get_managed_display_text')
-    @patch('management.api.tool.configuration.get_current_user_id')
-    def test_managed_display_text_service_error(self, mock_get_user_id, mock_get_managed):
-        mock_get_user_id.return_value = ("user123", "tenant456")
-        mock_get_managed.side_effect = Exception("DB error")
-        response = client.get("/tool/managed_display_text")
-        assert response.status_code == HTTPStatus.INTERNAL_SERVER_ERROR
-        assert "Failed to load managed display text" in response.json()["detail"]
-
-    @patch('management.api.tool.configuration.update_display_text')
-    @patch('management.api.tool.configuration.get_current_user_id')
-    def test_update_display_text_success(self, mock_get_user_id, mock_update):
-        mock_get_user_id.return_value = ("user123", "tenant456")
-        mock_update.return_value = {"zh": {"display_name": "获取文档", "display_description": "描述"}}
-
-        response = client.put("/tool/display_text", json={
-            "tool_id": 61, "locale": "zh",
-            "display_name": "获取文档", "display_description": "描述",
+        response = client.put("/tool/description", json={
+            "tool_id": 61, "locale": "zh", "description": "获取文档",
         })
 
         assert response.status_code == HTTPStatus.OK
         data = response.json()
         assert data["status"] == "success"
-        assert data["display_text"]["zh"]["display_name"] == "获取文档"
+        assert data["description_zh"] == "获取文档"
+        assert data["description_en"] == "Get document"
+        assert data["description_editable"] is True
         mock_update.assert_called_once_with(
-            tool_id=61, locale="zh", display_name="获取文档",
-            display_description="描述", tenant_id="tenant456", user_id="user123",
+            tool_id=61, locale="zh", description="获取文档",
+            tenant_id="tenant456", user_id="user123",
         )
 
     @patch('management.api.tool.configuration.get_current_user_id')
-    def test_update_display_text_token_expired(self, mock_get_user_id):
+    def test_update_description_token_expired(self, mock_get_user_id):
         from contracts.errors.exceptions import TokenExpiredError
         mock_get_user_id.side_effect = TokenExpiredError("expired")
-        response = client.put("/tool/display_text", json={"tool_id": 61, "locale": "zh"})
+        response = client.put("/tool/description", json={"tool_id": 61, "locale": "zh"})
         assert response.status_code == HTTPStatus.UNAUTHORIZED
 
-    @patch('management.api.tool.configuration.update_display_text')
+    def test_update_description_length_validation(self):
+        response = client.put("/tool/description", json={
+            "tool_id": 61, "locale": "zh", "description": "x" * 2049,
+        })
+        assert response.status_code == HTTPStatus.UNPROCESSABLE_ENTITY
+
+    @patch('management.api.tool.configuration.update_tool_description')
     @patch('management.api.tool.configuration.get_current_user_id')
-    def test_update_display_text_not_found(self, mock_get_user_id, mock_update):
+    def test_update_description_not_found(self, mock_get_user_id, mock_update):
         mock_get_user_id.return_value = ("user123", "tenant456")
         mock_update.side_effect = NotFoundException("Tool not found")
-        response = client.put("/tool/display_text", json={"tool_id": 999, "locale": "zh"})
+        response = client.put("/tool/description", json={"tool_id": 999, "locale": "zh"})
         assert response.status_code == HTTPStatus.NOT_FOUND
         assert "Tool not found" in response.json()["detail"]
 
-    @patch('management.api.tool.configuration.update_display_text')
+    @patch('management.api.tool.configuration.update_tool_description')
     @patch('management.api.tool.configuration.get_current_user_id')
-    def test_update_display_text_forbidden(self, mock_get_user_id, mock_update):
+    def test_update_description_forbidden(self, mock_get_user_id, mock_update):
         from contracts.errors.exceptions import ForbiddenError
         mock_get_user_id.return_value = ("user123", "tenant456")
         mock_update.side_effect = ForbiddenError("No edit permission")
-        response = client.put("/tool/display_text", json={"tool_id": 61, "locale": "zh"})
+        response = client.put("/tool/description", json={"tool_id": 61, "locale": "zh"})
         assert response.status_code == HTTPStatus.FORBIDDEN
         assert "No edit permission" in response.json()["detail"]
 
-    @patch('management.api.tool.configuration.update_display_text')
+    @patch('management.api.tool.configuration.update_tool_description')
     @patch('management.api.tool.configuration.get_current_user_id')
-    def test_update_display_text_http_exception_passthrough(self, mock_get_user_id, mock_update):
+    def test_update_description_http_exception_passthrough(self, mock_get_user_id, mock_update):
         from fastapi import HTTPException
         mock_get_user_id.return_value = ("user123", "tenant456")
         mock_update.side_effect = HTTPException(status_code=409, detail="conflict")
-        response = client.put("/tool/display_text", json={"tool_id": 61, "locale": "zh"})
+        response = client.put("/tool/description", json={"tool_id": 61, "locale": "zh"})
         assert response.status_code == 409
         assert response.json()["detail"] == "conflict"
 
-    @patch('management.api.tool.configuration.update_display_text')
+    @patch('management.api.tool.configuration.update_tool_description')
     @patch('management.api.tool.configuration.get_current_user_id')
-    def test_update_display_text_service_error(self, mock_get_user_id, mock_update):
+    def test_update_description_service_error(self, mock_get_user_id, mock_update):
         mock_get_user_id.return_value = ("user123", "tenant456")
         mock_update.side_effect = Exception("DB error")
-        response = client.put("/tool/display_text", json={"tool_id": 61, "locale": "zh"})
+        response = client.put("/tool/description", json={"tool_id": 61, "locale": "zh"})
         assert response.status_code == HTTPStatus.INTERNAL_SERVER_ERROR
-        assert "Failed to update tool display text" in response.json()["detail"]
+        assert "Failed to update tool description" in response.json()["detail"]
 
 
 @pytest.mark.parametrize("error, expected", [(None, 200), ("readonly", 403), ("invalid", 400), ("upstream", 502)])

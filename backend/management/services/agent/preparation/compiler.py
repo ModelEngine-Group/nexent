@@ -47,6 +47,7 @@ from management.services.agent.preparation.resource_resolver import _get_skills_
 from management.services.configuration.tenant.settings import tenant_config_manager
 from management.services.memory.access import tenant_memory_enabled
 from management.services.configuration.user.memory import build_memory_context
+from tools.local.system_descriptions import read_system_tool_descriptions, system_tool_description
 from plugins.memory.io import memory_deadline, optional_memory_io
 from management.services.memory.providers.service import (
     get_memory_external_provider_service,
@@ -273,13 +274,19 @@ async def create_agent_config(
         and tool.class_name not in {"StoreMemoryTool", "SearchMemoryTool"}
     ]
     parallel_timeout = get_config_snapshot().get("RUNTIME_PARALLEL_EXECUTOR_TIMEOUT_SECONDS")
+    system_descriptions = read_system_tool_descriptions(tenant_id)
 
     # Append parallel_executor as an always-available system-managed tool.
     # Memory handling is wired separately below: only store_memory is exposed
     # to the model, while search_memory runs once during preparation.
-    tool_list.append(
-        build_parallel_executor_tool_config(parallel_timeout)
+    parallel_description_en, parallel_description_zh = system_tool_description(
+        system_descriptions, "parallel_executor",
     )
+    tool_list.append(build_parallel_executor_tool_config(
+        parallel_timeout,
+        description=parallel_description_en,
+        description_zh=parallel_description_zh,
+    ))
 
     if (
         include_automation_tool
@@ -325,6 +332,7 @@ async def create_agent_config(
             memory_context, tenant_id=tenant_id, user_id=user_id, agent_id=str(agent_id),
             version_no=version_no, conversation_id=conversation_id,
             phase_attributes=memory_phase_attributes,
+            system_descriptions=system_descriptions,
         )
         if store_tool is not None:
             tool_list.append(store_tool)
@@ -535,7 +543,7 @@ def _load_authorized_memory_context(user_id, tenant_id, agent_id):
 
 
 def _build_runtime_store_tool(memory_context, *, tenant_id, user_id, agent_id, version_no, conversation_id,
-                              phase_attributes=None):
+                              phase_attributes=None, system_descriptions=None):
     try:
         from management.services.memory.provider import build_memory_service_for_agent
 
@@ -561,7 +569,12 @@ def _build_runtime_store_tool(memory_context, *, tenant_id, user_id, agent_id, v
         "embedding_configured": True,
         "memory_service": memory_service,
     }
-    return build_store_memory_tool(memory_metadata)
+    description_en, description_zh = system_tool_description(
+        system_descriptions or {}, "store_memory",
+    )
+    return build_store_memory_tool(
+        memory_metadata, description=description_en, description_zh=description_zh,
+    )
 
 
 async def _prepare_traced_runtime_memory(**kwargs):

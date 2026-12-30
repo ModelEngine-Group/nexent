@@ -13,7 +13,7 @@ import {
 import { useTranslation } from "react-i18next";
 
 import { Badge } from "@/components/ui/badge";
-import { getToolDisplayText } from "@/lib/utils";
+import { resolveToolDescription } from "@/lib/utils";
 import type {
   Nl2aLocalMcpRecommendationPayload,
   Nl2aToolRecommendation,
@@ -103,7 +103,7 @@ export const ToolRecommendations: FC<{
         ) : (
           <div className="space-y-3">
             {recommendations.map((tool) => {
-              const display = getToolDisplayText(tool);
+              const description = resolveToolDescription(tool);
               return (
                 <div
                   key={tool.tool_id}
@@ -117,7 +117,7 @@ export const ToolRecommendations: FC<{
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <div className="min-w-0">
                           <h4 className="truncate text-sm font-semibold text-foreground">
-                            {display.name}
+                            {tool.name}
                           </h4>
                           {tool.origin_name &&
                             tool.origin_name !== tool.name && (
@@ -134,7 +134,7 @@ export const ToolRecommendations: FC<{
                       </div>
 
                       <p className="mt-2 text-sm text-muted-foreground">
-                        {display.description}
+                        {description}
                       </p>
 
                       <div className="mt-3 flex flex-wrap items-center gap-1.5">

@@ -1,0 +1,82 @@
+schema_version: '1.0'
+change:
+  change_id: E2E-FULL-MIGRATION-CHAIN-20261230
+  change_type: test-fix
+  title: Execute complete migration chains in migration-related E2E
+  description: Replace selected-file and merged-source-section execution with the production migration entrypoint
+    over a complete SQL tree. Historical upgrade fixtures use complete historical trees; business fixtures
+    consume complete migrated databases.
+  traditional_ut:
+    decision: exempt
+    behaviors: []
+    reason: The E2E adjustment changes test infrastructure and formal migration fixtures only. SQL consolidation
+      preserves statements; existing backend and SDK migration unit tests are reused separately. Existing
+      business and data-protection assertions remain in their owning Cases.
+  affected_features:
+    existing:
+    - AIDP-RETRIEVAL
+    - AUTH-LOCAL
+    - AUTH-MULTI-ROLE
+    - AUTH-USER-ADMIN
+    - BE-MODEL-OUTLET-SCHEMA
+    - CHAT-MODEL-CONTROLS
+    - CHAT-SIDEBAR
+    - DPR-KNOWLEDGE
+    - F-032
+    - F-045
+    - F-072
+    - F-122
+    - GRANT-SDK
+    - MCP-TOOL-DESCRIPTION
+    - SYS-AGENT-LIFECYCLE
+    - SYSTEM-CONFIGURATION
+    - V5-PW-EVAL-RUN-01
+    modified: []
+    added: []
+    retired: []
+  affected_cases:
+    existing: []
+    modified:
+    - AGENT-PROMPT-D5-001
+    - AIDP-RET-MIGRATION-D5-001
+    - AUTH-LOCAL-D5-001
+    - AUTH-MULTI-ROLE-D5-002
+    - AUTH-USER-ADMIN-D5-001
+    - CHAT-ACTIVITY-D5-001
+    - CHAT-MODEL-CONTROLS-D5-001
+    - CHAT-SIDEBAR-D5-001
+    - CHAT-TITLE-D5-001
+    - DPR-INGESTION-JOURNAL-D3-001
+    - DPR-KB-D3-001
+    - DPR-KB-HTTP-D3-001
+    - DPR-KB-WORKER-D3-001
+    - DPR-LOCAL-SOURCE-D5-001
+    - DPR-SOURCE-HISTORY-D5-001
+    - EVAL-LEGACY-D5-001
+    - MCP-TOOL-DESCRIPTION-MIGRATION-D5-001
+    - MEM-DREAMING-D3-001
+    - MODEL-LEGACY-VOICE-D5-001
+    - MODEL-OUTLET-SCHEMA-D5-001
+    - SCHEMA-MIGRATION-D5-012
+    - SKILL-DRAFT-MIGRATION-D5-001
+    - SKILL-OFFICIAL-DEPLOYMENT-D5-001
+    - SKILL-TOOL-CONFIG-D2-001
+    - SYS-AGENT-D5-001
+    - SYS-CONFIG-ENV-IMPORT-D3-001
+    - SYS-CONFIG-HOT-REFRESH-D3-001
+    - USER-MODEL-READ-D5-001
+    added: []
+    retired: []
+  notes: 'Scope is migration SQL execution, related database preparation and associated contracts/bindings
+    only. No test Case is deleted or relabeled. All SQL executes through the complete production runner. Controlled
+    seed rows and database fault triggers remain fixture setup, not substitute migrations. Owned UUID databases/containers
+    are reclaimed in finally; no current product database may be used. Existing responsibility domains remain
+    unchanged. Active automated D2-D5 preparation uses the existing logical PostgreSQL service or self-contained
+    owned containers; no empty dependency declaration substitutes for ownership or cleanup verification. Execution
+    results and environment blockers are recorded outside Git. Account preview exercises the official account
+    preview command; apply uses the complete migration-with-accounts entrypoint. Historical auxiliary ledger
+    rows are never fabricated. A complete chain is not one cross-file transaction: failure assertions protect
+    the failing operation and business data while allowing earlier committed release steps. Existing source-reader
+    helpers are removed after their consumers move to the complete entrypoint. Reconciled develop 7d0de35bbc398af7dd79afeb07ab5e5b68f25301,
+    including the upstream retirement of MCP-DISPLAY-TEXT-MIGRATION-D5-001 and the replacement MCP-TOOL-DESCRIPTION-MIGRATION-D5-001.
+    No retired upstream Case is reactivated.'

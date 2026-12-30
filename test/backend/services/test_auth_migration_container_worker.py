@@ -110,8 +110,8 @@ def test_worker_keeps_the_order_and_original_ledger_file(worker, tmp_path):
     plan = (tmp_path / "plan").read_text()
     bundle = (tmp_path / "bundle").read_text()
     name = "v2.9.0_merged_migrations.sql"
-    assert plan.index("check v2.5.0_merged") < plan.index("check v2.9.0_020") < plan.index("check " + name)
-    assert plan.index("check " + name) < plan.index("check v2.9.1_")
+    assert plan.index("check v2.5.0_merged") < plan.index("check " + name)
+    assert plan.index("check " + name) < plan.index("check v2.10.0_merged_migrations.sql")
     assert f"/migrations/{name}'" in plan
     assert bundle.index("begin_import.sql") < bundle.index("001_local_user_accounts.sql")
     assert bundle.index("restore_legacy_account_emails") < bundle.index("009_system_configuration.sql")

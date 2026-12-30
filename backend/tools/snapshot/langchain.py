@@ -2,7 +2,9 @@
 """Export a LangChain tool reference without serializing its Python object."""
 
 from agentos.protocol import LangChainToolBinding, ToolBinding
-from tools.local.langchain import build_langchain_tool, langchain_binding_revision
+from tools.local.langchain import (
+    apply_langchain_tool_description_fallback, build_langchain_tool, langchain_binding_revision,
+)
 from nexent.core.agents.contracts.config import ToolConfig
 
 
@@ -13,7 +15,8 @@ def export_langchain_tool(tool: ToolConfig, candidates, artifacts, agent_id, ver
         raise ValueError("LangChain tool has no unambiguous instance and plugin")
     row = matches[0]
     persisted = build_langchain_tool(row)
-    if persisted != tool:
+    expected = apply_langchain_tool_description_fallback(persisted, row)
+    if expected != tool:
         raise ValueError("LangChain tool differs from its persisted instance")
     filename, digest = artifact
     version = "3" if "workbench_skill_ids" in row else "2" if "skill_instance_ids" in row else "1"

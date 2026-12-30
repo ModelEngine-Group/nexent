@@ -4,6 +4,7 @@
 from hashlib import sha256
 
 from contracts.access.denylist import GlobalDenylist, TenantDenylist
+from contracts.agent.tool import resolve_tool_description_pair
 from infrastructure.rdb import denylist_editor as repository
 
 from tools.nl2agent.installable_catalog import filter_installable_catalog
@@ -39,6 +40,13 @@ def filter_uninstalled_resources(catalog, tenant_id):
     return filter_installable_catalog(catalog, load_tool_denylist(tenant_id))
 
 
+def _tool_description(tool):
+    description_en, _ = resolve_tool_description_pair(
+        tool.get("description"), tool.get("description_zh"), tool.get("description_en"),
+    )
+    return description_en or ""
+
+
 def _editor_state(session, tenant_id):
     global_row = repository.global_config(session)
     global_policy = _global_value(global_row)
@@ -50,7 +58,7 @@ def _editor_state(session, tenant_id):
         row = global_row
         selected = [*names, *global_policy.resource_refs]
         items = [{"key": tool["name"], "name": tool["name"], "resource_type": "tool",
-                  "description": tool.get("description") or "", "source": tool.get("source"),
+                  "description": _tool_description(tool), "source": tool.get("source"),
                   "service": tool.get("usage") if tool.get("source") == "mcp" else None,
                   "parent_key": services.get(tool.get("usage")) if tool.get("source") == "mcp" else None}
                  for tool in tools]
@@ -60,7 +68,7 @@ def _editor_state(session, tenant_id):
         items = [
             {"key": f"tool:{tool['tool_id']}", "name": tool["name"],
              "service": tool["usage"] if tool["source"] == "mcp" else None,
-             "description": tool.get("description") or "", "resource_type": "tool",
+             "description": _tool_description(tool), "resource_type": "tool",
              "source": tool.get("source"),
              "parent_key": services.get(tool.get("usage")) if tool.get("source") == "mcp" else None,
              "global_blocked": tool["name"] in names or (

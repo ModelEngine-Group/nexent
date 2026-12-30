@@ -65,7 +65,8 @@ def test_contract_metadata_is_detached_and_matches_runtime_tool():
     assert inputs["query"]["type"] == "string"
     assert inputs["index_names"]["type"] == "array"
     assert inputs["index_names"]["nullable"] is True
-    assert first.description == KnowledgeBaseSearchTool.description and not first.is_user_selectable
+    assert first.description is None and KnowledgeBaseSearchTool.description == ""
+    assert not first.is_user_selectable
 
 
 def test_typed_image_and_file_metadata_are_kept_in_search_event():

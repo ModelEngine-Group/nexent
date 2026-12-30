@@ -46,6 +46,7 @@ from nexent.core.agents.prompt.selection import (
     should_enable_memory_tool_policy,
 )
 from nexent.core.agents.orchestration.builtin_tools import STORE_MEMORY_TOOL, build_store_memory_tool
+from tools.local.system_descriptions import read_system_tool_descriptions, system_tool_description
 from agentos.identity import ServicePrincipal
 from plugins.memory.telemetry import (
     TRACE_DETAIL_LIMIT, TRACE_PAYLOAD_ITEMS, memory_facts, memory_payload, memory_payload_enabled, memory_sample,
@@ -386,7 +387,12 @@ async def prepare_snapshot_memory(
                 search = search.model_copy(update={"result": ""})
             elif search.result.startswith("Found "):
                 items.append({"memory": search.result, "memory_level": "agent"})
-        store = build_store_memory_tool(None)
+        store_description_en, store_description_zh = system_tool_description(
+            read_system_tool_descriptions(actor.tenant_id), STORE_MEMORY_TOOL,
+        )
+        store = build_store_memory_tool(
+            None, description=store_description_en, description_zh=store_description_zh,
+        )
         prompt_tools = filter_agent_prompt_tools([store], options.prompt_tool_policy_snapshot)
         if should_enable_memory_tool_policy(prompt_tools):
             context.append(AgentPromptComposer.memory_tool_policy_item(snapshot.language).model_dump(mode="json"))

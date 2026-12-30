@@ -2,7 +2,8 @@
 
 import type {
   DocumentDeletionStatus,
-  KnowledgeBaseDeletionProgress,
+  ActiveKnowledgeDeletion,
+  KnowledgeBaseDeletionResult,
   KnowledgeBaseDeletionPreview,
 } from "@/types/knowledgeBase";
 import type { GrantPayload } from "@/types/resourceGrant";
@@ -1349,76 +1350,49 @@ class KnowledgeBaseService {
     }
   }
 
-  async getActiveDeletions(signal?: AbortSignal): Promise<KnowledgeBaseDeletionProgress[]> {
+  async getActiveDeletions(signal?: AbortSignal): Promise<ActiveKnowledgeDeletion[]> {
     const response = await fetchWithErrorHandling(API_ENDPOINTS.knowledgeBase.activeDeletions, {
       headers: getAuthHeaders(),
       cache: "no-store",
       signal,
     });
     const { deletions } = await response.json();
-    return Array.isArray(deletions) ? deletions : [];
+    if (!Array.isArray(deletions) || !deletions.every((item) =>
+      Number.isSafeInteger(item?.knowledge_id) && item.knowledge_id > 0 &&
+      typeof item.index_name === "string" && typeof item.display_name === "string" &&
+      (item.status === "pending" || item.status === "blocked")
+    )) {
+      throw new Error("Invalid knowledge base deletion status response");
+    }
+    return deletions;
   }
 
-  // Delete a knowledge base
-  async deleteKnowledgeBase(
-    id: string,
-    onPending?: () => void
-  ): Promise<"pending" | "blocked" | void> {
-    try {
-      // Use REST-style DELETE request to delete index
-      const response = await fetchWithErrorHandling(
-        API_ENDPOINTS.knowledgeBase.indexDetail(id),
-        {
-          method: "DELETE",
-          headers: getAuthHeaders(),
-        }
-      );
-
-      const result = await response.json();
-      if (response.status === 202 && result.status === "pending" &&
-          Number.isSafeInteger(result.knowledge_id) && result.knowledge_id > 0) {
-        onPending?.();
-        const endpoint = API_ENDPOINTS.knowledgeBase.deletionStatus(id, result.knowledge_id);
-        const deadline = Date.now() + 120_000;
-        while (Date.now() + 2_000 < deadline) {
-          await new Promise<void>((resolve) => setTimeout(resolve, 2_000));
-          try {
-            const statusResponse = await fetch(endpoint, {
-              headers: getAuthHeaders(),
-              cache: "no-store",
-              signal: AbortSignal.timeout(Math.min(5_000, Math.max(1, deadline - Date.now()))),
-            });
-            const status = await statusResponse.json();
-            if (statusResponse.status === 200 && status.status === "success") {
-              emitQuotaUsageChanged();
-              return;
-            }
-            if (statusResponse.ok && status.status === "blocked") return "blocked";
-            if (statusResponse.status === 401 || statusResponse.status === 403) break;
-          } catch (error) {
-            log.warn("Knowledge base deletion confirmation unavailable", error);
-          }
-        }
-        return "pending";
-      }
-      if (response.status !== 200 || result.status !== "success") {
-        throw new ApiError(
-          result.code ?? "request_failed",
-          result.message || "Failed to delete knowledge base",
-          result.details
-        );
-      }
-      emitQuotaUsageChanged();
-    } catch (error) {
-      log.error("Failed to delete knowledge base:", error);
-      throw error;
+  async deleteKnowledgeBase(id: string): Promise<KnowledgeBaseDeletionResult> {
+    const response = await fetchWithErrorHandling(
+      API_ENDPOINTS.knowledgeBase.indexDetail(id),
+      { method: "DELETE", headers: getAuthHeaders() }
+    );
+    const result = await response.json();
+    if (response.status === 202 && result.status === "pending" &&
+        Number.isSafeInteger(result.knowledge_id) && result.knowledge_id > 0) {
+      return { status: "pending", knowledge_id: result.knowledge_id };
     }
+    if (response.status !== 200 || result.status !== "success") {
+      throw new ApiError(
+        result.code ?? "request_failed",
+        result.message || "Failed to delete knowledge base",
+        result.details
+      );
+    }
+    emitQuotaUsageChanged();
+    return { status: "success" };
   }
 
   // Get all files from a knowledge base, regardless of the existence of index
-  async getAllFiles(kbId: string, kbSource?: string): Promise<Document[]> {
+  async getAllFiles(kbId: string, kbSource?: string, cancel?: AbortSignal): Promise<Document[]> {
     try {
-      const signal = AbortSignal.timeout(30_000);
+      const timeout = AbortSignal.timeout(30_000);
+      const signal = cancel ? AbortSignal.any([cancel, timeout]) : timeout;
       let response: Response;
       let result: any;
 
@@ -1477,7 +1451,7 @@ class KnowledgeBaseService {
         tags: Array.isArray(file.tags) ? file.tags : [],
       }));
     } catch (error) {
-      log.error("Failed to get all files:", error);
+      if (!cancel?.aborted) log.error("Failed to get all files:", error);
       throw error;
     }
   }

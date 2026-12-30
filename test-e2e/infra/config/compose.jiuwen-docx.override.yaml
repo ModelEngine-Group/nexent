@@ -1,0 +1,5 @@
+# Daily only. The docx Skill runs JavaScript in the full Docker sandbox.
+services:
+  nexent-runtime:
+    environment:
+      NEXENT_SANDBOX_DOCKER_IMAGE: "${NEXENT_JIUWEN_FULL_SANDBOX_IMAGE:?Set the test sandbox image}"

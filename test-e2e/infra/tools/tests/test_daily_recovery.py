@@ -80,6 +80,14 @@ def test_pending_failed_deployment_allows_launcher_sync_but_keeps_evidence(aband
         assert journal.read_bytes() == journal_before
 
 
+def test_pending_a2a_database_override_cannot_be_adopted_as_local(abandoned):
+    repo, home, _, marker, switch = abandoned
+    save(switch.backup / "a2a-pending.json", {"original": 120, "target": 10})
+    with pytest.raises(RuntimeError, match="pending A2A"):
+        recovery.DailyRetry(repo, home, home / "runs/new").validate()
+    assert marker.exists()
+
+
 def test_restores_only_owned_local_config_and_retains_private_before_images(abandoned):
     repo, home, batch, marker, switch = abandoned
     env, *_, environment = switch.paths

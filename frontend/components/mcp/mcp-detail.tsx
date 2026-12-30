@@ -23,6 +23,7 @@ import {
   getDeploymentTypeLabelKey,
   resolveDeploymentType,
 } from "@/lib/mcpTools";
+import { resolveToolDescription } from "@/lib/utils";
 import {
   resolveRepositoryMcpToolCount,
   resolveRepositoryMcpTools,
@@ -188,37 +189,40 @@ export function McpDetail({
                   </Button>
                 </h3>
                 <div className="space-y-2">
-                  {snapshotTools.map((tool) => (
-                    <details
-                      key={tool.name}
-                      className="group rounded-lg border border-border bg-background px-4 py-2 text-body-1 leading-5"
-                    >
-                      <summary className="flex cursor-pointer list-none items-center gap-3">
-                        <Wrench
-                          className="size-[18px] shrink-0 rounded bg-[#E6F2FF] p-0.5 text-[#4285D7]"
-                          aria-hidden
-                        />
-                        <span
-                          className="max-w-full truncate font-medium"
-                          title={tool.name}
-                        >
-                          {tool.name}
-                        </span>
-                        <span className="min-w-0 flex-1 truncate text-muted-foreground group-open:invisible">
-                          {tool.description}
-                        </span>
-                        <ChevronDown
-                          className="size-3.5 shrink-0 group-open:rotate-180"
-                          aria-hidden
-                        />
-                      </summary>
-                      {tool.description && (
-                        <p className="mt-2 whitespace-pre-wrap break-words text-muted-foreground">
-                          {tool.description}
-                        </p>
-                      )}
-                    </details>
-                  ))}
+                  {snapshotTools.map((tool) => {
+                    const description = resolveToolDescription(tool);
+                    return (
+                      <details
+                        key={tool.name}
+                        className="group rounded-lg border border-border bg-background px-4 py-2 text-body-1 leading-5"
+                      >
+                        <summary className="flex cursor-pointer list-none items-center gap-3">
+                          <Wrench
+                            className="size-[18px] shrink-0 rounded bg-[#E6F2FF] p-0.5 text-[#4285D7]"
+                            aria-hidden
+                          />
+                          <span
+                            className="max-w-full truncate font-medium"
+                            title={tool.name}
+                          >
+                            {tool.name}
+                          </span>
+                          <span className="min-w-0 flex-1 truncate text-muted-foreground group-open:invisible">
+                            {description}
+                          </span>
+                          <ChevronDown
+                            className="size-3.5 shrink-0 group-open:rotate-180"
+                            aria-hidden
+                          />
+                        </summary>
+                        {description && (
+                          <p className="mt-2 whitespace-pre-wrap break-words text-muted-foreground">
+                            {description}
+                          </p>
+                        )}
+                      </details>
+                    );
+                  })}
                 </div>
               </section>
             </div>

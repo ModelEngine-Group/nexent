@@ -10,11 +10,11 @@ from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
-from sqlalchemy import event, text
+from sqlalchemy import create_engine, event, text
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.schema import CreateSchema, DropSchema
 
-from shared.postgres import apply_product_postgres_env
+from shared.postgres import apply_product_postgres_env, postgres_url
 
 apply_product_postgres_env()
 
@@ -35,37 +35,28 @@ from management.services.memory.long_term import LongTermMemoryConflict, LongTer
 from nexent.memory.dreaming import DreamingSummarizationOutput
 from nexent.memory.models import MemoryLayer, MemorySearchRequest, MemorySearchResult
 
-from shared.merged_migrations import merged_migration_sql
 
 
 @pytest.fixture
-def storage(monkeypatch):
-    schema = "dreaming_window_" + uuid4().hex
-    base = db_client.engine
-    engine = base.execution_options(schema_translate_map={"nexent": schema})
+def storage(monkeypatch, migrated_postgres):
+    engine = create_engine(postgres_url(database=migrated_postgres.database))
     factory = sessionmaker(bind=engine)
-
-    @event.listens_for(engine, "before_cursor_execute", retval=True)
-    def use_disposable_schema(_conn, _cursor, statement, params, _context, _many):
-        return statement.replace("nexent.", f"{schema}."), params
-
     try:
-        with engine.begin() as connection:
-            connection.execute(CreateSchema(schema))
-            for model in (
-                AgentInfo, ConversationRecord, MemoryRecord, MemoryRetrievalHit, MemoryUserConfig,
-                MemoryDreamingAudit, MemoryDreamingDecision, MemoryDreamingSchedule, MemoryLongTermVersion,
-            ):
-                model.__table__.create(connection)
-            migration = Path(__file__).resolve().parents[3] / "deploy/sql/migrations/v2.9.2_004_memory_checkpoint_and_drafts.sql"
-            connection.exec_driver_sql(merged_migration_sql(migration.name))
         monkeypatch.setattr(db_client, "session_maker", factory)
+        from infrastructure.system_configuration import runtime as configuration
+        from infrastructure.system_configuration.repository import SystemConfigurationRepository
+
+        async def load_values():
+            with factory() as session:
+                return SystemConfigurationRepository().load_snapshot(session, read_only=True).values
+
+        configured = configuration.SystemConfigurationRuntime(loader=load_values)
+        with factory() as session:
+            configured.store_snapshot(SystemConfigurationRepository().load_snapshot(session, read_only=True).values)
+        monkeypatch.setattr(configuration, "_process_runtime", configured)
         yield factory
     finally:
-        with engine.begin() as connection:
-            connection.execute(DropSchema(schema, cascade=True, if_exists=True))
-        with base.connect() as connection:
-            assert connection.scalar(text("SELECT to_regnamespace(:schema)"), {"schema": schema}) is None
+        engine.dispose()
 
 
 def _tick(runner, run_id):
