@@ -1,0 +1,30 @@
+schema_version: '1.0'
+change:
+  change_id: RESOURCE-REVIEW-WITHDRAW-20261229
+  change_type: bugfix
+  bug_id: RESOURCE-REVIEW-WITHDRAW-20261229
+  title: Restore withdrawal of the submitter's pending repository requests
+  description: Restore the existing Agent, Skill and MCP withdrawal operation in the unified review center.
+  observed_behavior: Pending rows offered only audit actions and were blank for developers.
+  expected_behavior: Only the same tenant's submitter can withdraw a pending review, release its notification and submit again without changing a listing.
+  escaped_stage: D4
+  coverage_gap:
+    type: missing_boundary
+    description: Legacy withdrawal used a repository ID. The unified center must address an independent review ID even before first publication.
+  feature_contract_changed: false
+  affected_features: {existing: [F-070, F-080, F-087, RESOURCE-CENTER-LIFECYCLE], modified: [], added: [], retired: []}
+  affected_cases: {existing: [], modified: [], added: [], retired: []}
+  traditional_ut:
+    decision: strengthen
+    test_selectors:
+    - test/backend/management/test_resource_review_api.py
+    - test/backend/management/test_resource_review_projection.py
+    - test/backend/management/test_resource_review_submissions.py
+    - frontend/tests/component/resourceRepositoryOverlay.test.tsx
+    - frontend/tests/component/resourceReviewCache.test.tsx
+    - frontend/tests/component/resourceReviewSubmission.test.tsx
+    behaviors:
+    - Check ownership, tenant, pending state, competing decisions, notification retirement and resubmission.
+    - Exercise withdrawal confirmation, cancellation, request identity and failure handling.
+    reason: Existing review unit tests cover only auditor decisions. Legacy API-084 uses the old listing status transition and cannot detect this UI regression.
+  notes: See ../nexent-doc/docs/Developing/rsc-review-withdraw/design.md. Preserve legacy API-072, API-084 and API-090. Unified D3 designs remain blocked and D4 automation for this interaction is a separate coverage gap.

@@ -13,6 +13,7 @@ import { beforeEach, expect, test, vi } from "vitest";
 import SkillChatEditor from "@/components/skill/SkillChatEditor";
 import { buildEditedSkillFiles } from "@/lib/skillChatDraft";
 import {
+  applySkillCreationEvent,
   buildSkillSavePayload,
   initialSkillCreationDraft,
 } from "@/lib/skillChatDraft";
@@ -246,6 +247,34 @@ test("serializes edited metadata and supplementary files for the next generation
       files: buildEditedSkillFiles(edited),
     })
   ).toEqual(edited);
+});
+test("updating only an attachment keeps edited instructions free of YAML", () => {
+  const draft = {
+    ...initialSkillCreationDraft,
+    complete: true,
+    files: buildEditedSkillFiles(payload),
+  };
+  const path = "references/a.txt";
+  const result = [
+    { type: "target_files", paths: [path] },
+    { type: "agent_new_run" },
+    {
+      type: "skill_metadata",
+      name: payload.name,
+      description: "New",
+      tags: [],
+    },
+    { type: "file_content", path, content: "Updated" },
+    { type: "done" },
+  ].reduce<ReturnType<typeof applySkillCreationEvent>>(
+    applySkillCreationEvent,
+    draft
+  );
+  expect(buildSkillSavePayload(result)).toMatchObject({
+    description: "New",
+    content: payload.content,
+    files: [{ path, content: "Updated" }],
+  });
 });
 test("confirms a new skill with actual edited files, no implicit grants and canonical tags", async () => {
   const { props } = show();
