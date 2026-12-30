@@ -10,13 +10,12 @@ import httpx
 import pytest
 
 from d3.assets import model_id
-from shared.aidp import create_payload
+from shared.aidp import create_payload, managed_search_tool_id
 from shared.ext_knowledge import runner_url
 from shared.http import assert_status, client
 from shared.sse import read_sse
 
 CASE_ID = "AIDP-RET-CONFIG-API-D2-001"
-AIDP_SEARCH_TOOL_ID = 64
 AIDP_AGENT_CONFIG = {
     "search_method": "vector_search|full_text_search|graph_search",
     "top_k": 20,
@@ -35,6 +34,7 @@ AIDP_AGENT_CONFIG = {
 async def test_aidp_retrieval_config_persistence_isolation_and_run_scope(tenant_a_admin):
     admin = tenant_a_admin
     llm_id = await model_id("llm", admin)
+    tool_id = await managed_search_tool_id(admin)
     kb_name = f"d2-retrieval-config-{uuid.uuid4().hex[:10]}"
     owned_agents: list[int] = []
     kds_id = ""
@@ -51,7 +51,7 @@ async def test_aidp_retrieval_config_persistence_isolation_and_run_scope(tenant_
                 "max_steps": 5,
                 "provide_run_summary": False,
                 "model_ids": [llm_id],
-                "enabled_tool_ids": [AIDP_SEARCH_TOOL_ID],
+                "enabled_tool_ids": [tool_id],
                 "enabled_skill_ids": [],
                 "enabled": True,
                 "version_no": 0,
@@ -71,14 +71,14 @@ async def test_aidp_retrieval_config_persistence_isolation_and_run_scope(tenant_
     async def save_params(agent_id: int, params: dict):
         async with client("config", token=admin.access_token) as api:
             response = await api.post("/tool/update", json={
-                "tool_id": AIDP_SEARCH_TOOL_ID, "agent_id": agent_id, "version_no": 0,
+                "tool_id": tool_id, "agent_id": agent_id, "version_no": 0,
                 "enabled": True, "params": params,
             })
         return response
 
     async def read_params(agent_id: int) -> dict:
         async with client("config", token=admin.access_token) as api:
-            response = await api.post("/tool/search", json={"agent_id": agent_id, "tool_id": AIDP_SEARCH_TOOL_ID})
+            response = await api.post("/tool/search", json={"agent_id": agent_id, "tool_id": tool_id})
         assert_status(response, 200)
         return response.json()["params"]
 
@@ -178,7 +178,7 @@ async def test_aidp_retrieval_config_persistence_isolation_and_run_scope(tenant_
     finally:
         async with client("config", token=admin.access_token) as api:
             for agent_id in reversed(owned_agents):
-                cleanup = await api.post("/agent", json={"agent_id": agent_id})
+                cleanup = await api.request("DELETE", "/agent", json={"agent_id": agent_id})
                 assert cleanup.status_code in (200, 404)
         if kds_id:
             async with client("config", token=admin.access_token) as api:

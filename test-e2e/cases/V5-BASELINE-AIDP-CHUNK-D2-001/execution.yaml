@@ -1,5 +1,7 @@
 schema_version: '1.0'
 case_id: V5-BASELINE-AIDP-CHUNK-D2-001
+required_mock_services:
+- knowledge-provider
 implementations:
 - framework: pytest
   file: test.py

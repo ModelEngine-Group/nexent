@@ -7,9 +7,12 @@ implementations:
 - framework: pytest
   file: test-e2e/infra/automation/d3/scenarios/scenario_knowledge_file_retrieval_scenarios.py
   selector: CTR-045
-notes: V5 source binding migrated; runtime parity is not yet certified.
+notes: 不写入对象或转换产物。
 preparation:
   families: []
   anchors: true
   special_assets: false
   d4_groups: []
+acceptance_bindings:
+  AC-01:
+  - test_ctr_045

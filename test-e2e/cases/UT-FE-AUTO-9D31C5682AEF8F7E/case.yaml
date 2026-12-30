@@ -39,7 +39,7 @@ case:
       的错误为同一对象（code/details 不变），未被吞或替换为通用文案。
     expected: 日志、Trace、报告中不出现明文 API Key/Token/Password/模型密钥。
   - order: 6
-    action: 校验 deleteKnowledgeBase 仍 dispatch KNOWLEDGE_BASE_ACTION_TYPES.ERROR 通用动作；触发 KnowledgeBaseConfiguration 的 handleDelete
+    action: 校验 deleteKnowledgeBase 透传原始错误且不设置通用错误状态；触发知识库删除操作的
       删除失败路径，断言 message.error 被调用且参数为 formatKnowledgeBaseDeleteError(error, t, "knowledgeBase.message.deleteError") 的返回值。
     expected: 日志、Trace、报告中不出现明文 API Key/Token/Password/模型密钥。
   - order: 7
