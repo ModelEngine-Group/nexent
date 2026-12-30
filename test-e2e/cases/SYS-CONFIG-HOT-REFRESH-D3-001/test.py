@@ -145,6 +145,16 @@ def _start_worker(service):
     environment["PYTHONPATH"] = os.pathsep.join(python_path)
     environment["REDIS_URL"] = REDIS_URL
     environment["RUNTIME_STATE_REDIS_URL"] = REDIS_URL
+    database_parameters = parse_dsn(DATABASE_URL)
+    for name, value in {
+        "POSTGRES_HOST": database_parameters.get("host"),
+        "POSTGRES_PORT": database_parameters.get("port"),
+        "POSTGRES_USER": database_parameters.get("user"),
+        "POSTGRES_DB": database_parameters.get("dbname"),
+        "NEXENT_POSTGRES_PASSWORD": database_parameters.get("password"),
+    }.items():
+        if value is not None:
+            environment[name] = str(value)
     # The log stays open until the owned worker is reaped in the fixture cleanup.
     stderr = tempfile.TemporaryFile(mode="w+t", encoding="utf-8")  # noqa: SIM115
     process = subprocess.Popen(
@@ -521,6 +531,9 @@ def test_subsequent_business_checks_use_refreshed_snapshot():
             "mmr_duplicate_threshold": 0.92,
             "memory_token_budget": 2000,
             "mmr_selected_ids": ["1", "2", "3", "4", "5"],
+            "knowledge_upload_artifact_limit_bytes": 100 * 1024 * 1024,
+            "knowledge_upload_source_limit_bytes": 100 * 1024 * 1024,
+            "knowledge_upload_explicit_limits": [123, 456],
         }
         initial_config = _worker_request(workers["config"], "business")["values"]
         assert initial_config["mcp_request_timeout_seconds"] == 10
@@ -540,6 +553,34 @@ def test_subsequent_business_checks_use_refreshed_snapshot():
         assert initial_config["mmr_candidate_top_k"] == 10
         assert initial_config["mmr_selected_ids"] == ["1", "2", "3", "4", "5"]
         assert initial_config["a2a_timeout_seconds"] == 900
+        assert initial_config["knowledge_base_tenant_limit"] == 10000
+        assert initial_config["knowledge_base_user_limit"] == 10
+        assert initial_config["knowledge_base_privileged_limit"] == 1000
+        assert (
+            initial_config["knowledge_base_creation_below_limits_allowed"] is True
+        )
+        assert initial_config["knowledge_file_limit_mb"] == 100
+        assert (
+            initial_config["knowledge_file_limit_bytes"] == 100 * 1024 * 1024
+        )
+        assert (
+            initial_config["knowledge_cleanse_dispatch_limit_bytes"]
+            == 100 * 1024 * 1024
+        )
+        assert (
+            initial_config["knowledge_source_inspector_max_bytes"]
+            == 100 * 1024 * 1024
+        )
+        assert (
+            initial_config["knowledge_content_read_limit_bytes"]
+            == 100 * 1024 * 1024
+        )
+        assert initial_config["knowledge_content_read_closed"] is True
+        assert initial_config["knowledge_cleanse_above_limit"] == "rejected"
+        assert initial_config["knowledge_staged_binding_at_limit"] == "accepted"
+        assert (
+            initial_config["knowledge_staged_binding_above_limit"] == "rejected"
+        )
 
         _save_values(
             engine,
@@ -568,6 +609,10 @@ def test_subsequent_business_checks_use_refreshed_snapshot():
                 "RECENCY_HALF_LIFE_DAYS": 21,
                 "HIDE_HOME_PAGE": False,
                 "TAG_DOCUMENT_PROJECTION_ENABLED": False,
+                "MAX_KNOWLEDGE_BASES_PER_TENANT": 3,
+                "MAX_KNOWLEDGE_BASES_PER_USER": 2,
+                "MAX_PRIVILEGED_KNOWLEDGE_BASES_PER_USER": 4,
+                "MAX_KNOWLEDGE_FILE_SIZE_MB": 1,
                 **{"A2A_" "AGENT_INVOCATION_TIMEOUT_SECONDS": 1234},
             },
         )
@@ -606,6 +651,19 @@ def test_subsequent_business_checks_use_refreshed_snapshot():
         assert config["memory_token_budget"] == 4096
         assert config["mmr_selected_ids"] == ["1", "11", "12", "2", "3", "4"]
         assert config["a2a_timeout_seconds"] == 1234
+        assert config["knowledge_base_tenant_limit"] == 3
+        assert config["knowledge_base_user_limit"] == 2
+        assert config["knowledge_base_privileged_limit"] == 4
+        assert config["knowledge_base_creation_below_limits_allowed"] is True
+        assert config["knowledge_file_limit_mb"] == 1
+        assert config["knowledge_file_limit_bytes"] == 1024 * 1024
+        assert config["knowledge_cleanse_dispatch_limit_bytes"] == 1024 * 1024
+        assert config["knowledge_source_inspector_max_bytes"] == 1024 * 1024
+        assert config["knowledge_content_read_limit_bytes"] == 1024 * 1024
+        assert config["knowledge_content_read_closed"] is True
+        assert config["knowledge_cleanse_above_limit"] == "rejected"
+        assert config["knowledge_staged_binding_at_limit"] == "accepted"
+        assert config["knowledge_staged_binding_above_limit"] == "rejected"
 
         northbound = _worker_request(workers["northbound"], "business")["values"]
         assert northbound["conversation_limit"] == 1
@@ -624,6 +682,9 @@ def test_subsequent_business_checks_use_refreshed_snapshot():
             "mmr_duplicate_threshold": 0.8,
             "memory_token_budget": 4096,
             "mmr_selected_ids": ["1", "11", "12", "2", "3", "4"],
+            "knowledge_upload_artifact_limit_bytes": 1024 * 1024,
+            "knowledge_upload_source_limit_bytes": 1024 * 1024,
+            "knowledge_upload_explicit_limits": [123, 456],
         }
         assert initial_run == {
             "parallel_timeout_seconds": 120,
@@ -636,6 +697,9 @@ def test_subsequent_business_checks_use_refreshed_snapshot():
             "mmr_duplicate_threshold": 0.92,
             "memory_token_budget": 2000,
             "mmr_selected_ids": ["1", "2", "3", "4", "5"],
+            "knowledge_upload_artifact_limit_bytes": 100 * 1024 * 1024,
+            "knowledge_upload_source_limit_bytes": 100 * 1024 * 1024,
+            "knowledge_upload_explicit_limits": [123, 456],
         }
 
 

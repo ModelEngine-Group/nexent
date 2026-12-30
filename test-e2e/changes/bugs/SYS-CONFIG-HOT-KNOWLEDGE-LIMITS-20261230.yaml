@@ -1,0 +1,95 @@
+schema_version: '1.0'
+change:
+  change_id: SYS-CONFIG-HOT-KNOWLEDGE-LIMITS-20261230
+  change_type: bugfix
+  bug_id: SYS-CONFIG-HOT-KNOWLEDGE-LIMITS-20261230
+  title: Read knowledge base quotas and file-size limits from the refreshed snapshot
+  description: >-
+    Read knowledge base tenant, user and privileged-user creation quotas from the current
+    system configuration snapshot, and apply the refreshed MAX_KNOWLEDGE_FILE_SIZE_MB value
+    to every knowledge file-size consumer: upload validation, content reads, source
+    inspection, cleansing, staged local binding and runtime ingestion.
+  observed_behavior: >-
+    Knowledge base creation still compared stored resource counts against
+    MAX_KNOWLEDGE_BASES_PER_TENANT, MAX_KNOWLEDGE_BASES_PER_USER and
+    MAX_PRIVILEGED_KNOWLEDGE_BASES_PER_USER captured at process start, so lowering the quota
+    in the page did not block new knowledge bases. Downstream knowledge file-size checks
+    still used MAX_KNOWLEDGE_FILE_SIZE_BYTES from process start, so after lowering
+    MAX_KNOWLEDGE_FILE_SIZE_MB to 1 MB an accepted upload could still be rejected by content
+    reads, source inspection, cleansing, staged binding or runtime ingestion.
+  expected_behavior: >-
+    Every knowledge base creation check and knowledge file-size consumer reads the current
+    process snapshot so a saved value applies to the next operation without a service
+    restart, and the remaining downstream size checks agree with upload admission at the
+    exact megabyte boundary.
+  escaped_stage: D3
+  coverage_gap:
+    type: missing_assertion
+    description: >-
+      SYS-CONFIG-HOT-REFRESH-D3-001 changed many managed values but had no probes for the
+      knowledge base creation quotas or the downstream knowledge file-size consumers, and
+      the traditional unit suite had no snapshot-driven regression for these paths.
+  feature_contract_changed: false
+  affected_features:
+    existing: [SYSTEM-CONFIGURATION]
+    added: []
+    modified: []
+    retired: []
+  affected_cases:
+    existing: [SYS-CONFIG-MANAGEMENT-D2-001, SYS-CONFIG-ENV-IMPORT-D3-001, SYS-CONFIG-JOURNEY-D4-001]
+    added: []
+    modified: [SYS-CONFIG-HOT-REFRESH-D3-001]
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    test_selectors:
+      - test/backend/configuration/test_consumers.py
+      - test/backend/services/test_datamate_catalog.py
+      - test/backend/app/test_agentos_prepared_analysis.py
+      - test/backend/infrastructure/test_knowledge_content_port.py
+      - test/backend/services/test_cleanse_executor.py
+      - test/backend/services/test_file_cleanse_boundary.py
+      - test/backend/services/test_file_cleanse_objects.py
+      - test/backend/services/test_file_cleanse_release.py
+      - test/backend/services/test_knowledge_cleanse_artifact_scope.py
+      - test/backend/services/test_knowledge_cleanse_release.py
+      - test/backend/services/test_knowledge_cleanse_worker.py
+      - test/backend/services/test_knowledge_content_service.py
+      - test/backend/services/test_knowledge_dispatch.py
+      - test/backend/services/test_knowledge_source_inspection.py
+      - test/backend/services/test_knowledge_worker.py
+      - test/backend/services/test_staged_local_binding.py
+    behaviors:
+      - Enforce refreshed tenant, user and privileged-user knowledge base quotas through enforce_catalog_creation while counts below the limit remain allowed.
+      - Apply the refreshed knowledge file-size limit to upload validation, content reads, source inspection, cleansing, staged local binding and runtime ingestion, including the exact megabyte boundary and explicit caller overrides.
+      - Keep the cleaner subprocess entry point reading the latest database snapshot before forking so its work receives the refreshed limit.
+    reason: >-
+      Existing unit tests exercised only the default values; strengthen them with
+      snapshot-driven, boundary and explicit-override assertions and strengthen the existing
+      D3 consumer probes instead of adding duplicate Cases.
+  notes: >-
+    E2E review of PR #4656 on develop (52bee7a7f1) identified both gaps. The two product
+    fixes are commits fa62af1046 and 197e098cec on the same branch; this record and the
+    strengthened D3 asset follow them. No sibling nexent-doc checkout exists, so this
+    lightweight bugfix record holds the design and verification evidence. The existing
+    SYSTEM-CONFIGURATION rules already require hot consumer refresh, so no feature contract
+    change is needed. SYS-CONFIG-HOT-REFRESH-D3-001 now saves
+    MAX_KNOWLEDGE_BASES_PER_TENANT=3, MAX_KNOWLEDGE_BASES_PER_USER=2,
+    MAX_PRIVILEGED_KNOWLEDGE_BASES_PER_USER=4 and MAX_KNOWLEDGE_FILE_SIZE_MB=1, then probes
+    real management and runtime consumers: quota enforcement by scope and role, upload
+    admission, source-inspector default, content read limit, cleanse size gate, staged
+    binding, the cleaner dispatch snapshot and runtime upload worker defaults with explicit
+    overrides. The other listed Cases are selected unchanged for regression. Verification on
+    2026-12-30: SYS-CONFIG-HOT-REFRESH-D3-001 ran 5 passed against an isolated PostgreSQL
+    database prepared with deploy/sql/init.sql and the real deployment migration runner plus
+    the kind Redis service; traditional UT for the affected areas ran 240 passed (focused),
+    602 passed with 2 skipped (cleanse, knowledge migration, file management, system
+    configuration, CLI and architecture), 45 passed (content/local staging/legacy binding),
+    47 passed (cleanse execution/authorization/lease) and 50 passed (source inspection).
+    test/backend/services/test_cleanse_root.py could not be collected because the environment
+    lacks the kombu module and is reported as an environment blocker, not a product failure.
+    Temporary pre-fix mutations confirmed detection: reverting catalog_policy.py failed the
+    knowledge base tenant quota assertion with None instead of 3, and reverting the
+    downstream file-size consumers failed the runtime worker probe; both mutations were
+    restored to the fixed HEAD. Copyright header check passed for all modified Python files
+    and git diff --check passed.
