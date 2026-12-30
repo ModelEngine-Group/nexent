@@ -50,7 +50,7 @@ vi.mock("@/lib/auth", () => ({
   getAuthHeaders: () => ({ "Content-Type": "application/json" }),
 }));
 
-function renderActions() {
+function renderActions(variant: "menu" | "table" = "table") {
   render(
     <QueryClientProvider client={new QueryClient()}>
       <App>
@@ -58,7 +58,7 @@ function renderActions() {
           agentId={266}
           agentName="我的智能体031"
           readOnly={false}
-          variant="table"
+          variant={variant}
         />
       </App>
     </QueryClientProvider>
@@ -152,15 +152,23 @@ describe("agent deletion feedback", () => {
   });
 });
 
-describe("agent copy tool configuration", () => {
-  async function copyAgent(
-    tool: {
+describe("agent copy configuration", () => {
+  async function copyAgent({
+    variant = "table",
+    guide,
+    tool,
+    toolResponse = Response.json({}),
+  }: {
+    variant?: "menu" | "table";
+    guide?: { greeting_message: string; example_questions: string[] };
+    tool?: {
       name: string;
       source: string;
       params: { name: string; default: unknown }[];
-    },
-    toolResponse: Response
-  ) {
+    };
+    toolResponse?: Response;
+  }) {
+    const saveAgent = vi.fn<(body: unknown) => void>();
     const saveTool = vi.fn<(body: unknown) => void>();
     vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
       if (url.endsWith("/api/agent/search_info")) {
@@ -169,11 +177,15 @@ describe("agent copy tool configuration", () => {
           name: "source",
           display_name: "源智能体",
           permission: "EDIT",
-          tools: [{ ...tool, tool_id: 19 }],
+          ...guide,
+          tools: tool ? [{ ...tool, tool_id: 19 }] : [],
         });
       }
+      if (url.endsWith("/api/tool/list?schema_version=2"))
+        return Response.json([]);
       if (url.endsWith("/api/agent/check_name")) return Response.json([{}]);
       if (url.endsWith("/api/agent/update")) {
+        saveAgent(JSON.parse(String(init.body)));
         return Response.json({ agent_id: 267 });
       }
       if (url.endsWith("/api/tool/update")) {
@@ -182,7 +194,7 @@ describe("agent copy tool configuration", () => {
       }
       throw new Error(`Unexpected request: ${url}`);
     });
-    renderActions();
+    renderActions(variant);
     fireEvent.click(
       screen.getByRole("button", {
         name: translations["agentRepository.mine.menu.more"],
@@ -193,8 +205,30 @@ describe("agent copy tool configuration", () => {
         name: translations["agent.contextMenu.copy"],
       })
     );
-    return saveTool;
+    return { saveAgent, saveTool };
   }
+
+  it.each([
+    ["menu", "Welcome!", ["First?", "Second?"]],
+    ["table", "Welcome!", ["First?", "Second?"]],
+    ["menu", "", ["Only question?"]],
+    ["table", "Greeting only", []],
+    ["menu", "", []],
+  ] as const)(
+    "preserves the conversation guide from the %s view (%#)",
+    async (variant, greeting, questions) => {
+      const guide = {
+        greeting_message: greeting,
+        example_questions: [...questions],
+      };
+      const { saveAgent } = await copyAgent({ variant, guide });
+
+      expect(await screen.findByText("智能体复制成功")).toBeInTheDocument();
+      expect(saveAgent).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining(guide)
+      );
+    }
+  );
 
   it.each([
     [
@@ -223,8 +257,8 @@ describe("agent copy tool configuration", () => {
   ] as const)(
     "copies %s (%s) with the expected scope",
     async (name, source, field, value, scope) => {
-      const saveTool = await copyAgent(
-        {
+      const { saveTool } = await copyAgent({
+        tool: {
           name,
           source,
           params: [
@@ -232,8 +266,7 @@ describe("agent copy tool configuration", () => {
             { name: "top_k", default: 5 },
           ],
         },
-        Response.json({})
-      );
+      });
 
       expect(await screen.findByText("智能体复制成功")).toBeInTheDocument();
       expect(saveTool).toHaveBeenCalledExactlyOnceWith({
@@ -246,17 +279,17 @@ describe("agent copy tool configuration", () => {
   );
 
   it("reports failure when the copy's tool configuration is rejected", async () => {
-    const saveTool = await copyAgent(
-      {
+    const { saveTool } = await copyAgent({
+      tool: {
         name: "ragflow_search",
         source: "local",
         params: [{ name: "dataset_ids", default: '["kb1"]' }],
       },
-      Response.json(
+      toolResponse: Response.json(
         { detail: "The selected knowledge base is unavailable." },
         { status: 422 }
-      )
-    );
+      ),
+    });
 
     expect(await screen.findByText("智能体复制失败")).toBeInTheDocument();
     expect(saveTool).toHaveBeenCalledOnce();
