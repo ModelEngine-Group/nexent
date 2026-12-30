@@ -4,9 +4,5 @@ Operations documentation covers the dashboard and system configuration. Availabl
 
 | Module | Content | Documentation status |
 | --- | --- | --- |
-| [Operations Dashboard](./operations/dashboard) | Monitoring targets, metrics, and statistics | Pending |
+| [Operations Dashboard](./operations/dashboard) | Resource usage, call trends, latency, and how each tab calculates its metrics | Updated |
 | [System Configuration](./operations/configuration) | Viewing and editing branding, platform quota, and runtime parameters, including effective timing | Updated |
-
-::: warning Operations Dashboard Documentation Pending
-The Operations Dashboard still needs monitoring targets, instructions, and screenshots verified against the actual release. Earlier previews such as alerting do not establish released functionality.
-:::
