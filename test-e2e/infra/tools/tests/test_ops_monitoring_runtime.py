@@ -7,6 +7,7 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -418,6 +419,20 @@ class RunnerIntegrationTests(unittest.TestCase):
 
 
 class MigrationHelperTests(unittest.TestCase):
+    def test_configured_host_client_uses_the_published_port_without_docker(self):
+        runtime = OpsMonitoringRuntime(Path("/repo"))
+        runtime.postgres_port, runtime.es_port = 32768, 32769
+        script = runtime.repo / "deploy/common/run-ops-sql-migrations.sh"
+        env = {"NEXENT_TEST_PSQL_DIR": "configured", "PATH": "system", "POSTGRES_PORT": "32768"}
+        with patch.object(runtime_module.shutil, "which", return_value="executable") as lookup:
+            command, child_env = runtime_module.ops_sql_command(runtime.connection(), script, env, "--wait")
+        expected_path = os.pathsep.join(["configured", "system"])
+        lookup.assert_any_call("psql", path=expected_path)
+        self.assertEqual(command, ["bash", str(script), "--wait"])
+        self.assertEqual(child_env["PATH"], expected_path)
+        self.assertEqual(child_env["POSTGRES_PORT"], "32768")
+        self.assertEqual(env["PATH"], "system")
+
     def test_fallback_reaches_postgres_by_container_on_batch_network(self):
         from shared import ops_monitoring_runtime as module
 
@@ -441,12 +456,47 @@ class MigrationHelperTests(unittest.TestCase):
             self.assertEqual(command[command.index("--network") + 1], "nexent-ops-mt-net-abc")
             self.assertEqual(command[command.index("--label") + 1], connection.batch_label)
             self.assertEqual(command[-1], "/repo/deploy/common/run-ops-sql-migrations.sh")
-            self.assertIn(module.DEFAULT_MIGRATION_IMAGE, command)
-            self.assertNotIn("postgres:16", command)
+            self.assertEqual(command[-3], module.DEFAULT_POSTGRES_IMAGE)
+            self.assertNotIn("secret", " ".join(command))
             self.assertNotIn("host.docker.internal", command)
             self.assertEqual(kwargs["env"]["POSTGRES_HOST"], "nexent-ops-mt-pg-abc")
             self.assertEqual(kwargs["env"]["POSTGRES_PORT"], "5432")
             self.assertEqual(kwargs["env"]["NEXENT_POSTGRES_PASSWORD"], "secret")
+
+    def test_migration_timeout_reports_phase_without_exposing_credentials(self):
+        repo = Path(__file__).resolve().parents[4]
+        runtime = OpsMonitoringRuntime(repo)
+        runtime.postgres_port, runtime.es_port = 32768, 32769
+        for host_psql, phase in ((True, "host"), (False, "container")):
+            with self.subTest(phase=phase), patch.object(runtime_module.shutil, "which", return_value=host_psql), \
+                    patch.object(runtime_module.subprocess, "run", side_effect=subprocess.TimeoutExpired(
+                        ["bash"], 3, stderr=f"cannot connect: {runtime.postgres_password}".encode()
+                    )):
+                with self.assertRaisesRegex(OpsMonitoringRuntimeError, f"{phase}.*3s") as raised:
+                    runtime_module.migrate_ops_database(runtime.connection(), "ops_temp", repo=repo, timeout=3)
+                self.assertNotIn(runtime.postgres_password, str(raised.exception))
+
+    def test_docker_launcher_preserves_omitted_defaults_and_limited_role(self):
+        runtime = OpsMonitoringRuntime(Path("/repo"), postgres_image="local/pg:15")
+        runtime.postgres_port, runtime.es_port = 32768, 32769
+        runtime._isolated = True
+        env = {
+            "POSTGRES_USER": "limited", "NEXENT_POSTGRES_PASSWORD": "private",
+            "POSTGRES_DB": "business", "OPS_MONITORING_ENABLED": "false",
+        }
+        with patch.object(runtime_module.shutil, "which", return_value=None), \
+                patch.dict(os.environ, runtime.environment(), clear=True):
+            command, child_env = runtime_module.ops_sql_command(
+                load_ops_monitoring_connection(), runtime.repo / "deploy/common/start-ops.sh", env,
+                "bash", "-c", "echo OPS_READY",
+            )
+        self.assertIn("local/pg:15", command)
+        self.assertNotIn("OPS_POSTGRES_DB", command)
+        self.assertIn("OPS_MONITORING_ENABLED", command)
+        self.assertEqual(child_env["POSTGRES_USER"], "limited")
+        self.assertEqual(child_env["NEXENT_POSTGRES_PASSWORD"], "private")
+        self.assertNotIn("private", " ".join(command))
+        self.assertEqual(command[-4:], ["/repo/deploy/common/start-ops.sh", "bash", "-c", "echo OPS_READY"])
 
 
 if __name__ == "__main__":
