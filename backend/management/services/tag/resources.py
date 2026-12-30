@@ -60,6 +60,7 @@ from management.services.tag.identity import (
     LOCAL_DOCUMENT_PROVIDER,
     _encode_document_resource_id,
 )
+from nexent.storage.errors import ScopeDenied
 from permission.authorization.rbac import has_permission
 
 # Keep the optional override patchable for isolated provider-adapter tests.
@@ -576,7 +577,7 @@ class DocumentTagResourceAdapter(_BaseAdapter):
                 user_id=caller.user_id,
                 tenant_id=caller.authenticated_tenant_id,
             )
-        except (LookupError, PermissionError, ValueError):
+        except (LookupError, PermissionError, ScopeDenied, ValueError):
             return ResolvedTagResource.not_found()
 
         try:
@@ -590,7 +591,7 @@ class DocumentTagResourceAdapter(_BaseAdapter):
             can_edit = True
         except PermissionError:
             can_edit = False
-        except (LookupError, ValueError):
+        except (LookupError, ScopeDenied, ValueError):
             return ResolvedTagResource.not_found()
 
         try:
@@ -602,7 +603,7 @@ class DocumentTagResourceAdapter(_BaseAdapter):
                 tenant_id=caller.authenticated_tenant_id,
                 user_id=caller.user_id,
             )
-        except (LookupError, PermissionError, ValueError):
+        except (LookupError, PermissionError, ScopeDenied, ValueError):
             return ResolvedTagResource.not_found()
         if (
             not _tenant_matches(document, caller.authenticated_tenant_id)
