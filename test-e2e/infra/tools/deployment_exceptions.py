@@ -799,22 +799,41 @@ def execute_campaign(repo, home, records, settings, *, daily, publish_latest, ex
             raise RuntimeError("Incomplete or unsafe deployment group: " + label)
 
     def restore_campaign():
+        nonlocal restoration_ok
         state["profile"] = "restore-local"
         save(directory / "status.json", state)
+        # Both cleanup scripts operate on the active deployment. Leave the recovery
+        # marker and owned checkpoints intact until Local has passed verification.
+        switch.restore()
+        restoration_ok = True
+        phase_error = None
         try:
-            switch.restore()
             if switch.jiuwen_switched and "restore-local" in selected:
                 eligible = [r for r in selected["restore-local"] if all(
                     variant_rows[r["case_id"]].get(phase, {}).get("result") == "PASS"
                     for phase in ("local", "jiuwen"))]
                 if eligible:
                     child("restore-local", eligible)
+        except (Exception, KeyboardInterrupt) as exc:
+            phase_error = error_text(exc)
+            raise
         finally:
             if started_dual:
-                failed_cleanup.update(cleanup_core_resources(
-                    directory, started_dual, repo, env, settings["command_timeout_seconds"]))
-            if failed_cleanup:
-                raise RuntimeError("Managed Core fixture cleanup failed: " + ", ".join(sorted(failed_cleanup)))
+                try:
+                    failed_cleanup.update(cleanup_core_resources(
+                        directory, started_dual, repo, env, settings["command_timeout_seconds"]))
+                    if failed_cleanup:
+                        raise RuntimeError("Managed Core fixture cleanup failed: " + ", ".join(sorted(failed_cleanup)))
+                except (Exception, KeyboardInterrupt) as exc:
+                    if not failed_cleanup:
+                        # The cleanup runner raised before returning per-case results.
+                        failed_cleanup.update(started_dual)
+                    state["core_cleanup"] = {"status": "FAILED", "cases": sorted(failed_cleanup),
+                                             "error": error_text(exc)}
+                    if phase_error:
+                        raise RuntimeError(f"{phase_error}; {error_text(exc)}") from exc
+                    raise
+                state["core_cleanup"] = {"status": "COMPLETE", "cases": sorted(started_dual)}
 
     def error_text(exc):
         if isinstance(exc, KeyboardInterrupt):
@@ -902,6 +921,8 @@ def execute_campaign(repo, home, records, settings, *, daily, publish_latest, ex
                 raise
             finally:
                 try:
+                    if started_dual:
+                        state["core_cleanup"] = {"status": "DEFERRED", "cases": sorted(started_dual)}
                     if recovery_error:
                         raise RuntimeError(recovery_error)
                     full_restore = (switch.switched or switch.a2a_override is not None

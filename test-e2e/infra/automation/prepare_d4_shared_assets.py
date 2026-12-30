@@ -163,6 +163,15 @@ async def _ensure_controlled_mcp_service(identity) -> tuple[int, str]:
             "skip_health_check": False,
         })
         assert_status(created, 200)
+        service_id = created.json().get("mcp_id")
+        if type(service_id) is not int or service_id <= 0:
+            raise AssertionError("MCP creation returned no valid mcp_id")
+        # Keep cleanup independent of the shared alias: retrying preparation
+        # must not overwrite the previous attempt's deletion record.
+        register_asset("d4_owned_mcp", str(service_id), service_id, owner_case_id="D4-PREP", cleanup={
+            "service": "config", "identity": identity.id, "method": "DELETE",
+            "path": f"/mcp/{service_id}", "allowed_statuses": [200, 404],
+        })
         listed = await api.get("/mcp/list")
         assert_status(listed, 200)
         records = listed.json().get("remote_mcp_server_list") or []
@@ -173,15 +182,14 @@ async def _ensure_controlled_mcp_service(identity) -> tuple[int, str]:
         )
         if not record:
             raise AssertionError(f"created D4 MCP service {service_name!r} was not returned by /mcp/list")
-        service_id = int(record["mcp_id"])
-        register_asset('mcp','service_id',service_id,owner_case_id='D4-PREP',cleanup={
-            'service':'config','identity':identity.id,'method':'DELETE',
-            'path':f'/mcp/{service_id}','allowed_statuses':[200,404]})
-        register_asset('mcp','service_name',service_name,owner_case_id='D4-PREP')
+        if record.get("mcp_id") != service_id:
+            raise AssertionError("MCP list does not match the created service ID")
         refreshed = await api.post("/mcp/refresh-tools", params={"mcp_id": service_id})
         assert_status(refreshed, 200)
         scanned = await api.get("/tool/scan_tool")
         assert_status(scanned, 200)
+        register_asset("mcp", "service_name", service_name, owner_case_id="D4-PREP")
+        register_asset("mcp", "service_id", service_id, owner_case_id="D4-PREP")
 
     return service_id, service_name
 
