@@ -55,6 +55,8 @@ Port behavior is automatically determined by how Nexent itself is deployed:
 2. Open [Agent Configuration](../agent-configuration#edit-agent). Under **Tools**, click **Add a tool**, choose **MCP Service**, and add the tools you need.
 3. Enter required parameters and test the tool. Save and debug the agent. Expand the tool call to check its inputs and result.
 
+Within a tenant, you can register the same remote MCP URL under different names. For each run, choose tools under just one of those names across the agent, its subagents, and their skills. Other registrations at that URL do not affect the run.
+
 If a tool is missing, check your access to the service, its enabled state, and whether the tool list is up to date. If the connection succeeds but a call fails, check the tool parameters and permissions in the external system.
 
 ### Edit MCP tool descriptions

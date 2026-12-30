@@ -1,0 +1,45 @@
+schema_version: '1.0'
+change:
+  change_id: AOS-MCP-ENDPOINT-ISOLATION-20261230
+  change_type: bugfix
+  bug_id: AOS-MCP-ENDPOINT-ISOLATION-20261230
+  title: Isolate MCP endpoint conflicts to the registrations bound by one run
+  description: Preserve signed MCP server identity across snapshot compilation, Runtime reconstruction and monitoring.
+  observed_behavior: A second account registering the same URL under another name can cause the first account's Agent to fail preparation with 422.
+  expected_behavior: Only MCP registrations selected by the run affect endpoint conflicts. Keep the selected ID, credentials and monitoring identity and reject two distinct IDs bound to one URL in that run.
+  escaped_stage: production
+  coverage_gap:
+    type: missing_boundary
+    description: Signed transport covered direct and Skill-derived tools on one server but never listed an unrelated same-URL registration beside it.
+  feature_contract_changed: true
+  affected_features:
+    existing: []
+    added: []
+    modified: [AOS-TRANSPORT]
+    retired: []
+  affected_cases:
+    existing: []
+    added: [AOS-MCP-BINDING-D3-001]
+    modified: []
+    retired: []
+  traditional_ut:
+    decision: add
+    behaviors:
+    - Keep the selected MCP ID and its monitoring identity when another same-URL registration exists.
+    - Reject distinct server IDs sharing an endpoint in the same Agent tree while allowing repeated bindings to one server.
+    reason: Unit tests exercise endpoint resolution, run-scoped conflict checks and monitoring independently of transport.
+    test_selectors:
+    - test/backend/runtime/test_mcp_binding_scope.py
+    - test/backend/runtime/test_mcp_snapshot_scope.py
+    - test/backend/app/test_agentos_prepared_evaluation.py::test_monitoring_catalog_projects_prepared_payload_onto_used_urls
+    - test/backend/app/test_agentos_prepared_evaluation.py::test_monitoring_catalog_omitted_without_used_urls
+    - test/backend/app/test_agentos_prepared_evaluation.py::test_monitoring_catalog_omitted_without_prepared_catalog
+    - test/backend/app/test_agentos_prepared_evaluation.py::test_monitoring_catalog_skips_debug_and_disabled_runs
+  notes: >-
+    SPEC nexent-doc/docs/Developing/mcp-run-binding-scope/design.md.
+    AOS-TRANSPORT-RULE-04 covers the signed conversation boundary. The MCP evaluation in
+    AOS-TRANSPORT-D3-001 omits run monitoring, so AOS-MCP-BINDING-D3-001 exercises an ordinary signed run
+    through SDK monitoring identity resolution. The runtime domain owns the self-contained mock Case.
+    Its fixtures supply tenant rows, own the loopback HTTP server and check worker shutdown on teardown.
+    No external MCP or shared preparation family is required. MCP-GRANT-D3-001 covers management grants,
+    and AGENT-EDITOR-D4-007 covers selection and persistence, both unchanged.

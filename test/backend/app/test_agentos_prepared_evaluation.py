@@ -745,7 +745,10 @@ def test_monitoring_catalog_projects_prepared_payload_onto_used_urls(monkeypatch
     ])
 
     catalog = prepared_evaluation._build_run_monitoring_catalog(
-        payload, SimpleNamespace(used_urls=["https://c.example/mcp", "https://b.example/mcp"]), debug=False,
+        payload, SimpleNamespace(
+            used_urls=["https://c.example/mcp", "https://b.example/mcp"],
+            hosts={3: {"url": "https://c.example/mcp"}, 2: {"url": "https://b.example/mcp"}},
+        ), debug=False,
     )
 
     assert catalog == [
@@ -754,7 +757,7 @@ def test_monitoring_catalog_projects_prepared_payload_onto_used_urls(monkeypatch
     ]
     # A payload catalog with no URL intersection stays omitted.
     assert prepared_evaluation._build_run_monitoring_catalog(
-        payload, SimpleNamespace(used_urls=["https://other.example/mcp"]), debug=False,
+        payload, SimpleNamespace(used_urls=["https://other.example/mcp"], hosts={}), debug=False,
     ) is None
 
 
@@ -768,7 +771,7 @@ def test_monitoring_catalog_omitted_without_used_urls(monkeypatch):
     payload = SimpleNamespace(monitoring_mcp_servers=[{"url": "https://a.example/mcp", "mcp_server_id": 1}])
 
     result = prepared_evaluation._build_run_monitoring_catalog(
-        payload, SimpleNamespace(used_urls=[]), debug=False,
+        payload, SimpleNamespace(used_urls=[], hosts={}), debug=False,
     )
 
     assert result is None
@@ -783,7 +786,7 @@ def test_monitoring_catalog_omitted_without_prepared_catalog(monkeypatch):
     monkeypatch.setattr(prepared_evaluation, "OPS_MONITORING_ENABLED", True)
 
     result = prepared_evaluation._build_run_monitoring_catalog(
-        SimpleNamespace(), SimpleNamespace(used_urls=["https://mcp.example/mcp"]), debug=False,
+        SimpleNamespace(), SimpleNamespace(used_urls=["https://mcp.example/mcp"], hosts={}), debug=False,
     )
 
     assert result is None
@@ -797,7 +800,7 @@ def test_monitoring_catalog_skips_debug_and_disabled_runs(monkeypatch):
 
     monkeypatch.setattr(prepared_evaluation, "OPS_MONITORING_ENABLED", True)
     payload = SimpleNamespace(monitoring_mcp_servers=[{"url": "https://a.example/mcp", "mcp_server_id": 1}])
-    mcp = SimpleNamespace(used_urls=["https://a.example/mcp"])
+    mcp = SimpleNamespace(used_urls=["https://a.example/mcp"], hosts={1: {"url": "https://a.example/mcp"}})
 
     assert prepared_evaluation._build_run_monitoring_catalog(payload, mcp, debug=True) is None
 
