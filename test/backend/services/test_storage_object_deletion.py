@@ -201,3 +201,85 @@ def test_cleanup_preserves_failed_object_charge_and_continues_selected_next_key(
         rows = conn.execute(s.table.select().order_by(s.table.c.storage_object_id)).mappings().all()
     assert rows[0]['status'] == 'COMMITTED' and rows[1]['status'] == 'DELETED'
     assert [c.args[0].key for c in s.objects.delete.call_args_list] == ['knowledge_base/one', 'knowledge_base/two']
+
+
+@pytest.fixture
+def source_reads(deletion, monkeypatch):
+    from management.services.file.source import authorization
+
+    monkeypatch.setattr(authorization, "ledger_record_ports", deletion.ledger_ports)
+    monkeypatch.setattr(authorization, "KnowledgeFileReader", lambda: deletion.r.service)
+
+    def read(*names):
+        return authorization._source_read_bindings(names, deletion.r.actor)
+
+    return read
+
+
+def test_source_reads_resolve_once_per_kb_and_recheck_revocation(deletion, source_reads, mocker):
+    s = deletion
+    s.r.update("cleanse_knowledge", created_by="other", ingroup_permission="READ_ONLY")
+    with s.engine.begin() as conn:
+        conn.execute(s.table.insert(), {
+            "storage_object_id": 2, "tenant_id": "tenant-a", "knowledge_id": 1, "index_name": "kb-one",
+            "bucket_name": "owned", "object_name": "knowledge_base/two", "raw_bytes": 3,
+            "status": "COMMITTED", "version": 1, "created_by": "other", "delete_flag": "N",
+        })
+    lookup = mocker.patch.object(s.r.service, "knowledge", wraps=s.r.service.knowledge)
+    one, two = "knowledge_base/one", "knowledge_base/two"
+    assert source_reads(one, two, one, "knowledge_base/absent") == {
+        one: ("user-a", "tenant-a", 1, 1), two: ("user-a", "tenant-a", 1, 2),
+    }
+    assert lookup.call_count == 1 and lookup.call_args.kwargs["edit"] is False
+    with pytest.raises(PermissionError):
+        s.service.delete(one, s.r.actor, context=context())
+    s.r.update("cleanse_knowledge", ingroup_permission="PRIVATE")
+    assert source_reads(one, two) == {}
+    s.objects.delete.assert_not_called()
+
+
+@pytest.mark.parametrize("change", [
+    {"knowledge_id": 10}, {"index_name": "absent"}, {"tenant_id": "foreign"},
+    {"status": "DELETED"}, {"delete_flag": "Y"}, {"bucket_name": "foreign"},
+])
+def test_no_read_grant_for_stale_foreign_or_unknown_ledger(deletion, source_reads, change):
+    with deletion.engine.begin() as conn:
+        conn.execute(deletion.table.update().values(**change))
+    assert source_reads("knowledge_base/one") == {}
+
+
+def test_reader_fails_closed_on_role_loss_and_storage_failure(deletion, source_reads, monkeypatch):
+    monkeypatch.setattr("permission.authorization.dac.get_role_permissions", lambda *args, **kwargs: set())
+    assert source_reads("knowledge_base/one") == {}
+    monkeypatch.setattr(deletion.r.service, "knowledge", Mock(side_effect=Unavailable()))
+    assert source_reads("knowledge_base/one") == {}
+
+
+@pytest.mark.asyncio
+async def test_source_read_requires_current_actor_before_dispatch(deletion, monkeypatch):
+    from management.services.file.source import authorization
+
+    calls = []
+
+    async def dispatch(name, action, keys, actor, **kwargs):
+        calls.append((action, keys, actor))
+        return {keys[0]: (actor.user_id, actor.tenant_id, 1, 1)}
+
+    monkeypatch.setattr(authorization, "run_blocking", dispatch)
+    key = "knowledge_base/one"
+    assert await authorization.source_read_bindings([key], None, "tenant-a") == {}
+    assert await authorization.source_read_bindings([key], "user-a", "") == {}
+    assert await authorization.source_read_bindings([], "user-a", "tenant-a") == {}
+    assert not calls
+    assert await authorization.source_read_bindings([key], "user-a", "tenant-a") == {
+        key: ("user-a", "tenant-a", 1, 1),
+    }
+    assert calls == [(authorization._source_read_bindings, [key], deletion.r.actor)]
+
+
+def test_source_reader_propagates_deadlines(deletion, source_reads, monkeypatch):
+    from nexent.storage.errors import DeadlineExceeded
+
+    monkeypatch.setattr(deletion.r.service, "knowledge", Mock(side_effect=DeadlineExceeded()))
+    with pytest.raises(DeadlineExceeded):
+        source_reads("knowledge_base/one")

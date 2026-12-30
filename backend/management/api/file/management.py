@@ -1,36 +1,51 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
-from contracts.file.tickets import InvalidObjectTicket, issue_download_url
-from management.api.file.http import ObjectStreamingResponse
-from management.services.file.download import open_download, open_preview, read_download
-
-from contracts.errors.exceptions import AppException, FileTooLargeException, NotFoundException, QuotaExceededError, UnauthorizedError, UnsupportedFileTypeException
-from management.api.file.http import _build_datamate_url_from_parts, _build_object_etag, _normalize_datamate_download_url, _parse_range_header, build_content_disposition_header
 import base64
 import logging
 import re
 from http import HTTPStatus
 from typing import Annotated, List, Literal, Optional
 from urllib.parse import unquote, urlparse
+
 import httpx
-from nexent.storage.errors import DeadlineExceeded
-from nexent.storage.errors import StorageError
-from contracts.errors.exceptions import ManagementReadBusyError
 from fastapi import APIRouter, Body, File, Form, Header, HTTPException, Query, Request, UploadFile
 from fastapi import Path as PathParam
 from fastapi.responses import JSONResponse, RedirectResponse, StreamingResponse
-from management.utils.knowledge_permission import require_knowledge_base_edit_permission
+from nexent.storage.errors import DeadlineExceeded, StorageError
+from web.server.security_audit import AUDIT_DETAIL_LIST_LIMIT, record_security_event
+
 from contracts.constants.constants import CONFIG_SERVICE_NAME
+from contracts.errors.exceptions import (
+    AppException,
+    FileTooLargeException,
+    ManagementReadBusyError,
+    NotFoundException,
+    QuotaExceededError,
+    UnauthorizedError,
+    UnsupportedFileTypeException,
+)
+from contracts.file.tickets import InvalidObjectTicket, SourceBinding, issue_download_url
+from management.api.file.http import (
+    ObjectStreamingResponse,
+    _build_datamate_url_from_parts,
+    _build_object_etag,
+    _normalize_datamate_download_url,
+    _parse_range_header,
+    build_content_disposition_header,
+)
+from management.api.file.ticket import redeem_source_ticket, source_download_info
+from management.services.file.download import open_download, open_preview, read_download
+from management.services.file.object_deletion import delete_file_impl
+from management.services.file.preview import resolve_preview_file
 from management.services.file.service import (
     check_file_access,
     get_file_url_impl,
     list_files_impl,
     upload_files_impl,
 )
-from management.services.file.object_deletion import delete_file_impl
-from management.services.file.preview import resolve_preview_file
-from web.server.security_audit import AUDIT_DETAIL_LIST_LIMIT, record_security_event
-from permission.authentication.session import get_current_user_id
+from management.services.file.source.authorization import source_read_bindings
 from management.services.knowledge_base.ingestion.admission import submit_knowledge_files
+from management.utils.knowledge_permission import require_knowledge_base_edit_permission
+from permission.authentication.session import get_current_user_id
 
 
 logger = logging.getLogger("file_management_app")
@@ -193,6 +208,26 @@ async def process_files(
     )
 
 
+async def _read_grants(names, user_id, tenant_id) -> dict[str, SourceBinding | None]:
+    """Only authorized keys are present. Ordinary files keep the existing URL contract."""
+    sources = [name for name in names if name.startswith("knowledge_base/")]
+    grants = await source_read_bindings(sources, user_id, tenant_id)
+    for name in names:
+        if not name.startswith("knowledge_base/") and check_file_access(name, user_id, tenant_id):
+            grants[name] = None
+    return grants
+
+
+async def _download_info(object_name, expires, binding):
+    if binding is None:
+        return await get_file_url_impl(object_name=object_name, expires=expires)
+    return source_download_info(object_name, expires, binding)
+
+
+def _cache_policy(object_name):
+    return "private, no-store" if object_name.startswith("knowledge_base/") else "public, max-age=3600"
+
+
 @file_management_config_router.get("/download/{object_name:path}")
 async def get_storage_file(
     http_request: Request,
@@ -210,12 +245,13 @@ async def get_storage_file(
     expires: int = Query(86400, description="URL validity period (seconds)"),
     filename: Optional[str] = Query(None, description="Original filename for download (optional)"),
     authorization: Optional[str] = Header(None, alias="Authorization"),
+    ticket: Annotated[str | None, Query()] = None,
 ):
     """
     Get information, download link, or file stream for a single file.
 
     Access control:
-    - knowledge_base/*: All authenticated users can access
+    - knowledge_base/*: Current readers of the owning knowledge base only
     - attachments/{user_id}/*: Only the owner (user_id) can access
 
     - **object_name**: File object name
@@ -228,18 +264,23 @@ async def get_storage_file(
     try:
         user_id, tenant_id = get_current_user_id(authorization)
 
-        if not check_file_access(object_name, user_id, tenant_id):
+        grants = await _read_grants([object_name], user_id, tenant_id)
+        if object_name not in grants:
             logger.warning(f"[get_storage_file] Access denied: object_name={object_name}, user_id={user_id}")
             raise HTTPException(
                 status_code=HTTPStatus.FORBIDDEN, detail="You don't have permission to access this file"
             )
 
+        binding = grants[object_name]
+        if ticket is not None:
+            return await redeem_source_ticket(ticket, download, object_name, binding, http_request)
+
         logger.info(
             f"[get_storage_file] Route matched! object_name={object_name}, download={download}, filename={filename}"
         )
         if download == "redirect":
-            result = await get_file_url_impl(object_name=object_name, expires=expires)
-            return RedirectResponse(url=result["url"])
+            result = await _download_info(object_name, expires, binding)
+            return RedirectResponse(url=result["url"], headers={"Cache-Control": "private, no-store"})
         elif download == "stream":
             download_filename = filename
             if not download_filename:
@@ -254,7 +295,7 @@ async def get_storage_file(
                 media_type=content_type,
                 headers={
                     "Content-Disposition": content_disposition,
-                    "Cache-Control": "public, max-age=3600",
+                    "Cache-Control": _cache_policy(object_name),
                     "ETag": etag,
                 },
             )
@@ -265,6 +306,7 @@ async def get_storage_file(
             base64_content = base64.b64encode(data).decode("utf-8")
             return JSONResponse(
                 status_code=HTTPStatus.OK,
+                headers={"Cache-Control": "private, no-store"},
                 content={
                     "success": True,
                     "base64": base64_content,
@@ -273,7 +315,7 @@ async def get_storage_file(
                 },
             )
         else:
-            return await get_file_url_impl(object_name=object_name, expires=expires)
+            return await _download_info(object_name, expires, binding)
     except HTTPException:
         raise
     except UnauthorizedError as e:
@@ -301,7 +343,7 @@ async def get_storage_files(
 
     Access control:
     - Returns only files the user has permission to access:
-      - knowledge_base/*: All authenticated users can access
+      - knowledge_base/*: Current readers of the owning knowledge base only
       - attachments/{user_id}/*: Only the owner's files
 
     - **prefix**: File prefix filter (optional)
@@ -314,27 +356,24 @@ async def get_storage_files(
         user_id, tenant_id = get_current_user_id(authorization)
         files = await list_files_impl(prefix, limit)
 
-        if user_id:
-            filtered_files = [f for f in files if f.get("key") and check_file_access(f.get("key"), user_id, tenant_id)]
-        else:
-            filtered_files = []
-
-        files = filtered_files
-
+        grants = await _read_grants([item["key"] for item in files if item.get("key")], user_id, tenant_id)
+        files = [item for item in files if item.get("key") in grants]
         for file in files:
+            file.pop("url", None)
             if include_urls:
                 try:
-                    file["url"] = issue_download_url(file["key"])
+                    binding = grants[file["key"]]
+                    file["url"] = issue_download_url(file["key"], binding=binding)
                 except InvalidObjectTicket:
                     pass
-            else:
-                file.pop("url", None)
 
         return {"total": len(files), "files": files}
     except HTTPException:
         raise
     except UnauthorizedError as e:
         raise HTTPException(status_code=HTTPStatus.UNAUTHORIZED, detail=str(e))
+    except ManagementReadBusyError:
+        raise
     except Exception as e:
         logger.error(f"Get storage files error: {str(e)}")
         raise HTTPException(status_code=HTTPStatus.INTERNAL_SERVER_ERROR, detail="Get storage files error.")
@@ -478,7 +517,7 @@ async def get_storage_file_batch_urls(
     Batch get download URLs for multiple files (JSON request).
 
     Access control:
-    - knowledge_base/*: All authenticated users can access
+    - knowledge_base/*: Current readers of the owning knowledge base only
     - attachments/{user_id}/*: Only the owner (user_id) can access
 
     - **request_data**: JSON request body containing object_names list
@@ -490,20 +529,20 @@ async def get_storage_file_batch_urls(
         user_id, tenant_id = get_current_user_id(authorization)
 
         object_names = request_data.get("object_names", [])
-        if not object_names or not isinstance(object_names, list):
+        if not isinstance(object_names, list) or not object_names or not all(isinstance(n, str) for n in object_names):
             raise HTTPException(
                 status_code=HTTPStatus.BAD_REQUEST, detail="Request body must contain object_names array"
             )
 
         results = []
-
+        grants = await _read_grants(object_names, user_id, tenant_id)
         for object_name in object_names:
-            if not check_file_access(object_name, user_id, tenant_id):
+            if object_name not in grants:
                 results.append({"object_name": object_name, "success": False, "error": "Access denied"})
                 continue
 
             try:
-                result = await get_file_url_impl(object_name=object_name, expires=expires)
+                result = await _download_info(object_name, expires, grants[object_name])
                 results.append(
                     {
                         "object_name": object_name,
@@ -512,6 +551,8 @@ async def get_storage_file_batch_urls(
                         "error": result.get("error"),
                     }
                 )
+            except HTTPException as error:
+                results.append({"object_name": object_name, "success": False, "error": error.detail})
             except Exception as e:
                 results.append({"object_name": object_name, "success": False, "error": str(e)})
 
@@ -525,6 +566,8 @@ async def get_storage_file_batch_urls(
         raise
     except UnauthorizedError as e:
         raise HTTPException(status_code=HTTPStatus.UNAUTHORIZED, detail=str(e))
+    except ManagementReadBusyError:
+        raise
     except Exception as e:
         logger.error(f"Batch URLs error: {str(e)}")
         raise HTTPException(status_code=HTTPStatus.INTERNAL_SERVER_ERROR, detail="Batch URLs error.")
@@ -542,7 +585,7 @@ async def preview_file(
     Preview file inline in browser.
 
     Access control:
-    - knowledge_base/*: All authenticated users can access
+    - knowledge_base/*: Current readers of the owning knowledge base only
     - attachments/{user_id}/*: Only the owner (user_id) can access
     - attachments/asset_owner/{user_id}/*: ASSET_OWNER virtual tenant and owner only
 
@@ -555,7 +598,7 @@ async def preview_file(
     try:
         user_id, tenant_id = get_current_user_id(authorization)
 
-        if not check_file_access(object_name, user_id, tenant_id):
+        if object_name not in await _read_grants([object_name], user_id, tenant_id):
             logger.warning(f"[preview_file] Access denied: object_name={object_name}, user_id={user_id}")
             raise HTTPException(
                 status_code=HTTPStatus.FORBIDDEN, detail="You don't have permission to access this file"
@@ -589,7 +632,7 @@ async def preview_file(
     common_headers = {
         "Content-Disposition": content_disposition,
         "Accept-Ranges": "bytes",
-        "Cache-Control": "public, max-age=3600",
+        "Cache-Control": _cache_policy(object_name),
         "ETag": _build_object_etag(object_name),
     }
 

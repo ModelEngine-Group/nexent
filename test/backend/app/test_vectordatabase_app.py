@@ -1067,6 +1067,23 @@ async def test_get_index_chunks_success(vdb_core_mock, auth_data):
         )
 
 
+@pytest.mark.parametrize("denied", [False, True])
+def test_retained_chunks_use_live_kb_access_after_source_removal(auth_data, denied):
+    target = "management.api.knowledge_base.vectordatabase"
+    key = "knowledge_base/removed.pdf"
+    with patch(f"{target}.check_file_access", return_value=False) as source, patch(
+        f"{target}.KnowledgeChunkBrowser.browse", return_value={"chunks": [], "total": 0},
+        side_effect=ScopeDenied() if denied else None,
+    ) as browse:
+        response = client.post(
+            f"/indices/{auth_data['index_name']}/chunks",
+            params={"path_or_url": key}, headers=auth_data["auth_header"],
+        )
+    assert response.status_code == (403 if denied else 200)
+    assert browse.await_args.kwargs["path_or_url"] == key
+    source.assert_not_called()
+
+
 @pytest.mark.asyncio
 async def test_get_index_chunks_error(vdb_core_mock, auth_data):
     """

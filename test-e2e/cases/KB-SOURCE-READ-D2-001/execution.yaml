@@ -1,0 +1,18 @@
+schema_version: '1.0'
+case_id: KB-SOURCE-READ-D2-001
+implementations:
+  - framework: pytest
+    file: test.py
+    selector: KB-SOURCE-READ-D2-001
+acceptance_bindings:
+  AC-01: [test_private_source_denied_before_io]
+  AC-02: [test_reader_links_require_live_grants]
+preparation:
+  families: []
+  anchors: false
+  special_assets: false
+  d4_groups: []
+notes: >-
+  In-process Management owns a TestClient and synthetic tenant, grant and object records.
+  Context managers close the client and streams. Fixture teardown restores every dependency.
+  No external providers, persistent documents or deployed accounts are used.

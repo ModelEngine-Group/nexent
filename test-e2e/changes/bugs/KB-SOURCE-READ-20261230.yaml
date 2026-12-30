@@ -1,0 +1,42 @@
+schema_version: '1.0'
+change:
+  change_id: KB-SOURCE-READ-20261230
+  change_type: bugfix
+  bug_id: KB-SOURCE-READ-20261230
+  title: Enforce current knowledge grants on source file reads and download links
+  description: Resolve committed source ownership before serving the original or issuing a link.
+  observed_behavior: Generic file reads checked the session without checking the knowledge resource.
+  expected_behavior: Only current readers of the owning knowledge base receive a source or a usable link.
+  escaped_stage: D2
+  coverage_gap:
+    type: missing_boundary
+    description: SEC-02 exercises attachment access and knowledge listing but omits source reads and link redemption.
+  feature_contract_changed: false
+  affected_features:
+    existing: [V5-SEC-02]
+    added: []
+    modified: []
+    retired: []
+  affected_cases:
+    existing: []
+    added: [KB-SOURCE-READ-D2-001]
+    modified: []
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    test_selectors:
+      - test/backend/services/test_file_management_service.py::TestCheckFileAccess
+      - test/backend/services/test_storage_object_deletion.py
+      - test/backend/app/test_file_management_app.py
+      - test/backend/app/test_vectordatabase_app.py::test_retained_chunks_use_live_kb_access_after_source_removal
+      - test/backend/contracts/test_object_tickets.py
+      - test/backend/app/test_northbound_file_proxy_security.py
+      - test/backend/app/test_northbound_file_body.py
+    behaviors:
+      - Resolve only active unambiguous source ownership and enforce current read versus edit permissions.
+      - Reject stale or unbound knowledge links and preserve ordinary attachment delivery.
+      - Preserve knowledge-authorized chunk filtering when a source file is no longer retained.
+    reason: Service and ticket tests cover scope and error paths separately from the HTTP contract.
+  notes: >-
+    The storage-interface design and V5-SEC-02 require tenant isolation. Keep SEC-02 as the deployed
+    attachment and listing regression. The new knowledge D2 case owns only in-process fixtures.

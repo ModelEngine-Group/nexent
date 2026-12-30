@@ -2,6 +2,7 @@
 from management.api.file.http import ObjectStreamingResponse
 from management.services.file.download import open_download, read_download
 
+
 """Northbound chat, knowledge and A2A HTTP routes."""
 
 import base64
@@ -12,27 +13,6 @@ from http import HTTPStatus
 from typing import Annotated, Any, Dict, List, Literal, Optional
 from uuid import UUID
 
-from contracts.integration.a2a import JSONRPCRequest
-from contracts.agent.requests import reject_legacy_agent_fields
-from contracts.access.authentication import NorthboundContext
-from contracts.constants.constants import ASSET_OWNER_TENANT_ID, RATE_LIMIT_EXCEEDED_DETAIL, CONFIG_SERVICE_NAME
-from contracts.conversation.messages import GenerateTitleRequest
-from contracts.errors.exceptions import (
-    AppException,
-    ConversationNotFoundError,
-    ForbiddenError,
-    LimitExceededError,
-    NorthboundStopInProgressError,
-    NotFoundException,
-    TenantResourceLimitError,
-    UnauthorizedError,
-    ValidationError,
-    tenant_resource_limit_error_payload,
-)
-from management.api.system.agentos_request import conversation_http_error
-from agentos.errors import ConversationRunError, RuntimeServiceTimeoutError, RuntimeServiceUnavailableError, RuntimeUpstreamError
-from contracts.access.identity import ApiKeyTargetRequest, ApiUserBatchCreateRequest
-from agentos.settings import ToolParamsRequest
 from fastapi import (
     APIRouter,
     Body,
@@ -52,14 +32,43 @@ from fastapi.responses import (
     Response,
     StreamingResponse,
 )
-from permission.authentication.session import get_user_language
-from permission.authentication.northbound import get_northbound_context as _get_northbound_context
 from nexent.storage.errors import Conflict, DeadlineExceeded, ScopeDenied
-from contracts.errors.exceptions import ManagementReadBusyError
 from pydantic import ValidationError as PydanticValidationError
-from contracts.constants.constants import NORTHBOUND_SERVICE_NAME
+from web.server.security_audit import record_security_event
+
+from agentos.errors import (
+    ConversationRunError,
+    RuntimeServiceTimeoutError,
+    RuntimeServiceUnavailableError,
+    RuntimeUpstreamError,
+)
+from agentos.settings import ToolParamsRequest
+from contracts.access.authentication import NorthboundContext
+from contracts.access.identity import ApiKeyTargetRequest, ApiUserBatchCreateRequest
+from contracts.agent.requests import reject_legacy_agent_fields
+from contracts.constants.constants import (
+    ASSET_OWNER_TENANT_ID,
+    CONFIG_SERVICE_NAME,
+    RATE_LIMIT_EXCEEDED_DETAIL,
+)
+from contracts.conversation.messages import GenerateTitleRequest
+from contracts.errors.exceptions import (
+    AppException,
+    ConversationNotFoundError,
+    ForbiddenError,
+    LimitExceededError,
+    ManagementReadBusyError,
+    NorthboundStopInProgressError,
+    NotFoundException,
+    TenantResourceLimitError,
+    UnauthorizedError,
+    ValidationError,
+    tenant_resource_limit_error_payload,
+)
+from contracts.integration.a2a import JSONRPCRequest
 from contracts.knowledge.scope import HybridSearchRequest, KnowledgeBaseGrantRequest
-from management.services.permission.api_keys import api_key_actor
+from management.api.file.http import build_content_disposition_header
+from management.api.system.agentos_request import conversation_http_error
 from management.services.a2a.service import (
     A2AServerServiceError,
     AgentNotEnabledError,
@@ -76,19 +85,9 @@ from management.services.file.service import (
 from management.services.knowledge_base.service import (
     KnowledgeBaseNeedsModelConfigError,
 )
-from web.server.security_audit import record_security_event
-from management.services.permission.api_keys import (
-    create_api_users_batch,
-    refresh_user_api_key,
-    revoke_user_api_keys,
-)
-from management.api.file.http import build_content_disposition_header
 from management.services.northbound.service import (
     create_knowledge_base_for_northbound,
-    list_knowledge_chunks_for_northbound,
     delete_knowledge_base_for_northbound,
-    list_knowledge_files_for_northbound,
-    list_knowledge_indices_for_northbound,
     delete_knowledge_document_for_northbound,
     generate_conversation_title,
     get_agent_info_by_name_for_northbound,
@@ -97,15 +96,26 @@ from management.services.northbound.service import (
     get_conversation_history,
     list_configured_models,
     list_conversations,
-    search_hybrid_for_northbound,
-
+    list_knowledge_chunks_for_northbound,
+    list_knowledge_files_for_northbound,
+    list_knowledge_indices_for_northbound,
+    process_uploaded_knowledge_for_northbound,
     resume_streaming_chat,
+    search_hybrid_for_northbound,
     start_streaming_chat,
     stop_chat,
     update_conversation_title,
     upload_files_for_northbound,
-    process_uploaded_knowledge_for_northbound,
 )
+from management.services.permission.api_keys import (
+    api_key_actor,
+    create_api_users_batch,
+    refresh_user_api_key,
+    revoke_user_api_keys,
+)
+from permission.authentication.northbound import get_northbound_context as _get_northbound_context
+from permission.authentication.session import get_user_language
+
 
 logger = logging.getLogger(__name__)
 
@@ -592,11 +602,12 @@ async def download_knowledge_base_file(
     kds_id: Annotated[str, Path(description="AIDP knowledge base ID")],
     file_uuid: Annotated[UUID, Path(description="AIDP file UUID")],
 ):
+    from starlette.background import BackgroundTask
+
     from ext_components.aidp.consts.aidp_exceptions import (
         AidpKbNotFoundError,
         AidpKbPermissionDeniedError,
     )
-    from starlette.background import BackgroundTask
 
     ctx: NorthboundContext = await _get_northbound_context(request)
     try:
@@ -834,7 +845,7 @@ async def get_list_indices(
     try:
         ctx = await _require_asset_owner_context(request)
         return await list_knowledge_indices_for_northbound(ctx=ctx, pattern=pattern)
-    except LimitExceededError as e:
+    except LimitExceededError:
         logger.exception("Rate limit exceeded while listing knowledge bases")
         raise HTTPException(status_code=HTTPStatus.TOO_MANY_REQUESTS, detail=RATE_LIMIT_EXCEEDED_DETAIL)
     except UnauthorizedError as e:
@@ -899,7 +910,7 @@ async def create_new_index(
     except AppException:
         # Preserve the standard error code/details for knowledge resource limits.
         raise
-    except LimitExceededError as e:
+    except LimitExceededError:
         logger.exception("Rate limit exceeded while creating index")
         raise HTTPException(status_code=HTTPStatus.TOO_MANY_REQUESTS, detail=RATE_LIMIT_EXCEEDED_DETAIL)
     except UnauthorizedError as e:
@@ -929,7 +940,7 @@ async def delete_index(
     except AppException:
         # Preserve the EDS code/details for northbound clients.
         raise
-    except LimitExceededError as e:
+    except LimitExceededError:
         logger.exception("Rate limit exceeded while deleting index")
         raise HTTPException(status_code=HTTPStatus.TOO_MANY_REQUESTS, detail=RATE_LIMIT_EXCEEDED_DETAIL)
     except ScopeDenied as exc:
@@ -965,7 +976,7 @@ async def get_index_files(
             "status": "success",
             "files": result.get("files", []),
         }
-    except LimitExceededError as e:
+    except LimitExceededError:
         logger.exception("Rate limit exceeded while listing files")
         raise HTTPException(status_code=HTTPStatus.TOO_MANY_REQUESTS, detail=RATE_LIMIT_EXCEEDED_DETAIL)
     except UnauthorizedError as e:
@@ -1003,7 +1014,13 @@ async def get_index_chunks(
     try:
         ctx = await _require_asset_owner_context(request)
 
-        if path_or_url is not None and not check_file_access(path_or_url, ctx.user_id, ctx.tenant_id):
+        # A KB path here filters authorized chunks, even when the source was removed.
+        # The chunk reader checks the knowledge grant and never returns the original file.
+        if (
+            path_or_url is not None
+            and not path_or_url.startswith("knowledge_base/")
+            and not check_file_access(path_or_url, ctx.user_id, ctx.tenant_id)
+        ):
             raise HTTPException(
                 status_code=HTTPStatus.FORBIDDEN,
                 detail="You don't have permission to access this file",
@@ -1015,7 +1032,7 @@ async def get_index_chunks(
         raise HTTPException(status_code=HTTPStatus.FORBIDDEN, detail="You don't have permission to access this knowledge base") from None
     except ValueError as e:
         raise HTTPException(status_code=HTTPStatus.NOT_FOUND, detail=str(e))
-    except LimitExceededError as e:
+    except LimitExceededError:
         logger.exception("Rate limit exceeded while getting chunks")
         raise HTTPException(status_code=HTTPStatus.TOO_MANY_REQUESTS, detail=RATE_LIMIT_EXCEEDED_DETAIL)
     except UnauthorizedError as e:
@@ -1055,7 +1072,7 @@ async def hybrid_search(
         )
     except ValueError as exc:
         raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=str(exc))
-    except LimitExceededError as e:
+    except LimitExceededError:
         logger.exception("Rate limit exceeded while running hybrid search")
         raise HTTPException(status_code=HTTPStatus.TOO_MANY_REQUESTS, detail=RATE_LIMIT_EXCEEDED_DETAIL)
     except UnauthorizedError as e:
@@ -1089,7 +1106,7 @@ async def delete_documents(
         raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail="Invalid document deletion request") from exc
     except ScopeDenied:
         raise HTTPException(status_code=HTTPStatus.FORBIDDEN, detail="Permission denied")
-    except LimitExceededError as e:
+    except LimitExceededError:
         logger.exception("Rate limit exceeded while deleting documents")
         raise HTTPException(status_code=HTTPStatus.TOO_MANY_REQUESTS, detail=RATE_LIMIT_EXCEEDED_DETAIL)
     except UnauthorizedError as e:
@@ -1164,7 +1181,7 @@ async def upload_files(
             status_code=HTTPStatus.BAD_REQUEST,
             detail="No valid files uploaded",
         )
-    except LimitExceededError as e:
+    except LimitExceededError:
         logger.exception("Rate limit exceeded while uploading files")
         raise HTTPException(status_code=HTTPStatus.TOO_MANY_REQUESTS, detail=RATE_LIMIT_EXCEEDED_DETAIL)
     except UnauthorizedError as e:
@@ -1197,6 +1214,7 @@ async def get_storage_file(
     ),
     expires: int = Query(86400, description="URL validity period (seconds)"),
     filename: Optional[str] = Query(None, description="Original filename for download (optional)"),
+    ticket: Annotated[str | None, Query()] = None,
 ):
     """Get file information, download link, or file stream.
 
@@ -1205,7 +1223,16 @@ async def get_storage_file(
     try:
         ctx = await _require_asset_owner_context(request)
 
-        if not check_file_access(object_name, ctx.user_id, ctx.tenant_id):
+        binding = None
+        if object_name.startswith("knowledge_base/"):
+            from management.services.file.source.authorization import source_read_bindings
+
+            grants = await source_read_bindings([object_name], ctx.user_id, ctx.tenant_id)
+            binding = grants.get(object_name)
+            allowed = binding is not None
+        else:
+            allowed = check_file_access(object_name, ctx.user_id, ctx.tenant_id)
+        if not allowed:
             logger.warning(
                 "[get_storage_file] Access denied: user_id=%s",
                 ctx.user_id,
@@ -1215,13 +1242,25 @@ async def get_storage_file(
                 detail="You don't have permission to access this file",
             )
 
+        if ticket is not None:
+            from management.api.file.ticket import redeem_source_ticket
+
+            return await redeem_source_ticket(ticket, download, object_name, binding, request)
+
         logger.info(
             "[get_storage_file] download=%s",
             download,
         )
-        if download == "redirect":
-            result = await get_file_url_impl(object_name=object_name, expires=expires)
-            return RedirectResponse(url=result["url"])
+        if download not in ("stream", "base64"):
+            if binding is not None:
+                from management.api.file.ticket import source_download_info
+
+                result = source_download_info(object_name, expires, binding, northbound=True)
+            else:
+                result = await get_file_url_impl(object_name=object_name, expires=expires)
+            if download == "redirect":
+                return RedirectResponse(url=result["url"], headers={"Cache-Control": "private, no-store"})
+            return result
         if download == "stream":
             download_filename = filename
             if not download_filename:
@@ -1236,7 +1275,7 @@ async def get_storage_file(
                 media_type=content_type,
                 headers={
                     "Content-Disposition": content_disposition,
-                    "Cache-Control": "public, max-age=3600",
+                    "Cache-Control": "private, no-store",
                     "ETag": etag,
                 },
             )
@@ -1247,6 +1286,7 @@ async def get_storage_file(
             base64_content = base64.b64encode(data).decode("utf-8")
             return JSONResponse(
                 status_code=HTTPStatus.OK,
+                headers={"Cache-Control": "private, no-store"},
                 content={
                     "success": True,
                     "base64": base64_content,
@@ -1254,7 +1294,6 @@ async def get_storage_file(
                     "object_name": object_name,
                 },
             )
-        return await get_file_url_impl(object_name=object_name, expires=expires)
     except LimitExceededError as e:
         logger.error(
             "%s: %s",
@@ -1367,7 +1406,7 @@ async def jsonrpc_handler(
                 }
             )
 
-    except EndpointNotFoundError as e:
+    except EndpointNotFoundError:
         return JSONResponse(
             {
                 "jsonrpc": "2.0",
@@ -1375,7 +1414,7 @@ async def jsonrpc_handler(
                 "id": payload.id,
             }
         )
-    except TaskNotFoundError as e:
+    except TaskNotFoundError:
         return JSONResponse(
             {
                 "jsonrpc": "2.0",
@@ -1383,7 +1422,7 @@ async def jsonrpc_handler(
                 "id": payload.id,
             }
         )
-    except UnsupportedOperationError as e:
+    except UnsupportedOperationError:
         return JSONResponse(
             {
                 "jsonrpc": "2.0",

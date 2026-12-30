@@ -7,15 +7,9 @@ from threading import Event
 from time import monotonic
 from uuid import uuid4
 
-from contracts.constants import environment
-from contracts.constants.constants import ASSET_OWNER_ATTACHMENTS_PREFIX
-from contracts.knowledge.scope import StorageObjectReference
-from management.services.file.access import check_file_access
-from management.services.knowledge_base.file.reader import KnowledgeFileReader
-from management.services.knowledge_base.source.reference import (
-    resolve_storage_reference,
-)
-from management.services.knowledge_base.usage.cache import invalidate_usage_cache
+from infrastructure.object_storage.deletion_grants import file_object_ports
+from infrastructure.rdb.storage_ledger import HISTORY, LEDGER
+from infrastructure.storage.files.ledger import ledger_record_ports
 from nexent.core.concurrency import run_blocking
 from nexent.storage.errors import (
     Conflict,
@@ -38,19 +32,20 @@ from nexent.storage.models import (
 )
 
 from agentos.identity import ServicePrincipal
-from infrastructure.object_storage.deletion_grants import file_object_ports
-from infrastructure.rdb.storage_ledger import HISTORY, LEDGER
-from infrastructure.storage.files.ledger import ledger_record_ports
+from contracts.constants import environment
+from contracts.constants.constants import ASSET_OWNER_ATTACHMENTS_PREFIX
+from contracts.knowledge.scope import StorageObjectReference
+from management.services.file.access import check_file_access
+from management.services.file.source.authorization import authorize_sources, require_actor_scope
+from management.services.knowledge_base.file.reader import KnowledgeFileReader
+from management.services.knowledge_base.source.reference import (
+    resolve_storage_reference,
+)
+from management.services.knowledge_base.usage.cache import invalidate_usage_cache
+
 
 logger = logging.getLogger(__name__)
 DENIED = "You don't have permission to delete this file"
-
-
-def _scope(records, actor):
-    scope = records.scope
-    if (scope.service_role != 'management' or scope.system or scope.resource_prefix
-        or scope.actor_id != actor.user_id or scope.tenant_id != actor.tenant_id):
-        raise ScopeDenied()
 
 
 class StorageObjectDeletion:
@@ -58,11 +53,9 @@ class StorageObjectDeletion:
         self.reader = reader if reader is not None else KnowledgeFileReader()
         self.ledger_ports, self.object_ports = ledger_ports, object_ports
 
-    def _row(self, records, reference, context, *, history=False):
+    def _history_row(self, records, reference, context):
         terms = [Comparison('bucket_name', 'eq', reference.bucket_name), Comparison('object_name', 'eq', reference.object_name)]
-        if not history:
-            terms.append(Comparison('status', 'eq', 'COMMITTED'))
-        page = records.query(HISTORY if history else LEDGER, RecordQuery(where=Junction('and', tuple(terms))),
+        page = records.query(HISTORY, RecordQuery(where=Junction('and', tuple(terms))),
                              PageRequest(limit=2), context=context)
         if page.next_cursor or len(page.items) > 1:
             raise Conflict()
@@ -70,15 +63,12 @@ class StorageObjectDeletion:
 
     def _authorize_source(self, reference, actor, context):
         try:
-            with self.ledger_ports(actor.tenant_id, actor.user_id, context=context) as records:
-                _scope(records, actor)
-                row = self._row(records, reference, context)
-            if row is None or row['tenant_id'] != actor.tenant_id or not row['index_name']:
+            allowed = authorize_sources(
+                [reference.object_name], reference.bucket_name, actor, edit=True, context=context,
+                reader=self.reader, ledger_ports=self.ledger_ports,
+            )
+            if reference.object_name not in allowed:
                 raise PermissionError(DENIED)
-            knowledge = self.reader.knowledge(row['index_name'], actor, edit=True, context=context)
-            if any(str(knowledge.get(name)) != str(row[name]) for name in ('tenant_id', 'knowledge_id', 'index_name')):
-                raise PermissionError(DENIED)
-            return row
         except (DeadlineExceeded, OperationCancelled):
             raise
         except Exception as error:
@@ -87,7 +77,7 @@ class StorageObjectDeletion:
 
     def _delete(self, reference, actor, context):
         with self.object_ports(actor, reference, context=context) as objects:
-            _scope(objects, actor)
+            require_actor_scope(objects, actor)
             if objects.scope.namespaces != {'files'}:
                 raise ScopeDenied()
             receipt = objects.delete(ObjectRef('files', reference.object_name), context=context)
@@ -98,9 +88,9 @@ class StorageObjectDeletion:
 
     def _release(self, reference, actor, context):
         with self.ledger_ports(actor.tenant_id, actor.user_id, context=context) as records:
-            _scope(records, actor)
+            require_actor_scope(records, actor)
             with records.transaction(context=context) as tx:
-                row = self._row(tx, reference, context, history=True)
+                row = self._history_row(tx, reference, context)
                 if row is None:
                     return False
                 if row['delete_flag'] != 'Y' and row['status'] != 'DELETED':
@@ -149,8 +139,8 @@ class StorageObjectDeletion:
             reference = StorageObjectReference(storage.bucket_name, name)
             try:
                 with self.ledger_ports(actor.tenant_id, actor.user_id, context=context) as records:
-                    _scope(records, actor)
-                    row = self._row(records, reference, context, history=True)
+                    require_actor_scope(records, actor)
+                    row = self._history_row(records, reference, context)
                 if row is not None and any(row[field] != getattr(storage, field) for field in ('tenant_id', 'knowledge_id', 'index_name')):
                     raise ScopeDenied()
                 self._delete(reference, actor, context)

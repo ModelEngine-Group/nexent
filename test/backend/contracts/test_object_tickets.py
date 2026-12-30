@@ -30,3 +30,30 @@ def test_tampering_and_key_rotation_reject_the_ticket():
 def test_invalid_tickets_are_never_issued(key, ttl):
     with pytest.raises(InvalidObjectTicket):
         issue_object_ticket(key, ttl, secret="synthetic", now=100)
+
+
+def test_knowledge_ticket_requires_current_session_and_exact_source_binding():
+    key = "knowledge_base/sample.pdf"
+    scope = ("reader", "tenant", 41, 12)
+    token = issue_object_ticket(key, 60, secret="synthetic", now=100, binding=scope)
+    assert open_object_ticket(token, secret="synthetic", now=159, binding=scope) == key
+    for changed in (None, ("other", "tenant", 41, 12), ("reader", "other", 41, 12),
+                    ("reader", "tenant", 42, 12), ("reader", "tenant", 41, 13)):
+        with pytest.raises(InvalidObjectTicket):
+            open_object_ticket(token, secret="synthetic", now=159, binding=changed)
+    with pytest.raises(InvalidObjectTicket):
+        open_object_ticket(token, secret="synthetic", now=160, binding=scope)
+    with pytest.raises(InvalidObjectTicket):
+        issue_object_ticket(key, 60, secret="synthetic")
+    with pytest.raises(InvalidObjectTicket):
+        issue_object_ticket("attachments/user/doc.txt", 60, secret="synthetic", binding=scope)
+
+
+def test_pre_upgrade_unbound_knowledge_ticket_is_no_longer_accepted(monkeypatch):
+    # Simulate an existing link issued before knowledge-specific claims were required.
+    with monkeypatch.context() as previous:
+        previous.setattr("contracts.file.tickets._scope", lambda key, binding: [])
+        token = issue_object_ticket("knowledge_base/legacy.pdf", 60, secret="synthetic", now=100)
+    for binding in (None, ("reader", "tenant", 41, 12)):
+        with pytest.raises(InvalidObjectTicket):
+            open_object_ticket(token, secret="synthetic", now=101, binding=binding)

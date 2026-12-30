@@ -2,19 +2,17 @@
 
 
 from time import monotonic
-from typing import Dict
-from typing import List
-from typing import Optional
+from typing import Dict, List, Optional
 
-from contracts.constants.constants import ASSET_OWNER_ATTACHMENTS_PREFIX
-from contracts.knowledge.scope import STORAGE_LEDGER_DATASET
-from management.services.knowledge_base.source.reference import resolve_storage_reference
+from infrastructure.object_storage.read_access import can_read_object
+from infrastructure.storage.knowledge.catalog import CATALOG
+from infrastructure.storage.knowledge.document_quota import document_quota_ports
 from nexent.storage.models import Comparison, Junction, OperationContext, PageRequest, RecordQuery
 
 from agentos.identity import ServicePrincipal
-from infrastructure.storage.knowledge.catalog import CATALOG
-from infrastructure.storage.knowledge.document_quota import document_quota_ports
-from infrastructure.object_storage.read_access import can_read_object
+from contracts.constants.constants import ASSET_OWNER_ATTACHMENTS_PREFIX
+from contracts.knowledge.scope import STORAGE_LEDGER_DATASET
+from management.services.knowledge_base.source.reference import resolve_storage_reference
 
 
 def partner_owns_knowledge_source(object_name: str, user_id: str, tenant_id: str) -> bool:
@@ -53,8 +51,7 @@ def check_file_access(
     Check if user has permission to access the file.
 
     Access rules:
-    - knowledge_base/*: All authenticated users can read; deletion uses
-      the managed object-deletion entry with current KB edit permission
+    - knowledge_base/*: Requires a separate, live source authorization
     - attachments/{user_id}/*: Only the owner (user_id) can access
     - images_in_attachments/*: All authenticated users can read; writes are denied
     - workspace/{user_id}/{run_id}/outputs/*: Only the owner can access
@@ -67,7 +64,7 @@ def check_file_access(
     Returns:
         True if access is allowed, False otherwise
     """
-    if not user_id:
+    if not user_id or object_name.startswith("knowledge_base/"):
         return False
 
     normalized_permission = str(required_permission or "READ").upper()
@@ -76,8 +73,7 @@ def check_file_access(
     if is_read:
         return can_read_object(object_name, user_id, caller_tenant_id)
 
-    if object_name.startswith((ASSET_OWNER_ATTACHMENTS_PREFIX, "knowledge_base/")):
-        # KB source writes require the managed object-deletion service's live DAC.
+    if object_name.startswith(ASSET_OWNER_ATTACHMENTS_PREFIX):
         return False
 
     if object_name.startswith("images_in_attachments/"):

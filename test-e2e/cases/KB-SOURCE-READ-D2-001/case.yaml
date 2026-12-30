@@ -1,0 +1,47 @@
+schema_version: '1.0'
+stage: D2
+module: V5-BASELINE
+case:
+  case_id: KB-SOURCE-READ-D2-001
+  feature_id: V5-SEC-02
+  business_rule_ids: [V5-SEC-02-RULE-01]
+  title: Knowledge source previews and links follow live tenant and group permissions
+  type: API-IT
+  priority: P0
+  status: active
+  automation: automated
+  objective: Verify the Management file API with synthetic identities and isolated storage.
+  preconditions:
+    - A private local knowledge base has one committed source and a creator in the owning tenant.
+  test_data:
+    profile: mock
+  steps:
+    - order: 1
+      action: Request previews, downloads, listings and links as an ungranted member and a foreign member.
+      expected: Direct requests are denied, listings omit the source and batch results withhold its URL.
+    - order: 2
+      action: Read as the creator and a granted group reader, then use a link with a different identity and after revocation.
+      expected: Authorized reads succeed. Link use requires both the issuer identity and current access.
+  expected_results:
+    - Denied reads return 403 and unauthorized sources receive no download link.
+    - Authorized reads return the original content with private cache policy and revoked links return 403.
+  forbidden_side_effects:
+    - A denied request must not open the source or prepare a preview.
+    - A forwarded or revoked link must not return source bytes.
+  contract:
+    protocol: HTTP
+    method: GET and POST
+    endpoint: /file/preview, /file/download, /file/storage and /file/storage/batch-urls
+    request_expectations: [Authenticated caller and a retained source]
+    response_expectations: [Authorized content or filtered metadata, forbidden direct reads]
+  acceptance:
+    - id: AC-01
+      description: Tenant isolation and private grants apply before storage reads and link issuance.
+      steps: [1]
+      expected_results: [1]
+      forbidden_side_effects: [1]
+    - id: AC-02
+      description: Creator and group reads work while forwarding and revocation deny delivery.
+      steps: [2]
+      expected_results: [2]
+      forbidden_side_effects: [2]

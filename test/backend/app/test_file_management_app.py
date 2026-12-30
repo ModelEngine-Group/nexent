@@ -111,8 +111,7 @@ def _stub_check_file_access(
         # attachments/{user_id}/*: only owner can access
         expected_prefix = f"attachments/{user_id}"
         return object_name.startswith(expected_prefix)
-    # knowledge_base/*: all authenticated users can access
-    return object_name.startswith("knowledge_base/")
+    return False
 
 
 def _stub_check_file_access_batch(
@@ -242,6 +241,14 @@ file_management_app = __import__(
 file_management_app.resolve_preview_file = _stub_resolve_preview_file
 file_management_app.open_preview = _stub_open_preview
 file_management_app.read_download = _stub_read_download
+
+
+@pytest.fixture(autouse=True)
+def source_grants(monkeypatch):
+    async def granted(names, user, tenant):
+        return {key: (user, tenant, 1, 2) for key in names} if user == "user1" else {}
+
+    monkeypatch.setattr(file_management_app, "source_read_bindings", granted)
 
 
 def test_preview_preparation_deadline_keeps_production_envelope_without_error(monkeypatch, caplog):
@@ -668,7 +675,7 @@ async def test_get_storage_files_include_and_strip_urls(monkeypatch):
         ]
 
     monkeypatch.setattr(file_management_app, "list_files_impl", fake_list)
-    monkeypatch.setattr(file_management_app, "issue_download_url", lambda key: "https://gateway.invalid/" + key)
+    monkeypatch.setattr(file_management_app, "issue_download_url", lambda key, **kwargs: "https://gateway.invalid/" + key)
     # include URLs
     out1 = await file_management_app.get_storage_files(
         prefix="", limit=10, include_urls=True, authorization=MOCK_AUTH
@@ -697,7 +704,7 @@ async def test_get_storage_files_with_user_id_filters_by_access(monkeypatch):
     monkeypatch.setattr(file_management_app, "list_files_impl", fake_list)
 
     issued = []
-    monkeypatch.setattr(file_management_app, "issue_download_url", lambda key: issued.append(key) or "url")
+    monkeypatch.setattr(file_management_app, "issue_download_url", lambda key, **kwargs: issued.append(key) or "url")
     out = await file_management_app.get_storage_files(
         prefix="", limit=10, include_urls=True, authorization=MOCK_AUTH
     )
@@ -748,7 +755,7 @@ async def test_get_storage_file_redirect(monkeypatch):
     async def fake_get_url(object_name, expires):
         return {'success': True, 'url': 'http://example.com/a'}
     monkeypatch.setattr(file_management_app, 'get_file_url_impl', fake_get_url)
-    resp = await file_management_app.get_storage_file(object_name='knowledge_base/a.txt', download='redirect', expires=60, filename='a.txt', authorization=MOCK_AUTH, http_request=make_download_request())
+    resp = await file_management_app.get_storage_file(object_name='attachments/user1/a.txt', download='redirect', expires=60, filename='a.txt', authorization=MOCK_AUTH, http_request=make_download_request())
     assert 300 <= resp.status_code < 400
     assert resp.headers['location'] == 'http://example.com/a'
 
@@ -788,6 +795,7 @@ async def test_get_storage_file_base64_success(monkeypatch):
     monkeypatch.setattr(file_management_app, 'read_download', fake_get_stream)
     resp = await file_management_app.get_storage_file(object_name='attachments/user1/img.png', download='base64', expires=60, filename=None, authorization=MOCK_AUTH, http_request=make_download_request())
     assert resp.status_code == 200
+    assert resp.headers["cache-control"] == "private, no-store"
     data = resp.body.decode()
     assert '"success":true' in data
     assert '"content_type":"image/png"' in data
@@ -816,7 +824,7 @@ async def test_get_storage_file_metadata(monkeypatch):
     async def fake_get_url(object_name, expires):
         return {'success': True, 'url': 'http://example.com/x'}
     monkeypatch.setattr(file_management_app, 'get_file_url_impl', fake_get_url)
-    result = await file_management_app.get_storage_file(object_name='knowledge_base/x', download='ignore', expires=10, filename='x.txt', authorization=MOCK_AUTH, http_request=make_download_request())
+    result = await file_management_app.get_storage_file(object_name='attachments/user1/x', download='ignore', expires=10, filename='x.txt', authorization=MOCK_AUTH, http_request=make_download_request())
     assert result['url'] == 'http://example.com/x'
 
 
@@ -827,7 +835,7 @@ async def test_get_storage_file_error(monkeypatch):
         raise RuntimeError('x')
     monkeypatch.setattr(file_management_app, 'get_file_url_impl', boom_url)
     with pytest.raises(Exception) as ei:
-        await file_management_app.get_storage_file(object_name='knowledge_base/x', download='ignore', expires=1, filename='x.txt', authorization=MOCK_AUTH, http_request=make_download_request())
+        await file_management_app.get_storage_file(object_name='attachments/user1/x', download='ignore', expires=1, filename='x.txt', authorization=MOCK_AUTH, http_request=make_download_request())
     assert 'Failed to get file information' in str(ei.value) or 'Failed to get file' in str(ei.value)
 
 
@@ -847,14 +855,64 @@ async def test_get_storage_file_access_denied_for_attachments(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_get_storage_file_allows_knowledge_base_access(monkeypatch):
-    """Test that knowledge_base files are accessible to all authenticated users."""
+async def test_get_storage_file_uses_bound_knowledge_redirect(monkeypatch):
+    issue = MagicMock(return_value="/api/file/download/authorized")
+    monkeypatch.setattr("management.api.file.ticket.issue_download_url", issue)
+    result = await file_management_app.get_storage_file(
+        object_name="knowledge_base/shared.pdf", download="redirect", expires=60,
+        filename="shared.pdf", authorization=MOCK_AUTH, http_request=make_download_request(),
+    )
+    issue.assert_called_once_with("knowledge_base/shared.pdf", 60, binding=("user1", "tenant1", 1, 2), northbound=False)
+    assert result.headers["location"] == "/api/file/download/authorized"
 
-    async def fake_get_url(object_name, expires):
-        return {'success': True, 'url': 'http://example.com/shared'}
-    monkeypatch.setattr(file_management_app, 'get_file_url_impl', fake_get_url)
-    result = await file_management_app.get_storage_file(object_name='knowledge_base/shared.pdf', download='redirect', expires=60, filename='shared.pdf', authorization=MOCK_AUTH, http_request=make_download_request())
-    assert result.headers['location'] == 'http://example.com/shared'
+
+@pytest.mark.asyncio
+async def test_source_link_must_match_key_user_and_mode_before_stat(monkeypatch):
+    from contracts.file.tickets import issue_object_ticket
+    from management.api.file import ticket
+
+    monkeypatch.setattr(ticket.environment, "JWT_SECRET", "synthetic")
+    fetch = AsyncMock()
+    monkeypatch.setattr(ticket, "download_authorized_object_response", fetch)
+    key = "knowledge_base/shared.pdf"
+    token = issue_object_ticket(key, 60, secret="synthetic", binding=("user1", "tenant1", 1, 2))
+    for requested, mode in ((key, "redirect"), (key + ".other", "stream"), ("attachments/user1/x", "stream")):
+        with pytest.raises(HTTPException) as denied:
+            await file_management_app.get_storage_file(
+                object_name=requested, download=mode, expires=60, filename=None,
+                authorization=MOCK_AUTH, http_request=make_download_request(), ticket=token,
+            )
+        assert denied.value.status_code == 403
+    fetch.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_source_link_rejects_invalid_ttl_for_single_and_batch():
+    key = "knowledge_base/shared.pdf"
+    with pytest.raises(HTTPException) as denied:
+        await file_management_app.get_storage_file(
+            object_name=key, download="ignore", expires=0, filename=None,
+            authorization=MOCK_AUTH, http_request=make_download_request(),
+        )
+    assert denied.value.status_code == 400
+    batch = await file_management_app.get_storage_file_batch_urls(
+        request_data={"object_names": [key]}, expires=0, authorization=MOCK_AUTH,
+    )
+    assert batch["success_count"] == 0 and not batch["results"][0].get("url")
+
+
+@pytest.mark.asyncio
+async def test_source_authorization_backpressure_keeps_existing_error(monkeypatch):
+    busy = file_management_app.ManagementReadBusyError
+    monkeypatch.setattr(file_management_app, "source_read_bindings", AsyncMock(side_effect=busy()))
+    with pytest.raises(busy):
+        await file_management_app.get_storage_files(
+            prefix="", limit=1, include_urls=True, authorization=MOCK_AUTH,
+        )
+    with pytest.raises(busy):
+        await file_management_app.get_storage_file_batch_urls(
+            request_data={"object_names": ["knowledge_base/one"]}, expires=5, authorization=MOCK_AUTH,
+        )
 
 
 # --- remove_storage_file tests ---
@@ -950,29 +1008,27 @@ async def test_get_storage_file_batch_urls_validation_error():
 @pytest.mark.asyncio
 async def test_get_storage_file_batch_urls_mixed(monkeypatch):
     async def fake_get(object_name, expires):
-        if object_name == "knowledge_base/ok.txt":
+        if object_name == "attachments/user1/ok.txt":
             return {"success": True, "url": "http://u"}
         raise RuntimeError("bad")
 
     monkeypatch.setattr(file_management_app, "get_file_url_impl", fake_get)
     out = await file_management_app.get_storage_file_batch_urls(
-        request_data={"object_names": ["knowledge_base/ok.txt", "knowledge_base/bad.txt"]}, expires=5, authorization=MOCK_AUTH
+        request_data={"object_names": ["attachments/user1/ok.txt", "attachments/user1/bad.txt"]}, expires=5, authorization=MOCK_AUTH
     )
     assert out["total"] == 2
     assert out["success_count"] == 1
-    assert any(item["object_name"] == "knowledge_base/bad.txt" and item["success"] is False for item in out["results"])
+    assert any(item["object_name"] == "attachments/user1/bad.txt" and item["success"] is False for item in out["results"])
 
 
 @pytest.mark.asyncio
 async def test_get_storage_file_batch_urls_all_denied(monkeypatch):
     """Test batch URLs when all files are denied access."""
-    def fake_check_access(object_name, user_id, caller_tenant_id=None, required_permission="READ"):
-        return False  # Deny all access
+    monkeypatch.setattr(file_management_app, "source_read_bindings", AsyncMock(return_value={}))
 
     async def fake_get(object_name, expires):
         return {"success": True, "url": "http://u"}
 
-    monkeypatch.setattr(file_management_app, "check_file_access", fake_check_access)
     monkeypatch.setattr(file_management_app, "get_file_url_impl", fake_get)
 
     out = await file_management_app.get_storage_file_batch_urls(
@@ -999,7 +1055,7 @@ async def test_get_storage_file_batch_urls_error(monkeypatch):
     monkeypatch.setattr(file_management_app, "get_file_url_impl", fake_get)
 
     out = await file_management_app.get_storage_file_batch_urls(
-        request_data={"object_names": ["knowledge_base/file1.txt"]},
+        request_data={"object_names": ["attachments/user1/file1.txt"]},
         expires=5,
         authorization=MOCK_AUTH
     )
@@ -1618,7 +1674,7 @@ async def test_preview_file_pdf_success(monkeypatch):
     assert 'test.pdf' in cd
     assert resp.headers.get('accept-ranges') == 'bytes'
     assert resp.headers.get('content-length') == '2048'
-    assert resp.headers.get('cache-control') == 'public, max-age=3600'
+    assert resp.headers.get('cache-control') == 'private, no-store'
     assert 'knowledge_base/test.pdf' in resp.headers.get('etag', '')
     assert await consume_response(resp) == b'PDF content'
     mock_stream.aclose.assert_awaited_once()
