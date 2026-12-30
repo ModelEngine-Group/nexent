@@ -54,7 +54,7 @@ class TestChunkEndpoints:
         body = response.json()
         assert body["total_count"] == 21
         assert body["has_more"] is False
-        assert body["total_reliable"] is True
+        assert "total_reliable" not in body
 
     def test_search_requires_read_and_forwards_file_name(self):
         client = _client()
@@ -65,7 +65,6 @@ class TestChunkEndpoints:
             "value": [{"chunk_id": 1001, "chunk_text": "检索内容"}],
             "total_count": 1,
             "has_more": False,
-            "total_reliable": True,
         }
         with patch.object(aidp_permission_service, "require_permission",
                           return_value=MagicMock(permission="READ_ONLY")) as mock_perm, \
@@ -107,7 +106,7 @@ class TestChunkEndpoints:
 
         assert response.status_code == HTTPStatus.OK
         body = response.json()
-        assert body["total_reliable"] is True
+        assert "total_reliable" not in body
         assert body["total_count"] == total
         assert body["has_more"] is expected_more
         assert body["value"] == rows

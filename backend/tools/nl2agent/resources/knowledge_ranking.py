@@ -8,7 +8,6 @@ from typing import Any
 
 from rapidfuzz import fuzz
 
-
 _GENERIC_TERMS = {
     "知识库",
     "知识",

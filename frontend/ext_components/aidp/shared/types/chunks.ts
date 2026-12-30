@@ -29,7 +29,6 @@ export interface AidpChunkListResponse {
   value: AidpChunk[];
   total_count: number;
   has_more: boolean;
-  total_reliable: true;
 }
 
 /** Body for adding a chunk: the contract accepts only these two fields. */

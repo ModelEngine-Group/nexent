@@ -191,7 +191,6 @@ async def list_chunks(
     payload = {
         **result,
         "has_more": page * page_size < result["total_count"],
-        "total_reliable": True,
     }
     return JSONResponse(status_code=HTTPStatus.OK, content=payload)
 

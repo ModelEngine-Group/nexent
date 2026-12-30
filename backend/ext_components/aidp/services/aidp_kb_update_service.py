@@ -14,7 +14,6 @@ from ext_components.aidp.services.aidp_access_service import (
 )
 from ext_components.aidp.services.aidp_service import update_aidp_kb_impl
 
-
 logger = logging.getLogger(__name__)
 
 

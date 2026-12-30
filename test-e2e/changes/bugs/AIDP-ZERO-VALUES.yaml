@@ -20,12 +20,13 @@ change:
   affected_cases:
     existing: []
     added: []
-    modified: []
+    modified: [AIDP-TRIPLES-EDGES-D2-001]
     retired: []
   traditional_ut:
     decision: strengthen
     behaviors:
       - Map separate create, list and detail responses. Verify rules pagination, file history and graph counts.
+      - Check row-level edge totals during spreadsheet export, task error strings and upload history statuses and timestamps.
       - Verify chunk totals for empty files, full final pages, a stale next link and files over 5000 chunks.
       - Preserve zero identifiers in ontology lists, entity relationship writes, metadata and async task handling.
       - Preserve file identities, folder information and sensitive word IDs. Use current counts even when the catalog contains older positive values.
@@ -38,6 +39,8 @@ change:
       - test/backend/ext_components/aidp/test_aidp_sensitive_word_service.py
       - test/ext_components/aidp/test_aidp_mgmt_app_sensitive_chunks_a.py
       - test/ext_components/aidp/test_aidp_graph_service.py
+      - test/ext_components/aidp/test_aidp_triple_spreadsheet.py
+      - test/ext_components/aidp/test_aidp_mgmt_mock_server.py
       - test/ext_components/aidp/test_aidp_mgmt_app.py
       - test/ext_components/aidp/test_aidp_service.py
       - test/ext_components/aidp/test_aidp_client.py

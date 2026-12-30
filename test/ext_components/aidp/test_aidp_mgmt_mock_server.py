@@ -262,7 +262,8 @@ def test_processing_delay_can_still_hide_new_upload_until_ingestion_finishes(moc
         json={"dir_path": "/aidp/knowledge/kb-1", "page": 1},
     )
     assert history.status_code == 200
-    assert any(item["file_name"] == "处理中.txt" for item in history.json()["value"])
+    item = next(item for item in history.json()["value"] if item["file_name"] == "处理中.txt")
+    assert item["status"] == "EXTRACTING"
 
 
 @pytest.mark.parametrize("seconds", [-1, 601])
@@ -525,6 +526,7 @@ def test_history_reports_the_filtered_total_and_keeps_next_link(
 
     body = response.json()
     assert [item["file_uuid"] for item in body["value"]] == ["f-1", "f-2"]
+    assert all(item["status"] == "COMPLETED" for item in body["value"])
     assert body["total_count"] == 2
     assert body["total_record_count"] == 2
     assert body["next_link"] is not None
@@ -559,8 +561,9 @@ def test_history_total_count_is_page_local(mock_aidp_server):
 def test_history_separates_ingestion_and_graph_failure_counts(mock_aidp_server):
     server = mock_aidp_server
     server._KNOWLEDGE_BASES["kb-1"] = {"kds_name": "Demo"}
+    now = int(time.time())
     server._DOCUMENTS_BY_KB["kb-1"] = [
-        {"file_uuid": str(index), "status": status, "first_upload_time": time.time()}
+        {"file_uuid": str(index), "status": status, "first_upload_time": now - 60, "update_time": now}
         for index, status in enumerate([3, 5, "GRAPHFAILED"])
     ]
     response = TestClient(server.app).post(
@@ -571,11 +574,19 @@ def test_history_separates_ingestion_and_graph_failure_counts(mock_aidp_server):
     assert response.status_code == 200
     body = response.json()
     assert len(body["value"]) == 1
+    row = body["value"][0]
+    assert row["status"] == "FAILED"
+    assert row["start_time"] == str(now - 60)
+    assert row["updated_at"] == str(now)
     assert body["failed_record_count"] == 1
     assert body["graph_failed_record_count"] == 2
     client = TestClient(server.app)
     base = "/KnowledgeBase/Tenants/aidp/KnowledgeBases/kb-1/KnowledgeFiles"
     headers = {"Authorization": "Bearer mock-aidp-key"}
+    graph_failures = client.post(f"{base}/History", headers=headers, json={
+        "dir_path": "/aidp/knowledge/kb-1", "status": 5, "page": 1, "page_size": 10,
+    }).json()["value"]
+    assert [item["status"] for item in graph_failures] == ["GRAPHFAILED", "GRAPHFAILED"]
     retry = client.post(f"{base}/Retry", headers=headers, json={
         "retry_file_info": [{"file_uuid": "2", "only_retry_graph": True}]
     })
@@ -1630,6 +1641,12 @@ def test_task_listing_supports_repeated_task_type_filter(mock_aidp_server):
     headers = {"Authorization": f"Bearer {server.EXPECTED_API_KEY}"}
 
     path = f"/KnowledgeBase/Tenants/{server.TENANT}/Tasks"
+    tasks = client.get(path, headers=headers).json()["value"]
+    assert all(isinstance(task["error_message"], str) for task in tasks)
+    partial = next(task for task in tasks if task["status"] == "partial_success")
+    assert json.loads(partial["error_message"])["first_error"]["error_code"] == 1768
+    assert client.get(f"{path}/{partial['id']}", headers=headers).json() == partial
+
     params = {"page_size": 1, "task_type": ["ontology_edit", "metadata_edit"]}
 
     response = client.get(path, params={**params, "page": 1}, headers=headers)

@@ -1,38 +1,21 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+from infrastructure.rdb.account_access import get_user_role_by_tenant
+from permission.authorization.models import CurrentUser
 import asyncio
 import hashlib
 import json
 import logging
 import time
 from contextlib import aclosing
+from http import HTTPStatus
 from os.path import basename
 from typing import Any, Dict, List, Literal, Optional
 
-from infrastructure.rdb.account_access import get_user_role_by_tenant
-from infrastructure.rdb.token_usage import log_token_usage
-from infrastructure.redis.run_state import runtime_state_service
-from infrastructure.system_configuration.runtime import get_config_snapshot
-from nexent.core.concurrency import ManagedTaskSpec, run_blocking
 from starlette.datastructures import UploadFile
 from starlette.responses import StreamingResponse
-from web.server.chat_stream import announce_chat_creation, finish_chat_response, with_sse_heartbeat
-from web.server.northbound_attachments import normalize_northbound_attachments
 
-from agentos.errors import (
-    RuntimeMetadataValidationCode,
-    RuntimeMetadataValidationError,
-    RuntimeServiceTimeoutError,
-    RuntimeServiceUnavailableError,
-    RuntimeUpstreamError,
-)
-from agentos.protocol import AgentResume
-from agentos.runtime_metadata import (
-    runtime_metadata_hash,
-    validate_runtime_metadata,
-)
-from agentos.settings import ToolParamsRequest
-from contracts.access.authentication import NorthboundContext
 from contracts.agent.requests import AgentRequest
+from contracts.access.authentication import NorthboundContext
 from contracts.constants.constants import ASSET_OWNER_TENANT_ID
 from contracts.constants.environment import (
     AIDP_API_KEY,
@@ -41,6 +24,7 @@ from contracts.constants.environment import (
     NORTHBOUND_RATE_LIMIT_PER_MINUTE,
 )
 from contracts.errors.codes import ErrorCode
+from agentos.errors import RuntimeMetadataValidationCode
 from contracts.errors.exceptions import (
     AppException,
     ConversationNotFoundError,
@@ -48,17 +32,24 @@ from contracts.errors.exceptions import (
     NorthboundStopInProgressError,
     UnauthorizedError,
 )
+from agentos.errors import (
+    RuntimeMetadataValidationError,
+    RuntimeServiceTimeoutError,
+    RuntimeServiceUnavailableError,
+    RuntimeUpstreamError,
+)
+from agentos.settings import ToolParamsRequest
 from management.db.conversation.repository import (
     get_conversation_list,
     get_conversation_messages,
 )
+from infrastructure.rdb.token_usage import log_token_usage
+from agentos.protocol import AgentResume
 from management.db.knowledge_base.repository import get_knowledge_info_by_tenant_id
 from management.services.agent.catalog import get_agent_by_name_impl
-from management.services.agent.runtime.client import (
-    forward_agent_stop,
-    forward_conversation_resume,
-    forward_northbound_run,
-)
+from management.services.agent.runtime.client import forward_agent_stop, forward_conversation_resume, forward_northbound_run
+from web.server.chat_stream import SSE_HEARTBEAT as _SSE_HEARTBEAT
+from web.server.chat_stream import announce_chat_creation, finish_chat_response, with_sse_heartbeat
 from management.services.agent.versions import list_published_agents_impl
 from management.services.conversation.service import (
     create_new_conversation,
@@ -73,15 +64,22 @@ from management.services.file.service import (
     upload_to_minio,
     validate_urls_access,
 )
+from permission.authorization.knowledge_scope import AIDP_TOOL_CLASS, LOCAL_TOOL_CLASS
 from management.services.knowledge_base.scope import get_agent_knowledge_capabilities
 from management.services.knowledge_base.service import ElasticSearchService
 from management.services.model.management import list_models_for_tenant
+from management.utils.model_credentials import sanitize_model_credentials
+from agentos.runtime_metadata import (
+    runtime_metadata_hash,
+    validate_runtime_metadata,
+)
 from management.services.model.resolver import get_model_descriptor
 from management.thread_management import config_thread_manager
-from management.utils.model_credentials import sanitize_model_credentials
-from permission.authorization.knowledge_scope import AIDP_TOOL_CLASS, LOCAL_TOOL_CLASS
-from permission.authorization.models import CurrentUser
+from nexent.core.concurrency import ManagedTaskSpec, run_blocking
 
+from web.server.northbound_attachments import normalize_northbound_attachments
+from infrastructure.redis.run_state import runtime_state_service
+from infrastructure.system_configuration.runtime import get_config_snapshot
 
 logger = logging.getLogger("northbound_service")
 
@@ -89,9 +87,10 @@ _SSE_HEARTBEAT_INTERVAL_SECONDS = 30.0
 
 
 async def search_hybrid_for_northbound(ctx, payload):
-    from agentos.identity import ServicePrincipal
     from management.services.knowledge_base.hybrid import search_runtime_hybrid
     from management.services.knowledge_base.names import resolve_search_index_names
+
+    from agentos.identity import ServicePrincipal
 
     actor = ServicePrincipal(ctx.user_id, ctx.tenant_id)
     resolved = await resolve_search_index_names(payload.index_names, actor)
@@ -114,8 +113,9 @@ _RUNTIME_METADATA_ERROR_CODE_MAP = {
 async def create_knowledge_base_for_northbound(*, ctx, knowledge_name, embedding_dim=None,
     embedding_model_id, ingroup_permission=None, group_ids=None, preserve_source_file=None, grant=None):
     """Preserve the Northbound creation contract with the actual API-key actor."""
-    from agentos.identity import ServicePrincipal
     from management.services.knowledge_base.creation import create_knowledge_base
+
+    from agentos.identity import ServicePrincipal
 
     return await create_knowledge_base(knowledge_name, ServicePrincipal(ctx.user_id, ctx.tenant_id),
         embedding_dim=embedding_dim, embedding_model_id=embedding_model_id, ingroup_permission=ingroup_permission,
@@ -124,8 +124,9 @@ async def create_knowledge_base_for_northbound(*, ctx, knowledge_name, embedding
 
 async def list_knowledge_indices_for_northbound(*, ctx, pattern='*'):
     """Preserve the public northbound list while using the authorized catalog."""
-    from agentos.identity import ServicePrincipal
     from management.services.knowledge_base.inventory import list_knowledge_indices
+
+    from agentos.identity import ServicePrincipal
 
     return await list_knowledge_indices(ServicePrincipal(ctx.user_id, ctx.tenant_id), ctx.tenant_id,
                                         pattern=pattern, include_stats=True)
@@ -133,16 +134,18 @@ async def list_knowledge_indices_for_northbound(*, ctx, pattern='*'):
 
 async def list_knowledge_files_for_northbound(*, ctx, index_name):
     """Keep the northbound file contract while supplying the current actor."""
-    from agentos.identity import ServicePrincipal
     from management.services.knowledge_base.file.listing import list_knowledge_files
+
+    from agentos.identity import ServicePrincipal
 
     return await list_knowledge_files(index_name, ServicePrincipal(ctx.user_id, ctx.tenant_id))
 
 
 async def list_knowledge_chunks_for_northbound(*, ctx, index_name, page=None, page_size=None, path_or_url=None):
     """Keep Northbound chunk responses while signing AgentOS calls as the actual user."""
-    from agentos.identity import ServicePrincipal
     from management.services.knowledge_base.chunk.browser import KnowledgeChunkBrowser
+
+    from agentos.identity import ServicePrincipal
 
     return await KnowledgeChunkBrowser().browse(index_name, ServicePrincipal(ctx.user_id, ctx.tenant_id),
         page=page, page_size=page_size, path_or_url=path_or_url)
@@ -167,8 +170,9 @@ async def delete_knowledge_base_for_northbound(*, ctx, index_name):
 
 async def process_uploaded_knowledge_for_northbound(*, ctx, index_name, upload_result):
     """Adapt standard ingestion to the existing northbound upload response contract."""
-    from agentos.identity import ServicePrincipal
     from management.services.knowledge_base.ingestion.admission import submit_knowledge_files
+
+    from agentos.identity import ServicePrincipal
 
     _, paths, names = upload_result
     identities = {row["object_name"]: row.get("file_id") for row in getattr(upload_result, "file_records", [])}
