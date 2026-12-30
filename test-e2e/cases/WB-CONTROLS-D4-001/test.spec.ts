@@ -3,6 +3,7 @@
 import { expect } from "playwright/test";
 import { journey } from "../../infra/automation/d4/runner/journey";
 import { prepareWorkbench } from "../../infra/automation/d4/fixtures/workbench-controls";
+import { checkTagPanel, tagFilterButton } from "../../infra/automation/d4/helpers/workbench-tags";
 
 journey("WB-CONTROLS-D4-001", async ({ page, contract }) => {
   const pageSize = 10;
@@ -164,7 +165,7 @@ journey("WB-CONTROLS-D4-001", async ({ page, contract }) => {
       }).toBe(page.viewportSize()!.width);
       const search = drawer.getByRole("searchbox");
       const searchBox = await search.boundingBox();
-      const tagButton = await drawer.getByRole("button", { name: "标签筛选", exact: true }).boundingBox();
+      const tagButton = await tagFilterButton(drawer).boundingBox();
       expect(Math.abs(searchBox!.y + searchBox!.height / 2 - tagButton!.y - tagButton!.height / 2)).toBeLessThanOrEqual(1);
       expect(searchBox!.x + searchBox!.width).toBeLessThan(tagButton!.x);
       const list = drawer.locator("[data-resource-list]");
@@ -219,9 +220,7 @@ journey("WB-CONTROLS-D4-001", async ({ page, contract }) => {
       expect(Math.abs((await search.boundingBox())!.y - searchY)).toBeLessThanOrEqual(1);
       await page.setViewportSize({ width: 1174, height: 1188 });
       await verifyLayout();
-      await drawer.getByRole("button", { name: "标签筛选", exact: true }).click();
-      await expect(page.locator(".ant-popover:visible").getByText("Business", { exact: true }).first()).toBeVisible();
-      await drawer.getByRole("button", { name: "标签筛选", exact: true }).click();
+      await checkTagPanel(page, drawer);
       await closeDrawer();
       await expect(drawer).toHaveCount(0);
     }
@@ -236,15 +235,9 @@ journey("WB-CONTROLS-D4-001", async ({ page, contract }) => {
       await expect(drawer.getByRole("button",{name:"编辑",exact:true})).toHaveCount(0);
       await expect(drawer.getByRole("option", { name: "Internal Analyst", exact: true })).toHaveAttribute("aria-selected", "false");
       await drawer.getByRole("option", { name: "Internal Analyst", exact: true }).click();
-      await drawer.getByRole("button", { name: "标签筛选", exact: true }).click();
-      await page.locator(".ant-popover:visible").getByRole("combobox").last().click();
-      await page.locator(".ant-select-dropdown:visible").getByText("Finance", { exact: true }).click();
+      await checkTagPanel(page, drawer, true);
       await expect.poll(() => state.filters.length).toBeGreaterThan(0);
-      await expect.poll(async () => {
-        const values = await page.locator(".ant-popover:visible .ant-select").last().boundingBox();
-        const options = await page.locator(".ant-select-dropdown:visible").boundingBox();
-        return options!.y - values!.y - values!.height;
-      }).toBeGreaterThanOrEqual(-1);
+      expect(state.filters[0].predicates).toEqual([{ definition_id: 1, value_ids: [1] }]);
       expect(state.filters[0].resource_ids).toEqual(Array.from({ length: resourceCount }, (_, i) => String(7 + i)));
       await expect(drawer.getByRole("option", { name: "Internal Analyst", exact: true })).toHaveAttribute("aria-selected", "true");
       await drawer.getByRole("tab", { name: "仓库", exact: true }).click();

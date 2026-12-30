@@ -26,6 +26,7 @@ import {
   KnowledgeBaseListFacets,
   KnowledgeBaseListQuery,
   KnowledgeBaseStatistics,
+  KnowledgeBaseDeletionResult,
 } from "@/types/knowledgeBase";
 import { KNOWLEDGE_BASE_ACTION_TYPES } from "@/const/knowledgeBase";
 
@@ -169,7 +170,7 @@ export const KnowledgeBaseContext = createContext<{
     quota_limit_bytes?: number | null,
     grant?: GrantPayload
   ) => Promise<KnowledgeBase>;
-  deleteKnowledgeBase: (id: string, onPending?: () => void) => Promise<true | "pending" | "blocked">;
+  deleteKnowledgeBase: (id: string) => Promise<KnowledgeBaseDeletionResult>;
   selectKnowledgeBase: (id: string) => void;
   setActiveKnowledgeBase: (kb: KnowledgeBase | null) => void;
   updateKnowledgeBase: (kb: KnowledgeBase) => void;
@@ -203,7 +204,9 @@ export const KnowledgeBaseContext = createContext<{
   createKnowledgeBase: async () => {
     throw new Error("KnowledgeBaseProvider is required");
   },
-  deleteKnowledgeBase: async () => "pending",
+  deleteKnowledgeBase: async () => {
+    throw new Error("KnowledgeBaseProvider is required to delete a knowledge base");
+  },
   selectKnowledgeBase: () => {},
   setActiveKnowledgeBase: () => {},
   updateKnowledgeBase: () => {},
@@ -551,25 +554,12 @@ export const KnowledgeBaseProvider: React.FC<KnowledgeBaseProviderProps> = ({
     [t]
   );
 
-  // Delete knowledge base - memoized with useCallback
-  const deleteKnowledgeBase = useCallback(
-    async (...args: Parameters<typeof knowledgeBaseService.deleteKnowledgeBase>) => {
-      try {
-        const status = await knowledgeBaseService.deleteKnowledgeBase(...args);
-        if (status) return status;
-        dispatch({
-          type: KNOWLEDGE_BASE_ACTION_TYPES.DELETE_KNOWLEDGE_BASE,
-          payload: args[0],
-        });
-        return true;
-      } catch (error) {
-        log.error(t("knowledgeBase.error.delete"), error);
-        // Keep the original API error so the caller can show its EDS code/details.
-        throw error;
-      }
-    },
-    [t]
-  );
+  const deleteKnowledgeBase = useCallback(async (id: string) => {
+    const receipt = await knowledgeBaseService.deleteKnowledgeBase(id);
+    // Both confirmed and admitted deletions revoke access to the detail.
+    dispatch({ type: KNOWLEDGE_BASE_ACTION_TYPES.DELETE_KNOWLEDGE_BASE, payload: id });
+    return receipt;
+  }, []);
 
   // Add a function to refresh the knowledge base data
   const refreshKnowledgeBaseData = useCallback(

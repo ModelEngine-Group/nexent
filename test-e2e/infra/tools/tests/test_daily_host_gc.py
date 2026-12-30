@@ -42,4 +42,6 @@ class MaintenanceTests(unittest.TestCase):
                    "Config": {"Labels": {gc.TEMP_LABEL: "true"}}} for i in range(1, 7)]
         images[0]["Config"] = {}
         images[1]["RepoTags"] = ["ut-runner:latest"]
+        images.extend({**images[2], "Id": tag, "RepoTags": [f"postgres:{tag}"]}
+                      for tag in ("15", "15-alpine", "14"))
         self.assertEqual(list(gc.image_candidates(images, {3}, time.time())), [4])

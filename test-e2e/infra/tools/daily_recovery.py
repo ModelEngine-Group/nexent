@@ -150,6 +150,8 @@ class DailyRetry:
                     or plain(batch).parent != self.home / "runs/repository-daily"
                     or plain(backup) != self.home / "runtime/deployment-switch-backups" / batch.name):
                 raise ValueError("unowned recovery paths")
+            if (backup / "a2a-pending.json").exists():
+                raise RuntimeError("Verify and restore the pending A2A system timeout before redeploying")
             if "owner_pid" in value:
                 if owner_alive(value["owner_pid"]):
                     raise RuntimeError("Previous deployment owner is still active")

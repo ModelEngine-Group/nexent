@@ -1,5 +1,6 @@
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
+import { copyJiuwenFixture } from "../../infra/automation/d4/runner/jiuwen-fixture";
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
@@ -24,7 +25,7 @@ journey("JIUWEN-WORKBENCH-HITL-D4-001", async ({ page, expect, contract }) => {
         "PYTHONPATH=/opt:/opt/backend",
         container,
         "/opt/backend/.venv/bin/python",
-        target + ".py",
+        target + ".pyz",
         mode,
         target + ".json",
         ...args.map(String),
@@ -33,14 +34,7 @@ journey("JIUWEN-WORKBENCH-HITL-D4-001", async ({ page, expect, contract }) => {
         .split(/\r?\n/)
         .at(-1)!,
     );
-  docker(
-    "cp",
-    join(
-      process.env.NEXENT_REPO!,
-      "test-e2e/cases/JIUWEN-WORKBENCH-HITL-D4-001/fixture.py",
-    ),
-    container + ":" + target + ".py",
-  );
+  copyJiuwenFixture("JIUWEN-WORKBENCH-HITL-D4-001", container, target + ".pyz");
   let started = false,
     state: any,
     cid = 0,
@@ -78,7 +72,7 @@ journey("JIUWEN-WORKBENCH-HITL-D4-001", async ({ page, expect, contract }) => {
         container,
         "python",
         "-c",
-        `from pathlib import Path;Path('${target}.py').unlink(missing_ok=True)`,
+        `from pathlib import Path;Path('${target}.pyz').unlink(missing_ok=True)`,
       );
     }
   });

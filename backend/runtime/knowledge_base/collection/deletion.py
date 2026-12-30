@@ -28,6 +28,7 @@ from runtime.knowledge_base.ingestion.worker import cancellable_context
 from runtime.knowledge_base.ports.base_deletion import (
     knowledge_base_deletion_ports,
     native_collection_absent,
+    verify_native_setup,
 )
 
 logger = logging.getLogger(__name__)
@@ -35,11 +36,12 @@ logger = logging.getLogger(__name__)
 
 class KnowledgeBaseDeletionService:
     def __init__(self, client, *, ports=knowledge_base_deletion_ports,
-                 native_absent=native_collection_absent, operation_seconds=10):
+                 native_absent=native_collection_absent, verify_setup=verify_native_setup, operation_seconds=10):
         if type(operation_seconds) not in {int, float} or not 0 < operation_seconds <= 30:
             raise InvalidInput()
         self.client, self.ports, self.seconds = client, ports, operation_seconds
         self.native_absent = native_absent
+        self.verify_setup = verify_setup
 
     async def delete(self, request, actor, *, context=None):
         if not isinstance(request, KnowledgeBaseDelete):
@@ -65,8 +67,9 @@ class KnowledgeBaseDeletionService:
     def _prepare(self, request, actor, grant, context):
         with self.ports(actor, grant, context=context) as (records, _):
             journal = KnowledgeBaseDeletionJournal(records, actor, grant)
-            return (journal.reserve(request, context=context) if isinstance(request, KnowledgeBaseDelete)
-                    else (journal.record(request, context=context), False))
+            if isinstance(request, KnowledgeBaseDelete):
+                return journal.reserve(request, context=context, verify_setup=self.verify_setup)
+            return journal.record(request, context=context), False
 
     def _physical(self, row, owner, actor, grant, context):
         with self.ports(actor, grant, context=context) as (records, vectors):

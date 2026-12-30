@@ -61,6 +61,7 @@ def release_knowledge_artifacts(jobs, resources, reference, *, user_id, context,
             closed_attempt = (
                 row['status'] in {'failed', 'cancelled'}
                 and row['artifact'] is None and bool(row['attempt_id'])
+                and (row['status'] != 'cancelled' or bool(row['owner_id']))
             )
             if row['reconcile_required'] and not (closed_attempt or releasing):
                 released = False

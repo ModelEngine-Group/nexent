@@ -785,6 +785,36 @@ def _native_image(image, knowledge_id, document):
         raise Conflict() from None
 
 
+def _check_native_layout(reader, index, dimensions):
+    identities = reader.identities()
+    reader.read_mappings()
+    fields = reader.mappings[index]
+    embedding = fields.get("embedding", {})
+    path = fields.get("path_or_url", {})
+    if (not _searchable_vector(embedding, dimensions) or embedding.get("similarity", "cosine") != "cosine"
+        or path.get("type") != "keyword" or path.get("index", True) is not True):
+        raise Conflict()
+    if reader.identities() != identities:
+        raise Conflict()
+
+
+def verify_native_collection(actor, resource, dimensions, *, context):
+    """Read the original index without creating it or replaying an interrupted setup."""
+    engine = record_engine(context)
+    try:
+        require_index_owner(actor, resource, context=context, engine=engine)
+        with closing(_configured_client(context.remaining())) as client:
+            reader = _NativeHybrid(client, {resource.collection: resource.resource_tenant_id}, context)
+            try:
+                _check_native_layout(reader, resource.collection, dimensions)
+            except (NotFound, Conflict):
+                return False
+            require_index_owner(actor, resource, context=context, engine=engine)
+            return True
+    finally:
+        close_owned(context, [engine.dispose])
+
+
 def ensure_native_collection(actor, resource, dimensions, *, context):
     """Create or verify an authorized original index without changing an existing schema."""
     index = resource.collection
@@ -810,16 +840,7 @@ def ensure_native_collection(actor, resource, dimensions, *, context):
                         raise OutcomeUnknown(operation_id=context.operation_id)
                     created = True
             try:
-                identities = reader.identities()
-                reader.read_mappings()
-                fields = reader.mappings[index]
-                embedding = fields.get("embedding", {})
-                path = fields.get("path_or_url", {})
-                if (not _searchable_vector(embedding, dimensions) or embedding.get("similarity", "cosine") != "cosine"
-                    or path.get("type") != "keyword" or path.get("index", True) is not True):
-                    raise Conflict()
-                if reader.identities() != identities:
-                    raise Conflict()
+                _check_native_layout(reader, index, dimensions)
                 require_index_owner(actor, resource, context=context, engine=engine)
             except (Conflict, NotFound, ScopeDenied, Unavailable) as error:
                 if created:

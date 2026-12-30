@@ -16,7 +16,7 @@ interface KnowledgeBaseBatchDeleteDialogProps {
   targets: KnowledgeBase[];
   canDelete: boolean;
   onCancel: () => void;
-  onComplete: (failures: Record<string, string>) => void;
+  onComplete: (failures: Record<string, string>, pendingIds: number[]) => void;
 }
 
 export default function KnowledgeBaseBatchDeleteDialog({
@@ -49,9 +49,11 @@ export default function KnowledgeBaseBatchDeleteDialog({
     if (deleting || !canDelete || !previews) return;
     setDeleting(true);
     const failures = new Map<string, string>();
+    const pendingIds: number[] = [];
     for (const target of targets) {
       try {
-        await knowledgeBaseService.deleteKnowledgeBase(target.id);
+        const receipt = await knowledgeBaseService.deleteKnowledgeBase(target.id);
+        if (receipt.status === "pending") pendingIds.push(receipt.knowledge_id);
       } catch (error) {
         failures.set(
           target.id,
@@ -63,7 +65,7 @@ export default function KnowledgeBaseBatchDeleteDialog({
         );
       }
     }
-    onComplete(Object.fromEntries(failures));
+    onComplete(Object.fromEntries(failures), pendingIds);
   };
 
   return (
