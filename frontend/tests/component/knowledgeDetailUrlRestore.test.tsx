@@ -87,11 +87,13 @@ vi.mock("@/app/knowledges/components/document/DocumentList", () => ({
     knowledgeBaseId,
     documents,
     onRefresh,
+    onDeleteKnowledgeBase,
     onSummaryFrequencyChange,
   }: {
     knowledgeBaseId: string;
     documents: Document[];
     onRefresh: () => void;
+    onDeleteKnowledgeBase: () => void;
     onSummaryFrequencyChange: (frequency: string) => void;
   }) {
     const { state } = useDocumentContext();
@@ -99,6 +101,7 @@ vi.mock("@/app/knowledges/components/document/DocumentList", () => ({
       state.isLoadingDocuments || state.loadingKbIds.has(knowledgeBaseId);
     return (
       <>
+        <button onClick={onDeleteKnowledgeBase}>Delete base</button>
         <div>document-list:{knowledgeBaseId}</div>
         <div role="status">
           {loading
@@ -161,6 +164,7 @@ function renderKnowledgePage() {
 }
 
 beforeEach(() => {
+  knowledgeBaseService.previewBoundAgents.mockResolvedValue({ agents: [] });
   routerSnapshot.search = null;
   window.history.replaceState(null, "", "/");
   knowledgeBaseService.getKnowledgeBasesInfo.mockResolvedValue({
@@ -215,7 +219,8 @@ test("reopens the knowledge base named in the address and resumes pending files"
   );
   expect(knowledgeBaseService.getAllFiles).toHaveBeenCalledWith(
     "kb-2",
-    "nexent"
+    "nexent",
+    expect.any(AbortSignal)
   );
   expect(
     await screen.findByText("report.pdf WAIT_FOR_PROCESSING")
@@ -378,4 +383,74 @@ test("a save from the previous knowledge base cannot reopen it after switching c
 
   expect(screen.getByText("document-list:kb-1")).toBeVisible();
   expect(window.location.search).toBe("?kb=kb-1");
+});
+
+async function confirmDelete() {
+  fireEvent.click(await screen.findByRole("button", { name: "Delete base" }));
+  fireEvent.click(await screen.findByText("knowledgeBase.modal.deleteConfirm.confirm"));
+  await waitFor(() => expect(knowledgeBaseService.deleteKnowledgeBase).toHaveBeenCalledOnce());
+}
+
+test.each([{ status: "success" }, { status: "pending", knowledge_id: 1 }])(
+  "leaves the target detail on $status and preserves other URL parameters",
+  async (receipt) => {
+    window.history.replaceState(null, "", "/?tab=local&kb=kb-1#top");
+    knowledgeBaseService.getKnowledgeBase.mockResolvedValue(first);
+    knowledgeBaseService.deleteKnowledgeBase.mockResolvedValue(receipt);
+    renderKnowledgePage();
+    await confirmDelete();
+    await waitFor(() => expect(window.location.search).toBe("?tab=local"));
+    expect(window.location.hash).toBe("#top");
+    expect(screen.queryByText("document-list:kb-1")).not.toBeInTheDocument();
+    expect(await screen.findByText(receipt.status === "pending"
+      ? "knowledgeBase.message.deletePending" : "knowledgeBase.message.deleteSuccess")).toBeVisible();
+  }
+);
+
+test("retains the active detail when deletion is rejected", async () => {
+  knowledgeBaseService.deleteKnowledgeBase.mockRejectedValue(new Error("Blocked"));
+  renderKnowledgePage();
+  fireEvent.click(await screen.findByRole("button", { name: "open-kb-1" }));
+  await confirmDelete();
+  await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+  expect(screen.getByText("document-list:kb-1")).toBeVisible();
+  expect(window.location.search).toBe("?kb=kb-1");
+});
+
+test.each([403, 404, "060101", "060104", "000202"])(
+  "clears an inaccessible detail on %s without requesting files", async (code) => {
+    window.history.replaceState(null, "", "/?kb=old");
+    knowledgeBaseService.getKnowledgeBase.mockRejectedValue({ code });
+    renderKnowledgePage();
+    await waitFor(() => expect(window.location.search).toBe(""));
+    expect(knowledgeBaseService.getAllFiles).not.toHaveBeenCalled();
+  }
+);
+
+test("a late deletion cancels the old request and keeps polling the new detail", async () => {
+  let accept!: () => void;
+  knowledgeBaseService.deleteKnowledgeBase.mockReturnValueOnce(
+    new Promise((resolve) => { accept = () => resolve({ status: "pending", knowledge_id: 1 }); })
+  );
+  const file = { id: "file-2", name: "next.pdf" };
+  knowledgeBaseService.getAllFiles
+    .mockReturnValueOnce(new Promise(() => {}))
+    .mockResolvedValueOnce([{ ...file, status: "PROCESSING" }])
+    .mockResolvedValue([{ ...file, status: "COMPLETED" }]);
+  const { rerenderPage } = renderKnowledgePage();
+  fireEvent.click(await screen.findByRole("button", { name: "open-kb-1" }));
+  const signal = knowledgeBaseService.getAllFiles.mock.calls[0][2];
+  await confirmDelete();
+
+  knowledgeBaseService.getKnowledgeBase.mockResolvedValue(second);
+  window.history.replaceState(null, "", "/?kb=kb-2");
+  rerenderPage();
+  expect(await screen.findByText("next.pdf PROCESSING")).toBeVisible();
+  await act(async () => accept());
+  expect(signal.aborted).toBe(true);
+  expect(
+    await screen.findByText("next.pdf COMPLETED", {}, { timeout: 6000 })
+  ).toBeVisible();
+  expect(screen.getByText("document-list:kb-2")).toBeVisible();
+  expect(window.location.search).toBe("?kb=kb-2");
 });

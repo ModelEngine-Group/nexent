@@ -9,6 +9,7 @@ import log from "@/lib/logger";
 
 class KnowledgeBasePollingService {
   private documentTimer: ReturnType<typeof setTimeout> | undefined;
+  private documentController?: AbortController;
   private knowledgeBasePollingInterval: number = 1000; // 1 second
   private documentPollingInterval: number = 3000; // 3 seconds
   private maxKnowledgeBasePolls: number = 60; // Maximum 60 polling attempts
@@ -27,6 +28,8 @@ class KnowledgeBasePollingService {
     if (this.activeKnowledgeBaseId !== kbId || this.documentTimer !== undefined)
       return;
 
+    const controller = new AbortController();
+    this.documentController = controller;
     let attempts = 0;
     const schedule = () => {
       const delay =
@@ -36,7 +39,11 @@ class KnowledgeBasePollingService {
       const timer = setTimeout(async () => {
         attempts++;
         try {
-          const documents = await knowledgeBaseService.getAllFiles(kbId);
+          const documents = await knowledgeBaseService.getAllFiles(
+            kbId,
+            undefined,
+            controller.signal
+          );
           // Leaving and reopening even the same KB invalidates this response.
           if (this.documentTimer !== timer) return;
           this.triggerDocumentsUpdate(kbId, documents);
@@ -49,6 +56,7 @@ class KnowledgeBasePollingService {
             return;
           }
         } catch (error) {
+          if (controller.signal.aborted) return;
           log.error(
             `Error polling knowledge base ${kbId} document status:`,
             error
@@ -63,9 +71,13 @@ class KnowledgeBasePollingService {
     schedule();
   }
 
-  stopDocumentPolling(): void {
+  stopDocumentPolling(kbId?: string): void {
+    // A deletion receipt can arrive after the user opens another detail.
+    if (kbId !== undefined && kbId !== this.activeKnowledgeBaseId) return;
     clearTimeout(this.documentTimer);
     this.documentTimer = undefined;
+    this.documentController?.abort();
+    this.documentController = undefined;
   }
 
   /**
