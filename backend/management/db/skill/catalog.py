@@ -62,15 +62,23 @@ def get_skill_repository_by_id_and_publisher(
     publisher_tenant_id: Optional[str] = None,
     *,
     db_session: Session | None = None,
+    for_update: bool = False,
 ) -> Optional[dict]:
-    """Fetch a repository listing scoped to the publisher tenant."""
+    """Fetch an active listing, optionally locking it for installation."""
+    if for_update and db_session is None:
+        raise ValueError("Locking a repository listing requires an open transaction")
+    filters = [
+        SkillRepository.skill_repository_id == repository_id,
+        SkillRepository.delete_flag != "Y",
+    ]
+    if publisher_tenant_id is not None:
+        filters.append(SkillRepository.publisher_tenant_id == publisher_tenant_id)
     with get_db_session(db_session) as session:
-        query = session.query(SkillRepository).filter(
-            SkillRepository.skill_repository_id == repository_id,
-            SkillRepository.delete_flag != "Y",
-            or_(publisher_tenant_id is None, SkillRepository.publisher_tenant_id == publisher_tenant_id),
-        )
-        record = query.first()
+        if for_update:
+            statement = select(SkillRepository).where(*filters).with_for_update()
+            record = session.scalar(statement.execution_options(populate_existing=True))
+            return as_dict(record) if record is not None else None
+        record = session.query(SkillRepository).filter(*filters).first()
         if record is not None and current_repository_session() is not None:
             lock_repository_source(session, "skill", publisher_tenant_id, record.skill_id)
             session.refresh(record)

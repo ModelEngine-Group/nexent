@@ -42,6 +42,31 @@ def test_lookup_locks_and_refreshes_listing_in_repository_transaction(monkeypatc
     session.refresh.assert_called_once_with(record)
 
 
+@pytest.mark.parametrize("publisher_tenant_id", [None, "target"])
+def test_install_lookup_locks_active_listing_with_configured_publisher_scope(
+    monkeypatch, mock_session, listing, publisher_tenant_id,
+):
+    session, _ = mock_session
+    _patch_session(monkeypatch, session)
+    listing_table = listing.skill_repository_id.table
+    for column_name in ("skill_repository_id", "publisher_tenant_id", "delete_flag"):
+        monkeypatch.setattr(listing_table, column_name, listing[column_name], raising=False)
+    monkeypatch.setattr(repo_db, "SkillRepository", listing_table)
+    session.scalar.return_value = SimpleNamespace(payload={"status": "shared"})
+
+    assert repo_db.get_skill_repository_by_id_and_publisher(
+        3, publisher_tenant_id, db_session=session, for_update=True,
+    ) == {"status": "shared"}
+
+    statement = session.scalar.call_args.args[0]
+    sql = str(statement)
+    assert sql.endswith("FOR UPDATE")
+    assert "WHERE skill_repository.skill_repository_id" in sql
+    assert "skill_repository.delete_flag !=" in sql
+    assert ("AND skill_repository.publisher_tenant_id =" in sql) == (publisher_tenant_id is not None)
+    assert statement.get_execution_options()["populate_existing"] is True
+
+
 @pytest.mark.parametrize("has_matches", [True, False])
 def test_repository_filters_keep_skill_ids_scoped_to_publisher(listing, has_matches):
     query = MagicMock()
