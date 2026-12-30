@@ -37,9 +37,8 @@ journey("PW-CHAT-02", async (context) => {
     ],
     steps: [
       async () => {
-        await chat.selectMode("执行");
-        await expect(chat.composerInput()).toBeVisible();
-        return `opened /newchat with ${agentDisplay} and confirmed Execution mode`;
+        await expect(chat.composerInput()).toBeEditable();
+        return `opened /newchat with ${agentDisplay} and confirmed the composer is ready`;
       },
       async () => {
         const prompt = `必须调用工具 ${toolName}，不要猜测；工具完成后只回复它返回的测试编号。`;

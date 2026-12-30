@@ -16,6 +16,7 @@ from contracts.agent.clarification import ClarificationResponse
 
 # Unit type used for the per-message annotation payload persisted on user
 # messages through conversation_message_unit_t.
+MESSAGE_EDIT_ORIGIN_UNIT_TYPE = "message_edit_origin"
 MESSAGE_ANNOTATIONS_UNIT_TYPE = "message_annotations"
 
 # Defensive caps mirroring the client-side limits; the backend truncates

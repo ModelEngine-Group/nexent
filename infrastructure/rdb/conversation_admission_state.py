@@ -509,6 +509,8 @@ def confirm_turn_in_session(session, conversation, turn: PreparedTurn) -> Prepar
             "conversation_id": conversation_id, "message_idx": row.prepared_message_index - 1,
             "role": "user", "content": user_turn["query"], "minio_files": user_turn["minio_files"],
         }
+        if user_turn.get("edited_from_message_id") is not None:
+            user_message["edited_from_message_id"] = user_turn["edited_from_message_id"]
         if user_turn.get("annotations") is not None:
             user_message["annotations"] = user_turn["annotations"]
         clarification = user_turn.get("clarification_response")

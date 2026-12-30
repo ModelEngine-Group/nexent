@@ -120,7 +120,7 @@ def exercise_northbound_admission(gateway_urls, stable_url, identity, api_key, a
         for side in results:
             tag = f"nb-quota-{side}"
             response = directed[side].post(NORTHBOUND_RUN, headers=key, json=payload(candidate, tag))
-            assert_admission_rejection(response, 429, "RUNTIME_CAPACITY_FULL")
+            assert_admission_rejection(response, 429, "THREAD_POOL_CAPACITY_FULL")
             assert_unstarted(read()[str(candidate)])
         assert model_tags() == {winning_tag: 1, second_tag: 1}
 

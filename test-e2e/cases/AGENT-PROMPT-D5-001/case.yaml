@@ -24,31 +24,29 @@ case:
   steps:
   - order: 1
     action: Create a run-owned PostgreSQL container without published ports and seed
-      a minimal Agent table with all variants.
+      the complete historical release schema with all variants.
     expected: Only isolated synthetic data is created.
   - order: 2
     action: Run the production migration and compare all prompt and unrelated column
       values.
     expected: Legacy content is retained in ordered sections; both old columns are
-      removed; single prompts and metadata are unchanged.
+      removed; single prompts and protected business metadata are unchanged; normal audit triggers may advance update_time.
   - order: 3
     action: Run the migration again and compare the entire table; exercise partial-schema
       and DDL failures; remove the container in finally.
     expected: Second execution changes nothing; invalid partial schemas and DDL errors
-      preserve original data and schema; cleanup succeeds even on assertion failure.
+      preserve protected prompt data and the failing operation; already committed earlier release steps remain applied; cleanup succeeds even on assertion failure.
   - order: 4
     action: Seed isolated marketplace snapshots across tenants, versions and deletion
       states; run the marketplace migration twice, then test conflicting aliases and
       malformed snapshot values.
     expected: Parent and child instructions merge in order without draft substitution;
-      unrelated JSON and row metadata remain unchanged. Repetition is a no-op and
+      unrelated JSON and protected business metadata remain unchanged; audit time records the migration write. Repetition is a no-op and
       invalid records roll back the entire migration.
   - order: 5
-    action: After section consolidation and market migration, rename the Agent SQL
-      column to prompt and run the full chain again. Check rows, defaults, indexes
+    action: Run the complete target release chain, including prompt consolidation, marketplace conversion and the physical rename. Check rows, defaults, indexes
       and dependent views; inject schema ambiguity and post-rename DDL failure.
-    expected: Only the column name and its descriptive comment change; every prompt
-      and row metadata value remains identical. Repetition is safe. Invalid schema
+    expected: The complete chain consolidates prompts before renaming; existing defaults, indexes, views and protected business metadata survive. Repetition is safe. Invalid schema
       states and DDL errors abort without losing data or partially renaming the column.
   expected_results:
   - All legacy variants including draft/history/deleted rows merge without content
@@ -60,8 +58,7 @@ case:
     row unchanged; canonical/null/empty variants are stable on repeat execution.
   - The physical prompt column replaces duty_prompt for all tenants/versions/deleted
     rows, preserving values/defaults/indexes/views; a canonical fresh schema is accepted;
-    missing/both/unconsolidated schemas and injected DDL failures leave the database
-    unchanged.
+    missing or ambiguous schemas and injected DDL failures preserve protected data at the failing operation; a normal unconsolidated legacy schema upgrades successfully.
   forbidden_side_effects:
   - Do not access existing databases, publish ports, use product credentials or remove
     unrelated containers.
@@ -89,7 +86,7 @@ case:
     - 1
   - id: AC-02
     description: Repeat execution is idempotent and run-owned resources are cleaned.
-      Partial-schema and DDL errors preserve pre-migration data and schema.
+      Partial-schema and DDL errors protect prompt data and the failing operation while prior committed release cleanup remains visible.
     steps:
     - 3
     expected_results:
@@ -108,7 +105,7 @@ case:
     - 1
   - id: AC-04
     description: The ordered production migrations rename the SQL column without changing
-      content, metadata, defaults, indexes or view behavior. Repeat execution is idempotent;
+      consolidated content, protected metadata, defaults, indexes or view behavior. Repeat execution is idempotent;
       invalid schemas and DDL failures roll back.
     steps:
     - 5

@@ -3,11 +3,12 @@ case_id: PW-AGENT-COPY-01
 acceptance_bindings:
   AC-COPY-UNIQUE: [PW-AGENT-COPY-01]
   AC-COPY-AVAILABLE: [PW-AGENT-COPY-01]
+  AC-COPY-GUIDE: [PW-AGENT-COPY-01]
 implementations:
 - framework: playwright
   file: test.spec.ts
   selector: PW-AGENT-COPY-01
-notes: Fixed D4 journey for the repository copy regression; bound to the shared agent page object.
+notes: Uses the configured tenant administrator and LLM. The journey creates its own source and two copies through the Agent UI and registers deletion by ID for each, so no shared Agent factory is needed.
 preparation:
   families: []
   anchors: true

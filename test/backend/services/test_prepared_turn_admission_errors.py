@@ -225,7 +225,8 @@ async def test_missing_confirmation_never_presents_the_upstream_stream(flow):
     runtime.resume.assert_not_awaited()
 
 
-async def test_authorized_workbench_stages_skill_root(flow, mocker):
+@pytest.mark.parametrize("origin", [None, 17])
+async def test_authorized_workbench_stages_skill_root_and_edit_origin(flow, mocker, origin):
     _, compile_snapshot, runtime, _ = flow
     config = WorkbenchSessionConfig(mode="generic_chat")
     plan = SimpleNamespace(config=config, version=3, previous_version=2, knowledge=None)
@@ -237,11 +238,16 @@ async def test_authorized_workbench_stages_skill_root(flow, mocker):
     compile_snapshot.return_value.models = SimpleNamespace(llm=SimpleNamespace(model_id=11))
     request = AgentRequest(
         query="question", conversation_id=42, entrypoint="workbench", workbench=config, enable_automation_tool=True,
+        edited_from_message_id=origin,
     )
     response = await prepared_turn.start_turn(PAYLOAD, request, *ACTOR, runtime)
     assert response.headers["X-Workbench-Config-Version"] == "3"
     turn = turn_store.stage_turn.call_args.args[5]
     assert turn["workbench_skill_root"] == {"agent_id": 7, "version_no": 4}
+    if origin is None:
+        assert "edited_from_message_id" not in turn
+    else:
+        assert turn["edited_from_message_id"] == origin
     assert turn["automation"]["model_id"] == 11
     assert turn["workbench_update"] == {"config": config.model_dump(mode="json"), "expected_version": 2, "version": 3}
 

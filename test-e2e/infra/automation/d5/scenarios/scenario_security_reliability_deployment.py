@@ -21,6 +21,7 @@ from d3.assets import model_id, temporary_conversation, temporary_knowledge_base
 from d5.assets import asset_path, destructive_deployment_enabled, require_command, run_command, get_test_asset
 from shared.cases import case_params
 from shared.config import repo_root
+from shared.postgres import run_migrations
 from shared.http import assert_no_server_error, assert_status, client, config_save_payload
 from shared.asset_registry import register_asset
 from shared.asset_registry import AssetDependencyError
@@ -389,14 +390,6 @@ async def _pg_admin(base: list[str], statement: str) -> None:
     await _pg_exec(base, "postgres", statement)
 
 
-async def _initialize_pre_v25(base: list[str], database: str) -> None:
-    """Build the actual migration predecessor, not only the minimal init.sql."""
-    await _pg_exec(base, database, None, stdin=(repo_root() / _INIT_FILE).read_bytes())
-    migration_dir = repo_root() / "deploy" / "sql" / "migrations"
-    for name in _PRE_V25_MERGED_FILES:
-        await _pg_exec(base, database, None, stdin=(migration_dir / name).read_bytes())
-
-
 async def _pg_state(base: list[str], database: str) -> str:
     chunks = []
     queries = [
@@ -411,6 +404,35 @@ async def _pg_state(base: list[str], database: str) -> str:
     for query in queries:
         chunks.append(await _pg_exec(base, database, query))
     return "\n".join(chunks)
+
+
+async def _complete_tree_equivalence(base, revision, source_commit):
+    """Compare complete historical split and release trees through the real runner."""
+    code, output = await run_command(require_command("docker"), *base, "ps", "-q", "nexent-postgresql")
+    assert code == 0 and len(output.strip().splitlines()) == 1, output
+    container = output.strip()
+    token = uuid.uuid4().hex
+    fresh_db, legacy_db = f"migration_fresh_{token}", f"migration_legacy_{token}"
+    created = []
+    try:
+        for database in (fresh_db, legacy_db):
+            await _pg_admin(base, f"CREATE DATABASE {database}")
+            created.append(database)
+        async def migrate(database, tree):
+            return await asyncio.to_thread(run_migrations, database, container=container,
+                                           user="root", revision=tree)
+        await migrate(fresh_db, revision)
+        first = await _pg_state(base, fresh_db)
+        await migrate(fresh_db, revision)
+        assert await _pg_state(base, fresh_db) == first
+        await migrate(legacy_db, source_commit)
+        await migrate(legacy_db, revision)
+        assert await _pg_state(base, legacy_db) == first
+        await migrate(legacy_db, revision)
+        assert await _pg_state(base, legacy_db) == first
+    finally:
+        for database in created:
+            await _pg_admin(base, f"DROP DATABASE IF EXISTS {database} WITH (FORCE)")
 
 
 async def _merged_migration_equivalence() -> None:
@@ -449,47 +471,7 @@ async def _merged_migration_equivalence() -> None:
         )
         legacy_files[name] = body.encode("utf-8")
 
-    token = uuid.uuid4().hex[:10]
-    fresh_db, legacy_db = f"dep004_{token}_fresh", f"dep004_{token}_legacy"
-    await _pg_admin(base, f"CREATE DATABASE {fresh_db}")
-    await _pg_admin(base, f"CREATE DATABASE {legacy_db}")
-    try:
-        await _initialize_pre_v25(base, fresh_db)
-        await _initialize_pre_v25(base, legacy_db)
-
-        # (2) empty-library idempotency: init + merged twice.
-        await _pg_exec(base, fresh_db, None, stdin=merged_sql)
-        state_after_first = await _pg_state(base, fresh_db)
-        await _pg_exec(base, fresh_db, None, stdin=merged_sql)
-        state_after_second = await _pg_state(base, fresh_db)
-        assert state_after_first == state_after_second, (
-            "second application of the merged v2.5.0 file changed database state"
-        )
-        assert "role_permissions=" in state_after_second
-        counts_line = next(
-            line for line in state_after_second.splitlines() if line.startswith("role_permissions=")
-        )
-        total_part, distinct_part = re.match(r"(role_permissions=\d+)\|(distinct_ids=\d+)", counts_line).groups()
-        assert int(total_part.split("=")[1]) == int(distinct_part.split("=")[1]), (
-            f"repeated merged application produced duplicate permission rows: {counts_line}"
-        )
-
-        # (3) legacy library: pre-merge single files, then the merged file on
-        # top must be a conflict-free no-op and converge on the fresh state.
-        for name in sections:
-            await _pg_exec(base, legacy_db, None, stdin=legacy_files[name])
-        legacy_before_overlay = await _pg_state(base, legacy_db)
-        await _pg_exec(base, legacy_db, None, stdin=merged_sql)
-        legacy_after_overlay = await _pg_state(base, legacy_db)
-        assert legacy_before_overlay == legacy_after_overlay, (
-            "layering the merged file onto the pre-merge single-file state changed schema/permissions"
-        )
-        assert legacy_after_overlay == state_after_second, (
-            "merged single file and the pre-merge migration sequence must reach an equivalent schema"
-        )
-    finally:
-        for database in (fresh_db, legacy_db):
-            await _pg_admin(base, f"DROP DATABASE IF EXISTS {database} WITH (FORCE)")
+    await _complete_tree_equivalence(base, "v2.5.0", source_commit)
 
 
 async def _v260_merged_migration_equivalence() -> None:
@@ -542,29 +524,7 @@ async def _v260_merged_migration_equivalence() -> None:
         assert hashlib.sha256(body.encode("utf-8")).hexdigest() == embedded[name]
         legacy_files[name] = body.encode("utf-8")
 
-    token = uuid.uuid4().hex[:10]
-    fresh_db, legacy_db = f"dep260_{token}_fresh", f"dep260_{token}_legacy"
-    await _pg_admin(base, f"CREATE DATABASE {fresh_db}")
-    await _pg_admin(base, f"CREATE DATABASE {legacy_db}")
-    try:
-        for database in (fresh_db, legacy_db):
-            await _initialize_pre_v25(base, database)
-            await _pg_exec(base, database, None, stdin=prior_sql)
-        await _pg_exec(base, fresh_db, None, stdin=merged_sql)
-        state_once = await _pg_state(base, fresh_db)
-        await _pg_exec(base, fresh_db, None, stdin=merged_sql)
-        state_twice = await _pg_state(base, fresh_db)
-        assert state_once == state_twice, "second v2.6 merged application changed database state"
-        for name in sections:
-            await _pg_exec(base, legacy_db, None, stdin=legacy_files[name])
-        legacy_before = await _pg_state(base, legacy_db)
-        await _pg_exec(base, legacy_db, None, stdin=merged_sql)
-        legacy_after = await _pg_state(base, legacy_db)
-        assert legacy_before == legacy_after, "v2.6 merged overlay changed pre-merge source-file state"
-        assert legacy_after == state_twice, "v2.6 merged and source-file paths diverged"
-    finally:
-        for database in (fresh_db, legacy_db):
-            await _pg_admin(base, f"DROP DATABASE IF EXISTS {database} WITH (FORCE)")
+    await _complete_tree_equivalence(base, "v2.6.0", source_commit)
 
 
 @pytest.mark.asyncio

@@ -17,7 +17,7 @@ from sqlalchemy.orm import Session
 from sqlalchemy.schema import CreateSchema, DropSchema
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "infra/automation"))
-from shared.postgres import apply_product_postgres_env, postgres_url
+from shared.postgres import apply_product_postgres_env, postgres_url, run_migrations_for_engine
 
 apply_product_postgres_env()
 from infrastructure.rdb import conversation_message_write, conversation_projection
@@ -93,17 +93,15 @@ class TitleProbe:
 
 
 @pytest.fixture
-def probe(monkeypatch):
-    schema = "title_revision_" + uuid4().hex
+def probe(monkeypatch, migrated_postgres):
+    schema = "nexent"
     engine = create_engine(postgres_url()).execution_options(schema_translate_map={"nexent": schema})
-    with engine.begin() as connection:
-        connection.execute(CreateSchema(schema))
     try:
         with engine.begin() as connection:
             for model in (ConversationRecord, ConversationMessage, ConversationMessageUnit,
                           ConversationSourceSearch, ConversationSourceImage, UserTenant,
                           UserAccount, TrajectoryExecution, TrajectoryStatistics):
-                model.__table__.create(connection)
+                model.__table__.create(connection, checkfirst=True)
         value = TitleProbe(engine, schema, monkeypatch)
         monkeypatch.setattr(db, "get_db_session", value.sessions)
         monkeypatch.setattr(conversation_projection, "get_db_session", value.sessions)
@@ -128,7 +126,7 @@ def probe(monkeypatch):
                 user_id="owner", user_roles=["USER"], created_by="owner", delete_flag="N",
             ))
             session.add(UserTenant(
-                user_tenant_id=1, user_id="owner", tenant_id="tenant",
+                user_id="owner", tenant_id="tenant",
                 created_by="owner", updated_by="owner", delete_flag="N",
             ))
         app = FastAPI()
@@ -220,14 +218,6 @@ def test_deleted_or_foreign_history_rejects_title_write(probe, monkeypatch):
 
 
 def test_additive_title_revision_migration_preserves_rows_and_replays(probe):
-    root = Path(__file__).resolve().parents[3]
-    merged = root / "deploy/sql/migrations/v2.8.0_merged_migrations.sql"
-    migration_text = merged.read_text(encoding="utf-8")
-    marker = "-- Source migration: v2.7.1_008_conversation_title_version.sql"
-    start = migration_text.index(marker)
-    end = migration_text.find("-- Source migration: ", start + len(marker))
-    source = migration_text[start:] if end == -1 else migration_text[start:end]
-    sql = source.replace("nexent.", probe.schema + ".")
     with probe.engine.begin() as connection:
         connection.exec_driver_sql(f"ALTER TABLE {probe.schema}.conversation_record_t DROP COLUMN title_version")
         snapshot_sql = text(f"SELECT conversation_id, conversation_title, create_time, update_time, "
@@ -235,7 +225,8 @@ def test_additive_title_revision_migration_preserves_rows_and_replays(probe):
                             f"FROM {probe.schema}.conversation_record_t ORDER BY conversation_id")
         before = list(connection.execute(snapshot_sql))
         tables_before = set(inspect(connection).get_table_names(schema=probe.schema))
-        connection.exec_driver_sql(sql)
+    run_migrations_for_engine(probe.engine, replay=True)
+    with probe.engine.begin() as connection:
         assert list(connection.execute(snapshot_sql)) == before
         assert list(connection.execute(text(f"SELECT title_version FROM {probe.schema}.conversation_record_t"))) == [(0,), (0,)]
         column = connection.execute(text(
@@ -245,8 +236,8 @@ def test_additive_title_revision_migration_preserves_rows_and_replays(probe):
         assert tuple(column) == ("integer", "NO", "0")
     assert db.rename_conversation(1, "Migration rename", "owner")
     renamed = probe.state()
+    run_migrations_for_engine(probe.engine, replay=True)
     with probe.engine.begin() as connection:
-        connection.exec_driver_sql(sql)
         connection.exec_driver_sql(f"INSERT INTO {probe.schema}.conversation_record_t "
                                    "(conversation_id, conversation_title) VALUES (3, 'New row')")
         assert connection.scalar(text(f"SELECT title_version FROM {probe.schema}.conversation_record_t WHERE conversation_id=3")) == 0

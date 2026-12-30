@@ -234,6 +234,10 @@ assert_contains "$(cat "$PROJECT_ROOT/deploy/images/dockerfiles/main/Dockerfile"
 [ -f "$PROJECT_ROOT/deploy/sql/tools/supabase_to_postgres/worker.sh" ] || fail "Docker migration entry point is missing"
 [ -f "$PROJECT_ROOT/deploy/sql/tools/supabase_to_postgres/migrate.sh" ] || fail "Host Shell migration entry point is missing"
 [ -f "$PROJECT_ROOT/deploy/sql/tools/supabase_to_postgres/migrate_kubernetes.sh" ] || fail "Kubernetes Shell transport is missing"
-assert_contains "$(cat "$PROJECT_ROOT/deploy/images/dockerfiles/main/Dockerfile")" 'COPY deploy/sql/migrations/v2.9.0_merged_migrations.sql /opt/deploy/sql/migrations/' "backend image must package the consolidated account SQL bundle"
+assert_contains "$(cat "$PROJECT_ROOT/deploy/images/dockerfiles/main/Dockerfile")" \
+  'COPY deploy/sql/migrations /opt/nexent/sql/migrations' \
+  "backend image must package the complete migration tree at the canonical path"
+assert_not_contains "$(cat "$PROJECT_ROOT/deploy/images/dockerfiles/main/Dockerfile")" \
+  '/opt/deploy/sql/migrations' "backend image must not package a duplicate migration tree"
 
 echo "All image build tests passed."

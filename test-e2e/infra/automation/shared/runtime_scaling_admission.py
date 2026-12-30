@@ -5,12 +5,14 @@
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
 import json
+import re
 from uuid import UUID
 from threading import Barrier
 from time import monotonic, sleep
 
 import httpx
 
+from shared.case_evidence import write_case_evidence
 from shared.runtime_scaling_attachments import require_status, sign_in
 
 
@@ -39,10 +41,27 @@ def events(response):
     return [json.loads(line[6:]) for line in response.text.splitlines() if line.startswith("data: {")]
 
 
+def public_error_evidence(body):
+    detail = body.get("detail") if isinstance(body, dict) else None
+    envelope = "detail" if isinstance(detail, dict) else "top_level"
+    fields = detail if isinstance(detail, dict) else body
+    code = fields.get("code") if isinstance(fields, dict) else None
+    return {
+        "error_code": code if isinstance(code, str) and re.fullmatch(r"[A-Z0-9_]{1,64}", code) else None,
+        "error_envelope": envelope,
+    }
+
+
 def assert_conflict(response):
     assert response.headers["X-Stream-Status"] == "conflict"
     if response.status_code == 409:
-        assert response.json() == {"detail": {"code": "AGENTOS_RUN_ALREADY_ACTIVE"}}
+        body = response.json()
+        if body != {"detail": {"code": "AGENTOS_RUN_ALREADY_ACTIVE"}}:
+            write_case_evidence("runtime-admission-conflict-response", {
+                "http_status": response.status_code,
+                **public_error_evidence(body),
+            })
+        assert body == {"detail": {"code": "AGENTOS_RUN_ALREADY_ACTIVE"}}
     else:
         require_status(response, 200, "Competing turn SSE conflict")
         assert [event.get("type") for event in events(response)] == ["error"]
@@ -142,7 +161,7 @@ def exercise_admission_race(url_a, url_b, stable_url, identity, agent, token, *,
             for client, identifier, tag in ((runtime_a, quota_a, "quota-a"), (runtime_b, quota_b, "quota-b")):
                 response = post_agent(client, auth, main_agent, token, identifier, tag)
                 require_status(response, 429, "Excess run at the shared Agent limit")
-                assert response.json()["code"] == "RUNTIME_CAPACITY_FULL" and response.headers["Retry-After"] == "1"
+                assert response.json()["code"] == "THREAD_POOL_CAPACITY_FULL" and response.headers["Retry-After"] == "1"
             limited = read()
             assert_unstarted(limited[str(quota_a)])
             assert_unstarted(limited[str(quota_b)])

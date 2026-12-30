@@ -486,6 +486,8 @@ def _turn_record(request, prepared, snapshot, conversation, confirmation):
         "chat_mode": "planning" if request.enable_plan else "execution",
         "agent_id": snapshot.resource.agent_id, "automation": automation,
     }
+    if request.edited_from_message_id is not None:
+        data["edited_from_message_id"] = request.edited_from_message_id
     if request.annotations is not None:
         data["annotations"] = [item.model_dump(mode="json") for item in request.annotations]
     if snapshot.memory_enabled:

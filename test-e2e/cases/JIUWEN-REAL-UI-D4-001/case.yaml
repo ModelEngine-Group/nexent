@@ -19,7 +19,7 @@ case:
   objective: Prove actual browser upload, real configured model/tool execution, persisted
     multi-turn history and deployment Core switching with the same Nexent rendering.
   preconditions:
-  - Authorized saved file assistant, owned reference image with known visual fact,
+  - Campaign-created file assistant and reference image (or authorized machine override),
     available real main/vision models, and an isolated deployment with the unified Web,
     persistent database and a machine-local Core switch and fixture identity.
   - The saved file assistant starts with context management disabled so the same owned

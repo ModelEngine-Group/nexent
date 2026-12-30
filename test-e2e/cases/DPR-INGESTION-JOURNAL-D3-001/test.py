@@ -21,6 +21,8 @@ from nexent.storage.models import FieldPatch, OperationContext, Revision, Storag
 from infrastructure.rdb.knowledge_file_record import KnowledgeFileLifecycle
 from infrastructure.rdb.knowledge_ingestion import bind_ingestion_records
 
+from shared.postgres import run_migrations_for_engine
+
 
 def docker(*args, check=True):
     result = subprocess.run(
@@ -77,6 +79,7 @@ def test_persistent_ingestion_journal(record_property):
             connect_args={"connect_timeout": 5},
             hide_parameters=True,
         )
+        run_migrations_for_engine(engine)
         original = KnowledgeFileLifecycle.__table__
         legacy = sa.Table(
             original.name,
@@ -111,12 +114,7 @@ def test_persistent_ingestion_journal(record_property):
             chunking_strategy="basic",
         )
         root = Path(__file__).resolve().parents[3]
-        migration = (
-            root / "deploy/sql/migrations/v2.9.0_019_knowledge_ingestion_intent.sql"
-        )
         with engine.begin() as conn:
-            conn.exec_driver_sql("CREATE SCHEMA nexent")
-            legacy.create(conn)
             row = {
                 "file_id": value.file_id,
                 "tenant_id": "tenant-a",
@@ -152,8 +150,8 @@ def test_persistent_ingestion_journal(record_property):
                     },
                 ],
             )
-            for _ in range(2):
-                conn.exec_driver_sql(migration.read_text(encoding="utf-8"))
+        run_migrations_for_engine(engine, replay=True)
+        with engine.begin() as conn:
             assert conn.execute(
                 sa.text(
                     "SELECT data_type, is_nullable FROM information_schema.columns WHERE table_schema='nexent' AND table_name='knowledge_file_lifecycle_t' AND column_name='ingestion_request'"

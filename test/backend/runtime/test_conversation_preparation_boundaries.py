@@ -95,6 +95,21 @@ async def test_prepared_turn_dispatch_preserves_or_generates_key(mocker, existin
     stage.assert_awaited_once()
 
 
+@pytest.mark.parametrize("origin", [None, 17])
+def test_turn_record_preserves_edit_origin_only_for_edits(origin):
+    request = prep.AgentRequest(query="updated", conversation_id=42, agent_id=7, edited_from_message_id=origin)
+    snapshot = SimpleNamespace(resource=SimpleNamespace(agent_id=7, tools=[]), memory_enabled=False)
+    prepared = SimpleNamespace(knowledge=None, workbench=None)
+
+    data, _ = prep._turn_record(request, prepared, snapshot, {}, None)
+
+    assert data["query"] == "updated"
+    if origin is None:
+        assert "edited_from_message_id" not in data
+    else:
+        assert data["edited_from_message_id"] == origin
+
+
 def test_turn_record_retains_model_and_version_conditions(mocker):
     request = prep.AgentRequest(query="hello", agent_id=7, enable_automation_tool=True, model_id=2, metadata={"x": 1})
     resource = SimpleNamespace(agent_id=7, version_no=3, tools=[SimpleNamespace(tool_id=prep.AUTOMATION_PROPOSAL_TOOL)],

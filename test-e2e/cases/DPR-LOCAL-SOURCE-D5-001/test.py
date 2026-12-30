@@ -11,6 +11,8 @@ from uuid import uuid4
 
 import pytest
 
+from shared.postgres import run_migrations_for_engine
+
 
 @pytest.mark.case_id("DPR-LOCAL-SOURCE-D5-001")
 @pytest.mark.stage("D5")
@@ -30,6 +32,7 @@ def test_local_source_alias_deployment(monkeypatch, tmp_path, record_property):
         resolve_ingestion_file,
     )
     from nexent.storage.models import OperationContext, StorageScope
+    from permission.authorization import rbac
 
     from agentos.identity import ServicePrincipal
     from infrastructure.storage.knowledge.ingestion import knowledge_ingestion_ports
@@ -42,6 +45,14 @@ def test_local_source_alias_deployment(monkeypatch, tmp_path, record_property):
     from infrastructure.rdb.knowledge_file_record import KnowledgeFileLifecycle
     from infrastructure.rdb.knowledge_ingestion import bind_ingestion_records
     from infrastructure.rdb.knowledge_search_records import KnowledgeRecord
+    from infrastructure.rdb.resource_grants import ResourceGrant
+
+    monkeypatch.setattr(rbac, "_ensure_loaded", lambda: None)
+    monkeypatch.setattr(
+        rbac, "_points_for",
+        lambda roles, tenant_id=None: frozenset({"kb:view", "kb:edit"})
+        if tenant_id == "tenant-a" and "DEV" in roles else frozenset(),
+    )
 
     name, engine = "nexent-local-alias-" + uuid4().hex, None
 
@@ -93,6 +104,10 @@ def test_local_source_alias_deployment(monkeypatch, tmp_path, record_property):
             connect_args={"connect_timeout": 5},
             hide_parameters=True,
         )
+        run_migrations_for_engine(engine)
+        from infrastructure.rdb import client as database_client
+        from sqlalchemy.orm import sessionmaker
+        monkeypatch.setattr(database_client.db_client, "session_maker", sessionmaker(bind=engine))
         original = KnowledgeFileLifecycle.__table__
         legacy = sa.Table(
             original.name,
@@ -118,8 +133,6 @@ def test_local_source_alias_deployment(monkeypatch, tmp_path, record_property):
             "source_generation": 0,
         }
         with engine.begin() as connection:
-            connection.exec_driver_sql("CREATE SCHEMA nexent")
-            legacy.create(connection)
             connection.execute(
                 legacy.insert().values(
                     file_id="d" * 32,
@@ -132,28 +145,24 @@ def test_local_source_alias_deployment(monkeypatch, tmp_path, record_property):
                     delete_flag="N",
                 )
             )
-            migration = (
-                root
-                / "deploy/sql/migrations/v2.9.0_020_knowledge_local_source_alias.sql"
-            ).read_text(encoding="utf-8")
-            connection.exec_driver_sql(migration)
-            connection.exec_driver_sql(migration)
+        run_migrations_for_engine(engine, replay=True)
+        with engine.begin() as connection:
             for table in (
                 UserAccount.__table__,
                 UserTenant.__table__,
                 TenantGroupInfo.__table__,
                 TenantGroupUser.__table__,
                 KnowledgeRecord.__table__,
+                ResourceGrant.__table__,
             ):
-                table.create(connection)
+                table.create(connection, checkfirst=True)
             connection.execute(
                 UserAccount.__table__.insert().values(
-                    account_id=1, user_id="user-a", user_roles=["DEV"], delete_flag="N"
+                    user_id="user-a", user_roles=["DEV"], delete_flag="N"
                 )
             )
             connection.execute(
                 UserTenant.__table__.insert().values(
-                    user_tenant_id=1,
                     user_id="user-a",
                     tenant_id="tenant-a",
                     delete_flag="N",

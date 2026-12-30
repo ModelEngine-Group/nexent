@@ -366,6 +366,8 @@ async def delete_conversation_endpoint(conversation_id: int, authorization: Opti
     except TokenExpiredError as e:
         logging.warning("Session expired")
         raise HTTPException(status_code=HTTPStatus.UNAUTHORIZED, detail=str(e))
+    except ConversationNotFoundError:
+        raise
     except Exception as e:
         logging.error(f"Failed to delete conversation: {str(e)}")
         raise HTTPException(status_code=HTTPStatus.INTERNAL_SERVER_ERROR, detail=str(e))

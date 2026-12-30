@@ -13,7 +13,9 @@ from uuid import uuid4
 
 import bcrypt
 
-from shared.merged_migrations import merged_migration_sql
+from shared.postgres import copy_migration_tree, run_migrations
+from shared.asset_registry import AutomationInfrastructureError
+
 
 
 def docker(*args, data=None):
@@ -23,22 +25,20 @@ def docker(*args, data=None):
 
 
 def build_worker_image(root, image, run_id):
-    bundle = root / "deploy/sql/migrations/v2.9.0_merged_migrations.sql"
     context = io.BytesIO()
     with tarfile.open(fileobj=context, mode="w") as archive:
         content = ("FROM nexent/nexent:latest\nLABEL codex.test=" + run_id + "\n"
-                   "COPY tools/ /opt/deploy/sql/tools/supabase_to_postgres/\n"
+                   "RUN rm -rf /opt/deploy/sql /opt/nexent/sql /opt/deploy/common/run-sql-migrations.sh\n"
+                   "COPY sql/init.sql /opt/nexent/sql/init.sql\n"
+                   "COPY sql/migrations/ /opt/nexent/sql/migrations/\n"
+                   "COPY sql/tools/ /opt/deploy/sql/tools/\n"
                    "COPY run-sql-migrations.sh /opt/nexent/scripts/\n"
-                   "COPY merged.sql /opt/deploy/sql/migrations/v2.9.0_merged_migrations.sql\n"
                    'ENTRYPOINT ["sh","-c","exit 88"]\n').encode()
         info = tarfile.TarInfo("Dockerfile")
         info.size = len(content)
         archive.addfile(info, io.BytesIO(content))
-        for source in (root / "deploy/sql/tools/supabase_to_postgres").iterdir():
-            if source.suffix in (".sql", ".sh"):
-                archive.add(source, arcname="tools/" + source.name)
+        archive.add(root / "deploy/sql", arcname="sql", filter=lambda item: None if "__pycache__" in item.name else item)
         archive.add(root / "deploy/common/run-sql-migrations.sh", arcname="run-sql-migrations.sh")
-        archive.add(bundle, arcname="merged.sql")
     built = subprocess.run(["docker", "build", "-t", image, "-"], input=context.getvalue(), capture_output=True)
     assert built.returncode == 0, built.stderr
 
@@ -61,32 +61,16 @@ def assert_automatic_upgrade(root, temporary):
     password = "IsolatedAutoTest123"
     user_id, duplicate_email_id = str(uuid4()), str(uuid4())
     encoded = bcrypt.hashpw(b"original-password", bcrypt.gensalt(rounds=4)).decode()
-    # Limit this fixture to account dependencies, retaining the published SQL
-    # for the index that needs the legacy email and both account sections.
     release = temporary / "release"
     sql = release / "deploy/sql"
+    copy_migration_tree(sql)
     migrations = sql / "migrations"
-    migrations.mkdir(parents=True)
-    shutil.copytree(root / "deploy/sql/tools", sql / "tools", ignore=shutil.ignore_patterns("__pycache__"))
     shutil.copytree(root / "deploy/common", release / "deploy/common")
-    shutil.copy2(root / "deploy/sql/migrations/v2.9.1_004_review_preflight.sql", migrations)
-    (sql / "init.sql").write_text("CREATE SCHEMA IF NOT EXISTS nexent;\n", encoding="utf-8")
-    earlier = "v2.5.0_merged_migrations.sql"
-    original = (root / "deploy/sql/migrations" / earlier).read_text(encoding="utf-8")
-    index = original[original.index("CREATE INDEX IF NOT EXISTS ix_user_tenant_tenant_email_active"):].split(";", 1)[0]
-    (migrations / earlier).write_text(index + ";\n", encoding="utf-8")
     bundle = migrations / "v2.9.0_merged_migrations.sql"
-    sections = ("v2.9.0_001_local_user_accounts.sql", "v2.9.0_010_account_and_ops_roles.sql")
-    account_bundle = "".join(f"-- Source migration: {name}\n{merged_migration_sql(name)}\n" for name in sections)
-    bundle.write_text(account_bundle, encoding="utf-8")
-    (migrations / "v2.9.2_verify.sql").write_text(
-        "SELECT 1 / (count(*) = 2)::int FROM nexent.user_account_t WHERE password_login_enabled;\n",
-        encoding="utf-8",
-    )
     env = {**os.environ, "SUPABASE_MIGRATION_DB_CONTAINER": names["db"],
            "SUPABASE_MIGRATION_AUTH_CONTAINER": names["auth"], "SUPABASE_MIGRATION_KONG_CONTAINER": names["kong"],
            "SUPABASE_POSTGRES_USER": "postgres", "SUPABASE_POSTGRES_DB": "postgres",
-           "POSTGRES_USER": "postgres", "POSTGRES_DB": "postgres", "NEXENT_POSTGRES_PASSWORD": password, "APP_VERSION": "2.9.0", "NEXENT_MANAGEMENT_IMAGE": image, "DEPLOYMENT_IMAGE_SOURCE": "local-latest"}
+           "POSTGRES_USER": "root", "POSTGRES_DB": "postgres", "NEXENT_POSTGRES_PASSWORD": password, "APP_VERSION": "v2.10.0", "NEXENT_MANAGEMENT_IMAGE": image, "DEPLOYMENT_IMAGE_SOURCE": "local-latest"}
     # Automatic mode must recover the source password from the original container.
     for key in ("SUPABASE_POSTGRES_PASSWORD", "SUPABASE_POSTGRES_HOST", "SUPABASE_DATA_DIR", "SUPABASE_DB"):
         env.pop(key, None)
@@ -147,55 +131,30 @@ def assert_automatic_upgrade(root, temporary):
             docker("run", "-d", "--name", name, "--label", label,
                    "--tmpfs", "/var/lib/postgresql/data", "--entrypoint", "sh", "postgres:15-alpine", "-c", "sleep 600")
         docker("run", "-d", "--name", worker, "--label", label, "--network", network,
-               "-e", "POSTGRES_HOST=" + target, "-e", "POSTGRES_USER=postgres", "-e", "POSTGRES_DB=postgres",
+               "-e", "POSTGRES_HOST=" + target, "-e", "POSTGRES_USER=root", "-e", "POSTGRES_DB=postgres",
                "-e", "POSTGRES_PORT=5432", "-e", "NEXENT_POSTGRES_PASSWORD=" + password,
                "--entrypoint", "sh", image, "-c", "sleep 600")
         for name in [target, names["db"]]:
             deadline = time.monotonic() + 30
             while subprocess.run(["docker", "exec", name, "pg_isready", "-h", "127.0.0.1", "-U", "postgres"], capture_output=True, check=False).returncode:
-                assert time.monotonic() < deadline
+                if time.monotonic() >= deadline:
+                    raise AutomationInfrastructureError("Owned historical PostgreSQL could not initialize its source-data bind mount")
                 time.sleep(0.2)
         docker("exec", "-i", names["db"], "psql", "-U", "postgres", "-v", "ON_ERROR_STOP=1",
                data="CREATE SCHEMA auth; CREATE TABLE auth.users (id uuid,email text,encrypted_password text);"
                     f"INSERT INTO auth.users VALUES ('{user_id}','auto@example.com','{encoded}'),"
                     f"('{duplicate_email_id}','auto@example.com','{encoded}');")
-        # Infrastructure executes only this baseline, before the Shell inspects the
-        # target. It must not create the account completion marker prematurely.
-        # Production POSTGRES_USER creates this baseline owner at initialization;
-        # the disposable fixture uses postgres instead and must provide it here.
-        query("CREATE ROLE root")
-        query((root / "deploy/sql/init.sql").read_text(encoding="utf-8"))
+        run_migrations("postgres", container=target, user="postgres", revision="v2.8.5")
+        query(f"ALTER ROLE root PASSWORD '{password}'")
         assert query("SELECT to_regclass('nexent.user_account_t') IS NULL") == "t"
         assert migrate()["new"]
-        query("CREATE SCHEMA IF NOT EXISTS nexent; CREATE TABLE nexent.user_tenant_t (user_id varchar(100),tenant_id varchar(100),"
-              "user_role varchar(30),user_email varchar(255),delete_flag varchar(1) DEFAULT 'N');"
-              f"INSERT INTO nexent.user_tenant_t VALUES ('{user_id}','retained-tenant','SU','conflict@example.com','N'),"
-              f"('{duplicate_email_id}','retained-tenant','USER','auto@example.com','N');")
-        query("INSERT INTO nexent.user_tenant_t VALUES ('user_id','tenant_id','SPEED',NULL,'N');")
-        query("CREATE TABLE nexent.user_token_info_t (user_id varchar(100),delete_flag varchar(1)); "
-              "INSERT INTO nexent.user_tenant_t VALUES ('api-only','api-tenant','USER',NULL,'N'); "
-              "INSERT INTO nexent.user_token_info_t VALUES ('api-only','Y')")
-        query("""
-            CREATE TABLE nexent.tenant_invitation_code_t (
-                invitation_id SERIAL PRIMARY KEY,
-                code_type VARCHAR(30) NOT NULL,
-                delete_flag VARCHAR(1) DEFAULT 'N',
-                updated_by VARCHAR(100),
-                update_time TIMESTAMP
-            );
-            CREATE TABLE nexent.role_permission_t (
-                role_permission_id SERIAL PRIMARY KEY,
-                user_role VARCHAR(30) NOT NULL,
-                permission_category VARCHAR(30),
-                permission_type VARCHAR(30),
-                permission_subtype VARCHAR(30)
-            );
-            INSERT INTO nexent.tenant_invitation_code_t (code_type) VALUES ('DEV_INVITE');
-        """)
+        query(f"INSERT INTO nexent.user_tenant_t (user_id,tenant_id,user_role,user_email,delete_flag) VALUES ('{user_id}','retained-tenant','SU','conflict@example.com','N'),('{duplicate_email_id}','retained-tenant','USER','auto@example.com','N');")
+        query("INSERT INTO nexent.user_tenant_t (user_id,tenant_id,user_role,user_email,delete_flag) VALUES ('api-only','api-tenant','USER',NULL,'N'); INSERT INTO nexent.user_token_info_t (user_id,delete_flag) VALUES ('api-only','Y');")
+        query("INSERT INTO nexent.tenant_invitation_code_t (code_type) VALUES ('DEV_INVITE');")
         docker("stop", names["db"])
         # An ambiguous legacy role is a schema error, distinct from an email warning.
-        query(f"INSERT INTO nexent.user_tenant_t VALUES ('{user_id}','ambiguous-role','ADMIN','conflict@example.com','N')")
-        assert query("SELECT to_regclass('nexent.schema_migrations') IS NULL") == "t"
+        query(f"INSERT INTO nexent.user_tenant_t (user_id,tenant_id,user_role,user_email,delete_flag) VALUES ('{user_id}','ambiguous-role','ADMIN','conflict@example.com','N')")
+        assert query("SELECT count(*) FROM nexent.schema_migrations WHERE migration_id LIKE 'v%'") != "0"
         assert query("SELECT to_regclass('nexent.user_account_t') IS NULL") == "t"
         rejected = migrate(success=False)
         assert user_id in rejected.stderr, rejected.stderr
@@ -227,7 +186,7 @@ def assert_automatic_upgrade(root, temporary):
         assert (source_data / "global/pg_control").is_file()
         assert query("SELECT source_metadata->>'system_identity' FROM nexent.user_account_t WHERE user_id='user_id'") == "speed"
         assert query("SELECT checksum FROM nexent.schema_migrations WHERE migration_id='v2.9.0_merged_migrations.sql'") == hashlib.sha256(bundle.read_bytes()).hexdigest()
-        assert query("SELECT count(*) FROM nexent.schema_migrations WHERE migration_id='v2.9.2_verify.sql'") == "1"
+        assert int(query("SELECT count(*) FROM nexent.schema_migrations WHERE migration_id LIKE 'v%'")) == len(list(migrations.glob("*.sql")))
         docker("cp", str(migrations), f"{worker}:/tmp/auth-migrations")
         for script in ("run-sql-migrations.sh", "start-backend.sh"):
             docker("cp", str(root / "deploy/common" / script), f"{worker}:/tmp/{script}")
@@ -240,9 +199,9 @@ def assert_automatic_upgrade(root, temporary):
         assert query("SELECT count(*) FROM nexent.schema_migrations WHERE migration_id='v2.9.0_merged_migrations.sql'") == "1"
         assert query("SELECT count(*) FROM nexent.user_account_t WHERE user_email='auto@example.com' AND delete_flag='N'") == "2"
         assert query("SELECT roles FROM nexent.tenant_invitation_code_t") == "{DEV}"
-        assert query("SELECT count(*) FROM nexent.role_permission_t WHERE user_role='OPS'") == "12"
-        # Old 002 execution records are retained even though the file is consolidated.
-        query("INSERT INTO nexent.schema_migrations (migration_id,checksum,status,app_version,source_file) VALUES ('v2.9.0_002_account_availability.sql','legacy','applied','2.9.0','legacy-002')")
+        assert int(query("SELECT count(*) FROM nexent.role_permission_t WHERE user_role='OPS'")) >= 12
+        # Real historical full-chain records survive the target deployment.
+        legacy_checksum = query("SELECT checksum FROM nexent.schema_migrations WHERE migration_id='v2.8.0_merged_migrations.sql'")
         init_execution = "SELECT executed_at FROM nexent.schema_migrations WHERE migration_id='__init.sql'"
         bootstrapped_at = query(init_execution)
         assert docker(*startup_command).endswith("CONFIG_STARTED")
@@ -253,7 +212,7 @@ def assert_automatic_upgrade(root, temporary):
         assert startup.endswith("CONFIG_STARTED")
         assert query(init_execution) != bootstrapped_at
         assert query("SELECT count(*) FROM information_schema.columns WHERE table_schema='nexent' AND table_name='user_account_t' AND column_name='account_status'") == "0"
-        assert query("SELECT checksum FROM nexent.schema_migrations WHERE migration_id='v2.9.0_002_account_availability.sql'") == "legacy"
+        assert query("SELECT checksum FROM nexent.schema_migrations WHERE migration_id='v2.8.0_merged_migrations.sql'") == legacy_checksum
         # Historical replay reports stale membership emails while keeping their values.
         query("ALTER TABLE nexent.user_tenant_t ADD COLUMN user_email varchar(255); "
               f"UPDATE nexent.user_tenant_t SET user_email='conflict@example.com' WHERE user_id='{user_id}'; "

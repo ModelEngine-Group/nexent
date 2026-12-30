@@ -32,6 +32,8 @@ def docker(*args):
 
 def test_trusted_outlet_postgres_lifecycle(monkeypatch):
     # No application connection settings are used for test writes.
+    from infrastructure.rdb.resource_grants import ResourceGrant
+
     name = "codex-jiuwen-profile-" + uuid.uuid4().hex[:10]
     docker("image", "inspect", "postgres:15-alpine", "--format", "{{.Id}}")
     docker("run", "-d", "--name", name, "-p", "127.0.0.1::5432",
@@ -67,6 +69,7 @@ def test_trusted_outlet_postgres_lifecycle(monkeypatch):
         with engine.begin() as connection:
             connection.execute(text("CREATE SCHEMA nexent"))
         ModelRecord.__table__.create(engine)
+        ResourceGrant.__table__.create(engine)
         with engine.begin() as connection:
             connection.execute(text("ALTER TABLE nexent.model_record_t ALTER COLUMN model_id SET DEFAULT "
                                     "nextval('nexent.model_record_t_model_id_seq')"))

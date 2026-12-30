@@ -20,6 +20,8 @@ If you already have a template, use the option to create from a template. To reu
 
 ![Create an agent](./assets/agent-configuration/create-agent.png)
 
+To reuse an existing draft, open **More actions** on the agent’s card or table row in **Agent Configuration**, select **Copy**, and confirm. Open **Greeting and example questions** in the copy to see the saved greeting and questions in their original order.
+
 ## 2. Configure with NL2Agent {#configure-with-nl2agent}
 
 NL2Agent is the agent development assistant on the editing page. Use the chat to describe the agent you want to create or the changes you want to make to an existing configuration.

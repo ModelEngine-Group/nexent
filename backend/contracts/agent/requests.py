@@ -205,6 +205,7 @@ class AgentRequest(BaseModel):
     annotations: Optional[List[MessageAnnotationItem]] = None
     conversation_id: Optional[int] = None
     history: Optional[List[HistoryItem]] = None
+    edited_from_message_id: Optional[int] = Field(default=None, gt=0, strict=True)
     retry_user_message_id: Optional[int] = Field(default=None, gt=0, strict=True)
     retry_message_index: Optional[int] = Field(default=None, ge=0, strict=True)
     resume_message_id: Optional[int] = Field(default=None, gt=0, strict=True)
@@ -249,6 +250,10 @@ class AgentRequest(BaseModel):
 
     @model_validator(mode="after")
     def validate_conversation_entrypoint(self):
+        if self.edited_from_message_id is not None and (
+            not self.conversation_id or self.retry_user_message_id is not None or self.resume_message_id is not None
+        ):
+            raise ValueError("Editing requires a new turn in an existing conversation")
         if self.retry_message_index is not None and self.retry_user_message_id is None:
             raise ValueError("Retry requires an original user message ID")
         if self.retry_user_message_id is not None and (not self.conversation_id or self.is_debug):

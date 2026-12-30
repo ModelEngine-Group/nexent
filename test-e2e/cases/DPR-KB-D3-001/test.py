@@ -14,6 +14,8 @@ from uuid import uuid4
 
 import pytest
 
+from shared.postgres import run_migrations_for_engine
+
 
 @pytest.mark.stage("D3")
 @pytest.mark.case_id("DPR-KB-D3-001")
@@ -96,12 +98,9 @@ def test_durable_knowledge_visibility(record_property, monkeypatch):
             connect_args={"connect_timeout": 2, "options": "-c timezone=Asia/Shanghai"},
             hide_parameters=True,
         )
-        migrations = [root / "deploy/sql/migrations" / filename for filename in (
-            "v2.9.0_017_runtime_knowledge_jobs.sql", "v2.9.0_022_knowledge_progress_snapshot.sql",
-            "v2.9.0_027_runtime_knowledge_base_deletion.sql",
-            "v2.9.0_030_runtime_chunk_mutations.sql", "v2.9.0_031_runtime_collection_setup.sql",
-            "v2.9.0_034_runtime_native_chunk_mutations.sql",
-        )]
+        migrations = sorted((root / "deploy/sql/migrations").glob("*.sql"))
+        run_migrations_for_engine(engine)
+        run_migrations_for_engine(engine, replay=True)
         with engine.begin() as connection:
             assert (
                 connection.exec_driver_sql("SHOW TIME ZONE").scalar_one()
@@ -109,11 +108,7 @@ def test_durable_knowledge_visibility(record_property, monkeypatch):
             )
             from infrastructure.rdb.knowledge_file_record import KnowledgeFileLifecycle
 
-            connection.exec_driver_sql("CREATE SCHEMA IF NOT EXISTS nexent")
-            KnowledgeFileLifecycle.__table__.create(connection)
-            for _ in range(2):
-                for migration in migrations:
-                    connection.exec_driver_sql(migration.read_text(encoding="utf-8"))
+            KnowledgeFileLifecycle.__table__.create(connection, checkfirst=True)
         inspector = sa.inspect(engine)
         for table in ("runtime_knowledge_file_t", "runtime_knowledge_job_t"):
             assert inspector.get_table_comment(table, schema="nexent")["text"]

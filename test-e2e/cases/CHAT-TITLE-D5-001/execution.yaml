@@ -6,12 +6,20 @@ implementations:
   selector: CHAT-TITLE-D5-001
 timeout_seconds: 150
 acceptance_bindings:
-  AC-01: [test_activity_does_not_invalidate_pending_title]
-  AC-02: [test_title_revision_preserves_prior_rename]
-  AC-03: [test_deleted_or_foreign_history_rejects_title_write]
-  AC-04: [test_additive_title_revision_migration_preserves_rows_and_replays]
+  AC-01:
+  - test_activity_does_not_invalidate_pending_title
+  AC-02:
+  - test_title_revision_preserves_prior_rename
+  AC-03:
+  - test_deleted_or_foreign_history_rejects_title_write
+  AC-04:
+  - test_additive_title_revision_migration_preserves_rows_and_replays
 preparation:
   families: []
   anchors: false
   special_assets: false
   d4_groups: []
+notes: 'Migration preparation and upgrade verification use the production entrypoint with init.sql and the
+  complete migration directory. Historical baselines are complete product-revision trees. Each run owns a UUID
+  database or container and releases connections and resources in finally. Data seeds and database fault injection
+  are separate from migration execution; no selected file or merged source section is executed by this Case. '

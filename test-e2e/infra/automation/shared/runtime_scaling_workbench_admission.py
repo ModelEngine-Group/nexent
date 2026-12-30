@@ -99,7 +99,7 @@ def exercise_workbench_admission(url_a, url_b, stable_url, identities, prepared,
                 with client.stream("POST", RUN_PATH, headers=auth["owner"], json=request) as response:
                     if response.status_code == 429:
                         response.read()
-                    assert_admission_rejection(response, 429, "RUNTIME_CAPACITY_FULL")
+                    assert_admission_rejection(response, 429, "THREAD_POOL_CAPACITY_FULL")
                 assert_unstarted(read("owner")["candidate"])
 
         @contextmanager

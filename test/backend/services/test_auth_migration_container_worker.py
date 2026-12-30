@@ -3,6 +3,7 @@
 
 import json
 import os
+import shutil
 import subprocess
 from pathlib import Path
 
@@ -14,6 +15,7 @@ TOOLS = ROOT / "deploy/sql/tools/supabase_to_postgres"
 
 @pytest.fixture
 def worker(tmp_path):
+    bash = shutil.which("bash") or "bash"
     fake = tmp_path / "psql"
     fake.write_text(r"""#!/bin/bash
 set -eu
@@ -50,7 +52,7 @@ exit "${TARGET_STATUS:-0}"
         )
         env.update(overrides)
         result = subprocess.run(
-            ["bash", str(TOOLS / script), *args], cwd=ROOT, env=env, capture_output=True,
+            [bash, str(TOOLS / script), *args], cwd=ROOT, env=env, capture_output=True,
             text=True, check=False, timeout=15,
         )
         assert "target-secret" not in result.stdout + result.stderr
@@ -58,6 +60,51 @@ exit "${TARGET_STATUS:-0}"
         return result
 
     return run
+
+
+@pytest.mark.parametrize("args,mode", [
+    ([], "--preview-accounts"),
+    (["--apply"], "--apply-accounts"),
+    (["--deploy", "--apply"], "--migrate-with-accounts"),
+])
+@pytest.mark.parametrize("overrides", [{}, {
+    "NEXENT_SQL_MIGRATION_DIR": "/mounted/sql/migrations",
+    "NEXENT_SQL_INIT_FILE": "/mounted/sql/init.sql",
+}])
+@pytest.mark.parametrize("layout", ["installed", "repository"])
+def test_worker_resolves_sql_tree_for_layout_and_preserves_overrides(worker, tmp_path, args, mode, overrides, layout):
+    script = TOOLS / "worker.sh"
+    defaults = {}
+    runner = "/opt/nexent/scripts/run-sql-migrations.sh"
+    if layout == "installed":
+        script = tmp_path / "installed/sql/tools/supabase_to_postgres/worker.sh"
+        script.parent.mkdir(parents=True)
+        shutil.copyfile(TOOLS / "worker.sh", script)
+    else:
+        runner = str(ROOT / "deploy/common/run-sql-migrations.sh")
+        defaults = {
+            "NEXENT_SQL_MIGRATION_DIR": str(ROOT / "deploy/sql/migrations"),
+            "NEXENT_SQL_INIT_FILE": str(ROOT / "deploy/sql/init.sql"),
+        }
+    # Capture the real worker's runner boundary without invoking a database client.
+    nested_bash = tmp_path / "bash"
+    nested_bash.write_text('''#!/bin/sh
+set -eu
+printf '%s\\n' "$@" > "$TEST_DIR/runner"
+printf '%s\\n' "${NEXENT_SQL_MIGRATION_DIR-unset}" "${NEXENT_SQL_INIT_FILE-unset}" > "$TEST_DIR/sql-paths"
+printf 'NEXENT_ACCOUNT_RESULT={"committed":true}\\n'
+''', encoding="utf-8")
+    nested_bash.chmod(0o755)
+    result = worker(*args, script=str(script), **overrides)
+    assert result.returncode == 0, result.stderr
+    assert json.loads(result.stdout) == {"committed": True}
+    selected_runner, selected_mode = (tmp_path / "runner").read_text().splitlines()
+    assert Path(selected_runner).resolve() == Path(runner).resolve()
+    assert selected_mode == mode
+    assert (tmp_path / "sql-paths").read_text().splitlines() == [
+        overrides.get("NEXENT_SQL_MIGRATION_DIR", defaults.get("NEXENT_SQL_MIGRATION_DIR", "unset")),
+        overrides.get("NEXENT_SQL_INIT_FILE", defaults.get("NEXENT_SQL_INIT_FILE", "unset")),
+    ]
 
 
 @pytest.mark.parametrize("args", [[], ["--apply"], ["--deploy", "--apply"]])
@@ -110,8 +157,8 @@ def test_worker_keeps_the_order_and_original_ledger_file(worker, tmp_path):
     plan = (tmp_path / "plan").read_text()
     bundle = (tmp_path / "bundle").read_text()
     name = "v2.9.0_merged_migrations.sql"
-    assert plan.index("check v2.5.0_merged") < plan.index("check v2.9.0_020") < plan.index("check " + name)
-    assert plan.index("check " + name) < plan.index("check v2.9.1_")
+    assert plan.index("check v2.5.0_merged") < plan.index("check " + name)
+    assert plan.index("check " + name) < plan.index("check v2.10.0_merged_migrations.sql")
     assert f"/migrations/{name}'" in plan
     assert bundle.index("begin_import.sql") < bundle.index("001_local_user_accounts.sql")
     assert bundle.index("restore_legacy_account_emails") < bundle.index("009_system_configuration.sql")

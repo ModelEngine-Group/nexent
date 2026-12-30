@@ -8,7 +8,8 @@ change:
     schemas on setup failures and verify deferred knowledge deletion receipts.
     Migrate obsolete task cases to Management ingestion and durable deletion
     fencing. Align isolated auth sessions, browser assertions, image selection
-    and parser fixtures with their current entry points. Preserve assertions on
+    and parser fixtures with their current entry points. Request visible fixture
+    text in the Skill creator history check. Preserve assertions on
     shared resources, concurrent admission and user confirmation.
   affected_features:
     existing: [AGENT-COLLABORATOR-VERSIONS, AUTH-MULTI-ROLE, AUTH-USER-ADMIN, DPR-CLEANSE, DPR-KNOWLEDGE, DPR-WEB-IMAGE, F-072, F-096, F-101, F-131, F-146, F-168, F-185, F-186, JIUWEN-MODEL-BRIDGE, JIUWEN-OUTPUT, RUNTIME-REPLICAS, SI-STORAGE, SYSTEM-CONFIGURATION, V5-PW-MARKET-AGENT-01, V5-REL-AUTO-53457E34A331A3FF, V5-SEC-04, WB-CONTROLS]

@@ -6,12 +6,11 @@ import json
 from collections import Counter
 from io import BytesIO
 from time import monotonic
-from types import SimpleNamespace
 
 import pytest
 from aiohttp import web
-from nexent.core.agents.agent_model import ToolConfig
-from nexent.core.agents.nexent_agent import NexentAgent
+from nexent.core.agents.contracts.config import ToolConfig
+from nexent.core.agents.resources.tools import ToolResources
 from nexent.core.concurrency import LanePolicy, ManagedTaskSpec, ThreadManager
 from nexent.core.utils.observer import MessageObserver
 from PIL import Image
@@ -69,14 +68,16 @@ async def test_web_image_runtime(record_property):
 
     def exercise():
         port = WebImageFilter(enabled=False, model_path=None, image_seconds=0.2)
+        resources = ToolResources()
         for name, key in (("Exa", "exa"), ("Tavily", "tavily"), ("Linkup", "linkup")):
             observer = MessageObserver()
+            resources.observer = observer
             config = ToolConfig(
                 class_name=name + "SearchTool", name=key + "_search", source="local", description="Search",
                 output_type="string", params={key + "_api_key": "synthetic-key", "image_filter": True},
                 metadata={"image_filterer": port},
             )
-            tool = NexentAgent.create_local_tool(SimpleNamespace(observer=observer), config)
+            tool = resources.create_local_tool(config)
             assert not hasattr(tool, "data_process_service")
             tool._filter_images(urls, "query")
             messages = [json.loads(value) for value in observer.get_cached_message()]

@@ -84,9 +84,11 @@ def _migration_sql() -> str:
         / "deploy"
         / "sql"
         / "migrations"
-        / "v2.10_022_tool_description_i18n.sql"
+        / "v2.10.0_merged_migrations.sql"
     )
-    return migration.read_text(encoding="utf-8")
+    source = migration.read_text(encoding="utf-8")
+    marker = "-- Source migration: v2.10_022_tool_description_i18n.sql\n"
+    return source.split(marker, 1)[1].split("-- Source migration: ", 1)[0]
 
 
 def test_migration_adds_unbounded_varchar_columns_and_drops_old_table():

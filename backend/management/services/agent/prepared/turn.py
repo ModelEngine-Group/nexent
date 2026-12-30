@@ -265,6 +265,8 @@ async def stage_conversation_turn(
             "agent_id": snapshot.resource.agent_id if workbench is not None else request.agent_id,
             "automation": automation,
         }
+        if request.edited_from_message_id is not None:
+            user_turn["edited_from_message_id"] = request.edited_from_message_id
         if request.annotations is not None:
             user_turn["annotations"] = [item.model_dump(mode="json") for item in request.annotations]
         if snapshot.memory_enabled:

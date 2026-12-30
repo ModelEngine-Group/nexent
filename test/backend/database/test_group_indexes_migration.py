@@ -6,6 +6,15 @@ from pathlib import Path
 
 import pytest
 
+
+def _migration_sql(path):
+    """Read the original SQL section from the v2.10 release bundle."""
+    text = path.with_name("v2.10.0_merged_migrations.sql").read_text(encoding="utf-8")
+    marker = f"-- Source migration: {path.name}\n"
+    section = text.split(marker, 1)[1].split("-- Source migration: ", 1)[0]
+    return section.split("\n", 1)[1]
+
+
 ROOT = Path(__file__).resolve().parents[3]
 MIGRATION = ROOT / "deploy/sql/migrations/v2.9.1_022_group_hierarchy_and_members.sql"
 
@@ -34,7 +43,7 @@ def _declared_indexes(sql):
 
 def test_group_index_migration_declares_every_lookup_index():
     """Each index named below is declared once, on the right table and column."""
-    sql = MIGRATION.read_text(encoding="utf-8")
+    sql = _migration_sql(MIGRATION)
 
     assert _declared_indexes(sql) == {
         name: (table, columns, "delete_flag = 'N'") for name, (table, columns) in EXPECTED_INDEXES.items()
@@ -47,7 +56,7 @@ def test_group_index_migration_declares_every_lookup_index():
 
 def test_group_index_migration_touches_no_existing_row():
     """The index statements only add indexes; they change no column and write no data."""
-    sql = MIGRATION.read_text(encoding="utf-8")
+    sql = _migration_sql(MIGRATION)
     statements = "\n".join(
         line for line in sql.splitlines()
         if not line.lstrip().startswith("--")
@@ -101,7 +110,7 @@ def test_group_indexes_exist_after_the_migration_on_postgresql():
             group_db.TenantGroupUser.__table__.create(engine)
             assert index_definitions(engine) == {}
 
-            migration = MIGRATION.read_text(encoding="utf-8")
+            migration = _migration_sql(MIGRATION)
             # The runner hands the whole file to psql as one text.
             for _ in range(2):
                 connection = engine.raw_connection()

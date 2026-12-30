@@ -9,7 +9,7 @@ from uuid import UUID, uuid5
 
 from contracts.constants.environment import POSTGRES_HOST
 from infrastructure.rdb.client import get_db_session
-from management.configuration.runtime import load_system_configuration
+from infrastructure.system_configuration.runtime import load_system_configuration
 from management.db.identity.account import create_account
 from management.db.identity.token import create_token, generate_access_key
 from management.db.identity.user_tenant import insert_user_tenant

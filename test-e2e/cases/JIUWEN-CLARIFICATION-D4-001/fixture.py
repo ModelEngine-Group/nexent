@@ -85,6 +85,12 @@ def main():
             state["owned_agents"] = list(imported["agent_id_mapping"].values())
             save(path, state)
             assert state["source"] not in state["owned_agents"]
+            # Automatic recall emits a tool event before clarification. Isolate only the disposable clone.
+            agent_id = str(state["agent_id"])
+            state["memory_exclusion"] = agent_id
+            save(path, state)
+            checked(gateway.post("/memory/config/disable_agent", json={"agent_id": agent_id}))
+            assert agent_id in checked(gateway.get("/memory/config/load")).get("DISABLE_AGENT_ID", [])
             checked(gateway.post(f"/agent/{state['agent_id']}/publish", json={"version_name": "Real HITL validation"}))
             copied = checked(gateway.post("/agent/export", json={"agent_id": state["agent_id"]}))["data"]
             actual = copied["agent_info"][str(state["agent_id"])]
@@ -156,6 +162,12 @@ def main():
                 checked(gateway.delete(f"/conversation/{cid}"))
             if state.get("source_export_hash"):
                 assert digest(checked(gateway.post("/agent/export", json={"agent_id": state["source"]}))["data"]) == state["source_export_hash"]
+            if state.get("memory_exclusion"):
+                excluded = state["memory_exclusion"]
+                assert excluded == str(state["agent_id"]) and state["agent_id"] in ids
+                if excluded in checked(gateway.get("/memory/config/load")).get("DISABLE_AGENT_ID", []):
+                    checked(gateway.delete(f"/memory/config/disable_agent/{excluded}"))
+                assert excluded not in checked(gateway.get("/memory/config/load")).get("DISABLE_AGENT_ID", [])
             for agent_id in ids:
                 checked(gateway.request("DELETE", "/agent", json={"agent_id": agent_id}))
             path.unlink(missing_ok=True)
