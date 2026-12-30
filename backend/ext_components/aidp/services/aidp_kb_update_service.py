@@ -32,7 +32,7 @@ def save_kb_settings(
         return result
 
     try:
-        updated = update_aidp_kb_impl(server_url, api_key, kb_id, metadata)
+        update_aidp_kb_impl(server_url, api_key, kb_id, metadata)
     except AppException:
         logger.exception("AIDP metadata update failed after permissions were saved for %s", kb_id)
         return {**result, "success": False, "metadata_status": "failed"}
@@ -40,9 +40,9 @@ def save_kb_settings(
         invalidate_aidp_catalog_cache(server_url, api_key)
         invalidate_aidp_kb_detail_cache(server_url, api_key, kb_id)
 
-    new_name = updated.get("kds_name") or metadata.get("name")
+    new_name = metadata.get("name")
     if new_name:
         perms.update_permission(
             kb_id=kb_id, tenant_id=tenant_id, kds_name=new_name, updated_by=user_id,
         )
-    return {**result, "metadata_status": "updated", "metadata": updated}
+    return {**result, "metadata_status": "updated"}

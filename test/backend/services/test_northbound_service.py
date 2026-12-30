@@ -1390,7 +1390,8 @@ class TestGetAgentInfoList:
                 ctx, "conflicting_agent"
             )
 
-    async def test_get_agent_knowledge_bases_returns_accessible_aidp_items(self):
+    @pytest.mark.parametrize("documents, chunks, expected", [(2, 12, (2, 12)), (0, 0, (0, 0)), (None, None, (4, 7))])
+    async def test_get_agent_knowledge_bases_returns_accessible_aidp_items(self, documents, chunks, expected):
         ctx = MockNorthboundContext(tenant_id="tenant-1", user_id="user-1")
         agent_version_mod.list_published_agents_impl.return_value = [{
             "agent_id": 42,
@@ -1424,8 +1425,8 @@ class TestGetAgentInfoList:
         )
         aidp_service.get_aidp_kb_impl = MagicMock(return_value={
             "kds_name": "Policies",
-            "document_count": 2,
-            "chunk_count": 12,
+            "document_count": documents,
+            "chunk_count": chunks,
             "caption_enable": 1,
         })
         aidp_service.fetch_all_aidp_knowledge_bases_impl = MagicMock(return_value={
@@ -1441,6 +1442,8 @@ class TestGetAgentInfoList:
                 accessible_rows=[{
                     "kb_id": "kds-1",
                     "kds_name": "Fallback name",
+                    "document_count": 4,
+                    "chunk_count": 7,
                     "resource_status": "ACTIVE",
                 }]
             )
@@ -1470,8 +1473,8 @@ class TestGetAgentInfoList:
         assert result["data"]["knowledge_bases"] == [{
             "id": "kds-1",
             "name": "Policies",
-            "document_count": 2,
-            "chunk_count": 12,
+            "document_count": expected[0],
+            "chunk_count": expected[1],
             "is_multimodal": True,
             "resource_status": "ACTIVE",
         }]

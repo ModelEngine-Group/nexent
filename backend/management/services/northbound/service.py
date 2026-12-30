@@ -832,19 +832,19 @@ async def get_agent_knowledge_bases_for_northbound(
                     exc,
                 )
                 resource_status = "UNAVAILABLE"
+            document_count = detail.get("document_count")
+            chunk_count = detail.get("chunk_count")
             items.append({
                 "id": str(row["kb_id"]),
                 "name": str(
                     detail.get("kds_name")
-                    or detail.get("name")
                     or row.get("kds_name")
-                    or row.get("name")
                     or row["kb_id"]
                 ),
                 "document_count": int(
-                    detail.get("document_count") or row.get("document_count") or 0
+                    document_count if document_count is not None else row.get("document_count") or 0
                 ),
-                "chunk_count": int(detail.get("chunk_count") or row.get("chunk_count") or 0),
+                "chunk_count": int(chunk_count if chunk_count is not None else row.get("chunk_count") or 0),
                 "is_multimodal": (
                     detail.get("caption_enable", row.get("caption_enable")) in (1, "1", True)
                 ),

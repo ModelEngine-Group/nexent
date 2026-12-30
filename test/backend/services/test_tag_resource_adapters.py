@@ -1108,7 +1108,8 @@ def test_document_edit_require_raises_lookup_or_value_error_is_not_found():
         assert result == ResolvedTagResource.not_found()
 
 
-def test_provider_document_helpers_for_local_and_aidp_providers(monkeypatch):
+@pytest.mark.parametrize("file_number", [0, "f-1"])
+def test_provider_document_helpers_for_local_and_aidp_providers(monkeypatch, file_number):
     from management.services.tag.resources import (
         _get_provider_knowledge_base,
         _require_provider_document_edit_permission,
@@ -1179,7 +1180,7 @@ def test_provider_document_helpers_for_local_and_aidp_providers(monkeypatch):
     )
     aidp_list = MagicMock(
         return_value={
-            "value": [{"file_ino_no": "f-1", "file_name": "one.pdf"}],
+            "value": [{"file_ino_no": file_number, "file_name": "one.pdf"}],
             "next_link": None,
         }
     )
@@ -1195,8 +1196,8 @@ def test_provider_document_helpers_for_local_and_aidp_providers(monkeypatch):
     assert _get_provider_knowledge_base(provider="aidp", knowledge_base_id="kb", tenant_id="t") == aidp_kb
     aidp_doc = asyncio.run(
         _resolve_provider_document(
-            provider="aidp", knowledge_base_id="kb", provider_document_id="f-1", tenant_id="t"
-        , user_id="u")
+            provider="aidp", knowledge_base_id="kb", provider_document_id=str(file_number), tenant_id="t", user_id="u"
+        )
     )
     assert aidp_doc is not None
     assert aidp_doc["document_name"] == "one.pdf"

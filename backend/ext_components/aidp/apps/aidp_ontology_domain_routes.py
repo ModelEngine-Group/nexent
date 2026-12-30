@@ -93,9 +93,7 @@ async def list_ontology_domains(
         semaphore = asyncio.Semaphore(5)
 
         async def load_count(item: dict[str, Any]) -> int | None:
-            raw_id = item.get("od_id") or item.get("domain_id") or item.get("id")
-            if raw_id is None:
-                return None
+            raw_id = item["domain_id"]
             async with semaphore:
                 try:
                     rows = await run_blocking(
@@ -118,7 +116,8 @@ async def list_ontology_domains(
 
         counts = await asyncio.gather(*(load_count(item) for item in domains))
         envelope["value"] = [
-            _domain_summary(item, count) for item, count in zip(domains, counts)
+            _domain_summary(item, count, domain_id=item["domain_id"])
+            for item, count in zip(domains, counts)
         ]
     else:
         envelope["value"] = []
@@ -142,7 +141,10 @@ async def create_ontology_domain(
         lane="control-io",
         owner="config",
     )
-    return JSONResponse(status_code=HTTPStatus.OK, content=_domain_summary(result, 0))
+    summary = _domain_summary(
+        {"name": body.name, "description": body.description}, 0, domain_id=result["domain_id"]
+    )
+    return JSONResponse(status_code=HTTPStatus.OK, content=summary)
 
 
 @aidp_ontology_domain_router.get("/domains/{domain_id}")
@@ -205,7 +207,7 @@ async def get_ontology_domain(
         load_entity_count(),
         load_metadata_count(),
     )
-    summary = _domain_summary(result, count)
+    summary = _domain_summary(result, count, domain_id=result["id"])
     # The single-domain GET has no counts; fill them best-effort from list
     # totals so the detail header can show real numbers instead of "—".
     summary["metadata_count"] = metadata_count
@@ -235,7 +237,7 @@ async def update_ontology_domain(
     )
     count = await _binding_count(domain_id)
     return JSONResponse(
-        status_code=HTTPStatus.OK, content=_domain_summary(result, count)
+        status_code=HTTPStatus.OK, content=_domain_summary(result, count, domain_id=result["id"])
     )
 
 
@@ -283,7 +285,9 @@ async def list_ontology_entities(
         lane="control-io",
         owner="config",
     )
-    envelope["value"] = [_entity_summary(item) for item in envelope["value"]]
+    envelope["value"] = [
+        _entity_summary(item, entity_id=item["id"]) for item in envelope["value"]
+    ]
     return JSONResponse(status_code=HTTPStatus.OK, content=envelope)
 
 
@@ -328,43 +332,37 @@ async def create_ontology_entity(
         lane="control-io",
         owner="config",
     )
-    entity_id = result.get("entity_id") or result.get("id") or result.get("type_id")
+    entity_id = str(result["entity_id"])
+    summary = _entity_summary(result, entity_id=entity_id, kind=body.kind)
     # Relations are written explicitly for every kind of edge so create and
     # edit share one contract and relation display_name is never empty. A
     # failed writeback must not hide the fact that the entity itself exists.
     relation_error: str | None = None
-    if entity_id is not None:
-        entity_id_value = str(entity_id)
-        additions = [
-            ("is-a", entity_id_value, parent_id) for parent_id in parent_ids
-        ] + [
-            ("is-a", child_id, entity_id_value) for child_id in child_ids
-        ] + [
-            ("is", entity_id_value, synonym_id) for synonym_id in synonym_ids
-        ]
-        if additions:
-            try:
-                for relation, source_id, object_id in additions:
-                    await _add_entity_relation(
-                        server_url,
-                        api_key,
-                        domain_id,
-                        relation,
-                        source_id,
-                        object_id,
-                    )
-            except Exception as exc:  # noqa: BLE001 - surface a partial success
-                logger.warning(
-                    "AIDP relation writeback failed for entity %s: %s",
-                    entity_id,
-                    exc,
+    additions = [
+        ("is-a", entity_id, parent_id) for parent_id in parent_ids
+    ] + [
+        ("is-a", child_id, entity_id) for child_id in child_ids
+    ] + [
+        ("is", entity_id, synonym_id) for synonym_id in synonym_ids
+    ]
+    if additions:
+        try:
+            for relation, source_id, object_id in additions:
+                await _add_entity_relation(
+                    server_url,
+                    api_key,
+                    domain_id,
+                    relation,
+                    source_id,
+                    object_id,
                 )
-                relation_error = ENTITY_RELATION_WRITEBACK_FAILED
-    summary = _entity_summary(
-        result,
-        entity_id=str(entity_id) if entity_id is not None else None,
-        kind=body.kind,
-    )
+        except Exception as exc:  # noqa: BLE001 - surface a partial success
+            logger.warning(
+                "AIDP relation writeback failed for entity %s: %s",
+                entity_id,
+                exc,
+            )
+            relation_error = ENTITY_RELATION_WRITEBACK_FAILED
     summary["relation_error"] = relation_error
     return JSONResponse(status_code=HTTPStatus.OK, content=summary)
 
@@ -439,6 +437,7 @@ async def update_ontology_entity(
             lane="control-io",
             owner="config",
         )
+        summary = _entity_summary({**result, "api_name": result["name"]}, entity_id=result["id"])
     else:
         result = await run_blocking(
             "aidp-ontology-entity-get",
@@ -450,6 +449,7 @@ async def update_ontology_entity(
             lane="control-io",
             owner="config",
         )
+        summary = _entity_summary(result, entity_id=entity_id)
     # The caller already computed the delta from the selected list row; apply
     # it directly instead of reading Relations back to diff. A failed relation
     # write leaves the entity fields saved, so report a partial success.
@@ -478,7 +478,6 @@ async def update_ontology_entity(
             exc,
         )
         relation_error = ENTITY_RELATION_WRITEBACK_FAILED
-    summary = _entity_summary(result, entity_id=entity_id)
     summary["relation_error"] = relation_error
     return JSONResponse(status_code=HTTPStatus.OK, content=summary)
 
@@ -558,11 +557,10 @@ async def create_ontology_relation(
         lane="control-io",
         owner="config",
     )
-    relation_id = result.get("relation_id") or result.get("id")
     return JSONResponse(
         status_code=HTTPStatus.OK,
         content={
-            "relation_id": str(relation_id) if relation_id is not None else None,
+            "relation_id": str(result["relation_id"]),
             "message": result.get("message"),
         },
     )

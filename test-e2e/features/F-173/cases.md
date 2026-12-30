@@ -10,6 +10,7 @@
 - D5 [DEPLOY-COLLECTOR-LOGGING-D5-001](../../cases/DEPLOY-COLLECTOR-LOGGING-D5-001/case.yaml) · active
 - D5 [DEPLOY-UNINSTALL-D5-001](../../cases/DEPLOY-UNINSTALL-D5-001/case.yaml) · active
 - D5 [DEPLOY-UPGRADE-D5-001](../../cases/DEPLOY-UPGRADE-D5-001/case.yaml) · manual
+- D5 [DEPLOY-UPGRADE-D5-002](../../cases/DEPLOY-UPGRADE-D5-002/case.yaml) · active
 - D5 [DEPLOY-WEB-IMAGE-D5-001](../../cases/DEPLOY-WEB-IMAGE-D5-001/case.yaml) · active
 - D5 [DEPLOY-WEB-K8S-D5-001](../../cases/DEPLOY-WEB-K8S-D5-001/case.yaml) · active
 - D5 [DEPLOY-WEB-STATIC-D5-001](../../cases/DEPLOY-WEB-STATIC-D5-001/case.yaml) · active

@@ -36,21 +36,9 @@ def _graph_request(
     """Only read-only queries are safe to replay. Writes may already have committed on timeout."""
     tenant = quote(_resolve_tenant_id(), safe="")
     path = f"/KnowledgeBase/Tenants/{tenant}/KnowledgeBases/{quote(kds_id, safe='')}/{endpoint}"
-    raw = _request_aidp_json(
+    return _request_aidp_json(
         server_url, api_key, "POST", path, context=endpoint, json_body=payload, retry=retry, timeout=timeout,
     )
-    error = raw.get("error") or {}
-    code = error.get("code", raw.get("error_code"))
-    if error or raw.get("success") is False or code:
-        raise AppException(
-            ErrorCode.AIDP_SERVICE_ERROR,
-            error.get("message") or raw.get("error_msg") or raw.get("message") or f"AIDP {endpoint} failed",
-            details={"upstream_code": code, "upstream_operation": endpoint},
-        )
-    data = raw.get("data", raw)
-    if not isinstance(data, dict):
-        raise AppException(ErrorCode.AIDP_RESPONSE_ERROR, f"Unexpected AIDP {endpoint} response")
-    return data
 
 
 def _optional_text(value: Any) -> str | None:
@@ -127,9 +115,7 @@ def query_graph_triples_impl(
         groups[group] = [_project_row(group, row) for row in edges]
     except (KeyError, TypeError) as exc:
         raise AppException(ErrorCode.AIDP_RESPONSE_ERROR, "Invalid AIDP Edges record") from exc
-    total = data.get("total_count")
-    if total is None:
-        total = edges[0].get("total_count") if edges else (0 if not offset else None)
+    total = edges[0].get("total_count") if edges else (0 if not offset else None)
     return {
         **groups, "total_edge_count": total,
         "has_more": offset + page_size < total if total is not None else len(edges) == page_size,
@@ -171,9 +157,8 @@ def query_graph_alias_mappings_impl(
     }
 
 
-def _mutation_count(raw: dict[str, Any], key: str, upstream_key: str | None = None) -> dict[str, int]:
+def _mutation_count(value: Any, key: str) -> dict[str, int]:
     """Only report an explicit count. The triples contract does not require one."""
-    value = raw.get(upstream_key or key, raw.get(key))
     if isinstance(value, (int, str)) and str(value).isdecimal():
         return {key: int(value)}
     return {}
@@ -198,7 +183,7 @@ def add_graph_triples_impl(
         raise
     return {
         "status": raw.get("status"), "message": raw.get("message"),
-        **_mutation_count(raw, "added_count", "add_count"),
+        **_mutation_count(raw.get("add_count"), "added_count"),
     }
 
 
@@ -207,7 +192,7 @@ def delete_graph_triples_impl(server_url: str, api_key: str, kds_id: str, items:
         server_url, api_key, "Triples/Delete", kds_id, {"type": "terminology", "items": items},
     )
     return {
-        "status": raw.get("status"), "message": raw.get("message"), **_mutation_count(raw, "deleted_count"),
+        "status": raw.get("status"), "message": raw.get("message"), **_mutation_count(raw.get("deleted_count"), "deleted_count"),
     }
 
 

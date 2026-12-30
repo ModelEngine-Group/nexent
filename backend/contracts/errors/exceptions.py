@@ -197,6 +197,30 @@ class IncorrectInviteCodeException(Exception):
     pass
 
 
+class InviteCodeExhaustedException(AppException, IncorrectInviteCodeException):
+    """Registration rejected because the invitation reached its usage capacity.
+
+    Dual inheritance keeps the invite-code error family intact for existing
+    callers while the shared AppException handler serializes it as HTTP 400
+    with the TENANT_INVITE_CODE_EXHAUSTED code.
+    """
+
+    def __init__(self, message: str = None):
+        super().__init__(ErrorCode.TENANT_INVITE_CODE_EXHAUSTED, message)
+
+
+class InviteCodeExpiredException(AppException, IncorrectInviteCodeException):
+    """Registration rejected because the invitation is past its expiry date.
+
+    Dual inheritance keeps the invite-code error family intact for existing
+    callers while the shared AppException handler serializes it as HTTP 400
+    with the TENANT_INVITE_CODE_EXPIRED code.
+    """
+
+    def __init__(self, message: str = None):
+        super().__init__(ErrorCode.TENANT_INVITE_CODE_EXPIRED, message)
+
+
 class OfficeConversionException(Exception):
     """Raised when Management Office-to-PDF conversion fails."""
 

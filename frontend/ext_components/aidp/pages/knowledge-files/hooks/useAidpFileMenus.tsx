@@ -358,9 +358,7 @@ export const useAidpFileMenus = (
           "-"
         ) : (
           <AidpOverflowText>
-            {formatDetailDateTime(
-              record.file.created_at || record.file.first_upload_time
-            )}
+            {formatDetailDateTime(record.file.created_at)}
           </AidpOverflowText>
         ),
     },
@@ -374,9 +372,7 @@ export const useAidpFileMenus = (
           "-"
         ) : (
           <AidpOverflowText>
-            {formatDetailDateTime(
-              record.file.updated_at || record.file.update_time
-            )}
+            {formatDetailDateTime(record.file.updated_at)}
           </AidpOverflowText>
         ),
     },
