@@ -54,19 +54,27 @@ the released `v2.8.0_001_a2a_ssl_verify.sql` and
 order). Environments that already applied those two hotfixes replay their
 idempotent sections once inside the bundle; the statements are guarded and
 safe to re-run.
+
 `v2.10.0_merged_migrations.sql` consolidates the 53 main-database migrations
 left separate after the v2.9.0 bundle, including the later v2.9.0 knowledge
 migrations, v2.9.1 and v2.9.2 migrations, and
-`v2.10_021_tool_display_text.sql`. The original source bodies and their
-version-aware filename order are preserved, with source filenames and SHA-256
-checksums recorded at each section. Repeated leading copyright lines are
+`v2.10_021_tool_display_text.sql`. The tool display text migration is already
+embedded as the final source section of the v2.10.0 bundle; it is not a separate
+migration to run alongside that bundle. All 53 standalone source files are
+removed from this directory. Their names in the bundle identify the original
+sources, not additional files required for deployment.
+
+The executable SQL statements and the version-aware relative order of the 53
+included sources are preserved, with original filenames and SHA-256 checksums
+recorded at each section. Repeated leading copyright lines are
 omitted. The `\ir v2.9.1_004_review_preflight.sql` directive in the resource
 review submission migration is expanded into the original referenced SQL at
 that exact position, between explicit include markers. This preserves the
 transaction, repository locks, import flag and execution order while removing
 the dependency on the deleted source file. Source SHA-256 values identify the
-original files before this expansion. The superseded source files are removed so they are not executed twice
-in one deployment. Earlier release bundles, initialization SQL and the separate
+original files before this expansion. Removing the superseded source files
+avoids scheduling both the standalone migrations and their consolidated bundle.
+Earlier release bundles, initialization SQL and the separate
 Ops migration directory remain unchanged.
 
 An existing installation applies the new v2.10.0 bundle once, even if it already
@@ -77,8 +85,9 @@ rules. The runner still renders the legacy permission seed guard inside the
 bundle, preserving its historical ledger checks. Supabase review preflight
 extracts only its original read-only source section from the new bundle.
 
-Newer migrations remain separate until their minor-version history is
-consolidated.
+Migrations added after this v2.10.0 consolidation remain separate until a later
+release consolidation. This does not refer to the 53 sources already embedded
+in the v2.10.0 bundle, including `v2.10_021_tool_display_text.sql`.
 
 For the v2.9.0 release, the resource denylist section in
 `v2.9.0_merged_migrations.sql` follows the runtime replica and system configuration
