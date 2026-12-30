@@ -51,8 +51,8 @@ journey("PW-CHAT-01", async (context) => {
     steps: [
       async () => `opened /newchat and selected ${agentDisplay}`,
       async () => {
-        await chat.selectMode("执行");
-        return "selected the product's Execution mode; no independent ReAct control was assumed";
+        await expect(chat.composerInput()).toBeEditable();
+        return "the selected Agent's composer is ready for input";
       },
       async () => {
         const message = await chat.startMessage(`先原样输出标记 ${firstMarker}，再逐项详细列出 1 到 1200，每项写一句不同的说明。必须逐项输出，不能使用代码、循环或省略号代替；这个长输出用于验证用户中途停止，不要提前总结。`);

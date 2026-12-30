@@ -22,6 +22,7 @@ import httpx
 import yaml
 from jsonschema import Draft202012Validator
 
+import real_ui_campaign as ui
 from local_preflight import env_file, yaml_file
 from recovery_io import protected_write
 from daily_recovery import (CORE_KEY, DEFAULT_CORE, JIUWEN_MODE, TFP_MODE, TFP_MONITORING, configuration_paths, current_retry,
@@ -183,8 +184,8 @@ def cleanup_core_resources(directory, selected, repo, env, timeout):
     """Release campaign-owned cross-phase fixtures on the restored deployment."""
     suffix = hashlib.sha256(str(directory).encode()).hexdigest()[:24]
     paths = {}
-    if "JIUWEN-REAL-UI-D4-001" in selected:
-        paths["JIUWEN-REAL-UI-D4-001"] = ("ui", f"/mnt/nexent/.nexent-e2e-core-{suffix}/nexent_real_ui", [])
+    if ui.CASE in selected:
+        paths[ui.CASE] = ("ui", ui.clone_path(directory), [])
     marker = directory / "core-state/JIUWEN-RELEASE-D3-001-cleanup.json"
     if "JIUWEN-RELEASE-D3-001" in selected and marker.is_file():
         state = json.loads(marker.read_text(encoding="utf-8"))
@@ -192,12 +193,26 @@ def cleanup_core_resources(directory, selected, repo, env, timeout):
             "release", f"/mnt/nexent/.nexent-e2e-jiuwen-release-{suffix}", [*state["values"], state["actor"]])
     failures = set()
     for case_id, (kind, path, values) in paths.items():
+        if kind == "ui":
+            try:
+                ui.restore_clone(repo, directory)
+            except (OSError, subprocess.SubprocessError):
+                failures.add(case_id)
+                continue
         command = ["docker", "exec", "-e", "PYTHONPATH=/opt:/opt/backend", "-w", "/opt/backend", "nexent-management",
                    "/opt/backend/.venv/bin/python", "-c", CORE_FIXTURE_CLEANUP, kind, path, *values]
         if logged(command, repo, env, directory / "restore-local/logs" / f"{case_id}-cleanup.log", timeout):
             failures.add(case_id)
         elif kind == "release":
             marker.unlink()
+        elif kind == "ui":
+            (directory / "core-state/real-ui-clone.json").unlink(missing_ok=True)
+            (directory / "core-state" / f"{ui.CASE}.json").unlink(missing_ok=True)
+            source = directory / "core-state/real-ui-source"
+            if (source / "files.json").is_file() or (source / "runtime/resolved-assets.yaml").is_file():
+                cleanup = ui.source_command(repo, env["NEXENT_TEST_HOME"], directory, "cleanup")
+                if logged(cleanup, repo, env, directory / "restore-local/logs" / f"{case_id}-source-cleanup.log", timeout):
+                    failures.add(case_id)
     return failures
 
 
@@ -689,8 +704,8 @@ def execute_campaign(repo, home, records, settings, *, daily, publish_latest, ex
                 record_result(row)
         if not runnable:
             return
-        summary = json.loads((child_dir / "summary.json").read_text())
-        results = [json.loads(line) for line in (child_dir / "checkpoints/results.jsonl").read_text().splitlines() if line]
+        summary = json.loads((child_dir / "summary.json").read_text(encoding="utf-8"))
+        results = [json.loads(line) for line in (child_dir / "checkpoints/results.jsonl").read_text(encoding="utf-8").splitlines() if line]
         # Finalization can add NOT_EXECUTED rows after an interruption.
         for row in results:
             record_result(row)
@@ -700,8 +715,8 @@ def execute_campaign(repo, home, records, settings, *, daily, publish_latest, ex
     def restore_campaign():
         state["profile"] = "restore-local"
         save(directory / "status.json", state)
-        switch.restore()
         try:
+            switch.restore()
             if switch.jiuwen_switched and "restore-local" in selected:
                 eligible = [r for r in selected["restore-local"] if all(
                     variant_rows[r["case_id"]].get(phase, {}).get("result") == "PASS"

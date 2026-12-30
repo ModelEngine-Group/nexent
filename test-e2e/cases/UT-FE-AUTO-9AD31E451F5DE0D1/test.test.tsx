@@ -33,6 +33,7 @@ function makeReader(lines: string[]): ReadableStreamDefaultReader<Uint8Array> {
 
 interface HistorySummaryPayload {
   status?: string;
+  display_id?: string;
   summary?: { markdown?: string } | string;
   covered_through_message_id?: number;
 }
@@ -116,8 +117,10 @@ describe('history_summary SSE 事件映射为 name=history-summary data part', (
 
   it('accepted 后 idle：splice 移除已有 history-summary part', async () => {
     const results = await collect([
-      historySummaryChunk({ status: 'accepted', summary: { markdown: 'x' } }),
-      historySummaryChunk({ status: 'idle' }),
+      historySummaryChunk({
+        status: 'accepted', display_id: 'maintenance:test-turn:1', summary: { markdown: 'x' },
+      }),
+      historySummaryChunk({ status: 'idle', display_id: 'maintenance:test-turn:1' }),
     ]);
     expect(results.length).toBe(3);
     expect(historyParts(results[0])).toHaveLength(1);

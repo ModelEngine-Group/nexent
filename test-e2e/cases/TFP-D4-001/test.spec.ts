@@ -81,7 +81,7 @@ journey("TFP-D4-001", async (context) => {
     await expect(message).toContainText(`TFP_${promoted ? "PROMOTED" : "FAST"}_${owned.nonce}`);
     await expect(message.getByRole("button", { name: "Used tool: read_skill_config", exact: true }))
       .toHaveCount(promoted ? 2 : 1);
-    for (const name of ["run_skill_script", "upload_to_s3"]) {
+    for (const name of ["run_skill_script", "上传到 S3"]) {
       await expect(message.getByRole("button", { name: `Used tool: ${name}`, exact: true })).toHaveCount(promoted ? 1 : 0);
     }
     await expect(message.getByRole("button", { name: /Used tool:/ })).toHaveCount(promoted ? 4 : 1);
@@ -114,16 +114,11 @@ journey("TFP-D4-001", async (context) => {
       await page.getByRole("button", { name: "新对话", exact: true }).click();
       await expect(chat.userMessages()).toHaveCount(0);
       await expect(chat.assistantMessages()).toHaveCount(0);
-      await expect(page.getByRole("combobox")).toContainText(owned.display);
+      await expect(page.getByRole("button", { name: owned.display, exact: true })).toBeVisible();
     } else {
       await chat.openAgent(owned.display);
     }
-    const mode = page.getByRole("button", { name: /^(规划|执行)模式$/ })
-      .and(page.locator('[aria-haspopup="dialog"]'));
-    await mode.click();
-    await page.getByRole("dialog").getByRole("button", { name: "执行模式", exact: true }).click();
-    await expect(mode).toHaveAttribute("aria-expanded", "false");
-    await expect(mode).toHaveText("执行模式");
+    await expect(chat.composerInput()).toBeEditable();
     const attempt: NonNullable<typeof pending> = {
       prompt: `Execute controlled TFP ${promoted ? "promotion" : "cold"} verification.`, promoted,
     };
