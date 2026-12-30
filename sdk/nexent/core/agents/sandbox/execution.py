@@ -73,6 +73,7 @@ from nexent.core.agents.sandbox_contracts import (
     DEFAULT_PNPM_STORE_PATH,
     SANDBOX_PROXY_PORT,
     SandboxBackendUnavailableError,
+    SandboxExecutionChannelError,
     SandboxGenerationChangedError,
     SandboxOwner,
     SandboxPreExecutionError,
@@ -2208,7 +2209,9 @@ class _JupyterKernelLease:
                         raise
                     if attempt == 2:
                         self._unhealthy = True
-                        raise RuntimeError("Sandbox kernel channel readiness failed before code submission") from exc
+                        raise SandboxExecutionChannelError(
+                            "Sandbox kernel channel readiness failed before code submission"
+                        ) from exc
                     self._logger.warning(
                         "Sandbox channel handshake retry: kernel_id=%s attempt=%d error_type=%s",
                         self.kernel_id, attempt + 1, type(exc).__name__,

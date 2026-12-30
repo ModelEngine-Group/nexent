@@ -78,7 +78,7 @@ from nexent.core.agents.output.answer import contains_provider_tool_markup
 from nexent.core.agents.prompt import AgentPromptComposer
 from nexent.core.agents.prompt.clarification import clarification_policy
 from nexent.core.agents.prompt.user_context import has_current_time_marker, render_runtime_metadata, render_user_context
-from nexent.core.agents.sandbox_contracts import SandboxWorkspaceError
+from nexent.core.agents.sandbox_contracts import SandboxExecutionChannelError, SandboxWorkspaceError
 from nexent.core.concurrency.cancellation import RunTerminated
 from nexent.core.model_errors import ModelErrorCode, ModelInvocationTerminalError
 from nexent.core.utils.model_output_diagnostics import bounded_rejected_output_preview, rejected_output_preview_enabled
@@ -1914,7 +1914,7 @@ Additional Args:
             if self.stop_event.is_set():
                 raise RunTerminated() from e
             # A model retry cannot repair a failed workspace mount or kernel preflight.
-            if isinstance(e, SandboxWorkspaceError):
+            if isinstance(e, (SandboxExecutionChannelError, SandboxWorkspaceError)):
                 raise
             # The executor re-wraps exceptions, so isinstance(e, ToolInputBlockedError) may miss.
             if is_mcp_timeout_error(e):

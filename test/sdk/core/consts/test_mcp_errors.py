@@ -434,6 +434,19 @@ def test_message_fallback_classifies_without_special_types(message, category):
     assert classify_mcp_failure(RuntimeError(message))[0] == category
 
 
+def test_sandbox_transport_failure_is_never_classified_as_mcp():
+    """A sandbox handshake 404 keeps its transport owner instead of becoming MCP bad_url."""
+    from nexent.core.agents.sandbox_contracts import SandboxExecutionChannelError
+
+    error = SandboxExecutionChannelError("Sandbox kernel channel readiness failed before code submission")
+    error.__cause__ = RuntimeError("404 Not Found")
+
+    category, leaf = classify_mcp_failure(error)
+
+    assert category is None
+    assert isinstance(leaf, SandboxExecutionChannelError)
+
+
 # ---------------------------------------------------------------------------
 # Representative-leaf selection branches
 # ---------------------------------------------------------------------------
