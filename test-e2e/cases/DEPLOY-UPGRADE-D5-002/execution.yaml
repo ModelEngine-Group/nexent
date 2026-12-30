@@ -1,0 +1,14 @@
+schema_version: '1.0'
+case_id: DEPLOY-UPGRADE-D5-002
+implementations:
+- framework: pytest
+  file: test.py
+  selector: DEPLOY-UPGRADE-D5-002
+acceptance_bindings:
+  AC-01: [test_upgrade_postgres_probe]
+preparation:
+  families: []
+  anchors: false
+  special_assets: false
+  d4_groups: []
+notes: Each variant uses a local PostgreSQL image and owns one network-isolated container with temporary data in tmpfs. The test removes it and verifies its absence even on probe failure.

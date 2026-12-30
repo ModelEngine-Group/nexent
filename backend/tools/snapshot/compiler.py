@@ -30,7 +30,8 @@ from tools.local.langchain import (
 )
 from tools.local.execution import is_catalog_local_tool
 from tools.snapshot.mcp import (
-    MCP_ARGUMENT_OVERRIDES, apply_mcp_argument_overrides, build_mcp_tool, mcp_binding_identity,
+    MCP_ARGUMENT_OVERRIDES, apply_mcp_argument_overrides, apply_mcp_tool_description_fallback, build_mcp_tool,
+    mcp_binding_identity,
     mcp_execution_revision, select_mcp_server,
 )
 from infrastructure.rdb.local_tool_records import (
@@ -42,6 +43,7 @@ from infrastructure.rdb.mcp_execution_records import (
 from infrastructure.rdb.skill_execution_records import read_bound_skills
 from infrastructure.rdb.workbench_skill_records import read_workbench_derived_tools
 from tools.local.aidp import SCOPED_SHARED_AIDP_CATALOG_ID
+from tools.local.system_descriptions import read_system_tool_descriptions, system_tool_description
 from tools.skill.execution import capture_skill_files, model_readable_skill_files, skill_execution_revision, validate_skill_context
 from tools.skill.versions import LocalSkillFiles, capture_cached_skill_files
 from permission.identity.tool_caller import resolve_tool_user_context
@@ -82,9 +84,14 @@ def export_analysis_binding(tool):
     return ToolBinding(tool_id=tool_id, version="1", parameters=descriptor.model_dump(mode="json"))
 
 
-def _export_parallel_executor_binding(tool):
+def _export_parallel_executor_binding(tool, tenant_id):
     binding = ParallelExecutorBinding.model_validate(tool.params)
-    if tool != build_parallel_executor_tool_config(binding.default_timeout_seconds):
+    description_en, description_zh = system_tool_description(
+        read_system_tool_descriptions(tenant_id), "parallel_executor",
+    )
+    if tool != build_parallel_executor_tool_config(
+        binding.default_timeout_seconds, description=description_en, description_zh=description_zh,
+    ):
         raise ValueError("Unsupported parallel executor configuration")
     return ToolBinding(tool_id="parallel_executor", version="1", parameters=binding.model_dump())
 
@@ -97,10 +104,16 @@ def _export_mcp_binding(tool, candidates, servers, agent, tenant_id, tool_server
     persisted = build_mcp_tool(row)
     metadata = tool.metadata or {}
     overrides = metadata.get(MCP_ARGUMENT_OVERRIDES)
+    expected = apply_mcp_tool_description_fallback(
+        apply_mcp_argument_overrides(persisted, overrides), row,
+    )
     if (metadata.keys() - {MCP_ARGUMENT_OVERRIDES}
-            or apply_mcp_argument_overrides(persisted, overrides) != tool.model_copy(update={"metadata": None})):
+            or expected != tool.model_copy(update={"metadata": None})):
         raise ValueError("MCP tool differs from its persisted binding")
-    server_id, host = select_mcp_server(servers, persisted.usage, tenant_id)
+    # The callable map is shared by the root, its children and Skill-derived tools.
+    server_id, host = select_mcp_server(
+        servers, persisted.usage, tenant_id, bound_server_ids={sid for sid, _ in tool_servers.values()},
+    )
     origin_name = row["origin_name"] or persisted.class_name
     target = (server_id, origin_name)
     if tool_servers.setdefault(tool.class_name, target) != target:
@@ -302,6 +315,10 @@ def _export_resource(
         row for row in mounted_tools if row["source"] == "langchain" and row["name"] in langchain_names
     )
     plugins = discover_langchain_plugin_refs(set(langchain_names)) if langchain_names else {}
+    system_descriptions = read_system_tool_descriptions(tenant_id)
+    store_description_en, store_description_zh = system_tool_description(
+        system_descriptions, STORE_MEMORY_TOOL,
+    )
     for tool in agent.tools:
         if is_plan_tool_config(tool):
             binding = ToolBinding(tool_id=tool.name, version="1")
@@ -325,10 +342,12 @@ def _export_resource(
         elif tool.name == SANDBOX_COMMAND_TOOL and tool == build_sandbox_command_tool_config():
             binding = ToolBinding(tool_id=SANDBOX_COMMAND_TOOL, version="1")
         elif tool.name == "parallel_executor":
-            binding = _export_parallel_executor_binding(tool)
+            binding = _export_parallel_executor_binding(tool, tenant_id)
         elif tool.name == AUTOMATION_PROPOSAL_TOOL:
             binding = ToolBinding(tool_id=tool.name, version="1")
-        elif tool.name == STORE_MEMORY_TOOL and allow_memory and tool == build_store_memory_tool(tool.metadata):
+        elif tool.name == STORE_MEMORY_TOOL and allow_memory and tool == build_store_memory_tool(
+            tool.metadata, description=store_description_en, description_zh=store_description_zh,
+        ):
             binding = ToolBinding(tool_id=STORE_MEMORY_TOOL, version="1")
         elif tool.name in set(EvaluationSkillTool):
             binding = _builtin_binding(tool)

@@ -473,7 +473,8 @@ def build_tools_from_yaml(
         tool_configs.append(ToolConfig(
             class_name=class_name,
             name=tool_name,
-            description=entry.get("tool_description", ""),
+            description=entry.get("tool_description") or "",
+            description_zh=entry.get("tool_description_zh") or None,
             inputs=entry.get("tool_inputs"),
             output_type=entry.get("tool_output_type"),
             params=entry.get("tool_params", {}),
@@ -537,8 +538,7 @@ def inject_production_managed_tools(
         injected.append(ToolConfig(
             class_name=ParallelExecutorTool.__name__,
             name=ParallelExecutorTool.name,
-            description=ParallelExecutorTool.description,
-            description_zh=ParallelExecutorTool.description_zh,
+            description="",
             inputs=json.dumps(ParallelExecutorTool.inputs, ensure_ascii=False),
             output_type=ParallelExecutorTool.output_type,
             params={},

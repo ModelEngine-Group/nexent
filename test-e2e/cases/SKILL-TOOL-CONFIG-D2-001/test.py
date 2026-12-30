@@ -4,7 +4,6 @@
 
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
-import os
 from pathlib import Path
 import sys
 from zipfile import ZipFile
@@ -21,7 +20,6 @@ sys.path[:0] = [str(ROOT), str(ROOT / "backend"), str(ROOT / "sdk")]
 from web.server.exception_handlers import register_exception_handlers
 from permission.authorization import agent_debug as agent_debug_access, grant_storage, rbac, tool_access
 from permission.authorization.grants import GrantAction, GrantScope, ResourceType
-from infrastructure.rdb.resource_grants import ResourceGrant
 from infrastructure.rdb.account_record import UserAccount, UserTenant
 from infrastructure.rdb import agent_snapshot_records, client as rdb_client
 from management.api.agent import configuration as agent_api
@@ -39,25 +37,16 @@ from permission.resources import denylist as resource_denylist
 from management.services.skill import service, shared_tool, transfer
 from management.services.tool import discovery
 
+from shared.postgres import postgres_url
+
 TENANT = "fixture-tenant"
 PACKAGE = "search-web-tavily"
-MODEL_TABLES = [AgentInfo, ToolInfo, ToolInstance, SkillInfo, SkillInstance, SkillToolRelation, TenantGroupInfo, TenantGroupUser, ResourceGrant, UserTenant, UserAccount]
 
 
 @pytest.fixture
-def app_client(monkeypatch, tmp_path):
-    engine = create_engine(os.environ["NEXENT_OFFICIAL_SKILL_TEST_DSN"])
-    with engine.begin() as connection:
-        # Requiring a new schema prevents this fixture from running against a configured Nexent database.
-        connection.execute(text("CREATE SCHEMA nexent"))
+def app_client(monkeypatch, tmp_path, migrated_postgres):
+    engine = create_engine(postgres_url(database=migrated_postgres.database))
     try:
-        with engine.begin() as connection:
-            for model in MODEL_TABLES:
-                model.__table__.create(connection)
-            connection.execute(text("ALTER TABLE nexent.ag_skill_instance_t DROP COLUMN uses_shared_tool_config"))
-            migration = ROOT / "deploy/sql/migrations/v2.9.2_001_skill_tool_binding.sql"
-            connection.exec_driver_sql(migration.read_text(encoding="utf-8"))
-
         @contextmanager
         def sessions(db_session=None):
             if db_session is None:
@@ -100,6 +89,13 @@ def app_client(monkeypatch, tmp_path):
                     f"---\nname: {PACKAGE}\ndescription: Fixture\nallowed-tools: [tavily_search]\n---\n{body}")
         zip_content("Original bundled content")
         with sessions() as session:
+            # The full migration seeds agents and tools. Keep this case's single-agent dataset isolated.
+            assert migrated_postgres.database.startswith("migration_test_")
+            assert session.scalar(text("SELECT current_database()")) == migrated_postgres.database
+            session.execute(text(
+                "TRUNCATE nexent.ag_tenant_agent_t, nexent.ag_tool_info_t, nexent.ag_tool_instance_t, "
+                "nexent.ag_skill_info_t, nexent.ag_skill_instance_t, nexent.ag_skill_tools_rel_t"
+            ))
             draft = AgentInfo(
                 agent_id=1, version_no=0, tenant_id=TENANT, name="example", created_by="owner",
                 delete_flag="N",
@@ -132,8 +128,6 @@ def app_client(monkeypatch, tmp_path):
         with TestClient(app) as client:
             yield client, sessions, zip_content, tmp_path
     finally:
-        with engine.begin() as connection:
-            connection.execute(text("DROP SCHEMA nexent CASCADE"))
         engine.dispose()
 
 

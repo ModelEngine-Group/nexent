@@ -52,6 +52,15 @@ def folder(monkeypatch):
     return module, calls
 
 
+def test_folder_tree_preserves_zero_id_and_epoch(folder, monkeypatch):
+    module, _ = folder
+    payload = {"folder_id": 0, "files": {"value": [{"first_upload_time": 0, "update_time": 7}]}}
+    monkeypatch.setattr(module, "_get_aidp_folder_level", lambda *a, **kw: payload)
+    result = module.get_aidp_folder_tree_impl("s", "k", "0", "/")
+    assert result["folder_id"] == 0
+    assert result["files"]["value"][0]["created_at"] == "1970-01-01T00:00:00Z"
+
+
 def test_folder_tree_normalizes_mixed_payload(folder):
     module, _ = folder
     result = module.get_aidp_folder_tree_impl("s", "k", "kb", "/", page=2, page_size=5)

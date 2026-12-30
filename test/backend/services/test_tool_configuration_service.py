@@ -3493,7 +3493,7 @@ class TestGetLocalToolsDescriptionZh:
         assert "test_search_tool" in result
         tool_info = result["test_search_tool"]
         assert "description_zh" in tool_info
-        assert tool_info["description_zh"] == "测试搜索工具"
+        assert tool_info["description_zh"] is None
         assert "params" in tool_info
         assert "inputs" in tool_info
 
@@ -3648,7 +3648,8 @@ class TestGetLocalToolsDescriptionZhCoverage:
 
         assert {tool.name for tool in result} == {"test_tool_zh", "knowledge_base_search"}
         tool_info = next(tool for tool in result if tool.name == "test_tool_zh")
-        assert tool_info.description_zh == "测试工具"
+        assert tool_info.description is None
+        assert tool_info.description_zh is None
 
         # Check params have description_zh from init_param_descriptions
         params = tool_info.params
@@ -3790,13 +3791,14 @@ class TestGetLocalToolsDescriptionZhCoverage:
     @patch_import_context('management.services.tool.configuration.query_all_tools')
     @pytest.mark.asyncio
     async def test_list_all_tools_merges_description_zh_for_local_tools(self, mock_query, mock_get_desc):
-        """Test list_all_tools merges description_zh from SDK for local tools."""
+        """Test list_all_tools keeps persisted locale descriptions for local tools."""
         mock_query.return_value = [
             {
                 "tool_id": 1,
                 "name": "local_tool",
                 "origin_name": None,
                 "description": "Local tool",
+                "description_zh": "本地工具",
                 "source": "local",
                 "is_available": True,
                 "create_time": "2024-01-01",
@@ -3809,7 +3811,7 @@ class TestGetLocalToolsDescriptionZhCoverage:
 
         mock_get_desc.return_value = {
             "local_tool": {
-                "description_zh": "本地工具",
+                "description_zh": "SDK 描述不应覆盖",
                 "params": [{"name": "param1", "description_zh": "参数1"}],
                 "inputs": {"query": {"description_zh": "查询"}}
             }
@@ -5510,14 +5512,10 @@ class TestDeepSeekSearchConfiguration:
             persist.assert_called_once()
 
 @pytest.fixture(autouse=True)
-def _mock_display_text_enrichment(monkeypatch):
-    # Display-text enrichment has dedicated tests; isolate it from configuration assertions.
+def _mock_tool_description_enrichment(monkeypatch):
+    # Description editability has dedicated tests; isolate it from configuration assertions.
     from management.services.tool import configuration
 
-    monkeypatch.setattr(configuration, "attach_display_text", lambda tools: None)
     monkeypatch.setattr(
-        configuration, "attach_editable_flags", lambda tools, tenant_id, user_id: None
-    )
-    monkeypatch.setattr(
-        configuration, "capture_protocol_titles", lambda tools, tenant_id, user_id: None
+        configuration, "attach_description_editable", lambda tools, tenant_id, user_id: None
     )

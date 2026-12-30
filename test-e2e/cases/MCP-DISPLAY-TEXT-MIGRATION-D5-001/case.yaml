@@ -8,10 +8,11 @@ case:
   title: Display-text migration seeds every built-in tool idempotently without overwriting manual text
   type: DEPLOYMENT
   priority: P1
-  status: active
+  status: retired
   automation: automated
   objective: Execute the actual display-text migration SQL in a run-owned disposable PostgreSQL; prove table and index structure, complete zh/en built-in seed coverage, idempotent replay and that seed insertion never overwrites a pre-existing active manual row, without claiming runner or complete old-product upgrade acceptance.
   preconditions:
+    - Retired on 2026-12-28; superseded by MCP-TOOL-DESCRIPTION-MIGRATION-D5-001. The display-text table is dropped without migrating its rows.
     - Docker is available with postgres:15-alpine already present.
     - Only uniquely named disposable containers without published ports or existing volumes may be used.
   test_data:

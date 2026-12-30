@@ -291,7 +291,7 @@ def test_stored_platform_aidp_requires_workbench_run(mocker, platform_allowed, o
     mocker.patch.object(environment, "JWT_SECRET", "fixture-signing-key")
     from fastapi import HTTPException
 
-    from tools.local.execution import build_local_tool
+    from tools.local.execution import apply_local_tool_description_fallback, build_local_tool
     from management.services.agent.preparation import evaluation_snapshot
     from tools.snapshot.local_tool import export_local_tool
     from nexent.core.agents.contracts.config import AgentConfig
@@ -302,7 +302,7 @@ def test_stored_platform_aidp_requires_workbench_run(mocker, platform_allowed, o
         "source": "local", "description": "AIDP search", "usage": None, "inputs": None, "output_type": "string",
         "params": [{"name": "kds_list", "default": '["kb1"]'}], "instance_params": {},
     }
-    tool = build_local_tool(row, "en", None, None)
+    tool = apply_local_tool_description_fallback(build_local_tool(row, "en", None, None), row)
     binding = export_local_tool(tool, [row], 8, 3, "tenant-a", "en")
     resource = SimpleNamespace(agent_id=8, version_no=3, origin=origin, tools=[binding])
     actor = ServicePrincipal("user-a", "tenant-a")
@@ -366,7 +366,7 @@ def test_stored_platform_aidp_requires_workbench_run(mocker, platform_allowed, o
 @pytest.mark.parametrize("platform_binding", [False, True])
 @pytest.mark.parametrize("with_logic_chain", [None, False, True])
 def test_scoped_shared_aidp_exports_migrated_parameters(mocker, method, platform_binding, with_logic_chain):
-    from tools.local.execution import build_local_tool
+    from tools.local.execution import apply_local_tool_description_fallback, build_local_tool
     from tools.local.aidp import SCOPED_SHARED_AIDP_CATALOG_ID
     from tools.snapshot import local_tool
     from runtime.agentos.prepared import local_tool as prepared_local_tool
@@ -387,7 +387,7 @@ def test_scoped_shared_aidp_exports_migrated_parameters(mocker, method, platform
         "params": [{"name": key, "default": value} for key, value in migrated.items()],
         "instance_params": {},
     }
-    tool = build_local_tool(row, "en", None, None)
+    tool = apply_local_tool_description_fallback(build_local_tool(row, "en", None, None), row)
     tool.params["kds_list"] = ["authorized"]
     metadata_filter = {
         "enabled": True, "match": "all",
@@ -470,7 +470,8 @@ async def test_scoped_aidp_accepts_catalog_localization_only(mocker):
     mocker.patch.object(environment, "JWT_SECRET", "fixture-signing-key")
     row = {
         "tool_id": 7, "name": "aidp_search", "class_name": "AidpSearchTool", "source": "local",
-        "description": "AIDP search", "usage": None, "output_type": "string",
+        "description": None, "description_zh": "AIDP 检索", "description_en": "AIDP search",
+        "usage": None, "output_type": "string",
         "inputs": '{"query":{"type":"string"}}', "params": [{"name": "top_k", "default": 10}],
         "instance_params": {},
     }
@@ -479,7 +480,9 @@ async def test_scoped_aidp_accepts_catalog_localization_only(mocker):
     mocker.patch.object(repository, "get_db_session", return_value=nullcontext(session))
     mocker.patch.object(repository, "as_dict", return_value=dict(row))
     decorated = repository.add_tool_field({"tool_id": 7, "params": {}})
-    assert decorated["description_zh"]
+    assert decorated["description"] is None
+    assert decorated["description_zh"] == "AIDP 检索"
+    assert decorated["description_en"] == "AIDP search"
     assert decorated["inputs"] != '{"query":{"type":"string"}}'
     mocker.patch.object(tools, "_resolve_runtime_tool_records", return_value=[])
     mocker.patch.object(tools, "search_agent_info_by_agent_id", return_value={})
@@ -497,11 +500,11 @@ async def test_scoped_aidp_accepts_catalog_localization_only(mocker):
             local_tool.export_scoped_shared_aidp(tool.model_copy(update=change), 8, 3, "tenant-a", "zh")
 
 
-@pytest.mark.parametrize("mode", ["invalid-id", "nonempty-kwargs", "no-sdk-description"])
+@pytest.mark.parametrize("mode", ["invalid-id", "nonempty-kwargs", "tampered-description"])
 def test_scoped_aidp_rejects_untrusted_catalog_options(mocker, mode):
     from pydantic import ValidationError
 
-    from tools.local.execution import build_local_tool
+    from tools.local.execution import apply_local_tool_description_fallback, build_local_tool
     from tools.local.aidp import SCOPED_SHARED_AIDP_CATALOG_ID
     from tools.snapshot import local_tool
 
@@ -510,7 +513,7 @@ def test_scoped_aidp_rejects_untrusted_catalog_options(mocker, mode):
         "description": "AIDP search", "inputs": None, "usage": None, "output_type": "string",
         "params": [], "instance_params": {},
     }
-    tool = build_local_tool(row, "en", None, None)
+    tool = apply_local_tool_description_fallback(build_local_tool(row, "en", None, None), row)
     tool.metadata = {SCOPED_SHARED_AIDP_CATALOG_ID: 7}
     tenant_lookup = mocker.patch.object(local_tool, "read_shared_aidp_catalog_tool", return_value=row)
     platform_lookup = mocker.patch.object(local_tool, "read_workbench_scoped_aidp_tool")

@@ -26,18 +26,16 @@ def test_ordinary_edges_protocol(monkeypatch):
         ]
         if len(requests) == 3:
             rows[0]["edge"] = {"id": "t", "relation": "custom", "attrs": {"is_terminology": True}}
-            return httpx.Response(200, json={"edges": rows, "total_count": 41000})
-        if len(requests) == 4:
-            rows[0].pop("total_count")
+            rows[0]["total_count"] = 41000
+        elif len(requests) == 4:
             rows[0]["edge"] = {"id": "m", "relation": "alias_of", "attrs": {"score": 0, "is_confirmed": False}}
-            return httpx.Response(200, json={"edges": rows, "total_count": 1})
-        if len(requests) == 1:
+        elif len(requests) == 1:
             rows.insert(0, {
                 **rows[0], "edge": {"id": "e1", "relation": "text_conclude", "attrs": {}},
                 "tail": {"id": "c", "name": "C", "node_type": "original_text", "attrs": {"chunk_id": "c1"}},
             })
-            return httpx.Response(200, json={"success": True, "error_code": 0, "data": {"edges": rows}})
-        rows[0]["edge"]["id"] = "e3"
+        elif len(requests) == 2:
+            rows[0]["edge"]["id"] = "e3"
         return httpx.Response(200, json={"edges": rows})
 
     path = "/KnowledgeBase/Tenants/fixture/KnowledgeBases/kb/KnowledgeGraph/Edges"

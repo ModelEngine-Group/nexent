@@ -21,8 +21,8 @@ def workbook(*rows):
     return buf.getvalue()
 
 
-def edge(i, mapping=False):
-    return {
+def edge(i, mapping=False, *, total_count=None):
+    row = {
         "head": {"id": "a", "node_type": "entity", "name": f"别名{i}", "attrs": {"term_code": "00A"}},
         "tail": {"id": "b", "node_type": "entity", "name": "=名称", "attrs": {"term_code": "0007"}},
         "edge": {
@@ -31,13 +31,16 @@ def edge(i, mapping=False):
             "attrs": {"group_id": "001", "is_terminology": True, "score": 0.2, "is_confirmed": False},
         },
     }
+    if total_count is not None:
+        row["total_count"] = total_count
+    return row
 
 
 @pytest.mark.parametrize("language", ["zh", "en"])
 @pytest.mark.parametrize("group", ["terminology", "mappings"])
 def test_export_reimports_writable_values_only(monkeypatch, language, group):
     mapping = group == "mappings"
-    request = MagicMock(return_value={"edges": [edge(0, mapping)], "total_count": 1})
+    request = MagicMock(return_value={"edges": [edge(0, mapping, total_count=1)]})
     monkeypatch.setattr(graph, "_graph_request", request)
     rows = excel.iter_export_items("url", "key", "kb", group)
     raw = excel.build_workbook(group, language, rows)
@@ -165,7 +168,7 @@ def test_bad_file_and_multi_batch_preview():
 def test_export_counts_first_page_only(monkeypatch):
     request = MagicMock(
         side_effect=[
-            {"edges": [edge(i) for i in range(1000)], "total_count": 1001},
+            {"edges": [edge(i, total_count=1001) for i in range(1000)]},
             {"edges": [edge(1000)]},
         ]
     )
@@ -186,10 +189,10 @@ def test_export_counts_first_page_only(monkeypatch):
     "response",
     [
         {"edges": [edge(0)]},
-        {"edges": [{**edge(0), "head": {"id": "a"}}], "total_count": 1},
-        {"edges": [], "total_count": 101001},
-        {"edges": [edge(0)], "total_count": 2},
-        {"edges": [edge(0), edge(0)], "total_count": 2},
+        {"edges": [{**edge(0, total_count=1), "head": {"id": "a"}}]},
+        {"edges": [edge(0, total_count=101001)]},
+        {"edges": [edge(0, total_count=2)]},
+        {"edges": [edge(0, total_count=2), edge(0, total_count=2)]},
     ],
 )
 def test_no_partial_or_repeated_workbook(monkeypatch, response):

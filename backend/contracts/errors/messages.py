@@ -135,6 +135,10 @@ class ErrorMessage:
         ErrorCode.TENANT_PERSONAL_KB_QUOTA_EXCEEDED: "Personal knowledge base quota exceeded.",
         ErrorCode.TENANT_PERSONAL_KB_QUOTA_UNAVAILABLE: "Personal knowledge base quota usage is unavailable.",
         ErrorCode.TENANT_PERSONAL_KB_QUOTA_BELOW_USAGE: "Personal knowledge base quota cannot be lower than current usage.",
+        # Tenant invitation codes
+        ErrorCode.TENANT_INVITE_CODE_EXHAUSTED: "Invitation code usage limit reached. Please contact the administrator for a new invitation code.",
+        ErrorCode.TENANT_INVITE_CODE_INVALID: "Invalid administrator invite code, please check and try again.",
+        ErrorCode.TENANT_INVITE_CODE_EXPIRED: "This invitation code has expired. Please contact the administrator for a new one.",
         # ==================== 13 External / 外部服务 ====================
         ErrorCode.DATAMATE_CONNECTION_FAILED: "Failed to connect to DataMate service.",
         ErrorCode.DIFY_SERVICE_ERROR: "Dify service error.",

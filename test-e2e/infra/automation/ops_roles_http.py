@@ -19,7 +19,7 @@ from fastapi.testclient import TestClient
 from psycopg2.extensions import parse_dsn
 from sqlalchemy import text, select
 from sqlalchemy.orm import sessionmaker
-from local_auth import disposable_database, ROOT
+from local_auth import disposable_database, ROOT, initialize_target
 
 
 @contextmanager
@@ -84,52 +84,7 @@ def isolated_runtime():
             models.AgentInfo,
             models.KnowledgeRecord,
         ]
-        with engine.begin() as connection:
-            connection.execute(text("CREATE SCHEMA nexent"))
-            for model in tables:
-                model.__table__.create(connection, checkfirst=True)
-            # Seed only legacy grants exercised here. New OPS/SU operations grants come from the product upgrade.
-            for role in ("ADMIN", "DEV", "USER", "SU"):
-                routes = (
-                    ["/resource-manage"]
-                    if role == "ADMIN"
-                    else ["/agents"]
-                    if role == "DEV"
-                    else ["/newchat"]
-                    if role == "USER"
-                    else ["/resource-manage", "/agents"]
-                )
-                for route in ["/", *routes]:
-                    connection.execute(
-                        models.RolePermission.__table__.insert().values(
-                            user_role=role,
-                            permission_category="VISIBILITY",
-                            permission_type="LEFT_NAV_MENU",
-                            permission_subtype=route,
-                        )
-                    )
-                connection.execute(
-                    models.RolePermission.__table__.insert().values(
-                        user_role=role,
-                        permission_category="RESOURCE",
-                        permission_type="MODEL",
-                        permission_subtype="READ",
-                    )
-                )
-            connection.execute(
-                models.RolePermission.__table__.insert().values(
-                    user_role="SU",
-                    permission_category="RESOURCE",
-                    permission_type="TENANT.LIST",
-                    permission_subtype="READ",
-                )
-            )
-            # Fixture setup applies the current additive role upgrade, never modifies historical SQL.
-            from shared.merged_migrations import merged_migration_sql
-            with connection.connection.cursor() as cursor:
-                for section in ("v2.9.0_010_account_and_ops_roles.sql", "v2.9.0_014_su_system_configuration.sql",
-                                "v2.9.0_015_ops_page_identifiers.sql", "v2.9.0_019_local_session_renewal.sql"):
-                    cursor.execute(merged_migration_sql(section))
+        initialize_target(dsn)
         from managed_user_http import add_bulk_schema
 
         add_bulk_schema()

@@ -386,8 +386,9 @@ Readiness describes local resource startup; it does not poll PostgreSQL on each
 health request. Shutdown stops owned services and releases process-local query
 references.
 
-Apply `deploy/sql/migrations/v2.9.2_005_trajectory_ttft_samples.sql` before
-starting updated services. The nullable array in each execution summary stores
+Run the complete deployment migration chain before starting updated services.
+The trajectory TTFT migration is included in `deploy/sql/migrations/v2.10.0_merged_migrations.sql`.
+The nullable array in each execution summary stores
 all verified model TTFT values in milliseconds, including zero and repeated
 values. An empty array means no samples. NULL on a readable execution means
 pending. Ops automatically backfills pending rows in UUID order, in pages of

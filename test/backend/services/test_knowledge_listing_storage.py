@@ -100,6 +100,18 @@ def test_catalog_dac_sorting_explicit_groups_and_original_timestamp_format(stora
     assert rows[1]['update_time']=='2026-01-01T00:00:00Z'
 
 
+@pytest.mark.parametrize("phase", ["files", "collection_submitting", "metadata_pending"])
+def test_catalog_excludes_deleting_knowledge_before_cleanup(storage, phase):
+    with storage.engine.begin() as conn:
+        conn.execute(knowledge.update().where(knowledge.c.knowledge_id == 1).values(
+            deletion_request={"knowledge_id": 1, "phase": phase}
+        ))
+    rows = storage.reader.snapshot(storage.actor, "tenant-a", view="resources", ordered=True, context=context())
+    assert [row["knowledge_id"] for row in rows] == [3]
+    with storage.engine.connect() as conn:
+        assert conn.scalar(sa.select(knowledge.c.delete_flag).where(knowledge.c.knowledge_id == 1)) == "N"
+
+
 def test_tags_preserve_join_order_dedup_and_legacy_deleted_value_semantics(storage):
     s = storage
     rows = s.reader.tags(s.actor, 'tenant-a', [{'index_name':'kb-1'}], context=context())

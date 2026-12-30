@@ -72,13 +72,8 @@ const isGraphSetting = (
   setting: AidpDetailSetting
 ): setting is AidpGraphSetting => setting.startsWith("graph_");
 
-/** Tolerate both AIDP string flags ("是"/"否") and native booleans. */
 const graphFlagOf = (value: unknown): boolean | undefined =>
-  value === true || value === "是"
-    ? true
-    : value === false || value === "否"
-      ? false
-      : undefined;
+  typeof value === "boolean" ? value : undefined;
 
 /** Initial form value for a graph setting dialog, from the KB detail. */
 const graphSettingInitialValue = (
@@ -87,18 +82,11 @@ const graphSettingInitialValue = (
   graphConfig: Record<string, unknown>
 ): string | number | boolean | undefined => {
   switch (setting) {
-    case "graph_llm": {
-      const nested = graphConfig.llm_model_name;
-      return (
-        detail.llm_model_name ||
-        (typeof nested === "string" && nested ? nested : undefined)
-      );
-    }
+    case "graph_llm":
+      return detail.llm_model_name ?? undefined;
     case "graph_hop": {
       const hop = graphConfig.retrieve_subgraph_hop;
-      if (typeof hop === "number") return hop;
-      if (typeof hop === "string" && /^\d+$/.test(hop)) return Number(hop);
-      return undefined;
+      return typeof hop === "number" ? hop : undefined;
     }
     case "graph_thinking": {
       const noThink = graphFlagOf(graphConfig.no_think_mode);
@@ -140,11 +128,7 @@ const AidpKnowledgeInformationTab: React.FC<
   const confirm = useConfirmModal();
   const canEdit = detail.permission === "EDIT";
   const graphConfig = useMemo(() => graphConfigOf(detail), [detail]);
-  const graphLlmModelName =
-    detail.llm_model_name ||
-    (typeof graphConfig.llm_model_name === "string"
-      ? graphConfig.llm_model_name
-      : undefined);
+  const graphLlmModelName = detail.llm_model_name ?? undefined;
   const [savingSetting, setSavingSetting] = useState(false);
   const [settingModal, setSettingModal] = useState<AidpDetailSetting | null>(
     null

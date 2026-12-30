@@ -197,7 +197,6 @@ const AidpUpdateKbModal: React.FC<AidpUpdateKbModalProps> = ({
         } else {
           message.success(t("aidpKnowledge.updateKbSuccess"));
         }
-        const updated = result.metadata;
         form.resetFields();
         const grantKey = grantQueryKeys.resource("aidp_kb", id);
         if (losesEdit) {
@@ -221,12 +220,10 @@ const AidpUpdateKbModal: React.FC<AidpUpdateKbModalProps> = ({
           {
             ...knowledgeBase,
             kds_name:
-              !metadataFailed && nameChanged
-                ? updated?.kds_name || name
-                : knowledgeBase.kds_name,
+              !metadataFailed && nameChanged ? name : knowledgeBase.kds_name,
             description:
               !metadataFailed && descriptionChanged
-                ? (updated?.description ?? description)
+                ? description
                 : knowledgeBase.description,
             ...grantSummary(grant),
             resource_status:
@@ -240,15 +237,13 @@ const AidpUpdateKbModal: React.FC<AidpUpdateKbModalProps> = ({
         // A metadata-only edit uses the knowledge base update, which does not
         // accept a body that holds only a grant.
         const payload: AidpUpdateKbPayload = metadata;
-        const updated = await aidpKnowledgeService.updateKb(id, payload);
+        await aidpKnowledgeService.updateKb(id, payload);
         message.success(t("aidpKnowledge.updateKbSuccess"));
         form.resetFields();
         onSuccess({
           ...knowledgeBase,
-          ...(nameChanged ? { kds_name: updated.kds_name || name } : {}),
-          ...(descriptionChanged
-            ? { description: updated.description ?? description }
-            : {}),
+          ...(nameChanged ? { kds_name: name } : {}),
+          ...(descriptionChanged ? { description } : {}),
           resource_status: "ACTIVE",
         });
       }

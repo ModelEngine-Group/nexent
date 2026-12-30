@@ -21,8 +21,8 @@ import type {
   CollaboratorCandidate,
   PublishedAgent,
   Skill,
-  ToolDisplayTextPack,
-  ToolDisplayTextUpdateRequest,
+  ToolDescriptionUpdateRequest,
+  ToolDescriptionUpdateResponse,
 } from "@/types/agentConfig";
 import yaml from "js-yaml";
 import type { GrantPayload } from "@/types/resourceGrant";
@@ -153,8 +153,10 @@ export const fetchTools = async () => {
       name: tool.name,
       config_source: tool.config_source as "tool" | undefined,
       origin_name: tool.origin_name,
-      description: tool.description,
-      description_zh: tool.description_zh,
+      description: tool.description ?? null,
+      description_zh: tool.description_zh ?? null,
+      description_en: tool.description_en ?? null,
+      description_editable: tool.description_editable === true,
       source: tool.source,
       is_available: tool.is_available,
       is_user_selectable: tool.is_user_selectable !== false,
@@ -163,9 +165,6 @@ export const fetchTools = async () => {
       create_time: tool.create_time,
       usage: tool.usage, // New: handle usage field
       category: tool.category,
-      protocol_title: tool.protocol_title,
-      display_text: tool.display_text,
-      display_text_editable: tool.display_text_editable === true,
       labels: Array.isArray(tool.labels)
         ? tool.labels
         : typeof tool.labels === "string"
@@ -641,18 +640,18 @@ export const updateToolConfig = async (
 };
 
 /**
- * Edit one locale of an MCP tool's display text. Returns the updated pack.
+ * Edit one locale of an MCP tool's description. Returns the updated columns.
  */
-export const updateToolDisplayText = async (
-  payload: ToolDisplayTextUpdateRequest
+export const updateToolDescription = async (
+  payload: ToolDescriptionUpdateRequest
 ): Promise<{
   success: boolean;
-  data: ToolDisplayTextPack | null;
+  data: ToolDescriptionUpdateResponse | null;
   message: string;
   error?: ApiError;
 }> => {
   try {
-    const response = await fetchWithErrorHandling(API_ENDPOINTS.tool.displayText, {
+    const response = await fetchWithErrorHandling(API_ENDPOINTS.tool.description, {
       method: "PUT",
       headers: getAuthHeaders(),
       body: JSON.stringify(payload),
@@ -672,36 +671,24 @@ export const updateToolDisplayText = async (
       throw new Error(String(reason));
     }
     const data = await response.json();
-    return { success: true, data: data.display_text ?? null, message: "" };
+    return {
+      success: true,
+      data: {
+        tool_id: data.tool_id,
+        description: data.description ?? null,
+        description_zh: data.description_zh ?? null,
+        description_en: data.description_en ?? null,
+        description_editable: data.description_editable === true,
+      },
+      message: "",
+    };
   } catch (error) {
-    log.error("Failed to update tool display text:", error);
+    log.error("Failed to update tool description:", error);
     const apiError = toApiError(
       error,
-      "Failed to update tool display text, please try again later"
+      "Failed to update tool description, please try again later"
     );
     return { success: false, data: null, message: apiError.message, error: apiError };
-  }
-};
-
-/**
- * Fetch display text packs for system-managed tools (excluded from /tool/list).
- * Returns a map keyed by tool name; callers cache it alongside the tool list.
- */
-export const fetchManagedDisplayText = async (): Promise<
-  Record<string, ToolDisplayTextPack>
-> => {
-  try {
-    const response = await fetch(API_ENDPOINTS.tool.managedDisplayText, {
-      headers: getAuthHeaders(),
-    });
-    if (!response.ok) {
-      throw new Error(`Request failed: ${response.status}`);
-    }
-    const data = await response.json();
-    return (data.display_text ?? {}) as Record<string, ToolDisplayTextPack>;
-  } catch (error) {
-    log.error("Error fetching managed display text:", error);
-    return {};
   }
 };
 
@@ -1338,17 +1325,16 @@ export const searchAgentInfo = async (
               id: String(tool.tool_id),
               name: tool.name,
               origin_name: tool.origin_name,
-              description: tool.description,
-              description_zh: tool.description_zh,
+              description: tool.description ?? null,
+              description_zh: tool.description_zh ?? null,
+              description_en: tool.description_en ?? null,
+              description_editable: tool.description_editable === true,
               source: tool.source,
               config_source: tool.config_source,
               is_skill_dependency_only: tool.is_skill_dependency_only === true,
               is_available: tool.is_available,
               usage: tool.usage,
               category: tool.category,
-              protocol_title: tool.protocol_title,
-              display_text: tool.display_text,
-              display_text_editable: tool.display_text_editable === true,
               unavailable_reasons: Array.isArray(tool.unavailable_reasons)
                 ? tool.unavailable_reasons
                 : [],

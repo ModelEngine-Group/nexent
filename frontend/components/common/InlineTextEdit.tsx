@@ -81,7 +81,7 @@ export function InlineTextEdit({
       message.error(
         error instanceof Error && error.message
           ? error.message
-          : t("toolDisplayText.saveFailed")
+          : t("toolDescription.saveFailed")
       );
     } finally {
       setSubmitting(false);

@@ -1,3 +1,5 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 import json
 import logging
 import os
@@ -13,9 +15,7 @@ logger = logging.getLogger("create_directory_tool")
 class CreateDirectoryTool(Tool):
     """Directory creation tool for creating directories"""
     name = "create_directory"
-    description = "Create a workspace directory; an existing directory is left unchanged."
-
-    description_zh = "在工作区创建目录；目标目录已存在时保持原状。"
+    description = ""
 
     inputs = {
         "directory_path": {

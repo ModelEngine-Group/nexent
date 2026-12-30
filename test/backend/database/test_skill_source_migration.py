@@ -5,6 +5,15 @@ import sqlite3
 from contextlib import closing
 from pathlib import Path
 
+
+def _migration_sql(path):
+    """Read the original SQL section from the v2.10 release bundle."""
+    text = path.with_name("v2.10.0_merged_migrations.sql").read_text(encoding="utf-8")
+    marker = f"-- Source migration: {path.name}\n"
+    section = text.split(marker, 1)[1].split("-- Source migration: ", 1)[0]
+    return section.split("\n", 1)[1]
+
+
 MIGRATION = (
     Path(__file__).resolve().parents[3]
     / "deploy/sql/migrations/v2.9.2_004_normalize_custom_skill_source.sql"
@@ -45,7 +54,7 @@ def test_migration_normalizes_only_exact_legacy_skill_sources():
             "(skill_id INTEGER PRIMARY KEY, tenant_id TEXT, source TEXT, delete_flag TEXT)"
         )
         database.executemany("INSERT INTO nexent.ag_skill_info_t VALUES (?, ?, ?, ?)", rows)
-        migration = MIGRATION.read_text(encoding="utf-8")
+        migration = _migration_sql(MIGRATION)
         database.executescript(migration)
 
         assert database.total_changes == len(rows) + 6

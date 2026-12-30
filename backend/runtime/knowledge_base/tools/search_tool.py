@@ -30,8 +30,7 @@ class KnowledgeBaseSearchTool(Tool):
     _definition = knowledge_tool_info()
     name = _definition.name
     is_user_selectable = False
-    description = _definition.description
-    description_zh = _definition.description_zh
+    description = ""
     inputs = json.loads(_definition.inputs)
 
     init_param_descriptions = {

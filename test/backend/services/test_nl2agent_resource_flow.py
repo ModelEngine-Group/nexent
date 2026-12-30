@@ -237,15 +237,20 @@ async def test_coverage_retry_resumes_saved_edits_only_for_current_failed_confir
     ],
 )
 def test_send_email_is_recalled_for_send_requests(query, search_query, expected):
+    description_en = (
+        "Send email to specified recipients. Supports only HTML formatted email content, "
+        "and can add multiple recipients, CC, and BCC."
+    )
+    description_zh = "发送邮件：向指定收件人发送 HTML 格式邮件，支持添加多个收件人、抄送和密送。"
     catalog = [{
         "candidate_ref": "tool:8",
         "resource_type": "tool",
         "source": "LOCAL_TOOL",
         "name": SendEmailTool.name,
-        "description": SendEmailTool.description,
+        "description": description_zh,
         "names": [SendEmailTool.name],
         "labels": ["email"],
-        "descriptions": [SendEmailTool.description, SendEmailTool.description_zh],
+        "descriptions": [description_zh, description_en],
         "interfaces": _flatten_resource_text(SendEmailTool.inputs),
         "installed": True,
         "quality": 1.0,

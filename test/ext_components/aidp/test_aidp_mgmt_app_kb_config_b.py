@@ -351,20 +351,12 @@ class TestCreateKnowledgeBaseKdsName:
         kwargs = self._run_create({"kds_id": "kb-1"}, body_name="My KB")
         assert kwargs["kds_name"] == "My KB"
 
-    def test_create_falls_back_to_aidp_result_kds_name(self):
-        """body.name empty -> falls back to aidp_result['kds_name']."""
-        kwargs = self._run_create({"kds_id": "kb-1", "kds_name": "AIDP Name"},
-                                  body_name="")
-        assert kwargs["kds_name"] == "AIDP Name"
+    def test_create_uses_request_name_with_numeric_zero_receipt(self):
+        kwargs = self._run_create({"kds_id": 0, "is_personal": 0}, body_name="Zero")
+        assert kwargs["kds_name"] == "Zero"
+        assert kwargs["kb_id"] == "0"
 
-    def test_create_falls_back_to_aidp_result_name(self):
-        """body.name empty, aidp_result has no kds_name -> falls back to aidp_result['name']."""
-        kwargs = self._run_create({"kds_id": "kb-1", "name": "AIDP Display"},
-                                  body_name="")
-        assert kwargs["kds_name"] == "AIDP Display"
-
-    def test_create_falls_back_to_empty_string(self):
-        """All fallbacks empty -> kds_name is ''."""
+    def test_create_keeps_empty_request_name(self):
         kwargs = self._run_create({"kds_id": "kb-1"}, body_name="")
         assert kwargs["kds_name"] == ""
 

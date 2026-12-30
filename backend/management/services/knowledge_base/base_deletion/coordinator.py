@@ -195,9 +195,9 @@ class KnowledgeBaseDeletionCoordinator:
                                 block_reason = block_reason or reason
                                 complete = False
                                 continue
-                            # A reserved source write can only be observed, never replayed.
-                            # Use the existing blocked receipt and scheduled reconciliation.
-                            if result['stage'] == 'DELETE_SOURCE_DELETING':
+                            # Only the original publisher can confirm an uncertain upload.
+                            if (result['stage'] in {'DELETE_SOURCE_DELETING', 'SOURCE_REVIEW'}
+                                    or result['stage'] == 'SOURCE_UPLOAD' and result.get('error_code') == 'SOURCE_UPLOAD_PENDING'):
                                 block_reason = block_reason or 'reconciliation'
                             complete &= result['status'] == 'DELETED' and result['stage'] == 'DELETE_DONE'
                         if page.next_cursor is None:
@@ -246,9 +246,15 @@ class KnowledgeBaseDeletionCoordinator:
                 return row
             raise
         except RuntimeUpstreamError as error:
-            if row is None or error.status_code != 403:
+            if row is None:
                 raise
-            await self._mark(row, 'authorization', actor, operation)
+            if error.status_code == 403:
+                await self._mark(row, 'authorization', actor, operation)
+            elif error.status_code == 409 and row['deletion_request']['phase'] == 'collection_submitting':
+                # Runtime can still be fencing an earlier write. Keep the intent and back off.
+                await self._mark(row, 'reconciliation', actor, operation)
+            else:
+                raise
             return row
         except (TimeoutError, DeadlineExceeded, OutcomeUnknown, Unavailable, DeletionSourceUnverified,
                 RuntimeServiceTimeoutError, RuntimeServiceUnavailableError) as error:

@@ -12,6 +12,7 @@ import httpx
 
 from permission.authentication.session import generate_session_jwt
 from infrastructure.rdb.client import get_db_session
+from jiuwen_history import history_digests
 from management.db.models import AgentInfo, ConversationMessage, ConversationMessageUnit, ConversationRecord, SkillInfo
 
 
@@ -25,8 +26,8 @@ def records(session, model, condition):
 
 
 def original(session, state):
-    return {model.__name__: digest(records(session, model, model.conversation_id.in_(state["original_conversations"])))
-            for model in (ConversationRecord, ConversationMessage, ConversationMessageUnit)}
+    result = history_digests(session, state["original_conversations"])
+    return result
 
 
 def main():
@@ -39,7 +40,7 @@ def main():
             state = {"actor": agent.created_by, "tenant": agent.tenant_id, "name": "skill-history-" + suffix,
                      "marker": "CREATOR_HISTORY_" + suffix, "access_token": generate_session_jwt(agent.created_by, expires_in=1800),
                      "expires_at": int(time.time()) + 1800}
-            state["original_conversations"] = [r.conversation_id for r in session.query(ConversationRecord)
+            state["original_conversations"] = [r.conversation_id for r in session.query(ConversationRecord.conversation_id)
                                                 .filter_by(created_by=state["actor"])]
             state["original_hashes"] = original(session, state)
         path.write_text(json.dumps(state), encoding="utf-8")
@@ -66,7 +67,7 @@ def main():
     assert mode == "cleanup"
     with get_db_session() as session:
         assert original(session, state) == state["original_hashes"], "Pre-existing history changed"
-        owned = [r.conversation_id for r in session.query(ConversationRecord).filter_by(created_by=state["actor"], delete_flag="N")
+        owned = [r.conversation_id for r in session.query(ConversationRecord.conversation_id).filter_by(created_by=state["actor"], delete_flag="N")
                  if r.conversation_id not in state["original_conversations"] and session.query(ConversationMessage).filter(
                      ConversationMessage.conversation_id == r.conversation_id,
                      ConversationMessage.message_content.contains(state["marker"])).first()]

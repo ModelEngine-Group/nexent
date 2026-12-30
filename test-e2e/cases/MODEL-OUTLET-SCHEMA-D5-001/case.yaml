@@ -18,17 +18,17 @@ case:
     configuration: Synthetic model rows with non-secret connection values; transaction-scoped failure injection.
   steps:
   - order: 1
-    action: Prepare the prior model table with representative existing endpoint, model, capacity, false/zero inference values and an extra parameter bag; execute the new schema SQL transactionally.
+    action: Prepare the prior model table with representative existing endpoint, model, capacity, false/zero inference values and an extra parameter bag; execute the complete release migration chain.
     expected: Existing values are unchanged and new capabilities remain unknown; config_revision becomes 1.
   - order: 2
     action: Query PostgreSQL column types, nullability, defaults and comments; repeat the SQL and compare existing rows and metadata.
     expected: All new columns match the design and repeat execution preserves metadata and values.
   - order: 3
-    action: Inject a deliberate SQL failure after migration inside a transaction, confirm rollback, then run the unchanged migration successfully.
+    action: Inject a database DDL event-trigger failure during the complete migration entrypoint, confirm rollback, then run the unchanged migration successfully.
     expected: Failed transaction leaves no partial new schema; the successful retry restores the complete extension.
   - order: 4
-    action: Remove all first-layer extension columns in an isolated database, execute only the first-layer schema migrations, and query both tables using their actual ORM column lists; repeat the schema migrations.
-    expected: Model and conversation queries succeed without later PR migrations; HTTP headers, model selection and existing values retain their reviewed defaults and values.
+    action: Remove all first-layer extension columns in an isolated database, execute the complete production migration chain, and query both tables using their actual ORM column lists; repeat the schema migrations.
+    expected: Model and conversation queries succeed after the complete release upgrade; HTTP headers, model selection and existing values retain their reviewed defaults and values.
   - order: 5
     action: Prepare a conversation containing explicit model preferences, model selection and the retired preference revision; apply the conversation migration twice and query through the current ORM.
     expected: The preference revision column is absent; stored false/zero preferences, model selection and unrelated revision counters remain unchanged after upgrade and repetition.
@@ -36,7 +36,7 @@ case:
   - Prior model configuration values are unchanged; new capability/profile fields remain NULL and config_revision is 1.
   - Actual PostgreSQL types, nullability, default and English comments match ORM/design; repeated execution is idempotent.
   - Injected failure rolls back all migration changes and normal retry succeeds.
-  - Every ORM column is present after the first independently deployable schema change; repeated execution preserves values.
+  - Every ORM column is present after the complete release upgrade; repeated execution preserves values.
   - Fresh and upgraded conversations have no model preference revision; preference data and unrelated revisions are preserved.
   forbidden_side_effects:
   - No production connection, real provider call or credential value in logs/artifacts.
@@ -64,7 +64,7 @@ case:
     expected_results: [3]
     forbidden_side_effects: [1, 2]
   - id: AC-04
-    description: Independently deployable schema migrations cover every selected ORM column without depending on later PR migrations.
+    description: The complete deployment migration chain covers every selected ORM column.
     steps: [4]
     expected_results: [4]
     forbidden_side_effects: [1, 2]

@@ -4,9 +4,11 @@
 import ast
 import hmac
 import json
+from collections.abc import Set
 from urllib.parse import quote, urljoin
 
 from contracts.constants import environment
+from contracts.agent.tool import resolve_tool_description_pair
 from contracts.errors.exceptions import UnknownMCPArgumentOverrideError
 from contracts.monitoring.events import LOCAL_MCP_NAME
 from nexent.core.agents.contracts.config import ToolConfig
@@ -37,6 +39,14 @@ def build_mcp_tool(row: dict) -> ToolConfig:
     )
 
 
+def apply_mcp_tool_description_fallback(tool: ToolConfig, row: dict) -> ToolConfig:
+    """Resolve runtime descriptions from the persisted locale columns."""
+    description_en, description_zh = resolve_tool_description_pair(
+        row.get("description"), row.get("description_zh"), row.get("description_en"),
+    )
+    return tool.model_copy(update={"description": description_en, "description_zh": description_zh})
+
+
 def _declared_mcp_inputs(inputs: str | None) -> set[str]:
     if not inputs:
         return set()
@@ -61,7 +71,13 @@ def apply_mcp_argument_overrides(tool: ToolConfig, overrides: dict | None) -> To
     return tool.model_copy(update={"params": {**tool.params, **overrides}})
 
 
-def select_mcp_server(records: list[dict], usage: str, tenant_id: str) -> tuple[int | None, dict]:
+def select_mcp_server(
+    records: list[dict], usage: str, tenant_id: str, *, bound_server_ids: Set[int | None] | None = None,
+) -> tuple[int | None, dict]:
+    """Resolve by tenant-wide name, checking endpoint conflicts only among bound servers.
+
+    Without a binding scope, all supplied records participate in the check.
+    """
     local_url = get_tenant_local_mcp_server(tenant_id) if environment.LOCAL_MCP_SERVER else None
     if usage == LOCAL_MCP_NAME:
         if local_url is None:
@@ -78,14 +94,7 @@ def select_mcp_server(records: list[dict], usage: str, tenant_id: str) -> tuple[
         if isinstance(record["custom_headers"], dict):
             headers.update(record["custom_headers"])
 
-    # Safety invariant: one pinned MCP execution binding must map to exactly
-    # one endpoint. Each failure mode raises its own self-describing error so
-    # logs can pinpoint the offending registration; the ValueError contract
-    # (snapshot "resource" stage, "contract" category) is unchanged. Server
-    # URLs (and their query parameters) are deliberately kept out of the
-    # messages: name and id are enough to locate the registration, and the
-    # Runtime re-resolves prepared runs through this same guard, so messages
-    # end up verbatim in run-failure logs.
+    # Keep URLs out of diagnostics because query parameters can contain credentials.
     if not url:
         raise ValueError(f"MCP server {usage!r} is registered without a server URL")
     if server_id is not None and url == local_url:
@@ -94,11 +103,14 @@ def select_mcp_server(records: list[dict], usage: str, tenant_id: str) -> tuple[
             "third-party registrations must use their own URL"
         )
     for record in records:
+        # The built-in endpoint remains reserved across the entire tenant.
+        if server_id is not None and bound_server_ids is not None and record["mcp_id"] not in bound_server_ids:
+            continue
         if record["mcp_server"] == url and record["mcp_id"] != server_id:
             raise ValueError(
                 f"Ambiguous MCP endpoint: record {record['mcp_name']!r} "
                 f"(id {record['mcp_id']}) duplicates the binding for {usage!r}; "
-                "remove the duplicate registration"
+                "bind only one registration for this endpoint"
             )
     host = {"url": url, "transport": "sse" if url.endswith("/sse") else "streamable-http"}
     if headers:

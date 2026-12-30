@@ -180,8 +180,6 @@ const AidpKnowledgeTasksTab: React.FC<AidpKnowledgeTasksTabProps> = ({
     (i18n.language.startsWith("zh")
       ? failure?.reason_zh || failure?.reason_en
       : failure?.reason_en || failure?.reason_zh) ||
-    failure?.message ||
-    failure?.reason ||
     t("aidpKnowledge.retryTaskFailed");
 
   const handleRetry = async (single?: AidpDocumentItem) => {
@@ -470,7 +468,7 @@ const AidpKnowledgeTasksTab: React.FC<AidpKnowledgeTasksTabProps> = ({
         )}
         <div className="flex-1">
           <Table<AidpDocumentItem>
-            rowKey={(record) => record.file_uuid || record.file_ino_no}
+            rowKey="file_uuid"
             className={styles.taskTable}
             columns={taskColumns}
             dataSource={tasks}

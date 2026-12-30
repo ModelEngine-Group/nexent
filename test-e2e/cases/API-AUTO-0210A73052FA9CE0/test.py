@@ -93,6 +93,7 @@ async def _collect_all(api, page_size=100):
 async def test_aidp_kb_list_count_intersection_pagination(tenant_a_admin, tenant_a_user, tenant_b_admin):
     admin = tenant_a_admin
     user = tenant_a_user
+    assert tenant_b_admin.tenant_id != admin.tenant_id
 
     async with client('config') as anon:
         no_auth_list = await anon.get(f'{_AIDP}/knowledge-bases')

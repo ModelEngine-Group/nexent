@@ -48,10 +48,12 @@ def _is_internal_tool(tool_class: type) -> bool:
 
 def get_local_tools_description_zh() -> Dict[str, Dict]:
     """
-    Get description_zh for all local tools from SDK (not persisted to DB).
+    Get parameter and input localization for all local tools from SDK.
+
+    Tool-level descriptions live in ``ag_tool_info_t`` and are not read here.
 
     Returns:
-        Dict mapping tool name to {"description_zh": ..., "params": [...], "inputs": {...}}
+        Dict mapping tool name to {"description_zh": None, "params": [...], "inputs": {...}}
     """
     return describe_local_tools(get_local_tools_classes())
 
@@ -60,8 +62,6 @@ def describe_local_tools(tools_classes: list[type]) -> dict:
     result = {}
     for tool_class in tools_classes:
         tool_name = getattr(tool_class, 'name')
-
-        description_zh = getattr(tool_class, 'description_zh', None)
 
         init_param_descriptions = getattr(tool_class, 'init_param_descriptions', {})
 
@@ -96,7 +96,7 @@ def describe_local_tools(tools_classes: list[type]) -> dict:
                     inputs_complete[key] = value
 
         result[tool_name] = {
-            "description_zh": description_zh,
+            "description_zh": None,
             "params": init_params_list,
             "inputs": inputs_complete
         }
@@ -104,7 +104,7 @@ def describe_local_tools(tools_classes: list[type]) -> dict:
 
     definition = knowledge_tool_info()
     result[definition.name] = {
-        "description_zh": definition.description_zh,
+        "description_zh": None,
         "params": [{"name": item["name"], "description_zh": None} for item in definition.params],
         "inputs": json.loads(definition.inputs),
     }
@@ -112,8 +112,7 @@ def describe_local_tools(tools_classes: list[type]) -> dict:
 
 
 def apply_local_tool_descriptions(tool: dict, sdk_info: dict) -> None:
-    """Apply the SDK localization used in the runtime catalog."""
-    tool["description_zh"] = sdk_info.get("description_zh")
+    """Merge SDK parameter/input localization without overriding DB tool descriptions."""
     raw_inputs = tool.get("inputs", "{}")
     try:
         inputs = json.loads(raw_inputs) if isinstance(raw_inputs, str) else raw_inputs
@@ -143,7 +142,7 @@ def project_catalog_tool(tool: dict, local_tool_descriptions: dict) -> dict:
         ]
 
     if is_local and sdk_info:
-        description_zh = sdk_info.get("description_zh")
+        description_zh = tool.get("description_zh")
 
         # Merge params description_zh from SDK (independent of tool-level description_zh)
         params = [dict(param) for param in tool.get("params") or []]

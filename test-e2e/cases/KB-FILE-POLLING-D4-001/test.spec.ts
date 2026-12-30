@@ -60,6 +60,7 @@ journey("KB-FILE-POLLING-D4-001", async (context) => {
           case "/api/summary/kb-release/summary": return reply({ status: "success", summary: "" });
           case "/api/memory/config/load": return reply({ MEMORY_SWITCH: "N" });
           case "/api/groups/list": return reply({ data: [], total: 0 });
+          case "/api/tag-libraries/documents/batch-status":
           case "/api/tag-libraries": return reply([]);
           case "/api/agent/list/page": return reply({ items: [], pagination: { page: 1, total: 0, total_pages: 0 } });
           case "/api/indices/health": return reply({ status: "healthy", elasticsearch: "connected" });

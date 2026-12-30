@@ -6,18 +6,32 @@ implementations:
   file: test.py
   selector: test_runtime_knowledge_upload
 acceptance_bindings:
-  AC-01: [test_runtime_knowledge_upload]
-  AC-02: [test_runtime_knowledge_upload]
-  AC-03: [test_runtime_knowledge_upload]
-  AC-04: [test_runtime_knowledge_upload]
-  AC-05: [test_runtime_knowledge_upload]
-  AC-06: [test_runtime_knowledge_upload]
-  AC-07: [test_runtime_knowledge_upload]
-  AC-08: [test_runtime_knowledge_upload]
-  AC-09: [test_runtime_knowledge_upload]
-  AC-10: [test_runtime_knowledge_upload]
+  AC-01:
+  - test_runtime_knowledge_upload
+  AC-02:
+  - test_runtime_knowledge_upload
+  AC-03:
+  - test_runtime_knowledge_upload
+  AC-04:
+  - test_runtime_knowledge_upload
+  AC-05:
+  - test_runtime_knowledge_upload
+  AC-06:
+  - test_runtime_knowledge_upload
+  AC-07:
+  - test_runtime_knowledge_upload
+  AC-08:
+  - test_runtime_knowledge_upload
+  AC-09:
+  - test_runtime_knowledge_upload
+  AC-10:
+  - test_runtime_knowledge_upload
 preparation:
   families: []
   anchors: false
   special_assets: false
   d4_groups: []
+notes: 'Migration preparation and upgrade verification use the production entrypoint with init.sql and the
+  complete migration directory. Historical baselines are complete product-revision trees. Each run owns a UUID
+  database or container and releases connections and resources in finally. Data seeds and database fault injection
+  are separate from migration execution; no selected file or merged source section is executed by this Case. '

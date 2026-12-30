@@ -3,18 +3,20 @@
 """Actual PostgreSQL upgrade, idempotence and transactional recovery."""
 
 import json
+import subprocess
 from contextlib import closing
+from pathlib import Path
 
 import psycopg2
 import pytest
 from sqlalchemy import select
 from sqlalchemy.dialects import postgresql
 from management.db.models import ConversationRecord, ModelRecord
-from shared.factories.scratch_database import isolated_schema_database
-from shared.merged_migrations import merged_migration_sql
+from shared.postgres import migrated_database, run_migrations
 from shared.postgres import postgres_connect_kwargs, postgres_scalar, postgres_sql
 
 pytestmark = [pytest.mark.case_id("MODEL-OUTLET-SCHEMA-D5-001"), pytest.mark.stage("D5")]
+ROOT = Path(__file__).resolve().parents[3]
 COLUMNS = {
     "reasoning_supported": "boolean",
     "reasoning_controls": "jsonb",
@@ -32,10 +34,6 @@ COLUMNS = {
     "profile_schema_version": "integer",
     "config_revision": "integer",
 }
-
-
-def migration_sql():
-    return merged_migration_sql("v2.9.0_004_model_outlet_profile_columns.sql")
 
 
 def prepare_previous_table():
@@ -73,9 +71,9 @@ def metadata():
 
 
 def test_upgrade_preserves_values_and_repeats():
-    with isolated_schema_database():
+    with migrated_database(revision="v2.8.5") as target:
         before = prepare_previous_table()
-        postgres_sql("BEGIN;\n" + migration_sql() + "\nCOMMIT;")
+        run_migrations(target.database, revision="v2.9.0")
         after = json.loads(postgres_scalar("SELECT row_to_json(t) FROM nexent.model_record_t t;"))
         assert {key: after[key] for key in before} == before
         assert after["config_revision"] == 1
@@ -89,24 +87,36 @@ def test_upgrade_preserves_values_and_repeats():
             assert field["not_null"] is (name == "config_revision")
             assert field["default"] == ("1" if name == "config_revision" else None)
             assert field["comment"] and field["comment"].isascii()
-        postgres_sql("BEGIN;\n" + migration_sql() + "\nCOMMIT;")
+        run_migrations(target.database, revision="v2.9.0")
         assert metadata() == initial_metadata
         assert json.loads(postgres_scalar("SELECT row_to_json(t) FROM nexent.model_record_t t;")) == after
 
 
 def test_failed_upgrade_rolls_back_and_recovers():
-    with isolated_schema_database():
+    with migrated_database(revision="v2.8.5") as target:
         before = prepare_previous_table()
-        connection = psycopg2.connect(**postgres_connect_kwargs())
+        postgres_sql("""
+            CREATE FUNCTION public.reject_outlet_extension() RETURNS event_trigger LANGUAGE plpgsql AS $$
+            BEGIN
+                IF EXISTS (SELECT 1 FROM pg_event_trigger_ddl_commands()
+                           WHERE object_identity = 'nexent.model_record_t')
+                   AND EXISTS (SELECT 1 FROM information_schema.columns
+                               WHERE table_schema='nexent' AND table_name='model_record_t'
+                                 AND column_name='config_revision') THEN
+                    RAISE EXCEPTION 'Injected outlet schema failure';
+                END IF;
+            END $$;
+            CREATE EVENT TRIGGER reject_outlet_extension ON ddl_command_end
+                WHEN TAG IN ('ALTER TABLE') EXECUTE FUNCTION public.reject_outlet_extension();
+        """)
         try:
-            with pytest.raises(psycopg2.errors.DivisionByZero), connection, connection.cursor() as cursor:
-                cursor.execute(migration_sql())
-                cursor.execute("SELECT 1 / 0;")
+            with pytest.raises(subprocess.CalledProcessError, match="Injected outlet schema failure"):
+                run_migrations(target.database, revision="v2.9.0")
         finally:
-            connection.close()
+            postgres_sql("DROP EVENT TRIGGER reject_outlet_extension; DROP FUNCTION public.reject_outlet_extension();")
         assert not set(COLUMNS).intersection(field["name"] for field in metadata())
-        assert json.loads(postgres_scalar("SELECT row_to_json(t) FROM nexent.model_record_t t;")) == before
-        postgres_sql("BEGIN;\n" + migration_sql() + "\nCOMMIT;")
+        assert {key: json.loads(postgres_scalar("SELECT row_to_json(t) FROM nexent.model_record_t t;"))[key] for key in before} == before
+        run_migrations(target.database, revision="v2.9.0")
         assert set(COLUMNS).issubset(field["name"] for field in metadata())
         restored = json.loads(postgres_scalar("SELECT row_to_json(t) FROM nexent.model_record_t t;"))
         assert {key: restored[key] for key in before} == before
@@ -114,9 +124,9 @@ def test_failed_upgrade_rolls_back_and_recovers():
 
 
 @pytest.mark.parametrize("table_name", ["model_record_t", "conversation_record_t"])
-def test_first_pr_schema_covers_orm_columns_without_later_migrations(table_name):
-    """AC-04: execute first-layer SQL against prior schema before real ORM queries."""
-    with isolated_schema_database():
+def test_complete_deployment_schema_covers_orm_columns(table_name):
+    """AC-04: the complete release covers every current ORM query column."""
+    with migrated_database(revision="v2.8.5") as target:
         prepare_previous_table()
         postgres_sql("ALTER TABLE nexent.model_record_t "
                      "DROP COLUMN IF EXISTS http_headers, "
@@ -125,15 +135,7 @@ def test_first_pr_schema_covers_orm_columns_without_later_migrations(table_name)
                      "DROP COLUMN IF EXISTS selected_model_id, "
                      "DROP COLUMN IF EXISTS model_parameter_preferences, "
                      "DROP COLUMN IF EXISTS model_parameter_preferences_version;")
-        sections = [
-            migration_sql(),
-            merged_migration_sql("v2.9.0_005_model_output_default.sql"),
-            merged_migration_sql("v2.9.0_006_conversation_model_preferences.sql"),
-            merged_migration_sql("v2.9.0_007_model_http_headers.sql"),
-        ]
-        assert all(section.strip() for section in sections)
-        sql = "\n".join(sections)
-        postgres_sql(sql)
+        run_migrations(target.database)
         model = ModelRecord if table_name == "model_record_t" else ConversationRecord
         statement = select(model).limit(0).compile(
             dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True}
@@ -154,7 +156,7 @@ def test_first_pr_schema_covers_orm_columns_without_later_migrations(table_name)
         assert columns["selected_model_id"] == {"type": "integer", "nullable": "YES", "default": None}
         assert columns["model_parameter_preferences"]["default"] == "'{}'::jsonb"
         assert "model_parameter_preferences_version" not in columns
-        postgres_sql(sql)
+        run_migrations(target.database, replay=True)
         assert json.loads(postgres_scalar("SELECT row_to_json(t) FROM nexent.model_record_t t;")) == row
 
         # Exercise an earlier PR deployment with saved preferences and revisions.
@@ -172,7 +174,7 @@ def test_first_pr_schema_covers_orm_columns_without_later_migrations(table_name)
         before = json.loads(postgres_scalar(query))
         expected = {key: value for key, value in before.items() if key != "model_parameter_preferences_version"}
         for _ in range(2):
-            postgres_sql(sql)
+            run_migrations(target.database, replay=True)
             assert json.loads(postgres_scalar(query)) == expected
             assert postgres_scalar("""
                 SELECT count(*) FROM information_schema.columns

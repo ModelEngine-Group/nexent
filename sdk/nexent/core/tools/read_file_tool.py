@@ -1,3 +1,5 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 import json
 import logging
 import os
@@ -13,9 +15,7 @@ logger = logging.getLogger("read_file_tool")
 class ReadFileTool(Tool):
     """File reading tool for reading file contents"""
     name = "read_file"
-    description = "Read a workspace file and return its content with file metadata."
-
-    description_zh = "读取工作区文件，返回内容和文件元数据。"
+    description = ""
 
     inputs = {
         "file_path": {

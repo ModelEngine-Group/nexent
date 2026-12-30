@@ -267,7 +267,7 @@ interface KnowledgeBaseListProps {
   getModelDisplayName: (modelId: string) => string;
   containerHeight?: string; // Container total height, consistent with DocumentList
   onKnowledgeBaseChange?: () => void; // Callback when knowledge base switches
-  onCatalogRefresh?: () => void; // Callback to reload the catalog page after tag changes
+  onCatalogRefresh?: (pendingIds?: number[]) => void;
   // Optional controlled search / filter props (if parent wants to control filters)
   tagFilter?: TagResourcePredicate[];
   onTagFilterChange?: (values: TagResourcePredicate[]) => void;
@@ -1202,13 +1202,13 @@ const KnowledgeBaseList: React.FC<KnowledgeBaseListProps> = ({
           targets={batchDeleteTargets}
           canDelete={canBatchDelete}
           onCancel={() => setBatchDeleteTargets([])}
-          onComplete={(failures) => {
+          onComplete={(failures, pendingIds) => {
             setBatchDeleteTargets([]);
             const failedIds = Object.keys(failures);
             setBatchSelection(failedIds);
             setBatchFailures(Object.values(failures));
             if (failedIds.length < batchDeleteTargets.length)
-              onCatalogRefresh?.();
+              onCatalogRefresh?.(pendingIds);
           }}
         />
       )}

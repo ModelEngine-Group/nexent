@@ -18,11 +18,7 @@ logger = logging.getLogger("tavily_search_tool")
 
 class TavilySearchTool(Tool):
     name = "tavily_search"
-    description = "Performs a internet search based on your query (think a Google search) then returns the top search results. " \
-                  "A tool for retrieving publicly available information, news, general knowledge, or non-proprietary data from the internet. " \
-                  "Use this for real-time open-domain updates, broad topics, or or general knowledge queries"
-
-    description_zh = "基于你的查询词进行互联网搜索，返回最相关的搜索结果。适用于获取公开信息、新闻、通用知识或互联网上的非专有数据。特别适合实时信息更新、广泛话题或通用知识查询。"
+    description = ""
 
     inputs = {
         "query": {

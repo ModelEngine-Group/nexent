@@ -55,13 +55,17 @@ Port behavior is automatically determined by how Nexent itself is deployed:
 2. Open [Agent Configuration](../agent-configuration#edit-agent). Under **Tools**, click **Add a tool**, choose **MCP Service**, and add the tools you need.
 3. Enter required parameters and test the tool. Save and debug the agent. Expand the tool call to check its inputs and result.
 
+Within a tenant, you can register the same remote MCP URL under different names. For each run, choose tools under just one of those names across the agent, its subagents, and their skills. Other registrations at that URL do not affect the run.
+
 If a tool is missing, check your access to the service, its enabled state, and whether the tool list is up to date. If the connection succeeds but a call fails, check the tool parameters and permissions in the external system.
 
-### Edit tool display names and descriptions
+### Edit MCP tool descriptions
 
-With edit access, click the name, description, or edit icon in the tool list. Names allow up to 100 characters and descriptions up to 500. Clear the text to restore the original wording or press `Esc` to cancel. These changes affect the interface only. The model still receives the original tool description.
+Tool names stay as provided and cannot be edited or translated.
 
-Tools imported through OpenAPI do not support display text editing. If editing is disabled for a newly discovered tool, refresh the list and confirm that the tool is registered.
+With edit permission on the owning MCP service, click the description or edit icon in the tool list to edit the tool description for the current interface language. Descriptions allow up to 2048 characters. Clear the description for the current language and save to fall back to the remaining language or original description; press `Esc` to cancel. The edited description is used in model prompts for that language.
+
+Tools imported through OpenAPI, built-in tools, and local tools do not support description editing. If editing is disabled for a newly discovered tool, refresh the list and confirm that the tool is registered.
 
 ## Apply to list an MCP service {#list-mcp}
 

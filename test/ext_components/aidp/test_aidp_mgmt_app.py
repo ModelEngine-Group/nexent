@@ -1952,20 +1952,12 @@ class TestCreateKnowledgeBaseKdsName:
         kwargs = self._run_create({"kds_id": "kb-1"}, body_name="My KB")
         assert kwargs["kds_name"] == "My KB"
 
-    def test_create_falls_back_to_aidp_result_kds_name(self):
-        """body.name empty -> falls back to aidp_result['kds_name']."""
-        kwargs = self._run_create({"kds_id": "kb-1", "kds_name": "AIDP Name"},
-                                  body_name="")
-        assert kwargs["kds_name"] == "AIDP Name"
+    def test_create_uses_request_name_with_numeric_zero_receipt(self):
+        kwargs = self._run_create({"kds_id": 0, "is_personal": 0}, body_name="Zero")
+        assert kwargs["kds_name"] == "Zero"
+        assert kwargs["kb_id"] == "0"
 
-    def test_create_falls_back_to_aidp_result_name(self):
-        """body.name empty, aidp_result has no kds_name -> falls back to aidp_result['name']."""
-        kwargs = self._run_create({"kds_id": "kb-1", "name": "AIDP Display"},
-                                  body_name="")
-        assert kwargs["kds_name"] == "AIDP Display"
-
-    def test_create_falls_back_to_empty_string(self):
-        """All fallbacks empty -> kds_name is ''."""
+    def test_create_keeps_empty_request_name(self):
         kwargs = self._run_create({"kds_id": "kb-1"}, body_name="")
         assert kwargs["kds_name"] == ""
 
@@ -2774,43 +2766,28 @@ class TestUpdateKbConfigurationFields:
 class TestNormalizeKbConfigFields:
     """_normalize_kb_config_fields - kms_config_str merge and alias mapping."""
 
-    def test_merges_kms_config_str_and_maps_topk(self):
+    def test_read_kms_settings_and_top_level_search_options(self):
         from ext_components.aidp.apps import aidp_mgmt_app
+        from ext_components.aidp.services.aidp_service import _apply_kms_config
 
         detail = {
-            "kds_id": "kb-1",
-            "kms_config_str": (
-                '{"chunk_mode": 1, "embedding_model": "bge-m3", '
-                '"top_k": 5, "similarity": 0.6, "chunk_token_num": 512}'
-            ),
-            "caption_enable": 1,
+            "kds_id": 0,
+            "top_k": 5,
+            "similarity": 0.0,
+            "kms_config_str": json.dumps({
+                "chunk_mode": 1, "embedding_model": "bge-m3",
+                "chunk_token_num": 512, "chunk_overlap_num": 0, "caption_enable": 1,
+            }),
         }
+        _apply_kms_config(detail)
         out = aidp_mgmt_app._normalize_kb_config_fields(detail)
         assert out["chunk_mode"] == 1
         assert out["embedding_model"] == "bge-m3"
         assert out["chunk_token_num"] == 512
+        assert out["chunk_overlap_num"] == 0
         assert out["topk"] == 5
-        assert out["similarity"] == 0.6
+        assert out["similarity"] == 0.0
         assert out["is_multimodal"] is True
-
-    def test_top_level_values_win_and_bad_json_is_tolerated(self):
-        from ext_components.aidp.apps import aidp_mgmt_app
-
-        detail = {
-            "topk": 7,
-            "is_multimodal": False,
-            "kms_config_str": "not valid json",
-        }
-        out = aidp_mgmt_app._normalize_kb_config_fields(detail)
-        assert out["topk"] == 7
-        assert out["is_multimodal"] is False
-        assert out["kms_config_str"] == "not valid json"
-
-    def test_non_dict_detail_passes_through(self):
-        from ext_components.aidp.apps import aidp_mgmt_app
-
-        assert aidp_mgmt_app._normalize_kb_config_fields(None) is None
-        assert aidp_mgmt_app._normalize_kb_config_fields("x") == "x"
 
     def test_normalizes_graph_config_flags_and_lifts_llm_model(self):
         """AIDP serializes graph toggles as 是/否 and the hop as a string; the
@@ -2835,7 +2812,7 @@ class TestNormalizeKbConfigFields:
         assert graph["disambiguation_enable"] is True
         assert out["llm_model_name"] == "qwen-max"
 
-    def test_top_level_llm_model_wins_over_graph_config(self):
+    def test_llm_model_comes_from_graph_config(self):
         from ext_components.aidp.apps import aidp_mgmt_app
 
         detail = {
@@ -2845,7 +2822,7 @@ class TestNormalizeKbConfigFields:
             ),
         }
         out = aidp_mgmt_app._normalize_kb_config_fields(detail)
-        assert out["llm_model_name"] == "top-model"
+        assert out["llm_model_name"] == "nested-model"
         assert out["graph_config"]["llm_model_name"] == "nested-model"
 
     def test_bad_graph_config_string_is_tolerated(self):
@@ -2853,8 +2830,8 @@ class TestNormalizeKbConfigFields:
 
         detail = {"graph_config": "not valid json"}
         out = aidp_mgmt_app._normalize_kb_config_fields(detail)
-        assert out["graph_config"] == "not valid json"
-        assert "llm_model_name" not in out
+        assert out["graph_config"] is None
+        assert out["llm_model_name"] is None
 
 
 # ---------------------------------------------------------------------------
@@ -3006,33 +2983,20 @@ class TestSetPermissionBlankName:
 class TestNormalizeKbConfigFieldsEdgeCases:
     """Merge precedence and graph normalization edge branches."""
 
-    def test_blank_or_non_string_kms_config_str_is_ignored(self):
-        from ext_components.aidp.apps import aidp_mgmt_app
+    @pytest.mark.parametrize("raw", ["", 123, None, "not JSON", "[1, 2]"])
+    def test_unavailable_ingestion_settings(self, raw):
+        from ext_components.aidp.services.aidp_service import _apply_kms_config
 
-        for raw in ("   ", 123, None):
-            detail = {"kms_config_str": raw, "kds_id": "kb-1"}
-            out = aidp_mgmt_app._normalize_kb_config_fields(detail)
-            assert "chunk_mode" not in out
+        detail = {"kms_config_str": raw, "kds_id": 0}
+        _apply_kms_config(detail)
+        assert "chunk_mode" not in detail
 
-    def test_top_level_value_wins_over_kms_config_str(self):
-        from ext_components.aidp.apps import aidp_mgmt_app
+    def test_ingestion_model_comes_from_kms(self):
+        from ext_components.aidp.services.aidp_service import _apply_kms_config
 
-        detail = {
-            "kms_config_str": '{"embedding_model": "nested"}',
-            "embedding_model": "top-level",
-        }
-        out = aidp_mgmt_app._normalize_kb_config_fields(detail)
-        assert out["embedding_model"] == "top-level"
-
-    def test_kms_config_str_fills_none_valued_top_level_keys(self):
-        from ext_components.aidp.apps import aidp_mgmt_app
-
-        detail = {
-            "kms_config_str": '{"embedding_model": "nested"}',
-            "embedding_model": None,
-        }
-        out = aidp_mgmt_app._normalize_kb_config_fields(detail)
-        assert out["embedding_model"] == "nested"
+        detail = {"kms_config_str": '{"embedding_model":"nested"}', "embedding_model": "top-level"}
+        _apply_kms_config(detail)
+        assert detail["embedding_model"] == "nested"
 
     def test_non_digit_hop_is_kept_verbatim(self):
         from ext_components.aidp.apps import aidp_mgmt_app
@@ -3052,15 +3016,8 @@ class TestNormalizeKbConfigFieldsEdgeCases:
             ),
         }
         out = aidp_mgmt_app._normalize_kb_config_fields(detail)
-        assert "llm_model_name" not in out
+        assert out["llm_model_name"] is None
         assert out["graph_config"]["no_think_mode"] is True
-
-    def test_kms_config_str_with_non_dict_json_is_ignored(self):
-        from ext_components.aidp.apps import aidp_mgmt_app
-
-        detail = {"kms_config_str": "[1, 2]"}
-        out = aidp_mgmt_app._normalize_kb_config_fields(detail)
-        assert "chunk_mode" not in out
 
 
 class TestDeleteKnowledgeBaseFailure:

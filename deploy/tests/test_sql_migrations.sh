@@ -89,7 +89,15 @@ SQL
 cat > "$SQL_DIR/v2_test.sql" <<'SQL'
 CREATE TABLE IF NOT EXISTS nexent.test_table_v2(id int);
 SQL
-cat "$DEPLOY_ROOT/sql/migrations/v2.9.1_023_permission_evolution.sql" >> "$SQL_DIR/v1_merged_migrations.sql"
+awk '
+  /^-- Source migration: / {
+    active = ($0 == "-- Source migration: v2.9.1_023_permission_evolution.sql")
+    if (active) found++
+    next
+  }
+  active && !/^-- Source SHA-256: / { print }
+  END { if (found != 1) exit 1 }
+' "$DEPLOY_ROOT/sql/migrations/v2.10.0_merged_migrations.sql" >> "$SQL_DIR/v1_merged_migrations.sql"
 
 SYMLINK_SQL_DIR="$TMP_DIR/sql/migrations-link"
 ln -s "$SQL_DIR" "$SYMLINK_SQL_DIR" 2>/dev/null || cp -R "$SQL_DIR" "$SYMLINK_SQL_DIR"

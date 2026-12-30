@@ -9,6 +9,7 @@ rendering is an SDK responsibility. Callers provide authorized data only.
 import json
 from typing import Any, Dict, List
 
+from nexent.core.agents.tool_descriptions import select_tool_description
 from nexent.core.prompts import load_prompt, render_prompt_text
 
 
@@ -75,13 +76,12 @@ def _format_tools_description(
 
     lines.append(labels["intro"])
     for name, tool in tools.items():
+        desc = select_tool_description(tool, language)
         if hasattr(tool, "description"):
-            desc = (getattr(tool, "description_zh", None) or tool.description) if language == "zh" else tool.description
             inputs = tool.inputs
             output_type = tool.output_type
             source = getattr(tool, "source", "local")
         else:
-            desc = (tool.get("description_zh") or tool.get("description", "")) if language == "zh" else tool.get("description", "")
             inputs = tool.get("inputs", "")
             output_type = tool.get("output_type", "")
             source = tool.get("source", "local")

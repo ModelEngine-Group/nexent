@@ -35,7 +35,9 @@ def prepare_bound_mcp_header_metadata(metadata, resource, tenant_id):
         for server_id in server_ids:
             if server_id in usage_by_id:
                 try:
-                    _, host = select_mcp_server(servers, usage_by_id[server_id], tenant_id)
+                    _, host = select_mcp_server(
+                        servers, usage_by_id[server_id], tenant_id, bound_server_ids=server_ids,
+                    )
                 except LookupError:
                     continue
                 hosts.append(host)

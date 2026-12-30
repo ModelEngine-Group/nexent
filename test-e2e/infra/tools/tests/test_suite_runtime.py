@@ -105,9 +105,10 @@ class SuiteTests(unittest.TestCase):
 
     def test_case_local_timeout_overrides_machine_default(self):
         samples = [
-            ("D4", {}, 1800, 660),
-            ("D4", {}, 400, 460),
-            ("D4", {"timeout_seconds": 900}, 1800, 960),
+            # The outer worker reserves 240s for cleanup, including asynchronous KB deletion.
+            ("D4", {}, 1800, 600 + 240),
+            ("D4", {}, 400, 400 + 240),
+            ("D4", {"timeout_seconds": 900}, 1800, 900 + 240),
             ("D5", {"timeout_seconds": 4800}, 1800, 4800),
         ]
         for stage, execution, default, expected in samples:

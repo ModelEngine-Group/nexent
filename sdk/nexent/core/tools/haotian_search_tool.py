@@ -31,11 +31,7 @@ class HaotianSearchTool(Tool):
     """Haotian external knowledge base search tool."""
 
     name = "haotian_search"
-    description = (
-        "Performs a search on Haotian external knowledge bases based on your query "
-        "then returns the top search results."
-    )
-    description_zh = "基于你的查询词在 Haotian 外部知识库中进行检索，返回最相关的搜索结果。"
+    description = ""
 
     inputs = knowledge_search_inputs()
 

@@ -11,16 +11,18 @@ import {
 } from "@/const/knowledgeBase";
 import type { TagAssignmentValue } from "@/types/tagManagement";
 
-// Knowledge base basic type
-export interface KnowledgeBaseDeletionProgress {
+export type KnowledgeBaseDeletionResult =
+  | { status: "success" }
+  | { status: "pending"; knowledge_id: number };
+
+export interface ActiveKnowledgeDeletion {
   knowledge_id: number;
   index_name: string;
   display_name: string;
   status: "pending" | "blocked";
-  phase: "files" | "collection_submitting" | "metadata_pending";
-  reason?: "authorization" | "file_cleanup" | "reconciliation";
 }
 
+// Knowledge base basic type
 export interface KnowledgeBase {
   ontologyDomainId?: string;
   tags?: string[];
@@ -152,7 +154,7 @@ export type DocumentAction =
       type: typeof DOCUMENT_ACTION_TYPES.SET_LOADING_KB_ID;
       payload: { kbId: string; isLoading: boolean };
     }
-  | { type: typeof DOCUMENT_ACTION_TYPES.CLEAR_DOCUMENTS; payload?: undefined }
+  | { type: typeof DOCUMENT_ACTION_TYPES.CLEAR_DOCUMENTS; kbId?: string }
   | {
       type: typeof DOCUMENT_ACTION_TYPES.ERROR;
       payload: string;

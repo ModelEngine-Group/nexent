@@ -64,7 +64,7 @@ export default function AidpEntityRelationSelect({
     const unique = new Map<string, EntityOption>();
     for (const page of pages) {
       for (const item of page.value) {
-        const id = aidpRelationId(item.entity_id);
+        const id = item.entity_id;
         if (
           !id ||
           item.kind === "type" ||

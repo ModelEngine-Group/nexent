@@ -16,7 +16,7 @@ import {
 import log from "@/lib/logger";
 import { useConfirmModal } from "@/hooks/useConfirmModal";
 import { useAgentStore } from "@/stores/agentStore";
-import { getToolDisplayText } from "@/lib/utils";
+import { resolveToolDescription } from "@/lib/utils";
 import type { Tool, ToolParam } from "@/types/agentConfig";
 import { getToolRemovalWarningKey } from "@/lib/mcpToolGrant";
 import { SelectedToolIcon } from "./SelectedToolIcon";
@@ -79,8 +79,8 @@ export function SelectedMcpToolGroup({
   const keyword = search.trim().toLowerCase();
   const entries = tools.map((tool) => ({
     tool,
-    displayName: getToolDisplayText(tool).name,
-    description: getToolDisplayText(tool).description,
+    displayName: tool.name,
+    description: resolveToolDescription(tool),
     checked: selectedIds.has(String(tool.id)),
     warning: getUnavailableReason(tool),
   }));

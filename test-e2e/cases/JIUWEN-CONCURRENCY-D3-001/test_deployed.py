@@ -6,8 +6,11 @@ import json
 import os
 import subprocess
 from pathlib import Path
+from uuid import uuid4
 
 import pytest
+
+from jiuwen_probe import copy_probe
 
 pytestmark = [pytest.mark.case_id("JIUWEN-CONCURRENCY-D3-001"), pytest.mark.stage("D3")]
 
@@ -26,12 +29,16 @@ def test_deployed_first_attempt_parallel_children():
     )
     if sandbox.returncode != 0 or sandbox.stdout.strip().lower() != "true":
         pytest.skip("This deployed concurrency acceptance requires an enabled Runtime sandbox")
-    code = Path(__file__).with_name("deployed_probe.py").read_text(encoding="utf-8")
-    result = subprocess.run(
-        ["docker", "exec", "-i", "-e", "PYTHONPATH=/opt:/opt/backend", container,
-         "/opt/backend/.venv/bin/python", "-", json.dumps(config)],
-        input=code, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=1000,
-    )
+    target = f"/tmp/jiuwen_concurrency_{uuid4().hex}.pyz"
+    try:
+        copy_probe(Path(__file__).with_name("deployed_probe.py"), container, target)
+        result = subprocess.run(
+            ["docker", "exec", "-i", "-e", "PYTHONPATH=/opt:/opt/backend", container,
+             "/opt/backend/.venv/bin/python", target],
+            input=json.dumps(config), capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=1000,
+        )
+    finally:
+        subprocess.run(["docker", "exec", container, "rm", "-f", target], check=True, timeout=15)
     fault = next((line.split("=", 1)[1] for line in reversed(result.stdout.splitlines())
                   if line.startswith("CONCURRENCY_PROBE_ERROR=")), None)
     if fault:

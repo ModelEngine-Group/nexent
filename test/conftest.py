@@ -17,6 +17,14 @@ from unittest.mock import patch as _patch
 
 import pytest
 
+def _migration_sql(path):
+    """Read the original SQL section from the v2.10 release bundle."""
+    text = path.with_name("v2.10.0_merged_migrations.sql").read_text(encoding="utf-8")
+    marker = f"-- Source migration: {path.name}\n"
+    section = text.split(marker, 1)[1].split("-- Source migration: ", 1)[0]
+    return section.split("\n", 1)[1]
+
+
 # Unit tests opt into the infrastructure-backed data plane only when they own its dependencies.
 os.environ.setdefault('OPS_MONITORING_ENABLED', 'false')
 os.environ.setdefault('LOCAL_FILE_MONITORING_ENABLED', 'false')
@@ -148,12 +156,12 @@ def _builtin_permission_records():
             "tenant_id": tenant_id,
         }
         for role, category, action, tenant_id in _BUILTIN_PERMISSION_ROW.findall(
-            (migrations / "v2.9.2_005_custom_roles.sql").read_text(encoding="utf-8")
+            _migration_sql(migrations / "v2.9.2_005_custom_roles.sql")
         )
     ]
     # 006 backfills mem.tenant:full_scope through a SELECT/VALUES form that the
     # tuple regex above cannot see; parse its seed list separately.
-    seed_text = (migrations / "v2.9.2_006_memory_full_scope_seed.sql").read_text(encoding="utf-8")
+    seed_text = _migration_sql(migrations / "v2.9.2_006_memory_full_scope_seed.sql")
     values_clause = seed_text.split("FROM (VALUES", 1)[-1].split(") AS seed", 1)[0]
     for role in re.findall(r"'([A-Z_]+)'", values_clause):
         records.append({

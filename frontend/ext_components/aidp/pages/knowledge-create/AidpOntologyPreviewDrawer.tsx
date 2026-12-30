@@ -298,7 +298,7 @@ const AidpOntologyPreviewDrawer: React.FC<AidpOntologyPreviewDrawerProps> = ({
               <Skeleton active paragraph={{ rows: 5 }} />
             ) : view === "metadata" ? (
               <Table<AidpOntologyMetadataField>
-                rowKey={(record) => String(record.id ?? record.field_name)}
+                rowKey={(record) => String(record.id)}
                 size="middle"
                 className={tableStyles.table}
                 columns={metadataColumns}

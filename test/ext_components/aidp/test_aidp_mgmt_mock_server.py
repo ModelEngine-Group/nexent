@@ -46,7 +46,7 @@ def test_ontology_lists_follow_page_size_and_new_envelope(mock_aidp_server, reso
         assert set(page) == {"value", "total_count", "next_link"}
         assert page["total_count"] == 3
         assert len(page["value"]) == 1
-        key = "entity_id" if resource == "Entities" else "relation_id"
+        key = "id" if resource == "Entities" else "relation_id"
         assert page["value"][0][key] == "1"
         last = client.get(page["next_link"], headers=headers).json()
         assert last["value"][0][key] == "2"
@@ -262,7 +262,8 @@ def test_processing_delay_can_still_hide_new_upload_until_ingestion_finishes(moc
         json={"dir_path": "/aidp/knowledge/kb-1", "page": 1},
     )
     assert history.status_code == 200
-    assert any(item["file_name"] == "处理中.txt" for item in history.json()["value"])
+    item = next(item for item in history.json()["value"] if item["file_name"] == "处理中.txt")
+    assert item["status"] == "EXTRACTING"
 
 
 @pytest.mark.parametrize("seconds", [-1, 601])
@@ -525,6 +526,7 @@ def test_history_reports_the_filtered_total_and_keeps_next_link(
 
     body = response.json()
     assert [item["file_uuid"] for item in body["value"]] == ["f-1", "f-2"]
+    assert all(item["status"] == "COMPLETED" for item in body["value"])
     assert body["total_count"] == 2
     assert body["total_record_count"] == 2
     assert body["next_link"] is not None
@@ -559,8 +561,9 @@ def test_history_total_count_is_page_local(mock_aidp_server):
 def test_history_separates_ingestion_and_graph_failure_counts(mock_aidp_server):
     server = mock_aidp_server
     server._KNOWLEDGE_BASES["kb-1"] = {"kds_name": "Demo"}
+    now = int(time.time())
     server._DOCUMENTS_BY_KB["kb-1"] = [
-        {"file_uuid": str(index), "status": status, "first_upload_time": time.time()}
+        {"file_uuid": str(index), "status": status, "first_upload_time": now - 60, "update_time": now}
         for index, status in enumerate([3, 5, "GRAPHFAILED"])
     ]
     response = TestClient(server.app).post(
@@ -571,11 +574,19 @@ def test_history_separates_ingestion_and_graph_failure_counts(mock_aidp_server):
     assert response.status_code == 200
     body = response.json()
     assert len(body["value"]) == 1
+    row = body["value"][0]
+    assert row["status"] == "FAILED"
+    assert row["start_time"] == str(now - 60)
+    assert row["updated_at"] == str(now)
     assert body["failed_record_count"] == 1
     assert body["graph_failed_record_count"] == 2
     client = TestClient(server.app)
     base = "/KnowledgeBase/Tenants/aidp/KnowledgeBases/kb-1/KnowledgeFiles"
     headers = {"Authorization": "Bearer mock-aidp-key"}
+    graph_failures = client.post(f"{base}/History", headers=headers, json={
+        "dir_path": "/aidp/knowledge/kb-1", "status": 5, "page": 1, "page_size": 10,
+    }).json()["value"]
+    assert [item["status"] for item in graph_failures] == ["GRAPHFAILED", "GRAPHFAILED"]
     retry = client.post(f"{base}/Retry", headers=headers, json={
         "retry_file_info": [{"file_uuid": "2", "only_retry_graph": True}]
     })
@@ -1061,7 +1072,7 @@ def test_sensitive_words_are_scoped_to_each_knowledge_base(mock_aidp_server):
     assert updated.status_code == 200
     assert updated.json() == {}
 
-    detail = client.get(f"{kb1}/{word_id}", headers=headers).json()["data"]
+    detail = client.get(f"{kb1}/{word_id}", headers=headers).json()
     assert detail["mode"] == "WHITE"
     assert detail["description"] == "changed"
 
@@ -1536,10 +1547,11 @@ def test_graph_triple_groups_use_edge_properties(mock_aidp_server):
         }).json()
 
     terms = read({"is_terminology": True, "relation": {"ne": "alias_of"}})
-    assert terms["total_count"] == 1 and terms["edges"][0]["edge"]["relation"] == "办理"
+    assert terms["edges"][0]["total_count"] == 1 and terms["edges"][0]["edge"]["relation"] == "办理"
     aliases = read({"relation": "alias_of"})
-    assert aliases["total_count"] == 2
+    assert aliases["edges"][0]["total_count"] == 2
     mapping, = aliases["edges"]
+    mapping.pop("total_count")
     head, tail = mapping["head"], mapping["tail"]
     assert head["id"].startswith("entity:") and head["name"] == "服务中心"
     assert tail["name"] == "市政务服务中心"
@@ -1549,12 +1561,13 @@ def test_graph_triple_groups_use_edge_properties(mock_aidp_server):
     }).json()
     assert selected == {"edges": [mapping]}
     assert read({"relation": "alias_of", "entity_name": head["name"], "standard_name": tail["name"]}) == {
-        "edges": [mapping], "total_count": 1,
+        "edges": [{**mapping, "total_count": 1}],
     }
     pending = read({"relation": "alias_of", "is_confirmed": False})
-    assert pending["total_count"] == 1 and pending["edges"][0]["edge"]["attrs"]["confirm_source"] is None
-    assert pending["edges"] == read({"relation": "alias_of"}, offset=1)["edges"]
-    assert read({"is_terminology": False})["total_count"] == 1
+    assert pending["edges"][0]["total_count"] == 1 and pending["edges"][0]["edge"]["attrs"]["confirm_source"] is None
+    other = read({"relation": "alias_of"}, offset=1)["edges"][0]
+    assert other == {**pending["edges"][0], "total_count": 2}
+    assert read({"is_terminology": False})["edges"][0]["total_count"] == 1
 
 
 def test_graph_disabled_kb_returns_a_business_error_not_a_fake_empty_graph(
@@ -1628,6 +1641,12 @@ def test_task_listing_supports_repeated_task_type_filter(mock_aidp_server):
     headers = {"Authorization": f"Bearer {server.EXPECTED_API_KEY}"}
 
     path = f"/KnowledgeBase/Tenants/{server.TENANT}/Tasks"
+    tasks = client.get(path, headers=headers).json()["value"]
+    assert all(isinstance(task["error_message"], str) for task in tasks)
+    partial = next(task for task in tasks if task["status"] == "partial_success")
+    assert json.loads(partial["error_message"])["first_error"]["error_code"] == 1768
+    assert client.get(f"{path}/{partial['id']}", headers=headers).json() == partial
+
     params = {"page_size": 1, "task_type": ["ontology_edit", "metadata_edit"]}
 
     response = client.get(path, params={**params, "page": 1}, headers=headers)
