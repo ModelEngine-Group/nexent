@@ -1,0 +1,46 @@
+schema_version: '1.0'
+stage: D5
+module: V5-BASELINE
+case:
+  case_id: DEPLOY-UPGRADE-D5-002
+  feature_id: F-173
+  business_rule_ids: [F-173-RULE-15]
+  title: Docker upgrade probes leave PostgreSQL logs free of connection failures
+  type: DEPLOYMENT
+  priority: P2
+  status: active
+  automation: automated
+  objective: Detect failed PostgreSQL connections even when pg_isready reports success.
+  preconditions:
+  - Bash, Docker and a local postgres:15-alpine image are available.
+  test_data:
+    identities: [root/nexent, custom_app/Custom DB]
+  steps:
+  - order: 1
+    action: Start a private PostgreSQL instance for each identity and verify the role and database with psql.
+    expected: Each instance is ready and selects the requested role and database.
+  - order: 2
+    action: With conflicting host settings, run the Docker upgrade readiness function three times against the private container. Compare PostgreSQL logs and run SELECT 1.
+    expected: All probes return zero, no new FATAL entries appear and the query returns 1.
+  - order: 3
+    action: Remove each test container and check that it is absent.
+    expected: No test containers remain.
+  expected_results:
+  - Both configured identities support repeated probes without a failed connection.
+  forbidden_side_effects:
+  - Probe a shared deployment or leave a test container or persistent volume behind.
+  acceptance:
+  - id: AC-01
+    description: Repeated upgrade checks succeed without PostgreSQL errors for both default and custom settings.
+    steps: [1, 2, 3]
+    expected_results: [1]
+    forbidden_side_effects: [1]
+  risk_type: DEPLOYMENT
+  risk: Readiness checks can silently generate spurious database alerts during an upgrade.
+  condition:
+  - The host environment differs from the PostgreSQL container and the role and database names differ.
+  metrics: [Probe exit codes, new FATAL entries, query result, remaining containers]
+  thresholds:
+  - Three successful probes per identity, zero new FATAL entries, SELECT 1 returns 1 and zero remaining containers.
+  recovery_expectations:
+  - Always remove the isolated container with its temporary data, including on assertion failure.

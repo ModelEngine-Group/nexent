@@ -1226,7 +1226,8 @@ docker_upgrade_ready() {
     state=$(docker inspect --format '{{if .State.Running}}{{if .State.Health}}{{.State.Health.Status}}{{else}}running{{end}}{{else}}stopped{{end}}' "$service") || return 1
     case "$state" in healthy|running) ;; *) return 1 ;; esac
     case "$service" in
-      nexent-postgresql) docker exec "$service" pg_isready -q || return 1 ;;
+      nexent-postgresql)
+        docker exec "$service" sh -ec 'pg_isready -q -U "$POSTGRES_USER" -d "$POSTGRES_DB"' || return 1 ;;
       nexent-minio)
         docker exec "${UPGRADE_MANAGEMENT_CONTAINER:-nexent-management}" curl --noproxy '*' -fsS --max-time 3 http://nexent-minio:9000/minio/health/ready || return 1 ;;
       nexent-runtime)
