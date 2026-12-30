@@ -85,14 +85,16 @@ describe("UT-FE-AUTO-55E9952C32F60844 newchat history summaries", () => {
 
   it("accepted replaces compacting and repeated summaries without duplication", async () => {
     const results = await collectStream([
-      summaryEvent({ status: "compacting" }),
+      summaryEvent({ status: "compacting", display_id: "maintenance:test-turn:1" }),
       summaryEvent({
         status: "accepted",
+        display_id: "maintenance:test-turn:1",
         covered_through_message_id: 5,
         summary: "old",
       }),
       summaryEvent({
         status: "accepted",
+        display_id: "maintenance:test-turn:1",
         covered_through_message_id: 5,
         summary: "final summary",
       }),
@@ -101,6 +103,7 @@ describe("UT-FE-AUTO-55E9952C32F60844 newchat history summaries", () => {
     expect(summaryParts(results.at(-1))).toHaveLength(1);
     expect(summaryParts(results.at(-1))[0].data).toEqual({
       status: "accepted",
+      display_id: "maintenance:test-turn:1",
       covered_through_message_id: 5,
       summary: "final summary",
     });

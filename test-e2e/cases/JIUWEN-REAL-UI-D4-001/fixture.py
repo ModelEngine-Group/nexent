@@ -67,7 +67,13 @@ def main(*, require_image=True):
             if require_image:
                 assert values["enable_context_manager"] is False, "Image fixture must start in passthrough mode"
                 verification = values["verification_config"]
-                if verification is not None and verification.get("guardrail_config") is None:
+                if verification is None:
+                    from nexent.core.agents.contracts.config import AgentVerificationConfig
+
+                    # The first editor save materializes the disabled verification defaults.
+                    verification = AgentVerificationConfig().model_dump(mode="json")
+                    values["verification_config"] = verification
+                if verification.get("guardrail_config") is None:
                     from nexent.core.agents.contracts.config import GuardrailConfig
 
                     # The editor saves its disabled guardrail defaults when publishing.
@@ -87,7 +93,8 @@ def main(*, require_image=True):
             state = {"source": source, "user": user, "source_conversation": source_message.conversation_id,
                      "source_agent_hash": digest(rows(session, AgentInfo, agent_id=source)),
                      "source_history_hash": digest(rows(session, ConversationMessage, conversation_id=source_message.conversation_id)),
-                     "reference_object": reference_object, "model": published.business_logic_model_id,
+                     "reference_object": reference_object,
+                     "model": published.model_ids[0] if published.model_ids else published.business_logic_model_id,
                      "source_version": published.version_no, "copied_fields": values,
                      "file_child_id": file_child_id, "child_min_steps": child_min_steps,
                      "access_token": generate_session_jwt(user, expires_in=3600), "expires_at": int(time.time()) + 3600}
@@ -98,6 +105,9 @@ def main(*, require_image=True):
     else:
         state = json.loads(path.read_text())
     if mode == "refresh-session":
+        if len(sys.argv) > 3 and sys.argv[3] == "restore-image" and not path.with_suffix(".jpg").exists():
+            success, _ = minio_client.download_file(state["reference_object"], str(path.with_suffix(".jpg")))
+            assert success, "Reference image restore failed"
         state["access_token"] = generate_session_jwt(state["user"], expires_in=3600)
         state["expires_at"] = int(time.time()) + 3600
         path.write_text(json.dumps(state, default=str))
@@ -205,7 +215,10 @@ def main(*, require_image=True):
                 checked(runtime.delete(f"/conversation/{c}"))
             if state.get("source_export_hash"):
                 assert digest(checked(config.post("/agent/export", json={"agent_id": state["source"]}))["data"]) == state["source_export_hash"], "Source tree configuration changed"
-            for agent in state.get("owned_agents", [state["agent_id"]] if state.get("agent_id") else []):
+            # Imports may list children first. Release the parent binding before deleting its children.
+            root = state.get("agent_id")
+            owned_agents = state.get("owned_agents", [root] if root else [])
+            for agent in sorted(owned_agents, key=lambda agent_id: str(agent_id) != str(root)):
                 checked(config.request("DELETE", "/agent", json={"agent_id": agent}))
             Path(state.get("image_path", str(path.with_suffix(".jpg")))).unlink(missing_ok=True)
             path.unlink(missing_ok=True)

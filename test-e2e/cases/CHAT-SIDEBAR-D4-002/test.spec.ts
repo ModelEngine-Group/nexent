@@ -146,7 +146,8 @@ journey("CHAT-SIDEBAR-D4-002", async ({ page, contract }) => {
     await page.setViewportSize({ width: 2064, height: 1000 });
   });
   await contract.step(contract.expectedIds("steps")[4], async () => {
-    if (await floating().isVisible()) await expand();
+    // The mobile sheet closes independently of the expanded desktop sidebar.
+    await expect(floating()).toBeHidden();
     await collapse();
     await navigate("智能体对话", "newchat");
     await collapse();

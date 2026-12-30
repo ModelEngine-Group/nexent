@@ -128,12 +128,12 @@ journey("CHAT-MODEL-CONTROLS-D4-002", async ({ page, contract }) => {
     await expect(page.getByText("所选模型出口已不可用，请检查配置或手动重新选择模型。", { exact: true }).first()).toBeVisible();
     state.unavailable = false; await chooseModel(page, "Default A"); await send(page, state, "Reselected valid model");
     for (const [permission, label] of [["agent:create", "智能体创建"], ["skill:create", "技能创建"]]) {
-      state.authorization.permissions = [permission === "agent:create" ? "skill:create" : "agent:create"];
+      state.authorization.permissions = ["skill:view", permission === "agent:create" ? "skill:create" : "agent:create"];
       await enter(page, "workbench"); await expect(page.getByRole("button", { name: label, exact: true })).toHaveCount(0);
       await enter(page, permission === "agent:create" ? "nl2agent" : "nl2skill");
       await expect(trigger(page)).toBeDisabled();
     }
-    state.authorization.permissions = ["agent:create", "skill:create"];
+    state.authorization.permissions = ["agent:create", "skill:create", "skill:view"];
     state.authorization.tenantId = "another-fixture-tenant"; state.authorization.userId = "another-fixture-user";
     await enter(page, "workbench"); await expect(trigger(page)).toContainText("Default A");
   });

@@ -76,7 +76,7 @@ journey("PW-MEDIA-STT-01", async (context) => {
       async () => { agent = resolveReadyAsset("agents", "d4_chat_display_name", "PW-MEDIA-STT-01"); return `READY published real-LLM Agent ${agent}`; },
     ],
     steps: [
-      async () => { await loginCurrent(page, "tenant_a_admin"); await page.goto(appPath("/models")); await expect(page.getByText("语音识别模型", { exact: true })).toBeVisible(); return "STT model configuration page is present after real connectivity preflight"; },
+      async () => { await loginCurrent(page, "tenant_a_admin"); await page.goto(appPath("/models")); await expect(page.getByRole("combobox", { name: "语音识别模型", exact: true })).toBeVisible(); return "STT model configuration page is present after real connectivity preflight"; },
       async () => { await chat.openAgent(agent); return `opened /newchat with ${agent}`; },
       async () => { const mic = page.locator("button:has(svg.lucide-mic)"); await expect(mic).toBeVisible(); await expect(mic).toBeEnabled(); await mic.click(); return "opened the Composer voice input through its real Mic icon button"; },
       async () => {
@@ -108,12 +108,13 @@ journey("PW-MEDIA-STT-01", async (context) => {
         return "transcript contains the required keywords from stt_expected.json";
       },
       async () => {
+        const expectedUserCount = (await chat.userMessages().count()) + 1;
         const run = page.waitForResponse(r => r.request().method() === "POST" && r.url().includes("/api/agent/run") && (r.headers()["content-type"] || "").includes("text/event-stream"));
         await page.getByRole("button", { name: "发送", exact: true }).click();
         const response = await run;
-        const headers = await response.allHeaders();
+        await chat.trackRunResponse(response, expectedUserCount);
         const sent = response.request().postDataJSON();
-        conversationId = Number(headers.conversation_id || sent?.conversation_id);
+        conversationId = chat.currentConversationId();
         expect(Number.isInteger(conversationId) && conversationId > 0).toBe(true);
         expect(sent?.query?.trim()).toBe(transcript.trim());
         await chat.waitForCompletion();

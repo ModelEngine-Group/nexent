@@ -180,7 +180,7 @@ journey("PW-CHAT-03", async (context) => {
       },
       async () => {
         await chat.startMessage(
-          `请先提出软件发布协调计划供我确认，暂不执行。全部工作为给定材料的文字分析，不运行命令、不写文件、不访问外部服务，也无需实际仓库。材料：API v1的/status返回status=ok，v2增加可选api_version=2；UI当前只读status，新版需显示api_version并对v1回退为1；SQLite orders(id,status)有(1,open)/(2,closed)两行，迁移新增可空processed_at，回滚保留原有行。验收是v1/v2兼容、迁移及回滚不丢数据。计划包含输入核对、风险检查、基于给定样例的推导验证和内联发布报告；确认后逐项分析并更新实际进度。无需其他产品输入。最终标记PLAN-${token}。`,
+          `请先提出软件发布协调计划供我确认，暂不执行。全部工作为给定材料的文字分析，不运行命令、不写文件、不访问外部服务，也无需实际仓库。材料：API v1的/status返回status=ok，v2增加可选api_version=2；UI当前只读status，新版需显示api_version并对v1回退为1；SQLite orders(id,status)有(1,open)/(2,closed)两行，迁移新增可空processed_at，回滚保留原有行。验收是v1/v2兼容、迁移及回滚不丢数据。计划包含输入核对、风险检查、基于给定样例的推导验证和内联发布报告；确认后逐项分析，每完成一项就单独调用一次update_plan并等待工具返回，再开始分析下一项。每轮只更新一项，不要在同一代码块或同一轮中批量完成多项。无需其他产品输入。最终标记PLAN-${token}。`,
         );
         conversationId = chat.registerOwnedConversation("PW-CHAT-03");
         await chat.waitForCompletion();
@@ -352,7 +352,7 @@ journey("PW-CHAT-03", async (context) => {
         await chat.waitForCompletion();
         await expect(card()).toBeVisible();
         await expect(
-          review().getByText(revisionTitle, { exact: true }),
+          review().getByRole("heading", { name: revisionTitle }),
         ).toBeVisible();
         await expect(
           review().getByText("已完成", { exact: true }),

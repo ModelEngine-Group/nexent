@@ -151,7 +151,7 @@ export async function prepareControls(page: Page, histories: Array<Record<string
     if (path === "/api/agent/published_list/page") return json({ items: [{ ...state.draft, agent_id: 42 }], total: 1 });
     if (path === "/api/agent/42/published") return json({ ...state.draft, agent_id: 42, current_version_no: 1 });
     if (path === "/api/agent/check_name") return json([]);
-    if (path === "/api/repository/skill/mine") return json({ items: [{ new_skill_padding: true }], pagination: { page: 1, page_size: 20, total: 1, total_pages: 1 }, counts: { all: 0, created: 0, others: 0 } });
+    if (path === "/api/repository/skill/mine") return json({ items: [], pagination: { page: 1, page_size: 20, total: 0, total_pages: 0 }, counts: { all: 0, created: 0, others: 0 } });
     // Reuse established editor read fixtures without replacing the identity/model boundaries.
     if (!path.includes("user/") && !path.includes("model/") && !path.includes("config/") && !path.includes("conversation/") &&
         !path.includes("published_list") && await fulfillEditorReadFixture(route, path.replace("/api", ""))) return;
@@ -169,8 +169,7 @@ export async function enter(page: Page, entry: Entry) {
     await page.goto(`${root}/zh/agents/42`);
   } else if (entry === "nl2skill") {
     await page.goto(`${root}/zh/resource-space?tab=skill&view=mine`);
-    await page.getByRole("button", { name: "创建技能", exact: true }).click();
-    await page.getByRole("menuitem", { name: "对话创建", exact: true }).click();
+    await page.getByRole("button", { name: "对话创建", exact: true }).click();
   } else {
     await page.goto(`${root}/zh/newchat`);
     const card = page.getByRole("button", { name: /健康小助手 更多操作/ });

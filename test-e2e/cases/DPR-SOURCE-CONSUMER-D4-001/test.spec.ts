@@ -98,9 +98,10 @@ journey("DPR-SOURCE-CONSUMER-D4-001", async ({ page, contract }) => {
       },
     }),
   );
-  await page.route("**/api/conversation/123", (route) =>
-    route.fulfill({ json: { code: 0, data: [{ ...row, message: saved }] } }),
-  );
+  await page.route((url) => url.pathname === "/api/conversation/123", (route) => {
+    if (route.request().method() !== "GET") return route.fallback();
+    return route.fulfill({ json: { code: 0, data: [{ ...row, message: saved }] } });
+  });
   await page.route("**/api/file/knowledge/content", (route) => {
     const body = route.request().postDataJSON();
     contentReads.push(body);
