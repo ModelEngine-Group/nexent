@@ -386,6 +386,25 @@ def test_historical_turns_ignore_deleted_annotation_units(message_db):
     assert turns[0]['user_message'] == 'why stop?'
 
 
+@pytest.mark.parametrize("payload", ["{bad", None, "true", "0", "-1", '"17"'])
+def test_history_ignores_invalid_edit_origin_without_losing_question(monkeypatch, payload):
+    from management.services.conversation import service
+
+    record = {
+        "message_id": 20, "message_index": 2, "role": "user", "message_content": "updated",
+        "status": "completed", "minio_files": [],
+        "units": [{"unit_type": "message_edit_origin", "unit_content": payload}],
+    }
+    history = {"conversation_id": 1, "create_time": 0, "message_records": [record],
+               "search_records": [], "image_records": []}
+    monkeypatch.setattr(service, "get_conversation_history", lambda *args: history)
+
+    item = service.get_conversation_history_service(1, "owner")[0]["message"][0]
+
+    assert item["message"] == "updated"
+    assert "edited_from_message_id" not in item
+
+
 def test_edit_origin_round_trip_and_invalid_target(message_db, monkeypatch):
     from management.services.conversation import service
 
