@@ -171,9 +171,15 @@ Open **Resource Space → Review center**. Search by name or filter by resource 
 
 | Status | What the applicant can do next |
 | --- | --- |
-| Pending | Open the request to check the submission time, resource, and listing note. Avoid submitting it again. |
-| Approved | Search for the listed resource by name under its category in the repository. |
+| Pending | Select the name to check the details. To cancel your own request, select **Withdraw** in the **Actions** column and confirm. |
+| Approved | Select **View details** to check the request. To remove a listing you have permission to manage, find it in the corresponding repository category, select **Take down**, and confirm. |
 | Rejected | Read the review comments, edit the resource, and submit a revised request. |
+
+Withdrawing removes the request from the review list. Any published version stays available, and you can submit a new request. You cannot withdraw an approved or rejected request.
+
+![Withdraw a pending request from the Actions column](./assets/resource-repository/review-withdraw.png)
+
+After you take down a listing, it disappears from the repository. The review stays **Approved** and its details remain available.
 
 **Approving or rejecting a request** requires review permission for that resource type. Open a pending request, check the details, select **Approve** or **Reject**, add an optional comment, and confirm. If the request has changed or another reviewer has processed it, check its latest status before taking further action.
 
@@ -358,11 +364,9 @@ In the scenario of XX City People's Hospital, the correspondence between Nexent 
 - **Work Requirement**: Manage all resources within the Orthopedics tenant, create accounts and configure permissions for newly hired spine surgeons
 - **Operation Process in Nexent Platform**:
   1. **Login to System**: Log in to Nexent platform with Administrator account
-  2. **Enter User Management**: Click the "User Management" tab
-  3. **Create New User**:
-     - Click "Create Invitation Code", configure the group and developer permissions for this doctor
-  4. **Assign User Groups**:
-     - This doctor also needs to join the subsequently created "Spine Surgery New Group" user group, enter "User Management" to edit
+  2. **Invite the doctor**. [Create an invitation](./invitation-code) under **Resource Management → Invitations**. Select Developer and the initial group.
+  3. **Verify registration**. After the doctor registers, search by email or username under **Resource Management → Users**.
+  4. **Assign groups**. Select [Edit](./users-and-permissions#edit-user), keep the existing group selected, add Spine Surgery New Group, and confirm.
   5. **Check Agent Permissions**:
      - Open **Resource Space → Agents** to find shared Orthopedics templates
      - Check if the permission settings for "Spine CT Image Analysis Assistant" are correct (visible and editable to the Spine Surgery Group)

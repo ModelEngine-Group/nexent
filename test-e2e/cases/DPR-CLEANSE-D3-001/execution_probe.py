@@ -6,7 +6,7 @@ from datetime import datetime, timedelta, timezone
 from threading import Event
 
 from agentos.knowledge.protocol import CleanseArtifact, ObjectReference
-from contracts.knowledge.cleanse import KnowledgeCleanseLookup, KnowledgeCleanseRequest
+from contracts.knowledge.cleanse import KnowledgeCleanseLookup, KnowledgeCleanseRequest, cleanse_lookup
 from management.services.file.cleanse.execution import consume_cleanse_once
 from management.services.file.cleanse.executor import CleanseExecutor
 from management.services.file.cleanse.jobs import DATASET
@@ -69,10 +69,10 @@ def check_execution(queue, row, context):
     queue.enqueue(task, context=context())
     calls = []
 
-    def execute(snapshot, request, *, tick, context):
+    def execute(snapshot, request, *, tick, context, on_finished):
         tick(context=context)
         objects = bind_cleanse_objects(
-            "tenant-a", "user-a", request.source, context=context
+            "tenant-a", "user-a", request.source, context=context, run=cleanse_lookup(snapshot, request)
         )
         executor = CleanseExecutor(
             runtime=Parser(), objects=objects, parser_version="parser-v1"
@@ -84,6 +84,7 @@ def check_execution(queue, row, context):
             return result
         finally:
             executor.close()
+            on_finished()
 
     assert consume_cleanse_once(
         queue,
@@ -103,7 +104,10 @@ def check_execution(queue, row, context):
         lookup, tenant_id="tenant-a", user_id="user-a", context=context()
     )
     assert completed.status == "completed" and completed.artifact == calls[0]
-    assert completed.artifact.key.startswith("artifacts/")
+    assert completed.artifact.key == (
+        f"knowledge-cleanse/{lookup.knowledge_id}/{lookup.file_id}/{lookup.file_version}/"
+        f"{lookup.job_id}/artifacts/{request.source.sha256}/{completed.artifact.sha256}.json"
+    )
     queue.enqueue(task, context=context())
     assert consume_cleanse_once(
         queue,

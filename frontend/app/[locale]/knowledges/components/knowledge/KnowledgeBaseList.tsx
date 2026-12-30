@@ -787,7 +787,7 @@ const KnowledgeBaseList: React.FC<KnowledgeBaseListProps> = ({
         <div
           ref={gridRef}
           data-testid="knowledge-catalog-grid"
-          className="grid gap-4"
+          className="grid gap-4 px-px"
           style={{
             gridTemplateColumns: `repeat(${gridColumnCount}, minmax(0, 1fr))`,
           }}
@@ -832,7 +832,7 @@ const KnowledgeBaseList: React.FC<KnowledgeBaseListProps> = ({
                   aria-label={kb.name}
                   role={isBatchMode ? undefined : "button"}
                   tabIndex={isBatchMode ? undefined : 0}
-                  className={`group min-w-0 rounded-lg focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[var(--color-border-focus)] ${!isBatchMode || batchSelectable ? "cursor-pointer" : ""}`}
+                  className={`group min-w-0 rounded-lg ring-1 hover:ring-[var(--color-brand)] focus-within:ring-[var(--color-brand)] focus-visible:outline-hidden ${isActive || batchChecked ? "ring-[var(--color-border-focus)]" : "ring-[rgba(201,201,201,0.4)]"} ${!isBatchMode || batchSelectable ? "cursor-pointer" : ""}`}
                   onClick={() => {
                     if (!isBatchMode) handleKnowledgeBaseSelect(kb);
                     else if (batchSelectable)
@@ -853,7 +853,7 @@ const KnowledgeBaseList: React.FC<KnowledgeBaseListProps> = ({
                 >
                   <Card
                     variant="outlined"
-                    className={`h-full overflow-hidden transition-colors hover:!border-[var(--color-brand-hover)] ${isActive || batchChecked ? "!border-[var(--color-border-focus)]" : ""}`}
+                    className="h-full overflow-hidden !border-transparent"
                     styles={{
                       body: {
                         display: "flex",

@@ -766,6 +766,7 @@ export default function SkillList({
           <ResourceGrantAction
             tenantId={tenantId}
             resourceType="skill"
+            isOfficialSkill={record.source === "official"}
             resourceId={String(record.skill_id)}
             name={record.name}
             onSave={async (grant) => {

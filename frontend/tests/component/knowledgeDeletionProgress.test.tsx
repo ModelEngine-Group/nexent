@@ -80,14 +80,34 @@ it("refreshes quota for cleanup that finishes before the first status read", asy
   expect(getActive).toHaveBeenCalledTimes(2);
 });
 
-it("ignores a document poll that completes after deletion", async () => {
+it("aborts an in-flight document poll and ignores a late response after deletion", async () => {
+  vi.useFakeTimers();
   const update = vi.fn();
-  const request = vi
-    .mocked(knowledgeBaseService.getAllFiles)
-    .mockResolvedValue([]);
-  knowledgeBasePollingService.startDocumentStatusPolling("removed", update);
-  knowledgeBasePollingService.stopPolling("removed");
-  await act(async () => {});
-  expect(request.mock.calls[0][2]?.aborted).toBe(true);
-  expect(update).not.toHaveBeenCalled();
+  window.addEventListener("documentsUpdated", update);
+  let finish!: () => void;
+  const request = vi.mocked(knowledgeBaseService.getAllFiles);
+  request.mockReturnValueOnce(
+    new Promise((resolve) => {
+      finish = () => resolve([]);
+    })
+  );
+  try {
+    knowledgeBasePollingService.setActiveKnowledgeBase("removed");
+    knowledgeBasePollingService.startDocumentStatusPolling("removed");
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(request).toHaveBeenCalledOnce();
+    const signal = request.mock.calls[0][2];
+
+    knowledgeBasePollingService.stopDocumentPolling("removed");
+    expect(signal?.aborted).toBe(true);
+    finish();
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(request).toHaveBeenCalledOnce();
+    expect(update).not.toHaveBeenCalled();
+    expect(emitQuotaUsageChanged).not.toHaveBeenCalled();
+  } finally {
+    knowledgeBasePollingService.setActiveKnowledgeBase(null);
+    window.removeEventListener("documentsUpdated", update);
+    vi.useRealTimers();
+  }
 });

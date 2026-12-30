@@ -6,11 +6,12 @@ import { ResourceReviewLink } from "@/app/resource-space/components/ResourceRevi
 import SkillTypeIcon from "@/components/skill/SkillTypeIcon";
 import GroupedTagFilter from "@/components/tag/GroupedTagFilter";
 import RepositoryDisplayControls from "@/app/resource-space/components/RepositoryDisplayControls";
+import { RepositorySearchInput } from "@/app/resource-space/components/RepositorySearchBar";
 import { useRepositoryPresentation } from "@/hooks/useRepositoryPresentation";
 import { useUserDisplayName } from "@/hooks/auth/useUserDisplayName";
 import { formatRegistryDate } from "@/lib/mcpTools";
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { App, Button, Dropdown, Input } from "antd";
+import { App, Button, Dropdown } from "antd";
 import type { MenuProps } from "antd";
 import { useTranslation } from "react-i18next";
 import {
@@ -310,9 +311,9 @@ export function MineSkillsView({
                 : "relative w-full sm:flex-1"
             }
           >
-            <Input
+            <RepositorySearchInput
               value={searchQuery}
-              onChange={(event) => onSearchChange(event.target.value)}
+              onChange={onSearchChange}
               placeholder={t("skillRepository.searchPlaceholder")}
               prefix={<Search className="size-4 text-slate-400" aria-hidden />}
               className={
@@ -320,7 +321,6 @@ export function MineSkillsView({
                   ? "h-8 gap-1 rounded border-[#C9C9C9] bg-white px-3 py-[5px] [&_input::placeholder]:text-[#AEAEAE]"
                   : "rounded-xl"
               }
-              allowClear
             />
           </div>
           <GroupedTagFilter

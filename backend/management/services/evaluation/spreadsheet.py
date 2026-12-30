@@ -14,11 +14,17 @@ parsing logic is identical for both formats.
 """
 
 import io
+import logging
 from typing import Any
 
 import xlrd
 from openpyxl import Workbook, load_workbook
 from openpyxl.styles import Alignment, Font, PatternFill
+
+from contracts.errors.codes import ErrorCode
+from contracts.errors.exceptions import AppException
+
+logger = logging.getLogger(__name__)
 
 
 # ── Column layout (4 fields, bilingual headers) ────────────────────
@@ -251,29 +257,44 @@ def parse_evaluation_cases_from_excel(
 
     Returns normalized case dicts compatible with
     :func:`insert_evaluation_set_cases`.
+
+    Raises:
+        AppException: With ``AGENT_EVALUATION_SET_FILE_INVALID`` when the
+            file is corrupted (unreadable by the spreadsheet libraries) or
+            contains no usable header/cases structure. The triggering
+            library exception is preserved as ``__cause__``.
     """
-    rows = _load_rows(filename, raw)
-    if not rows:
-        raise ValueError("Excel contains no header row")
+    try:
+        rows = _load_rows(filename, raw)
+        if not rows:
+            raise ValueError("Excel contains no header row")
 
-    header_idx = _find_header_row(rows)
-    header_map = _build_header_map(rows[header_idx])
+        header_idx = _find_header_row(rows)
+        header_map = _build_header_map(rows[header_idx])
 
-    for field in REQUIRED_FIELDS:
-        if field not in header_map:
-            raise ValueError(f"Missing required column: {field}")
+        for field in REQUIRED_FIELDS:
+            if field not in header_map:
+                raise ValueError(f"Missing required column: {field}")
 
-    cases: list[dict[str, Any]] = []
-    for r_idx in range(header_idx + 1, len(rows)):
-        case = _build_normalized_case(rows[r_idx], header_map, r_idx + 1)
-        if case is None:
-            continue
-        case["order_no"] = len(cases)
-        cases.append(case)
+        cases: list[dict[str, Any]] = []
+        for r_idx in range(header_idx + 1, len(rows)):
+            case = _build_normalized_case(rows[r_idx], header_map, r_idx + 1)
+            if case is None:
+                continue
+            case["order_no"] = len(cases)
+            cases.append(case)
 
-    if not cases:
-        raise ValueError("Excel contains no cases")
-    return cases
+        if not cases:
+            raise ValueError("Excel contains no cases")
+        return cases
+    except AppException:
+        raise
+    except Exception as exc:
+        logger.warning("Failed to parse evaluation set file: %s", exc)
+        raise AppException(
+            ErrorCode.AGENT_EVALUATION_SET_FILE_INVALID,
+            details={"reason": str(exc)},
+        ) from exc
 
 
 def _apply_template_styles(ws, language: str) -> None:

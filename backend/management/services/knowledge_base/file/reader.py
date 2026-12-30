@@ -32,6 +32,10 @@ from infrastructure.storage.knowledge.file_read import knowledge_file_read_ports
 logger = logging.getLogger(__name__)
 
 
+class KnowledgeBaseNotFound(ValueError):
+    """No knowledge base is visible in the caller's tenant scope."""
+
+
 class KnowledgeFileReader:
     def __init__(self, *, ports=knowledge_file_read_ports):
         self.ports = ports
@@ -98,7 +102,7 @@ class KnowledgeFileReader:
                 context=context,
             )
             if not page.items:
-                raise ValueError(f"Knowledge base '{index_name}' not found")
+                raise KnowledgeBaseNotFound(f"Knowledge base '{index_name}' not found")
             if len(page.items) != 1 or page.next_cursor:
                 raise ScopeDenied()
             row = self._authorized_rows(page.items, identity, actor, context=context, edit=edit)[0]

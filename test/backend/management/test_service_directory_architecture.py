@@ -364,6 +364,7 @@ MIGRATED_MODULES = {
     'identity/groups.py',
     'identity/invitations.py',
     'identity/local_session.py',
+    'identity/northbound.py',
     'identity/oauth.py',
     'identity/registration.py',
     'identity/roles.py',

@@ -14,4 +14,7 @@ preparation:
   anchors: false
   special_assets: false
   d4_groups: []
-notes: The test creates and drops its own databases on an explicitly isolated PostgreSQL service.
+notes: >-
+  The test creates and drops its own databases and restricted role on the batch's isolated PostgreSQL service.
+  The launcher and wait probe use host psql when present, otherwise the batch PostgreSQL image on its own
+  network. The runner removes labelled containers, volumes and the network even on interruption.

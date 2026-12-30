@@ -9,6 +9,7 @@ import { I18nextProvider, initReactI18next } from "react-i18next";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import en from "@/public/locales/en/common.json";
 import zh from "@/public/locales/zh/common.json";
+import { ResourceGrantAction } from "@/app/resource-manage/components/resources/ResourceGrantAction";
 import KnowledgeBaseAccessCard from "@/app/knowledges/components/knowledge/KnowledgeBaseAccessCard";
 import type { KnowledgeBase } from "@/types/knowledgeBase";
 import { GroupResourceGrants } from "@/components/common/resource-grant/GroupResourceGrants";
@@ -1098,6 +1099,37 @@ describe("personal knowledge base access", () => {
     expect(screen.queryByRole("radio", { name: "指定用户组" })).toBeNull();
     expect(mocks.getResourceGrants).not.toHaveBeenCalled();
   });
+});
+
+it.each([
+  [true, [], "租户内公开"],
+  [false, [], "私有"],
+  [true, [granted(2, "edit", "内科")], "指定用户组"],
+] as const)("shows skill access for official=%s with %j as %s", async (official, items, expected) => {
+  mocks.getGrantConfig.mockResolvedValue({ ...KB_CONFIG, scopes: [GROUPS_SCOPE, ALL_SCOPE] });
+  mocks.fetchGroupTree.mockResolvedValue(GROUPS);
+  mocks.getResourceGrants.mockResolvedValue({
+    scope: "groups",
+    items,
+    can_manage_grants: true,
+  });
+  const save = vi.fn();
+  await show(
+    <ResourceGrantAction
+      resourceType="skill"
+      isOfficialSkill={official}
+      resourceId="7"
+      name="example"
+      tenantId="tenant-a"
+      onSave={save}
+      onSaved={vi.fn()}
+    />
+  );
+  fireEvent.click(screen.getByRole("button", { name: "设置授权" }));
+  expect(await screen.findByRole("radio", { name: expected })).toBeChecked();
+  fireEvent.click(screen.getByRole("button", { name: label("保存") }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(save).not.toHaveBeenCalled();
 });
 
 describe("resource grant summary", () => {

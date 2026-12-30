@@ -73,7 +73,8 @@ vi.mock("@/app/resource-space/components/RepositoryDisplayControls", () => ({
   default: () => null,
 }));
 
-test("starts chat creation from the card and offers both methods in the toolbar", async () => {
+function renderMineSkills() {
+  const onSearchChange = vi.fn();
   const onCreateSkill = vi.fn();
   const onCreateSkillWithChat = vi.fn();
   render(
@@ -86,7 +87,7 @@ test("starts chat creation from the card and offers both methods in the toolbar"
           setBatchMode={vi.fn()}
           skills={[]}
           searchQuery=""
-          onSearchChange={vi.fn()}
+          onSearchChange={onSearchChange}
           tagDefinitions={[]}
           tagPredicates={[]}
           onTagPredicatesChange={vi.fn()}
@@ -111,6 +112,25 @@ test("starts chat creation from the card and offers both methods in the toolbar"
       </RepositoryPresentationContext.Provider>
     </App>
   );
+  return { onCreateSkill, onCreateSkillWithChat, onSearchChange };
+}
+
+test("My Skills keeps IME updates local until the phrase is committed", () => {
+  const { onSearchChange } = renderMineSkills();
+  const input = screen.getByPlaceholderText("skillRepository.searchPlaceholder");
+  fireEvent.compositionStart(input);
+  for (const value of ["j", "ji", "ji'neng", "技能"]) {
+    fireEvent.input(input, { target: { value }, isComposing: true });
+    expect(input).toHaveValue(value);
+    expect(onSearchChange).not.toHaveBeenCalled();
+  }
+  fireEvent.compositionEnd(input, { data: "技能" });
+  expect(input).toHaveValue("技能");
+  expect(onSearchChange).toHaveBeenCalledExactlyOnceWith("技能");
+});
+
+test("starts chat creation from the card and offers both methods in the toolbar", async () => {
+  const { onCreateSkill, onCreateSkillWithChat } = renderMineSkills();
   fireEvent.click(screen.getByRole("button", { name: "skillRepository.mine.createChat" }));
   expect(onCreateSkillWithChat).toHaveBeenCalledOnce();
   expect(screen.queryByRole("menu")).not.toBeInTheDocument();

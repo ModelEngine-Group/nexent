@@ -56,6 +56,14 @@ class ReviewDecisionRequest(BaseModel):
         return value or None
 
 
+class ReviewListingActionRequest(BaseModel):
+    """These operations identify a submission without accepting a reviewer opinion."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    decision: Literal["withdraw", "take_down"]
+
+
 class ReviewSubmitter(BaseModel):
     """Display identity must not be substituted with the resource author."""
 
@@ -87,7 +95,8 @@ class ReviewListItem(BaseModel):
     reviewed_by: str | None = None
     reviewed_at: datetime | None = None
     current_repository_status: str | None = None
-    allowed_actions: list[Literal["approve", "reject"]] = Field(default_factory=list)
+    can_take_down: bool = False
+    allowed_actions: list[Literal["approve", "reject", "withdraw"]] = Field(default_factory=list)
 
     @field_validator("review_id", "source_resource_id", "repository_id")
     @classmethod

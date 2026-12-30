@@ -46,6 +46,15 @@ async def test_prepare_admits_as_actual_admin_without_runtime_execution(cleanup)
         ('created_by', 'owner'), ('ingroup_permission', 'PRIVATE'), ('knowledge_sources', 'elasticsearch')}
 
 
+@pytest.mark.parametrize("eligible", [{"private-kb"}, set()])
+async def test_managed_deletion_never_admits_shared_or_unverified_indexes(cleanup, eligible):
+    cleanup.records.query.return_value = Page(({"index_name": "private-kb"}, {"index_name": "shared-kb"}))
+    plan = await service.prepare_private_cleanup("owner", "target-tenant", "admin", eligible_indexes=eligible)
+    assert set(plan.indexes) == eligible
+    admitted = cleanup.coordinator.admit_owner_cleanup.await_args_list
+    assert [call.args[0] for call in admitted] == list(eligible)
+
+
 async def test_preparation_pages_without_truncating_scope(cleanup):
     cleanup.records.query.side_effect = [Page(({'index_name': 'a'},), 'next'), Page(({'index_name': 'b'},))]
     plan = await service.prepare_private_cleanup('owner', 'target-tenant', 'admin', purpose='tenant_deletion')
