@@ -13,51 +13,59 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
-it("submits once and waits for the authenticated deletion receipt before announcing completion", async () => {
+it("accepts a deferred deletion without waiting, polling or releasing quota", async () => {
   vi.useFakeTimers();
-  const onPending = vi.fn();
-  const fetch = vi.fn()
-    .mockResolvedValueOnce(Response.json({ status: "pending", knowledge_id: 90 }, { status: 202 }))
-    .mockResolvedValueOnce(Response.json({ status: "pending", phase: "metadata_pending" }))
-    .mockResolvedValueOnce(Response.json({ status: "success" }));
+  const fetch = vi
+    .fn()
+    .mockResolvedValue(
+      Response.json({ status: "pending", knowledge_id: 90 }, { status: 202 })
+    );
   vi.stubGlobal("fetch", fetch);
-
-  const completion = knowledgeBaseService.deleteKnowledgeBase("kb", onPending);
-  await vi.advanceTimersByTimeAsync(0);
-  expect(onPending).toHaveBeenCalledOnce();
+  const result = knowledgeBaseService.deleteKnowledgeBase("kb");
+  await vi.advanceTimersByTimeAsync(120_000);
+  await expect(result).resolves.toEqual({
+    status: "pending",
+    knowledge_id: 90,
+  });
+  expect(fetch).toHaveBeenCalledExactlyOnceWith(
+    API_ENDPOINTS.knowledgeBase.indexDetail("kb"),
+    expect.objectContaining({ method: "DELETE" })
+  );
   expect(emitQuotaUsageChanged).not.toHaveBeenCalled();
-
-  await vi.advanceTimersByTimeAsync(4_000);
-  await expect(completion).resolves.toBeUndefined();
-  expect(emitQuotaUsageChanged).toHaveBeenCalledOnce();
-  expect(fetch.mock.calls.filter(([, init]) => init.method === "DELETE")).toHaveLength(1);
-  expect(fetch.mock.calls.slice(1).map(([url]) => url)).toEqual([
-    API_ENDPOINTS.knowledgeBase.deletionStatus("kb", 90),
-    API_ENDPOINTS.knowledgeBase.deletionStatus("kb", 90),
-  ]);
 });
 
-it("recovers confirmation after a transient network error", async () => {
-  vi.useFakeTimers();
-  const fetch = vi.fn()
-    .mockResolvedValueOnce(Response.json({ status: "pending", knowledge_id: 90 }, { status: 202 }))
-    .mockRejectedValueOnce(new Error("offline"))
-    .mockResolvedValueOnce(Response.json({ status: "success" }));
-  vi.stubGlobal("fetch", fetch);
-  const completion = knowledgeBaseService.deleteKnowledgeBase("kb");
-  await vi.advanceTimersByTimeAsync(4_000);
-  await expect(completion).resolves.toBeUndefined();
+it("updates quota on confirmed synchronous deletion", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn().mockResolvedValue(Response.json({ status: "success" }))
+  );
+  await expect(knowledgeBaseService.deleteKnowledgeBase("kb")).resolves.toEqual(
+    { status: "success" }
+  );
   expect(emitQuotaUsageChanged).toHaveBeenCalledOnce();
 });
 
-it("returns blocked without publishing quota or deletion success", async () => {
-  vi.useFakeTimers();
-  const fetch = vi.fn()
-    .mockResolvedValueOnce(Response.json({ status: "pending", knowledge_id: 91 }, { status: 202 }))
-    .mockResolvedValueOnce(Response.json({ status: "blocked", phase: "files", reason: "authorization" }));
-  vi.stubGlobal("fetch", fetch);
-  const completion = knowledgeBaseService.deleteKnowledgeBase("kb");
-  await vi.advanceTimersByTimeAsync(2_000);
-  await expect(completion).resolves.toBe("blocked");
-  expect(emitQuotaUsageChanged).not.toHaveBeenCalled();
+it.each([
+  [202, { status: "pending" }],
+  [202, { status: "pending", knowledge_id: -1 }],
+  [202, { status: "success" }],
+  [200, { status: "pending", knowledge_id: 1 }],
+  [409, { code: "060109", message: "Blocked" }],
+] as const)(
+  "rejects an invalid or failed receipt %i %j",
+  async (status, body) => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(Response.json(body, { status }))
+    );
+    await expect(
+      knowledgeBaseService.deleteKnowledgeBase("kb")
+    ).rejects.toThrow();
+    expect(emitQuotaUsageChanged).not.toHaveBeenCalled();
+  }
+);
+
+it("never interprets a malformed status list as completed deletion", async () => {
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json({})));
+  await expect(knowledgeBaseService.getActiveDeletions()).rejects.toThrow();
 });

@@ -5,7 +5,11 @@ from datetime import datetime
 
 from sqlalchemy import func, select
 
-from contracts.errors.exceptions import IncorrectInviteCodeException
+from contracts.errors.exceptions import (
+    IncorrectInviteCodeException,
+    InviteCodeExhaustedException,
+    InviteCodeExpiredException,
+)
 from contracts.access.roles import invitation_roles, primary_role
 from infrastructure.rdb.client import get_db_session
 from management.db.identity.account import create_account
@@ -33,9 +37,9 @@ def locked_invitation(session, code, snapshot):
     ).scalar_one_or_none()
     if row is None or row.tenant_id != snapshot["tenant_id"]:
         raise IncorrectInviteCodeException("Invitation is unavailable")
-    if row.status not in {"IN_USE", "RUN_OUT"} or (
-        row.expiry_date and row.expiry_date.date() < datetime.utcnow().date()
-    ):
+    if row.expiry_date and row.expiry_date.date() < datetime.utcnow().date():
+        raise InviteCodeExpiredException()
+    if row.status not in {"IN_USE", "RUN_OUT"}:
         raise IncorrectInviteCodeException("Invitation is unavailable")
     return row
 
@@ -56,7 +60,7 @@ def register_invited_account(email, encoded_password, code, *, username=None):
     with get_db_session() as session:
         invite = locked_invitation(session, code, snapshot)
         if invite.status != "IN_USE" or invitation_usage(session, invite.invitation_id) >= invite.capacity:
-            raise IncorrectInviteCodeException("Invitation capacity is exhausted")
+            raise InviteCodeExhaustedException()
         roles = invitation_roles(as_dict(invite))
         if not custom_roles_available(session, invite.tenant_id, roles):
             raise IncorrectInviteCodeException("Invitation role is no longer available")

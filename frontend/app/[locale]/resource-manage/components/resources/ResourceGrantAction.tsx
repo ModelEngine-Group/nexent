@@ -29,6 +29,7 @@ interface Props {
   resourceId: string;
   name: string;
   disabled?: boolean;
+  isOfficialSkill?: boolean;
   confirmSave?: (
     draft: GrantDraft,
     previous: GrantDraft
@@ -67,6 +68,7 @@ function GrantButton({
   resourceId,
   name,
   disabled,
+  isOfficialSkill,
   confirmSave,
   onSave,
   onSaved,
@@ -99,7 +101,17 @@ function GrantButton({
       ) {
         throw new Error("Invalid grant response");
       }
-      return { config, groups, initial };
+      // Official skills have implicit tenant-wide view access even without grant rows.
+      const implicitView =
+        resourceType === "skill" &&
+        isOfficialSkill &&
+        initial.scope === "groups" &&
+        initial.items.length === 0 &&
+        config.scopes.some(({ code }) => code === "all");
+      const displayed: GrantDraft = implicitView
+        ? { ...initial, scope: "all", action: "view" }
+        : initial;
+      return { config, groups, initial, displayed, implicitView };
     },
     onSuccess: () => setOpen(true),
     onError: () => {
@@ -139,7 +151,9 @@ function GrantButton({
       </Tooltip>
       {open && load.data && (
         <ResourceGrantDialog
-          {...load.data}
+          config={load.data.config}
+          groups={load.data.groups}
+          initial={load.data.displayed}
           resourceType={resourceType}
           coverageTenantId={showCoverage ? tenantId : undefined}
           resourceName={name}
@@ -153,6 +167,7 @@ function GrantButton({
             if (save.isPending || pendingConfirmation.current) return;
             const payload = toGrantPayload(draft);
             if (
+              (load.data.implicitView && draft.scope === "all") ||
               JSON.stringify(payload) ===
               JSON.stringify(toGrantPayload(load.data.initial))
             ) {

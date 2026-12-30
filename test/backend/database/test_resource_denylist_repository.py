@@ -68,6 +68,15 @@ def test_resource_catalog_separates_types_and_preserves_tenant_identifiers(tenan
     assert ("tenant_id IS NULL" in skill_statement) == (tenant is not None)
 
 
+def test_global_tool_catalog_selects_localized_description_fallback():
+    session = MagicMock()
+    repository.tool_catalog(session, None)
+    sql = str(session.execute.call_args.args[0])
+    assert "coalesce" in sql.lower()
+    assert "description_en" in sql
+    assert "description_zh" in sql
+
+
 @pytest.mark.parametrize("global_names,mcp_ids,expected", [
     (set(), set(), set()), ({"global-service"}, set(), {7, 9}),
     (set(), {12}, {7, 9}), ({"global-service"}, {12}, {7, 9}),

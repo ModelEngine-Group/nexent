@@ -145,7 +145,7 @@ const AidpOntologyImportDrawer: React.FC<AidpOntologyImportDrawerProps> = ({
       if (response.accepted) {
         message.info(
           t("aidpKnowledge.ontologyImportAccepted", {
-            taskId: response.task_id ?? "",
+            taskId: response.task_id,
           }),
           8
         );

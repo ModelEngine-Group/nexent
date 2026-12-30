@@ -307,7 +307,6 @@ def search_aidp_chunks_impl(
         "value": chunks,
         "total_count": len(chunks),
         "has_more": False,
-        "total_reliable": True,
     }
 
 

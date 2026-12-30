@@ -30,6 +30,27 @@ def run_shell(script, env=None):
                           capture_output=True, text=True, check=False, timeout=20)
 
 
+@pytest.mark.parametrize("probe_status", [0, 2], ids=["accepting", "no-response"])
+def test_docker_upgrade_probes_container_database(tmp_path, monkeypatch, probe_status):
+    probe = tmp_path / "pg_isready"
+    probe.write_text('#!/bin/sh\nprintf "%s\\n" "$@"\nexit "$PROBE_STATUS"\n', encoding="utf-8", newline="\n")
+    probe.chmod(0o755)
+    monkeypatch.setenv("PATH", str(tmp_path), prepend=os.pathsep)
+    monkeypatch.setenv("PROBE_STATUS", str(probe_status))
+    result = run_shell(shell_function("docker", "docker_upgrade_ready") + r'''
+export POSTGRES_USER=host_user POSTGRES_DB=host_db
+docker() {
+  if [ "$1" = inspect ]; then echo running; return; fi
+  [ "$1" = exec ] && [ "$2" = nexent-postgresql ] || return 1
+  shift 2
+  POSTGRES_USER=app_user POSTGRES_DB="App DB" "$@"
+}
+docker_upgrade_ready nexent-postgresql
+''')
+    assert result.stdout.splitlines() == ["-q", "-U", "app_user", "-d", "App DB"]
+    assert result.returncode == (1 if probe_status else 0), result.stderr
+
+
 @pytest.mark.parametrize("failure", [False, True])
 def test_docker_publication_uses_sql_entrypoint_and_stops_on_failure(failure):
     result = run_shell(shell_function("docker", "publish_shared_workbench") + r'''

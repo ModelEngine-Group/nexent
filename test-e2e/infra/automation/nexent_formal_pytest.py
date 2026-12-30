@@ -69,27 +69,32 @@ def isolated_migration_database(request, monkeypatch):
     isolated = {'DEP-AUTO-2D0252F1DB402184','DEP-AUTO-6D109C4E590A97BF',
                 'DEP-AUTO-8213435EA30EB371','REL-AUTO-DD1A9CB3B544F39F'}
     ids = {str(mark.args[0]) for mark in request.node.iter_markers('case_id') if mark.args}
-    if 'REL-AUTO-3CE643378A04EF53' in ids:
-        from management.services.knowledge_base import task_state as redis_service
-        from shared.factories.redis_target import deployed_redis_urls
-        general, backend = deployed_redis_urls()
-        monkeypatch.setattr(redis_service, 'REDIS_URL', general)
-        monkeypatch.setattr(redis_service, 'REDIS_BACKEND_URL', backend)
-        # Single-case processes have no pre-existing service. Refuse to
-        # redirect another test's already connected singleton.
-        if redis_service._redis_service is not None:
-            raise RuntimeError('Redis service was initialized before isolated reliability setup')
-    if ids & {'REL-AUTO-4CBD1BF08020ABF9','REL-AUTO-D78B50240E78970B'}:
+    upload_recovery = {'REL-AUTO-4CBD1BF08020ABF9', 'REL-AUTO-D78B50240E78970B'}
+    if ids & (upload_recovery | {'REL-AUTO-4045B602F3B5254D'}):
+        from contracts.constants import environment
         from shared.factories.scratch_database import isolated_product_database
         from shared.factories.object_storage import owned_recovery_objects, configured_product_storage
-        with isolated_product_database(), configured_product_storage() as storage:
-            with owned_recovery_objects(storage):
+        from shared.postgres import postgres_target
+
+        # Recovery constructs fresh record engines independently of the ORM singleton.
+        with isolated_product_database() as database, monkeypatch.context() as scoped:
+            target = postgres_target()
+            for key, value in {
+                "POSTGRES_DB": database, "POSTGRES_USER": target.user,
+                "POSTGRES_HOST": target.host, "POSTGRES_PORT": str(target.port),
+                "NEXENT_POSTGRES_PASSWORD": target.password,
+            }.items():
+                scoped.setattr(environment, key, value)
+            if ids & upload_recovery:
+                with configured_product_storage() as storage, owned_recovery_objects(storage):
+                    yield
+            else:
                 yield
         return
     orm_isolated = {'REL-AUTO-58D118DDC12E94CA','REL-AUTO-D7FD61217390A8EE',
                     'REL-AUTO-0420654CDB5C783B','REL-AUTO-0ED11882BC558420',
                     'REL-AUTO-CCF3D3CB5D0FC268','REL-AUTO-DAF6A75DB19AEFBC',
-                    'REL-AUTO-DAED0399BC7F3CAB','REL-AUTO-4045B602F3B5254D',
+                    'REL-AUTO-DAED0399BC7F3CAB',
                     'REL-AUTO-3CE643378A04EF53','REL-AUTO-53457E34A331A3FF'}
     if ids & orm_isolated:
         from shared.factories.scratch_database import isolated_product_database

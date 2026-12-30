@@ -21,7 +21,7 @@ import { useConfirmModal } from "@/hooks/useConfirmModal";
 import { TOOL_SOURCE_TYPES } from "@/const/agentConfig";
 import { isManagedKnowledgeTool } from "@/lib/managedKnowledgeTools";
 import { getToolRemovalWarningKey } from "@/lib/mcpToolGrant";
-import { cn, getToolDisplayText } from "@/lib/utils";
+import { cn, resolveToolDescription } from "@/lib/utils";
 import type { Tool, ToolParam } from "@/types/agentConfig";
 import ToolConfigModal from "@/app/agents/components/capability/tool/ToolConfigModal";
 import { useMergedToolParams } from "@/app/agents/[agentId]/components/capability/tool/useMergedToolParams";
@@ -197,7 +197,7 @@ export function ToolDrawer({ open, onClose, currentAgentId }: ToolDrawerProps) {
         )
           return false;
         if (kw) {
-          const desc = getToolDisplayText(tool).description;
+          const desc = resolveToolDescription(tool);
           const server =
             tool.source === TOOL_SOURCE_TYPES.MCP
               ? mcpServersByName.get(tool.usage || "")
@@ -607,8 +607,7 @@ export function ToolDrawer({ open, onClose, currentAgentId }: ToolDrawerProps) {
 
   const renderTool = (tool: Tool) => {
     const isSelected = selectedToolIds.has(parseInt(tool.id));
-    const display = getToolDisplayText(tool);
-    const description = display.description;
+    const description = resolveToolDescription(tool);
     const disabled = isToolDisabled(
       tool.name,
       isImageUnderstandingAvailable,
@@ -630,7 +629,7 @@ export function ToolDrawer({ open, onClose, currentAgentId }: ToolDrawerProps) {
       <ResourceItem
         item={{
           key: String(tool.id),
-          name: display.name,
+          name: tool.name,
           description,
           tags: getToolLabels(tool),
           raw: tool,

@@ -93,8 +93,6 @@ export const localizedFailureReason = (
     | {
         reason_zh?: string;
         reason_en?: string;
-        message?: string;
-        reason?: string;
       }
     | undefined,
   language: string,
@@ -102,14 +100,11 @@ export const localizedFailureReason = (
 ): string =>
   (language.startsWith("zh")
     ? item?.reason_zh || item?.reason_en
-    : item?.reason_en || item?.reason_zh) ||
-  item?.message ||
-  item?.reason ||
-  fallback;
+    : item?.reason_en || item?.reason_zh) || fallback;
 
 export const toDocumentItem = (file: AidpFolderFileItem): AidpDocumentItem => ({
   file_uuid: file.file_uuid || "",
-  file_ino_no: typeof file.file_ino_no === "string" ? file.file_ino_no : "",
+  file_ino_no: String(file.file_ino_no ?? ""),
   original_file_name:
     typeof file.original_file_name === "string"
       ? file.original_file_name
@@ -117,6 +112,7 @@ export const toDocumentItem = (file: AidpFolderFileItem): AidpDocumentItem => ({
   file_name: file.file_name || "",
   file_type: file.file_type,
   file_size: file.file_size,
-  updated_at: file.updated_at || undefined,
+  created_at: file.created_at ?? undefined,
+  updated_at: file.updated_at ?? undefined,
   status: file.status,
 });

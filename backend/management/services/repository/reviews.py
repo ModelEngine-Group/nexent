@@ -11,7 +11,8 @@ from datetime import datetime, timezone
 from types import SimpleNamespace
 from urllib.parse import urlsplit, urlunsplit
 
-from contracts.errors.exceptions import ReviewConflictError, UnauthorizedError
+from contracts.constants.constants import STATUS_NOT_SHARED, SYSTEM_TENANT_ID
+from contracts.errors.exceptions import ForbiddenError, McpNotFoundError, ReviewConflictError, UnauthorizedError
 from contracts.system.review import ReviewListItem, ReviewListResponse, ReviewPagination
 from contracts.access.roles import has_any_role, roles_from_record
 from infrastructure.rdb.client import get_db_session
@@ -19,7 +20,7 @@ from infrastructure.rdb.agent_record import AgentInfo
 from infrastructure.rdb.account_record import UserTenant
 from infrastructure.rdb.role_permissions import check_role_permission
 from infrastructure.rdb.mcp_execution_records import McpRecord
-from management.db.repository.reviews import REVIEW_MODELS, get_review, list_reviews
+from management.db.repository.reviews import REVIEW_MODELS, current_listing_owners, get_review, list_reviews
 from management.db.repository.transactions import (
     lock_repository_source,
     repository_unit_of_work,
@@ -33,6 +34,7 @@ from management.services.repository.review_notifications import (
 )
 from sqlalchemy import select, update
 from permission.authorization.rbac import has_permission
+from permission.authorization.roles import is_super_admin
 
 logger = logging.getLogger(__name__)
 
@@ -49,8 +51,38 @@ def can_decide(resource_type, role, tenant_id=None):
     return has_permission(role, f"{resource_type}_market:audit", tenant_id=tenant_id)
 
 
-def public_item(record, role, names=None):
+def _is_submitter(record, user_id, tenant_id):
+    return record.submitted_user_id == user_id and record.tenant_id == tenant_id
+
+
+def _can_take_down(record, owners, user_id, tenant_id, role):
+    if record.review_id not in owners or record.review_status != "approved":
+        return False
+    kind = record.resource_type
+    if kind == "agent" and record.tenant_id == SYSTEM_TENANT_ID:
+        return False
+    if record.tenant_id != tenant_id:
+        return kind == "mcp" and is_super_admin(role)
+
+    def granted(action):
+        return has_permission(role, f"{kind}_market:{action}", tenant_id=tenant_id)
+
+    # MCP cards also require the market management permission for take-down.
+    return (
+        (kind != "mcp" or granted("delete"))
+        and (granted("create") or granted("edit"))
+        and (owners[record.review_id] == user_id or granted("full_scope"))
+    )
+
+
+def public_item(record, user_id, tenant_id, role, names=None, *, can_take_down=False):
     payload = record.resource_snapshot["payload"]
+    actions = []
+    if record.review_status == "pending_review":
+        if can_decide(record.resource_type, role, record.tenant_id):
+            actions.extend(["approve", "reject"])
+        if _is_submitter(record, user_id, tenant_id):
+            actions.append("withdraw")
     return ReviewListItem(
         review_id=str(record.review_id),
         source_resource_id=str(record.source_resource_id),
@@ -78,10 +110,8 @@ def public_item(record, role, names=None):
         reviewed_by=record.reviewed_by,
         reviewed_at=record.reviewed_at,
         published_at=record.reviewed_at if record.review_status == "approved" else None,
-        allowed_actions=["approve", "reject"]
-        if record.review_status == "pending_review"
-        and can_decide(record.resource_type, role, record.tenant_id)
-        else [],
+        allowed_actions=actions,
+        can_take_down=can_take_down,
     )
 
 
@@ -206,10 +236,9 @@ def resource_detail(resource_type: str, record) -> dict:
     }
 
 
-def _public(session, record, role):
-    return public_item(
-        record, role, _names(session, [{"submitted_user_id": record.submitted_user_id}])
-    ).model_dump(mode="json")
+def _public(session, record, user_id, tenant_id, role):
+    names = _names(session, [{"submitted_user_id": record.submitted_user_id}])
+    return public_item(record, user_id, tenant_id, role, names).model_dump(mode="json")
 
 
 def list_repository_reviews(user_id, tenant_id, role, query):
@@ -220,8 +249,15 @@ def list_repository_reviews(user_id, tenant_id, role, query):
         names = _names(
             session, [{"submitted_user_id": row.submitted_user_id} for row in rows]
         )
+        owners = current_listing_owners(session, rows)
         return ReviewListResponse(
-            items=[public_item(row, role, names) for row in rows],
+            items=[
+                public_item(
+                    row, user_id, tenant_id, role, names,
+                    can_take_down=_can_take_down(row, owners, user_id, tenant_id, role),
+                )
+                for row in rows
+            ],
             pagination=ReviewPagination(
                 page=query.page, page_size=query.page_size, total=total
             ),
@@ -234,7 +270,7 @@ def get_repository_review(review_id, user_id, tenant_id, role):
         record = get_review(session, review_id, user_id, tenant_id, role)
         if record is None:
             raise LookupError("Review record not found")
-        result = _public(session, record, role)
+        result = _public(session, record, user_id, tenant_id, role)
         if record.repository_id is not None:
             model, key, tenant_field, status_field, _ = REVIEW_MODELS[
                 record.resource_type
@@ -298,7 +334,7 @@ def save_submission(
                 or pending.version_no != version_no
             ):
                 raise ReviewConflictError("PENDING_REVIEW_EXISTS")
-            return _public(session, pending, role)
+            return _public(session, pending, user_id, tenant_id, role)
         record = ResourceReview(
             tenant_id=tenant_id,
             resource_type=resource_type,
@@ -316,7 +352,7 @@ def save_submission(
         )
         session.add(record)
         session.flush()
-        result = _public(session, record, role)
+        result = _public(session, record, user_id, tenant_id, role)
         create_repository_pending_review_notification(
             resource_type="resource_review",
             tenant_id=tenant_id,
@@ -510,13 +546,57 @@ def _publish(session, record, user_id):
         )
 
 
+def _take_down_listing(session, record, user_id, tenant_id, role):
+    """Recheck the approval under the source lock and leave its history intact."""
+    if record.review_status != "approved" or record.repository_id is None:
+        raise ReviewConflictError("REVIEW_MAPPING_CONFLICT")
+    if record.resource_type == "skill":
+        # Match the Skill service's source-before-listing lock order.
+        from management.db.skill.catalog import lock_skill_repository_source
+
+        lock_skill_repository_source(record.source_resource_id, db_session=session)
+    owners = current_listing_owners(session, [record], for_update=True)
+    if record.review_id not in owners:
+        raise ReviewConflictError("REVIEW_MAPPING_CONFLICT")
+    if not _can_take_down(record, owners, user_id, tenant_id, role):
+        raise UnauthorizedError("Repository take-down permission is required")
+    try:
+        if record.resource_type == "agent":
+            from management.services.repository.agent.publishing import update_agent_repository_status_impl
+
+            update_agent_repository_status_impl(
+                agent_repository_id=record.repository_id, status=STATUS_NOT_SHARED,
+                user_id=user_id, tenant_id=tenant_id,
+            )
+        elif record.resource_type == "skill":
+            from management.services.skill.repository import update_skill_repository_status_impl
+
+            update_skill_repository_status_impl(
+                skill_repository_id=record.repository_id, status=STATUS_NOT_SHARED,
+                user_id=user_id, tenant_id=tenant_id,
+            )
+        else:
+            from management.services.repository.mcp.service import change_mcp_market_status_impl
+
+            change_mcp_market_status_impl(
+                market_id=record.repository_id, new_status=STATUS_NOT_SHARED,
+                user_id=user_id, tenant_id=tenant_id,
+            )
+    except ForbiddenError as exc:
+        raise UnauthorizedError("Repository take-down permission is required") from exc
+    except (ValueError, McpNotFoundError) as exc:
+        raise ReviewConflictError("REVIEW_MAPPING_CONFLICT") from exc
+    return {"review_id": str(record.review_id), "taken_down": True}
+
+
 def decide_repository_review(review_id, user_id, tenant_id, role, request):
     require_repository_access(role, tenant_id)
     with repository_unit_of_work() as session:
         record = get_review(session, review_id, user_id, tenant_id, role)
         if record is None:
             raise LookupError("Review record not found")
-        if not can_decide(record.resource_type, role, record.tenant_id):
+        withdrawing = request.decision == "withdraw"
+        if request.decision in ("approve", "reject") and not can_decide(record.resource_type, role, record.tenant_id):
             raise UnauthorizedError("Review decision permission is required")
         lock_repository_source(
             session, record.resource_type, record.tenant_id, record.source_resource_id
@@ -524,16 +604,25 @@ def decide_repository_review(review_id, user_id, tenant_id, role, request):
         record = get_review(
             session, review_id, user_id, tenant_id, role, for_update=True
         )
+        if record is None:
+            raise ReviewConflictError("REVIEW_ALREADY_PROCESSED")
+        if request.decision == "take_down":
+            return _take_down_listing(session, record, user_id, tenant_id, role)
         if record.review_status != "pending_review":
             raise ReviewConflictError("REVIEW_ALREADY_PROCESSED")
-        if request.decision == "approve":
-            _publish(session, record, user_id)
-        record.review_status = (
-            "approved" if request.decision == "approve" else "rejected"
-        )
-        record.review_comment = request.reason
-        record.reviewed_by = user_id
-        record.reviewed_at = datetime.now(timezone.utc)
+        if withdrawing:
+            if not _is_submitter(record, user_id, tenant_id):
+                raise UnauthorizedError("Only the submitter can withdraw a review")
+            record.delete_flag = "Y"
+        else:
+            if request.decision == "approve":
+                _publish(session, record, user_id)
+            record.review_status = (
+                "approved" if request.decision == "approve" else "rejected"
+            )
+            record.review_comment = request.reason
+            record.reviewed_by = user_id
+            record.reviewed_at = datetime.now(timezone.utc)
         record.updated_by = user_id
         session.flush()
         from management.services.notification.service import deactivate_notifications
@@ -544,7 +633,9 @@ def decide_repository_review(review_id, user_id, tenant_id, role, request):
             unique_id=record.review_id,
             updated_by=user_id,
         )
-        result = _public(session, record, role)
+        if withdrawing:
+            return {"review_id": str(record.review_id), "withdrawn": True}
+        result = _public(session, record, user_id, tenant_id, role)
         create_repository_review_notification(
             resource_type="resource_review",
             review_status="shared" if request.decision == "approve" else "rejected",

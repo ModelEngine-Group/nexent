@@ -18,7 +18,9 @@ import httpx
 from shared.ext_knowledge import runner_url as ext_runner_url
 from shared.http import MODEL_TIMEOUT, assert_status, client
 from shared.sse import assert_terminal_event, read_sse
+from shared.asset_registry import mark_asset_state
 from shared.factories.files import register_uploaded_files
+from shared.factories.knowledge import confirm_file_deletion
 
 
 CASES = [f"PERF-{number:02d}" for number in range(1, 11) if number not in {2, 4, 6}]
@@ -50,17 +52,18 @@ async def _parallel_agents(identity) -> None:
 
 async def _large_upload(identity) -> None:
     path = asset_path("files", "large_document")
+    index_name = str(get_test_asset("performance", "upload_kb_index"))
     copies = int(get_test_asset("performance", "upload_file_count", required=False) or 3)
     files = [("file", (f"{index}-{path.name}", path.read_bytes(), "application/octet-stream")) for index in range(copies)]
     with Stopwatch() as timer:
         async with client("config", token=identity.access_token, timeout=MODEL_TIMEOUT) as api:
             response = await api.post(
                 "/file/upload",
-                data={"destination": "minio", "folder": "knowledge_base", "index_name": str(get_test_asset("performance", "upload_kb_index"))},
+                data={"destination": "minio", "folder": "knowledge_base", "index_name": index_name},
                 files=files,
             )
     if response.status_code in (200,207):
-        register_uploaded_files(identity,response.json(),index_name=str(get_test_asset('performance','upload_kb_index')))
+        register_uploaded_files(identity,response.json(),index_name=index_name)
     assert_status(response, (200, 207))
     assert timer.elapsed_ms <= threshold_ms("multi_upload_ms", 180_000)
     body = response.json()
@@ -68,10 +71,11 @@ async def _large_upload(identity) -> None:
     async with client("config", token=identity.access_token, timeout=MODEL_TIMEOUT) as api:
         for record in body["file_records"]:
             cleanup = await api.delete(
-                f"/indices/{get_test_asset('performance', 'upload_kb_index')}/documents",
+                f"/indices/{index_name}/documents",
                 params={"file_id": record["file_id"], "scope": "full"},
             )
-            assert_status(cleanup, (200, 404))
+            await confirm_file_deletion(cleanup, index_name, record["file_id"])
+            mark_asset_state("knowledge_files", record["file_id"], "DELETED")
 
 
 async def _scheduler_load(identity) -> None:

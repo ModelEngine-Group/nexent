@@ -2,6 +2,8 @@
 
 ## Environment Setup
 
+To use AIDP, [check the required versions and create an access key](./aidp-setup.md#versions) before deployment. Nexent enables the built-in knowledge base by default. The two modes are mutually exclusive.
+
 ### 🎯 Prerequisites
 
 | Resource | Minimum | Recommended |
@@ -51,7 +53,9 @@ git clone https://github.com/ModelEngine-Group/nexent.git
 cd nexent
 ```
 
-For a new multi-node cluster, choose storage that supports reads and writes from different nodes. Local trace capture is enabled by default. To use it across nodes, copy `deploy/env/.env.example` to a new `deploy/env/.env` and set `TRAJECTORY_STORAGE_MODE=shared_directory` before the first startup. For storage requirements and a three-replica installation, see [Deploy Multiple Runtime Replicas](#deploy-multiple-runtime-replicas).
+To customize a new installation, copy `deploy/env/.env.example` to `deploy/env/.env`. If `deploy/env/.env` already exists, edit it directly. For AIDP, [enter the connection settings](./aidp-setup.md#configure) in this file.
+
+For a new multi-node cluster, choose storage that supports reads and writes from different nodes. Local trace capture is enabled by default. To use it across nodes, set `TRAJECTORY_STORAGE_MODE=shared_directory` in `deploy/env/.env` before the first startup. For storage requirements and a three-replica installation, see [Deploy Multiple Runtime Replicas](#deploy-multiple-runtime-replicas).
 
 #### 2. Deployment
 
@@ -124,6 +128,8 @@ Replace the example filename with the package you downloaded, then extract it an
 unzip 'nexent-<version>-amd64.zip' -d nexent
 cd nexent
 ```
+
+For AIDP, [enter the connection settings](./aidp-setup.md#configure) in `deploy/env/.env` in the extracted directory before running the deployment command.
 
 A single-node cluster backed by the Docker container runtime can load and deploy the images directly:
 

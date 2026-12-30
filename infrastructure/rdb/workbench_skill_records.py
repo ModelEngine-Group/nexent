@@ -199,7 +199,7 @@ def read_workbench_derived_tools(
     ).correlate(tool).exists()
     statement = select(
         tool.tool_id, tool.name, tool.class_name, tool.source, tool.usage, tool.origin_name, tool.params,
-        tool.description, tool.inputs, tool.output_type, tool.is_available,
+        tool.description, tool.description_zh, tool.description_en, tool.inputs, tool.output_type, tool.is_available,
     )
     if shared_ids:
         statement = statement.add_columns(

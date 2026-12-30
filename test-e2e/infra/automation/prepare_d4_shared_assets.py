@@ -653,7 +653,10 @@ async def prepare_basic_agent(identity) -> dict:
 
 
 async def prepare_llm_agent(identity) -> dict:
-    agent,name,_=await _create_agent(identity,prefix='D4 LLM Prerequisite',model_type='llm')
+    model = await _prepare_llm_name(identity, "d4_llm_agent")
+    agent, name, _ = await _create_agent(
+        identity, prefix="D4 LLM Prerequisite", model_type="llm", model_id_override=model,
+    )
     _register_agent('d4_llm_agent',agent,name)
     return {'NEXENT_TEST_LLM_AGENT':name}
 

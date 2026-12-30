@@ -1,0 +1,30 @@
+schema_version: '1.0'
+change:
+  change_id: NB-IDENTITY-API
+  change_type: requirement
+  requirement_id: NB-IDENTITY-API
+  title: 用户与租户管理北向接口
+  description: 开放管理页面已有的登录用户与租户管理能力。
+  feature_contract_changed: true
+  affected_features:
+    existing: [AUTH-USER-ADMIN, USER-IMPORT]
+    added: [NB-IDENTITY]
+    modified: []
+    retired: []
+  affected_cases:
+    existing: [AUTH-USER-ADMIN-D2-001, AUTH-USER-ADMIN-D2-002, USER-IMPORT-D2-002, USER-IMPORT-D2-010, USER-IMPORT-D3-004]
+    added: [NB-IDENTITY-D2-001]
+    modified: []
+    retired: []
+  traditional_ut:
+    decision: add
+    reason: 现有测试只覆盖会话管理和其他领域北向接口。
+    behaviors:
+    - 验证 API Key 管理权限、参数校验、批次错误、审计和网关注册。
+    - 验证角色与组、初始管理员共同提交及失败路径。
+    - 验证删除前重新核对个人知识库的授权范围，共享资源不进入清理计划。
+    test_selectors:
+    - test/backend/management/test_northbound_identity.py
+    - test/backend/gateway/test_generate_exposure_registry.py
+    - test/backend/services/test_managed_user_mutations.py
+    - test/backend/services/test_private_knowledge_deprovision.py

@@ -199,13 +199,14 @@ async def _resolve_provider_document(
             for document in documents:
                 if not isinstance(document, Mapping):
                     continue
-                if str(document.get("file_ino_no") or "") == provider_document_id:
+                file_ino_no = document.get("file_ino_no")
+                if file_ino_no is not None and str(file_ino_no) == provider_document_id:
                     return {
                         "tenant_id": tenant_id,
                         "provider": AIDP_DOCUMENT_PROVIDER,
                         "knowledge_base_id": knowledge_base_id,
                         "provider_document_id": provider_document_id,
-                        "document_name": document.get("file_name") or document.get("name"),
+                        "document_name": document.get("file_name"),
                     }
             if not result.get("next_link") or not documents:
                 return None

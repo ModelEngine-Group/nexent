@@ -1,0 +1,105 @@
+schema_version: '1.0'
+change:
+  change_id: INVITE-CODE-ERROR-CONTRACT-1230
+  change_type: bugfix
+  bug_id: BUG-INVITE-CODE-EXHAUSTED-500
+  title: Distinguish exhausted/expired/invalid invitation codes on signup with 400 error-code contract
+  description: >-
+    Reusing an exhausted normal-user invitation code on POST /user/signup collapsed into the
+    same IncorrectInviteCodeException as a wrong code and the route mapped every instance to
+    HTTP 500 with detail "INVITE_CODE_INVALID"; the register modal then showed "管理员邀请码
+    错误" for a code that is simply used up. Expired codes collapsed the same way. The signup
+    path now distinguishes three invitation rejections under TenantResource module 12 subcategory
+    02: TENANT_INVITE_CODE_EXHAUSTED (120201), TENANT_INVITE_CODE_INVALID (120202) and
+    TENANT_INVITE_CODE_EXPIRED (120203), each returned as HTTP 400 with the standard
+    {"code", "message", "details"} payload. The service raises dedicated
+    InviteCodeExhaustedException / InviteCodeExpiredException (both also
+    IncorrectInviteCodeException for caller compatibility) and locked_invitation checks the
+    expiry date before the status whitelist. The register modal maps the three codes to
+    errorCode.120201/120202/120203 locale keys, so an exhausted code shows "邀请码使用次数已达
+    上限，请联系管理员获取新的邀请码" and an invalid code keeps its existing copy while no
+    longer reporting a server error.
+  observed_behavior: >-
+    User report reproduced against the develop contract: with a normal-user invitation code whose
+    status is RUN_OUT (or whose usage count reached capacity), POST /user/signup returned
+    HTTP 500 and the register modal showed "管理员邀请码错误，请检查后重新输入". Code path:
+    management/services/identity/registration.py raised IncorrectInviteCodeException("Invitation
+    capacity is exhausted") and management/api/identity/user_management.py mapped every
+    IncorrectInviteCodeException to HTTPException(500, "INVITE_CODE_INVALID").
+  expected_behavior: >-
+    An exhausted code returns HTTP 400 with body code "120201" and a localized frontend toast
+    "邀请码使用次数已达上限，请联系管理员获取新的邀请码". An expired code (expiry_date past,
+    including a persisted EXPIRE status) returns HTTP 400 with code "120203" and toast "邀请码
+    已过期，请联系管理员重新获取". A wrong, deleted, cross-tenant or disabled code, and a code
+    whose role/group configuration disappeared, returns HTTP 400 with code "120202" and the
+    unchanged "管理员邀请码错误，请检查后重新输入" copy. No account, membership, group join or
+    invitation record is written on any rejection and the transaction rolls back.
+  escaped_stage: D2
+  coverage_gap:
+    type: missing_assertion
+    description: >-
+      Existing UT pinned the defective contract itself: the API test asserted 500 +
+      "INVITE_CODE_INVALID" for every IncorrectInviteCodeException, and the service test asserted
+      only the IncorrectInviteCodeException type for a RUN_OUT code, so the exhausted and expired
+      branches were indistinguishable from a wrong code. No UT covered the expiry branch of
+      locked_invitation or the DISABLE fallback, and no assertion pinned the 400 error-code
+      payload. The D2 case API-002 feeds only malformed signup payloads (asserting 422) and
+      API-001 exercises the happy path with a fresh code, so neither can observe these branches.
+  feature_contract_changed: false
+  affected_features:
+    existing: []
+    added: []
+    modified: []
+    retired: []
+  affected_cases:
+    existing: []
+    added: []
+    modified: []
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    behaviors:
+      - An exhausted invitation (status RUN_OUT, or usage count reaching capacity inside the
+        transaction) raises InviteCodeExhaustedException carrying ErrorCode
+        TENANT_INVITE_CODE_EXHAUSTED without creating an account or consuming the record.
+      - An expired invitation (expiry_date in the past, checked before the status whitelist)
+        raises InviteCodeExpiredException carrying ErrorCode TENANT_INVITE_CODE_EXPIRED.
+      - A DISABLED status keeps raising the plain IncorrectInviteCodeException and is not
+        misclassified as exhausted or expired.
+      - POST /user/signup returns HTTP 400 with body code 120202 for a plain
+        IncorrectInviteCodeException, and 400 with body codes 120201 / 120203 for the exhausted
+        and expired exceptions, each with a non-empty message (regression for the former 500 +
+        INVITE_CODE_INVALID collapse).
+    test_selectors:
+      - test/backend/app/test_user_management_app.py::TestUserSignup::test_signup_incorrect_invite_code_exception
+      - test/backend/app/test_user_management_app.py::TestUserSignup::test_signup_invite_code_exhausted_returns_400
+      - test/backend/app/test_user_management_app.py::TestUserSignup::test_signup_invite_code_expired_returns_400
+      - test/backend/services/test_invited_registration.py::test_run_out_invitation_raises_the_exhausted_error_code
+      - test/backend/services/test_invited_registration.py::test_expired_invitation_raises_the_expired_error_code
+      - test/backend/services/test_invited_registration.py::test_disabled_invitation_keeps_the_plain_invalid_error
+    reason: >-
+      The defect lives in one service classification branch and one route mapping; mocked
+      fixtures prove every branch deterministically at the unit boundary. Red/green evidence
+      2026-12-30 on worktree dc-fix-invite-code-1230 (baseline origin/develop 1653ecf9bc): with
+      only registration.py and user_management.py stashed, the six selectors fail (the updated
+      invalid-code selector fails because the old route returned 500 + "INVITE_CODE_INVALID");
+      with the fix applied, both files pass in full (95 passed). The previously pinned 500
+      assertion was modified to the 400 error-code contract instead of being kept beside it.
+  no_case_change_reason: >-
+    The D2 cases API-001/API-002 were read before deciding: API-002 asserts 422 rejections for
+    malformed payloads only and API-001 registers through a freshly created code, so neither
+    touches the exhausted/expired/invalid classification and no script edit is required. The
+    classification branches are deterministic unit-observable behavior; forcing them through a
+    live API profile would require depleting or backdating tenant invitation rows for evidence
+    UT already proves, so no formal Case is added or modified.
+  notes: >-
+    Baseline origin/develop 1653ecf9bc. No usable registration/invitation SPEC exists in the
+    available document repository checkout (docs/Developing contains no auth/identity feature),
+    so the lightweight design lives at docs/Developing/tenant-auth-invite-code-error-contract/
+    design.md in the document repository and links this Change ID. Deliberately out of scope:
+    the OAuth completion path copy (frontend oauthService still maps any invitation text to
+    auth.inviteCodeInvalid; that path already answers 400 via a pre-check), the
+    /invitations/{code}/use endpoint's 500 for capacity-exhausted reuse by an existing member,
+    and the unreachable NoInviteCodeException branch of /user/signup (verify_invite_code has no
+    callers). Frontend verification is scoped checks + type-check + build on the 2026-12-29
+    baseline where repo-wide lint/prettier already fail.

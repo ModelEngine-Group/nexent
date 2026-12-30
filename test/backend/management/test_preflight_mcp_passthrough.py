@@ -11,7 +11,7 @@ from agentos.protocol import AgentRunReference, PreparedAgentRun
 from contracts.errors.codes import ErrorCode
 from contracts.errors.exceptions import AppException
 from agentos.identity import ServicePrincipal
-from tools.snapshot.mcp import build_mcp_tool
+from tools.snapshot.mcp import apply_mcp_tool_description_fallback, build_mcp_tool
 from infrastructure.rdb import agent_snapshot_records as repository
 from web.server import mcp_snapshot_headers
 from management.services.agent.preparation import evaluation_snapshot, run
@@ -48,8 +48,10 @@ def preparation(mocker):
     unbound = {**server, "mcp_id": 30, "mcp_name": "other", "mcp_server": OTHER}
     model_row = model_record()
     model = create_model_config_from_record(model_row)
-    agent = AgentConfig(agent_id=7, version_no=3, name="agent", description="", model_name=model.cite_name,
-                        tools=[build_mcp_tool(row)])
+    agent = AgentConfig(
+        agent_id=7, version_no=3, name="agent", description="", model_name=model.cite_name,
+        tools=[apply_mcp_tool_description_fallback(build_mcp_tool(row), row)],
+    )
     mocker.patch.object(evaluation_snapshot, "get_memory_switch", return_value=False)
     mocker.patch.object(run_controls, "validate_agent_model_selection")
     mocker.patch.object(run_controls, "preflight_agent_turn_controls")

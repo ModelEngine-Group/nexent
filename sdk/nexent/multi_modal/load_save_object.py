@@ -1,9 +1,13 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 import functools
 import inspect
 import logging
 from io import BytesIO
 from typing import Any, Callable, List, Optional
-import requests
+
+import httpx
+
+from .public_url import resolve_public_url
 
 from .utils import (
     UrlType,
@@ -64,7 +68,11 @@ class LoadSaveObjectManager:
 
         try:
             if url_type in ("http", "https"):
-                response = requests.get(url, timeout=timeout)
+                target, authority, host = resolve_public_url(url)
+                with httpx.Client(trust_env=False, follow_redirects=False, timeout=timeout) as client:
+                    response = client.get(
+                        target, headers={"Host": authority}, extensions={"sni_hostname": host},
+                    )
                 response.raise_for_status()
                 return response.content
 

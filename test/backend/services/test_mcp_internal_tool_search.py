@@ -75,10 +75,6 @@ async def test_mcp_search_is_tenant_scoped_sorted_and_safe(mocker):
 
     mocker.patch("permission.resources.denylist.load_tool_denylist",
                  return_value=ToolDenylist(frozenset(), frozenset()))
-    mocker.patch(
-        "management.services.tool.display_text.attach_display_text",
-        lambda tools: None,
-    )
     mocker.patch.object(
         nl2agent_mcp_tools_module,
         "get_http_request",
@@ -98,6 +94,8 @@ async def test_mcp_search_is_tenant_scoped_sorted_and_safe(mocker):
                 "name": "secondary_weather",
                 "origin_name": "secondary-weather",
                 "description": "Secondary weather forecast search",
+                "description_zh": "次要天气搜索",
+                "description_en": "Secondary weather forecast search",
                 "source": "mcp",
                 "usage": "weather-server-b",
                 "labels": ["weather"],
@@ -111,6 +109,8 @@ async def test_mcp_search_is_tenant_scoped_sorted_and_safe(mocker):
                 "origin_name": "primary-weather",
                 "description": """Primary weather forecast search
                     with hourly rain probability""",
+                "description_zh": "主要天气预报搜索，包含每小时降雨概率",
+                "description_en": "Primary weather forecast search with hourly rain probability",
                 "source": "mcp",
                 "usage": "weather-server-a",
                 "labels": ["weather", "forecast"],
@@ -186,6 +186,8 @@ async def test_mcp_search_is_tenant_scoped_sorted_and_safe(mocker):
         "description": (
             "Primary weather forecast search with hourly rain probability"
         ),
+        "description_zh": "主要天气预报搜索，包含每小时降雨概率",
+        "description_en": "Primary weather forecast search with hourly rain probability",
         "source": "mcp",
         "usage": "weather-server-a",
         "labels": ["weather", "forecast"],
@@ -202,19 +204,19 @@ async def test_mcp_search_is_tenant_scoped_sorted_and_safe(mocker):
             },
         },
         "score": 0.95,
-        "display_text": None,
     }
     safe_fields = {
         "tool_id",
         "name",
         "origin_name",
         "description",
+        "description_zh",
+        "description_en",
         "source",
         "usage",
         "labels",
         "inputs",
         "score",
-        "display_text",
     }
     assert all(set(item) == safe_fields for item in result["recommendations"])
     assert "must-not-leak" not in json.dumps(result)

@@ -1,3 +1,5 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 """"
 Analyze Image Tool
 
@@ -27,14 +29,7 @@ class AnalyzeImageTool(Tool):
     """Tool for understanding and analyzing images using the image understanding model."""
 
     name = "analyze_image"
-    description = (
-        "This tool uses the configured image understanding model to understand images based on your query and then returns a description of the image.\n"
-        "It is used to understand and analyze multiple images, with image sources supporting S3 URLs (s3://bucket/key or /bucket/key), "
-        "HTTP, and HTTPS URLs.\n"
-        "Use this tool when you want to retrieve information contained in an image and provide the image's URL and your query."
-    )
-
-    description_zh = "使用图片理解模型，根据你的提示词来理解图像，并返回图像的描述。可用于理解和分析多张图片，支持 S3 URLs（s3://bucket/key 或 /bucket/key）、HTTP 和 HTTPS URL。"
+    description = ""
 
     inputs = {
         "image_urls_list": {

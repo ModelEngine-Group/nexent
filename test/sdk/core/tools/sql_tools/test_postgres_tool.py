@@ -19,15 +19,10 @@ class TestClassAttributes:
 
     def test_description_type(self):
         assert isinstance(PostgreSqlTool.description, str)
-        assert "PostgreSQL" in PostgreSqlTool.description
-
-    def test_description_contains_security_info(self):
-        assert "DROP DATABASE" in PostgreSqlTool.description
-        assert "WHERE" in PostgreSqlTool.description
+        assert PostgreSqlTool.description == ""
 
     def test_description_zh_type(self):
-        assert isinstance(PostgreSqlTool.description_zh, str)
-        assert "PostgreSQL" in PostgreSqlTool.description_zh
+        assert not hasattr(PostgreSqlTool, "description_zh")
 
     def test_inputs_has_sql(self):
         assert "sql" in PostgreSqlTool.inputs

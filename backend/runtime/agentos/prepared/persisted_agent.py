@@ -62,6 +62,7 @@ from tools.snapshot.generation import (
     bind_agent_model_profiles,
 )
 from tools.snapshot.portable import compile_portable_tool_records
+from tools.local.system_descriptions import read_system_tool_descriptions, system_tool_description
 from runtime.agentos.prepared.tool_bindings import prepare_bound_portable_tools
 from nexent.core.agents.orchestration.skill_tools import build_fixed_skill_tools
 from tools.snapshot.bindings import merge_workbench_tool_records
@@ -441,7 +442,11 @@ class _PersistedAgentPreparation:
         tools = [
             tool for tool in tools if tool.name not in _MEMORY_TOOL_NAMES and tool.class_name not in _MEMORY_TOOL_CLASSES
         ]
-        tools.append(build_parallel_executor_tool_config(self.parallel_timeout))
+        system_descriptions = read_system_tool_descriptions(tenant)
+        parallel_en, parallel_zh = system_tool_description(system_descriptions, "parallel_executor")
+        tools.append(build_parallel_executor_tool_config(
+            self.parallel_timeout, description=parallel_en, description_zh=parallel_zh,
+        ))
         enable_planning = bool(interactive and interactive.enable_planning)
         if enable_planning:
             tools.extend(build_plan_tool_configs())
@@ -455,6 +460,7 @@ class _PersistedAgentPreparation:
         ]
         tools.extend(build_fixed_skill_tools(
             agent_id, tenant, version, skills, skills_path=environment.CONTAINER_SKILLS_PATH,
+            s3_descriptions=system_descriptions,
         ))
 
         tool_policy = info.get("prompt_tool_policy_snapshot")

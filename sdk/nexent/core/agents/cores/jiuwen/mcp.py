@@ -25,6 +25,7 @@ from nexent.core.agents.resources.mcp import ManagedMCPToolCollection
 from nexent.core.agents.resources.tool_schemas import parse_mcp_tool_inputs
 from nexent.core.agents.resources.tool_user_context import USER_CONTEXT_FIELDS
 from nexent.core.agents.sandbox.execution_policy import check_remote_isolation
+from nexent.core.agents.tool_descriptions import select_tool_description
 from nexent.core.concurrency import ManagedTaskSpec
 from nexent.monitor.mcp_fact import observe_mcp_tool_call, resolve_mcp_server_identity
 
@@ -73,7 +74,7 @@ class JiuwenMCPCollection(ManagedMCPToolCollection):
         card = McpToolCard(
             name=tool_config.name or tool_config.class_name,
             server_name=tool_config.usage or server_key,
-            description=tool_config.description or "",
+            description=select_tool_description(tool_config, getattr(self.observer, "lang", "en")),
             input_params=input_params,
         )
         self._cards.setdefault(server_key, {})[wire_name] = card

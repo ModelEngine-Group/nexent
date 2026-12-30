@@ -294,7 +294,7 @@ async def test_cancellation_during_preparation_removes_staged_skill_files(skill_
     ("none", None), ("unbound", 404), ("new_source", 409), ("config", 409),
 ])
 def test_skill_derived_mcp_binding(skill_snapshot, mocker, change, status):
-    from tools.snapshot.mcp import build_mcp_tool
+    from tools.snapshot.mcp import apply_mcp_tool_description_fallback, build_mcp_tool
     from runtime.agentos.prepared import mcp as prepared_mcp
 
     agent, model, *_ = skill_snapshot
@@ -308,7 +308,7 @@ def test_skill_derived_mcp_binding(skill_snapshot, mocker, change, status):
         "mcp_id": 29, "mcp_name": "registry", "mcp_server": "https://registry.example/private",
         "authorization_token": "private-mcp-token", "custom_headers": None, "enabled": True,
     }
-    agent.tools.append(build_mcp_tool(row))
+    agent.tools.append(apply_mcp_tool_description_fallback(build_mcp_tool(row), row))
     mocker.patch("tools.snapshot.compiler.read_bound_mcp_tools", return_value=[])
     mocker.patch("tools.snapshot.compiler.read_skill_derived_mcp_tools", return_value=[row])
     mocker.patch("tools.snapshot.compiler.read_mcp_execution_servers", return_value=[server])

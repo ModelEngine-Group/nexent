@@ -166,15 +166,7 @@ async def list_chunks(
     page: Annotated[int, Query(ge=1, description="Page number starting from 1")] = 1,
     page_size: Annotated[int, Query(ge=1, le=100, description="Page size from 1 to 100")] = 20,
 ) -> JSONResponse:
-    """List the chunks AIDP generated for one file.
-
-    AIDP addresses the list by ``file_uuid`` only: the contract has no keyword
-    filter, so the page cannot offer a content search. Its ``next_link`` is
-    returned on every page, including the last, and ``total_count`` is the
-    current page's row count rather than a global total (both verified against
-    the real 2026-11-18 deployment), so ``has_more`` is derived from the page
-    being full instead of either field.
-    """
+    """Use the file's full chunk count, even when the last page is full."""
     user_id, tenant_id = await _auth(request)
     perms.require_permission(kds_id, user_id, tenant_id, required="READ")
 
@@ -191,23 +183,15 @@ async def list_chunks(
         lane="control-io",
         owner="config",
     )
-    payload = dict(result or {})
-    rows = payload.get("value")
-    if not isinstance(rows, list):
+    if not isinstance(result.get("value"), list):
         raise AppException(
             ErrorCode.AIDP_RESPONSE_ERROR,
             "Unexpected AIDP chunk list response format",
         )
-    # A full page means another page may exist; a short page (or an empty
-    # out-of-range page) is the last one. This deliberately over-reports one
-    # page when the row count is an exact multiple of page_size; the following
-    # fetch then returns an empty page and stops.
-    total = (page - 1) * page_size + len(rows)
-    payload.update({
-        "total_count": total,
-        "has_more": len(rows) >= page_size,
-        "total_reliable": False,
-    })
+    payload = {
+        **result,
+        "has_more": page * page_size < result["total_count"],
+    }
     return JSONResponse(status_code=HTTPStatus.OK, content=payload)
 
 

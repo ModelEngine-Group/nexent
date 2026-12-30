@@ -135,6 +135,10 @@ class ErrorMessage:
         ErrorCode.TENANT_PERSONAL_KB_QUOTA_EXCEEDED: "Personal knowledge base quota exceeded.",
         ErrorCode.TENANT_PERSONAL_KB_QUOTA_UNAVAILABLE: "Personal knowledge base quota usage is unavailable.",
         ErrorCode.TENANT_PERSONAL_KB_QUOTA_BELOW_USAGE: "Personal knowledge base quota cannot be lower than current usage.",
+        # Tenant invitation codes
+        ErrorCode.TENANT_INVITE_CODE_EXHAUSTED: "Invitation code usage limit reached. Please contact the administrator for a new invitation code.",
+        ErrorCode.TENANT_INVITE_CODE_INVALID: "Invalid administrator invite code, please check and try again.",
+        ErrorCode.TENANT_INVITE_CODE_EXPIRED: "This invitation code has expired. Please contact the administrator for a new one.",
         # ==================== 13 External / 外部服务 ====================
         ErrorCode.DATAMATE_CONNECTION_FAILED: "Failed to connect to DataMate service.",
         ErrorCode.DIFY_SERVICE_ERROR: "Dify service error.",
@@ -174,6 +178,7 @@ class ErrorMessage:
         ErrorCode.AGENT_EVALUATION_JUDGE_MODEL_REQUIRED: "Judge model ID is required.",
         ErrorCode.AGENT_EVALUATION_ONLY_CREATOR_CAN_DELETE: "Only the creator or a tenant administrator can delete this evaluation run.",
         ErrorCode.AGENT_EVALUATION_EVALUATOR_REQUIRED: "At least one published evaluator is required.",
+        ErrorCode.AGENT_EVALUATION_SET_FILE_INVALID: "The uploaded file is corrupted or has an incorrect format. Please check it and upload again.",
         ErrorCode.AGENT_EVALUATION_QUERY_GENERATION_FAILED: "Failed to generate test queries.",
         ErrorCode.AGENT_EVALUATION_QUERY_GENERATION_FORMAT: "AI returned invalid format for test queries.",
         ErrorCode.AGENT_EVALUATION_QUERY_GENERATION_EMPTY: "AI generated no valid test queries.",

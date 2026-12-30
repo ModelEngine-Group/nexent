@@ -63,6 +63,8 @@ Administrators can prepare models and configure users and resource permissions b
 
 ## Why an entry or resource may be missing
 
+Community links such as GitHub and ModelEngine are hidden by default. Administrators with system configuration access can select **Show** for **External Link** in **System Configuration** and save to display them, or select **Hide** to hide them again. Existing explicit settings remain effective.
+
 - **Account permissions**: Your roles and grants determine which navigation entries, shortcuts, and actions are available. Contact your administrator if you need additional access.
 - **Deployment settings**: Some deployments hide the homepage and open the workbench, agent chat, or another authorized page after sign-in. The workbench may also be disabled.
 - **Resource permissions**: Access to a page does not grant access to every resource on it. Models, agents, and knowledge bases have their own visibility and usage permissions.

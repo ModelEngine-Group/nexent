@@ -1031,9 +1031,17 @@ class TestGetSkillScriptTools:
                 assert call[1]['usage'] == "builtin"
 
     def test_get_skill_script_tools_tool_descriptions(self):
-        """Test that tool descriptions are meaningful"""
+        """Skill prose stays in YAML and S3 tool descriptions come from the DB."""
         mock_tool_config.reset_mock()
-        with patch('management.services.agent.preparation.tools.environment.CONTAINER_SKILLS_PATH', "/skills"):
+        descriptions = {
+            "download_from_s3": ("Download from DB", "从数据库下载"),
+            "upload_to_s3": ("Upload to DB", "上传到数据库"),
+        }
+        with patch('management.services.agent.preparation.tools.environment.CONTAINER_SKILLS_PATH', "/skills"), \
+                patch(
+                    'management.services.agent.preparation.tools.read_system_tool_descriptions',
+                    return_value=descriptions,
+                ):
             result = _get_skill_script_tools(
                 agent_id=1,
                 tenant_id="tenant_1",
@@ -1041,13 +1049,16 @@ class TestGetSkillScriptTools:
             )
 
             calls = mock_tool_config.call_args_list
-            # Each tool should have a non-empty description
-            for call in calls:
+            for call in calls[:3]:
                 desc = call[1]['description']
                 assert len(desc) > 0
                 assert isinstance(desc, str)
                 assert isinstance(call[1]["description_zh"], str)
                 assert call[1]["description_zh"]
+            assert calls[3][1]["description"] == "Download from DB"
+            assert calls[3][1]["description_zh"] == "从数据库下载"
+            assert calls[4][1]["description"] == "Upload to DB"
+            assert calls[4][1]["description_zh"] == "上传到数据库"
 
     def test_get_skill_script_tools_injects_runtime_file_context(self):
         mock_tool_config.reset_mock()
@@ -1307,7 +1318,7 @@ class TestCreateToolConfigList:
                 class_name="TestTool",
                 name="test_tool",
                 description="A test tool",
-                description_zh=None,
+                description_zh="A test tool",
                 inputs="string",
                 output_type="string",
                 params={"param1": "value1"},

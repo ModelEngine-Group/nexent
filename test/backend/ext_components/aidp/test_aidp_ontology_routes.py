@@ -22,13 +22,14 @@ from test.ext_components.aidp.test_aidp_mgmt_app import (  # noqa: F401
 pytestmark = pytest.mark.usefixtures("configure_aidp_constants")
 
 _TRANSPORT_PAYLOAD = {
-    "data": {"id": 1, "name": "Demo", "api_name": "Phone", "count": 1},
+    "domain": {"id": 1, "name": "Demo"},
+    "metadata_id": 2,
+    "field_name": "g",
     "value": [
         {
             "id": 1,
             "name": "Demo",
-            "od_name": "Demo",
-            "domain_name": "Demo",
+            "domain_id": 1,
             "api_name": "Phone",
         }
     ],
@@ -66,14 +67,15 @@ def _stub_ontology_transport(monkeypatch):
         )
 
 
-def test_list_domains_route(monkeypatch):
+@pytest.mark.parametrize("value", [1, 0])
+def test_list_domains_route(monkeypatch, value):
     from ext_components.aidp.apps import aidp_ontology_domain_routes as routes
 
     monkeypatch.setattr(
         routes,
         "list_ontology_domains_impl",
         lambda *a, **kw: {
-            "value": [{"id": 1, "name": "Demo", "description": "d"}],
+            "value": [{"domain_id": value, "name": "Demo", "description": "d", "create_time": 0}],
             "total_count": 1,
             "has_more": False,
         },
@@ -85,7 +87,10 @@ def test_list_domains_route(monkeypatch):
         "/aidp-mgmt/ontology/domains?page=1&page_size=20", headers=_bearer()
     )
     assert response.status_code == 200
-    assert isinstance(response.json()["value"], list)
+    row, = response.json()["value"]
+    assert row["domain_id"] == str(value)
+    assert row["bound_kb_count"] == 1
+    assert row["create_time"] == 0
 
 
 @pytest.mark.parametrize("resource,default_size", [("entities", 20), ("relations", 100)])
@@ -130,25 +135,6 @@ def _patch_domain_helpers(monkeypatch):
     monkeypatch.setattr(routes, "_binding_count", binding_count)
     monkeypatch.setattr(routes, "_add_entity_relation", reconcile)
     monkeypatch.setattr(routes, "_remove_entity_relation", reconcile)
-    monkeypatch.setattr(
-        routes,
-        "_domain_summary",
-        lambda value, count=None: {
-            "od_id": "1",
-            "name": "Demo",
-            "description": "d",
-            "binding_count": count,
-        },
-    )
-    monkeypatch.setattr(
-        routes,
-        "_entity_summary",
-        lambda value, **kwargs: {
-            "entity_id": kwargs.get("entity_id", "1"),
-            "api_name": "Phone",
-            "display_name": "Phone",
-        },
-    )
     return routes
 
 
@@ -156,7 +142,7 @@ def test_domain_crud_routes(monkeypatch):
     routes = _patch_domain_helpers(monkeypatch)
     _allow_manager(monkeypatch)
     monkeypatch.setattr(
-        routes, "create_ontology_domain_impl", lambda *a, **kw: {"id": 1}
+        routes, "create_ontology_domain_impl", lambda *a, **kw: {"domain_id": 1}
     )
     monkeypatch.setattr(
         routes, "update_ontology_domain_impl", lambda *a, **kw: {"id": 1}
@@ -204,7 +190,7 @@ def test_entity_and_relation_routes(monkeypatch):
         routes,
         "list_ontology_entities_impl",
         lambda *a, **kw: {
-            "value": [{"api_name": "Phone"}],
+            "value": [{"id": 0, "api_name": "Phone"}],
             "total_count": 1,
             "has_more": False,
         },
@@ -220,7 +206,7 @@ def test_entity_and_relation_routes(monkeypatch):
     monkeypatch.setattr(
         routes,
         "update_ontology_entity_impl",
-        lambda *a, **kw: {"api_name": "Phone"},
+        lambda *a, **kw: {"id": 2, "name": "Phone"},
     )
     monkeypatch.setattr(
         routes, "delete_ontology_entity_impl", lambda *a, **kw: True
@@ -233,7 +219,7 @@ def test_entity_and_relation_routes(monkeypatch):
     monkeypatch.setattr(
         routes,
         "create_ontology_relation_impl",
-        lambda *a, **kw: {"relation_id": "2"},
+        lambda *a, **kw: {"relation_id": 0},
     )
     monkeypatch.setattr(
         routes, "delete_ontology_relation_impl", lambda *a, **kw: True
@@ -262,7 +248,7 @@ def test_entity_and_relation_routes(monkeypatch):
     assert client.get(
         "/aidp-mgmt/ontology/domains/1/relations", headers=_bearer()
     ).status_code == 200
-    assert client.put(
+    created = client.put(
         "/aidp-mgmt/ontology/domains/1/relations",
         headers=_bearer(),
         json={
@@ -273,27 +259,32 @@ def test_entity_and_relation_routes(monkeypatch):
             "object_kind": "type",
             "object_id": "2",
         },
-    ).status_code == 200
+    )
+    assert created.status_code == 200
+    assert created.json()["relation_id"] == "0"
     assert client.delete(
         "/aidp-mgmt/ontology/domains/1/relations/2", headers=_bearer()
     ).status_code == 200
 
 
 @pytest.mark.parametrize("method", ["PATCH", "DELETE"])
-def test_metadata_field_by_max_length_name(monkeypatch, method):
+def test_metadata_zero_id_is_not_confused_with_a_field_name(monkeypatch, method):
     from ext_components.aidp.apps import aidp_ontology_metadata_routes as routes
     from ext_components.aidp.services import aidp_ontology_metadata_service as service
 
     _allow_manager(monkeypatch)
-    name = "a" * 64
 
     async def load_fields(*_args, **_kwargs):
-        return [{"id": 42, "field_name": name, "field_type": "string"}]
+        return [
+            {"id": 42, "field_name": "0", "field_type": "number"},
+            {"id": 0, "field_name": "a" * 64, "field_type": "string"},
+        ]
 
     monkeypatch.setattr(routes, "_load_metadata_fields", load_fields)
-    upstream = MagicMock(return_value={"fieldName": "renamed"} if method == "PATCH" else {"deleted": True})
+    receipt = {"metadata_id": 0, "field_name": "renamed", "updated": True}
+    upstream = MagicMock(return_value=receipt if method == "PATCH" else {"deleted": True})
     monkeypatch.setattr(service, "_ontology_request", upstream)
-    path = f"/aidp-mgmt/ontology/domains/1/metadata-fields/{name}"
+    path = "/aidp-mgmt/ontology/domains/1/metadata-fields/0"
     if method == "PATCH":
         response = _client().patch(path, headers=_bearer(), json={"new_field_name": "renamed"})
         assert response.status_code == 200
@@ -305,7 +296,7 @@ def test_metadata_field_by_max_length_name(monkeypatch, method):
         assert response.json()["deleted"] is True
     upstream.assert_called_once()
     assert upstream.call_args.args[2] == method
-    assert upstream.call_args.args[3].endswith("/OntologyDomain/1/Metadata/42")
+    assert upstream.call_args.args[3].endswith("/OntologyDomain/1/Metadata/0")
 
 
 def test_metadata_routes(monkeypatch):
@@ -320,7 +311,7 @@ def test_metadata_routes(monkeypatch):
     monkeypatch.setattr(
         routes,
         "_find_metadata_field",
-        lambda _fields, ref: {"id": 2, "field_name": "f"}
+        lambda _fields, ref: {"id": 2, "field_name": "f", "field_type": "string"}
         if str(ref) in ("2", "f")
         else None,
     )
@@ -329,11 +320,19 @@ def test_metadata_routes(monkeypatch):
     assert client.get(
         "/aidp-mgmt/ontology/domains/1/metadata-fields", headers=_bearer()
     ).status_code == 200
-    assert client.post(
+    monkeypatch.setattr(
+        routes,
+        "create_ontology_metadata_field_impl",
+        lambda *a, **kw: {"metadata_id": 0, "column_index": 0, "field_name": "g", "field_type": "string"},
+    )
+    created = client.post(
         "/aidp-mgmt/ontology/domains/1/metadata-fields",
         headers=_bearer(),
         json={"field_name": "g", "field_type": "string"},
-    ).status_code == 200
+    )
+    assert created.status_code == 200
+    assert created.json()["id"] == 0
+    assert created.json()["column_index"] == 0
     assert client.patch(
         "/aidp-mgmt/ontology/domains/1/metadata-fields/2",
         headers=_bearer(),
@@ -379,7 +378,7 @@ def test_rule_and_task_routes(monkeypatch):
         rules, "count_ontology_rules_impl", lambda *a, **kw: 1
     )
     monkeypatch.setattr(
-        rules, "get_ontology_rule_impl", lambda *a, **kw: {"rule_id": "2"}
+        rules, "get_ontology_rule_impl", lambda *a, **kw: {"rule_id": 0, "created_time": 0}
     )
     monkeypatch.setattr(
         rules, "create_ontology_rule_impl", lambda *a, **kw: {"rule_id": "2"}
@@ -401,9 +400,10 @@ def test_rule_and_task_routes(monkeypatch):
     assert client.get(
         "/aidp-mgmt/ontology/domains/1/rules/count", headers=_bearer()
     ).status_code == 200
-    assert client.get(
-        "/aidp-mgmt/ontology/domains/1/rules/2", headers=_bearer()
-    ).status_code == 200
+    rule = client.get("/aidp-mgmt/ontology/domains/1/rules/0", headers=_bearer())
+    assert rule.status_code == 200
+    assert rule.json()["rule_id"] == "0"
+    assert rule.json()["created_at"] == 0
     rule_body = {
         "name": "r",
         "description": "",
@@ -509,7 +509,7 @@ def test_batch_routes(monkeypatch):
     monkeypatch.setattr(
         routes,
         "export_ontology_impl",
-        lambda *a, **kw: {"data": {"Demo": {"types": [], "entities": [], "relations": []}}},
+        lambda *a, **kw: {"Demo": {"types": [], "entities": [], "relations": []}},
     )
     monkeypatch.setattr(
         routes,
@@ -519,7 +519,14 @@ def test_batch_routes(monkeypatch):
     monkeypatch.setattr(
         routes,
         "import_ontology_impl",
-        lambda *a, **kw: {"execution_mode": "sync", "result": {"imported_count": 0}},
+        lambda *a, **kw: {
+            "execution_mode": "sync",
+            "task_id": None,
+            "result": {
+                "imported_count": 0, "failed_count": 0, "skipped_count": 0,
+                "relation_imported": 0, "relation_failed": 0,
+            },
+        },
     )
 
     client = _client()
@@ -571,7 +578,7 @@ def test_binding_routes(monkeypatch):
     monkeypatch.setattr(
         routes,
         "delete_ontology_binding_impl",
-        lambda *a, **kw: {"tag_clear_task": {"task_id": "1", "task_type": "tag"}},
+        lambda *a, **kw: {},
     )
 
     client = _client()
@@ -654,13 +661,6 @@ def test_request_maps_connection_error(client):
     with pytest.raises(ontology_common.AppException) as error:
         ontology_common._ontology_request("http://aidp.example", "key", "GET", "/x", operation="op")
     assert error.value.error_code == ontology_common.ErrorCode.AIDP_CONNECTION_ERROR
-
-
-def test_log_business_failure(caplog):
-    ontology_common._log_business_failure({"code": 1056, "message": "missing"}, "op")
-    ontology_common._log_business_failure({"code": "200"}, "op")
-    ontology_common._log_business_failure([], "op")
-    assert "business failure" in caplog.text
 
 
 @pytest.mark.parametrize(
@@ -803,6 +803,25 @@ def test_domain_path_and_metadata_errors(monkeypatch):
     ).status_code == 400
 
 
+def test_zero_task_id_is_an_async_acknowledgment(monkeypatch):
+    from ext_components.aidp.apps import aidp_ontology_batch_routes as routes
+
+    _allow_manager(monkeypatch)
+    monkeypatch.setattr(routes, "get_ontology_domain_impl", lambda *a, **kw: {"name": "Demo"})
+    monkeypatch.setattr(routes, "export_ontology_impl", lambda *a, **kw: {"task_id": 0})
+    monkeypatch.setattr(routes, "import_ontology_impl", lambda *a, **kw: {"execution_mode": "async", "task_id": 0, "result": None})
+    client = _client()
+    url = "/aidp-mgmt/ontology/domains/1"
+    document = {"Demo": {"entities": [{"api_name": "Phone"}]}}
+    for route, body in [("export", {}), ("import", {"file_name": "demo.json", "document": document})]:
+        response = client.post(f"{url}/{route}", headers=_bearer(), json=body)
+        assert response.status_code == 200
+        result = response.json()
+        assert result["accepted"] is True
+        assert result["task_id"] == "0"
+        assert "data" not in result and "imported_count" not in result
+
+
 def test_batch_async_and_invalid_import(monkeypatch):
     from ext_components.aidp.apps import aidp_ontology_batch_routes as routes
 
@@ -810,7 +829,7 @@ def test_batch_async_and_invalid_import(monkeypatch):
     monkeypatch.setattr(
         routes,
         "export_ontology_impl",
-        lambda *a, **kw: {"data": {"task_id": "1", "status": "pending"}},
+        lambda *a, **kw: {"task_id": 1, "status": "pending"},
     )
     monkeypatch.setattr(
         routes, "get_ontology_domain_impl", lambda *a, **kw: {"name": "Demo"}
@@ -841,7 +860,7 @@ def test_domain_count_failures_degrade(monkeypatch):
         routes,
         "list_ontology_domains_impl",
         lambda *a, **kw: {
-            "value": [{"id": 1, "name": "Demo"}],
+            "value": [{"domain_id": 1, "name": "Demo"}],
             "total_count": 1,
         },
     )
@@ -875,17 +894,20 @@ def test_domain_count_failures_degrade(monkeypatch):
     ).status_code == 200
 
 
-def test_entity_create_writes_relations_without_using_create_fields(monkeypatch):
+@pytest.mark.parametrize(
+    "kind, created, expected_id",
+    [("entity", {"entity_id": 10}, "10"), ("entity", {"entity_id": 0}, "0")],
+)
+def test_entity_create_writes_relations_using_kind_id(monkeypatch, kind, created, expected_id):
     from ext_components.aidp.apps import aidp_ontology_domain_routes as routes
 
-    _patch_domain_helpers(monkeypatch)
     _allow_manager(monkeypatch)
     captured: dict = {}
     additions: list[tuple[str, str, str]] = []
 
     def create(*args, **_kwargs):
         captured.update(args[3])
-        return {"entity_id": "10"}
+        return created
 
     async def add_relation(*args, **_kwargs):
         additions.append((args[3], args[4], args[5]))
@@ -897,6 +919,7 @@ def test_entity_create_writes_relations_without_using_create_fields(monkeypatch)
         "/aidp-mgmt/ontology/domains/1/entities",
         headers=_bearer(),
         json={
+            "kind": kind,
             "api_name": "Phone",
             "properties": [{"api_name": "price", "data_type": "float"}],
             "parent_entities": ["2"],
@@ -905,13 +928,14 @@ def test_entity_create_writes_relations_without_using_create_fields(monkeypatch)
         },
     )
     assert response.status_code == 200
+    assert response.json()["entity_id"] == expected_id
     assert response.json()["relation_error"] is None
     assert "synonym_entities" not in captured
     assert [item["api_name"] for item in captured["properties"]] == ["price"]
     assert additions == [
-        ("is-a", "10", "2"),
-        ("is-a", "3", "10"),
-        ("is", "10", "4"),
+        ("is-a", expected_id, "2"),
+        ("is-a", "3", expected_id),
+        ("is", expected_id, "4"),
     ]
 
 
@@ -951,7 +975,7 @@ def test_entity_update_applies_relation_delta_without_scan(monkeypatch):
 
     def update(*args, **_kwargs):
         captured.update(args[4])
-        return {"api_name": "Phone"}
+        return {"id": 1, "name": "Phone"}
 
     async def add_relation(*args, **_kwargs):
         additions.append((args[3], args[4], args[5]))
@@ -999,7 +1023,7 @@ def test_entity_list_owns_relations_and_detail_does_not_scan(monkeypatch):
         "synonym_entities": [{"entity_id": 4, "relation_id": 10}],
     }
     properties = [{"api_name": "color", "data_type": "str", "value": "blue"}]
-    listing = {"id": 1, "kind": "entity", "api_name": "Phone", **links}
+    listing = {"id": 0, "kind": "entity", "api_name": "Phone", "create_time": 0, **links}
     detail = {"api_name": "Phone", "properties": properties, "update_time": 123}
     request = MagicMock(side_effect=[
         {"value": [listing], "total_count": 1, "next_link": None},
@@ -1009,10 +1033,11 @@ def test_entity_list_owns_relations_and_detail_does_not_scan(monkeypatch):
     client = _client()
     url = "/aidp-mgmt/ontology/domains/7/entities"
     row, = client.get(url, headers=_bearer()).json()["value"]
-    assert row["entity_id"] == "1"
+    assert row["entity_id"] == "0"
+    assert row["create_time"] == 0
     assert {key: row[key] for key in links} == links
-    result = client.get(f"{url}/1", headers=_bearer()).json()
-    assert result["entity_id"] == "1"
+    result = client.get(f"{url}/0", headers=_bearer()).json()
+    assert result["entity_id"] == "0"
     assert result["properties"] == properties
     assert result["update_time"] == 123
     assert not links.keys() & result.keys()
@@ -1115,7 +1140,7 @@ def test_batch_read_degrades_only_visible_kbs_with_unavailable_details(monkeypat
     from ext_components.aidp.apps import aidp_mgmt_app as mgmt
 
     rows = [
-        {"kb_id": "ready", "kds_name": "Ready", "description": "cached", "create_time": None, "is_multimodal": False},
+        {"kb_id": "ready", "kds_name": "Ready", "description": "cached", "create_time": None, "caption_enable": 0},
         {"kb_id": "offline", "kds_name": "Offline", "description": "fallback"},
     ]
     monkeypatch.setattr(mgmt, "_current_accessible_rows", lambda *_: rows)
@@ -1215,12 +1240,12 @@ def test_metadata_limit_and_async_acknowledgements(monkeypatch):
     monkeypatch.setattr(
         routes,
         "rename_ontology_metadata_field_impl",
-        lambda *a, **kw: {"data": {"task_id": "1"}},
+        lambda *a, **kw: {"metadata_id": 2, "field_name": "g", "updated": True},
     )
     monkeypatch.setattr(
         routes,
         "delete_ontology_metadata_field_impl",
-        lambda *a, **kw: {"data": {"task_id": "1"}},
+        lambda *a, **kw: {},
     )
     assert _client().patch(
         "/aidp-mgmt/ontology/domains/1/metadata-fields/2",
@@ -1247,7 +1272,7 @@ def test_batch_service_functions_and_fallbacks(monkeypatch):
     assert len(calls) == 2
 
     monkeypatch.setattr(
-        routes, "export_ontology_impl", lambda *a, **kw: {"data": {}}
+        routes, "export_ontology_impl", lambda *a, **kw: {}
     )
     assert _client().post(
         "/aidp-mgmt/ontology/domains/1/export",
@@ -1258,7 +1283,7 @@ def test_batch_service_functions_and_fallbacks(monkeypatch):
     monkeypatch.setattr(
         routes,
         "export_ontology_impl",
-        lambda *a, **kw: {"data": {"Demo": {}}},
+        lambda *a, **kw: {"Demo": {}},
     )
 
     def failing_domain(*_a, **_kw):
@@ -1283,7 +1308,7 @@ def test_batch_service_functions_and_fallbacks(monkeypatch):
     monkeypatch.setattr(
         routes,
         "import_ontology_impl",
-        lambda *a, **kw: {"data": {"task_id": "1"}},
+        lambda *a, **kw: {"execution_mode": "async", "task_id": 1, "result": None},
     )
     assert _client().post(
         "/aidp-mgmt/ontology/domains/1/import",

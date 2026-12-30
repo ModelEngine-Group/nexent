@@ -125,7 +125,7 @@ export default function ProjectConfigTab({
   };
 
   const initialForm = {
-    aboutConfig: "open",
+    aboutConfig: "close",
     icon: "",
     ...config,
     configZh: {

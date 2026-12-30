@@ -59,6 +59,16 @@ def get_db_connection():
     )
 
 
+def _resolve_tool_descriptions(description, description_zh, description_en):
+    """Return effective English and Chinese descriptions with locale fallback."""
+    def non_blank(value):
+        return value if isinstance(value, str) and value.strip() else None
+
+    english = non_blank(description_en) or non_blank(description) or non_blank(description_zh)
+    chinese = non_blank(description_zh) or non_blank(description) or non_blank(description_en)
+    return english or "", chinese or ""
+
+
 def export_agent_config(agent_id: int = None, agent_name: str = None,
                         version: int = None, output_path: str = None):
     """
@@ -128,7 +138,7 @@ def export_agent_config(agent_id: int = None, agent_name: str = None,
         cursor.execute("""
             SELECT
                 t.name, t.class_name, t.source, t.category,
-                t.description, t.inputs, t.output_type,
+                t.description, t.description_zh, t.description_en, t.inputs, t.output_type,
                 ti.params, ti.enabled
             FROM ag_tool_instance_t ti
             JOIN ag_tool_info_t t ON ti.tool_id = t.tool_id
@@ -140,8 +150,11 @@ def export_agent_config(agent_id: int = None, agent_name: str = None,
         required_secret_env_vars = set()
         for row in cursor.fetchall():
             (tool_name, tool_class, tool_source, tool_category,
-             tool_desc, tool_inputs, tool_output_type,
+             tool_desc, tool_desc_zh, tool_desc_en, tool_inputs, tool_output_type,
              tool_params, enabled) = row
+            tool_description, tool_description_zh = _resolve_tool_descriptions(
+                tool_desc, tool_desc_zh, tool_desc_en,
+            )
             safe_tool_params, tool_secret_env_vars = externalize_sensitive_values(
                 tool_params or {},
                 tool_name=tool_name,
@@ -152,7 +165,8 @@ def export_agent_config(agent_id: int = None, agent_name: str = None,
                 "tool_class": tool_class,
                 "tool_source": tool_source,
                 "tool_category": tool_category,
-                "tool_description": tool_desc,
+                "tool_description": tool_description,
+                "tool_description_zh": tool_description_zh,
                 "tool_inputs": tool_inputs,
                 "tool_output_type": tool_output_type,
                 "tool_params": safe_tool_params,

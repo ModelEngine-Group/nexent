@@ -34,7 +34,7 @@ export interface AidpKbDetail {
   vlm_model?: string | null;
   llm_model_name?: string | null;
   is_exist_graph?: boolean | null;
-  graph_config?: string | Record<string, unknown> | null;
+  graph_config?: Record<string, unknown> | null;
   /** Whether AIDP generates a per-file summary for this KB. */
   summary_enable?: boolean;
   /** AIDP LLM model_name used for summaries; empty when disabled/legacy. */
@@ -84,18 +84,13 @@ export interface AidpDocumentItem {
   file_status?: number | null;
   /** Numeric code or uppercase stage name (history rows only). */
   status?: string | number | null;
-  /** Terminal failure code reported by the history endpoint. */
-  error_code?: string | number | null;
-  /** Failure explanation fields reported by the history endpoint. */
   extraction_failure_reason?: string | null;
-  reason?: string | null;
   stages?: AidpUploadTaskStage[] | null;
   stage_progresses?: StageMetrics;
   stage_durations?: StageMetrics;
   total_duration?: number | string | null;
   start_time?: number | string | null;
   finished_at?: number | string | null;
-  first_upload_time?: number | null;
   [key: string]: unknown;
 }
 
@@ -112,6 +107,7 @@ export interface AidpFolderItem {
 /** A file row inside the AIDP folder tree. */
 export interface AidpFolderFileItem {
   file_uuid?: string;
+  file_ino_no?: number | string;
   file_name?: string;
   file_type?: string;
   file_size?: number | string;
@@ -119,8 +115,6 @@ export interface AidpFolderFileItem {
   status?: string | number | null;
   /** Actual creation/upload time; never fall back to update_time for the UI. */
   created_at?: string | null;
-  first_upload_time?: number | string | null;
-  update_time?: number | string | null;
   updated_at?: string | null;
   [key: string]: unknown;
 }
@@ -230,10 +224,7 @@ export interface AidpUploadResponse {
 
 export interface AidpDocumentOperationItem {
   file_uuid: string;
-  code?: string | number;
   error_code?: string | number;
-  message?: string;
-  reason?: string;
   reason_zh?: string;
   reason_en?: string;
 }
@@ -404,5 +395,4 @@ export interface AidpSaveSettingsResult {
   success: boolean;
   permissions_saved: boolean;
   metadata_status: "unchanged" | "updated" | "failed";
-  metadata?: AidpKbDetail;
 }

@@ -118,13 +118,7 @@ const AidpSemanticChunksPanel: React.FC<AidpSemanticChunksPanelProps> = ({
   // Tags and user metadata come from the bound ontology domain; without a
   // binding the drawer keeps the plain text-only form.
   const { odId, metadataFields, retryMetadata } = useAidpChunkMetadata(binding);
-  const chunks = useMemo(
-    () => chunksQuery.data?.value ?? [],
-    [chunksQuery.data]
-  );
-  const total = chunksQuery.data?.total_count ?? chunks.length;
-  const hasMore = chunksQuery.data?.has_more ?? false;
-  const totalReliable = chunksQuery.data?.total_reliable !== false;
+  const total = chunksQuery.data?.total_count ?? 0;
   const searchActive = debouncedSearch.trim().length > 0;
   const activeQuery = searchActive ? searchQuery : chunksQuery;
   const { refetch } = activeQuery;
@@ -172,36 +166,21 @@ const AidpSemanticChunksPanel: React.FC<AidpSemanticChunksPanelProps> = ({
   // Deleting the last chunks of a page must not leave the user on an empty
   // page when earlier chunks still exist.
   useEffect(() => {
-    if (
-      !chunksQuery.isSuccess ||
-      chunksQuery.isFetching ||
-      chunks.length ||
-      page <= 1
-    )
-      return;
-    const lastPage = totalReliable
-      ? Math.max(1, Math.ceil(total / pageSize))
-      : page - 1;
+    if (!chunksQuery.isSuccess || chunksQuery.isFetching) return;
+    const lastPage = Math.max(1, Math.ceil(total / pageSize));
+    if (page <= lastPage) return;
     // A microtask, not requestAnimationFrame: the correction must also run when
     // the tab is in the background and no animation frames are being painted.
     let cancelled = false;
     queueMicrotask(() => {
       if (cancelled) return;
       setSelectedIds([]);
-      setPage(Math.min(page - 1, lastPage));
+      setPage(lastPage);
     });
     return () => {
       cancelled = true;
     };
-  }, [
-    chunksQuery.isSuccess,
-    chunksQuery.isFetching,
-    chunks.length,
-    page,
-    pageSize,
-    total,
-    totalReliable,
-  ]);
+  }, [chunksQuery.isSuccess, chunksQuery.isFetching, page, pageSize, total]);
 
   const displayedChunkIds = useMemo(
     () => displayChunks.map((chunk) => chunk.chunk_id),
@@ -229,30 +208,26 @@ const AidpSemanticChunksPanel: React.FC<AidpSemanticChunksPanelProps> = ({
     [displayedChunkIds]
   );
 
-  const refreshAfterWrite = useCallback(
-    async (reconcileSelection = false) => {
-      await Promise.all([
-        queryClient.invalidateQueries({
-          queryKey: [...scope.key, "chunks", kdsId, fileUuid],
-          refetchType: "none",
-        }),
-        queryClient.invalidateQueries({
-          queryKey: [...scope.key, "chunk-search", kdsId, fileUuid],
-          refetchType: "none",
-        }),
-      ]);
-      const refreshed = await refetch();
-      if (reconcileSelection && refreshed.isSuccess) {
-        const remainingIds = new Set(
-          refreshed.data.value.map((chunk) => chunk.chunk_id)
-        );
-        setSelectedIds((current) =>
-          current.filter((id) => remainingIds.has(id))
-        );
-      }
-    },
-    [fileUuid, kdsId, queryClient, refetch, scope.key]
-  );
+  const refreshAfterWrite = useCallback(async () => {
+    await Promise.all([
+      queryClient.invalidateQueries({
+        queryKey: [...scope.key, "chunks", kdsId, fileUuid],
+        refetchType: "none",
+      }),
+      queryClient.invalidateQueries({
+        queryKey: [...scope.key, "chunk-search", kdsId, fileUuid],
+        refetchType: "none",
+      }),
+    ]);
+    const refreshed = await refetch();
+    if (refreshed.isSuccess) {
+      const remainingIds = new Set(
+        refreshed.data.value.map((chunk) => chunk.chunk_id)
+      );
+      setSelectedIds((current) => current.filter((id) => remainingIds.has(id)));
+      return refreshed.data.total_count;
+    }
+  }, [fileUuid, kdsId, queryClient, refetch, scope.key]);
 
   // Search hits lack editable metadata and tags. Read the detail only on demand.
   const pendingAction = useRef<AbortController | null>(null);
@@ -333,6 +308,7 @@ const AidpSemanticChunksPanel: React.FC<AidpSemanticChunksPanelProps> = ({
     async (payload: AidpChunkFormPayload) => {
       if (!drawer) return;
       const targetId = drawer.chunk?.chunk_id;
+      let refreshedTotal: number | undefined;
       setSubmitting(true);
       const metadataWarning = t("aidpKnowledge.chunkMetadataSaveWarning");
       try {
@@ -381,7 +357,7 @@ const AidpSemanticChunksPanel: React.FC<AidpSemanticChunksPanelProps> = ({
             queryKey: [...scope.key, "chunk-detail", kdsId, targetId],
           });
         }
-        await refreshAfterWrite(true);
+        refreshedTotal = await refreshAfterWrite();
         setSubmitting(false);
       }
 
@@ -390,27 +366,13 @@ const AidpSemanticChunksPanel: React.FC<AidpSemanticChunksPanelProps> = ({
       if (detailReturnId !== null) setDetailId(detailReturnId);
       message.success(t("aidpKnowledge.chunkSaveSuccess"));
 
-      if (drawer.mode === "create" && !searchActive) {
-        try {
-          // AIDP's total_count is the current page's row count, not a global
-          // total, and page_size=1 errors on the real deployment, so probe
-          // with full pages until a short page marks the end of the file.
-          let lastCount = 0;
-          for (let probe = 1; probe <= 50; probe += 1) {
-            const data = await aidpKnowledgeService.listChunks(
-              kdsId,
-              fileUuid,
-              probe,
-              100
-            );
-            lastCount = (probe - 1) * 100 + data.value.length;
-            if (!data.has_more || data.value.length === 0) break;
-          }
-          setSelectedIds([]);
-          setPage(Math.max(1, Math.ceil(lastCount / pageSize)));
-        } catch (error) {
-          log.warn("Could not determine the last AIDP chunk page:", error);
-        }
+      if (
+        drawer.mode === "create" &&
+        !searchActive &&
+        refreshedTotal !== undefined
+      ) {
+        setSelectedIds([]);
+        setPage(Math.max(1, Math.ceil(refreshedTotal / pageSize)));
       }
     },
     [
@@ -447,7 +409,7 @@ const AidpSemanticChunksPanel: React.FC<AidpSemanticChunksPanelProps> = ({
       );
     } finally {
       await Promise.all([
-        refreshAfterWrite(true),
+        refreshAfterWrite(),
         ...deleteTargets.map((id) =>
           queryClient.invalidateQueries({
             queryKey: [...scope.key, "chunk-detail", kdsId, id],
@@ -763,15 +725,15 @@ const AidpSemanticChunksPanel: React.FC<AidpSemanticChunksPanelProps> = ({
         )}
       </div>
 
-      {!searchActive && !loadingFirstPage && chunks.length > 0 && (
+      {!searchActive && !loadingFirstPage && total > 0 && (
         <div className={styles.pagination}>
           <AidpPagination
             currentPage={page}
             pageSize={pageSize}
             pageSizeOptions={[...AIDP_CHUNK_PAGE_SIZE_OPTIONS]}
             total={total}
-            totalReliable={totalReliable}
-            hasMore={hasMore}
+            totalReliable
+            hasMore={chunksQuery.data?.has_more ?? false}
             onPageChange={handlePageChange}
             onPageSizeChange={handlePageSizeChange}
           />

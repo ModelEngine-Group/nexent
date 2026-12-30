@@ -260,10 +260,10 @@ def preview_import(owner, payload):
     return {"batch_id": batch_id, "summary": _summary(plan), "rows": _public_preview(plan)}
 
 
-def export_problems(owner, batch_id):
+def export_problems(owner, batch_id, *, include_passwords=True):
     preview = _CACHE.preview(batch_id, owner)
     rows = [
-        ImportRow(**row).work_values()
+        ImportRow(**(row if include_passwords else {**row, "password": ""})).work_values()
         for row, plan in zip(preview["rows"], preview["plan"]) if plan["action"] == "problem"
     ]
     if not rows:
@@ -283,7 +283,7 @@ def _check_admin_count(session, tenant_id, plan):
         raise ImportBatchError("admin_limit")
 
 
-def _remove_replaced_groups(session, tenant_id, user_id, ids, actor_id):
+def remove_replaced_groups(session, tenant_id, user_id, ids, actor_id):
     tenant_groups = select(TenantGroupInfo.group_id).where(TenantGroupInfo.tenant_id == tenant_id)
     active = (
         TenantGroupUser.user_id == user_id, TenantGroupUser.delete_flag == "N",
@@ -309,7 +309,7 @@ def _apply(session, owner, rows, plan):
     # Free seats for every replacement before applying additions, regardless of workbook order.
     for row, item in zip(rows, plan):
         if row.groups and item["user_id"]:
-            pending_additions[item["user_id"]] = _remove_replaced_groups(
+            pending_additions[item["user_id"]] = remove_replaced_groups(
                 session, tenant_id, item["user_id"], item["group_ids"], actor_id,
             )
 

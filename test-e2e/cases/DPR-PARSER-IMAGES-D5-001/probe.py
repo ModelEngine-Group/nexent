@@ -112,7 +112,7 @@ if role == "management":
     )
     evidence["migrations"] = {
         path.name: hashlib.sha256(path.read_bytes()).hexdigest()
-        for path in Path("/opt/deploy/sql/migrations").glob("*.sql")
+        for path in Path("/opt/nexent/sql/migrations").glob("*.sql")
     }
     modules = [
         "management.services.file.processing.parser",

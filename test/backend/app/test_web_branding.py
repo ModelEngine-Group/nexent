@@ -31,14 +31,28 @@ def test_branding_http_contract(tmp_path, monkeypatch):
         assert "etag" not in head.headers
         initial = client.get(url)
         assert initial.json()["productName"] == "Nexent"
+        assert initial.json()["aboutConfig"] == "close"
+        locale_urls = [f"/web_branding/assets/locales/{locale}/custom.json" for locale in ("zh", "en")]
+        assert all(client.get(locale_url).json()["aboutConfig"] == "close" for locale_url in locale_urls)
         assert int(head.headers["content-length"]) == len(initial.content)
         app.dependency_overrides[web_branding._is_super_admin] = lambda: True
         headers = {"If-Match": '"00000000000000000000000000000000"'}
         for name in ("First", "Latest"):
-            form = {"configZh": "{}", "configEn": f'{{"productName":"{name}"}}'}
+            form = {"configZh": '{"aboutConfig":"open"}',
+                    "configEn": f'{{"productName":"{name}","aboutConfig":"open"}}'}
             saved = client.post(save_url, data=form, headers=headers)
             assert saved.status_code == 200 and saved.json() == {"message": "success update"}
             assert "etag" not in saved.headers
+            assert all(client.get(locale_url).json()["aboutConfig"] == "open" for locale_url in locale_urls)
+
+        reopened = BrandingStore(tmp_path, store.defaults, 10)
+        app.dependency_overrides[web_branding.configured_store] = lambda: reopened
+        assert all(client.get(locale_url).json()["aboutConfig"] == "open" for locale_url in locale_urls)
+        hidden = client.post(save_url, data={"configZh": '{"aboutConfig":"close"}',
+                                            "configEn": '{"aboutConfig":"close"}'})
+        assert hidden.status_code == 200
+        assert all(client.get(locale_url).json()["aboutConfig"] == "close" for locale_url in locale_urls)
+        app.dependency_overrides[web_branding.configured_store] = lambda: store
 
         current = client.get(url, params={"rev": "0" * 32})
         assert current.status_code == 200 and current.json()["productName"] == "Latest"

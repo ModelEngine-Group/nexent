@@ -22,6 +22,7 @@ from nexent.memory.models import MemoryLayer, MemorySearchContext, MemorySearchR
 from nexent.memory.service import MemoryService
 from runtime.agentos.memory.router import get_memory_store_service
 from runtime.agentos.memory.delivery import notify_memory_stored
+from tools.local.system_descriptions import read_system_tool_descriptions, system_tool_description
 
 logger = logging.getLogger(__name__)
 
@@ -62,10 +63,13 @@ def materialize_memory(resource, actor: ServicePrincipal, conversation_id: int |
             logger.warning("External Memory notification exceeded write budget memory_id=%s", receipt.memory_id)
         return receipt.model_dump()
 
+    description_en, description_zh = system_tool_description(
+        read_system_tool_descriptions(actor.tenant_id), STORE_MEMORY_TOOL,
+    )
     tool = build_store_memory_tool({
         "tenant_id": actor.tenant_id, "user_id": actor.user_id, "agent_id": str(resource.agent_id),
         "conversation_id": str(conversation_id), "memory_service": MemoryService(backend_store=store),
-    })
+    }, description=description_en, description_zh=description_zh)
     return {STORE_MEMORY_TOOL: tool}, events
 
 

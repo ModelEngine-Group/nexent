@@ -38,6 +38,17 @@ def test_config_chart_launches_the_package_module(paused):
     migration_jobs = [doc for doc in documents if doc.get("kind") == "Job"
                       and doc["metadata"]["labels"].get("app") == "nexent-sql-migrate"]
     assert bool(migration_jobs) is not paused
+    if not paused:
+        migrator = migration_jobs[0]["spec"]["template"]["spec"]["containers"][0]
+        assert migrator["command"] == ["/opt/nexent/scripts/start-backend.sh", "true"]
+        assert migrator["envFrom"] == [
+            {"configMapRef": {"name": "nexent-config"}},
+            {"secretRef": {"name": "nexent-env"}},
+            {"secretRef": {"name": "nexent-monitoring-env"}},
+            {"secretRef": {"name": "nexent-secrets"}},
+        ]
+        assert {"name": "NEXENT_SQL_STARTUP_MODE", "value": "migrate"} in migrator["env"]
+        assert {"name": "NEXENT_SQL_SKIP_IF_CURRENT", "value": "true"} in migrator["env"]
     if paused:
         bootstrap = jobs[0]["spec"]["template"]["spec"]["containers"][0]
         assert {"name": "NEXENT_SQL_STARTUP_MODE", "value": "migrate"} in bootstrap["env"]

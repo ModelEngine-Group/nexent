@@ -453,13 +453,10 @@ class AidpKnowledgeService {
    * Update a knowledge base via the partial-update endpoint.
    * Omitted fields are left unchanged on the AIDP side.
    */
-  async updateKb(
-    id: string,
-    payload: AidpUpdateKbPayload
-  ): Promise<AidpKbDetail> {
+  async updateKb(id: string, payload: AidpUpdateKbPayload): Promise<void> {
     const url = buildUrl(API_ENDPOINTS.aidpMgmt.kbDetail(id), {});
 
-    const response = await fetchWithErrorHandling(url, {
+    await fetchWithErrorHandling(url, {
       method: "PUT",
       headers: {
         ...getAuthHeaders(),
@@ -467,9 +464,6 @@ class AidpKnowledgeService {
       },
       body: JSON.stringify(payload),
     });
-    const result = await response.json();
-
-    return result as AidpKbDetail;
   }
 
   /**
@@ -793,11 +787,7 @@ class AidpKnowledgeService {
   }
 
   /**
-   * List the semantic chunks AIDP generated for one file.
-   *
-   * The upstream contract filters by `file_uuid` only (no keyword search) and
-   * reports a global `total_count`; when the backend could not obtain one it
-   * marks the total unreliable so the page falls back to `has_more`.
+   * List one page of a file's chunks. The total covers the whole file.
    */
   async listChunks(
     id: string,
@@ -816,14 +806,7 @@ class AidpKnowledgeService {
       headers: getAuthHeaders(),
       signal,
     });
-    const result = await response.json();
-    return {
-      value: Array.isArray(result.value) ? result.value : [],
-      total_count:
-        typeof result.total_count === "number" ? result.total_count : 0,
-      has_more: result.has_more === true,
-      total_reliable: result.total_reliable !== false,
-    };
+    return (await response.json()) as AidpChunkListResponse;
   }
 
   /**
@@ -848,14 +831,7 @@ class AidpKnowledgeService {
       headers: getAuthHeaders(),
       signal,
     });
-    const result = await response.json();
-    return {
-      value: Array.isArray(result.value) ? result.value : [],
-      total_count:
-        typeof result.total_count === "number" ? result.total_count : 0,
-      has_more: false,
-      total_reliable: true,
-    };
+    return (await response.json()) as AidpChunkListResponse;
   }
 
   /** Read one chunk's full text and read-only metadata. */

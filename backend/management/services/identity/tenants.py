@@ -241,12 +241,41 @@ def _register_static_tools(tenant_id: str, actor: str) -> None:
     )
 
 
+def _provision_admin(tenant_id, tenant_name, created_by, admin):
+    """Commit the initial login, membership and default group with the tenant."""
+    from contracts.errors.codes import ErrorCode
+    from contracts.errors.exceptions import AppException
+    from infrastructure.rdb.client import bound_ambient_session, get_db_session
+    from management.db.identity.account import create_account
+    from management.db.identity.group import add_user_to_group
+    from management.db.identity.user_tenant import insert_user_tenant
+    from management.utils.account_passwords import hash_password, validate_password_strength
+
+    password = admin.password.get_secret_value()
+    if not validate_password_strength(password):
+        raise AppException(ErrorCode.PROFILE_PASSWORD_WEAK)
+    password_hash = hash_password(password)
+    with get_db_session() as session, bound_ambient_session(session):
+        group_id = create_tenant_with_default_group(
+            tenant_id=tenant_id, tenant_name=tenant_name, created_by=created_by,
+        )
+        account = create_account(
+            admin.email, password_hash, username=admin.username, created_by=created_by,
+            db_session=session, must_change_password=True,
+        )
+        user_id = account["user_id"]
+        insert_user_tenant(user_id, tenant_id, roles=["ADMIN"], created_by=created_by, db_session=session)
+        add_user_to_group(group_id, user_id, created_by, db_session=session)
+    return group_id, user_id
+
+
 def create_tenant(
     tenant_name: str,
     created_by: Optional[str] = None,
     skill_ids: Optional[List[int]] = None,
     skill_names: Optional[List[str]] = None,
-    locale: Optional[str] = None
+    locale: Optional[str] = None,
+    *, initial_admin=None,
 ) -> Dict[str, Any]:
     """
     Create a new tenant with default group
@@ -273,12 +302,16 @@ def create_tenant(
         raise ValidationError(
             f"Tenant with name '{tenant_name.strip()}' already exists")
 
+    if initial_admin is not None:
+        default_group_id, admin_id = _provision_admin(tenant_id, tenant_name.strip(), created_by, initial_admin)
+
     try:
-        default_group_id = create_tenant_with_default_group(
-            tenant_id=tenant_id,
-            tenant_name=tenant_name.strip(),
-            created_by=created_by,
-        )
+        if initial_admin is None:
+            default_group_id = create_tenant_with_default_group(
+                tenant_id=tenant_id,
+                tenant_name=tenant_name.strip(),
+                created_by=created_by,
+            )
 
         # Install requested skills for the new tenant
         # Prefer skill_names (ZIP-based installation) over skill_ids (legacy record-copy)
@@ -316,6 +349,7 @@ def create_tenant(
             "tenant_name": tenant_name.strip(),
             "default_group_id": str(default_group_id),
             "installed_skill_names": installed_skill_names,
+            **({"initial_admin_id": admin_id} if initial_admin is not None else {}),
         }
 
         logger.info(

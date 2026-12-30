@@ -1,0 +1,16 @@
+schema_version: '1.0'
+case_id: MCP-TOOL-DESCRIPTION-MIGRATION-D5-001
+preparation:
+  anchors: false
+  families: []
+implementations:
+  - framework: pytest
+    file: test_migration.py
+    selector: test_
+timeout_seconds: 300
+acceptance_bindings:
+  AC-01: [test_schema_and_retired_table_removal]
+  AC-02: [test_seed_coverage_and_owner_rows]
+  AC-03: [test_existing_descriptions_preserved]
+  AC-04: [test_idempotent_replay]
+  AC-05: [test_full_migration_keeps_current_catalog_localized]

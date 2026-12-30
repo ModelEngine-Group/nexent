@@ -27,15 +27,9 @@ change:
     - 契约模型拒绝非法 locale 与超长值；迁移 SQL 种子集合与 get_local_tools_classes() 加 SYSTEM_MANAGED_TOOL_NAMES 比对缺项即失败。
     - 前端统一入口 zh/en 切换与空值回落、行内编辑进入/Esc 放弃/保存回滚/未入库禁用、系统托管工具中文展示名。
     test_selectors:
-    - test/backend/database/test_tool_display_text_db.py
-    - test/backend/contracts/test_tool_display_text_contracts.py
-    - test/backend/services/test_tool_display_text_service.py
-    - test/backend/services/test_tool_discovery_protocol_title.py
     - test/backend/services/test_tool_configuration_service.py
     - test/backend/app/test_tool_config_app.py
     - test/backend/services/test_nl2agent_service.py
     - test/backend/services/test_mcp_internal_tool_search.py
-    - frontend/tests/component/toolDisplayText.test.tsx
-    - frontend/tests/component/toolDisplayNames.test.tsx
     - frontend/tests/component/ToolErrorStatus.test.tsx
-  notes: D1-D5 归属：组件契约（来源合并/可编辑标记/写入鉴权/扫描保护/前端 DOM）UT 充分，不新增 D1；迁移为部署边界风险，新增可执行 D5 用例 MCP-DISPLAY-TEXT-MIGRATION-D5-001，在一次性 PostgreSQL（--network none、tmpfs、--rm、唯一容器名）执行真实迁移 SQL，证明表/索引结构、68 条中英文种子覆盖、重复执行幂等且种子不覆盖既有 manual 行；准备为自包含（anchors false、families []），finally 仅停止本次容器。7.1 已在 live 集群（ns nexent，devspace dev -p light）完成：PUT 保存中文展示名→GET /tool/list 显示 get_doc→获取文档→英文回落→新建 agent 117 绑定 get_doc 与用户提供的模型 33（volceapi deepseek-v4.1-flash），POST /api/agent/run 运行 completed（conversation 64，26536 tokens 真实 LLM 调用）；read_bound_mcp_tools(117)+build_mcp_tool 证实 get_doc 工具 schema 描述仍为模型侧英文，运行后展示名仍为「获取文档」而模型侧 description 不变。
+  notes: D1-D5 归属：组件契约（来源合并/可编辑标记/写入鉴权/扫描保护/前端 DOM）UT 充分，不新增 D1；迁移为部署边界风险，新增可执行 D5 用例 MCP-DISPLAY-TEXT-MIGRATION-D5-001，在一次性 PostgreSQL（--network none、tmpfs、--rm、唯一容器名）执行真实迁移 SQL，证明表/索引结构、68 条中英文种子覆盖、重复执行幂等且种子不覆盖既有 manual 行；准备为自包含（anchors false、families []），finally 仅停止本次容器。7.1 已在 live 集群（ns nexent，devspace dev -p light）完成：PUT 保存中文展示名→GET /tool/list 显示 get_doc→获取文档→英文回落→新建 agent 117 绑定 get_doc 与用户提供的模型 33（volceapi deepseek-v4.1-flash），POST /api/agent/run 运行 completed（conversation 64，26536 tokens 真实 LLM 调用）；read_bound_mcp_tools(117)+build_mcp_tool 证实 get_doc 工具 schema 描述仍为模型侧英文，运行后展示名仍为「获取文档」而模型侧 description 不变。2026-12-28：展示文案专用测试随 MCP-TOOL-DESCRIPTION-20261228 退役删除，保留仍存在的选择器。

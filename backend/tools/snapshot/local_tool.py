@@ -12,7 +12,8 @@ from contracts.model.selection import model_record_revision
 from tools.local.catalog import apply_local_tool_descriptions, get_local_tools_description_zh
 from tools.local.execution import (
     LOCAL_PARAMETER_OVERRIDES_METADATA, LOCAL_SEARCH_TUNING_METADATA, apply_local_parameter_overrides,
-    apply_local_search_overrides, build_local_tool, local_tool_binding_id, local_tool_rerank_name, local_tool_revision,
+    apply_local_search_overrides, apply_local_tool_description_fallback, build_local_tool, local_tool_binding_id,
+    local_tool_rerank_name, local_tool_revision,
 )
 from tools.local.overrides import seal_tool_overrides
 from infrastructure.rdb.local_tool_records import read_shared_aidp_catalog_tool, read_workbench_scoped_aidp_tool
@@ -61,7 +62,7 @@ def export_scoped_shared_aidp(
     if params.get("kwargs") is None:
         params.pop("kwargs", None)
     options = ScopedSharedAidpOptions.model_validate(params)
-    base = build_local_tool(row, language, None, row["inputs"])
+    base = apply_local_tool_description_fallback(build_local_tool(row, language, None, row["inputs"]), row)
     expected = base.model_copy(update={"params": options.model_dump(), "metadata": tool.metadata})
     actual = tool.model_copy(update={"params": params})
     if expected != actual:
@@ -87,7 +88,7 @@ def export_local_tool(
     if len(matches) != 1:
         raise ValueError("Local SDK tool does not have one enabled instance")
     row = matches[0]
-    persisted = build_local_tool(row, language, tool.description_zh, tool.inputs)
+    persisted = build_local_tool(row, language, row.get("description_zh"), tool.inputs)
     metadata = tool.metadata or {}
     raw_overrides = metadata.get(LOCAL_SEARCH_TUNING_METADATA)
     parameters = metadata.get(LOCAL_PARAMETER_OVERRIDES_METADATA)
@@ -107,8 +108,9 @@ def export_local_tool(
         effective = apply_local_parameter_overrides(persisted, parameters)
     elif overrides is None:
         effective = persisted
+    expected = apply_local_tool_description_fallback(effective, row)
     if (metadata.keys() - {LOCAL_SEARCH_TUNING_METADATA, LOCAL_PARAMETER_OVERRIDES_METADATA}
-            or effective != tool.model_copy(update={"metadata": None})):
+            or expected != tool.model_copy(update={"metadata": None})):
         raise ValueError("Local SDK tool differs from its persisted instance")
     rerank_name = local_tool_rerank_name(effective)
     selected, default = _rerank_bindings(tenant_id, rerank_name) if rerank_name else (None, None)

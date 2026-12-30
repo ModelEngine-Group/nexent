@@ -21,8 +21,9 @@ from d5.scenarios.scenario_security_reliability_deployment import (
     _v260_merged_migration_equivalence,
     _migration_idempotency,
 )
-from shared.asset_registry import runtime_dir
+from shared.asset_registry import mark_asset_state, runtime_dir
 from shared.factories.compose import product_compose_args
+from shared.factories.knowledge import confirm_file_deletion
 from shared.factories.tenant import isolated_accounts
 from shared.cases import special_case_params
 from shared.config import repo_root
@@ -122,25 +123,45 @@ def _owned_file_state(index, file_id):
     assert re.fullmatch(r"[A-Za-z0-9_.-]+", index) and re.fullmatch(r"[a-f0-9-]+", file_id)
     return json.loads(postgres_scalar(
         "SELECT json_build_object('status',status,'bucket',bucket_name,'key',source_key,"
-        "'sha256',source_sha256,'error',error_code,'attempt',processing_attempt) "
-        "FROM nexent.knowledge_file_lifecycle_t "
+        "'sha256',source_sha256,'error',error_code,'attempt',processing_attempt,"
+        "'stage',stage,'task_id',process_task_id,'cleanse',cleanse_status,'runtime',runtime_status,"
+        "'worker',(SELECT j.status FROM nexent.file_cleanse_job_t j WHERE j.job_id=f.process_task_id "
+        "AND j.tenant_id=f.tenant_id AND j.file_id=f.file_id)) "
+        "FROM nexent.knowledge_file_lifecycle_t f "
         f"WHERE index_name='{index}' AND file_id='{file_id}' AND delete_flag='N'"
     ))
 
 
 async def _process_owned_file(api, index, uploaded):
+    file_id = uploaded["record"]["file_id"]
+    prior = _owned_file_state(index, file_id)
     response = await api.post("/file/process", json={
         "files": [_ingestion_spec(uploaded)], "index_name": index,
         "destination": "minio", "chunking_strategy": "basic",
     })
     assert_status(response, 201)
-    assert response.json()["process_tasks"]["task_id"]
-    for _ in range(60):
-        state = _owned_file_state(index, uploaded["record"]["file_id"])
-        if state["status"] in {"COMPLETED", "FAILED"}:
-            return state
+    task_id = response.json()["process_tasks"]["task_id"]
+    assert task_id
+    # A Management worker lease lasts 300 seconds. Reserve another dispatch cycle
+    # for publishing the child's terminal state to the file lifecycle.
+    deadline = time.monotonic() + 330
+    phases = []
+    while True:
+        state = await asyncio.to_thread(_owned_file_state, index, file_id)
+        phase = tuple(state[name] for name in (
+            "attempt", "stage", "status", "worker", "cleanse", "runtime", "error"
+        ))
+        if not phases or phases[-1] != phase:
+            phases.append(phase)
+        if state["task_id"] == task_id and state["attempt"] > prior["attempt"]:
+            if state["status"] in {"COMPLETED", "FAILED"}:
+                return state
+        if time.monotonic() >= deadline:
+            raise AssertionError(
+                f"Ingestion task {task_id} did not finish. "
+                f"Observed attempt/stage/status/worker/cleanse/runtime/error: {phases[-12:]}"
+            )
         await asyncio.sleep(2)
-    raise AssertionError("Management ingestion did not reach a terminal state")
 
 
 async def _data_process_recovery(identity) -> None:
@@ -155,7 +176,8 @@ async def _data_process_recovery(identity) -> None:
     async with temporary_knowledge_base(identity, prefix="d5-data-recovery") as kb:
         index = kb["index_name"]
         uploaded = await _upload_kb_file(identity, index)
-        state = _owned_file_state(index, uploaded["record"]["file_id"])
+        file_id = uploaded["record"]["file_id"]
+        state = _owned_file_state(index, file_id)
         assert state["status"] == "UPLOADED" and state["key"] == uploaded["object_name"]
         target = {"Bucket": state["bucket"], "Key": state["key"]}
         async with client("config", token=identity.access_token, timeout=MODEL_TIMEOUT) as api:
@@ -167,14 +189,30 @@ async def _data_process_recovery(identity) -> None:
                 try:
                     s3.delete_object(**target)
                     failed = await _process_owned_file(api, index, uploaded)
-                    assert failed["status"] == "FAILED" and failed["error"]
+                    assert failed["status"] == "FAILED" and failed["error"] == "CLEANSE_FAILED", failed["error"]
+                    assert failed["cleanse"] == "failed"
                 finally:
                     restored = s3.put_object(**target, Body=content, ContentType=source["ContentType"],
                                              Metadata=source["Metadata"], IfNoneMatch="*")
                     assert restored["ETag"] == source["ETag"]
-            retried = await _process_owned_file(api, index, uploaded)
-            assert retried["status"] == "COMPLETED", retried["error"]
-            assert retried["attempt"] > failed["attempt"]
+
+            # The knowledge page recovers by deleting the failed file and uploading again.
+            removed = await api.delete(
+                f"/indices/{index}/documents", params={"file_id": file_id, "scope": "full"},
+            )
+            await confirm_file_deletion(removed, index, file_id)
+            mark_asset_state("knowledge_files", file_id, "DELETED")
+
+            replacement = await _upload_kb_file(identity, index)
+            new_id = replacement["record"]["file_id"]
+            assert new_id != file_id, "The upload reused the failed file record"
+            assert _ingestion_spec(replacement)["filename"] == _ingestion_spec(uploaded)["filename"]
+            fresh = _owned_file_state(index, new_id)
+            assert fresh["status"] == "UPLOADED" and fresh["key"] == replacement["object_name"]
+            assert fresh["sha256"] == state["sha256"], "The new upload must contain the original bytes"
+            completed = await _process_owned_file(api, index, replacement)
+            assert completed["task_id"] != failed["task_id"]
+            assert completed["status"] == "COMPLETED" and not completed["error"], completed["error"]
 
 
 async def _redis_recovery(identity) -> None:

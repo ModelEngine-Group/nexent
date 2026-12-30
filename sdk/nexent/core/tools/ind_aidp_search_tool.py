@@ -87,16 +87,7 @@ class IndependentAidpSearchTool(Tool):
 
     name = INDEPENDENT_AIDP_SEARCH_TOOL_NAME
     is_user_selectable = True
-    description = (
-        "Searches independently configured AIDP knowledge bases using configured vector, full-text, graph or combined retrieval. "
-        "The configured knowledge bases are the default scope; callers may provide a "
-        "different kds_list for one invocation. Image results include safe image markers; copy a relevant marker "
-        "unchanged into the final answer and never invent or expose an AIDP image URL."
-    )
-    description_zh = (
-        "按已配置的向量、全文、图谱或组合方式检索独立 AIDP 知识库。工具配置提供默认知识库范围，"
-        "每次调用也可以传入不同的 kds_list。相关图片需原样引用结果中的安全图片标记。"
-    )
+    description = ""
     inputs = knowledge_search_inputs()
     init_param_descriptions = {
         "server_url": {
@@ -260,7 +251,7 @@ class IndependentAidpSearchTool(Tool):
                 filename=title,
                 score=str(chunk.get("score")) if chunk.get("score") is not None else None,
                 score_details={
-                    "chunk_id": chunk.get("id") if chunk.get("id") is not None else chunk.get("text_id"),
+                    "chunk_id": chunk.get("id"),
                     "retrieval_source": chunk.get("retrieval_source"),
                     "chunk_type": chunk_type,
                     "pages": chunk.get("pages", []),

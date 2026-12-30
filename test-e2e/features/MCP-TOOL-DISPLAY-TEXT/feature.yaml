@@ -5,7 +5,7 @@ module:
 feature:
   feature_id: MCP-TOOL-DISPLAY-TEXT
   name: Tool display text i18n isolated from model-facing text
-  status: active
+  status: retired
   description: Human-facing tool display names and descriptions are stored separately from model-facing tool text. Global seed rows keyed by tool_name serve built-in local tools across tenants; tenant rows keyed by tool_id store MCP manual edits and captured protocol titles. Reads merge stored sources per locale and fall back to the raw tool name / English description on the frontend. Editing is limited to tenant MCP tools the user may write; OpenAPI (outer-apis) tools are never editable. Display text never enters the agent prompt or tool schema.
   business_rules:
   - rule_id: MCP-TOOL-DISPLAY-TEXT-RULE-001
@@ -18,8 +18,7 @@ feature:
     description: MCP scan captures annotations.title (preferred) then title as a protocol display name without touching model-facing description. Capture never overwrites a manually edited name (name_source manual) and seed import never overwrites manual or seed text; a description-only manual edit does not freeze the name, so capture still refreshes a protocol-sourced name. Capture and seed import never delete or rewrite display text. A rename creates a new row whose protocol name comes from the current scan while old rows (including manual) stay in place without migration or backfill.
   - rule_id: MCP-TOOL-DISPLAY-TEXT-RULE-005
     description: The migration seeds zh/en names and descriptions for every built-in local tool and system-managed tool name (tool_name + locale, tool_id null, name_source and description_source seed). Seed insertion is idempotent via INSERT ... WHERE NOT EXISTS on the active (tool_name, locale) row and never overwrites an existing active row. A newly created tenant sees built-in Chinese display text on first login without any sync action.
-  required_test_stages:
-  - D5
+  required_test_stages: []
   source:
     requirement_ids: [MCP-TOOL-DISPLAY-TEXT-20261211]
-    notes: Display field plumbed through existing tool-list / mcp-tools surfaces plus two new endpoints. Component contracts (source merge, editable flags, write authorization, scan protection, frontend DOM fallback) are proven in traditional UT; the migration deployment boundary is proven by a disposable-PostgreSQL D5 case. No formal Case quota is manufactured.
+    notes: Retired on 2026-12-28. The separate ag_tool_display_text_t table, editable display names and display-text endpoints were superseded by MCP-TOOL-DESCRIPTION, which stores localized model-facing descriptions in ag_tool_info_t and drops the retired table.

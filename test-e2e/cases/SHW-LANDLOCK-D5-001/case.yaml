@@ -12,7 +12,8 @@ case:
   automation: automated
   objective: Verify SH-T02 with a mounted synthetic pair of runs on each local sandbox image.
   preconditions:
-    - Linux Docker engine with runc, Landlock ABI 3 or newer and local v2.9.1 lightweight and full images.
+    - Linux Docker engine with runc, Landlock ABI 3 or newer and local lightweight and full Nexent images (v2.9.1 or compatible).
+    - Both bases must run as sandbox, carry the matching variant label and lack the launcher before the COPY layer.
   test_data:
     profile: Isolated real containers without networking or deployed services
     files: Synthetic input and output files, a foreign run, links, FIFO and a replaceable directory

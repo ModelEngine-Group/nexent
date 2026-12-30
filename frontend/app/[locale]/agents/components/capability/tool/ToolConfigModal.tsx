@@ -62,6 +62,7 @@ import log from "@/lib/logger";
 import {
   isZhLocale,
   getLocalizedDescription,
+  resolveToolDescription,
   getKbDisplayName,
   mapKbIdsToDisplayNames,
   parseKbIds,
@@ -1942,10 +1943,7 @@ export default function ToolConfigModal({
       <ParamDialog
         variant="tool"
         layout="split"
-        description={getLocalizedDescription(
-          tool?.description,
-          tool?.description_zh
-        )}
+        description={resolveToolDescription(tool ?? {})}
         open={isOpen}
         title={
           <span className="flex min-w-0 flex-wrap items-center gap-2">

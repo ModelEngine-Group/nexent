@@ -28,8 +28,7 @@ _QUERY_TOKEN = re.compile(r'''(?:[^\s"']|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')+''
 
 class DeepSeekSearchTool(Tool):
     name = "deepseek_search"
-    description = "Search public webpages using DeepSeek for current information and return citable sources."
-    description_zh = "使用 DeepSeek 检索公开网页，获取实时信息并返回可引用的来源。"
+    description = ""
     inputs = {
         "query": {
             "type": "string",

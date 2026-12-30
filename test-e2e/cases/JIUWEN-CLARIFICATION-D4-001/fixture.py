@@ -13,6 +13,7 @@ import httpx
 
 from permission.authentication.session import generate_session_jwt
 from infrastructure.rdb.client import get_db_session
+from jiuwen_history import history_digests
 from management.db.models import AgentInfo, ConversationMessage, ConversationMessageUnit, ConversationRecord
 
 
@@ -31,12 +32,8 @@ def checked(response):
 
 
 def source_history(session, source):
-    ids = [c.conversation_id for c in session.query(ConversationRecord).filter_by(agent_id=source)]
-    result = {}
-    for model in [ConversationRecord, ConversationMessage, ConversationMessageUnit]:
-        records = session.query(model).filter(model.conversation_id.in_(ids)).order_by(*model.__table__.primary_key.columns)
-        result[model.__name__] = digest([{c.name: getattr(row, c.name) for c in model.__table__.columns} for row in records])
-    return result
+    ids = [c.conversation_id for c in session.query(ConversationRecord.conversation_id).filter_by(agent_id=source)]
+    return history_digests(session, ids)
 
 
 def save(path, state):

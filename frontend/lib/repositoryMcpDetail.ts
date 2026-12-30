@@ -1,3 +1,5 @@
+// Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 import type { McpTool } from "@/types/agentConfig";
 import type { CommunityMcpCard } from "@/types/mcpTools";
 
@@ -32,7 +34,9 @@ export function resolveRepositoryMcpTools(service: ToolSource): McpTool[] {
             typeof value.description === "string" ? value.description : "",
         };
       })
-      .filter((tool): tool is McpTool => tool !== null);
+      .filter(
+        (tool): tool is { name: string; description: string } => tool !== null
+      );
   }
 
   const toolNames = service.registryJson?._toolNames;

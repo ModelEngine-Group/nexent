@@ -97,10 +97,10 @@ from ext_components.aidp.services.aidp_service import (
     list_aidp_doc_history_impl,
     list_aidp_docs_impl,
     list_aidp_models_impl,
-    merge_graph_config_update,
     remove_aidp_docs_impl,
     retry_aidp_docs_impl,
     select_aidp_channel,
+    serialize_graph_config_update,
     stream_aidp_doc_impl,
     stream_aidp_preview_impl,
     update_aidp_kb_impl,
@@ -518,41 +518,9 @@ def _normalize_int_toggle(value: Any, default: int = 0) -> int:
 
 
 def _normalize_kb_config_fields(detail: dict) -> dict:
-    """Extract configuration fields the frontend expects from the AIDP detail response.
-
-    AIDP stores chunking and embedding configuration inside ``kms_config_str``
-    (a JSON string) and uses ``top_k`` instead of ``topk``. The frontend reads
-    ``chunk_mode``, ``embedding_model``, ``topk``, ``similarity``, ``vlm_model``,
-    ``caption_enable``, ``chunk_token_num`` and ``chunk_overlap_num`` as
-    top-level fields. Without this normalization every configuration field
-    on the detail "Information" tab renders as unknown ("-").
-    """
-    if not isinstance(detail, dict):
-        return detail
-
-    # Parse kms_config_str and merge its keys as top-level fields, but never
-    # overwrite a value already present at the top level (the top-level value
-    # is more authoritative if AIDP ever starts returning it natively).
-    raw_kms = detail.get("kms_config_str")
-    if isinstance(raw_kms, str) and raw_kms.strip():
-        try:
-            kms = json.loads(raw_kms)
-            if isinstance(kms, dict):
-                for key, value in kms.items():
-                    if key not in detail or detail[key] is None:
-                        detail[key] = value
-        except (json.JSONDecodeError, ValueError):
-            logger.warning("Failed to parse kms_config_str for KB %s", detail.get("kds_id"))
-
-    # Map AIDP's top_k -> topk (the frontend / create payload field name).
-    if "topk" not in detail or detail["topk"] is None:
-        top_k = detail.get("top_k")
-        if top_k is not None:
-            detail["topk"] = top_k
-
-    # Derive is_multimodal from caption_enable when not already present.
-    if "is_multimodal" not in detail or detail["is_multimodal"] is None:
-        detail["is_multimodal"] = _infer_is_multimodal(detail)
+    """Project the normalized AIDP detail onto the management response."""
+    detail["topk"] = detail.get("top_k")
+    detail["is_multimodal"] = _infer_is_multimodal(detail)
 
     # Summary configuration: a historical KB may not report these fields at
     # all, which means summaries are off. The hidden preview flag mirrors the
@@ -598,13 +566,10 @@ def _normalize_kb_config_fields(detail: dict) -> dict:
         if isinstance(hop, str) and hop.strip().isdigit():
             graph["retrieve_subgraph_hop"] = int(hop.strip())
         detail["graph_config"] = graph
-        # AIDP nests the graph LLM model inside graph_config; lift it to the
-        # top-level field the detail view renders when the top level has none.
-        top_model = detail.get("llm_model_name")
-        if not (isinstance(top_model, str) and top_model.strip()):
-            nested_model = graph.get("llm_model_name")
-            if isinstance(nested_model, str) and nested_model.strip():
-                detail["llm_model_name"] = nested_model
+        detail["llm_model_name"] = (graph.get("llm_model_name") or "").strip() or None
+    else:
+        detail["graph_config"] = None
+        detail["llm_model_name"] = None
 
     return detail
 
@@ -721,10 +686,10 @@ def _current_accessible_rows(
 
 def _has_kb_card_metadata(row: dict) -> bool:
     """Return whether the catalog row already contains every card field."""
-    has_name = bool(row.get("kds_name") or row.get("name"))
+    has_name = bool(row.get("kds_name"))
     has_description = "description" in row
-    has_created_at = "created_at" in row or "create_time" in row
-    has_multimodal = "is_multimodal" in row or "caption_enable" in row
+    has_created_at = "create_time" in row
+    has_multimodal = "caption_enable" in row
     return has_name and has_description and has_created_at and has_multimodal
 
 
@@ -748,18 +713,12 @@ def _load_cached_doc_count(server_url: str, api_key: str, kb_id: str) -> int:
 
 # Knowledge bases whose all-status history has already been reported as
 # unavailable. Documents are polled every few seconds while they process, so the
-# fallback is reported once per KB instead of once per poll.
+# missing channel is reported once per KB instead of once per poll.
 _HISTORY_FALLBACK_REPORTED: set[str] = set()
 
 
 def _log_history_fallback(kds_id: str, reason: str) -> None:
-    """Report (once per KB) that the document list fell back to ingested files.
-
-    The status column can only be filled from the history payload, so a silent
-    fallback shows up as a column of dashes. Logging the concrete reason keeps
-    the cause traceable: an AIDP build without the endpoint, a channel list whose
-    fields we cannot read, and a failing history request all land here.
-    """
+    """Report once per KB when no channel is available for upload history."""
     if kds_id in _HISTORY_FALLBACK_REPORTED:
         logger.debug(
             "AIDP file history still unavailable for KB %s (%s)",
@@ -781,13 +740,7 @@ def _resolve_doc_history_channel(
     api_key: str,
     kds_id: str,
 ) -> dict | None:
-    """Resolve the ingestion channel whose directory feeds ``kds_id``.
-
-    Returns ``None`` when AIDP exposes no channel carrying both ``fs_id`` and a
-    source directory, in which case the caller keeps using the completed-files
-    listing. The channel payload shape is reported when resolution fails, so an
-    unreadable field name is visible instead of silently degrading.
-    """
+    """History requires the channel file system and its source directory."""
     channels = get_cached_aidp_channels(
         server_url=server_url,
         api_key=api_key,
@@ -798,7 +751,7 @@ def _resolve_doc_history_channel(
     if channel is None:
         _log_history_fallback(
             kds_id,
-            "no channel exposes fs_id + a source dir (channels=%d, sample keys=%s)"
+            "no matching destination channel (channels=%d, sample keys=%s)"
             % (len(channels), sorted(channels[0].keys()) if channels else []),
         )
     return channel
@@ -902,9 +855,7 @@ async def list_knowledge_bases(
             "kds_id": kb_id,
             "kds_name": (
                 detail.get("kds_name")
-                or detail.get("name")
                 or row.get("kds_name")
-                or row.get("name")
                 or ""
             ),
             "description": detail.get("description") or row.get("description") or "",
@@ -1027,7 +978,7 @@ async def create_knowledge_base(
         # The registry row and its grants are written in one transaction.
         perms.create_permission_with_grants(
             kb_id=kds_id,
-            kds_name=body.name or aidp_result.get("kds_name") or aidp_result.get("name") or "",
+            kds_name=body.name,
             owner_user_id=user_id,
             tenant_id=tenant_id,
             grants=grants,
@@ -1131,9 +1082,7 @@ async def batch_read_knowledge_bases(
         return {
             "kds_id": kb_id,
             "kds_name": detail.get("kds_name")
-            or detail.get("name")
             or row.get("kds_name")
-            or row.get("name")
             or "",
             "description": detail.get("description")
             or row.get("description")
@@ -1254,9 +1203,7 @@ async def update_knowledge_base(
             )
         graph_updates = payload.pop("graph_config", None)
         if graph_updates is not None:
-            payload["graph_config"] = merge_graph_config_update(
-                {}, graph_updates
-            )
+            payload["graph_config"] = serialize_graph_config_update(graph_updates)
             # AIDP require is_exist_graph=true alongside any graph_config
             # edit; without it the PATCH returns HTTP 500. The graph is
             # confirmed enabled above, so echoing the flag is
@@ -1271,10 +1218,7 @@ async def update_knowledge_base(
     result = update_aidp_kb_impl(server_url, api_key, kds_id, payload)
 
     # Sync kds_name to permission table so the LLM name-to-id map stays current.
-    new_kds_name = (
-        (result.get("kds_name") if isinstance(result, dict) else None)
-        or body.name
-    )
+    new_kds_name = body.name
     if new_kds_name:
         perms.update_permission(
             kb_id=kds_id,

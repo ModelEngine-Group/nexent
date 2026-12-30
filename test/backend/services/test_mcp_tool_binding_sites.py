@@ -211,8 +211,7 @@ class TestToolPalette:
     @pytest.fixture
     def palette(self, mocker):
         mocker.patch("management.services.skill.shared_tool.shared_catalog_tool_ids", return_value=set())
-        mocker.patch.object(configuration, "attach_display_text")
-        mocker.patch.object(configuration, "attach_editable_flags")
+        mocker.patch.object(configuration, "attach_description_editable")
         mocker.patch.object(
             denylist, "load_tool_denylist", return_value=denylist.ToolDenylist(frozenset(), frozenset())
         )

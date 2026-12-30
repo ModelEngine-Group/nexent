@@ -205,6 +205,7 @@ feature_overrides:
   CHAT-TRAJECTORY: observability
   FAF-001: runtime
   MCP-REMOTE-SSL-VERIFY: mcp
+  MCP-TOOL-DESCRIPTION: mcp
   MCP-TOOL-DISPLAY-TEXT: mcp
   MSRF-001: model
   NAV-MENU-VISIBILITY: system
@@ -259,6 +260,7 @@ feature_overrides:
   F-110: context
   F-115: context
   F-152: northbound
+  NB-IDENTITY: northbound
   F-153: observability
   F-154: ops_dashboard
   F-155: system_configuration_alerts

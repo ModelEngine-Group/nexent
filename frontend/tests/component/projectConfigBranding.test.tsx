@@ -58,6 +58,53 @@ beforeEach(() => {
   );
 });
 
+it.each(["zh", "en"])(
+  "defaults external links to hidden in %s and saves enabling and disabling for both locales",
+  async (locale) => {
+    translations.locale = locale;
+    const messages = locale === "en" ? en : zh;
+    render(<ProjectConfigTab />);
+    const hide = screen.getByRole("radio", {
+      name: messages["project.config.about.us.close"],
+    });
+    const show = screen.getByRole("radio", {
+      name: messages["project.config.about.us.open"],
+    });
+    expect(hide).toBeChecked();
+    expect(show).not.toBeChecked();
+    for (const [index, value] of ["close", "open", "close"].entries()) {
+      fireEvent.click(value === "open" ? show : hide);
+      expect(value === "open" ? show : hide).toBeChecked();
+      fireEvent.click(
+        screen.getByRole("button", {
+          name: locale === "zh" ? /保\s*存/ : messages["common.save"],
+        })
+      );
+      await waitFor(() => expect(fetch).toHaveBeenCalledTimes(index + 1));
+      const [url, request] = vi.mocked(fetch).mock.calls[index];
+      expect(url).toBe("/api/config/project-config");
+      expect(request?.method).toBe("POST");
+      const body = request!.body as FormData;
+      for (const field of ["configZh", "configEn"]) {
+        expect(JSON.parse(body.get(field) as string)).toMatchObject({
+          aboutConfig: value,
+        });
+      }
+      await waitFor(() =>
+        expect(message.success).toHaveBeenCalledTimes(index + 1)
+      );
+    }
+  }
+);
+
+it("preserves an explicitly enabled external-link setting", () => {
+  useGlobalConfigStore.getState().setConfig({ aboutConfig: "open" });
+  render(<ProjectConfigTab />);
+  expect(
+    screen.getByRole("radio", { name: zh["project.config.about.us.open"] })
+  ).toBeChecked();
+});
+
 it.each([
   ["zh", zh],
   ["en", en],
@@ -216,7 +263,9 @@ it("uploads a separate image and keeps errors recoverable", async () => {
   expect(screen.getByRole("button", { name: /保\s*存/ })).toBeEnabled();
   fireEvent.click(screen.getByRole("button", { name: /保\s*存/ }));
   await waitFor(() =>
-    expect(message.success).toHaveBeenCalledWith(zh["project.config.update.success"])
+    expect(message.success).toHaveBeenCalledWith(
+      zh["project.config.update.success"]
+    )
   );
   const retry = vi.mocked(fetch).mock.calls[1][1]!.body as FormData;
   expect(retry.get("homeLogo")).toBe(file);

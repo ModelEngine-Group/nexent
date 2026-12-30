@@ -29,8 +29,6 @@ export interface AidpChunkListResponse {
   value: AidpChunk[];
   total_count: number;
   has_more: boolean;
-  /** False when AIDP did not report a global total and it was derived. */
-  total_reliable: boolean;
 }
 
 /** Body for adding a chunk: the contract accepts only these two fields. */

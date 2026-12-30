@@ -1,3 +1,5 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 import json
 import logging
 import os
@@ -13,9 +15,7 @@ logger = logging.getLogger("delete_file_tool")
 class DeleteFileTool(Tool):
     """File deletion tool for deleting a single file"""
     name = "delete_file"
-    description = "Delete one workspace file. This action is irreversible and does not delete directories."
-
-    description_zh = "删除单个工作区文件。此操作不可恢复，也不会删除目录。"
+    description = ""
 
     inputs = {
         "file_path": {

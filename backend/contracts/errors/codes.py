@@ -196,6 +196,11 @@ class ErrorCode(Enum):
         "120107"  # Personal KB quota below current usage
     )
 
+    # 02 - Invitation
+    TENANT_INVITE_CODE_EXHAUSTED = "120201"  # Invitation code usage limit reached
+    TENANT_INVITE_CODE_INVALID = "120202"  # Invitation code invalid or unavailable
+    TENANT_INVITE_CODE_EXPIRED = "120203"  # Invitation code past its expiry date
+
     # ==================== 13 External / 外部服务 ====================
     # 01 - DataMate
     DATAMATE_CONNECTION_FAILED = "130101"  # DataMate connection failed
@@ -261,6 +266,7 @@ class ErrorCode(Enum):
     AGENT_EVALUATION_JUDGE_MODEL_REQUIRED = "160207"
     AGENT_EVALUATION_ONLY_CREATOR_CAN_DELETE = "160208"
     AGENT_EVALUATION_EVALUATOR_REQUIRED = "160209"
+    AGENT_EVALUATION_SET_FILE_INVALID = "160210"  # Uploaded set file is corrupted or unreadable
     # 03 - AI generation
     AGENT_EVALUATION_QUERY_GENERATION_FAILED = "160301"
     AGENT_EVALUATION_QUERY_GENERATION_FORMAT = "160302"
@@ -332,6 +338,10 @@ ERROR_CODE_HTTP_STATUS = {
     ErrorCode.TENANT_PERSONAL_KB_QUOTA_EXCEEDED: 403,
     ErrorCode.TENANT_PERSONAL_KB_QUOTA_UNAVAILABLE: 503,
     ErrorCode.TENANT_PERSONAL_KB_QUOTA_BELOW_USAGE: 400,
+    # Tenant invitation codes (module 12)
+    ErrorCode.TENANT_INVITE_CODE_EXHAUSTED: 400,
+    ErrorCode.TENANT_INVITE_CODE_INVALID: 400,
+    ErrorCode.TENANT_INVITE_CODE_EXPIRED: 400,
     # Common - File
     ErrorCode.FILE_NOT_FOUND: 404,
     ErrorCode.FILE_UPLOAD_FAILED: 500,
@@ -398,6 +408,7 @@ ERROR_CODE_HTTP_STATUS = {
     ErrorCode.AGENT_EVALUATION_JUDGE_MODEL_REQUIRED: 400,
     ErrorCode.AGENT_EVALUATION_ONLY_CREATOR_CAN_DELETE: 403,
     ErrorCode.AGENT_EVALUATION_EVALUATOR_REQUIRED: 400,
+    ErrorCode.AGENT_EVALUATION_SET_FILE_INVALID: 400,
     ErrorCode.AGENT_EVALUATION_QUERY_GENERATION_FAILED: 500,
     ErrorCode.AGENT_EVALUATION_QUERY_GENERATION_FORMAT: 500,
     ErrorCode.AGENT_EVALUATION_QUERY_GENERATION_EMPTY: 400,

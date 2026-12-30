@@ -27,19 +27,7 @@ logger = logging.getLogger("ragflow_search_tool")
 
 class RAGFlowSearchTool(Tool):
     name = "ragflow_search"
-    description = (
-        "Performs a search on a RAGFlow knowledge base based on your query then returns the top search results. "
-        "A tool for retrieving domain-specific knowledge, documents, and information stored in RAGFlow knowledge bases. "
-        "Use this tool when users ask questions related to specialized knowledge, technical documentation, "
-        "domain expertise, or any information that has been indexed in RAGFlow datasets. "
-        "Suitable for queries requiring access to stored knowledge that may not be publicly available."
-    )
-
-    description_zh = (
-        "基于你的查询词在 RAGFlow 知识库中进行搜索，返回最相关的搜索结果。"
-        "适用于检索 RAGFlow 知识库中存储的领域专业知识、文档和信息。"
-        "当用户询问与专业知识、技术文档、领域专长或任何已在 RAGFlow 知识库中建立索引的信息相关的问题时，请使用此工具。"
-    )
+    description = ""
 
     inputs = {
         **knowledge_search_inputs(),

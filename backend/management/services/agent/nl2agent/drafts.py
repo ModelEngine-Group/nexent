@@ -131,6 +131,8 @@ def _build_tool_document(tool: dict[str, Any]) -> str:
                 tool.get("name") or "",
                 tool.get("origin_name") or "",
                 tool.get("description") or "",
+                tool.get("description_zh") or "",
+                tool.get("description_en") or "",
                 labels,
                 tool.get("usage") or "",
             )
@@ -182,9 +184,7 @@ def search_installed_mcp_tools_by_query(
     result_limit = max(0, min(limit, MAX_RECOMMENDATIONS))
 
     limited = scored_tools[:result_limit]
-    from management.services.tool.display_text import attach_display_text
-
-    attach_display_text([tool for _, _, tool in limited])
+    from contracts.agent.tool import resolve_tool_description_pair
 
     return [
         InstalledMcpToolRecommendation(
@@ -195,16 +195,18 @@ def search_installed_mcp_tools_by_query(
                 if tool.get("origin_name") is not None
                 else None
             ),
-            description=_collapse_whitespace(
-                str(tool.get("description") or "")
-            ),
+            description=_collapse_whitespace(str(description_en or "")),
+            description_zh=description_zh,
+            description_en=description_en,
             usage=str(tool.get("usage") or ""),
             labels=_normalize_labels(tool.get("labels")),
             inputs=_parse_tool_inputs(tool.get("inputs")),
             score=round(score, 4),
-            display_text=tool.get("display_text"),
         )
         for score, tool_id, tool in limited
+        for description_en, description_zh in [resolve_tool_description_pair(
+            tool.get("description"), tool.get("description_zh"), tool.get("description_en"),
+        )]
     ]
 
 

@@ -717,13 +717,13 @@ def _resolve_aidp_kb_info(kb_ids, user_id, tenant_id):
         return []
     resolved = []
     for row in snapshot.accessible_rows:
-        kds_id = str(row.get("kb_id") or row.get("kds_id") or "")
+        kds_id = str(row["kb_id"])
         if kds_id not in wanted:
             continue
         resolved.append(
             {
                 "kds_id": kds_id,
-                "display_name": row.get("kds_name") or row.get("name") or kds_id,
+                "display_name": row.get("kds_name") or kds_id,
                 "description": row.get("description") or "",
             }
         )

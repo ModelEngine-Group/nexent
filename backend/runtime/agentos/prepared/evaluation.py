@@ -74,6 +74,7 @@ from runtime.agentos.prepared.mcp import PreparedMCP
 from web.server.mcp_header_passthrough import apply_bound_mcp_headers
 from agentos.runtime_metadata import strip_reserved_runtime_metadata_fields
 from runtime.agentos.prepared.memory import materialize_memory, recheck_prepared_memory
+from tools.local.system_descriptions import read_system_tool_descriptions, system_tool_description
 from runtime.agentos.prepared.skills import materialize_skill_tools, skill_stage_path
 from runtime.execution.identity import uses_distributed_runtime
 from runtime.sandbox.ownership import get_coordinator, release_agentos_sandbox, reserve_agentos_sandbox
@@ -116,13 +117,18 @@ def _materialize_file_tools(bindings, actor, workspace_path, workspace_run_id):
     return tools
 
 
-def _materialize_parallel_executor(bindings):
+def _materialize_parallel_executor(bindings, tenant_id):
     if not bindings:
         return {}
     if len(bindings) != 1 or bindings[0].version != "1" or bindings[0].credential_ref is not None:
         raise ValueError("Unsupported parallel executor binding")
     config = ParallelExecutorBinding.model_validate(bindings[0].parameters)
-    return {"parallel_executor": build_parallel_executor_tool_config(config.default_timeout_seconds)}
+    description_en, description_zh = system_tool_description(
+        read_system_tool_descriptions(tenant_id), "parallel_executor",
+    )
+    return {"parallel_executor": build_parallel_executor_tool_config(
+        config.default_timeout_seconds, description=description_en, description_zh=description_zh,
+    )}
 
 
 def _agent_options(resource, language, sandbox_enabled):
@@ -243,6 +249,7 @@ def _materialize_agent(
     ))
     local_tools.update(_materialize_parallel_executor(
         [binding for binding in resource.tools if binding.tool_id == "parallel_executor"],
+        actor.tenant_id,
     ))
     local_tools.update(materialize_knowledge_search(
         [binding for binding in resource.tools if binding.tool_id == "knowledge_base_search"

@@ -15,7 +15,10 @@ import type {
   SkillChatPayload,
 } from "@/lib/skillChatDraft";
 
-const chat = vi.hoisted(() => ({ snapshot: {} as Record<string, unknown> }));
+const chat = vi.hoisted(() => ({
+  snapshot: {} as Record<string, unknown>,
+  events: [] as SkillCreationEvent[],
+}));
 vi.mock("react-i18next", () => ({
   useTranslation: () => ({ t: (key: string) => key, i18n: { language: "zh" } }),
 }));
@@ -37,14 +40,19 @@ vi.mock("@/app/newchat/assistant-ui/nl2skill-chat-panel", () => ({
   }) => (
     <div>
       <button onClick={onNewSession}>New conversation</button>
+      <button onClick={() => chat.events.forEach(onStreamEvent)}>
+        Stream events
+      </button>
       <button
         onClick={() => {
           onStreamEvent({ type: "agent_new_run" });
           onStreamEvent({
-            type: "skill_body",
-            content:
-              "---\nname: generated-skill\ndescription: Generated instructions\ntags: []\n---\n# Body",
+            type: "skill_metadata",
+            name: "generated-skill",
+            description: "Generated instructions",
+            tags: ["summary"],
           });
+          onStreamEvent({ type: "skill_body", content: "# Body" });
           onStreamEvent({ type: "done" });
         }}
       >
@@ -98,6 +106,11 @@ vi.mock("@/components/skill/SkillChatEditor", () => ({
   }) => (
     <div>
       <output aria-label="Generated name">{payload?.name ?? "empty"}</output>
+      <output aria-label="Generated description">{payload?.description}</output>
+      <output aria-label="Generated body">{payload?.content}</output>
+      <output aria-label="Generated files">
+        {JSON.stringify(payload?.files)}
+      </output>
       <output aria-label="Selected file">{selectedPath}</output>
       <output aria-label="Run status">{String(running)}</output>
       <button
@@ -134,6 +147,7 @@ vi.mock("@/components/skill/SkillChatEditor", () => ({
 beforeEach(() => {
   sessionStorage.clear();
   chat.snapshot = {};
+  chat.events = [];
 });
 function show() {
   const props = {
@@ -175,6 +189,12 @@ test("opens an independent dialog and feeds generated content to its editor", as
   expect(screen.getByLabelText("Generated name")).toHaveTextContent(
     "generated-skill"
   );
+  expect(screen.getByLabelText("Generated description")).toHaveTextContent(
+    "Generated instructions"
+  );
+  expect(screen.getByLabelText("Generated body")).toHaveTextContent("# Body");
+  fireEvent.click(screen.getByText("Read snapshot"));
+  expect(chat.snapshot.tags).toEqual(["summary"]);
   expect(screen.queryByText("skillChat.summary")).not.toBeInTheDocument();
   fireEvent.click(screen.getByText("Open reference"));
   expect(screen.getByLabelText("Selected file")).toHaveTextContent(
@@ -182,6 +202,64 @@ test("opens an independent dialog and feeds generated content to its editor", as
   );
   expect(props.onClose).not.toHaveBeenCalled();
 });
+test("applies a targeted script edit to the editor and next turn without losing other files", () => {
+  show();
+  const path = "scripts/weather.py";
+  const guide = { path: "references/guide.md", content: "Guide" };
+  const metadata = {
+    type: "skill_metadata",
+    name: "weather-test",
+    description: "Weather",
+    tags: [],
+  };
+  const stream = (...events: SkillCreationEvent[]) => {
+    chat.events = [...events, { type: "stream_closed" }];
+    fireEvent.click(screen.getByText("Stream events"));
+  };
+  stream(
+    { type: "agent_new_run" },
+    metadata,
+    { type: "skill_body", content: "Instructions" },
+    { type: "file_content", path, content: "return 'sunny'" },
+    { type: "file_content", ...guide },
+    { type: "done" }
+  );
+  stream(
+    { type: "target_files", paths: [path] },
+    { type: "agent_new_run" },
+    metadata,
+    { type: "file_content", path, content: "return " },
+    { type: "file_content", path, content: "'rainy'" },
+    { type: "done" }
+  );
+  const script = { path, content: "return 'rainy'" };
+  expect(screen.getByLabelText("Generated body")).toHaveTextContent(
+    "Instructions"
+  );
+  expect(
+    JSON.parse(screen.getByLabelText("Generated files").textContent!)
+  ).toEqual(expect.arrayContaining([script, guide]));
+  fireEvent.click(screen.getByText("Read snapshot"));
+  expect(chat.snapshot.files).toEqual(
+    expect.arrayContaining([
+      { path: "SKILL.md", content: "Instructions" },
+      script,
+      guide,
+    ])
+  );
+
+  stream(
+    { type: "target_files", paths: [path] },
+    { type: "agent_new_run" },
+    { type: "file_content", path, content: "broken" },
+    { type: "error" }
+  );
+  expect(screen.getByLabelText("Generated files")).toHaveTextContent("rainy");
+  fireEvent.click(screen.getByText("Generate skill"));
+  expect(screen.getByLabelText("Generated body")).toHaveTextContent(/^# Body$/);
+  expect(screen.getByLabelText("Generated files")).toHaveTextContent("[]");
+});
+
 test("passes manual edits back to the next conversation draft snapshot", () => {
   show();
   fireEvent.click(screen.getByText("Generate skill"));

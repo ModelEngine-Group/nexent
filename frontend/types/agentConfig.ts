@@ -277,8 +277,11 @@ export interface Tool {
   id: string;
   name: string;
   origin_name?: string;
-  description: string;
-  description_zh?: string;
+  description: string | null;
+  description_zh?: string | null;
+  description_en?: string | null;
+  /** Whether the current user may edit this MCP tool's localized description. */
+  description_editable?: boolean;
   source?: string;
   initParams: ToolParam[];
   is_available?: boolean;
@@ -295,12 +298,6 @@ export interface Tool {
   inputs?: string;
   category?: string;
   labels?: string[];
-  /** Captured MCP protocol title (annotations.title / title); display-only. */
-  protocol_title?: string | null;
-  /** Source-merged human-facing display text per locale; null fields fall back. */
-  display_text?: ToolDisplayTextPack;
-  /** Whether the current user may edit this tool's display text (service permission). */
-  display_text_editable?: boolean;
   /**
    * Knowledge base display names associated with this tool.
    * This is populated when the tool (e.g., knowledge_base_search) has knowledge bases configured.
@@ -314,26 +311,22 @@ export interface Tool {
   unavailable_reasons?: string[];
 }
 
-/** Resolved human-facing display text for one locale (source-merged single value). */
-export interface ToolDisplayTextEntry {
-  display_name?: string | null;
-  display_description?: string | null;
-}
+export type ToolDescriptionLocale = "zh" | "en";
 
-/** Display text pack keyed by locale; absent locales/fields fall back to raw tool text. */
-export interface ToolDisplayTextPack {
-  zh?: ToolDisplayTextEntry;
-  en?: ToolDisplayTextEntry;
-}
-
-export type ToolDisplayLocale = "zh" | "en";
-
-/** Request payload for editing one locale of an MCP tool's display text. */
-export interface ToolDisplayTextUpdateRequest {
+/** Request payload for editing one locale of an MCP tool's description. */
+export interface ToolDescriptionUpdateRequest {
   tool_id: number;
-  locale: ToolDisplayLocale;
-  display_name?: string | null;
-  display_description?: string | null;
+  locale: ToolDescriptionLocale;
+  description?: string | null;
+}
+
+/** Localized description values returned after an MCP tool description update. */
+export interface ToolDescriptionUpdateResponse {
+  tool_id: number;
+  description: string | null;
+  description_zh: string | null;
+  description_en: string | null;
+  description_editable: boolean;
 }
 
 export interface ToolParam {
@@ -729,14 +722,14 @@ export interface McpServer {
 // MCP tool interface definition
 export interface McpTool {
   name: string;
-  description: string;
+  description?: string | null;
+  description_zh?: string | null;
+  description_en?: string | null;
   parameters?: any;
   /** Tool registry id; absent when the scanned tool is not yet persisted. */
   tool_id?: number | null;
-  /** Source-merged human-facing display text per locale. */
-  display_text?: ToolDisplayTextPack;
-  /** Whether the current user may edit this tool's display text. */
-  display_text_editable?: boolean;
+  /** Whether the current user may edit this tool's localized description. */
+  description_editable?: boolean;
 }
 
 // MCP container interface definition

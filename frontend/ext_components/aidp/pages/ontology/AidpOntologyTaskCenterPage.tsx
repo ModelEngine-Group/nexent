@@ -56,16 +56,16 @@ interface TaskRow {
   error: OntologyTaskErrorInfo | null;
 }
 
-const toTaskRow = (task: AidpOntologyTask, index: number): TaskRow => ({
-  key: task.task_id ?? `${task.task_type ?? "task"}-${index}`,
-  task_id: task.task_id ?? "—",
-  task_type: task.task_type ?? "",
+const toTaskRow = (task: AidpOntologyTask, language: string): TaskRow => ({
+  key: task.task_id,
+  task_id: task.task_id,
+  task_type: task.task_type,
   description: task.description,
   status: ontologyTaskStatus(task.status),
   progress: task.progress ?? 0,
   start_time: task.start_time,
   end_time: task.end_time,
-  error: ontologyTaskErrorInfo(task.error_message),
+  error: ontologyTaskErrorInfo(task, language),
 });
 
 const AidpOntologyTaskCenterPage: React.FC = () => {
@@ -102,8 +102,11 @@ const AidpOntologyTaskCenterPage: React.FC = () => {
   });
 
   const rows = useMemo(
-    () => (tasksQuery.data?.value ?? []).map(toTaskRow),
-    [tasksQuery.data?.value]
+    () =>
+      (tasksQuery.data?.value ?? []).map((task) =>
+        toTaskRow(task, i18n.language)
+      ),
+    [tasksQuery.data?.value, i18n.language]
   );
   const totalCount = tasksQuery.data?.total_count ?? lastTotal ?? 0;
 
@@ -212,7 +215,7 @@ const AidpOntologyTaskCenterPage: React.FC = () => {
       key: "end_time",
       width: 180,
       render: (value: AidpOntologyTask["end_time"]) =>
-        value ? formatAidpDateTime(value) : "—",
+        formatAidpDateTime(value),
     },
     {
       title: t("aidpKnowledge.ontologyColumnActions"),

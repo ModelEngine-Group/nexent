@@ -1040,6 +1040,45 @@ printf '%s\n' 'TOKEN=legacy' 'NEXENT_MCP_INTERNAL_TOKEN=' > "$MERGE_ENV_ROOT/dep
 deployment_ensure_root_env "$MERGE_ENV_ROOT" "$MERGE_ENV_ROOT/docker" >/dev/null
 assert_eq 'NEXENT_MCP_INTERNAL_TOKEN=' "$(grep '^NEXENT_MCP_INTERNAL_TOKEN=' "$MERGE_ENV_ROOT/deploy/env/.env")" "the dedicated key should win even when explicitly empty"
 
+SPECIAL_ENV_ROOT="$TMP_DIR/special-env-root"
+mkdir -p "$SPECIAL_ENV_ROOT/docker" "$SPECIAL_ENV_ROOT/deploy/env"
+cat > "$SPECIAL_ENV_ROOT/deploy/env/.env.example" <<'EOF'
+SPECIAL_QUOTE=template
+SPECIAL_TRAILING=template
+SPECIAL_BACKTICK=template
+SPECIAL_BOTH=template
+EOF
+printf 'KEEP=yes\n' > "$SPECIAL_ENV_ROOT/deploy/env/.env"
+SPECIAL_QUOTE="single'quote only" \
+SPECIAL_TRAILING='ends-with-backslash\' \
+SPECIAL_BACKTICK='only`backtick $x \ y' \
+SPECIAL_BOTH='it'"'"'s `b` $x "q" \ # hash' \
+  deployment_ensure_root_env "$SPECIAL_ENV_ROOT" "$SPECIAL_ENV_ROOT/docker" >/dev/null
+SPECIAL_ENV_FILE="$SPECIAL_ENV_ROOT/deploy/env/.env"
+SPECIAL_ENV_CONTENT="$(cat "$SPECIAL_ENV_FILE")"
+assert_eq "NEXENT_DOTENV_BACKTICK='\`'" "$(head -n 1 "$SPECIAL_ENV_FILE")" "special character values should define the reserved backtick helper first"
+assert_eq "1" "$(grep -c '^NEXENT_DOTENV_BACKTICK=' "$SPECIAL_ENV_FILE")" "the reserved backtick helper should be written once"
+assert_contains "$SPECIAL_ENV_CONTENT" $'SPECIAL_QUOTE="single\'quote only"' "a value with a single quote should use double quotes"
+assert_contains "$SPECIAL_ENV_CONTENT" 'SPECIAL_TRAILING="ends-with-backslash\\"' "a trailing backslash should use double quotes for Compose compatibility"
+assert_contains "$SPECIAL_ENV_CONTENT" 'SPECIAL_BACKTICK='"'"'only`backtick $x \ y'"'"'' "a backtick without a single quote should stay single-quoted"
+assert_contains "$SPECIAL_ENV_CONTENT" 'SPECIAL_BOTH="it'"'"'s ${NEXENT_DOTENV_BACKTICK}b${NEXENT_DOTENV_BACKTICK} \$x \"q\" \\ # hash"' "a value with a single quote and backticks should reference the backtick helper"
+(
+  set -a
+  # shellcheck source=/dev/null
+  source "$SPECIAL_ENV_FILE"
+  set +a
+  assert_eq "single'quote only" "$SPECIAL_QUOTE" "sourced single quote value should match the original"
+  assert_eq 'ends-with-backslash\' "$SPECIAL_TRAILING" "sourced trailing backslash value should match the original"
+  assert_eq 'only`backtick $x \ y' "$SPECIAL_BACKTICK" "sourced backtick value should match the original"
+  assert_eq 'it'"'"'s `b` $x "q" \ # hash' "$SPECIAL_BOTH" "sourced single quote and backtick value should match the original"
+)
+cp "$SPECIAL_ENV_FILE" "$SPECIAL_ENV_ROOT/snapshot.env"
+deployment_ensure_root_env "$SPECIAL_ENV_ROOT" "$SPECIAL_ENV_ROOT/docker" >/dev/null
+cmp -s "$SPECIAL_ENV_ROOT/snapshot.env" "$SPECIAL_ENV_FILE" || {
+  echo "FAIL: special character .env preparation should be idempotent"
+  exit 1
+}
+
 EMPTY_ENV_ROOT="$TMP_DIR/empty-env-root"
 mkdir -p "$EMPTY_ENV_ROOT/deploy/env"
 : > "$EMPTY_ENV_ROOT/deploy/env/.env"

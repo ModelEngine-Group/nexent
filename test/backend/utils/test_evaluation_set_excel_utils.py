@@ -115,6 +115,9 @@ _BACKEND = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "
 if _BACKEND not in sys.path:
     sys.path.insert(0, _BACKEND)
 
+from contracts.errors.codes import ErrorCode
+from contracts.errors.exceptions import AppException
+
 import importlib as _importlib
 
 # Always force real ``openpyxl`` into sys.modules before reloading the
@@ -276,13 +279,17 @@ class TestParseShared:
 
     def test_unknown_file_extension_raises(self):
         raw = _make_xlsx_bytes(["query", "answer"], [["q", "a"]])
-        with pytest.raises(ValueError, match="Unsupported file type"):
+        with pytest.raises(AppException) as ei:
             parse_evaluation_cases_from_excel("cases.csv", raw)
+        assert ei.value.error_code == ErrorCode.AGENT_EVALUATION_SET_FILE_INVALID
+        assert "Unsupported file type" in ei.value.details["reason"]
 
     def test_required_column_missing(self):
         raw = _make_xlsx_bytes(["session_id"], [["s1"]])
-        with pytest.raises(ValueError, match="Missing required column"):
+        with pytest.raises(AppException) as ei:
             parse_evaluation_cases_from_excel("test.xlsx", raw)
+        assert ei.value.error_code == ErrorCode.AGENT_EVALUATION_SET_FILE_INVALID
+        assert "Missing required column" in ei.value.details["reason"]
 
     # ── Bilingual header parsing ────────────────────────────────────
 
@@ -346,21 +353,27 @@ class TestParseXlsx:
         wb = Workbook()
         buf = io.BytesIO()
         wb.save(buf)
-        with pytest.raises(ValueError, match="no header row"):
+        with pytest.raises(AppException) as ei:
             parse_evaluation_cases_from_excel("test.xlsx", buf.getvalue())
+        assert ei.value.error_code == ErrorCode.AGENT_EVALUATION_SET_FILE_INVALID
+        assert "no header row" in ei.value.details["reason"]
 
     def test_no_cases_raises(self):
         raw = _make_xlsx_bytes(["query", "answer"], [])
-        with pytest.raises(ValueError, match="no cases"):
+        with pytest.raises(AppException) as ei:
             parse_evaluation_cases_from_excel("test.xlsx", raw)
+        assert ei.value.error_code == ErrorCode.AGENT_EVALUATION_SET_FILE_INVALID
+        assert "no cases" in ei.value.details["reason"]
 
     def test_row_missing_query_raises(self):
         raw = _make_xlsx_bytes(
             ["query", "answer"],
             [["has query", "has answer"], ["", "has answer"]],
         )
-        with pytest.raises(ValueError, match="query is required"):
+        with pytest.raises(AppException) as ei:
             parse_evaluation_cases_from_excel("test.xlsx", raw)
+        assert ei.value.error_code == ErrorCode.AGENT_EVALUATION_SET_FILE_INVALID
+        assert "query is required" in ei.value.details["reason"]
 
     def test_row_missing_answer_is_ok(self):
         """answer is optional; row with only query should parse fine."""
@@ -396,8 +409,10 @@ class TestParseXls:
                 ["", "has answer"],
             ],
         )
-        with pytest.raises(ValueError, match="query is required"):
+        with pytest.raises(AppException) as ei:
             parse_evaluation_cases_from_excel("test.xls", raw)
+        assert ei.value.error_code == ErrorCode.AGENT_EVALUATION_SET_FILE_INVALID
+        assert "query is required" in ei.value.details["reason"]
 
     def test_row_missing_answer_is_ok(self):
         """answer is optional."""
@@ -412,8 +427,10 @@ class TestParseXls:
 
     def test_no_cases_raises(self):
         raw = _make_xlsx_bytes(["query", "answer"], [])
-        with pytest.raises(ValueError, match="no cases"):
+        with pytest.raises(AppException) as ei:
             parse_evaluation_cases_from_excel("test.xls", raw)
+        assert ei.value.error_code == ErrorCode.AGENT_EVALUATION_SET_FILE_INVALID
+        assert "no cases" in ei.value.details["reason"]
 
     def test_multiple_rows(self):
         raw = _make_xlsx_bytes(
@@ -428,3 +445,56 @@ class TestParseXls:
         raw = _make_xlsx_bytes(["query", "answer"], [["q1", "a1"]])
         cases = parse_evaluation_cases_from_excel("test.XLS", raw)
         assert len(cases) == 1
+
+
+# ---------------------------------------------------------------------------
+# parse_evaluation_cases_from_excel — corrupted / unreadable files
+# ---------------------------------------------------------------------------
+
+class TestParseCorruptFile:
+    """Bytes that no spreadsheet library can read map to the file-invalid domain error.
+
+    Regression: corrupted uploads used to escape as arbitrary library
+    exceptions and surface as a 500 from the upload endpoint's generic
+    handler; the parser now converts them to ``AppException`` with
+    ``AGENT_EVALUATION_SET_FILE_INVALID`` (HTTP 400).
+    """
+
+    @pytest.mark.parametrize("filename", ["corrupt.xlsx", "corrupt.xls"])
+    def test_corrupt_bytes_raise_file_invalid(self, filename):
+        with pytest.raises(AppException) as ei:
+            parse_evaluation_cases_from_excel(filename, b"not an excel file")
+        assert ei.value.error_code == ErrorCode.AGENT_EVALUATION_SET_FILE_INVALID
+        assert ei.value.details.get("reason")
+        assert ei.value.__cause__ is not None
+
+    @pytest.mark.parametrize("filename", ["empty.xlsx", "empty.xls"])
+    def test_empty_bytes_raise_file_invalid(self, filename):
+        with pytest.raises(AppException) as ei:
+            parse_evaluation_cases_from_excel(filename, b"")
+        assert ei.value.error_code == ErrorCode.AGENT_EVALUATION_SET_FILE_INVALID
+
+
+# ---------------------------------------------------------------------------
+# parse_evaluation_cases_from_excel — domain-exception pass-through
+# ---------------------------------------------------------------------------
+
+class TestParseExceptionPassThrough:
+    """An AppException raised while parsing must pass through unwrapped.
+
+    The corruption guard converts foreign library/ValueError failures to
+    ``AGENT_EVALUATION_SET_FILE_INVALID``; a domain ``AppException`` (e.g.
+    raised by a patched loader) must not be re-wrapped or hidden.
+    """
+
+    def test_app_exception_passes_through(self, mocker):
+        raw = _make_xlsx_bytes(["query", "answer"], [["q", "a"]])
+        mocker.patch.object(
+            _module,
+            "_load_rows",
+            side_effect=AppException(ErrorCode.COMMON_VALIDATION_ERROR, "inner"),
+        )
+        with pytest.raises(AppException) as ei:
+            parse_evaluation_cases_from_excel("test.xlsx", raw)
+        assert ei.value.error_code == ErrorCode.COMMON_VALIDATION_ERROR
+        assert str(ei.value) == "inner"

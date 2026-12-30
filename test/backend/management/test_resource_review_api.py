@@ -58,6 +58,29 @@ def test_decision_uses_application_id_without_revision(client, mocker):
     assert operation.call_args.args[:4] == (9007199254740993, "user", "tenant", "ADMIN")
 
 
+def test_withdrawal_uses_only_authenticated_identity_and_review_id(client, mocker):
+    operation = mocker.patch.object(reviews, "decide_repository_review", return_value={"withdrawn": True})
+    body = {"decision": "withdraw"}
+    assert client.post("/reviews/41/decision", json=body).status_code == 200
+    assert operation.call_args.args[:4] == (41, "user", "tenant", "ADMIN")
+    assert operation.call_args.args[4].decision == "withdraw"
+    for extra in ({"submitted_user_id": "user"}, {"reason": "note"}, {"tenant_id": "other"}):
+        assert client.post("/reviews/41/decision", json={**body, **extra}).status_code == 400
+    assert client.post("/reviews/skill/41/decision", json=body).status_code == 400
+    operation.assert_called_once()
+
+
+def test_take_down_requires_review_identity_and_no_client_listing_override(client, mocker):
+    operation = mocker.patch.object(reviews, "decide_repository_review", return_value={"taken_down": True})
+    body = {"decision": "take_down"}
+    assert client.post("/reviews/41/decision", json=body).status_code == 200
+    assert operation.call_args.args[:4] == (41, "user", "tenant", "ADMIN")
+    assert operation.call_args.args[4].decision == "take_down"
+    assert client.post("/reviews/41/decision", json={**body, "repository_id": "99"}).status_code == 400
+    assert client.post("/reviews/skill/41/decision", json=body).status_code == 400
+    operation.assert_called_once()
+
+
 @pytest.mark.parametrize(
     "error,status,code",
     [

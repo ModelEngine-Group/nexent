@@ -107,9 +107,7 @@ class TestFetchAidpImage:
 
 
 class TestProxyImageImplAidpPath:
-    """End-to-end: when the URL is AIDP-shaped, proxy_image_impl MUST route
-    through the AIDP fetcher, NOT the data-process-service or loopback
-    paths."""
+    """AIDP image URLs use the dedicated authenticated fetcher."""
 
     @pytest.mark.asyncio
     async def test_aidp_url_short_circuits_to_fetch_aidp_image(self, monkeypatch):
@@ -117,37 +115,21 @@ class TestProxyImageImplAidpPath:
         set_import_attribute(monkeypatch, image_service_module, "AIDP_API_KEY", "secret")
 
         sentinel = {"success": True, "base64": "abc", "content_type": "image/jpeg"}
-        called = {"aidp": False, "direct": False, "dp": False}
-
-        async def fake_aidp(url):
-            called["aidp"] = True
-            return sentinel
-
-        async def fake_direct(url):
-            called["direct"] = True
-
-        aidp_spy = AsyncMock(side_effect=fake_aidp)
-        direct_spy = AsyncMock(side_effect=fake_direct)
-
-        with patch_import_object_context(image_service_module, "_fetch_aidp_image", aidp_spy), patch_import_object_context(
-            image_service_module, "_fetch_image_directly", direct_spy
-        ):
+        aidp_spy = AsyncMock(return_value=sentinel)
+        with patch_import_object_context(image_service_module, "_fetch_aidp_image", aidp_spy):
             result = await image_service_module.proxy_image_impl(
                 "https://aidp.example.com/KnowledgeBase/Tenants/aidp/KnowledgeBases/kb-1/img.png"
             )
 
         assert result is sentinel
-        assert called["aidp"] is True
-        assert called["direct"] is False
+        aidp_spy.assert_awaited_once()
 
     @pytest.mark.asyncio
     async def test_non_aidp_url_does_not_go_through_aidp_path(self, monkeypatch):
         set_import_attribute(monkeypatch, image_service_module, "AIDP_SERVER_URL", "https://aidp.example.com")
         aidp = AsyncMock()
         fetch = AsyncMock(return_value={"success": True})
-        with patch_import_object_context(image_service_module, "_fetch_aidp_image", aidp), patch_import_object_context(
-            image_service_module, "_validate_loopback_url", return_value=None
-        ), patch_import_object_context(image_service_module, "fetch_image_content", fetch):
+        with patch_import_object_context(image_service_module, "_fetch_aidp_image", aidp), patch_import_object_context(image_service_module, "fetch_image_content", fetch):
             assert await image_service_module.proxy_image_impl("https://other.host/img.png") == {"success": True}
         aidp.assert_not_called()
         fetch.assert_awaited_once_with("https://other.host/img.png", user_id=None, tenant_id=None)

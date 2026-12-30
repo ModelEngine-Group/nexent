@@ -455,7 +455,7 @@ async def test_mcp_snapshot_rebuilds_only_the_signed_agent_version_and_server(mo
     from fastapi import HTTPException
 
     from tools.snapshot.model_bindings import create_model_config_from_record
-    from tools.snapshot.mcp import build_mcp_tool
+    from tools.snapshot.mcp import apply_mcp_tool_description_fallback, build_mcp_tool
     from management.services.agent.preparation import tools
     from tools.snapshot.compiler import compile_snapshot
     from nexent.core.agents.contracts.config import AgentConfig
@@ -484,7 +484,7 @@ async def test_mcp_snapshot_rebuilds_only_the_signed_agent_version_and_server(mo
     model_row = model_record(model_id=11)
     model = create_model_config_from_record(model_row)
     overrides = change.startswith("override")
-    compiled = [build_mcp_tool(tool_row)]
+    compiled = [apply_mcp_tool_description_fallback(build_mcp_tool(tool_row), tool_row)]
     if overrides or change.startswith("unknown_override"):
         definition = {**tool_row, "source": "mcp", "params": [
             {**param, "default": tool_row["instance_params"].get(param["name"], param["default"])}
