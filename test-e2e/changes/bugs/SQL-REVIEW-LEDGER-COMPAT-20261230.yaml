@@ -1,0 +1,47 @@
+schema_version: '1.0'
+change:
+  change_id: SQL-REVIEW-LEDGER-COMPAT-20261230
+  change_type: bugfix
+  bug_id: SQL-REVIEW-LEDGER-COMPAT-20261230
+  title: Preserve review migration completion across SQL consolidation and retries
+  description: Retain historical migration IDs while recognizing completed bundles and committed logical stages.
+  observed_behavior: The consolidated chain records no deleted source-file IDs. Forced replay can validate an already
+    settled legacy submission again and fail after its source is deleted; a later failure also leaves no whole-bundle receipt.
+  expected_behavior: Completed imports preserve settled decisions on replay. Failed imports do not retain completion
+    markers. A committed review stage survives later failures and is not imported again on retry.
+  escaped_stage: D5
+  coverage_gap:
+    type: missing_boundary
+    description: Empty-database equivalence and unchanged-checksum skipping did not exercise settled reviews on forced
+      complete-chain replay or failure after the import commits but before the bundle receipt is written.
+  feature_contract_changed: false
+  affected_features:
+    existing: [RESOURCE-CENTER-LIFECYCLE]
+    added: []
+    modified: []
+    retired: []
+  affected_cases:
+    existing: []
+    modified: [RESOURCE-CENTER-LIFECYCLE-D5-002]
+    added: []
+    retired: []
+  traditional_ut:
+    decision: reuse
+    behaviors:
+    - Preserve production runner ordering, original file receipts and account bundle construction.
+    - Preserve failure handling and the absence of an authoritative receipt after an unsuccessful runner invocation.
+    reason: Existing shell-process unit tests cover orchestration. PL/pgSQL predicates and transactional markers require
+      real PostgreSQL at the existing D5 deployment boundary; static source assertions would not detect the data regression.
+    test_selectors:
+    - test/backend/services/test_auth_migration_container_worker.py::test_worker_keeps_the_order_and_original_ledger_file
+    - test/backend/services/test_auth_migration_container_worker.py::test_worker_failure_never_publishes_a_receipt
+  notes: >-
+    The maintained baseline is RESOURCE-CENTER-LIFECYCLE-RULE-016 and the existing Case AC-02/AC-03; business SQL
+    and source order remain unchanged. Completion checks accept historical applied/baselined IDs, an already completed
+    v2.10 bundle and logical markers. Retirement records its marker after both cleanup statements. Review import records
+    its marker inside the import transaction. No historical source receipts are fabricated or removed. The six selected
+    regressions use complete pre-review, early-review, split-release, previous-bundle and current trees with the real runner, controlled
+    fixture data and database-trigger fault injection. They own network-isolated UUID containers and verify cleanup.
+    Existing broader backend/protocol smoke, its blocked status and acceptance obligations remain unchanged; selected SQL
+    regressions do not claim a complete Case acceptance pass. The pre-fix fresh/previous-bundle replay runs reproduced
+    the missing-source failure for an already approved submission. No current user database or deployment is accessed.

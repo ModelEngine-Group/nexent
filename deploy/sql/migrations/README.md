@@ -66,7 +66,7 @@ display-text table, in the original deployment order. All 54 standalone source f
 removed from this directory. Their names in the bundle identify the original
 sources, not additional files required for deployment.
 
-The executable SQL statements and the version-aware relative order of the 54
+The business SQL statements and the version-aware relative order of the 54
 included sources are preserved, with original filenames and SHA-256 checksums
 recorded at each section. Repeated leading copyright lines are
 omitted. The `\ir v2.9.1_004_review_preflight.sql` directive in the resource
@@ -76,6 +76,18 @@ transaction, repository locks, import flag and execution order while removing
 the dependency on the deleted source file. Source SHA-256 values identify the
 original files before this expansion. Removing the superseded source files
 avoids scheduling both the standalone migrations and their consolidated bundle.
+The review preflight ledger predicates additionally accept completed v2.10.0
+bundle receipts and logical stage markers while retaining all legacy migration
+IDs and applied/baselined status checks. `__once_obsolete_skill_listings_retired_v1`
+is recorded after the retirement statements finish; `__once_resource_review_import_v1`
+is recorded inside the review-import transaction before its commit. These markers
+allow retries after a later section fails, before the whole bundle receives its
+receipt, and preserve already settled review decisions. A failed review import
+rolls its completion marker back with its review rows. Neither marker creates
+historical source-file receipts. These ledger-only compatibility additions are
+the other exception to retaining source statements verbatim; the source hashes
+continue to identify the original files.
+
 Earlier release bundles, initialization SQL and the separate
 Ops migration directory remain unchanged.
 

@@ -2,7 +2,7 @@
 
 -- Nexent merged SQL migrations: v2.10.0
 -- Previous consolidated migration: v2.9.0_merged_migrations.sql
--- Source bodies retain deployment order and their original SQL statements.
+-- Business SQL and deployment order are retained; ledger guards include merged receipts.
 -- Leading copyright lines appear once above. The marked psql include is
 -- expanded at its original position; source hashes identify original files.
 -- Do not reorder or rewrite sections without equivalence validation.
@@ -466,6 +466,12 @@ WHERE listing.status = 'pending_review'
         FROM nexent.ag_skill_info_t AS skill
         WHERE skill.skill_id = listing.skill_id AND skill.delete_flag = 'N'
     );
+
+-- Consolidation compatibility: record this completed stage before later sections run.
+INSERT INTO nexent.schema_migrations (migration_id, checksum, status, source_file)
+VALUES ('__once_obsolete_skill_listings_retired_v1', 'one-shot-v1', 'applied',
+        'v2.10.0_merged_migrations.sql')
+ON CONFLICT (migration_id) DO NOTHING;
 
 -- Source migration: v2.9.0_021_local_source_staging.sql
 -- Source SHA-256: e9e3585b10f2b47d8e0c09ebc3b3663ea7754aa62f24f2620977159d83e28b12
@@ -973,18 +979,24 @@ BEGIN
             SELECT 1 FROM nexent.schema_migrations WHERE status IN ('applied','baselined')
             AND migration_id IN ('v2.8.0_004_resource_review_submissions.sql',
                                  'v2.9.0_018_resource_review_submissions.sql',
-                                 'v2.9.1_005_resource_review_submissions.sql')
+                                 'v2.9.1_005_resource_review_submissions.sql',
+                                 'v2.10.0_merged_migrations.sql',
+                                 '__once_resource_review_import_v1')
         ) INTO imported;
         SELECT EXISTS (
             SELECT 1 FROM nexent.schema_migrations WHERE status IN ('applied','baselined')
-            AND migration_id = 'v2.9.0_020_retire_obsolete_skill_listings.sql'
+            AND migration_id IN ('v2.9.0_020_retire_obsolete_skill_listings.sql',
+                                 'v2.10.0_merged_migrations.sql',
+                                 '__once_obsolete_skill_listings_retired_v1')
         ) INTO skill_retirement_applied;
     END IF;
     IF imported THEN
         -- Only the old branch migration needs correction. Preserve settled decisions.
         IF EXISTS (SELECT 1 FROM nexent.schema_migrations
                    WHERE migration_id IN ('v2.9.0_018_resource_review_submissions.sql',
-                                          'v2.9.1_005_resource_review_submissions.sql')
+                                          'v2.9.1_005_resource_review_submissions.sql',
+                                          'v2.10.0_merged_migrations.sql',
+                                          '__once_resource_review_import_v1')
                      AND status IN ('applied','baselined')) THEN RETURN; END IF;
         FOR candidate IN
             SELECT r.*,r.resource_snapshot->'payload' AS payload
@@ -1171,18 +1183,24 @@ BEGIN
             SELECT 1 FROM nexent.schema_migrations WHERE status IN ('applied','baselined')
             AND migration_id IN ('v2.8.0_004_resource_review_submissions.sql',
                                  'v2.9.0_018_resource_review_submissions.sql',
-                                 'v2.9.1_005_resource_review_submissions.sql')
+                                 'v2.9.1_005_resource_review_submissions.sql',
+                                 'v2.10.0_merged_migrations.sql',
+                                 '__once_resource_review_import_v1')
         ) INTO imported;
         SELECT EXISTS (
             SELECT 1 FROM nexent.schema_migrations WHERE status IN ('applied','baselined')
-            AND migration_id = 'v2.9.0_020_retire_obsolete_skill_listings.sql'
+            AND migration_id IN ('v2.9.0_020_retire_obsolete_skill_listings.sql',
+                                 'v2.10.0_merged_migrations.sql',
+                                 '__once_obsolete_skill_listings_retired_v1')
         ) INTO skill_retirement_applied;
     END IF;
     IF imported THEN
         -- Only the old branch migration needs correction. Preserve settled decisions.
         IF EXISTS (SELECT 1 FROM nexent.schema_migrations
                    WHERE migration_id IN ('v2.9.0_018_resource_review_submissions.sql',
-                                          'v2.9.1_005_resource_review_submissions.sql')
+                                          'v2.9.1_005_resource_review_submissions.sql',
+                                          'v2.10.0_merged_migrations.sql',
+                                          '__once_resource_review_import_v1')
                      AND status IN ('applied','baselined')) THEN RETURN; END IF;
         FOR candidate IN
             SELECT r.*,r.resource_snapshot->'payload' AS payload
@@ -1321,6 +1339,12 @@ CREATE INDEX IF NOT EXISTS idx_resource_review_source ON nexent.ag_resource_revi
  (resource_type,tenant_id,source_resource_id,review_status) WHERE delete_flag='N';
 CREATE INDEX IF NOT EXISTS idx_resource_review_publication ON nexent.ag_resource_review_t
  (resource_type,tenant_id,repository_id,review_status,reviewed_at DESC) WHERE delete_flag='N';
+
+-- Consolidation compatibility: commit the completion marker with the imported reviews.
+INSERT INTO nexent.schema_migrations (migration_id, checksum, status, source_file)
+VALUES ('__once_resource_review_import_v1', 'one-shot-v1', 'applied',
+        'v2.10.0_merged_migrations.sql')
+ON CONFLICT (migration_id) DO NOTHING;
 
 COMMIT;
 
