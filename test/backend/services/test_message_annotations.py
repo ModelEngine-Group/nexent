@@ -180,11 +180,12 @@ def test_service_passes_annotations_to_atomic_message_save(monkeypatch):
             captured.append({'content': content, **kwargs}) or (20, 0)
         ),
     )
-    request = AgentRequest(query='why stop?', conversation_id=1, history=[],
+    request = AgentRequest(query='why stop?', conversation_id=1, history=[], edited_from_message_id=10,
                            annotations=[ANNOTATION, {'quoted_text': ' '}])
     service.save_conversation_user(request, 'owner', 'tenant')
 
     assert captured[0]['content'] == 'why stop?'
+    assert captured[0]['edited_from_message_id'] == 10
     # The unusable second entry is dropped by normalization.
     assert [item.model_dump(mode='json') for item in captured[0]['annotations']] == [ANNOTATION]
     assert request._runtime_user_message_id == 20
@@ -383,3 +384,57 @@ def test_historical_turns_ignore_deleted_annotation_units(message_db):
     turns = module.get_historical_context(1, 3, 'owner', 'tenant')['conversation_turns']
 
     assert turns[0]['user_message'] == 'why stop?'
+
+
+@pytest.mark.parametrize("payload", ["{bad", None, "true", "0", "-1", '"17"'])
+def test_history_ignores_invalid_edit_origin_without_losing_question(monkeypatch, payload):
+    from management.services.conversation import service
+
+    record = {
+        "message_id": 20, "message_index": 2, "role": "user", "message_content": "updated",
+        "status": "completed", "minio_files": [],
+        "units": [{"unit_type": "message_edit_origin", "unit_content": payload}],
+    }
+    history = {"conversation_id": 1, "create_time": 0, "message_records": [record],
+               "search_records": [], "image_records": []}
+    monkeypatch.setattr(service, "get_conversation_history", lambda *args: history)
+
+    item = service.get_conversation_history_service(1, "owner")[0]["message"][0]
+
+    assert item["message"] == "updated"
+    assert "edited_from_message_id" not in item
+
+
+def test_edit_origin_round_trip_and_invalid_target(message_db, monkeypatch):
+    from management.services.conversation import service
+
+    module, _, _, engine = message_db
+    monkeypatch.setattr(module, '_lock_conversation_limit_scope', lambda *args: None)
+    original, _ = module.append_conversation_user_message(1, 'hello', [], 'owner')
+    edited, index = module.append_conversation_user_message(
+        1, 'how are you?', [], 'owner', edited_from_message_id=original,
+    )
+    with Session(engine) as session:
+        units = session.execute(text(
+            'SELECT unit_type, unit_content FROM nexent.conversation_message_unit_t WHERE message_id = :id'
+        ), {'id': edited}).mappings().all()
+    record = {'message_id': edited, 'message_index': index, 'role': 'user',
+              'message_content': 'how are you?', 'status': 'completed', 'units': units, 'minio_files': []}
+    history = {'conversation_id': 1, 'create_time': 0, 'message_records': [record],
+               'search_records': [], 'image_records': []}
+    monkeypatch.setattr(service, 'get_conversation_history', lambda *args: history)
+    item = service.get_conversation_history_service(1, 'owner')[0]['message'][0]
+    assert item['edited_from_message_id'] == original
+    assert item['message'] == 'how are you?'
+    with pytest.raises(conversation_message_write.AppException):
+        module.append_conversation_user_message(1, 'bad', [], 'owner', edited_from_message_id=999)
+
+
+@pytest.mark.parametrize('params', [
+    {}, {'conversation_id': 1, 'retry_user_message_id': 1}, {'conversation_id': 1, 'resume_message_id': 2},
+])
+def test_edit_requires_a_new_turn_in_an_existing_conversation(params):
+    from contracts.agent.requests import AgentRequest
+
+    with pytest.raises(ValueError, match='Editing requires'):
+        AgentRequest(query='edited', edited_from_message_id=1, **params)

@@ -342,6 +342,23 @@ type BranchableHistoryMessage = Parameters<
   typeof ExportedMessageRepository.fromBranchableArray
 >[0][number];
 
+// Resolve links again when an older page brings a missing source into scope.
+export function restoreEditedBranches(
+  entries: ExportedMessageRepository["messages"]
+): ExportedMessageRepository["messages"] {
+  const parents = new Map<string, string | null>();
+  return entries.map((entry) => {
+    const { message } = entry;
+    if (message.role !== "user") return entry;
+    const source = message.metadata.custom.editedFromMessageId;
+    const parent =
+      typeof source === "number" ? parents.get(String(source)) : undefined;
+    const parentId = parent === undefined ? entry.parentId : parent;
+    parents.set(message.id, parentId);
+    return parentId === entry.parentId ? entry : { ...entry, parentId };
+  });
+}
+
 const buildBranchableHistory = (
   messages: HistoryMessage[],
   positions?: ReadonlyMap<string, number>
@@ -1626,6 +1643,9 @@ export class RemoteConversationHistoryAdapter implements ThreadHistoryAdapter {
           // Empty saved usage must not fall back to another turn's live counters.
           stepTokenCounts,
           ...(turnMetrics ? { turnMetrics } : {}),
+          ...(msg.role === "user" && msg.edited_from_message_id != null
+            ? { editedFromMessageId: msg.edited_from_message_id }
+            : {}),
           ...(msg.role === "user" && msg.annotations?.length
             ? { annotations: fromMessageAnnotationWireItems(msg.annotations) }
             : {}),
@@ -1680,7 +1700,13 @@ export class RemoteConversationHistoryAdapter implements ThreadHistoryAdapter {
     );
     // The shared hook reconnects after loading; automatic resume appends
     // another assistant below the head and breaks the retry branch.
-    return { repository, plan: restoredPlan };
+    return {
+      repository: {
+        ...repository,
+        messages: restoreEditedBranches(repository.messages),
+      },
+      plan: restoredPlan,
+    };
   }
 
   // `append` is intentionally a no-op: in the remote-thread-list flow, message
