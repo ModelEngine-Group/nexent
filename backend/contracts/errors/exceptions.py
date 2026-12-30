@@ -143,6 +143,13 @@ class ForbiddenError(Exception):
     pass
 
 
+class ModelNotConfiguredError(ForbiddenError):
+    """The selected model is outside the target Agent's configured model list."""
+
+    def __init__(self):
+        super().__init__("The selected model is not configured for this Agent")
+
+
 class SignatureValidationError(Exception):
     """Raised when X-Signature header is missing or does not match the expected HMAC value."""
 

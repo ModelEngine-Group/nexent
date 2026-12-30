@@ -21,6 +21,7 @@ def payload(**fields):
 @pytest.mark.parametrize("error,status", [
     (prep.AdmissionScopeError("private"), 404),
     (prep.ForbiddenError("private"), 404),
+    (prep.ModelNotConfiguredError(), 403),
     (prep.PreparedTurnConflict("active"), 409),
     (prep.WorkbenchConfigVersionConflict(4), 409),
     (prep.WorkbenchError("denied", 403), 403),
@@ -31,6 +32,12 @@ def payload(**fields):
 def test_preparation_status(error, status):
     response = prep._preparation_error(error)
     assert response.status_code == status and "private" not in str(response.detail)
+
+
+def test_model_not_configured_preparation_error_keeps_forbidden_detail():
+    response = prep._preparation_error(prep.ModelNotConfiguredError())
+    assert response.status_code == 403
+    assert response.detail == "The selected model is not configured for this Agent"
 
 
 def test_metadata_updates_check_version_and_policy():

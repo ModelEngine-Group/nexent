@@ -7,8 +7,8 @@ from starlette.responses import StreamingResponse
 
 from web.server.app_factory import create_app
 from contracts.errors.exceptions import (
-    AgentNotFoundError, ForbiddenError, RunModelControlsError, SnapshotCompilationError, UnauthorizedError,
-    UnknownMCPArgumentOverrideError, ValidationError,
+    AgentNotFoundError, ForbiddenError, ModelNotConfiguredError, RunModelControlsError,
+    SnapshotCompilationError, UnauthorizedError, UnknownMCPArgumentOverrideError, ValidationError,
 )
 from management.api.agent import conversation_run
 from management.services.agent.runtime import client as runtime_client
@@ -163,6 +163,7 @@ async def test_deleted_analysis_model_returns_actionable_error(public_client, mo
 @pytest.mark.parametrize("failure,status,detail", [
     (UnauthorizedError("private identity"), 401, "Unauthorized"),
     (ForbiddenError("Access denied"), 403, "Access denied"),
+    (ModelNotConfiguredError(), 403, "The selected model is not configured for this Agent"),
     (ValidationError("Invalid input"), 422, "Invalid input"),
     (RunModelControlsError("model_not_available"), 404, {"code": "model_not_available"}),
     (RunModelControlsError("model_not_available", agent_id=48, agent_name="厨师助手", version_no=1),

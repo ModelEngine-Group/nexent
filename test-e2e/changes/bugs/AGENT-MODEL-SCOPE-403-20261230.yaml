@@ -1,0 +1,61 @@
+schema_version: '1.0'
+change:
+  change_id: AGENT-MODEL-SCOPE-403-20261230
+  change_type: bugfix
+  bug_id: AGENT-MODEL-SCOPE-403-20261230
+  title: Keep out-of-scope model selection as a 403 scope denial on prepared turns
+  description: >-
+    The prepared conversation turn path now distinguishes the Agent model allowlist
+    rejection from ownership failures so an explicit model outside the Agent's configured
+    set keeps the legacy 403 scope-denial response instead of an opaque 404 run-not-found.
+  observed_behavior: >-
+    POST /api/agent/run with an explicit model_id outside the target Agent's model_ids
+    returned HTTP 404 {"message":{"code":"AGENTOS_RUN_NOT_FOUND"}}. The management prepared
+    turn caught every ForbiddenError raised during snapshot preparation and mapped it to
+    the shared not-owned 404, while the legacy route and the formal D2 contract return 403
+    with "The selected model is not configured for this Agent".
+  expected_behavior: >-
+    Out-of-scope model selection keeps the existing 403 scope-denial response with the
+    original detail message on management and runtime preparation paths, while conversation
+    ownership failures remain opaque 404 AGENTOS_RUN_NOT_FOUND. The preference PATCH route
+    keeps its 403 MODEL_SELECTION_FORBIDDEN envelope.
+  escaped_stage: D2
+  coverage_gap:
+    type: missing_assertion
+    description: >-
+      The formal D2 fixture simulated the scope denial with a mocked forwarder and only
+      asserted HTTP 403, while traditional unit tests covered the ownership ForbiddenError
+      mapping but not the dedicated model-scope rejection through management prepared turns
+      and runtime preparation errors.
+  feature_contract_changed: false
+  affected_features:
+    existing: [CHAT-MODEL-CONTROLS]
+    added: []
+    modified: []
+    retired: []
+  affected_cases:
+    existing: [CHAT-MODEL-CONTROLS-D2-002]
+    added: []
+    modified: []
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    behaviors:
+      - Management prepared turn staging maps the model allowlist rejection to 403 with the existing detail message and rejects the turn without dispatching Runtime.
+      - Runtime preparation error mapping keeps the same 403 detail while generic ownership ForbiddenError remains 404 AGENTOS_RUN_NOT_FOUND.
+      - The public /api/agent/run error contract and the PATCH model selection route keep their existing statuses and payloads.
+    reason: >-
+      The regression is a catch-branch distinction in the preparation boundary, so unit
+      coverage at the management and runtime mapping points detects the opaque 404 directly;
+      the existing D2 case continues to own the HTTP scope-denial contract.
+    test_selectors:
+      - test/backend/services/test_run_model_controls.py
+      - test/backend/services/test_prepared_turn_admission_errors.py
+      - test/backend/runtime/test_conversation_preparation_boundaries.py
+      - test/backend/app/test_agentos_raw_handoff.py
+  notes: >-
+    Found during the three-model end-to-end matrix when an Agent configured with model 17
+    received model_id 34 and returned 404 AGENTOS_RUN_NOT_FOUND. The fix introduces
+    ModelNotConfiguredError as a ForbiddenError subclass and maps it explicitly before the
+    generic ownership catch in management prepared turns and runtime preparation errors; no
+    route, payload or permission policy changes.
