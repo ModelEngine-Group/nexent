@@ -77,6 +77,6 @@ change:
     preview command; apply uses the complete migration-with-accounts entrypoint. Historical auxiliary ledger
     rows are never fabricated. A complete chain is not one cross-file transaction: failure assertions protect
     the failing operation and business data while allowing earlier committed release steps. Existing source-reader
-    helpers are removed after their consumers move to the complete entrypoint. Reconciled develop 7d0de35bbc398af7dd79afeb07ab5e5b68f25301,
+    helpers are removed after their consumers move to the complete entrypoint. Reconciled develop 52bee7a7f11be88486ef49b20ade4c4772d210a5,
     including the upstream retirement of MCP-DISPLAY-TEXT-MIGRATION-D5-001 and the replacement MCP-TOOL-DESCRIPTION-MIGRATION-D5-001.
     No retired upstream Case is reactivated.'

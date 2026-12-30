@@ -37,3 +37,5 @@ notes: Migration preparation and upgrade verification use the production entrypo
   PostgreSQL fixture; uses NEXENT_AUTH_TEST_DSN and an authorized Docker daemon for labelled disposable deployment
   resources. Requires the Docker CLI, Bash, psql and cached nexent/nexent:latest and postgres:15-alpine images.
   No deployed Supabase is accessed; automatic_upgrade and cleanup helpers own and release their test resources.
+  Worker images package init.sql and the full migration directory only under /opt/nexent/sql, with account
+  tools under /opt/deploy/sql/tools; they do not inject a checkout-style runner.
