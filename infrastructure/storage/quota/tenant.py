@@ -7,8 +7,8 @@ from datetime import datetime
 
 from nexent.storage.models import StorageScope
 
+from infrastructure.rdb.cleanse_resources import bind_identity_resources
 from infrastructure.storage.knowledge.catalog import knowledge as knowledge_table
-from infrastructure.rdb.cleanse_resources import bind_cleanse_resources
 from infrastructure.rdb.composition import close_owned, record_engine
 from infrastructure.rdb.record_audit import RecordAudit
 from infrastructure.rdb.record_store import SQLRecordStore
@@ -130,7 +130,7 @@ def tenant_quota_read_ports(actor, *, context, usage=False):
 
 
 def bind_quota_identity(actor, engine):
-    return bind_cleanse_resources(
+    return bind_identity_resources(
         StorageScope('management', actor.tenant_id, actor.user_id,
                      {'cleanse_memberships', 'cleanse_accounts'}),
         engine,

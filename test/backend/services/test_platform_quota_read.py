@@ -138,6 +138,35 @@ def test_asset_owner_role_retains_actual_discovery_actor(platform):
     assert s.discovery_opened == [s.actor]
 
 
+@pytest.mark.parametrize('role', ['SU', 'ASSET_OWNER'])
+def test_tenantless_privileged_membership_can_read_platform_overview(platform, role):
+    s = platform
+    s.update('cleanse_memberships', tenant_id='')
+    s.update('cleanse_accounts', tenant_id='', user_roles=[role])
+    assert len(s.platform_reader.read(s.actor, context=context())['tenants']) == 3
+    assert s.discovery_opened == [s.actor]
+
+
+@pytest.mark.parametrize('role', ['USER', 'DEV', 'ADMIN', 'OPS'])
+def test_tenantless_ordinary_membership_cannot_read_platform_overview(platform, role):
+    s = platform
+    s.update('cleanse_memberships', tenant_id='')
+    s.update('cleanse_accounts', tenant_id='', user_roles=[role])
+    with pytest.raises(ScopeDenied):
+        s.platform_reader.read(s.actor, context=context())
+    assert not s.discovery_opened and not s.opened
+
+
+@pytest.mark.parametrize('role', ['SU', 'ASSET_OWNER'])
+def test_privileged_membership_in_another_real_tenant_is_refused(platform, role):
+    s = platform
+    s.update('cleanse_memberships', tenant_id='tenant-b')
+    s.update('cleanse_accounts', tenant_id='tenant-b', user_roles=[role])
+    with pytest.raises(ScopeDenied):
+        s.platform_reader.read(s.actor, context=context())
+    assert not s.discovery_opened and not s.opened
+
+
 def test_discovery_reads_all_pages(platform):
     s = platform
     with s.engine.begin() as conn:

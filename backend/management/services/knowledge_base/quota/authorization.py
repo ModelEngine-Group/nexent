@@ -1,7 +1,7 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """Live quota identity checks do not depend on KB visibility or user groups."""
 
-from contracts.access.roles import roles_from_record
+from contracts.access.roles import has_any_role, roles_from_record
 from nexent.storage.errors import ScopeDenied
 from nexent.storage.models import Comparison, PageRequest, RecordQuery
 
@@ -32,9 +32,19 @@ def quota_identity_roles(identity, actor, *, context):
             raise ScopeDenied()
         rows.append(page.items[0])
     member, account = rows
-    if member.get("tenant_id") != actor.tenant_id:
-        raise ScopeDenied()
     try:
-        return roles_from_record(account)
+        roles = roles_from_record(account)
     except ValueError as error:
         raise ScopeDenied() from error
+    member_tenant = member.get("tenant_id")
+    tenantless_privileged = member_tenant in (None, "") and has_any_role(
+        roles, {"SU", "ASSET_OWNER"}
+    )
+    if (
+        member.get("user_id") != actor.user_id
+        or account.get("user_id") != actor.user_id
+        or account.get("tenant_id") != member_tenant
+        or (member_tenant != actor.tenant_id and not tenantless_privileged)
+    ):
+        raise ScopeDenied()
+    return roles

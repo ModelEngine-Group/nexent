@@ -8,7 +8,7 @@ import sqlalchemy as sa
 from contracts.constants.constants import ASSET_OWNER_TENANT_ID
 from nexent.storage.models import StorageScope
 
-from infrastructure.rdb.cleanse_resources import bind_cleanse_resources
+from infrastructure.rdb.cleanse_resources import bind_identity_resources
 from infrastructure.rdb.composition import close_owned, record_engine
 from infrastructure.rdb.knowledge_search_records import KnowledgeRecord
 from infrastructure.rdb.record_store import SQLRecordStore
@@ -61,8 +61,9 @@ def bind_collection_permissions(actor, engine):
 def collection_metadata_ports(actor, *, context):
     engine, owned = record_engine(context), []
     try:
-        identity = bind_cleanse_resources(StorageScope('management', actor.tenant_id, actor.user_id,
-            {'cleanse_memberships', 'cleanse_accounts', 'cleanse_group_memberships', 'cleanse_groups'}), engine)
+        identity = bind_identity_resources(StorageScope('management', actor.tenant_id, actor.user_id,
+            {'cleanse_memberships', 'cleanse_accounts', 'cleanse_group_memberships', 'cleanse_groups'}),
+            engine, groups=True)
         owned.append(identity)
         permissions = bind_collection_permissions(actor, engine)
         owned.append(permissions)

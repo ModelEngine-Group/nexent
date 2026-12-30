@@ -1,0 +1,92 @@
+schema_version: '1.0'
+change:
+  change_id: QUOTA-TENANTLESS-PLATFORM-OVERVIEW-20261230
+  change_type: bugfix
+  bug_id: BUG-QUOTA-TENANTLESS-PRIVILEGED-IDENTITY
+  title: Resolve tenantless SU and ASSET_OWNER identities for platform quota access
+  description: >-
+    Quota identity binding now looks up the actor's own membership and account rows with
+    the production joined projection, accepting the empty/NULL legacy tenant only when the
+    account carries SU or ASSET_OWNER. The shared identity binder also backs the collection
+    metadata port used by the runtime usage callback, so GET /api/platform/quota/overview
+    completes for tenantless privileged accounts while ordinary roles and foreign-tenant
+    memberships remain fail-closed.
+  observed_behavior: >-
+    SU and ASSET_OWNER accounts whose user_tenant_t row has tenant_id='' received 403
+    "This operation requires SU or ASSET_OWNER role" from GET /api/platform/quota/overview.
+    Login resolves the empty tenant to the first active tenant (or the ASSET_OWNER virtual
+    tenant), but the quota identity SQL filtered memberships and accounts by that resolved
+    tenant and found no row. After fixing the quota binder only, the same request still
+    failed: PlatformQuotaOverview reads tenant usage through the runtime
+    authorize-collection-metadata callback (view=usage), whose collection_metadata_ports
+    identity still used the tenant-scoped cleanse binding and raised ScopeDenied.
+  expected_behavior: >-
+    An active SU or ASSET_OWNER account with a tenantless membership row can read the
+    platform quota overview and pass quota identity checks on its real SQL shape. A
+    tenantless ordinary user, a privileged user whose only membership belongs to another
+    real tenant, and duplicate matching active memberships remain denied. A user with
+    memberships in multiple tenants still resolves the row for the actor's tenant.
+  escaped_stage: D1
+  coverage_gap:
+    type: no_gap
+    description: >-
+      The existing D2 Cases API-040, API-041, API-042 and API-043 already assert the
+      platform overview and tenant quota API contract for SU/ASSET_OWNER and 403 for
+      ordinary roles, so they detect the defect without modification once run against
+      the real tenantless bootstrap identity. Traditional UT missed it because the quota
+      fixtures built fake ports or used the tenant-scoped cleanse binder instead of the
+      production SQL projection, and no test exercised the internal collection metadata
+      usage authorization with a tenantless identity.
+  feature_contract_changed: false
+  affected_features:
+    existing: [F-026, F-027]
+    added: []
+    modified: []
+    retired: []
+  affected_cases:
+    existing: [API-040, API-041, API-042, API-043]
+    added: []
+    modified: []
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    test_selectors:
+      - test/backend/services/test_quota_identity_binding.py
+      - test/backend/services/test_platform_quota_read.py
+      - test/backend/services/test_tenant_quota_read.py
+      - test/backend/services/test_collection_usage_authorization.py
+    behaviors:
+      - The production joined cleanse_accounts SQL projection resolves an active tenantless SU or ASSET_OWNER membership for quota identity checks.
+      - A tenantless ordinary role is refused, a privileged membership in another real tenant is refused, duplicate matching active memberships fail closed, and a multi-tenant user still resolves the row for the actor's tenant.
+      - The production collection metadata port authorizes usage-view metadata for tenantless SU and ASSET_OWNER identities and refuses a tenantless ordinary identity.
+    reason: >-
+      The defect is in the SQL identity projection and authorization port, not only in a
+      mocked service branch. Strengthening the existing quota and collection metadata UT
+      with SQLite tables shaped like the production joined cleanse_accounts subquery and
+      switching the tenant quota fixture to the production bind_quota_identity gives
+      deterministic regression coverage. Broader quota, capacity, metadata, listing and
+      cleanse authorization suites were kept in the run to catch binding regressions.
+  no_case_change_reason: >-
+    The D2 cases API-040 through API-043 were read and executed: they already cover the
+    platform overview, capacity round trip, SU tenant hard quota update/delete, role
+    denial and allocation conflicts, so all four were selected unchanged as regression
+    only. No new Case or script edit is required to detect this identity defect.
+  notes: >-
+    Baseline develop 52bee7a7f1. Found while testing the system configuration platform
+    quota tab after the recent hot-configuration changes; no sibling document checkout
+    exists, so this lightweight bugfix record carries the design and verification
+    evidence. No product feature contract changes. Files fixed:
+    infrastructure/rdb/cleanse_resources.py (shared tenantless-aware identity binder),
+    infrastructure/storage/quota/tenant.py (quota identity uses it),
+    infrastructure/storage/knowledge/collection_metadata.py (metadata identity uses it with
+    group datasets), and
+    backend/management/services/knowledge_base/quota/authorization.py (tenantless allowed
+    only for SU/ASSET_OWNER). Pre-fix evidence: live GET /api/platform/quota/overview
+    returned 403 for SU and ASSET_OWNER; the new tenantless platform UT failed on the old
+    binder; an in-pod probe showed collection_metadata_ports raising ScopeDenied while
+    tenant_quota_read_ports succeeded. Post-fix evidence: live request returned 200 for
+    SU and ASSET_OWNER and 403 for tenant admin and regular user; run_cases.py returned
+    PASS for API-040, API-041, API-042 and API-043 on 2026-12-30; targeted UT 45 passed,
+    quota/capacity UT 239 passed, and the collection metadata/listing/inventory/summary/
+    cleanse-authorization selection 164 passed. Copyright check and git diff --check
+    are recorded outside the formal record.
