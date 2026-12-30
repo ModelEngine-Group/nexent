@@ -27,6 +27,7 @@ from shared.factories.knowledge import confirm_file_deletion
 from shared.factories.tenant import isolated_accounts
 from shared.cases import special_case_params
 from shared.config import repo_root
+from shared.deployment_guard import DeploymentGuard, SCOPES
 from shared.http import MODEL_TIMEOUT, assert_status, client, config_save_payload, redacted_response_body
 from shared.sse import read_sse
 
@@ -215,10 +216,13 @@ async def _data_process_recovery(identity) -> None:
 
 
 async def _redis_recovery(identity) -> None:
-    destructive_deployment_enabled()
     from shared.factories.agent import retrieval_agent
 
-    async with retrieval_agent(identity) as agent_id, temporary_conversation(identity, "D5 Redis recovery") as conversation_id:
+    async with (
+        DeploymentGuard("REL-04", *SCOPES["REL-04"]) as deployment,
+        retrieval_agent(identity) as agent_id,
+        temporary_conversation(identity, "D5 Redis recovery") as conversation_id,
+    ):
         async with client("runtime", token=identity.access_token, timeout=MODEL_TIMEOUT) as api:
             baseline = await api.get(f"/conversation/{conversation_id}")
         assert_status(baseline, 200)
@@ -253,7 +257,7 @@ async def _redis_recovery(identity) -> None:
                                 continue
                             if not fault_injected and isinstance(event, dict) and event.get("type") == "agent_new_run":
                                 fault_injected = True
-                                await _compose_service("stop", "redis")
+                                await deployment.action("stop", "redis")
                                 try:
                                     async with client("runtime", token=identity.access_token, timeout=30) as stopper:
                                         outage_stop = await stopper.get(f"/agent/stop/{conversation_id}")
@@ -262,14 +266,14 @@ async def _redis_recovery(identity) -> None:
                                     # acceptable; recovery and retry are still required.
                                     pass
                                 finally:
-                                    await _compose_service("start", "redis")
+                                    await deployment.action("start", "redis")
                                 await _wait_runtime_ready(identity)
                         else:
                             stream_finished = True
                 finally:
                     if fault_injected:
                         # Idempotent even when the normal path already started it.
-                        await _compose_service("start", "redis")
+                        await deployment.action("start", "redis")
 
         assert fault_injected, "agent run ended before Redis fault injection; recovery was not tested"
         if outage_stop is not None:

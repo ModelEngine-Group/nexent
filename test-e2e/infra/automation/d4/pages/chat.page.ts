@@ -8,7 +8,10 @@ import { registerReadyAsset, resolveReadyAsset } from "../runner/assets";
 
 /** A path or a full setFiles payload (name/mimeType/buffer). */
 type AttachmentPayload = string | Parameters<FileChooser["setFiles"]>[0];
-type CompletionOptions = { confirmAbortedRunInHistory?: boolean };
+type CompletionOptions = {
+  confirmAbortedRunInHistory?: boolean;
+  requireCompletionIndicator?: boolean;
+};
 
 class ChatCompletionTimeoutError extends Error {
   constructor(phase: string, timeout: number) {
@@ -128,18 +131,6 @@ export class ChatPage {
     await this.page.locator('[data-slot="model-selector-item"]')
       .filter({ has: this.page.getByText(displayName, { exact: true }) }).click();
     await expect(trigger.getByText(displayName, { exact: true })).toBeVisible();
-  }
-
-  async selectMode(mode: "规划" | "执行"): Promise<void> {
-    const label = `${mode}模式`;
-    const trigger = this.page.getByRole("button", { name: /^(规划|执行)模式$/, exact: true })
-      .and(this.page.locator('button[aria-haspopup="dialog"]'));
-    await expect(trigger).toBeVisible();
-    if ((await trigger.innerText()).trim() !== label) {
-      await trigger.click();
-      await this.page.getByRole("dialog").getByRole("button", { name: label, exact: true }).click();
-    }
-    await expect(trigger).toHaveText(label);
   }
 
   /** Poll the composer until its text matches, for async transcription and streamed input. */
@@ -283,8 +274,10 @@ export class ChatPage {
     const uiTimeout = () => remaining("UI completion");
     const last = this.assistantMessages().last();
     // The terminal badge is separate from model text, which may itself mention thinking.
-    await expect(last.locator('[data-slot="aui_assistant-message-completion-indicator"]'))
-      .toBeVisible({ timeout: uiTimeout() });
+    const indicator = options.requireCompletionIndicator
+      ? this.completionIndicator(last)
+      : this.terminalIndicator(last);
+    await expect(indicator).toBeVisible({ timeout: uiTimeout() });
     await expect(this.stopControl()).toHaveCount(0, { timeout: uiTimeout() });
     await expect.poll(async () => {
       const { ok, status, payload } = await this.readConversation(this.currentConversationId());
@@ -293,7 +286,8 @@ export class ChatPage {
       if (history?.streaming_message?.status === "streaming") return "streaming";
       const assistant = history?.message?.filter((item: any) => item.role === "assistant").at(-1);
       return assistant?.status || "missing";
-    }, { timeout: remaining("persisted completion"), intervals: [500, 1000, 2000] }).toMatch(/^(stopped|completed|failed)$/);
+    }, { timeout: remaining("persisted completion"), intervals: [500, 1000, 2000] })
+      .toMatch(options.requireCompletionIndicator ? /^completed$/ : /^(stopped|completed|failed)$/);
     const run = this.lastRunResponse;
     if (options.confirmAbortedRunInHistory && run?.request().failure()?.errorText === "net::ERR_ABORTED") {
       await this.confirmAbortedTurn(run, Math.min(30_000, remaining("persisted completion")));
@@ -334,9 +328,12 @@ export class ChatPage {
     return message;
   }
 
+  private terminalIndicator(message: Locator): Locator {
+    return message.locator('[data-slot="aui_assistant-message-completion-indicator"]');
+  }
+
   private completionIndicator(message = this.assistantMessages().last()): Locator {
-    return message.locator('[data-slot="aui_assistant-message-completion-indicator"]')
-      .getByText(/^(已完成|Completed?)$/);
+    return this.terminalIndicator(message).getByText(/^(已完成|Completed?)$/);
   }
 
   async waitForDisplayedCompletion(message = this.assistantMessages().last()): Promise<void> {

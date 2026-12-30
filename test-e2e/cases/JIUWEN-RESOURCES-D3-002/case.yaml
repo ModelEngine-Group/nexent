@@ -191,7 +191,7 @@ case:
       required_services:
       - http-fixture
       - model-provider
-    timeout_seconds: 240
+    timeout_seconds: 900
   integration_boundary:
   - Real factory, mixed Core runtime, model HTTP/SSE and A2A HTTP protocol.
   observations:

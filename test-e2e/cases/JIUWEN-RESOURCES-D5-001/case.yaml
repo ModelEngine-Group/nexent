@@ -17,6 +17,8 @@ case:
   preconditions:
   - Installed Jiuwen and ModelService; controlled local model/MCP endpoints and authorized
     skill root.
+  - Docker access, the local approved Nexent full sandbox image, and a bind-mountable
+    workspace for the fresh run that verifies Skill execution after timeout or cancellation.
   test_data:
     profile: mock
   steps:

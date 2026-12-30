@@ -122,12 +122,27 @@ async def fixture(identity, run):
     return {"agent_id": agent_id, "model_id": model_id}
 
 
+def error_code(value):
+    if not isinstance(value, dict):
+        return None
+    for field in ("error_code", "code"):
+        code = value.get(field)
+        if isinstance(code, str) and re.fullmatch(r"[a-zA-Z][a-zA-Z0-9_]{1,79}", code):
+            return code
+    for field in ("detail", "error", "message"):
+        nested = value.get(field)
+        if isinstance(nested, dict) and (code := error_code(nested)):
+            return code
+    return None
+
+
 async def request_chat(api, agent, conversation_id):
     marker = "D5PERF_" + uuid4().hex[:12]
     started = time.monotonic()
     first = None
     events = []
     failed_check = "sse_parsing"
+    correlation = {"conversation_id": conversation_id, "started_ns": time.time_ns()}
 
     def observe(event):
         nonlocal first
@@ -141,8 +156,17 @@ async def request_chat(api, agent, conversation_id):
             async with api.stream("POST", "agent/run", json={
                 **agent, "conversation_id": conversation_id, "history": [],
                 "is_debug": False, "stream_cursor": True, "query": f"Reply with {marker}."}) as response:
+                for header in ("X-AgentOS-Run-ID", "X-Request-ID", "X-Stream-Status"):
+                    value = response.headers.get(header)
+                    if value and re.fullmatch(r"[a-zA-Z0-9_-]{1,80}", value):
+                        correlation[header.lower()] = value
                 if response.status_code != 200:
-                    return {"outcome": f"HTTP_{response.status_code}"}
+                    try:
+                        code = error_code(json.loads(await response.aread()))
+                    except (json.JSONDecodeError, UnicodeDecodeError):
+                        code = None
+                    return {**correlation, "outcome": f"HTTP_{response.status_code}",
+                            "response_code": code, "finished_ns": time.time_ns()}
                 events = await read_sse(response, on_event=observe)
         failed_check = "terminal_event"
         assert_terminal_event(events)
@@ -162,15 +186,20 @@ async def request_chat(api, agent, conversation_id):
             return {"outcome": "INVALID_TERMINAL_COUNT", "terminal_count": terminal_count}
         failed_check = "first_root_output"
         assert first is not None
-        return {"outcome": "PASS", "first": first, "elapsed": time.monotonic() - started}
+        return {**correlation, "outcome": "PASS", "first": first,
+                "elapsed": time.monotonic() - started, "finished_ns": time.time_ns()}
     except (TimeoutError, httpx.TimeoutException):
-        return {"outcome": "TIMEOUT"}
+        return {**correlation, "outcome": "TIMEOUT", "finished_ns": time.time_ns()}
     except httpx.HTTPError:
-        return {"outcome": "TRANSPORT_ERROR"}
+        return {**correlation, "outcome": "TRANSPORT_ERROR", "finished_ns": time.time_ns()}
     except AssertionError:
         return {
+            **correlation,
             "outcome": "INVALID_STREAM",
             "failed_check": failed_check,
+            "finished_ns": time.time_ns(),
+            "stream_codes": sorted({code for frame in events
+                                    if (code := error_code(frame["data"]))}),
             "terminal_count": len([frame for frame in events if frame["event"] == "agentos_terminal"]),
             "has_agentos_error": any(frame["event"] == "agentos_error" for frame in events),
             "has_first_root_output": first is not None,
@@ -305,13 +334,19 @@ async def exercise(identity):
     url = urlsplit(gateway)
     project = os.environ.get("NEXENT_PERF_COMPOSE_PROJECT", "nexent")
     services = await asyncio.to_thread(stack_services, project)
-    hosts = {"127.0.0.1", "localhost", "::1"}
+    loopback = {"127.0.0.1", "localhost", "::1"}
+    addresses = {(host, 5013) for host in loopback}
     if project != "nexent":
-        networks, = await asyncio.to_thread(docker_json, "inspect", "--format",
-                                            "{{json .NetworkSettings.Networks}}", services[0])
-        hosts = {address["IPAddress"] for address in networks.values() if address.get("IPAddress")}
-    if url.hostname not in hosts or url.port != 5013:
-        raise AssetDependencyError("services", "local-gateway", detail="Require the selected Docker Gateway on port 5013")
+        network_settings, = await asyncio.to_thread(docker_json, "inspect", "--format",
+                                                    "{{json .NetworkSettings}}", services[0])
+        addresses = {(address["IPAddress"], 5013)
+                     for address in network_settings["Networks"].values() if address.get("IPAddress")}
+        for binding in (network_settings.get("Ports") or {}).get("5013/tcp") or []:
+            if binding["HostIp"] in loopback:
+                addresses.add((binding["HostIp"], int(binding["HostPort"])))
+    if (url.hostname, url.port) not in addresses:
+        raise AssetDependencyError("services", "local-gateway",
+                                   detail="Require an internal or loopback endpoint owned by the selected Docker Gateway")
     initial = await asyncio.to_thread(container_state, services)
     if any(state["project"] != project or not state["state"]["Running"] for state in initial):
         raise AssetDependencyError("services", "local-stack", detail="Require the running Daily Docker stack")

@@ -1,3 +1,5 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 """Write bounded, sanitized case diagnostics outside the product checkout."""
 from __future__ import annotations
 
@@ -105,6 +107,8 @@ async def read_sse_with_evidence(response, name, *, secrets=(), limit=1000):
             selected.append(payload)
 
     class ObservedResponse:
+        headers = getattr(response, 'headers', {})
+
         async def aiter_lines(self):
             async for line in response.aiter_lines():
                 if line.startswith('data:'):

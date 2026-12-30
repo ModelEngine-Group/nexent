@@ -22,7 +22,7 @@ def cleanup():
 def test_resource_metadata_roundtrip(monkeypatch, tmp_path, protocol):
     with resource_provider(tmp_path) as url:
         info, state, output, _, _, _ = asyncio.run(run_resources(
-            monkeypatch, tmp_path, url, protocol, "metadata",
+            monkeypatch, tmp_path, url, protocol, "metadata", docker_sandbox=True,
         ))
 
     assert info.attempt_outcome == "completed", output[-1:]
@@ -31,6 +31,7 @@ def test_resource_metadata_roundtrip(monkeypatch, tmp_path, protocol):
     assert "_mcp_headers_by_server" not in model_wire
     assert "fixture-scoped-header" not in model_wire
     assert state["mcp_calls"] == 1
+    assert state["other_mcp_calls"] == 1
     arguments = state["mcp_arguments"]
     assert arguments["project_id"] == "fixture-project-007"
     assert "fixture-scoped-header" not in json.dumps(arguments)
@@ -45,7 +46,7 @@ def test_resource_protocol_roundtrip(monkeypatch, tmp_path, protocol, scenario):
     with resource_provider(tmp_path) as url:
         info, state, output, calls, effects, elapsed = asyncio.run(run_resources(
             monkeypatch, tmp_path, url, protocol, "normal" if scenario == "docker" else scenario,
-            docker_sandbox=scenario == "docker"))
+            docker_sandbox=scenario != "parallel", verify_sandbox=scenario == "docker"))
     assert info.attempt_outcome == "completed", output[-1:]
     assert calls == [(2,3)] and state["mcp_calls"] == 1
     assert state["user_id"] == "captured-user"

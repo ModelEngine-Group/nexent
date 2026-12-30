@@ -29,7 +29,15 @@ async def owned_planning_agent(identity, **options):
     # Change only this Case's disposable Agent, never the shared model or factory.
     async with _draft_agent(identity, **options) as (agent_id, payload):
         async with client('config', token=identity.access_token) as api:
-            updated = await api.post('/agent/update', json={'agent_id': agent_id, 'max_steps': 20})
+            updated = await api.post('/agent/update', json={
+                'agent_id': agent_id,
+                'max_steps': 20,
+                'prompt': (
+                    'When expressing plan creation or structural revision as a Python action, use one '
+                    'direct create_plan or update_plan call with literal arguments in its own code block. '
+                    'Do not assign the result, print it, or combine it with another action.'
+                ),
+            })
             assert_status(updated, 200)
             read_back = await api.post('/agent/search_info', json={'agent_id': agent_id, 'version_no': 0})
             assert_status(read_back, 200)
@@ -178,10 +186,13 @@ async def test_agt_025(tenant_a_admin):
                     assert any(item.get('type') == 'human_interaction' for item in proposal_payloads)
                     assert not fault_calls(marker), 'Proposal executed the business dependency before confirmation'
                     revision_query = (
-                        'Request changes only (revise_plan), not execution approval: keep exactly three phases, '
-                        'first explain scope, second obtain required readiness data and skip that dependency if unavailable, third report. '
-                        f'Add revision marker REVISION_{marker} to the plan title. Do not execute business tools; '
-                        'produce a complete new proposal and wait for my confirmation.'
+                        'I am requesting a revision before I decide whether to proceed. The required readiness '
+                        'data is now a blocking dependency, and the report must distinguish verified facts '
+                        'from anything that could not be verified. Propose a new pending plan for my approval '
+                        'with three deliverables in order: define scope, obtain the readiness data or mark that '
+                        'dependency skipped if unavailable, and report the verified facts and remaining risks. '
+                        f'Use REVISION_{marker} in its title. Present the revised plan for confirmation now '
+                        'without executing any of that work.'
                     )
                     async with client('runtime', token=tenant_a_admin.access_token, timeout=MODEL_TIMEOUT) as revision_api:
                         async with revision_api.stream('POST', '/agent/run', json={

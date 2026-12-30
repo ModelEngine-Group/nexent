@@ -17,8 +17,9 @@ case:
   preconditions:
   - Installed Jiuwen and ModelService; controlled local model/MCP endpoints and authorized
     skill root.
-  - Docker with the local approved sandbox image for native/text sandbox variants;
-    fallback to local execution is forbidden.
+  - Docker with the local approved sandbox image and a bind-mountable run workspace
+    for native/text Skill script, metadata, and dedicated sandbox variants.
+    Fallback to local execution is forbidden.
   test_data:
     profile: mock
   steps:

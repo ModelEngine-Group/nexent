@@ -70,6 +70,14 @@ def main():
                 calls = [e for e in events if e.get("type") == "tool"]
                 if not index:
                     image_calls = [e for e in calls if e.get("tool_name") == "analyze_image"]
+                    if len(image_calls) != 1:
+                        print("IMAGE_FAILURE=" + json.dumps({
+                            "phase": "image_analysis",
+                            "image_tool_calls": len(image_calls),
+                            "observed_tool_names": sorted({name for event in calls
+                                if isinstance(name := event.get("tool_name"), str) and name.isidentifier()}),
+                            "run_id": response.headers.get("X-AgentOS-Run-ID") or response.headers.get("run_id"),
+                        }), flush=True)
                     assert len(image_calls) == 1, "Image must actually be analyzed once"
                     results = [
                         e

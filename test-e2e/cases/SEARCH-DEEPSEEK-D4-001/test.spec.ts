@@ -42,6 +42,7 @@ journey("SEARCH-DEEPSEEK-D4-001", async ({ page, contract }) => {
     origin_name: "deepseek_search",
     class_name: "DeepSeekSearchTool",
     source: "local",
+    config_source: "tool",
     category: "search",
     labels: ["search"],
     description: "DeepSeek web search",
@@ -72,7 +73,12 @@ journey("SEARCH-DEEPSEEK-D4-001", async ({ page, contract }) => {
       });
     if (path === "/api/tool/list") return json([tool]);
     if (path === "/api/tool/search")
-      return json({ tool_instance: { params: saved } });
+      return json({
+        params: Object.fromEntries(Object.entries(saved).filter(([key]) => key !== "deepseek_api_key")),
+        enabled: true,
+        config_source: "tool",
+        configured_fields: Object.hasOwn(saved, "deepseek_api_key") ? ["deepseek_api_key"] : [],
+      });
     if (path === "/api/tool/update") {
       saved = body.params;
       return json({ tool_instance: { params: saved } });

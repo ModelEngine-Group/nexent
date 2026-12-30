@@ -115,9 +115,10 @@ async def scenario():
     async def blocking(fn, *args, **kwargs):
         return await manager.run("control-io", ManagedTaskSpec(task_name="mm-proof", owner="proof"), fn, *args, **kwargs)
 
-    def load(model_id, tenant_id):
-        assert model_id == 7 and tenant_id == actor.tenant_id
-        return {"tenant_id": tenant_id, "delete_flag": "N", "model_type": "multi_embedding", "update_time": "v1",
+    def load(model_id, scoped_actor, *, context):
+        context.remaining()
+        assert model_id == 7 and scoped_actor == actor
+        return {"tenant_id": actor.tenant_id, "delete_flag": "N", "model_type": "multi_embedding", "update_time": "v1",
                 "model_name": "fixture-multimodal", "model_factory": "siliconflow", "api_key": "synthetic",
                 "base_url": endpoint, "max_tokens": 2, "timeout_seconds": 2}
 
@@ -133,12 +134,14 @@ async def scenario():
                                       parser_version="fixture-v1", idempotency_key="mixed", chunking_strategy="none",
                                       embedding_model={"model_id": 7, "revision": "v1"})
         grant = KnowledgeFileGrant(**request.model_dump(include={"knowledge_id", "file_id", "file_version", "artifact", "parser_version"}),
-                                   action="execute", source=source, filename="source.pdf", collection="mm-kb", embedding_model_id=7)
+                                   action="execute", source=source, filename="source.pdf", collection="mm-kb",
+                                   source_display={"size_bytes": None, "created_at": None}, embedding_model_id=7)
         with knowledge_execution_ports(actor, grant, 2, context=context()) as (objects, vectors):
             await blocking(vectors.ensure_collection, grant.collection, context=context())
             ingestor = KnowledgeIngestor(objects, vectors, models, max_artifact_bytes=100000, max_source_bytes=100000,
                                          image_objects=partial(bind_knowledge_image_objects, actor, grant))
-            result = await ingestor.execute(request, actor=actor, source=source, filename="source.pdf", collection="mm-kb",
+            result = await ingestor.execute(request, actor=actor, source=source, source_display=grant.source_display,
+                                            filename="source.pdf", collection="mm-kb",
                                             generation=Revision("generation-1"), context=context())
             assert result.chunk_keys == (f"1/{request.file_id}/0/0", f"1/{request.file_id}/0/1")
             assert calls == ["text", "image"]
@@ -159,7 +162,8 @@ async def scenario():
                                        image_objects=partial(bind_knowledge_image_objects, actor, grant))
             denied._artifact = lambda *args, **kwargs: bad
             try:
-                await denied.execute(request, actor=actor, source=source, filename="source.pdf", collection="mm-kb",
+                await denied.execute(request, actor=actor, source=source, source_display=grant.source_display,
+                                     filename="source.pdf", collection="mm-kb",
                                      generation=Revision("denied"), context=context())
                 raise AssertionError("Unauthorized manifest image was accepted")
             except ScopeDenied:

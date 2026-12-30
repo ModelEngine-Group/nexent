@@ -7,6 +7,7 @@ import re
 import sys
 import time
 import zipfile
+from graphlib import TopologicalSorter
 from pathlib import Path
 
 import httpx
@@ -67,20 +68,14 @@ def main(*, require_image=True):
             if require_image:
                 assert values["enable_context_manager"] is False, "Image fixture must start in passthrough mode"
                 verification = values["verification_config"]
-                if verification is None:
-                    from nexent.core.agents.contracts.config import AgentVerificationConfig
-
-                    # The first editor save materializes the disabled verification defaults.
-                    verification = AgentVerificationConfig().model_dump(mode="json")
-                    values["verification_config"] = verification
-                if verification.get("guardrail_config") is None:
-                    from nexent.core.agents.contracts.config import GuardrailConfig
+                if verification is None or verification.get("guardrail_config") is None:
+                    from nexent.core.agents.contracts.config import AgentVerificationConfig, GuardrailConfig
 
                     # The editor saves its disabled guardrail defaults when publishing.
                     # Give the owned clone that same representation before the first run.
-                    values["verification_config"] = {
-                        **verification, "guardrail_config": GuardrailConfig().model_dump(mode="json"),
-                    }
+                    values["verification_config"] = AgentVerificationConfig.model_validate({
+                        **(verification or {}), "guardrail_config": GuardrailConfig(),
+                    }).model_dump(mode="json")
             from management.services.agent.preparation.reasoning import snapshot_agent_reasoning_config
 
             # Match the management API's effective reasoning snapshot without writing the source.
@@ -197,10 +192,22 @@ def main(*, require_image=True):
                 artifact.unlink(missing_ok=True)
             print(json.dumps({"downloaded_docx_verified": True}))
         elif mode == "cleanup":
+            owned_agents = state.get("owned_agents", [state["agent_id"]] if state.get("agent_id") else [])
+            deletion = TopologicalSorter({agent: () for agent in owned_agents})
             with get_db_session() as session:
                 assert digest(rows(session, AgentInfo, agent_id=state["source"])) == state["source_agent_hash"], "Source assistant changed"
                 assert digest(rows(session, ConversationMessage, conversation_id=state["source_conversation"])) == state["source_history_hash"], "Source history changed"
-                owned = session.query(ConversationRecord).filter_by(agent_id=state.get("agent_id"), created_by=state["user"]).all() if state.get("agent_id") else []
+                relations = session.query(AgentRelation).filter(
+                    AgentRelation.parent_agent_id.in_(owned_agents),
+                    AgentRelation.selected_agent_id.in_(owned_agents),
+                    AgentRelation.delete_flag == "N",
+                )
+                for relation in relations:
+                    deletion.add(relation.selected_agent_id, relation.parent_agent_id)
+                deletion_order = tuple(deletion.static_order())
+                owned = session.query(ConversationRecord).filter_by(
+                    agent_id=state.get("agent_id"), created_by=state["user"], delete_flag="N",
+                ).all() if state.get("agent_id") else []
                 ids = [c.conversation_id for c in owned]
                 objects = set()
                 for c in ids:
@@ -215,10 +222,7 @@ def main(*, require_image=True):
                 checked(runtime.delete(f"/conversation/{c}"))
             if state.get("source_export_hash"):
                 assert digest(checked(config.post("/agent/export", json={"agent_id": state["source"]}))["data"]) == state["source_export_hash"], "Source tree configuration changed"
-            # Imports may list children first. Release the parent binding before deleting its children.
-            root = state.get("agent_id")
-            owned_agents = state.get("owned_agents", [root] if root else [])
-            for agent in sorted(owned_agents, key=lambda agent_id: str(agent_id) != str(root)):
+            for agent in deletion_order:
                 checked(config.request("DELETE", "/agent", json={"agent_id": agent}))
             Path(state.get("image_path", str(path.with_suffix(".jpg")))).unlink(missing_ok=True)
             path.unlink(missing_ok=True)

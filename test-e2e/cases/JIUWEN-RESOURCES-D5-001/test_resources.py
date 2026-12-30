@@ -28,5 +28,7 @@ def test_resource_blocked_mcp_cleanup(monkeypatch, tmp_path, protocol, scenario)
     assert elapsed < 10
     # A fresh owner and provider must still complete after cancellation/timeout.
     with resource_provider(tmp_path) as url:
-        restored, _, _, _, effects, _ = asyncio.run(run_resources(monkeypatch, tmp_path, url, protocol))
+        restored, _, _, _, effects, _ = asyncio.run(run_resources(
+            monkeypatch, tmp_path, url, protocol, docker_sandbox=True,
+        ))
     assert restored.attempt_outcome == "completed" and effects == "x"

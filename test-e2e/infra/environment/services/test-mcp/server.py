@@ -109,6 +109,16 @@ async def controlled_delay(milliseconds: int = 10) -> str:
 
 
 @mcp.tool
+async def planning_stop_checkpoint(marker: str) -> str:
+    """Hold the planning fixture open while its browser sends Stop."""
+    arguments = {"marker": marker}
+    _record("planning_stop_checkpoint", arguments, "started")
+    await asyncio.sleep(30)
+    _record("planning_stop_checkpoint", arguments, "finished")
+    return "CHECKPOINT_RELEASED"
+
+
+@mcp.tool
 async def sleep(milliseconds: int = 10) -> str:
     """Compatibility delay tool with a bounded two-second maximum."""
     delay = min(max(milliseconds, 0), 2_000)
@@ -135,6 +145,7 @@ def main() -> None:
         host=args.host,
         port=args.port,
         path="/mcp",
+        log_level="info",
         stateless_http=True,
         show_banner=False,
     )
