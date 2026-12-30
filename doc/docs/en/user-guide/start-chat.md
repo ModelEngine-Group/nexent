@@ -167,6 +167,7 @@ Deletion cannot be undone. Automation tasks bound to the selected conversations 
 ### Copy, regenerate, and export
 
 - **Copy**: Use the copy button below a response.
+- **Edit a question**. Select the pencil beside a question, revise it, and select **Send**. Use the arrows below the question to switch between versions and their answers. Reopening the conversation shows the latest version. Older messages saved without a version link still appear separately.
 - **Regenerate**: Use the refresh button below a response to rerun its question. This consumes model and tool resources. Check whether repeating writes, sends, or other external actions is appropriate first.
 - **Export Markdown**: Choose the export action from the response's More menu to save the conversation as Markdown.
 - **Branch to a new chat**: When available in More, create a conversation from the selected response to explore another direction using the preceding content.

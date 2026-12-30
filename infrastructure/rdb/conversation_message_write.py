@@ -8,7 +8,12 @@ from sqlalchemy import desc, func, insert, select, text, update
 
 from contracts.agent.clarification import ClarificationResponse, normalize_form
 from contracts.constants.constants import MESSAGE_ROLE
-from contracts.conversation.messages import MESSAGE_ANNOTATIONS_UNIT_TYPE, MessageSource, normalize_message_annotations
+from contracts.conversation.messages import (
+    MESSAGE_ANNOTATIONS_UNIT_TYPE,
+    MESSAGE_EDIT_ORIGIN_UNIT_TYPE,
+    MessageSource,
+    normalize_message_annotations,
+)
 from contracts.errors.codes import ErrorCode
 from contracts.errors.exceptions import AppException, WorkbenchError
 from infrastructure.rdb.audit_fields import add_creation_tracking
@@ -182,6 +187,18 @@ def insert_conversation_message(
         if (expected_clarification_source_id is not None
                 and response["source_message_id"] != expected_clarification_source_id):
             raise AppException(ErrorCode.COMMON_VALIDATION_ERROR, "Clarification source changed")
+    origin = message_data.get("edited_from_message_id")
+    if origin is not None:
+        if message_role != MESSAGE_ROLE["USER"] or not user_id or session.scalar(
+            select(ConversationMessage.message_id).where(
+                ConversationMessage.conversation_id == conversation_id,
+                ConversationMessage.message_id == origin,
+                ConversationMessage.message_role == MESSAGE_ROLE["USER"],
+                ConversationMessage.message_index < message_idx,
+                ConversationMessage.delete_flag == "N",
+            )
+        ) is None:
+            raise AppException(ErrorCode.COMMON_VALIDATION_ERROR, "Invalid edit source")
     annotations = None
     if message_data.get('annotations') is not None:
         annotations = normalize_message_annotations(message_data['annotations'])
@@ -220,6 +237,13 @@ def insert_conversation_message(
         if user_id:
             unit_data = add_creation_tracking(unit_data, user_id)
         session.execute(insert(ConversationMessageUnit).values(**unit_data))
+    if origin is not None:
+        edit_unit = add_creation_tracking({
+            "conversation_id": conversation_id, "message_id": message_id,
+            "unit_index": 0, "unit_type": MESSAGE_EDIT_ORIGIN_UNIT_TYPE,
+            "unit_content": json.dumps(origin), "unit_status": "completed", "delete_flag": "N",
+        }, user_id)
+        session.execute(insert(ConversationMessageUnit).values(**edit_unit))
     if annotations is not None and message_role == MESSAGE_ROLE["USER"]:
         # Reply annotations ride as a structured unit so the stored
         # message_content stays clean; the unit drives history rendering

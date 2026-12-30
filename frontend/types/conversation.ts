@@ -132,6 +132,7 @@ export interface ApiMessage {
   turn_metrics?: unknown;
   clarification_response?: unknown;
   annotations?: ApiMessageAnnotation[];
+  edited_from_message_id?: number;
   status?: "pending" | "streaming" | "completed" | "failed" | "stopped";
   role: "user" | "assistant";
   message: ApiMessageItem[] | string;

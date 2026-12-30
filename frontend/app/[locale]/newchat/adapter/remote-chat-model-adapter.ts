@@ -509,6 +509,7 @@ interface NexentRunConfig {
   persistCreationHistory?: boolean;
   creationTarget?: import("@/types/conversation").ConversationTarget;
   retry_message_index?: number;
+  edited_from_message_id?: number;
   retry_user_message_id?: number;
   creationWorkbenchConfig?: import("@/features/workbench").WorkbenchSessionConfig;
   resolveAgentCreationConfirmation?: (query: string) => number | undefined;
@@ -2334,6 +2335,7 @@ export const remoteChatModelAdapter: ChatModelAdapter = {
               ? custom?.resolveAgentCreationConfirmation?.(query)
               : undefined,
           request_id: isNl2Agent || isNl2Skill ? safeUUID() : undefined,
+          edited_from_message_id: custom?.edited_from_message_id,
           retry_message_index: custom?.retry_message_index,
           retry_user_message_id: custom?.retry_user_message_id,
           workbench_config: isEphemeralRuntime ? creationConfig : undefined,
