@@ -4,7 +4,6 @@
 
 from __future__ import annotations
 
-import logging
 from http import HTTPStatus
 from typing import Any
 
@@ -13,12 +12,8 @@ from ext_components.aidp.services.aidp_ontology_common import (
     _domain_id_value,
     _get_ontology_path,
     _list_envelope,
-    _log_business_failure,
     _ontology_request,
 )
-
-
-logger = logging.getLogger("aidp_ontology_domain_service")
 
 
 def list_ontology_domains_impl(
@@ -41,7 +36,6 @@ def list_ontology_domains_impl(
         operation="list-ontology-domains",
         params=params,
     )
-    _log_business_failure(payload, "list-ontology-domains")
     return _list_envelope(payload, page=page, page_size=page_size)
 
 
@@ -59,17 +53,7 @@ def get_ontology_domain_impl(
         f"{_get_ontology_path(tenant_id)}/{_domain_id_value(domain_id)}",
         operation="get-ontology-domain",
     )
-    # Confirmed contract wraps the row in a named `domain` object; older builds
-    # answered with `data` or a bare object.
-    data = payload.get("data") if isinstance(payload, dict) else None
-    if isinstance(data, dict):
-        return data
-    domain = payload.get("domain") if isinstance(payload, dict) else None
-    return (
-        domain
-        if isinstance(domain, dict)
-        else (payload if isinstance(payload, dict) else {})
-    )
+    return payload["domain"]
 
 
 def create_ontology_domain_impl(
@@ -79,7 +63,7 @@ def create_ontology_domain_impl(
     *,
     tenant_id: str | None = None,
 ) -> dict[str, Any]:
-    payload = _ontology_request(
+    return _ontology_request(
         server_url,
         api_key,
         "PUT",
@@ -87,13 +71,6 @@ def create_ontology_domain_impl(
         operation="create-ontology-domain",
         json_body=body,
         retry=False,
-    )
-    _log_business_failure(payload, "create-ontology-domain")
-    data = payload.get("data") if isinstance(payload, dict) else None
-    return (
-        data
-        if isinstance(data, dict)
-        else (payload if isinstance(payload, dict) else {})
     )
 
 
@@ -105,20 +82,13 @@ def update_ontology_domain_impl(
     *,
     tenant_id: str | None = None,
 ) -> dict[str, Any]:
-    payload = _ontology_request(
+    return _ontology_request(
         server_url,
         api_key,
         "PATCH",
         f"{_get_ontology_path(tenant_id)}/{_domain_id_value(domain_id)}",
         operation="update-ontology-domain",
         json_body=body,
-    )
-    _log_business_failure(payload, "update-ontology-domain")
-    data = payload.get("data") if isinstance(payload, dict) else None
-    return (
-        data
-        if isinstance(data, dict)
-        else (payload if isinstance(payload, dict) else {})
     )
 
 
@@ -169,7 +139,6 @@ def list_ontology_entities_impl(
         operation="list-ontology-entities",
         params=params,
     )
-    _log_business_failure(payload, "list-ontology-entities")
     return _list_envelope(payload, page=page, page_size=page_size)
 
 
@@ -199,7 +168,7 @@ def create_ontology_entity_impl(
     *,
     tenant_id: str | None = None,
 ) -> dict[str, Any]:
-    payload = _ontology_request(
+    return _ontology_request(
         server_url,
         api_key,
         "PUT",
@@ -207,13 +176,6 @@ def create_ontology_entity_impl(
         operation="create-ontology-entity",
         json_body=body,
         retry=False,
-    )
-    _log_business_failure(payload, "create-ontology-entity")
-    data = payload.get("data") if isinstance(payload, dict) else None
-    return (
-        data
-        if isinstance(data, dict)
-        else (payload if isinstance(payload, dict) else {})
     )
 
 
@@ -226,20 +188,13 @@ def update_ontology_entity_impl(
     *,
     tenant_id: str | None = None,
 ) -> dict[str, Any]:
-    payload = _ontology_request(
+    return _ontology_request(
         server_url,
         api_key,
         "PATCH",
         f"{_get_ontology_path(tenant_id)}/{_domain_id_value(domain_id)}/Entities/{entity_id}",
         operation="update-ontology-entity",
         json_body=body,
-    )
-    _log_business_failure(payload, "update-ontology-entity")
-    data = payload.get("data") if isinstance(payload, dict) else None
-    return (
-        data
-        if isinstance(data, dict)
-        else (payload if isinstance(payload, dict) else {})
     )
 
 
@@ -275,27 +230,22 @@ def _get_relations_path(domain_id: str, tenant_id: str | None = None) -> str:
 
 
 def _normalize_relation(item: dict[str, Any]) -> dict[str, Any]:
-    subject = item.get("subject_entity") or {}
-    obj = item.get("object_entity") or {}
-
     def endpoint(value: Any) -> dict[str, Any]:
         if not isinstance(value, dict):
             return {}
-        entity_id = value.get("entity_id") or value.get("id")
         return {
-            "entity_id": str(entity_id) if entity_id is not None else None,
-            "api_name": value.get("api_name") or value.get("name"),
-            "display_name": value.get("display_name") or value.get("name"),
+            "entity_id": str(value["entity_id"]),
+            "api_name": value.get("api_name"),
+            "display_name": value.get("display_name"),
             "kind": value.get("kind"),
         }
 
-    relation_id = item.get("relation_id") or item.get("id")
     return {
-        "relation_id": str(relation_id) if relation_id is not None else None,
+        "relation_id": str(item["relation_id"]),
         "api_name": item.get("api_name"),
         "display_name": item.get("display_name") or "",
-        "subject_entity": endpoint(subject),
-        "object_entity": endpoint(obj),
+        "subject_entity": endpoint(item.get("subject_entity")),
+        "object_entity": endpoint(item.get("object_entity")),
         "create_time": item.get("create_time"),
         "update_time": item.get("update_time"),
     }
@@ -322,7 +272,6 @@ def list_ontology_relations_impl(
         operation="list-ontology-relations",
         params=params,
     )
-    _log_business_failure(payload, "list-ontology-relations")
     envelope = _list_envelope(payload, page=page, page_size=page_size)
     envelope["value"] = [_normalize_relation(item) for item in envelope["value"]]
     return envelope
@@ -336,7 +285,7 @@ def create_ontology_relation_impl(
     *,
     tenant_id: str | None = None,
 ) -> dict[str, Any]:
-    payload = _ontology_request(
+    return _ontology_request(
         server_url,
         api_key,
         "PUT",
@@ -344,13 +293,6 @@ def create_ontology_relation_impl(
         operation="create-ontology-relation",
         json_body=body,
         retry=False,
-    )
-    _log_business_failure(payload, "create-ontology-relation")
-    data = payload.get("data") if isinstance(payload, dict) else None
-    return (
-        data
-        if isinstance(data, dict)
-        else (payload if isinstance(payload, dict) else {})
     )
 
 

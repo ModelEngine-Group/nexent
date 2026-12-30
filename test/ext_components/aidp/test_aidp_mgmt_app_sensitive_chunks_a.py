@@ -32,10 +32,7 @@ class TestChunkEndpoints:
 
         page = {
             "value": [{"chunk_id": 1, "chunk_text": "正文"}],
-            # Real AIDP reports the current page's row count, not a global
-            # total, and returns next_link on every page; the proxy derives
-            # pagination from the page being full instead of either field.
-            "total_count": 1,
+            "total_count": 21,
             "next_link": "/next",
         }
         with patch.object(aidp_permission_service, "require_permission",
@@ -55,9 +52,9 @@ class TestChunkEndpoints:
             SERVER_URL, API_KEY, "kb-1", self.FILE_UUID, 2, 20
         )
         body = response.json()
-        assert body["total_count"] == 21  # (page - 1) * page_size + len(rows)
-        assert body["has_more"] is False  # a short page is the last page
-        assert body["total_reliable"] is False
+        assert body["total_count"] == 21
+        assert body["has_more"] is False
+        assert "total_reliable" not in body
 
     def test_search_requires_read_and_forwards_file_name(self):
         client = _client()
@@ -68,7 +65,6 @@ class TestChunkEndpoints:
             "value": [{"chunk_id": 1001, "chunk_text": "检索内容"}],
             "total_count": 1,
             "has_more": False,
-            "total_reliable": True,
         }
         with patch.object(aidp_permission_service, "require_permission",
                           return_value=MagicMock(permission="READ_ONLY")) as mock_perm, \
@@ -89,44 +85,31 @@ class TestChunkEndpoints:
         )
         assert response.json() == result
 
-    def test_list_reports_more_from_total_when_page_is_full(self):
-        client = _client()
-        from ext_components.aidp.apps import aidp_mgmt_app
+    @pytest.mark.parametrize(
+        "page,total,expected_more",
+        [(1, 0, False), (1, 20, False), (1, 21, True), (2, 40, False),
+         (2, 41, True), (3, 40, False), (1, 5001, True)],
+    )
+    def test_list_uses_file_total_even_when_next_link_is_stale(self, page, total, expected_more):
         from ext_components.aidp.services import aidp_permission_service
 
-        rows = [{"chunk_id": index} for index in range(20)]
-        with patch.object(aidp_permission_service, "require_permission",
-                          return_value=MagicMock(permission="READ_ONLY")), \
-             patch.object(aidp_chunk_routes, "list_aidp_chunks_impl",
-                          return_value={"value": rows, "total_count": 21}):
-            response = client.get(
-                f"/aidp-mgmt/knowledge-bases/kb-1/chunks?file_uuid={self.FILE_UUID}"
-                "&page=1&page_size=20",
+        start = (page - 1) * 20
+        rows = [{"chunk_id": i} for i in range(start, min(start + 20, total))]
+        result = {"value": rows, "total_count": total, "next_link": "/next"}
+        with patch.object(aidp_permission_service, "require_permission"), \
+             patch.object(aidp_chunk_routes, "list_aidp_chunks_impl", return_value=result):
+            response = _client().get(
+                f"/aidp-mgmt/knowledge-bases/0/chunks?file_uuid={self.FILE_UUID}"
+                f"&page={page}&page_size=20",
                 headers=_bearer(),
             )
 
         assert response.status_code == HTTPStatus.OK
-        assert response.json()["has_more"] is True
-
-    def test_list_derives_count_when_upstream_total_is_missing(self):
-        client = _client()
-        from ext_components.aidp.apps import aidp_mgmt_app
-        from ext_components.aidp.services import aidp_permission_service
-
-        with patch.object(aidp_permission_service, "require_permission",
-                          return_value=MagicMock(permission="READ_ONLY")), \
-             patch.object(aidp_chunk_routes, "list_aidp_chunks_impl",
-                          return_value={"value": [{"chunk_id": 1}, {"chunk_id": 2}]}):
-            response = client.get(
-                f"/aidp-mgmt/knowledge-bases/kb-1/chunks?file_uuid={self.FILE_UUID}"
-                "&page=3&page_size=2",
-                headers=_bearer(),
-            )
-
         body = response.json()
-        assert body["total_reliable"] is False
-        assert body["total_count"] == 6  # (page - 1) * page_size + rows
-        assert body["has_more"] is True
+        assert "total_reliable" not in body
+        assert body["total_count"] == total
+        assert body["has_more"] is expected_more
+        assert body["value"] == rows
 
     def test_list_rejects_malformed_upstream_payload(self):
         client = _client()
@@ -507,6 +490,8 @@ class TestKnowledgeBaseSensitiveIntercept:
         ],
     )
     def test_detail_echoes_the_toggle(self, detail, expected):
+        from ext_components.aidp.services.aidp_service import _apply_kms_config
+        _apply_kms_config(detail)
         from ext_components.aidp.services import aidp_permission_service
         client = _client()
         from ext_components.aidp.apps import aidp_mgmt_app

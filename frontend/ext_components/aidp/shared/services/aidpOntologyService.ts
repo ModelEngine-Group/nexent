@@ -213,20 +213,13 @@ class AidpOntologyService {
   deleteBinding(
     domainId: string,
     kdsId: string
-  ): Promise<{
-    success: boolean;
-    accepted?: boolean;
-    task_id?: string | null;
-    task_type?: string | null;
-  }> {
-    return jsonRequest<{
-      success: boolean;
-      accepted?: boolean;
-      task_id?: string | null;
-      task_type?: string | null;
-    }>(API_ENDPOINTS.aidpMgmt.ontology.unbind(domainId, kdsId), {
-      method: "DELETE",
-    });
+  ): Promise<{ success: boolean }> {
+    return jsonRequest<{ success: boolean }>(
+      API_ENDPOINTS.aidpMgmt.ontology.unbind(domainId, kdsId),
+      {
+        method: "DELETE",
+      }
+    );
   }
 
   getTask(taskId: string, signal: AbortSignal): Promise<AidpOntologyTask> {

@@ -70,7 +70,7 @@ def _enrich_bindings_sync(
             # the management view does not degrade to bare identifiers.
             try:
                 detail = get_aidp_kb_impl(server_url, api_key, row["kds_id"]) or {}
-                kds_name = detail.get("kds_name") or detail.get("name")
+                kds_name = detail.get("kds_name")
             except Exception as error:  # noqa: BLE001 - name lookup is best effort
                 logger.warning(
                     "AIDP binding KB name unavailable: kds_id=%s error=%s",
@@ -127,9 +127,9 @@ async def _domain_names(tenant_id: str) -> dict[str, str]:
         return {}
     names: dict[str, str] = {}
     for item in envelope.get("value", []):
-        domain_id = item.get("od_id") or item.get("domain_id") or item.get("id")
-        name = item.get("name") or item.get("display_name") or item.get("od_name")
-        if domain_id is not None and isinstance(name, str):
+        domain_id = item["domain_id"]
+        name = item.get("name")
+        if isinstance(name, str):
             names[str(domain_id)] = name
     return names
 
@@ -138,41 +138,32 @@ def _optional_count(value: Any) -> int | None:
     return value if isinstance(value, int) and not isinstance(value, bool) else None
 
 
-def _domain_summary(item: dict[str, Any], binding_count: int | None) -> dict[str, Any]:
-    """Map the AIDP list row without inventing fields it does not return.
-
-    The deployed list contract currently exposes only the domain id, name and
-    description. Metadata/entity counts and audit fields are optional
-    extensions; when absent they stay null so the browser can render "—".
-    """
-    domain_id = item.get("od_id") or item.get("domain_id") or item.get("id")
+def _domain_summary(
+    item: dict[str, Any], binding_count: int | None, *, domain_id: int
+) -> dict[str, Any]:
     return {
-        "domain_id": str(domain_id) if domain_id is not None else None,
-        "name": item.get("name") or item.get("display_name") or item.get("od_name"),
+        "domain_id": str(domain_id),
+        "name": item.get("name"),
         "description": item.get("description") or "",
         "bound_kb_count": binding_count,
         "metadata_count": _optional_count(item.get("metadata_count")),
         "entity_count": _optional_count(item.get("entity_count")),
         "rule_count": _optional_count(item.get("rule_count")),
-        "create_time": item.get("create_time") or item.get("created_at"),
-        "update_time": item.get("update_time") or item.get("updated_at"),
+        "create_time": item.get("create_time"),
+        "update_time": item.get("update_time"),
     }
 
 
 def _entity_summary(
     item: dict[str, Any],
     *,
-    entity_id: str | None = None,
+    entity_id: int | str,
     kind: str | None = None,
 ) -> dict[str, Any]:
-    resolved_id = item.get("entity_id") or item.get("id") or item.get("type_id")
     raw_kind = item.get("kind") or kind
     return {
-        "entity_id": str(resolved_id if resolved_id is not None else entity_id)
-        if (resolved_id is not None or entity_id is not None)
-        else None,
-        # PATCH answers `name` for the updated api_name; create answers api_name.
-        "api_name": item.get("api_name") or item.get("name"),
+        "entity_id": str(entity_id),
+        "api_name": item.get("api_name"),
         "display_name": item.get("display_name"),
         "description": item.get("description") or "",
         "kind": (raw_kind or "").lower() or None,
@@ -182,8 +173,8 @@ def _entity_summary(
         "parent_entities": item.get("parent_entities") or [],
         "synonym_entities": item.get("synonym_entities") or [],
         "child_entities": item.get("child_entities") or [],
-        "create_time": item.get("create_time") or item.get("createTime"),
-        "update_time": item.get("update_time") or item.get("updateTime"),
+        "create_time": item.get("create_time"),
+        "update_time": item.get("update_time"),
     }
 
 
@@ -235,7 +226,7 @@ async def _remove_entity_relation(
 
 
 def _rule_summary(item: dict[str, Any]) -> dict[str, Any]:
-    rule_id = item.get("rule_id") or item.get("id")
+    rule_id = item.get("rule_id")
     return {
         "rule_id": str(rule_id) if rule_id is not None else None,
         "name": item.get("name"),
@@ -243,26 +234,15 @@ def _rule_summary(item: dict[str, Any]) -> dict[str, Any]:
         "enabled": bool(item.get("enabled", True)),
         "condition": item.get("condition"),
         "action": item.get("action"),
-        # Confirmed rule contract uses created_time/updated_time; the other
-        # spellings stay as fallbacks for older builds.
-        "created_at": item.get("created_time")
-        or item.get("created_at")
-        or item.get("create_time"),
-        "updated_at": item.get("updated_time")
-        or item.get("updated_at")
-        or item.get("update_time"),
+        "created_at": item.get("created_time"),
+        "updated_at": item.get("updated_time"),
     }
 
 
 def _find_metadata_field(
     fields: list[dict[str, Any]], field_ref: str
 ) -> dict[str, Any] | None:
-    for item in fields:
-        if str(item.get("id")) == str(field_ref):
-            return item
-        if item.get("field_name") == field_ref:
-            return item
-    return None
+    return next((item for item in fields if str(item["id"]) == field_ref), None)
 
 
 async def _load_metadata_fields(domain_id: str) -> list[dict[str, Any]]:

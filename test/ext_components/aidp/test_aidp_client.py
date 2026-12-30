@@ -436,6 +436,11 @@ class TestRetrieve:
 
 
 class TestRequestEdgeCases:
+    def test_zero_error_code_without_message(self, client, aidp_client_module):
+        client._client.request.side_effect = _make_http_status_error(400, body_json={"error": {"code": 0}})
+        with pytest.raises(aidp_client_module.AidpAdapterError, match="^0$"):
+            client.get_knowledge_base("kb-1")
+
     def test_empty_body_returns_empty_dict(self, client, aidp_client_module):
         """Response with empty content body returns {}."""
         resp = MagicMock(spec=httpx.Response)

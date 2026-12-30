@@ -177,7 +177,7 @@ export const AidpMetadataEditDrawer: React.FC<{
       }
     >
       <Form
-        key={field ? `edit-${field.id ?? field.field_name}` : "closed"}
+        key={field ? `edit-${field.id}` : "closed"}
         form={form}
         layout="vertical"
         className={drawerStyles.form}

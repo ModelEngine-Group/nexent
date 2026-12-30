@@ -142,7 +142,7 @@ const AidpOntologyRulesTab: React.FC<AidpOntologyRulesTabProps> = ({
     // The rules endpoint returns the unfiltered list for this domain.
     const countKey = [...scope.key, "ontology-rule-count", domainId];
     const result = await query.refetch();
-    if (result.isSuccess && result.data.total_reliable) {
+    if (result.isSuccess) {
       queryClient.setQueryData(countKey, { count: result.data.total_count });
     } else {
       await queryClient.invalidateQueries({ queryKey: countKey });

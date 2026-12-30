@@ -365,7 +365,7 @@ class AidpSearchTool(Tool):
         title = str(chunk.get("title") or "")
         text = str(chunk.get("text") or "")
         file_url = str(chunk.get("file_url") or "")
-        chunk_id = chunk.get("id") if chunk.get("id") is not None else chunk.get("text_id")
+        chunk_id = chunk.get("id")
         score = chunk.get("score")
         pages = chunk.get("pages", [])
         metadata = chunk.get("metadata", {})

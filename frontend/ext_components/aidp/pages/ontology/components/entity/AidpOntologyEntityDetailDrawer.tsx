@@ -8,7 +8,10 @@ import { Button, Descriptions, Drawer, Tag, Tooltip } from "antd";
 import { DeleteOutlined, EditOutlined } from "@ant-design/icons";
 
 import AidpOverflowText from "@/ext_components/aidp/shared/components/AidpOverflowText";
-import type { AidpOntologyEntity } from "@/ext_components/aidp/shared/types/ontology";
+import type {
+  AidpOntologyEntity,
+  AidpOntologyRelationEndpoint,
+} from "@/ext_components/aidp/shared/types/ontology";
 import { aidpRelationName } from "@/ext_components/aidp/shared/utils/aidpRelationDisplay";
 import { formatAidpDateTime } from "@/ext_components/aidp/shared/utils/aidpTime";
 import drawerStyles from "@/ext_components/aidp/shared/styles/AidpOntologyDrawer.module.css";
@@ -48,7 +51,9 @@ const AidpOntologyEntityDetailDrawer: React.FC<
   const { t } = useTranslation();
   const properties = entity?.properties ?? [];
 
-  const renderRelations = (values: unknown[] | undefined) => {
+  const renderRelations = (
+    values: AidpOntologyRelationEndpoint[] | undefined
+  ) => {
     if (!values || values.length === 0) {
       return <span className={styles.muted}>—</span>;
     }

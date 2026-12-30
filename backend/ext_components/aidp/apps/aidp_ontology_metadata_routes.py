@@ -120,19 +120,13 @@ async def create_metadata_field(
         lane="control-io",
         owner="config",
     )
-    return JSONResponse(
-        status_code=HTTPStatus.OK,
-        content={
-            "id": result.get("id") or result.get("metadata_id"),
-            "field_name": result.get("fieldName")
-            or result.get("field_name")
-            or body.field_name,
-            "field_type": result.get("fieldType")
-            or result.get("field_type")
-            or body.field_type,
-            "column_index": result.get("columnIndex") or result.get("column_index"),
-        },
-    )
+    field = {
+        "id": result["metadata_id"],
+        "field_name": result["field_name"],
+        "field_type": result["field_type"],
+        "column_index": result["column_index"],
+    }
+    return JSONResponse(status_code=HTTPStatus.OK, content=field)
 
 
 @aidp_ontology_metadata_router.patch("/domains/{domain_id}/metadata-fields/{field_ref}")
@@ -170,11 +164,9 @@ async def rename_metadata_field(
     return JSONResponse(
         status_code=HTTPStatus.OK,
         content={
-            "id": metadata_id,
-            "field_name": result.get("fieldName")
-            or result.get("field_name")
-            or body.new_field_name,
-            "field_type": result.get("fieldType") or current.get("field_type"),
+            "id": result["metadata_id"],
+            "field_name": result["field_name"],
+            "field_type": current["field_type"],
         },
     )
 

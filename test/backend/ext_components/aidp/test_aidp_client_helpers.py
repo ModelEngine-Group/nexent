@@ -51,7 +51,7 @@ def test_upstream_error_and_code_extraction(client):
 @pytest.mark.parametrize("payload", [
     {"code": 1774, "message": "Task 42 is running"},
     {"error": {"code": 1774, "message": "Task 42 is running"}},
-    {"error_code": 1774, "error_msg": "Task 42 is running"},
+    {"error": {"code": 1774, "message": "Task 42 is running", "details": []}},
 ])
 def test_business_error_preserves_code_and_message(client, payload):
     module, _ = client

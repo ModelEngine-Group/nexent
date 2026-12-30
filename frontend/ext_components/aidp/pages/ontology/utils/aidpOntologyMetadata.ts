@@ -19,4 +19,4 @@ export const AIDP_METADATA_TYPE_LABEL_KEYS: Record<
 
 export const aidpMetadataFieldKey = (
   field: AidpOntologyMetadataField
-): string => String(field.id ?? field.field_name);
+): string => String(field.id);

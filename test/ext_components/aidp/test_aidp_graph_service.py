@@ -72,14 +72,10 @@ class TestGraphPaths:
         assert caught.value.details["reason"] == "triple_submission_timeout"
         assert request.call_count == 1
 
-    @pytest.mark.parametrize("status,data", [
-        (200, {"success": False, "error_code": 1600, "error_msg": "term missing"}),
-        (400, {"error": {"code": 1600, "message": "term missing"}}),
-        (503, {"error_code": 1600, "error_msg": "term missing"}),
-    ])
-    def test_provider_code_and_message_survive(self, transport, status, data):
+    @pytest.mark.parametrize("status", [400, 503])
+    def test_provider_code_and_message_survive(self, transport, status):
         request, _ = transport
-        request.return_value = response(data, status)
+        request.return_value = response({"error": {"code": 1600, "message": "term missing"}}, status)
         with pytest.raises(AppException, match="term missing") as caught:
             graph.delete_graph_triples_impl(*ARGS, [TERM])
         assert caught.value.details["upstream_code"] == 1600
@@ -94,9 +90,9 @@ class TestTripleQueryAdapter:
     ])
     def test_one_page_and_shared_headers(self, transport, group, filters):
         request, factory = transport
-        request.return_value = response({"success": True, "data": {"edges": [], "total_count": 40}})
+        request.return_value = response({"edges": []})
         result = graph.query_graph_triples_impl(*ARGS, page=3, page_size=20, group=group)
-        assert result[group] == [] and result["total_edge_count"] == 40 and not result["has_more"]
+        assert result[group] == [] and result["total_edge_count"] is None and not result["has_more"]
         assert request.call_count == 1 and factory.call_args.kwargs["timeout"] == 30
         assert request.call_args.args == ("POST", ARGS[0] + BASE + "KnowledgeGraph/Edges")
         assert request.call_args.kwargs["headers"]["Accept-Language"] == "zh-CN"
@@ -126,7 +122,7 @@ class TestTripleQueryAdapter:
             graph.query_graph_triples_impl(*ARGS, group="ordinary")
         assert caught.value.details["upstream_reason"] == "invalid edge offset"
 
-    @pytest.mark.parametrize("data", [{}, {"data": None}, {"edges": None}, {"edges": [{}]}, {"success": False, "edges": []}])
+    @pytest.mark.parametrize("data", [{}, {"data": None}, {"edges": None}, {"edges": [{}]}])
     def test_malformed_result_is_not_empty_success(self, transport, data):
         transport[0].return_value = response(data)
         with pytest.raises(AppException):

@@ -235,7 +235,7 @@ const AidpKnowledgeOntologyTab: React.FC<AidpKnowledgeOntologyTabProps> = ({
         return <Skeleton active paragraph={{ rows: 4 }} />;
       return (
         <Table<AidpOntologyMetadataField>
-          rowKey={(record) => String(record.id ?? record.field_name)}
+          rowKey={(record) => String(record.id)}
           size="middle"
           className={tableStyles.table}
           columns={metadataColumns}

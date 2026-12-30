@@ -127,9 +127,7 @@ const AidpOntologyEntityTab: React.FC<AidpOntologyEntityTabProps> = ({
 
   const entities = query.data?.value ?? [];
   const selectedEntities = entities.filter((entity) =>
-    selectedKeys.includes(
-      entity.entity_id ?? `${entity.api_name}-${entity.kind}`
-    )
+    selectedKeys.includes(entity.entity_id)
   );
   const total = query.data?.total_count ?? entities.length;
   const hasMore = query.data?.has_more ?? false;
@@ -515,9 +513,7 @@ const AidpOntologyEntityTab: React.FC<AidpOntologyEntityTabProps> = ({
     return (
       <div className={styles.tableArea} ref={tableContainer}>
         <Table<AidpOntologyEntity>
-          rowKey={(record) =>
-            record.entity_id ?? `${record.api_name}-${record.kind}`
-          }
+          rowKey={(record) => record.entity_id}
           size="middle"
           className={styles.table}
           columns={resizableColumns}

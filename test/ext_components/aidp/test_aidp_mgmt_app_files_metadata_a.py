@@ -129,13 +129,16 @@ class TestFileSummaryEndpoints:
         assert old["summary_model"] == ""
         assert old["summary_preview"] is False
 
-        enabled = aidp_mgmt_app._normalize_kb_config_fields({
+        from ext_components.aidp.services.aidp_service import _apply_kms_config
+        detail = {
             "kms_config_str": json.dumps({
                 "summary_enable": "true",
                 "summary_model": "qwen3",
                 "summary_preview": "false",
             }),
-        })
+        }
+        _apply_kms_config(detail)
+        enabled = aidp_mgmt_app._normalize_kb_config_fields(detail)
         assert enabled["summary_enable"] is True
         assert enabled["summary_model"] == "qwen3"
         assert enabled["summary_preview"] is False
