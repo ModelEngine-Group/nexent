@@ -22,6 +22,10 @@ from management.services.file.run_cleanse.authorization import RunCleanseAuthori
 from nexent.storage.errors import InvalidInput, ScopeDenied
 
 from infrastructure.object_storage.cleanse_objects import bind_cleanse_objects
+from infrastructure.system_configuration.runtime import (
+    get_config_snapshot,
+    load_system_configuration,
+)
 from management.services.file.processing.parser import DocumentParserRuntime
 from infrastructure.storage.knowledge.cleanse import knowledge_cleanse_ports
 
@@ -34,7 +38,14 @@ def _authorization(resources, user_id, reference):
     raise ScopeDenied()
 
 
+def _knowledge_file_limit_bytes():
+    load_system_configuration()
+    return get_config_snapshot().get("MAX_KNOWLEDGE_FILE_SIZE_MB") * 1024 * 1024
+
+
 def execute_cleanse(row, request, *, tick, context, on_finished=None):
+    max_bytes = _knowledge_file_limit_bytes()
+
     def factory(*, context):
         from contracts.constants import environment
 
@@ -57,6 +68,7 @@ def execute_cleanse(row, request, *, tick, context, on_finished=None):
                 row["tenant_id"], row["user_id"], request.source, context=context, run=run
             ),
             parser_version=row["parser_version"],
+            max_bytes=max_bytes,
         )
 
     def renew(_row, *, context):

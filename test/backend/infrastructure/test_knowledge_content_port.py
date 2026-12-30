@@ -15,6 +15,14 @@ from nexent.storage.models import OperationContext
 
 from infrastructure.storage.knowledge import content as module
 from agentos.identity import ServicePrincipal
+from test.backend.configuration.helpers import system_config_snapshot
+
+
+@pytest.fixture(autouse=True)
+def _configuration(mocker):
+    return mocker.patch.object(
+        module, "get_config_snapshot", return_value=system_config_snapshot()
+    )
 
 
 @pytest.mark.parametrize(
@@ -70,8 +78,41 @@ def test_port_grants_one_versioned_key_and_closes_after_read(mocker, role, image
     assert (
         read.call_args.kwargs["sha256"] == ref.sha256
         and read.call_args.kwargs["context"] is context
+        and read.call_args.kwargs["limit"] == 100 * 1024 * 1024
     )
     factory.return_value.close.assert_called_once()
+
+
+def test_content_port_uses_refreshed_snapshot_limit(mocker, _configuration):
+    _configuration.return_value = system_config_snapshot(MAX_KNOWLEDGE_FILE_SIZE_MB=2)
+    mocker.patch.object(
+        module,
+        "_configured_environment",
+        return_value=SimpleNamespace(MINIO_DEFAULT_BUCKET="bucket"),
+    )
+    mocker.patch.object(module, "S3ObjectStore")
+    read = mocker.patch.object(module, "read_verified_object", return_value=b"content")
+    ref = ObjectReference(
+        space="files", key="source", version="etag:v1", sha256="a" * 64
+    )
+    grant = KnowledgeContentGrant(
+        knowledge_id=1,
+        file_id="b" * 32,
+        file_version=0,
+        object_ref=ref,
+        filename="source",
+    )
+
+    assert (
+        module.read_knowledge_content(
+            ServicePrincipal("user", "tenant"),
+            grant,
+            context=OperationContext("read", monotonic() + 1),
+        )
+        == b"content"
+    )
+    assert read.call_args.kwargs["limit"] == 2 * 1024 * 1024
+    _configuration.assert_called_once_with()
 
 
 def test_content_port_closes_when_verified_read_fails(mocker):

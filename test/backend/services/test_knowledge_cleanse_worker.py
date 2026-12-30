@@ -17,6 +17,7 @@ from nexent.storage.queue import Delivery
 
 from infrastructure.rdb.cleanse_jobs import DATASET
 from infrastructure.rdb.cleanse_resources import TABLES, bind_cleanse_resources
+from test.backend.configuration.helpers import system_config_snapshot
 from test.backend.services.test_cleanse_authorization import (
     resources as resources,  # noqa: PLC0414
 )
@@ -143,6 +144,9 @@ def test_cancel_during_execution_is_observed_by_parent_tick(prepared, mocker):
 def test_default_parser_factory_defers_all_handles_until_child(mocker, kind):
     objects = mocker.patch.object(worker, "bind_cleanse_objects")
     isolate = mocker.patch.object(worker, "ProcessCleanseExecutor")
+    mocker.patch.object(
+        worker, "_knowledge_file_limit_bytes", return_value=2 * 1024 * 1024
+    )
     snapshot = {"tenant_id": "tenant-a", "user_id": "user-a", "parser_version": "v1"}
     request = knowledge_request() if kind == "knowledge" else run_request()
     run = None
@@ -165,8 +169,22 @@ def test_default_parser_factory_defers_all_handles_until_child(mocker, kind):
     assert not child.runtime.initialized
     objects.assert_called_once_with("tenant-a", "user-a", request.source, context=ctx, run=run)
     assert child.parser_version == "v1"
+    assert child.max_bytes == 2 * 1024 * 1024
     child.close()
     objects.return_value.close.assert_called_once()
+
+
+def test_root_refreshes_file_limit_before_forking_parser(mocker):
+    loader = mocker.patch.object(worker, "load_system_configuration")
+    getter = mocker.patch.object(
+        worker,
+        "get_config_snapshot",
+        return_value=system_config_snapshot(MAX_KNOWLEDGE_FILE_SIZE_MB=2),
+    )
+
+    assert worker._knowledge_file_limit_bytes() == 2 * 1024 * 1024
+    loader.assert_called_once_with()
+    getter.assert_called_once_with()
 
 
 def test_worker_crash_after_dispatch_cannot_be_reclaimed_on_lease_expiry(

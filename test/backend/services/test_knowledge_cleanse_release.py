@@ -14,6 +14,7 @@ from agentos.knowledge.protocol import (
     cleanse_output_prefix,
 )
 from contracts.knowledge.cleanse import cleanse_lookup
+from management.services.file.knowledge import cleanse_service
 from nexent.storage.errors import (
     Conflict,
     DeadlineExceeded,
@@ -34,12 +35,22 @@ from nexent.storage.models import (
 )
 
 from infrastructure.object_storage.cleanse_artifacts import CleanseArtifacts
+from test.backend.configuration.helpers import system_config_snapshot
 from test.backend.services.test_cleanse_authorization import resources  # noqa: F401
 from test.backend.services.test_cleanse_jobs import context, setup  # noqa: F401
 from test.backend.services.test_knowledge_cleanse_cancellation import (
     prepared,  # noqa: F401
 )
 from test.backend.services.test_knowledge_cleanse_jobs import knowledge_request
+
+
+@pytest.fixture(autouse=True)
+def _configuration(mocker):
+    return mocker.patch.object(
+        cleanse_service,
+        "get_config_snapshot",
+        return_value=system_config_snapshot(),
+    )
 
 
 class Objects:
@@ -144,6 +155,22 @@ def test_current_editor_releases_another_uploaders_private_job_without_impersona
     assert '/images/' in s.objects.deleted[0] and '/artifacts/' in s.objects.deleted[1]
     assert public.state(row).status == 'released'
     assert s.cleanup()['artifacts_released'] and len(s.objects.deleted) == 2
+
+
+def test_cleanup_uses_refreshed_snapshot_limit(release, mocker):
+    cleanse_service.get_config_snapshot.return_value = system_config_snapshot(
+        MAX_KNOWLEDGE_FILE_SIZE_MB=2
+    )
+    released = mocker.patch.object(
+        cleanse_service, "release_knowledge_artifacts", return_value=True
+    )
+
+    release.completed()
+    result = release.cleanup()
+
+    assert result["execution_drained"] is True
+    assert result["artifacts_released"] is True
+    assert released.call_args.kwargs["limit"] == 2 * 1024 * 1024
 
 
 @pytest.mark.parametrize('status', ['completed', 'failed'])

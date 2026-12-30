@@ -13,6 +13,7 @@ from nexent.storage.errors import ScopeDenied
 
 from web.server.image_sources import pin_object_image
 from infrastructure.storage.knowledge.content import read_legacy_attachment
+from infrastructure.system_configuration.runtime import get_config_snapshot
 from infrastructure.vdb.native_knowledge import read_native_legacy_image
 
 
@@ -33,7 +34,7 @@ def _authorized_image(locator, actor, *, context):
 def pin_legacy_image(locator, actor, *, context):
     url, _ = _authorized_image(locator, actor, context=context)
     reference = pin_object_image(url, user_id=actor.user_id, tenant_id=actor.tenant_id, context=context,
-                                 max_bytes=environment.MAX_KNOWLEDGE_FILE_SIZE_BYTES)
+                                 max_bytes=get_config_snapshot().get("MAX_KNOWLEDGE_FILE_SIZE_MB") * 1024 * 1024)
     return KnowledgeLegacyImageRequest(**locator.model_dump(), image_ref=reference)
 
 

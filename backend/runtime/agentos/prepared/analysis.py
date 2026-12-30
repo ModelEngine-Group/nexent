@@ -4,7 +4,6 @@
 from functools import partial
 
 from agentos.protocol import AnalysisToolBinding, EvaluationAnalysisTool, ToolBinding
-from contracts.constants import environment
 from fastapi import HTTPException
 from nexent.core.agents.contracts.config import ToolConfig
 from nexent.core.utils.observer import MessageObserver
@@ -17,6 +16,7 @@ from nexent.core.model_service.adapters.factory import get_adapter_from_config
 from infrastructure.object_storage.analysis_files import AnalysisFileStorage
 from infrastructure.object_storage.read_access import require_s3_read_access
 from infrastructure.rdb.execution_models import get_model_by_model_id
+from infrastructure.system_configuration.runtime import get_config_snapshot
 
 
 def _validate_analysis_urls(urls: list[str], *, actor: ServicePrincipal) -> None:
@@ -105,7 +105,7 @@ def materialize_analysis_tools(
                     actor,
                     run_id,
                     management_knowledge_client(),
-                    max_bytes=environment.MAX_KNOWLEDGE_FILE_SIZE_BYTES,
+                    max_bytes=get_config_snapshot().get("MAX_KNOWLEDGE_FILE_SIZE_MB") * 1024 * 1024,
                 ),
             )
         else:

@@ -6,7 +6,6 @@ from agentos.knowledge.protocol import (
     FileCleanseReleased,
     FileCleanseRequest,
 )
-from contracts.constants import environment
 from contracts.knowledge.cleanse import parse_cleanse_request
 from management.services.file.cleanse.release import release_artifacts
 from management.services.file.cleanse.service import CleanseService
@@ -15,6 +14,7 @@ from nexent.storage.errors import Conflict, ScopeDenied
 
 from infrastructure.object_storage.cleanse_artifacts import bind_run_cleanse_artifacts
 from infrastructure.storage.knowledge.cleanse import knowledge_cleanse_ports
+from infrastructure.system_configuration.runtime import get_config_snapshot
 
 
 class FileCleanseService(CleanseService):
@@ -32,6 +32,7 @@ class FileCleanseService(CleanseService):
             if row["status"] != "completed" or row["reconcile_required"]:
                 raise Conflict()
             request = parse_cleanse_request(row)
+            limit_bytes = get_config_snapshot().get("MAX_KNOWLEDGE_FILE_SIZE_MB") * 1024 * 1024
             handle = jobs.begin_release(
                 lookup, revision=row["revision"], context=context
             )
@@ -43,7 +44,7 @@ class FileCleanseService(CleanseService):
                     objects,
                     handle,
                     lookup,
-                    limit=environment.MAX_KNOWLEDGE_FILE_SIZE_BYTES,
+                    limit=limit_bytes,
                     context=context,
                 )
             finally:

@@ -60,6 +60,7 @@ from infrastructure.rdb.knowledge_jobs import (
     files,
     jobs,
 )
+from test.backend.configuration.helpers import system_config_snapshot
 
 
 @pytest.fixture
@@ -264,6 +265,42 @@ async def test_unknown_upsert_never_publishes_or_marks_writer_ended(setup):
     )
     assert s.closed == [True] and s.vectors.upsert.call_count == 1
     assert row["processed_chunks"] == 0 and row["total_chunks"] == 1
+
+
+@pytest.mark.parametrize(
+    "artifact_bound,source_bound,expected",
+    [
+        (None, None, (2 * 1024 * 1024, 2 * 1024 * 1024)),
+        (123, None, (123, 2 * 1024 * 1024)),
+        (None, 456, (2 * 1024 * 1024, 456)),
+        (123, 456, (123, 456)),
+    ],
+)
+def test_worker_size_limits_follow_snapshot_and_explicit_bounds(
+    mocker, artifact_bound, source_bound, expected
+):
+    from runtime.knowledge_base.ingestion import worker as module
+
+    getter = mocker.patch.object(
+        module,
+        "get_config_snapshot",
+        return_value=system_config_snapshot(MAX_KNOWLEDGE_FILE_SIZE_MB=2),
+    )
+    worker = module.KnowledgeUploadWorker(
+        Mock(),
+        Mock(),
+        max_artifact_bytes=artifact_bound,
+        max_source_bytes=source_bound,
+        jobs=Mock(),
+        ports=Mock(),
+        native_ports=Mock(),
+    )
+
+    assert worker._size_limits() == expected
+    if artifact_bound is not None and source_bound is not None:
+        getter.assert_not_called()
+    else:
+        getter.assert_called_once_with()
 
 
 @pytest.mark.parametrize(

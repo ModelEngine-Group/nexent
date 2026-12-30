@@ -14,8 +14,17 @@ from agentos.knowledge.protocol import (
     FileCleanseLookup,
     ObjectReference,
 )
+from management.services.file.cleanse import projection
 from management.services.file.cleanse.projection import cleanse_object
 from nexent.storage.models import ObjectMetadata, ObjectRef, OperationContext, Revision
+from test.backend.configuration.helpers import system_config_snapshot
+
+
+@pytest.fixture(autouse=True)
+def _configuration(mocker):
+    return mocker.patch.object(
+        projection, "get_config_snapshot", return_value=system_config_snapshot()
+    )
 
 
 class Store:
@@ -154,6 +163,52 @@ def test_invalid_image_does_not_publish_artifact():
     with pytest.raises(ValueError, match="Invalid extracted image"):
         run(store, parser)
     assert not store.writes
+
+
+def test_source_size_limit_follows_refreshed_snapshot(_configuration):
+    payload = b"x" * (1024 * 1024 + 1)
+    store = Store()
+    store.data["source.txt"] = payload
+    store.metadata = ObjectMetadata(
+        ObjectRef("cleanse", "source.txt", Revision("etag:source")),
+        len(payload),
+        "text/plain",
+    )
+    reference = ObjectReference(
+        space="cleanse",
+        key="source.txt",
+        version="etag:source",
+        sha256=hashlib.sha256(payload).hexdigest(),
+    )
+    parser = SimpleNamespace(
+        file_structure=Mock(return_value=([{"content": "parsed"}], []))
+    )
+
+    _configuration.return_value = system_config_snapshot(MAX_KNOWLEDGE_FILE_SIZE_MB=1)
+    with pytest.raises(ValueError, match="Invalid source revision or size"):
+        cleanse_object(
+            reference,
+            "source.txt",
+            "parser-1",
+            parser=parser,
+            objects=store,
+            context=OperationContext("cleanse", monotonic() + 5),
+        )
+    parser.file_structure.assert_not_called()
+
+    _configuration.return_value = system_config_snapshot(MAX_KNOWLEDGE_FILE_SIZE_MB=2)
+    result = cleanse_object(
+        reference,
+        "source.txt",
+        "parser-1",
+        parser=parser,
+        objects=store,
+        context=OperationContext("cleanse", monotonic() + 5),
+    )
+    assert result.key.startswith("artifacts/")
+    parser.file_structure.assert_called_once_with(
+        file_data=payload, filename="source.txt"
+    )
 
 
 def test_unconfirmed_image_never_becomes_an_artifact(mocker):

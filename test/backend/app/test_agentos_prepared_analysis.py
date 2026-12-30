@@ -13,6 +13,7 @@ from infrastructure.object_storage.analysis_files import AnalysisFileStorage
 from management.services.agent.preparation import evaluation_snapshot
 from nexent.core.agents.contracts.config import ToolConfig
 from test.common.local_agent_tools import create_local_tool
+from test.backend.configuration.helpers import system_config_snapshot
 
 from test.backend.app.test_agentos_prepared_evaluation import model_record
 
@@ -54,6 +55,11 @@ async def test_media_analysis_compiler_uses_model_reference_and_runtime_storage(
 
     runtime_model = mocker.patch.object(prepared_analysis, "get_model_by_model_id", return_value=model)
     create_adapter = mocker.patch.object(prepared_analysis, "get_adapter_from_config")
+    configuration = mocker.patch.object(
+        prepared_analysis,
+        "get_config_snapshot",
+        return_value=system_config_snapshot(MAX_KNOWLEDGE_FILE_SIZE_MB=2),
+    )
     mocker.patch.dict("os.environ", {"DATA_PROCESS_SERVICE": "http://runtime-processing"})
     rebound = prepared_analysis.materialize_analysis_tools(
         [ToolBinding.model_validate_json(encoded)], ServicePrincipal("user-a", "tenant-a"), run_id="a" * 32,
@@ -70,7 +76,11 @@ async def test_media_analysis_compiler_uses_model_reference_and_runtime_storage(
     if slot == "llm":
         assert callable(tool_instance.text_cleanser)
         assert tool_instance.text_cleanser.run_id == "a" * 32
+        assert tool_instance.text_cleanser.max_bytes == 2 * 1024 * 1024
+        configuration.assert_called_once_with()
         assert "data_process_service_url" not in rebound.metadata
+    else:
+        configuration.assert_not_called()
     validate = rebound.metadata["validate_url_access"]
     validate(["/bucket/attachments/user-a/file.txt", "https://example.invalid/image.png"])
     for alias in ("s3://", "s3:/", "/", "//", " s3://"):
