@@ -1,5 +1,7 @@
 schema_version: '1.0'
 case_id: JIUWEN-RESOURCES-D3-003
+required_mock_services:
+- mcp-server
 implementations:
 - framework: pytest
   file: test_deployed.py

@@ -15,6 +15,7 @@ import httpx
 
 from permission.authentication.session import generate_session_jwt
 from infrastructure.rdb.client import get_db_session
+from jiuwen_history import history_digests, record_digest
 from management.db.models import AgentInfo, AgentRelation, ConversationMessage, ConversationMessageUnit, ConversationRecord, ModelRecord
 from nexent.core.concurrency import LanePolicy, ManagedTaskSpec, ThreadManager
 
@@ -59,7 +60,7 @@ def successful_sandbox_children(events, child_ids):
 
 
 def main():
-    config = json.loads(sys.argv[1])
+    config = json.load(sys.stdin)
     source, model_id = int(config["source_agent_id"]), int(config["model_id"])
     report = {"status": "FAIL", "runs": [], "cleanup": False}
     owned, sent, clients, seen = set(), set(), set(), set()
@@ -73,16 +74,16 @@ def main():
             parent_agent_id=source, version_no=draft.current_version_no or 0, delete_flag="N")}
         assert len(children) == 3, "The published concurrency fixture must contain three distinct children"
         source_ids = children | {source}
-        definitions = records(session, AgentInfo, AgentInfo.agent_id.in_(source_ids))
-        outlet_ids = {identifier for row in definitions for identifier in row.get("model_ids") or []}
-        originals = {row.conversation_id for row in session.query(ConversationRecord).filter_by(agent_id=source)}
+        definitions = session.query(AgentInfo.model_ids).filter(AgentInfo.agent_id.in_(source_ids))
+        outlet_ids = {identifier for row in definitions for identifier in row.model_ids or []}
+        originals = {row.conversation_id for row in session.query(ConversationRecord.conversation_id)
+                     .filter_by(agent_id=source)}
 
         def snapshot(db):
             return {
-                "agents": digest(records(db, AgentInfo, AgentInfo.agent_id.in_(source_ids))),
-                "models": digest(records(db, ModelRecord, ModelRecord.model_id.in_(outlet_ids))),
-                "history": {model.__name__: digest(records(db, model, model.conversation_id.in_(originals)))
-                            for model in (ConversationRecord, ConversationMessage, ConversationMessageUnit)},
+                "agents": record_digest(db, AgentInfo, AgentInfo.agent_id.in_(source_ids)),
+                "models": record_digest(db, ModelRecord, ModelRecord.model_id.in_(outlet_ids)),
+                "history": history_digests(db, originals),
             }
 
         before = snapshot(session)
@@ -93,7 +94,16 @@ def main():
     cids = [None, None]
 
     def invoke(slot, batch):
-        query = f"Execute your configured A/B/C parallel sandbox regression. New task {prefix}:{slot}:{batch}."
+        # An opaque correlation ID alone can be mistaken for an output lookup.
+        # Give every child an executable instruction while keeping the values
+        # and the answer oracle out of the request.
+        query = (
+            f"New independent run {prefix}:{slot}:{batch}. Dispatch all three configured A/B/C "
+            "calculators in parallel exactly once each. Send each calculator this task: "
+            "'Run your configured arithmetic calculation now in the Python sandbox using "
+            "nexent_execute_python. Return your label and the printed number.' "
+            "Do not send the run ID as the task. Report all three fresh results without retries."
+        )
         with guard:
             sent.add(query)
         body = {"agent_id": source, "model_id": model_id, "query": query, "history": []}
@@ -234,7 +244,7 @@ if __name__ == "__main__":
         # Keep the failed fixture or cleanup phase in the case receipt without
         # printing request bodies, tokens or raw database exception details.
         frames = traceback.extract_tb(error.__traceback__)
-        location = next((frame for frame in reversed(frames) if frame.filename == "<stdin>"), frames[-1])
+        location = next((frame for frame in reversed(frames) if frame.filename == __file__), frames[-1])
         print("CONCURRENCY_PROBE_ERROR=" + json.dumps({
             "error_type": type(error).__name__, "function": location.name, "line": location.lineno,
         }), flush=True)

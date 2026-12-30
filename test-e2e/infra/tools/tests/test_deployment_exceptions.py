@@ -239,6 +239,36 @@ def test_tfp_mode_verifies_active_bind_mount_and_requires_local_volume_on_restor
     switch.verify({}, "restore-local")
 
 
+def test_docx_overlay_verifies_full_sandbox_and_exact_local_restore(tmp_path, monkeypatch):
+    from unittest.mock import AsyncMock
+
+    switch = modes.ModeSwitch(REPO, tmp_path, tmp_path, {}, {}, None)
+    switch.docx_image = "sandbox-full:test"
+    runtime = {"Name": "/nexent-runtime", "Config": {"Env": ["NEXENT_SANDBOX_DOCKER_IMAGE=sandbox:test"]}}
+    management = {"Name": "/nexent-management", "Config": {"Env": []}}
+    monkeypatch.setattr(switch, "_gateway_deployment_mode", AsyncMock(return_value={"enable_aidp_knowledge": False}))
+    monkeypatch.setattr(modes.subprocess, "check_output", lambda *_args, **_kwargs: json.dumps([runtime, management]))
+    monkeypatch.setattr(modes.time, "sleep", lambda _: None)
+    switch.verify({}, "local")
+    with pytest.raises(RuntimeError, match="sandbox image"):
+        switch.verify({}, "jiuwen")
+    runtime["Config"]["Env"] = ["NEXENT_SANDBOX_DOCKER_IMAGE=sandbox-full:test"]
+    switch.verify({}, "jiuwen")
+    with pytest.raises(RuntimeError, match="sandbox image"):
+        switch.verify({}, "restore-local")
+    runtime["Config"]["Env"] = ["NEXENT_SANDBOX_DOCKER_IMAGE=sandbox:test"]
+    switch.verify({}, "restore-local")
+
+
+@pytest.mark.parametrize(("case", "service"), [
+    ("V5-BASELINE-AIDP-CHUNK-D2-001", "knowledge-provider"),
+    ("JIUWEN-RESOURCES-D3-003", "mcp-server"),
+])
+def test_deployed_probes_declare_their_worker_services(case, service):
+    path = REPO / "test-e2e/cases" / case / "execution.yaml"
+    assert service in yaml.safe_load(path.read_bytes())["required_mock_services"]
+
+
 def test_every_feature_gated_aidp_case_has_deployment_and_owned_mock():
     policy = json.loads((REPO / 'test-e2e/infra/automation/feature-test-policy.json').read_text())
     gated = policy['required_features']['aidp_knowledge']
@@ -419,7 +449,7 @@ def test_a2a_retry_profile_verifies_timeout_and_restoration(tmp_path, monkeypatc
         {"Name": "/nexent-runtime", "Config": {"Env": []}},
     ]))
 
-    with pytest.raises(RuntimeError, match="mode mismatch"):
+    with pytest.raises(RuntimeError, match="mode mismatch: A2A_AGENT_INVOCATION_TIMEOUT_SECONDS expected 10.0, actual 900.0"):
         switch.verify({"A2A_AGENT_INVOCATION_TIMEOUT_SECONDS": "10"}, "a2a-retry-timeout")
     snapshot = 10.0
     switch.verify({"A2A_AGENT_INVOCATION_TIMEOUT_SECONDS": "10"}, "a2a-retry-timeout")
@@ -449,8 +479,9 @@ def test_mode_verification_checks_aidp_only_on_its_consumers(tmp_path, monkeypat
     if missing_on is None:
         switch.verify(switch.baseline_values, "restore-local")
     else:
-        with pytest.raises(RuntimeError, match="mode mismatch"):
+        with pytest.raises(RuntimeError, match="mode mismatch.*AIDP_API_KEY") as error:
             switch.verify(switch.baseline_values, "restore-local")
+        assert "synthetic-aidp-key" not in str(error.value)
 
 
 @pytest.mark.asyncio
@@ -527,18 +558,123 @@ def campaign_fixture(tmp_path, *, a2a=False):
     return repo, home, env_path, original, records, settings
 
 
+def test_a2a_gateway_patch_uses_only_the_timeout_and_operations_identity(tmp_path, monkeypatch):
+    import asyncio
+    import httpx
+
+    config = tmp_path / "config"
+    config.mkdir()
+    (config / "users.yaml").write_text(
+        "users: [{id: super_admin, username: ops@example.test, password_env_key: TEST_OPS_PASSWORD}]")
+    monkeypatch.setenv("TEST_OPS_PASSWORD", "fixture-only")
+    switch = modes.ModeSwitch(REPO, tmp_path, tmp_path, {}, {"NEXENT_NORTHBOUND_URL": "http://gateway.test"}, None)
+    replies = iter([True, False])
+
+    def respond(request):
+        assert request.url.host == "gateway.test"
+        if request.url.path == "/api/user/signin":
+            assert json.loads(request.content)["email"] == "ops@example.test"
+            return httpx.Response(200, json={"access_token": "fixture-token"})
+        assert request.method == "PATCH" and request.url.path == "/api/system_configurations"
+        assert request.headers["Authorization"] == "Bearer fixture-token"
+        assert json.loads(request.content) == {"changes": {modes.A2A_TIMEOUT_KEY: 10}}
+        return httpx.Response(200, json={"saved": next(replies)})
+
+    client = httpx.AsyncClient
+    monkeypatch.setattr(httpx, "AsyncClient", lambda **kw: client(**kw, transport=httpx.MockTransport(respond)))
+    asyncio.run(switch._set_a2a_timeout(10))
+    with pytest.raises(RuntimeError, match="did not confirm"):
+        asyncio.run(switch._set_a2a_timeout(10))
+
+
+@pytest.mark.parametrize("failure", ["lost-response", "verify", "worker", "conflict", "restore", "none"])
+def test_a2a_fences_other_deployments_until_timeout_restored(tmp_path, monkeypatch, failure):
+    repo, home, env_path, original, records, settings = campaign_fixture(tmp_path)
+    catalog = repo / modes.CATALOG
+    rules = yaml.safe_load(catalog.read_text())
+    rules["cases"] = {"CTR-038": modes.A2A_RETRY_PROFILE, "CTR-047": "modelengine"}
+    catalog.write_text(yaml.safe_dump(rules))
+    records = [dict(records[0], case_id="CTR-038"), records[0]]
+    settings["notify"] = False
+    value = 150
+    seen = []
+
+    async def update(switch, seconds):
+        nonlocal value
+        if seconds == 150 and failure == "restore":
+            raise RuntimeError("restore rejected")
+        value = seconds
+        if seconds == 10 and failure == "lost-response":
+            raise modes.httpx.ReadTimeout("private upstream text")
+
+    def verify(switch, updates, label):
+        if label == "local":
+            switch.baseline_values[modes.A2A_TIMEOUT_KEY] = str(value)
+        elif label == modes.A2A_RETRY_PROFILE and failure == "verify":
+            raise RuntimeError("mode mismatch")
+        elif label != modes.A2A_RETRY_PROFILE:
+            assert value == 150
+
+    def execute(_repo, _home, group, _settings, *, directory, on_result):
+        nonlocal value
+        seen.append((directory.name, value))
+        if directory.name == modes.A2A_RETRY_PROFILE:
+            assert env_path.read_bytes() == original
+            if failure == "worker":
+                raise KeyboardInterrupt
+            if failure == "conflict":
+                value = 240
+        row = {"case_id": group[0]["case_id"], "stage": "D3", "result": "PASS"}
+        on_result(dict(row))
+        finalize(directory, group, [row])
+
+    monkeypatch.setattr(modes.ModeSwitch, "_a2a_snapshot_timeout", staticmethod(lambda: value))
+    monkeypatch.setattr(modes.ModeSwitch, "_set_a2a_timeout", update)
+    monkeypatch.setattr(modes.ModeSwitch, "verify", verify)
+    monkeypatch.setattr(modes, "fingerprint", lambda _: {"head": "fixture"})
+    with patch("report_ownership.enrich", side_effect=lambda repo, rows, head: (rows, [])):
+        code = modes.execute_campaign(repo, home, records, settings, daily=False, publish_latest=False,
+                                      execute_one=execute, all_records=records, hook=lambda *_: None,
+                                      machine_env=lambda *_: {})
+    batch = next((home / "runs/repository-daily").iterdir())
+    summary = json.loads((batch / "summary.json").read_text())
+    results = {r["case_id"]: r for r in map(json.loads, (batch / "checkpoints/results.jsonl").read_text().splitlines())}
+    assert code == int(failure != "none")
+    assert value == {"conflict": 240, "restore": 10}.get(failure, 150)
+    assert (home / modes.MARKER).exists() == (failure in {"conflict", "restore"})
+    assert env_path.read_bytes() == original
+    if failure in {"lost-response", "verify"}:
+        assert seen == [("modelengine", 150)]
+        assert results["CTR-038"]["result"] == "BLOCKED_BY_DEPENDENCY"
+        assert "private upstream text" not in results["CTR-038"]["reason"]
+        assert results["CTR-047"]["result"] == "PASS"
+        assert summary["execution_complete"] and summary["status"] == "FAILED"
+    elif failure == "none":
+        assert seen == [(modes.A2A_RETRY_PROFILE, 10), ("modelengine", 150)]
+    else:
+        assert seen == [(modes.A2A_RETRY_PROFILE, 10)]
+        assert results["CTR-047"]["result"] == "NOT_EXECUTED"
+        assert not summary["execution_complete"]
+
+
 def test_daily_a2a_reads_baseline_only_after_local_preflight(tmp_path, monkeypatch):
     repo, home, env_path, original, records, settings = campaign_fixture(tmp_path, a2a=True)
     settings.update(notify=False)
     settings["hooks"]["build"] = [["offline-build"]]
     records = [records[-1], dict(records[0], case_id="CTR-038")]
     hooks, snapshots, groups = [], [], []
+    writes = []
+
+    async def update(switch, seconds):
+        assert env_path.read_bytes() == original
+        assert json.loads((switch.backup / "a2a-pending.json").read_text()) == {"original": 73, "target": 10}
+        writes.append(seconds)
 
     def snapshot():
         if hooks[:3] != ["build", "deploy", "preflight"]:
             raise subprocess.CalledProcessError(1, ["docker", "exec"])
         # The new Management's persisted value differs from the default and .env.
-        value = 10.0 if env_path.read_bytes() != original else 73.0
+        value = writes[-1] if writes else 73.0
         snapshots.append(value)
         return value
 
@@ -560,6 +696,7 @@ def test_daily_a2a_reads_baseline_only_after_local_preflight(tmp_path, monkeypat
         finalize(directory, selected, rows)
         return 0
 
+    monkeypatch.setattr(modes.ModeSwitch, "_set_a2a_timeout", update)
     monkeypatch.setattr(modes.ModeSwitch, "_a2a_snapshot_timeout", staticmethod(snapshot))
     monkeypatch.setattr(modes.ModeSwitch, "_gateway_deployment_mode", deployment_mode)
     monkeypatch.setattr(modes.subprocess, "check_output", command)
@@ -572,7 +709,9 @@ def test_daily_a2a_reads_baseline_only_after_local_preflight(tmp_path, monkeypat
             execute_one=execute, all_records=records, hook=lambda name, *args: hooks.append(name),
             machine_env=lambda *args: {"NEXENT_TEST_ASSETS_CONTAINER_HOST": "127.0.0.1"}) == 0
     assert groups == ["local", modes.A2A_RETRY_PROFILE]
-    assert snapshots == [73.0, 10.0, 73.0]
+    assert snapshots == [73.0, 73.0, 10.0, 10.0, 73.0]
+    assert writes == [10.0, 73.0]
+    assert hooks == ["build", "deploy", "preflight"]
     assert env_path.read_bytes() == original
     assert not (home / modes.MARKER).exists()
 
@@ -883,9 +1022,14 @@ def test_fault_marker_does_not_block_build_deploy_groups_or_local_completion(tmp
     assert summary["execution_complete"] and summary["counts"] == {"PASS": 3}
 
 
-@pytest.mark.parametrize("failure", [None, "aidp", "restore-local"])
+@pytest.mark.parametrize("failure", [None, "modelengine", "aidp", "restore-local"])
 def test_campaign_restores_on_failures_and_accounts_for_every_case(tmp_path, failure):
     repo, home, env_path, original, records, settings = campaign_fixture(tmp_path)
+    # Exercise an early failure with a real deployment still pending.
+    catalog = repo / modes.CATALOG
+    rules = yaml.safe_load(catalog.read_text())
+    rules["profiles"] = {name: rules["profiles"][name] for name in ("modelengine", "aidp")}
+    catalog.write_text(yaml.safe_dump(rules, sort_keys=False))
     calls = []
 
     def hook(name, settings, repo, home, directory, env):
@@ -930,7 +1074,17 @@ def test_campaign_restores_on_failures_and_accounts_for_every_case(tmp_path, fai
     assert (home / modes.MARKER).exists() == (failure == "restore-local")
     assert (home / "runtime/deployment-switch-backups" / directories[0].name / "0").read_bytes() == original
     assert ("restore-local", "deploy") in calls
-    if failure != "aidp":
+    if failure == "modelengine":
+        assert calls == [
+            ("modelengine", "deploy"), ("restore-local", "deploy"), ("restore-local", "preflight"),
+            ("aidp", "deploy"), ("aidp", "preflight"), ("restore-local", "deploy"), ("restore-local", "preflight"),
+        ]
+        assert summary["counts"] == {"BLOCKED_BY_DEPENDENCY": 1, "PASS": 1}
+        assert summary["status"] == "FAILED" and summary["execution_complete"]
+        blocked = json.loads((directories[0] / "cases/CTR-047/receipt.json").read_text())
+        assert blocked["result"] == "BLOCKED_BY_DEPENDENCY" and "modelengine" in blocked["reason"]
+        assert (directories[0] / "cases/PW-KB-AIDP-01/evidence.log").is_file()
+    else:
         original_evidence = directories[0] / "profiles/modelengine/cases/CTR-047/evidence.log"
         assert original_evidence.is_file()
         assert (directories[0] / "cases/CTR-047/evidence.log").read_text() == original_evidence.read_text()

@@ -143,6 +143,53 @@ restores Local before releasing the deployment lock. Cases marked `both` require
 both Core executions. Cases marked `roundtrip` also verify behavior after the
 return to Local. Count one result per Case and retain each group's receipt.
 
+### Private Jiuwen fixtures
+
+Use a dedicated test actor. Keep fixture JSON outside the checkout, readable
+only by the test runner. Set the following keys in the machine's daily.env.
+Use the Management container for probes and the Runtime container for sandbox
+checks. Disable automatic memory on these test agents before publishing so a
+follow-up that must use only saved history cannot invoke search_memory.
+
+- NEXENT_JIUWEN_CONCURRENCY_CONFIG points to a JSON file with container,
+  source_agent_id and model_id. Pin three distinct published sandbox children.
+  Each returns its own labelled arithmetic result once per new task.
+- NEXENT_IMAGE_AGENT_ID selects an agent with analyze_image. Use an owned
+  upload and its saved user message for NEXENT_IMAGE_SOURCE_MESSAGE_ID and
+  NEXENT_IMAGE_USER_ID. NEXENT_IMAGE_EXPECTED_FACT must describe the image.
+  NEXENT_IMAGE_MODEL_ID is a saved vlm record, even if the same provider
+  also offers the model as an llm.
+- NEXENT_REAL_HITL_CONFIG selects a published clarification source using
+  container, source_agent_id and core (jiuwen). NEXENT_SKILL_FILES_CONFIG
+  selects a docx source using container, source_agent_id, user_id and two
+  distinct saved model_ids.
+- NEXENT_RESOURCE_ACCEPTANCE_CONFIG specifies container, user_id, skill_source,
+  knowledge_source, child_model and parent_model. Use knowledge_id to scope
+  retrieval to a private indexed F1 rules fixture. Set mcp_identity to the
+  matching test identity to register the worker's date tool and journal its
+  deletion. Existing sites can keep a registered mcp_tool_id instead.
+- Set NEXENT_JIUWEN_FULL_SANDBOX_IMAGE to the cached full sandbox image
+  containing Node and docx when Local uses a lightweight image. Only the
+  Jiuwen group with a document case uses the Runtime override. The deployment
+  controller verifies the original sandbox image again on return to Local.
+
+### A2A retries and mode switch failures
+
+The A2A retry group runs only CTR-038 and CTR-043. Under the deployment lock,
+the runner reads the Management configuration snapshot after Local preflight.
+It uses the test operations account through Gateway to set only
+`A2A_AGENT_INVOCATION_TIMEOUT_SECONDS` to 10 seconds, verifies the snapshot,
+and restores the recorded timeout before the next group. The original value
+may differ from the default. Check `a2a-retry-timeout/timeout-restoration.json`
+for the readback. If a private backup still contains `a2a-pending.json`,
+reconcile the original and live settings before recovery. A concurrent change
+is never overwritten automatically.
+
+After a mode switch failure, inspect the group's `switch-failure.json`.
+Execution continues only after verified Local recovery. Affected Cases have
+`BLOCKED_BY_DEPENDENCY` receipts and the batch cannot pass. A failed rollback,
+source change or interrupted worker still stops the campaign.
+
 ## Retrying a failed deployment
 
 The scheduled `daily-launch.py` holds the test-home Daily lock and checkout

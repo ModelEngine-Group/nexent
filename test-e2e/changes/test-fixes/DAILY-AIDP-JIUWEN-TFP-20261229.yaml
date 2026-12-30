@@ -1,0 +1,22 @@
+schema_version: '1.0'
+change:
+  change_id: DAILY-AIDP-JIUWEN-TFP-20261229
+  change_type: test-fix
+  title: Restore deployed AIDP, Jiuwen and TFP acceptance fixtures
+  description: >-
+    Test full-scope AIDP visibility and tenant isolation, declare the owned
+    provider for chunk operations and check the bilingual retrieval fact plus
+    its citation. Run resource checks with an owned MCP service, a scoped KB
+    and a temporary full sandbox for docx. Use saved private test fixtures and
+    verify the original sandbox on Local restoration. Select the current TFP
+    agent in chat without depending on the removed execution mode selector.
+  affected_features:
+    existing: [F-111, V5-PW-KB-AIDP-01, JIUWEN-RESOURCES, JIUWEN-MODEL-BRIDGE, TFP-001]
+    added: []
+    modified: []
+    retired: []
+  affected_cases:
+    existing: [JIUWEN-IMAGE-D3-001, JIUWEN-CLARIFICATION-D4-001, JIUWEN-SKILL-FILES-D4-001, TFP-D3-001]
+    added: []
+    modified: [JIUWEN-CONCURRENCY-D3-001, API-AUTO-0210A73052FA9CE0, V5-BASELINE-AIDP-CHUNK-D2-001, PW-KB-AIDP-01, JIUWEN-RESOURCES-D3-003, TFP-D4-001]
+    retired: []

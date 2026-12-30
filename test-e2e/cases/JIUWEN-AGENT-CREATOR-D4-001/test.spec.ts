@@ -1,5 +1,6 @@
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
+import { copyJiuwenFixture } from "../../infra/automation/d4/runner/jiuwen-fixture";
 import { journey, readFixtureConfig } from "../../infra/automation/d4/runner/journey";
 import { execFileSync } from "node:child_process";
 import { readFileSync, writeFileSync, unlinkSync, existsSync } from "node:fs";
@@ -43,7 +44,7 @@ journey("JIUWEN-AGENT-CREATOR-D4-001", async ({ page, expect, contract }) => {
         "exec",
         container,
         "/opt/backend/.venv/bin/python",
-        target + ".py",
+        target + ".pyz",
         mode,
         target + ".json",
         ...args.map(String),
@@ -52,14 +53,7 @@ journey("JIUWEN-AGENT-CREATOR-D4-001", async ({ page, expect, contract }) => {
         .split(/\r?\n/)
         .at(-1)!,
     );
-  docker(
-    "cp",
-    join(
-      process.env.NEXENT_REPO!,
-      "test-e2e/cases/JIUWEN-AGENT-CREATOR-D4-001/fixture.py",
-    ),
-    container + ":" + target + ".py",
-  );
+  copyJiuwenFixture("JIUWEN-AGENT-CREATOR-D4-001", container, target + ".pyz");
   let setup = false,
     state: any,
     cid = 0,
@@ -93,7 +87,7 @@ journey("JIUWEN-AGENT-CREATOR-D4-001", async ({ page, expect, contract }) => {
         container,
         "python",
         "-c",
-        `from pathlib import Path;Path('${target}.py').unlink(missing_ok=True)`,
+        `from pathlib import Path;Path('${target}.pyz').unlink(missing_ok=True)`,
       );
     }
   });
