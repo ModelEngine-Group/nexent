@@ -1,0 +1,17 @@
+schema_version: '1.0'
+case_id: AOS-MCP-BINDING-D3-001
+timeout_seconds: 90
+implementations:
+- framework: pytest
+  file: test.py
+  selector: test_signed_mcp_registration_isolation
+  profiles: [mock]
+acceptance_bindings:
+  AC-01: [test_signed_mcp_registration_isolation]
+  AC-02: [test_signed_mcp_registration_isolation]
+preparation:
+  families: []
+  anchors: false
+  special_assets: false
+  d4_groups: []
+notes: The Case supplies in-memory records and model settings. Its loopback server joins its own worker on exit.

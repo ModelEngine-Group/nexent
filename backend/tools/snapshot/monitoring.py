@@ -103,12 +103,13 @@ def build_mcp_server_catalog(used_mcp_urls, mcp_records, local_server_url, conve
     records_by_url = {}
     for record in mcp_records or []:
         url = record.get("remote_mcp_server") if isinstance(record, dict) else None
-        if record.get("status") and url and url not in records_by_url:
-            records_by_url[url] = record
+        if url and record.get("status"):
+            records_by_url.setdefault(url, []).append(record)
     catalog = []
-    for url in used_mcp_urls or []:
-        record = records_by_url.get(url)
+    for url in dict.fromkeys(used_mcp_urls or []):
+        records = records_by_url.get(url, [])
         if local_server_url and url == local_server_url:
+            record = records[0] if records else None
             entry = {
                 "url": url,
                 "mcp_server_id": record.get("mcp_id") if record else None,
@@ -120,18 +121,14 @@ def build_mcp_server_catalog(used_mcp_urls, mcp_records, local_server_url, conve
                 entry["tool_types"] = tool_types
             catalog.append(entry)
             continue
-        if record is None:
-            continue
-        if is_container_record(record):
-            server_type = "container"
-        else:
-            server_type = "remote"
-        catalog.append({
-            "url": url,
-            "mcp_server_id": record.get("mcp_id"),
-            "mcp_server_name": record.get("remote_mcp_server_name"),
-            "mcp_server_type": server_type,
-        })
+        # Preserve each identity until Runtime knows which registration the run uses.
+        for record in records:
+            catalog.append({
+                "url": url,
+                "mcp_server_id": record.get("mcp_id"),
+                "mcp_server_name": record.get("remote_mcp_server_name"),
+                "mcp_server_type": "container" if is_container_record(record) else "remote",
+            })
     return catalog
 
 
@@ -148,11 +145,11 @@ def select_run_monitoring_catalog(mcp_records, used_mcp_urls, local_server_url, 
         return None
 
 
-def filter_prepared_catalog(payload_catalog, used_mcp_urls, *, enabled, is_debug):
+def filter_prepared_catalog(payload_catalog, used_mcp_urls, *, enabled, is_debug, bound_urls_by_id=None):
     """Runtime-side projection of the prepared catalog onto this run's used URLs.
 
     Management attaches the tenant catalog to the prepared payload; Runtime
-    keeps only entries for URLs this run materialized. Never raises: capture
+    keeps only entries matching the materialized URL and server ID. Capture
     must not interrupt run preparation. A used URL missing from the payload
     is exceptional (endpoint configuration drift between services, or a
     record deleted between preparation and materialization): facts for it
@@ -163,9 +160,16 @@ def filter_prepared_catalog(payload_catalog, used_mcp_urls, *, enabled, is_debug
         return None
     try:
         wanted = set(used_mcp_urls)
+        selected = []
+        for entry in payload_catalog:
+            if not isinstance(entry, dict) or entry.get("url") not in wanted:
+                continue
+            if bound_urls_by_id is not None:
+                server_id = None if entry.get("mcp_server_type") == "builtin" else entry.get("mcp_server_id")
+                if bound_urls_by_id.get(server_id) != entry["url"]:
+                    continue
+            selected.append(entry)
         known = {entry.get("url") for entry in payload_catalog if isinstance(entry, dict)}
-        selected = [entry for entry in payload_catalog
-                    if isinstance(entry, dict) and entry.get("url") in wanted]
         unresolved = sorted(wanted - known)
         if unresolved:
             logger.warning("event=monitoring_catalog_url_unresolved urls=%s", unresolved)
