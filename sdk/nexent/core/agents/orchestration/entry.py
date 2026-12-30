@@ -56,6 +56,7 @@ from nexent.monitor import (
 )
 from nexent.monitor.agent_core import recorded_core
 from nexent.monitor.agent_fact import AgentRunObservation
+from nexent.monitor.agent_failure import known_mcp_message
 from nexent.monitor.run_timing import RunTiming
 
 
@@ -127,20 +128,17 @@ def _agent_run_error_message(
     error: BaseException,
 ) -> str:
     """Build the user-facing message for a failed Agent run."""
-    if mcp_host and is_mcp_connection_timeout_error(error):
-        return _mcp_connection_timeout_message(agent_run_info)
-    if mcp_host and is_mcp_timeout_error(error):
-        return _mcp_timeout_message(agent_run_info)
-    if "Couldn't connect to the MCP server" in str(error):
-        return (
-            "MCP服务器连接超时。"
-            if agent_run_info.observer.lang == "zh"
-            else "Couldn't connect to the MCP server."
-        )
-    if mcp_host:
+    legacy_message = known_mcp_message(str(error), getattr(agent_run_info.observer, "lang", "en"))
+    if mcp_host or legacy_message:
+        if is_mcp_connection_timeout_error(error):
+            return _mcp_connection_timeout_message(agent_run_info)
+        if is_mcp_timeout_error(error):
+            return _mcp_timeout_message(agent_run_info)
         category, leaf = classify_mcp_failure(error)
         if category:
             return _mcp_failure_message(agent_run_info, mcp_host, error, category, leaf)
+        if legacy_message:
+            return legacy_message
         if leaf is not None:
             return f"Run Agent Error: {safe_exception_identity(leaf)}"
     # Terminal fallback: the exception text may embed redirect URLs, tokens or

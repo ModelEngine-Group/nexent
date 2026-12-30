@@ -19,27 +19,39 @@ Nexent 支持多种 MCP 服务接入方式：
 
 ### 操作步骤
 
-1. 进入 **MCP 仓库** → **我的 MCP** 页面
-2. 点击「添加 MCP 服务」
-3. 在弹出的添加窗口中切换到「添加MCP服务器」页签
-4. 填写服务配置：
+打开 **资源仓库 → MCP → 我的 → 添加MCP服务**，选择「添加MCP服务器」，填写以下配置。
 
 | 配置项 | 说明 | 示例 |
 |--------|------|------|
-| **服务器名称** | MCP 服务的显示名称 | `modelscope-github` |
-| **服务器 URL** | MCP 服务端点地址（SSE 或 Streamable HTTP） | `https://api.modelscope.cn/mcp/sse` |
-| **服务描述** | 可选的服务说明 | `GitHub 仓库管理工具` |
-| **自定义 HTTP Headers** | 额外的 HTTP 请求头（JSON 格式） | `{"X-API-Key": "xxx"}` |
-| **服务器 Bearer Token** | 认证令牌（可选） | `Bearer xxx` |
+| **MCP名称** | MCP 服务的显示名称 | `modelscope-github` |
+| **描述** | 可选的服务说明 | `GitHub 仓库管理工具` |
+| **服务地址** | MCP 服务端点地址（SSE 或 Streamable HTTP） | `https://api.modelscope.cn/mcp/sse` |
+| **自定义 Headers** | 额外的 HTTP 请求头（JSON 格式） | `{"X-API-Key": "xxx"}` |
+| **Bearer Token** | 认证令牌（可选） | `Bearer xxx` |
 | **校验 SSL 证书** | 远程服务 HTTPS 证书校验开关，默认开启 | 勾选/取消勾选 |
 
-5. 点击「保存并添加」完成添加
+点击「测试连接」。如果测试失败，请[根据提示排查连接问题](../../user-guide/resource-repository/mcp-repository#connection-errors)。连接成功后，如果显示「下一步」，请选择需要授权的用户组并确认添加。如果显示「保存并添加」，可直接保存。
 
-下图为「添加MCP服务器」页签的完整表单，「校验 SSL 证书」默认勾选：
+![选择添加MCP服务器并测试连接](../../user-guide/assets/resource-repository/mcp-add.png)
 
-![添加 MCP 服务——「添加MCP服务器」页签](./../assets/mcp-add-remote-form.png)
+::: details 查看测试连接的三种结果
 
-> 保存完成后，可在服务卡片上发起「连通性校验」，此时会完整拉取服务的工具列表。表单还支持填写服务描述，并可将服务加入用户组、设置组内权限。
+以下示例使用本地测试服务。请在「服务地址」中填写你的 MCP 服务实际地址。
+
+**路径错误**。即使地址以 `/mcp` 结尾，中间路径有误也可能找不到端点。请核对完整路径。
+
+![服务路径有误时，顶部提示协议或路径不匹配](../assets/mcp-connection-path.png)
+
+**连接超时**。服务未在规定时间内响应，请检查网络和服务负载。
+
+![服务响应过慢时，顶部提示连接超时](../assets/mcp-connection-timeout.png)
+
+**连接成功**。修正配置后再次点击「测试连接」，确认顶部显示「连接成功」。
+
+![使用正确的服务地址重新测试后连接成功](../assets/mcp-connection-success.png)
+:::
+
+添加后，可在「我的」服务卡片上点击「连通性校验」，检查 Nexent 能否获取工具列表。
 
 ### SSL 证书校验
 
@@ -241,10 +253,7 @@ ModelScope 提供了丰富的 MCP 服务，以下是接入 GitHub MCP 的示例�
 
 ### Q: MCP 服务连接失败怎么办？
 
-1. 检查服务 URL 是否可访问
-2. 确认网络连通性和防火墙配置
-3. 验证认证信息是否正确
-4. 查看服务是否正常运行
+地址或路径错误时，按服务提供方的说明核对完整 URL。连接超时时，检查网络和服务响应情况。其他提示及重试步骤见 [MCP 连接失败怎么办](../../user-guide/resource-repository/mcp-repository#connection-errors)。
 
 ### Q: API 转 MCP 如何配置认证？
 

@@ -1,69 +1,25 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
 import asyncio
-from contextlib import AsyncExitStack
+from contextlib import AsyncExitStack, asynccontextmanager
 
-from infrastructure.system_configuration.runtime import get_config_snapshot
-from contracts.errors.exceptions import MCPConnectionError, McpNotFoundError, McpValidationError
-from management.db.mcp.remote import get_mcp_authorization_token_by_name_and_url, get_mcp_custom_headers_by_name_and_url, get_mcp_record_by_id_and_tenant, get_mcp_ssl_verify_by_name_and_url, update_mcp_record_status_by_id, update_mcp_status_by_name_and_url
 from fastmcp import Client
 from fastmcp.client.transports import SSETransport, StreamableHttpTransport
-from web.client import create_httpx_client, create_verified_httpx_client
-from management.services.mcp.common import (
-    logger,
+
+from contracts.errors.exceptions import MCPConnectionError, McpNotFoundError, McpValidationError
+from infrastructure.system_configuration.runtime import get_config_snapshot
+from management.db.mcp.remote import (
+    get_mcp_authorization_token_by_name_and_url,
+    get_mcp_custom_headers_by_name_and_url,
+    get_mcp_record_by_id_and_tenant,
+    get_mcp_ssl_verify_by_name_and_url,
+    update_mcp_record_status_by_id,
+    update_mcp_status_by_name_and_url,
 )
-
-
-def _iter_exception_chain(exc: BaseException):
-    seen: set[int] = set()
-    current: BaseException | None = exc
-    while current and id(current) not in seen:
-        seen.add(id(current))
-        yield current
-        current = current.__cause__ or current.__context__
-
-
-def _format_mcp_connection_error(exc: BaseException) -> str:
-    for candidate in _iter_exception_chain(exc):
-        error_type = type(candidate).__name__.lower()
-        error_text = str(candidate).lower()
-        if "timeout" in error_type or any(
-            keyword in error_text for keyword in ("timeout", "timed out", "etimedout")
-        ):
-            return "MCP connection timeout"
-        if any(
-            keyword in error_text
-            for keyword in ("connection refused", "econnrefused", "actively refused")
-        ):
-            return "MCP connection refused"
-        if any(
-            keyword in error_text
-            for keyword in (
-                "unauthorized",
-                "forbidden",
-                "authentication",
-                "authorization",
-                "401",
-                "403",
-            )
-        ):
-            return "MCP authentication failed"
-        if any(keyword in error_text for keyword in ("404", "not found", "endpoint")):
-            return "MCP endpoint not found"
-        if any(keyword in error_text for keyword in ("protocol", "invalid sse")):
-            return "MCP protocol or endpoint invalid"
-        if any(
-            keyword in error_text
-            for keyword in (
-                "dns",
-                "getaddrinfo",
-                "enotfound",
-                "eai_again",
-                "network unreachable",
-            )
-        ):
-            return "MCP address unreachable"
-    return "MCP connection failed"
+from management.services.mcp.common import logger
+from management.services.mcp.errors import format_mcp_connection_error as _format_mcp_connection_error
+from management.services.mcp.errors import streamable_client_factory
+from web.client import create_httpx_client, create_verified_httpx_client
 
 
 async def mcp_server_health(
@@ -97,97 +53,37 @@ def _select_mcp_httpx_client_factory(ssl_verify: bool):
     return create_verified_httpx_client if ssl_verify else create_httpx_client
 
 
-async def _mcp_protocol_health_check(url_stripped: str, headers: dict, ssl_verify: bool = True) -> list[str]:
-    """Try to establish an MCP protocol-level connection and return tool names.
-
-    Returns a list of tool names on success, or an empty list on failure.
-    """
-    httpx_client_factory = _select_mcp_httpx_client_factory(ssl_verify)
+@asynccontextmanager
+async def _mcp_session(url: str, headers: dict, ssl_verify: bool):
+    """Apply the same transport, handshake deadline and safe errors to both probes."""
     try:
-        if url_stripped.endswith("/sse"):
-            transport = SSETransport(
-                url=url_stripped,
-                headers=headers,
-                httpx_client_factory=httpx_client_factory,
-            )
-        elif url_stripped.endswith("/mcp"):
-            transport = StreamableHttpTransport(
-                url=url_stripped,
-                headers=headers,
-                httpx_client_factory=httpx_client_factory,
-            )
+        factory = _select_mcp_httpx_client_factory(ssl_verify)
+        if url.endswith("/sse"):
+            transport = SSETransport(url=url, headers=headers, httpx_client_factory=factory)
         else:
             transport = StreamableHttpTransport(
-                url=url_stripped,
-                headers=headers,
-                httpx_client_factory=httpx_client_factory,
+                url=url, headers=headers, httpx_client_factory=streamable_client_factory(factory)
             )
+        timeout = get_config_snapshot().get("MCP_REQUEST_TIMEOUT_SECONDS")
+        client = Client(transport=transport)
+        async with AsyncExitStack() as stack:
+            await asyncio.wait_for(stack.enter_async_context(client), timeout=timeout)
+            yield client
+    except Exception as exc:
+        raise MCPConnectionError(_format_mcp_connection_error(exc)) from exc
 
-        async def list_mcp_tools() -> list:
-            connection_timeout = get_config_snapshot().get("MCP_REQUEST_TIMEOUT_SECONDS")
-            client = Client(transport=transport)
-            async with AsyncExitStack() as stack:
-                await asyncio.wait_for(
-                    stack.enter_async_context(client),
-                    timeout=connection_timeout,
-                )
-                # Verify the server can actually serve tools.
-                # This exercises API key validation and end-to-end connectivity,
-                # unlike is_connected() which only checks the initialize handshake.
-                return await client.list_tools()
 
-        tools_result = await list_mcp_tools()
-        return [t.name for t in tools_result] if tools_result else []
-    except BaseException as e:
-        logger.debug(f"MCP protocol health check failed: {e}")
-        raise MCPConnectionError(_format_mcp_connection_error(e))
+async def _mcp_protocol_health_check(url_stripped: str, headers: dict, ssl_verify: bool = True) -> list[str]:
+    """Verify that the initialized service can list tools with the supplied credentials."""
+    async with _mcp_session(url_stripped, headers, ssl_verify) as client:
+        tools = await client.list_tools()
+        return [tool.name for tool in tools] if tools else []
 
 
 async def _mcp_protocol_connect(url_stripped: str, headers: dict, ssl_verify: bool = True) -> bool:
-    """Lightweight MCP connectivity check: establish an MCP initialize handshake only.
-
-    Uses fastmcp.Client in an async context manager. The ``async with client:``
-    block performs the MCP initialize handshake. After that,
-    ``client.is_connected()`` returns True if the handshake succeeded.
-
-    This is significantly faster than _mcp_protocol_health_check() which
-    additionally calls list_tools().
-    """
-    httpx_client_factory = _select_mcp_httpx_client_factory(ssl_verify)
-    try:
-        if url_stripped.endswith("/sse"):
-            transport = SSETransport(
-                url=url_stripped,
-                headers=headers,
-                httpx_client_factory=httpx_client_factory,
-            )
-        elif url_stripped.endswith("/mcp"):
-            transport = StreamableHttpTransport(
-                url=url_stripped,
-                headers=headers,
-                httpx_client_factory=httpx_client_factory,
-            )
-        else:
-            transport = StreamableHttpTransport(
-                url=url_stripped,
-                headers=headers,
-                httpx_client_factory=httpx_client_factory,
-            )
-
-        async def connect_client() -> bool:
-            connection_timeout = get_config_snapshot().get("MCP_REQUEST_TIMEOUT_SECONDS")
-            client = Client(transport=transport)
-            async with AsyncExitStack() as stack:
-                await asyncio.wait_for(
-                    stack.enter_async_context(client),
-                    timeout=connection_timeout,
-                )
-                return client.is_connected()
-
-        return await connect_client()
-    except Exception as e:
-        logger.debug(f"MCP protocol connect handshake failed: {e}")
-        return False
+    """Test only initialization, propagating a safe reason when the handshake fails."""
+    async with _mcp_session(url_stripped, headers, ssl_verify) as client:
+        return client.is_connected()
 
 
 async def test_mcp_connection(
@@ -198,7 +94,7 @@ async def test_mcp_connection(
 ) -> bool:
     """Test connectivity to an MCP server using a lightweight initialize handshake.
 
-    Returns True if the MCP initialize handshake succeeded, False otherwise.
+    Return the connection state or raise MCPConnectionError on handshake failure.
     Does NOT call list_tools(), making it faster and lighter than
     mcp_server_health().
     """
@@ -236,6 +132,7 @@ async def check_mcp_health_and_update_db(
         mcp_name=service_name, mcp_server=mcp_url, tenant_id=tenant_id
     )
 
+    failure = None
     try:
         status = await mcp_server_health(
             remote_mcp_server=mcp_url,
@@ -243,8 +140,9 @@ async def check_mcp_health_and_update_db(
             custom_headers=custom_headers,
             ssl_verify=ssl_verify,
         )
-    except BaseException:
+    except Exception as exc:
         status = False
+        failure = MCPConnectionError(_format_mcp_connection_error(exc))
 
     update_mcp_status_by_name_and_url(
         mcp_name=service_name,
@@ -254,7 +152,7 @@ async def check_mcp_health_and_update_db(
         status=status,
     )
     if not status:
-        raise MCPConnectionError("MCP connection failed")
+        raise failure or MCPConnectionError("MCP connection failed")
 
 
 async def check_mcp_service_health(
@@ -322,7 +220,7 @@ async def check_mcp_service_health(
             )
         raise
     except Exception as exc:
-        logger.error(f"MCP health check failed: {exc}")
+        logger.error("MCP health check failed (%s)", type(exc).__name__)
         if persist_status:
             update_mcp_record_status_by_id(
                 mcp_id=mcp_id,
@@ -330,7 +228,7 @@ async def check_mcp_service_health(
                 user_id=user_id,
                 status=False,
             )
-        raise MCPConnectionError(str(exc) or "MCP connection failed")
+        raise MCPConnectionError(_format_mcp_connection_error(exc)) from exc
 
     if persist_status:
         update_mcp_record_status_by_id(

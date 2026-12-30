@@ -82,23 +82,36 @@ class MCPToolResultError(Exception):
         super().__init__(" ".join(part for part in (tool, server) if part))
 
 
-def _iter_exception_chain(error: BaseException) -> Iterator[BaseException]:
-    """Yield the exception tree in pre-order: the error itself, then taskgroup
-    members, then ``__cause__``/``__context__`` links, cycle-safe."""
-    stack: list[BaseException] = [error]
+def _is_connection_wrapper(error: BaseException) -> bool:
+    return isinstance(error, MCPConnectionFailure) or (
+        bool(error.args)
+        and isinstance(error.args[0], str)
+        and error.args[0].startswith("Couldn't connect to the MCP server")
+    )
+
+
+def _iter_exception_nodes(error: BaseException) -> Iterator[tuple[BaseException, bool]]:
+    """Walk the tree in pre-order, keeping MCP setup context local to its branch."""
+    stack = [(error, False)]
     visited: set[int] = set()
     while stack:
-        current = stack.pop()
+        current, connecting = stack.pop()
         if id(current) in visited:
             continue
         visited.add(id(current))
-        yield current
+        connecting = connecting or _is_connection_wrapper(current)
+        yield current, connecting
         if current.__cause__ is not None:
-            stack.append(current.__cause__)
+            stack.append((current.__cause__, connecting))
         elif current.__context__ is not None:
-            stack.append(current.__context__)
+            stack.append((current.__context__, connecting))
         if isinstance(current, BaseExceptionGroup):
-            stack.extend(reversed(current.exceptions))
+            stack.extend((member, connecting) for member in reversed(current.exceptions))
+
+
+def _iter_exception_chain(error: BaseException) -> Iterator[BaseException]:
+    for current, _ in _iter_exception_nodes(error):
+        yield current
 
 
 def iter_leaf_exceptions(error: BaseException) -> Iterator[BaseException]:
@@ -109,10 +122,25 @@ def iter_leaf_exceptions(error: BaseException) -> Iterator[BaseException]:
             yield current
 
 
+def _is_transport_timeout(error: BaseException) -> bool:
+    """Recognize transport timeouts only within a known MCP setup branch."""
+    if isinstance(error, TimeoutError):
+        return not getattr(error, "_nexent_mcp_timeout", False)
+    try:
+        import httpx
+    except ImportError:
+        return False
+    return isinstance(error, httpx.TimeoutException) or (
+        isinstance(error, httpx.HTTPStatusError) and error.response.status_code in (408, 504)
+    )
+
+
 def is_mcp_connection_timeout_error(error: BaseException) -> bool:
     """Identify timeouts raised while establishing an MCP session."""
-    for current in _iter_exception_chain(error):
+    for current, connecting in _iter_exception_nodes(error):
         if getattr(current, "_nexent_mcp_connection_timeout", False):
+            return True
+        if connecting and _is_transport_timeout(current):
             return True
         message = str(current).lower()
         if MCP_CONNECTION_TIMEOUT_TEXT.lower() in message:
@@ -159,7 +187,7 @@ def _mcp_sdk_error_type() -> type | None:
     return McpError
 
 
-def _classify_leaf_exception(leaf: BaseException) -> str | None:
+def _classify_leaf_exception(leaf: BaseException, *, connecting: bool) -> str | None:
     """Map one exception node to an MCP failure category (leaf type first, message fallback)."""
     message = str(leaf).lower()
     if getattr(leaf, "_nexent_mcp_result_error", False):
@@ -171,6 +199,7 @@ def _classify_leaf_exception(leaf: BaseException) -> str | None:
     if (
         getattr(leaf, "_nexent_mcp_timeout", False)
         or getattr(leaf, "_nexent_mcp_connection_timeout", False)
+        or (connecting and _is_transport_timeout(leaf))
         or MCP_TOOL_TIMEOUT_TEXT.lower() in message
         or MCP_CONNECTION_TIMEOUT_TEXT.lower() in message
         or "mcp session startup timed out" in message
@@ -184,7 +213,9 @@ def _classify_leaf_exception(leaf: BaseException) -> str | None:
         httpx = None
 
     if httpx is not None:
-        if isinstance(leaf, (httpx.ConnectError, ConnectionRefusedError)):
+        if connecting and isinstance(leaf, (httpx.InvalidURL, httpx.UnsupportedProtocol)):
+            return "invalid_address"
+        if isinstance(leaf, ConnectionRefusedError):
             return "connection_refused"
         if isinstance(leaf, socket.gaierror):
             return "dns_failure"
@@ -204,11 +235,15 @@ def _classify_leaf_exception(leaf: BaseException) -> str | None:
 
     mcp_error_type = _mcp_sdk_error_type()
     if mcp_error_type is not None and isinstance(leaf, mcp_error_type):
+        # Streamable HTTP maps a missing endpoint and an expired session to
+        # the same MCP error. There is no reliable HTTP status at this layer.
+        if leaf.error.code == 32600 and leaf.error.message == "Session terminated":
+            return "session_terminated"
         return "protocol_error"
     if isinstance(leaf, json.JSONDecodeError):
         return "not_mcp_endpoint"
 
-    if "getaddrinfo failed" in message or "name or service not known" in message:
+    if any(text in message for text in ("getaddrinfo failed", "name or service not known", "eai_again", "enotfound")):
         return "dns_failure"
     if "connection refused" in message:
         return "connection_refused"
@@ -236,6 +271,9 @@ def _classify_leaf_exception(leaf: BaseException) -> str | None:
         return "not_mcp_endpoint"
     if "protocol version" in message:
         return "protocol_error"
+    if httpx is not None and isinstance(leaf, httpx.ConnectError):
+        # HTTPX also wraps DNS, TLS and other socket errors in ConnectError.
+        return "connect_error"
     return None
 
 
@@ -245,8 +283,8 @@ def classify_mcp_failure(error: BaseException) -> tuple[str | None, BaseExceptio
     Walks the whole exception tree (taskgroup members, ``__cause__`` and
     ``__context__``) and returns ``(category, representative_leaf)`` where
     category is one of tool_error / tool_not_found / connection_refused /
-    dns_failure / auth_failed / bad_url / transport_mismatch /
-    connection_dropped / tls_error / not_mcp_endpoint / protocol_error /
+    dns_failure / auth_failed / bad_url / invalid_address / transport_mismatch /
+    connection_dropped / tls_error / not_mcp_endpoint / protocol_error / session_terminated /
     timeout. When no category matches but
     a real (non-cancellation) leaf exists, returns ``(None, leaf)`` so callers
     can still surface the underlying cause; ``(None, None)`` means no usable
@@ -254,8 +292,14 @@ def classify_mcp_failure(error: BaseException) -> tuple[str | None, BaseExceptio
     """
     representative: BaseException | None = None
     true_leaf: BaseException | None = None
-    for leaf in iter_leaf_exceptions(error):
-        category = _classify_leaf_exception(leaf)
+    connect_error: BaseException | None = None
+    for leaf, connecting in _iter_exception_nodes(error):
+        if isinstance(leaf, _CANCEL_EXCEPTION_TYPES):
+            continue
+        category = _classify_leaf_exception(leaf, connecting=connecting)
+        if category == "connect_error":
+            connect_error = leaf
+            continue
         if category is not None:
             return category, leaf
         if isinstance(leaf, BaseExceptionGroup):
@@ -266,6 +310,8 @@ def classify_mcp_failure(error: BaseException) -> tuple[str | None, BaseExceptio
         elif representative is None:
             # Wrapping node: only used when the tree has no true leaf at all.
             representative = leaf
+    if connect_error is not None:
+        return "connection_refused", connect_error
     return None, true_leaf or representative
 
 
@@ -394,6 +440,14 @@ _MCP_FAILURE_MESSAGES: dict[str, dict[str, str]] = {
         "zh": "MCP 服务协议交互异常。请联系管理员核对服务端版本兼容性。",
         "en": "MCP service protocol interaction failed. Please contact the "
         "administrator to check server version compatibility.",
+    },
+    "invalid_address": {
+        "zh": "MCP 服务地址格式无效。请检查 URL 的协议、主机名和端口。",
+        "en": "The MCP service URL is invalid. Check the scheme, hostname and port.",
+    },
+    "session_terminated": {
+        "zh": "MCP 会话已结束。请检查服务地址、路径和运行状态后重试。",
+        "en": "The MCP session ended. Check the service URL, path and service status, then retry.",
     },
     "timeout": {
         "zh": "MCP 工具服务调用超时。请确认服务响应状态后重试。",

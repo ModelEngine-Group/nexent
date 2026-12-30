@@ -1,3 +1,5 @@
+// Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 "use client";
 
 import { useState } from "react";
@@ -5,6 +7,7 @@ import { App } from "antd";
 import { useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import log from "@/lib/logger";
+import { getMcpConnectionErrorKey } from "@/lib/mcpTools";
 import {
   disableMcpToolService,
   enableMcpToolService,
@@ -95,9 +98,10 @@ export function useMcpServiceToggle() {
       log.error("[useMcpServiceToggle] Failed to toggle service", {
         error,
         serviceName: service.name,
-        serverUrl: service.serverUrl,
       });
-      message.error(t("mcpTools.service.toggleFailed"));
+      message.error(
+        t(getMcpConnectionErrorKey(error) ?? "mcpTools.service.toggleFailed")
+      );
       throw error;
     } finally {
       setToggle(service.mcpId, false);

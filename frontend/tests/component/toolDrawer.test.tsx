@@ -12,6 +12,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { McpServer, Tool, ToolParam } from "@/types/agentConfig";
 import { render, changePageSize } from "./resourceDrawerTestUtils";
 import { ToolDrawer } from "@/components/resource-picker/ToolDrawer";
+import { updateToolList } from "@/services/mcpService";
 import { tagManagementApi } from "@/services/tagManagementService";
 
 const state = vi.hoisted(() => ({
@@ -112,6 +113,23 @@ vi.mock("@/app/agents/components/capability/tool/ToolConfigModal", () => ({
 }));
 
 describe("ToolDrawer shared rows", () => {
+  it("shows a recognized MCP failure when refreshing the tool catalog", async () => {
+    vi.mocked(updateToolList).mockResolvedValueOnce({
+      success: false,
+      message: "MCP server is unreachable",
+      messageKey: "mcpTools.add.error.connectionUnreachable",
+      data: null,
+    });
+    render(
+      <App>
+        <ToolDrawer open onClose={vi.fn()} />
+      </App>
+    );
+    fireEvent.click(screen.getByRole("button", { name: "刷新" }));
+    expect(await screen.findByText("MCP server is unreachable")).toBeVisible();
+    expect(screen.queryByText("toolManagement.message.refreshSuccess")).toBeNull();
+  });
+
   it("hides managed knowledge tools from the picker and preserves their configuration on confirm", async () => {
     const knowledgeTools: Tool[] = [
       {

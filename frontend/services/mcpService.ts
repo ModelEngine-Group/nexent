@@ -5,6 +5,7 @@ import i18n from 'i18next';
 import { ErrorCode } from '@/const/errorCode';
 import { API_ENDPOINTS } from './api';
 import log from "@/lib/logger";
+import { getMcpConnectionErrorKey } from "@/lib/mcpTools";
 import type { GrantPayload } from "@/types/resourceGrant";
 
 // Translation function
@@ -22,6 +23,14 @@ const getMcpTenantLimitMessage = (data: any): string =>
   t('mcpService.message.tenantLimitReached', {
     limit: data?.details?.limit ?? 1000,
   });
+
+function connectionFailure(
+  data: { detail?: unknown; message?: unknown },
+  fallback = "mcpService.message.cannotConnectToServer"
+) {
+  const messageKey = getMcpConnectionErrorKey(data.detail ?? data.message);
+  return { success: false, messageKey, message: t(messageKey ?? fallback) };
+}
 
 const getAuthHeaders = () => {
   return {
@@ -159,7 +168,7 @@ export const addMcpServer = async (mcpUrl: string, serviceName: string, authoriz
       } else if (response.status === 409) {
         errorMessage = t('mcpService.message.nameAlreadyUsed');
       } else if (response.status === 503) {
-        errorMessage = t('mcpService.message.cannotConnectToServer');
+        return { ...connectionFailure(data), data: null };
       } else {
           errorMessage = t('mcpService.message.addProxyFailed');
       }
@@ -232,7 +241,7 @@ export const updateMcpServer = async (
       if (response.status === 409) {
         errorMessage = t("mcpService.message.nameAlreadyUsed");
       } else if (response.status === 503) {
-        errorMessage = t("mcpService.message.cannotConnectToServer");
+        return { ...connectionFailure(data), data: null };
       } else {
         errorMessage = t("mcpService.message.updateProxyFailed");
       }
@@ -335,8 +344,7 @@ export const getMcpTools = async (mcpId: number) => {
           errorMessage = t('mcpService.message.getToolsFromServerFailed');
           break;
         case 503:
-          errorMessage = t('mcpService.message.cannotConnectToServer');
-          break;
+          return { ...connectionFailure(data), data: [] };
         case 404:
           errorMessage = t('mcpService.message.mcpServerNotFound');
           break;
@@ -386,8 +394,7 @@ export const updateToolList = async () => {
           errorMessage = t('mcpService.message.updateToolListBadRequest');
           break;
         case 503:
-          errorMessage = t('mcpService.message.serviceUnavailable');
-          break;
+          return { ...connectionFailure(data, 'mcpService.message.serviceUnavailable'), data: null };
         default:
           errorMessage = data.message || t('mcpService.message.updateToolListFailed');
       }
@@ -430,9 +437,9 @@ export const checkMcpServerHealth = async (mcpId: number, tenantId?: string | nu
         message: data.message || t('mcpService.message.healthCheckSuccess')
       };
     } else {
-      let errorMessage = data.message || t('mcpService.message.healthCheckFailed');
+      const errorMessage = data.message || t('mcpService.message.healthCheckFailed');
       if (response.status === 503) {
-        errorMessage = t('mcpService.message.cannotConnectToServer');
+        return { ...connectionFailure(data), data: null };
       }
       return {
         success: false,
@@ -491,8 +498,8 @@ export const addMcpFromConfig = async (mcpConfig: { mcpServers: Record<string, {
           errorMessage = rawError || t('mcpService.message.invalidConfig');
         }
       } else if (response.status === 503) {
-        messageKey = 'mcpService.message.dockerServiceUnavailable';
-        errorMessage = t('mcpService.message.dockerServiceUnavailable');
+        messageKey = getMcpConnectionErrorKey(data.detail ?? data.message) ?? 'mcpService.message.dockerServiceUnavailable';
+        errorMessage = t(messageKey);
       }
 
       return {
@@ -849,8 +856,10 @@ export const uploadMcpImage = async (
         errorMessage = t('mcpService.message.serviceNameAlreadyExists');
       } else if (response.status === 413) {
         errorMessage = t('mcpService.message.fileTooLarge');
+      } else if (response.status === 500) {
+        return { ...connectionFailure(data, 'mcpService.message.uploadImageFailed'), data: null };
       } else if (response.status === 503) {
-        errorMessage = t('mcpService.message.dockerServiceUnavailable');
+        return { ...connectionFailure(data, 'mcpService.message.dockerServiceUnavailable'), data: null };
       }
 
       return {
@@ -919,7 +928,7 @@ export const uploadMcpImageStream = async (
           } else if (message.status === "success") {
             return { success: true, data: message.data };
           } else if (message.status === "error") {
-            return { success: false, data: null, message: message.detail };
+            return { success: false, data: null, message: message.detail || message.message };
           }
         }
       }

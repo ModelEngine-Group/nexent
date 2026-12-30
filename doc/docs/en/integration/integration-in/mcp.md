@@ -19,27 +19,39 @@ Suitable for independently deployed MCP services, such as MCP services provided 
 
 ### Steps
 
-1. Navigate to **MCP Repository** → **My MCP** page
-2. Click "Add MCP Service"
-3. In the dialog, switch to the "Add MCP Server" tab
-4. Fill in service configuration:
+Open **Resource Space → MCP → Mine → Add MCP Service**, choose **Add MCP Server**, and fill in the following fields.
 
 | Config Item | Description | Example |
 |-------------|-------------|---------|
-| **Server Name** | Display name for the MCP service | `modelscope-github` |
-| **Server URL** | MCP service endpoint address (SSE or Streamable HTTP) | `https://api.modelscope.cn/mcp/sse` |
-| **Service Description** | Optional service description | `GitHub repository management tools` |
-| **Custom HTTP Headers** | Additional HTTP headers (JSON format) | `{"X-API-Key": "xxx"}` |
-| **Server Bearer Token** | Authentication token (optional) | `Bearer xxx` |
+| **MCP Name** | Display name for the MCP service | `modelscope-github` |
+| **Description** | Optional service description | `GitHub repository management tools` |
+| **Service URL** | MCP service endpoint address (SSE or Streamable HTTP) | `https://api.modelscope.cn/mcp/sse` |
+| **Custom Headers** | Additional HTTP headers (JSON format) | `{"X-API-Key": "xxx"}` |
+| **Bearer Token** | Authentication token (optional) | `Bearer xxx` |
 | **Verify SSL certificate** | HTTPS certificate verification toggle for the remote service, enabled by default | Checked / unchecked |
 
-5. Click "Save and Add" to complete the addition
+Click **Test connection**. If the test fails, [check the message and troubleshoot the connection](../../user-guide/resource-repository/mcp-repository#connection-errors). Once connected, click **Next** if prompted, select the user groups that need access, and confirm. If you see **Save and Add**, click it to save directly.
 
-The screenshot below shows the full "Add MCP Server" tab form, with "Verify SSL certificate" checked by default:
+![Choose Add MCP Server and test the connection](../../user-guide/assets/resource-repository/mcp-add.png)
 
-![Add MCP Service — "Add MCP Server" tab](./../assets/mcp-add-remote-form.png)
+::: details Compare three connection test results
 
-> After saving, you can run "Connectivity Test" on the service card, which fully fetches the service's tool list. The form also supports a service description, and lets you add the service to user groups with in-group permissions.
+These examples use a local test service. Enter your own MCP endpoint in **Service URL**.
+
+**Incorrect path**. A URL ending in `/mcp` can still point to the wrong endpoint. Check the entire path.
+
+![A protocol or path mismatch appears when the MCP endpoint is missing](../assets/mcp-connection-path.png)
+
+**Connection timeout**. The service did not respond in time. Check network connectivity and service load.
+
+![A timeout message appears when the service takes too long to respond](../assets/mcp-connection-timeout.png)
+
+**Successful connection**. After correcting the settings, click **Test connection** again and look for **Connection successful**.
+
+![The corrected service URL produces a successful connection message](../assets/mcp-connection-success.png)
+:::
+
+After adding the service, click **Health Check** on its card in **Mine** to check whether Nexent can retrieve the tool list.
 
 ### SSL Certificate Verification
 
@@ -197,7 +209,7 @@ Each service card displays the following status:
 ### Common Operations
 
 - **Edit**: Modify service configuration
-- **Connectivity Test**: Test service connection status
+- **Health Check**: Test service connection status
 - **Apply to Publish**: Share service with same tenant members
 - **Delete**: Remove service (container services will clean up containers simultaneously)
 
@@ -243,10 +255,7 @@ When assigning tools, you can click the "Test" button on the tool card to verify
 
 ### Q: What to do if MCP service connection fails?
 
-1. Check if the service URL is accessible
-2. Confirm network connectivity and firewall configuration
-3. Verify authentication info is correct
-4. Check if the service is running normally
+For an address or path error, compare the full URL with the endpoint from the service provider. For a timeout, check the network and whether the service is responding. See [Troubleshoot an MCP connection](../../user-guide/resource-repository/mcp-repository#connection-errors) for other messages and how to retry.
 
 ### Q: How do I configure authentication for API-to-MCP?
 

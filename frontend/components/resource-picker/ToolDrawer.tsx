@@ -19,6 +19,8 @@ import { usePrefetchKnowledgeBases } from "@/hooks/useKnowledgeBaseSelector";
 import { useConfig } from "@/hooks/useConfig";
 import { useConfirmModal } from "@/hooks/useConfirmModal";
 import { TOOL_SOURCE_TYPES } from "@/const/agentConfig";
+import { ErrorCode } from "@/const/errorCode";
+import { ApiError } from "@/services/api";
 import { isManagedKnowledgeTool } from "@/lib/managedKnowledgeTools";
 import { getToolRemovalWarningKey } from "@/lib/mcpToolGrant";
 import { cn, resolveToolDescription } from "@/lib/utils";
@@ -722,8 +724,13 @@ export function ToolDrawer({ open, onClose, currentAgentId }: ToolDrawerProps) {
             onSuccess: () => {
               message.success(t("toolManagement.message.refreshSuccess"));
             },
-            onError: () => {
-              message.error(t("toolManagement.message.refreshFailedRetry"));
+            onError: (error) => {
+              message.error(
+                error instanceof ApiError &&
+                  error.code === ErrorCode.MCP_CONNECTION_FAILED
+                  ? error.message
+                  : t("toolManagement.message.refreshFailedRetry")
+              );
             },
           });
         }}

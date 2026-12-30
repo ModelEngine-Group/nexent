@@ -18,6 +18,7 @@ import {
 } from "@/services/mcpService";
 import { McpServer, McpContainer } from "@/types/agentConfig";
 import log from "@/lib/logger";
+import { getMcpConnectionErrorKey } from "@/lib/mcpTools";
 import { MCP_SERVERS_QUERY_KEY, useMcpServerList } from "@/hooks/mcp/useMcpServerList";
 import { MCP_TOOLS_QUERY_KEYS } from "@/const/mcpTools";
 import {
@@ -58,6 +59,13 @@ export interface McpMessageKeys {
   getLogsError: string;
   loadServerError: string;
   loadContainerError: string;
+}
+
+function mcpFailureKey(
+  result: { message?: string; messageKey?: string },
+  fallback: string
+) {
+  return result.messageKey ?? getMcpConnectionErrorKey(result.message) ?? fallback;
 }
 
 export function useMcpConfig(options: UseMcpConfigOptions = {}) {
@@ -155,7 +163,10 @@ export function useMcpConfig(options: UseMcpConfigOptions = {}) {
         options.onServerAdded?.();
         return { success: true, messageKey: "mcpService.message.addServerSuccess" };
       } else {
-        return { success: false, message: result.message, messageKey: "mcpService.message.addServerFailed" };
+        return {
+          success: false, message: result.message,
+          messageKey: mcpFailureKey(result, "mcpService.message.addServerFailed"),
+        };
       }
     } catch (error) {
       log.error("Failed to add server:", error);
@@ -194,7 +205,10 @@ export function useMcpConfig(options: UseMcpConfigOptions = {}) {
       if (result.success) {
         return { success: true, data: result.data };
       } else {
-        return { success: false, data: [], message: result.message, messageKey: "mcpConfig.message.getToolsFailed" };
+        return {
+          success: false, data: [], message: result.message,
+          messageKey: mcpFailureKey(result, "mcpConfig.message.getToolsFailed"),
+        };
       }
     } catch (error) {
       log.error("Failed to get tools:", error);
@@ -222,7 +236,10 @@ export function useMcpConfig(options: UseMcpConfigOptions = {}) {
       if (result.success) {
         return { success: true, messageKey: "mcpConfig.message.healthCheckSuccess" };
       } else {
-        return { success: false, message: result.message, messageKey: "mcpConfig.message.healthCheckFailed" };
+        return {
+          success: false, message: result.message,
+          messageKey: mcpFailureKey(result, "mcpConfig.message.healthCheckFailed"),
+        };
       }
     } catch (error) {
       log.error("Health check failed:", error);
@@ -263,7 +280,10 @@ export function useMcpConfig(options: UseMcpConfigOptions = {}) {
         options.onServerUpdated?.();
         return { success: true, messageKey: "mcpService.message.updateServerSuccess" };
       } else {
-        return { success: false, message: result.message, messageKey: "mcpService.message.updateServerFailed" };
+        return {
+          success: false, message: result.message,
+          messageKey: mcpFailureKey(result, "mcpService.message.updateServerFailed"),
+        };
       }
     } catch (error) {
       log.error("Failed to update server:", error);
@@ -386,7 +406,7 @@ export function useMcpConfig(options: UseMcpConfigOptions = {}) {
         return {
           success: false,
           message: result.message,
-          messageKey: (result as any).messageKey || "mcpConfig.message.addContainerFailed"
+          messageKey: mcpFailureKey(result, "mcpConfig.message.addContainerFailed"),
         };
       }
     } catch (error) {
@@ -476,7 +496,7 @@ export function useMcpConfig(options: UseMcpConfigOptions = {}) {
           message: result.message,
           messageKey: isNameConflict
             ? "mcpService.message.serviceNameAlreadyExists"
-            : "mcpConfig.message.uploadImageFailed",
+            : mcpFailureKey(result, "mcpConfig.message.uploadImageFailed"),
         };
       }
     } catch (error) {

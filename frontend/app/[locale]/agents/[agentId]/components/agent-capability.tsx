@@ -82,6 +82,11 @@ export function AgentToolCapability({
     try {
       const updateResult = await updateToolList();
       if (!updateResult.success) {
+        if ("messageKey" in updateResult && updateResult.messageKey) {
+          message.error(updateResult.message);
+          invalidate();
+          return;
+        }
         message.warning(t("toolManagement.message.updateStatusFailed"));
       }
       invalidate();

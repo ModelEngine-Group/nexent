@@ -21,6 +21,7 @@ import panel from "@/components/resource/resource-panel.module.css";
 import McpToolListModal from "@/components/mcp/McpToolListModal";
 import {
   getDeploymentTypeLabelKey,
+  getMcpConnectionErrorKey,
   resolveDeploymentType,
 } from "@/lib/mcpTools";
 import { resolveToolDescription } from "@/lib/utils";
@@ -86,8 +87,10 @@ export function McpDetail({
     try {
       const result = await listMcpRuntimeTools(service.sourceMcpId);
       setTools(result.data || []);
-    } catch {
-      message.error(t("mcpTools.tools.loadFailed"));
+    } catch (error) {
+      message.error(
+        t(getMcpConnectionErrorKey(error) ?? "mcpTools.tools.loadFailed")
+      );
     } finally {
       setLoadingTools(false);
     }

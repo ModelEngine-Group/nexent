@@ -4,9 +4,12 @@ implementations:
 - framework: pytest
   file: test.py
   selector: CTR-022
-notes: V5 source binding migrated; runtime parity is not yet certified.
+acceptance_bindings:
+  AC-01: [test_mcp_connection_maps_refused_upstream_without_server_error_leak]
+  AC-02: [test_mcp_connection_maps_refused_upstream_without_server_error_leak]
+notes: Uses the existing tenant user and a case-owned ephemeral HTTP listener, closed in finally. No shared resources are created.
 preparation:
   families: []
-  anchors: true
+  anchors: false
   special_assets: false
   d4_groups: []

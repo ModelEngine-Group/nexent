@@ -152,10 +152,12 @@ def test_discovery_transport_selects_client_factory(mocker, ssl_verify, expected
     sse.assert_called_once_with(url="http://server/sse", headers={}, httpx_client_factory=expected)
     stream.assert_not_called()
     discovery._create_mcp_transport("http://server/mcp", "token", {"X-Key": "1"}, ssl_verify=ssl_verify)
+    factory = stream.call_args.kwargs["httpx_client_factory"]
+    assert factory.func is expected
     stream.assert_called_once_with(
         url="http://server/mcp",
         headers={"Authorization": "token", "X-Key": "1"},
-        httpx_client_factory=expected,
+        httpx_client_factory=factory,
     )
 
 

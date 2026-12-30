@@ -1697,17 +1697,16 @@ class TestMcpProtocolConnect(unittest.IsolatedAsyncioTestCase):
         self.assertIsInstance(transport, StreamableHttpTransport)
 
     @patch_import_context('management.services.mcp.service.Client')
-    async def test_connection_failure_returns_false(self, mock_client_cls):
-        """async with client raises => returns False."""
-        from unittest.mock import AsyncMock
+    async def test_connection_failure_preserves_safe_reason(self, mock_client_cls):
+        """The handshake reports a safe reason without listing any tools."""
         mock_client = AsyncMock()
-        mock_client.__aenter__.side_effect = Exception("Connection refused")
+        mock_client.__aenter__.side_effect = ExceptionGroup("task group", [ConnectionRefusedError()])
         mock_client_cls.return_value = mock_client
 
         from management.services.mcp.service import _mcp_protocol_connect
-        result = await _mcp_protocol_connect("https://srv/mcp", {})
-
-        self.assertFalse(result)
+        with pytest.raises(MCPConnectionError, match="^MCP connection refused$"):
+            await _mcp_protocol_connect("https://srv/mcp", {})
+        mock_client.list_tools.assert_not_awaited()
 
 # ============================================================================
 # test_mcp_connection - public wrapper for _mcp_protocol_connect
