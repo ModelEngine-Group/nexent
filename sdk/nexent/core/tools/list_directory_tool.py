@@ -18,9 +18,7 @@ logger = logging.getLogger("list_directory_tool")
 class ListDirectoryTool(Tool):
     """Directory listing tool for displaying directory contents in tree structure"""
     name = "list_directory"
-    description = "List workspace directory contents as a tree with file metadata."
-
-    description_zh = "以树形结构列出工作区目录内容及文件元数据。"
+    description = ""
 
     inputs = {
         "directory_path": {

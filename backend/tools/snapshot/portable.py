@@ -5,6 +5,7 @@ from copy import deepcopy
 from typing import Any, Dict, Optional
 
 from agentos.protocol import EvaluationAnalysisTool
+from contracts.agent.tool import resolve_tool_description_pair
 from contracts.constants.constants import SYSTEM_MANAGED_TOOL_NAMES
 from contracts.errors.exceptions import ValidationError
 from agentos.settings import ToolParamsRequest
@@ -145,9 +146,12 @@ def compile_portable_tool_records(
                 "Independent AIDP search requires server_url and api_key in its tool configuration."
             )
 
+        description_en, description_zh = resolve_tool_description_pair(
+            record.get("description"), record.get("description_zh"), record.get("description_en"),
+        )
         tool = ToolConfig(
-            class_name=class_name, name=name, description=record.get("description"),
-            description_zh=record.get("description_zh"), inputs=record.get("inputs"),
+            class_name=class_name, name=name, description=description_en,
+            description_zh=description_zh, inputs=record.get("inputs"),
             output_type=record.get("output_type"), params=parameters, source=source, usage=record.get("usage"),
             origin_name=record.get("origin_name") if source == "mcp" else None,
         )

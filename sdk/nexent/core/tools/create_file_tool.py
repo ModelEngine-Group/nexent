@@ -1,3 +1,5 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 import json
 import logging
 import os
@@ -13,9 +15,7 @@ logger = logging.getLogger("create_file_tool")
 class CreateFileTool(Tool):
     """File creation tool for creating files and writing content"""
     name = "create_file"
-    description = "Create a workspace file and write content to it. Missing parent directories are created."
-
-    description_zh = "在工作区创建文件并写入内容；父目录不存在时自动创建。"
+    description = ""
 
     inputs = {
         "file_path": {

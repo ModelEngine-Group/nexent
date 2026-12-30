@@ -17,7 +17,7 @@ from infrastructure.rdb.orm import as_dict
 
 
 def merge_tool_definition(tool_info: dict, tool_dict: dict, *, describe_local_tools=get_local_tools_description_zh):
-    """Merge instance parameters and SDK localization into the catalog descriptor."""
+    """Merge instance parameters and SDK input localization into the catalog descriptor."""
     # add tool params
     tool_params = deepcopy(tool_dict["params"])
     for ele in tool_params:
@@ -29,7 +29,7 @@ def merge_tool_definition(tool_info: dict, tool_dict: dict, *, describe_local_to
             ele["default"] = instance_value
     tool_dict["params"] = tool_params
 
-    # Merge description_zh from SDK for local tools
+    # Merge SDK parameter and input localization; tool descriptions come from the database.
     tool_name = tool_dict.get("name")
     if tool_dict.get("source") == "local":
         local_tool_descriptions = describe_local_tools()

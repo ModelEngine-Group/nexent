@@ -1,3 +1,5 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 import json
 import logging
 import os
@@ -14,9 +16,7 @@ logger = logging.getLogger("move_item_tool")
 class MoveItemTool(Tool):
     """Move tool for moving files or directories to a new location"""
     name = "move_item"
-    description = "Move a workspace file or directory. Missing destination parents are created; existing targets are never overwritten."
-
-    description_zh = "移动工作区文件或目录；目标父目录不存在时自动创建，目标已存在时不会覆盖。"
+    description = ""
 
     inputs = {
         "source_path": {

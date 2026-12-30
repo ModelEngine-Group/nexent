@@ -7,6 +7,7 @@ import json
 from urllib.parse import quote, urljoin
 
 from contracts.constants import environment
+from contracts.agent.tool import resolve_tool_description_pair
 from contracts.errors.exceptions import UnknownMCPArgumentOverrideError
 from contracts.monitoring.events import LOCAL_MCP_NAME
 from nexent.core.agents.contracts.config import ToolConfig
@@ -35,6 +36,14 @@ def build_mcp_tool(row: dict) -> ToolConfig:
         inputs=row["inputs"], output_type=row["output_type"], params=parameters, source="mcp", usage=row["usage"],
         origin_name=row.get("origin_name"),
     )
+
+
+def apply_mcp_tool_description_fallback(tool: ToolConfig, row: dict) -> ToolConfig:
+    """Resolve runtime descriptions from the persisted locale columns."""
+    description_en, description_zh = resolve_tool_description_pair(
+        row.get("description"), row.get("description_zh"), row.get("description_en"),
+    )
+    return tool.model_copy(update={"description": description_en, "description_zh": description_zh})
 
 
 def _declared_mcp_inputs(inputs: str | None) -> set[str]:

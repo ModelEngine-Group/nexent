@@ -297,7 +297,7 @@ def prepare_agent_creator_run(payload: PreparedAgentCreatorRun, actor: ServicePr
         generation_stage=payload.generation_stage,
     )
     agent = create_nl2agent_agent_config(payload.language, list(_callback_tools(payload, actor, observer)),
-                                       snapshot=load_creator_definition(payload))
+                                       snapshot=load_creator_definition(payload), tenant_id=actor.tenant_id)
     agent.model_name = model.cite_name
     agent.context_items.append(ContextItemInput(
         id="system:nl2agent_bound_resources", type=ContextItemType.SYSTEM, content={"text": payload.bound_resources},

@@ -19,15 +19,10 @@ class TestClassAttributes:
 
     def test_description_type(self):
         assert isinstance(MsSqlTool.description, str)
-        assert "SQL Server" in MsSqlTool.description
-
-    def test_description_contains_security_info(self):
-        assert "DROP DATABASE" in MsSqlTool.description
-        assert "WHERE" in MsSqlTool.description
+        assert MsSqlTool.description == ""
 
     def test_description_zh_type(self):
-        assert isinstance(MsSqlTool.description_zh, str)
-        assert "Microsoft SQL Server" in MsSqlTool.description_zh
+        assert not hasattr(MsSqlTool, "description_zh")
 
     def test_inputs_has_sql(self):
         assert "sql" in MsSqlTool.inputs

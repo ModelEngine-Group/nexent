@@ -7,6 +7,7 @@ import logging
 from typing import Any, Dict, List, Optional
 
 from contracts.constants.constants import SYSTEM_MANAGED_TOOL_NAMES
+from contracts.agent.tool import resolve_tool_description_pair
 from contracts.constants import environment
 from contracts.constants.environment import (
     AIDP_API_KEY,
@@ -32,6 +33,7 @@ from nexent.core.agents.contracts.config import AgentConfig, ToolConfig
 from nexent.core.concurrency import run_blocking
 
 from tools.local.execution import LOCAL_RERANK_TOOL_CLASSES
+from tools.local.system_descriptions import read_system_tool_descriptions
 from infrastructure.object_storage.client import minio_client
 from tools.local.aidp import (
     restrict_aidp_access,
@@ -75,8 +77,10 @@ def _get_skill_script_tools(
         logger.warning("Failed to resolve effective skill configuration", exc_info=True)
         enabled_skills = []
     try:
+        system_descriptions = read_system_tool_descriptions(tenant_id)
         return build_fixed_skill_tools(
             agent_id, tenant_id, version_no, enabled_skills, runtime_file_context, skills_path=environment.CONTAINER_SKILLS_PATH,
+            s3_descriptions=system_descriptions,
         )
     except Exception as exc:
         logger.warning(f"Failed to load skill script tool: {exc}")
@@ -245,11 +249,14 @@ async def create_tool_config_list(
                     exc,
                 )
 
+        description_en, description_zh = resolve_tool_description_pair(
+            tool.get("description"), tool.get("description_zh"), tool.get("description_en"),
+        )
         tool_config = ToolConfig(
             class_name=tool.get("class_name"),
             name=tool.get("name"),
-            description=tool.get("description"),
-            description_zh=tool.get("description_zh"),
+            description=description_en,
+            description_zh=description_zh,
             inputs=tool.get("inputs"),
             output_type=tool.get("output_type"),
             params=param_dict,

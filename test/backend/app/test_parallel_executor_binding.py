@@ -85,9 +85,9 @@ def test_imported_timeout_exports_and_materializes_without_truncation(raw):
     value = _parse_environment_value("RUNTIME_PARALLEL_EXECUTOR_TIMEOUT_SECONDS", raw)
     assert isinstance(value, float)
     config = build_parallel_executor_tool_config(value)
-    exported = _export_parallel_executor_binding(config)
+    exported = _export_parallel_executor_binding(config, "tenant")
     restored = ToolBinding.model_validate_json(exported.model_dump_json())
-    materialized = _materialize_parallel_executor([restored])["parallel_executor"]
+    materialized = _materialize_parallel_executor([restored], "tenant")["parallel_executor"]
     tool = create_local_tool(materialized)
     assert tool.default_timeout_seconds == float(raw)
     assert tool.inputs["timeout"]["default"] == float(raw)

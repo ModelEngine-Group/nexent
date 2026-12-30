@@ -1,3 +1,5 @@
+# Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
+
 import json
 import logging
 import os
@@ -18,12 +20,7 @@ logger = logging.getLogger("terminal_tool")
 class TerminalTool(Tool):
     """Terminal tool for executing shell commands via SSH"""
     name = "terminal"
-    description = "Execute shell commands on a remote terminal via SSH connection. " \
-                  "Supports session management to maintain shell state across commands. " \
-                  "Uses password authentication for secure connection. " \
-                  "Returns the command output as a string."
-
-    description_zh = "通过 SSH 连接在远程终端上执行 shell 命令。支持会话管理以在多个命令之间保持 shell 状态。使用密码认证确保连接安全。返回命令执行的输出结果。"
+    description = ""
 
     inputs = {
         "command": {

@@ -245,8 +245,6 @@ def get_local_tools() -> List[ToolInfo]:
 
             init_params_list.append(param_info)
 
-        # Get tool fixed attributes with bilingual support
-        tool_description_zh = getattr(tool_class, "description_zh", None)
         tool_inputs = getattr(tool_class, "inputs", {})
 
         # Process inputs to add bilingual descriptions
@@ -263,8 +261,8 @@ def get_local_tools() -> List[ToolInfo]:
 
         tool_info = ToolInfo(
             name=getattr(tool_class, "name"),
-            description=getattr(tool_class, "description"),
-            description_zh=tool_description_zh,
+            description=None,
+            description_zh=None,
             params=init_params_list,
             source=ToolSourceEnum.LOCAL.value,
             inputs=json.dumps(processed_inputs, ensure_ascii=False),
@@ -561,11 +559,6 @@ async def get_tool_from_remote_mcp_server(
 
                 sanitized_tool_name = _sanitize_function_name(tool.name)
                 tool_description = tool.description or ""
-                annotation_title = getattr(getattr(tool, "annotations", None), "title", None)
-                annotation_title = annotation_title.strip() if isinstance(annotation_title, str) else None
-                title_value = getattr(tool, "title", None)
-                title_value = title_value.strip() if isinstance(title_value, str) else None
-                protocol_title = (annotation_title or title_value) or None
                 tool_info = ToolInfo(
                     name=sanitized_tool_name,
                     description=tool_description,
@@ -582,7 +575,6 @@ async def get_tool_from_remote_mcp_server(
                     origin_name=tool.name,
                     category=None,
                     is_user_selectable=True,
-                    protocol_title=protocol_title,
                 )
                 tools_info.append(tool_info)
             return tools_info

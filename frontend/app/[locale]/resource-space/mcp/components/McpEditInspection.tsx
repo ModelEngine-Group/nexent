@@ -5,6 +5,7 @@ import { App, Button, Collapse, Empty, Spin } from "antd";
 import { ChevronDown, Copy, Wrench } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { McpContainerLogOutput } from "@/components/mcp/McpContainerLogsModal";
+import { resolveToolDescription } from "@/lib/utils";
 import type { McpTool } from "@/types/agentConfig";
 
 const codeStyle =
@@ -214,28 +215,31 @@ export default function McpEditInspection({
             </p>
             {tools.length > 0 ? (
               <ul className="space-y-2">
-                {visibleTools.map((tool) => (
-                  <li
-                    key={tool.name}
-                    className="flex min-w-0 items-start gap-2 rounded border border-border p-2.5"
-                  >
-                    <Wrench
-                      size={14}
-                      className="mt-0.5 shrink-0 text-primary"
-                      aria-hidden
-                    />
-                    <div className="min-w-0">
-                      <span className="break-all font-mono text-xs">
-                        {tool.name}
-                      </span>
-                      {tool.description && (
-                        <p className="mt-1 whitespace-pre-wrap break-words text-xs text-muted-foreground">
-                          {tool.description}
-                        </p>
-                      )}
-                    </div>
-                  </li>
-                ))}
+                {visibleTools.map((tool) => {
+                  const description = resolveToolDescription(tool);
+                  return (
+                    <li
+                      key={tool.name}
+                      className="flex min-w-0 items-start gap-2 rounded border border-border p-2.5"
+                    >
+                      <Wrench
+                        size={14}
+                        className="mt-0.5 shrink-0 text-primary"
+                        aria-hidden
+                      />
+                      <div className="min-w-0">
+                        <span className="break-all font-mono text-xs">
+                          {tool.name}
+                        </span>
+                        {description && (
+                          <p className="mt-1 whitespace-pre-wrap break-words text-xs text-muted-foreground">
+                            {description}
+                          </p>
+                        )}
+                      </div>
+                    </li>
+                  );
+                })}
               </ul>
             ) : (
               <p className="text-sm text-muted-foreground">

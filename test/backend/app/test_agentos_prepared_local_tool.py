@@ -19,7 +19,8 @@ def stored_tool(mocker):
     mocker.patch.object(environment, "JWT_SECRET", "synthetic-local-tool-secret")
     return {
         "tool_instance_id": 24, "tool_id": 10, "name": "dify_search", "class_name": "DifySearchTool",
-        "source": "local", "description": "Search", "usage": None, "inputs": None, "output_type": "string",
+        "source": "local", "description": None, "description_zh": "检索", "description_en": "Search",
+        "usage": None, "inputs": None, "output_type": "string",
         "params": [{"name": name, "default": value} for name, value in {
             "server_url": "https://private-dify.invalid/v1", "api_key": "local-only-dify-key",
             "dataset_ids": '["dataset-a"]', "top_k": 4, "rerank": True, "rerank_model_name": "Reranker",
@@ -39,7 +40,7 @@ async def test_local_tool_compiles_and_rebinds_without_sending_connection_fields
     params = [{**item, "default": 2} if item["name"] == "top_k" else item for item in stored_tool["params"]]
     mocker.patch.object(tools, "discover_langchain_tools", return_value=[])
     mocker.patch.object(tools, "_resolve_runtime_tool_records", return_value=[
-        {**stored_tool, "params": params, "description_zh": "检索"},
+        {**stored_tool, "params": params},
     ])
     mocker.patch.object(tools, "search_agent_info_by_agent_id", return_value={"name": "agent"})
     legacy = mocker.patch("nexent.core.model_service.adapters.factory.build_adapter_fresh")
@@ -73,6 +74,7 @@ async def test_local_tool_compiles_and_rebinds_without_sending_connection_fields
     resource = SimpleNamespace(agent_id=7, version_no=3, tools=[ToolBinding.model_validate_json(encoded)])
     rebound = prepared_local_tool.materialize_local_tools(resource, ServicePrincipal("user-a", "tenant-a"), "zh")[tool.name]
     lookup.assert_called_once_with(7, 3, "tenant-a", ["dify_search"])
+    assert rebound.description == "Search"
     assert rebound.description_zh == "检索"
     assert rebound.params == tool.params
     instance = create_local_tool(rebound)
@@ -89,7 +91,8 @@ def test_local_tool_refuses_removed_or_changed_binding(mocker, stored_tool, chan
     from runtime.agentos.prepared import local_tool as prepared_local_tool
 
     tool = ToolConfig(
-        class_name="DifySearchTool", name="dify_search", description="Search", output_type="string",
+        class_name="DifySearchTool", name="dify_search", description="Search", description_zh="检索",
+        output_type="string",
         source="local", params={item["name"]: item["default"] for item in stored_tool["params"]} | {"top_k": 2},
     )
     mocker.patch.object(local_tool, "_rerank_bindings", return_value=(None, None))
@@ -112,11 +115,11 @@ def test_local_tool_refuses_removed_or_changed_binding(mocker, stored_tool, chan
 
 @pytest.mark.parametrize("overrides", [{"api_key": "injected"}, {"max_results": 7}])
 def test_local_tool_rejects_unsupported_signed_search_overrides(mocker, stored_tool, overrides):
-    from tools.local.execution import build_local_tool
+    from tools.local.execution import apply_local_tool_description_fallback, build_local_tool
     from tools.snapshot import local_tool
     from runtime.agentos.prepared import local_tool as prepared_local_tool
 
-    tool = build_local_tool(stored_tool, "zh", None, None)
+    tool = apply_local_tool_description_fallback(build_local_tool(stored_tool, "zh", None, None), stored_tool)
     mocker.patch.object(local_tool, "_rerank_bindings", return_value=(None, None))
     binding = local_tool.export_local_tool(tool, [stored_tool], 7, 3, "tenant-a", "zh")
     binding.parameters["search_overrides"] = overrides
@@ -161,7 +164,8 @@ def test_local_tool_export_rejects_request_overrides(stored_tool):
 
     params = {item["name"]: item["default"] for item in stored_tool["params"]}
     tool = ToolConfig(
-        class_name="DifySearchTool", name="dify_search", description="Search", output_type="string",
+        class_name="DifySearchTool", name="dify_search", description="Search", description_zh="检索",
+        output_type="string",
         source="local", params=params | {"top_k": 2, "api_key": "request-only-key"},
     )
     with pytest.raises(ValueError):
@@ -230,12 +234,13 @@ def test_nested_agent_snapshot_retains_request_parameter_owner(mocker, stored_to
     from tools.snapshot.model_bindings import create_model_config_from_record
     from tools.local.execution import (
         LOCAL_PARAMETER_OVERRIDES_METADATA,
+        apply_local_tool_description_fallback,
         build_local_tool,
     )
     from test.backend.app.test_agentos_prepared_evaluation import model_record
 
     parameters = {"api_key": "nested-request-only-key"}
-    tool = build_local_tool(stored_tool, "zh", None, None)
+    tool = apply_local_tool_description_fallback(build_local_tool(stored_tool, "zh", None, None), stored_tool)
     tool.params.update(parameters)
     tool.metadata = {LOCAL_PARAMETER_OVERRIDES_METADATA: parameters}
     record = model_record(model_id=11)
@@ -281,7 +286,7 @@ def test_nested_agent_snapshot_retains_request_parameter_owner(mocker, stored_to
 
 
 def test_local_deepseek_reconstruction_uses_runtime_language(mocker, stored_tool):
-    from tools.local.execution import build_local_tool, local_tool_revision
+    from tools.local.execution import apply_local_tool_description_fallback, build_local_tool, local_tool_revision
     from tools.snapshot import local_tool
     from runtime.agentos.prepared import local_tool as prepared_local_tool
 
@@ -294,10 +299,11 @@ def test_local_deepseek_reconstruction_uses_runtime_language(mocker, stored_tool
             {"name": "language", "default": "en"},
         ],
     }
-    tool = build_local_tool(row, "zh", None, None)
+    tool = apply_local_tool_description_fallback(build_local_tool(row, "zh", None, None), row)
     assert tool.params == {"api_key": "fixture-only-key", "language": "zh"}
     binding = local_tool.export_local_tool(tool, [row], 7, 3, "tenant-a", "zh")
-    assert binding.parameters["revision"] == local_tool_revision("tenant-a", 7, 3, row, tool)
+    persisted = build_local_tool(row, "zh", row.get("description_zh"), None)
+    assert binding.parameters["revision"] == local_tool_revision("tenant-a", 7, 3, row, persisted)
     mocker.patch.object(prepared_local_tool, "read_bound_local_tools", return_value=[row])
     with pytest.raises(HTTPException) as error:
         prepared_local_tool.materialize_local_tools(
@@ -323,7 +329,7 @@ def test_local_tool_credential_override_is_rejected_before_repository_access(moc
 ])
 def test_skill_derived_local_tool_is_pinned_to_authorized_contributors(mocker, stored_tool, change, status):
     from contracts.errors.exceptions import ValidationError
-    from tools.local.execution import build_local_tool
+    from tools.local.execution import apply_local_tool_description_fallback, build_local_tool
     from tools.snapshot import local_tool
     from runtime.agentos.prepared import local_tool as prepared_local_tool
 
@@ -331,7 +337,7 @@ def test_skill_derived_local_tool_is_pinned_to_authorized_contributors(mocker, s
         **{key: value for key, value in stored_tool.items() if key != "tool_instance_id"},
         "skill_instance_ids": [5, 6], "instance_params": {},
     }
-    tool = build_local_tool(row, "zh", None, None)
+    tool = apply_local_tool_description_fallback(build_local_tool(row, "zh", None, None), row)
     mocker.patch.object(local_tool, "_rerank_bindings", return_value=(None, None))
     binding = local_tool.export_local_tool(tool, [row], 7, 3, "tenant-a", "zh")
     assert binding.version == "2"
@@ -377,7 +383,7 @@ def test_skill_derived_local_tool_is_pinned_to_authorized_contributors(mocker, s
 def test_workspace_and_ssh_tools_restore_persisted_parameters_without_exposing_them(
     mocker, stored_tool, tmp_path, name, class_name,
 ):
-    from tools.local.execution import build_local_tool
+    from tools.local.execution import apply_local_tool_description_fallback, build_local_tool
     from tools.snapshot import local_tool
     from runtime.agentos.prepared import local_tool as prepared_local_tool
 
@@ -388,7 +394,7 @@ def test_workspace_and_ssh_tools_restore_persisted_parameters_without_exposing_t
         **stored_tool, "name": name, "class_name": class_name, "instance_params": {},
         "params": [{"name": key, "default": value} for key, value in params.items()],
     }
-    config = build_local_tool(row, "en", None, None)
+    config = apply_local_tool_description_fallback(build_local_tool(row, "en", None, None), row)
     binding = local_tool.export_local_tool(config, [row], 7, 3, "tenant-a", "en")
     encoded = binding.model_dump_json()
     for value in params.values():
@@ -422,7 +428,8 @@ def test_web_search_installs_runtime_image_filter_after_rebinding(mocker, stored
         {"name": "max_results", "default": 3}, {"name": "image_filter", "default": True},
     ]}
     tool = ToolConfig(
-        class_name=class_name, name=name, source="local", description="Search", output_type="string",
+        class_name=class_name, name=name, source="local", description="Search", description_zh="检索",
+        output_type="string",
         params={item["name"]: item["default"] for item in row["params"]},
     )
     reference = local_tool.export_local_tool(tool, [row], 7, 3, "tenant-a", "en")

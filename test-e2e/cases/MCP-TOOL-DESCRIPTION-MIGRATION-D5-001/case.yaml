@@ -1,0 +1,83 @@
+schema_version: '1.0'
+stage: D5
+module: MCP-SERVICES
+case:
+  case_id: MCP-TOOL-DESCRIPTION-MIGRATION-D5-001
+  feature_id: MCP-TOOL-DESCRIPTION
+  business_rule_ids: [MCP-TOOL-DESCRIPTION-RULE-001, MCP-TOOL-DESCRIPTION-RULE-002]
+  title: Tool description migration adds locale columns, seeds built-in tools, preserves existing text and drops the display-text table
+  type: DEPLOYMENT
+  priority: P1
+  status: active
+  automation: automated
+  objective: Execute the actual tool-description migration SQL in a run-owned disposable PostgreSQL; prove unbounded locale columns, complete 34-tool built-in seeding, preservation of existing description and locale values, idempotent replay and removal of the retired display-text table without migrating its rows, then apply the complete migration set and verify every tool in the current built-in catalog has complete zh/en descriptions.
+  preconditions:
+    - Docker is available with postgres:15-alpine already present.
+    - Only uniquely named disposable containers without published ports or existing volumes may be used.
+  test_data:
+    fixture: Minimal production-shaped nexent.ag_tool_info_t and retired nexent.ag_tool_display_text_t tables in an isolated PostgreSQL container.
+    existing_rows: A tenant-owned local read_file row with a pre-existing description, an MCP read_file row and a deleted local read_file row.
+    seed_rows: All 34 built-in local and system-managed tool names, including knowledge_base_search, owned by asset_owner_tenant_id.
+    full_migration: Fresh nexent schema built from init.sql and every version-ordered migration SQL file in a second isolated PostgreSQL container.
+    current_catalog: Current local tool classes plus SYSTEM_MANAGED_TOOL_NAMES and knowledge_base_search.
+  steps:
+    - order: 1
+      action: Create the isolated nexent schema with ag_tool_info_t and a populated ag_tool_display_text_t, then execute the actual tool-description migration SQL with psql.
+      expected: description, description_zh and description_en are unbounded VARCHAR columns; ag_tool_display_text_t is dropped and none of its rows are copied into ag_tool_info_t.
+    - order: 2
+      action: Inspect all active local rows owned by asset_owner_tenant_id after the migration.
+      expected: Exactly 34 owner rows exist, one per built-in tool name; every row has description NULL and non-empty description_zh and description_en, source local, is_available true and origin_name equal to name.
+    - order: 3
+      action: Execute the migration with pre-existing tenant local, MCP and deleted local rows, then clear one locale column on the tenant local row and execute the migration again.
+      expected: The pre-existing description stays unchanged, a non-empty locale value stays unchanged, only the empty locale column is filled from the seed, and MCP and deleted rows keep null locale columns and their original descriptions.
+    - order: 4
+      action: Snapshot every ag_tool_info_t row and owner-row multiplicity, replay the migration, and inspect the snapshot and retired table state.
+      expected: Replay reports zero inserted rows, changes no row version, leaves exactly 34 owner rows with no duplicates and keeps ag_tool_display_text_t absent.
+    - order: 5
+      action: Create a second isolated nexent schema, execute init.sql followed by every migration SQL file in version order, then query active local rows owned by asset_owner_tenant_id for the current built-in tool catalog.
+      expected: Every current built-in tool name has exactly one active owner local row and both description_zh and description_en are non-empty after trimming whitespace.
+  expected_results:
+    - Locale columns are unbounded VARCHAR; the retired display-text table and its contents are removed without migration.
+    - All 34 built-in tools have asset-owner seed rows with NULL description and complete zh/en descriptions.
+    - Existing description and non-empty locale values are preserved; only empty locale columns are filled; unrelated MCP and deleted rows are untouched.
+    - Replaying the migration is idempotent with stable row versions, no duplicate owner rows and no retired table.
+    - After all migrations, every current built-in tool has one active asset-owner local row with non-empty trimmed description_zh and description_en.
+  forbidden_side_effects:
+    - Never access product databases, fixed historical data directories, shared containers or existing data volumes.
+    - Do not copy rows from ag_tool_display_text_t or overwrite existing description or non-empty locale values.
+  acceptance:
+    - id: AC-01
+      description: Migration adds unbounded VARCHAR description locale columns and drops ag_tool_display_text_t without migrating its rows.
+      steps: [1]
+      expected_results: [1]
+      forbidden_side_effects: [1, 2]
+    - id: AC-02
+      description: Exactly 34 asset-owner built-in tool rows exist with description NULL and complete zh/en descriptions.
+      steps: [2]
+      expected_results: [2]
+      forbidden_side_effects: [1, 2]
+    - id: AC-03
+      description: Existing description and non-empty locale values are preserved; only empty locale columns are filled; MCP and deleted rows are untouched.
+      steps: [3]
+      expected_results: [3]
+      forbidden_side_effects: [1, 2]
+    - id: AC-04
+      description: Replaying the migration is idempotent with stable row versions, no duplicate owner rows and the retired table still absent.
+      steps: [4]
+      expected_results: [4]
+      forbidden_side_effects: [1, 2]
+    - id: AC-05
+      description: After all migrations, every current built-in tool has exactly one active asset-owner local row with non-empty description_zh and description_en after trimming.
+      steps: [5]
+      expected_results: [5]
+      forbidden_side_effects: [1, 2]
+  risk_type: DEPLOYMENT
+  risk: A missing locale column, incomplete seed, overwritten existing description or retained display-text table silently breaks built-in localization or erases protocol descriptions on upgrade.
+  condition:
+    - Minimal production-shaped nexent schema and a full fresh migration schema in isolated PostgreSQL, executing the actual migration SQL.
+  metrics:
+    - Migration exit status, column types and lengths, owner-row count and uniqueness, row versions before and after replay, preserved description and locale values, retired table existence, current catalog locale coverage.
+  thresholds:
+    - Zero migration failures, missing seeds, duplicate owner rows, row rewrites, overwritten existing text, remaining display-text table or current catalog tools missing zh/en descriptions.
+  recovery_expectations:
+    - Stop and remove only each uniquely named fixture container in finally, including on assertion failure.

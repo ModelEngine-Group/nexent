@@ -11,6 +11,7 @@ from nexent.core.agents.context import ContextItemInput, ContextItemType
 from nexent.core.agents.cores.nl2agent_prompt import NL2AGENT_PROMPT_ID
 from nexent.core.agents.prompt.meta import compose_nl2agent_system
 from nexent.core.tools.parallel_executor import ParallelExecutorTool
+from tools.local.system_descriptions import read_system_tool_descriptions, system_tool_description
 from tools.nl2agent.tool_config import (
     MAX_BINDING_CANDIDATES,
     NL2A_WRAPPER_NAME,
@@ -52,18 +53,23 @@ def build_nl2agent_system_prompt(
     )
 
 
-def create_nl2agent_agent_config(language: str, tools: list[ToolConfig], snapshot: dict | None = None) -> AgentConfig:
+def create_nl2agent_agent_config(
+    language: str, tools: list[ToolConfig], snapshot: dict | None = None, *, tenant_id: str | None = None,
+) -> AgentConfig:
     """Create the in-memory AgentConfig for one NL2Agent request."""
 
     system_prompt = build_nl2agent_system_prompt(language)
     max_steps = max(NL2AGENT_MIN_STEPS, int(snapshot["max_steps"])) if snapshot is not None else NL2AGENT_MIN_STEPS
     tools = list(tools)
+    parallel_en, parallel_zh = system_tool_description(
+        read_system_tool_descriptions(tenant_id), "parallel_executor",
+    )
     tools.append(
         ToolConfig(
             class_name=ParallelExecutorTool.__name__,
             name=ParallelExecutorTool.name,
-            description=ParallelExecutorTool.description,
-            description_zh=ParallelExecutorTool.description_zh,
+            description=parallel_en,
+            description_zh=parallel_zh,
             inputs=json.dumps(ParallelExecutorTool.inputs, ensure_ascii=False),
             output_type=ParallelExecutorTool.output_type,
             params={},

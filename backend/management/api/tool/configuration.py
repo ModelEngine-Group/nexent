@@ -30,13 +30,9 @@ from management.services.tool.configuration import (
     validate_tool_impl,
 )
 from nexent.core.concurrency import run_blocking
-from contracts.agent.tool import ToolDisplayTextUpdateRequest
+from contracts.agent.tool import ToolDescriptionUpdateRequest
 from contracts.errors.exceptions import ForbiddenError
-from management.services.tool.display_text import (
-    UNSET,
-    get_managed_display_text,
-    update_display_text,
-)
+from management.services.tool.description import update_tool_description
 from permission.resources.access import resource_read_tenant
 
 router = APIRouter(prefix="/tool")
@@ -405,44 +401,23 @@ async def update_tool_labels_api(
         )
 
 
-@router.get("/managed_display_text")
-async def get_managed_display_text_api(authorization: Optional[str] = Header(None)):
-    """Return display text packs for system-managed tools (excluded from /tool/list)."""
-    try:
-        get_current_user_id(authorization)
-        return JSONResponse(
-            status_code=HTTPStatus.OK,
-            content={"display_text": get_managed_display_text(), "status": "success"},
-        )
-    except TokenExpiredError as e:
-        logger.warning("Session expired")
-        raise HTTPException(status_code=HTTPStatus.UNAUTHORIZED, detail=str(e))
-    except Exception as e:
-        logger.exception(f"Failed to load managed display text: {e}")
-        raise HTTPException(
-            status_code=HTTPStatus.INTERNAL_SERVER_ERROR, detail="Failed to load managed display text"
-        )
-
-
-@router.put("/display_text")
-async def update_tool_display_text_api(
-    request: ToolDisplayTextUpdateRequest, authorization: Optional[str] = Header(None)
+@router.put("/description")
+async def update_tool_description_api(
+    request: ToolDescriptionUpdateRequest, authorization: Optional[str] = Header(None)
 ):
-    """Edit an MCP tool's display text in one locale (stored as manual source)."""
+    """Edit an MCP tool's localized description."""
     try:
         user_id, tenant_id = get_current_user_id(authorization)
-        submitted = request.model_fields_set
-        pack = update_display_text(
+        updated = update_tool_description(
             tool_id=request.tool_id,
             locale=request.locale,
-            display_name=request.display_name if "display_name" in submitted else UNSET,
-            display_description=request.display_description if "display_description" in submitted else UNSET,
+            description=request.description,
             tenant_id=tenant_id,
             user_id=user_id,
         )
         return JSONResponse(
             status_code=HTTPStatus.OK,
-            content={"display_text": pack, "status": "success"},
+            content={**updated, "status": "success"},
         )
     except HTTPException:
         raise
@@ -454,7 +429,7 @@ async def update_tool_display_text_api(
     except ForbiddenError as e:
         raise HTTPException(status_code=HTTPStatus.FORBIDDEN, detail=str(e))
     except Exception as e:
-        logger.exception(f"Failed to update tool display text: {e}")
+        logger.exception(f"Failed to update tool description: {e}")
         raise HTTPException(
-            status_code=HTTPStatus.INTERNAL_SERVER_ERROR, detail="Failed to update tool display text"
+            status_code=HTTPStatus.INTERNAL_SERVER_ERROR, detail="Failed to update tool description"
         )

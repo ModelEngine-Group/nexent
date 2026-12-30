@@ -5,6 +5,7 @@ from typing import Any
 
 from contracts.constants.constants import SYSTEM_MANAGED_TOOL_NAMES
 from contracts.agent.tool import ToolSourceEnum
+from contracts.agent.tool import resolve_tool_description_pair
 
 from tools.nl2agent.binding_facts import (
     _collapse_whitespace,
@@ -62,17 +63,20 @@ def build_creator_catalog(tools, skills, visible_mcp_names, *, policy, enable_ai
         if not isinstance(tool_id, int) or tool_id <= 0:
             continue
         inputs = _parse_tool_inputs(tool.get("inputs"))
+        description_en, description_zh = resolve_tool_description_pair(
+            tool.get("description"), tool.get("description_zh"), tool.get("description_en"),
+        )
         catalog.append({
             "candidate_ref": f"tool:{tool_id}",
             "resource_type": "tool",
             "source": "LOCAL_TOOL" if source == ToolSourceEnum.LOCAL.value else "MCP_TOOL",
             "name": name,
-            "description": _collapse_whitespace(str(tool.get("description") or "")),
+            "description": _collapse_whitespace(str(description_en or "")),
             "names": [name, str(tool.get("origin_name") or "")],
             "labels": _normalize_labels(tool.get("labels")),
             "descriptions": [
-                str(tool.get("description") or ""),
-                str(tool.get("description_zh") or ""),
+                str(description_en or ""),
+                str(description_zh or ""),
             ],
             "interfaces": _flatten_resource_text({
                 "usage": tool.get("usage"),

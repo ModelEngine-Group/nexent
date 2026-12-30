@@ -8,7 +8,7 @@ from sqlalchemy import cast, or_, select
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Session
 
-from contracts.agent.tool import ToolSourceEnum
+from contracts.agent.tool import ToolSourceEnum, detect_tool_description_locale
 from contracts.constants.constants import BUILTIN_LABEL_MAP
 from infrastructure.rdb.orm import as_dict, filter_property
 from infrastructure.rdb.agent_tool_records import merge_tool_definition
@@ -257,6 +257,31 @@ def update_tool_labels(tool_id: int, tenant_id: str, labels: List[str], user_id:
         return True
 
 
+def update_tool_localized_description(
+    *, tool_id: int, tenant_id: str, locale: str, description: Optional[str], user_id: str
+) -> bool:
+    """Write one localized description column for an already-authorized tool."""
+    column = {"zh": "description_zh", "en": "description_en"}.get(locale)
+    if column is None:
+        raise ValueError(f"Unsupported description locale: {locale}")
+    with get_db_session() as session:
+        tool = (
+            session.query(ToolInfo)
+            .filter(
+                ToolInfo.tool_id == tool_id,
+                ToolInfo.author == tenant_id,
+                ToolInfo.delete_flag != "Y",
+            )
+            .first()
+        )
+        if not tool:
+            return False
+        setattr(tool, column, description)
+        tool.updated_by = user_id
+        session.flush()
+        return True
+
+
 def query_all_enabled_tool_instances(agent_id: int, tenant_id: str, version_no: int = 0):
     """
     Query enabled ToolInstance in the database.
@@ -348,6 +373,14 @@ def update_tool_table_from_scan_tool_list(
         existing_tools = (
             session.query(ToolInfo).filter(ToolInfo.delete_flag != "Y", ToolInfo.author == tenant_id).all()
         )
+        local_seed_templates = {
+            row.name: row
+            for row in session.query(ToolInfo).filter(
+                ToolInfo.delete_flag != "Y",
+                ToolInfo.author == ASSET_OWNER_TENANT_ID,
+                ToolInfo.source == ToolSourceEnum.LOCAL.value,
+            ).all()
+        }
         # Build existing_tool_dict with different keys for MCP vs non-MCP tools
         existing_tool_dict = {}
         for tool in existing_tools:
@@ -386,7 +419,15 @@ def update_tool_table_from_scan_tool_list(
                     # Preserve user-set labels; only overwrite if new labels are explicitly provided
                     if key == "labels" and not value:
                         continue
+                    if key in {"description", "description_zh", "description_en"}:
+                        continue
                     setattr(existing_tool, key, value)
+                if tool.source == ToolSourceEnum.MCP.value:
+                    _apply_mcp_scan_descriptions(existing_tool, filtered_tool_data.get("description"))
+                elif tool.source == ToolSourceEnum.LOCAL.value:
+                    _apply_local_scan_descriptions(existing_tool, local_seed_templates.get(tool.name))
+                else:
+                    existing_tool.description = filtered_tool_data.get("description")
                 existing_tool.updated_by = user_id
                 existing_tool.is_available = is_available
             else:
@@ -394,6 +435,13 @@ def update_tool_table_from_scan_tool_list(
                 builtin_labels = BUILTIN_LABEL_MAP.get(tool.name, [])
                 if builtin_labels:
                     filtered_tool_data["labels"] = builtin_labels
+                if tool.source == ToolSourceEnum.MCP.value:
+                    _set_new_mcp_descriptions(filtered_tool_data)
+                elif tool.source == ToolSourceEnum.LOCAL.value:
+                    template = local_seed_templates.get(tool.name)
+                    filtered_tool_data["description"] = None
+                    filtered_tool_data["description_zh"] = template.description_zh if template else None
+                    filtered_tool_data["description_en"] = template.description_en if template else None
                 filtered_tool_data.update(
                     {"created_by": user_id, "updated_by": user_id, "author": tenant_id, "is_available": is_available}
                 )
@@ -405,6 +453,60 @@ def update_tool_table_from_scan_tool_list(
                     session.flush()
                     initialize_search_tool_tags(session, tenant_id, new_tool.tool_id, user_id)
     logger.info("Updated tool table in PG database")
+
+
+def _apply_mcp_scan_descriptions(tool: ToolInfo, protocol_description: Optional[str]) -> None:
+    """Track protocol changes in ``description`` and fill missing locale columns."""
+    text = (protocol_description or "").strip()
+    if not text:
+        return
+    locale = detect_tool_description_locale(text)
+    target = {"zh": "description_zh", "en": "description_en"}.get(locale)
+    description = (tool.description or "").strip()
+    if description:
+        if description != text:
+            tool.description = text
+        return
+    if tool.description is not None:
+        # Drop whitespace-only legacy values so they cannot mask a valid locale fallback.
+        tool.description = None
+    locale_values = {
+        value.strip()
+        for value in (tool.description_zh, tool.description_en)
+        if value and value.strip()
+    }
+    if text in locale_values:
+        return
+    if target is not None and not (getattr(tool, target) or "").strip():
+        setattr(tool, target, text)
+    else:
+        tool.description = text
+
+
+def _set_new_mcp_descriptions(values: Dict) -> None:
+    text = (values.get("description") or "").strip()
+    values["description"] = None
+    values["description_zh"] = None
+    values["description_en"] = None
+    if not text:
+        return
+    locale = detect_tool_description_locale(text)
+    if locale == "zh":
+        values["description_zh"] = text
+    elif locale == "en":
+        values["description_en"] = text
+    else:
+        values["description"] = text
+
+
+def _apply_local_scan_descriptions(tool: ToolInfo, template: Optional[ToolInfo]) -> None:
+    """Keep DB descriptions authoritative for built-in local tools."""
+    if template is None:
+        return
+    if not (tool.description_zh or "").strip() and (template.description_zh or "").strip():
+        tool.description_zh = template.description_zh
+    if not (tool.description_en or "").strip() and (template.description_en or "").strip():
+        tool.description_en = template.description_en
 
 
 def set_mcp_tools_unavailable(*, tenant_id: str, mcp_server_name: str, user_id: str) -> int:

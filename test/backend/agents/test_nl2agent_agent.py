@@ -2,7 +2,7 @@
 
 import json
 from types import SimpleNamespace
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 import pytest
 from jinja2 import UndefinedError
@@ -149,10 +149,15 @@ def test_create_nl2agent_config_leaves_room_for_multi_step_verification(configur
 @pytest.mark.asyncio
 @pytest.mark.parametrize("language", ["zh", "en"])
 async def test_create_nl2agent_agent_config_has_only_current_runtime_tools(language):
-    """UT-BE-DPR-011: ephemeral agents retain parallel tool localization."""
+    """UT-BE-DPR-011: ephemeral agents use persisted parallel tool descriptions."""
     actor = ServicePrincipal("user", "tenant")
     tools = list(_callback_tools(SimpleNamespace(run_id="a" * 32, agent_id=42), actor))
-    config = create_nl2agent_agent_config(language, tools)
+    descriptions = {"parallel_executor": ("Parallel desc", "并行描述")}
+    with patch(
+        "runtime.agentos.creator.config.read_system_tool_descriptions",
+        return_value=descriptions,
+    ):
+        config = create_nl2agent_agent_config(language, tools, tenant_id="tenant")
     assert all(tool.source == "langchain" for tool in config.tools[:-1])
     registered_tools = await local_mcp_service.get_tools()
 
@@ -174,8 +179,8 @@ async def test_create_nl2agent_agent_config_has_only_current_runtime_tools(langu
     assert [tool.description for tool in config.tools[:-1]] == [
         registered_tools[tool.name].description for tool in config.tools[:-1]
     ]
-    assert config.tools[-1].description == ParallelExecutorTool.description
-    assert config.tools[-1].description_zh == ParallelExecutorTool.description_zh
+    assert config.tools[-1].description == "Parallel desc"
+    assert config.tools[-1].description_zh == "并行描述"
     inputs_by_tool = {tool.name: json.loads(tool.inputs) for tool in config.tools}
     assert inputs_by_tool[SEARCH_INSTALLED_RESOURCES_NAME]["agent_id"] == "int"
     assert inputs_by_tool[SEARCH_UNINSTALLED_RESOURCES_NAME]["agent_id"] == "int"

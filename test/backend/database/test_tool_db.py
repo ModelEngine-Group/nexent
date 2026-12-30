@@ -178,6 +178,8 @@ class MockToolInfo:
         self.tool_id = 1
         self.name = "test_tool"
         self.description = "test description"
+        self.description_zh = "测试描述"
+        self.description_en = "test description"
         self.source = "test_source"
         self.author = "tenant1"
         self.is_available = True
@@ -191,6 +193,8 @@ class MockToolInfo:
             "tool_id": 1,
             "name": "test_tool",
             "description": "test description",
+            "description_zh": "测试描述",
+            "description_en": "test description",
             "source": "test_source",
             "author": "tenant1",
             "is_available": True,
@@ -511,7 +515,10 @@ def test_deepseek_default_tags_initialize_only_on_first_registration(monkeypatch
     from types import SimpleNamespace
 
     session, query = mock_session
-    existing = SimpleNamespace(name="deepseek_search", source="local", tool_id=220)
+    existing = SimpleNamespace(
+        name="deepseek_search", source="local", tool_id=220,
+        description=None, description_zh=None, description_en=None,
+    )
     query.filter.return_value.all.return_value = [existing] if already_registered else []
     context = MagicMock()
     context.__enter__.return_value = session
@@ -888,14 +895,14 @@ def test_check_tool_list_initialized_with_deleted_tools_only(monkeypatch, mock_s
 
 
 class TestAddToolFieldDescriptionZh:
-    """Tests for add_tool_field function - description_zh i18n support.
+    """Tests for add_tool_field function - localized description support.
 
-    These tests verify that the add_tool_field function correctly merges
-    Chinese description (description_zh) from SDK for local tools.
+    Tool descriptions come from the database; the SDK only supplies parameter
+    and input localization.
     """
 
-    def test_add_tool_field_merges_description_zh_from_sdk(self, monkeypatch, mock_session):
-        """Test that add_tool_field merges description_zh from SDK for local tools."""
+    def test_add_tool_field_keeps_db_description_and_merges_sdk_inputs(self, monkeypatch, mock_session):
+        """Tool-level descriptions stay DB-authoritative while SDK inputs localize."""
         from management.db.tool.repository import add_tool_field
 
         session, query = mock_session
@@ -904,6 +911,10 @@ class TestAddToolFieldDescriptionZh:
         mock_tool_info = MockToolInfo()
         mock_tool_info.source = "local"
         mock_tool_info.name = "test_local_tool"
+        mock_tool_info.description = None
+        mock_tool_info.description_zh = "数据库中文描述"
+        mock_tool_info.description_en = "Database English description"
+        mock_tool_info.inputs = '{"query":{"type":"string"}}'
 
         mock_first = MagicMock()
         mock_first.return_value = mock_tool_info
@@ -920,9 +931,9 @@ class TestAddToolFieldDescriptionZh:
         # Mock get_local_tools_description_zh to return SDK descriptions
         mock_sdk_descriptions = {
             "test_local_tool": {
-                "description_zh": "测试本地工具",
+                "description_zh": "SDK 工具级描述不应覆盖数据库",
                 "params": [],
-                "inputs": {}
+                "inputs": {"query": {"description_zh": "查询词"}},
             }
         }
 
@@ -935,8 +946,10 @@ class TestAddToolFieldDescriptionZh:
         tool_info = {"tool_id": 1, "params": {}}
         result = add_tool_field(tool_info)
 
-        # Verify that description_zh was merged from SDK
-        assert result["description_zh"] == "测试本地工具"
+        assert result["description"] is None
+        assert result["description_zh"] == "数据库中文描述"
+        assert result["description_en"] == "Database English description"
+        assert '"description_zh": "查询词"' in result["inputs"]
 
     def test_add_tool_field_merges_params_description_zh(self, monkeypatch, mock_session):
         """Test that add_tool_field merges params description_zh from SDK."""
@@ -1030,8 +1043,8 @@ class TestAddToolFieldDescriptionZh:
         inputs = json.loads(result["inputs"])
         assert inputs["query"]["description_zh"] == "查询词"
 
-    def test_add_tool_field_tool_not_in_sdk(self, monkeypatch, mock_session):
-        """Test that add_tool_field handles tool not found in SDK descriptions."""
+    def test_add_tool_field_keeps_db_descriptions_when_tool_not_in_sdk(self, monkeypatch, mock_session):
+        """Test that add_tool_field keeps database descriptions for unknown SDK tools."""
         from management.db.tool.repository import add_tool_field
 
         session, query = mock_session
@@ -1066,8 +1079,9 @@ class TestAddToolFieldDescriptionZh:
         tool_info = {"tool_id": 1, "params": {}}
         result = add_tool_field(tool_info)
 
-        # Should not have description_zh since tool not in SDK
-        assert "description_zh" not in result or result.get("description_zh") is None
+        assert result["description"] == "test description"
+        assert result["description_zh"] == "测试描述"
+        assert result["description_en"] == "test description"
 
 
 def test_query_tools_by_labels(monkeypatch, mock_session):

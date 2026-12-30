@@ -33,7 +33,7 @@ from management.db.tool.outer_api import query_openapi_services_by_tenant, upser
 from management.db.mcp.remote import get_mcp_authorization_token_by_name_and_url, get_mcp_custom_headers_by_name_and_url, get_mcp_records_by_tenant, get_mcp_server_by_name_and_tenant
 from management.db.tool.repository import check_tool_list_initialized, create_or_update_tool_by_tool_info, query_all_tools, query_tool_instances_by_id, query_tools_by_ids, query_tools_by_labels, search_last_tool_instance_by_tool_id, update_tool_table_from_scan_tool_list
 from management.db.identity.user_tenant import get_user_email_map
-from management.services.tool.display_text import attach_display_text, attach_editable_flags, capture_protocol_titles
+from management.services.tool.description import attach_description_editable
 from fastmcp import Client
 from fastmcp.client.transports import SSETransport, StreamableHttpTransport
 from web.client import create_httpx_client
@@ -329,7 +329,6 @@ async def update_tool_list(tenant_id: str, user_id: str):
         tool_list=local_tools + mcp_tools + langchain_tools,
         enabled_mcp_names=enabled_mcp_names,
     )
-    capture_protocol_titles(mcp_tools, tenant_id, user_id)
 
 
 async def list_all_tools(tenant_id: str, labels: Optional[List[str]] = None, user_id: Optional[str] = None, *, canonical_schema: bool = False):
@@ -365,7 +364,7 @@ async def list_all_tools(tenant_id: str, labels: Optional[List[str]] = None, use
         [tool.get("updated_by", "") for tool in tools_info]
     )
 
-    # Get description_zh from SDK for local tools (not persisted to DB)
+    # Read SDK parameter and input localization for local tools.
     local_tool_descriptions = get_local_tools_description_zh()
 
     # only return the fields needed
@@ -385,6 +384,7 @@ async def list_all_tools(tenant_id: str, labels: Optional[List[str]] = None, use
             "origin_name": tool.get("origin_name"),
             "description": tool.get("description"),
             "description_zh": tool.get("description_zh"),
+            "description_en": tool.get("description_en"),
             "source": tool.get("source"),
             "is_available": tool.get("is_available"),
             "create_time": tool.get("create_time"),
@@ -410,8 +410,7 @@ async def list_all_tools(tenant_id: str, labels: Optional[List[str]] = None, use
     formatted_tools = enrich_cas_usernames(
         formatted_tools, {"updated_by_cas_username": "updated_by"}
     )
-    attach_display_text(formatted_tools)
-    attach_editable_flags(formatted_tools, tenant_id, user_id)
+    attach_description_editable(formatted_tools, tenant_id, user_id)
     return formatted_tools
 
 

@@ -7,8 +7,8 @@ import { useTranslation } from "react-i18next";
 import { useQueryClient } from "@tanstack/react-query";
 import { McpTool } from "@/types/agentConfig";
 import { InlineTextEdit } from "@/components/common/InlineTextEdit";
-import { getToolDisplayText, getToolDisplayLocale } from "@/lib/utils";
-import { updateToolDisplayText } from "@/services/agentConfigService";
+import { getToolDescriptionLocale, resolveToolDescription } from "@/lib/utils";
+import { updateToolDescription } from "@/services/agentConfigService";
 
 interface McpToolListModalProps {
   open: boolean;
@@ -36,27 +36,30 @@ export default function McpToolListModal({
     setRows(tools);
   }, [tools]);
 
-  const saveDisplayText = async (
-    record: McpTool,
-    field: "display_name" | "display_description",
-    value: string
-  ) => {
+  const saveDescription = async (record: McpTool, value: string) => {
     if (!record.tool_id) {
-      throw new Error(t("toolDisplayText.refreshRequired"));
+      throw new Error(t("toolDescription.refreshRequired"));
     }
-    const locale = getToolDisplayLocale();
-    const result = await updateToolDisplayText(
-      field === "display_name"
-        ? { tool_id: record.tool_id, locale, display_name: value }
-        : { tool_id: record.tool_id, locale, display_description: value }
-    );
-    if (!result.success) {
-      throw new Error(result.message);
+    const locale = getToolDescriptionLocale();
+    const result = await updateToolDescription({
+      tool_id: record.tool_id,
+      locale,
+      description: value,
+    });
+    if (!result.success || !result.data) {
+      throw new Error(result.message || t("toolDescription.saveFailed"));
     }
+    const updated = result.data;
     setRows((prev) =>
       prev.map((row) =>
         row.name === record.name
-          ? { ...row, display_text: result.data ?? row.display_text }
+          ? {
+              ...row,
+              description: updated.description,
+              description_zh: updated.description_zh,
+              description_en: updated.description_en,
+              description_editable: updated.description_editable,
+            }
           : row
       )
     );
@@ -80,15 +83,7 @@ export default function McpToolListModal({
       key: "name",
       width: "30%",
       render: (_: string, record: McpTool) => (
-        <InlineTextEdit
-          value={getToolDisplayText(record).name}
-          editable={record.display_text_editable === true}
-          disabled={!record.tool_id}
-          disabledReason={t("toolDisplayText.refreshRequired")}
-          maxLength={100}
-          ariaLabel={t("mcpConfig.toolsList.column.name")}
-          onSave={(value) => saveDisplayText(record, "display_name", value)}
-        />
+        <span className="break-all">{record.name}</span>
       ),
     },
     {
@@ -97,21 +92,19 @@ export default function McpToolListModal({
       key: "description",
       width: "70%",
       render: (text: string, record: McpTool) => {
-        const displayDescription = getToolDisplayText(record).description;
-        if (record.display_text_editable === true) {
+        const displayDescription = resolveToolDescription(record);
+        if (record.description_editable === true) {
           return (
             <InlineTextEdit
               value={displayDescription}
               editable
               disabled={!record.tool_id}
-              disabledReason={t("toolDisplayText.refreshRequired")}
-              maxLength={500}
+              disabledReason={t("toolDescription.refreshRequired")}
+              maxLength={2048}
               multiline
               collapseLength={100}
               ariaLabel={t("mcpConfig.toolsList.column.description")}
-              onSave={(value) =>
-                saveDisplayText(record, "display_description", value)
-              }
+              onSave={(value) => saveDescription(record, value)}
             />
           );
         }

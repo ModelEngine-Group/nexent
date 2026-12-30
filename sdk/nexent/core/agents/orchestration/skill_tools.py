@@ -10,6 +10,7 @@ from nexent.core.agents.prompt import get_builtin_tool_descriptions
 def build_fixed_skill_tools(
     agent_id: int, tenant_id: str, version_no: int, enabled_skills: list[dict], file_context: dict | None = None,
     *, skills_path: str | None,
+    s3_descriptions: dict[str, tuple[str | None, str | None]] | None = None,
 ) -> list[ToolConfig]:
     """Use the same built-ins for executable configurations and capability inspection."""
 
@@ -21,6 +22,9 @@ def build_fixed_skill_tools(
     file_context = dict(file_context or {})
     tool_prose_en = get_builtin_tool_descriptions("en")
     tool_prose_zh = get_builtin_tool_descriptions("zh")
+    s3_descriptions = s3_descriptions or {}
+    download_en, download_zh = s3_descriptions.get("download_from_s3", (None, None))
+    upload_en, upload_zh = s3_descriptions.get("upload_to_s3", (None, None))
     skill_snapshot_root = next(
         (
             str(skill.get("_snapshot_root"))
@@ -115,8 +119,8 @@ def build_fixed_skill_tools(
             ToolConfig(
                 class_name="DownloadFromS3Tool",
                 name="download_from_s3",
-                description=tool_prose_en["download_from_s3"],
-                description_zh=tool_prose_zh["download_from_s3"],
+                description=download_en,
+                description_zh=download_zh,
                 inputs=json.dumps(
                     {
                         "s3_path": {
@@ -145,8 +149,8 @@ def build_fixed_skill_tools(
             ToolConfig(
                 class_name="UploadToS3Tool",
                 name="upload_to_s3",
-                description=tool_prose_en["upload_to_s3"],
-                description_zh=tool_prose_zh["upload_to_s3"],
+                description=upload_en,
+                description_zh=upload_zh,
                 inputs=json.dumps(
                     {
                         "file_path": {
