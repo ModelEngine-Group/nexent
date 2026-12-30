@@ -24,7 +24,7 @@ change:
     - 语言回落 zh = description_zh || description || description_en，en = description_en || description || description_zh；修订校验使用持久化原值，回落仅用于运行工具。
     - MCP 新工具明确中文只写 description_zh、明确英文只写 description_en、无法判断只写 description；已有行协议描述变化时更新 description，不覆盖非空 locale 列。
     - 仅租户拥有的 MCP 协议工具在调用者对所属服务有 GrantAction.EDIT 时可编辑；内置、本地、OpenAPI 和只读工具不可编辑；工具名称不可编辑或翻译。
-    - 34 个内置工具种子写入 asset_owner_tenant_id 行，description 保持 NULL；已有 description 与非空 locale 不被覆盖，仅补空 locale；旧表删除且不迁移内容；重复执行幂等。
+    - 022 迁移固定 34 个内置工具种子写入 asset_owner_tenant_id 行，description 保持 NULL；已有 description 与非空 locale 不被覆盖，仅补空 locale；旧表删除且不迁移内容；重复执行幂等。传统 UT 只校验 022 固定版本种子，全量迁移后的当前工具目录动态校验由 D5 覆盖。
     - Management/Runtime 从数据库注入内置与 MCP 描述；SDK 不再维护内置工具级 description，提示词按当前语言选择描述，紧凑工具上下文保留 locale 字段。
     - 前端统一按语言回落展示描述，仅 description_editable 为真时启用内联编辑，Esc 放弃、未入库工具提示刷新。
     test_selectors:
@@ -61,4 +61,4 @@ change:
     - frontend/tests/component/toolDescription.test.tsx
     - frontend/tests/component/ToolErrorStatus.test.tsx
     - frontend/tests/component/sandboxExecution.test.tsx
-  notes: D1-D5 归属：组件契约（回落、扫描、鉴权、提示词、前端编辑）由 UT/组件测试充分证明，不新增 D1；迁移部署边界由 MCP-TOOL-DESCRIPTION-MIGRATION-D5-001 证明，自包含（anchors false、families []），在唯一命名、--network none、--tmpfs 的一次性 PostgreSQL 容器中执行真实迁移 SQL，覆盖无长度 VARCHAR 列、34 个 owner 种子、已有 description/locale 保留、旧表删除不迁移、重复执行幂等与 xmin 不变，并在 finally 仅停止本次容器。旧 Feature MCP-TOOL-DISPLAY-TEXT 与旧 Case MCP-DISPLAY-TEXT-MIGRATION-D5-001 标记 retired，不保留执行绑定，不复用旧 Case ID。
+  notes: D1-D5 归属：组件契约（回落、扫描、鉴权、提示词、前端编辑）由 UT/组件测试充分证明，不新增 D1；迁移部署边界由 MCP-TOOL-DESCRIPTION-MIGRATION-D5-001 证明，自包含（anchors false、families []），在唯一命名、--network none、--tmpfs 的一次性 PostgreSQL 容器中执行真实迁移 SQL，覆盖无长度 VARCHAR 列、022 固定 34 个 owner 种子、已有 description/locale 保留、旧表删除不迁移、重复执行幂等与 xmin 不变，并在第二个一次性容器中执行 init.sql 与全部版本迁移后按当前内置工具目录校验资源租户有效 local 行及去空白后的中英文描述，finally 仅停止本次容器。旧 Feature MCP-TOOL-DISPLAY-TEXT 与旧 Case MCP-DISPLAY-TEXT-MIGRATION-D5-001 标记 retired，不保留执行绑定，不复用旧 Case ID。

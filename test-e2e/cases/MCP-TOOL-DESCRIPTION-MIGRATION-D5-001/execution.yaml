@@ -13,3 +13,4 @@ acceptance_bindings:
   AC-02: [test_seed_coverage_and_owner_rows]
   AC-03: [test_existing_descriptions_preserved]
   AC-04: [test_idempotent_replay]
+  AC-05: [test_full_migration_keeps_current_catalog_localized]

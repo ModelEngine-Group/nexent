@@ -11,7 +11,7 @@ from types import SimpleNamespace
 import pytest
 
 from contracts.agent.tool import resolve_tool_description_pair
-from contracts.constants.constants import ASSET_OWNER_TENANT_ID, SYSTEM_MANAGED_TOOL_NAMES
+from contracts.constants.constants import ASSET_OWNER_TENANT_ID
 from management.db.models import ToolInfo
 from management.db.tool import repository
 
@@ -99,16 +99,23 @@ def test_migration_adds_unbounded_varchar_columns_and_drops_old_table():
     assert "INSERT INTO nexent.ag_tool_display_text_t" not in sql
 
 
-def test_migration_seeds_every_builtin_tool_with_locale_columns():
-    from tools.local.catalog import get_local_tools_classes
+MIGRATION_022_TOOLS = {
+    "aidp_search", "analyze_audio", "analyze_image", "analyze_text_file", "analyze_video",
+    "create_directory", "create_file", "datamate_search", "deepseek_search", "delete_directory",
+    "delete_file", "dify_search", "download_from_s3", "exa_search", "get_email",
+    "haotian_search", "idata_search", "ind_aidp_search", "knowledge_base_search", "linkup_search",
+    "list_directory", "move_item", "mssql_database", "mysql_database", "parallel_executor",
+    "postgres_database", "ragflow_search", "read_file", "search_memory", "send_email",
+    "store_memory", "tavily_search", "terminal", "upload_to_s3",
+}
 
+
+def test_migration_022_seeds_fixed_builtin_tools_with_locale_columns():
     sql = _migration_sql()
-    seed_names = re.findall(r"^\s*\('([a-z0-9_]+)', '[A-Za-z0-9_]+',", sql, re.M)
-    required = {getattr(cls, "name") for cls in get_local_tools_classes()}
-    required |= set(SYSTEM_MANAGED_TOOL_NAMES) | {"knowledge_base_search"}
+    seed_names = re.findall(r"^\s*\('([a-z0-9_]+)', '[A-Za-z0-9_]+',", sql, re.MULTILINE)
 
-    assert len(seed_names) == len(set(seed_names))
-    assert required <= set(seed_names)
+    assert len(seed_names) == len(set(seed_names)) == len(MIGRATION_022_TOOLS)
+    assert set(seed_names) == MIGRATION_022_TOOLS
     assert "description_zh, description_en" in sql
     assert "'asset_owner_tenant_id'" in sql
 
