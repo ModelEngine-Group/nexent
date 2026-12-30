@@ -1775,8 +1775,10 @@ class TestRefreshMcpServiceToolCount(unittest.IsolatedAsyncioTestCase):
     @patch_import_context('management.services.mcp.service._mcp_protocol_health_check')
     @patch_import_context('management.services.mcp.service.update_mcp_record_registry_json_by_id')
     @patch_import_context('management.services.tool.discovery.get_tool_from_remote_mcp_server')
+    @patch_import_context('management.services.mcp.tools.query_tools_by_source_and_usage')
+    @patch_import_context('management.services.mcp.tools.get_mcp_market_record_by_source_mcp_id')
     async def test_retries_transient_session_failure(
-        self, mock_tools, mock_update, mock_health, mock_get, mock_sleep,
+        self, mock_market, mock_query, mock_tools, mock_update, mock_health, mock_get, mock_sleep,
     ):
         mock_get.return_value = {
             "mcp_name": "example",
@@ -1786,6 +1788,8 @@ class TestRefreshMcpServiceToolCount(unittest.IsolatedAsyncioTestCase):
             "registry_json": {},
         }
         mock_health.return_value = ["tool1"]
+        mock_market.return_value = None
+        mock_query.return_value = []
         calls = 0
 
         async def fail_once(*args, **kwargs):
@@ -1849,7 +1853,11 @@ class TestRefreshMcpServiceToolCount(unittest.IsolatedAsyncioTestCase):
     @patch_import_context('management.services.mcp.service._mcp_protocol_health_check')
     @patch_import_context('management.services.mcp.service.update_mcp_record_registry_json_by_id')
     @patch_import_context('management.services.tool.discovery.get_tool_from_remote_mcp_server')
-    async def test_with_auth_token_and_custom_headers(self, mock_tools, mock_update, mock_health, mock_get):
+    @patch_import_context('management.services.mcp.tools.query_tools_by_source_and_usage')
+    @patch_import_context('management.services.mcp.tools.get_mcp_market_record_by_source_mcp_id')
+    async def test_with_auth_token_and_custom_headers(
+        self, mock_market, mock_query, mock_tools, mock_update, mock_health, mock_get,
+    ):
         """Auth token and custom headers are passed to health check."""
         mock_get.return_value = {
             "mcp_name": "example",
@@ -1859,6 +1867,8 @@ class TestRefreshMcpServiceToolCount(unittest.IsolatedAsyncioTestCase):
             "registry_json": None,
         }
         mock_health.return_value = ["tool1"]
+        mock_market.return_value = None
+        mock_query.return_value = []
         mock_tools.return_value = [SimpleNamespace(name="tool1", description="Tool description")]
 
         result = await refresh_mcp_service_tool_count(

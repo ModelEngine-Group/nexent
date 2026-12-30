@@ -32,6 +32,12 @@ export function resolveRepositoryMcpTools(service: ToolSource): McpTool[] {
           name,
           description:
             typeof value.description === "string" ? value.description : "",
+          ...(typeof value.description_zh === "string"
+            ? { description_zh: value.description_zh }
+            : {}),
+          ...(typeof value.description_en === "string"
+            ? { description_en: value.description_en }
+            : {}),
         };
       })
       .filter(

@@ -2,9 +2,20 @@
 
 import asyncio
 
-from contracts.errors.exceptions import MCPConnectionError, McpNotFoundError, McpValidationError
-from management.db.mcp.market import get_mcp_market_record_by_source_mcp_id, update_mcp_market_record
-from management.db.mcp.remote import get_mcp_record_by_id_and_tenant, update_mcp_record_registry_json_by_id
+from contracts.errors.exceptions import (
+    MCPConnectionError,
+    McpNotFoundError,
+    McpValidationError,
+)
+from management.db.mcp.market import (
+    get_mcp_market_record_by_source_mcp_id,
+    update_mcp_market_record,
+)
+from management.db.mcp.remote import (
+    get_mcp_record_by_id_and_tenant,
+    update_mcp_record_registry_json_by_id,
+)
+from management.db.tool.repository import query_tools_by_source_and_usage
 
 
 async def list_mcp_service_tools_by_id(*, tenant_id: str, mcp_id: int) -> list[dict]:
@@ -109,7 +120,9 @@ async def refresh_mcp_service_tool_count(
     if custom_headers:
         headers.update(custom_headers)
 
-    tool_names = await _mcp_protocol_health_check(server_url, headers, ssl_verify=ssl_verify)
+    tool_names = await _mcp_protocol_health_check(
+        server_url, headers, ssl_verify=ssl_verify
+    )
     if not tool_names:
         raise MCPConnectionError(
             "MCP server is unreachable or does not support MCP protocol"
@@ -138,11 +151,27 @@ async def refresh_mcp_service_tool_count(
             if attempt == 2:
                 raise
             await asyncio.sleep(0.2 * (attempt + 1))
-    tool_snapshot = [
-        {"name": tool.name, "description": tool.description or ""}
-        for tool in tools_info
-        if getattr(tool, "name", "")
-    ]
+    persisted_tools = {
+        tool.get("name"): tool
+        for tool in query_tools_by_source_and_usage(tenant_id, "mcp", service_name)
+    }
+    tool_snapshot = []
+    for tool in tools_info:
+        name = getattr(tool, "name", "")
+        if not name:
+            continue
+        persisted = persisted_tools.get(name)
+        if persisted is None:
+            tool_snapshot.append({"name": name, "description": tool.description or ""})
+            continue
+        tool_snapshot.append(
+            {
+                "name": name,
+                "description": persisted.get("description"),
+                "description_zh": persisted.get("description_zh"),
+                "description_en": persisted.get("description_en"),
+            }
+        )
     if tool_snapshot:
         tool_names = [tool["name"] for tool in tool_snapshot]
 
