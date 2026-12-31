@@ -1,0 +1,34 @@
+schema_version: '1.0'
+change:
+  change_id: SKILL-LOCAL-DELETE-20261231
+  change_type: bugfix
+  bug_id: SKILL-LOCAL-DELETE-20261231
+  title: Restore local Skill deletion through the Gateway
+  description: Route the existing session-only delete action and report rejected confirmations.
+  observed_behavior: Both listed and unlisted Skills stayed in My Skills after the Gateway returned 404.
+  expected_behavior: Authorized unreferenced local Skills can be deleted. Rejected actions preserve the item and give feedback.
+  escaped_stage: D2
+  coverage_gap:
+    type: missing_boundary
+    description: Management tests mounted the router directly and missed the absent Gateway entry.
+  feature_contract_changed: false
+  affected_features:
+    existing: [RESOURCE-CENTER-MANAGE]
+    added: []
+    modified: []
+    retired: []
+  affected_cases:
+    existing: []
+    added: [RESOURCE-CENTER-MANAGE-D2-002]
+    modified: []
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    behaviors:
+      - Match the local DELETE path only for Management HTTP sessions.
+      - Show a failure when a confirmed deletion is rejected.
+    reason: Cover the routing and confirmation boundaries missing from the existing service tests.
+    test_selectors:
+      - test/backend/gateway/test_exposure.py
+      - frontend/tests/component/skillAuthorDisplay.test.tsx
+  notes: See rsc-skill-local-delete/design.md. RESOURCE-CENTER-MANAGE-D2-001 is blocked and covers installed copies.

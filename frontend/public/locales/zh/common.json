@@ -3720,6 +3720,8 @@
   "skillRepository.copy.failed": "Skill 安装失败",
   "skillRepository.delete.emptyName": "Skill 名称为空，无法删除",
   "skillRepository.delete.failed": "删除失败",
+  "skillRepository.delete.referenced": "该技能已被智能体引用，请先解除引用再删除。",
+  "skillRepository.delete.forbidden": "你没有权限删除该技能。",
   "skillRepository.delete.success": "删除成功",
   "skillRepository.edit.confirmWithdrawTitle": "保存后将撤回审核",
   "skillRepository.edit.confirmWithdrawContent": "该 Skill 正在审核中，保存修改后将撤回审核，需要重新提交。",

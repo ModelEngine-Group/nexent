@@ -3842,6 +3842,8 @@
   "skillRepository.copy.failed": "Failed to install Skill",
   "skillRepository.delete.emptyName": "Skill name is empty and cannot be deleted",
   "skillRepository.delete.failed": "Delete failed",
+  "skillRepository.delete.referenced": "Remove this skill from the agents using it before deleting it.",
+  "skillRepository.delete.forbidden": "You do not have permission to delete this skill.",
   "skillRepository.delete.success": "Deleted successfully",
   "skillRepository.edit.confirmWithdrawTitle": "Saving will withdraw review",
   "skillRepository.edit.confirmWithdrawContent": "This Skill is under review. Saving changes will withdraw the review, and you will need to submit it again.",

@@ -10,6 +10,7 @@ import { RepositorySearchInput } from "@/app/resource-space/components/Repositor
 import { useRepositoryPresentation } from "@/hooks/useRepositoryPresentation";
 import { useUserDisplayName } from "@/hooks/auth/useUserDisplayName";
 import { formatRegistryDate } from "@/lib/mcpTools";
+import { ApiError } from "@/services/api";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { App, Button, Dropdown } from "antd";
 import type { MenuProps } from "antd";
@@ -281,7 +282,17 @@ export function MineSkillsView({
       cancelText: t("common.cancel"),
       okButtonProps: { danger: true },
       onOk: async () => {
-        await onDeleteSkill(skill);
+        try {
+          await onDeleteSkill(skill);
+        } catch (error) {
+          if (error instanceof ApiError && error.message === "Skill is referenced by an agent") {
+            message.error(t("skillRepository.delete.referenced"));
+          } else if (error instanceof ApiError && Number(error.code) === 403) {
+            message.error(t("skillRepository.delete.forbidden"));
+          } else {
+            message.error(t("skillRepository.delete.failed"));
+          }
+        }
       },
     });
   };

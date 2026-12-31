@@ -63,6 +63,8 @@ With listing permission, open the skill's actions menu, choose **Apply for listi
 
 After editing a listed skill, open **…** in **Mine** and choose **Submit version update**. If a request is already pending, check the Review center first. Taking down the listing stops new installations. Other members keep their installed copies.
 
+In **Mine**, open the skill’s **…** menu, choose **Delete**, and confirm. If an agent still uses the skill, remove it from the agent first. Deleting the local skill keeps the published version in the repository. To stop new installations, delist it first.
+
 To manage multiple skills, click **Manage in bulk** in **Mine**. Select skills and check the count beside each listing, delisting, or deletion action. These counts work like [MCP batch actions](./mcp-repository#batch).
 
 ## Skill Upload Guide
