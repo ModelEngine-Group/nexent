@@ -1,0 +1,52 @@
+schema_version: '1.0'
+change:
+  change_id: MCP-CONNECTION-ERRORS-20261230
+  change_type: bugfix
+  bug_id: MCP-CONNECTION-ERRORS-20261230
+  title: 区分 MCP 地址错误与连接超时
+  description: 远程 MCP 的连接测试、健康检查、启用和工具操作按同一组安全原因提示用户。
+  observed_behavior: 初始化握手失败只返回 false，部分界面丢弃已有原因，错误地址和超时都显示连接失败。
+  expected_behavior: 保留原有成功结果、HTTP 状态和权限边界，区分地址无效、不可达、端点不匹配、端口拒绝、认证失败、连接超时和未知失败。
+  escaped_stage: D2
+  coverage_gap:
+    type: missing_assertion
+    description: CTR-021 和 CTR-022 仅断言失败且无敏感信息。端口拒绝不能模拟握手超时，前端也未断言按原因提示。
+  feature_contract_changed: true
+  affected_features:
+    existing: [F-081, F-083, F-085, F-088]
+    modified: [F-082]
+    added: []
+    retired: []
+  affected_cases:
+    existing: [CTR-020, CTR-021, CTR-023, CTR-025]
+    modified: [CTR-022]
+    added: []
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    test_selectors:
+    - test/backend/management/services/test_mcp_connection_errors.py
+    - test/backend/management/services/test_tool_mcp_errors.py
+    - test/backend/services/test_remote_mcp_service.py
+    - test/backend/services/test_mcp_ssl_verify.py
+    - test/backend/app/test_remote_mcp_app.py
+    - test/backend/app/test_tool_config_app.py
+    - test/sdk/core/consts/test_mcp_errors_connection.py
+    - test/sdk/core/agents/test_run_agent_mcp_errors.py
+    - frontend/tests/component/mcpConnectionErrors.test.tsx
+    - frontend/tests/component/mcpEditDetail.test.tsx
+    - frontend/tests/component/toolDrawer.test.tsx
+    - frontend/tests/component/toolTestPanel.test.tsx
+    - frontend/tests/workbench/Nl2AgentRequirementCoverage.test.tsx
+    behaviors:
+    - 识别嵌套异常、错误地址、超时、拒绝、鉴权和协议错误，未知异常不泄露请求内容。
+    - 连接测试、健康检查、工具发现和启用保留成功与失败契约，资源清单的只读检查保持脱敏。
+    - 前端展示本地化原因，未知失败保留原有兜底，测试连接不触发保存。
+    - 智能体执行时区分 MCP 地址配置与超时，无超时证据时不误报超时，不调整重试策略。
+    reason: 单元测试覆盖错误归类、接口分支与实际渲染，D2 另验证通过 HTTP 传递的握手失败原因。
+  notes: >-
+    ../nexent-doc/docs/Developing/mcp-connection-errors/design.md。现有文档中未找到该握手错误的 SPEC。
+    复用 mcp 责任域。CTR-022 在现有用户身份下自建短期 HTTP 回调，结束时关闭监听和连接，
+    不创建服务、容器或 Agent。CTR-020/021 回归正常与非法地址，CTR-023/025 回归工具操作状态码。
+    F-088 仅增强 SDK 的错误归类与提示。CTR-028/029 验证元数据和工具参数，不涉及连接错误。
+    不改变 Agent 执行策略、工具调用时限、权限或容器清理行为。

@@ -3928,6 +3928,8 @@
   "mcpTools.service.editConflict": "This service is being updated or has changed. Refresh and try again.",
   "mcpTools.add.error.openApiRegistrationFailed": "OpenAPI service registration failed. Check the OpenAPI JSON configuration and try again.",
   "mcpTools.add.error.connectionFailed": "Failed to connect to the MCP service. Verify the service URL, authentication settings, and service status.",
+  "mcpTools.add.error.invalidAddress": "Invalid MCP service URL. Enter a valid HTTP or HTTPS URL.",
+  "mcpTools.add.error.toolTimeout": "The MCP tool timed out. Check whether the tool is responding and try again.",
   "mcpTools.add.error.connectionRefused": "The MCP service port refused the connection. Confirm the service is running and the port is correct.",
   "mcpTools.add.error.connectionTimeout": "Timed out while connecting to the MCP service. Check network connectivity and service responsiveness.",
   "mcpTools.add.error.connectionUnreachable": "Cannot reach the MCP service address. Check the domain, network, or host address.",

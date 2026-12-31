@@ -313,6 +313,29 @@ describe("tool testing in the split configuration dialog", () => {
     ).toBeInTheDocument();
   });
 
+  it.each([
+    ["MCP connection timeout", "mcpTools.add.error.connectionTimeout"],
+    ["MCP tool execution timed out", "mcpTools.add.error.toolTimeout"],
+    [
+      "MCP tool execution timed out after 2.5 seconds",
+      "mcpTools.add.error.toolTimeout",
+    ],
+    ["MCP invalid address", "mcpTools.add.error.invalidAddress"],
+    ["MCP server not found", "MCP server not found"],
+  ])("distinguishes MCP test failures for %s", async (message, expected) => {
+    vi.mocked(validateTool).mockResolvedValue({ valid: false, message });
+    render(<ToolTestPanel {...props} tool={{ ...tool, source: "mcp" }} />);
+    fireEvent.change(await screen.findByPlaceholderText("Image URL"), {
+      target: { value: "https://example.com/a.png" },
+    });
+    fireEvent.click(
+      screen.getByRole("button", { name: "ui.localization.runTest" })
+    );
+    expect(
+      await screen.findByText((text) => text.includes(expected))
+    ).toBeInTheDocument();
+  });
+
   it("keeps manual JSON available when the tool has no input schema", async () => {
     vi.mocked(parseToolInputs).mockReturnValue({});
     render(<ToolTestPanel {...props} />);

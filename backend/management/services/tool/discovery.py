@@ -17,6 +17,7 @@ from fastmcp.client.transports import SSETransport, StreamableHttpTransport
 from infrastructure.knowledge_tool_parameters import knowledge_tool_name, project_knowledge_params
 from management.db.mcp.remote import get_mcp_records_by_tenant, get_mcp_ssl_verify_by_name_and_url
 from management.db.tool.repository import query_tool_instances_by_id, query_tools_by_ids
+from management.services.mcp.errors import format_mcp_connection_error, streamable_client_factory
 from tools.snapshot.mcp import get_tenant_local_mcp_server
 from tools.local.catalog import get_local_tools_classes
 from management.services.tool.common import (
@@ -104,15 +105,9 @@ def _create_mcp_transport(
         return SSETransport(
             url=url_stripped, headers=headers, httpx_client_factory=httpx_client_factory
         )
-    elif url_stripped.endswith("/mcp"):
-        return StreamableHttpTransport(
-            url=url_stripped, headers=headers, httpx_client_factory=httpx_client_factory
-        )
-    else:
-        # Default to StreamableHttpTransport for unrecognized formats
-        return StreamableHttpTransport(
-            url=url_stripped, headers=headers, httpx_client_factory=httpx_client_factory
-        )
+    return StreamableHttpTransport(
+        url=url_stripped, headers=headers, httpx_client_factory=streamable_client_factory(httpx_client_factory)
+    )
 
 
 def python_type_to_json_schema(annotation: Any) -> str:
@@ -578,11 +573,8 @@ async def get_tool_from_remote_mcp_server(
                 )
                 tools_info.append(tool_info)
             return tools_info
-    except BaseException as e:
-        logger.error(
-            f"failed to get tool from remote MCP server, detail: {e}", exc_info=True
-        )
+    except BaseException as exc:
         # Convert all failures (including SystemExit) to domain error to avoid process exit
-        raise MCPConnectionError(
-            f"failed to get tool from remote MCP server, detail: {e}"
-        )
+        reason = format_mcp_connection_error(exc)
+        logger.error("MCP tool discovery failed: %s (%s)", reason, type(exc).__name__)
+        raise MCPConnectionError(reason) from exc

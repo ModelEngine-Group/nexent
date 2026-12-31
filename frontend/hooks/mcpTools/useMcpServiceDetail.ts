@@ -18,6 +18,7 @@ import {
 } from "@/services/mcpToolsService";
 import { refreshToolListWithToast } from "./useRefreshToolListWithToast";
 import {
+  getMcpConnectionErrorKey,
   getOpenApiRegistrationError,
   isHttpUrl,
   isSameStringArray,
@@ -105,7 +106,9 @@ export function useMcpServiceDetail({
       return healthy;
     } catch (error) {
       log.error("[useMcpServiceDetail] Health check failed", { error });
-      message.error(t("mcpTools.service.healthFailed"));
+      message.error(
+        t(getMcpConnectionErrorKey(error) ?? "mcpTools.service.healthFailed")
+      );
       setDraft((prev) =>
         prev ? { ...prev, healthStatus: McpHealthStatus.UNHEALTHY } : prev
       );
@@ -124,7 +127,9 @@ export function useMcpServiceDetail({
       setToolsState({ visible: true, tools: result.data || [] });
     } catch (error) {
       log.error("[useMcpServiceDetail] Failed to load tools", { error });
-      message.error(t("mcpTools.tools.loadFailed"));
+      message.error(
+        t(getMcpConnectionErrorKey(error) ?? "mcpTools.tools.loadFailed")
+      );
     } finally {
       setLoadingTools(false);
     }
@@ -147,7 +152,9 @@ export function useMcpServiceDetail({
       });
     } catch (error) {
       log.error("[useMcpServiceDetail] Failed to refresh tools", { error });
-      message.error(t("mcpTools.tools.loadFailed"));
+      message.error(
+        t(getMcpConnectionErrorKey(error) ?? "mcpTools.tools.loadFailed")
+      );
     } finally {
       setLoadingTools(false);
     }
@@ -222,8 +229,11 @@ export function useMcpServiceDetail({
         // Show user-friendly message for known errors
         const msg = error instanceof Error ? error.message : "";
         const registrationError = getOpenApiRegistrationError(error, t);
+        const reason = getMcpConnectionErrorKey(error);
         if (registrationError) {
           message.error(registrationError);
+        } else if (reason) {
+          message.error(t(reason));
         } else if (msg.includes("MCP name already exists")) {
           message.error(t("mcpTools.add.error.nameExists"));
         } else {

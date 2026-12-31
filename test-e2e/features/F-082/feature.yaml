@@ -9,7 +9,7 @@ feature:
   description: 'MCP / Remote MCP: test connection 仅初始化握手、错误/超时'
   business_rules:
   - rule_id: F-082-RULE-01
-    description: test connection 仅初始化握手、错误/超时
+    description: 测试连接仅执行初始化握手。成功返回 success=true，失败保留 HTTP 200 和 success=false，通过 error 区分地址、端点、拒绝连接和超时等原因。不得返回原始异常或凭据。
   required_test_stages:
   - D2
   source:

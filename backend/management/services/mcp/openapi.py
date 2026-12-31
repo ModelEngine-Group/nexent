@@ -14,6 +14,7 @@ from management.db.tool.outer_api import (
     undo_openapi_service_write,
     upsert_openapi_service,
 )
+from management.services.mcp.errors import OPENAPI_REGISTRATION_UNAVAILABLE
 from management.services.tool.common import logger
 
 
@@ -90,7 +91,7 @@ def register_openapi_for_save(*, tenant_id: str, service_name: str, **service):
         if registered is False:
             raise McpValidationError("OpenAPI service registration failed")
         if registered is not True:
-            raise MCPConnectionError("Could not confirm OpenAPI service registration")
+            raise MCPConnectionError(OPENAPI_REGISTRATION_UNAVAILABLE)
         yield
     except Exception:
         reverted = undo_openapi_service_write(written, previous)

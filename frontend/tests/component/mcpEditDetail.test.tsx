@@ -26,6 +26,9 @@ const actions = vi.hoisted(() => ({
   submit: vi.fn(),
 }));
 
+vi.mock("@/lib/logger", () => ({
+  default: { error: vi.fn(), warn: vi.fn(), info: vi.fn(), debug: vi.fn() },
+}));
 vi.mock("react-i18next", () => ({
   useTranslation: () => ({ t: (key: string) => key }),
 }));
@@ -148,14 +151,27 @@ test("puts connection testing in the edit footer in place of delete", () => {
 });
 
 test.each([
-  [true, "mcpTools.registry.quickAddPicker.connectionSuccess"],
-  [false, "mcpTools.add.error.connectionFailed"],
-])(
-  "tests an unsaved remote MCP and reports result %s",
-  async (success, toast) => {
+  [true, undefined, "mcpTools.registry.quickAddPicker.connectionSuccess"],
+  [false, undefined, "mcpTools.add.error.connectionFailed"],
+  [false, "MCP invalid address", "mcpTools.add.error.invalidAddress"],
+  [
+    false,
+    "MCP address unreachable",
+    "mcpTools.add.error.connectionUnreachable",
+  ],
+  [false, "MCP endpoint not found", "mcpTools.add.error.protocolOrPathInvalid"],
+  [false, "MCP connection timeout", "mcpTools.add.error.connectionTimeout"],
+  [
+    false,
+    "timeout at private-url?token=secret",
+    "mcpTools.add.error.connectionFailed",
+  ],
+] as const)(
+  "tests an unsaved remote MCP and reports %s / %s",
+  async (success, error, toast) => {
     actions.testConnection.mockResolvedValue({
       success: true,
-      data: { success },
+      data: { success, error },
     });
     const testButton = openCreate();
     expect(testButton).toBeDisabled();
@@ -176,6 +192,7 @@ test.each([
     );
     fireEvent.click(testButton);
     expect(await screen.findByText(toast)).toBeInTheDocument();
+    expect(screen.queryByText(/private-url/)).not.toBeInTheDocument();
     expect(actions.testConnection).toHaveBeenCalledExactlyOnceWith({
       server_url: "https://example.test/mcp",
       authorization_token: "sample-token",

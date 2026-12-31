@@ -27,6 +27,7 @@ import McpContainerLogsModal from "@/components/mcp/McpContainerLogsModal";
 import TagPicker from "@/components/tag/TagPicker";
 import { useTagDefinitions, useTagLibraries } from "@/hooks/useTagManagement";
 import { testMcpConnectionService } from "@/services/mcpToolsService";
+import { getMcpConnectionErrorKey } from "@/lib/mcpTools";
 
 const VALIDATION_FIELDS_BY_DEPLOYMENT: Record<
   McpDeploymentType,
@@ -230,7 +231,12 @@ export default function AddMcpServiceLocalSection({
           t("mcpTools.registry.quickAddPicker.connectionSuccess")
         );
       } else {
-        message.error(t("mcpTools.add.error.connectionFailed"));
+        message.error(
+          t(
+            getMcpConnectionErrorKey(result.data.error) ??
+              "mcpTools.add.error.connectionFailed"
+          )
+        );
       }
     } finally {
       setTestingConnection(false);

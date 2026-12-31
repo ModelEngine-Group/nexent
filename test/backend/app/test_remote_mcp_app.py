@@ -204,16 +204,20 @@ class TestAddMcpService:
         }, headers=AUTH_HEADER)
         assert resp.status_code == HTTPStatus.BAD_REQUEST
 
+    @pytest.mark.parametrize("reason", [
+        "MCP connection timeout",
+        "Could not confirm OpenAPI service registration",
+    ])
     @patch('management.api.mcp.remote_mcp.get_current_user_info')
     @patch('management.api.mcp.remote_mcp.add_mcp_service')
-    def test_add_connection_error_returns_normalized_detail(self, mock_add, mock_auth):
+    def test_add_connection_error_returns_normalized_detail(self, mock_add, mock_auth, reason):
         mock_auth.return_value = ("uid", "tid", "en")
-        mock_add.side_effect = MCPConnectionError("MCP connection timeout")
+        mock_add.side_effect = MCPConnectionError(reason)
         resp = client.post("/mcp/add", json={
             "name": "x", "source": "local", "server_url": "http://srv",
         }, headers=AUTH_HEADER)
         assert resp.status_code == HTTPStatus.SERVICE_UNAVAILABLE
-        assert resp.json()["detail"] == "MCP connection timeout"
+        assert resp.json()["detail"] == reason
 
     @patch('management.api.mcp.remote_mcp.get_current_user_info')
     @patch('management.api.mcp.remote_mcp.add_mcp_service')
@@ -694,18 +698,63 @@ class TestMcpConnection:
         assert resp.status_code == HTTPStatus.OK
         assert resp.json()["success"] is True
 
+    @pytest.mark.parametrize(("failure", "expected"), [
+        (RuntimeError("connection timeout"), "MCP connection timeout"),
+        (MCPConnectionError("MCP invalid address"), "MCP invalid address"),
+        (RuntimeError("unexpected failure: private-token"), "MCP connection failed"),
+    ])
     @patch('management.api.mcp.remote_mcp.get_current_user_info')
     @patch('management.api.mcp.remote_mcp.test_mcp_connection')
-    def test_connection_exception(self, mock_test, mock_auth):
+    def test_connection_exception(self, mock_test, mock_auth, failure, expected):
         mock_auth.return_value = ("uid", "tid", "en")
-        mock_test.side_effect = RuntimeError("connection timeout")
+        mock_test.side_effect = failure
         resp = client.post("/mcp/test-connection", json={
             "server_url": "http://example.com/mcp",
         }, headers=AUTH_HEADER)
         # test-connection catches all exceptions and returns 200 with success=False
         assert resp.status_code == HTTPStatus.OK
-        assert resp.json()["success"] is False
-        assert "connection timeout" in resp.json()["error"]
+        assert resp.json() == {"success": False, "error": expected}
+
+
+@pytest.mark.parametrize(("method", "url", "operation"), [
+    ("GET", "/mcp/tools?mcp_id=7", "list_mcp_service_tools_by_id"),
+    ("POST", "/mcp/refresh-tools?mcp_id=7", "refresh_mcp_service_tool_count"),
+    ("GET", "/mcp/healthcheck?mcp_id=7", "check_mcp_service_health"),
+])
+@pytest.mark.parametrize("read_only", [False, True])
+def test_connection_failures_respect_inventory_redaction(method, url, operation, read_only):
+    identity = inventory_reader() if read_only else ordinary_user()
+    with identity, patch.object(remote_app, "load_visible_mcp_record"), \
+            patch.object(remote_app, operation, side_effect=MCPConnectionError("MCP connection timeout")):
+        response = contract_client.request(method, url, headers=AUTH_HEADER)
+
+    assert response.status_code == HTTPStatus.SERVICE_UNAVAILABLE
+    assert response.json() == {"message": "MCP connection failed" if read_only else "MCP connection timeout"}
+
+
+@ordinary_user()
+def test_enable_preserves_address_failure():
+    with patch.object(remote_app, "update_mcp_service_enabled", side_effect=MCPConnectionError("MCP address unreachable")):
+        response = contract_client.post("/mcp/enable", json={"mcp_id": 7}, headers=AUTH_HEADER)
+    assert response.status_code == HTTPStatus.SERVICE_UNAVAILABLE
+    assert response.json() == {"message": "MCP address unreachable"}
+
+
+@pytest.mark.parametrize(("url", "operation", "request_kwargs"), [
+    ("/mcp/add-from-config/stream", "add_container_mcp_service", {
+        "json": {"name": "svc", "source": "local", "port": 8080,
+                 "mcp_config": {"mcpServers": {"svc": {"command": "echo"}}}},
+    }),
+    ("/mcp/upload-image/stream", "upload_and_start_mcp_image", {
+        "files": {"file": ("test.tar", b"tar-data", "application/x-tar")}, "data": {"port": "8080"},
+    }),
+])
+@ordinary_user()
+def test_deployment_stream_preserves_only_safe_reason(url, operation, request_kwargs):
+    with patch.object(remote_app, operation, side_effect=MCPConnectionError("timeout at private-host")):
+        response = client.post(url, headers=AUTH_HEADER, **request_kwargs)
+    assert response.status_code == HTTPStatus.OK
+    assert json.loads(response.text.removeprefix("data: ")) == {"status": "error", "detail": "MCP connection timeout"}
 
 # ============================================================================
 # GET /mcp/record/{mcp_id}

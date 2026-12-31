@@ -181,6 +181,7 @@ const getErrorDetails = (error: unknown): Record<string, unknown> => {
 
 const isTechnicalErrorMessage = (message: string): boolean => {
   if (message.length > 180) return true;
+  if (/https?:\/\/|authorization|bearer|(?:token|api[-_]?key)\s*[:=]/i.test(message)) return true;
   return /traceback|exceptiongroup|stack trace|fastmcp|httpx|httpcore|pydantic|baseexception|\[errno|connecterror|readerror|timeouterror/i.test(
     message
   );
@@ -195,18 +196,50 @@ const addErrorText = (
   return translated === key ? fallback : translated;
 };
 
+// Match only the public MCP reasons. URLs, headers and upstream errors can
+// contain status codes or words such as "timeout" unrelated to the failure.
+const connectionErrorKeys = new Map([
+  ["MCP invalid address", "mcpTools.add.error.invalidAddress"],
+  ["MCP address unreachable", "mcpTools.add.error.connectionUnreachable"],
+  ["MCP endpoint not found", "mcpTools.add.error.protocolOrPathInvalid"],
+  [
+    "MCP protocol or endpoint invalid",
+    "mcpTools.add.error.protocolOrPathInvalid",
+  ],
+  [
+    "MCP server is unreachable or does not support MCP protocol",
+    "mcpTools.add.error.protocolOrPathInvalid",
+  ],
+  ["MCP connection timeout", "mcpTools.add.error.connectionTimeout"],
+  ["MCP connection refused", "mcpTools.add.error.connectionRefused"],
+  ["MCP authentication failed", "mcpTools.add.error.authenticationFailed"],
+  ["MCP connection failed", "mcpTools.add.error.connectionFailed"],
+  ["Failed to connect to MCP server", "mcpTools.add.error.connectionFailed"],
+]);
+
+export function getMcpConnectionErrorKey(error: unknown): string | undefined {
+  const message = error instanceof Error ? error.message : error;
+  return typeof message === "string"
+    ? connectionErrorKeys.get(message)
+    : undefined;
+}
+
 export const getOpenApiRegistrationError = (
   error: unknown,
   t: TFunction
 ): string | undefined => {
   const code = getErrorCode(error);
   const msg = extractMcpErrorMessage(error);
-  if (code === "400" && msg === "OpenAPI service registration failed") {
-    return addErrorText(
-      t,
-      "mcpTools.add.error.openApiRegistrationFailed",
-      "OpenAPI service registration failed. Check the OpenAPI JSON configuration and try again."
-    );
+  if (msg === "OpenAPI service registration failed") {
+    // Only a 400 confirms a rejected spec. A server failure carries no such diagnosis.
+    if (code === "500") return msg;
+    if (code === "400") {
+      return addErrorText(
+        t,
+        "mcpTools.add.error.openApiRegistrationFailed",
+        "OpenAPI service registration failed. Check the OpenAPI JSON configuration and try again."
+      );
+    }
   }
   if (
     code === "503" &&
@@ -225,7 +258,7 @@ export const getMcpAddErrorMessage = (
   action: "add" | "install" = "add"
 ): string => {
   const msg = extractMcpErrorMessage(error);
-  const normalized = msg.toLowerCase();
+  const normalized = msg.toLowerCase().replace(/https?:\/\/\S+/g, "");
   const errorCode = getErrorCode(error);
   const errorDetails = getErrorDetails(error);
 
@@ -264,6 +297,9 @@ export const getMcpAddErrorMessage = (
   if (/docker|container runtime|daemon/.test(normalized)) {
     return addErrorText(t, "mcpTools.add.error.dockerUnavailable", "Docker is unavailable. Make sure Docker is running and try again.");
   }
+  const reason = getMcpConnectionErrorKey(msg);
+  if (reason) return t(reason);
+  // Older installation responses can contain transport-specific diagnostics.
   if (
     /unauthorized|forbidden|authentication|authorization|invalid token|bearer|401|403/.test(
       normalized
@@ -304,7 +340,8 @@ export const getMcpAddErrorMessage = (
     return addErrorText(t, "mcpTools.add.error.connectionFailed", "Failed to connect to the MCP service. Verify the service URL, authentication settings, and service status.");
   }
 
-  if (msg && !isTechnicalErrorMessage(msg)) {
+  // Preserve validation feedback without echoing server or stream diagnostics.
+  if (msg && /^4\d\d$/.test(errorCode) && !isTechnicalErrorMessage(msg)) {
     return msg;
   }
 

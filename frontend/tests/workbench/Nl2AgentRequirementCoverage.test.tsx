@@ -616,7 +616,7 @@ it("installs in the coverage row and retries only association after a failed lin
   ).toBeEnabled();
 });
 
-it("asks for a missing MCP URL inside the coverage row before installing", async () => {
+it.each(["installed", "timeout"])("missing MCP URL (%s)", async (outcome) => {
   const candidate = {
     candidate_ref: "tenant_mcp_repository:8",
     name: "Ticket service",
@@ -649,15 +649,33 @@ it("asks for a missing MCP URL inside the coverage row before installing", async
           },
         ],
       })
-    )
-    .mockResolvedValueOnce(
-      Response.json({
-        status: "installed",
-        resource_type: "mcp_server",
-        resource_id: 24,
-      })
-    )
-    .mockResolvedValueOnce(Response.json({ status: "linked" }));
+    );
+  if (outcome === "timeout") {
+    fetchWithAuth
+      .mockResolvedValueOnce(
+        Response.json({
+          status: "claimed",
+          target_name: "Ticket service",
+          attempt_id: "attempt",
+        })
+      )
+      .mockResolvedValueOnce(
+        Response.json({ detail: "MCP connection timeout" }, { status: 503 })
+      )
+      .mockResolvedValueOnce(
+        Response.json({ status: "pending", target_name: "Ticket service" })
+      );
+  } else {
+    fetchWithAuth
+      .mockResolvedValueOnce(
+        Response.json({
+          status: "installed",
+          resource_type: "mcp_server",
+          resource_id: 24,
+        })
+      )
+      .mockResolvedValueOnce(Response.json({ status: "linked" }));
+  }
   render(
     <Nl2AgentFlowProvider>
       <RequirementCoverageCard
@@ -687,6 +705,13 @@ it("asks for a missing MCP URL inside the coverage row before installing", async
   expect(screen.queryByTestId("nl2agent-installation-card")).toBeNull();
   fireEvent.change(url, { target: { value: "https://example.test/mcp" } });
   fireEvent.click(screen.getByRole("button", { name: "Install" }));
+  if (outcome === "timeout") {
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("mcpTools.add.error.connectionTimeout");
+    expect(alert).toHaveTextContent("nl2agent.coverage.installPending");
+    expect(fetchWithAuth).toHaveBeenCalledTimes(5);
+    return;
+  }
   expect(
     await screen.findByRole("button", { name: "nl2agent.unified.verify" })
   ).toBeEnabled();

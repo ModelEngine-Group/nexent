@@ -14,6 +14,7 @@ from contracts.errors.exceptions import (
 from agentos.errors import RuntimeServiceTimeoutError
 from fastapi import APIRouter, Body, Header, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
+from management.services.mcp.errors import format_mcp_connection_error
 from management.services.tool.configuration import replace_tool_labels
 from web.server.security_audit import record_security_event
 from permission.authentication.session import get_current_user_id
@@ -176,8 +177,9 @@ async def scan_and_update_tool(authorization: Optional[str] = Header(None)):
             status_code=HTTPStatus.OK, content={"message": "Successfully update tool", "status": "success"}
         )
     except MCPConnectionError as e:
-        logger.error(f"MCP connection failed: {e}")
-        raise HTTPException(status_code=HTTPStatus.SERVICE_UNAVAILABLE, detail="MCP connection failed")
+        reason = format_mcp_connection_error(e)
+        logger.warning("MCP tool scan failed (%s)", reason)
+        raise HTTPException(status_code=HTTPStatus.SERVICE_UNAVAILABLE, detail=reason) from e
     except Exception as e:
         logger.error(f"Failed to update tool: {e}")
         raise HTTPException(status_code=HTTPStatus.INTERNAL_SERVER_ERROR, detail="Failed to update tool")

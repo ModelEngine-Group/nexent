@@ -24,6 +24,7 @@ import { formatNl2AgentActionSummary } from "./nl2agent-action-summary";
 import { nl2AgentCardRunConfig } from "./nl2agent-card-run-config";
 import { MCP_SERVERS_QUERY_KEY } from "@/hooks/mcp/useMcpServerList";
 import { refreshToolListWithToast } from "@/hooks/mcpTools/useRefreshToolListWithToast";
+import { getMcpConnectionErrorKey } from "@/lib/mcpTools";
 import {
   addContainerMcpToolService,
   addMcpToolService,
@@ -580,6 +581,10 @@ export function SuggestedResourceInstallationCard({
       complete(resourceId);
     } catch (error) {
       let failure = toApiError(error);
+      const reason =
+        item.resource.candidate.resource_type === "mcp_server"
+          ? getMcpConnectionErrorKey(failure)
+          : undefined;
       if (installationAttempt && attemptId) {
         try {
           const current = await installationAttempt({ operation: "check" });
@@ -604,6 +609,14 @@ export function SuggestedResourceInstallationCard({
             t("nl2agent.coverage.installPending")
           );
         }
+      }
+      if (reason) {
+        // Keep the pending receipt and its recovery action visible.
+        const pending = failure.code === "installation_pending";
+        failure = new ApiError(
+          failure.code,
+          pending ? `${t(reason)} ${failure.message}` : t(reason)
+        );
       }
       dispatch({
         type: "failed",

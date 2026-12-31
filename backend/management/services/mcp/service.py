@@ -68,7 +68,6 @@ from management.services.mcp.common import (
 from management.services.mcp.containers import MCPContainerManager
 from management.services.mcp.health import (
     _format_mcp_connection_error,
-    _iter_exception_chain,
     _mcp_protocol_connect,
     _mcp_protocol_health_check,
     check_mcp_health_and_update_db,
@@ -131,14 +130,11 @@ async def update_remote_mcp_server_list(
     authorization_token = update_data.new_authorization_token
     custom_headers = getattr(update_data, "custom_headers", None)
 
-    try:
-        status = await mcp_server_health(
-            remote_mcp_server=update_data.new_mcp_url,
-            authorization_token=authorization_token,
-            custom_headers=custom_headers,
-        )
-    except BaseException:
-        status = False
+    status = await mcp_server_health(
+        remote_mcp_server=update_data.new_mcp_url,
+        authorization_token=authorization_token,
+        custom_headers=custom_headers,
+    )
 
     if not status:
         raise MCPConnectionError("New MCP server connection failed")
@@ -434,6 +430,7 @@ async def update_mcp_service_enabled(
             next_container_port = container_info.get("host_port") or port
 
             health_ok = False
+            last_failure = None
             MCP_CONTAINER_HEALTH_CHECK_ATTEMPTS = 10
             MCP_CONTAINER_HEALTH_CHECK_DELAY_SECONDS = 0.5
             for attempt in range(MCP_CONTAINER_HEALTH_CHECK_ATTEMPTS):
@@ -443,7 +440,8 @@ async def update_mcp_service_enabled(
                         authorization_token=authorization_token,
                         custom_headers=custom_headers,
                     )
-                except MCPConnectionError:
+                except MCPConnectionError as exc:
+                    last_failure = exc
                     health_ok = False
                 if health_ok:
                     break
@@ -469,7 +467,7 @@ async def update_mcp_service_enabled(
                     mcp_server=next_server_url,
                     status=False,
                 )
-                raise MCPConnectionError("MCP connection failed")
+                raise last_failure or MCPConnectionError("MCP connection failed")
 
             update_mcp_record_container_fields_by_id(
                 mcp_id=mcp_id,

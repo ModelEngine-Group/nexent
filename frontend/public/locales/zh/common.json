@@ -3796,6 +3796,8 @@
   "mcpTools.service.editConflict": "服务正在更新或已被修改，请刷新后重试",
   "mcpTools.add.error.openApiRegistrationFailed": "OpenAPI 服务注册失败，请检查 OpenAPI JSON 配置后重试",
   "mcpTools.add.error.connectionFailed": "MCP 服务连接失败，请确认服务地址、鉴权配置及服务状态后重试",
+  "mcpTools.add.error.invalidAddress": "MCP 服务地址格式错误，请输入有效的 HTTP 或 HTTPS 地址",
+  "mcpTools.add.error.toolTimeout": "MCP 工具执行超时，请检查工具响应状态后重试",
   "mcpTools.add.error.connectionRefused": "MCP 服务端口拒绝连接，请确认服务已启动且端口正确",
   "mcpTools.add.error.connectionTimeout": "连接 MCP 服务超时，请确认网络连通性和服务响应状态",
   "mcpTools.add.error.connectionUnreachable": "无法访问 MCP 服务地址，请检查域名、网络或主机地址",

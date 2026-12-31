@@ -17,6 +17,7 @@ from contracts.access.resource_grant import ResourceGrantRequest
 from contracts.agent.tool import MCPConfigRequest, AddMcpServiceRequest, AddContainerMcpServiceRequest, UpdateMcpServiceRequest, EnableMcpServiceRequest, DisableMcpServiceRequest, HealthcheckMcpServiceRequest, TestMcpConnectionRequest
 from permission.resources.access import resource_read_tenant
 from management.services.mcp.access import load_visible_mcp_record, require_visible_container
+from management.services.mcp.errors import format_mcp_connection_error
 from management.services.mcp.service import get_remote_mcp_server_list, check_mcp_health_and_update_db, delete_mcp_by_container_id, upload_and_start_mcp_image, update_remote_mcp_server_list, attach_mcp_container_permissions, get_mcp_record_by_id, list_mcp_service_tools_by_id, refresh_mcp_service_tool_count, add_container_mcp_service, update_mcp_service, update_mcp_service_enabled, delete_mcp_service, check_mcp_service_health, test_mcp_connection, check_container_port_conflict, suggest_container_port
 from management.services.mcp.registration import add_mcp_service
 from management.services.mcp.service import list_visible_mcp_records
@@ -32,6 +33,18 @@ logger = logging.getLogger("remote_mcp_app")
 _MCP_SERVICE_ID_DESC = Query(..., description="MCP service ID")
 
 
+def _connection_failure(error: MCPConnectionError, *, read_only: bool = False) -> HTTPException:
+    """Keep inventory probes generic and expose only known reasons to other callers."""
+    detail = "MCP connection failed" if read_only else format_mcp_connection_error(error)
+    logger.warning("MCP request failed (%s)", detail)
+    return HTTPException(status_code=HTTPStatus.SERVICE_UNAVAILABLE, detail=detail)
+
+
+def _connection_error_event(error: MCPConnectionError) -> str:
+    data = {"status": "error", "detail": format_mcp_connection_error(error)}
+    return f"data: {json.dumps(data)}\n\n"
+
+
 def _as_mcp_resource_limit_exception(error: TenantResourceLimitError) -> AppException:
     """Convert the legacy quota exception to the standard API error envelope."""
     return AppException(
@@ -41,16 +54,17 @@ def _as_mcp_resource_limit_exception(error: TenantResourceLimitError) -> AppExce
     )
 
 
-def _require_visible_mcp(mcp_id: int, tenant_id: str, user_id: str, http_request) -> None:
-    """Refuse a service the caller holds no grant for, answering ``McpNotFoundError``.
+def _require_visible_mcp(mcp_id: int, tenant_id: str, user_id: str, http_request) -> bool:
+    """Check access and return whether the caller uses the read-only inventory view.
 
     Access comes from the unified grant table. A reader of the whole tenant
     inventory (``resource.inventory:read``) keeps reading every service, as
     the list route already does.
     """
     if resource_read_tenant(http_request, shared=True):
-        return
+        return True
     load_visible_mcp_record(mcp_id, tenant_id, user_id)
+    return False
 
 
 def _form_grant(grant: str | None) -> ResourceGrantRequest | None:
@@ -77,7 +91,7 @@ async def get_tools_from_mcp(
     """
     try:
         user_id, tenant_id, _ = get_current_user_info(authorization, http_request)
-        _require_visible_mcp(mcp_id, tenant_id, user_id, http_request)
+        read_only = _require_visible_mcp(mcp_id, tenant_id, user_id, http_request)
 
         tools_info = await list_mcp_service_tools_by_id(
             tenant_id=tenant_id,
@@ -95,8 +109,7 @@ async def get_tools_from_mcp(
     except McpNotFoundError as e:
         raise HTTPException(status_code=HTTPStatus.NOT_FOUND, detail=str(e))
     except MCPConnectionError as e:
-        logger.error(f"Failed to get tools from MCP server: {e}")
-        raise HTTPException(status_code=HTTPStatus.SERVICE_UNAVAILABLE, detail="MCP connection failed")
+        raise _connection_failure(e, read_only=read_only) from e
     except Exception as e:
         logger.error(f"get tools from MCP server failed, error: {e}")
         raise HTTPException(
@@ -117,7 +130,7 @@ async def refresh_mcp_tools_endpoint(
     try:
         user_id, tenant_id, _ = get_current_user_info(authorization, http_request)
         # Refreshing only re-reads derived tool names, so a viewer may do it.
-        _require_visible_mcp(mcp_id, tenant_id, user_id, http_request)
+        read_only = _require_visible_mcp(mcp_id, tenant_id, user_id, http_request)
         await refresh_mcp_service_tool_count(
             tenant_id=tenant_id,
             user_id=user_id,
@@ -131,8 +144,7 @@ async def refresh_mcp_tools_endpoint(
     except McpValidationError as e:
         raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=str(e))
     except MCPConnectionError as e:
-        logger.exception(f"Failed to refresh tool count for mcp_id={mcp_id}")
-        raise HTTPException(status_code=HTTPStatus.SERVICE_UNAVAILABLE, detail="MCP connection failed")
+        raise _connection_failure(e, read_only=read_only) from e
     except Exception as e:
         logger.error(f"Failed to refresh MCP tool count: {e}")
         raise HTTPException(status_code=HTTPStatus.INTERNAL_SERVER_ERROR, detail="Failed to refresh MCP tool count")
@@ -204,8 +216,7 @@ async def add_mcp_service_endpoint(
         logger.error(f"Failed to add MCP service: {e}")
         raise HTTPException(status_code=HTTPStatus.CONFLICT, detail="MCP name already exists")
     except MCPConnectionError as e:
-        logger.error(f"Failed to add MCP service: {e}")
-        raise HTTPException(status_code=HTTPStatus.SERVICE_UNAVAILABLE, detail=str(e) or "MCP connection failed")
+        raise _connection_failure(e) from e
     except TenantResourceLimitError as e:
         logger.warning("MCP service creation rejected by tenant resource limit: %s", e)
         raise _as_mcp_resource_limit_exception(e) from e
@@ -287,8 +298,7 @@ async def add_container_mcp_service_endpoint(
         logger.error(f"Failed to start MCP container service: {e}")
         raise HTTPException(status_code=HTTPStatus.SERVICE_UNAVAILABLE, detail="Docker service unavailable")
     except MCPConnectionError as e:
-        logger.error(f"MCP connection failed when adding container service: {e}")
-        raise HTTPException(status_code=HTTPStatus.SERVICE_UNAVAILABLE, detail=str(e) or "MCP connection failed")
+        raise _connection_failure(e) from e
     except TenantResourceLimitError as e:
         logger.warning("Container MCP creation rejected by tenant resource limit: %s", e)
         raise _as_mcp_resource_limit_exception(e) from e
@@ -374,6 +384,8 @@ async def add_container_mcp_service_stream_endpoint(
                 "details": getattr(exc, "details", None),
             }
             yield f"data: {json.dumps(error_event, ensure_ascii=False)}\n\n"
+        except MCPConnectionError as exc:
+            yield _connection_error_event(exc)
         except Exception:
             # Keep internal exception details out of the externally visible SSE
             # payload; the server log retains the traceback for diagnostics.
@@ -456,7 +468,7 @@ async def update_mcp_service_endpoint(
     except McpValidationError as e:
         raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=str(e))
     except MCPConnectionError as e:
-        raise HTTPException(status_code=HTTPStatus.SERVICE_UNAVAILABLE, detail=str(e)) from e
+        raise _connection_failure(e) from e
     except ValidationError as e:
         # A grant names a group that is inactive or belongs to another tenant.
         raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail={"code": "VALIDATION_ERROR"}) from e
@@ -769,9 +781,7 @@ async def check_mcp_health(
     """Check MCP service health by ID."""
     try:
         user_id, tenant_id, _ = get_current_user_info(authorization, http_request)
-        read_only = bool(resource_read_tenant(http_request, shared=True))
-        # An inventory reader checks every service; anyone else needs a grant.
-        _require_visible_mcp(mcp_id, tenant_id, user_id, http_request)
+        read_only = _require_visible_mcp(mcp_id, tenant_id, user_id, http_request)
 
         health_status = await check_mcp_service_health(
             tenant_id=tenant_id,
@@ -790,9 +800,7 @@ async def check_mcp_health(
     except McpValidationError as e:
         raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=str(e))
     except MCPConnectionError as e:
-        logger.error(f"MCP connection failed: {e}")
-        detail = "MCP connection failed" if read_only else (str(e) or "MCP connection failed")
-        raise HTTPException(status_code=HTTPStatus.SERVICE_UNAVAILABLE, detail=detail)
+        raise _connection_failure(e, read_only=read_only) from e
     except Exception as e:
         logger.error(f"Failed to check MCP health: {e}")
         raise HTTPException(status_code=HTTPStatus.INTERNAL_SERVER_ERROR, detail="Failed to check MCP health")
@@ -826,9 +834,10 @@ async def test_mcp_connection_endpoint(
 
         return JSONResponse(status_code=HTTPStatus.OK, content={"success": success})
     except Exception as e:
-        logger.exception("MCP test connection failed")
+        reason = format_mcp_connection_error(e)
+        logger.warning("MCP test connection failed (%s)", reason)
         return JSONResponse(
-            status_code=HTTPStatus.OK, content={"success": False, "error": str(e) or "Connection failed"}
+            status_code=HTTPStatus.OK, content={"success": False, "error": reason}
         )
 
 
@@ -916,8 +925,7 @@ async def enable_mcp_service(
     except McpValidationError as e:
         raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=str(e))
     except MCPConnectionError as e:
-        logger.error(f"MCP connection failed while enabling service: {e}")
-        raise HTTPException(status_code=HTTPStatus.SERVICE_UNAVAILABLE, detail="MCP connection failed")
+        raise _connection_failure(e) from e
     except Exception as e:
         logger.error(f"Failed to enable MCP service: {e}")
         raise HTTPException(status_code=HTTPStatus.INTERNAL_SERVER_ERROR, detail="Failed to update MCP service status")
@@ -1038,6 +1046,8 @@ if ENABLE_UPLOAD_IMAGE:
                 if isinstance(exc, McpValidationError) and str(exc).startswith("The uploaded archive is not approved"):
                     detail = "The uploaded archive is not approved"
                 yield f"data: {json.dumps({'status': 'error', 'detail': detail}, ensure_ascii=False)}\n\n"
+            except MCPConnectionError as exc:
+                yield _connection_error_event(exc)
             except Exception:
                 # Keep internal exception details out of the externally visible SSE
                 # payload; the server log retains the traceback for diagnostics.
@@ -1120,6 +1130,10 @@ if ENABLE_UPLOAD_IMAGE:
         except MCPContainerError as e:
             logger.error(f"Container error: {e}")
             raise HTTPException(status_code=HTTPStatus.SERVICE_UNAVAILABLE, detail=str(e))
+        except MCPConnectionError as e:
+            raise HTTPException(
+                status_code=HTTPStatus.INTERNAL_SERVER_ERROR, detail=format_mcp_connection_error(e)
+            ) from e
         except Exception as e:
             logger.error(f"Failed to upload and start MCP container: {e}")
             raise HTTPException(

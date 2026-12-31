@@ -15,6 +15,7 @@ import { validateTool, parseToolInputs } from "@/services/agentConfigService";
 import log from "@/lib/logger";
 import { DEFAULT_TYPE } from "@/const/constants";
 import { getLocalizedDescription } from "@/lib/utils";
+import { getMcpConnectionErrorKey } from "@/lib/mcpTools";
 
 const { Text } = Typography;
 
@@ -558,6 +559,21 @@ export default function ToolTestPanel({
         i18n.language.toLowerCase().startsWith("en") ? "en" : "zh",
         ...(savedBinding ? [savedBinding] as const : [])
       );
+
+      if (toolSource === "mcp" && result?.valid === false) {
+        const reason = getMcpConnectionErrorKey(result.message);
+        if (reason) {
+          setTestResult(t(reason));
+          return;
+        }
+        if (
+          typeof result.message === "string" &&
+          /^MCP tool execution timed out(?: after \d+(?:\.\d+)? seconds)?$/.test(result.message)
+        ) {
+          setTestResult(t("mcpTools.add.error.toolTimeout"));
+          return;
+        }
+      }
 
       // Format the JSON string response
       let formattedResult: string;

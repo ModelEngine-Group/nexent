@@ -8,6 +8,9 @@ from contextlib import AsyncExitStack
 from typing import Any, Dict, Optional
 from urllib.parse import urljoin
 
+import httpx
+from mcp.shared.exceptions import McpError
+
 from agentos.protocol import EvaluationAnalysisTool
 from infrastructure.knowledge_tool_parameters import knowledge_tool_name, storage_knowledge_params
 from contracts.constants.environment import (
@@ -29,6 +32,7 @@ from management.db.mcp.remote import (
     get_mcp_custom_headers_by_name_and_url,
     get_mcp_server_by_name_and_tenant,
 )
+from management.services.mcp.errors import format_mcp_connection_error
 from tools.snapshot.mcp import get_tenant_local_mcp_server
 from management.services.tool.common import (
     logger,
@@ -68,18 +72,23 @@ async def _call_mcp_tool(
         Dict containing tool execution result
 
     Raises:
-        MCPConnectionError: If MCP connection fails
+        ToolExecutionException: If setup fails or the transport reports a timeout
+        MCPConnectionError: If the client is disconnected or the tool call times out
     """
     configuration = get_config_snapshot()
     connection_timeout = configuration.get("MCP_REQUEST_TIMEOUT_SECONDS")
     tool_timeout = configuration.get("RUNTIME_MCP_TOOL_TIMEOUT_SECONDS")
-    transport = _create_mcp_transport(mcp_url, authorization_token, custom_headers)
-    client = Client(transport=transport, timeout=tool_timeout)
     async with AsyncExitStack() as stack:
-        await asyncio.wait_for(
-            stack.enter_async_context(client),
-            timeout=connection_timeout,
-        )
+        try:
+            transport = _create_mcp_transport(mcp_url, authorization_token, custom_headers)
+            client = Client(transport=transport, timeout=tool_timeout)
+            await asyncio.wait_for(
+                stack.enter_async_context(client),
+                timeout=connection_timeout,
+            )
+        except Exception as exc:
+            # Preserve the validation endpoint's existing handshake error type.
+            raise ToolExecutionException(format_mcp_connection_error(exc)) from exc
         # Check if connected
         if not client.is_connected():
             logger.error("Failed to connect to MCP server")
@@ -95,6 +104,11 @@ async def _call_mcp_tool(
             raise MCPConnectionError(
                 f"MCP tool execution timed out after {tool_timeout:g} seconds"
             ) from exc
+        except (httpx.TimeoutException, McpError) as exc:
+            # The MCP client can signal its own deadline before wait_for expires.
+            if isinstance(exc, McpError) and exc.error.code != httpx.codes.REQUEST_TIMEOUT:
+                raise
+            raise ToolExecutionException("MCP tool execution timed out") from exc
         return result.content[0].text
 
 

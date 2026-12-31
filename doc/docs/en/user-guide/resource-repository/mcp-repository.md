@@ -18,7 +18,9 @@ Open **MCP → Mine → Add MCP Service**. Choose the option that matches what y
 | Add Containerized MCP | Container startup configuration and required environment variables. Port settings depend on the deployment. |
 | Add via API | A service URL and an OpenAPI JSON specification for generating tools. |
 
-For a remote service, enter its name, description, and URL. Click **Test connection**. If the test fails, check the endpoint path, authentication, and certificate. After a successful test, click **Next**, choose **Private**, **Selected groups**, or **Everyone in this tenant**, and confirm.
+For a remote service, enter its name, description, URL, and any required credentials. Click **Test connection**. This test does not save the configuration. If the test fails, [check the connection settings](#connection-errors).
+
+After a successful test, click **Next** if prompted, choose **Private**, **Selected groups**, or **Everyone in this tenant**, and confirm. If you see **Save and Add**, click it to save directly.
 
 ![Choose Add MCP Server and test the connection](../assets/resource-repository/mcp-add.png)
 
@@ -47,6 +49,21 @@ When you edit a service added via API, changing its name, URL, custom headers, o
 </figure>
 
 Use **Edit** to change the current service. To let others install a separate service, choose [Apply for listing](#list-mcp).
+
+### Troubleshoot an MCP connection {#connection-errors}
+
+When adding a service, change the settings and click **Test connection** to retry. For an existing service, save your changes first. In **Mine**, click **Health Check** or the current connection status on the service card and confirm that the status changes to **Connected**.
+
+| Message | What to check |
+| --- | --- |
+| Invalid service URL | Enter the full URL, including `http://` or `https://` and a hostname. |
+| Service address unreachable | Verify the domain or IP address. Check that Nexent can resolve the domain and reach the host from its network. |
+| Connection refused | Check the port number and confirm the MCP service is running and listening on that port. |
+| Protocol or path mismatch | Verify the full endpoint path with the service provider. Examples include `/mcp` and `/sse`. |
+| Connection timed out | The service did not respond in time. Check network latency and service load, then retry when the service recovers. |
+| Authentication failed | Check that the bearer token is valid and that custom header names and values match the service requirements. |
+
+If you only see **Connection failed**, check the URL, credentials, and certificate, and confirm that the service is running. If you have read-only access, ask someone with edit access to check the settings.
 
 ### Container ports and image uploads
 
@@ -81,7 +98,9 @@ Port behavior is automatically determined by how Nexent itself is deployed:
 
 Within a tenant, you can register the same remote MCP URL under different names. For each run, choose tools under just one of those names across the agent, its subagents, and their skills. Other registrations at that URL do not affect the run.
 
-If a tool is missing, check your access to the service, its enabled state, and whether the tool list is up to date. If the connection succeeds but a call fails, check the tool parameters and permissions in the external system.
+If a tool is missing, check your access to the service, its enabled state, and whether the tool list is up to date.
+
+If the connection times out during a tool test, [check the MCP connection](#connection-errors). If tool execution times out, check how long the tool takes to run. To avoid duplicate submissions, check whether the external system completed the operation before retrying. For other failures after a successful connection, check the tool parameters and permissions in the external system.
 
 ### Edit MCP tool descriptions
 

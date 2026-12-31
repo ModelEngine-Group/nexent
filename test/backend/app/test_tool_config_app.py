@@ -304,19 +304,24 @@ class TestScanAndUpdateToolAPI:
         mock_update_tool_list.assert_called_once_with(
             tenant_id="tenant456", user_id="user123")
 
+    @pytest.mark.parametrize(("reason", "expected"), [
+        ("MCP connection failed", "MCP connection failed"),
+        ("MCP connection timeout", "MCP connection timeout"),
+        ("MCP invalid address", "MCP invalid address"),
+        ("private upstream details", "MCP connection failed"),
+    ])
     @patch('management.api.tool.configuration.get_current_user_id')
     @patch('management.api.tool.configuration.update_tool_list')
-    def test_scan_and_update_tool_mcp_error(self, mock_update_tool_list, mock_get_user_id):
+    def test_scan_and_update_tool_mcp_error(self, mock_update_tool_list, mock_get_user_id, reason, expected):
         """Test MCP connection error during tool scan"""
         mock_get_user_id.return_value = ("user123", "tenant456")
-        mock_update_tool_list.side_effect = MCPConnectionError(
-            "MCP connection failed")
+        mock_update_tool_list.side_effect = MCPConnectionError(reason)
 
         response = client.get("/tool/scan_tool")
 
         assert response.status_code == HTTPStatus.SERVICE_UNAVAILABLE
         data = response.json()
-        assert "MCP connection failed" in data["detail"]
+        assert data["detail"] == expected
 
     @patch('management.api.tool.configuration.get_current_user_id')
     @patch('management.api.tool.configuration.update_tool_list')
