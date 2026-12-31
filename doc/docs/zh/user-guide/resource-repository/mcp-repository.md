@@ -26,7 +26,11 @@ MCP 服务把外部系统的操作提供给智能体作为工具。打开 **资�
 
 选择“通过API添加”后，如果看到“OpenAPI 服务注册失败”，窗口会保留已填内容。本次提交不会新增服务，也不会更改已有服务。如果当前在“选择用户组”步骤，点击“返回”。对照[工单系统示例](../../integration/integration-in/mcp#示例-将内部工单系统转换为-mcp)修改“配置JSON”中的 OpenAPI 定义，再次提交。
 
+![通过 API 添加失败时，提示注册失败并保留 JSON 输入](../assets/resource-repository/mcp-openapi-add-error.png)
+
 编辑通过 API 添加的服务时，更改服务名称、服务地址、自定义请求头或 OpenAPI 定义会触发重新注册。如果注册失败，原配置继续生效。请在编辑窗口中修改后重新保存。只修改描述、标签或授权不会触发重新注册。
+
+![修改 OpenAPI 定义后注册失败，编辑窗口仍保留本次输入](../assets/resource-repository/mcp-openapi-edit-error.png)
 
 ### 修改已有服务的使用权限 {#edit-access}
 
