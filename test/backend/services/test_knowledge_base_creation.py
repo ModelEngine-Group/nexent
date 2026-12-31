@@ -109,13 +109,19 @@ async def test_user_role_forces_private_and_raw_model_name_fallback(boundary):
 
 
 @pytest.mark.parametrize('field,value', [('model_id', 3), ('model_type', 'llm'), ('embedding_dimensions', None)])
-async def test_invalid_model_metadata_never_creates_directory(boundary, field, value):
+async def test_invalid_model_metadata_never_creates_directory(boundary, field, value, caplog):
     s = boundary
     setattr(s.model, field, value)
     with pytest.raises(ValueError if field == 'model_type' else InvalidInput):
         await invoke(s)
     s.records.create.assert_not_called()
     s.client.ensure_knowledge_collection.assert_not_awaited()
+    if field != 'model_type':
+        record, = [item for item in caplog.records if item.name == module.__name__]
+        assert record.exc_info[0] is InvalidInput
+        phase = 'embedding_dimensions' if field == 'embedding_dimensions' else 'model_metadata'
+        assert f'phase={phase} model_id=2' in record.getMessage()
+        assert 'operation_id=knowledge-base-create-' in record.getMessage()
 
 
 @pytest.mark.parametrize('error', [OutcomeUnknown(), ScopeDenied(), asyncio.CancelledError()])
@@ -201,8 +207,8 @@ async def test_multi_embedding_preserves_selected_id_and_type(boundary):
     assert s.records.create.call_args.args[1]['embedding_model_id'] == 2
 
 
-@pytest.mark.parametrize('error', [ValueError('catalog failed'), OutcomeUnknown()])
-async def test_catalog_write_error_stops_execution(boundary, error):
+@pytest.mark.parametrize('error', [ValueError('catalog failed'), OutcomeUnknown(), InvalidInput()])
+async def test_catalog_write_error_stops_execution(boundary, error, caplog):
     s = boundary
     s.records.create.side_effect = error
     with pytest.raises(type(error)) as caught:
@@ -210,6 +216,10 @@ async def test_catalog_write_error_stops_execution(boundary, error):
     assert caught.value is error and s.records.create.call_count == 1
     s.records.patch.assert_not_called()
     s.client.ensure_knowledge_collection.assert_not_awaited()
+    if isinstance(error, InvalidInput):
+        record, = [item for item in caplog.records if item.name == module.__name__]
+        assert record.exc_info[1] is error
+        assert 'phase=catalog_create model_id=2' in record.getMessage()
 
 
 @pytest.mark.parametrize('field,value', [('knowledge_name', ' '), ('embedding_model_id', None),

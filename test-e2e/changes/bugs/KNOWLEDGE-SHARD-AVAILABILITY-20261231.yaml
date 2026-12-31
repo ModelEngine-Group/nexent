@@ -1,0 +1,53 @@
+schema_version: '1.0'
+change:
+  change_id: KNOWLEDGE-SHARD-AVAILABILITY-20261231
+  change_type: bugfix
+  bug_id: KNOWLEDGE-SHARD-AVAILABILITY-20261231
+  title: Classify unavailable native index statistics as storage failure
+  description: Preserve authorization checks while distinguishing unavailable primary shards from missing indices.
+  observed_behavior: Empty single-index stats raise ScopeDenied; batch stats can silently hide unavailable indices.
+  expected_behavior: Unavailable requested indices raise Unavailable (HTTP 503), foreign indices remain forbidden, and confirmed missing indices remain absent.
+  escaped_stage: unknown
+  coverage_gap:
+    type: missing_assertion
+    description: Existing UT and API-039 do not simulate an unassigned primary with zero successful shards and an empty indices map.
+  feature_contract_changed: false
+  affected_features:
+    existing: [F-025]
+    added: []
+    modified: []
+    retired: []
+  affected_cases:
+    existing: []
+    added: []
+    modified: []
+    retired: []
+  traditional_ut:
+    decision: add
+    test_selectors:
+      - test/backend/infrastructure/test_native_index_revisions.py
+      - test/backend/infrastructure/test_native_knowledge.py
+      - test/backend/infrastructure/test_native_collection_analytics.py
+      - test/backend/app/test_agentos_collection_usage.py
+      - test/backend/runtime/test_first_turn_diagnostics.py
+      - test/backend/runtime/test_first_conversation.py
+      - test/backend/runtime/test_preparation_failure_trajectory.py
+      - test/backend/services/test_collection_metadata_runtime.py
+      - test/backend/services/test_collection_usage.py
+      - test/backend/services/test_knowledge_base_creation.py
+    behaviors:
+      - Report missing statistics for an existing requested index as unavailable, including mixed healthy/unassigned batches.
+      - Preserve HTTP 403 for unexpected index expansion and absence only after confirmed NotFound.
+      - Preserve healthy revision hashes and the signed usage RPC error contract.
+      - Record preparation exception chains and knowledge failure phases without changing public error contracts.
+    reason: These are adapter classification branches with controlled ES responses; UT provides the missing proof without duplicating it as D1.
+  notes: >-
+    Design ../nexent-doc/docs/Developing/knowledge-index-availability/design.md.
+    API-039 was inspected: its current script covers successful cache/refresh/detail only,
+    not its written optional ES-error obligation; it is not claimed as complete or executed.
+    No formal Cases or bindings change. Local runtime diagnostics and data-preserving ES recovery
+    are operational evidence, not formal D2/D3 Case execution.
+    Verification on develop 2eb8c2eb1 plus this change: 187 affected Python UT passed;
+    the focused pre-fix regression produced four expected failures and five passes.
+    The deployed changed adapter returned storage 503 for both actual unassigned indices
+    before recovery; after data-preserving local recovery, the usage RPC returned 200.
