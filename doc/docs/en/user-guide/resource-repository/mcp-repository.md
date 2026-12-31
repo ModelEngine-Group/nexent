@@ -18,11 +18,25 @@ Open **MCP → Mine → Add MCP Service**. Choose the option that matches what y
 | Add Containerized MCP | Container startup configuration and required environment variables. Port settings depend on the deployment. |
 | Add via API | A service URL and an OpenAPI JSON specification for generating tools. |
 
-For a remote service, enter its name, description, and URL. Click **Test connection**. If the test fails, check the endpoint path, authentication, and certificate. After a successful test, click **Next**, select the user groups that need access, and confirm.
+For a remote service, enter its name, description, and URL. Click **Test connection**. If the test fails, check the endpoint path, authentication, and certificate. After a successful test, click **Next**, choose **Private**, **Selected groups**, or **Everyone in this tenant**, and confirm.
 
 ![Choose Add MCP Server and test the connection](../assets/resource-repository/mcp-add.png)
 
-Group permissions determine who can use this service. To let others install it from the repository, [apply for listing](#list-mcp).
+### Change access to an existing service {#edit-access}
+
+1. Open **Resource Space → MCP → Mine**. Click **…** in the upper-right corner of the service card and choose **Edit**. In list view, use the actions menu on the corresponding row.
+2. To change only access, leave the connection settings as they are and click **Next** to open **Select User Groups**.
+3. [Set the scope and group permissions](./overview#access), click **Save Changes**, then reopen the service to check the saved permissions.
+
+<figure style="position: relative; margin: 16px 0">
+  <img src="../assets/resource-repository/mcp-actions.png" alt="More actions on a service under Mine, including Edit, Disable, Apply for listing, and Delete" />
+  <svg aria-hidden="true" viewBox="0 0 960 540" style="position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none" fill="none" stroke="#eb252c" stroke-width="1.7">
+    <rect x="415" y="109" width="70" height="82" rx="3" />
+    <rect x="275" y="188" width="55" height="14" rx="3" />
+  </svg>
+</figure>
+
+Use **Edit** to change the current service. To let others install a separate service, choose [Apply for listing](#list-mcp).
 
 ### Container ports and image uploads
 
