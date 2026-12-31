@@ -4,6 +4,7 @@
 from unittest.mock import Mock
 
 import pytest
+from agentos.errors import RuntimeUpstreamError
 from agentos.knowledge.collections import (
     KnowledgeCollectionsDescribe,
     KnowledgeCollectionsUsage,
@@ -38,6 +39,27 @@ def request(s):
         knowledge_ids=s.request.knowledge_ids,
         expected_revisions=s.request.expected_revisions,
     )
+
+
+@pytest.mark.parametrize('status', [403, 404, 503])
+@pytest.mark.parametrize('reauthorize', [False, True])
+async def test_usage_callback_error_keeps_status_and_logs_denial(boundary, caplog, status, reauthorize):  # noqa: F811
+    s = boundary
+    error = RuntimeUpstreamError(status, b'private upstream response', {})
+    s.client.authorize_collection_metadata.side_effect = [s.grants, error] if reauthorize else error
+    with pytest.raises(RuntimeUpstreamError) as caught:
+        await service(s).describe(request(s), s.actor)
+    assert caught.value is error
+    assert s.opened == s.closed == ([2, 1] if reauthorize else [])
+    records = [record for record in caplog.records if record.name == collection_metadata.__name__]
+    if status == 403:
+        record, = records
+        assert record.exc_info[1] is error
+        phase = 'authorize_after' if reauthorize else 'authorize_before'
+        assert f'phase={phase} knowledge_ids=[2, 1] view=usage' in record.getMessage()
+        assert 'private upstream response' not in caplog.text
+    else:
+        assert not records
 
 
 async def test_only_three_metrics_are_returned_without_model_or_body_reads(boundary):  # noqa: F811

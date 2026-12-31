@@ -16,7 +16,7 @@ The homepage provides shortcuts to common tasks. Use the left sidebar to switch 
 | --- | --- | --- |
 | **Start Chatting** | The agent chat page, where you can select an available agent and send a message | Complete tasks with an existing agent |
 | **Quick Setup** | The agent configuration page, where you can create or configure an agent | Build your own agent |
-| **Agent Space** | Shared agents and agents you are authorized to manage | Find, reuse, or manage agents |
+| **Agent Space** | The first tab you can access in Resource Space | Choose **Agents** to create an agent from a listed template |
 
 Shortcuts are displayed according to your permissions. **Quick Setup** currently opens agent configuration. Model connections and knowledge bases can be prepared through the sidebar.
 
@@ -28,11 +28,11 @@ The following table groups the main entries by purpose. Available entries depend
 | --- | --- | --- |
 | Daily use | **Workbench**, **Agent Chat**, **Automation Tasks** | Work on tasks, chat with existing agents, or manage scheduled tasks |
 | Agent development | **Model Configuration**, **Knowledge Base Configuration**, **Agent Configuration**, **Memory Configuration**, **Agent Evaluation** | Prepare resources, then create, debug, and evaluate agents |
-| Resource reuse | **Agent Space**, **MCP Space**, **Skill Space** under **Resource Space** | Find and reuse agents, external tools, and skills |
+| Resource reuse | **Agents**, **MCP**, **Skills**, and **Review center** in [Resource Space](./resource-repository/overview) | Reuse templates, install or manage resources, and track listing requests |
 | Resource and permission management | **Resource Management**, **Asset Administrator Resource Management** | Manage resources and access within your authorized scope |
-| Observability and operations | **Observability center**, **Operations dashboard**, **System configuration** | Inspect runtime information or perform authorized operations and configuration tasks |
+| Observability and operations | **Observability center**, [Operations dashboard](./operations/dashboard), **System configuration** | Inspect runtime information or perform authorized operations and configuration tasks |
 
-The **Agent Space** homepage shortcut and the sidebar entry under **Resource Space** open the same page. See the relevant guides for detailed instructions.
+To edit your own agent drafts, open **Agent Configuration**. To track listing requests, open **Resource Space → Review center**.
 
 ## Choose where to start
 
@@ -76,7 +76,7 @@ Use the entries available in your environment. You do not need to switch to an a
 - [Agent Chat](./start-chat): Select an agent, send questions, and view results.
 - [Auto Tasks](./auto-tasks): Manage scheduled tasks.
 - [Agent Configuration](./agent-configuration): Create, configure, debug, and publish agents.
-- [Agent Space](./resource-repository/agent-repository): Find and reuse existing agents.
+- [Resource Space](./resource-repository/overview) explains how to find, reuse, and share resources.
 - [FAQ](../quick-start/faq): Troubleshoot usage and deployment issues.
 
 You can also ask questions in [GitHub Discussions](https://github.com/ModelEngine-Group/nexent/discussions). Include your version, reproduction steps, and error messages, and hide account details, keys, and business data.

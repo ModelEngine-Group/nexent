@@ -436,8 +436,10 @@ def _index_revision(client, resource, context):
         return None
     _complete(result, context)
     indices = result.get("indices", {})
-    if set(indices) != {resource.collection}:
+    if set(indices).difference({resource.collection}):
         raise ScopeDenied()
+    if resource.collection not in indices:
+        raise Unavailable(operation_id=context.operation_id)
     return _revision_from_stats(resource, indices[resource.collection], context)
 
 
@@ -457,6 +459,7 @@ def _revision_from_stats(resource, index, context):
 
 def _index_revisions(client, resources, *, context):
     names = [resource.collection for resource in resources]
+    expected = set(names)
     call = ElasticsearchVectorStore._call
     try:
         result = call(client, "indices.stats", context, index=names, metric="docs", level="shards")
@@ -467,6 +470,7 @@ def _index_revisions(client, resources, *, context):
             raise ScopeDenied()
         if not mappings:
             return dict.fromkeys(names)
+        expected = set(mappings)
         try:
             result = call(client, "indices.stats", context, index=list(mappings), metric="docs", level="shards")
         except NotFound as error:
@@ -475,6 +479,8 @@ def _index_revisions(client, resources, *, context):
     indices = result.get("indices", {})
     if set(indices).difference(names):
         raise ScopeDenied()
+    if set(indices) != expected:
+        raise Unavailable(operation_id=context.operation_id)
     return {
         resource.collection: _revision_from_stats(resource, indices[resource.collection], context)
         if resource.collection in indices else None

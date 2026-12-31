@@ -231,6 +231,10 @@ export default defineConfig({
                 "collapsed": false,
                 "items": [
                   {
+                    "text": "Find and share resources",
+                    "link": "/en/user-guide/resource-repository/overview"
+                  },
+                  {
                     "text": "Agent Repository",
                     "link": "/en/user-guide/resource-repository/agent-repository"
                   },
@@ -769,7 +773,11 @@ export default defineConfig({
                 "collapsed": false,
                 "items": [
                   {
-                    "text": "Agent 仓库",
+                    "text": "查找和共享资源",
+                    "link": "/zh/user-guide/resource-repository/overview"
+                  },
+                  {
+                    "text": "智能体仓库",
                     "link": "/zh/user-guide/resource-repository/agent-repository"
                   },
                   {
@@ -777,7 +785,7 @@ export default defineConfig({
                     "link": "/zh/user-guide/resource-repository/mcp-repository"
                   },
                   {
-                    "text": "Skill 仓库",
+                    "text": "技能仓库",
                     "link": "/zh/user-guide/resource-repository/skill-repository",
                     "collapsed": false,
                     "items": [

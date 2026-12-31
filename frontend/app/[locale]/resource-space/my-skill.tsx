@@ -322,18 +322,16 @@ export function MySkill({ active }: { active: boolean }) {
               message.error(t("skillRepository.delete.emptyName"));
               return;
             }
-            const result = presentation
-              ? (await deleteLocalRepositorySkill(skill.skill_id),
-                { success: true, message: "" })
-              : await deleteSkillByName(name);
-            if (!result.success) {
-              message.error(
-                result.message || t("repository.mine.deleteFailed")
-              );
-              throw new Error(result.message || "Delete skill failed");
+            if (presentation) {
+              await deleteLocalRepositorySkill(skill.skill_id);
+            } else {
+              const result = await deleteSkillByName(name);
+              if (!result.success) {
+                throw new Error(result.message || t("repository.mine.deleteFailed"));
+              }
             }
             message.success(t("repository.mine.deleteSuccess"));
-            await refreshSkillCaches();
+            await handleSkillBuildSuccess();
           }}
           onApplyListing={async (skill, payload) => {
             try {

@@ -416,7 +416,9 @@ async def update_mcp_service_endpoint(
         user_id, auth_tenant_id, _ = get_current_user_info(authorization, http_request)
         effective_tenant_id = tenant_id or auth_tenant_id
 
-        update_mcp_service(
+        registered = await run_blocking(
+            "repository-mcp-update", update_mcp_service,
+            lane="control-io", owner="management.api.mcp.remote_mcp",
             tenant_id=effective_tenant_id,
             user_id=user_id,
             mcp_id=payload.mcp_id,
@@ -434,6 +436,14 @@ async def update_mcp_service_endpoint(
             ssl_verify=payload.ssl_verify,
             grant=payload.grant,
         )
+
+        if registered is True:
+            from management.services.tool.configuration import update_tool_list
+
+            try:
+                await update_tool_list(tenant_id=effective_tenant_id, user_id=user_id, refresh_openapi=False)
+            except Exception as exc:
+                logger.warning("Could not update the tool catalog after MCP edit (%s)", type(exc).__name__)
 
         # authorization_token/custom_headers/config_json never reach the log;
         # server_url retargeting is the exfiltration channel and stays auditable.
@@ -457,6 +467,8 @@ async def update_mcp_service_endpoint(
         raise HTTPException(status_code=HTTPStatus.CONFLICT, detail=str(e))
     except McpValidationError as e:
         raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=str(e))
+    except MCPConnectionError as e:
+        raise _connection_failure(e) from e
     except ValidationError as e:
         # A grant names a group that is inactive or belongs to another tenant.
         raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail={"code": "VALIDATION_ERROR"}) from e

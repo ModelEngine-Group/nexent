@@ -19,6 +19,7 @@ import {
 import { refreshToolListWithToast } from "./useRefreshToolListWithToast";
 import {
   getMcpConnectionErrorKey,
+  getOpenApiRegistrationError,
   isHttpUrl,
   isSameStringArray,
 } from "@/lib/mcpTools";
@@ -227,8 +228,11 @@ export function useMcpServiceDetail({
         log.error("[useMcpServiceDetail] Failed to save service", { error });
         // Show user-friendly message for known errors
         const msg = error instanceof Error ? error.message : "";
+        const registrationError = getOpenApiRegistrationError(error, t);
         const reason = getMcpConnectionErrorKey(error);
-        if (reason) {
+        if (registrationError) {
+          message.error(registrationError);
+        } else if (reason) {
           message.error(t(reason));
         } else if (msg.includes("MCP name already exists")) {
           message.error(t("mcpTools.add.error.nameExists"));

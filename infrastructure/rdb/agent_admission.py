@@ -4,6 +4,8 @@
 import hashlib
 import json
 from dataclasses import dataclass
+from datetime import timedelta
+from typing import ClassVar
 from uuid import uuid4
 
 from sqlalchemy import Boolean, Column, Integer, String, func, select, text, update
@@ -16,7 +18,7 @@ from infrastructure.rdb.conversation_state import tenant_membership_matches
 
 class ConversationRunAdmission(TableBase):
     __tablename__ = "conversation_run_admission_t"
-    __table_args__ = {"schema": SCHEMA}
+    __table_args__: ClassVar = {"schema": SCHEMA}
 
     scope_sha256 = Column(String(64), primary_key=True, doc="Digest of the actor scope and idempotency key.")
     tenant_id = Column(String(100), nullable=False, doc="Tenant that owns this submission.")
@@ -53,21 +55,43 @@ def _digest(value) -> str:
     return hashlib.sha256(encoded.encode()).hexdigest()
 
 
-def conversation_claim_scope(user_id: str, tenant_id: str, key: str) -> str:
-    return _digest(["conversation-admission-v1", tenant_id, user_id, key])
+def conversation_claim_scope(user_id: str, tenant_id: str, key: str, *, northbound: bool = False) -> str:
+    namespace = "northbound-chat-v1" if northbound else "conversation-admission-v1"
+    return _digest([namespace, tenant_id, user_id, key])
 
 
 def conversation_request_fingerprint(request: dict) -> str:
     return _digest(request)
 
 
+def _retire_northbound_claim(session, scope, user_id, tenant_id, ttl_seconds):
+    """Free the key atomically with the next insert, retaining the old run for history."""
+    row = ConversationRunAdmission
+    expired = row.update_time <= func.now() - timedelta(seconds=ttl_seconds)
+    # An admitted turn remains active until close_prepared_turn clears its index.
+    # A stale, unstaged claim is fenced by run_id when staging takes the row lock.
+    reusable = (
+        ((row.status == "rejected") & row.conversation_id.is_(None))
+        | (expired & row.status.in_(("pending", "admitted", "rejected")))
+    )
+    session.execute(update(row).where(
+        row.scope_sha256 == scope, row.tenant_id == tenant_id, row.created_by == user_id,
+        row.delete_flag == "N", row.prepared_message_index.is_(None), reusable,
+    ).values(
+        scope_sha256=_digest(["retired-northbound", uuid4().hex]), update_time=row.update_time,
+    ).execution_options(synchronize_session=False))
+
+
 def claim_conversation_run(
     scope: str, fingerprint: str, user_id: str, tenant_id: str, *, requested_run_id: str | None = None,
+    retention_seconds: int | None = None,
 ) -> AdmissionClaim:
     admission = ConversationRunAdmission
     with get_db_session() as session:
         if not tenant_membership_matches(session, user_id, tenant_id):
             raise AdmissionScopeError
+        if retention_seconds is not None:
+            _retire_northbound_claim(session, scope, user_id, tenant_id, retention_seconds)
         run_id = session.scalar(
             insert(admission).values(
                 scope_sha256=scope, tenant_id=tenant_id, run_id=requested_run_id or uuid4().hex, request_sha256=fingerprint,
@@ -86,6 +110,8 @@ def claim_conversation_run(
         if existing.request_sha256 != fingerprint or (requested_run_id is not None and existing.run_id != requested_run_id):
             raise AdmissionRequestConflict
         status = "pending" if existing.status == "dispatching" else existing.status
+        if retention_seconds is not None and existing.prepared_message_index is not None:
+            status = "pending"
         return AdmissionClaim(existing.run_id, status, existing.conversation_id, existing.journal_available, False)
 
 

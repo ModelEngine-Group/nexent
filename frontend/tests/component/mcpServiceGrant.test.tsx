@@ -279,6 +279,101 @@ const BASE_DRAFT: LocalAddMcpDraft = {
 };
 
 describe("adding an MCP service", () => {
+  it("preserves the draft and grant when OpenAPI registration fails, then retries with the corrected JSON", async () => {
+    const { addMcpToolService } = await vi.importActual<
+      typeof import("@/services/mcpToolsService")
+    >("@/services/mcpToolsService");
+    mocks.addMcpToolService.mockImplementation(addMcpToolService);
+    const request = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(
+        Response.json(
+          { message: "OpenAPI service registration failed" },
+          { status: 400 }
+        )
+      )
+      .mockResolvedValueOnce(Response.json({ status: "success", mcp_id: 9 }));
+    vi.stubGlobal("fetch", request);
+    try {
+      const onAdded = vi.fn();
+      const onClose = vi.fn();
+      show(
+        <AddMcpServiceLocalSection active onClose={onClose} onAdded={onAdded} />
+      );
+      fireEvent.click(screen.getByText(t("mcpTools.addModal.mode.api")));
+      const input = (key: string) => screen.getByPlaceholderText(t(key));
+      const json = input("mcpConfig.openApiToMcp.jsonPlaceholder");
+      const invalid = '{"openapi":"3.0.3","foo":"bar"}';
+      fireEvent.change(input("mcpTools.addModal.namePlaceholder"), {
+        target: { value: "api-svc" },
+      });
+      fireEvent.change(
+        input("mcpConfig.openapiService.form.serverUrlPlaceholder"),
+        {
+          target: { value: "https://api.example.com" },
+        }
+      );
+      fireEvent.change(json, { target: { value: invalid } });
+      await goToGrantStep();
+      const group = () => screen.findByRole("checkbox", { name: "内科" });
+      const confirm = () =>
+        fireEvent.click(
+          screen.getByRole("button", { name: t("common.confirm") })
+        );
+      fireEvent.click(await group());
+      confirm();
+
+      expect(
+        await screen.findByText(
+          "OpenAPI 服务注册失败，请检查 OpenAPI JSON 配置后重试"
+        )
+      ).toBeVisible();
+      expect(request).toHaveBeenCalledExactlyOnceWith(
+        "/api/mcp/add",
+        expect.objectContaining({ method: "POST" })
+      );
+      const payload = (index: number) =>
+        JSON.parse(String(request.mock.calls[index][1]?.body));
+      expect(payload(0)).toMatchObject({
+        config_json: JSON.parse(invalid),
+        grant: { scope: "groups", items: [{ group_id: 2, action: "view" }] },
+      });
+      expect(onClose).not.toHaveBeenCalled();
+      expect(onAdded).not.toHaveBeenCalled();
+      expect(mocks.refreshToolListWithToast).not.toHaveBeenCalled();
+      expect(screen.queryByText(t("mcpTools.add.success"))).toBeNull();
+
+      fireEvent.click(
+        screen.getByRole("button", { name: label(t("common.back")) })
+      );
+      expect(json).toHaveValue(invalid);
+      const corrected = {
+        openapi: "3.0.3",
+        info: { title: "API", version: "1" },
+        paths: {
+          "/ping": {
+            get: {
+              operationId: "ping",
+              responses: { "200": { description: "OK" } },
+            },
+          },
+        },
+      };
+      fireEvent.change(json, { target: { value: JSON.stringify(corrected) } });
+      await goToGrantStep();
+      expect(await group()).toBeChecked();
+      confirm();
+      await waitFor(() =>
+        expect(onAdded).toHaveBeenCalledExactlyOnceWith("api-svc", 9)
+      );
+      expect(payload(1).config_json).toEqual(corrected);
+      expect(payload(1).grant).toEqual(payload(0).grant);
+      expect(mocks.refreshToolListWithToast).toHaveBeenCalledOnce();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("keeps an unfinished group selection across steps until a group is checked", async () => {
     mocks.getGrantConfig.mockResolvedValue(TENANT_CONFIG);
     show(
@@ -545,6 +640,84 @@ async function saveService() {
 }
 
 describe("editing an MCP service", () => {
+  it("keeps an API edit open on registration failure and allows a corrected retry", async () => {
+    const { updateMcpToolService } = await vi.importActual<
+      typeof import("@/services/mcpToolsService")
+    >("@/services/mcpToolsService");
+    mocks.updateMcpToolService.mockImplementation(updateMcpToolService);
+    mocks.getResourceGrants.mockResolvedValue(TENANT_WIDE);
+    const request = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(
+        Response.json(
+          { message: "OpenAPI service registration failed" },
+          { status: 400 }
+        )
+      )
+      .mockResolvedValueOnce(Response.json({ status: "success" }));
+    vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+      if (url === "/api/mcp/list") {
+        return Response.json({ remote_mcp_server_list: [] });
+      }
+      if (url === "/api/mcp/tools?mcp_id=7") {
+        return Response.json({ status: "success", data: [] });
+      }
+      return request(url, init);
+    });
+    try {
+      const onClose = vi.fn();
+      const selected = {
+        ...SERVICE,
+        configJson: {
+          openapi: "3.0.3",
+          info: { title: "Demo", version: "1" },
+          paths: {},
+        },
+      };
+      show(
+        <McpServiceDetailModal selectedService={selected} onClose={onClose} />
+      );
+      const json = await screen.findByPlaceholderText("请输入OpenAPI JSON配置");
+      const invalid = '{"openapi":"3.0.3","foo":"bar"}';
+      fireEvent.change(json, { target: { value: invalid } });
+      await saveService();
+      expect(
+        JSON.parse(String(request.mock.calls[0][1]?.body)).config_json
+      ).toEqual(JSON.parse(invalid));
+      expect(
+        await screen.findByText(
+          "OpenAPI 服务注册失败，请检查 OpenAPI JSON 配置后重试",
+          {},
+          { timeout: 4000 }
+        )
+      ).toBeVisible();
+      expect(onClose).not.toHaveBeenCalled();
+      expect(request).toHaveBeenCalledWith(
+        "/api/mcp/update",
+        expect.objectContaining({ method: "PUT" })
+      );
+      fireEvent.click(
+        screen.getByRole("button", { name: label(t("common.back")) })
+      );
+      expect(json).toHaveValue(invalid);
+      const corrected = {
+        ...selected.configJson,
+        info: { title: "Updated", version: "2" },
+      };
+      fireEvent.change(json, { target: { value: JSON.stringify(corrected) } });
+      await goToGrantStep();
+      fireEvent.click(
+        screen.getByRole("button", { name: t("mcpTools.detail.save") })
+      );
+      await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+      expect(
+        JSON.parse(String(request.mock.calls[1][1]?.body)).config_json
+      ).toEqual(corrected);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  }, 30000);
+
   it("blocks empty groups after tenant access until Private is explicitly chosen", async () => {
     mocks.getGrantConfig.mockResolvedValue(TENANT_CONFIG);
     mocks.getResourceGrants.mockResolvedValue(TENANT_WIDE);

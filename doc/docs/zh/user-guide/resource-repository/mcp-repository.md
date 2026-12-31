@@ -18,11 +18,37 @@ MCP 服务把外部系统的操作提供给智能体作为工具。打开 **资�
 | 添加容器化MCP | 容器启动配置和所需的环境变量。端口设置取决于部署方式。 |
 | 通过API添加 | 服务地址和 OpenAPI JSON，用于生成可调用的工具。 |
 
-以远程服务为例，填写名称、描述和服务地址，按需填写认证信息，点击“测试连接”。测试不会保存配置。连接成功后，如果显示“下一步”，请选择需要授权的用户组并确认添加。如果显示“保存并添加”，可直接保存。
+以远程服务为例，填写名称、描述和服务地址，按需填写认证信息，点击 **测试连接**。测试不会保存配置。连接失败时，请根据提示[检查连接设置](#connection-errors)。
+
+连接成功后，如果显示 **下一步**，点击后根据使用范围选择 **私有**、**指定用户组** 或 **租户内公开**，再确认添加。如果显示 **保存并添加**，可直接保存。
 
 ![添加远程 MCP 服务时选择接入方式并测试连接](../assets/resource-repository/mcp-add.png)
 
-用户组授权决定哪些成员能使用这项服务。要让其他人从仓库安装服务，还需[申请上架](#list-mcp)。
+### 处理 OpenAPI 注册失败
+
+选择“通过API添加”后，如果看到“OpenAPI 服务注册失败”，窗口会保留已填内容。本次提交不会新增服务，也不会更改已有服务。如果当前在“选择用户组”步骤，点击“返回”。对照[工单系统示例](../../integration/integration-in/mcp#示例-将内部工单系统转换为-mcp)修改“配置JSON”中的 OpenAPI 定义，再次提交。
+
+![通过 API 添加失败时，提示注册失败并保留 JSON 输入](../assets/resource-repository/mcp-openapi-add-error.png)
+
+编辑通过 API 添加的服务时，更改服务名称、服务地址、自定义请求头或 OpenAPI 定义会触发重新注册。如果注册失败，原配置继续生效。请在编辑窗口中修改后重新保存。只修改描述、标签或授权不会触发重新注册。
+
+![修改 OpenAPI 定义后注册失败，编辑窗口仍保留本次输入](../assets/resource-repository/mcp-openapi-edit-error.png)
+
+### 修改已有服务的使用权限 {#edit-access}
+
+1. 打开 **资源仓库 → MCP → 我的**，找到目标服务。点击卡片右上角的 **…**，选择 **编辑**。如果使用列表视图，可在对应行的操作列打开菜单。
+2. 只修改授权时，保留现有连接参数，点击 **下一步** 进入 **选择用户组**。
+3. 按[用户组授权说明](./overview#access)调整范围和权限，点击 **保存修改**。重新打开服务核对已保存的权限。
+
+<figure style="position: relative; margin: 16px 0">
+  <img src="../assets/resource-repository/mcp-actions.png" alt="我的 MCP 服务卡片中的编辑、禁用、申请上架和删除菜单" />
+  <svg aria-hidden="true" viewBox="0 0 960 540" style="position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none" fill="none" stroke="#eb252c" stroke-width="1.7">
+    <rect x="434" y="109" width="51" height="82" rx="3" />
+    <rect x="275" y="188" width="55" height="14" rx="3" />
+  </svg>
+</figure>
+
+图中 **编辑** 用于修改当前服务。要让其他人自行安装服务，请选择[申请上架](#list-mcp)。
 
 ### MCP 连接失败怎么办 {#connection-errors}
 

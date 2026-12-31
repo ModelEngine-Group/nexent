@@ -18,11 +18,37 @@ Open **MCP → Mine → Add MCP Service**. Choose the option that matches what y
 | Add Containerized MCP | Container startup configuration and required environment variables. Port settings depend on the deployment. |
 | Add via API | A service URL and an OpenAPI JSON specification for generating tools. |
 
-For a remote service, enter its name, description, URL, and any required credentials. Click **Test connection**. This test does not save the configuration. After a successful test, click **Next** if prompted, select the user groups that need access, and confirm. If you see **Save and Add**, click it to save directly.
+For a remote service, enter its name, description, URL, and any required credentials. Click **Test connection**. This test does not save the configuration. If the test fails, [check the connection settings](#connection-errors).
+
+After a successful test, click **Next** if prompted, choose **Private**, **Selected groups**, or **Everyone in this tenant**, and confirm. If you see **Save and Add**, click it to save directly.
 
 ![Choose Add MCP Server and test the connection](../assets/resource-repository/mcp-add.png)
 
-Group permissions determine who can use this service. To let others install it from the repository, [apply for listing](#list-mcp).
+### Resolve an OpenAPI registration failure
+
+If **Add via API** reports “OpenAPI service registration failed,” the form stays open with your entries. No service is added, and existing services stay unchanged. If you are on **Select User Groups**, click **Back**. Compare **JSON Configuration** with the [ticket system example](../../integration/integration-in/mcp#example-convert-internal-ticket-system-to-mcp), correct the OpenAPI definition, and submit again.
+
+![The error message and retained OpenAPI JSON when adding a service](../assets/resource-repository/mcp-openapi-add-error.png)
+
+When you edit a service added via API, changing its name, URL, custom headers, or OpenAPI definition triggers registration again. If registration fails, the previous configuration stays in effect. Correct the entry in the editor and save again. Changes to the description, tags, or permissions alone do not trigger registration.
+
+![The editor keeps the submitted JSON when registration fails](../assets/resource-repository/mcp-openapi-edit-error.png)
+
+### Change access to an existing service {#edit-access}
+
+1. Open **Resource Space → MCP → Mine**. Click **…** in the upper-right corner of the service card and choose **Edit**. In list view, use the actions menu on the corresponding row.
+2. To change only access, leave the connection settings as they are and click **Next** to open **Select User Groups**.
+3. [Set the scope and group permissions](./overview#access), click **Save Changes**, then reopen the service to check the saved permissions.
+
+<figure style="position: relative; margin: 16px 0">
+  <img src="../assets/resource-repository/mcp-actions.png" alt="More actions on a service under Mine, including Edit, Disable, Apply for listing, and Delete" />
+  <svg aria-hidden="true" viewBox="0 0 960 540" style="position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none" fill="none" stroke="#eb252c" stroke-width="1.7">
+    <rect x="415" y="109" width="70" height="82" rx="3" />
+    <rect x="275" y="188" width="55" height="14" rx="3" />
+  </svg>
+</figure>
+
+Use **Edit** to change the current service. To let others install a separate service, choose [Apply for listing](#list-mcp).
 
 ### Troubleshoot an MCP connection {#connection-errors}
 

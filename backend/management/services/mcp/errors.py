@@ -20,6 +20,7 @@ _REFUSED = "MCP connection refused"
 _AUTH = "MCP authentication failed"
 _ENDPOINT = "MCP endpoint not found"
 _PROTOCOL = "MCP protocol or endpoint invalid"
+OPENAPI_REGISTRATION_UNAVAILABLE = "Could not confirm OpenAPI service registration"
 
 _HTTP_ERRORS = {
     401: _AUTH, 403: _AUTH, 404: _ENDPOINT, 405: _PROTOCOL,
@@ -65,6 +66,8 @@ def streamable_client_factory(factory):
 
 def format_mcp_connection_error(exc: BaseException) -> str:
     """Prefer typed causes in FastMCP task groups over wrapper messages."""
+    if str(exc) == OPENAPI_REGISTRATION_UNAVAILABLE:
+        return OPENAPI_REGISTRATION_UNAVAILABLE
     candidates = list(iter_leaf_exceptions(exc))
     fallback = _FAILED
     for error in candidates:

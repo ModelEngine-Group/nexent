@@ -141,6 +141,10 @@ POST /nb/v1/chat/run
 | `Content-Type` | Yes | `application/json` |
 | `Idempotency-Key` | No | Idempotency key for preventing duplicate submissions |
 
+Use a fresh `Idempotency-Key` for each new submission. Retries by the same user in the same tenant should keep the key and request body unchanged. The initial response is SSE. While the run is active, retries return HTTP 429 with `Retry-After`. After the turn closes, the retention period is controlled by `NORTHBOUND_IDEMPOTENCY_TTL_SECONDS` (default 600 seconds).
+
+During retention, an identical retry returns HTTP 200 and a JSON receipt containing the original `conversation_id`, `run_id`, `status` and `journal_available`. Use the conversation ID to read the history. The status `admitted` confirms admission. Check the history for the final outcome. Reusing the key with a different body returns HTTP 409. After expiry the same key starts a new run.
+
 ### Request Examples
 
 Basic conversation request:

@@ -1,0 +1,45 @@
+schema_version: '1.0'
+change:
+  change_id: MCP-OPENAPI-REGISTRATION-20261230
+  change_type: bugfix
+  bug_id: MCP-OPENAPI-REGISTRATION-20261230
+  title: Report failed OpenAPI registration when adding or editing an MCP service
+  description: Surface the registration result for the submitted service and avoid leaving partial records.
+  observed_behavior: Adding an unregistrable API through Mine can report success and leave a service without usable tools. Editing previously persisted invalid JSON without registering it.
+  expected_behavior: A registration failure for the submitted service returns HTTP 400, keeps the draft open with a localized error and leaves neither new service record. An edit of runtime fields must register successfully before replacing the saved configuration.
+  escaped_stage: unknown
+  coverage_gap:
+    type: missing_case
+    description: PW-MCP-API-01 exercises successful conversion and Agent invocation. API-087 covers generic remote MCP errors. Neither submits a failing OpenAPI definition or checks both service lists after rejection.
+  feature_contract_changed: true
+  affected_features:
+    existing: []
+    added: []
+    modified: [V5-PW-MCP-API-01]
+    retired: []
+  affected_cases:
+    existing: []
+    added: [MCP-OPENAPI-REGISTRATION-D4-001]
+    modified: []
+    retired: []
+  traditional_ut:
+    decision: add
+    test_selectors:
+    - test/backend/management/services/test_mcp_openapi_registration.py
+    - test/backend/management/test_mcp_openapi_refresh.py
+    - test/backend/app/test_remote_mcp_app.py
+    - test/backend/services/test_mcp_service.py
+    - test/backend/services/test_remote_mcp_service.py
+    - frontend/tests/component/mcpServiceGrant.test.tsx
+    - frontend/tests/component/mcpAddErrorMessage.test.tsx
+    behaviors:
+    - Distinguish a failure of the submitted OpenAPI service from success and unrelated registration failures.
+    - Check error propagation, cleanup and UI error translation for the failed submission.
+    - Check edits of runtime fields, rollback, rename isolation and metadata-only saves.
+    reason: Existing positive extraction tests and mocked HTTP errors cannot detect a swallowed registration failure.
+  notes: >-
+    Design in ../nexent-doc/docs/Developing/mcp-openapi-registration/design.md.
+    The mcp domain owns V5-PW-MCP-API-01. The focused D4 journey observes the real HTTP response
+    and both resource lists alongside the error and retained form. It requires no Agent, model,
+    upstream REST response or prepared resource family. It uses a unique name, checks both lists
+    before submitting, retries with a valid definition, checks rejected edits and cleans up only its own records.

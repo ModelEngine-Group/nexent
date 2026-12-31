@@ -14,7 +14,9 @@ When you create a knowledge base, you choose which user groups can view or maint
 
    Start the name with a Chinese character or an English letter. The name can contain up to 256 characters, including Chinese characters, English letters, digits and underscores.
 
-3. Click **Set access** and select the user groups. Choose **View** for readers and **Edit** for groups that import and maintain documents. Click **Confirm**. Without a grant, only the creator and users who manage all knowledge bases have access.
+3. Click **Set access** and select the groups. Choose **View** for readers and **Edit** for groups that import and maintain documents. Click **Confirm**.
+
+AIDP knowledge bases only support group grants. **Everyone in this tenant** is unavailable. If no group is selected, only the creator and users who manage all AIDP knowledge bases have access. Select parent groups and subgroups separately. See [Grant access to groups](../users-and-permissions#grant-groups).
 
 <div style="display: flex; justify-content: left;">
   <img src="../assets/aidp/basic.png" style="width: 100%; height: auto;" alt="Access settings and the knowledge graph switch on the creation page" />

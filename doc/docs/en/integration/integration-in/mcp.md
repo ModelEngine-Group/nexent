@@ -119,19 +119,19 @@ This is a powerful feature provided by Nexent that can quickly convert existing 
 
 ### Steps
 
-There are two entry points: **MCP Repository** → **My MCP** → click "Add MCP Service" and switch to the "API to MCP" tab; or open "MCP Configuration" on the **Agent Development** page.
+These steps apply to the [MCP Repository](../../user-guide/resource-repository/mcp-repository). You can also import an API from **MCP Configuration** on the **Agent Development** page.
 
-1. Select the "API to MCP" tab
-2. Fill in configuration:
+1. Open **MCP → Mine → Add MCP Service** and select **Add via API**.
+2. Enter the following settings.
 
 | Config Item | Description | Example |
 |-------------|-------------|---------|
-| **Service Name** | Display name for MCP service | `company-crm-api` |
-| **OpenAPI JSON Config** | JSON content of OpenAPI 3.x specification | (Paste JSON) |
-| **Service URL** | Base address of the API service | `https://api.example.com` |
+| **MCP Name** | Display name for MCP service | `company-crm-api` |
+| **Server URL** | Base address of the API service | `https://api.example.com` |
+| **JSON Configuration** | OpenAPI 3.x specification in JSON | (Paste JSON) |
 | **Custom Headers** | HTTP headers attached when calling the API (JSON format) | `{"Authorization": "Bearer xxx"}` |
 
-3. Click "Add" to complete conversion
+3. Click **Save and Add**. If you see **Next**, click it, select the user groups, and click **Confirm**. After registration, find the new service in **Mine**.
 
 ### OpenAPI Specification Support
 
@@ -153,12 +153,15 @@ Suppose you have a ticket system with the following OpenAPI definition:
   "paths": {
     "/tickets": {
       "get": {
+        "operationId": "list_tickets",
         "summary": "Get ticket list",
         "parameters": [
           {"name": "status", "in": "query", "schema": {"type": "string"}}
-        ]
+        ],
+        "responses": {"200": {"description": "Ticket list"}}
       },
       "post": {
+        "operationId": "create_ticket",
         "summary": "Create ticket",
         "requestBody": {
           "content": {
@@ -172,7 +175,8 @@ Suppose you have a ticket system with the following OpenAPI definition:
               }
             }
           }
-        }
+        },
+        "responses": {"201": {"description": "Ticket created"}}
       }
     }
   }

@@ -7,7 +7,7 @@ import os
 import random
 import socket
 import tempfile
-from contextlib import AsyncExitStack
+from contextlib import AsyncExitStack, ExitStack
 from typing import Awaitable, Callable
 
 from fastmcp import Client
@@ -87,6 +87,7 @@ from management.services.mcp.provisioning import (
 from management.services.mcp.registration import (
     _build_mcp_headers,
     _check_mcp_connectivity,
+    _openapi_tool_names,
     add_mcp_service,
     add_remote_mcp_server_list,
 )
@@ -161,8 +162,8 @@ def update_mcp_service(
     shared_fields: dict | None = None,
     ssl_verify: bool | None = None,
     grant=None,
-) -> None:
-    """Update an MCP service record by ID.
+) -> bool:
+    """Update an MCP service record and report whether the tool catalog needs a scan.
 
     Args:
         tenant_id: Tenant ID
@@ -216,25 +217,61 @@ def update_mcp_service(
         {"grant": grant, "group_ids": group_ids, "ingroup_permission": ingroup_permission}, current_record,
     )
 
-    update_mcp_record_manage_fields_by_id(
-        mcp_id=mcp_id,
-        tenant_id=tenant_id,
-        user_id=user_id,
-        name=new_name,
-        description=description,
-        server_url=server_url,
-        source=(current_record.get("source") or "local"),
-        authorization_token=authorization_token,
-        custom_headers=custom_headers,
-        config_json=next_config_json,
-        tags=tags,
-        market_id=next_market_id,
-        group_ids=group_ids,
-        ingroup_permission=ingroup_permission,
-        shared_fields=shared_fields,
-        ssl_verify=ssl_verify,
-        grant_items=grant_items,
+    # Grant-only requests have no name. Identify API edits from the stored record
+    # so a replacement document cannot silently bypass the converter.
+    is_api_edit = (
+        new_name is not None and "openapi" in (current_config_json or {}) and not _is_container_record(current_record)
     )
+    original_name = current_record.get("mcp_name")
+    if is_api_edit:
+        if server_url is None:
+            server_url = current_record.get("mcp_server")
+        if custom_headers is None:
+            custom_headers = current_record.get("custom_headers")
+    register = is_api_edit and (
+        new_name != original_name
+        or server_url != current_record.get("mcp_server")
+        or (custom_headers or {}) != (current_record.get("custom_headers") or {})
+        or next_config_json != current_config_json
+    )
+    with ExitStack() as edit:
+        registry_json = None
+        if register:
+            from management.db.tool.outer_api import try_openapi_registration_lock
+            from management.services.mcp.openapi import register_openapi_for_save
+
+            if not edit.enter_context(try_openapi_registration_lock(tenant_id, original_name, new_name)):
+                raise McpNameConflictError("MCP service changed during update")
+            edit.enter_context(register_openapi_for_save(
+                tenant_id=tenant_id, user_id=user_id, original_name=original_name, service_name=new_name,
+                openapi_json=next_config_json, server_url=server_url, headers_template=custom_headers,
+                service_description=description,
+            ))
+            registry_json = dict(current_record.get("registry_json") or {})
+            registry_json["_toolNames"] = _openapi_tool_names(next_config_json)
+
+        update_mcp_record_manage_fields_by_id(
+            mcp_id=mcp_id,
+            tenant_id=tenant_id,
+            user_id=user_id,
+            name=new_name,
+            description=description,
+            server_url=server_url,
+            source=(current_record.get("source") or "local"),
+            authorization_token=authorization_token,
+            custom_headers=custom_headers,
+            config_json=next_config_json,
+            tags=tags,
+            market_id=next_market_id,
+            group_ids=group_ids,
+            ingroup_permission=ingroup_permission,
+            shared_fields=shared_fields,
+            ssl_verify=ssl_verify,
+            grant_items=grant_items,
+            registry_json=registry_json,
+            expected_api_record=current_record if is_api_edit else None,
+        )
+    return register
 
 
 async def update_mcp_service_enabled(
