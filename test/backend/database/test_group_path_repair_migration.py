@@ -8,6 +8,15 @@ from pathlib import Path
 
 import pytest
 
+
+def _migration_sql(path):
+    """Read the original SQL section from the v2.10 release bundle."""
+    text = path.with_name("v2.10.0_merged_migrations.sql").read_text(encoding="utf-8")
+    marker = f"-- Source migration: {path.name}\n"
+    section = text.split(marker, 1)[1].split("-- Source migration: ", 1)[0]
+    return section.split("\n", 1)[1]
+
+
 ROOT = Path(__file__).resolve().parents[3]
 MIGRATION = ROOT / "deploy/sql/migrations/v2.9.1_022_group_hierarchy_and_members.sql"
 TABLE = "nexent.tenant_group_info_t"
@@ -198,7 +207,7 @@ def database(request):
 
 
 def _apply_migration(database):
-    database.apply(MIGRATION.read_text(encoding="utf-8"))
+    database.apply(_migration_sql(MIGRATION))
 
 
 def test_default_group_without_a_path_gets_the_path_of_a_top_level_group(database):

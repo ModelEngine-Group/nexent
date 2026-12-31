@@ -180,7 +180,7 @@ const AidpOntologyMetadataFields: React.FC<AidpOntologyMetadataFieldsProps> = ({
       if (values.field_name.trim() !== editing.field_name) {
         await aidpOntologyService.renameMetadataField(
           domainId,
-          editing.id ?? editing.field_name,
+          editing.id,
           values.field_name.trim()
         );
         message.success(t("aidpKnowledge.ontologyMetadataFieldRenamed"));
@@ -218,7 +218,7 @@ const AidpOntologyMetadataFields: React.FC<AidpOntologyMetadataFieldsProps> = ({
         try {
           const result = await aidpOntologyService.deleteMetadataField(
             domainId,
-            field.id ?? field.field_name
+            field.id
           );
           if ((result.failed_kbs ?? []).length > 0) {
             message.warning(
@@ -254,7 +254,7 @@ const AidpOntologyMetadataFields: React.FC<AidpOntologyMetadataFieldsProps> = ({
       message.warning(t("aidpKnowledge.ontologyMetadataSelectDeleteRequired"));
       return;
     }
-    const metadataIds = selectedFields.map((field) => Number(field.id));
+    const metadataIds = selectedFields.map((field) => field.id);
     if (metadataIds.some((id) => !Number.isInteger(id))) {
       message.warning(t("aidpKnowledge.ontologyMetadataUnbindMissingId"));
       return;
@@ -329,10 +329,7 @@ const AidpOntologyMetadataFields: React.FC<AidpOntologyMetadataFieldsProps> = ({
         try {
           const outcomes = await Promise.allSettled(
             selectedFields.map((field) =>
-              aidpOntologyService.deleteMetadataField(
-                domainId,
-                field.id ?? field.field_name
-              )
+              aidpOntologyService.deleteMetadataField(domainId, field.id)
             )
           );
           const failed = outcomes.filter(
@@ -575,9 +572,6 @@ const AidpOntologyMetadataFields: React.FC<AidpOntologyMetadataFieldsProps> = ({
                 ? {
                     selectedRowKeys: selectedKeys,
                     onChange: setSelectedKeys,
-                    getCheckboxProps: (record) => ({
-                      disabled: record.id === undefined || record.id === null,
-                    }),
                   }
                 : undefined
             }

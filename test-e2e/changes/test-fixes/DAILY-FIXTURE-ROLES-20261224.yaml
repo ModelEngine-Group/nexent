@@ -8,11 +8,51 @@ change:
     ownership and use isolated stores for memory, creator, monitoring and official
     skill scenarios. Exercise the current review and runtime endpoints, scoped file
     outage recovery and deferred deletion receipts without changing product acceptance
-    criteria.
+    criteria. Verify the isolated load-test Gateway's loopback address against
+    the published port of the selected Compose container. Use the D5 deployment
+    guard to locate and recover the exact Redis container in REL-04. Delete
+    owned parent Agents before their referenced children during browser cleanup.
+    Record load-run correlation identifiers and sanitized HTTP and SSE error codes.
+    Bind the real UI campaign to the verified private Management fixture volume
+    when using a loopback Compose deployment, locate the current image-tool label,
+    start with the editor's persisted disabled verification defaults, and use
+    the active turn's own accessible context popover.
+    Register the conversation memory completion table before creating the
+    model-controls test schema so Runtime can persist its terminal projection.
+    Give the full Linux resource suite time to finish its sequential variants
+    while retaining the existing per-scenario assertions and deadlines.
+    Record visible tool names and the run ID when the Jiuwen image smoke fails
+    its first tool-call count.
+    Bind the Jiuwen release smoke to the fixture MCP server's published wire
+    name and integer parameters, and verify Skill effects in a disposable
+    Docker sandbox workspace. Check the saved model outlet's tool protocol
+    before running its resource chain.
+    Keep the process-wide Jiuwen Runner alive across the release smoke's
+    Native, Text, and collaboration stages, then drain its test-owned manager.
+    Verify the Pod UIDs of the application workloads in the current Kubernetes
+    chart after the standalone Data Process service was retired.
+    Load system configuration from its current infrastructure module when seeding
+    isolated Kubernetes identities, Workbench sessions, and creator sessions.
+    Assert the current THREAD_POOL_CAPACITY_FULL wire code for Runtime admission
+    overload, retaining the retry headers and unchanged-state checks.
+    Record sanitized expired replay and admission conflict responses when a
+    proxy response diverges from the expected error contract.
+    Preserve Runtime scaling transition and model-call evidence before the count
+    assertion, and record scheduler and provider state if the peer-restart
+    fixture cannot observe its first scheduled execution.
+    Select the controlled model on the peer-restart fixture's scheduled
+    conversation before releasing the scheduler lock.
+    Confirm each owned Uvicorn process has bound its port before accepting an
+    HTTP readiness response, and exercise a delayed bind conflict in the retry test.
+    Declare Docker at the Jiuwen resource and output call sites that execute Skill
+    scripts. The D5 recovery run owns its provider, workspace, manager and sandbox
+    pool and closes them after checking the original Skill effect.
   affected_features:
     existing:
     - AGENT-CORE-CONFIG
+    - CHAT-MODEL-CONTROLS
     - DPR-KNOWLEDGE
+    - RUNTIME-REPLICAS
     - F-044
     - F-045
     - F-052
@@ -49,6 +89,7 @@ change:
     - F-147
     - F-148
     - F-150
+    - JIUWEN-OUTPUT
     - JIUWEN-RESOURCES
     - OPS-BOOTSTRAP
     - OPS-MODEL-MONITORING
@@ -60,6 +101,7 @@ change:
     - V5-REL-01
     - V5-REL-02
     - V5-REL-03
+    - V5-REL-04
     - V5-SEC-02
     - V5-SEC-10
     added: []
@@ -126,6 +168,8 @@ change:
     - API-153
     - API-154
     - API-164
+    - CHAT-MODEL-CONTROLS-D3-001
+    - CHAT-MODEL-CONTROLS-D3-002
     - CTR-018
     - CTR-019
     - DPR-LOCAL-SOURCE-D5-001
@@ -133,6 +177,12 @@ change:
     - JIUWEN-CREATOR-RESOURCES-D4-001
     - JIUWEN-DELEGATION-D4-001
     - JIUWEN-IMAGE-D3-001
+    - JIUWEN-REAL-UI-D4-001
+    - JIUWEN-RELEASE-D3-001
+    - JIUWEN-OUTPUT-D3-001
+    - JIUWEN-RESOURCES-D3-001
+    - JIUWEN-RESOURCES-D3-002
+    - JIUWEN-RESOURCES-D5-001
     - JIUWEN-SKILL-FILES-D4-001
     - MEM-RECORD-D3-001
     - MEM-RECORD-D3-002
@@ -150,6 +200,12 @@ change:
     - REL-01
     - REL-02
     - REL-03
+    - REL-04
+    - RUNTIME-ADMISSION-D2-001
+    - RUNTIME-ADMISSION-D3-001
+    - RUNTIME-DIRECT-DEPLOY-D5-001
+    - RUNTIME-POD-RESTART-D5-001
+    - RUNTIME-STREAM-CONTROL-D3-001
     - SEC-001
     - SEC-02
     - SEC-10

@@ -1,0 +1,13 @@
+schema_version: '1.0'
+case_id: NB-IDEM-D2-001
+implementations:
+- framework: pytest
+  file: test.py
+  selector: NB-IDEM-D2-001
+acceptance_bindings:
+  AC-RETRY: [test_retry_completed_chat]
+preparation:
+  families: [basic_agent]
+  anchors: true
+  special_assets: false
+  d4_groups: []

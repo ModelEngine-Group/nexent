@@ -121,9 +121,7 @@ export default function AidpTaskProgressDrawer({
   const progress = buildTaskProgress(task, graphEnabled);
   const { meta, stages, percent } = progress;
   const done = stages.filter((stage) => stage.state === "success").length;
-  const failure = parseAidpFailureReason(
-    task.extraction_failure_reason || task.reason
-  );
+  const failure = parseAidpFailureReason(task.extraction_failure_reason);
   const filename = task.original_file_name || task.file_name;
   const overall = t("aidpKnowledge.taskOverall");
   const columns: ColumnsType<AidpTaskDetailStage> = [
@@ -194,9 +192,7 @@ export default function AidpTaskProgressDrawer({
             <span>{formatFileSize(task.file_size)}</span>
             <span>
               {t("aidpKnowledge.detailUploadTime")}{" "}
-              {formatFailureTaskDateTime(
-                task.created_at ?? task.first_upload_time
-              )}
+              {formatFailureTaskDateTime(task.created_at)}
             </span>
           </div>
         </div>
@@ -249,7 +245,7 @@ export default function AidpTaskProgressDrawer({
           description={
             <>
               {t("aidpKnowledge.detailErrorCode")}{" "}
-              <span>{failure?.code ?? task.error_code ?? "--"}</span>
+              <span>{failure?.code ?? "--"}</span>
             </>
           }
           action={

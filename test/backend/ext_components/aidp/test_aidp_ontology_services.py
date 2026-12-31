@@ -21,7 +21,7 @@ SERVER = "http://aidp.example"
 KEY = "key"
 
 PAYLOAD = {
-    "data": {
+    "domain": {
         "id": 1,
         "name": "Demo",
         "api_name": "Phone",
@@ -29,7 +29,7 @@ PAYLOAD = {
         "count": 1,
     },
     "value": [
-        {"id": 1, "name": "Demo", "rule_id": "1", "kds_id": "kb", "field_name": "f"}
+        {"id": 1, "relation_id": 0, "name": "Demo", "rule_id": "1", "kds_id": "kb", "field_name": "f"}
     ],
     "next_link": None,
     "result": {"imported_count": 1},
@@ -114,7 +114,7 @@ def test_relation_pagination_normalizes_last_page(monkeypatch):
         assert method == "GET" and path.endswith("/7/Relations")
         assert params == {"page": 2, "page_size": 2, "relation_type": "is-a"}
         return {
-            "value": [{"relation_id": 3, "subject_entity": {"id": 4}}],
+            "value": [{"relation_id": 0, "subject_entity": {"entity_id": 4}, "object_entity": {"entity_id": 0}}],
             "total_count": 3,
             "next_link": None,
         }
@@ -125,7 +125,8 @@ def test_relation_pagination_normalizes_last_page(monkeypatch):
     )
     assert result["total_count"] == 3
     assert result["has_more"] is False
-    assert result["value"][0]["relation_id"] == "3"
+    assert result["value"][0]["relation_id"] == "0"
+    assert result["value"][0]["object_entity"]["entity_id"] == "0"
     assert result["value"][0]["subject_entity"]["entity_id"] == "4"
 
 
@@ -141,7 +142,8 @@ def test_domain_delete_tolerates_not_found(transport, monkeypatch):
     assert module.delete_ontology_domain_impl(SERVER, KEY, "1") is True
 
 
-def test_task_operations(monkeypatch):
+@pytest.mark.parametrize("task_id", [0, 6])
+def test_task_operations(monkeypatch, task_id):
     """The final page keeps the filtered total and normalizes the task ID."""
     module = importlib.import_module(
         "ext_components.aidp.services.aidp_ontology_task_service"
@@ -149,8 +151,8 @@ def test_task_operations(monkeypatch):
 
     request = MagicMock(
         side_effect=[
-            {"value": [{"id": 6, "status": "completed"}], "total_count": 6, "next_link": None},
-            {"id": 6, "status": "completed"},
+            {"value": [{"id": task_id, "task_type": "ontology_import", "status": "completed"}], "total_count": 6, "next_link": None},
+            {"id": task_id, "task_type": "ontology_import", "status": "completed"},
         ]
     )
     monkeypatch.setattr(module, "_ontology_request", request)
@@ -169,8 +171,8 @@ def test_task_operations(monkeypatch):
     }
     assert result["total_count"] == 6
     assert result["has_more"] is False
-    assert result["value"][0]["task_id"] == "6"
-    assert module.get_task_impl(SERVER, KEY, "6")["task_id"] == "6"
+    assert result["value"][0]["task_id"] == str(task_id)
+    assert module.get_task_impl(SERVER, KEY, str(task_id))["task_id"] == str(task_id)
     assert request.call_count == 2
 
 
@@ -262,6 +264,24 @@ def test_rule_operations(transport):
     module.update_ontology_rule_impl(SERVER, KEY, "1", "2", {"name": "r"})
     module.delete_ontology_rule_impl(SERVER, KEY, "1", "2")
     assert len(transport) == 6
+
+
+def test_metadata_preserves_zero_id_and_column(monkeypatch):
+    module = importlib.import_module("ext_components.aidp.services.aidp_ontology_metadata_service")
+    field = {"id": 0, "column_index": 0, "field_name": "f", "field_type": "number"}
+    request = MagicMock(return_value={"value": [field], "total_count": 1, "has_next": False})
+    monkeypatch.setattr(module, "_ontology_request", request)
+    result = module.list_ontology_metadata_fields_impl(SERVER, KEY, "1")
+    assert result["value"] == [field]
+
+
+def test_rules_use_size_with_total_count(monkeypatch):
+    module = importlib.import_module("ext_components.aidp.services.aidp_ontology_rule_service")
+    request = MagicMock(return_value={"value": [{"rule_id": 0}], "total_count": 3, "next_link": None})
+    monkeypatch.setattr(module, "_ontology_request", request)
+    result = module.list_ontology_rules_impl(SERVER, KEY, "1", page=2, size=2)
+    assert request.call_args.kwargs["params"] == {"page": 2, "size": 2}
+    assert result == {"value": [{"rule_id": 0}], "total_count": 3, "has_more": False}
 
 
 def test_metadata_operations(transport):

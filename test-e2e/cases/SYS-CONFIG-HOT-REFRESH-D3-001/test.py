@@ -24,56 +24,23 @@ from sqlalchemy import create_engine, text
 from sqlalchemy.exc import ProgrammingError
 from sqlalchemy.orm import Session
 
-DATABASE_URL = os.environ["NEXENT_SYSTEM_CONFIG_TEST_DATABASE_URL"]
+from shared.postgres import postgres_url, run_migrations_for_engine
+
+DATABASE_URL = ""
 REDIS_URL = os.environ["NEXENT_SYSTEM_CONFIG_TEST_REDIS_URL"]
 REPOSITORY_ROOT = Path(__file__).resolve().parents[3]
-MIGRATIONS = REPOSITORY_ROOT / "deploy/sql/migrations"
-MERGED_MIGRATIONS = MIGRATIONS / "v2.9.0_merged_migrations.sql"
-
-
-def _merged_section(name: str) -> str:
-    text = MERGED_MIGRATIONS.read_text(encoding="utf-8")
-    marker = f"-- Source migration: {name}"
-    start = text.index(marker)
-    end = text.find("-- Source migration: ", start + len(marker))
-    block = text[start:] if end == -1 else text[start:end]
-    return block.split("\n", 2)[2]
-
-
-def _batch_two_migration() -> Path:
-    key = "A2A_" "AGENT_INVOCATION_TIMEOUT_SECONDS"
-    matches = [
-        path
-        for path in MIGRATIONS.glob("*.sql")
-        if "merged_migrations" not in path.name
-        and f"'{key}'" in path.read_text(encoding="utf-8")
-    ]
-    assert len(matches) == 1
-    return matches[0]
-
-
-CONFIGURATION_MIGRATIONS = (
-    _merged_section("v2.9.0_009_system_configuration.sql"),
-    _merged_section("v2.9.0_014_su_system_configuration.sql"),
-    (MIGRATIONS / "v2.9.1_022_group_hierarchy_and_members.sql").read_text(
-        encoding="utf-8"
-    ),
-    _batch_two_migration().read_text(encoding="utf-8"),
-)
-
 
 def _engine():
     return create_engine(DATABASE_URL, hide_parameters=True, pool_pre_ping=True)
 
 
-def _apply_migration(extra_sql=""):
-    connection = psycopg2.connect(DATABASE_URL)
+def _apply_migration():
+    engine = _engine()
     try:
-        connection.autocommit = True
-        with connection.cursor() as cursor:
-            cursor.execute("\n".join(CONFIGURATION_MIGRATIONS) + extra_sql)
+        return run_migrations_for_engine(engine, replay=True)
     finally:
-        connection.close()
+        engine.dispose()
+
 
 
 def _execute_sql(sql):
@@ -226,7 +193,10 @@ def _wait_for_consumer_value(workers, key, expected):
 
 
 @pytest.fixture(autouse=True)
-def clean_values():
+def clean_values(monkeypatch, migrated_postgres):
+    global DATABASE_URL
+    DATABASE_URL = postgres_url(database=migrated_postgres.database).replace("+psycopg2", "")
+    monkeypatch.setenv("NEXENT_SYSTEM_CONFIG_TEST_DATABASE_URL", DATABASE_URL)
     engine = _engine()
     _apply_migration()
     _restore_defaults(engine)
@@ -275,22 +245,35 @@ def test_repeat_and_concurrent_migration_preserve_user_values():
 
     with engine.begin() as connection:
         connection.execute(text("DELETE FROM nexent.sys_configuration_t"))
-    failing_batch_two = _batch_two_migration().read_text(
-        encoding="utf-8"
-    ).replace(
-        "COMMIT;",
-        "INSERT INTO nexent.sys_configuration_t (configuration_key) VALUES (NULL);\nCOMMIT;",
-        1,
-    )
-    with pytest.raises(psycopg2.Error):
-        _execute_sql(failing_batch_two)
+    _execute_sql("""
+        CREATE FUNCTION nexent.reject_configuration_batch() RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN
+            IF NEW.configuration_key = 'A2A_AGENT_INVOCATION_TIMEOUT_SECONDS' THEN
+                RAISE EXCEPTION 'Injected configuration batch failure';
+            END IF;
+            RETURN NEW;
+        END; $$;
+        CREATE TRIGGER reject_configuration_batch BEFORE INSERT ON nexent.sys_configuration_t
+        FOR EACH ROW EXECUTE FUNCTION nexent.reject_configuration_batch();
+    """)
+    with pytest.raises(subprocess.CalledProcessError):
+        _apply_migration()
     with engine.connect() as connection:
-        assert (
-            connection.execute(
-                text("SELECT count(*) FROM nexent.sys_configuration_t")
-            ).scalar_one()
-            == 0
-        )
+        committed = set(connection.execute(text(
+            "SELECT configuration_key FROM nexent.sys_configuration_t WHERE delete_flag = 'N'"
+        )).scalars())
+    batch_keys = {
+        'AGENT_AUTOMATION_POLL_INTERVAL_SECONDS', 'AGENT_AUTOMATION_MAX_CONCURRENT_RUNS',
+        'AGENT_AUTOMATION_LEASE_SECONDS', 'AGENT_AUTOMATION_SHUTDOWN_GRACE_SECONDS',
+        'DREAMING_SCHEDULER_POLL_SECONDS', 'DREAMING_SCHEDULER_LEASE_SECONDS',
+        'DREAMING_SCHEDULER_MAX_CONCURRENCY', 'AGENT_AUTOMATION_DEFAULT_TIMEOUT_SECONDS',
+        'AGENT_AUTOMATION_MIN_INTERVAL_SECONDS', 'NORTHBOUND_IDEMPOTENCY_TTL_SECONDS',
+        'MMR_LAMBDA', 'MMR_CANDIDATE_TOP_K', 'MMR_FINAL_TOP_K', 'MMR_DUPLICATE_THRESHOLD',
+        'MEMORY_TOKEN_BUDGET', 'RECENCY_HALF_LIFE_DAYS', 'HIDE_HOME_PAGE',
+        'TAG_DOCUMENT_PROJECTION_ENABLED', 'A2A_AGENT_INVOCATION_TIMEOUT_SECONDS',
+    }
+    assert committed == set(DEFAULT_CATALOG.defaults) - batch_keys
+    _execute_sql("DROP TRIGGER reject_configuration_batch ON nexent.sys_configuration_t")
     _apply_migration()
 
     with engine.begin() as connection:

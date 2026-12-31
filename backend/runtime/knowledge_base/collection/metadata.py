@@ -6,7 +6,7 @@ import logging
 from time import monotonic
 from uuid import uuid4
 
-from agentos.errors import RuntimeServiceTimeoutError
+from agentos.errors import RuntimeServiceTimeoutError, RuntimeUpstreamError
 from agentos.knowledge.collections import (
     KnowledgeCollectionDescription,
     KnowledgeCollectionMetrics,
@@ -191,19 +191,29 @@ class KnowledgeCollectionMetadataService:
         context = context or OperationContext('knowledge-collection-describe-' + uuid4().hex,
                                               monotonic() + self.seconds, trace_id=listing_id)
         context, cancelled = cancellable_context(context)
+        phase = 'authorize_before'
         try:
             async with asyncio.timeout(context.remaining()):
                 with listing_timing(logger, context, 'runtime_authorize_before', enabled=context.trace_id is not None,
                                     collections=len(request.knowledge_ids)):
                     grant = await self._grant(request, actor)
+                phase = 'read'
                 result = await run_blocking('knowledge-collection-describe', self._timed_read, request, actor, grant,
                     context=context, queued_at=monotonic(), lane='data-process', owner='runtime.knowledge_base')
+                phase = 'authorize_after'
                 with listing_timing(logger, context, 'runtime_authorize_after', enabled=context.trace_id is not None,
                                     collections=len(request.knowledge_ids)):
                     if await self._grant(request, actor) != grant:
                         raise Conflict()
                 context.remaining()
                 return result
+        except (ScopeDenied, RuntimeUpstreamError) as error:
+            if isinstance(error, ScopeDenied) or error.status_code == 403:
+                logger.warning(
+                    'knowledge_collection_describe_denied operation_id=%s phase=%s knowledge_ids=%s view=%s',
+                    context.operation_id, phase, request.knowledge_ids, request.view, exc_info=True,
+                )
+            raise
         except (TimeoutError, DeadlineExceeded, RuntimeServiceTimeoutError) as error:
             logger.warning('knowledge_collection_describe_timeout operation_id=%s phase=metadata threshold_seconds=%s exception_type=%s',
                            context.operation_id, self.seconds, type(error).__name__)

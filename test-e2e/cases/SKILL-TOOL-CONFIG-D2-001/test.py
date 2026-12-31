@@ -36,25 +36,17 @@ from permission.resources import denylist as resource_denylist
 from management.services.skill import service, shared_tool, transfer
 from management.services.tool import discovery
 
+from shared.postgres import postgres_url
+
 TENANT = "fixture-tenant"
 PACKAGE = "search-web-tavily"
 MODEL_TABLES = [AgentInfo, ToolInfo, ToolInstance, SkillInfo, SkillInstance, SkillToolRelation, TenantGroupInfo, TenantGroupUser]
 
 
 @pytest.fixture
-def app_client(monkeypatch, tmp_path):
-    engine = create_engine(os.environ["NEXENT_OFFICIAL_SKILL_TEST_DSN"])
-    with engine.begin() as connection:
-        # Requiring a new schema prevents this fixture from running against a configured Nexent database.
-        connection.execute(text("CREATE SCHEMA nexent"))
+def app_client(monkeypatch, tmp_path, migrated_postgres):
+    engine = create_engine(postgres_url(database=migrated_postgres.database))
     try:
-        with engine.begin() as connection:
-            for model in MODEL_TABLES:
-                model.__table__.create(connection)
-            connection.execute(text("ALTER TABLE nexent.ag_skill_instance_t DROP COLUMN uses_shared_tool_config"))
-            migration = ROOT / "deploy/sql/migrations/v2.9.2_001_skill_tool_binding.sql"
-            connection.exec_driver_sql(migration.read_text(encoding="utf-8"))
-
         @contextmanager
         def sessions(db_session=None):
             if db_session is None:
@@ -121,8 +113,6 @@ def app_client(monkeypatch, tmp_path):
         with TestClient(app) as client:
             yield client, sessions, zip_content, tmp_path
     finally:
-        with engine.begin() as connection:
-            connection.execute(text("DROP SCHEMA nexent CASCADE"))
         engine.dispose()
 
 

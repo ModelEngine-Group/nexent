@@ -14,38 +14,7 @@ from ext_components.aidp.services.aidp_client import (
     _request_aidp_json,
     _resolve_aidp_folder_id,
 )
-from ext_components.aidp.services.aidp_service import (
-    _extract_doc_status,
-    _normalize_aidp_doc,
-)
-
-
-def _normalize_folder_tree_file(raw: Dict[str, Any]) -> Dict[str, Any]:
-    """Normalize a folder-tree file without inventing a creation time.
-
-    ``_normalize_aidp_doc`` falls back to ``update_time`` for rows that only
-    report an update timestamp, which is right for the legacy file list but
-    wrong for the new "created at" column. Folder/Files only guarantees a
-    creation time when one of its explicit fields is present; otherwise the
-    UI must render an unknown value rather than relabel the update time.
-
-    Folder/Files reports the processing status under an alias (usually
-    ``file_status``); re-emit it under the canonical ``status`` key so the
-    file list can render the status column from one field.
-    """
-    normalized = _normalize_aidp_doc(raw)
-    has_creation_source = any(
-        raw.get(key) not in (None, "", False)
-        for key in ("first_upload_time", "create_time", "created_at")
-    )
-    if not has_creation_source:
-        normalized["created_at"] = None
-    status = _extract_doc_status(raw)
-    if status is None:
-        normalized.pop("status", None)
-    else:
-        normalized["status"] = status
-    return normalized
+from ext_components.aidp.services.aidp_service import _normalize_aidp_doc
 
 
 def get_aidp_folder_tree_impl(
@@ -89,7 +58,7 @@ def get_aidp_folder_tree_impl(
     files = result.get("files") if isinstance(result.get("files"), dict) else {}
     value = files.get("value")
     files["value"] = [
-        _normalize_folder_tree_file(item) if isinstance(item, dict) else item
+        _normalize_aidp_doc(item) if isinstance(item, dict) else item
         for item in value
     ] if isinstance(value, list) else []
     files["page"] = int(files.get("page") or page)
@@ -97,7 +66,8 @@ def get_aidp_folder_tree_impl(
     files["total"] = int(files.get("total") or 0)
     result["files"] = files
     result["folder_path"] = str(result.get("folder_path") or folder_path)
-    result["folder_id"] = int(result.get("folder_id") or folder_id)
+    reported_id = result.get("folder_id")
+    result["folder_id"] = int(reported_id) if reported_id is not None else folder_id
     return result
 
 

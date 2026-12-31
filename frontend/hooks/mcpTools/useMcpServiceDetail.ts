@@ -17,7 +17,11 @@ import {
   updateMcpToolService,
 } from "@/services/mcpToolsService";
 import { refreshToolListWithToast } from "./useRefreshToolListWithToast";
-import { isHttpUrl, isSameStringArray } from "@/lib/mcpTools";
+import {
+  getOpenApiRegistrationError,
+  isHttpUrl,
+  isSameStringArray,
+} from "@/lib/mcpTools";
 import {
   grantQueryKeys,
   toGrantPayload,
@@ -217,7 +221,10 @@ export function useMcpServiceDetail({
         log.error("[useMcpServiceDetail] Failed to save service", { error });
         // Show user-friendly message for known errors
         const msg = error instanceof Error ? error.message : "";
-        if (msg.includes("MCP name already exists")) {
+        const registrationError = getOpenApiRegistrationError(error, t);
+        if (registrationError) {
+          message.error(registrationError);
+        } else if (msg.includes("MCP name already exists")) {
           message.error(t("mcpTools.add.error.nameExists"));
         } else {
           message.error(msg || t("mcpTools.service.saveFailed"));

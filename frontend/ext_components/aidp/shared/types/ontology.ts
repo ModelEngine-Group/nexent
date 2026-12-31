@@ -35,16 +35,16 @@ export interface AidpOntologyEntityProperty {
 }
 
 export interface AidpOntologyRelationEndpoint {
-  entity_id: string | null;
+  entity_id: number;
   api_name?: string | null;
   display_name?: string | null;
   /** Edge id returned by AIDP; needed to delete this relation. */
-  relation_id?: string | null;
+  relation_id: number;
   kind?: string | null;
 }
 
 export interface AidpOntologyEntity {
-  entity_id: string | null;
+  entity_id: string;
   api_name: string;
   display_name: string;
   description: string;
@@ -124,8 +124,7 @@ export interface AidpOntologyBindingListResponse {
 export type AidpMetadataFieldType = "string" | "number" | "date";
 
 export interface AidpOntologyMetadataField {
-  /** AIDP MetadataId; absent on older responses, which blocks ID-based writes. */
-  id?: string | number | null;
+  id: number;
   field_name: string;
   field_type: AidpMetadataFieldType;
   column_index?: number | null;
@@ -196,7 +195,6 @@ export interface AidpOntologyRuleListResponse {
   value: AidpOntologyRule[];
   total_count: number;
   has_more: boolean;
-  total_reliable: boolean;
 }
 
 export interface AidpOntologyRulePayload {
@@ -208,19 +206,12 @@ export interface AidpOntologyRulePayload {
 }
 
 export interface AidpOntologyTask {
-  task_id: string | null;
-  task_type: string | null;
+  task_id: string;
+  task_type: string;
   status: string | null;
   progress: number | null;
   description: string;
-  error_message:
-    | string
-    | {
-        code?: number | string;
-        message?: string | null;
-        detail?: unknown;
-      }
-    | null;
+  error_message: string;
   start_time: number | string | null;
   end_time: number | string | null;
 }
@@ -239,7 +230,7 @@ export interface AidpOntologyExportPayload {
 
 export interface AidpOntologyAsyncAcknowledgment {
   accepted: true;
-  task_id: string | null;
+  task_id: string;
   status?: string | null;
 }
 

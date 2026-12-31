@@ -23,6 +23,7 @@ from contracts.constants.constants import MESSAGE_ROLE, DEFAULT_EN_TITLE, DEFAUL
 from contracts.agent.requests import AgentRequest
 from contracts.conversation.messages import (
     MESSAGE_ANNOTATIONS_UNIT_TYPE,
+    MESSAGE_EDIT_ORIGIN_UNIT_TYPE,
     MessageRequest,
     MessageUnit,
     encode_history_cursor,
@@ -323,11 +324,13 @@ def save_conversation_user(request: AgentRequest, user_id: str, tenant_id: str) 
             strip_current_time_prefix(request.query), request.minio_files,
         )
     else:
+        edited_from = getattr(request, "edited_from_message_id", None)
         annotations = normalize_message_annotations(getattr(request, "annotations", None))
         message_id, message_index = append_conversation_user_message(
             request.conversation_id, strip_current_time_prefix(request.query), request.minio_files, user_id,
             **({"message_source": source} if source != MessageSource.CHAT else {}),
             **({"annotations": annotations} if annotations is not None else {}),
+            **({"edited_from_message_id": edited_from} if edited_from is not None else {}),
             **({"clarification_response": request.clarification_response.model_dump(mode="json")}
                if getattr(request, "clarification_response", None) is not None else {}),
         )
@@ -1007,6 +1010,13 @@ def get_conversation_history_service(
                                 message_item['clarification_response'] = response
                         except (ValueError, TypeError):
                             logger.warning("Skipping invalid clarification response message_id=%s", message_id)
+                    elif unit.get('unit_type') == MESSAGE_EDIT_ORIGIN_UNIT_TYPE:
+                        try:
+                            origin = json.loads(unit.get('unit_content'))
+                        except (ValueError, TypeError):
+                            continue
+                        if type(origin) is int and origin > 0:
+                            message_item['edited_from_message_id'] = origin
                     elif unit.get('unit_type') == MESSAGE_ANNOTATIONS_UNIT_TYPE:
                         annotations = parse_message_annotation_unit(unit.get('unit_content'))
                         if annotations is not None:

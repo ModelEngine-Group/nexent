@@ -4,14 +4,23 @@ from __future__ import annotations
 
 import json
 import asyncio
-from collections import Counter
+from collections import Counter, deque
 import os
 from pathlib import Path
+import re
 import time
 from collections.abc import AsyncIterator, Callable
 from typing import Any
 
 import httpx
+
+
+def _correlation_fields(value, keys):
+    """Allow only protocol identifiers, status values and error codes into diagnostics."""
+    return {
+        key: field for key in keys
+        if isinstance(field := value.get(key), str) and re.fullmatch(r"[A-Za-z0-9_:.-]{1,128}", field)
+    }
 
 
 async def read_sse(
@@ -29,6 +38,7 @@ async def read_sse(
     event_id = None
     pending: list[str] = []
     counts: Counter = Counter()
+    terminals = deque(maxlen=32)
     max_events = int(os.environ.get("NEXENT_SSE_MAX_EVENTS", str(max(limit, 50000))))
     max_bytes = int(os.environ.get("NEXENT_SSE_MAX_BYTES", str(32 * 1024 * 1024)))
     timeout = float(os.environ.get("NEXENT_SSE_TOTAL_TIMEOUT", "300"))
@@ -59,7 +69,14 @@ async def read_sse(
             events[-1]["id"] = event_id
         if on_event is not None:
             on_event(events[-1])
-        counts[str(payload.get("type", event_name)) if isinstance(payload, dict) else event_name] += 1
+        kind = str(payload.get("type", event_name)) if isinstance(payload, dict) else event_name
+        counts[kind] += 1
+        if isinstance(payload, dict) and (kind in {"error", "rollback", "final_answer"}
+                                         or event_name in {"agentos_terminal", "rollback"}
+                                         or payload.get("phase") == "rollback"):
+            record = _correlation_fields(payload,
+                ("status", "phase", "answer_phase", "error_code", "code", "run_id", "request_id"))
+            terminals.append({"event": event_name, "type": kind, **record})
         event_name = "message"
         event_id = None
         return False
@@ -91,13 +108,16 @@ async def read_sse(
         ending = type(exc).__name__
         raise
     finally:
-        # Metadata only: no prompt, content, URL, headers or credentials.
+        # Metadata only: correlation identifiers are the only header values retained.
         if os.environ.get("RESULT_DIR"):
             path = Path(os.environ["RESULT_DIR"]) / "runtime/sse-streams.jsonl"
             path.parent.mkdir(parents=True, exist_ok=True)
+            response_ids = _correlation_fields(getattr(response, "headers", {}),
+                ("x-request-id", "x-agentos-run-id", "run_id", "conversation_id", "x-stream-status"))
             with path.open("a", encoding="utf-8") as stream:
                 stream.write(json.dumps({"events": len(events), "types": dict(counts),
                     "bytes": byte_count, "ending": ending, "max_events": max_events,
+                    "response_ids": response_ids, "terminals": list(terminals),
                     "duration_seconds": round(time.monotonic() - started, 3)}) + "\n")
 
 

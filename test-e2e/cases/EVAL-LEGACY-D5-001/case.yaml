@@ -21,12 +21,11 @@ case:
       modern paths with legacy numeric IDs, similar prefixes and non-navigation permissions.
   steps:
   - order: 1
-    action: Create a run-owned no-network PostgreSQL container and seed a minimal
-      role_permission_t with legacy and retained variants.
+    action: Create a run-owned no-network PostgreSQL container and execute the complete historical baseline, then seed legacy and retained permission variants.
     expected: All data is synthetic and existing databases are not accessed.
   - order: 2
-    action: Inject a failure immediately before COMMIT and compare the entire table,
-      then execute the unchanged production migration.
+    action: Inject a PostgreSQL trigger failure during cleanup through the complete target entrypoint and compare the entire table,
+      then retry the complete unchanged target chain.
     expected: Failure rolls back deletions; normal execution removes only exact legacy
       VISIBILITY/LEFT_NAV_MENU rows across roles.
   - order: 3

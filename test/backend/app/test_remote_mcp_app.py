@@ -449,6 +449,32 @@ class TestAddFromConfig:
 class TestUpdateMcpService:
     """Test PUT /mcp/update"""
 
+    @pytest.mark.parametrize("failure, status", [
+        (McpValidationError("OpenAPI service registration failed"), HTTPStatus.BAD_REQUEST),
+        (MCPConnectionError("Could not confirm OpenAPI service registration"), HTTPStatus.SERVICE_UNAVAILABLE),
+    ])
+    def test_openapi_edit_registration_failure(self, failure, status):
+        with patch.object(remote_app, "get_current_user_info", return_value=("uid", "tid", "en")), \
+                patch.object(remote_app, "update_mcp_service", side_effect=failure):
+            response = client.put("/mcp/update", json={
+                "mcp_id": 1, "name": "demo", "config_json": {"openapi": "3.0.3", "foo": "bar"},
+            }, headers=AUTH_HEADER)
+        assert response.status_code == status
+        assert response.json()["detail"] == str(failure)
+
+    @pytest.mark.parametrize("registered", [True, False])
+    def test_only_registered_edits_scan_tools(self, registered):
+        with patch.object(remote_app, "get_current_user_info", return_value=("uid", "tid", "en")), \
+                patch.object(remote_app, "update_mcp_service", return_value=registered), \
+                patch("management.services.tool.configuration.update_tool_list", new_callable=AsyncMock) as scan:
+            response = client.put("/mcp/update", json={"mcp_id": 1, "name": "demo"}, headers=AUTH_HEADER)
+        assert response.status_code == HTTPStatus.OK
+        if registered:
+            scan.assert_awaited_once_with(tenant_id="tid", user_id="uid", refresh_openapi=False)
+        else:
+            scan.assert_not_awaited()
+
+
     @patch('management.api.mcp.remote_mcp.get_current_user_info', return_value=("uid", "tid", "en"))
     @patch('management.services.mcp.service.update_mcp_record_manage_fields_by_id')
     @patch('management.services.mcp.service.require_mcp_edit')

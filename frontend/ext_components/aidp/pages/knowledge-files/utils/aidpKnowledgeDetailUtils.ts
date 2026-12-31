@@ -55,32 +55,32 @@ export const splitFileNameExtension = (
   return { stem: value.slice(0, dot), extension: value.slice(dot) };
 };
 
+// History returns status names. Folder rows also use numeric HistoryStatus codes.
+const HISTORY_STATUS: Record<string, number> = {
+  NOTHING_TO_DO: 0,
+  COMPLETED: 1,
+  SUCCESS: 1,
+  INGESTED: 1,
+  PROCESSING: 2,
+  EXTRACTING: 2,
+  WAITING: 2,
+  FAILED: 3,
+  VECTOR_INGESTION_FAILED: 3,
+  UPLOADING: 4,
+  QUEUED: 4,
+  GRAPH_INGESTION_FAILED: 5,
+  GRAPH_FAILED: 5,
+  GRAPHFAILED: 5,
+  REMOVING: 6,
+  DELETING: 6,
+  REMOVE_FAILED: 7,
+  DELETE_FAILED: 7,
+};
+
 export const statusCode = (
   status: AidpDocumentItem["status"]
-): number | null => {
-  if (typeof status === "number") return status;
-  if (typeof status === "string" && /^\d+$/.test(status.trim())) {
-    return Number(status);
-  }
-  const aliases: Record<string, number> = {
-    COMPLETED: 1,
-    SUCCESS: 1,
-    INGESTED: 1,
-    PROCESSING: 2,
-    EXTRACTING: 2,
-    WAITING: 2,
-    FAILED: 3,
-    VECTOR_INGESTION_FAILED: 3,
-    UPLOADING: 4,
-    QUEUED: 4,
-    GRAPH_INGESTION_FAILED: 5,
-    GRAPH_FAILED: 5,
-    GRAPHFAILED: 5,
-  };
-  return typeof status === "string"
-    ? (aliases[status.toUpperCase()] ?? null)
-    : null;
-};
+): number | null =>
+  typeof status === "string" ? (HISTORY_STATUS[status] ?? null) : null;
 
 /**
  * Folder/Files status contract (new AIDP API).
@@ -214,69 +214,19 @@ const FOLDER_TREE_STATUS_META: Record<
   },
 };
 
-// AIDP reports HistoryStatus as the numeric 0–7 code, sometimes quoted as a
-// string; alias names are accepted from deployments that spell it out.
-const folderTreeStatusCode = (
-  status: AidpDocumentItem["status"]
-): number | null => {
-  if (typeof status === "number") {
-    return status >= 0 && status <= 7 ? status : null;
-  }
-  if (typeof status === "string") {
-    const trimmed = status.trim();
-    if (/^\d+$/.test(trimmed)) {
-      const code = Number(trimmed);
-      return code >= 0 && code <= 7 ? code : null;
-    }
-    const aliases: Record<string, number> = {
-      NOTHING_TO_DO: 0,
-      COMPLETED: 1,
-      SUCCESS: 1,
-      INGESTED: 1,
-      PROCESSING: 2,
-      EXTRACTING: 2,
-      WAITING: 2,
-      FAILED: 3,
-      VECTOR_INGESTION_FAILED: 3,
-      UPLOADING: 4,
-      GRAPH_INGESTION_FAILED: 5,
-      GRAPH_FAILED: 5,
-      GRAPHFAILED: 5,
-      REMOVING: 6,
-      DELETING: 6,
-      REMOVE_FAILED: 7,
-      DELETE_FAILED: 7,
-    };
-    return aliases[trimmed.toUpperCase()] ?? null;
-  }
-  return null;
-};
-
 export const folderTreeStatusMeta = (
   status: AidpDocumentItem["status"]
 ): AidpFolderTreeStatusMeta | null => {
-  const code = folderTreeStatusCode(status);
+  const code = typeof status === "number" ? status : statusCode(status);
   if (code === null) return null;
   const meta = FOLDER_TREE_STATUS_META[code];
   return meta ? { code, ...meta, permissions: meta.permissions } : null;
 };
 
-/** Normalize an ingested file's delete status to its numeric contract.
- *
- * AIDP reports ``file_status`` as ``0`` (ingested), ``1`` (deleting) or
- * ``2`` (delete failed); numeric strings are accepted because deployments
- * have been observed to quote numbers. Any other value, including missing
- * ones, falls back to ``0`` so the row still reads "ingested".
- */
-export const fileDeleteStatusCode = (value: unknown): 0 | 1 | 2 => {
-  const code =
-    typeof value === "number"
-      ? value
-      : typeof value === "string" && /^\d+$/.test(value.trim())
-        ? Number(value.trim())
-        : null;
-  return code === 1 || code === 2 ? code : 0;
-};
+/** KnowledgeFiles.file_status uses its own codes for ingested, deleting and delete failed. */
+export const fileDeleteStatusCode = (
+  value: AidpDocumentItem["file_status"]
+): 0 | 1 | 2 => (value === 1 || value === 2 ? value : 0);
 
 export interface AidpFailureReason {
   code?: string | number;
@@ -294,8 +244,8 @@ export const parseAidpFailureReason = (
     const parsed = JSON.parse(raw) as unknown;
     if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
       const record = parsed as Record<string, unknown>;
-      const message = record.msg ?? record.message ?? record.reason;
-      const code = record.error_code ?? record.code;
+      const message = record.msg;
+      const code = record.error_code;
       if (message !== undefined || code !== undefined) {
         return {
           raw,
@@ -319,19 +269,7 @@ export const parseAidpFailureReason = (
 export const graphConfigOf = (
   detail: AidpKbDetail
 ): Record<string, unknown> => {
-  const raw = detail.graph_config;
-  if (raw && typeof raw === "object") return raw;
-  if (typeof raw === "string") {
-    try {
-      const parsed = JSON.parse(raw) as unknown;
-      return parsed && typeof parsed === "object"
-        ? (parsed as Record<string, unknown>)
-        : {};
-    } catch {
-      return {};
-    }
-  }
-  return {};
+  return detail.graph_config ?? {};
 };
 
 export const FILE_COLUMN_MIN_WIDTHS: Record<string, number> = {

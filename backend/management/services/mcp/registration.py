@@ -1,5 +1,7 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
+from contextlib import ExitStack
+
 from contracts.errors.exceptions import MCPConnectionError, MCPNameIllegal
 from infrastructure.mcp_access import mcp_grant_items
 from management.db.mcp.remote import check_mcp_name_exists, create_mcp_record
@@ -112,6 +114,23 @@ async def _check_mcp_connectivity(
     return tool_names
 
 
+def _openapi_tool_names(config: dict) -> list[str]:
+    """Collect optional display names without imposing requirements on the converter."""
+    names = []
+    paths = config.get("paths")
+    if not isinstance(paths, dict):
+        return names
+    for methods in paths.values():
+        if not isinstance(methods, dict):
+            continue
+        for detail in methods.values():
+            if isinstance(detail, dict):
+                name = detail.get("operationId") or detail.get("summary")
+                if name:
+                    names.append(name)
+    return names
+
+
 async def add_mcp_service(
     *,
     tenant_id: str,
@@ -176,94 +195,78 @@ async def add_mcp_service(
         else config_json
     )
 
-    if check_mcp_name_exists(mcp_name=name, tenant_id=tenant_id):
-        logger.error(f"MCP name already exists: {name}")
-        raise MCPNameIllegal("MCP name already exists")
-
     resolved_registry_json = registry_json or {}
-    if server_url:
-        # API-type MCPs use OpenAPI JSON, not MCP protocol
-        is_api = (
-            isinstance(resolved_config_json, dict) and "openapi" in resolved_config_json
-        )
+    is_api = bool(server_url) and isinstance(resolved_config_json, dict) and "openapi" in resolved_config_json
+    with ExitStack() as creation:
         if is_api:
-            # Register OpenAPI service (same as agent config flow)
-            try:
-                from management.services.tool.configuration import (
-                    _refresh_openapi_services_in_mcp,
-                    import_openapi_service,
-                    update_tool_list,
-                )
+            from management.db.tool.outer_api import try_openapi_registration_lock
+            from management.services.mcp.openapi import register_openapi_for_save
+            from management.services.tool.configuration import update_tool_list
 
-                import_openapi_service(
+            if not creation.enter_context(try_openapi_registration_lock(tenant_id, name)):
+                raise MCPNameIllegal("MCP name already exists")
+
+        if check_mcp_name_exists(mcp_name=name, tenant_id=tenant_id):
+            raise MCPNameIllegal("MCP name already exists")
+
+        tool_names = None
+        if is_api:
+            # Keep compensation active until the MCP record and grants are committed.
+            creation.enter_context(
+                register_openapi_for_save(
+                    tenant_id=tenant_id,
                     service_name=name,
                     openapi_json=resolved_config_json,
                     server_url=server_url,
-                    tenant_id=tenant_id,
                     user_id=user_id,
                     service_description=description,
                     headers_template=custom_headers,
-                    force_update=True,
                 )
-                _refresh_openapi_services_in_mcp(tenant_id)
-                # Keep the persisted tool catalog in sync with the tenant MCP runtime.
-                # The agent configuration page reads /tool/list from this catalog.
-                await update_tool_list(tenant_id=tenant_id, user_id=user_id)
-            except Exception as exc:
-                logger.warning(f"Failed to register OpenAPI service '{name}': {exc}")
-            # Extract tool names from OpenAPI spec for display
-            api_tools = []
-            paths = resolved_config_json.get("paths", {}) or {}
-            for path, methods in paths.items():
-                if isinstance(methods, dict):
-                    for method_name, detail in methods.items():
-                        if isinstance(detail, dict):
-                            tool_name = (
-                                detail.get("operationId") or detail.get("summary") or ""
-                            )
-                            if tool_name:
-                                api_tools.append(tool_name)
-            if api_tools:
-                resolved_registry_json["_toolNames"] = api_tools
-        else:
+            )
+            tool_names = _openapi_tool_names(resolved_config_json)
+        elif server_url and not skip_health_check:
             headers = _build_mcp_headers(authorization_token, custom_headers)
-            if not skip_health_check:
-                tool_names = await _check_mcp_connectivity(
-                    server_url, headers, is_container, name, ssl_verify=ssl_verify
-                )
-                if tool_names:
-                    resolved_registry_json["_toolNames"] = tool_names
+            tool_names = await _check_mcp_connectivity(
+                server_url, headers, is_container, name, ssl_verify=ssl_verify
+            )
+        if tool_names:
+            resolved_registry_json["_toolNames"] = tool_names
+        if enabled:
+            status = True
 
-    if enabled:
-        status = True
+        grant_items = mcp_grant_items(
+            {"grant": grant, "group_ids": group_ids, "ingroup_permission": ingroup_permission}
+        )
+        mcp_id = create_mcp_record(
+            mcp_data={
+                "mcp_name": name,
+                "mcp_server": server_url,
+                "status": status,
+                "container_id": normalized_container_id,
+                "container_port": container_port,
+                "authorization_token": authorization_token,
+                "custom_headers": custom_headers,
+                "ssl_verify": ssl_verify,
+                "source": source,
+                "registry_json": resolved_registry_json,
+                "market_id": market_id,
+                "enabled": enabled,
+                "tags": tags,
+                "description": description,
+                "config_json": resolved_config_json,
+                "group_ids": group_ids,
+                "ingroup_permission": ingroup_permission,
+                "shared_fields": shared_fields,
+            },
+            tenant_id=tenant_id,
+            user_id=user_id,
+            grant_items=grant_items,
+            tenant_wide=tenant_wide,
+        )
 
-    # ``grant`` wins over the legacy fields; neither present creates the service without a grant.
-    grant_items = mcp_grant_items(
-        {"grant": grant, "group_ids": group_ids, "ingroup_permission": ingroup_permission}
-    )
-    return create_mcp_record(
-        mcp_data={
-            "mcp_name": name,
-            "mcp_server": server_url,
-            "status": status,
-            "container_id": normalized_container_id,
-            "container_port": container_port,
-            "authorization_token": authorization_token,
-            "custom_headers": custom_headers,
-            "ssl_verify": ssl_verify,
-            "source": source,
-            "registry_json": resolved_registry_json,
-            "market_id": market_id,
-            "enabled": enabled,
-            "tags": tags,
-            "description": description,
-            "config_json": resolved_config_json,
-            "group_ids": group_ids,
-            "ingroup_permission": ingroup_permission,
-            "shared_fields": shared_fields,
-        },
-        tenant_id=tenant_id,
-        user_id=user_id,
-        grant_items=grant_items,
-        tenant_wide=tenant_wide,
-    )
+    if is_api:
+        try:
+            await update_tool_list(tenant_id=tenant_id, user_id=user_id, refresh_openapi=False)
+        except Exception as exc:
+            logger.warning("Could not update the tool catalog after MCP registration (%s)", type(exc).__name__)
+    return mcp_id

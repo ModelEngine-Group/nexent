@@ -1716,9 +1716,13 @@ class TestValidateS3UrlAccess:
         """No exception raised when user has valid access"""
         from management.services.file.service import validate_s3_url_access
 
-        # Should not raise
-        validate_s3_url_access("knowledge_base/file.txt", "user123")
         validate_s3_url_access("attachments/user123/file.txt", "user123")
+
+    def test_generic_s3_access_cannot_grant_knowledge_reads(self):
+        from management.services.file.service import validate_s3_url_access
+
+        with pytest.raises(PermissionError, match="Access denied"):
+            validate_s3_url_access("knowledge_base/file.txt", "user123", "tenant-a")
 
     def test_validate_s3_url_access_invalid_access_raises_permission_error(self):
         """PermissionError raised when user doesn't have access"""
@@ -1762,7 +1766,7 @@ class TestValidateUrlsAccess:
         from management.services.file.service import validate_urls_access
 
         # Should not raise
-        validate_urls_access(["s3://bucket/knowledge_base/file.txt"], "user123")
+        validate_urls_access(["s3://bucket/attachments/user123/file.txt"], "user123")
 
     def test_validate_urls_access_s3_url_invalid_access_raises(self):
         """S3 URL with invalid access raises PermissionError"""
@@ -1786,7 +1790,14 @@ class TestValidateUrlsAccess:
         from management.services.file.service import validate_urls_access
 
         # Should not raise
-        validate_urls_access(["/bucket/knowledge_base/file.txt"], "user123")
+        validate_urls_access(["/bucket/attachments/user123/file.txt"], "user123")
+
+    @pytest.mark.parametrize("prefix", ["s3://bucket/", "/bucket/"])
+    def test_knowledge_url_requires_live_grant(self, prefix):
+        from management.services.file.service import validate_urls_access
+
+        with pytest.raises(PermissionError, match="Access denied"):
+            validate_urls_access([prefix + "knowledge_base/file.txt"], "user123", "tenant-a")
 
     def test_validate_urls_access_bucket_key_format_invalid_access(self):
         """Path-style URL /bucket/key format with invalid access raises"""
@@ -1810,7 +1821,7 @@ class TestValidateUrlsAccess:
         # Should not raise - S3 URL is valid, HTTPS is external
         validate_urls_access([
             "https://external.com/file.pdf",
-            "s3://bucket/knowledge_base/file.txt"
+            "s3://bucket/attachments/user123/file.txt"
         ], "user123")
 
         # Should raise - S3 URL is invalid

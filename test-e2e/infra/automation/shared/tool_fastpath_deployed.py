@@ -498,6 +498,7 @@ async def cleanup_conversation(identity, conversation_id, nonce):
         async with client("runtime", token=identity.access_token) as api:
             # Stop this conversation only; do not affect sibling runs.
             stopped = await api.get(f"/agent/stop/{conversation_id}")
+            evidence["stop_status"] = stopped.status_code
             assert_status(stopped, 200)
     except Exception as error:
         errors.append(type(error).__name__)

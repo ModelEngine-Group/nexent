@@ -22,4 +22,5 @@ preparation:
 notes: >-
   Self-contained loopback model/resource services, isolated PostgreSQL and SDK ThreadManagers;
   finally blocks close responses/listeners, drain workers and remove owned containers/cards.
-  No shared factories or anchors; cloud model/Phoenix/container acceptance is separate.
+  The resource chain owns its local Docker sandbox and bind-mounted workspace and
+  closes its sandbox pool. Cloud-model, Phoenix and deployed-container acceptance are separate.

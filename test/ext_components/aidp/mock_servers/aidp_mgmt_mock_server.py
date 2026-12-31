@@ -116,6 +116,16 @@ _MODELS_PREFIX = f"/ModelService/Tenants/{TENANT}/Service"
 STATUS_PROCESSING = "PROCESSING"
 STATUS_COMPLETED = "COMPLETED"
 STATUS_FAILED = "FAILED"
+_HISTORY_STATUS_NAMES = {
+    0: "NOTHING_TO_DO",
+    1: STATUS_COMPLETED,
+    2: "EXTRACTING",
+    3: STATUS_FAILED,
+    4: "UPLOADING",
+    5: "GRAPHFAILED",
+    6: "REMOVING",
+    7: "REMOVE_FAILED",
+}
 _TERMINAL_STATUSES = {STATUS_COMPLETED, STATUS_FAILED, 1, 3, 5, "1", "3", "5"}
 
 # One ingestion channel per knowledge base, exposed at the KB-scoped path the
@@ -1836,8 +1846,8 @@ def _kds_id_from_dir_path(dir_path: Optional[str]) -> Optional[str]:
 def _doc_effective_status(doc: Dict[str, Any]) -> int | str:
     """Return the document's current status, advancing the processing timer.
 
-    AIDP's recent status contract uses numeric strings: 1 success, 2 extracting,
-    3 vector-ingestion failure, 4 queued, and 5 graph-ingestion failure.
+    The mock uses numeric codes internally for filtering and counters.
+    History serializes them as status names after pagination.
     Documents persisted before status simulation existed are treated as success.
     """
     status = doc.get("status")
@@ -3128,7 +3138,7 @@ async def upload_documents(
                 "folder_path": folder_path,
                 # Uploaded files enter the ingestion pipeline immediately: the
                 # legacy list endpoint hides them until the timer elapses, while
-                # the history endpoint reports them as PROCESSING.
+                # the history endpoint reports them as EXTRACTING.
                 "status": STATUS_PROCESSING,
                 "processing_until": time.time() + _PROCESSING_SECONDS,
             }
@@ -3849,7 +3859,7 @@ def list_channels(
 
     The catalog is knowledge-base scoped, so a channel exposes the file-system
     id and source directory the history endpoint is addressed with, plus
-    ``kds_id`` so a caller can associate the channel with its KB.
+    ``dst_kds_id`` so a caller can associate the channel with its KB.
     """
     _check_auth(authorization)
 
@@ -3865,12 +3875,12 @@ def list_channels(
         {
             "fs_id": f"mock-fs-{kds_id}",
             "src_dir": _channel_src_dir(kds_id),
-            "kds_id": kds_id,
-            "name": kb.get("kds_name"),
+            "dst_kds_id": kds_id,
+            "channel_name": kb.get("kds_name"),
         }
     ]
     logger.info("LIST CHANNELS  kds_id=%s returned=%d", kds_id, len(items))
-    return JSONResponse(content={"value": items})
+    return JSONResponse(content={"value": items, "next_link": None, "total_count": len(items)})
 
 
 @app.post(f"{_KB_PREFIX}/{{kds_id}}/KnowledgeFiles/History")
@@ -3904,16 +3914,19 @@ def knowledge_file_history(
         return JSONResponse(content={"value": []})
 
     cutoff = time.time() - 30 * 24 * 60 * 60
-    all_recent_items = [
-        {
+    all_recent_items = []
+    for doc in _DOCUMENTS_BY_KB.get(kds_id, []):
+        started = _document_timestamp(doc)
+        if started is None or started < cutoff:
+            continue
+        updated = doc.get("update_time")
+        all_recent_items.append({
             **doc,
             "dir_path": _channel_src_dir(kds_id),
             "status": _doc_effective_status(doc),
-        }
-        for doc in _DOCUMENTS_BY_KB.get(kds_id, [])
-        if (_document_timestamp(doc) is not None
-            and _document_timestamp(doc) >= cutoff)
-    ]
+            "start_time": str(int(started)),
+            "updated_at": str(int(updated if updated is not None else started)),
+        })
     # Real AIDP lists files that are still being processed first and pages the
     # directory, which is what lets more simultaneous uploads than fit in one
     # page spill onto the next. Mirrored here, so a caller that reads only the
@@ -3952,7 +3965,10 @@ def knowledge_file_history(
     page_size = body.page_size or _HISTORY_PAGE_SIZE
     start = (page - 1) * page_size
     end = start + page_size
-    page_items = items[start:end]
+    page_items = [
+        {**item, "status": _HISTORY_STATUS_NAMES[item["status"]]}
+        for item in items[start:end]
+    ]
     # next_link is always present in the live service, including on the last
     # page, and it does not preserve the status filter.
     next_link = (
@@ -4665,7 +4681,8 @@ def graph_query_edges(
     page = edges[start:start + body.edge_limit_count]
     result = {"edges": _graph_edge_rows(graph, page)}
     if body.contains_count:
-        result["total_count"] = len(edges)
+        for row in result["edges"]:
+            row["total_count"] = len(edges)
     return JSONResponse(content=result)
 
 
@@ -5171,7 +5188,7 @@ def get_sensitive_word(
         raise _sensitive_word_error(
             404, 1004, f"Sensitive word {word_id} not found in knowledge base {kds_id}"
         )
-    return JSONResponse(content={"data": _public_sensitive_word(item)})
+    return JSONResponse(content=_public_sensitive_word(item))
 
 
 @app.patch(f"{_SW_PREFIX}/{{word_id}}")
@@ -5278,7 +5295,10 @@ def list_ontology_domains(
     authorization: Optional[str] = Header(default=None),
 ) -> Dict[str, Any]:
     _check_auth(authorization)
-    items = list(_ONTOLOGY_DOMAINS.values())
+    items = [
+        {"domain_id": int(domain_id), **{k: v for k, v in domain.items() if k != "od_id"}}
+        for domain_id, domain in _ONTOLOGY_DOMAINS.items()
+    ]
     if search and search.strip():
         needle = search.strip().lower()
         # The confirmed UI only promises name search; AIDP has not confirmed
@@ -5600,12 +5620,7 @@ def unbind_kb_from_ontology(
     if len(_ONTOLOGY_BINDINGS) == before:
         raise HTTPException(status_code=404, detail="Binding not found")
     _save_state()
-    return {
-        "tag_clear_task": {
-            "task_id": 456,
-            "task_type": "ontology_tag_clear",
-        }
-    }
+    return {}
 
 
 @app.get(f"{_ONTOLOGY_PREFIX}/{{domain_id}}/Bindings")
@@ -5679,7 +5694,7 @@ def update_ontology_domain(
     if "description" in body:
         domain["description"] = str(body.get("description") or "")
     _save_state()
-    return domain
+    return {"id": int(domain_id), "name": domain["name"], "description": domain["description"]}
 
 
 @app.delete(f"{_ONTOLOGY_PREFIX}/{{domain_id}}")
@@ -6045,7 +6060,15 @@ def list_ontology_metadata(
         else None
     )
     return {
-        "value": page_items,
+        "value": [
+            {
+                "id": field["id"],
+                "field_name": field["fieldName"],
+                "field_type": field["fieldType"],
+                "column_index": field["columnIndex"],
+            }
+            for field in page_items
+        ],
         "total_count": total,
         "next_link": next_link,
     }
@@ -6093,7 +6116,7 @@ def create_ontology_metadata(
     # Confirmed create answers a sync receipt; task_id=-1 means no async task.
     return {
         "column_index": record["columnIndex"],
-        "failed_kbs": [],
+        "failed_kds": [],
         "field_name": record["fieldName"],
         "field_type": record["fieldType"],
         "metadata_id": record["id"],
@@ -6204,7 +6227,7 @@ def rename_ontology_metadata_by_id(
         raise HTTPException(status_code=400, detail="fieldName already exists")
     current["fieldName"] = new_name
     _save_state()
-    return current
+    return {"metadata_id": current["id"], "field_name": new_name, "updated": True}
 
 
 @app.delete(f"{_ONTOLOGY_PREFIX}/{{domain_id}}/Metadata/{{metadata_id}}")
@@ -6312,11 +6335,7 @@ _TASK_STORE: List[Dict[str, Any]] = [
         "status": "failed",
         "progress": 50,
         "description": "清除切片本体标签",
-        "error_message": {
-            "code": 1770,
-            "message": "清除切片本体标签失败，请稍后重试。",
-            "detail": {"task_type": "ontology_tag_clear"},
-        },
+        "error_message": "清除切片本体标签失败，请稍后重试。",
         "start_time": 1794902000,
         "end_time": 1794902300,
     },
@@ -6324,16 +6343,21 @@ _TASK_STORE: List[Dict[str, Any]] = [
         "id": 3,
         "task_type": "ontology_import",
         "status": "partial_success",
-        "progress": 60,
+        "progress": 100,
         "description": "导入本体数据",
-        "error_message": {
-            "code": 1770,
-            "message": "共 300 项，51 项导入失败。",
-            "detail": {
-                "first_error": "覆盖更新实体 'EF051' 失败",
+        "error_message": json.dumps({
+            "status": "partial_success",
+            "total_count": 300,
+            "failed_count": 51,
+            "first_error": {
+                "index": 50,
+                "type": "entity",
+                "api_name": "EF051",
                 "error_code": 1768,
+                "message_zh": "覆盖更新实体 'EF051' 失败",
+                "message_en": "Failed to overwrite entity 'EF051'.",
             },
-        },
+        }, ensure_ascii=False),
         "start_time": 1794902400,
         "end_time": 1794902500,
     },
@@ -6373,15 +6397,11 @@ _TASK_STORE: List[Dict[str, Any]] = [
         "status": "failed",
         "progress": 60,
         "description": "更新元数据",
-        "error_message": {
-            "code": 141820,
-            "message": (
-                "internal error during task execution: sample failure. Cause: "
-                "internal service error. Retry the task later; if it keeps "
-                "failing, collect logs and contact support."
-            ),
-            "detail": {"raw": "sample failure"},
-        },
+        "error_message": (
+            "internal error during task execution: sample failure. Cause: "
+            "internal service error. Retry the task later; if it keeps "
+            "failing, collect logs and contact support."
+        ),
         "start_time": 1794903200,
         "end_time": 1794903500,
     },
@@ -6411,7 +6431,7 @@ _TASK_STORE: List[Dict[str, Any]] = [
         "status": "failed",
         "progress": 50,
         "description": "非本体库任务，不应出现在本体库任务中心",
-        "error_message": {"code": 1771, "message": "unbind failed"},
+        "error_message": "unbind failed",
         "start_time": 1794904000,
         "end_time": 1794904100,
     },
@@ -6505,6 +6525,7 @@ def _public_entity_with_relations(
     domain_id: str, item: Dict[str, Any]
 ) -> Dict[str, Any]:
     entity = _public_entity(item)
+    entity["id"] = entity.pop("entity_id")
     for key in ("properties", "primary_properties", "update_time"):
         entity.pop(key, None)
     entity.update(_entity_relation_columns(domain_id, item.get("entity_id")))
@@ -6705,29 +6726,14 @@ def export_ontology(
             }
             for item in _ONTOLOGY_RELATIONS.get(str(domain_id), [])
         ]
-    total = len(types) + len(entity_rows) + len(relations)
-    if total > _ONTOLOGY_ASYNC_THRESHOLD:
-        return {
-            "code": 200,
-            "message": "OK",
-            "data": {
-                "task_id": f"ontology-export-{uuid.uuid4().hex[:12]}",
-                "status": "pending",
-                "progress": 0,
-            },
-        }
     return {
-        "code": 200,
-        "message": "OK",
-        "data": {
-            domain["name"]: {
-                "display_name": domain["name"],
-                "description": domain.get("description") or "",
-                "types": types,
-                "entities": entity_rows,
-                "relations": relations,
-            }
-        },
+        domain["name"]: {
+            "display_name": domain["name"],
+            "description": domain.get("description") or "",
+            "types": types,
+            "entities": entity_rows,
+            "relations": relations,
+        }
     }
 
 

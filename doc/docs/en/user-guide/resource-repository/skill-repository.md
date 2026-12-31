@@ -13,7 +13,9 @@ Open **Resource Space → Skills** and choose the starting point for your task.
 | Reuse a shared skill | [Repository → Install](#install-skill) |
 | Import an existing `SKILL.md` or ZIP package | [Mine → Create skill → Create from import](#import-skill) |
 | Describe a skill in natural language | [Mine → Create skill → Create with chat](#nl-to-skill) |
+| Change access to an existing skill | [Mine → Edit → Select user groups](#edit-access) |
 | Use a skill in an agent | [Agent Configuration → Skills](#use-skill) |
+| Install an official skill included in the deployment | [Resource Management → Skills](./official-skills#install) |
 
 ## Install a shared skill {#install-skill}
 
@@ -29,7 +31,7 @@ Under **Mine**, click **Create skill** and select **Create from import**. If you
 
 1. Click **Add file** and select a single `SKILL.md` or a ZIP package. Include scripts, configuration, and reference files in the ZIP, preserving their relative paths. See the [Skill Upload Guide](#skill-upload-guide).
 2. Click **Parse file**. Check the skill name, description, and file list. If the description looks wrong, check `description` at the top of `SKILL.md`.
-3. Click **Next**, select the user groups that need access, and confirm creation. Parsing happens locally. Files are uploaded only when you confirm creation. A local draft or parsed preview is still private to your device.
+3. Click **Next**, [set access](./overview#access) under **Select user groups**, and confirm creation. Parsing happens locally. Files are uploaded only when you confirm creation. A local draft or parsed preview is still private to your device.
 
 ![Check the parsed skill and continue to group selection](../assets/resource-repository/skill-import.png)
 
@@ -39,11 +41,29 @@ Under **Mine**, click **Create skill** and select **Create from import**. If you
 2. Fill in required parameters and save. Each agent can use different settings for the same skill. If it depends on external services, check that the tools and credentials are available.
 3. Debug the agent with a request that matches the skill description. Check the answer and tool results. If an installed skill is missing, check your account and group permissions.
 
+## Edit a skill and its permissions {#edit-access}
+
+1. Open **Resource Space → Skills → Mine** and choose **Edit** from the skill’s **…** menu. In list view, you can also click the name of a skill you can edit.
+2. Under **Configure parameters**, review `SKILL.md`, the parameters, and the supporting files. If you only need to change access, click **Next**.
+3. Under **Select user groups**, choose **Private**, **Selected groups**, or **Everyone in this tenant**. Check the [scope and group permissions](./overview#access), click **Done**, then reopen the skill to verify your changes.
+
+<figure style="position: relative; margin: 16px 0">
+  <img src="../assets/resource-repository/skill-access.png" alt="The access options in the second step of Edit Skill and the Done button in the upper right" />
+  <svg aria-hidden="true" viewBox="0 0 960 540" style="position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none" fill="none" stroke="#eb252c" stroke-width="1.7">
+    <rect x="616" y="67" width="220" height="42" rx="3" />
+    <rect x="907" y="41" width="49" height="23" rx="3" />
+  </svg>
+</figure>
+
 ## Edit and list a skill
 
-In **Mine**, open a skill you can edit. Review `SKILL.md`, parameters, and supporting files, then save your changes. Remove secrets and personal data before sharing.
+Remove secrets and personal data from the files before sharing. If colleagues only need to use the same skill, grant their group access directly.
 
 With listing permission, open the skill's actions menu, choose **Apply for listing**, add an optional note, and confirm. Check an existing request by skill name in the [Review center](../resource-management#repository-review). Once approved, members with access can install it from **Repository**. Users with delisting permission can remove it from the repository to stop new installations.
+
+After editing a listed skill, open **…** in **Mine** and choose **Submit version update**. If a request is already pending, check the Review center first. Taking down the listing stops new installations. Other members keep their installed copies.
+
+In **Mine**, open the skill’s **…** menu, choose **Delete**, and confirm. If an agent still uses the skill, remove it from the agent first. Deleting the local skill keeps the published version in the repository. To stop new installations, delist it first.
 
 To manage multiple skills, click **Manage in bulk** in **Mine**. Select skills and check the count beside each listing, delisting, or deletion action. These counts work like [MCP batch actions](./mcp-repository#batch).
 
@@ -305,7 +325,7 @@ The skill description should be written in the YAML frontmatter's `description` 
 
 1. In **Skills → Mine**, select **Create skill → Create with chat**. Choose a model in the left input area. Describe the task, inputs, output format, and constraints.
 2. Check the name, description, and generated files on the right. To change one script or reference document, type `@` in the chat, select the file, and describe the change. When generation finishes, open that file on the right to check the update. The other files are preserved. You can also edit `SKILL.md` directly. To resume a conversation, open **History**.
-3. Review the files and parameters, click **Next**, select user groups, and confirm creation. Find the saved skill in **Mine**, then [add it to an agent](#use-skill) for testing.
+3. Review the files and parameters, click **Next**, [set access](./overview#access), and confirm creation. Find the saved skill in **Mine**, then [add it to an agent](#use-skill) for testing.
 
 ![Describe the task on the left and review skill files on the right](../assets/resource-repository/skill-chat.png)
 
@@ -418,7 +438,7 @@ When encountering requirements that cannot be fulfilled, the system will provide
 - **Path security**: File operations within skill packages are limited to the skill directory scope and cannot access arbitrary system paths
 - **Irreversible operations**: Delete and move operations are irreversible; confirm the target before executing
 - **Script sandbox**: Skill scripts run in a controlled sandbox; the isolation level and memory, CPU, and timeout limits are managed by deployment-side configuration, with network access disabled by default in container isolation mode
-- **Quotas**: Each tenant can create up to 1,000 Skills; a single uploaded skill package must not exceed 10 MB
+- The default limits are 1,000 skills per tenant and 10 MB per uploaded package. Your system settings may specify different limits.
 
 ## Related References
 

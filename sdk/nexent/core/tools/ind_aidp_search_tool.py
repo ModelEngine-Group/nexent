@@ -251,7 +251,7 @@ class IndependentAidpSearchTool(Tool):
                 filename=title,
                 score=str(chunk.get("score")) if chunk.get("score") is not None else None,
                 score_details={
-                    "chunk_id": chunk.get("id") if chunk.get("id") is not None else chunk.get("text_id"),
+                    "chunk_id": chunk.get("id"),
                     "retrieval_source": chunk.get("retrieval_source"),
                     "chunk_type": chunk_type,
                     "pages": chunk.get("pages", []),

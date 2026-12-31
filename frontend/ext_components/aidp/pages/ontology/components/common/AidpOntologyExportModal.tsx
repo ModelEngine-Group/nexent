@@ -53,7 +53,7 @@ const AidpOntologyExportModal: React.FC<AidpOntologyExportModalProps> = ({
       if (result.accepted) {
         message.info(
           t("aidpKnowledge.ontologyExportAccepted", {
-            taskId: result.task_id ?? "",
+            taskId: result.task_id,
           }),
           8
         );

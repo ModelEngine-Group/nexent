@@ -6,28 +6,17 @@ import json
 
 import pytest
 from shared.factories.scratch_database import create_scratch, drop_scratch, scratch_name
-from shared.merged_migrations import merged_migration_sql
-from shared.postgres import postgres_sql
+from shared.postgres import postgres_sql, migrated_database, run_migrations
 
 pytestmark = [pytest.mark.case_id("CHAT-MODEL-CONTROLS-D5-001"), pytest.mark.stage("D5")]
-MIGRATION_SQL = merged_migration_sql("v2.9.0_008_unify_conversation_model_parameters.sql")
-
-
 @pytest.fixture
 def database():
-    name = scratch_name()
-    create_scratch(name)
-    try:
-        postgres_sql("""CREATE SCHEMA nexent;
-            CREATE TABLE nexent.conversation_record_t (
-                conversation_id integer PRIMARY KEY, selected_model_id integer, workbench_config jsonb,
-                workbench_config_version integer NOT NULL DEFAULT 0,
-                model_parameter_preferences jsonb NOT NULL DEFAULT '{}',
-                updated_by text, update_time timestamptz,
-                message_fixture jsonb NOT NULL DEFAULT '{"messages":["keep"]}');""", database=name)
-        yield name
-    finally:
-        drop_scratch(name)
+    with migrated_database(revision="v2.8.5") as target:
+        postgres_sql("""ALTER TABLE nexent.conversation_record_t
+            ADD COLUMN IF NOT EXISTS selected_model_id integer,
+            ADD COLUMN IF NOT EXISTS model_parameter_preferences jsonb NOT NULL DEFAULT '{}',
+            ADD COLUMN message_fixture jsonb NOT NULL DEFAULT '{"messages":["keep"]}';""", database=target.database)
+        yield target.database
 
 
 def insert(database, identifier, config, preferences=None):
@@ -63,7 +52,7 @@ def test_su_ac_03_upgrade_is_exact_and_idempotent(database):
            {"42": {"temperature": 0.3}})
     insert(database, 5, None, {"42": {"temperature": 0.5}})
     before = rows(database)
-    postgres_sql(MIGRATION_SQL, database=database)
+    run_migrations(database, revision="v2.9.0")
     after = rows(database)
     assert after[0]["model_parameter_preferences"] == {
         "42": {"enable_thinking": True, "reasoning_budget_tokens": 1024, "temperature": 0, "top_p": 1},
@@ -71,7 +60,7 @@ def test_su_ac_03_upgrade_is_exact_and_idempotent(database):
     assert after[1]["model_parameter_preferences"]["42"] == {"enable_thinking": True, "reasoning_effort": "low"}
     assert after[2]["model_parameter_preferences"]["42"] == {"enable_thinking": False}
     assert after[3]["model_parameter_preferences"] == {"42": {"temperature": 0.3}}
-    assert after[4] == before[4]
+    assert {key: after[4][key] for key in before[4]} == before[4]
     for old, new in zip(before[:4], after[:4]):
         expected = {key: value for key, value in old["workbench_config"].items()
                     if key not in {"generation_config", "model_parameters_source", "schema_version", "model_id"}}
@@ -80,7 +69,7 @@ def test_su_ac_03_upgrade_is_exact_and_idempotent(database):
         assert new["selected_model_id"] == 42
         assert new["message_fixture"] == old["message_fixture"]
         assert new["workbench_config_version"] == old["workbench_config_version"] + 1
-    postgres_sql(MIGRATION_SQL, database=database)
+    run_migrations(database, revision="v2.9.0")
     assert rows(database) == after
 
 
@@ -96,7 +85,7 @@ def test_su_ac_03_missing_model_identity_discards_only_model_preferences(databas
     insert(database, 2, config(temperature=0, deep_thinking=False))
     insert(database, 3, None, {"42": {"temperature": 0.5}})
     before = rows(database)
-    postgres_sql(MIGRATION_SQL, database=database)
+    run_migrations(database, revision="v2.9.0")
     after = rows(database)
     assert after[0]["selected_model_id"] is None
     assert after[0]["model_parameter_preferences"] == {}
@@ -108,8 +97,8 @@ def test_su_ac_03_missing_model_identity_discards_only_model_preferences(databas
     assert after[0]["message_fixture"] == before[0]["message_fixture"]
     assert after[0]["workbench_config_version"] == before[0]["workbench_config_version"] + 1
     assert after[1]["model_parameter_preferences"] == {"42": {"temperature": 0, "enable_thinking": False}}
-    assert after[2] == before[2]
-    postgres_sql(MIGRATION_SQL, database=database)
+    assert {key: after[2][key] for key in before[2]} == before[2]
+    run_migrations(database, revision="v2.9.0")
     assert rows(database) == after
 
 
@@ -118,12 +107,12 @@ def test_su_ac_03_selected_model_identity_retains_explicit_parameters(database):
     legacy["model_id"] = None
     insert(database, 1, legacy, {"43": {"temperature": 0.7}})
     postgres_sql("UPDATE nexent.conversation_record_t SET selected_model_id=42;", database=database)
-    postgres_sql(MIGRATION_SQL, database=database)
+    run_migrations(database, revision="v2.9.0")
     after = rows(database)
     assert after[0]["selected_model_id"] == 42
     assert after[0]["model_parameter_preferences"] == {
         "42": {"temperature": 0.2, "top_p": 0, "enable_thinking": False},
         "43": {"temperature": 0.7},
     }
-    postgres_sql(MIGRATION_SQL, database=database)
+    run_migrations(database, revision="v2.9.0")
     assert rows(database) == after

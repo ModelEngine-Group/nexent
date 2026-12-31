@@ -214,7 +214,10 @@ def command_for(record: dict, repo: Path, result_dir: Path, env: dict[str, str],
         results.parent.mkdir(parents=True, exist_ok=True)
         env["D4_QUEUE"] = str(queue)
         env["D4_RESULTS"] = str(results)
+        import real_ui_campaign
+        setup = real_ui_campaign.ui_commands(repo, env) if record["case_id"] == real_ui_campaign.CASE else []
         return [
+            *setup,
             [sys.executable, str(control), "prepare", "--plan", str(plan), "--results", str(results),
              "--result-dir", str(result_dir), "--output", str(queue)],
             [node, str(binary), "test", "--config", str(package / "playwright.config.ts"),
@@ -405,7 +408,7 @@ def run_one(record: dict, repo: Path, home: Path, env: dict[str, str], *, result
             exit_code = exit_code or code
             # Failed journeys intentionally return nonzero. Audit their evidence
             # as well; only a failed prepare prevents the browser/audit commands.
-            if not (framework == "playwright" and number == 2):
+            if not (framework == "playwright" and number == len(commands) - 1):
                 break
     status = "PASS" if exit_code == 0 else "EXECUTION_FAILED"
     summary = None
@@ -424,7 +427,7 @@ def run_one(record: dict, repo: Path, home: Path, env: dict[str, str], *, result
         if observed != "PASS" or exit_code == 0:
             status = observed
     elif framework == "playwright":
-        if len(step_results) == 3 and step_results[-1]["exit_code"] == 0:
+        if len(step_results) == len(commands) and step_results[-1]["exit_code"] == 0:
             details.update(playwright_outcome(result_dir, case_id, run_env))
             status = details.pop("status")
         else:

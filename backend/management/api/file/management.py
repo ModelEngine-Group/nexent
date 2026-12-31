@@ -257,7 +257,7 @@ async def get_storage_file(
     except ManagementReadBusyError:
         raise
     except Exception as e:
-        logger.error(f"Failed to get file: object_name={object_name}, error={str(e)}")
+        logger.error("Failed to get file: %s", type(e).__name__)
         raise HTTPException(status_code=HTTPStatus.INTERNAL_SERVER_ERROR, detail="Failed to get file.")
 
 
@@ -305,7 +305,7 @@ async def get_storage_files(
     except ManagementReadBusyError:
         raise
     except Exception as e:
-        logger.error(f"Get storage files error: {str(e)}")
+        logger.error("Get storage files error: %s", type(e).__name__)
         raise HTTPException(status_code=HTTPStatus.INTERNAL_SERVER_ERROR, detail="Get storage files error.")
 
 
@@ -503,7 +503,7 @@ async def get_storage_file_batch_urls(
     except ManagementReadBusyError:
         raise
     except Exception as e:
-        logger.error(f"Batch URLs error: {str(e)}")
+        logger.error("Batch URLs error: %s", type(e).__name__)
         raise HTTPException(status_code=HTTPStatus.INTERNAL_SERVER_ERROR, detail="Batch URLs error.")
 
 
@@ -552,7 +552,7 @@ async def preview_file(
     except DeadlineExceeded:
         return JSONResponse(status_code=HTTPStatus.INTERNAL_SERVER_ERROR, content={'message': 'Failed to preview file'})
     except Exception as e:
-        logger.error(f"[preview_file] Unexpected error: object_name={object_name}, error={str(e)}")
+        logger.error("[preview_file] Unexpected error: %s", type(e).__name__)
         raise HTTPException(status_code=HTTPStatus.INTERNAL_SERVER_ERROR, detail="Failed to preview file")
 
     display_filename = filename or (object_name.split("/")[-1] if "/" in object_name else object_name)

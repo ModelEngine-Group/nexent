@@ -5,9 +5,8 @@ from uuid import uuid4
 import bcrypt
 import psycopg2
 
-from local_auth import disposable_database
+from local_auth import disposable_database, prepare_legacy, migrate_connection
 import account_fixture as migration
-from shared.merged_migrations import merged_migration_sql
 
 
 def assert_account_coverage(scenario, capsys):
@@ -17,20 +16,20 @@ def assert_account_coverage(scenario, capsys):
     row = {"id": uid, "email": "migration@example.com", "encrypted_password": encoded}
     existing = scenario.startswith('existing-')
     with disposable_database() as dsn:
+        prepare_legacy(dsn)
         with psycopg2.connect(dsn) as connection, connection.cursor() as cursor:
-            cursor.execute("CREATE SCHEMA nexent; CREATE TABLE nexent.user_tenant_t (user_id varchar(100),tenant_id varchar(100),user_role varchar(30),user_email varchar(255),delete_flag varchar(1) DEFAULT 'N')")
-            cursor.execute("INSERT INTO nexent.user_tenant_t VALUES (%s,'original-tenant','USER',%s,'N')", (uid,row['email']))
+            cursor.execute("INSERT INTO nexent.user_tenant_t (user_id,tenant_id,user_role,user_email,delete_flag) VALUES (%s,'original-tenant','USER',%s,'N')", (uid,row['email']))
             if existing:
-                # Reproduce standalone SQL having committed before import.
-                cursor.execute(merged_migration_sql("v2.9.0_001_local_user_accounts.sql"))
+                # Reproduce the complete deployment having committed before import.
+                migrate_connection(connection)
                 if scenario == 'existing-partial':
                     cursor.execute("INSERT INTO nexent.user_tenant_t (user_id,tenant_id,delete_flag) VALUES (%s,'retained','N')", (preserved,))
-                    cursor.execute("INSERT INTO nexent.user_account_t (user_id,user_email,user_role,password_hash,password_hash_scheme,password_login_enabled,token_version) VALUES (%s,'preserved@example.com','USER',%s,'bcrypt',true,7)", (preserved,local_hash))
+                    cursor.execute("INSERT INTO nexent.user_account_t (user_id,user_email,user_roles,password_hash,password_hash_scheme,password_login_enabled,token_version) VALUES (%s,'preserved@example.com',ARRAY['USER']::varchar[],%s,'bcrypt',true,7)", (preserved,local_hash))
                 cursor.execute("ALTER TABLE nexent.user_tenant_t ADD COLUMN user_email varchar(255)")
                 cursor.execute("UPDATE nexent.user_tenant_t SET user_email=%s WHERE user_id=%s", (row["email"],uid))
             if scenario == "banned-provider":
-                cursor.execute("CREATE TABLE nexent.user_oauth_account_t (user_id varchar(100),delete_flag varchar(1))")
-                cursor.execute("INSERT INTO nexent.user_oauth_account_t VALUES (%s,'N')", (uid,))
+                cursor.execute("TRUNCATE nexent.user_oauth_account_t")
+                cursor.execute("INSERT INTO nexent.user_oauth_account_t (user_id,provider,provider_user_id,delete_flag) VALUES (%s,'github',%s,'N')", (uid,uid))
         with psycopg2.connect(dsn) as connection:
             state = migration.inspect_accounts(connection)
             assert not state['complete'] and state['unresolved_ids'] == [uid]

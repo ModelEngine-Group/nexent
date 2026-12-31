@@ -74,28 +74,33 @@ export interface OntologyTaskErrorInfo {
   message: string;
 }
 
-/** Keep AIDP's own task error code and message for display without rewriting. */
+/** A partially successful import stores its result summary in error_message. */
 export const ontologyTaskErrorInfo = (
-  raw: AidpOntologyTask["error_message"]
+  task: AidpOntologyTask,
+  language: string
 ): OntologyTaskErrorInfo | null => {
-  if (!raw) return null;
-  if (typeof raw === "string") {
-    const message = raw.trim();
-    return message ? { code: null, message } : null;
+  const message = task.error_message.trim();
+  if (!message) return null;
+  if (
+    task.task_type === "ontology_import" &&
+    task.status === "partial_success"
+  ) {
+    try {
+      const first = JSON.parse(message)?.first_error;
+      if (first) {
+        const reason = language.startsWith("zh")
+          ? first.message_zh || first.message_en
+          : first.message_en || first.message_zh;
+        if (typeof reason === "string" && reason.trim()) {
+          return {
+            code: first.error_code == null ? null : String(first.error_code),
+            message: reason,
+          };
+        }
+      }
+    } catch {
+      // Plain-text errors already contain a readable message.
+    }
   }
-  const code =
-    raw.code !== undefined &&
-    raw.code !== null &&
-    String(raw.code).trim() !== ""
-      ? String(raw.code).trim()
-      : null;
-  let message = typeof raw.message === "string" ? raw.message.trim() : "";
-  if (!message && raw.detail !== undefined && raw.detail !== null) {
-    message =
-      typeof raw.detail === "string"
-        ? raw.detail.trim()
-        : JSON.stringify(raw.detail);
-  }
-  if (!code && !message) return null;
-  return { code, message };
+  return { code: null, message };
 };

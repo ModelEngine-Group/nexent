@@ -279,7 +279,7 @@ async def init_tool_list_for_tenant(tenant_id: str, user_id: str):
     return {"status": "success", "message": "Tool list initialized successfully"}
 
 
-async def update_tool_list(tenant_id: str, user_id: str):
+async def update_tool_list(tenant_id: str, user_id: str, *, refresh_openapi: bool = True):
     """
     Scan and gather all available tools from local, MCP, and outer API sources.
     Also refreshes dynamic outer API tools in MCP server.
@@ -287,6 +287,7 @@ async def update_tool_list(tenant_id: str, user_id: str):
     Args:
         tenant_id: Tenant ID for MCP tools (required for MCP tools)
         user_id: User ID for MCP tools (required for MCP tools)
+        refresh_openapi: Skip a second refresh after a targeted registration.
 
     Returns:
         List of ToolInfo objects containing tool metadata
@@ -294,7 +295,8 @@ async def update_tool_list(tenant_id: str, user_id: str):
     local_tools = get_local_tools()
     langchain_tools = get_langchain_tools()
 
-    _refresh_openapi_services_in_mcp(tenant_id)
+    if refresh_openapi:
+        _refresh_openapi_services_in_mcp(tenant_id)
 
     try:
         mcp_tools = await get_all_mcp_tools(tenant_id)

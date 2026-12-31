@@ -7,19 +7,14 @@ per-domain binding list without BindingId; a by-KB lookup scans domains."""
 
 from __future__ import annotations
 
-import logging
 from typing import Any
 
 from ext_components.aidp.services.aidp_ontology_common import (
     _domain_id_value,
     _list_envelope,
-    _log_business_failure,
     _ontology_request,
     _resolve_tenant_id,
 )
-
-
-logger = logging.getLogger("aidp_ontology_binding_service")
 
 
 def _normalize_binding(item: dict[str, Any]) -> dict[str, Any]:
@@ -59,7 +54,6 @@ def _list_domain_bindings_raw(
             operation="list-ontology-bindings",
             params=params,
         )
-        _log_business_failure(payload, "list-ontology-bindings")
         envelope = _list_envelope(
             payload, page=params["page"], page_size=params["page_size"]
         )
@@ -100,7 +94,7 @@ def create_ontology_binding_impl(
     Confirmed route lives on the KB side and takes no body:
     POST ``/KnowledgeBase/Tenants/{tenant}/KnowledgeBases/{kdsId}/OntologyDomain/{DomainId}/Bind``.
     """
-    payload = _ontology_request(
+    return _ontology_request(
         server_url,
         api_key,
         "POST",
@@ -108,13 +102,6 @@ def create_ontology_binding_impl(
         f"/OntologyDomain/{_domain_id_value(domain_id)}/Bind",
         operation="create-ontology-binding",
         json_body={},
-    )
-    _log_business_failure(payload, "create-ontology-binding")
-    data = payload.get("data") if isinstance(payload, dict) else None
-    return (
-        data
-        if isinstance(data, dict)
-        else (payload if isinstance(payload, dict) else {})
     )
 
 
@@ -129,10 +116,9 @@ def delete_ontology_binding_impl(
     """Unbind a knowledge base from an ontology domain.
 
     Confirmed route: POST ``/KnowledgeBase/Tenants/{tenant}/KnowledgeBases/{kdsId}/
-    OntologyDomain/{DomainId}/Unbind``. It only acknowledges a background
-    tag-clear task.
+    OntologyDomain/{DomainId}/Unbind``.
     """
-    payload = _ontology_request(
+    return _ontology_request(
         server_url,
         api_key,
         "POST",
@@ -140,11 +126,4 @@ def delete_ontology_binding_impl(
         f"/OntologyDomain/{_domain_id_value(domain_id)}/Unbind",
         operation="delete-ontology-binding",
         json_body={},
-    )
-    _log_business_failure(payload, "delete-ontology-binding")
-    data = payload.get("data") if isinstance(payload, dict) else None
-    return (
-        data
-        if isinstance(data, dict)
-        else (payload if isinstance(payload, dict) else {})
     )

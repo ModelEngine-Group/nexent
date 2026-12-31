@@ -5,13 +5,13 @@ import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { journey, observeAgentRunBodies, readFixtureConfig } from "../../infra/automation/d4/runner/journey";
+import { FixtureUnavailableError, journey, observeAgentRunBodies, readFixtureConfig } from "../../infra/automation/d4/runner/journey";
 
 journey("JIUWEN-WORKBENCH-HITL-D4-001", async ({ page, expect, contract }) => {
   const config = readFixtureConfig("NEXENT_REAL_WORKBENCH_HITL_CONFIG");
   const readRunBody = await observeAgentRunBodies(page);
   const container = config.container || "nexent-management";
-  const base = process.env.NEXENT_BASE_URL!;
+  const base = new URL(process.env.NEXENT_BASE_URL!).origin;
   const target =
     "/tmp/workbench_hitl_" + randomUUID().replaceAll("-", "").slice(0, 12);
   const privateState = join(contract.caseDir, "private-state.json");
@@ -160,8 +160,12 @@ journey("JIUWEN-WORKBENCH-HITL-D4-001", async ({ page, expect, contract }) => {
         },
       ]);
       const deployment = await page.request.get(base + "/api/tenant_config/deployment_version");
-      expect(deployment.ok()).toBe(true);
-      expect((await deployment.json()).agent_core).toBe("jiuwen");
+      if (!deployment.ok()) {
+        throw new FixtureUnavailableError(`Cannot verify the Jiuwen deployment (HTTP ${deployment.status()}).`);
+      }
+      if ((await deployment.json()).agent_core !== "jiuwen") {
+        throw new FixtureUnavailableError("This case requires a Jiuwen deployment.");
+      }
     },
   );
   const steps = contract.expectedIds("steps");

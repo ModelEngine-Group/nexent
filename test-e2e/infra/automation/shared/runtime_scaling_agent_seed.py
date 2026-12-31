@@ -61,7 +61,7 @@ def seed_agent(token, *, other_scope=False, role="owner"):
 
 def seed_workbench(token):
     from contracts.agent.requests import WorkbenchSessionConfig
-    from management.configuration.runtime import load_system_configuration
+    from infrastructure.system_configuration.runtime import load_system_configuration
     from management.services.conversation.service import create_new_conversation
 
     load_system_configuration()
@@ -82,7 +82,7 @@ def seed_workbench(token):
 
 def seed_creators(token, kind):
     from contracts.agent.requests import WorkbenchSessionConfig
-    from management.configuration.runtime import load_system_configuration
+    from infrastructure.system_configuration.runtime import load_system_configuration
     from management.services.agent.system.provider import system_agent_provider
     from management.services.conversation.creation_history import create_creation_conversation
 

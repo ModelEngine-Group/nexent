@@ -7,71 +7,63 @@ import psycopg2
 import pytest
 from psycopg2 import sql
 
-from local_auth import disposable_database
+from local_auth import disposable_database, migrate_dsn, migrate_connection
+
 
 pytestmark = [pytest.mark.case_id("AUTH-USER-ADMIN-D5-001"), pytest.mark.stage("D5")]
-MIGRATIONS = Path(__file__).resolve().parents[3] / "deploy/sql/migrations"
-PERMISSIONS = MIGRATIONS / "v2.9.1_023_permission_evolution.sql"
-USERNAMES = MIGRATIONS / "v2.9.1_024_account_usernames.sql"
+@pytest.fixture
+def prior_database():
+    with disposable_database() as dsn:
+        migrate_dsn(dsn, revision="v2.9.0")
+        with psycopg2.connect(dsn) as conn, conn.cursor() as cursor:
+            cursor.execute("""TRUNCATE nexent.user_account_t, nexent.role_permission_t;
+                ALTER TABLE nexent.user_account_t ADD COLUMN IF NOT EXISTS username varchar(100);
+                ALTER TABLE nexent.user_account_t ALTER COLUMN updated_by SET DEFAULT 'owner';
+                ALTER TABLE nexent.user_account_t ALTER COLUMN update_time SET DEFAULT '2020-01-01';
+                ALTER TABLE nexent.user_account_t ALTER COLUMN password_hash SET DEFAULT 'existing';
+                ALTER TABLE nexent.user_account_t ALTER COLUMN password_login_enabled SET DEFAULT true;
+                CREATE FUNCTION public.seed_account_identity() RETURNS trigger LANGUAGE plpgsql AS $$
+                BEGIN NEW.user_id=coalesce(NEW.user_id,'fixture-' || NEW.account_id); RETURN NEW; END $$;
+                CREATE TRIGGER seed_account_identity BEFORE INSERT ON nexent.user_account_t
+                  FOR EACH ROW EXECUTE FUNCTION public.seed_account_identity();
+            """)
+        yield dsn
 
 
-def test_permission_schema_backfills_legacy_access_and_replays_safely():
-    with disposable_database() as dsn, psycopg2.connect(dsn) as conn, conn.cursor() as cursor:
+def test_permission_schema_backfills_legacy_access_and_replays_safely(prior_database):
+    with psycopg2.connect(prior_database) as conn, conn.cursor() as cursor:
         cursor.execute("""
-            CREATE SCHEMA nexent;
-            CREATE TABLE nexent.user_account_t (user_id text, user_roles varchar(30)[]);
-            INSERT INTO nexent.user_account_t VALUES ('operator', ARRAY['ADMIN','DEV']);
-            CREATE TABLE nexent.role_permission_t (id int, permission_type text, permission_subtype text);
-            INSERT INTO nexent.role_permission_t VALUES (1, 'KB', 'READ');
-            CREATE TABLE nexent.tenant_group_info_t (
-                group_id integer PRIMARY KEY, tenant_id text, delete_flag char(1),
-                parent_group_id integer, group_path varchar(128)
-            );
-            INSERT INTO nexent.tenant_group_info_t VALUES
-                (1, 'tenant', 'N', NULL, '/1/'), (2, 'tenant', 'N', 1, '/1/2/'),
-                (3, 'other', 'N', NULL, '/3/'), (4, 'tenant', 'Y', NULL, '/4/');
-            CREATE TABLE nexent.aidp_kb_permission_t (
-                kb_id text, tenant_id text, created_by text, owner_user_id text,
-                group_ids jsonb, ingroup_permission text, delete_flag char(1)
-            );
-            INSERT INTO nexent.aidp_kb_permission_t VALUES
-                ('aidp-shared', 'tenant', NULL, 'operator', '[2, 3, 4]', 'EDIT', 'N');
-            CREATE TABLE nexent.model_record_t (model_id integer, delete_flag char(1));
-            INSERT INTO nexent.model_record_t VALUES (7, 'N'), (8, 'Y');
+            INSERT INTO nexent.user_account_t (user_id,user_roles) VALUES ('operator', ARRAY['ADMIN','DEV']);
+            INSERT INTO nexent.role_permission_t (role_permission_id,user_role,permission_type,permission_subtype) VALUES (1,'DEV','KB','READ');
+            TRUNCATE nexent.tenant_group_info_t;
+            ALTER TABLE nexent.tenant_group_info_t ALTER COLUMN group_name SET DEFAULT 'fixture-group';
+            ALTER TABLE nexent.tenant_group_info_t ADD COLUMN IF NOT EXISTS parent_group_id integer, ADD COLUMN IF NOT EXISTS group_path varchar(128);
+            INSERT INTO nexent.tenant_group_info_t (group_id,tenant_id,delete_flag,parent_group_id,group_path) VALUES
+                (1,'tenant','N',NULL,'/1/'),(2,'tenant','N',1,'/1/2/'),(3,'other','N',NULL,'/3/'),(4,'tenant','Y',NULL,'/4/');
+            INSERT INTO nexent.aidp_kb_permission_t (kb_id,tenant_id,created_by,owner_user_id,group_ids,ingroup_permission,delete_flag)
+                VALUES ('aidp-shared','tenant',NULL,'operator','[2,3,4]','EDIT','N');
+            INSERT INTO nexent.model_record_t (model_id,model_name,delete_flag) VALUES (7,'fixture-model','N'),(8,'deleted-model','Y');
+            INSERT INTO nexent.knowledge_record_t (index_name,tenant_id,created_by,group_ids,ingroup_permission,delete_flag) VALUES
+                ('shared','tenant','operator','1,1,2,3,4,9999999999','READ_ONLY','N'),
+                ('private','tenant','operator','1','PRIVATE','N'),('empty','tenant','operator','','EDIT','N');
+            INSERT INTO nexent.ag_tenant_agent_t (agent_id,tenant_id,created_by,group_ids,ingroup_permission,delete_flag)
+                VALUES (31,'tenant','operator','1','EDIT','N');
+            INSERT INTO nexent.mcp_record_t (mcp_id,tenant_id,created_by,group_ids,ingroup_permission,delete_flag) VALUES
+                (41,'tenant','operator',NULL,'PRIVATE','N'),(42,'tenant','operator','2','READ_ONLY','N');
+            INSERT INTO nexent.ag_skill_info_t (skill_id,skill_name,tenant_id,created_by,group_ids,ingroup_permission,delete_flag)
+                VALUES (51,'fixture-skill','tenant','operator','1','READ_ONLY','N');
+            SELECT setval(pg_get_serial_sequence('nexent.tenant_group_info_t','group_id'),4);
+            SELECT setval(pg_get_serial_sequence('nexent.role_permission_t','role_permission_id'),1);
         """)
-        for table, key, data_type in (
-            ("knowledge_record_t", "index_name", "text"),
-            ("ag_tenant_agent_t", "agent_id", "integer"),
-            ("mcp_record_t", "mcp_id", "integer"),
-            ("ag_skill_info_t", "skill_id", "integer"),
-        ):
-            cursor.execute(sql.SQL("""
-                CREATE TABLE nexent.{} (
-                    {} {}, tenant_id text, created_by text,
-                    group_ids text, ingroup_permission text, delete_flag char(1)
-                )
-            """).format(sql.Identifier(table), sql.Identifier(key), sql.SQL(data_type)))
-
-        cursor.execute("""
-            INSERT INTO nexent.knowledge_record_t VALUES
-                ('shared', 'tenant', 'operator', '1,1,2,3,4,9999999999', 'READ_ONLY', 'N'),
-                ('private', 'tenant', 'operator', '1', 'PRIVATE', 'N'),
-                ('empty', 'tenant', 'operator', '', 'EDIT', 'N');
-            INSERT INTO nexent.ag_tenant_agent_t VALUES (31, 'tenant', 'operator', '1', 'EDIT', 'N');
-            INSERT INTO nexent.mcp_record_t VALUES
-                (41, 'tenant', 'operator', NULL, 'PRIVATE', 'N'),
-                (42, 'tenant', 'operator', '2', 'READ_ONLY', 'N');
-            INSERT INTO nexent.ag_skill_info_t VALUES (51, 'tenant', 'operator', '1', 'READ_ONLY', 'N');
-        """)
-        migration = PERMISSIONS.read_text(encoding="utf-8")
-        cursor.execute(migration)
+        cursor.execute("SELECT setval(pg_get_serial_sequence('nexent.user_account_t','account_id'), GREATEST(1,(SELECT coalesce(max(account_id),1) FROM nexent.user_account_t)))")
+        migrate_connection(conn)
 
         cursor.execute("SELECT user_roles, must_change_password FROM nexent.user_account_t")
         assert cursor.fetchall() == [(["ADMIN", "DEV"], False)]
-        cursor.execute("SELECT permission_type, permission_subtype, tenant_id FROM nexent.role_permission_t")
+        cursor.execute("SELECT permission_type, permission_subtype, tenant_id FROM nexent.role_permission_t WHERE role_permission_id=1")
         assert cursor.fetchall() == [("KB", "READ", "")]
         cursor.execute("SELECT to_regclass('nexent.role_tenant_t')")
-        assert cursor.fetchone() == (None,)
+        assert cursor.fetchone()[0] is not None
         cursor.execute("""
             SELECT is_identity, data_type, column_default
             FROM information_schema.columns
@@ -95,27 +87,22 @@ def test_permission_schema_backfills_legacy_access_and_replays_safely():
             ("aidp_kb", "aidp-shared", 2, "groups", "edit"),
             ("kb", "shared", 1, "groups", "view"),
             ("kb", "shared", 2, "groups", "view"),
-            ("mcp", "41", None, "all", "edit"),
             ("mcp", "42", 2, "groups", "view"),
             ("model", "7", None, "all", "use"),
             ("skill", "51", 1, "groups", "view"),
         ]
         cursor.execute("UPDATE nexent.user_account_t SET must_change_password = TRUE")
-        cursor.execute(migration)
+        cursor.execute("SELECT setval(pg_get_serial_sequence('nexent.user_account_t','account_id'), GREATEST(1,(SELECT coalesce(max(account_id),1) FROM nexent.user_account_t)))")
+        migrate_connection(conn)
         cursor.execute(grants)
         assert cursor.fetchall() == first
         cursor.execute("SELECT must_change_password FROM nexent.user_account_t")
         assert cursor.fetchall() == [(True,)]
 
-def test_username_backfill_audits_only_accounts_updated_and_preserves_replay_state():
-    with disposable_database() as dsn, psycopg2.connect(dsn) as conn, conn.cursor() as cursor:
+def test_username_backfill_audits_only_accounts_updated_and_preserves_replay_state(prior_database):
+    with psycopg2.connect(prior_database) as conn, conn.cursor() as cursor:
         cursor.execute("""
-            CREATE SCHEMA nexent;
-            CREATE TABLE nexent.user_account_t (
-                account_id int PRIMARY KEY, username varchar(100), source_metadata jsonb,
-                delete_flag char(1), updated_by varchar(100), update_time timestamp
-            );
-            INSERT INTO nexent.user_account_t VALUES
+            INSERT INTO nexent.user_account_t (account_id,username,source_metadata,delete_flag,updated_by,update_time) VALUES
                 (1, NULL, '{"display_name": " Migrated User "}', 'N', 'old', '2020-01-01'),
                 (2, 'Chosen name', '{"display_name": "Old Name"}', 'N', 'owner', '2020-01-01'),
                 (3, NULL, '{"display_name": "legacy@example.com"}', 'N', 'old', '2020-01-01'),
@@ -123,8 +110,8 @@ def test_username_backfill_audits_only_accounts_updated_and_preserves_replay_sta
                 (5, NULL, '{"display_name": "duplicate"}', 'N', 'old', '2020-01-01'),
                 (6, NULL, '{"display_name": "Deleted User"}', 'Y', 'old', '2020-01-01');
         """)
-        migration = USERNAMES.read_text(encoding="utf-8")
-        cursor.execute(migration)
+        cursor.execute("SELECT setval(pg_get_serial_sequence('nexent.user_account_t','account_id'), GREATEST(1,(SELECT coalesce(max(account_id),1) FROM nexent.user_account_t)))")
+        migrate_connection(conn)
         cursor.execute("""
             SELECT username, updated_by, update_time > timestamp '2020-01-01'
             FROM nexent.user_account_t ORDER BY account_id
@@ -139,21 +126,15 @@ def test_username_backfill_audits_only_accounts_updated_and_preserves_replay_sta
         first = cursor.fetchall()
         conn.commit()
 
-        cursor.execute(migration)
+        cursor.execute("SELECT setval(pg_get_serial_sequence('nexent.user_account_t','account_id'), GREATEST(1,(SELECT coalesce(max(account_id),1) FROM nexent.user_account_t)))")
+        migrate_connection(conn)
         cursor.execute(state)
         assert cursor.fetchall() == first
 
 
-def test_email_username_backfill_skips_conflicts_and_preserves_login_and_replay():
-    with disposable_database() as dsn, psycopg2.connect(dsn) as conn, conn.cursor() as cursor:
+def test_email_username_backfill_skips_conflicts_and_preserves_login_and_replay(prior_database):
+    with psycopg2.connect(prior_database) as conn, conn.cursor() as cursor:
         cursor.execute("""
-            CREATE SCHEMA nexent;
-            CREATE TABLE nexent.user_account_t (
-                account_id int PRIMARY KEY, user_email varchar(255), username varchar(100),
-                source_metadata jsonb, delete_flag char(1) DEFAULT 'N',
-                updated_by text DEFAULT 'owner', update_time timestamp DEFAULT '2020-01-01',
-                password_hash text DEFAULT 'existing', password_login_enabled boolean DEFAULT true
-            );
             INSERT INTO nexent.user_account_t (account_id, user_email, username) VALUES
                 (1, 'a@a.a', NULL), (2, 'First.Last+tag@example.org', ''),
                 (3, 'space@example.org', '   '), (4, 'owner@example.org', 'Chosen'),
@@ -166,14 +147,15 @@ def test_email_username_backfill_skips_conflicts_and_preserves_login_and_replay(
             UPDATE nexent.user_account_t SET delete_flag = 'Y' WHERE account_id IN (16, 17);
             INSERT INTO nexent.user_account_t (account_id, user_email, source_metadata) VALUES
                 (19, 'mail@org', '{"display_name": "Imported"}'),
-                (20, 'imported@org', NULL), (21, 'fallback@org', '{"display_name": "fallback@org"}');
+                (20, 'imported@org', 'null'::jsonb), (21, 'fallback@org', '{"display_name": "fallback@org"}');
         """)
         login = "SELECT account_id, user_email, password_hash, password_login_enabled FROM nexent.user_account_t ORDER BY 1"
         cursor.execute(login)
         credentials = cursor.fetchall()
-        cursor.execute(USERNAMES.read_text(encoding="utf-8"))
-        migration = (MIGRATIONS / "v2.9.2_003_email_usernames.sql").read_text(encoding="utf-8")
-        cursor.execute(migration)
+        cursor.execute("SELECT setval(pg_get_serial_sequence('nexent.user_account_t','account_id'), GREATEST(1,(SELECT coalesce(max(account_id),1) FROM nexent.user_account_t)))")
+        migrate_connection(conn)
+        cursor.execute("SELECT setval(pg_get_serial_sequence('nexent.user_account_t','account_id'), GREATEST(1,(SELECT coalesce(max(account_id),1) FROM nexent.user_account_t)))")
+        migrate_connection(conn)
         cursor.execute("""
             SELECT account_id, username, updated_by, update_time > timestamp '2020-01-01'
             FROM nexent.user_account_t ORDER BY account_id
@@ -192,6 +174,7 @@ def test_email_username_backfill_skips_conflicts_and_preserves_login_and_replay(
         cursor.execute(state)
         before = cursor.fetchall()
         conn.commit()
-        cursor.execute(migration)
+        cursor.execute("SELECT setval(pg_get_serial_sequence('nexent.user_account_t','account_id'), GREATEST(1,(SELECT coalesce(max(account_id),1) FROM nexent.user_account_t)))")
+        migrate_connection(conn)
         cursor.execute(state)
         assert cursor.fetchall() == before

@@ -16,6 +16,31 @@ vi.mock("@/lib/auth", () => ({
     globalThis.fetch(...args),
 }));
 
+it("only forwards an edit origin for a new edited turn", async () => {
+  const fetch = vi.fn().mockImplementation(async () => new Response(""));
+  vi.stubGlobal("fetch", fetch);
+  try {
+    const turn = { query: "Updated", history: [], conversation_id: 42 };
+    await conversationService.runAgent({
+      ...turn,
+      edited_from_message_id: 501,
+    });
+    await conversationService.runAgent(turn);
+    await conversationService.runAgent({
+      ...turn,
+      edited_from_message_id: 501,
+      retry_user_message_id: 502,
+    });
+    expect(
+      fetch.mock.calls.map(
+        ([, options]) => JSON.parse(options.body).edited_from_message_id
+      )
+    ).toEqual([501, undefined, undefined]);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
 it("ordinary retry forwards the saved target and acknowledges user index zero", async () => {
   const fetch = vi
     .fn()

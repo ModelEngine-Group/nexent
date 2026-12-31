@@ -33,12 +33,14 @@ export SUPABASE_POSTGRES_PORT="${SUPABASE_POSTGRES_PORT:-5432}"
 export SUPABASE_POSTGRES_USER="${SUPABASE_POSTGRES_USER:-postgres}"
 export SUPABASE_POSTGRES_DB="${SUPABASE_POSTGRES_DB:-supabase}"
 runner="$NEXENT_ACCOUNT_TOOLS/../../../common/run-sql-migrations.sh"
-if [ "$deploy" = false ] || [ -f "$runner" ]; then
+if [ -f "$runner" ]; then
+  # Source checkouts use their adjacent SQL tree; installed images use runner defaults.
   sql_dir="$(cd "$NEXENT_ACCOUNT_TOOLS/../.." && pwd)"
   export NEXENT_SQL_MIGRATION_DIR="${NEXENT_SQL_MIGRATION_DIR:-$sql_dir/migrations}"
   export NEXENT_SQL_INIT_FILE="${NEXENT_SQL_INIT_FILE:-$sql_dir/init.sql}"
+else
+  runner=/opt/nexent/scripts/run-sql-migrations.sh
 fi
-[ -f "$runner" ] || runner=/opt/nexent/scripts/run-sql-migrations.sh
 mode=--preview-accounts
 if [ "$deploy" = true ]; then
   [ "$apply" = true ] || { echo 'Deployment requires apply.' >&2; exit 2; }

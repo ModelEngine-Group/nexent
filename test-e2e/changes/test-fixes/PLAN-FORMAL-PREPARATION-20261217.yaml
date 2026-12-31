@@ -11,7 +11,14 @@ change:
     independently verify managed Core and execute major replan as step 9 rather than
     hiding it in final assertions. Set bounded aggregate budgets for multi-turn real-model
     Cases without altering provider request timeout or treating original timeouts
-    as passes.'
+    as passes. In PW-CHAT-03 the Local model could complete every step in the same
+    group of tool calls before the browser sent Stop. Bind an owned MCP checkpoint
+    after the first completed step and require its wire receipt before Stop so the
+    persisted unfinished-state assertion exercises an interrupted run. Explain the
+    existing literal standalone Planning-call contract in the disposable Agents
+    so Local actions reach the business assertions. Confirm the final D4 turn
+    with its dedicated completion indicator and terminal history, because text
+    from an earlier reasoning block can remain in a completed response.'
   affected_features:
     existing:
     - F-059

@@ -4,8 +4,8 @@ change:
   change_type: bugfix
   bug_id: KB-SOURCE-READ-20261230
   title: Enforce current knowledge grants on source file reads and download links
-  description: Resolve committed source ownership before serving the original or issuing a link.
-  observed_behavior: Generic file reads checked the session without checking the knowledge resource.
+  description: Use the committed knowledge ID to check current grants when serving a source, issuing a link or opening it.
+  observed_behavior: Source links could be reused after access was revoked or forwarded to another account.
   expected_behavior: Only current readers of the owning knowledge base receive a source or a usable link.
   escaped_stage: D2
   coverage_gap:
@@ -27,7 +27,8 @@ change:
     test_selectors:
       - test/backend/services/test_file_management_service.py::TestCheckFileAccess
       - test/backend/services/test_file_management_service.py::TestGetFileUrlImpl
-      - test/backend/services/test_storage_object_deletion.py
+      - test/backend/services/test_knowledge_source_access.py
+      - test/backend/infrastructure/test_run_file_storage.py
       - test/backend/app/test_file_management_app.py
       - test/backend/app/test_vectordatabase_app.py::test_retained_chunks_use_live_kb_access_after_source_removal
       - test/backend/contracts/test_object_tickets.py

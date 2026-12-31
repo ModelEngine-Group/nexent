@@ -78,14 +78,11 @@ const AidpOntologyRecentTasksPopover: React.FC<
         </div>
       ) : (
         <div className={styles.list}>
-          {tasks.map((task, index) => {
+          {tasks.map((task) => {
             const status = ontologyTaskStatus(task.status);
             const progress = task.progress ?? 0;
             return (
-              <div
-                key={task.task_id ?? `${task.task_type ?? "task"}-${index}`}
-                className={styles.item}
-              >
+              <div key={task.task_id} className={styles.item}>
                 <div className={styles.itemLine}>
                   <span className={styles.itemName}>
                     {ontologyTaskTypeLabel(t, task.task_type)}
@@ -93,7 +90,7 @@ const AidpOntologyRecentTasksPopover: React.FC<
                   <span className={styles.itemId}>
                     (
                     {t("aidpKnowledge.ontologyTaskInlineId", {
-                      id: task.task_id ?? "—",
+                      id: task.task_id,
                     })}
                     )
                   </span>

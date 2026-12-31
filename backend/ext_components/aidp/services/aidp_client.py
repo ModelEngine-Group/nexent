@@ -21,14 +21,6 @@ from contracts.errors.exceptions import AppException
 logger = logging.getLogger("aidp_service")
 
 _MAX_UPSTREAM_ERROR_REASON_LENGTH = 1000
-_UPSTREAM_ERROR_KEYS = (
-    "reason_zh",
-    "reason_en",
-    "details",
-    "message",
-    "detail",
-    "error",
-)
 
 _AIDP_RETRY_MAX_ATTEMPTS = 3
 _AIDP_RETRY_BACKOFF_FACTOR = 0.5
@@ -70,19 +62,6 @@ def _normalize_upstream_error(value: Any) -> str | None:
     if isinstance(value, str):
         normalized = " ".join(value.split())
         return normalized or None
-    if isinstance(value, dict):
-        for key in _UPSTREAM_ERROR_KEYS:
-            reason = _normalize_upstream_error(value.get(key))
-            if reason:
-                return reason
-    if isinstance(value, list):
-        reasons = [
-            reason
-            for item in value
-            if (reason := _normalize_upstream_error(item))
-        ]
-        if reasons:
-            return "; ".join(reasons)
     return None
 
 
@@ -123,10 +102,10 @@ def _response_error(response: httpx.Response) -> _AidpError:
     if isinstance(payload, dict):
         error = payload.get("error")
         source = error if isinstance(error, dict) else payload
-        code = source.get("code", payload.get("error_code"))
+        code = source.get("code")
         if not isinstance(code, int) or isinstance(code, bool):
             code = None
-        reason = _display_reason(source.get("message")) or _display_reason(payload.get("error_msg"))
+        reason = _display_reason(source.get("message"))
         if not reason:
             detail = payload.get("detail")
             reason = _validation_reason(detail) if isinstance(detail, list) else _display_reason(detail)

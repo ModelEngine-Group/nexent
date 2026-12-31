@@ -250,12 +250,12 @@ delivery = file_management_app.delivery
 
 @pytest.fixture(autouse=True)
 def source_grants(monkeypatch):
-    async def granted(names, user, tenant, **kwargs):
+    async def granted(operation, check, names, user, tenant, **kwargs):
         return {key: (user, tenant, 1, 2) for key in names} if user == "user1" else {}
 
     monkeypatch.setattr(delivery, "read_download", _stub_read_download)
     monkeypatch.setattr("management.services.file.access.check_file_access", _stub_check_file_access)
-    monkeypatch.setattr("management.services.file.source.authorization.source_read_bindings", granted)
+    monkeypatch.setattr("management.services.file.access.run_blocking", granted)
 
 
 def test_preview_preparation_deadline_keeps_production_envelope_without_error(monkeypatch, caplog):
@@ -954,7 +954,7 @@ async def test_source_link_rejects_invalid_ttl_for_single_and_batch():
 @pytest.mark.asyncio
 async def test_source_outage_is_not_a_permission_denial(monkeypatch):
     key = "knowledge_base/one"
-    monkeypatch.setattr("management.services.file.source.authorization.source_read_bindings",
+    monkeypatch.setattr("management.services.file.access.run_blocking",
                         AsyncMock(side_effect=Unavailable()))
     prepare = AsyncMock()
     monkeypatch.setattr(file_management_app, "resolve_preview_file", prepare)
@@ -970,11 +970,11 @@ async def test_source_outage_is_not_a_permission_denial(monkeypatch):
 async def test_batch_distinguishes_unavailable_and_denied_sources(monkeypatch):
     allowed, offline, denied = ("knowledge_base/" + name for name in ("one", "two", "three"))
 
-    async def mixed(names, user, tenant, *, unavailable):
+    async def mixed(operation, check, names, user, tenant, *, unavailable, **kwargs):
         unavailable.add(offline)
         return {allowed: (user, tenant, 1, 2)}
 
-    monkeypatch.setattr("management.services.file.source.authorization.source_read_bindings", mixed)
+    monkeypatch.setattr("management.services.file.access.run_blocking", mixed)
     issue = AsyncMock(return_value={"success": True, "url": "/authorized"})
     monkeypatch.setattr(file_management_app, "get_file_url_impl", issue)
     batch = await file_management_app.get_storage_file_batch_urls(
@@ -987,7 +987,7 @@ async def test_batch_distinguishes_unavailable_and_denied_sources(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_failed_batch_lookup_does_not_sign_or_expose_internal_details(monkeypatch):
-    monkeypatch.setattr("management.services.file.source.authorization.source_read_bindings",
+    monkeypatch.setattr("management.services.file.access.run_blocking",
                         AsyncMock(side_effect=RuntimeError("internal lookup failure")))
     issue = AsyncMock()
     monkeypatch.setattr(file_management_app, "get_file_url_impl", issue)
@@ -1002,7 +1002,7 @@ async def test_failed_batch_lookup_does_not_sign_or_expose_internal_details(monk
 
 @pytest.mark.asyncio
 async def test_source_authorization_timeout_does_not_open_download(monkeypatch):
-    monkeypatch.setattr("management.services.file.source.authorization.source_read_bindings",
+    monkeypatch.setattr("management.services.file.access.run_blocking",
                         AsyncMock(side_effect=DeadlineExceeded()))
     opening = AsyncMock()
     monkeypatch.setattr(delivery, "open_download", opening)
@@ -1017,7 +1017,7 @@ async def test_source_authorization_timeout_does_not_open_download(monkeypatch):
 @pytest.mark.asyncio
 async def test_source_authorization_backpressure_keeps_existing_error(monkeypatch):
     busy = file_management_app.ManagementReadBusyError
-    monkeypatch.setattr("management.services.file.source.authorization.source_read_bindings", AsyncMock(side_effect=busy()))
+    monkeypatch.setattr("management.services.file.access.run_blocking", AsyncMock(side_effect=busy()))
     with pytest.raises(busy):
         await file_management_app.get_storage_file(
             object_name="knowledge_base/one", download="stream", expires=60, filename=None,
@@ -1142,7 +1142,7 @@ async def test_get_storage_file_batch_urls_mixed(monkeypatch):
 @pytest.mark.asyncio
 async def test_get_storage_file_batch_urls_all_denied(monkeypatch):
     """Test batch URLs when all files are denied access."""
-    monkeypatch.setattr("management.services.file.source.authorization.source_read_bindings", AsyncMock(return_value={}))
+    monkeypatch.setattr("management.services.file.access.run_blocking", AsyncMock(return_value={}))
 
     async def fake_get(object_name, expires, **kwargs):
         return {"success": True, "url": "http://u"}
@@ -2225,3 +2225,34 @@ def make_download_request():
     async def receive():
         await asyncio.Event().wait()
     return types.SimpleNamespace(receive=receive)
+
+
+@pytest.mark.asyncio
+async def test_denied_knowledge_reads_never_open_or_sign(mocker):
+    from fastapi import HTTPException
+
+    key = "knowledge_base/station.txt"
+    mocker.patch("management.services.file.access.run_blocking", new_callable=AsyncMock, return_value={})
+    calls = [mocker.patch.object(file_management_app, name) for name in (
+        "resolve_preview_file", "open_preview", "get_file_url_impl", "issue_download_url",
+    )]
+    calls.extend(mocker.patch.object(delivery, name) for name in (
+        "get_file_url_impl", "open_download", "read_download",
+    ))
+    args = dict(http_request=make_download_request(), object_name=key, authorization=MOCK_AUTH)
+    with pytest.raises(HTTPException) as denied:
+        await file_management_app.preview_file(**args)
+    assert denied.value.status_code == 403
+    for mode in ("ignore", "redirect", "stream", "base64"):
+        with pytest.raises(HTTPException) as denied:
+            await file_management_app.get_storage_file(download=mode, **args)
+        assert denied.value.status_code == 403
+    batch = await file_management_app.get_storage_file_batch_urls(
+        request_data={"object_names": [key]}, authorization=MOCK_AUTH,
+    )
+    assert batch["failed_count"] == 1 and "url" not in batch["results"][0]
+    mocker.patch.object(file_management_app, "list_files_impl", return_value=[{"key": key}])
+    listing = await file_management_app.get_storage_files(authorization=MOCK_AUTH)
+    assert listing == {"total": 0, "files": []}
+    for call in calls:
+        call.assert_not_called()

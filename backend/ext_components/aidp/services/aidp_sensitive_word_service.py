@@ -122,16 +122,6 @@ def _request(
     return response
 
 
-def _unwrap(payload: Any) -> dict[str, Any]:
-    """Merge a ``data`` envelope into the top-level object."""
-    if not isinstance(payload, dict):
-        return {}
-    data = payload.get("data")
-    if isinstance(data, dict):
-        return {**payload, **data}
-    return payload
-
-
 def _normalize_mode(value: Any) -> str:
     mode = str(value or "").upper()
     return mode if mode in _WORD_MODES else ""
@@ -141,8 +131,6 @@ def _normalize_item(raw: Any) -> dict[str, Any] | None:
     if not isinstance(raw, dict):
         return None
     word_id = raw.get("id")
-    if word_id is None:
-        word_id = raw.get("sensitive_word_id") or raw.get("word_id")
     word = raw.get("word")
     if word_id is None or not isinstance(word, str) or not word:
         return None
@@ -153,7 +141,7 @@ def _normalize_item(raw: Any) -> dict[str, Any] | None:
         "description": raw.get("description") or "",
         "source": str(raw.get("source") or "CUSTOM").upper(),
     }
-    for key in ("create_time", "update_time", "created_at", "updated_at"):
+    for key in ("create_time", "update_time"):
         if raw.get(key) is not None:
             item[key] = raw[key]
     return item
@@ -182,9 +170,7 @@ def list_sensitive_words_impl(
     normalized_url = _validate_params(server_url, api_key)
     path = _build_list_path(kds_id, page, page_size, keyword, mode)
     response = _request("GET", normalized_url, path, api_key=api_key)
-    payload = _response_json(response)
-
-    container = _unwrap(payload)
+    container = _response_json(response)
     raw_items = container.get("value")
     if not isinstance(raw_items, list):
         raise AppException(
@@ -200,17 +186,11 @@ def list_sensitive_words_impl(
             continue
         items.append(item)
 
-    raw_total = container.get("total_count")
-    total = (
-        int(raw_total)
-        if isinstance(raw_total, int) and not isinstance(raw_total, bool)
-        else (page - 1) * page_size + len(items)
-    )
     next_link = container.get("next_link")
     return {
         "value": items,
         "next_link": next_link if isinstance(next_link, str) else None,
-        "total_count": total,
+        "total_count": container["total_count"],
     }
 
 
@@ -225,7 +205,7 @@ def get_sensitive_word_impl(
     response = _request(
         "GET", normalized_url, _item_path(kds_id, word_id), api_key=api_key
     )
-    item = _normalize_item(_unwrap(_response_json(response)))
+    item = _normalize_item(_response_json(response))
     if item is None:
         raise AppException(
             ErrorCode.AIDP_RESPONSE_ERROR,
@@ -251,11 +231,7 @@ def create_sensitive_word_impl(
         api_key=api_key,
         json_body={"word": word, "mode": mode, "description": description},
     )
-    payload = _decode_body(response)
-    data = payload.get("data") if isinstance(payload, dict) else None
-    word_id = data.get("id") if isinstance(data, dict) else None
-    if word_id is None and isinstance(payload, dict):
-        word_id = payload.get("id")
+    word_id = _response_json(response).get("id")
     if word_id is None:
         raise AppException(
             ErrorCode.AIDP_RESPONSE_ERROR,

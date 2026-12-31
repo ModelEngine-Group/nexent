@@ -143,17 +143,20 @@ async def test_stale_revision_fails_before_opening_any_provider(boundary):
 
 
 @pytest.mark.asyncio
-async def test_reauthorization_failure_never_returns_partial_results(boundary):
+async def test_reauthorization_failure_never_returns_partial_results(boundary, caplog):
     s = boundary
     s.client.authorize_collection_metadata.side_effect = [s.grants, ScopeDenied()]
     with pytest.raises(ScopeDenied):
         await invoke(s)
     assert s.opened == s.closed == [2, 1]
+    record, = [item for item in caplog.records if item.name == module.__name__]
+    assert record.exc_info[0] is ScopeDenied
+    assert 'phase=authorize_after knowledge_ids=[2, 1]' in record.getMessage()
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize('phase', ['exists', 'scope', 'describe'])
-async def test_invalid_or_unavailable_provider_response_stops_the_batch(boundary, phase):
+async def test_invalid_or_unavailable_provider_response_stops_the_batch(boundary, phase, caplog):
     s = boundary
     if phase == 'exists':
         s.vectors[2].collection_exists.side_effect = Unavailable()
@@ -164,6 +167,10 @@ async def test_invalid_or_unavailable_provider_response_stops_the_batch(boundary
     with pytest.raises(ScopeDenied if phase == 'scope' else Unavailable):
         await invoke(s)
     assert s.opened == s.closed == [2] and s.client.authorize_collection_metadata.await_count == 1
+    if phase == 'scope':
+        record, = [item for item in caplog.records if item.name == module.__name__]
+        assert record.exc_info[0] is ScopeDenied
+        assert 'phase=read knowledge_ids=[2, 1]' in record.getMessage()
 
 
 @pytest.mark.asyncio

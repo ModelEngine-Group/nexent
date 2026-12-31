@@ -4,9 +4,13 @@
 
 import asyncio
 import re
+import sys
 import time
+from contextlib import asynccontextmanager
+from types import ModuleType
 
 import pytest
+from fastapi import FastAPI
 
 from contracts.constants import environment
 from shared.cases import special_case_params
@@ -15,6 +19,13 @@ CASE_ID = "REL-AUTO-1FAFCA5A681580F5"
 PENDING_TASKS = ("hang-task-1", "hang-task-2")
 SECRET = re.compile(r"(?i)(bearer\s+[a-z0-9._~+/=-]{8,}|sk-[a-z0-9]{16,}"
                     r"|(?:api[_-]?key|access[_-]?key|secret|password|token)\s*[:=]\s*\S{6,})")
+
+
+@pytest.fixture(autouse=True)
+def isolate_branding_file_lock_import(monkeypatch):
+    if sys.platform == "win32":
+        # The app imports the Linux branding lock at startup. These selectors never use it.
+        monkeypatch.setitem(sys.modules, "fcntl", ModuleType("fcntl"))
 
 
 @pytest.mark.parametrize("case", special_case_params([CASE_ID]))
@@ -34,6 +45,10 @@ async def test_runtime_lifespan_graceful_shutdown_order(case, monkeypatch, caplo
 
     async def noop(*args):
         return None
+
+    @asynccontextmanager
+    async def inactive_background_service(*_args):
+        yield
 
     async def run(lane, _spec, function, *args):
         assert lane == "control-io"
@@ -77,7 +92,16 @@ async def test_runtime_lifespan_graceful_shutdown_order(case, monkeypatch, caplo
     monkeypatch.setattr(runtime, "start_system_configuration", noop)
     monkeypatch.setattr(runtime, "stop_system_configuration", stop_configuration)
     monkeypatch.setattr(runtime, "configure_runtime_coordination", lambda *_: None)
-    monkeypatch.setattr(runtime, "watch_executions", noop)
+    monkeypatch.setattr(runtime, "start_sandbox_proxy", lambda *args, **kwargs: None)
+    for name in (
+        "stop_sandbox_proxy", "_warm_agent_core", "watch_executions", "recover_pending_turns",
+        "recover_first_turns", "recover_memory_jobs", "recover_pending_manual_projections",
+    ):
+        monkeypatch.setattr(runtime, name, noop)
+    monkeypatch.setattr(runtime, "knowledge_lifespan", inactive_background_service)
+    monkeypatch.setattr(runtime, "compaction_outbox_lifespan", inactive_background_service)
+    monkeypatch.setattr(runtime.prepared_run_stops, "close", noop)
+    monkeypatch.setattr(runtime.journal_follower, "close", noop)
     monkeypatch.setattr(runtime, "set_default_thread_manager", lambda *_: None)
     monkeypatch.setattr(runtime, "clear_default_thread_manager", clear_default)
     monkeypatch.setattr(runtime, "shutdown_agent_stream_tasks", stop_streams)
@@ -88,7 +112,7 @@ async def test_runtime_lifespan_graceful_shutdown_order(case, monkeypatch, caplo
     monkeypatch.setattr(SandboxPoolManager, "_instance", Sandbox())
 
     async def exercise_lifespan():
-        async with runtime.runtime_lifespan(None):
+        async with runtime.runtime_lifespan(FastAPI()):
             events.append("running")
 
     started = time.monotonic()

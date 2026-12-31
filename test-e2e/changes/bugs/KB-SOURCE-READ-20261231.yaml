@@ -1,0 +1,39 @@
+schema_version: '1.0'
+change:
+  change_id: KB-SOURCE-READ-20261231
+  change_type: bugfix
+  bug_id: KB-SOURCE-READ-20261231
+  title: Require live knowledge access for browser file reads
+  description: Apply source ownership and knowledge read authorization before preview, download and link issuance.
+  observed_behavior: File reads did not enforce the same knowledge access policy as search.
+  expected_behavior: Only a current reader of the owning knowledge base may read a committed source.
+  escaped_stage: production
+  coverage_gap:
+    type: missing_boundary
+    description: File management tests assumed knowledge objects were shared with every authenticated user.
+  feature_contract_changed: false
+  affected_features:
+    existing: [F-103, V5-PW-KB-LOCAL-01]
+    added: []
+    modified: []
+    retired: []
+  affected_cases:
+    existing: []
+    added: []
+    modified: []
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    behaviors:
+    - Check tenant, unique source ownership and live knowledge permission on every browser read.
+    - Reject access before opening a stream or issuing a link, including batch and list operations.
+    reason: Exercise the authorization boundary independently of storage or an external tenant.
+    test_selectors:
+    - test/backend/services/test_knowledge_source_access.py
+    - test/backend/app/test_file_management_app.py::test_denied_knowledge_reads_never_open_or_sign
+    - test/backend/services/test_file_management_service.py
+  notes: >-
+    See nexent-doc/docs/Developing/management-knowledge-source-read/design.md. The existing knowledge access contract is unchanged.
+    CTR-044 covers Office conversion of attachments, not knowledge grants. The local KB journey
+    covers ingestion and search. Neither proves object authorization across tenants.
+    Dedicated two-tenant live coverage remains a follow-up outside this emergency fix.

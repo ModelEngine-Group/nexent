@@ -5,9 +5,12 @@ implementations:
 - framework: playwright
   file: test.spec.ts
   selector: PW-CHAT-03
+required_mock_services:
+- mcp-server
 notes: Owned planning_chat preparation signs in as the configured tenant administrator,
   selects the existing LLM, and creates/publishes a disposable 20-turn Agent with
-  persisted capacity read-back and registered cleanup. No super-admin, tenant/group
+  persisted capacity read-back and registered cleanup. An owned MCP checkpoint
+  holds execution open after progress so Stop interrupts unfinished work. No super-admin, tenant/group
   reconciliation or shared model updates. Browser preconditions verify the managed
   Core; the complete 3/9/4 journey uses ordinary HITL and agent/run. Bounded aggregate
   Case budget is 1800 seconds; provider and SSE request timeouts are unchanged. Admitted

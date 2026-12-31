@@ -362,7 +362,7 @@ def kb_ledger(monkeypatch):
     """Drive the real storage-object resolver with a controlled ledger."""
     from management.services.file import access
 
-    monkeypatch.setattr("management.services.knowledge_base.source.reference.MINIO_DEFAULT_BUCKET", "test-bucket")
+    monkeypatch.setattr(access.environment, "MINIO_DEFAULT_BUCKET", "test-bucket")
     state = {"ledger": None, "knowledge": None}
 
     def port(key):
@@ -380,7 +380,7 @@ def kb_ledger(monkeypatch):
 
 
 def _kb_rows(tenant):
-    ledger = {"tenant_id": tenant, "knowledge_id": 7, "index_name": "idx-7"}
+    ledger = {"tenant_id": tenant, "knowledge_id": 7, "index_name": "idx-7", "object_name": "knowledge_base/idx-7/doc.pdf"}
     knowledge = {"knowledge_id": 7, "index_name": "idx-7", "tenant_id": tenant}
     return ledger, knowledge
 

@@ -11,7 +11,7 @@ case:
   priority: P0
   status: active
   automation: automated
-  objective: 验证Composer当前Execution模式的核心会话链。
+  objective: 验证智能体对话的流式生成、停止、续聊和会话管理。
   preconditions:
   - 测试Agent使用真实LLM
   - 准备较长输出问题
@@ -22,7 +22,7 @@ case:
     action: 打开/newchat选择run_id Agent。
     expected: Execution真实streaming，Stop后旧流不再追加。
   - order: 2
-    action: 确认模式为Execution，不寻找独立ReAct模式。
+    action: 确认所选智能体的输入框可编辑。
     expected: 停止后可继续发送，刷新恢复一致。
   - order: 3
     action: 输入固定问题发送，观察assistant消息流式增长。
@@ -59,7 +59,7 @@ case:
   actor: Nexent browser user
   journey:
   - 打开/newchat选择run_id Agent。
-  - 确认模式为Execution，不寻找独立ReAct模式。
+  - 确认所选智能体的输入框可编辑。
   - 输入固定问题发送，观察assistant消息流式增长。
   - 生成中点击Stop并等待流式终止。
   - 发送第二条短问题，确认会话可继续。

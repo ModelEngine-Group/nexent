@@ -366,7 +366,7 @@ def _compile_turn(payload, request, reference, actor, *, conversation, boundary,
 
 async def _stage_claimed(payload, request, actor, *, northbound=False, first_job=None):
     user, tenant = actor.user_id, actor.tenant_id
-    scope = conversation_claim_scope(user, tenant, payload.idempotency_key)
+    scope = conversation_claim_scope(user, tenant, payload.idempotency_key, northbound=northbound)
     try:
         saved_user = first_job.source if first_job is not None else None
         created = request.conversation_id is None
@@ -483,6 +483,8 @@ def _turn_record(request, prepared, snapshot, conversation, confirmation):
         "chat_mode": "planning" if request.enable_plan else "execution",
         "agent_id": snapshot.resource.agent_id, "automation": automation,
     }
+    if request.edited_from_message_id is not None:
+        data["edited_from_message_id"] = request.edited_from_message_id
     if request.annotations is not None:
         data["annotations"] = [item.model_dump(mode="json") for item in request.annotations]
     if snapshot.memory_enabled:
@@ -538,7 +540,7 @@ async def prepare_conversation(payload, actor) -> PreparedConversationIngress | 
     return await stage_local_conversation(payload, request, actor)
 
 
-async def stage_local_conversation(payload, request, actor, *, northbound=False):
+async def stage_local_conversation(payload, request, actor, *, northbound=False, northbound_chat=None):
     result = None
 
     async def dispatch(claim, _user, _tenant):
@@ -551,6 +553,7 @@ async def stage_local_conversation(payload, request, actor, *, northbound=False)
     )
     response = await submit_conversation(
         claimed, actor.user_id, actor.tenant_id, dispatch, owner="runtime",
+        northbound_chat=northbound_chat,
         include_claim_headers=not northbound and (request.entrypoint != "workbench" or payload.idempotency_key is not None),
     )
     return result if result is not None else response

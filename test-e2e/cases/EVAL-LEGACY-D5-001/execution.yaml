@@ -1,6 +1,11 @@
 schema_version: '1.0'
 case_id: EVAL-LEGACY-D5-001
-notes: The pytest fixture owns its isolated PostgreSQL container and synthetic grants; no product database or account is used.
+notes: Migration preparation and upgrade verification use the production entrypoint with init.sql and the complete
+  migration directory. Historical baselines are complete product-revision trees. Each run owns a UUID database
+  or container and releases connections and resources in finally. Data seeds and database fault injection are
+  separate from migration execution; no selected file or merged source section is executed by this Case. The
+  pytest fixture owns its isolated PostgreSQL container and synthetic grants; no product database or account
+  is used.
 implementations:
 - framework: pytest
   file: test_migration.py

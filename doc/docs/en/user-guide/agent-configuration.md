@@ -20,6 +20,8 @@ If you already have a template, use the option to create from a template. To reu
 
 ![Create an agent](./assets/agent-configuration/create-agent.png)
 
+To reuse an existing draft, open **More actions** on the agent’s card or table row in **Agent Configuration**, select **Copy**, and confirm. Open **Greeting and example questions** in the copy to see the saved greeting and questions in their original order.
+
 ## 2. Configure with NL2Agent {#configure-with-nl2agent}
 
 NL2Agent is the agent development assistant on the editing page. Use the chat to describe the agent you want to create or the changes you want to make to an existing configuration.
@@ -91,9 +93,33 @@ Use the **Configuration** panel to review a draft generated with NL2Agent or to 
 | Model & Prompt | Select an available model and write a prompt. |
 | Resources | Add knowledge bases, skills, tools, and collaborative agents as needed. |
 | Conversation Guide | Set the greeting and example questions shown when users open a chat. |
-| Permissions | Choose user groups and set their access permissions. |
+| [Permissions](#agent-access) | Choose who can use or edit the agent. |
 | [Guardrail](#guardrails) | Define matching rules and what happens when they match. |
 | Advanced Settings | Adjust options such as the maximum number of execution steps and the run summary. |
+
+### Set agent permissions {#agent-access}
+
+Expand **Permissions** in the agent editor. A new agent grants **View** to each group the creator belongs to at creation time. For example, if you belong only to Engineering, only Engineering is selected. If you belong to no groups, the agent starts as **Private**.
+
+1. Choose **Selected groups** and check the groups that need access. Keep **View** for groups that use the published agent and choose **Edit** for collaborators who maintain the draft.
+2. Choose **Private** for personal testing or **Everyone in this tenant** to share with the whole tenant. Valid changes save automatically. Reopen the section or refresh to check the saved permissions.
+3. To make the agent available in **Agent Chat**, [publish a version](#debug-and-publish) and ask a colleague to start a chat from their account.
+
+The example shows a private agent just after switching to **Selected groups**. Opening the list alone keeps the previous access in place. Select at least one group to save the change.
+
+<figure style="position: relative; margin: 16px 0">
+  <img src="./assets/agent-configuration/agent-access.png" alt="Permissions in the agent editor with Selected groups open and no groups checked yet" />
+  <svg aria-hidden="true" viewBox="0 0 960 540" style="position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none" fill="none" stroke="#eb252c" stroke-width="1.7">
+    <rect x="346" y="243" width="295" height="37" rx="3" />
+    <rect x="346" y="282" width="590" height="162" rx="3" />
+  </svg>
+</figure>
+
+**What can colleagues use through the agent?**
+
+- During a chat, the agent can call its bound MCP tools and skills. To select these resources in another agent or change them, check [MCP service and skill access](./resource-repository/overview#access) separately.
+- Retrieval also checks the caller's knowledge base access. If a colleague can chat but cannot retrieve a document, grant their group **View** under [knowledge base access permissions](./knowledge-configuration#set-access-permissions) and try the same question again.
+- When changing the model, an editor can only select a [model they can use](./model-configuration#model-access).
 
 ### Write the prompt
 

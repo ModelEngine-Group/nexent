@@ -13,7 +13,7 @@ Can't find an agent you just created? Only listed templates appear here. Open [A
 
 ## Create an agent from a template
 
-Click the **Create from template** icon in the upper-right corner of the template card.
+In **Cards** view, click **Create from template** in the upper-right corner of the template card. In **List** view, click the template name to open its details, then click **Create from template**.
 
 ![Create from template on the agent card](../assets/resource-repository/template-entry.png)
 
@@ -40,4 +40,6 @@ Some warnings allow you to continue, but the affected capabilities may fail. Aft
 3. Upload an agent icon, add optional tags and a listing note, and submit the request.
 4. Find the agent by name in the [Review center](../resource-management#repository-review). Once approved, members with access can create agents from the template.
 
-Users with delisting permission can remove a template from its actions menu. Members can no longer create agents from a delisted template. The platform manages official templates.
+Users with delisting permission can take down a template. Members can no longer create agents from a delisted template. The platform manages official templates.
+
+If colleagues only need to chat with the existing agent, check its access settings and publication status in **Agent Configuration**. To let them retrieve content from a private knowledge base, [grant knowledge base access](../knowledge-configuration#set-access-permissions) separately.

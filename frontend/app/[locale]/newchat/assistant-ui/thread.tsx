@@ -1833,7 +1833,7 @@ const MessageTimestamp: FC = () => {
   return (
     <time
       dateTime={new Date(createTime!).toISOString()}
-      className="text-xs text-muted-foreground"
+      className="whitespace-nowrap text-xs text-muted-foreground"
     >
       {displayTime}
     </time>
@@ -2022,7 +2022,7 @@ const AssistantMessage: FC<{
             </span>
             <AssistantCompletionIndicator />
           </div>
-          <MessageTimestamp />
+          {readOnly && <MessageTimestamp />}
         </header>
         <MessagePrimitive.GroupedParts
           groupBy={(part) => {
@@ -2407,7 +2407,7 @@ const AssistantActionBar: FC<{ conversationId?: number }> = ({
       autohide="never"
       className="aui-assistant-action-bar-root text-muted-foreground animate-in fade-in col-start-3 row-start-2 -ml-1 flex w-full items-center gap-1 duration-200"
     >
-      <div className="flex items-center gap-1">
+      <div className="flex items-center gap-1 [&>time]:ms-2.5">
         <ActionBarPrimitive.Copy asChild>
           <TooltipIconButton tooltip={t("chat.thread.copy")}>
             <AuiIf condition={(s) => s.message.isCopied}>
@@ -2452,6 +2452,7 @@ const AssistantActionBar: FC<{ conversationId?: number }> = ({
             <ConversationIdMenuItem conversationId={conversationId} />
           </ActionBarMorePrimitive.Content>
         </ActionBarMorePrimitive.Root>
+        <MessageTimestamp />
       </div>
       <div className="flex items-center gap-1 ml-auto">
         <TurnMetrics />
@@ -2478,9 +2479,11 @@ const UserMessage: FC<{
           {/* Reply annotations ("add to chat") render as a compact badge
               above the message text; data rides the structured metadata. */}
           <MessageAnnotationCards className="pointer-events-auto mb-1.5" />
-          <div className="mb-4 flex empty:hidden">
-            <MessageTimestamp />
-          </div>
+          {readOnly && (
+            <div className="mb-4 flex empty:hidden">
+              <MessageTimestamp />
+            </div>
+          )}
           <UserMessageBubble>
             <MessagePrimitive.Quote>
               {(quote) => <QuoteBlock {...quote} />}
@@ -2518,10 +2521,11 @@ const UserActionBar: FC = () => {
     <ActionBarPrimitive.Root
       hideWhenRunning
       autohide="never"
-      className="aui-user-action-bar-root flex items-center gap-1 text-muted-foreground"
+      className="aui-user-action-bar-root flex items-center gap-1 text-muted-foreground [&>time]:me-2.5"
     >
+      <MessageTimestamp />
       <ActionBarPrimitive.Copy asChild>
-        <TooltipIconButton tooltip={t("chat.thread.copy")}>
+        <TooltipIconButton side="top" tooltip={t("chat.thread.copy")}>
           <AuiIf condition={(s) => s.message.isCopied}>
             <CheckIcon className="size-3.5" />
           </AuiIf>
@@ -2532,6 +2536,7 @@ const UserActionBar: FC = () => {
       </ActionBarPrimitive.Copy>
       <ActionBarPrimitive.Edit asChild>
         <TooltipIconButton
+          side="top"
           tooltip={t("chat.thread.edit")}
           className="aui-user-action-edit"
         >

@@ -47,7 +47,7 @@ def can_read_object(object_name: str, user_id: str, tenant_id: str | None) -> bo
         return False
     if object_name.startswith(ASSET_OWNER_ATTACHMENTS_PREFIX):
         return tenant_id == ASSET_OWNER_TENANT_ID
-    if object_name.startswith(("knowledge_base/", "images_in_attachments/")):
+    if object_name.startswith("images_in_attachments/"):
         return True
     if object_name.startswith("workspace/"):
         parts = object_name.split("/")

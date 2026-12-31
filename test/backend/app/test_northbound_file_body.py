@@ -22,7 +22,7 @@ def api(mocker):
     context = SimpleNamespace(user_id='publisher', tenant_id=ASSET_OWNER_TENANT_ID)
     mocker.patch.object(northbound, '_require_asset_owner_context', new_callable=AsyncMock, return_value=context)
     permission = mocker.patch(
-        "management.services.file.source.authorization.source_read_bindings", new_callable=AsyncMock,
+        "management.api.file.delivery.read_file_grants", new_callable=AsyncMock,
         return_value={"knowledge_base/source.txt": ("publisher", ASSET_OWNER_TENANT_ID, 1, 11)},
     )
 
@@ -44,7 +44,7 @@ def test_stream_keeps_content_disposition_cache_and_etag(api):
     assert response.headers['etag'] == '"knowledge_base/source.txt"'
     assert response.headers['cache-control'] == 'private, no-store'
     assert 'source.txt' in response.headers['content-disposition']
-    permission.assert_awaited_once_with(['knowledge_base/source.txt'], 'publisher', ASSET_OWNER_TENANT_ID, unavailable=None)
+    permission.assert_awaited_once_with(['knowledge_base/source.txt'], 'publisher', ASSET_OWNER_TENANT_ID)
     assert read.await_args.args[0] == 'knowledge_base/source.txt'
 
 

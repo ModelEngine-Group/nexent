@@ -39,7 +39,6 @@ journey("PW-CHAT-04", async (context) => {
         await loginCurrent(page, "tenant_a_admin");
         await chat.openAgent(agent);
         await chat.selectModelByDisplayName(parentModelName);
-        await chat.selectMode("执行");
         return `selected multi-Agent ${agent} and its bound model`;
       },
       async () => {

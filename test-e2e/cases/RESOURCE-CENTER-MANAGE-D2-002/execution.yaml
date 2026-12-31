@@ -1,0 +1,14 @@
+schema_version: '1.0'
+case_id: RESOURCE-CENTER-MANAGE-D2-002
+implementations:
+  - framework: pytest
+    file: test.py
+    selector: test_local_skill_delete
+acceptance_bindings:
+  AC-01: [test_local_skill_delete]
+preparation:
+  families: []
+  anchors: false
+  special_assets: false
+  d4_groups: []
+notes: The migrated_postgres fixture owns and drops a UUID database. The case seeds local rows, uses an in-process Gateway and Management router, closes its sessions and engine, and leaves temporary files to pytest. No shared identities or resources.

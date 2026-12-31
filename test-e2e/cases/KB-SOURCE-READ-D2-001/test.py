@@ -9,8 +9,8 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from management.api.file import delivery, management as api, ticket
-from management.services.file.source import authorization as sources
-from management.services.knowledge_base.file import reader
+from management.services.file import access as sources
+from management.services.knowledge_base.file import authorization
 from permission.authorization.grants import GrantAction, GrantRecord, GrantScope
 
 pytestmark = [pytest.mark.case_id("KB-SOURCE-READ-D2-001"), pytest.mark.stage("D2")]
@@ -28,24 +28,20 @@ def files(monkeypatch):
                storage_object_id=11, status="COMMITTED", bucket_name="fixtures")
 
     @contextmanager
-    def ledger(tenant, user, *, context):
-        scope = SimpleNamespace(service_role="management", system=False, resource_prefix=None,
-                                actor_id=user, tenant_id=tenant)
-        yield SimpleNamespace(scope=scope, query=lambda *args, **kwargs: SimpleNamespace(
-            items=[row] if tenant == "a" else [], next_cursor=None))
+    def ledger(actor, *, context):
+        page = SimpleNamespace(items=[row] if actor.tenant_id == "a" else [], next_cursor=None)
+        yield None, SimpleNamespace(query=lambda *args, **kwargs: page), None
 
     @contextmanager
-    def ports(actor, *, context):
-        scope = SimpleNamespace(service_role="management", system=False, resource_prefix=None,
-                                actor_id=actor.user_id, tenant_id=actor.tenant_id)
-        kb = dict(resource_tenant_id="a", knowledge_id=1, index_name="reports", created_by="creator",
-                  knowledge_sources="elasticsearch", knowledge_grants=state.grants)
-        resource = SimpleNamespace(scope=scope, query=lambda *args, **kwargs: SimpleNamespace(
+    def ports(tenant, user, *, context):
+        scope = SimpleNamespace(tenant_id=tenant, actor_id=user)
+        kb = dict(tenant_id="a", knowledge_id=1, index_name="reports", created_by="creator",
+                  deletion_request=None, knowledge_sources="elasticsearch", knowledge_grants=state.grants)
+        yield SimpleNamespace(scope=scope, query=lambda *args, **kwargs: SimpleNamespace(
             items=[kb], next_cursor=None))
-        yield resource, SimpleNamespace(scope=scope), lambda tenant: SimpleNamespace(scope=scope)
 
-    async def inline(name, action, *args, **kwargs):
-        return action(*args)
+    async def inline(name, action, *args, lane, owner, **kwargs):
+        return action(*args, **kwargs)
 
     async def inventory(prefix, limit):
         return [{"key": KEY}]
@@ -80,11 +76,11 @@ def files(monkeypatch):
     monkeypatch.setattr(ticket, "run_blocking", inline)
     monkeypatch.setattr(ticket, "_stat_download", stat)
     monkeypatch.setattr(ticket, "open_preview", stream)
-    monkeypatch.setattr(sources, "ledger_record_ports", ledger)
-    monkeypatch.setattr(sources, "KnowledgeFileReader", lambda: reader.KnowledgeFileReader(ports=ports))
-    monkeypatch.setattr(reader.KnowledgeFileAuthorization, "identity", lambda self, **kwargs: (
+    monkeypatch.setattr(sources, "document_quota_ports", ledger)
+    monkeypatch.setattr(sources, "knowledge_resource_ports", ports)
+    monkeypatch.setattr(authorization.KnowledgeFileAuthorization, "identity", lambda self, **kwargs: (
         {"tenant_id": state.tenant, "user_roles": ["DEV"]}, [7]))
-    monkeypatch.setattr(reader, "attach_knowledge_grants", lambda rows: rows)
+    monkeypatch.setattr(authorization, "attach_knowledge_grants", lambda rows: rows)
     monkeypatch.setattr("permission.authorization.dac.get_role_permissions", lambda *a, **kw: {"kb:view"})
     monkeypatch.setattr(api, "get_current_user_id", lambda auth: (state.actor, state.tenant))
     monkeypatch.setattr(api, "list_files_impl", inventory)

@@ -11,6 +11,8 @@ import psycopg2
 from psycopg2 import sql
 from psycopg2.extensions import parse_dsn, make_dsn
 
+from shared.postgres import run_migrations_for_engine
+
 ROOT = Path(__file__).resolve().parents[3]
 sys.path[:0] = [str(ROOT), str(ROOT / "backend"), str(ROOT / "sdk")]
 
@@ -42,11 +44,39 @@ def disposable_database():
 
 
 def initialize_target(dsn):
-    with psycopg2.connect(dsn) as connection, connection.cursor() as cursor:
-        cursor.execute("CREATE SCHEMA nexent")
-        cursor.execute(
-            "CREATE TABLE nexent.user_tenant_t (user_id varchar(100), tenant_id varchar(100), user_role varchar(30), user_email varchar(255), delete_flag varchar(1) DEFAULT 'N')"
-        )
-        from shared.merged_migrations import merged_migration_sql
-        cursor.execute(merged_migration_sql("v2.9.0_001_local_user_accounts.sql"))
-        cursor.execute((ROOT / "deploy/sql/migrations/v2.9.1_024_account_usernames.sql").read_text(encoding="utf-8"))
+    migrate_dsn(dsn)
+
+
+def migrate_dsn(dsn, *, revision=None, replay=False, **options):
+    """Prepare or upgrade an owned identity database with the full deployment chain."""
+    from sqlalchemy import create_engine
+    from sqlalchemy.engine import URL
+
+    params = parse_dsn(dsn)
+    engine = create_engine(URL.create(
+        "postgresql+psycopg2", username=params.get("user"), password=params.get("password"),
+        host=params.get("host"), port=int(params.get("port", 5432)), database=params["dbname"],
+    ))
+    try:
+        return run_migrations_for_engine(engine, revision=revision, replay=replay, **options)
+    finally:
+        engine.dispose()
+
+
+def migrate_connection(connection, *, revision=None, replay=False):
+    """Commit fixture inputs before the external production migration process reads them."""
+    connection.commit()
+    return migrate_dsn(connection_dsn(connection), revision=revision, replay=replay)
+
+
+def connection_dsn(connection):
+    """Keep the driver's live password in memory; connection.dsn masks it."""
+    return make_dsn(connection.dsn, password=connection.info.password)
+
+
+def prepare_legacy(dsn, *, keep_system_identity=False):
+    """Use the complete last pre-account release, then seed only case-owned identities."""
+    migrate_dsn(dsn, revision="v2.8.5")
+    if not keep_system_identity:
+        with psycopg2.connect(dsn) as connection, connection.cursor() as cursor:
+            cursor.execute("DELETE FROM nexent.user_tenant_t WHERE user_id='user_id' AND tenant_id='tenant_id'")

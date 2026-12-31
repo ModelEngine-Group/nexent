@@ -275,6 +275,8 @@ export default function AgentConfigActions({
         enabled: detail.enabled,
         business_description: detail.business_description,
         prompt: detail.prompt,
+        greeting_message: detail.greeting_message,
+        example_questions: detail.example_questions,
         business_logic_model_name:
           detail.business_logic_model_name ?? undefined,
         business_logic_model_id: detail.business_logic_model_id ?? undefined,

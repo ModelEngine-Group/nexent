@@ -14,6 +14,9 @@ from types import SimpleNamespace
 
 root = Path(__file__).resolve().parents[3]
 sys.path[:0] = [str(root), str(root / "backend"), str(root / "sdk")]
+sys.path.insert(0, str(root / "test-e2e/infra/automation"))
+
+from shared.postgres import run_migrations_for_engine
 
 import httpx
 import uvicorn
@@ -115,8 +118,8 @@ def main(run_id, *, dispatch_only=False):
         for key, value in stores.start().items():
             setattr(environment, key, value)
         engine = stores.engine
+        run_migrations_for_engine(engine)
         with engine.begin() as connection:
-            connection.exec_driver_sql("CREATE SCHEMA nexent")
             for table in (
                 UserTenant.__table__,
                 TenantGroupInfo.__table__,
@@ -127,17 +130,7 @@ def main(run_id, *, dispatch_only=False):
                 cleanse_jobs,
                 ModelRecord.__table__,
             ):
-                table.create(connection)
-            migrations = root / "deploy/sql/migrations"
-            for name in (
-                "v2.9.0_017_runtime_knowledge_jobs.sql",
-                "v2.9.0_022_knowledge_progress_snapshot.sql",
-                "v2.9.0_027_runtime_knowledge_base_deletion.sql",
-                "v2.9.0_030_runtime_chunk_mutations.sql",
-                "v2.9.0_031_runtime_collection_setup.sql",
-                "v2.9.0_034_runtime_native_chunk_mutations.sql",
-            ):
-                connection.exec_driver_sql((migrations / name).read_text(encoding="utf-8"))
+                table.create(connection, checkfirst=True)
             connection.execute(
                 UserTenant.__table__.insert().values(
                     user_tenant_id=1,

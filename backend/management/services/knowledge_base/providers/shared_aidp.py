@@ -29,7 +29,7 @@ def list_existing_aidp_kb_names() -> dict[str, str | None]:
     """Read knowledge base IDs and names from the upstream deletion preview catalog."""
     catalog = aidp_service.fetch_all_aidp_knowledge_bases_impl(AIDP_SERVER_URL, AIDP_API_KEY)
     return {
-        row["kds_id"]: row.get("kds_name") or row.get("name")
+        row["kds_id"]: row.get("kds_name")
         for row in catalog["value"]
         if isinstance(row, dict) and row.get("kds_id") is not None
     }

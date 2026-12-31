@@ -1,0 +1,40 @@
+schema_version: '1.0'
+stage: D2
+module: V5-BASELINE
+case:
+  case_id: NB-IDEM-D2-001
+  feature_id: F-149
+  business_rule_ids: [F-149-RULE-01]
+  title: Retry a completed Northbound chat after five seconds
+  type: API-IT
+  priority: P0
+  status: active
+  automation: automated
+  objective: Prevent duplicate chat execution and detect key reuse with a different query.
+  preconditions:
+  - Healthy deployed Runtime and database with a published basic_agent, streaming model and matching tenant user API key.
+  - External NEXENT_TEST_HOME contains the user, model and Northbound configuration.
+  test_data:
+    key: Unique per execution and shared across retries.
+  steps:
+  - order: 1
+    action: Finish a new keyed chat, wait five seconds and post the identical request twice.
+    expected: Both retries return HTTP 200 JSON with the same run ID and original conversation ID.
+  - order: 2
+    action: Change the query with the same key, inspect history and delete owned conversations.
+    expected: HTTP 409 and just one assistant response in the original history.
+  expected_results:
+  - The completed chat keeps its identity across retries.
+  - Conflicting input is rejected and cleanup succeeds.
+  forbidden_side_effects:
+  - No second creation event, conversation or assistant turn.
+  acceptance:
+  - id: AC-RETRY
+    description: A completed chat can be retried without executing twice.
+    steps: [1, 2]
+    expected_results: [1, 2]
+    forbidden_side_effects: [1]
+  contract:
+    protocol: HTTP SSE and JSON
+    request_expectations: [POST /nb/v1/chat/run with Idempotency-Key]
+    response_expectations: [Initial SSE followed by a JSON receipt on retry and HTTP 409 on conflict.]

@@ -30,7 +30,7 @@ class NorthboundChatPreparation(RunSpecModel):
 
 class NorthboundPreparedChat(RunSpecModel):
     conversation: PreparedConversationIngress
-    reservation_key: str
+    reservation_key: str | None
 
 
 class NorthboundChatAudit(RunSpecModel):

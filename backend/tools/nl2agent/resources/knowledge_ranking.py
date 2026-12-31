@@ -28,12 +28,12 @@ def aidp_knowledge_metadata(rows: list[dict]) -> list[dict]:
         {
             "id": str(row["kb_id"]),
             "binding_value": str(row["kb_id"]),
-            "name": row.get("kds_name") or row.get("name") or row.get("kb_name") or str(row["kb_id"]),
+            "name": row.get("kds_name") or str(row["kb_id"]),
             "description": row.get("description") or "",
             "summary": row.get("summary") or "",
         }
         for row in rows
-        if row.get("kb_id") and str(row.get("resource_status") or "ACTIVE").upper() == "ACTIVE"
+        if row.get("kb_id") is not None and str(row.get("resource_status") or "ACTIVE").upper() == "ACTIVE"
     ]
 
 

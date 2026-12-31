@@ -169,7 +169,6 @@ MIGRATED_MODULES = {
     'file/preview_storage.py',
     'file/download.py',
     'file/streaming.py',
-    'file/source/authorization.py',
     'file/source/finalize.py',
     'file/source/publish.py',
     'file/source/reconcile.py',

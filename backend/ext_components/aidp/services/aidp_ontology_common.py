@@ -173,20 +173,6 @@ def _ontology_request(
         ) from error
 
 
-def _log_business_failure(payload: Any, operation: str) -> None:
-    if not isinstance(payload, dict):
-        return
-    code = payload.get("code")
-    if code is None or str(code) in ("200", "0"):
-        return
-    logger.warning(
-        "AIDP %s business failure: code=%s message=%s",
-        operation,
-        code,
-        payload.get("message"),
-    )
-
-
 def _list_envelope(
     payload: dict[str, Any],
     *,
