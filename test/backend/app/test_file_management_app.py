@@ -2051,3 +2051,32 @@ def make_download_request():
     async def receive():
         await asyncio.Event().wait()
     return types.SimpleNamespace(receive=receive)
+
+
+@pytest.mark.asyncio
+async def test_denied_knowledge_reads_never_open_or_sign(mocker):
+    from fastapi import HTTPException
+
+    key = "knowledge_base/station.txt"
+    mocker.patch.object(file_management_app, "check_file_access", return_value=False)
+    calls = [mocker.patch.object(file_management_app, name) for name in (
+        "resolve_preview_file", "open_preview", "get_file_url_impl", "open_download",
+        "read_download", "issue_download_url",
+    )]
+    args = dict(http_request=make_download_request(), object_name=key, authorization=MOCK_AUTH)
+    with pytest.raises(HTTPException) as denied:
+        await file_management_app.preview_file(**args)
+    assert denied.value.status_code == 403
+    for mode in ("ignore", "redirect", "stream", "base64"):
+        with pytest.raises(HTTPException) as denied:
+            await file_management_app.get_storage_file(download=mode, **args)
+        assert denied.value.status_code == 403
+    batch = await file_management_app.get_storage_file_batch_urls(
+        request_data={"object_names": [key]}, authorization=MOCK_AUTH,
+    )
+    assert batch["failed_count"] == 1 and "url" not in batch["results"][0]
+    mocker.patch.object(file_management_app, "list_files_impl", return_value=[{"key": key}])
+    listing = await file_management_app.get_storage_files(authorization=MOCK_AUTH)
+    assert listing == {"total": 0, "files": []}
+    for call in calls:
+        call.assert_not_called()
