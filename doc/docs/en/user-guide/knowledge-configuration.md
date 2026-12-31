@@ -41,8 +41,6 @@ Before upload, shared knowledge bases are checked against tenant capacity and th
 
 For management entries, precedence, and warning rules for platform, tenant, personal, and individual knowledge-base quotas, see [Knowledge Base Capacity and Quotas](./resource-management#44-knowledge-base-capacity-and-quotas). Reaching a limit never automatically deletes historical content. Delete files you no longer need to release capacity, or ask an administrator to adjust the quota before the next upload.
 
-To preview or download a retained source file, you need permission to view its knowledge base. Open a download link with the account and tenant that requested it. Links stop working when access is revoked. If a source link issued before the upgrade no longer works, sign in and request a new one.
-
 ### Document Processing Status
 
 Uploaded files go through multiple stages. There are 6 distinct statuses:
