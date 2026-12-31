@@ -68,7 +68,6 @@ journey("TPC-D4-001", async context => {
           "</think><final_answer>TPC_SKILL_READ_OK</final_answer>",
         ] } });
         expect(controlled.status()).toBe(200);
-        await chat.selectMode("执行");
         await chat.startMessage(`Read ${cfg.skill_name} and reply with exactly TPC_SKILL_READ_OK`);
         conversationId = chat.currentConversationId();
         await expect(chat.assistantMessages().last().locator(

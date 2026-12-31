@@ -156,8 +156,13 @@ class InterruptedEvidenceTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_timeout_preserves_root_error_and_does_not_return_success(self):
         class BrokenResponse:
+            headers = {'x-agentos-run-id': 'debug-run-42', 'authorization': 'private-header-value'}
+
             async def aiter_lines(self):
-                yield 'data: {"type":"error","depth":0,"content":"private-fixture-value timeout"}'
+                yield 'data: ' + json.dumps({
+                    'type': 'error', 'depth': 0, 'content': 'private-fixture-value timeout',
+                    'error_code': 'MODEL_SERVICE_UNAVAILABLE', 'request_id': 'request-42',
+                })
                 yield ''
                 raise TimeoutError('controlled interruption')
 
@@ -171,6 +176,14 @@ class InterruptedEvidenceTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(saved['ending'], 'TimeoutError')
             self.assertEqual(saved['protocol_events'][0]['depth'], 0)
             self.assertNotIn('private-fixture-value', text)
+            stream_text = (Path(temporary) / 'runtime/sse-streams.jsonl').read_text(encoding='utf-8')
+            stream = json.loads(stream_text)
+            self.assertEqual(stream['response_ids'], {'x-agentos-run-id': 'debug-run-42'})
+            self.assertEqual(stream['terminals'], [{
+                'event': 'message', 'type': 'error', 'error_code': 'MODEL_SERVICE_UNAVAILABLE', 'request_id': 'request-42',
+            }])
+            self.assertNotIn('private-header-value', stream_text)
+            self.assertNotIn('private-fixture-value', stream_text)
 
 
 if __name__ == '__main__':

@@ -5,6 +5,7 @@
 from datetime import datetime
 from hashlib import sha256
 
+from shared.case_evidence import write_case_evidence
 from shared.runtime_scaling_admission import new_conversations, wait_for
 from shared.runtime_scaling_attachments import require_status, sign_in, upload_attachment
 from shared.runtime_scaling_owner_loss import stream_payload
@@ -22,6 +23,10 @@ def exercise_peer_restart(stable, identity, agent, token, *, client_for, schedul
                           slot_for_owner, restart_peer, control, wait_seconds):
     auth = sign_in(stable, identity)
     auto_id, chat_id = new_conversations(stable, auth, 2)
+    selection = stable.patch(f"/api/conversation/{auto_id}/model_preferences", headers=auth,
+                             json={"selected_model_id": agent["model_id"]})
+    require_status(selection, 200, "Select the owned model for the scheduled conversation")
+    assert selection.json()["data"]["selected_model_id"] == agent["model_id"]
     seed = schedule("seed", auto_id, "pending", agent["agent_id"], agent["model_id"])
     assert seed["fixture_lock"] and schedule("unblock", auto_id)["unblocked"] is True
 
@@ -33,7 +38,25 @@ def exercise_peer_restart(stable, identity, agent, token, *, client_for, schedul
         return schedule("snapshot", auto_id)
 
     try:
-        wait_for_tag("pending")
+        try:
+            wait_for_tag("pending")
+        except AssertionError:
+            scheduled = auto_snapshot()
+            model = control("probe")
+            task = scheduled.get("task") or {}
+            write_case_evidence("runtime-peer-restart-pending-schedule", {
+                "schedule_status": task.get("status"),
+                "scheduled_fire_count": task.get("fire_count"),
+                "fixture_lock_released": task.get("lock_owner") != seed["fixture_lock"],
+                "scheduler_claimed": bool(task.get("lock_owner")),
+                "scheduled_run_statuses": [run.get("status") for run in scheduled["runs"]],
+                "scheduled_run_error_codes": [run["error_code"] for run in scheduled["runs"]
+                                              if str(run.get("error_code") or "").isidentifier()],
+                "runtime_reservations": [row["status"] for row in scheduled["reservations"]],
+                "model_calls_by_tag": model["calls_by_tag"],
+                "unexpected_model_calls": model["unexpected_calls"],
+            })
+            raise
         task, _, reservation = active_automation(auto_snapshot(), seed)
         owner, peer = slot_for_owner(task["lock_owner"])
         instance = reservation["owner_id"]

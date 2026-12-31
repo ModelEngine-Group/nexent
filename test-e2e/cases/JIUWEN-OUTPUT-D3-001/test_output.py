@@ -42,19 +42,12 @@ def test_failure_diagnostics_roundtrip(monkeypatch, tmp_path, protocol, lang, sc
         if scenario in {"mcp_timeout", "mcp_auth"}:
             from nexent.core.utils.observer import MessageObserver
             monkeypatch.setattr("jiuwen_resource_runtime.MessageObserver", lambda **kwargs: MessageObserver(lang=lang))
+            with resource_provider(tmp_path) as url:
+                resource_scenario = "startup_auth" if scenario == "mcp_auth" else "timeout"
+                info, state, output, *_ = asyncio.run(run_resources(monkeypatch, tmp_path, url, protocol,
+                                                                   resource_scenario))
             if scenario == "mcp_auth":
-                from jiuwen_bridge_fixture import provider
-
-                async def startup_auth_failure():
-                    async with provider("auth", "native") as (url, _):
-                        with resource_provider(tmp_path) as model_url:
-                            return await run_resources(monkeypatch, tmp_path, model_url, protocol,
-                                                       "startup_auth", mcp_url=url + "/mcp")
-
-                info, _, output, *_ = asyncio.run(startup_auth_failure())
-            else:
-                with resource_provider(tmp_path) as url:
-                    info, _, output, *_ = asyncio.run(run_resources(monkeypatch, tmp_path, url, protocol, "timeout"))
+                assert state.get("denied_mcp_methods") == ["initialize"]
         else:
             info, state, output = asyncio.run(run_worker(monkeypatch, protocol,
                 "auth" if scenario == "auth" else "normal",
@@ -155,7 +148,9 @@ def test_runtime_output_roundtrip(monkeypatch,tmp_path,protocol,resource):
     with context_database(monkeypatch):
         if resource=="chain":
             with resource_provider(tmp_path) as url:
-                info,state,output,calls,effects,_=asyncio.run(run_resources(monkeypatch,tmp_path,url,protocol))
+                info, state, output, calls, effects, _ = asyncio.run(run_resources(
+                    monkeypatch, tmp_path, url, protocol, docker_sandbox=True,
+                ))
             assert calls==[(2,3)] and state["mcp_calls"]==1 and effects=="x"
             assert state["saw_skill"]
         elif resource == "echo":

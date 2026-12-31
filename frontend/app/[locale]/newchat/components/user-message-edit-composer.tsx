@@ -2,13 +2,34 @@
 
 "use client";
 
-import { ComposerPrimitive, useAui } from "@assistant-ui/react";
+import { useLayoutEffect } from "react";
+import { ComposerPrimitive, useAui, useAuiState } from "@assistant-ui/react";
 import { useTranslation } from "react-i18next";
 import { Button } from "antd";
+import { getConversationRetryTarget } from "@/lib/conversationRetry";
 
 export function UserMessageEditComposer() {
   const { t } = useTranslation();
   const aui = useAui();
+  const sourceId = useAuiState((state) => state.message.id);
+
+  useLayoutEffect(() => {
+    const source = getConversationRetryTarget(
+      aui.thread().getState().messages,
+      sourceId
+    );
+    if (!source) return;
+    // Only the inline composer owns this link, including keyboard sends.
+    const composer = aui.composer();
+    const config = composer.getState().runConfig;
+    composer.setRunConfig({
+      ...config,
+      custom: {
+        ...config.custom,
+        edited_from_message_id: source.retry_user_message_id,
+      },
+    });
+  }, [aui, sourceId]);
 
   return (
     <ComposerPrimitive.Root

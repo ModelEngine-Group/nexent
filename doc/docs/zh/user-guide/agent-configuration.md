@@ -19,6 +19,8 @@
 已有模板时，可以选择“从模板创建”。已有导出的智能体配置文件时，可按[智能体导出与导入](../integration/integration-out/agents-export.md)中的流程导入。
 ![创建智能体弹窗](./assets/agent-configuration/create-agent.png)
 
+要复用已有智能体的草稿，在“智能体配置”的卡片或表格中打开“更多操作”，选择“复制”并确认。打开副本的“开场白与示例问题”，即可查看源草稿中已保存的开场白和按原顺序排列的问题。
+
 ## 2. 自然语言生成智能体（NL2Agent） {#configure-with-nl2agent}
 
 NL2Agent 是编辑页面中的智能体开发助手。您可以用自然语言说明要创建什么样的智能体，也可以指定要修改的现有配置。

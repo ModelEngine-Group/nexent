@@ -8,7 +8,8 @@ import re
 
 import httpx
 
-from shared.runtime_scaling_admission import assert_conflict, new_conversations, wait_for
+from shared.case_evidence import write_case_evidence
+from shared.runtime_scaling_admission import assert_conflict, new_conversations, public_error_evidence, wait_for
 from shared.runtime_scaling_attachments import require_status, sign_in
 
 
@@ -126,7 +127,16 @@ def exercise_stream_control(url_a, url_b, stable_url, identities, agent, token, 
         expiry = stream_probe("expire", identifier, generation)
         expired = runtime_b.post(RUN_PATH, headers=owner, params=resume_params(cursor), json=resume_request)
         require_status(expired, 404, "Expired journal is no longer replayable")
-        assert expired.json() == {"detail": {"code": "AGENTOS_RUN_NOT_FOUND"}}
+        expired_body = expired.json()
+        if expired_body != {"detail": {"code": "AGENTOS_RUN_NOT_FOUND"}}:
+            write_case_evidence("runtime-expired-replay-response", {
+                "http_status": expired.status_code,
+                "run_id": generation,
+                "replayed_event_count": len(replay),
+                "stable_replay_matched": repeated == replay,
+                **public_error_evidence(expired_body),
+            })
+        assert expired_body == {"detail": {"code": "AGENTOS_RUN_NOT_FOUND"}}
         assert_persisted_answer(runtime_b, owner, identifier, message_id, "resume")
         assert control("probe")["calls_by_tag"] == {"resume": 1}
 

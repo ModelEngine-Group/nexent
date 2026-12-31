@@ -35,7 +35,7 @@ case:
     expected: 'HTTP 200，X-Stream-Status: conflict，SSE error；不产生本次用户消息、流重置或下游执行。'
   - order: 3
     action: 分别用 Agent 全局配额满和本地 lane 容量满的输入发起新请求。
-    expected: HTTP 429 / RUNTIME_CAPACITY_FULL，保留 retryable 与 Retry-After；没有超额接纳。
+    expected: HTTP 429 / THREAD_POOL_CAPACITY_FULL，保留 retryable 与 Retry-After；没有超额接纳。
   - order: 4
     action: 在请求接纳前分别阻断协调数据库和必要 Redis，发起新请求。
     expected: HTTP 503 / RUNTIME_COORDINATION_UNAVAILABLE，可重试；没有消息、预约泄漏或模型调用。
@@ -99,5 +99,5 @@ case:
     - 主接纳路径为 /api/agent/run；其他入口使用当前实际路由，实施时记录准确选择器。
     response_expectations:
     - 成功响应及会话/运行标识兼容。
-    - '冲突 HTTP 200 + SSE error + X-Stream-Status: conflict；容量 HTTP 429 + RUNTIME_CAPACITY_FULL + retryable + Retry-After。'
+    - '冲突 HTTP 200 + SSE error + X-Stream-Status: conflict；容量 HTTP 429 + THREAD_POOL_CAPACITY_FULL + retryable + Retry-After。'
     - 协调依赖故障返回 HTTP 503，分别携带 AGENTOS_EXECUTION_STORE_UNAVAILABLE 或 AGENTOS_EVENT_STORE_UNAVAILABLE；鉴权失败不泄露共享状态。

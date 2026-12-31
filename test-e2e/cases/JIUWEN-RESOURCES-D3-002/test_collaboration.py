@@ -174,12 +174,16 @@ def test_native_a2a_stream_has_same_child_result_live_and_in_history(monkeypatch
         assert child_id == end["invocation_id"]
         assert json.loads(end["content"])["status"] == "completed"
         answers = [event for event in stream if event["type"] == "final_answer"]
-        assert [(event.get("invocation_id"), event.get("answer_phase"), event["content"]) for event in answers] == [
-            (child_id, "delta", "CHILD_"), (child_id, "delta", "DONE"),
+        previews = [event for event in answers if event["answer_phase"] == "delta"]
+        assert previews and all(event["answer_preview"] and event["invocation_id"] == child_id for event in previews)
+        assert "".join(event["content"] for event in previews) == "CHILD_DONE"
+        if stream is live:
+            assert [event["content"] for event in previews] == ["CHILD_", "DONE"]
+        assert [(event.get("invocation_id"), event["answer_phase"], event["content"])
+                for event in answers if event not in previews] == [
             (child_id, "complete", "CHILD_DONE"), (None, "complete", "PARENT_DONE"),
         ]
-        assert all(event["answer_preview"] for event in answers[:2])
-        assert stream.index(start) < stream.index(answers[0]) < stream.index(answers[1]) < stream.index(end)
+        assert all(stream.index(start) < stream.index(event) < stream.index(end) for event in previews)
         assert not {"model_output", "run_terminal", "tool_result"} & {event["type"] for event in stream}
 
 
@@ -384,7 +388,8 @@ def test_native_python_children_overlap_in_parent_workspace(monkeypatch, tmp_pat
         ))
         info, events = infos[0], outputs[0]
         assert info.attempt_outcome == ("stopped" if cancel_parent else "completed")
-        assert len(acquired) == len({item[2] for item in acquired}) == 4
+        # Each child executes Python. The coordinating parent does not acquire a kernel.
+        assert len(acquired) == len({item[2] for item in acquired}) == 3
         assert len({item[3] for item in acquired}) == 1
         assert all(config.network_disabled and config.scope.value == scope for config, *_ in acquired)
         assert all(lease._closed for _, lease, *_ in acquired)
@@ -467,19 +472,22 @@ def test_native_skill_and_workspace_scripts_reuse_the_run_workspace(monkeypatch,
     monkeypatch.setattr(sandbox, "SANDBOX_CONTAINER_NAME", name)
     monkeypatch.setattr(sandbox, "SANDBOX_NETWORK_NAME", name)
     monkeypatch.setattr(sandbox.SandboxPoolManager, "_instance", pool)
+    workspaces = tmp_path / "runs"
+    workspace_skills = workspaces / "root0" / "skills"
     package_copies, package_removals = [], []
     put_archive = docker.models.containers.Container.put_archive
     exec_run = docker.models.containers.Container.exec_run
 
     def capture_archive(container, path, data):
-        if path.endswith("/root0/skills"):
+        if Path(path).is_relative_to(workspace_skills):
             package_copies.append(path)
         return put_archive(container, path, data)
 
     def capture_exec(container, command, *args, **kwargs):
-        if command[:3] == ["rm", "-rf", "--"] and command[-1].endswith("/root0/skills"):
-            package_removals.append(command[-1])
-        return exec_run(container, command, *args, **kwargs)
+        result = exec_run(container, command, *args, **kwargs)
+        if command[:3] == ["rm", "-rf", "--"] and Path(command[-1]).is_relative_to(workspace_skills):
+            package_removals.append((command[-1], result.exit_code))
+        return result
 
     monkeypatch.setattr(docker.models.containers.Container, "put_archive", capture_archive)
     monkeypatch.setattr(docker.models.containers.Container, "exec_run", capture_exec)
@@ -527,7 +535,6 @@ def test_native_skill_and_workspace_scripts_reuse_the_run_workspace(monkeypatch,
         return content
 
     (skill / "scripts" / "bundled.py").write_text(script(True), encoding="utf-8")
-    workspaces = tmp_path / "runs"
     client = docker.from_env()
     try:
         infos, outputs, state = asyncio.run(run_parallel_roots(
@@ -541,8 +548,14 @@ def test_native_skill_and_workspace_scripts_reuse_the_run_workspace(monkeypatch,
             "skill-0": False, "skill-1": False, "skill-2": fail_generated,
         }
         assert len(state["requests"]["root0"]) == 2
-        model_results = {item["tool_call_id"]: item["content"]
-                         for item in state["requests"]["root0"][1]["messages"] if item["role"] == "tool"}
+        model_results = {}
+        for item in state["requests"]["root0"][1]["messages"]:
+            if item["role"] != "tool":
+                continue
+            execution_note, separator, output = item["content"].partition("\n[Tool output]\n")
+            assert separator and execution_note.startswith("[Nexent execution] run_skill_script")
+            assert "actual_backend=docker" in execution_note
+            model_results[item["tool_call_id"]] = output
         assert {event["provider_call_id"]: event["result"] for event in calls} == model_results
         script_ids = {event["local_call_id"] for event in calls}
         assert not any(event["type"] == "execution_logs" and event.get("tool_call_id") in script_ids
@@ -578,7 +591,8 @@ def test_native_skill_and_workspace_scripts_reuse_the_run_workspace(monkeypatch,
             assert model_results["skill-2"] == "generated\n"
         assert not list(workspaces.glob("*"))
         assert not pool._executors and not pool._lease_owners
-        assert package_copies == package_removals == [str(workspaces / "root0" / "skills")]
+        copied_package, = package_copies
+        assert package_removals == [(copied_package, 0)]
         expected = ["bundled-a", "bundled-b"] + ([] if fail_generated else ["generated"])
         uploads = {key: value for key, value in state["uploads"].items() if value in expected}
         assert sorted(uploads.values()) == expected
@@ -613,7 +627,11 @@ def test_native_resource_batches_overlap_and_serialize_conflicts(monkeypatch, tm
     assert trace.index(("file-create", "end")) < trace.index(("parent-python", "start"))
     assert trace.index(("parent-python", "end")) < trace.index(("file-delete", "start"))
 
-    assert [event for group, _, event in state["parallel_trace"] if group == "mcp-read"] == ["start", "start", "end", "end"]
+    mcp_reads = [(label, event) for group, label, event in state["parallel_trace"] if group == "mcp-read"]
+    assert mcp_reads[:2] == [("warmup", "start"), ("warmup", "end")]
+    assert [event for _, event in mcp_reads[2:]] == ["start", "start", "end", "end"]
+    assert {label for label, _ in mcp_reads[2:4]} == {"left", "right"}
+    assert {label for label, _ in mcp_reads[4:]} == {"left", "right"}
     assert [pair for group, *pair in state["parallel_trace"] if group == "mcp-write"] == [
         [label, action] for label in ("first", "second") for action in ("start", "end")
     ]
@@ -624,6 +642,7 @@ def test_native_resource_batches_overlap_and_serialize_conflicts(monkeypatch, tm
                         for message in body["messages"] if message["role"] == "tool"}
     assert "PARALLEL_SKILL_GUIDE" in provider_results["resources-1-0"]
     assert "PARALLEL_SKILL_CONFIG" in provider_results["resources-1-1"]
+    assert "MCP_warmup" in provider_results["resources-1-2"]
     assert "file-download-left" in provider_results["resources-5-3"]
     assert "WRITE_BEFORE_READ" in provider_results["resources-5-4"]
     assert "PARENT_PYTHON" in provider_results["resources-5-5"]
@@ -633,7 +652,7 @@ def test_native_resource_batches_overlap_and_serialize_conflicts(monkeypatch, tm
     results = [event for event in events if event["type"] == "tool_result"]
     assert {event["provider_call_id"] for event in results} == provider_results.keys()
     assert all(not event["is_error"] for event in results)
-    _assert_native_parallel_output(info, events, tool_count=20)
+    _assert_native_parallel_output(info, events, tool_count=21)
 
 
 @pytest.mark.parametrize(("shared_budget", "expected_peak"), [(False, 4), (True, 3)])
@@ -674,7 +693,7 @@ def test_same_endpoint_a2a_inspects_each_image_in_a_bounded_batch(monkeypatch, t
     results = {event["provider_call_id"]: event for event in output if event["type"] == "tool_result"}
     assert set(results) == {f"quality-{i}" for i in range(len(labels))}
     assert results["quality-2"]["is_error"] is True
-    assert "partial-invalid-image" not in json.dumps(output)
+    assert "partial-invalid-image" not in json.dumps(list(results.values()))
     for index, answer in expected.items():
         event = results[f"quality-{index}"]
         assert event["content"] == answer and not event["is_error"]
@@ -702,9 +721,13 @@ def test_same_endpoint_a2a_inspects_each_image_in_a_bounded_batch(monkeypatch, t
         ends = {event["invocation_id"]: json.loads(event["content"])["status"] for event in stream
                 if event["type"] == "subagent_end"}
         answers = {event["invocation_id"]: event["content"] for event in stream
-                   if event["type"] == "final_answer" and event.get("invocation_id")}
+                   if event["type"] == "final_answer" and event.get("invocation_id")
+                   and event.get("answer_phase") == "complete"}
         assert set(starts) == set(tasks) and set(starts.values()) == set(ends) and len(ends) == len(labels)
-        assert ends[starts[tasks[2]]] == "failed"
+        failed_id = starts[tasks[2]]
+        assert ends[failed_id] == "failed"
+        assert all(event["invocation_id"] == failed_id and event.get("answer_phase") == "delta"
+                   and event["answer_preview"] for event in stream if "partial-invalid-image" in str(event["content"]))
         assert answers == {starts[tasks[index]]: result for index, result in expected.items()}
 
 

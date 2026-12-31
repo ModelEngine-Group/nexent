@@ -4,11 +4,11 @@
 from collections.abc import Awaitable, Callable
 from functools import partial
 
-from contracts.agent.requests import AgentRequest
-from agentos.protocol import CompatibilityConversationRun
-from fastapi import HTTPException
-
 from agentos.errors import ConversationRunError
+from agentos.northbound.chat import NorthboundChatRequest
+from agentos.protocol import CompatibilityConversationRun
+from contracts.agent.requests import AgentRequest
+from fastapi import HTTPException
 from nexent.core.concurrency import run_blocking
 from sqlalchemy.exc import SQLAlchemyError
 from starlette.responses import JSONResponse, Response
@@ -22,6 +22,7 @@ from infrastructure.rdb.agent_admission import (
     conversation_request_fingerprint,
 )
 from infrastructure.rdb.conversation_state import conversation_belongs_to
+from infrastructure.system_configuration.runtime import get_config_snapshot
 
 
 async def _require_owner(control_io, conversation_id: int, user_id: str, tenant_id: str) -> None:
@@ -55,6 +56,7 @@ async def submit_conversation(
     *,
     owner: str,
     include_claim_headers: bool = True,
+    northbound_chat: NorthboundChatRequest | None = None,
 ) -> Response:
     control_io = partial(run_blocking, lane="control-io", owner=owner)
     request = AgentRequest.model_validate(payload.request)
@@ -66,10 +68,17 @@ async def submit_conversation(
     if conversation_id is not None:
         await _require_owner(control_io, conversation_id, user_id, tenant_id)
 
-    scope = conversation_claim_scope(user_id, tenant_id, payload.idempotency_key)
-    fingerprint = conversation_request_fingerprint(
-        payload.model_dump(mode="json", exclude={"idempotency_key", "claimed_run_id", "metrics_started_ns"}),
+    scope = conversation_claim_scope(
+        user_id, tenant_id, payload.idempotency_key, northbound=payload.invocation == "northbound",
     )
+    # Resolved versions and attachment descriptors may change between identical retries.
+    options = {}
+    if northbound_chat is not None:
+        options["retention_seconds"] = int(get_config_snapshot().get("NORTHBOUND_IDEMPOTENCY_TTL_SECONDS"))
+        submitted = northbound_chat.model_dump(mode="json")
+    else:
+        submitted = payload.model_dump(mode="json", exclude={"idempotency_key", "claimed_run_id", "metrics_started_ns"})
+    fingerprint = conversation_request_fingerprint(submitted)
     if payload.claimed_run_id is not None:
         try:
             authorized = await control_io(
@@ -85,7 +94,7 @@ async def submit_conversation(
         )
     try:
         claim = await control_io(
-            "conversation-claim", claim_conversation_run, scope, fingerprint, user_id, tenant_id,
+            "conversation-claim", claim_conversation_run, scope, fingerprint, user_id, tenant_id, **options,
         )
     except AdmissionScopeError as exc:
         raise HTTPException(status_code=404, detail={"code": "AGENTOS_RUN_NOT_FOUND"}) from exc
@@ -96,18 +105,23 @@ async def submit_conversation(
 
     headers = {"X-AgentOS-Run-ID": claim.run_id, "Cache-Control": "no-store"}
     if not claim.acquired:
+        if northbound_chat is not None and claim.status == "pending":
+            raise HTTPException(429, detail={"code": "AGENTOS_RUN_ALREADY_ACTIVE"}, headers={"Retry-After": "1"})
         if claim.conversation_id is not None:
             if claim.conversation_id != conversation_id:
                 await _require_owner(control_io, claim.conversation_id, user_id, tenant_id)
             headers["conversation_id"] = str(claim.conversation_id)
         if claim.status == "pending":
             headers["Retry-After"] = "1"
+        status_code = 409 if claim.status == "rejected" else 202
+        if northbound_chat is not None and claim.status == "admitted":
+            status_code = 200
         return JSONResponse({
             "run_id": claim.run_id,
             "status": claim.status,
             "conversation_id": claim.conversation_id,
             "journal_available": claim.journal_available,
-        }, status_code=409 if claim.status == "rejected" else 202, headers=headers)
+        }, status_code=status_code, headers=headers)
 
     # Compatibility Runtime binds the conversation and journal before writing headers.
     # A transport failure leaves the claim intact so retry cannot dispatch again.

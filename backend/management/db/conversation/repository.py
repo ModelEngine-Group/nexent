@@ -273,6 +273,7 @@ def append_conversation_user_message(
     message_source: MessageSource = MessageSource.CHAT,
     clarification_response=None,
     annotations=None,
+    edited_from_message_id: int | None = None,
 ) -> tuple[int, int]:
     """Reserve an ordered user/assistant pair independently of client history."""
     with get_db_session() as session:
@@ -293,6 +294,7 @@ def append_conversation_user_message(
             "conversation_id": conversation_id, "message_idx": index, "role": MESSAGE_ROLE["USER"],
             "content": content, "minio_files": minio_files,
             **({"annotations": annotations} if annotations is not None else {}),
+            **({"edited_from_message_id": edited_from_message_id} if edited_from_message_id is not None else {}),
             **({"clarification_response": clarification_response} if clarification_response is not None else {}),
         }, user_id, _session=session, **(
             {"message_source": MessageSource(message_source)} if MessageSource(message_source) != MessageSource.CHAT else {}

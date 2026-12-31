@@ -19,6 +19,7 @@ import { ConversationHistoryPagingContext } from "@/lib/conversationDetails";
 import log from "@/lib/logger";
 import {
   getHistoryPagingAdapter,
+  restoreEditedBranches,
   subscribeHistoryPaging,
 } from "../adapter/conversation-thread-list-adapter";
 
@@ -97,14 +98,14 @@ export function OlderConversationHistory({
         const olderHead = page.repository.headId;
         thread.import({
           headId: current.headId ?? olderHead,
-          messages: [
+          messages: restoreEditedBranches([
             ...page.repository.messages,
             ...current.messages.map((entry) =>
               entry.parentId === null
                 ? { ...entry, parentId: olderHead }
                 : entry
             ),
-          ],
+          ]),
         });
       }
       adapter.advanceCursor(page.nextCursor);

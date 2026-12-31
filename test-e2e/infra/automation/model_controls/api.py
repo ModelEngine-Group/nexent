@@ -107,9 +107,10 @@ def api_fixture(monkeypatch):
         "OPS": {"agent:create"},
     }
     monkeypatch.setattr(rbac, "_ensure_loaded", lambda: None)
-    monkeypatch.setattr(rbac, "_points_for", lambda roles, tenant_id=None: frozenset(
-        point for role in roles for point in permissions.get(role, ())
-    ))
+    monkeypatch.setattr(
+        rbac, "_points_for",
+        lambda roles, tenant_id=None: frozenset().union(*(permissions.get(role, ()) for role in roles)),
+    )
     monkeypatch.setattr(agent_creator_api, "ENABLE_AGENT_WORKBENCH", True)
     monkeypatch.setattr(skill_app_creation, "ENABLE_AGENT_WORKBENCH", True)
     monkeypatch.setattr(agent_creator_api, "get_current_user_info", lambda *args: ("fixture-owner", "tenant", "en"))

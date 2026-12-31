@@ -1407,6 +1407,7 @@ export const conversationService = {
       query: string;
       clarification_response?: ClarificationResponse;
       annotations?: ApiMessageAnnotation[];
+      edited_from_message_id?: number;
       conversation_id?: number;
       history: Array<{ role: string; content: string }>;
       files?: File[];
@@ -1491,6 +1492,15 @@ export const conversationService = {
           requestParams.request_id = params.request_id;
         requestParams.persist_history = true;
         requestParams.workbench_config = params.workbench_config;
+      }
+      if (
+        !params.is_resume &&
+        !params.runtime_mode &&
+        params.retry_user_message_id == null &&
+        params.retry_message_index == null &&
+        params.edited_from_message_id != null
+      ) {
+        requestParams.edited_from_message_id = params.edited_from_message_id;
       }
       if (params.retry_message_index !== undefined) {
         requestParams.retry_message_index = params.retry_message_index;

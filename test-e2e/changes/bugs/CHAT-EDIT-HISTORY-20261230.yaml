@@ -1,0 +1,35 @@
+schema_version: '1.0'
+change:
+  change_id: CHAT-EDIT-HISTORY-20261230
+  change_type: bugfix
+  bug_id: CHAT-EDIT-HISTORY-20261230
+  title: Restore inline question versions after reloading an Agent chat
+  description: Persist an optional edit origin and restore sibling questions and their answer subtrees.
+  observed_behavior: Reloading showed the original and edited question as two successive turns.
+  expected_behavior: Reopening selects the latest question version and allows switching to the original answer.
+  escaped_stage: D4
+  coverage_gap:
+    type: missing_assertion
+    description: The inline composer test ended after the live edit and did not reload persisted turns.
+  feature_contract_changed: false
+  affected_features:
+    existing: []
+    added: []
+    modified: []
+    retired: []
+  affected_cases:
+    existing: []
+    added: []
+    modified: []
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    behaviors:
+      - Carry a saved question identity only on an edit and validate its conversation before persistence.
+      - Restore root and nested edits without merging ordinary identical questions or losing answers.
+    reason: Extend the inline runtime, request serialization and structured user message regressions.
+    test_selectors:
+      - frontend/tests/workbench/UserMessageEditComposer.test.tsx
+      - frontend/tests/workbench/WorkbenchApi.test.ts
+      - test/backend/services/test_message_annotations.py
+  notes: See CHAT-INLINE-MESSAGE-EDIT-20261016/design.md. Live browser reload remains unverified.

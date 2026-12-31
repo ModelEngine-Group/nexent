@@ -13,3 +13,7 @@ preparation:
   anchors: false
   special_assets: false
   d4_groups: []
+notes: >-
+  The case owns the loopback protocol peers and the recovery run's Docker sandbox and
+  temporary workspace. Each run drains its own thread manager; the recovery run shuts
+  down its sandbox pool and the test closes the provider.

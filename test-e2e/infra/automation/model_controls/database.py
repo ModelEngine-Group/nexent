@@ -2,6 +2,7 @@
 
 """Disposable PostgreSQL storage with real product queries and configuration."""
 
+import importlib
 import sys
 from contextlib import contextmanager
 from uuid import uuid4
@@ -25,6 +26,8 @@ def database_fixture(monkeypatch, provider, *, base_engine=None):
     owner = "model-control-owner-" + uuid4().hex
     if base_engine is None:
         base_engine = client.db_client.engine
+    # Register the table used by the lazily imported conversation projection writer.
+    importlib.import_module("infrastructure.rdb.conversation_memory_completion")
     engine = base_engine.execution_options(schema_translate_map={"nexent": schema})
     def rewrite_schema(connection, cursor, statement, parameters, context, executemany):
         # Product text queries need the same isolation as ORM-compiled queries.
@@ -60,7 +63,6 @@ def database_fixture(monkeypatch, provider, *, base_engine=None):
 
     original_session = client.get_db_session
     # Conversation DAC resolves this table lazily; load it before session routing.
-    import importlib
     for module_name in ("infrastructure.rdb.knowledge_search_records", "management.db.identity.user_tenant", "infrastructure.rdb.outlets", "management.db.conversation.model_preferences"):
         importlib.import_module(module_name)
     for name, module in list(sys.modules.items()):

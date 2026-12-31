@@ -22,7 +22,7 @@ from shared.runtime_scaling_stream import conversation_history
 
 CASE_ID = "RUNTIME-DIRECT-DEPLOY-D5-001"
 APPLICATION_SERVICES = {
-    "nexent-config", "nexent-data-process", "nexent-gateway", "nexent-mcp", "nexent-ops", "nexent-web",
+    "nexent-config", "nexent-gateway", "nexent-mcp", "nexent-ops", "nexent-web",
 }
 pytestmark = [pytest.mark.case_id(CASE_ID), pytest.mark.stage("D5"), pytest.mark.p0, pytest.mark.deploy]
 
@@ -140,9 +140,10 @@ def test_direct_upgrade_retains_pods_and_conversations(isolated_release):
         transitions.append({"target": count, "after": after, "new_conversation_id": conversation})
         previous = after
 
-    assert cluster.runtime_model_control("probe")["calls_by_tag"] == {
-        "direct-before": 1, "direct-after-4": 1, "direct-after-3": 1,
-    }
+    model = cluster.runtime_model_control("probe")
     write_case_evidence("runtime-direct-upgrade", {
         "baseline": baseline, "original_conversation_id": original, "transitions": transitions,
+        "model_calls_by_tag": model["calls_by_tag"], "auxiliary_model_calls": model["auxiliary_calls"],
+        "unexpected_model_calls": model["unexpected_calls"],
     })
+    assert model["calls_by_tag"] == {"direct-before": 1, "direct-after-4": 1, "direct-after-3": 1}

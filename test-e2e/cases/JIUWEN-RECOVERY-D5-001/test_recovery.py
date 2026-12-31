@@ -58,7 +58,9 @@ async def provider(scenario, protocol):
                     else "<code><code>print(1)</code></code>"
                 )
             elif response_fault:
-                content = "PARTIAL" if scenario == "length" else ""
+                # Truncate a protocol frame to exercise logical recovery. Plain prose
+                # is eligible for a separate bounded continuation request.
+                content = "<final_answer>PARTIAL" if scenario == "length" else ""
                 reasoning = "Explicit reasoning" if scenario == "reasoning" else None
                 finish = "length" if scenario == "length" else "stop"
             elif effects == 0 or scenario == "argument_turn_limit":

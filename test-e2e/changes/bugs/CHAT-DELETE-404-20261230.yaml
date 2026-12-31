@@ -1,0 +1,37 @@
+schema_version: '1.0'
+change:
+  change_id: CHAT-DELETE-404-20261230
+  change_type: bugfix
+  bug_id: CHAT-DELETE-404-20261230
+  title: Preserve the missing conversation error on repeated deletion
+  description: Pass the management delete exception to the shared domain handler.
+  observed_behavior: Repeating a delete returns HTTP 500 with only a message.
+  expected_behavior: Both routes return HTTP 404 with NOT_FOUND, message, status and requestId.
+  escaped_stage: unknown
+  coverage_gap:
+    type: missing_boundary
+    description: Management tests covered success and unexpected errors but omitted missing conversations.
+  feature_contract_changed: false
+  affected_features:
+    existing: [V5-PW-CHAT-01]
+    added: []
+    modified: []
+    retired: []
+  affected_cases:
+    existing: []
+    added: []
+    modified: []
+    retired: []
+  traditional_ut:
+    decision: strengthen
+    test_selectors:
+      - test/backend/app/test_conversation_management_app.py
+      - test/backend/management/test_northbound_gates.py
+    behaviors:
+      - Check successful deletion followed by a missing resource and the complete error body.
+      - Preserve the northbound 404 mapping and unexpected management errors.
+    reason: The regression is confined to exception translation in one route.
+  notes: >-
+    Design ../nexent-doc/docs/Developing/chat-conversation-delete/design.md.
+    PW-CHAT-01 checks successful list removal only. No UI or persistence change.
+    The HTTP regression uses the shared handler locally. Deployed D2 retry coverage remains a gap.
