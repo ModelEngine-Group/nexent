@@ -6,7 +6,7 @@ from typing import Any, Dict, List
 from sqlalchemy import text
 
 from infrastructure.system_configuration.runtime import get_config_snapshot
-from contracts.errors.exceptions import McpNotFoundError, TenantResourceLimitError
+from contracts.errors.exceptions import McpNameConflictError, McpNotFoundError, TenantResourceLimitError
 from infrastructure.rdb.orm import as_dict, filter_property
 from infrastructure.rdb.client import get_db_session
 from infrastructure.mcp_access import mcp_grant_summary, replace_mcp_grant, share_mcp_with_tenant
@@ -203,6 +203,37 @@ def get_mcp_records_by_container_port(container_port: int) -> List[Dict[str, Any
         return [as_dict(record) for record in records]
 
 
+def _sync_openapi_tool_names(session, record, name, registry_json, user_id):
+    """Keep the ids of surviving tools and retire only this service's removed operations."""
+    from mcpadapt.smolagents_adapter import _sanitize_function_name
+
+    from contracts.monitoring.events import LOCAL_MCP_NAME
+    from management.db.models import ToolInfo
+
+    old = (record.registry_json or {}).get("_toolNames") or []
+    current = registry_json["_toolNames"]
+    if record.mcp_name == name and old == current:
+        return
+    # All API tools share one usage. A prefix match would also capture other services.
+    operations = {f"{record.mcp_name}_{op}": op for op in old if isinstance(op, str)}
+    if not operations:
+        return
+    tools = session.query(ToolInfo).filter(
+        ToolInfo.author == record.tenant_id, ToolInfo.source == "mcp", ToolInfo.usage == LOCAL_MCP_NAME,
+        ToolInfo.delete_flag != "Y", ToolInfo.origin_name.in_(operations.keys()),
+    ).with_for_update().all()
+    for tool in tools:
+        operation = operations[tool.origin_name]
+        if operation not in current:
+            tool.is_available = False
+        elif record.mcp_name != name:
+            tool.origin_name = f"{name}_{operation}"
+            tool.name = tool.class_name = _sanitize_function_name(tool.origin_name)
+        else:
+            continue
+        tool.updated_by = user_id
+
+
 def update_mcp_record_manage_fields_by_id(
     *,
     mcp_id: int,
@@ -222,6 +253,8 @@ def update_mcp_record_manage_fields_by_id(
     shared_fields: dict | None = None,
     ssl_verify: bool | None = None,
     grant_items: list | GrantScope | None = None,
+    registry_json: dict | None = None,
+    expected_api_record: dict | None = None,
 ) -> None:
     """Update the manageable fields of one record.
 
@@ -233,12 +266,19 @@ def update_mcp_record_manage_fields_by_id(
             McpRecord.mcp_id == mcp_id, McpRecord.tenant_id == tenant_id, McpRecord.delete_flag != "Y"
         )
         summary = None
-        if grant_items is not None:
-            # Lock the row before the grant, the order every grant writer keeps.
-            if query.with_for_update().first() is None:
-                if name is None:
+        if grant_items is not None or expected_api_record is not None:
+            # Lock before grant replacement. A concurrent delete or edit must abort registration.
+            row = query.with_for_update().first()
+            if row is None:
+                if name is None or expected_api_record is not None:
                     raise McpNotFoundError("MCP record not found")
                 return
+            if expected_api_record is not None and any(
+                getattr(row, key) != expected_api_record.get(key)
+                for key in ("mcp_name", "mcp_server", "config_json", "custom_headers")
+            ):
+                raise McpNameConflictError("MCP service changed during update")
+        if grant_items is not None:
             summary = replace_mcp_grant(
                 session, mcp_id=mcp_id, tenant_id=tenant_id, actor_id=user_id, items=grant_items,
             )
@@ -260,6 +300,9 @@ def update_mcp_record_manage_fields_by_id(
             "market_id": market_id,
             "updated_by": user_id,
         }
+        if registry_json is not None and expected_api_record is not None:
+            _sync_openapi_tool_names(session, row, name, registry_json, user_id)
+            update_data["registry_json"] = registry_json
         if group_ids is not None:
             update_data["group_ids"] = group_ids
         if ingroup_permission is not None:

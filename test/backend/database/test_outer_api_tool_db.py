@@ -138,7 +138,6 @@ class TestUpsertOpenapiService:
     def test_upsert_update_existing_service(self, monkeypatch, mock_session):
         """Test upsert updates existing service."""
         session, query = mock_session
-        session.flush = MagicMock()
 
         existing_service = MockOuterApiService(
             id=1,
@@ -151,11 +150,9 @@ class TestUpsertOpenapiService:
             created_by="creator",
             updated_by="creator"
         )
-        mock_first = MagicMock()
-        mock_first.return_value = existing_service
-        mock_filter = MagicMock()
-        mock_filter.first = mock_first
-        query.filter.return_value = mock_filter
+        # Tenant scope and service name can be applied in separate filter calls.
+        query.filter.return_value = query
+        query.first.return_value = existing_service
 
         _setup_mock_context(monkeypatch, session)
         monkeypatch.setattr(
@@ -173,6 +170,9 @@ class TestUpsertOpenapiService:
             user_id="updater"
         )
 
+        session.add.assert_not_called()
+        session.flush.assert_called_once()
+        assert result["id"] == existing_service.id
         assert existing_service.openapi_json == {"new": "json"}
         assert existing_service.server_url == "https://new.example.com"
         assert existing_service.updated_by == "updater"
@@ -518,14 +518,8 @@ class TestBackwardCompatibilityAliases:
     def test_sync_openapi_service(self, monkeypatch, mock_session):
         """Test sync_openapi_service alias."""
         session, query = mock_session
-        session.add = MagicMock()
-        session.flush = MagicMock()
-
-        mock_first = MagicMock()
-        mock_first.return_value = None
-        mock_filter = MagicMock()
-        mock_filter.first = mock_first
-        query.filter.return_value = mock_filter
+        query.filter.return_value = query
+        query.first.return_value = None
 
         _setup_mock_service(monkeypatch, mock_session)
 
@@ -539,6 +533,10 @@ class TestBackwardCompatibilityAliases:
         )
 
         session.add.assert_called_once()
+        session.flush.assert_called_once()
+        inserted = session.add.call_args.args[0]
+        assert inserted.tenant_id == "tenant1"
+        assert inserted.openapi_json == {"openapi": "3.0.0"}
         assert result["mcp_service_name"] == "sync_alias_service"
 
 

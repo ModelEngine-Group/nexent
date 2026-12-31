@@ -10,6 +10,8 @@ feature:
   business_rules:
   - rule_id: V5-PW-MCP-API-01-RULE-01
     description: Mine新增API型MCP→转换/健康→Agent Tool调用
+  - rule_id: V5-PW-MCP-API-01-RULE-02
+    description: 通过 API 添加时，若本次 OpenAPI 服务注册失败，提示失败并保留输入，不留下新建的 MCP 或 OpenAPI 服务。编辑仅在运行配置发生变化时重新注册，失败后保留原配置和授权。
   required_test_stages:
   - D4
   source:

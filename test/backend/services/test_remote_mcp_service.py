@@ -466,18 +466,21 @@ class TestAddMcpServiceApiType(unittest.IsolatedAsyncioTestCase):
     @patch_import_context('management.services.mcp.service.create_mcp_record')
     @patch_import_context('management.services.mcp.service.check_mcp_name_exists')
     @patch_import_context('management.services.tool.configuration.update_tool_list', new_callable=AsyncMock)
+    @patch('management.services.mcp.openapi.import_openapi_service')
+    @patch('management.services.mcp.openapi._refresh_openapi_services_in_mcp')
     async def test_api_type_skips_mcp_protocol_and_extracts_tools(
-        self, mock_update_tool_list, mock_check_name, mock_create
+        self, mock_refresh, mock_import, mock_update_tool_list, mock_check_name, mock_create
     ):
         """API-type MCP should skip MCP protocol check and extract tool names from OpenAPI."""
         mock_check_name.return_value = False
+        mock_refresh.return_value = {"target_registered": True, "registered": 1, "skipped": 1}
 
         openapi_spec = {
             "openapi": "3.0.0",
             "info": {"title": "Test API", "version": "1.0.0"},
             "paths": {
-                "/ping": {"get": {"operationId": "ping", "summary": "Health check"}},
-                "/echo": {"post": {"operationId": "echo", "summary": "Echo message"}},
+                "/ping": {"get": {"operationId": "ping", "responses": {"200": {"description": "OK"}}}},
+                "/echo": {"post": {"summary": "echo", "responses": {"200": {"description": "OK"}}}},
             },
         }
 
@@ -495,7 +498,9 @@ class TestAddMcpServiceApiType(unittest.IsolatedAsyncioTestCase):
             call_data['registry_json']['_toolNames'],
             ["ping", "echo"],
         )
-        mock_update_tool_list.assert_awaited_once_with(tenant_id='tid', user_id='uid')
+        mock_import.assert_called_once()
+        mock_refresh.assert_called_once_with("tid", target_service_name="test-api")
+        mock_update_tool_list.assert_awaited_once_with(tenant_id='tid', user_id='uid', refresh_openapi=False)
 
 
 # ============================================================================

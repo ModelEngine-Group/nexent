@@ -1,7 +1,6 @@
 // Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 
 import type { TFunction } from "i18next";
-import type { McpServer } from "@/types/agentConfig";
 import type {
   CommunityMcpCard,
   McpServiceItem,
@@ -196,6 +195,30 @@ const addErrorText = (
   return translated === key ? fallback : translated;
 };
 
+export const getOpenApiRegistrationError = (
+  error: unknown,
+  t: TFunction
+): string | undefined => {
+  const code = getErrorCode(error);
+  const msg = extractMcpErrorMessage(error);
+  if (code === "400" && msg === "OpenAPI service registration failed") {
+    return addErrorText(
+      t,
+      "mcpTools.add.error.openApiRegistrationFailed",
+      "OpenAPI service registration failed. Check the OpenAPI JSON configuration and try again."
+    );
+  }
+  if (
+    code === "503" &&
+    msg === "Could not confirm OpenAPI service registration"
+  ) {
+    return t("mcpTools.add.error.openApiRegistrationUnavailable");
+  }
+  if (code === "409" && msg === "MCP service changed during update") {
+    return t("mcpTools.service.editConflict");
+  }
+};
+
 export const getMcpAddErrorMessage = (
   error: unknown,
   t: TFunction,
@@ -205,6 +228,11 @@ export const getMcpAddErrorMessage = (
   const normalized = msg.toLowerCase();
   const errorCode = getErrorCode(error);
   const errorDetails = getErrorDetails(error);
+
+  if (action === "add") {
+    const registrationError = getOpenApiRegistrationError(error, t);
+    if (registrationError) return registrationError;
+  }
 
   if (
     errorCode === TENANT_RESOURCE_EXCEEDED_CODE ||
