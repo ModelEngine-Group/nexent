@@ -4,6 +4,7 @@ import logging
 import re
 from contextlib import asynccontextmanager
 from copy import deepcopy
+from datetime import datetime
 from threading import Thread
 from threading import RLock
 from typing import Any, Callable, Dict, List, Optional
@@ -158,6 +159,7 @@ def get_mcp_management_app():
         @_mcp_management_app.post("/tools/openapi_service/refresh")
         async def refresh_openapi_services_endpoint(
             tenant_id: str = Query(..., description="Tenant ID"),
+            target_service_name: Optional[str] = Query(None, description="Service required for this refresh"),
             authorization: Optional[str] = Header(None)
         ):
             """
@@ -167,7 +169,7 @@ def get_mcp_management_app():
             from each OpenAPI service, replacing individual tool registration.
             """
             try:
-                result = refresh_openapi_services_by_tenant(tenant_id)
+                result = refresh_openapi_services_by_tenant(tenant_id, target_service_name=target_service_name)
                 return {
                     "status": "success",
                     "data": result
@@ -291,11 +293,10 @@ def register_openapi_service(
             logger.error(f"FastMCP.from_openapi() returned None for service '{service_name}'")
             return False
 
-        registry[service_name] = service_mcp
-
         # Mount to the main MCP server
         target_server = target_server if tenant_id is not None else nexent_mcp
         target_server.mount(service_mcp, service_name)
+        registry[service_name] = service_mcp
 
         logger.info(f"Registered OpenAPI service: {service_name}")
         return True
@@ -348,15 +349,29 @@ def get_registered_openapi_services(tenant_id: Optional[str] = None) -> List[Dic
     ]
 
 
-def refresh_openapi_services_by_tenant(tenant_id: str) -> Dict[str, Any]:
-    """
-    Refresh all OpenAPI services for a tenant using from_openapi approach.
+def _register_openapi_record(tenant_id: str, server: FastMCP, service: Dict[str, Any]) -> bool:
+    """Mount one persisted OpenAPI service on the candidate server."""
+    name = service.get("mcp_service_name")
+    if not service.get("openapi_json"):
+        logger.warning("Service '%s' has no OpenAPI JSON, skipping", name)
+        return False
+    return register_openapi_service(
+        name,
+        service["openapi_json"],
+        service.get("server_url"),
+        service.get("headers_template"),
+        mcp_server=server,
+        tenant_id=tenant_id,
+    )
 
-    Args:
-        tenant_id: Tenant ID to load services for
 
-    Returns:
-        Dictionary with refresh result counts
+def refresh_openapi_services_by_tenant(
+    tenant_id: str, *, target_service_name: Optional[str] = None
+) -> Dict[str, Any]:
+    """Refresh a tenant, optionally requiring a specific service to register.
+
+    The caller adding a service needs its own result even when unrelated
+    records are skipped. Ordinary refreshes keep their count-only response.
     """
     global _tenant_mcp_servers, _tenant_mcp_apps
 
@@ -374,45 +389,61 @@ def refresh_openapi_services_by_tenant(tenant_id: str) -> Dict[str, Any]:
         )
 
         services = query_available_openapi_services(tenant_id)
-        registered_count = 0
+        target = None
+        if target_service_name is not None:
+            target = next((row for row in services if row.get("mcp_service_name") == target_service_name), None)
+            if target is None or not _register_openapi_record(tenant_id, tenant_mcp, target):
+                return {"target_registered": False, "registered": 0, "skipped": len(services), "total": len(services)}
+
+        previous = _tenant_mcp_servers.get(tenant_id)
+        previous_registry = getattr(previous, "_nexent_openapi_services", {})
+        previous_versions = getattr(previous, "_nexent_openapi_versions", {})
+        versions = {}
+        tenant_mcp._nexent_openapi_versions = versions
+
         skipped_count = 0
-
         for service in services:
-            service_name = service.get("mcp_service_name")
-            openapi_json = service.get("openapi_json")
-            server_url = service.get("server_url")
-            headers_template = service.get("headers_template")
-
-            if not openapi_json:
-                logger.warning(f"Service '{service_name}' has no OpenAPI JSON, skipping")
-                skipped_count += 1
+            name = service.get("mcp_service_name")
+            updated = service.get("update_time")
+            if isinstance(updated, str):
+                updated = datetime.fromisoformat(updated)
+            versions[name] = (service.get("id"), updated)
+            if service is target:
                 continue
-
-            if register_openapi_service(
-                service_name,
-                openapi_json,
-                server_url,
-                headers_template,
-                mcp_server=tenant_mcp,
-                tenant_id=tenant_id,
-            ):
-                registered_count += 1
-            else:
+            old_id, old_updated = previous_versions.get(name, (None, None))
+            existing = previous_registry.get(name) if old_id is not None and old_id == service.get("id") else None
+            # Reuse only unchanged mounts. A full refresh always tries the database first.
+            if target is None or existing is None or updated is None or updated != old_updated:
+                if _register_openapi_record(tenant_id, tenant_mcp, service):
+                    continue
                 skipped_count += 1
+                # A rollback restores the previous timestamp. Never keep a mount
+                # from a newer write that has since been reverted.
+                if old_updated is not None and (updated is None or updated < old_updated):
+                    continue
+            if existing is not None:
+                tenant_mcp.mount(existing, name)
+                tenant_registry[name] = existing
+                versions[name] = previous_versions[name]
 
         # Publish only after the complete replacement has been built.
+        tenant_app = _build_tenant_mcp_app(tenant_mcp)
         _tenant_mcp_servers[tenant_id] = tenant_mcp
-        _tenant_mcp_apps[tenant_id] = _build_tenant_mcp_app(tenant_mcp)
+        _tenant_mcp_apps[tenant_id] = tenant_app
 
+    registered_count = len(services) - skipped_count
     logger.info(
         f"OpenAPI services refresh complete for tenant {tenant_id}: "
         f"{registered_count} registered, {skipped_count} skipped"
     )
-    return {
+    result = {
         "registered": registered_count,
         "skipped": skipped_count,
         "total": len(services)
     }
+    if target_service_name is not None:
+        result["target_registered"] = True
+    return result
 
 
 def refresh_single_openapi_service(service_name: str, tenant_id: str) -> Dict[str, Any]:

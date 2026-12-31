@@ -6,8 +6,12 @@ Stores one record per MCP service instead of per tool.
 """
 
 import logging
+from contextlib import contextmanager
 from typing import Dict, List, Optional, Any
 
+from sqlalchemy import text
+
+from contracts.errors.exceptions import McpNameConflictError
 from infrastructure.rdb.client import get_db_session
 from infrastructure.rdb.orm import filter_property, as_dict
 from management.db.tool.models import OuterApiService
@@ -61,6 +65,20 @@ def create_openapi_service(
         return as_dict(new_service)
 
 
+@contextmanager
+def try_openapi_registration_lock(tenant_id: str, service_name: str, *other_names: str):
+    """Exclude overlapping writes for this name across the commit, refresh and possible undo."""
+    # Do not bind this session as ambient. MCP must see the independently committed service.
+    with get_db_session() as session:
+        yield all(
+            session.scalar(
+                text("SELECT pg_try_advisory_xact_lock(hashtextextended(:key, 0))"),
+                {"key": f"openapi-add:{tenant_id}:{name}"},
+            )
+            for name in sorted({service_name, *other_names})
+        )
+
+
 def upsert_openapi_service(
     service_name: str,
     openapi_json: Dict[str, Any],
@@ -69,6 +87,9 @@ def upsert_openapi_service(
     user_id: str,
     description: str = None,
     headers_template: Dict[str, Any] = None,
+    *,
+    previous_values: dict | None = None,
+    original_name: str | None = None,
 ) -> Dict[str, Any]:
     """
     Create or update an OpenAPI service record.
@@ -81,6 +102,8 @@ def upsert_openapi_service(
         user_id: User ID for audit
         description: Optional service description
         headers_template: Optional default headers template
+        original_name: Edit this registration in place, including name and header changes.
+        previous_values: Capture overwritten fields for a compensating write, if requested.
 
     Returns:
         Service dictionary (created or updated)
@@ -95,21 +118,26 @@ def upsert_openapi_service(
     }
     if description:
         service_dict["description"] = description
-    if headers_template:
+    if headers_template or original_name is not None:
         service_dict["headers_template"] = headers_template
 
     with get_db_session() as session:
-        existing = (
-            session.query(OuterApiService)
-            .filter(
-                OuterApiService.tenant_id == tenant_id,
-                OuterApiService.mcp_service_name == service_name,
-                OuterApiService.delete_flag != "Y",
-            )
-            .first()
+        query = session.query(OuterApiService).filter(
+            OuterApiService.tenant_id == tenant_id,
+            OuterApiService.delete_flag != "Y",
         )
+        if previous_values is not None:
+            query = query.with_for_update()
+        if original_name is not None and original_name != service_name:
+            # A direct import may own this name without an MCP repository record.
+            if query.filter(OuterApiService.mcp_service_name == service_name).first() is not None:
+                raise McpNameConflictError("MCP name already exists")
+        existing = query.filter(OuterApiService.mcp_service_name == (original_name or service_name)).first()
 
         if existing:
+            if previous_values is not None:
+                previous_values.update({key: getattr(existing, key) for key in service_dict})
+                previous_values["update_time"] = existing.update_time
             for key, value in service_dict.items():
                 if hasattr(existing, key):
                     setattr(existing, key, value)
@@ -121,6 +149,33 @@ def upsert_openapi_service(
             session.add(new_service)
             session.flush()
             return as_dict(new_service)
+
+
+def undo_openapi_service_write(written: dict, previous_values: dict) -> bool:
+    """Undo only the committed version exposed to the MCP registration process."""
+    with get_db_session() as session:
+        current = (
+            session.query(OuterApiService)
+            .filter(
+                OuterApiService.tenant_id == written["tenant_id"],
+                OuterApiService.id == written["id"],
+                OuterApiService.delete_flag != "Y",
+            )
+            .with_for_update()
+            .first()
+        )
+        # Another request may have edited or removed the service during the HTTP call.
+        if current is None or as_dict(current) != written:
+            return False
+        if previous_values:
+            for key, value in previous_values.items():
+                setattr(current, key, value)
+        else:
+            current.delete_flag = "Y"
+            current.is_available = False
+            current.openapi_json = None
+            current.headers_template = None
+        return True
 
 
 def query_services_by_tenant(tenant_id: str) -> List[Dict[str, Any]]:

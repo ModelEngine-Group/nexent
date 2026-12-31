@@ -588,23 +588,25 @@ export const deleteCommunityMcpTool = async (marketId: number) => {
   }
 };
 
+async function checkMcpSaveResponse(response: Response) {
+  if (response.ok) return;
+  const body = await parseJson<{ detail?: unknown; message?: string }>(
+    response
+  );
+  const detail = typeof body.detail === "string" ? body.detail : undefined;
+  throw new ApiError(
+    String(response.status),
+    detail || body.message || `Request failed (${response.status})`
+  );
+}
+
 export const addMcpToolService = async (payload: AddMcpServicePayload) => {
   try {
     const response = await fetchWithAuth(API_ENDPOINTS.mcp.add, {
       method: "POST",
       body: JSON.stringify(payload),
     });
-    if (!response.ok) {
-      const errorBody = await parseJson<{ detail?: string; message?: string }>(
-        response
-      );
-      throw new ApiError(
-        String(response.status),
-        errorBody.detail ||
-          errorBody.message ||
-          `Request failed (${response.status})`
-      );
-    }
+    await checkMcpSaveResponse(response);
     const data = await parseJson<ApiEnvelope & { mcp_id?: number }>(response);
     if (data.status !== "success") {
       throw new Error("Failed to add MCP service");
@@ -624,6 +626,7 @@ export const updateMcpToolService = async (
       method: "PUT",
       body: JSON.stringify(payload),
     });
+    await checkMcpSaveResponse(response);
     const data = await parseJson<ApiEnvelope>(response);
     if (data.status !== "success") {
       throw new Error("Failed to update MCP service");

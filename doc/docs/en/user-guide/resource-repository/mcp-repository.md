@@ -22,6 +22,12 @@ For a remote service, enter its name, description, and URL. Click **Test connect
 
 ![Choose Add MCP Server and test the connection](../assets/resource-repository/mcp-add.png)
 
+### Resolve an OpenAPI registration failure
+
+If **Add via API** reports “OpenAPI service registration failed,” the form stays open with your entries. No service is added, and existing services stay unchanged. If you are on **Select User Groups**, click **Back**. Compare **JSON Configuration** with the [ticket system example](../../integration/integration-in/mcp#example-convert-internal-ticket-system-to-mcp), correct the OpenAPI definition, and submit again.
+
+When you edit a service added via API, changing its name, URL, custom headers, or OpenAPI definition triggers registration again. If registration fails, the previous configuration stays in effect. Correct the entry in the editor and save again. Changes to the description, tags, or permissions alone do not trigger registration.
+
 ### Change access to an existing service {#edit-access}
 
 1. Open **Resource Space → MCP → Mine**. Click **…** in the upper-right corner of the service card and choose **Edit**. In list view, use the actions menu on the corresponding row.

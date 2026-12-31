@@ -1,0 +1,58 @@
+schema_version: '1.0'
+stage: D4
+module: V5-BASELINE
+case:
+  case_id: MCP-OPENAPI-REGISTRATION-D4-001
+  feature_id: V5-PW-MCP-API-01
+  business_rule_ids: [V5-PW-MCP-API-01-RULE-02]
+  title: 通过 API 添加和编辑时，注册失败不留下错误配置
+  type: E2E
+  priority: P1
+  status: active
+  automation: automated
+  objective: 在 MCP 仓库提交无法注册的配置，核对实际响应、页面提示和两类服务列表。
+  preconditions:
+  - 中文界面、Gateway、Management 和租户 MCP 转换服务可用，测试管理员可创建服务并查询两类服务列表。
+  test_data:
+    openapi_json: '{"openapi":"3.0.3","foo":"bar"}'
+  actor: 测试租户管理员
+  steps:
+  - order: 1
+    action: 在 MCP 的“我的”中打开“通过API添加”，填写本次运行专用的服务名、地址、描述和测试 JSON。
+    expected: 名称在 MCP 和 OpenAPI 服务列表中均未使用，表单显示输入的配置。
+  - order: 2
+    action: 完成授权步骤并提交，检查浏览器发送的 POST /api/mcp/add 请求及其响应。
+    expected: 请求包含本次名称和测试配置，响应为 HTTP 400，响应体中的 message 为 OpenAPI service registration failed。
+  - order: 3
+    action: 查看提示和弹窗，返回配置步骤检查输入，再查询 MCP 和 OpenAPI 服务列表。
+    expected: 显示“OpenAPI 服务注册失败，请检查 OpenAPI JSON 配置后重试”，弹窗仍打开且保留输入，两类服务列表都没有本次名称。
+  - order: 4
+    action: 用同名有效配置创建私有服务，记录两类列表的配置。对该服务通过 PUT /api/mcp/update 提交原无效配置并再次读取列表。
+    expected: 创建成功，编辑返回 HTTP 400 和注册失败消息，原 MCP 与 OpenAPI 配置均保持不变。
+  expected_results:
+  - 当前服务注册失败时，添加接口返回指定的 400 错误，页面给出中文提示并保留可修改的配置。
+  - 首次无效提交前后，两类服务列表均不存在本次服务。
+  - 修正后可以同名添加，编辑注册失败后仍保留刚创建的有效配置。
+  forbidden_side_effects:
+  - 注册失败后不得留下新建的 MCP 或 OpenAPI 服务。
+  journey: [打开通过 API 添加, 填写配置并确认添加, 查看错误并核对配置和服务列表, 修正后验证编辑失败保留原配置]
+  final_business_result:
+  - 用户知道注册失败，可在原弹窗修改配置。
+  - 失败的服务没有留在 MCP 和 OpenAPI 服务列表中。
+  - 无效编辑不会覆盖原有配置。
+  failure_evidence:
+  - Playwright trace, screenshot and request assertions
+  acceptance:
+  - id: AC-01
+    description: 本次请求返回注册错误，页面明确提示并保留可编辑输入。
+    steps: [1, 2, 3]
+    expected_results: [1]
+  - id: AC-02
+    description: 对比提交前后的服务列表，验证两类记录均未残留。
+    steps: [1, 3]
+    expected_results: [2]
+    forbidden_side_effects: [1]
+  - id: AC-03
+    description: 有效配置创建后，提交无效编辑返回注册失败并保留两类原配置。
+    steps: [4]
+    expected_results: [3]

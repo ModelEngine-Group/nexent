@@ -107,19 +107,19 @@ ModelScope 提供了丰富的 MCP 服务，以下是接入 GitHub MCP 的示例�
 
 ### 操作步骤
 
-该功能有两个入口：**MCP 仓库** → **我的 MCP** → 点击「添加 MCP 服务」后切换到「API转换为MCP」页签；或在 **智能体开发** 页面打开「MCP 配置」。
+以下步骤适用于 [MCP 仓库](../../user-guide/resource-repository/mcp-repository)。你也可以在 **智能体开发** 页面打开「MCP 配置」导入 API。
 
-1. 选择「API转换为MCP」页签
-2. 填写配置：
+1. 打开 **MCP → 我的 → 添加MCP服务**，选择「通过API添加」。
+2. 填写以下配置。
 
 | 配置项 | 说明 | 示例 |
 |--------|------|------|
-| **服务名称** | MCP 服务的显示名称 | `company-crm-api` |
-| **OpenAPI JSON配置** | OpenAPI 3.x 规范的 JSON 内容 | （粘贴 JSON） |
+| **MCP名称** | MCP 服务的显示名称 | `company-crm-api` |
 | **服务地址** | API 服务的基础地址 | `https://api.example.com` |
+| **配置JSON** | OpenAPI 3.x 规范的 JSON 内容 | （粘贴 JSON） |
 | **自定义 Headers** | 调用 API 时附加的 HTTP 请求头（JSON 格式） | `{"Authorization": "Bearer xxx"}` |
 
-3. 点击「添加」完成转换
+3. 点击「保存并添加」。如果显示「下一步」，点击后选择用户组，再点击「确定」。注册成功后，在「我的」中查看新服务。
 
 ### OpenAPI 规范要求
 
@@ -141,12 +141,15 @@ ModelScope 提供了丰富的 MCP 服务，以下是接入 GitHub MCP 的示例�
   "paths": {
     "/tickets": {
       "get": {
+        "operationId": "list_tickets",
         "summary": "获取工单列表",
         "parameters": [
           {"name": "status", "in": "query", "schema": {"type": "string"}}
-        ]
+        ],
+        "responses": {"200": {"description": "工单列表"}}
       },
       "post": {
+        "operationId": "create_ticket",
         "summary": "创建工单",
         "requestBody": {
           "content": {
@@ -160,7 +163,8 @@ ModelScope 提供了丰富的 MCP 服务，以下是接入 GitHub MCP 的示例�
               }
             }
           }
-        }
+        },
+        "responses": {"201": {"description": "工单已创建"}}
       }
     }
   }
