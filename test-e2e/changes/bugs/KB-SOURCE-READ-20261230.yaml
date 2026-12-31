@@ -29,6 +29,7 @@ change:
       - test/backend/services/test_file_management_service.py::TestGetFileUrlImpl
       - test/backend/services/test_knowledge_source_access.py
       - test/backend/infrastructure/test_run_file_storage.py
+      - test/backend/infrastructure/test_analysis_file_storage.py
       - test/backend/app/test_file_management_app.py
       - test/backend/app/test_vectordatabase_app.py::test_retained_chunks_use_live_kb_access_after_source_removal
       - test/backend/contracts/test_object_tickets.py

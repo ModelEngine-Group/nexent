@@ -44,9 +44,11 @@ def test_analysis_uses_one_exact_get_and_releases_provider_before_return(provide
 
 @pytest.mark.parametrize(("url", "role"), [
     ("s3://files/attachments/other/input.txt", "runtime"),
-    ("/foreign/knowledge_base/input.txt", "management"),
+    ("/foreign/attachments/reader/input.txt", "management"),
+    ("s3://files/knowledge_base/input.txt", "management"),
+    ("s3://files/knowledge_base/input.txt", "runtime"),
     ("//files/attachments/other/input.txt", "management"),
-    ("s3://files/knowledge_base/input.txt", "gateway"),
+    ("s3://files/attachments/reader/input.txt", "gateway"),
 ])
 def test_analysis_denies_cross_scope_reads_without_a_provider_call(provider, url, role):
     _, factory = provider
@@ -63,7 +65,7 @@ def test_analysis_provider_read_timeout_closes_body_and_does_not_retry(provider)
     client.get_object.return_value = {"Body": body}
     adapter = analysis_files.AnalysisFileStorage(ServicePrincipal("reader", "tenant-a"), role="runtime")
 
-    ok, result = adapter.get_file_stream("knowledge_base/input.txt", "files")
+    ok, result = adapter.get_file_stream("attachments/reader/input.txt", "files")
 
     assert not ok
     assert result == "Storage is unavailable"
@@ -87,7 +89,7 @@ def test_analysis_cancellation_during_read_releases_provider(provider):
         ServicePrincipal("reader", "tenant-a"), role="runtime", cancelled=cancelled,
     )
 
-    assert adapter.get_file_stream("knowledge_base/input.txt", "files") == (False, "Storage operation was cancelled")
+    assert adapter.get_file_stream("attachments/reader/input.txt", "files") == (False, "Storage operation was cancelled")
     body.read.assert_called_once()
     body.close.assert_called_once()
     client.close.assert_called_once()
