@@ -21,6 +21,7 @@ from typing import Any, AsyncGenerator, Dict, List
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+from nexent.storage.errors import DeadlineExceeded, NotFound, Unavailable
 from fastapi import HTTPException
 
 from test.common.contract_stubs import install_shared_contract_stub
@@ -260,8 +261,6 @@ def source_grants(monkeypatch):
 def test_preview_preparation_deadline_keeps_production_envelope_without_error(monkeypatch, caplog):
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
-    from nexent.storage.errors import DeadlineExceeded
-
     monkeypatch.setattr(file_management_app, 'resolve_preview_file', AsyncMock(side_effect=DeadlineExceeded()))
     app = FastAPI()
     app.include_router(file_management_app.file_management_config_router)
@@ -906,6 +905,38 @@ async def test_source_link_must_match_key_user_and_mode_before_stat(monkeypatch)
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("error, status", [
+    (NotFound, 502), (Unavailable, 502), (DeadlineExceeded, 504),
+])
+async def test_bound_source_link_stops_before_stream_on_storage_error(monkeypatch, error, status):
+    from contracts.file.tickets import issue_object_ticket
+    from management.api.file import ticket
+
+    key = "knowledge_base/shared.pdf"
+    token = issue_object_ticket(key, 60, secret="synthetic", binding=("user1", "tenant1", 1, 2))
+    monkeypatch.setattr(ticket.environment, "JWT_SECRET", "synthetic")
+    ports = MagicMock()
+    stat = ports.return_value.__enter__.return_value.stat
+    stat.side_effect = error()
+    opening = AsyncMock()
+    monkeypatch.setattr(ticket, "file_read_ports", ports)
+    monkeypatch.setattr(ticket, "open_preview", opening)
+
+    async def inline(name, action, *args, **kwargs):
+        return action(*args)
+
+    monkeypatch.setattr(ticket, "run_blocking", inline)
+    with pytest.raises(HTTPException) as caught:
+        await file_management_app.get_storage_file(
+            object_name=key, download="stream", expires=60, filename=None,
+            authorization=MOCK_AUTH, http_request=make_download_request(), ticket=token,
+        )
+    assert caught.value.status_code == status
+    stat.assert_called_once()
+    opening.assert_not_awaited()
+
+
+@pytest.mark.asyncio
 async def test_source_link_rejects_invalid_ttl_for_single_and_batch():
     key = "knowledge_base/shared.pdf"
     with pytest.raises(HTTPException) as denied:
@@ -922,8 +953,6 @@ async def test_source_link_rejects_invalid_ttl_for_single_and_batch():
 
 @pytest.mark.asyncio
 async def test_source_outage_is_not_a_permission_denial(monkeypatch):
-    from nexent.storage.errors import Unavailable
-
     key = "knowledge_base/one"
     monkeypatch.setattr("management.services.file.source.authorization.source_read_bindings",
                         AsyncMock(side_effect=Unavailable()))
@@ -973,8 +1002,6 @@ async def test_failed_batch_lookup_does_not_sign_or_expose_internal_details(monk
 
 @pytest.mark.asyncio
 async def test_source_authorization_timeout_does_not_open_download(monkeypatch):
-    from nexent.storage.errors import DeadlineExceeded
-
     monkeypatch.setattr("management.services.file.source.authorization.source_read_bindings",
                         AsyncMock(side_effect=DeadlineExceeded()))
     opening = AsyncMock()
