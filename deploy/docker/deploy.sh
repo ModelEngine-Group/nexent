@@ -176,6 +176,17 @@ is_windows_env() {
   return 1
 }
 
+configure_windows_env_path_conv() {
+  # Prevent Git Bash (MSYS2) from rewriting POSIX-path-looking exported .env
+  # values (such as MAILER_URLPATHS_*=/auth/v1/verify) when launching native
+  # Windows executables like docker.exe, while preserving host-path conversion
+  # for CLI arguments such as --env-file and -f.
+  if is_windows_env; then
+    export MSYS2_ENV_CONV_EXCL='*'
+  fi
+}
+configure_windows_env_path_conv
+
 is_port_in_use() {
   # Check if a TCP port is already in use (Linux/macOS/Windows Git Bash)
   local port="$1"
