@@ -12,6 +12,7 @@ from contracts.constants.constants import (
 from contracts.errors.exceptions import ManagementReadBusyError
 from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
+from management.api.file import delivery
 from management.api.northbound import routes as northbound
 from nexent.storage.errors import DeadlineExceeded
 
@@ -20,12 +21,16 @@ from nexent.storage.errors import DeadlineExceeded
 def api(mocker):
     context = SimpleNamespace(user_id='publisher', tenant_id=ASSET_OWNER_TENANT_ID)
     mocker.patch.object(northbound, '_require_asset_owner_context', new_callable=AsyncMock, return_value=context)
-    permission = mocker.patch.object(northbound, 'check_file_access', return_value=True)
+    permission = mocker.patch(
+        "management.api.file.delivery.read_file_grants", new_callable=AsyncMock,
+        return_value={"knowledge_base/source.txt": ("publisher", ASSET_OWNER_TENANT_ID, 1, 11)},
+    )
+
     async def chunks():
         yield b"owned"
 
-    read = mocker.patch.object(northbound, 'open_download', new_callable=AsyncMock, return_value=(chunks(), 'text/plain'))
-    mocker.patch.object(northbound, 'read_download', new_callable=AsyncMock, return_value=(b'owned', 'text/plain'))
+    read = mocker.patch.object(delivery, 'open_download', new_callable=AsyncMock, return_value=(chunks(), 'text/plain'))
+    mocker.patch.object(delivery, 'read_download', new_callable=AsyncMock, return_value=(b'owned', 'text/plain'))
     app = FastAPI()
     app.include_router(northbound.router)
     with TestClient(app) as client:
@@ -37,9 +42,9 @@ def test_stream_keeps_content_disposition_cache_and_etag(api):
     response = client.get('/nb/v1/knowledge/file/download/knowledge_base/source.txt?download=stream')
     assert response.status_code == 200 and response.content == b'owned'
     assert response.headers['etag'] == '"knowledge_base/source.txt"'
-    assert response.headers['cache-control'] == 'public, max-age=3600'
+    assert response.headers['cache-control'] == 'private, no-store'
     assert 'source.txt' in response.headers['content-disposition']
-    permission.assert_called_once_with('knowledge_base/source.txt', 'publisher', ASSET_OWNER_TENANT_ID)
+    permission.assert_awaited_once_with(['knowledge_base/source.txt'], 'publisher', ASSET_OWNER_TENANT_ID)
     assert read.await_args.args[0] == 'knowledge_base/source.txt'
 
 
@@ -53,7 +58,7 @@ def test_base64_keeps_all_fields(api):
 
 def test_rejected_permission_never_reads(api):
     client, read, permission = api
-    permission.return_value = False
+    permission.return_value = {}
     assert client.get('/nb/v1/knowledge/file/download/knowledge_base/source.txt?download=stream').status_code == 403
     read.assert_not_awaited()
 
@@ -79,3 +84,27 @@ def test_reported_deadline_has_no_duplicate_error(api, caplog):
     response = client.get('/nb/v1/knowledge/file/download/knowledge_base/source.txt?download=stream')
     assert response.status_code == 500 and response.json() == {'message': 'Failed to get file.'}
     assert not [r for r in caplog.records if r.levelname == 'ERROR']
+
+
+def test_northbound_source_redirect_rechecks_current_owner(api, monkeypatch):
+    from contracts.constants import environment
+    from management.api.file import ticket
+
+    async def deliver(key, request):
+        stream, media_type = await read(key, request)
+        return delivery.ObjectStreamingResponse(stream, media_type=media_type)
+
+    monkeypatch.setattr(ticket, "download_authorized_object_response", deliver)
+
+    monkeypatch.setattr(environment, "JWT_SECRET", "synthetic")
+    monkeypatch.setattr(environment, "NORTHBOUND_EXTERNAL_URL", "http://testserver")
+    client, read, grants = api
+    endpoint = "/nb/v1/knowledge/file/download/knowledge_base/source.txt"
+    link = client.get(endpoint).json()["url"]
+    assert link.startswith("http://testserver" + endpoint + "?")
+    redirect = client.get(endpoint, params={"download": "redirect"}, follow_redirects=False)
+    assert redirect.status_code == 307
+    assert client.get(redirect.headers["location"]).content == b"owned"
+    grants.return_value = {}
+    assert client.get(link).status_code == 403
+    read.assert_awaited_once()

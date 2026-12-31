@@ -9,9 +9,8 @@ contract. The lock is declared on the signature (``Query(pattern=...)``),
 which is the enforced pre-check for this capability (§5.8 example three).
 
 The gate shares the storage service implementations with the internal route
-but applies its own per-category partner authorization: the browser read
-compatibility rules (any authenticated user may read KB sources or shared
-images) do not extend to API-key callers, so cross-tenant reads are denied.
+but applies its own per-category authorization for API-key callers.
+Browser sessions use current knowledge grants for source reads.
 Response shaping stays per contract: info mode goes through the northbound
 envelope, and a stream is exempt from the envelope by contract — a byte
 stream cannot and should not be wrapped in JSON (§5.4).
@@ -19,18 +18,20 @@ stream cannot and should not be wrapped in JSON (§5.4).
 
 from typing import Callable, Optional
 
-from fastapi import APIRouter, Depends, Path as PathParam, Query, Request
+from fastapi import APIRouter, Depends, Query, Request
+from fastapi import Path as PathParam
 from fastapi.responses import JSONResponse, StreamingResponse
+from web.server.request_context import get_request_id
 
 from contracts.access.authentication import AuthenticatedIdentity
-from contracts.integration.exposure import nb_exposed
+from contracts.errors.domain import domain_error_body
 from contracts.errors.exceptions import ForbiddenError
+from contracts.integration.exposure import nb_exposed
 from management.api.identity.dependency import unified_identity
 from management.api.identity.gate_policies import (
     northbound_envelope_factory,
 )
-from contracts.errors.domain import domain_error_body
-from web.server.request_context import get_request_id
+
 
 nb_file_router = APIRouter(prefix="/nb/v1/file", tags=["northbound-gates"])
 
@@ -38,13 +39,9 @@ nb_file_router = APIRouter(prefix="/nb/v1/file", tags=["northbound-gates"])
 def _partner_file_access(object_name: str, user_id: str, tenant_id: str) -> bool:
     """Per-category resource authorization for partner (API-key) callers.
 
-    The internal browser read policy keeps some categories readable by any
-    authenticated user (shared rendering images, bare attachment
-    keys). That compatibility rule must not extend to partner keys: a key
-    from one tenant must never read another tenant's assets. KB objects
-    therefore resolve to an active ledger row owned by the caller's tenant
-    (fail closed when unmapped), categories without an ownership model are
-    denied outright, and owner-scoped categories keep the shared check.
+    Partner keys require an active KB source in their own tenant. Categories
+    without an ownership model are denied, and owner-scoped categories keep
+    the shared check.
     """
     from management.services.file.access import check_file_access, partner_owns_knowledge_source
 
@@ -105,8 +102,8 @@ async def nb_get_storage_file(
     event loop nor memory carries the whole object.
     """
     # Late import: keeps the MinIO stack out of module import time.
-    from management.services.file.service import get_file_stream_raw_impl, partner_download_url
     from management.api.file.http import _build_object_etag, build_content_disposition_header
+    from management.services.file.service import get_file_stream_raw_impl, partner_download_url
 
     if not _partner_file_access(object_name, ctx.user_id, ctx.tenant_id):
         return _error_response(

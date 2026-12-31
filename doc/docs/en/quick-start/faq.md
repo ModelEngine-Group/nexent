@@ -60,6 +60,16 @@ This FAQ addresses common questions and issues you may encounter while installin
 
 ## 🔍 Troubleshooting
 
+### 📄 Knowledge base previews and downloads
+
+**Why can I see chunks but cannot preview or download the original file?**
+
+The knowledge base may only retain chunks. If the original file is still available, you need permission to view the [knowledge base](../user-guide/knowledge-configuration.md) to preview the file, download it or request a download link. Check your account and tenant. Ask the knowledge base creator for View access if needed.
+
+**Why did my download link stop working?**
+
+Only the account that requested the link can open it in the original tenant. Revoking View access immediately invalidates existing links. If a link has expired or a link issued before the upgrade no longer works, sign in with an authorized account and request a new link.
+
 ### 🔢 Model Connection Issues
 
 - **Q: Why can't my model connect?**

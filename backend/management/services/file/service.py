@@ -1,31 +1,41 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
-from contracts.file.types import get_content_type
-from infrastructure.system_configuration.runtime import get_config_snapshot
 import logging
 import os
 from datetime import datetime, timezone
 from io import BytesIO
 from pathlib import Path
 from time import monotonic
+from typing import List, Optional
 from uuid import uuid4
-from typing import Dict, List, Optional, Tuple
 
-import httpx
+from infrastructure.object_storage.attachment_inventory import attachment_inventory_port
+from infrastructure.object_storage.read_access import (
+    validate_s3_url_access,
+    validate_urls_access,
+)
+from infrastructure.system_configuration.runtime import get_config_snapshot
+from nexent import MessageObserver
+from nexent.core.concurrency import run_blocking
+from nexent.core.models import OpenAILongContextModel
+from nexent.storage.errors import OutcomeUnknown, ScopeDenied, StorageError
+from nexent.storage.models import OperationContext
+from starlette.datastructures import UploadFile
+
 from contracts.constants.constants import (
     ASSET_OWNER_ATTACHMENTS_PREFIX,
     ASSET_OWNER_TENANT_ID,
     MODEL_CONFIG_MAPPING,
 )
-from contracts.constants.environment import MAX_KNOWLEDGE_FILE_SIZE_BYTES, UPLOAD_FOLDER
-from contracts.file.tickets import InvalidObjectTicket, issue_download_url
+from contracts.constants.environment import UPLOAD_FOLDER
 from contracts.errors.codes import ErrorCode
 from contracts.errors.exceptions import (
     AppException,
-    FileTooLargeException,
     NotFoundException,
 )
 from contracts.errors.ingestion import ingestion_error_fields
-from starlette.datastructures import UploadFile
+from contracts.file.tickets import InvalidObjectTicket, SourceBinding, issue_download_url
+from contracts.file.types import get_content_type
+from contracts.model.names import get_model_name_from_config
 from management.db.file.attachment import (
     generate_object_name,
     get_file_size_from_minio_strict,
@@ -33,22 +43,29 @@ from management.db.file.attachment import (
     get_file_url,
     upload_fileobj,
 )
-from infrastructure.rdb.model_records import get_model_by_model_id
-from management.services.configuration.tenant.settings import tenant_config_manager
+from management.services.configuration.tenant.settings import (
+    tenant_config_manager,
+)
+from management.services.file.access import (
+    check_file_access,
+    check_file_access_batch,
+)
 from management.services.file.source.upload import upload_knowledge_source
 from management.services.file.upload.admission import admit_knowledge_uploads, update_upload_record
 from management.services.file.upload.context import resolve_upload_context
 from management.services.knowledge_base.usage.cache import invalidate_usage_cache
-from contracts.model.names import get_model_name_from_config
-from nexent import MessageObserver
-from nexent.core.concurrency import run_blocking
-from nexent.core.models import OpenAILongContextModel
-from nexent.multi_modal.utils import parse_s3_url
-from nexent.storage.errors import OutcomeUnknown, ScopeDenied, StorageError
-from nexent.storage.models import OperationContext
-
-from infrastructure.object_storage.attachment_inventory import attachment_inventory_port
+from management.services.model.media import get_llm_model
 from management.utils.ingestion_metrics import trace_knowledge_operation
+
+
+__all__ = [
+    "is_allowed_skill_upload_path", "resolve_minio_upload_folder", "upload_files_impl", "upload_to_minio",
+    "get_file_url_impl", "get_file_stream_raw_impl", "list_files_impl", "partner_download_url",
+    # Existing callers import these from the file service after the service split.
+    "check_file_access", "check_file_access_batch", "validate_s3_url_access", "validate_urls_access",
+    "get_llm_model", "MODEL_CONFIG_MAPPING", "MessageObserver", "OpenAILongContextModel",
+    "get_model_name_from_config", "tenant_config_manager",
+]
 
 # Create upload directory
 upload_dir = Path(UPLOAD_FOLDER)
@@ -281,11 +298,10 @@ async def upload_files_impl(
         await _validate_knowledge_file_sizes(file)
         from functools import partial
 
+        from agentos.identity import ServicePrincipal
         from management.services.file.local_knowledge_source import (
             upload_local_knowledge_files,
         )
-
-        from agentos.identity import ServicePrincipal
 
         return await upload_local_knowledge_files(
             file, actor=ServicePrincipal(user_id, uploader_tenant_id), root=upload_dir,
@@ -295,11 +311,10 @@ async def upload_files_impl(
     if destination == "local":
         if _is_knowledge_base_upload(folder, index_name):
             await _validate_knowledge_file_sizes(file)
+        from agentos.identity import ServicePrincipal
         from management.services.file.staged_local_source import (
             upload_staged_local_files,
         )
-
-        from agentos.identity import ServicePrincipal
 
         return await upload_staged_local_files(file, ServicePrincipal(user_id, uploader_tenant_id), upload_dir)
 
@@ -448,11 +463,10 @@ async def upload_files_impl(
         # Resolve filename conflicts against existing KB documents by renaming (e.g., name -> name_1)
         if index_name:
             try:
+                from agentos.identity import ServicePrincipal
                 from management.services.knowledge_base.file.listing import (
                     list_knowledge_files,
                 )
-
-                from agentos.identity import ServicePrincipal
 
                 existing = await list_knowledge_files(index_name, ServicePrincipal(user_id, uploader_tenant_id))
                 existing_files = existing.get(
@@ -637,7 +651,10 @@ async def upload_to_minio(
     return results
 
 
-async def get_file_url_impl(object_name: str, expires: int, *, external: bool = False):
+async def get_file_url_impl(
+    object_name: str, expires: int, *, external: bool = False,
+    binding: SourceBinding | None = None, northbound: bool = False,
+):
     if external:
         result = await run_blocking(
             "sign-partner-download-url", get_file_url, lane="control-io", owner="config",
@@ -647,8 +664,10 @@ async def get_file_url_impl(object_name: str, expires: int, *, external: bool = 
             raise NotFoundException("File does not exist or cannot be accessed: Download link unavailable")
         return result
     try:
-        url = issue_download_url(object_name, expires)
+        url = issue_download_url(object_name, expires, binding=binding, northbound=northbound)
     except InvalidObjectTicket:
+        if binding is not None:
+            raise
         raise RuntimeError("File does not exist or cannot be accessed: Download link unavailable") from None
     return {"success": True, "object_name": object_name, "expires_in": expires,
             "url": url}
@@ -713,22 +732,6 @@ async def list_files_impl(prefix: str, limit: Optional[int] = None):
     return await run_blocking(
         "attachment-list", _list_attachment_files, prefix, limit, lane="control-io", owner="management.file",
     )
-
-
-
-
-
-
-
-
-
-
-
-from management.services.file.access import check_file_access, check_file_access_batch
-from infrastructure.object_storage.read_access import validate_s3_url_access, validate_urls_access
-from management.services.model.media import (
-    get_llm_model,
-)
 
 
 async def partner_download_url(object_name: str, expires: int):

@@ -127,3 +127,13 @@ def test_bad_ticket_never_reaches_transport(proxy, ticket_reads, invalid):
     stat.assert_not_awaited()
     opening.assert_not_awaited()
     identify.assert_not_awaited()
+
+
+def test_bound_knowledge_ticket_is_rejected_by_public_proxy(proxy, ticket_reads):
+    _, _, stat, opening, _, _ = ticket_reads
+    ticket = issue_object_ticket("knowledge_base/report", 60, secret="synthetic",
+                                 binding=("reader", "tenant", 1, 11))
+    result = proxy.get("/nb/v1/file/fetch", params={"presigned_url": ticket})
+    assert result.status_code == 403
+    stat.assert_not_awaited()
+    opening.assert_not_awaited()

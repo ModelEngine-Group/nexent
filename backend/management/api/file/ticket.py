@@ -5,21 +5,35 @@ from http import HTTPStatus
 from time import monotonic
 from uuid import uuid4
 
+from fastapi import HTTPException
+from infrastructure.object_storage.file_reads import file_read_ports
+from nexent.core.concurrency import run_blocking
+from nexent.storage.errors import DeadlineExceeded, NotFound, StorageError
+from nexent.storage.models import ObjectRef, OperationContext
+
 from contracts.constants import environment
 from contracts.errors.exceptions import NotFoundException
-from contracts.file.tickets import InvalidObjectTicket, open_object_ticket
-from fastapi import HTTPException
+from contracts.file.tickets import InvalidObjectTicket, SourceBinding, open_object_ticket
 from management.api.file.http import (
     ObjectStreamingResponse,
     _parse_range_header,
     build_content_disposition_header,
 )
 from management.services.file.download import open_preview
-from nexent.core.concurrency import run_blocking
-from nexent.storage.errors import DeadlineExceeded, NotFound, StorageError
-from nexent.storage.models import ObjectRef, OperationContext
 
-from infrastructure.object_storage.file_reads import file_read_ports
+
+async def redeem_source_ticket(ticket, download, object_name, binding: SourceBinding | None, request):
+    """Compare the current authorization with the issuer before any metadata or range read."""
+    try:
+        if binding is None or download != "stream" or open_object_ticket(
+            ticket, secret=environment.JWT_SECRET, binding=binding,
+        ) != object_name:
+            raise InvalidObjectTicket()
+    except InvalidObjectTicket:
+        raise HTTPException(HTTPStatus.FORBIDDEN, "Invalid or expired file ticket") from None
+    response = await download_authorized_object_response(object_name, request)
+    response.headers["Cache-Control"] = "private, no-store"
+    return response
 
 
 def _stat_download(key):

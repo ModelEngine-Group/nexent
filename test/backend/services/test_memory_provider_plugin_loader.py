@@ -5,6 +5,8 @@ import sys
 import types
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from threading import Barrier
+from unittest.mock import Mock
 
 import pytest
 
@@ -266,7 +268,7 @@ def test_ac_010_unchanged_directories_do_not_reimport_plugins(tmp_path, monkeypa
     assert import_count == 1
 
 
-def test_ac_011_concurrent_refresh_exposes_complete_registry(tmp_path):
+def test_ac_011_concurrent_refresh_exposes_complete_registry(tmp_path, monkeypatch):
     builtin_dir = tmp_path / "builtin"
     external_dir = tmp_path / "external"
     builtin_dir.mkdir()
@@ -283,6 +285,21 @@ def test_ac_011_concurrent_refresh_exposes_complete_registry(tmp_path):
         VALID_ENTRY,
     )
 
+    # All readers must see the change before the first one refreshes the registry.
+    readers = Barrier(8, timeout=15)
+    lock = loader._refresh_lock
+    scan = Mock(wraps=loader._scan_sources)
+
+    class ContendedLock:
+        def __enter__(self):
+            readers.wait()
+            return lock.__enter__()
+
+        def __exit__(self, *args):
+            return lock.__exit__(*args)
+
+    monkeypatch.setattr(loader, "_refresh_lock", ContendedLock())
+    monkeypatch.setattr(loader, "_scan_sources", scan)
     with ThreadPoolExecutor(max_workers=8) as executor:
         results = list(
             executor.map(
@@ -292,6 +309,7 @@ def test_ac_011_concurrent_refresh_exposes_complete_registry(tmp_path):
         )
 
     assert all(result == {"mem0", "hot-added"} for result in results)
+    scan.assert_called_once_with()
 
 
 def test_fingerprint_records_unavailable_entry(tmp_path, monkeypatch):

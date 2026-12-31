@@ -130,7 +130,8 @@ def test_upload_fileobj_rejects_oversized_stream_before_writing(storage, monkeyp
 
 def test_tool_rejects_out_of_scope_bucket_user_and_output_run(storage, tmp_path):
     files, _, factory = storage
-    for key, bucket in [("attachments/other/private.txt", None), ("knowledge_base/document.txt", "foreign")]:
+    for key, bucket in [("attachments/other/private.txt", None), ("attachments/reader/input.txt", "foreign"),
+                        ("knowledge_base/document.txt", None)]:
         with pytest.raises(ScopeDenied):
             files.get_file_size(key, bucket)
     for key in ("workspace/reader/run-b/outputs/out", "workspace/reader/run-a/outputs/../out"):
@@ -145,7 +146,7 @@ def test_failed_transfer_preserves_local_file_and_does_not_retry(storage, tmp_pa
     body = BytesIO(b"object grew")
     provider.get_object.return_value = {"Body": body}
     monkeypatch.setattr(run_files, "_MAX_FILE_BYTES", 9)
-    assert not files.download_file("knowledge_base/input.txt", str(path))[0]
+    assert not files.download_file("attachments/reader/input.txt", str(path))[0]
     assert path.read_bytes() == b"previous"
     assert list(tmp_path.iterdir()) == [path]
     assert body.closed
