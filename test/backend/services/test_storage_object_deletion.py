@@ -248,6 +248,50 @@ def test_no_read_grant_for_stale_foreign_or_unknown_ledger(deletion, source_read
     assert source_reads("knowledge_base/one") == {}
 
 
+def test_source_read_rejects_ledger_bound_to_another_actor(deletion, source_reads, monkeypatch):
+    from management.services.file.source import authorization
+
+    records = SimpleNamespace(
+        scope=StorageScope("management", "tenant-a", "another-user", {LEDGER, HISTORY}),
+        query=Mock(),
+    )
+
+    @contextmanager
+    def wrong_scope(*args, **kwargs):
+        yield records
+
+    monkeypatch.setattr(authorization, "ledger_record_ports", wrong_scope)
+    assert source_reads("knowledge_base/one") == {}
+    records.query.assert_not_called()
+
+
+def test_source_read_does_not_resolve_foreign_rows_from_ledger(deletion, source_reads, monkeypatch):
+    from management.services.file.source import authorization
+
+    foreign = dict(deletion.row(), tenant_id="another-tenant")
+    monkeypatch.setattr(authorization, "_committed_sources", lambda *args: [foreign])
+    lookup = Mock()
+    monkeypatch.setattr(deletion.r.service, "knowledge", lookup)
+    assert source_reads(foreign["object_name"]) == {}
+    lookup.assert_not_called()
+
+
+def test_source_read_excludes_pending_knowledge_deletion(deletion, source_reads, monkeypatch):
+    current = deletion.r.service.knowledge("kb-one", deletion.r.actor, context=context())
+    pending = dict(current, deletion_request={"status": "PENDING"})
+    monkeypatch.setattr(deletion.r.service, "knowledge", Mock(return_value=pending))
+    assert source_reads("knowledge_base/one") == {}
+
+
+@pytest.mark.asyncio
+async def test_source_read_without_storage_configuration_reports_unavailable(monkeypatch):
+    from management.services.file.source import authorization
+
+    monkeypatch.setattr(authorization.environment, "MINIO_DEFAULT_BUCKET", "")
+    with pytest.raises(Unavailable):
+        await authorization.source_read_bindings(["knowledge_base/one"], "user-a", "tenant-a")
+
+
 def test_reader_fails_closed_on_role_loss_and_storage_failure(deletion, source_reads, monkeypatch):
     monkeypatch.setattr("permission.authorization.dac.get_role_permissions", lambda *args, **kwargs: set())
     assert source_reads("knowledge_base/one") == {}

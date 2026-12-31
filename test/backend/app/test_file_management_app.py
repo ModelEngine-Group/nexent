@@ -724,6 +724,19 @@ async def test_get_storage_files_with_user_id_filters_by_access(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_source_listing_removes_stale_url_when_signing_fails(monkeypatch):
+    key = "knowledge_base/report.txt"
+    inventory = AsyncMock(return_value=[{"key": key, "url": "stale"}])
+    monkeypatch.setattr(file_management_app, "list_files_impl", inventory)
+    monkeypatch.setattr(file_management_app, "issue_download_url",
+                        MagicMock(side_effect=file_management_app.InvalidObjectTicket()))
+    result = await file_management_app.get_storage_files(
+        prefix="knowledge_base/", limit=1, include_urls=True, authorization=MOCK_AUTH,
+    )
+    assert result == {"total": 1, "files": [{"key": key}]}
+
+
+@pytest.mark.asyncio
 async def test_get_storage_files_no_auth_returns_no_files(monkeypatch):
     """Test that unauthenticated requests cannot list storage objects."""
     async def fake_list(prefix, limit):
@@ -944,9 +957,45 @@ async def test_batch_distinguishes_unavailable_and_denied_sources(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_failed_batch_lookup_does_not_sign_or_expose_internal_details(monkeypatch):
+    monkeypatch.setattr("management.services.file.source.authorization.source_read_bindings",
+                        AsyncMock(side_effect=RuntimeError("internal lookup failure")))
+    issue = AsyncMock()
+    monkeypatch.setattr(file_management_app, "get_file_url_impl", issue)
+    with pytest.raises(HTTPException) as caught:
+        await file_management_app.get_storage_file_batch_urls(
+            request_data={"object_names": ["knowledge_base/one"]}, expires=60, authorization=MOCK_AUTH,
+        )
+    assert caught.value.status_code == 500
+    assert "internal lookup failure" not in caught.value.detail
+    issue.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_source_authorization_timeout_does_not_open_download(monkeypatch):
+    from nexent.storage.errors import DeadlineExceeded
+
+    monkeypatch.setattr("management.services.file.source.authorization.source_read_bindings",
+                        AsyncMock(side_effect=DeadlineExceeded()))
+    opening = AsyncMock()
+    monkeypatch.setattr(delivery, "open_download", opening)
+    response = await file_management_app.get_storage_file(
+        object_name="knowledge_base/one", download="stream", expires=60, filename=None,
+        authorization=MOCK_AUTH, http_request=make_download_request(),
+    )
+    assert response.status_code == 500
+    opening.assert_not_awaited()
+
+
+@pytest.mark.asyncio
 async def test_source_authorization_backpressure_keeps_existing_error(monkeypatch):
     busy = file_management_app.ManagementReadBusyError
     monkeypatch.setattr("management.services.file.source.authorization.source_read_bindings", AsyncMock(side_effect=busy()))
+    with pytest.raises(busy):
+        await file_management_app.get_storage_file(
+            object_name="knowledge_base/one", download="stream", expires=60, filename=None,
+            authorization=MOCK_AUTH, http_request=make_download_request(),
+        )
     with pytest.raises(busy):
         await file_management_app.get_storage_files(
             prefix="", limit=1, include_urls=True, authorization=MOCK_AUTH,
