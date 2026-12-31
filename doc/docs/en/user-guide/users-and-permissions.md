@@ -204,114 +204,53 @@ Dependencies between permission points:
 
 ## Resource Grants
 
-Knowledge bases, agents, MCP services, Skills, models, and AIDP knowledge bases record grants in `resource_grant_t`. Each record contains a **grant scope** and an **action**:
+Decide who needs to use a resource and who needs to maintain it. For example, if Finance updates an expense policy and Sales only needs to look it up, give Finance **Edit** and Sales **View** on the knowledge base. Leave the other groups unchecked.
 
-| Concept | Value | Description |
-| --- | --- | --- |
-| **Grant scope** | Private | No grant to other members; only the creator and users with full scope can use it. In the UI this means "no grant record is saved" |
-| **Grant scope** | Selected groups | Grants selected user groups, each with its own action; parent and child groups are independent and must be selected separately |
-| **Grant scope** | Everyone in this tenant | Every member of the tenant, including future members, receives the grant; user group membership is no longer distinguished |
-| **Action (knowledge base / agent / MCP / Skill / AIDP knowledge base)** | Can view (view), Can edit (edit) | View is for viewing and chat use; edit is for modification, configuration, deletion, and other writes |
-| **Action (model)** | Can use (use) | Model drop-downs are filtered by grant; only granted models can be selected |
+### Choose a grant scope
 
-Grant form options by resource:
-
-| Resource | Available scopes | Available actions | Default |
-| --- | --- | --- | --- |
-| Knowledge base, agent, MCP service, Skill | Selected groups, Everyone in this tenant | Can view, Can edit | Private by default; without a grant only the creator and users with full scope can use it |
-| Model | Selected groups, Everyone in this tenant | Can use | New models default to Everyone in this tenant (Can use) |
-| AIDP knowledge base | Selected groups only | Can view, Can edit | Private by default; without a grant only the creator and users with full scope can use it |
-
-### Grant Resolution Priority
-
-When accessing a resource, effective permission is resolved in this order:
-
-1. **Creator** or a user holding **full scope** (`full_scope`) of the resource: gets Can edit directly
-2. A **Everyone in this tenant** record exists: the action of that record applies
-3. A grant matching a user's **direct user group**: the highest action applies (Can edit > Can view > Can use)
-4. Otherwise: no access
-
-> Parent and child user group relationships do not affect grant resolution; only direct user groups apply. After a user's group membership changes, access scope is resolved with the latest membership on the next request.
-
-### Grant Entry and Interaction
-
-| Entry | Location |
-| --- | --- |
-| Resource Management | The **Set access** row action in the model, knowledge base, agent, MCP service, and skill lists (knowledge bases need `kb:edit`, models need `model:edit`; models can target another tenant, other resources are limited to the current tenant) |
-| Knowledge base | The **Access** section of the create panel and the details page |
-| Agent | The **Permissions** step of Agent Configuration |
-| MCP / Skill | Service details, skill create and details dialogs |
-| AIDP knowledge base | The permissions section of the create and edit pages |
-
-- Choose the scope first (selected groups / everyone in this tenant / private), then select groups and set actions; parent and child groups are independent and must be selected separately
-- Without edit permission the grant is view-only; a save that removes your own access or downgrades it to read-only asks for a second confirmation
-
-![Set access](./assets/users-and-permissions/resource-grant.png)
+- **Private** keeps the resource unshared. Use this for personal information or work in progress.
+- **Selected groups** lets you choose groups in the tenant. **View** lets members view and use the resource. **Edit** also allows changes within the limits of their roles. Models only offer **Can use**.
+- **Everyone in this tenant** gives current and future members access to view and use the resource without granting edit access. The checked groups are a read-only preview. To share with a subset, switch to **Selected groups**.
 
 ### Default Grants
 
-| Scenario | Default grant |
-| --- | --- |
-| Create model | Writes **Everyone in this tenant (Can use)** when no grant is provided explicitly |
-| Create agent | Without a grant payload, inherits **Can view** for all user groups of the creator; an explicit empty grant keeps it private |
-| Create knowledge base | **Private** when no grant is provided; the creator can choose Selected groups or Everyone in this tenant in the **Access** section of the create panel |
-| Create MCP service | Written from the create/edit form grant settings; when no grant information is provided, the existing grant is kept |
-| Import Skill | No grant is attached on import, so it is private by default; set grants on create or edit |
-| Create AIDP knowledge base | Private by default; only Selected groups with Can view / Can edit can be chosen |
-| Platform official agent | Read-only for all users of every tenant; cannot be modified or deleted |
-
-### Behavior of Typical Resources
-
-**Knowledge base**
-
-- Visible only to users holding `kb:view` who can access the knowledge base; a user granted **Can edit** on someone else's knowledge base but whose role lacks `kb:edit` (for example a custom role with view only) gets read-only access at most
-- Users with full scope and tenant administrators can edit non-private knowledge bases
-- In knowledge base details you can view or modify access, maintain files and chunks, and change the name and summary; modifying access requires edit permission plus the ability to view user groups, or being the creator/editor whose source files are editable
-- For a private knowledge base created by a Regular User, the creator can adjust grants through the access card; afterwards only granted users can see it, and if the creator removes themselves, the knowledge base disappears from their list
-
-**Agent**
-
-- If an agent is granted but references a model not granted **Can use**, an ungranted MCP service, or an ungranted Skill, using or copying the agent is restricted; editing that references an ungranted tool or Skill is rejected with a message about ungranted tools or Skills
-- Platform built-in official agents carry an **Official** badge and are read-only to all users of the tenant; only the Super Administrator can manage official agent configuration
-
-**Model**
-
-- Model selection lists are filtered by grant: the creator and users with full model scope always have access; other users can only select models granted **Can use**
-- Models default to Everyone in this tenant, so members of the same tenant can use newly created models by default
-
-**MCP service and Skill**
-
-- Visibility and edit rights of MCP services and Skills are resolved from resource grants (creator, full scope, Everyone in this tenant, selected groups)
-- MCP service grants also determine whether its tools can be configured for agents; Skills show **View access** when the grant field is read-only
-- Installing or copying a Skill from the repository makes it owned by the current user; existing personal copies are not affected when the repository listing is taken down
-
-**AIDP knowledge base**
-
-- Only Selected groups grants are supported; Everyone in this tenant is not available
-- The creator and users with full scope of the AIDP knowledge base can edit directly; other users are resolved from `aidp_kb` grant records as Can view / Can edit
-- When permission checks fail, the frontend returns corresponding error messages for unauthorized delete, update, and other requests
-
-### Access Component
-
-Agent and knowledge base access use the unified **Access** component, split into **grant scope** and **action**:
-
-| Grant scope | Available actions | Description |
+| Resource | Default when created | Where to change access |
 | --- | --- | --- |
-| **Private** | — | Only the creator and users with full scope can use it; no grant to other members |
-| **Selected groups** | Can view, Can edit | Grants selected user groups; parent and child groups are independent, select and set each separately; when no group is selected, choose another scope |
-| **Everyone in this tenant** | Can view (no edit) | All current and future members of the tenant can view and use it; does not grant edit |
-| **Everyone in this tenant** (models) | Can use | All current and future members of the tenant can use the model |
+| [Model](./model-configuration#model-access) | Everyone in this tenant for both single and batch additions | Under **Grant scope**, choose everyone or selected groups. If you choose groups and leave all unchecked, only the creator and users who manage all models can use it. |
+| [Knowledge base](./knowledge-configuration#set-access-permissions) | Private | Open **Access permissions** during creation or on the details page. |
+| [Agent](./agent-configuration#agent-access) | All groups the creator belongs to at creation time get View. With no groups, the agent is private. | Expand **Permissions** in the agent editor. |
+| [MCP service](./resource-repository/mcp-repository#edit-access) | Private | Set access at the group selection step. |
+| [Skill](./resource-repository/skill-repository#edit-access) | Private | Set access at the group selection step. |
+| [AIDP knowledge base](./aidp-knowledge/create#enter-basic-information-and-grant-access) | No group grants | Click **Set access**. Only group grants are available. With no groups selected, only the creator and users who manage all AIDP knowledge bases have access. |
 
-- Agents: choose the scope in the **Permissions** step of Agent Configuration; adjust it from the **Set access** button in the Agent row actions under Resource Management → Agents
-- Knowledge bases: set it in the **Access** section of the create panel; adjust it in Resource Management → Knowledge Base or in the **Access grants** card on knowledge base details
-- On save, if the change makes you lose access or downgrade to read-only, a second confirmation appears and the change is submitted only after confirmation
-- The system records how many users a grant covers
+### Grant access to groups {#grant-groups}
 
-> The legacy **In-group permission** (Private / Read-only / Editable) and **User group** fields have been replaced by the new grant model; existing knowledge base grants were converted during upgrade.
+1. Open **Resource Management**. Find the model, knowledge base, agent, MCP service, or skill and click the **Set access** shield on its row. If you only see **View access**, contact someone who can manage grants for that resource.
+2. Choose **Selected groups**. Search for the groups and select each one. Selecting a parent group does not grant access to its subgroups.
+3. Set the permission on each row. For groups that need the same permission, review the group count and the number of people covered, if shown before clicking **Set permissions in bulk**. For models, each selected group gets **Can use**.
+4. Click **Save**. Reopen the dialog to verify the scope and permissions. To check direct grants from the group's perspective, open **Resource Management → Groups**, select the group, and search by name under **Resources granted to this group**.
 
-Legacy permission settings (for reference on pre-upgrade versions):
+This example shows the same group selector when editing an MCP service. A bulk change applies to both checked groups and leaves the unchecked subgroup `111` unchanged.
 
-<div style="display: flex; gap: 20px;">
-  <img src="./assets/user-management/agent-permission.png" alt="Legacy agent permission settings" style="width: 45%;">
-  <img src="./assets/user-management/kb-permission-1.png" alt="Legacy knowledge base permission settings" style="width: 45%;">
-</div>
+<figure style="position: relative; margin: 16px 0">
+  <img src="./assets/resource-repository/mcp-access.png" alt="Two selected groups with a child group left unchecked and the bulk View and Edit options" />
+  <svg aria-hidden="true" viewBox="0 0 960 540" style="position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none" fill="none" stroke="#eb252c" stroke-width="1.7">
+    <rect x="415" y="78" width="199" height="16" rx="3" />
+    <rect x="415" y="96" width="537" height="161" rx="3" />
+  </svg>
+</figure>
+
+::: warning Check which groups a bulk change will affect
+The table shows 5 groups per page by default. You can switch to 10 or 20. With no search filter, the header checkbox selects all groups across pages, including collapsed subgroups. With a filter, it only changes the selection for matching groups.
+
+For example, select Finance, search for Sales, then select all matches. Finance stays selected even though it is hidden. **Set permissions in bulk** now changes permissions for both Finance and the matching Sales groups. To change one group, use its row.
+:::
+
+Knowledge bases, agents, MCP services, and skills require at least one group under **Selected groups**. To revoke all group grants, choose **Private**. If a knowledge base change would remove your viewing or editing access, review the warning before confirming.
+
+### Troubleshoot access {#check-access}
+
+- **Only some members have access.** Check each member's direct group memberships. The highest grant applies across groups. For example, a member with View in one group and Edit in another gets Edit. Leaving a group does not remove grants from other groups.
+- **A member can view but cannot edit.** Check [role permissions](#permission-catalog-and-permission-points). A role with only knowledge base viewing rights cannot edit a knowledge base even if its group has Edit. A skill editor may also lack permission to change grants.
+- **The creator still has access after removing their group.** Creators retain access to their own resources. Other members of their group do not gain access through the creator. Broad management permissions also have limits. For example, a custom role with full agent scope does not gain access to other users' private agents through that scope.
+- **Chat works but retrieval fails.** Check the caller's knowledge base access as described in [agent permissions](./agent-configuration#agent-access). To let colleagues select tools or skills in their own agents, [grant access to the MCP service or skill](./resource-repository/overview#access) separately.
