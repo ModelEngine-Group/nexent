@@ -185,7 +185,8 @@ async def _prepare_job(job):
         else:
             error_code = first_turn_error_code(exc)
         logger.warning("First conversation preparation failed run_id=%s error=%s status=%s",
-                       job.reference.run_id, type(exc).__name__, getattr(exc, "status_code", None))
+                       job.reference.run_id, type(exc).__name__, getattr(exc, "status_code", None),
+                       exc_info=True)
         if error_code in AGENT_THREAD_POOL_TERMINATION_MESSAGES:
             persisted = await run_blocking(
                 "first-conversation-failure", fail_queued_turn, job, error_code,

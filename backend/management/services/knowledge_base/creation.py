@@ -71,6 +71,7 @@ async def create_knowledge_base(knowledge_name, actor, *, embedding_model_id, em
     if type(operation_seconds) not in {int, float} or not 0 < operation_seconds <= 180:
         raise InvalidInput()
     if embedding_dim is not None and (type(embedding_dim) is not int or not 0 < embedding_dim <= 2**31 - 1):
+        logger.warning('knowledge_base_create_invalid_input phase=request_dimensions model_id=%s', embedding_model_id)
         raise InvalidInput()
     name = knowledge_name.strip()
     cancelled = Event() if context is None else None
@@ -79,6 +80,7 @@ async def create_knowledge_base(knowledge_name, actor, *, embedding_model_id, em
     client = client or AgentOSClient(environment.RUNTIME_SERVICE_URL, create_httpx_client)
     reader = reader or KnowledgeFileReader()
     threshold = context.remaining()
+    phase = 'model_metadata'
     try:
         async with asyncio.timeout(threshold):
             try:
@@ -89,6 +91,7 @@ async def create_knowledge_base(knowledge_name, actor, *, embedding_model_id, em
                 raise InvalidInput()
             if model.model_type not in {'embedding', 'multi_embedding'}:
                 raise ValueError(f'Model with id {embedding_model_id} is not an embedding model')
+            phase = 'embedding_dimensions'
             dimensions = embedding_dim if embedding_dim is not None else model.embedding_dimensions
             if type(dimensions) is not int or not 0 < dimensions <= 2**31 - 1:
                 raise InvalidInput()
@@ -104,14 +107,17 @@ async def create_knowledge_base(knowledge_name, actor, *, embedding_model_id, em
                     values['group_ids'] = ','.join(str(value) for value in group_ids) if isinstance(group_ids, list) else group_ids
             if quota_limit_bytes is not None:
                 values['quota_limit_bytes'] = quota_limit_bytes
+            phase = 'catalog_create'
             row = await run_blocking('knowledge-base-catalog-create', _create_directory, name, model, actor, values, ports,
                                     grant=grant, context=context, lane='data-process', owner='management.knowledge_base')
+            phase = 'created_resource'
             current = await run_blocking('knowledge-base-created-resource', reader.knowledge, row['index_name'], actor,
                                         edit=True, context=context, lane='data-process', owner='management.knowledge_base')
             if (current['knowledge_id'] != row['knowledge_id'] or current['index_name'] != row['index_name']
                 or current['tenant_id'] != actor.tenant_id or current['embedding_model_id'] != model.model_id):
                 raise Conflict()
             grant = chunks_resource_grant(current)
+            phase = 'ensure_collection'
             result = await client.ensure_knowledge_collection(KnowledgeCollectionEnsure(
                 knowledge_id=grant.knowledge_id, expected_revision=grant.revision, dimensions=dimensions,
                 native_documents=True,
@@ -123,6 +129,10 @@ async def create_knowledge_base(knowledge_name, actor, *, embedding_model_id, em
             return {'status': 'success', 'message': f"Index {row['index_name']} created successfully",
                 'id': row['index_name'], 'knowledge_id': row['knowledge_id'], 'name': row['knowledge_name'],
                 'embedding_model_name': model.display_name or model.model_name, 'model_type': model.model_type}
+    except InvalidInput:
+        logger.warning('knowledge_base_create_invalid_input operation_id=%s phase=%s model_id=%s',
+                       context.operation_id, phase, embedding_model_id, exc_info=True)
+        raise
     except (TimeoutError, DeadlineExceeded, RuntimeServiceTimeoutError) as error:
         logger.warning('knowledge_base_create_timeout operation_id=%s threshold_seconds=%s exception_type=%s',
                        context.operation_id, threshold, type(error).__name__)

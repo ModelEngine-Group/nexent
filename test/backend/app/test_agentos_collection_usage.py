@@ -1,6 +1,7 @@
 # Copyright (c) 2025-2026 Huawei Technologies Co., Ltd. All rights reserved.
 """UT-BE-DPR-COL-USAGE-03 keep quota scalar RPC signed and schema-bound."""
 
+from contextlib import contextmanager
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -18,7 +19,7 @@ from fastapi import FastAPI
 from management.api.knowledge_base.agentos_authorization import (
     create_knowledge_authorization_router,
 )
-from nexent.storage.errors import ScopeDenied
+from nexent.storage.errors import ScopeDenied, Unavailable
 from nexent.storage.models import VectorCollectionStatistics, VectorFieldStatistics
 from runtime.agentos.routers.knowledge import create_knowledge_router
 from runtime.agentos.middleware import AgentOSMiddleware
@@ -140,6 +141,21 @@ async def test_other_actor_cannot_borrow_usage_authorization(protocol):
     with pytest.raises(RuntimeUpstreamError) as error:
         await p.client.knowledge_collection_usage(p.request, "other", "tenant-a")
     assert error.value.status_code == 403 and not p.s.opened
+
+
+@pytest.mark.parametrize('failure,status', [(Unavailable(), 503), (ScopeDenied(), 403)])
+async def test_unavailable_index_is_distinct_from_scope_denial(protocol, monkeypatch, failure, status):
+    @contextmanager
+    def failed_port(*args, **kwargs):
+        raise failure
+        yield  # pragma: no cover - The port fails before acquiring any resource.
+
+    monkeypatch.setattr(KnowledgeCollectionUsageService, '_collection_ports', failed_port)
+    p = protocol
+    with pytest.raises(RuntimeUpstreamError) as caught:
+        await p.client.knowledge_collection_usage(p.request, p.s.actor.user_id, p.s.actor.tenant_id)
+    assert caught.value.status_code == status
+    assert p.seen == [p.s.actor] and not p.s.opened
 
 
 async def test_usage_client_total_deadline_closes_unresponsive_transport_once(
